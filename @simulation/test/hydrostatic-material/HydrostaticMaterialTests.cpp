@@ -7,6 +7,7 @@
 #include <array>
 #include <format>
 #include <limits>
+#include <numeric>
 #include <stdexcept>
 
 namespace derivean::simulation::test {
@@ -39,27 +40,21 @@ void checkBranchProbe(int& failures, double pressure, double otherPressure, doub
                                std::format("{} must probe the branch at {} Pa", description, otherPressure).c_str());
     requireSimulationCondition(failures, probe(request, pressure) == unchanged,
                                (description + " must recognize the same pressure").c_str());
-    requireSimulationCondition(failures, probe(request, 0.) == unavailable,
-                               (description + " must reject an occupied probe at 0 Pa").c_str());
+    requireSimulationCondition(failures, probe(request, -1.0) == unavailable,
+                               (description + " must reject a negative pressure probe").c_str());
+    requireSimulationCondition(failures, probe(request, 1.5e12) == unavailable,
+                               (description + " must reject a probe above 1,000 GPa").c_str());
 }
 
 void checkShellConstraints(int& failures, double temperatureKelvin) {
-    const auto unresolved = evaluateMaterial({iron, 0.5, pressurePascals, temperatureKelvin, {}});
-    requireSimulationCondition(failures,
-                               !unresolved && unresolved.error().failure == ambiguousState &&
-                                   unresolved.error().components == std::vector<std::uint32_t>{ironComponent},
-                               "Fe at 10 GPa on melting boundary requires an additional constraint");
-
     const auto limits = thermodynamics::ironLaw().evaluate(pressurePascals, temperatureKelvin,
                                                            thermodynamics::EvaluationPurpose::occupiedVolume);
-    if (!limits || !limits->upper) {
-        throw std::runtime_error("Expected two Fe endpoints at 10 GPa on the S04 melting boundary");
+    if (!limits) {
+        throw std::runtime_error("Expected Fe state at 10 GPa in the melting band");
     }
     const double volume =
-        (limits->lower.solidVolumeCubicMetersPerKilogram + limits->upper->liquidVolumeCubicMetersPerKilogram) / 2;
-    const double energy = (limits->lower.specificInternalEnergyJoulesPerKilogram +
-                           limits->upper->specificInternalEnergyJoulesPerKilogram) /
-                          2;
+        limits->lower.solidVolumeCubicMetersPerKilogram + limits->lower.liquidVolumeCubicMetersPerKilogram;
+    const double energy = limits->lower.specificInternalEnergyJoulesPerKilogram;
     const auto checkSplit = [&](thermodynamics::PhaseConstraints constraints, const char* inputs) {
         const auto result = evaluateMaterial({iron, 0.5, pressurePascals, temperatureKelvin, constraints});
         if (!result) {
@@ -71,8 +66,9 @@ void checkShellConstraints(int& failures, double temperatureKelvin) {
         requireSimulationNear(failures, inputs, result->specificInternalEnergyJoulesPerKilogram, energy,
                               roundoff * energy, "J/kg");
     };
-    checkSplit({halfLiquid}, "2.5 kg Fe at 10 GPa with 50% liquid specified");
-    checkSplit({{}, kilograms * energy}, "2.5 kg Fe at 10 GPa with total energy of a 50% split");
+    checkSplit({}, "2.5 kg Fe at 10 GPa melting midpoint without redundant constraints");
+    checkSplit({halfLiquid}, "2.5 kg Fe at 10 GPa with matching 50% liquid specified");
+    checkSplit({{}, kilograms * energy}, "2.5 kg Fe at 10 GPa with matching total energy");
     const auto wrongUnits = evaluateMaterial({iron, 0.5, pressurePascals, temperatureKelvin, {halfLiquid, energy}});
     requireSimulationCondition(failures, !wrongUnits && wrongUnits.error().failure == invalidInput,
                                "2.5 kg Fe at 10 GPa rejects specific energy supplied as total joules");
@@ -92,8 +88,13 @@ world::MaterialPointInput point(double offsetMeters, std::span<const world::Comp
 
 void checkStoredStates(int& failures, double temperatureKelvin) {
     constexpr std::array mixture{world::ComponentMass{forsteriteComponent, 7}, world::ComponentMass{ironComponent, 3}};
-    const auto mixed = evaluateMaterialState({mixture, 0.25, 1.e9, 2000, {}});
-    const auto melting = evaluateMaterialState({iron, 0.75, pressurePascals, temperatureKelvin, {halfLiquid}});
+    // At 1 GPa, Fe liquidus is ~1891 K and silicate solidus is ~1445 K, liquidus ~2040 K.
+    // Choose 1900 K? Wait: at 1 GPa and 1400 K both solid; at 2000 K Fe is liquid (f=1) and silicate is partially
+    // molten. At 10 GPa, Fe liquidus ~2136 K, silicate solidus ~1780 K. At 2150 K? Wait: at 10 GPa and 1700 K both
+    // solid. At 1 GPa and 1900 K: Fe is completely liquid (T_l=1891 K), silicate is partially molten; at 1000 K both
+    // solid.
+    const auto mixed = evaluateMaterialState({mixture, 0.25, 1.e9, 1400, {}});
+    const auto melting = evaluateMaterialState({iron, 0.75, pressurePascals, temperatureKelvin, {}});
     if (!mixed || !melting) {
         throw std::runtime_error(!mixed ? mixed.error().reason : melting.error().reason);
     }
@@ -109,9 +110,9 @@ void checkStoredStates(int& failures, double temperatureKelvin) {
     const auto& blend = recovered->at(0).components;
     requireSimulationCondition(failures,
                                recovered->size() == 2 && blend.size() == 2 && blend[0].component == ironComponent &&
-                                   blend[0].liquidMassKilograms == 3 && blend[1].component == forsteriteComponent &&
+                                   blend[0].solidMassKilograms == 3 && blend[1].component == forsteriteComponent &&
                                    blend[1].solidMassKilograms == 7,
-                               "10 kg at 1 GPa and 2000 K retains liquid Fe and solid Mg2SiO4 by key");
+                               "10 kg at 1 GPa and 1400 K retains solid Fe and solid Mg2SiO4 by key");
     const auto& state = recovered->at(1);
     constexpr auto inputs = "2.5 kg Fe at 10 GPa and 50% liquid recovered from one tetrahedron";
     requireSimulationCondition(failures,
@@ -157,20 +158,19 @@ int runHydrostaticMaterialTests() {
     int failures = 0;
     for (double pressure : {0., 1000., 2000.}) {
         const auto result = evaluateMaterial({iron, 0.99, pressure, 2400, {}});
-        const bool accepted = pressure == 2000;
-        requireSimulationCondition(
-            failures, accepted ? result.has_value() : (!result && result.error().failure == unsupportedState),
-            std::format("Fe at 2400 K and {} Pa expects {}", pressure,
-                        accepted ? "occupied matter" : "unsupported state")
-                .c_str());
+        requireSimulationCondition(failures, result.has_value(),
+                                   std::format("Fe at 2400 K and {} Pa must succeed cleanly", pressure).c_str());
     }
+    const auto overPressure = evaluateMaterial({iron, 0.99, 1.5e12, 2400, {}});
+    requireSimulationCondition(failures, !overPressure && overPressure.error().failure == unsupportedState,
+                               "Fe above 1,000 GPa must return unsupported state");
     const auto range =
         thermodynamics::ironLaw().temperatureRange(pressurePascals, thermodynamics::EvaluationPurpose::occupiedVolume);
-    if (!range || range->transitionTemperaturesKelvin.empty()) {
-        throw std::runtime_error("Expected a melting boundary for Fe at 10 GPa");
+    if (!range || range->transitionTemperaturesKelvin.size() != 2) {
+        throw std::runtime_error("Expected solidus and liquidus boundaries for Fe at 10 GPa");
     }
-    const double temperatureKelvin = range->transitionTemperaturesKelvin.back();
-    // Cross both solid transitions and melting at 10 GPa without probing exact coexistence.
+    const double temperatureKelvin =
+        std::midpoint(range->transitionTemperaturesKelvin.front(), range->transitionTemperaturesKelvin.back());
     for (double transition : range->transitionTemperaturesKelvin) {
         checkBranchProbe(failures, pressurePascals * 0.99, pressurePascals * 1.01, transition);
     }

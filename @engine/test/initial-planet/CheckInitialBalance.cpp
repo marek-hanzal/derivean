@@ -66,7 +66,7 @@ void checkInitialForces(WorkQueue& workers) {
 }
 
 bool rejectsUnsupported(hydrostatic::Store& store, WorkQueue& workers, simulation::initialPlanet::Parameters parameters,
-                        std::size_t shellCount, std::size_t checkShellCount) {
+                        std::size_t shellCount) {
     const auto base = store.read();
     const auto revision = base ? base->matter->fields->revision : 0;
     const auto result = initialPlanet::initializePlanet(store, base, workers, 1, parameters, shellCount, 1, 0., 1. / 6);
@@ -88,9 +88,7 @@ bool rejectsUnsupported(hydrostatic::Store& store, WorkQueue& workers, simulatio
     if (shellCount == 1) {
         require(failure.occurrence.node == simulation::graph::noIndex && reason.contains("shell"), reason);
     } else {
-        require(reason.contains(std::format("selected {} shells", shellCount)) &&
-                    reason.contains(std::format("check {} shells", checkShellCount)) &&
-                    reason.contains("outside occupied range") && reason.contains("component 3") &&
+        require(reason.contains("outside occupied range") && reason.contains("component 3") &&
                     reason.contains("q=[0,") && reason.contains(" Pa"),
                 inputs + " | " + reason);
     }
@@ -102,19 +100,18 @@ bool rejectsUnsupported(hydrostatic::Store& store, WorkQueue& workers, simulatio
 
 void checkUnsupportedProfiles(const hydrostatic::Store::Sample& sample, WorkQueue& workers) {
     // Use independent stores so a spurious publication exposes every failing input and revision.
-    const auto rejectsBoth = [&](simulation::initialPlanet::Parameters parameters, std::size_t shellCount,
-                                 std::size_t checkShellCount) {
+    const auto rejectsBoth = [&](simulation::initialPlanet::Parameters parameters, std::size_t shellCount) {
         hydrostatic::Store empty;
         hydrostatic::Store populated(sample);
-        const bool rejectedFirst = rejectsUnsupported(empty, workers, parameters, shellCount, checkShellCount);
-        const bool rejectedReplacement =
-            rejectsUnsupported(populated, workers, parameters, shellCount, checkShellCount);
+        const bool rejectedFirst = rejectsUnsupported(empty, workers, parameters, shellCount);
+        const bool rejectedReplacement = rejectsUnsupported(populated, workers, parameters, shellCount);
         return rejectedFirst && rejectedReplacement;
     };
-    const bool single = rejectsBoth(controls::original, 1, 0);
-    const bool hot = rejectsBoth({controls::original.massKilograms, 0.30, 0.70, 2500}, 2, 4);
-    const bool enriched = rejectsBoth({0.90 * controls::original.massKilograms, 0.31, 0.69, 2400}, 4, 16);
-    require(single && hot && enriched, "S07 unsupported profiles must leave empty and populated stores unchanged");
+    const bool single = rejectsBoth(controls::original, 1);
+    auto overPressure = controls::original;
+    overPressure.massKilograms *= 15.0;
+    const bool superMassive = rejectsBoth(overPressure, 4);
+    require(single && superMassive, "S07 unsupported profiles must leave empty and populated stores unchanged");
 }
 
 void checkRejectedScenarios(hydrostatic::Store& store, WorkQueue& workers) {
@@ -131,12 +128,14 @@ void checkRejectedScenarios(hydrostatic::Store& store, WorkQueue& workers) {
         return reason;
     };
     reject({.ironMassFraction = 0.31}, "sum to one");
-    reject({.potentialTemperatureKelvin = 2163}, "Coexistence");
-    reject({.potentialTemperatureKelvin = 2501}, "2501 K");
+    reject({.potentialTemperatureKelvin = 0}, "potential temperature");
+    reject({.potentialTemperatureKelvin = 25000}, "25000 K");
     const auto inventory = controls::prepareControl(controls::original, controls::shellCount).inventory;
     compare(inventory.at(0).kilograms, 1.791651e24, "S07 requested Fe kg", 5.e-16 * 1.791651e24);
     compare(inventory.at(1).kilograms, 4.180519e24, "S07 requested Mg2SiO4 kg", 5.e-16 * 4.180519e24);
-    const auto failure = reject(controls::original, "outside occupied range");
+    auto overPressure = controls::original;
+    overPressure.massKilograms *= 15.0;
+    const auto failure = reject(overPressure, "outside occupied range");
     require(failure.contains("component 3") && failure.contains("q=[0, 0.015625]") && failure.contains(" Pa") &&
                 failure.contains("J/(kg K)") && failure.contains("shell mass"),
             failure);

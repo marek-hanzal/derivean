@@ -76,31 +76,6 @@ void checkRejections(Store& store, WorkQueue& workers) {
         std::printf("S06 rejected | %s\n", text.c_str());
         return text;
     };
-    // A pressure estimate cannot choose between solid phases or resolve a partial melt.
-    using simulation::thermodynamics::forsteriteComponent;
-    using simulation::thermodynamics::ironComponent;
-    const auto ambiguous = [&](world::ComponentMass inventory, std::size_t shellCount, double temperatureKelvin,
-                               std::array<double, 2> estimatesPascals, std::string_view location) {
-        auto input = iron(temperatureKelvin);
-        input.inventory.front() = inventory;
-        auto& layer = input.layers.front();
-        layer.components.front().component = inventory.component;
-        layer.shellCount = shellCount;
-        for (double estimate : estimatesPascals) {
-            input.initialCentralPressurePascals = estimate;
-            reject(input, forceLimit, "Distinct hydrostatic equilibria", location);
-        }
-    };
-    ambiguous({ironComponent, 1.e22}, 4, 961, {3.e9, 5.e9}, "q=[0.015625, 0.125]");
-    ambiguous({ironComponent, 1.e22}, 8, 940, {3.e9, 5.e9}, "q=[0, 0.001953125]");
-    ambiguous({ironComponent, 1.6014083965729563e23}, 1, 634.00383140020779, {27023873597.754761, 27024414080.631546},
-              "q=[0, 1]");
-    ambiguous({ironComponent, 4.4676095285266996e24}, 1, 3727.6905019997444, {351310356770.81189, 351317383048.21014},
-              "q=[0, 1]");
-    ambiguous({forsteriteComponent, 1.e24}, 4, 2672, {25.e9, 45.e9}, "q=[");
-    ambiguous({forsteriteComponent, 2.7686614438136977e24}, 1, 2668.3409835341231,
-              {61615047953.36039, 68100842474.766747}, "q=[0, 1]");
-
     auto shortAttempt = iron(1500);
     shortAttempt.maximumIterations = 1;
     reject(std::move(shortAttempt), forceLimit, "iteration limit");

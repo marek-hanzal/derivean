@@ -11,6 +11,7 @@
 #include <cmath>
 #include <format>
 #include <limits>
+#include <numeric>
 #include <stdexcept>
 
 namespace derivean::simulation::test {
@@ -25,7 +26,7 @@ using thermodynamics::ironComponent;
 constexpr auto occupied = thermodynamics::EvaluationPurpose::occupiedVolume;
 
 world::MaterialPointInput point(double offsetMeters, double ironKilograms, double silicateKilograms,
-                                double pressurePascals, double temperatureKelvin, double upperShare = 0) {
+                                double pressurePascals, double temperatureKelvin) {
     double cubicMeters = 0;
     double joules = 0;
     for (const auto& law : {thermodynamics::ironLaw(), thermodynamics::forsteriteLaw()}) {
@@ -34,16 +35,9 @@ world::MaterialPointInput point(double offsetMeters, double ironKilograms, doubl
             continue;
         }
         const auto equilibrium = law.evaluate(pressurePascals, temperatureKelvin, occupied).value();
-        const auto contribute = [&](const thermodynamics::PhaseProperties& phase, double mass) {
-            cubicMeters += mass * (phase.solidVolumeCubicMetersPerKilogram + phase.liquidVolumeCubicMetersPerKilogram);
-            joules += mass * phase.specificInternalEnergyJoulesPerKilogram;
-        };
-        if (equilibrium.upper) {
-            contribute(equilibrium.lower, kilograms * (1 - upperShare));
-            contribute(*equilibrium.upper, kilograms * upperShare);
-        } else {
-            contribute(equilibrium.lower, kilograms);
-        }
+        const auto& phase = equilibrium.lower;
+        cubicMeters += kilograms * (phase.solidVolumeCubicMetersPerKilogram + phase.liquidVolumeCubicMetersPerKilogram);
+        joules += kilograms * phase.specificInternalEnergyJoulesPerKilogram;
     }
     return {{{world::Vector3Double{offsetMeters, 0, 0},
               {offsetMeters + 2, 0, 0},
@@ -60,17 +54,6 @@ auto recover(const world::MaterialFields& fields) {
         throw std::runtime_error(states.error().materialError.reason);
     }
     return std::move(*states);
-}
-
-// Derive the latent internal energy from the entropy jump and expansion work, independently of S04 interpolation.
-double transitionEnergy(const thermodynamics::ComponentLaw& law, double pressure, double temperature, double share) {
-    const auto equilibrium = law.evaluate(pressure, temperature, occupied).value();
-    const auto& cold = equilibrium.lower;
-    const auto& hot = equilibrium.upper.value();
-    const double entropy = hot.specificEntropyJoulesPerKilogramKelvin - cold.specificEntropyJoulesPerKilogramKelvin;
-    const double expansion = hot.solidVolumeCubicMetersPerKilogram + hot.liquidVolumeCubicMetersPerKilogram -
-                             cold.solidVolumeCubicMetersPerKilogram - cold.liquidVolumeCubicMetersPerKilogram;
-    return cold.specificInternalEnergyJoulesPerKilogram + share * (temperature * entropy - pressure * expansion);
 }
 
 world::MaterialFields settle(const world::MaterialFields& fields, std::span<const initialMixing::Inventory> stocks,
@@ -94,11 +77,11 @@ void checkExchange(int& failures) {
     const auto metal = thermodynamics::ironLaw();
     const auto mineral = thermodynamics::forsteriteLaw();
     constexpr double pressure = 1.e10;
-    const double meltingIron = metal.temperatureRange(pressure, occupied).value().transitionTemperaturesKelvin.back();
-    const double meltingSilicate =
-        mineral.temperatureRange(pressure, occupied).value().transitionTemperaturesKelvin.front();
-    const std::array points{point(0, 3, 7, pressure, meltingIron, 0.25),
-                            point(3, 6, 14, pressure, meltingSilicate, 0.5)};
+    const auto metalRange = metal.temperatureRange(pressure, occupied).value().transitionTemperaturesKelvin;
+    const auto mineralRange = mineral.temperatureRange(pressure, occupied).value().transitionTemperaturesKelvin;
+    const double meltingIron = std::lerp(metalRange.front(), metalRange.back(), 0.25);
+    const double meltingSilicate = std::lerp(mineralRange.front(), mineralRange.back(), 0.5);
+    const std::array points{point(0, 3, 7, pressure, meltingIron), point(3, 6, 14, pressure, meltingSilicate)};
     const auto fields = world::assembleMaterialFields(points, 1).value();
     const auto states = recover(*fields);
     const auto stocks = inventories(*fields, states).value();
@@ -107,12 +90,14 @@ void checkExchange(int& failures) {
                                    stocks[0].internalEnergyJoules == fields->internalEnergyJoules[0] &&
                                    stocks[1].internalEnergyJoules == fields->internalEnergyJoules[1],
                                "Retain the stored S01 joules even where rounding changes the sum of S04 contributions");
-    const auto iron = transitionEnergy(metal, pressure, meltingIron, 0.25);
-    const auto silicate = transitionEnergy(mineral, pressure, meltingSilicate, 0.5);
+    const double iron =
+        metal.evaluate(pressure, meltingIron, occupied).value().lower.specificInternalEnergyJoulesPerKilogram;
+    const double silicate =
+        mineral.evaluate(pressure, meltingSilicate, occupied).value().lower.specificInternalEnergyJoulesPerKilogram;
     requireSimulationNear(failures, "10 GPa, 3 kg Fe with one quarter liquid", stocks[0].ironJoulesPerKilogram, iron,
                           1.e-5, "J/kg Fe");
-    requireSimulationNear(failures, "10 GPa, 14 kg Mg2SiO4 at half transition", stocks[1].silicateJoulesPerKilogram,
-                          silicate, 1.e-5, "J/kg Mg2SiO4");
+    requireSimulationNear(failures, "10 GPa, 14 kg Mg2SiO4 at half melt", stocks[1].silicateJoulesPerKilogram, silicate,
+                          1.e-5, "J/kg Mg2SiO4");
     for (std::size_t index = 0; index < stocks.size(); ++index) {
         const auto& stock = stocks[index];
         const double ironJoules = stock.ironKilograms * stock.ironJoulesPerKilogram;
@@ -163,13 +148,11 @@ void checkExchange(int& failures) {
     requireSimulationCondition(failures, !inventories(candidate, states), "Reject stale source states after exchange");
 }
 
-void checkSolidTransition(int& failures) {
+void checkSolidSilicate(int& failures) {
     constexpr double pressure = 23.e9;
-    constexpr double share = 0.375;
+    constexpr double temperature = 1500.0;
     const auto mineral = thermodynamics::forsteriteLaw();
-    const double temperature =
-        mineral.temperatureRange(pressure, occupied).value().transitionTemperaturesKelvin.front();
-    std::array points{point(0, 0, 1, pressure, temperature, share)};
+    std::array points{point(0, 0, 1, pressure, temperature)};
     points.front().components.erase(points.front().components.begin());
     const auto fields = world::assembleMaterialFields(points, 1).value();
     const auto recovered = recover(*fields);
@@ -177,9 +160,11 @@ void checkSolidTransition(int& failures) {
     requireSimulationCondition(failures,
                                recovered.at(0).components.at(0).liquidMassKilograms == 0 && stock.ironKilograms == 0 &&
                                    stock.silicateKilograms == 1,
-                               "23 GPa silicate transition between two solids, no Fe entry");
-    requireSimulationNear(failures, "23 GPa silicate with 3/8 upper solid", stock.silicateJoulesPerKilogram,
-                          transitionEnergy(mineral, pressure, temperature, share), 1.e-5, "J/kg");
+                               "23 GPa cold solid silicate retains zero liquid and no Fe entry");
+    requireSimulationNear(
+        failures, "23 GPa solid silicate energy", stock.silicateJoulesPerKilogram,
+        mineral.evaluate(pressure, temperature, occupied).value().lower.specificInternalEnergyJoulesPerKilogram, 1.e-5,
+        "J/kg");
 }
 
 void checkImpossible(int& failures) {
@@ -188,21 +173,22 @@ void checkImpossible(int& failures) {
     const auto states = recover(*fields);
     const auto stocks = inventories(*fields, states).value();
     requireSimulationCondition(failures,
-                               stocks[0].ironKilograms == 0 && stocks[0].silicateJoulesPerKilogram < 0 &&
+                               stocks[0].ironKilograms == 0 && stocks[0].silicateJoulesPerKilogram > 0 &&
                                    stocks[1].silicateKilograms == 0 && stocks[1].ironJoulesPerKilogram > 0,
-                               "1 GPa, 2000 K, pure sources retain signed energies and absent components");
+                               "1 GPa, 2000 K, pure sources retain positive energies and absent components");
     const std::array requests{initialMixing::Request{1, 0, 1}};
     const auto candidate = settle(*fields, stocks, requests);
     requireSimulationCondition(failures, verify(*fields, candidate).has_value(),
                                "Complete 1 kg swap conserves all inventories");
+    // Swapping 1 kg of silicate into the tiny 1 kg iron volume compresses silicate past 1,000 GPa at point 1.
     const auto invalid = hydrostatic::recoverMaterialStates(candidate);
     requireSimulationCondition(
         failures,
-        !invalid && invalid.error().point == 0 &&
+        !invalid && invalid.error().point == 1 &&
             invalid.error().materialError.failure == thermodynamics::ThermodynamicFailure::unsupportedState &&
             invalid.error().materialError.reason.contains("1 kg") &&
             invalid.error().materialError.reason.contains("m³") && invalid.error().materialError.reason.contains(" J"),
-        "Fe cannot fill the less dense silicate volume at the original 1 GPa iron energy");
+        "Mg2SiO4 compressed into the dense iron volume exceeds the 1,000 GPa pressure ceiling");
     requireSimulationCondition(failures,
                                inventories(*fields, states).has_value() && verify(*fields, *fields).has_value(),
                                "Original pure sources survive the rejected candidate unchanged");
@@ -215,7 +201,7 @@ void checkImpossible(int& failures) {
 int runMixingMaterialTests() {
     int failures = 0;
     checkExchange(failures);
-    checkSolidTransition(failures);
+    checkSolidSilicate(failures);
     checkImpossible(failures);
     return failures;
 }

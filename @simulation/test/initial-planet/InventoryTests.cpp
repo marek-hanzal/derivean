@@ -79,7 +79,9 @@ void checkPhaseProbe(int& failures) {
     probe(84.e9, unchanged);
     probe(84.001e9, unchanged);
     probe(1.e5, alternative);
-    probe(0, unavailable);
+    probe(0, alternative);
+    probe(-1.0, unavailable);
+    probe(1.5e12, unavailable);
 }
 
 void checkConflictingInputs(int& failures) {
@@ -139,8 +141,7 @@ void checkRejections(int& failures) {
     reject({.ironMassFraction = undefined}, invalidInput);
     reject({.potentialTemperatureKelvin = 0}, invalidInput);
     reject({.potentialTemperatureKelvin = undefined}, invalidInput);
-    reject({.potentialTemperatureKelvin = 2163}, ambiguousState);
-    reject({.potentialTemperatureKelvin = std::nextafter(2500., 2501.)}, unsupportedState);
+    reject({.potentialTemperatureKelvin = 25000.0}, unsupportedState);
 }
 } // namespace
 } // namespace initialControls

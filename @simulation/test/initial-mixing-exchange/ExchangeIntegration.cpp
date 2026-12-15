@@ -120,10 +120,15 @@ void checkRecovery(int& failures) {
                                            (inputs + (recovered ? " | both components in a new equilibrium"
                                                                 : " | " + recovered.error().reason))
                                                .c_str());
-            } else {
+            } else if (point == 0) {
                 requireSimulationCondition(
                     failures, !recovered && recovered.error().failure == ThermodynamicFailure::unsupportedState,
                     (inputs + (recovered ? " | unexpectedly admissible" : " | " + recovered.error().reason)).c_str());
+            } else {
+                // Dense iron placed into the larger silicate volume relaxes cleanly to 0 Pa without vapor failure.
+                requireSimulationCondition(
+                    failures, recovered && recovered->pressurePascals == 0.0,
+                    (inputs + (recovered ? " | relaxed cleanly to 0 Pa" : " | " + recovered.error().reason)).c_str());
             }
         }
         requireSimulationCondition(failures,

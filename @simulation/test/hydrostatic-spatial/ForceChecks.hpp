@@ -77,15 +77,15 @@ inline void rejectLocalHeating(int& failures, const SpatialCase& body, const hyd
     // Impose a known external heat input on a separate copy. Only S04 can set the new pressure.
     constexpr std::uint32_t point = 100;
     auto changed = std::make_shared<world::MaterialFields>(*body.matter->fields);
-    changed->internalEnergyJoules.at(point) += 25'000 * world::pointProperties(*changed, point).massKilograms;
+    changed->internalEnergyJoules.at(point) += 45'000 * world::pointProperties(*changed, point).massKilograms;
     const auto states = recover(*changed);
     requireSimulationCondition(failures,
                                states.at(point).temperatureKelvin > body.recovered.at(point).temperatureKelvin &&
                                    states.at(point).pressurePascals > body.recovered.at(point).pressurePascals,
-                               "Fe 1500 K, point 100 +25 kJ/kg at constant volume raises temperature and pressure");
+                               "Fe 1500 K, point 100 +45 kJ/kg at constant volume raises temperature and pressure");
     const auto projection =
         hydrostatic::binding::verifyProjection(*changed, states, body.layerByPoint, input, body.radial);
-    requireSimulationCondition(failures, !projection, "Original radial inventory rejects the extra 25 kJ/kg");
+    requireSimulationCondition(failures, !projection, "Original radial inventory rejects the extra 45 kJ/kg");
     const double limit = hydrostatic::coarseForceResidualLimit(0);
     const auto balance =
         hydrostatic::assessHydrostaticBalance(changed, body.layerByPoint, recoveredPressures(states), limit);
@@ -93,7 +93,7 @@ inline void rejectLocalHeating(int& failures, const SpatialCase& body, const hyd
                                !balance && balance.error().point && balance.error().diagnostics &&
                                    balance.error().diagnostics->maximumRelativeForceResidual > limit &&
                                    balance.error().point == balance.error().diagnostics->worstPoint,
-                               "Fe 1500 K, point 100 +25 kJ/kg fails the local force limit");
+                               "Fe 1500 K, point 100 +45 kJ/kg fails the local force limit");
     if (currentTest.verbose && !balance) {
         std::printf("Heated point %u, %.12g K, %.12g Pa, %s\n", point, states.at(point).temperatureKelvin,
                     states.at(point).pressurePascals, balance.error().reason.c_str());

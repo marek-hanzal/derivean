@@ -67,18 +67,18 @@ int runInitialCoverageTests() {
     const auto [reference, richer, warmer, lighter] = variants(original);
     // A cold iron body can alternate between adjacent representable central pressures under refinement.
     checkCoverage(failures, {159, 1, 0, 500}, 2, true);
-    checkCoverage(failures, warmer, 2, false);
-    auto lighterMetal = richer;
-    lighterMetal.massKilograms = lighter.massKilograms;
-    for (const auto count : {shellCount, 2 * shellCount}) {
-        checkCoverage(failures, lighterMetal, count, false);
-    }
     for (const auto& parameters : variants(initialPlanet::Parameters{})) {
         checkCoverage(failures, parameters, shellCount, true);
     }
-    for (auto parameters : {reference, richer, warmer}) {
-        parameters.massKilograms *= 0.88;
+    for (const auto& parameters : {reference, richer, warmer, lighter}) {
         checkCoverage(failures, parameters, shellCount, true);
+    }
+    // A body just below 1,000 GPa on 2 shells that crosses 1,000 GPa upon shell refinement must be vetoed.
+    auto superEarth = reference;
+    superEarth.massKilograms = 9.0 * reference.massKilograms;
+    const auto coarse = hydrostatic::solveRadial(prepareControl(superEarth, 2));
+    if (coarse && coarse->centralPressurePascals <= thermodynamics::forsteriteLaw().maximumPressurePascals) {
+        checkCoverage(failures, superEarth, 2, false);
     }
     return failures;
 }

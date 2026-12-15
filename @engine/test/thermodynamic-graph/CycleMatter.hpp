@@ -5,6 +5,7 @@
 #include "thermodynamics/constant/ComponentKeys.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
 #include "thermodynamics/fn/Mixture.hpp"
+#include <cmath>
 #include <format>
 
 namespace derivean::engine::test::cycle {
@@ -18,27 +19,18 @@ inline material::ThermodynamicState meltingInventory(const PointLaws& laws) {
     const auto& iron = laws.value.front();
     constexpr auto purpose = material::EvaluationPurpose::occupiedVolume;
     const auto range = iron.temperatureRange(meltingPressurePascals, purpose);
-    if (!range) {
-        throw std::runtime_error(range.error().reason);
+    if (!range || range->transitionTemperaturesKelvin.size() != 2) {
+        throw std::runtime_error(range ? "iron has no melting band at the control pressure" : range.error().reason);
     }
-    for (const auto temperature : range->transitionTemperaturesKelvin) {
-        const auto boundary = iron.evaluate(meltingPressurePascals, temperature, purpose);
-        if (!boundary) {
-            throw std::runtime_error(boundary.error().reason);
-        }
-        if (!boundary->upper || boundary->lower.liquidMassFraction != 0 || boundary->upper->liquidMassFraction != 1) {
-            continue;
-        }
-        const std::array kilogram{world::ComponentMass{iron.component, 1}};
-        const std::array fractions{material::LiquidMassFraction{iron.component, requestedLiquidFraction}};
-        const auto state = material::evaluateAtPressureAndTemperature(kilogram, laws.value, meltingPressurePascals,
-                                                                      temperature, {fractions});
-        if (!state) {
-            throw std::runtime_error(state.error().reason);
-        }
-        return *state;
+    const double temperature = std::lerp(range->transitionTemperaturesKelvin.front(),
+                                         range->transitionTemperaturesKelvin.back(), requestedLiquidFraction);
+    const std::array kilogram{world::ComponentMass{iron.component, 1}};
+    const auto state =
+        material::evaluateAtPressureAndTemperature(kilogram, laws.value, meltingPressurePascals, temperature);
+    if (!state) {
+        throw std::runtime_error(state.error().reason);
     }
-    throw std::runtime_error("iron has no covered solid-liquid jump at the control pressure");
+    return *state;
 }
 
 inline ThermalFrame frame(const PointLaws& laws, const world::MatterView& matter) {

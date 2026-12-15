@@ -31,6 +31,10 @@ std::expected<hydrostatic::RadialInput, ThermodynamicError> prepare(Parameters p
     if (!(massKilograms > 0 && std::isfinite(massKilograms))) {
         return std::unexpected(ThermodynamicError{invalidInput, "Require positive finite planet mass in kg"});
     }
+    if (!(potentialTemperatureKelvin >= 1.0 && std::isfinite(potentialTemperatureKelvin))) {
+        return std::unexpected(
+            ThermodynamicError{invalidInput, "Require finite potential temperature >= 1 K for an isentropic planet"});
+    }
     if (!(ironMassFraction >= 0 && ironMassFraction <= 1 && silicateMassFraction >= 0 && silicateMassFraction <= 1 &&
           ironMassFraction + silicateMassFraction == 1)) {
         return std::unexpected(ThermodynamicError{

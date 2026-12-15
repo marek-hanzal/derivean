@@ -5,13 +5,11 @@
 #include "hydrostatic-geometry/constant/LayerVolumeTolerance.hpp"
 #include "hydrostatic-graph/fn/VerifyProjection.hpp"
 #include "initial-planet/fn/ShellPressureForces.hpp"
-#include "isentropic/fn/EntropySection.hpp"
-#include "isentropic/fn/Isentropic.hpp"
 #include "matter-field/fn/MaterialField.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "matter/fn/MaterialTotals.hpp"
-#include "mixture/fn/PressureTrial.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
+#include "thermodynamics/fn/Mixture.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -84,21 +82,6 @@ std::expected<void, std::string> verifyProjection(const world::MaterialFields& f
             }
             const double entropy = *layer.specificEntropyJoulesPerKilogramKelvin;
             auto reference = thermodynamics::evaluateAtPressureAndEntropy(source.components, laws, pressure, entropy);
-            // At the three-phase intersection p and s alone leave one free phase share. S01 fixes V.
-            if (!reference && reference.error().failure == thermodynamics::ThermodynamicFailure::ambiguousState &&
-                pressure == laws.back().solidusIntersectionPascals) {
-                const auto composition = thermodynamics::mixture::bindComposition(source.components, laws);
-                if (!composition) {
-                    return reject(composition.error().reason);
-                }
-                const auto volume = properties.volumeCubicMeters;
-                reference = thermodynamics::isentropic::entropySection(*composition, pressure, entropy, volume);
-                if (reference && !(std::abs(reference->volumeCubicMeters - volume) <=
-                                   thermodynamics::mixture::volumeTolerance({volume, source.internalEnergyJoules}))) {
-                    return reject(std::format("Three-phase volume {} m³ does not cover {} m³ at {} Pa",
-                                              reference->volumeCubicMeters, volume, pressure));
-                }
-            }
             if (!reference) {
                 return reject(reference.error().reason);
             }

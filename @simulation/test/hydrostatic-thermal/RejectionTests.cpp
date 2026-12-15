@@ -1,5 +1,5 @@
 #include "SimulationTestSupport.hpp"
-#include "hydrostatic-thermal/BranchChecks.hpp"
+#include "hydrostatic-thermal/ThermalInput.hpp"
 #include "hydrostatic/fn/Radial.hpp"
 #include <limits>
 
@@ -71,7 +71,7 @@ void checkFailedIteration(int& failures) {
     }
 }
 
-void checkAmbiguity(int& failures) {
+void checkMeltingBandConvergence(int& failures) {
     auto input = thermalInput(Profile::solidIron, 1);
     const auto initial = hydrostatic::initializeRadial(input);
     if (!initial) {
@@ -80,12 +80,14 @@ void checkAmbiguity(int& failures) {
     const auto pressure = initial->solution.shells.at(0).pressurePascals;
     const auto range =
         thermodynamics::ironLaw().temperatureRange(pressure, thermodynamics::EvaluationPurpose::occupiedVolume);
-    if (!range || range->transitionTemperaturesKelvin.empty()) {
-        throw std::runtime_error(std::format("Missing S04 Fe melting temperature at {} Pa", pressure));
+    if (!range || range->transitionTemperaturesKelvin.size() != 2) {
+        throw std::runtime_error(std::format("Missing Fe melting band at {} Pa", pressure));
     }
-    input.layers.front().temperatureKelvin = range->transitionTemperaturesKelvin.back();
-    checkMaterialFailure(failures, input, ThermodynamicFailure::ambiguousState, 0, 1,
-                         "Iron at exact fusion without energy or liquid fraction");
+    input.layers.front().temperatureKelvin =
+        0.5 * (range->transitionTemperaturesKelvin.front() + range->transitionTemperaturesKelvin.back());
+    const auto solved = hydrostatic::solveRadial(input);
+    requireSimulationCondition(failures, solved.has_value(),
+                               "Smooth melting band converges uniquely without phase ambiguity");
 }
 } // namespace
 } // namespace hydrostaticReference
@@ -126,11 +128,10 @@ int runHydrostaticRejectionTests() {
         input.layers.front().liquidMassFractions = {{thermodynamics::ironComponent, 1.01}};
     });
     auto unsupported = thermalInput(Profile::layered, 2);
-    unsupported.layers.back().temperatureKelvin = 7000;
+    unsupported.layers.back().temperatureKelvin = 25000;
     checkMaterialFailure(failures, unsupported, thermodynamics::ThermodynamicFailure::unsupportedState, 0.5, 1,
-                         "Outer mixture at 7000 K outside S04 after valid inner Fe");
-    checkAmbiguity(failures);
-    checkBranchSelection(failures);
+                         "Outer mixture at 25000 K outside S04 after valid inner Fe");
+    checkMeltingBandConvergence(failures);
     checkFailedIteration(failures);
     return failures;
 }

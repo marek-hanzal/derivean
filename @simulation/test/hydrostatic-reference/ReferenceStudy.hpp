@@ -2,6 +2,7 @@
 #include "SimulationTestSupport.hpp"
 #include "hydrostatic-reference/ThermalReference.hpp"
 #include <algorithm>
+#include <limits>
 
 namespace derivean::simulation::test::hydrostaticReference {
 inline ShootingResult studyReference(int& failures, Profile profile) {
@@ -17,9 +18,10 @@ inline ShootingResult studyReference(int& failures, Profile profile) {
             std::printf("%s %.13g %s | changes 256/512 %.6g, 512/1024 %.6g %s\n", description.c_str(), third, unit,
                         earlier, later, unit);
         }
-        // Expect roughly eightfold improvement for a smooth third-order solution.
+        // Expect roughly eightfold improvement for a smooth third-order solution, down to binary64 roundoff.
+        const double roundoffFloor = 64.0 * std::numeric_limits<double>::epsilon() * std::max(1.0, std::abs(third));
         requireSimulationNear(failures, description.c_str(), second, third,
-                              std::min(earlier / 4, std::abs(third) * 1.e-9), unit);
+                              std::max(roundoffFloor, std::min(earlier / 4, std::abs(third) * 1.e-9)), unit);
     };
     compare("R", coarse.surface.reducedRadiusMeters, medium.surface.reducedRadiusMeters,
             fine.surface.reducedRadiusMeters, "m");

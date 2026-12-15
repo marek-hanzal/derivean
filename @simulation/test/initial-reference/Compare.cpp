@@ -3,7 +3,6 @@
 #include "hydrostatic/fn/Radial.hpp"
 #include "initial-planet/ControlInputs.hpp"
 #include "initial-reference/Point.hpp"
-#include "isentropic/fn/Isentropic.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
 #include "thermodynamics/fn/Mixture.hpp"

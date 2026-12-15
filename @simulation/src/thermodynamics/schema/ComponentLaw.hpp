@@ -1,6 +1,7 @@
 #pragma once
 #include "thermodynamics/schema/ComponentEquilibrium.hpp"
 #include "thermodynamics/schema/EvaluationPurpose.hpp"
+#include "thermodynamics/schema/MaterialEquationOfState.hpp"
 #include "thermodynamics/schema/TemperatureRange.hpp"
 #include "thermodynamics/schema/ThermodynamicError.hpp"
 #include <cstdint>
@@ -18,7 +19,8 @@ struct ComponentLaw {
     std::expected<ComponentEquilibrium, ThermodynamicError> (*evaluate)(double pressurePascals,
                                                                         double temperatureKelvin,
                                                                         EvaluationPurpose purpose);
-    // A pressure where two solid limits meet the melting branch at one temperature.
+    // Retained for schema compatibility; smooth melting bands have no solidus triple intersection.
     std::optional<double> solidusIntersectionPascals{};
+    MaterialEquationOfState equationOfState{};
 };
 } // namespace derivean::simulation::thermodynamics

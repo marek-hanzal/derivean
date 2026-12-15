@@ -1,6 +1,5 @@
 #include "hydrostatic-material/fn/Material.hpp"
 #include "hydrostatic-material/fn/TransitionPressure.hpp"
-#include "isentropic/fn/Isentropic.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "matter/fn/MaterialTotals.hpp"

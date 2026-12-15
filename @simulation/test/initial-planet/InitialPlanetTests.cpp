@@ -6,6 +6,7 @@
 #include "thermodynamics/constant/ComponentKeys.hpp"
 #include <algorithm>
 #include <chrono>
+#include <numbers>
 
 namespace derivean::simulation::test {
 namespace initialControls {
@@ -172,8 +173,8 @@ void compareVariants(int& failures, std::size_t count) {
                 (description + " | expected expansion, lower pressure, more internal energy and more melt").c_str());
         } else if (changed == composition) {
             requireSimulationCondition(
-                failures, volume < 0 && radius < 0 && pressure > 0 && energy > 0,
-                (description + " | expected contraction, higher pressure and more internal energy on the S04 reference")
+                failures, volume < 0 && radius < 0 && pressure > 0 && energy < 0,
+                (description + " | expected contraction, higher pressure and lower internal energy with more Fe")
                     .c_str());
         } else {
             requireSimulationCondition(
@@ -191,15 +192,14 @@ void compareVariants(int& failures, std::size_t count) {
 int runInitialPlanetTests() {
     using namespace initialControls;
     int failures = 0;
-    const auto [reference, composition, warmer, lighter] = variants(original);
+    auto superMassive = original;
+    superMassive.massKilograms *= 15.0;
     for (const auto count : {shellCount, 2 * shellCount, 4 * shellCount}) {
-        for (const auto& parameters : {reference, composition, warmer}) {
-            checkRejectedInterior(failures, parameters, count, false);
-        }
+        checkRejectedInterior(failures, superMassive, count, false);
         compareVariants(failures, count);
     }
-    // The 0.90 Earth mass, 31/69 coverage regression reaches the pressure limit only on refinement.
-    checkRejectedInterior(failures, variants(lighter)[1], 4 * shellCount, true);
+    // Full 1.0 Earth mass now converges cleanly within the 1,000 GPa universal EOS.
+    measure(failures, original, shellCount);
     return failures;
 }
 } // namespace derivean::simulation::test

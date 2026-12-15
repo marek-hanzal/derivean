@@ -20,10 +20,11 @@ namespace {
 using seededPlanet::Store;
 using simulation::initialMixing::Settings;
 
-auto initialize(Store& store, WorkQueue& workers, std::size_t shellCount, Settings settings) {
+auto initialize(Store& store, WorkQueue& workers, std::size_t shellCount, Settings settings,
+                simulation::initialPlanet::Parameters parameters = {}) {
     const auto base = store.read();
     seededStudy::ObservedQueue observed{{workers, CompletionOrder::unrestricted}, store, base};
-    auto result = seededPlanet::initializePlanet(store, base, observed, 1, {}, shellCount, 0, 0,
+    auto result = seededPlanet::initializePlanet(store, base, observed, 1, parameters, shellCount, 0, 0,
                                                  simulation::hydrostatic::coarseForceResidualLimit(0), settings);
     if (!result && !result.error().reason.contains("After exchange.")) {
         throw std::runtime_error(result.error().reason);
@@ -48,8 +49,8 @@ void checkMixture(const world::MaterialFields& fields, double initialFraction) {
 
 // Repeat the exchange outside the engine graph. Serial recovery locates the first
 // unsupported point independently of worker delivery and the geometry of the previous release.
-std::string rejectionLocation(std::size_t shells, Settings settings) {
-    auto equilibrium = simulation::initialEquilibrium::solve({}, shells, 0, 0);
+std::string rejectionLocation(std::size_t shells, Settings settings, simulation::initialPlanet::Parameters parameters) {
+    auto equilibrium = simulation::initialEquilibrium::solve(parameters, shells, 0, 0);
     if (!equilibrium) {
         throw std::runtime_error(equilibrium.error());
     }
@@ -71,7 +72,7 @@ std::string rejectionLocation(std::size_t shells, Settings settings) {
     }
     const auto recovered = simulation::hydrostatic::recoverMaterialStates(**candidate);
     require(!recovered && recovered.error().point &&
-                recovered.error().materialError.reason.contains("No occupied solution"),
+                recovered.error().materialError.reason.contains("exceeds maximum supported pressure"),
             "S08 rollback control did not reach an unsupported occupied point after exchange");
     const auto point = *recovered.error().point;
     const auto& input = points.at(point);
@@ -89,16 +90,18 @@ void checkRollback(Store& store, WorkQueue& workers) {
             "S08 rollback needs an evolved Day Time sample");
     constexpr std::size_t shells = 3;
     constexpr Settings settings{8, 1, 3'000'000};
-    const auto rejected = initialize(store, workers, shells, settings);
+    auto compressed = simulation::initialPlanet::Parameters{};
+    compressed.massKilograms *= 9.0;
+    const auto rejected = initialize(store, workers, shells, settings, compressed);
     const auto current = store.read();
     require(!rejected, "S08 published an inadmissible exchange");
     require(current == before && current->time == time, "failed S08 replacement changed the live sample or clock");
     compareMatter(*current->matter->fields, fields);
     const auto& reason = rejected.error().reason;
-    const auto location = rejectionLocation(shells, settings);
+    const auto location = rejectionLocation(shells, settings, compressed);
     require(reason.contains(location) && reason.contains("component 2 ") && reason.contains("component 3 ") &&
-                reason.contains("No occupied solution") && reason.contains(" m³") && reason.contains(" kg") &&
-                reason.contains(" J") && reason.contains(" Pa"),
+                reason.contains("exceeds maximum supported pressure") && reason.contains(" m^3") &&
+                reason.contains(" kg") && reason.contains(" J") && reason.contains(" Pa"),
             std::format("Expected S04 rejection at {}, got {}", location, reason));
     std::printf("S08 rollback | retained revision %llu in Day Time | %s\n",
                 static_cast<unsigned long long>(fields.revision), reason.c_str());

@@ -1,6 +1,7 @@
 #pragma once
 #include "matter/schema/MaterialPointInput.hpp"
 #include "spatial-thermal/fn/ReadThermalVolume.hpp"
+#include "thermodynamics/fn/ComponentLaws.hpp"
 #include "thermodynamics/fn/Mixture.hpp"
 #include <array>
 #include <cmath>
@@ -9,12 +10,9 @@
 #include <utility>
 
 namespace derivean::simulation::test::spatialThermalControl {
-using thermodynamics::ComponentEquilibrium;
 using thermodynamics::ComponentLaw;
 using thermodynamics::EvaluationPurpose;
-using thermodynamics::PhaseProperties;
-using thermodynamics::TemperatureRange;
-using thermodynamics::ThermodynamicError;
+using thermodynamics::MaterialEquationOfState;
 using thermodynamics::ThermodynamicState;
 
 constexpr std::uint32_t firstComponent = 31;
@@ -22,39 +20,52 @@ constexpr std::uint32_t secondComponent = 59;
 constexpr world::SpatialLayout layout{{{-10, -10, -10}, {10, 10, 10}}, 5, 1024};
 constexpr world::SpaceBox wholeBox{{-6, -1, -1}, {6, 2, 3}};
 
-template <bool second> constexpr ComponentLaw law() {
-    // Synthetic compressible branches defined in docs/spatial-thermal.md.
-    return {second ? secondComponent : firstComponent,
-            1e6,
-            4e6,
-            -4e6,
-            [](double, EvaluationPurpose) -> std::expected<TemperatureRange, ThermodynamicError> {
-                return TemperatureRange{1000, 3000, {second ? 2300.0 : 1800.0}};
-            },
-            [](double pressure, double temperature,
-               EvaluationPurpose) -> std::expected<ComponentEquilibrium, ThermodynamicError> {
-                constexpr double meltingKelvin = second ? 2300 : 1800;
-                constexpr double latentJoulesPerKilogram = second ? 500000 : 400000;
-                constexpr double heatCapacity = second ? 2000 : 1000;
-                const double pressureOffset = pressure / 1e6 - 2;
-                const double volume = (second ? 4 : 6) - pressureOffset;
-                const double energy =
-                    1e6 * pressureOffset * (2 + 0.5 * pressureOffset) + heatCapacity * (temperature - 1800);
-                const double entropy = heatCapacity * std::log(temperature / 1800);
-                const PhaseProperties solid{0, volume, 0, energy, entropy};
-                const PhaseProperties liquid{1, 0, volume, energy + latentJoulesPerKilogram,
-                                             entropy + latentJoulesPerKilogram / meltingKelvin};
-                if (temperature == meltingKelvin) {
-                    return ComponentEquilibrium{solid, liquid};
-                }
-                return ComponentEquilibrium{temperature < meltingKelvin ? solid : liquid};
-            }};
-}
+// Synthetic compressible control laws with pressure-independent melting bands for exact spatial clipping checks.
+inline constexpr MaterialEquationOfState firstEquation{
+    .component = firstComponent,
+    .solidus = {.referenceTemperatureKelvin = 1750.0, .pressureScalePascals = 0.0, .exponent = 0.0},
+    .liquidus = std::nullopt,
+    .meltingBandKelvin = 100.0,
+    .specificHeatCapacityJoulesPerKilogramKelvin = 1000.0,
+    .latentHeatOfFusionJoulesPerKilogram = 400000.0,
+    .referenceDensityKilogramsPerCubicMeter = 0.125,
+    .referenceBulkModulusPascals = 10.0e6,
+    .bulkModulusPressureDerivative = 0.0,
+    .thermalExpansionCoefficientPerKelvin = 0.0,
+    .meltingExpansionFraction = 0.0,
+    .referenceTemperatureKelvin = 300.0,
+    .maximumPressurePascals = 20.0e6,
+    .maximumTemperatureKelvin = 3000.0,
+};
 
-constexpr std::array laws{law<false>(), law<true>()};
+inline constexpr MaterialEquationOfState secondEquation{
+    .component = secondComponent,
+    .solidus = {.referenceTemperatureKelvin = 2250.0, .pressureScalePascals = 0.0, .exponent = 0.0},
+    .liquidus = std::nullopt,
+    .meltingBandKelvin = 100.0,
+    .specificHeatCapacityJoulesPerKilogramKelvin = 2000.0,
+    .latentHeatOfFusionJoulesPerKilogram = 500000.0,
+    .referenceDensityKilogramsPerCubicMeter = 0.25,
+    .referenceBulkModulusPascals = 10.0e6,
+    .bulkModulusPressureDerivative = 0.0,
+    .thermalExpansionCoefficientPerKelvin = 0.0,
+    .meltingExpansionFraction = 0.0,
+    .referenceTemperatureKelvin = 300.0,
+    .maximumPressurePascals = 20.0e6,
+    .maximumTemperatureKelvin = 3000.0,
+};
+
+inline constexpr std::array laws{thermodynamics::makeMaterialComponentLaw<firstEquation>(),
+                                 thermodynamics::makeMaterialComponentLaw<secondEquation>()};
 
 constexpr world::MaterialVolume tetrahedron(double endMeters) {
     return {{{{0, 0, 0}, {endMeters, 0, 0}, {0, 2, 0}, {0, 0, 3}}}};
+}
+
+inline double exactControlPressurePascals(double massFirst, double massSecond, double volumeCubicMeters) {
+    const double uncompressedVolume = massFirst / firstEquation.referenceDensityKilogramsPerCubicMeter +
+                                      massSecond / secondEquation.referenceDensityKilogramsPerCubicMeter;
+    return firstEquation.referenceBulkModulusPascals * std::log(uncompressedVolume / volumeCubicMeters);
 }
 
 inline ThermodynamicState recover(const world::MaterialPointInput& point) {

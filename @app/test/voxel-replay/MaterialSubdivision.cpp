@@ -85,11 +85,10 @@ void checkPartiallyMoltenMixture() {
     const std::array halfMass{world::ComponentMass{ironComponent, 0.15},
                               world::ComponentMass{forsteriteComponent, 0.35}};
     const auto range = laws.back().temperatureRange(pressurePascals, EvaluationPurpose::occupiedVolume);
-    require(range && range->transitionTemperaturesKelvin.size() == 1,
-            "missing forsterite melting transition at 10 GPa");
-    const std::array phase{LiquidMassFraction{forsteriteComponent, 0.5}};
-    const auto hot = evaluateAtPressureAndTemperature(
-        fullMass, laws, pressurePascals, range->transitionTemperaturesKelvin.front(), PhaseConstraints{phase});
+    require(range && range->transitionTemperaturesKelvin.size() == 2, "missing forsterite melting band at 10 GPa");
+    const double midpointKelvin =
+        0.5 * (range->transitionTemperaturesKelvin.front() + range->transitionTemperaturesKelvin.back());
+    const auto hot = evaluateAtPressureAndTemperature(fullMass, laws, pressurePascals, midpointKelvin);
     const auto cool = evaluateAtPressureAndTemperature(fullMass, laws, pressurePascals, 1500);
     require(hot.has_value() && cool.has_value(), "cannot prepare the 30/70 S04 mixture control");
     const double halfVolume = hot->volumeCubicMeters / 2;

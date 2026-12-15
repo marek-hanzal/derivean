@@ -1,0 +1,33 @@
+#pragma once
+#include "matter/schema/ComponentMass.hpp"
+#include "thermodynamics/schema/BoundComposition.hpp"
+#include "thermodynamics/schema/ComponentLaw.hpp"
+#include "thermodynamics/schema/EvaluationPurpose.hpp"
+#include "thermodynamics/schema/ThermodynamicError.hpp"
+#include "thermodynamics/schema/ThermodynamicState.hpp"
+#include <expected>
+#include <span>
+#include <vector>
+
+namespace derivean::simulation::thermodynamics {
+[[nodiscard]] std::span<const BoundComponent> activeComponents(const BoundComposition& composition);
+
+[[nodiscard]] std::expected<BoundComposition, ThermodynamicError> bindComposition(
+    std::span<const world::ComponentMass> components, std::span<const ComponentLaw> laws);
+
+[[nodiscard]] std::vector<std::uint32_t> pressureLimitingComponents(const BoundComposition& composition,
+                                                                    double pressurePascals);
+
+[[nodiscard]] std::vector<std::uint32_t> temperatureLimitingComponents(const BoundComposition& composition,
+                                                                       double temperatureKelvin);
+
+[[nodiscard]] double solveTemperatureForInternalEnergy(const BoundComposition& composition, double pressurePascals,
+                                                       double internalEnergyJoules);
+
+[[nodiscard]] std::pair<double, double> evaluateVolumeAndTemperatureAtPressure(const BoundComposition& composition,
+                                                                               double pressurePascals,
+                                                                               double internalEnergyJoules);
+
+[[nodiscard]] std::expected<ThermodynamicState, ThermodynamicError> buildThermodynamicState(
+    const BoundComposition& composition, double pressurePascals, double temperatureKelvin, EvaluationPurpose purpose);
+} // namespace derivean::simulation::thermodynamics

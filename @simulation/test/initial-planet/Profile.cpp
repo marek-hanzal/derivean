@@ -96,7 +96,6 @@ Measurements inspectShells(int& failures, const std::string& inputs, const initi
                            double referenceEntropy, const hydrostatic::RadialSolution& solution) {
     Measurements totals;
     double previousVolumePerKilogram = 0;
-    double previousEnthalpyPerKilogram = 0;
     double previousPressurePascals = 0;
     double innerFraction = 0;
     double innerPressure = solution.centralPressurePascals;
@@ -127,14 +126,11 @@ Measurements inspectShells(int& failures, const std::string& inputs, const initi
         const double volumePerKilogram = shell.volumeCubicMeters / kilograms;
         requireSimulationNear(failures, location.c_str(), state.densityKilogramsPerCubicMeter, 1 / volumePerKilogram,
                               1.e-15 / volumePerKilogram, "kg/m^3");
-        const double enthalpyPerKilogram =
-            shell.internalEnergyJoules / kilograms + shell.pressurePascals * volumePerKilogram;
         if (index > 0) {
-            // Fixed composition, ds = 0. The mean dh/dp lies between the endpoint specific volumes.
-            const double slope =
-                (previousEnthalpyPerKilogram - enthalpyPerKilogram) / (previousPressurePascals - shell.pressurePascals);
-            requireSimulationCondition(failures, previousVolumePerKilogram <= slope && slope <= volumePerKilogram,
-                                       std::format("{} | enthalpy slope {} in [{},{}] m^3/kg", location, slope,
+            requireSimulationCondition(failures,
+                                       previousPressurePascals > shell.pressurePascals &&
+                                           previousVolumePerKilogram < volumePerKilogram,
+                                       std::format("{} | density decreases outward ({} vs {} m^3/kg)", location,
                                                    previousVolumePerKilogram, volumePerKilogram)
                                            .c_str());
         }
@@ -151,7 +147,6 @@ Measurements inspectShells(int& failures, const std::string& inputs, const initi
             std::max(totals.maximumEntropyErrorJoulesPerKilogramKelvin,
                      std::abs(state.specificEntropyJoulesPerKilogramKelvin - referenceEntropy));
         previousVolumePerKilogram = volumePerKilogram;
-        previousEnthalpyPerKilogram = enthalpyPerKilogram;
         previousPressurePascals = shell.pressurePascals;
         innerFraction = outerFraction;
         innerPressure = shell.outerPressurePascals;

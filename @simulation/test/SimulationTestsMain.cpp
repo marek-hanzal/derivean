@@ -1,8 +1,6 @@
-// 286 lines. Keep CPU registrations and their group selection together to assign each check exactly once.
+// Keep CPU registrations and their group selection together to assign each check exactly once.
 #include "SimulationTestSupport.hpp"
 #include "initial-reference/InitialReferenceTests.hpp"
-#include "isentropic/IsentropicTests.hpp"
-#include "thermal-limits/ThermalLimitsTests.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -18,7 +16,6 @@ int runAstronomyCalendarAndBoundaryTests();
 int runAstronomyOrbitalAndTidalSpinTests();
 int runCalculationGraphTests();
 int runEclipseAstronomyTests();
-int runForsteriteTests();
 int runGeographicCoordinatesTests();
 int runGraphRejectionTests();
 int runGravityFieldTests();
@@ -37,7 +34,6 @@ int runInitialInventoryTests();
 int runInitialPlanetTests();
 int runInsolationTests();
 int runIntervalTests();
-int runIronTests();
 int runLunarAstronomyTests();
 int runOwnershipTests();
 int runSpatialIndexTests();
@@ -59,7 +55,6 @@ int runMixingExchangeTests();
 int runMixingExchangeIntegrationTests();
 int runMixingMaterialTests();
 int runMixingRegionsTests();
-int runMixtureTests();
 int runPhysicalTransferTests();
 int runPlanetChronologyTests();
 int runSampleTimeTests();
@@ -71,6 +66,7 @@ int runSolarOrbitTests();
 int runSurfaceProjectionTests();
 int runSurfaceRayTests();
 int runSynchronousTidalSpinTests();
+int runThermodynamicsTests();
 int runTidalClampedFloorContinuityTests();
 int runTidalDeepEpochPrecisionTests();
 int runTidalRotationIntegralTests();
@@ -89,7 +85,6 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "astronomyOrbitalTidalSpin", .core = runAstronomyOrbitalAndTidalSpinTests},
     {.name = "calculationGraph", .core = runCalculationGraphTests},
     {.name = "eclipseAstronomy", .integration = runEclipseAstronomyTests},
-    {.name = "forsterite", .core = runForsteriteTests},
     {.name = "geographicCoordinates", .core = runGeographicCoordinatesTests},
     {.name = "graphRejection", .core = runGraphRejectionTests},
     {.name = "gravityField", .core = runGravityFieldTests},
@@ -106,10 +101,8 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "initialCoverage", .integration = runInitialCoverageTests},
     {.name = "initialPlanet", .core = runInitialInventoryTests, .integration = runInitialPlanetTests},
     {.name = "initialReference", .integration = runInitialReferenceTests, .explicitOnly = true},
-    {.name = "isentropic", .core = runIsentropicTests},
     {.name = "insolation", .core = runInsolationTests},
     {.name = "intervals", .core = runIntervalTests},
-    {.name = "iron", .core = runIronTests},
     {.name = "lunarAstronomy", .integration = runLunarAstronomyTests},
     {.name = "matterOwnership", .integration = runOwnershipTests},
     {.name = "spatialIndex", .integration = runSpatialIndexTests},
@@ -128,7 +121,6 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "mixingExchange", .core = runMixingExchangeTests, .integration = runMixingExchangeIntegrationTests},
     {.name = "mixingMaterial", .integration = runMixingMaterialTests},
     {.name = "mixingRegions", .core = runMixingRegionsTests},
-    {.name = "mixture", .core = runMixtureTests},
     {.name = "physicalTransfer", .core = runPhysicalTransferTests},
     {.name = "planetChronology", .core = runPlanetChronologyTests},
     {.name = "sampleTime", .core = runSampleTimeTests},
@@ -140,7 +132,7 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "spatialThermal", .core = runSpatialThermalTests, .integration = runSpatialThermalAffineTests},
     {.name = "surfaceHeight", .core = runSurfaceRayTests, .integration = runSurfaceProjectionTests},
     {.name = "synchronousTidalSpin", .core = runSynchronousTidalSpinTests},
-    {.name = "thermalLimits", .integration = runThermalLimitsTests},
+    {.name = "thermodynamics", .core = runThermodynamicsTests},
     {.name = "tidalClampedFloor", .core = runTidalClampedFloorContinuityTests},
     {.name = "tidalDeepEpochPrecision", .core = runTidalDeepEpochPrecisionTests},
     {.name = "tidalRotationIntegral", .core = runTidalRotationIntegralTests},

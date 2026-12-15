@@ -15,4 +15,8 @@ namespace derivean::simulation::thermodynamics {
 [[nodiscard]] std::expected<ThermodynamicState, ThermodynamicError> recoverFromVolumeAndEnergy(
     std::span<const world::ComponentMass> components, std::span<const ComponentLaw> laws, double volumeCubicMeters,
     double internalEnergyJoules);
+
+[[nodiscard]] std::expected<ThermodynamicState, ThermodynamicError> evaluateAtPressureAndEntropy(
+    std::span<const world::ComponentMass> components, std::span<const ComponentLaw> laws, double pressurePascals,
+    double specificEntropyJoulesPerKilogramKelvin);
 } // namespace derivean::simulation::thermodynamics
