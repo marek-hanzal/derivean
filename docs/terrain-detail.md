@@ -62,22 +62,27 @@ and tile slabs by the [one-way native face error](voxel-grid.md) of `sqrt(3) s`.
 Sweep each convex patch independently through 4 m XYZ slabs. Empty space between
 independent surfaces contributes no requests.
 
-For each tile let `c` be its centre relative to the eye, `w` the unit forward vector,
-`d = dot(c,w)`, `a = 2 m` and `m = d - a (|w.x| + |w.y| + |w.z|)`. Keep tiles
-straddling the eye plane. For positive `m`, each world axis `eᵢ` has the upper bound
+For a point `p` relative to the eye, forward vector `w`, depth `z = dot(p,w)`
+and world axis `eᵢ`, define `Nᵢ(p) = length(z eᵢ − wᵢ p)`. The projection derivative
+along that axis has magnitude `f Nᵢ(p) / z²`. A full edge of length `s` is subpixel
+if `s f Nᵢ(p) < z²` everywhere along it. This also covers a clipped portion.
 
-```text
-edgePixels ≤ s f (length(d eᵢ − wᵢ c) + sqrt(2) a) / m²
-```
+For a 4 m tile with centre `c`, let `d = dot(c,w)`, `a = 2 m` and
+`m = d − a (|w.x| + |w.y| + |w.z|)`. Keep tiles with `m ≤ 0` or a centre derivative
+that reaches the threshold. On a transverse displacement `u` the squared numerator
+is `wᵢ² |u|² + dot(w,u)² ≤ |u|²`. The numerator ignores displacement along axis
+`i`. The common minimum depth `m` thus permits immediate rejection when
+`s f (maxᵢ Nᵢ(c) + sqrt(2) a) < m²`.
 
-Subtracting the endpoint projections gives the displayed numerator at the first
-endpoint and the product of the two depths in the denominator. The numerator map
-annihilates axis `i`. Its squared norm on a transverse displacement `u` is
-`wᵢ² |u|² + dot(w,u)² ≤ |u|²`. A transverse square therefore adds at most
-`sqrt(2) a`, and both depths are at least `m`. Drop a tile only when all three bounds
-are below one pixel. This bounds edge resolution. It gives no guarantee of subpixel
-brightness or silhouette change at a material transition. Thin matter can fall below
-the [majority rule](voxel-grid.md). Distant coverage always retains the physical surface.
+For remaining tiles, use all eight corners. Each numerator is a norm of a linear
+map, hence convex. The affine tangent `d (2 z − d)` lies below `z²` by `(z − d)²`.
+When `s f maxᵢ Nᵢ(p) < d (2 z − d)` at every corner, convex interpolation proves
+the inequality everywhere inside the box. Keep equality. The scale includes a
+relative guard of 10⁻⁸ for the 10⁻¹⁰ basis tolerance and arithmetic at planetary
+origins. All clipping planes retain the full voxel diagonal padding. The bound
+addresses edge length. Brightness and silhouette can still change at material
+transitions. Thin matter can fall below the [majority rule](voxel-grid.md).
+Distant coverage always retains the physical surface.
 
 The separate local window uses a 1 px entry and 0.75 px exit threshold on the broad
 bound, with a quarter-region dead band for movement. Its 27 regions follow the closest
@@ -111,6 +116,37 @@ the actual S01 intersection and the S09b half-volume tie rule. Compare adjacent 
 to recover the exposed face mask. All material weights then have one owner and may
 share a normalized unit weight for texture selection. General tiles copy the actual
 S09b exposure records, including contacts and mixtures.
+
+Each cell keeps a separate witness of positive occupied volume. S09b may borrow
+an exposure from an adjacent discarded cell. That exposure alone cannot establish
+a hit in the occupied cell. A unique owner uses its ordinal plus one. For a mixture,
+[local connectivity](../@engine/src/voxel-grid/fn/ConnectedVolumePoints.cpp)
+requires a chain of positive shared face areas clipped to this cell. A high bit
+selects a list of the connected ordinals, in ascending order. Zero indicates no
+proof. A list never adds another material to the cell.
+
+## Page admission
+
+[Admission](../@engine/src/terrain-stream/fn/AddSurface.cpp) prices each 2 × 2 × 2
+group of tiles using the [shared layout](../@engine/src/terrain-surface/fn/SurfacePage.hpp).
+A single exposure with identical ownership needs one slot. Otherwise reserve one per
+exposed cell. Each slot needs nine floats. Each exceptional list adds its count and
+one float per point. A page of up to 1,024 channels uses one 256-texel RGBA32F row.
+Larger pages use whole 512-texel rows, at most 2,048. Through 2,048 slots one word
+per face holds three 6-bit coordinates, a 3-bit direction and an 11-bit slot.
+A 2,049th slot reprices **every** face on the page at 16 bytes. The entire change,
+including any displaced neighbours, must fit before the worker commits it.
+
+Each sweep considers at most 16,384 distinct tiles, including empty results.
+One admitted set has 96 MiB of tile objects and vector capacities, 48 MiB of
+instances and 68 MiB for instances plus atlases before native overlap removal.
+An exhausted bound sets `budgetExceeded` and preserves exterior coverage.
+The temporary worker map holds at most one node per tile, with at most one
+additional record per affected page during eviction. A publication copies only
+handles and totals, then orders handles by their global addresses. When accounting
+for concurrent sets, count shared geometry once, along with each distinct wrapper.
+These limits exclude native windows, frame attachments and allocator overhead.
+The [renderer](voxel-render.md) owns device lifetime and the full residency check.
 
 ## CPU verification
 
@@ -156,29 +192,46 @@ horizon at row 453.505293047 in both queries, within two 32-step bisection inter
 This horizon belongs to the actual faceted seed. It depends on the selected world grid.
 
 The approach crosses 22 heights from 1.5 to 8,192 m at pitches 0, −0.55 and −π/2,
-with two magnifications and four drawables. None of the 528 views exceeded the distinct
-selection limit. On the default window 26/132 views exceeded 4,096 requested tiles.
-On the fullscreen drawable 38/132 did. At 448 m looking down in fullscreen, the corrected
-selection requested zero tiles at 1× and 7,238 at 2×. Its 1× peak was 12,163 tiles at
-224 m. Both default entry views requested four tiles.
+with two magnifications and four drawables. None of the 528 views exceeded selection
+or page limits. In the window 26/132 views exceeded 4,096 requested tiles. On the
+fullscreen drawable 37/132 did. At 448 m looking down in fullscreen, selection
+requested zero tiles at 1× and 6,207 at 2×. The 1× peak was 11,528 at 224 m.
 
 | Horizontal at 1.5 m | Window 2880 × 1800 | Fullscreen 3456 × 2168 |
 | --- | ---: | ---: |
 | Frustum corner bound only, tile count | 9,136 | 13,079 |
-| Per-axis bound, tile count | 4,989 | 7,057 |
-| Native faces before | 8,547,844 | 12,206,663 |
-| Native faces after | 4,661,543 | 6,583,674 |
-| Display tile bytes after | 34,118,416 | 48,185,256 |
-| At 16 bytes per instance after | 74,584,688 | 105,338,784 |
-| First excluded tile after a 3,145,728-face prefix | 3,372nd | 3,373rd |
-| Largest full camera-facing S09b edge in that tile | 0.972024 px | 1.165760 px |
+| Per-axis bound with a common minimum depth | 4,989 | 7,057 |
+| After the corner test, requested and admitted | 4,774 | 6,792 |
+| Native faces before the corner test | 4,661,543 | 6,583,674 |
+| Native faces after | 4,466,185 | 6,340,561 |
+| Display tile bytes after | 32,978,972 | 46,835,004 |
+| Face and atlas bytes before native overlap removal | 22,493,220 | 31,862,596 |
 
-In fullscreen the first excluded lower corner was (−37929856, −14209728, −28868000)
-in global voxel indices. These edge lengths precede occlusion. The prefix control
-illustrates a possible loss of resolvable edges under a separate admission limit.
-The table counts all requests before stream admission, native overlap removal and
-page reuse. Tile bytes sum object sizes and vector capacities. Instance bytes exclude
-textures. These are workload sizes, independent of device submissions or process peaks.
+The [admission control](../@engine/test/terrain-detail/CheckSurfaceAdmission.cpp)
+visits rightward offsets 0, 0.03125, 0.0625 and 0.125 m and returns twice.
+The following CPU counts are visible pixel centres on previously omitted tiles
+at each return. They use actual S09b masks and the selected exterior. Colour,
+GPU time and driver allocations require separate measurements.
+
+| View | Height | Pitch | Zoom | Tiles admitted / requested | Visible pixels |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 2880 × 1800 inclined control | 145 m along ray | π/4 | 1× | 6,745 / 6,745 | 2,359 |
+| 3456 × 2168 inclined control | 145 m along ray | π/4 | 1× | 6,745 / 6,745 | 3,382 |
+| 3456 × 2168 | 216 m | −1.4 | 1× | 12,692 / 12,692 | 12 |
+| 3456 × 2168 | 56 m | −0.4 | 2× | 12,718 / 12,718 | 144 |
+| 3456 × 2234 | 224 m | −1.4 | 1× | 12,728 / 12,728 | 878 |
+| 3456 × 2234 | 56 m | −0.4 | 2× | 13,107 / 13,107 | 150 |
+
+On the four seeded paths the old common-depth test and 512-wide atlas left
+3,033 requests outside admission. Of those, 2,799 now fit and 234 are subpixel.
+An independent endpoint projection checked all 2,601 tiles retired by the new
+bound. For each of the 3 × 33² axial grid lines, the numerator stays constant,
+so the nearest edge has the smallest product of endpoint depths. The largest
+projected length was 0.999909268 px. The 216 m witness touches the left edge
+of the viewport and has a 1.379730 px edge. At 56 m in fullscreen the first
+omission measured 0.995699 px. The following tile measured 1.033622 px and
+is the control. Peak admitted storage over the six returns was 90,213,052 B
+for tiles and 61,228,516 B for pages.
 
 In the initial CPU pass, preparing the 80 exterior triangles in 32 regions took
 0.722 ms cold and 0.00013 ms for an identical source, retaining 15,552 bytes.
@@ -188,5 +241,5 @@ faces in 0.0157 ms and 12,576 bytes. The 8 km square movement control has 64
 detached 960 × 960 × 10 m blocks at 1 km pitch. Moving 0, 1 or 64 blocks by 100 m
 gave cold times of 0.8020, 0.8217 and 0.8070 ms and incremental times of 0.0103,
 0.0313 and 0.7981 ms. The retained coverage was 117,440 bytes, with 64, 63 and
-zero reused regions respectively. These are medians of 11 calls. The per-axis
-request change leaves the single-tile and coverage builders unchanged.
+zero reused regions respectively. These are medians of 11 calls before the
+addition of the two sparse list vectors.
