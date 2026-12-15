@@ -1,6 +1,7 @@
 #pragma once
 #include "planet-run/fn/AgeYears.hpp"
 #include "planet-run/schema/Configuration.hpp"
+#include "planet-run/service/PlanetRun.hpp"
 #include <RmlUi/Core/ElementDocument.h>
 
 namespace derivean::application::ui {
@@ -12,4 +13,6 @@ namespace derivean::application::ui {
 void openForm(Rml::ElementDocument& document, const engine::planetRun::Configuration& configuration, bool replacing);
 void refreshForm(Rml::ElementDocument& document, bool replacing);
 void chooseResolution(Rml::ElementDocument& document, unsigned refinement);
+void updateRunToButtonState(Rml::ElementDocument& document, const engine::planetRun::Status& status);
+void updateDepthButtonState(Rml::ElementDocument& document);
 } // namespace derivean::application::ui

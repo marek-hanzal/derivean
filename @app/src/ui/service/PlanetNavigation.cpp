@@ -8,8 +8,7 @@ void DiagnosticHud::rotate(double horizontalRadians, double verticalRadians) {
         return;
     }
     if (auto outcome = planet_->rotate(horizontalRadians, verticalRadians); !outcome) {
-        feedback_ = outcome.error();
-        updateFeedback();
+        setFeedback(outcome.error());
     }
 }
 
@@ -18,8 +17,7 @@ void DiagnosticHud::zoom(double factor) {
         return;
     }
     if (auto outcome = planet_->zoom(factor); !outcome) {
-        feedback_ = outcome.error();
-        updateFeedback();
+        setFeedback(outcome.error());
     }
 }
 
@@ -31,12 +29,7 @@ void DiagnosticHud::selectPlace(float horizontal, float vertical) {
     const double scaledY = static_cast<double>(vertical) * static_cast<double>(displayDensityScale_);
     auto outcome = planet_->surfaceFlatMap() ? planet_->teleportSurfacePixel(scaledX, scaledY)
                                              : planet_->pickPixel(scaledX, scaledY);
-    if (!outcome) {
-        feedback_ = outcome.error();
-    } else {
-        feedback_.clear();
-    }
-    updateFeedback();
+    setFeedback(outcome ? std::string{} : outcome.error());
 }
 
 } // namespace derivean::application::ui

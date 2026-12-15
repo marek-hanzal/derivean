@@ -1,11 +1,14 @@
 #include "planet/service/PlanetControl.hpp"
 
+#include <filesystem>
+#include <system_error>
 #include <utility>
 
 namespace derivean::application {
 namespace {
 
 using engine::planetStorage::OperationKind;
+using engine::planetStorage::OperationPhase;
 
 } // namespace
 
@@ -14,6 +17,28 @@ PlanetControl::PlanetControl() : storage_(run_, engine::planetStorage::planetCod
 
 void PlanetControl::prepareStorage(std::expected<PlanetSlotDirectories, std::string> directories) {
     directories_ = std::move(directories);
+    refreshSavedPlanetAvailability();
+}
+
+bool PlanetControl::storageAvailable() const noexcept {
+    return directories_.has_value();
+}
+
+bool PlanetControl::hasSavedPlanet() const noexcept {
+    return hasSavedPlanet_;
+}
+
+void PlanetControl::refreshSavedPlanetAvailability() {
+    hasSavedPlanet_ = false;
+    if (!directories_) {
+        return;
+    }
+    const auto defaultSlot = planetSlot(*directories_, std::nullopt);
+    if (!defaultSlot) {
+        return;
+    }
+    std::error_code errorCode;
+    hasSavedPlanet_ = std::filesystem::is_regular_file(*defaultSlot, errorCode) && !errorCode;
 }
 
 PlanetControl::Result PlanetControl::savePlanet(std::optional<std::string_view> slot) {
@@ -49,6 +74,16 @@ PlanetControl::Result PlanetControl::requestStorage(OperationKind kind, std::opt
 
 std::uint64_t PlanetControl::pumpStorage() {
     storage_.pump();
+    const auto operation = storage_.read().operation;
+    if (operation) {
+        const std::pair currentState{operation->number, operation->phase};
+        if (lastObservedStorageState_ != currentState) {
+            lastObservedStorageState_ = currentState;
+            if (operation->phase != OperationPhase::pending) {
+                refreshSavedPlanetAvailability();
+            }
+        }
+    }
     const std::uint64_t runIdentity = read().runIdentity;
     if (runIdentity != viewRunIdentity_) {
         resetView(runIdentity);

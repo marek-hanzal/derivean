@@ -119,7 +119,7 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
                 redraw = true;
             }
             desktop->pollQuitAfterSave();
-            if (desktop->quitFailureNeedsPresentation()) {
+            if (desktop->quitFailureNeedsPresentation() || desktop->pollNotices()) {
                 redraw = true;
             }
         }
@@ -180,7 +180,11 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
         }
 
         if (window) {
-            SDL_WaitEventTimeout(nullptr, (activeSurfaceMotion || connection || redraw) ? 2 : 16);
+            int waitMilliseconds = (activeSurfaceMotion || connection || redraw) ? 2 : 16;
+            if (desktop) {
+                waitMilliseconds = desktop->noticeWaitTimeoutMilliseconds(waitMilliseconds);
+            }
+            SDL_WaitEventTimeout(nullptr, waitMilliseconds);
         } else {
             SDL_Delay(5);
         }

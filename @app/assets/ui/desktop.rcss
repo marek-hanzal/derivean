@@ -50,20 +50,35 @@ scrollbarvertical sliderbar:hover { background-color: #8addca; }
 #identity { margin-left: 18dp; font-size: 13dp; color: #a4b8c5; }
 #storageNotice {
     flex: 1; min-width: 0; max-width: 44%; max-height: 54dp; overflow-y: auto;
-    padding: 5dp 10dp; text-align: center; word-break: break-word; font-size: 13dp;
+    padding: 5dp 8dp 5dp 10dp; text-align: center; word-break: break-word; font-size: 13dp;
     border: 1dp #334351; border-radius: 5dp; background-color: #111922; color: #dce8f0;
 }
 #actions { flex-shrink: 0; }
 #storageNotice.error { border-color: #ffba83; background-color: #281e19; color: #ffd3b3; }
+#storageNotice.pending { cursor: default; }
+.banner {
+    display: flex; align-items: flex-start; justify-content: space-between; gap: 8dp;
+    cursor: pointer; pointer-events: auto;
+}
+.bannerText { flex: 1; min-width: 0; word-break: break-word; padding-top: 2dp; }
+button.bannerClose {
+    flex-shrink: 0; width: 24dp; height: 24dp; padding: 0; line-height: 22dp;
+    font-size: 15dp; border-radius: 4dp; color: #b7c8d6;
+}
+#storageNotice.error button.bannerClose, #feedback button.bannerClose { color: #ffd3b3; }
 #stage { position: absolute; left: 0; }
-#navigation { position: absolute; top: 16dp; left: 22dp; gap: 6dp; flex-wrap: wrap; max-width: 92%; }
+#navigation {
+    position: absolute; top: 16dp; left: 22dp; gap: 6dp; flex-wrap: wrap; max-width: 92%;
+    pointer-events: none;
+}
+#navigation button { pointer-events: auto; }
 #zoomOut, #zoomIn { padding: 0; width: 32dp; height: 32dp; font-size: 18dp; line-height: 30dp; }
-#waiting { position: absolute; top: 40%; width: 100%; text-align: center; padding: 0 20dp; }
+#waiting { position: absolute; top: 40%; width: 100%; text-align: center; padding: 0 20dp; pointer-events: none; }
 #status { font-size: 26dp; margin: 6dp 0; }
 #legend {
     position: absolute; right: 18dp; bottom: 14dp; padding: 10dp 14dp;
     width: 284dp; max-width: 88%; background-color: #0c1118ed; border-radius: 5dp;
-    font-size: 12dp;
+    font-size: 12dp; pointer-events: none;
 }
 #colors { gap: 0; margin: 6dp 0 4dp; }
 #colors div { flex: 1; height: 6dp; }
@@ -244,4 +259,4 @@ scrollbarvertical sliderbar:hover { background-color: #8addca; }
 #launchStatus { font-size: 28dp; margin-top: 12dp; }
 #launchTip { margin-top: 16dp; padding: 0 16dp; }
 #stage #storageNotice { display: none; }
-#stage #storageNotice.error { display: block; position: absolute; left: 4%; top: 12dp; max-width: 92%; }
+#stage #storageNotice.error { display: flex; position: absolute; left: 4%; top: 12dp; max-width: 92%; }

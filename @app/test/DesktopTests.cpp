@@ -115,12 +115,13 @@ bool verifyDesktop(render::device::GraphicsDevice& graphics) {
     auto* window = graphics.windowHandle();
     const bool ordered = events.initialize(window) && checkEventOrder(window, events);
     const bool controls = checkControls(graphics);
+    const bool interactions = verifyDesktopUiInteractions(graphics);
     const bool depth = checkDepthResize(graphics);
-    std::printf("Resize queue %d, inspector click, key repeat and Escape %d, depth recovery %d\n", ordered, controls,
-                depth);
+    std::printf("Resize queue %d, inspector click, key repeat and Escape %d, UI interactions %d, depth recovery %d\n",
+                ordered, controls, interactions, depth);
     const bool recovered = verifyCaptureRecovery();
     std::printf("Allocation and upload failures, byte-identical capture retry %d\n", recovered);
-    return ordered && controls && depth && recovered;
+    return ordered && controls && interactions && depth && recovered;
 }
 
 } // namespace derivean::application::test

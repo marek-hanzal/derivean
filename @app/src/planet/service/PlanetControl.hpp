@@ -15,6 +15,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace derivean::application {
 
@@ -29,6 +30,9 @@ class PlanetControl final {
     ~PlanetControl();
 
     void prepareStorage(std::expected<PlanetSlotDirectories, std::string> directories = preparePlanetSlotDirectories());
+    [[nodiscard]] bool storageAvailable() const noexcept;
+    [[nodiscard]] bool hasSavedPlanet() const noexcept;
+    void refreshSavedPlanetAvailability();
 
     [[nodiscard]] Status read() const;
     [[nodiscard]] StorageStatus readWithStorage() const;
@@ -152,6 +156,8 @@ class PlanetControl final {
     engine::planetRun::PlanetRun run_;
     engine::planetStorage::PlanetStorage storage_;
     std::expected<PlanetSlotDirectories, std::string> directories_ = std::unexpected("Planet storage unavailable.");
+    bool hasSavedPlanet_ = false;
+    std::optional<std::pair<std::uint64_t, engine::planetStorage::OperationPhase>> lastObservedStorageState_;
     bool storageHeldForQuit_ = false;
 
     engine::planetView::View view_{};

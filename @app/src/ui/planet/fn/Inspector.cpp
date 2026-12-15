@@ -102,6 +102,7 @@ void displayTimeline(Rml::ElementDocument& document, const PlanetFrame& frame) {
     show(document, "enterDayTime", atDeepEnd && paused);
     show(document, "oneSecond", dayTime && paused);
     show(document, "targetControls", available && !dayTime);
+    updateRunToButtonState(document, status);
     label(document, "hint", dayTime ? "Day Time active." : "");
 }
 
@@ -173,6 +174,7 @@ void displayInspector(Rml::ElementDocument& document, const PlanetFrame& frame, 
     show(document, "surfaceControls", interactive);
     show(document, "layerControls", interactive && !inThreeDimensionalSurface);
     show(document, "depthControls", interactive && !inThreeDimensionalSurface && frame.selection.has_value());
+    updateDepthButtonState(document);
     element(document, "globeMode")
         .SetClass("chosen", frame.surface.active ? !frame.surface.flatMap : !frame.view.flatMap);
     element(document, "mapMode").SetClass("chosen", frame.surface.active ? frame.surface.flatMap : frame.view.flatMap);

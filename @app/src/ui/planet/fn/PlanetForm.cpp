@@ -140,4 +140,25 @@ void openForm(Rml::ElementDocument& document, const engine::planetRun::Configura
     refreshForm(document, replacing);
 }
 
+void updateRunToButtonState(Rml::ElementDocument& document, const engine::planetRun::Status& status) {
+    const bool available = status.snapshot != nullptr;
+    const bool paused =
+        status.phase == engine::planetRun::Phase::paused || status.phase == engine::planetRun::Phase::failed;
+    const bool dayTime = available && status.snapshot->sample->time.mode == simulation::time::TimeMode::DayTime;
+    const std::uint64_t currentStep = available ? status.snapshot->sample->time.step : 0U;
+    const std::uint64_t stepCount = status.configuration.stepCount;
+    bool enabled = available && paused && !dayTime && currentStep < stepCount;
+    if (enabled) {
+        const auto target = readWholeNumber(field(document, "destination").GetValue(), "Target step");
+        enabled = target.has_value() && *target > currentStep && *target <= stepCount;
+    }
+    element(document, "runTo").SetClass("inactive", !enabled);
+}
+
+void updateDepthButtonState(Rml::ElementDocument& document) {
+    const auto depthText = field(document, "depth").GetValue();
+    const bool valid = !depthText.empty() && readDepth(depthText).has_value();
+    element(document, "applyDepth").SetClass("inactive", !valid);
+}
+
 } // namespace derivean::application::ui

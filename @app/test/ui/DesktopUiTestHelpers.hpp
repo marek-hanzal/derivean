@@ -1,0 +1,140 @@
+#pragma once
+
+#include "desktop/fn/DrawDesktop.hpp"
+#include "desktop/schema/DesktopScene.hpp"
+#include "frame-capture/service/PresentedFrame.hpp"
+#include "planet/schema/PlanetSlotDirectories.hpp"
+#include "ui/service/DiagnosticHud.hpp"
+
+#include <RmlUi/Core/Element.h>
+#include <RmlUi/Core/ElementDocument.h>
+#include <SDL3/SDL.h>
+#include <chrono>
+#include <filesystem>
+#include <string>
+#include <thread>
+
+namespace derivean::application::test {
+
+struct TemporaryStorageDirectory final {
+    std::filesystem::path rootDirectory;
+    PlanetSlotDirectories directories;
+
+    TemporaryStorageDirectory() {
+        rootDirectory =
+            std::filesystem::temp_directory_path() /
+            ("derivean-ui-test-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        std::filesystem::create_directories(rootDirectory / "mcp-planets");
+        directories = PlanetSlotDirectories{rootDirectory, rootDirectory / "mcp-planets"};
+    }
+
+    ~TemporaryStorageDirectory() {
+        std::error_code errorCode;
+        std::filesystem::remove_all(rootDirectory, errorCode);
+    }
+};
+
+struct ElementBounds {
+    float left = 0.0f;
+    float top = 0.0f;
+    float width = 0.0f;
+    float height = 0.0f;
+};
+
+[[nodiscard]] inline ElementBounds readElementBoundsLogical(ui::DiagnosticHud& desktop, const std::string& identifier) {
+    auto* found = desktop.document()->GetElementById(identifier);
+    if (!found) {
+        return {};
+    }
+    const float density = desktop.displayDensityScale();
+    const auto offset = found->GetAbsoluteOffset(Rml::BoxArea::Border);
+    const auto size = found->GetBox().GetSize(Rml::BoxArea::Border);
+    return {offset.x / density, offset.y / density, size.x / density, size.y / density};
+}
+
+inline void sendMouseMotion(ui::DiagnosticHud& desktop, float horizontal, float vertical) {
+    SDL_Event event{};
+    event.type = SDL_EVENT_MOUSE_MOTION;
+    event.motion.x = horizontal;
+    event.motion.y = vertical;
+    desktop.handleEvent(event);
+}
+
+inline void sendMouseButton(ui::DiagnosticHud& desktop, Uint32 type, Uint8 button, float horizontal, float vertical,
+                            Uint8 clicks = 1U) {
+    SDL_Event event{};
+    event.type = type;
+    event.button.button = button;
+    event.button.x = horizontal;
+    event.button.y = vertical;
+    event.button.clicks = clicks;
+    desktop.handleEvent(event);
+}
+
+inline void sendKeyDown(ui::DiagnosticHud& desktop, SDL_Keycode key, SDL_Keymod modifiers = SDL_KMOD_NONE) {
+    SDL_Event event{};
+    event.type = SDL_EVENT_KEY_DOWN;
+    event.key.key = key;
+    event.key.mod = modifiers;
+    desktop.handleEvent(event);
+}
+
+inline void sendTextInput(ui::DiagnosticHud& desktop, const char* text) {
+    SDL_Event event{};
+    event.type = SDL_EVENT_TEXT_INPUT;
+    event.text.text = text;
+    desktop.handleEvent(event);
+}
+
+inline void replaceFieldText(ui::DiagnosticHud& desktop, const std::string& identifier, const char* text) {
+    auto* input = desktop.document()->GetElementById(identifier);
+    if (!input) {
+        return;
+    }
+    input->Focus();
+    sendKeyDown(desktop, SDLK_A, SDL_KMOD_CTRL);
+    sendKeyDown(desktop, SDLK_BACKSPACE);
+    if (text && *text != '\0') {
+        sendTextInput(desktop, text);
+    }
+}
+
+[[nodiscard]] inline bool waitPlanetReady(PlanetControl& planet) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+    while (std::chrono::steady_clock::now() < deadline) {
+        static_cast<void>(planet.pumpStorage());
+        const auto status = planet.read();
+        if (status.phase == engine::planetRun::Phase::paused && status.snapshot) {
+            return true;
+        }
+        if (status.phase == engine::planetRun::Phase::failed) {
+            return false;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    return false;
+}
+
+[[nodiscard]] inline bool waitStorageFinished(PlanetControl& planet, std::uint64_t operationNumber) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+    while (std::chrono::steady_clock::now() < deadline) {
+        static_cast<void>(planet.pumpStorage());
+        const auto operation = planet.readWithStorage().operation;
+        if (operation && operation->number == operationNumber &&
+            operation->phase != engine::planetStorage::OperationPhase::pending) {
+            return true;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    return false;
+}
+
+[[nodiscard]] inline bool drawTestFrame(render::device::GraphicsDevice& graphics, ui::DiagnosticHud& desktop,
+                                        DesktopScene& scene) {
+    PresentedFrame frame;
+    return drawDesktop(graphics, desktop, &frame, &scene) == DesktopFrameResult::Complete;
+}
+
+[[nodiscard]] bool verifyDisabledStatesAndNotices(render::device::GraphicsDevice& graphicsDevice);
+
+} // namespace derivean::application::test

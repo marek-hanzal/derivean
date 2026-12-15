@@ -28,6 +28,14 @@ constexpr std::array<std::pair<std::string_view, Layer>, 7> layerActions{{
 } // namespace
 
 void DiagnosticHud::activate(const std::string& action) {
+    if (action == "dismissStorageNotice") {
+        dismissBanner("storageNotice");
+        return;
+    }
+    if (action == "dismissFeedback") {
+        dismissBanner("feedback");
+        return;
+    }
     if (action == "quit") {
         requestQuit();
         return;
@@ -53,6 +61,7 @@ void DiagnosticHud::activate(const std::string& action) {
         if (planet_) {
             openForm(*document_, planet_->read().configuration, displayedRun_ != 0U);
         }
+        cancelPointerInteractions(true);
         updateLayout();
         return;
     }
@@ -61,6 +70,7 @@ void DiagnosticHud::activate(const std::string& action) {
             showSetup(false);
         } else {
             customSetup_ = false;
+            cancelPointerInteractions(true);
             updateLayout();
         }
         return;
@@ -95,6 +105,7 @@ void DiagnosticHud::activate(const std::string& action) {
         if (auto started = planet_->play(); !started) {
             label(*document_, "playError", started.error());
         } else {
+            clearTransientNotices();
             showSetup(false);
         }
         return;
@@ -102,15 +113,13 @@ void DiagnosticHud::activate(const std::string& action) {
     if (action == "start") {
         auto config = readForm(*document_);
         if (!config) {
-            feedback_ = config.error();
-            updateFeedback();
+            setFeedback(config.error());
             return;
         }
         if (auto started = planet_->start(*config); !started) {
-            feedback_ = started.error();
-            updateFeedback();
+            setFeedback(started.error());
         } else {
-            feedback_.clear();
+            clearTransientNotices();
             showSetup(false);
         }
         return;
@@ -165,6 +174,7 @@ void DiagnosticHud::activate(const std::string& action) {
         outcome = planet_->setDepth(0.0);
         if (outcome) {
             field(*document_, "depth").SetValue("0");
+            updateDepthButtonState(*document_);
         }
     } else if (action == "center") {
         const auto status = planet_->read();
@@ -179,6 +189,7 @@ void DiagnosticHud::activate(const std::string& action) {
         if (outcome && planet_->view().selection) {
             field(*document_, "depth")
                 .SetValue(std::to_string(static_cast<std::uint64_t>(planet_->view().selection->depthMeters)));
+            updateDepthButtonState(*document_);
         }
     } else if (action == "applyDepth") {
         auto depth = readDepth(field(*document_, "depth").GetValue());
@@ -192,12 +203,7 @@ void DiagnosticHud::activate(const std::string& action) {
         }
     }
 
-    if (!outcome) {
-        feedback_ = outcome.error();
-    } else {
-        feedback_.clear();
-    }
-    updateFeedback();
+    setFeedback(outcome ? std::string{} : outcome.error());
 }
 
 void DiagnosticHud::ProcessEvent(Rml::Event& event) {
@@ -208,6 +214,10 @@ void DiagnosticHud::ProcessEvent(Rml::Event& event) {
     if (event.GetId() == Rml::EventId::Change) {
         if (setupVisible_ && customSetup_) {
             refreshForm(*document_, displayedRun_ != 0U);
+        } else if (target->GetId() == "destination" && planet_ != nullptr) {
+            updateRunToButtonState(*document_, planet_->read());
+        } else if (target->GetId() == "depth") {
+            updateDepthButtonState(*document_);
         }
         return;
     }
@@ -215,8 +225,17 @@ void DiagnosticHud::ProcessEvent(Rml::Event& event) {
         for (auto* current = target; current != nullptr; current = current->GetParentNode()) {
             const auto& identifier = current->GetId();
             if (!identifier.empty() && current->GetTagName() == "button") {
-                if (!current->IsClassSet("inactive")) {
+                buttonCommandHandled_ = true;
+                if (!current->IsClassSet("inactive") && !current->IsPseudoClassSet("disabled") &&
+                    current->IsVisible(true)) {
                     activate(identifier);
+                }
+                return;
+            }
+            if (identifier == "storageNotice" || identifier == "feedback") {
+                buttonCommandHandled_ = true;
+                if (current->IsVisible(true)) {
+                    dismissBanner(identifier);
                 }
                 return;
             }

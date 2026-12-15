@@ -2,6 +2,7 @@
 #include "matter/fn/MaterialFields.hpp"
 #include "planet/service/PlanetControl.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
+#include "ui/constant/NoticeTimings.hpp"
 #include "ui/planet/fn/Elements.hpp"
 #include "ui/planet/fn/Inspector.hpp"
 #include "ui/planet/fn/PlanetForm.hpp"
@@ -30,12 +31,6 @@ std::string formatLongitude(double degrees) {
 }
 
 } // namespace
-
-void DiagnosticHud::updateFeedback() {
-    const std::string& message = !feedback_.empty() ? feedback_ : calculationError_;
-    show(*document_, "feedback", !message.empty());
-    label(*document_, "feedback", message);
-}
 
 void DiagnosticHud::updateSurfaceStatus(const PlanetFrame& frame) {
     auto& document = *document_;
@@ -83,8 +78,14 @@ void DiagnosticHud::updatePlanet(const PlanetFrame& frame) {
         displayedRun_ = status.runIdentity;
         displayedTarget_.reset();
         field(*document_, "depth").SetValue("");
+        updateDepthButtonState(*document_);
         element(*document_, "details").SetScrollTop(0);
         feedback_.clear();
+        feedbackDeadlineNanoseconds_.reset();
+        calculationError_.clear();
+        calculationErrorDismissed_ = false;
+        calculationErrorDeadlineNanoseconds_.reset();
+        updateFeedback();
         if (interactive_) {
             openForm(*document_, status.configuration, displayedRun_ != 0U);
         }
@@ -94,6 +95,9 @@ void DiagnosticHud::updatePlanet(const PlanetFrame& frame) {
     const bool requested = planet_ && helpVisible_ ? planet_->inspectorVisible() : frame.inspectorVisible;
     const bool surfaceChanged = surfaceModeActive_ != frame.surface.active || surfaceFlatMap_ != frame.surface.flatMap;
     if (inspectorVisible_ != requested || globeAvailable_ != available || surfaceChanged || runChanged || !available) {
+        if (surfaceChanged) {
+            cancelPointerInteractions(true);
+        }
         inspectorVisible_ = requested;
         globeAvailable_ = available;
         surfaceModeActive_ = frame.surface.active;
@@ -106,8 +110,16 @@ void DiagnosticHud::updatePlanet(const PlanetFrame& frame) {
     }
 
     auto& document = *document_;
-    calculationError_ = status.error;
-    updateFeedback();
+    if (status.error != calculationError_) {
+        calculationError_ = status.error;
+        calculationErrorDismissed_ = false;
+        if (!calculationError_.empty()) {
+            calculationErrorDeadlineNanoseconds_ = SDL_GetTicksNS() + errorNoticeDurationNanoseconds;
+        } else {
+            calculationErrorDeadlineNanoseconds_.reset();
+        }
+        updateFeedback();
+    }
 
     if (available && status.snapshot->sample && status.snapshot->sample->matter &&
         status.snapshot->sample->matter->grid) {

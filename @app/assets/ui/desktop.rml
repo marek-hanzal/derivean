@@ -6,7 +6,10 @@
 <body>
     <div id="header" class="strip">
         <div id="signature" class="line"><div id="mark"></div><div id="brand">DeRivean</div><div id="identity" class="number wide"></div></div>
-        <div id="storageNotice"></div>
+        <div id="storageNotice" class="banner">
+            <div id="storageNoticeText" class="bannerText"></div>
+            <button id="dismissStorageNotice" class="quiet bannerClose">×</button>
+        </div>
         <div id="actions" class="line">
             <button id="newPlanet" class="quiet">New planet</button>
             <button id="savePlanet" class="quiet single">Save planet</button>
@@ -43,7 +46,10 @@
             <div id="colors" class="line"></div>
             <div class="split number"><div id="low"></div><div id="middle"></div><div id="high"></div></div>
         </div>
-        <div id="feedback"></div>
+        <div id="feedback" class="banner">
+            <div id="feedbackText" class="bannerText"></div>
+            <button id="dismissFeedback" class="quiet bannerClose">×</button>
+        </div>
     </div>
 
     <div id="details" class="panel">

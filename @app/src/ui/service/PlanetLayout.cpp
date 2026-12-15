@@ -83,6 +83,9 @@ void DiagnosticHud::updateLayout() {
     if (!inThreeDimensionalSurface || setupVisible_ || helpVisible_) {
         releaseSurfacePointerLock();
     }
+    if (context_ != nullptr) {
+        context_->Update();
+    }
 }
 
 void DiagnosticHud::showInspector(bool visible) {
@@ -102,15 +105,20 @@ void DiagnosticHud::showSetup(bool visible) {
     if (visible) {
         helpVisible_ = false;
         if (planet_) {
+            planet_->refreshSavedPlanetAvailability();
             openForm(*document_, planet_->read().configuration, displayedRun_ != 0U);
+            const auto operation = planet_->readWithStorage().operation;
+            updateStorageButtons(operation && operation->phase == engine::planetStorage::OperationPhase::pending);
         }
     }
     label(*document_, "playError", "");
+    cancelPointerInteractions(true);
     updateLayout();
 }
 
 void DiagnosticHud::showHelp(bool visible) {
     helpVisible_ = visible;
+    cancelPointerInteractions(true);
     updateLayout();
 }
 

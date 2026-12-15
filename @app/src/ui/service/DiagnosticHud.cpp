@@ -1,5 +1,6 @@
 #include "ui/service/DiagnosticHud.hpp"
 
+#include "planet/service/PlanetControl.hpp"
 #include "ui/planet/fn/Elements.hpp"
 #include "ui/planet/fn/PlanetForm.hpp"
 
@@ -92,12 +93,26 @@ bool DiagnosticHud::initialize(const render::device::GraphicsDevice& graphicsDev
     updateLayout();
     updateFeedback();
     updateStorageButtons(false);
-    show(*document_, "storageNotice", false);
+    updateDepthButtonState(*document_);
+    clearStorageNotice();
     document_->Show();
+    context_->Update();
     if (interactive_) {
         element(*document_, "play").Focus(true);
     }
     return true;
+}
+
+void DiagnosticHud::bindPlanet(PlanetControl& planet) {
+    planet_ = &planet;
+    planet_->refreshSavedPlanetAvailability();
+    if (document_ != nullptr) {
+        const auto operation = planet_->readWithStorage().operation;
+        updateStorageButtons(operation && operation->phase == engine::planetStorage::OperationPhase::pending);
+        if (context_ != nullptr) {
+            context_->Update();
+        }
+    }
 }
 
 void DiagnosticHud::shutdown() noexcept {
@@ -133,6 +148,7 @@ void DiagnosticHud::resizeViewport(std::uint32_t viewportWidthPixels, std::uint3
         context_->SetDensityIndependentPixelRatio(displayDensityScale_);
         context_->SetDimensions(
             Rml::Vector2i(static_cast<int>(viewportWidthPixels_), static_cast<int>(viewportHeightPixels_)));
+        cancelPointerInteractions(true);
     }
     updateLayout();
 }

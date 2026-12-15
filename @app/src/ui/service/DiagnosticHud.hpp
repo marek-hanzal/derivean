@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 
 namespace derivean::application {
@@ -39,9 +40,7 @@ class DiagnosticHud final : public Rml::EventListener {
                                   bool localControl);
     void resizeViewport(std::uint32_t width, std::uint32_t height, float displayDensityScale);
 
-    void bindPlanet(PlanetControl& planet) noexcept {
-        planet_ = &planet;
-    }
+    void bindPlanet(PlanetControl& planet);
 
     [[nodiscard]] SDL_Rect planetViewport() const noexcept;
     void updatePlanet(const PlanetFrame& frame);
@@ -50,10 +49,21 @@ class DiagnosticHud final : public Rml::EventListener {
     [[nodiscard]] bool windowFramePresented(const PlanetFrame& frame);
     void pollQuitAfterSave();
     [[nodiscard]] bool quitFailureNeedsPresentation() const;
+    [[nodiscard]] bool pollNotices(std::optional<std::uint64_t> nowNanoseconds = {});
+    [[nodiscard]] int noticeWaitTimeoutMilliseconds(int maximumWaitMilliseconds,
+                                                    std::optional<std::uint64_t> nowNanoseconds = {}) const noexcept;
     void handleEvent(const SDL_Event& event);
     void ProcessEvent(Rml::Event& event) override;
     [[nodiscard]] engine::surfaceExplorer::SurfaceMotion consumeSurfaceMotion() noexcept;
     void releaseSurfacePointerLock() noexcept;
+
+    [[nodiscard]] Rml::ElementDocument* document() noexcept {
+        return document_;
+    }
+
+    [[nodiscard]] Rml::Context* context() noexcept {
+        return context_;
+    }
 
     [[nodiscard]] bool running() const noexcept {
         return running_;
@@ -87,13 +97,22 @@ class DiagnosticHud final : public Rml::EventListener {
     void shutdown() noexcept;
     void showInspector(bool visible);
     void movePointer(float horizontal, float vertical);
+    [[nodiscard]] bool isPointerOverPlanetCanvas(float horizontal, float vertical) const noexcept;
+    void handleInterfaceLeftButtonDown(const SDL_MouseButtonEvent& button);
+    void handleInterfaceLeftButtonUp(const SDL_MouseButtonEvent& button);
+    void cancelPointerInteractions(bool releaseContextPointer);
     void activate(const std::string& action);
     void showSetup(bool visible);
     void showHelp(bool visible);
     void updateLayout();
     void updateFeedback();
+    void setFeedback(std::string message);
+    void dismissBanner(std::string_view bannerIdentifier);
+    void clearTransientNotices();
     void requestQuit();
     void requestStorage(engine::planetStorage::OperationKind kind);
+    void showStorageNotice(const std::string& message, bool error, bool dismissible, std::uint64_t durationNanoseconds);
+    void clearStorageNotice();
     void showStorageFailure(const engine::planetStorage::Operation& operation, bool previousPlanet);
     void updateStorage(const PlanetFrame& frame, bool runChanged);
     void updateStorageButtons(bool pending);
@@ -116,18 +135,31 @@ class DiagnosticHud final : public Rml::EventListener {
     bool surfaceLookCaptured_ = false;
     bool surfaceRightDragging_ = false;
     bool dragging_ = false;
+    std::optional<std::uint8_t> dragButton_;
     std::optional<SDL_FPoint> dragOrigin_;
     SDL_FPoint lastPosition_{};
+    std::string pressedButtonIdentifier_;
+    std::string pressedBannerIdentifier_;
+    bool buttonCommandHandled_ = false;
+    bool dispatchingMouseButtonUp_ = false;
+    bool pendingPointerRelease_ = false;
     std::bitset<SDL_SCANCODE_COUNT> heldKeys_{};
     bool pendingSurfaceJump_ = false;
     std::uint64_t lastSurfaceSpaceNanoseconds_ = 0U;
     std::uint64_t displayedRun_ = 0U;
     std::optional<std::uint64_t> displayedTarget_;
     std::optional<std::pair<std::uint64_t, engine::planetStorage::OperationPhase>> displayedStorageState_;
+    std::optional<std::uint64_t> dismissedStorageOperationNumber_;
     std::optional<std::uint64_t> saveFailureInNotice_;
+    bool storageNoticeDismissible_ = false;
+    bool storageNoticePending_ = false;
+    std::optional<std::uint64_t> storageNoticeDeadlineNanoseconds_;
     SaveBeforeQuit saveBeforeQuit_;
     std::string feedback_;
+    std::optional<std::uint64_t> feedbackDeadlineNanoseconds_;
     std::string calculationError_;
+    bool calculationErrorDismissed_ = false;
+    std::optional<std::uint64_t> calculationErrorDeadlineNanoseconds_;
 
     SDL_Window* window_ = nullptr;
     PlanetControl* planet_ = nullptr;
