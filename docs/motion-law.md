@@ -227,17 +227,17 @@ The seed 42 trial took one 10 s step. Owner 131 vertex 0 moved 3.38321 m. The en
 and 6914048 peak resident bytes (`/usr/bin/time -l`). From that same moving endpoint, `advanceMotionStage` accepted independent intervals of 1/128,
 1/256, 1/512 and 1/1024 s with maximum displacements of 5.2883, 2.6436, 1.3217 and 0.6608 mm. Peak absolute energy residual over exchange was 2.39 × 10⁻⁶.
 
-Starting at rest tests a different limit. Position change starts at h² a / 2. For each of the same initial states, form the rounded endpoints for
+Historical trials from rest at `29f61e19` probe displacements starting at h² a / 2. Form the rounded endpoints for each initial state at
 1/128 s and halve twice. Recompute the determinants in decimal and sum |Wₚ + p* ΔV| over owners before dividing by Σ|Wₚ|. For seed 42 the fractions
 were 0.000232, 0.001026 and 0.004106. At 1/128 s the maximum displacement was 2.065 μm and 34 volumes exceeded 0.001 locally. The control's predicted
 maximum was just 9.92 × 10⁻¹¹ m. Summing |ΔU − Wₚ| for the stored energies in that control gave 86.5%, 98.7% and 100% of Σ|Wₚ|. Shortening a trial
 can therefore worsen resolution. All six trials were refused on this revision. A rejected trial supplies no physical endpoint.
 
-At `43315978` direct determinant increments and a bound on the rounding of endpoint coordinates resolved the first two seeded intervals from rest.
-At 1/512 s gravity work failed by 9.03 × 10¹⁵ J against 2.71 × 10¹⁴ J allowed. The unmixed 1/128 s trial refused owner 6 at the coordinate limit.
-Both initial states advanced 10 s without cuts. From that seeded endpoint, reverse every corner velocity through `storeMotion` and compare against
-unmodified velocities. At both 1/128 and 1/256 s the counts of compressing and expanding owners swapped from 91 and 109 to 109 and 91. Work and
-stored energy changes always opposed the volume change. Flipping just the sign of owner 33's pressure work failed the estimator in all four cases.
+At `43315978` direct determinant increments and a coordinate rounding bound resolved the first two seeded intervals from rest. At 1/512 s gravity
+work failed by 9.03 × 10¹⁵ J against 2.71 × 10¹⁴ J allowed. The unmixed 1/128 s trial first failed at owner 6 under that historical estimator.
+The first failing owner depends on the [pressure work checks](motion-work.md#resolution-controls). Both 10 s trials passed without cuts at `43315978`.
+Reversing all corner velocities through `storeMotion` after the seeded step swapped the counts of compressing and expanding owners from 91 and 109
+to 109 and 91 at 1/128 and 1/256 s. Work and ΔU opposed ΔV. Reversing only owner 33's pressure work failed the estimator in all four cases.
 
 Earlier starts give different results. At `980a9e2e` with 200 owners after 5 × 10 s the control moved by up to 799.07 m. Owner 131 vertex 0 differed
 by 36.581 m for seed 42 at amplitude 0.005, 73.363 m at 0.01 and 73.856 m for seed 43 at 0.01. For seed 42 at 0.01, restarting with 10 × 5 s then
