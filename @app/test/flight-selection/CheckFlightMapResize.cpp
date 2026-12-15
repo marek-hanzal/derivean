@@ -212,6 +212,7 @@ void checkFlightMapResize() {
     checkNewVisit();
     checkRestoredCrop(true);
     checkRestoredCrop(false);
+    checkFlightTurnedCrop();
     resizeBeforeMap(Completion::intermediateRevision, 1088, 450);
     // The narrow-layout bars consume 184 pixels. This drawable is exactly half the original viewport.
     resizeBeforeMap(Completion::intermediateMotion, 544, 546);
