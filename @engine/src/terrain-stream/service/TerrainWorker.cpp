@@ -3,10 +3,12 @@
 #include "terrain-stream/constant/SurfaceBudget.hpp"
 #include "terrain-stream/fn/SurfaceReuse.hpp"
 #include "terrain-stream/service/TerrainStreamState.hpp"
+#include "terrain-surface/fn/BuildSurfaceTile.hpp"
 #include "threading/fn/ApplyThreadQualityOfService.hpp"
 #include "voxel-stream/fn/PlanFlightRegions.hpp"
 #include "voxel-stream/fn/Source.hpp"
 #include <algorithm>
+#include <chrono>
 #include <stdexcept>
 
 namespace derivean::engine::terrainStream {
@@ -84,33 +86,24 @@ void TerrainStream::State::prepare(Request request, const std::shared_ptr<const 
     surface.budgetExceeded = selection.surfaceTileBudgetExceeded || surface.requestedCount > maximumSurfaceTiles;
     const auto count = std::min(maximumSurfaceTiles, surface.requestedCount);
     surface.tiles.reserve(count);
-    std::vector<MissingTile> missing;
-    missing.reserve(count);
-    for (const auto lower : std::span(selection.surfaceTiles).first(count)) {
-        if (stop.stop_requested()) {
-            return;
-        }
-        auto retained = previous && previous->surface ? reuseSurface(*previous->surface, lower, source) : nullptr;
-        if (!retained) {
-            missing.push_back({lower, surface.reusedCount});
-        } else if (addSurface(surface, std::move(retained))) {
-            ++surface.reusedCount;
-        }
-    }
 
-    auto next = std::make_shared<TerrainFrame>(std::move(request.snapshot), std::move(request.view), coverage,
-                                               std::move(selection.visibleRegions), std::move(plan.visible), nullptr,
-                                               sortedSurface(surface));
-    {
+    auto initial =
+        std::make_shared<TerrainFrame>(std::move(request.snapshot), std::move(request.view), coverage,
+                                       std::move(selection.visibleRegions), std::move(plan.visible), nullptr, nullptr);
+    const auto publish = [&] {
+        auto ready = sortedSurface(surface);
         const std::lock_guard lock(mutex);
         if (stop.stop_requested()) {
-            return;
+            return false;
         }
-        if (next->nativeRegions.empty()) {
+        auto next = std::move(initial);
+        if (!next) {
+            // read() can attach collision while the tile set is being sorted.
+            next = std::make_shared<TerrainFrame>(*frame);
+        } else if (next->nativeRegions.empty()) {
             if (previous && previous->coverage->source == source) {
                 native.deactivate();
             } else {
-                // A new distant revision cannot reuse a native cache tied to an earlier matter column.
                 native.reset();
             }
         } else if (auto submitted =
@@ -118,12 +111,41 @@ void TerrainStream::State::prepare(Request request, const std::shared_ptr<const 
                    !submitted) {
             throw std::runtime_error(submitted.error());
         }
+        next->surface = std::move(ready);
         frame = std::move(next);
         error.clear();
-        if (queued && latest->snapshot != frame->snapshot) {
+        return !queued;
+    };
+
+    // Admit the nearest tiles first, regardless of cache state. Hand off the exterior
+    // before building a missing tile and batch subsequent detail for the desktop.
+    using Clock = std::chrono::steady_clock;
+    auto lastPublication = Clock::now();
+    for (std::size_t index = 0; index < count; ++index) {
+        if (stop.stop_requested()) {
             return;
         }
+        const auto lower = selection.surfaceTiles[index];
+        auto tile = previous ? reuseSurface(*previous->surface, lower, source) : nullptr;
+        const bool reused = tile != nullptr;
+        if (!tile) {
+            if (initial && !publish()) {
+                return;
+            }
+            tile = std::make_shared<const terrainDetail::SurfaceTile>(
+                requireResult(terrainDetail::buildSurfaceTile(*coverage, lower, stop)));
+        }
+        if (!addSurface(surface, std::move(tile))) {
+            break;
+        }
+        surface.reusedCount += reused;
+        if (!initial && index + 1 < count && Clock::now() - lastPublication >= std::chrono::milliseconds(16)) {
+            if (!publish()) {
+                return;
+            }
+            lastPublication = Clock::now();
+        }
     }
-    refine(*coverage, std::move(surface), missing, stop);
+    publish();
 }
 } // namespace derivean::engine::terrainStream
