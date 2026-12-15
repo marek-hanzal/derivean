@@ -410,9 +410,12 @@ the centered view with offset `[0,0]`.
 ## Local terrain view
 
 The desktop [Play action](architecture.md#desktop-lifecycle) enters flight
-automatically on the default planet. Starting a planet over the socket leaves
-the globe available for selection. Use `game_set_view` to select a site on the
-globe or cut. Call `game_set_local_view` with exactly one action.
+automatically on the default planet. While Play is preparing the first view,
+`game_set_local_view` rejects changes even if the first snapshot is available.
+Restore a minimized game window to let it prepare that view. Starting a planet
+over the socket leaves the globe available for selection. Use `game_set_view` to
+select a site on the globe or cut. Call `game_set_local_view` with exactly one
+action.
 
 | Argument | Action |
 | --- | --- |

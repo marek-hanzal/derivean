@@ -4,6 +4,10 @@
 
 namespace derivean::application {
 PlanetControl::Result editLocalTerrain(PlanetControl& planet, bool headless, const nlohmann::json& arguments) {
+    // A minimized window can defer Play's first view past the first committed snapshot.
+    if (planet.playPending()) {
+        return std::unexpected("Wait for Play to open the first view before changing local terrain.");
+    }
     if (const auto action = arguments.find("flyToSurface"); action != arguments.end()) {
         if (planet.mapActive() != (*action == "map")) {
             return std::unexpected("The requested surface view is not active.");
