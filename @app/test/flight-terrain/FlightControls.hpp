@@ -57,6 +57,7 @@ void checkOptics(GraphicsDevice& graphics);
 engine::voxelStream::Frame nativeFrame(const engine::voxelStream::Source& source, engine::voxelGrid::VoxelBox box);
 void checkSelection(const engine::voxelStream::Frame& frame, const FlightView& view, const Coverage& coverage,
                     bool visible, bool hasCrossing = true);
+void checkFlightResize(GraphicsDevice& graphics);
 void checkFlightFocus(GraphicsDevice& graphics);
 std::vector<float> nativeDepths(GraphicsDevice& graphics, unsigned width, unsigned height);
 void checkCandidates(GraphicsDevice& graphics);
