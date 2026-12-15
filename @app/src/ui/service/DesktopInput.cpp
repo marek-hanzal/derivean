@@ -82,6 +82,9 @@ void DiagnosticHud::handlePointer(const SDL_Event& event) {
 }
 
 void DiagnosticHud::handleEvent(const SDL_Event& event) {
+    if (handleFlightEvent(event)) {
+        return;
+    }
     switch (event.type) {
     case SDL_EVENT_QUIT:
     case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
@@ -113,6 +116,9 @@ void DiagnosticHud::handleEvent(const SDL_Event& event) {
         break;
     default:
         break;
+    }
+    if (!acceptsFlightInput()) {
+        resetFlightInput();
     }
 }
 } // namespace derivean::application::ui

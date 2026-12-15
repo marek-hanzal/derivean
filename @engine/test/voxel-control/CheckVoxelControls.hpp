@@ -2,6 +2,7 @@
 
 namespace derivean::engine::test::voxelControl {
 void checkLayers();
+void checkVolumeContacts();
 void checkCropBoundaries();
 void checkDisconnectedPlate();
 void checkCollisions();

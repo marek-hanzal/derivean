@@ -60,6 +60,7 @@ void LocalTerrainControl::startAppearance() {
 }
 
 void LocalTerrainControl::finishAppearance() {
+    finishFlightAppearance();
     if (!preparingAppearance_.valid() ||
         preparingAppearance_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
         return;

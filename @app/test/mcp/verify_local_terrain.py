@@ -3,7 +3,8 @@
 import time
 
 
-LOCAL_ACTIONS = {"enabled", "positionMeters", "orbitRadians", "zoomFactor", "panMeters", "daylight", "screen"}
+LOCAL_ACTIONS = {"enabled", "positionMeters", "orbitRadians", "zoomFactor", "panMeters", "daylight", "screen",
+                 "flight", "lookRadians", "speedDoublings", "flySeconds"}
 BORDER = [str(-(2**63)), str(2**63 - 1), -9007199254740991]
 BOUNDARY_FIELDS = ("runIdentity", "revision", "timeMode", "elapsedSeconds", "ageYears")
 
