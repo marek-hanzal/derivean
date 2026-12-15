@@ -13,5 +13,6 @@ struct SlidingSurface {
     std::optional<OpeningFace> opening{};
     // Two departing corners leave one loaded point on the overlap.
     std::optional<OpeningFace> secondOpening{};
+    bool transportInitialReaction{};
 };
 } // namespace derivean::simulation::motion

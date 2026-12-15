@@ -101,8 +101,9 @@ std::optional<SlidingSurface> slidingSurface(const MotionStage& start, const Con
     if (!surface.opening && !setSlidingTurn(start, surface, slip, uncertainty, durationSeconds)) {
         if (!predictor.empty()) {
             constrainTurningPredictor(start, surface, predictor, 0.5 * durationSeconds, uncertainty);
+            return std::nullopt;
         }
-        return std::nullopt;
+        surface.transportInitialReaction = true;
     }
     if (!predictor.empty() && surface.turn && surface.turn->spin) {
         constrainTurningPredictor(start, surface, predictor, 0.5 * durationSeconds, uncertainty);
