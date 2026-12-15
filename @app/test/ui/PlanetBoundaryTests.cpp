@@ -1,4 +1,5 @@
 #include "material-geometry/fn/VolumeGeometry.hpp"
+#include "mcp/fn/LocalTerrainTools.hpp"
 #include "mcp/fn/PlanetViewTools.hpp"
 #include "planet-restart/FinalIntervalControl.hpp"
 #include "planet-restart/RestartFiles.hpp"
@@ -178,6 +179,11 @@ void verifyPlanetBoundaries(const Player& player) {
         require(player.document.GetContext()->Update() && planet.playPending() && !feedback.IsVisible(true),
                 "A globe shortcut reached the pending Play screen: " + feedback.GetInnerRML());
     }
+    // The socket keeps polling while a minimized window defers the first prepared view.
+    const auto local = editLocalTerrain(planet, false, {{"positionMeters", {1.0, 2.0, -4.0}}});
+    require(!local && local.error().contains("Play") && planet.playPending() && !planet.localTerrainActive() &&
+                planet.flightError().empty(),
+            local ? "A local view preempted Play" : "Missing Play refusal for a direct position: " + local.error());
     // A replacement command can arrive before the first sample is submitted.
     engine::planetRun::Configuration replacement;
     replacement.surfaceRefinements = 0;
