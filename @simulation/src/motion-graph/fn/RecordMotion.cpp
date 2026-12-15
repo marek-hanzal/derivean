@@ -15,7 +15,7 @@ std::expected<void, std::string> recordMotion(MotionHistory& history, const time
         history.coveredSeconds + interval.durationSeconds > root.durationSeconds) {
         return std::unexpected("Motion trial skipped, repeated or exceeded physical time");
     }
-    if (!trial.source || !trial.source->matter || !trial.source->matter->fields || !trial.step) {
+    if (!trial.source || !trial.source->matter || !trial.source->matter->fields || !trial.step || trial.failure) {
         return std::unexpected("Incomplete motion trial");
     }
     const auto& accepted = *trial.step;
