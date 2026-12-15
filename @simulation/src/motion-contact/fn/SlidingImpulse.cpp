@@ -98,12 +98,27 @@ std::expected<std::optional<Vector3Double>, MotionError> slidingImpulse(
     }
     // Enforce the affine terminal trace on the true overlap. The impulse acts at the
     // halfway overlap, so both sides share its line of action in the angular balance.
-    if (std::ranges::all_of(*end, [&](const auto& row) {
-            return normalRate(localPair, row, velocities) >= 0;
-        })) {
+    auto first = end->end();
+    double minimumSpeed = 0;
+    for (auto site = end->begin(); site != end->end(); ++site) {
+        const auto speed = normalRate(localPair, *site, velocities);
+        if (!std::isfinite(speed)) {
+            return std::unexpected(MotionError{"nonfinite sliding contact speed", surface.owners.front()});
+        }
+        if (speed < minimumSpeed) {
+            minimumSpeed = speed;
+            first = site;
+        }
+    }
+    if (first == end->end()) {
         return std::nullopt;
     }
-    std::vector<double> impulses(center->size());
+    // On a thin overlap the responses can be nearly parallel. Start with the
+    // fastest closing site to avoid slowly transferring load off an opening one.
+    std::rotate(end->begin(), first, end->end());
+    // The unilateral multiplier belongs to the terminal constraint. Two such
+    // constraints can have their largest response at the same halfway site.
+    std::vector<double> impulses(end->size());
     Rows responses;
     for (const auto& row : *center) {
         responses.push_back(response(halfway, masses, row));
@@ -111,25 +126,29 @@ std::expected<std::optional<Vector3Double>, MotionError> slidingImpulse(
     const auto outward = storageSpeed(velocities, endNormal);
     for (unsigned iteration = 0; iteration < 128; ++iteration) {
         bool changed = false;
-        for (const auto& check : *end) {
+        for (std::size_t index = 0; index < end->size(); ++index) {
+            const auto& check = (*end)[index];
             const double speed = normalRate(localPair, check, velocities);
             const auto effectiveness = [&](const auto& value) {
                 return normalRate(localPair, check, value);
             };
             const auto best = std::ranges::max_element(responses, {}, effectiveness);
-            const auto index = static_cast<std::size_t>(best - responses.begin());
             const double inverseMass = effectiveness(*best);
-            if (!(inverseMass > 0) || !std::isfinite(inverseMass)) {
-                return std::nullopt;
+            if (!(inverseMass > 0) || !std::isfinite(inverseMass) || !std::isfinite(speed)) {
+                return std::unexpected(MotionError{.reason = "invalid sliding contact response",
+                                                   .point = surface.owners.front(),
+                                                   .shorterStepMayHelp = true});
             }
             // Silcowitz et al. (2010), Eqs. 16–17. An opening row at the zero lower bound
             // already projects to zero. A positive impulse must still be allowed to decrease.
-            if (std::isfinite(speed) && speed >= outward && (speed <= 2 * outward || impulses[index] == 0)) {
+            if (speed >= outward && (speed <= 2 * outward || impulses[index] == 0)) {
                 continue;
             }
             const double change = std::max(-impulses[index], (1.5 * outward - speed) / inverseMass);
-            if (change == 0) {
-                return std::nullopt;
+            if (change == 0 || !std::isfinite(impulses[index] + change)) {
+                return std::unexpected(MotionError{.reason = "unrepresentable sliding contact impulse",
+                                                   .point = surface.owners.front(),
+                                                   .shorterStepMayHelp = true});
             }
             impulses[index] += change;
             for (std::size_t side = 0; side < 2; ++side) {
@@ -148,6 +167,8 @@ std::expected<std::optional<Vector3Double>, MotionError> slidingImpulse(
             return scaleVector(halfway.normal, total);
         }
     }
-    return std::nullopt;
+    return std::unexpected(MotionError{.reason = "sliding contact impulse did not converge",
+                                       .point = surface.owners.front(),
+                                       .shorterStepMayHelp = true});
 }
 } // namespace derivean::simulation::motion
