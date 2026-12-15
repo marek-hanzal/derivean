@@ -10,16 +10,8 @@ namespace {
 void checkCoverage(bool alreadyPrepared) {
     using engine::test::require;
     flightMap::Gate admitted, latest;
-    PlanetControl planet(render::prepareFlightTerrain,
-                         [&](const auto& source, const auto* previous, std::stop_token stop) {
-                             if (source.revision.time.step == 1) {
-                                 admitted.hold(stop);
-                             } else if (source.revision.time.step == 2) {
-                                 latest.hold(stop);
-                             }
-                             return engine::terrainDetail::buildCoverage(source, previous, stop);
-                         });
-    const flightMap::ReleaseOnExit guard{admitted, latest};
+    PlanetControl planet(render::prepareFlightTerrain, flightMap::blockCoverage(1, admitted, &latest));
+    const flightMap::ReleaseOnExit guard{admitted, &latest};
     const auto initial = flightMap::departure(planet);
     if (alreadyPrepared) {
         planet.moveFlight({.speedDoublings = 1}).value();
@@ -103,16 +95,8 @@ void checkWorkerReturn(bool abandonActive) {
     const auto intermediate = flightSnapshot(2);
     const auto latest = flightSnapshot(3);
     flightMap::Gate active, pending;
-    LocalTerrainControl terrain(render::prepareFlightTerrain,
-                                [&](const auto& source, const auto* previous, std::stop_token stop) {
-                                    if (source.revision.revision == 2) {
-                                        active.hold(stop);
-                                    } else if (source.revision.revision == 3) {
-                                        pending.hold(stop);
-                                    }
-                                    return engine::terrainDetail::buildCoverage(source, previous, stop);
-                                });
-    const flightMap::ReleaseOnExit guard{active, pending};
+    LocalTerrainControl terrain(render::prepareFlightTerrain, flightMap::blockCoverage(2, active, &pending));
+    const flightMap::ReleaseOnExit guard{active, &pending};
     terrain.enter({{0, 1, 6371001}, {0, 0, 1}, {}}, viewport, true).value();
     const engine::camera::FlightState original{{0, 0, 6371001}, {1, 0, 0}, {0, 0, 1}, 0, 1024};
     auto abandoned = original;
@@ -142,8 +126,8 @@ void checkWorkerReturn(bool abandonActive) {
                 std::format("abandoned worker displayed eye Z = {} m, expected {} m",
                             frame->flight->eyeMeters.coordinateZ, original.eyeMeters.coordinateZ));
         if (abandonActive) {
-            require(frame->snapshot == first && frame->terrain == selected->terrain && frame->selection &&
-                        frame->selection->voxel == selected->selection->voxel,
+            require(frame->snapshot == first && frame->terrain == selected->terrain &&
+                        flightMap::sameMarker(*frame, *selected),
                     "abandoned worker displaced the native marker");
             return pending.started() && active.cancelled();
         }
