@@ -76,8 +76,8 @@ original ray and direction back into the free interval. Recheck the first
 entry into matter and the same boundary at consumption. A different boundary
 requires a fresh request even if XYZ happens to match. The approach direction
 alone cannot certify free flight clearance, load support or a landing site.
-The desktop exposes no travel command until the flight owner can perform
-the safety checks.
+[Fly here](planet-control.md#flying-to-a-surface) confirms this selection
+through the same flight and publication checks as the crosshair.
 
 ## Checks
 
