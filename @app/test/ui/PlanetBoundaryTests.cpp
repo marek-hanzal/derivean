@@ -182,6 +182,9 @@ void verifyPlanetBoundaries(const Player& player) {
                 "A globe shortcut reached the pending Play screen: " + feedback.GetInnerRML());
     }
     // The socket keeps polling while a minimized window defers the first prepared view.
+    const auto vacuum = editPlanetView(planet, {{"positionMeters", {0, 0, 30'000'000}}}, planet.read().snapshot);
+    require(!vacuum && vacuum.error().contains("Play") && planet.playPending() && !planet.view().selection,
+            vacuum ? "A vacuum selection preempted Play" : "Missing Play refusal for a globe edit: " + vacuum.error());
     const auto local = editLocalTerrain(planet, false, {{"positionMeters", {1.0, 2.0, -4.0}}});
     require(!local && local.error().contains("Play") && planet.playPending() && !planet.localTerrainActive() &&
                 planet.flightError().empty(),

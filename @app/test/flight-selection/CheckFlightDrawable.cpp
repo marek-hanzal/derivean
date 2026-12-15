@@ -1,11 +1,44 @@
 #include "FlightMapControls.hpp"
 #include "FlightSelectionControls.hpp"
 #include "planet/service/PlanetControl.hpp"
+#include "surface-ray/fn/ReadSurfaceTraceRay.hpp"
 #include "voxel-render/constant/FlightBudget.hpp"
+#include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include <chrono>
+#include <numbers>
 #include <thread>
 
 namespace derivean::application::test {
+namespace {
+void checkFirstFlightFromMap(PlanetControl& planet) {
+    using engine::test::require;
+    planet.leaveLocalTerrain();
+    // The +X face of the 200-volume control is broad and tilted relative to radial up.
+    planet.setView({.longitudeRadians = 0}).value();
+    flightMap::submit(planet);
+    planet.pick(0.5, 0.5).value();
+    planet.enterLocalTerrain().value();
+    const auto departure = flightMap::submit(planet);
+    require(departure->localTerrain && departure->localTerrain->projection, "Expected an orthographic departure");
+    planet.toggleMap().value();
+    flightMap::submit(planet);
+    planet.pick(0.5, 0.5).value();
+    flightMap::submit(planet);
+    const auto arrival = flightMap::prepareArrival(planet);
+    require(planet.publish(arrival) && planet.flightActive(), "Fly here did not start a flight");
+    const auto& view = arrival->localTerrain->flight.value();
+    require(view.preferLocalHorizon && view.horizon && view.speedMetersPerSecond == 12,
+            "Fly here from an orthographic map lost player speed or the local horizon");
+    const auto trace =
+        world::readSurfaceTraceRay(arrival->status.snapshot->sample->matter, view.eyeMeters, view.forward).value();
+    const auto normal = trace.crossings.at(0).outwardUnitNormal.value();
+    require(world::computeDotProduct(normal, view.outward) < 0.99, "Expected a tilted map destination");
+    planet.moveFlight({.turnRightRadians = std::numbers::pi / 4}).value();
+    const auto turned = planet.localTerrain()->flight.value();
+    engine::test::compare(world::computeDotProduct(turned.right, normal), 0, "Fly here heading [cosine]", 2e-15);
+}
+} // namespace
+
 void checkFlightDrawable() {
     using namespace std::chrono_literals;
     using engine::test::require;
@@ -33,6 +66,9 @@ void checkFlightDrawable() {
     auto initial = settle();
     require(planet.publish(initial) && initial->selection && initial->localTerrain->selection, "Missing initial pick");
 
+    const auto targeted = initial->localTerrain->flight.value();
+    require(!targeted.preferLocalHorizon && !targeted.horizon && targeted.speedMetersPerSecond == 1,
+            "Targeted flight inherited the player camera");
     for (const auto width : {6144U, 7680U}) {
         const unsigned height = width == 6144 ? 3680 : 4320;
         require(!render::fitsFlightAttachments(width, height, render::flightBudgetBytes),
@@ -90,5 +126,6 @@ void checkFlightDrawable() {
         initial = settle();
         require(planet.publish(initial) && initial->selection, "Restored pick did not reach the image");
     }
+    checkFirstFlightFromMap(planet);
 }
 } // namespace derivean::application::test
