@@ -13,7 +13,6 @@
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include <algorithm>
 #include <cmath>
-#include <numbers>
 
 namespace derivean::application {
 namespace {
@@ -107,10 +106,8 @@ bool visibleBoundary(const LocalTerrainFrame& frame, const Ray& ray, double dist
     const auto depth = [&](double distanceMeters) {
         return projectedDepth(view, forward, distanceMeters);
     };
-    constexpr double diagonalMeters = std::numbers::sqrt3 * engine::voxelGrid::VoxelEdgeMeters;
-    if (depth(distance - diagonalMeters) < depth(crossings.front().distanceMeters)) {
-        return false;
-    }
+    // A subvoxel normal offset can span many cells along a shallow ray.
+    // The displayed source and polarity identify the surface up to its opposite boundary.
     const auto& first = crossings.front();
     // A lateral entry behind the only exit can be displaced into the ray even in open space.
     if (first.entering != (outward < 0)) {

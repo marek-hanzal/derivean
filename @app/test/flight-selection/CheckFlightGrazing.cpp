@@ -1,5 +1,6 @@
 #include "FlightSelectionControls.hpp"
 #include "camera/fn/FlightProjection.hpp"
+#include "planet/fn/LocalTerrainInterface.hpp"
 #include "planet/fn/LocalTerrainRay.hpp"
 #include "voxel-grid/fn/VoxelGrid.hpp"
 #include "voxel-stream/schema/Frame.hpp"
@@ -117,9 +118,46 @@ void checkPath(Path path, bool foreground, double nearZ, std::initializer_list<d
         }
     }
 }
+
+void checkDelayedEntry() {
+    // At a shallow angle a 62 mm offset crosses more than a voxel diagonal along the ray.
+    ControlPoints points;
+    addBox(points, {-0.5, -0.5, 8}, {0.5, 0.062, 13});
+    const auto snapshot = snapshotFor(std::move(points), 1);
+    constexpr SDL_Rect screen{0, 0, 1089, 725};
+    const engine::camera::FlightState pose{{0, 3.062, 0}, {-1, 0, 0}, {0, 1, 0}, 0, 1};
+    LocalTerrainControl terrain;
+    terrain.enter({{0, 0.062, 11}, {0, 1, 0}, {}}, screen, true).value();
+    const auto frame = submit(terrain, snapshot, screen, pose);
+    for (const unsigned row : {518U, 522U, 535U, 540U, 545U, 550U, 555U}) {
+        const auto ray = checked(engine::camera::pixelRay(*frame->flight, 543, row));
+        const auto result = readLocalTerrainRay(*frame, ray);
+        require(result.matter && result.matter->crossings.size() == 2 && result.collision.contact,
+                "The shallow entry needs native coverage and a physical slab");
+        const auto& crossings = result.matter->crossings;
+        const auto& first = crossings.front();
+        const auto& wall = *result.collision.contact;
+        compare(first.distanceMeters, (0.062 - ray.originMeters.coordinateY) / ray.direction.coordinateY,
+                "shallow S01 entry (m)", 1e-10);
+        compare(wall.distanceMeters, -ray.originMeters.coordinateY / ray.direction.coordinateY,
+                "shallow native entry (m)", 1e-6);
+        require(first.entering && wall.face == engine::voxelGrid::VoxelFace::positiveY &&
+                    wall.distanceMeters < crossings.back().distanceMeters &&
+                    ownsFlightInterface(*frame->flightTerrain, ray, wall, first),
+                "The visible wall needs the first interface and its polarity");
+        const auto response = readScreen(*frame, 543.5 / screen.w, (row + 0.5) / screen.h);
+        require(result.selection.contact && response.at("selection").at("status") == "hit" && terrain.pick(frame, ray),
+                std::format("Missed the visible wall at pixel (543, {}), S01 {} m, native {} m", row,
+                            first.distanceMeters, wall.distanceMeters));
+        const auto picked = submit(terrain, snapshot, screen, pose);
+        require(picked->reading && picked->reading->positionMeters == first.positionMeters,
+                "The inspector lost the shallow physical entry");
+    }
+}
 } // namespace
 
 void checkFlightGrazing() {
+    checkDelayedEntry();
     checkPath(Path::lateral, false, 0.020, {}, 0.105);
     checkPath(Path::lateral, true, 0.020, {0.030}, 0.105);
     checkPath(Path::fromInside, false, 1.020, {0.480, 0.980}, 0.105);
