@@ -27,7 +27,7 @@ void compact(Selection& selection) {
 
 world::Vector3Double relativeCenter(voxelGrid::VoxelIndex index, world::Vector3Double eyeMeters) {
     const auto center = [](std::int64_t lower) {
-        return (static_cast<double>(lower) + surfaceEdgeVoxels / 2) * voxelGrid::VoxelEdgeMeters;
+        return (static_cast<double>(lower) + surfaceEdgeVoxels / 2.) * voxelGrid::VoxelEdgeMeters;
     };
     return {center(index.coordinateX) - eyeMeters.coordinateX, center(index.coordinateY) - eyeMeters.coordinateY,
             center(index.coordinateZ) - eyeMeters.coordinateZ};
@@ -45,8 +45,8 @@ bool resolvable(const Visibility& view, voxelGrid::VoxelIndex lower) {
     const auto factor = depth / (view.focalLengthPixels * voxelGrid::VoxelEdgeMeters * (1. + 1.e-8));
     constexpr double half = sideMeters / 2;
     for (unsigned index = 0; index < 8; ++index) {
-        const auto corner =
-            world::addVectors(center, {index & 1 ? half : -half, index & 2 ? half : -half, index & 4 ? half : -half});
+        const auto corner = world::addVectors(
+            center, {index & 1U ? half : -half, index & 2U ? half : -half, index & 4U ? half : -half});
         const auto distance = world::computeDotProduct(corner, forward);
         const auto limit = factor * (2 * distance - depth);
         if (limit <= 0) {
