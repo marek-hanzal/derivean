@@ -1,6 +1,7 @@
 # The first motion of a hot planet
 
 From the repository root, build the two separate CPU studies in release mode. Run one resolution per process to measure its peak resident bytes on macOS.
+The equilibrated short study covers 200 and 800 volumes on macOS arm64. The 3,200-volume case and Windows x64 are unmeasured here.
 
 ```sh
 xmake f -P @app -m release -y
@@ -9,8 +10,8 @@ xmake build -P @app -j2 derivean-planet-reference-tests
 for count in 200 800
 do
     /usr/bin/time -l .out/engine/derivean-motion-reference-tests "$count"
-    /usr/bin/time -l .out/engine/derivean-planet-reference-tests "$count" 10
 done
+/usr/bin/time -l .out/engine/derivean-planet-reference-tests 200 10
 .out/engine/derivean-planet-reference-tests 200 100 pair
 ```
 
@@ -180,31 +181,35 @@ spending at most 3.48% of any energy budget. On a shared macOS arm64 host the st
 and 1.053 CPU seconds for the first and second seed-42 seconds at full amplitude, compared with 0.781 and 1.092 for complete steps and 1.521 and 1.883 for their refined counterparts.
 See [the production graph](planet-reference.md#equilibrated-200-volume-planet) for the corresponding 50 and 600 s diagnostics.
 
+## Equilibrated 800-volume result
+
+On the same production revision, owner 403 contained the fixed point. Its 9.98538 × 10²¹ kg occupied 1.83751 × 10¹⁸ m³, with centroid (−2,521,617, 2,266,612, 2,118,188) m.
+The nominal spherical solution stayed fixed and the occupied equivalent radius increased by 783.41 m to 6,307,880.99 m. The point contributions in the same order as for
+200 volumes were 0.098256, 0.001217, 0.084623 and 0.101075 m/s². Through the momentum observation they were 0.121343, 0.001222, 0.071319 and 0.097566 m/s².
+Pressure plus continuous gravity gave 0.071274 m/s². At the central probe, owner 15, the control V″/V was below the quadrature change of 7.23 × 10⁻¹⁰ s⁻².
+Common layer averages on the two cuts gave −1.221 and +2.809 × 10⁻⁶ s⁻².
+
+At full amplitude seeds 42 and 43 changed the local Fe fraction by −0.000171627 and −0.000017511. At half strength the changes were −0.000085814 and −0.000008756.
+The sign for seed 43 is opposite to the one at 200 volumes. The two owners integrate different regions surrounding the probe.
+Initial pressure ranged from 13.03197 to 165.08336 GPa, leaving 4.917 GPa of margin. Seed 42 at 0.01 changed site pressure from 79.58289 to 79.61916 GPa.
+The predicted force was (−1.15799, 8.57474, 1.45806) × 10¹⁹ N. After 1 s the observed radial, east and north velocities were (+0.00574107, −0.00617650, −0.00247975) m/s.
+The error was 2.626 × 10⁻⁶ m/s against a quadrature change of 7.629 × 10⁻⁶ m/s² over 1 s. The tangent angle was 0.0001617 rad. The north component changes sign across grids.
+These observations resolve the prescribed exchange in each discrete body. They do not establish spatial convergence of a continuum velocity.
+
+After 1 s the 43−42 tangential signals at 0.01 and 0.005 were 0.029488 and 0.014747 m/s against 0.00002496 and 0.00002456 m/s of drift plus errors.
+Centroid separations were 14.946 and 7.474 mm against 0.02866 and 0.02856 mm. Both paths from the moving full-strength seed-42 state reached 2 s.
+The 10 s unmixed speed was 3.636 × 10⁻⁶ m/s with a conditional prediction error of 1.32 × 10⁻¹² m/s and a shift of 18.18 µm. The 50 and 600 s graph studies cover 200 volumes only.
+
 ## Four-shell distribution before vertex equilibration
 
 These intermediate values came from `1184f7f7` over `980a9e2e` with the corrected radial distribution, prior to adjusting 3D vertices. The same probe was in owners 100 and 403 with
 masses 3.5467602617 × 10²² and 9.9853822273 × 10²¹ kg. Against the finer spherical reference, maximum field errors at 4, 8, 16 and 32 shells were 0.337598, 0.126028, 0.031738 and
 0.010714 m/s². Local radial field error was 0.098256 m/s² on both four-shell grids.
 
-| Volumes | Point facet / density (m/s²) | Projected facet / density / radial (m/s²) | Pressure plus continuous gravity (m/s²) | Zero speed at 1 s (m/s) |
-| ---: | ---: | ---: | ---: | ---: |
-| 200 | 0.111903 / 0.110817 | 0.045035 / 0.086218 / 0.120608 | 0.181914 | 0.13664 |
-| 800 | 0.018653 / 0.054774 | 0.006129 / 0.064061 / 0.127451 | 0.061867 | 0.07330 |
-
-For seed 42 at 0.01 the predicted force vectors were (8.75099, −24.6367, 42.3507) × 10²⁰ N and (2.11906, 2.35391, 6.93813) × 10²⁰ N. Measured radial, east and north velocities were
-(+0.022513, +0.040765, +0.132382) and (+0.039424, −0.031592, +0.057285) m/s. The prediction errors were 7.54 × 10⁻⁶ and 9.79 × 10⁻⁷ m/s with tangent angles 2.52 × 10⁻⁵ and 9.67 × 10⁻⁶
-rad. Gravity quadrature changed by 2.19 × 10⁻⁵ and 7.44 × 10⁻⁶ m/s². After 1 s, the norms of the velocity differences were as follows.
-
-| Volumes | Amplitude | 42−zero (m/s) | 43−zero (m/s) | 43−42 (m/s) |
-| ---: | ---: | ---: | ---: | ---: |
-| 200 | 0.01 | 0.004626 | 0.019012 | 0.018167 |
-| 200 | 0.005 | 0.002307 | 0.009488 | 0.009082 |
-| 800 | 0.01 | 0.008643 | 0.026741 | 0.030530 |
-| 800 | 0.005 | 0.004310 | 0.013411 | 0.015288 |
-
-At half amplitude the 43−42 tangential signals were 0.005072 and 0.015142 m/s against summed discrepancies of 0.00006122 and 0.00001914 m/s. The centroid separations of 4.541 and 7.644
-mm exceeded the summed time refinement changes of 0.571 and 0.577 µm. This resolves the discrete contrast. The larger common motion and resolution dependence prevent interpreting the
-absolute velocities as evidence of physical differentiation.
+Before vertex equilibration the unmixed speed after 1 s was 0.13664 m/s at 200 volumes and 0.07330 m/s at 800. The local facet errors were 0.111903 and 0.018653 m/s².
+Density redistribution contributed 0.110817 and 0.054774 m/s² respectively.
+After 1 s the 43−42 velocity differences at 0.01 and 0.005 were 0.018167 and 0.009082 m/s on 200 volumes and 0.030530 and 0.015288 m/s on 800 volumes.
+The corresponding half-strength tangential differences were 0.005072 and 0.015142 m/s. In both cases unseeded movement exceeded the difference between seeds.
 
 At 200 the original central owner 3 recovered 151.170 GPa compared with 153.180 GPa in the fine spherical volume average. Its V″/V was +0.696 × 10⁻⁶ s⁻². With common layer averages on
 both cuts the two values were −8.466 and +5.948 × 10⁻⁶ s⁻². At 800 the central probe was in owner 15 with +0.228 × 10⁻⁶ s⁻² and the cut pair gave −1.823 and +3.105 × 10⁻⁶ s⁻². The

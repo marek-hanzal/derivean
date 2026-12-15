@@ -6,17 +6,15 @@ resolution.
 ```sh
 xmake f -P @app -m release -y
 xmake build -P @app -j2 derivean-planet-reference-tests
-for count in 200 800
-do
-    /usr/bin/time -l .out/engine/derivean-planet-reference-tests "$count" 10
-done
+/usr/bin/time -l .out/engine/derivean-planet-reference-tests 200 10
 .out/engine/derivean-planet-reference-tests 200 100 pair
 ```
 
 Each independent world uses four radial shells, zero empty margin and two workers including the caller. The [S07 input](initial-planet.md) is 5.0763445 × 10²⁴ kg
 total, 30% Fe and 70% Mg₂SiO₄ by mass, 2,400 K potential temperature and 0 Pa at the free face. The nominal [G](credits.md#physical-constants-and-blackbody-color)
-stays fixed. S08 uses seeds 42 and 43, mixing length 3,000,000 m, amplitudes 0, 0.005 and the default 0.01. The optional 3,200-volume case is included in the
-no-argument run.
+stays fixed. S08 uses seeds 42 and 43, mixing length 3,000,000 m, amplitudes 0, 0.005 and the default 0.01. The no-argument run includes 800 and 3,200 volumes.
+The equilibrated 50 and 600 s graph measurements below cover 200 volumes only. See [the separate short study](motion-reference.md#equilibrated-800-volume-result)
+for measurements at 800 volumes.
 
 Measure k = 0, revision 1 at time zero. With N = 14,415,511,680,000,000 Deep Time intervals, five 10 s roots reach k = 5, revision 6 at **50 s**. Each root can
 subdivide. The second argument selects 10 or 100 s per root. The optional third argument selects a single `zero`, `42` or `43` history for diagnostics, `pair` for
@@ -96,6 +94,9 @@ masses, excluding spare capacity. macOS `time -l` measures peak resident bytes a
 There is no separate per-case process peak.
 
 ## Equilibrated 200-volume planet
+
+These graph measurements used macOS arm64 release binaries. The equilibrated graph runs at 800 and 3,200 volumes and all Windows x64 runs remain unmeasured here.
+The separate 800-volume short study exercises the initial state and motion without the repeated S03 graph or surface histories.
 
 With production `bc537d63`, 3D equilibration increased the equivalent radius from 6,307,097.577 to 6,309,824.749 m. The resulting volume was 1.05230225 × 10²¹ m³, U
 = 1.83681940 × 10³¹ J and Ω = −1.67942075 × 10³² J. The unmixed mass-weighted RMS acceleration of volume means was 2.6904 × 10⁻⁷ m/s². At the first interior probe
