@@ -98,10 +98,18 @@ Evaluation split(ExecutionGroup<Graph>& group, const ExecutionLimits& limits, co
     if (counts.subdivisions >= limits.maximumSubdivisions) {
         return reject(occurrence, "sample subdivision limit exhausted");
     }
+    bool replacing = false;
+    if constexpr (requires { bindings.replacesPendingCut(*group.cut); }) {
+        replacing = bindings.replacesPendingCut(*group.cut);
+    }
+    if (replacing && group.pending.empty()) {
+        return reject(occurrence, "missing pending interval for replacement");
+    }
     auto right = group.roots;
     for (std::size_t index = 0; index < right.size(); ++index) {
         auto& root = group.roots[index];
-        auto children = interval::splitInterval(root.interval, group.cut->position);
+        const auto sibling = replacing ? group.pending.back().at(index).interval : interval::Interval{};
+        auto children = interval::splitInterval(root.interval, group.cut->position, sibling);
         if (!children) {
             return reject(occurrence, children.error());
         }
@@ -109,7 +117,11 @@ Evaluation split(ExecutionGroup<Graph>& group, const ExecutionLimits& limits, co
         right[index].interval = std::move(children->second);
     }
     ++counts.subdivisions;
-    group.pending.push_back(std::move(right));
+    if (replacing) {
+        group.pending.back() = std::move(right);
+    } else {
+        group.pending.push_back(std::move(right));
+    }
     resetInterval(group);
     return startPass(group, bindings, counts);
 }

@@ -40,8 +40,13 @@ and a private S03 store for each positive root.
    divides the exact binary64 offset by the exact occurrence duration to
    express the requested cut in local coordinates. S03 selects the earliest
    request in the group and [splits the interval](../@engine/src/calculation-execution/fn/RefineInterval.hpp).
-   It evaluates the first child before the remainder, including nested
-   off-centre contacts. The epoch never enters floating-point subtraction.
+   It evaluates the first child before the remainder. A motion cut is a
+   proposal from an immutable start. If this child also fails, a shorter
+   proposal replaces that cut within the original pair of children. Each
+   accepted endpoint supplies a new state for evaluating the whole remainder,
+   including any contact. A cut from another node, a timed input or the end
+   of the supplied interval still bounds the calculation. The epoch never
+   enters floating-point subtraction.
    An unrepresentable S02 position, invalid duration or cut outside the
    open interval rejects the root.
 4. [The integral](../@simulation/src/motion-graph/fn/RecordMotion.cpp)
@@ -76,16 +81,18 @@ mechanics of the work integral.
 ## Resolution and rejection
 
 [S03 admission](../@simulation/src/motion-graph/fn/AdmitMotionCut.cpp)
-reserves one accepted step for each pending sibling. A cut needs two more
-slots. On the same immutable stage it reads the [local stability limit](../@simulation/src/planet-motion-stage/fn/StepResolution.cpp)
+reserves one accepted step for each pending sibling. A new cut needs two
+more slots. Replacing a provisional cut reuses its reserved sibling slot.
+On the same immutable stage admission reads the [local stability limit](../@simulation/src/planet-motion-stage/fn/StepResolution.cpp)
 for a work estimate. The current duration must fit within the remaining
 number of steps at that limit. An early impact or a safety margin on the
 first proposed offset cannot impose that offset on later siblings.
 This conservative estimate may reject an interval that would fit if the
 limit grew during expansion or rebound. A tighter limit later can still
 exhaust the budget. The [production defaults](../@simulation/src/planet-motion/schema/MotionLimits.hpp)
-allow 4,096 accepted parts per root, hence 4,095 binary cuts, and the
-admission check allows 24 cuts at an unchanged start. Production leaves
+allow 4,096 accepted parts per root. [Planet execution](../@engine/src/planet-run/fn/PlanetModel.cpp)
+allows 4,095 subdivision requests, including replacements. Admission
+allows 24 cuts at an unchanged start. Production leaves
 `maximumSubstepSeconds` unbounded. Only numerical controls impose a finite
 ceiling. A [rejected trial](planet-run.md#failed-motion-trials) earns no elapsed time.
 
@@ -110,7 +117,8 @@ and 0.5 s from rest exceeded the [gravity-work budget](motion-reference.md#first
 even for the nearest representable energy change.
 
 [Pending cuts](../@simulation/src/motion-graph/schema/MotionCuts.hpp)
-retain each unsupported material trial until both children cover its parent.
+retain unsupported material trials until accepted motion covers the
+corresponding attempted intervals, even when a proposed cut changes.
 A spatial repair replaces the input mesh and invalidates the associated
 stage, retry count and trial diagnostics. S04 is evaluated again on the
 new partition. Cancellation and technical failure stop execution directly.
@@ -146,6 +154,18 @@ The [gas control](../@simulation/test/motion-reference-layers/ClockRounding.cpp)
 also checks exact coverage when a binary64 tenth rounds up. At `6e6c753c`,
 accumulating rounded times could exhaust ten steps after seven accepted
 tenths of 2⁻¹⁰ s.
+
+The [two-owner contact control](../@simulation/test/motion-reference-layers/BoostContact.cpp)
+checks two consecutive 1 μs intervals with 722.9661813922139 kg per owner.
+Keeping boundaries from failed proposals at `0a2ba801` gave 16 and 19
+accepted steps. At 128 m/s common drift in X and Y, the second contact
+contributed only 5.77 × 10⁻⁹ N·s in X against 1.025 N·s at rest.
+Replacing superseded cuts restores the 20 and 22 accepted parts of the
+isolated control at `00beb612`, with 63 and 83 rejected attempts.
+On macOS arm64 the total X impulses at rest and in the moving frame were
+0.3010839839215 and 0.3010839839190 N·s, within the control's
+4.21 × 10⁻⁸ N·s rounding bound. This tests frame consistency on the
+given trajectories. It does not validate the contact law independently.
 
 ## Historical projection before 3D relaxation
 

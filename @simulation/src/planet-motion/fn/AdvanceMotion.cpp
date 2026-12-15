@@ -44,14 +44,14 @@ std::expected<MotionResult, MotionError> advanceMotion(const world::MatterView& 
     auto stage = std::make_shared<const MotionStage>(std::move(*initial));
     // A single settled region. The caller supplies its material law and revision. No lease or publication.
     const time::PhysicalInterval root{0, time::ExactSeconds{world::rationalCoordinate(durationSeconds)}};
-    std::vector<interval::Interval> pending{interval::rootInterval(start->fields->revision)};
+    auto current = interval::rootInterval(start->fields->revision);
+    interval::Interval remainder;
     MotionHistory history;
     MotionCuts<MotionError> cuts;
-    while (!pending.empty()) {
-        auto current = std::move(pending.back());
-        pending.pop_back();
+    while (current) {
+        const std::size_t pending = remainder ? 1 : 0;
         const auto physical = time::physicalInterval(root, current);
-        if (!physical || !remainingMotionSteps(history, limits, pending.size())) {
+        if (!physical || !remainingMotionSteps(history, limits, pending)) {
             return withEarlierTrial(
                 {"Missing physical interval or motion budget", {}, motionDuration(history.coveredSeconds)}, cuts);
         }
@@ -72,7 +72,7 @@ std::expected<MotionResult, MotionError> advanceMotion(const world::MatterView& 
                 }
                 return std::unexpected(std::move(error));
             }
-            auto admitted = admitMotionCut(cuts, history, trial, limits, pending.size(), [&] {
+            auto admitted = admitMotionCut(cuts, history, trial, limits, current, pending, [&] {
                 return error;
             });
             if (!admitted) {
@@ -82,12 +82,13 @@ std::expected<MotionResult, MotionError> advanceMotion(const world::MatterView& 
                 }
                 return withEarlierTrial(std::move(error), cuts);
             }
-            auto children = interval::splitInterval(current, *decision.value.position);
+            // The isolated call has no other producer of interval boundaries.
+            auto children = interval::splitInterval(current, *decision.value.position, remainder);
             if (!children) {
                 return withEarlierTrial({children.error(), error.point, motionDuration(physical->beginSeconds)}, cuts);
             }
-            pending.push_back(std::move(children->second));
-            pending.push_back(std::move(children->first));
+            current = std::move(children->first);
+            remainder = std::move(children->second);
             continue;
         }
         if (auto added = recordMotion(history, root, opening, trial); !added) {
@@ -97,6 +98,7 @@ std::expected<MotionResult, MotionError> advanceMotion(const world::MatterView& 
         }
         resolveMotionCuts(cuts, history.coveredSeconds);
         stage = {trial.step, &trial.step->end};
+        current = std::move(remainder);
     }
     if (history.coveredSeconds != root.durationSeconds) {
         return std::unexpected(MotionError{"Motion did not cover the complete physical sample"});

@@ -56,6 +56,9 @@ std::expected<bool, execution::ExecutionFailure> PlanetBindings::repair(
 
     constexpr auto decision = simulation::graph::detail::findField(PlanetGraph::plan, "motionDecision");
     constexpr auto motionNode = PlanetGraph::plan.fields[decision].producer;
+    if (group.cut && group.cut->requester != motionNode) {
+        cuts.provisionalParent.reset();
+    }
     if (group.cut && group.cut->requester == motionNode && group.complete[motionNode] &&
         execution::detail::outputAt<decision>(group.results).value.action ==
             simulation::graph::CalculationAction::split) {
@@ -70,10 +73,10 @@ std::expected<bool, execution::ExecutionFailure> PlanetBindings::repair(
         if (!parameters.remaining.work) {
             return execution::detail::reject(occurrence, "Motion subdivision budget exhausted. " + reason);
         }
-        auto admitted =
-            motion::admitMotionCut(cuts, history, *cut, derivation.motionLimits, parameters.pendingIntervals, [&] {
-                return execution::ExecutionFailure{occurrence, reason};
-            });
+        auto admitted = motion::admitMotionCut(cuts, history, *cut, derivation.motionLimits, occurrence.interval,
+                                               parameters.pendingIntervals, [&] {
+                                                   return execution::ExecutionFailure{occurrence, reason};
+                                               });
         if (!admitted) {
             return execution::detail::reject(occurrence, reason + ". " + admitted.error());
         }
