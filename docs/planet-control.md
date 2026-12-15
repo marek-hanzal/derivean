@@ -474,8 +474,10 @@ handle and checks the physical snapshot once, just before acquiring the
 before this check invalidates the target. A later commit belongs to the
 next frame. Only successful submission at the intended size installs the
 camera. An unavailable or stretched frame retries with fresh authorization.
-The desktop keeps consuming held-key time while waiting, so it cannot add
-the wait to the first movement at the destination.
+The desktop consumes held-key time while waiting and starts the next
+movement interval at successful submission. A key release queued during
+the wait still clears its axis without adding travel. Shift follows the
+keyboard event queue across map visits until release or focus loss.
 
 A new physical revision checks the current eye even if no key is held or
 the observer just returned from the map. A confirmed collision restores the

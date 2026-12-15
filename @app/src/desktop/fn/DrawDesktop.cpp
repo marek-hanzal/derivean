@@ -153,7 +153,12 @@ DesktopFrameResult drawDesktop(render::device::GraphicsDevice& graphicsDevice, u
         return submitted && presentation == Presentation::complete;
     };
     if (scene) {
+        const auto& request = scene->planet.surfaceFlight();
+        const bool arriving = request && request->arrival;
         identity.frameNumber = scene->planet.publish(scene->prepared, visible, submit);
+        if (arriving && identity.frameNumber) {
+            desktop.resumeFlight(SDL_GetTicksNS());
+        }
     } else {
         submit(true);
     }
