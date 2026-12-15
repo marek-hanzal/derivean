@@ -39,6 +39,9 @@ MotionResult measureInterval(const world::MatterView& initial, double initialPot
                 report.shortestSubstepSeconds <= report.longestSubstepSeconds &&
                 report.longestSubstepSeconds <= maximumSeconds,
             "invalid substep accounting");
+    const double limit = motion::MotionLimits{}.maximumRelativeError;
+    std::println("local motion indicator={:.13g} limit={:.13g}", report.maximumRelativeError, limit);
+    compare(report.maximumRelativeError, 0, "maximum local motion indicator", limit);
     const auto& current = *matter->fields;
     const auto integral = motion::integrateMotion(current);
     if (!integral) {
