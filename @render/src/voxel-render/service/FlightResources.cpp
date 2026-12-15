@@ -46,7 +46,13 @@ std::shared_ptr<SDL_GPUSampler> makeSampler(SDL_GPUDevice* device, SDL_GPUCompar
 } // namespace
 
 void FlightResources::publishCoverage(bool visible) noexcept {
-    publishedFootprint = visible ? std::move(preparedFootprint) : nullptr;
+    if (visible) {
+        publishedFootprint = std::move(preparedFootprint);
+    } else {
+        // A map submission cancels a pending proposal. It cannot change the
+        // last flight projection, whose run and revision the planner checks.
+        preparedFootprint.reset();
+    }
 }
 
 void FlightResources::clear() noexcept {

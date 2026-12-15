@@ -167,7 +167,13 @@ triangle to the frustum in eye-relative binary64 before casting. Use the
 [credited Sutherland and Hodgman algorithm](credits.md#geometry-and-numerical-methods)
 with the inside endpoint first on shared edges and a 16-epsilon guard
 band around the GPU clip planes. The resulting triangles still lie on the
-source interface.
+source interface. In exact arithmetic six cuts add at most six vertices to
+a triangle. Rounding can move previously clipped vertices to alternating
+sides of a later plane. For a ring of n vertices with k outside, at most
+2 × min(k, n − k) edges cross. The new ring therefore has at most
+n + floor(n/2) vertices. Starting at three, six passes bound the ring by
+28 vertices and the fan by 26 triangles. Reuse this scratch space across
+the entire region.
 
 [FlightResources](../@render/src/voxel-render/service/FlightResources.cpp)
 retains just the latest selected products. Reuse an immutable region only
@@ -181,6 +187,18 @@ D32. The first crossing also writes its signed source index to R32_FLOAT.
 The three attachments together consume 12 bytes per drawable pixel
 (15,552,000 bytes at 1440 × 900, 89,911,296 bytes at 3456 × 2168).
 Release all three when no native faces remain.
+
+[FitFlightTerrain](../@render/src/voxel-render/fn/FitFlightTerrain.cpp)
+uses the whole drawable size, including any pixels outside the viewport.
+It counts native buffers, actual texture dimensions and exterior triangles.
+When the fan bound is too large to decide, count the clipped triangles
+for this projection. An over-budget native request falls back to the
+same exterior, source ordinals and revision before publication. Omit
+all native pages together so the window and its excluded cells cannot
+diverge. A 6144 × 3840 target would need 283,115,520 bytes for the
+three native attachments alone, and 7680 × 4320 would need 398,131,200.
+The full stream product remains available on returning to a smaller view.
+
 The device's existing shared primary D32, capture and presentation images,
 staging uploads, samplers and driver allocation overhead are additional.
 At 3456 × 2168 a single extra D32 or four-channel SDR image takes 29,970,432
@@ -194,6 +212,9 @@ Each allocation remains charged after release until completion is proven.
 The required charge before allocation is the previous charge plus the
 new resident bytes minus bytes retained by both sets. The previous charge
 includes live resources, pending releases and any failed batch reservation.
+A standalone local draw uses the same accounting for its face and atlas
+storage. Retaining its exact appearance costs no new bytes. On entering
+flight its release stays charged until the same queue drain as flight pages.
 
 Release surplus handles before replacing them. On resize drop the old shared
 D32 in the same interval. On a depth resize, failed allocation recovery or
@@ -345,8 +366,15 @@ disabled isolates coverage and emission from this directional response.
 
 The [coverage planner](../@render/src/flight-coverage/fn/PlanFlightCoverage.hpp)
 selects rectangles in the drawable. Each must have complete exterior
-overlap and exclude native geometry. The preceding footprint can request
-a fresh evaluation when matter moves. No previous color, depth or matter
+overlap and exclude native geometry. A page box overlapping a crop requires
+checking the actual faces inside that page. Unresolved intersections keep
+the full-resolution draw. The footprint of the last submitted image can
+request a fresh evaluation when matter moves. Preparing a target that is
+never submitted, even at a different resolution, leaves that footprint
+unchanged. A submitted map discards a pending flight proposal while retaining
+the last flight footprint. Only matching projection and run identity with
+nondecreasing revision can reuse that spatial support. Only view and tile
+metadata survive. No previous color, depth or matter
 participates in that evaluation. Areas without a complete plan keep
 the current full-resolution draw.
 
@@ -398,14 +426,27 @@ target and reads the RGB24 result after submission.
   Jolt contact with the recovered D32 distance at entry, after 0.125 s
   forward, looking level and looking down. Check a displaced step with
   two contributors against the unobscured S01 color.
+* In [FlightPageVisibility](../@app/test/flight-terrain/FlightPageVisibility.cpp)
+  compare a page in front of a Jolt contact with the same view without that
+  page. Check a silhouette and a sloped face with an S01 hit. Both page
+  formats must produce identical images and identical D32 samples. Compare
+  depths with standalone native windows at each wall. For an oblique ray,
+  place the D32 hit on the exact voxel plane along its normal and reproject.
+  Require the shift to be below 1/256 pixel. This supplements exact depth
+  equality with one raster subpixel at eight fractional bits as the test
+  tolerance, without assuming that every backend uses the same fixed point.
 * Resize the same publication from 1440 × 900 to 3456 × 2234 and
   3456 × 2168. Check the charge, depth set, page reuse and a turn without
   a resize. Reject the third attachment during the return. Require exact
-  RGB recovery. In a separate desktop check reject a repeated region
+  RGB recovery. Check admission at 6144 × 3840 and 7680 × 4320 without
+  allocating the rejected attachments. Upload the selected buffers and
+  compare their windowed draw with the full exterior. In a separate
+  desktop check reject a repeated region
   and require the prior capture, frame number and selection to survive.
 * The moving controls provide successive committed inputs outside the game.
-  The reference projects at twice the viewport dimensions, using the same
-  physical geometry. A separate analytic edge projection checks the front
+  Replay all 33 samples at the original resolution before drawing the
+  reference at twice the viewport dimensions with the same physical
+  geometry. This keeps reference resizes out of the measured sequence. A separate analytic edge projection checks the front
   location, direction and displacement per committed sample. Readback time
   includes target allocation, submission, synchronization and download.
   CPU recording time is the interval spent inside the production draw.

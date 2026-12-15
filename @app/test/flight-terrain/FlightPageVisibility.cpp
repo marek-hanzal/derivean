@@ -59,6 +59,14 @@ void checkPage(GraphicsDevice& graphics, bool oblique) {
     require(terrain->pages.size() == 1 && !terrain->pages.front().appearance->pageFaces.empty(),
             "expected a compact front page");
     const render::VoxelLighting emission{0, {0, -1, 0}, 10000};
+    const auto standalone = [&](const auto& reference) {
+        const auto native = checked(render::prepareFlightTerrain(coverage, {}, &reference));
+        static_cast<void>(renderImage(graphics, view, *native, emission));
+        return readNativeDistance(graphics, view, 256, 160);
+    };
+    const auto nearby = nativeFrame(source, {{-1, 8, -1}, {8, 16, 5}});
+    const auto standaloneFront = standalone(nearby);
+    const auto standaloneRear = standalone(frame);
     const auto rear = renderImage(graphics, view, *prepare(coverage, &frame), emission);
     const auto behind = readNativeDistance(graphics, view, 256, 160);
     const auto packed = renderImage(graphics, view, *terrain, emission);
@@ -88,6 +96,8 @@ void checkPage(GraphicsDevice& graphics, bool oblique) {
         requireNear(visible, 0.234375, 1e-6, "foreground display page (m)");
     }
     requireNear(distance, visible, 0, "compact versus full native depth (m)");
+    requireNear(behind, standaloneRear, 0, "unobstructed versus standalone rear wall (m)");
+    requireNear(visible, standaloneFront, 0, "page versus standalone front wall (m)");
     requireSameImage(packed, full);
     if (!oblique) {
         require(pixel(packed, 256, 160)[0] < pixel(rear, 256, 160)[0], "hot rear slab bled through the front page");
