@@ -85,6 +85,27 @@ failures into cuts took another 0.000166 s inside control. Initialization had it
 The advance's 21 calls include one opening evaluation. Ten publications require ten such openings. Costs depend
 on the actual sequence of accepted and rejected solves and the frequency of publication.
 
+### Repeat without concurrent project workloads
+
+At `aa62ec50` only the test and this document changed from `00beb612`. Repeat the measurement in a reserved slot,
+after the other builds exit and with no running game. OS and desktop background activity remains. The six processes
+ran sequentially in 95.10 s. The recorded binary corner samples and all non-timing rows, including exact cuts, balances
+and counts, matched the shared-host run byte for byte. This compares the recorded observables.
+[Full state replay](motion-replay.md) is a separate check.
+
+| Mixing | T/N (s) | Start CPU / wall (s) | Advance CPU / wall (s) | S05 CPU (s) | Control CPU (s) | Peak RSS (B) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | 100 | 6.591 / 4.134 | 4.689 / 4.693 | 4.368 | 0.00108 | 8,962,048 |
+| 0 | 10 | 6.587 / 4.131 | 9.618 / 9.625 | 9.048 | 0.00971 | 9,076,736 |
+| 0 | 5 | 6.601 / 4.142 | 19.477 / 19.492 | 18.313 | 0.02018 | 8,978,432 |
+| 0.01 | 100 | 6.623 / 4.156 | 7.039 / 7.047 | 6.569 | 0.00134 | 9,109,504 |
+| 0.01 | 10 | 6.620 / 4.151 | 9.609 / 9.615 | 9.051 | 0.00898 | 9,027,584 |
+| 0.01 | 5 | 6.574 / 4.123 | 19.489 / 19.500 | 18.349 | 0.01873 | 9,158,656 |
+
+In the mixed 100 s root the nine accepted trials used 5.706 CPU s and the eight rejected trials 1.004 CPU s.
+Six acoustic refusals took 0.000105 CPU s combined. The two other refusals used 0.334 and 0.670 CPU s.
+One repeat under a different host load establishes neither a performance improvement nor a variance estimate.
+
 ## Trajectory and balances
 
 Compare maxima across matched corners, mean velocities of uniform owners and pressures with the largest change from
@@ -104,6 +125,8 @@ The T/N = 5 s reference has 100 s scales of 0.0112722 m, 0.0000695904 m/s and 8,
 262.638 m, 2.13297 m/s and 199,397,700 Pa with mixing. The unmixed owner 100 centroid moves 3.83384 × 10⁻⁶,
 9.62760 × 10⁻⁵ and 0.000389006 m after 10, 50 and 100 s. Zero mixing leaves a measurable acceleration.
 The mixed centroid moves 0.223629, 5.35213 and 18.8619 m.
+All 200 centroids move on both fine paths. Displacements at 100 s range from 0.133 to 4.325 mm in the control
+and from 3.915 to 133.902 m with mixing.
 
 ### An interior reversal
 
@@ -164,7 +187,8 @@ and [CODATA G](credits.md#physical-constants-and-blackbody-color). The theorem f
 tetrahedra. Instead bound the change of the particle kernel from the initial center separation. Let r be the vector
 between two mass elements divided by D. The normalized X attraction is f(r) = rₓ/|r|³. The projected acceleration
 is GM/D² times the mass-weighted mean of f. For the control each center may move up to 2 × 10⁻⁶ D and each corner
-may be at most 0.011 D from its center. At every measured root boundary the test verifies both assumptions.
+may be at most 0.011 D from its center. The test verifies these size and displacement conditions at each
+published boundary of the two test runs. The 0.64% estimate below is conditional on both bounds holding throughout.
 
 Expand about the initial X unit vector. The mean first-order term has magnitude at most 2 × 4 × 10⁻⁶ because
 internal offsets average to zero. Along any unit direction u, writing n = r/|r|, the second derivative is
@@ -207,8 +231,8 @@ single-root and 10 plus 5 s reference processes took 0.23 and 1.07 s wall, with 
 On this mesh all owners participate in every S05 call, including 19,900 distinct mutual pairs per evaluation.
 A cost estimate must include initialization, N synchronizations and the actual local and coupled evaluations,
 including failed trials. Even holding only the mixed, single-root control cost of 0.001326 CPU s per publication
-fixed at that N gives roughly 61,000 CPU years. Fixed-cost repetition of the measured mixed 100 s windows
-would cost about 325, 445 and 913 million CPU years at the three N values, respectively.
+fixed at that N gives roughly 61,000 CPU years. Repeating the mixed 100 s windows at constant cost would take
+about 325, 445 and 913 million CPU years on the shared host or 322, 439 and 890 million in the reserved slot.
 These illustrations assume constant cost, full activity and uninterrupted validity. They do not predict the
 active fraction, synchronization cost or stability of later laws. The 200-volume controls measured only 100 s,
 with earlier replay evidence to 600 s. The two-body case covers 4,000 s on a different inventory. No measured
