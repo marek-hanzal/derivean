@@ -115,10 +115,12 @@ estimate differs from the fine control by less than 0.009 m/s. Allow 0.05 m/s
 for the first-order variation over two pressure increments. These numerical
 allowances have no experimental interpretation.
 
-The historical four-shell case at `c6c27ce5` supplies fixed S04 test inputs.
-Use 29.8%, 30% and 30.2% Fe by mass, a condensed reference at 2400 K
-and pressures of 27.246, 84.013, 125.787 and 148.540 GPa. Add 15.520 and
-31.219 GPa to cover the outer points at `980a9e2e`.
+The S04 compression checks use fixed pressures from two historical starts.
+The original four-shell geometry at `c6c27ce5` supplied 27.246, 84.013,
+125.787 and 148.540 GPa. The outer points of the projected S07 columns
+at `980a9e2e`, before 3D relaxation, supplied 15.520 and 31.219 GPa.
+At each pressure, test 29.8%, 30% and 30.2% Fe by mass using a condensed
+reference at 2400 K.
 Check the recovered pressure, temperature and liquid kilograms within the
 [S04 allowances](mixture.md#numerical-scope) of 0.05 Pa, 10⁻⁶ K and 10⁻¹⁰ kg.
 Check component identities, the [S07 entropy budget](../@simulation/src/initial-planet/fn/VerifyEquilibrium.cpp)
@@ -190,16 +192,22 @@ remains model-dependent.
 
 ## Reproduction on a moving planet
 
-### S07 isentropic columns at `980a9e2e`
+For the relaxed mesh see the [S07 radii and residual accelerations](motion-startproof.md#spatial-relaxation-at-fixed-composition-and-entropy)
+and [subsequent motion at seed 42](planet-delivery.md#motion-after-three-dimensional-relaxation).
+The two historical starts below used different initial geometries.
 
+### Historical S07 projection before 3D relaxation
+
+At `980a9e2e` motion began directly from the projected isentropic columns.
 Use a macOS arm64 release build, four shells, zero margin and revision 1.
 After `solveRadial` and `verifyCoverage` use `initialEquilibrium::solve`.
-S06 took 42 passes and S07 took 21 iterations with default inputs. The radius
-was 6307097.577 m. Use actual component masses, V and U throughout. Apply S08
-at 3000 km and amplitude 0 for seed 0 or 0.01 for seeds 42 and 43. Keep mesh
-connectivity fixed. At 200 and 800 points run `verifyEquilibrium` before
-exchange and `evaluateStage` afterwards. Recomputed S10 gravitational force,
-torque and potential energy differences were zero for all three inputs.
+S06 took 42 passes and the radial S07 solve took 21 iterations with default
+inputs. The initial equal-volume radius was 6307097.577 m. Use actual component
+masses, V and U throughout. Apply S08 at 3000 km and amplitude 0 for seed 0
+or 0.01 for seeds 42 and 43. Keep mesh connectivity fixed.
+At 200 and 800 points run `verifyEquilibrium` before exchange and
+`evaluateStage` afterwards. Recomputed S10 gravitational force, torque and
+potential energy differences were zero for all three inputs.
 
 At each resolution and seed compare initial motion states to general S04 and
 the full entropy stencil. At 3200 points test only this initial material.
@@ -228,8 +236,9 @@ S08 rejected point 0 before recovery because a transfer of −5.705 × 10⁻⁶ 
 Fe cannot be represented in 1.190 × 10²¹ kg.
 
 For seed 42, 200 points at rest, take medians of 11 `recoverMotionMaterial`
-calls. Backtracking reduced CPU time from 44.07 ms at `27b8c187` to 13.86 ms,
-wall time from 101.50 to 22.57 ms and process peak from 3.39 to 3.34 MB.
+calls. Backtracking at `7dc1f7e3` reduced CPU time from 44.07 ms at `27b8c187`
+to 13.86 ms, wall time from 101.50 to 22.57 ms and process peak from
+3.39 to 3.34 MB.
 
 ### Historical S07 and S08 measurements
 
