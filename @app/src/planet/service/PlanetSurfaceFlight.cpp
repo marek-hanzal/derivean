@@ -49,6 +49,10 @@ PlanetControl::Result PlanetControl::requestSurfaceFlight() {
         current.runIdentity != viewRunIdentity_ || displayed->status.runIdentity != current.runIdentity) {
         return std::unexpected("Wait for the current planet to appear before flying to its surface.");
     }
+    const auto area = viewport();
+    if (!SDL_RectsEqual(&area, &displayed->viewport) || displayed->pixelDensity != pixelDensity_) {
+        return std::unexpected("Wait for the resized view to appear, then try again.");
+    }
     Ray ray{};
     engine::camera::FlightState previous{};
     if (mapActive()) {
@@ -91,20 +95,12 @@ PlanetControl::Result PlanetControl::requestSurfaceFlight() {
     if (!target) {
         return std::unexpected(target.error());
     }
-    auto departure = displayed->localTerrain;
+    const auto& departure = displayed->localTerrain;
     if (!mapActive()) {
         if (!showsFlightSurface(*departure->flightTerrain, ray, target->crossing)) {
             return std::unexpected("Wait for the surface under the crosshair to appear.");
         }
         flight_ = previous;
-        // A resize must not replace the submitted image with newly completed, unchecked terrain.
-        const auto area = viewport();
-        if (!SDL_RectsEqual(&area, &displayed->viewport)) {
-            auto resized = std::make_shared<LocalTerrainFrame>(*departure);
-            resized->flight->viewport = {static_cast<std::uint32_t>(area.x), static_cast<std::uint32_t>(area.y),
-                                         static_cast<std::uint32_t>(area.w), static_cast<std::uint32_t>(area.h)};
-            departure = std::move(resized);
-        }
     }
     surfaceFlight_ =
         SurfaceFlight{++nextSurfaceFlight_, submittedFrameNumber_, ray, *target, current.snapshot, departure};

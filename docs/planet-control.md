@@ -442,8 +442,10 @@ on the globe and choose **Fly here** to confirm that map ray. **Tab** or
 **Esc** without confirmation resumes the previous view. A section or a
 selection below the surface cannot provide a destination. A queued cut or
 new pick revokes the previous marker immediately. Close the guide before
-requesting a destination from either input path. Both confirmations
-keep the original run, revision, sample time, submitted frame number and ray.
+requesting a destination from either input path. If the viewport or display
+scale changes, both commands reject the request until the new image appears.
+Try again on that image. Both confirmations keep the original run, revision,
+sample time, submitted frame number and ray.
 The [first physical crossing](surface-height.md#ray-and-contact-ownership)
 must still be the visible entry from the new eye. The [camera clearance
 check](voxel-collision.md) uses the matter boundary even over liquid.
