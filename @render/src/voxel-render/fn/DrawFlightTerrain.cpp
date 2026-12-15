@@ -2,15 +2,14 @@
 #include "device/service/GraphicsDevice.hpp"
 #include "opaque/fn/OpaquePass.hpp"
 #include "terrain-detail/schema/Region.hpp"
-#include "voxel-grid/constant/VoxelScale.hpp"
 #include "voxel-render/fn/CompositeFlightVoxels.hpp"
 #include "voxel-render/fn/FlightCoverageAtlas.hpp"
 #include "voxel-render/fn/FlightPass.hpp"
 #include "voxel-render/fn/MakeVoxelLighting.hpp"
 #include "voxel-render/fn/ResolveFlightCoverage.hpp"
+#include "voxel-render/fn/VoxelPipeline.hpp"
 #include "voxel-render/schema/FlightTerrain.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
-#include <numbers>
 
 namespace derivean::render {
 namespace {
@@ -156,8 +155,8 @@ bool recordFlightDraw(device::GraphicsDevice& graphics, SDL_GPUCommandBuffer* co
     const auto viewport = flightViewport(view, widthPixels, heightPixels);
     const auto light = makeVoxelLighting(lighting, world::scaleVector(view.forward, -1), 1, LightReceiver::exterior);
     auto* handle = graphics.deviceHandle();
-    const auto camera = flightPassCamera(view, view.eyeMeters);
-    if (!handle || !commands || !image || !viewport || !light || view.revision != terrain.revision || !camera) {
+    if (!handle || !commands || !image || !viewport || !light || view.revision != terrain.revision ||
+        !flightPassCamera(view, view.eyeMeters)) {
         return SDL_SetError("Flight draw requires a valid projection, viewport and matching committed revision");
     }
     auto& resources = graphics.voxelTerrainResources();
@@ -201,17 +200,27 @@ bool recordFlightDraw(device::GraphicsDevice& graphics, SDL_GPUCommandBuffer* co
         setOpaqueViewport(depthPass, *viewport);
         SDL_BindGPUGraphicsPipeline(depthPass, peel);
         SDL_BindGPUFragmentSamplers(depthPass, 0, &first, 1);
-        constexpr float diagonal = static_cast<float>(std::numbers::sqrt3 * engine::voxelGrid::VoxelEdgeMeters);
-        const std::array boundaryParameters{1.f / widthPixels, 1.f / heightPixels, diagonal,
-                                            camera->horizontalAndDepthSlope[3]};
-        SDL_PushGPUFragmentUniformData(commands, 0, boundaryParameters.data(), sizeof(boundaryParameters));
-        const bool recorded = drawRegions(commands, depthPass, view, terrain, resources.flight());
+        const std::array dimensions{1.f / widthPixels, 1.f / heightPixels, 0.f, 0.f};
+        SDL_PushGPUFragmentUniformData(commands, 0, dimensions.data(), sizeof(dimensions));
+        const bool recorded = drawRegions(commands, depthPass, view, terrain, resources.flight()) &&
+                              recordFlightVoxels(graphics, commands, depthPass, FlightVoxelPass::boundary, widthPixels,
+                                                 heightPixels, view, terrain, lighting);
         SDL_EndGPURenderPass(depthPass);
         if (!recorded) {
             return false;
         }
+        auto* nativePass = beginOpaquePass(commands, image, resources.flight().nativeDepth(), DepthOrder::nearAtOne);
+        if (!nativePass) {
+            return false;
+        }
+        setOpaqueViewport(nativePass, *viewport);
+        const bool composited = recordFlightVoxels(graphics, commands, nativePass, FlightVoxelPass::composite,
+                                                   widthPixels, heightPixels, view, terrain, lighting);
+        SDL_EndGPURenderPass(nativePass);
+        if (!composited) {
+            return false;
+        }
     }
-    return compositeFlightVoxels(graphics, commands, image, widthPixels, heightPixels, view, terrain, lighting) &&
-           drawCoverage(graphics, commands, image, terrain, *light);
+    return drawCoverage(graphics, commands, image, terrain, *light);
 }
 } // namespace derivean::render

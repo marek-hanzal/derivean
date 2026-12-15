@@ -2,7 +2,9 @@
 #include "opaque/fn/OpaquePass.hpp"
 
 namespace derivean::render {
-[[nodiscard]] SDL_GPUGraphicsPipeline* createVoxelPipeline(const device::GraphicsDevice& graphics, DepthOrder order,
-                                                           bool composite);
-[[nodiscard]] SDL_GPUGraphicsPipeline* createPagePipeline(const device::GraphicsDevice& graphics);
+enum class FlightVoxelPass { boundary, composite };
+
+[[nodiscard]] SDL_GPUGraphicsPipeline* createVoxelPipeline(const device::GraphicsDevice& graphics, DepthOrder order);
+[[nodiscard]] SDL_GPUGraphicsPipeline* createFlightVoxelPipeline(const device::GraphicsDevice& graphics,
+                                                                 FlightVoxelPass stage, bool packed);
 } // namespace derivean::render

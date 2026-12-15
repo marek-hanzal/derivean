@@ -200,6 +200,7 @@ bool verifyFlightTerrain(render::device::GraphicsDevice& graphics) {
                        flightTerrain::checkOutsideSlope,
                        flightTerrain::checkConnected,
                        flightTerrain::checkCandidates,
+                       flightTerrain::checkCrossings,
                        flightTerrain::checkDelayedEntry,
                        flightTerrain::checkOptics,
                        flightTerrain::checkTransfers,
