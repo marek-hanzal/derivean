@@ -54,6 +54,10 @@ PlanetControl::Result PlanetControl::toggleMap() {
         }
         // A move and Tab can share a batch. Resume the submitted camera, including heading at either pitch limit.
         if (const auto* submitted = std::get_if<engine::camera::FlightState>(&*camera)) {
+            // A newer revision may have cleared a queued move, but Tab restores the displayed eye.
+            if (flight_ && flight_->eyeMeters != submitted->eyeMeters) {
+                clearedFlightRevision_ = 0;
+            }
             flight_ = *submitted;
             map_.observer = engine::planetView::Ray{flight_->eyeMeters, engine::camera::flightForward(*flight_)};
         } else {
