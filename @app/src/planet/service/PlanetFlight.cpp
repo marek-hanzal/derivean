@@ -1,3 +1,4 @@
+#include "camera/fn/FlightHorizon.hpp"
 #include "camera/fn/FlightMotion.hpp"
 #include "planet/service/PlanetControl.hpp"
 #include "voxel-view/fn/FlightSafety.hpp"
@@ -28,6 +29,13 @@ PlanetControl::Result PlanetControl::enterFlight(FlightAim aim) {
         return std::unexpected(initial.error());
     }
     if (aim == FlightAim::horizon) {
+        const auto horizon =
+            engine::camera::entryHorizon(status.snapshot->sample->matter, status.snapshot->reference.centerOfMassMeters,
+                                         site->surfaceMeters, *initial);
+        if (!horizon) {
+            return std::unexpected(horizon.error());
+        }
+        initial->horizon = *horizon;
         // Keep the V4 player's slight downward gaze without moving the eye toward the surface.
         initial->pitchRadians = -0.035;
     }
