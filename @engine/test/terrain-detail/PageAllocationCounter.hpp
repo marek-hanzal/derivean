@@ -6,10 +6,6 @@ namespace derivean::engine::test::terrainChecks {
 // allocator's private rounding are outside this CPU measurement.
 class PageAllocationCounter final : public std::pmr::memory_resource {
   public:
-    [[nodiscard]] std::size_t allocationCount() const {
-        return allocations;
-    }
-
     [[nodiscard]] bool balanced(std::size_t pages, std::size_t capacityBytes) const {
         return pages == allocations && allocations == releases && capacityBytes == allocatedBytes &&
                allocatedBytes == releasedBytes;
