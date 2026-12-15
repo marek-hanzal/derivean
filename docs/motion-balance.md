@@ -144,6 +144,21 @@ For the moving seed the short drift had ΔU = 1.055155825 × 10²¹ J, ΔK = 5.1
 
 To separate rounding of the total from rounding inside S05, arrange 5 × 5 × 8 identical tetrahedra of mass 3 × 10²² kg. Use three positive axial edges of length L = 2²⁰ m and lattice spacing 2L. Form [S05 self and mutual energies](motion-gravity.md) from the centered corners and lattice offsets. Multiply all lengths by 1 − δ. The isolated Green function in [Moon et al., equation 2](credits.md#isolated-gravitational-field) scales as inverse distance, so ΔW = W₀ δ/(1 − δ) exactly for the unchanged masses and shapes. For δ = 2⁻⁴⁹ the coordinates and separations used by the kernels are representable. At W₀ = −1.933734947 × 10³² J the predicted change is −3.435003299 × 10¹⁷ J. Subtracting stored totals had 5.60% relative error. A signed integer sum of all 20,100 energy terms at both endpoints had 6.15% error. At δ = 2⁻⁴⁶ those errors were 0.357% and 0.0561%. Extra precision only in the final sum cannot guarantee resolution of a small gravitational exchange.
 
+### Diagonal gas slip
+
+At `7f71274c` on macOS arm64, start each [diagonal slip trial](motion-layers.md#common-rotation-during-slip) from revision 474 of [RotatingContact](../@simulation/test/motion-reference-layers/RotatingContact.cpp). The two unit tetrahedra have 1 kg and 1 J each, zero offset, ω = (1, 1, 0) rad/s and slip ±(2, 2, 0) m/s. Use the reference gas, gravity enabled and `maximumSubsteps = 1`.
+
+| Duration (s) | ΔK + ΣH − ΣG (J) | Ceiling (J) | Result |
+| ---: | ---: | ---: | --- |
+| 2⁻²¹ | −7.707 × 10⁻¹⁸ | 9.701 × 10⁻¹⁵ | pass |
+| 2⁻²² | +1.958 × 10⁻¹⁶ | 2.425 × 10⁻¹⁵ | pass |
+| 2⁻²³ | +1.468 × 10⁻¹⁵ | 6.063 × 10⁻¹⁶ | reject |
+| 2⁻²⁴ | +8.943 × 10⁻¹⁷ | 1.516 × 10⁻¹⁶ | pass |
+
+At 2⁻²³ s, evaluate the [spatial integrals](#spatial-integrals) with exact rational arithmetic on the binary64 inputs. The kinetic residual is +1.906 × 10⁻¹⁶ J using the four final velocities per owner and +1.480 × 10⁻¹⁵ J using the stored momenta, gradients and geometry. Rounding the owner means accounts for +1.242 × 10⁻¹⁵ J. All six momentum components are nearest to m Σvᵢ/4. Both X means are exact ties at spacing 2⁻⁵¹ kg·m/s. Even substituting correctly rounded P₀ + Iₚ + I_g in the bulk term leaves +1.024 × 10⁻¹⁵ J in the production check.
+
+With automatic retries the first half passes. The second half fails the kinetic check and subsequent cuts reach a coordinate limit at 2⁻³⁵ s from the halfway state. The measured ΔV of 1.658 × 10⁻¹⁷ m³ lies below the 3.701 × 10⁻¹⁷ m³ resolution. The result depends on the opening state and rounding at each endpoint.
+
 ### Time resolution near a collision
 
 At `e3e541eb`, use the two [facing layers](../@simulation/test/motion-reference-layers/LayerDynamics.cpp) at revision 474 with a 1/1024 m gap, speeds ±2 m/s and the reference gas. Advance 1/8192 s, then request 1/4096 s. At elapsed time 0.00012182147713771207 s in the second interval the trial of 2.1086691351607077 × 10⁻¹⁶ s before contact 5/6 failed the pressure test. All twelve thermal stocks lay in [256, 512) J. The smallest possible discrepancy from representing the new stocks is Σ |H − q round(H/q)| = 1.61074862 × 10⁻¹³ J, exactly the measured sum to the shown precision. Its allowance was 1.20433893 × 10⁻¹⁴ J. The total residual was −8.05411375 × 10⁻¹³ J. Halving the duration again raised the pressure discrepancy to 1.91443940 × 10⁻¹³ J and halved its allowance.
