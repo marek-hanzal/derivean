@@ -16,20 +16,14 @@ in s⁻¹. On a closed planar patch this affine speed is common to the
 two faces. The derivative of the normal follows by differentiating
 its orthogonality to each of the two edge vectors. It is `−g`.
 
-Before applying a [ruled section](../@simulation/src/motion-contact/fn/SlidingTurn.cpp),
-project the initial velocities on a copy. At each of the six face
-corners, every Cartesian component must agree with the input within
-the sum of the two owners' reconstruction bounds for that component.
-This also checks tangential spin. A fit of only the normal velocities
-can erase a resolved in-plane velocity gradient.
-
 For a flat section let `R` be the range of the six initial normal
 speeds, `σ` the summed normal reconstruction bound and `T` the estimate
 of [tangential variation](motion-contact-sliding.md#turning-about-the-slip-axis)
 between unmatched vertices. Require
 
 ```
-R ≤ σ + min(T, h Σₛ |∇(vₛ·n)| maxᵢ |vₛᵢ − vₛ,apex|).
+B = min(T, h Σₛ |∇(vₛ·n)| maxᵢ |vₛᵢ − vₛ,apex|)
+R ≤ σ + B.
 ```
 
 Here `s` indexes the two tetrahedra and `i` their face corners. This
@@ -38,8 +32,19 @@ at most `h maxᵢ |vₛᵢ − vₛ,apex|` at the initial rates. Multiplication 
 the gradient bounds the corresponding normal velocity change in m/s.
 The resulting displacement allowance above reconstruction error is of
 order `h²` for bounded gradients. A large tangential mismatch alone
-cannot authorize flattening. These are selection rules only. The
-existing balance limits apply to all trajectories.
+cannot authorize flattening.
+
+For a [ruled section](../@simulation/src/motion-contact/fn/SlidingTurn.cpp),
+project the initial velocities on a copy. At each of the six face
+corners let `δ` be the projected velocity minus the input. Take the
+normal allowance `b=B`, except when the original and projected rates
+give identical stored positions at **both** `h/2` and `h` for that
+corner. Only then may `b=T` for that corner. Subtract
+`n clamp(n·δ, −b, b)` from `δ`. Each Cartesian component of the remainder
+must fit within the two owners' summed reconstruction bounds for that
+component. This permits small normal transport while protecting resolved
+[tangential motion](motion-contact-resolution.md#checking-the-initial-trace).
+Neither test enlarges the physical gap or balance allowances.
 
 * A translation in the normal direction needs no tilt. A common rotation
   about the slip axis permits a [straight section](motion-contact-sliding.md#turning-about-the-slip-axis).

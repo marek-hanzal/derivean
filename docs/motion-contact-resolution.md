@@ -1,8 +1,5 @@
 # Contact resolution on macOS arm64
 
-These checks cover the [turning contact approximation](motion-contact-turning.md)
-and its limits at the scale of a metre.
-
 Use the [unit pair and material states](motion-contact-sliding.md#reproduction-on-macos-arm64)
 from [RotatingContact](../@simulation/test/motion-reference-layers/RotatingContact.cpp).
 Start with `(±2,−z,y)` m/s in SI coordinates, upper sign on the upper
@@ -21,10 +18,36 @@ the retained mean normal mode can still translate the section.
 | Mixture | 1 µs / 512 | 1.003248 | Refused at 0.488281 ns |
 | Mixture | 1 µs / 1024 | 1.000819 | Refused at 0.122071 ns |
 
-At `38f03df3` the second S04 request with slip reached pressure work
-resolution in both owner orders. Times are offsets inside the private
-attempt. There was no accepted second interval. With zero slip all five
-durations completed twice in both orders.
+At both `38f03df3` and `a7a5ce8d` the second S04 request with slip
+reached pressure work resolution in both owner orders. Times are offsets
+inside the private attempt. No second interval was accepted. With zero
+slip all five durations completed twice in both orders.
+
+### Separating the two acceptance decisions
+
+At `a7a5ce8d` all ten first steps with slip completed on a single chord
+with a triangular end contact. For the next interval repeat from that
+same revision with `maximumSubsteps=1`, following each returned retry
+duration until a single chord succeeds. Its duration was one quarter
+of the original, except at 1 µs / 1024 where it was one eighth.
+Both the original and the shorter chords preserved both orientations,
+passed the balances and had no intervening hit on a fresh two-body sweep.
+
+On each stored short chord endpoint, compute the lower face normal
+`N=(x₁−x₀)×(x₂−x₀)` and the signed vertical clearance
+`N·(p−x₀)/N_z` for each upper corner `p` using exact rational
+coordinates. In table order the minima were 6.739×10⁻¹⁷, 8.424×10⁻¹⁸,
+1.053×10⁻¹⁸, 1.317×10⁻¹⁹ and 3.894×10⁻²¹ m. Each plane strictly
+separated the bodies. The initial reaction had acted during the chord.
+At its end the exact overlap was empty and the lower pressure resultant
+was zero. For 1 µs / 256 the shorter chord's energy residual was
+−9.71×10⁻⁸ J against 0.0220 J allowed and its absolute angular residual
+was 5.62×10⁻¹⁴ kg m²/s.
+
+With default limits the full second request returned `coordinateLimit`
+without a retry duration or material classification. All ten calls
+retained revision 475 and all 592 bytes of its physical data on this
+build. The shorter chord alone does not establish interval coverage.
 
 ### Checking the initial trace
 
@@ -39,12 +62,14 @@ to zero. It still did so after five further halvings. The resulting
 completed interval therefore lost resolved motion.
 
 With the [three-component check](motion-contact-turning.md#choosing-the-section)
-that section fails. The transported reaction preserves the input trace.
-For trials of 1 µs divided by 1024, 2048 and 4096 the absolute differences
-between the initial and mean Y velocity jumps were 0.06134, 0.03067 and
-0.01533 m/s. The corresponding position errors relative to initial
-uniform motion decrease by a factor of four per halving. The first
-short trial passed. A later pressure work rejection limits continuation.
+that section fails. The normal transport allowance in `ffb7d70f` cannot
+cover the missing Y jump, which is tangential. The transported reaction
+preserves the input trace. For 1 µs divided by 1024, 2048 and 4096,
+the absolute differences between the initial and mean Y velocity jumps
+were 0.06134, 0.03067 and 0.01533 m/s. The position errors relative
+to initial uniform motion decrease by a factor of four per halving.
+The first short trial passed. Pressure work resolution later limited
+continuation.
 
 ### Combined rotation
 
