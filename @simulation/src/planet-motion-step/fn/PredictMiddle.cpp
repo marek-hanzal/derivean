@@ -58,11 +58,13 @@ std::expected<MotionStage, MotionError> predictMiddle(const MotionStage& start, 
                                                       MaterialProvider material, std::stop_token cancellation) {
     auto stage = middleStage(start, revision, volumes, material, cancellation);
     if (!stage) {
-        return std::unexpected(stage.error());
+        stage.error().elapsedSeconds = durationSeconds * 0.5;
+        return std::unexpected(std::move(stage.error()));
     }
     // A rotating support can close later on the chord even with zero initial normal acceleration.
     if (auto reaction = constrainMotionDrift(start, durationSeconds, stage->forces, cancellation); !reaction) {
-        return std::unexpected(reaction.error());
+        reaction.error().elapsedSeconds = durationSeconds * 0.5;
+        return std::unexpected(std::move(reaction.error()));
     }
     return stage;
 }
