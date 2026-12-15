@@ -4,12 +4,10 @@
 #include <stdexcept>
 
 namespace derivean::engine::terrainStream {
-namespace {
-using Tile = terrainDetail::SurfaceTile;
-} // namespace
 
 void TerrainStream::State::refine(const terrainDetail::Coverage& coverage, SurfaceSet surface,
                                   std::span<const MissingTile> missing, std::stop_token stop) {
+    using Clock = std::chrono::steady_clock;
     // At most one surface tile is under construction. Publish batches, not one full upload per cell.
     auto nextPublication = Clock::now() + std::chrono::milliseconds(16);
     for (const auto& request : missing) {
@@ -20,8 +18,8 @@ void TerrainStream::State::refine(const terrainDetail::Coverage& coverage, Surfa
         if (!built) {
             throw std::runtime_error(built.error());
         }
-        const bool admitted =
-            addSurface(surface, std::make_shared<const Tile>(std::move(*built)), request.preferredHits);
+        const bool admitted = addSurface(surface, std::make_shared<const terrainDetail::SurfaceTile>(std::move(*built)),
+                                         request.preferredHits);
         const auto now = Clock::now();
         std::unique_lock lock(mutex);
         if (stop.stop_requested()) {

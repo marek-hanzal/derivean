@@ -14,7 +14,5 @@ struct TerrainFrame {
     // Without a completed native window the entire visible exterior still comes from coverage.
     std::shared_ptr<const voxelStream::Frame> nativeFrame;
     std::shared_ptr<const SurfaceSet> surface;
-    double coverageMilliseconds = 0;
-    double preparationMilliseconds = 0;
 };
 } // namespace derivean::engine::terrainStream

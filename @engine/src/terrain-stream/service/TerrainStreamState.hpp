@@ -9,8 +9,6 @@
 
 namespace derivean::engine::terrainStream {
 struct TerrainStream::State {
-    using Clock = std::chrono::steady_clock;
-
     struct MissingTile {
         voxelGrid::VoxelIndex lower;
         std::size_t preferredHits;
@@ -20,7 +18,6 @@ struct TerrainStream::State {
         Snapshot snapshot;
         camera::FlightView view;
         world::Vector3Double displacementMeters;
-        Clock::time_point submitted;
     };
 
     struct Active {
@@ -28,7 +25,7 @@ struct TerrainStream::State {
         std::stop_source cancellation;
     };
 
-    State(CoverageBuilder build, DetailSelector select);
+    explicit State(CoverageBuilder build);
     ~State();
     void clear();
     void work();
@@ -38,7 +35,6 @@ struct TerrainStream::State {
                 std::stop_token stop);
 
     CoverageBuilder build;
-    DetailSelector select;
     voxelStream::RegionStream native;
     std::mutex mutex;
     std::condition_variable changed;

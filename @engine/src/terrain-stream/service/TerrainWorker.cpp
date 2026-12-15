@@ -1,3 +1,4 @@
+#include "terrain-detail/fn/SelectDetail.hpp"
 #include "terrain-stream/constant/CoverageBudget.hpp"
 #include "terrain-stream/constant/SurfaceBudget.hpp"
 #include "terrain-stream/fn/SurfaceReuse.hpp"
@@ -10,10 +11,6 @@
 
 namespace derivean::engine::terrainStream {
 namespace {
-double elapsedMilliseconds(std::chrono::steady_clock::time_point start) {
-    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
-}
-
 template <class Value> Value requireResult(std::expected<Value, std::string> result) {
     if (!result) {
         throw std::runtime_error(result.error().empty() ? "Flight terrain preparation failed" : result.error());
@@ -61,9 +58,7 @@ void TerrainStream::State::prepare(Request request, const std::shared_ptr<const 
                                    std::stop_token stop) {
     const auto source = *voxelStream::sourceFrom(request.snapshot);
     auto coverage = previous ? previous->coverage : nullptr;
-    double buildMilliseconds = 0;
     if (!coverage || coverage->source != source) {
-        const auto start = Clock::now();
         auto built = requireResult(build(source, coverage.get(), stop));
         if (stop.stop_requested()) {
             return;
@@ -72,7 +67,6 @@ void TerrainStream::State::prepare(Request request, const std::shared_ptr<const 
             throw std::runtime_error("Mismatched or oversized flight terrain coverage");
         }
         coverage = std::make_shared<const terrainDetail::Coverage>(std::move(built));
-        buildMilliseconds = elapsedMilliseconds(start);
     }
 
     {
@@ -90,13 +84,7 @@ void TerrainStream::State::prepare(Request request, const std::shared_ptr<const 
     }
     const std::span<const voxelStream::RegionCoordinate> previousRegions =
         previous ? std::span(previous->nativeRegions) : std::span<const voxelStream::RegionCoordinate>{};
-    auto selection = requireResult(select(*coverage, request.view, previousRegions));
-    if (selection.visibleRegions.size() > coverage->regions.size() ||
-        std::ranges::any_of(selection.visibleRegions, [&](std::size_t index) {
-            return index >= coverage->regions.size() || !coverage->regions[index];
-        })) {
-        throw std::runtime_error("Flight detail selected unavailable coverage");
-    }
+    auto selection = requireResult(terrainDetail::selectDetail(*coverage, request.view, previousRegions));
     auto plan = requireResult(
         voxelStream::planFlightRegions(selection.nativeRegions, request.view.eyeMeters, request.displacementMeters));
     SurfaceSet surface;
@@ -118,15 +106,9 @@ void TerrainStream::State::prepare(Request request, const std::shared_ptr<const 
         }
     }
 
-    auto next = std::make_shared<TerrainFrame>(TerrainFrame{std::move(request.snapshot),
-                                                            std::move(request.view),
-                                                            coverage,
-                                                            std::move(selection.visibleRegions),
-                                                            std::move(plan.visible),
-                                                            {},
-                                                            sortedSurface(surface),
-                                                            buildMilliseconds,
-                                                            elapsedMilliseconds(request.submitted)});
+    auto next = std::make_shared<TerrainFrame>(std::move(request.snapshot), std::move(request.view), coverage,
+                                               std::move(selection.visibleRegions), std::move(plan.visible), nullptr,
+                                               sortedSurface(surface));
     {
         const std::lock_guard lock(mutex);
         if (stop.stop_requested()) {

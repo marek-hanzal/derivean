@@ -9,10 +9,8 @@ class TerrainStream final {
   public:
     using Snapshot = std::shared_ptr<const planetRun::Snapshot>;
     using CoverageBuilder = std::function<decltype(terrainDetail::buildCoverage)>;
-    using DetailSelector = std::function<decltype(terrainDetail::selectDetail)>;
 
-    explicit TerrainStream(CoverageBuilder build = terrainDetail::buildCoverage,
-                           DetailSelector select = terrainDetail::selectDetail);
+    explicit TerrainStream(CoverageBuilder build = terrainDetail::buildCoverage);
     ~TerrainStream();
 
     // Pump once per confirmed snapshot or camera change. Polling an unchanged pair is idempotent.

@@ -18,11 +18,11 @@ bool older(const planetRun::Revision& incoming, const planetRun::Revision& curre
 }
 } // namespace
 
-TerrainStream::TerrainStream(CoverageBuilder build, DetailSelector select) {
-    if (!build || !select) {
-        throw std::invalid_argument("Flight terrain requires coverage and detail operations");
+TerrainStream::TerrainStream(CoverageBuilder build) {
+    if (!build) {
+        throw std::invalid_argument("Flight terrain requires a coverage builder");
     }
-    state = std::make_unique<State>(std::move(build), std::move(select));
+    state = std::make_unique<State>(std::move(build));
 }
 
 TerrainStream::~TerrainStream() = default;
@@ -49,7 +49,7 @@ std::expected<void, std::string> TerrainStream::request(Snapshot snapshot, const
             displacement = world::subtractVectors(view.eyeMeters, latest->view.eyeMeters);
         }
     }
-    latest = State::Request{std::move(snapshot), view, displacement, State::Clock::now()};
+    latest = State::Request{std::move(snapshot), view, displacement};
     state->queued = true;
     state->status.pending = true;
     state->status.error.clear();
@@ -90,8 +90,8 @@ void TerrainStream::reset() {
     state->clear();
 }
 
-TerrainStream::State::State(CoverageBuilder builder, DetailSelector selector)
-    : build(std::move(builder)), select(std::move(selector)), worker([this] {
+TerrainStream::State::State(CoverageBuilder builder)
+    : build(std::move(builder)), worker([this] {
           work();
       }) {
 }
