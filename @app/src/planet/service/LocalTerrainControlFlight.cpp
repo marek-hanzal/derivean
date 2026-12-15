@@ -123,9 +123,12 @@ LocalTerrainControl::Result LocalTerrainControl::restoreFlight(const Frame& imag
     completeSnapshot_ = retained->snapshot;
     complete_ = retained->terrain;
     completeAppearance_ = {retained->appearance, retained->appearanceMilliseconds};
-    coveredFlight_ = retained->flight;
-    coveredFlight_->viewport = completeFlightSource_->view.viewport;
-    coveredFlight_->tangentHalfVertical = completeFlightSource_->view.tangentHalfVertical;
+    // Identical terrain can be reused by a narrower, turned view. Its submitted rays are
+    // covered, but widening at that heading can reveal regions the source never selected.
+    auto uncropped = *retained->flight;
+    uncropped.viewport = completeFlightSource_->view.viewport;
+    uncropped.tangentHalfVertical = completeFlightSource_->view.tangentHalfVertical;
+    coveredFlight_ = coversMotion(*completeFlightSource_, uncropped) ? uncropped : *retained->flight;
     selection_ = retained->selection;
     reading_ = retained->reading;
     selectionChanged_ = false;
