@@ -6,6 +6,7 @@
 #include "voxel-render/fn/VoxelFaceStorage.hpp"
 #include "voxel-render/schema/FlightTerrain.hpp"
 #include "voxel-render/service/VoxelBuffers.hpp"
+#include <memory>
 #include <span>
 
 namespace derivean::render {
@@ -113,10 +114,21 @@ bool FlightResources::allocate(SDL_GPUDevice* device, const ClippedRegions& clip
             return false;
         }
     }
+    if (!lastTransfer.uploadedPages && !lastTransfer.uploadedRegions) {
+        return true;
+    }
+    // A failed allocation ends the pass and cancels all copies before the unpublished set is destroyed.
+    std::unique_ptr<SDL_GPUCommandBuffer, decltype(&SDL_CancelGPUCommandBuffer)> commands(
+        SDL_AcquireGPUCommandBuffer(device), SDL_CancelGPUCommandBuffer);
+    std::unique_ptr<SDL_GPUCopyPass, decltype(&SDL_EndGPUCopyPass)> copies(
+        commands ? SDL_BeginGPUCopyPass(commands.get()) : nullptr, SDL_EndGPUCopyPass);
+    if (!copies) {
+        return false;
+    }
     for (auto& [appearance, buffer] : nativeBuffers) {
         if (!buffer) {
             auto uploaded = std::make_shared<VoxelBuffers>();
-            if (!uploaded->update(device, appearance)) {
+            if (!uploaded->update(device, appearance, copies.get())) {
                 return false;
             }
             buffer = std::move(uploaded);
@@ -125,7 +137,7 @@ bool FlightResources::allocate(SDL_GPUDevice* device, const ClippedRegions& clip
     for (auto& [region, buffer] : buffers) {
         if (!buffer.handle && buffer.count) {
             const auto& triangles = buffer.eyeRelative ? clipped.at(region.get()) : region->triangles;
-            auto* uploaded = device::uploadVertexBuffer(device, std::as_bytes(std::span(triangles)));
+            auto* uploaded = device::uploadVertexBuffer(device, std::as_bytes(std::span(triangles)), copies.get());
             if (!uploaded) {
                 return false;
             }
@@ -134,7 +146,8 @@ bool FlightResources::allocate(SDL_GPUDevice* device, const ClippedRegions& clip
                              }};
         }
     }
-    return true;
+    copies.reset();
+    return SDL_SubmitGPUCommandBuffer(commands.release());
 }
 
 bool FlightResources::reservePayload(SDL_GPUDevice* device, FlightTransfer& transfer, bool resize) {

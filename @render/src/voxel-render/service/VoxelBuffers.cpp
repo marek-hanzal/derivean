@@ -29,7 +29,8 @@ void VoxelBuffers::clear() noexcept {
     cached.reset();
 }
 
-bool VoxelBuffers::update(SDL_GPUDevice* device, const std::shared_ptr<const VoxelTerrain>& terrain) {
+bool VoxelBuffers::update(SDL_GPUDevice* device, const std::shared_ptr<const VoxelTerrain>& terrain,
+                          SDL_GPUCopyPass* copies) {
     if (retains(device, terrain)) {
         return true;
     }
@@ -42,10 +43,10 @@ bool VoxelBuffers::update(SDL_GPUDevice* device, const std::shared_ptr<const Vox
     }
 
     owner = device;
-    faceBuffer = device::uploadVertexBuffer(device, faceStorage(*terrain));
+    faceBuffer = device::uploadVertexBuffer(device, faceStorage(*terrain), copies);
     if (faceBuffer) {
         materialTexture = device::uploadFourChannelFloatTexture(
-            device, terrain->materialTexels, terrain->materialTextureWidth, terrain->materialTextureHeight);
+            device, terrain->materialTexels, terrain->materialTextureWidth, terrain->materialTextureHeight, copies);
     }
     if (materialTexture) {
         SDL_GPUSamplerCreateInfo sampler{};
