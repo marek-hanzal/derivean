@@ -60,6 +60,7 @@ void checkSelection(const engine::voxelStream::Frame& frame, const FlightView& v
 void checkFlightResize(GraphicsDevice& graphics);
 void checkFlightFocus(GraphicsDevice& graphics);
 std::vector<float> nativeDepths(GraphicsDevice& graphics, unsigned width, unsigned height);
+void checkDelayedEntry(GraphicsDevice& graphics);
 void checkCandidates(GraphicsDevice& graphics);
 std::size_t nativePixelCount(GraphicsDevice& graphics, const FlightView& view);
 double readNativeDistance(GraphicsDevice& graphics, const FlightView& view, unsigned column, unsigned row);

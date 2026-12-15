@@ -1,4 +1,5 @@
 #include "flight-terrain/FlightControls.hpp"
+#include "planet/fn/LocalTerrainInterface.hpp"
 #include "surface-height/fn/SurfaceHeight.hpp"
 #include "voxel-collision/service/CollisionSnapshot.hpp"
 #include "voxel-stream/schema/Frame.hpp"
@@ -71,6 +72,43 @@ void verifyCandidate(GraphicsDevice& graphics, double slope) {
     checkSelection(frame, view, coverage, axial);
 }
 } // namespace
+
+void checkDelayedEntry(GraphicsDevice& graphics) {
+    ControlPoints points;
+    addBox(points, {-1, -1, 1}, {1, 0.062, 21});
+    const auto source = makeSource(points, 1, 1800);
+    const auto coverage = checked(buildCoverage(source));
+    const auto frame = nativeFrame(source, {{-2, -3, 93}, {3, 2, 100}});
+    const auto view = checked(
+        engine::camera::projectFlight({{0.0625, 3.062, 0}, {-1, 0, 0}, {0, 1, 0}, -std::atan2(3.062, 12.0625), 1024},
+                                      source.revision, {0, 0, 1089, 725}));
+    const auto ray = checked(engine::camera::pixelRay(view, 544, 362));
+    const auto physical = checked(world::readSurfaceRay(source.matter, ray.originMeters, ray.direction));
+    const auto hit = frame.collision->castRay(ray.originMeters, {0.0625, 3.062 - 3.062 * 12.5 / 12.0625, 12.5});
+    require(physical.crossings.size() == 2 && hit.contact && hit.contact->voxel == grid::VoxelIndex{0, -1, 96} &&
+                hit.contact->face == grid::VoxelFace::positiveY,
+            "missing quantized grazing entry");
+    const auto detailed = prepare(coverage, &frame);
+    const auto& first = physical.crossings.front();
+    const auto distance = hit.contact->distanceMeters;
+    require(distance - first.distanceMeters > 0.217 && distance < physical.crossings[1].distanceMeters &&
+                first.entering && ownsFlightInterface(*detailed, ray, *hit.contact, first),
+            "grazing entry needs the same verified owner");
+    const render::VoxelLighting illumination{200000, {0, 1, 0}, 10000, 0, true};
+    const auto sample = [&](const auto& terrain) {
+        return pixel(renderImage(graphics, view, *terrain, illumination), 544, 362);
+    };
+    const auto exterior = sample(prepare(coverage));
+    const auto native = sample(checked(render::prepareFlightTerrain(coverage, {}, &frame)));
+    const auto actual = sample(detailed);
+    std::printf("[flight-terrain] late grazing | first %.8f native %.8f second %.8f source %u | red coarse %d native "
+                "%d combined %d\n",
+                first.distanceMeters, distance, physical.crossings[1].distanceMeters, first.point, exterior[0],
+                native[0], actual[0]);
+    require(exterior != native, "grazing control needs receiver contrast");
+    requireSameColor(actual, native, 0, "legitimate grazing entry replaced by S01");
+    checkSelection(frame, view, coverage, true);
+}
 
 void checkCandidates(GraphicsDevice& graphics) {
     bool passed = true;
