@@ -63,7 +63,7 @@ PlanetControl::Result PlanetControl::toggleSurfaceLiveTime() {
 }
 
 PlanetControl::Result PlanetControl::stepSurfaceLiveTime(double deltaSeconds) {
-    if (!surface_.active || surface_.flatMap) {
+    if (!surface_.active || surface_.mapOverlayOpen) {
         return std::unexpected("Not in active 3D surface mode.");
     }
     if (!std::isfinite(deltaSeconds) || !(deltaSeconds > 0.0)) {

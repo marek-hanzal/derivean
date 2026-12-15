@@ -273,10 +273,11 @@ bool verifyDesktopUiInteractions(render::device::GraphicsDevice& graphicsDevice)
     const bool statesAndNotices = verifyDisabledStatesAndNotices(graphicsDevice);
     const bool surfaceAndMap = verifySurfaceControlsAndMapInteractions(graphicsDevice);
     const bool timelineLocked = verifyTimelineLayoutInvariance(graphicsDevice);
+    const bool mapPointsOfInterestAndOverlays = verifyMapPointOfInterestAndOverlayControls(graphicsDevice);
     std::printf("Single-click jitter & orbital drag %d, disabled states & notices %d, surface controls & 2:1 map %d, "
-                "non-jumping timeline %d\n",
-                clickAndDrag, statesAndNotices, surfaceAndMap, timelineLocked);
-    return clickAndDrag && statesAndNotices && surfaceAndMap && timelineLocked;
+                "non-jumping timeline %d, map POI & overlays %d\n",
+                clickAndDrag, statesAndNotices, surfaceAndMap, timelineLocked, mapPointsOfInterestAndOverlays);
+    return clickAndDrag && statesAndNotices && surfaceAndMap && timelineLocked && mapPointsOfInterestAndOverlays;
 }
 
 } // namespace derivean::application::test

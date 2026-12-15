@@ -1,5 +1,6 @@
 #pragma once
 
+#include "planet-poi/schema/PlanetPointOfInterestCatalog.hpp"
 #include "planet-run/service/PlanetRun.hpp"
 #include "planet-storage/service/PlanetStorage.hpp"
 #include "planet-view/fn/PlanetView.hpp"
@@ -79,6 +80,10 @@ class PlanetControl final {
     [[nodiscard]] Result pick(double normalizedHorizontal, double normalizedVertical);
     [[nodiscard]] Result pickPixel(double horizontal, double vertical);
     [[nodiscard]] Result landAtPixel(double horizontal, double vertical);
+    [[nodiscard]] Result focusPointOfInterest(
+        const engine::planetPointOfInterest::PlanetPointOfInterest& pointOfInterest, bool zoomCloser = false);
+    [[nodiscard]] Result travelToPointOfInterest(
+        const engine::planetPointOfInterest::PlanetPointOfInterest& pointOfInterest);
     [[nodiscard]] Result applyView(engine::planetView::View nextView);
 
     // 3D surface landing, walking/flying navigation, and chunk streaming controls.
@@ -87,6 +92,8 @@ class PlanetControl final {
                                            std::optional<double> yawRadians = {},
                                            std::optional<double> pitchRadians = {});
     [[nodiscard]] Result leaveLocalSurface();
+    [[nodiscard]] Result setSurfaceMapOverlay(bool open);
+    [[nodiscard]] Result toggleSurfaceMapOverlay();
     [[nodiscard]] Result setSurfaceFlatMap(bool enabled);
     [[nodiscard]] Result toggleSurfaceFlatMap();
     [[nodiscard]] Result teleportSurface(core::Vector3Double unitDirection);
@@ -110,12 +117,16 @@ class PlanetControl final {
         return surface_.active;
     }
 
+    [[nodiscard]] bool surfaceMapOverlayOpen() const noexcept {
+        return surface_.active && surface_.mapOverlayOpen;
+    }
+
     [[nodiscard]] bool surfaceFlatMap() const noexcept {
-        return surface_.active && surface_.flatMap;
+        return surface_.active && surface_.mapOverlayOpen && view_.flatMap;
     }
 
     [[nodiscard]] bool isFlatMapActive() const noexcept {
-        return surface_.active ? surface_.flatMap : view_.flatMap;
+        return (!surface_.active || surface_.mapOverlayOpen) && view_.flatMap;
     }
 
     [[nodiscard]] const PlanetSurfaceFrame& surfaceState() const noexcept {
@@ -196,6 +207,9 @@ class PlanetControl final {
     std::uint64_t cachedMapRunIdentity_ = 0U;
     std::uint64_t cachedMapRevision_ = 0U;
     std::shared_ptr<const render::world::PlanetSurfaceMap> cachedSurfaceMap_;
+    std::uint64_t cachedPointOfInterestRunIdentity_ = 0U;
+    std::uint64_t cachedPointOfInterestRevision_ = 0U;
+    std::shared_ptr<const engine::planetPointOfInterest::PlanetPointOfInterestCatalog> cachedPointOfInterestCatalog_;
 
     PlanetSurfaceFrame surface_{};
     std::unique_ptr<engine::surfaceExplorer::SurfacePlayerCollision> surfaceCollision_;

@@ -22,7 +22,7 @@ SDL_Rect planetViewport(std::uint32_t widthPixels, std::uint32_t heightPixels, f
 }
 
 SDL_Rect DiagnosticHud::planetViewport() const noexcept {
-    const bool fullViewport = surfaceModeActive_ && !surfaceFlatMap_ && !setupVisible_;
+    const bool fullViewport = surfaceModeActive_ && !surfaceMapOverlayOpen_ && !setupVisible_;
     return ui::planetViewport(viewportWidthPixels_, viewportHeightPixels_, displayDensityScale_,
                               helpVisible_ || (planet_ ? planet_->inspectorVisible() : inspectorVisible_),
                               fullViewport);

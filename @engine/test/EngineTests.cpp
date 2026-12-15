@@ -3,6 +3,7 @@
 #include "camera/fn/OrbitalOrientationOperations.hpp"
 #include "jolt/service/JoltLibrary.hpp"
 #include "planet-file/CheckPlanetFile.hpp"
+#include "planet-poi/PlanetPointOfInterestTests.hpp"
 #include "planet-run/PlanetEngineTests.hpp"
 #include "planet-view/fn/PlanetView.hpp"
 #include "surface-explorer/SurfaceExplorerTests.hpp"
@@ -195,9 +196,12 @@ int main() {
     const bool planetEngine = derivean::engine::test::checkPlanetEngine();
     const bool surface = derivean::engine::test::checkSurfaceExplorer();
     const bool tectonic = derivean::engine::test::checkTectonicRelief();
-    std::printf("Engine tests | camera=%s jolt=%s queue=%s file=%s planet=%s surface=%s tectonic=%s\n",
+    const bool pointsOfInterest = derivean::engine::test::checkPlanetPointsOfInterest();
+    std::printf("Engine tests | camera=%s jolt=%s queue=%s file=%s planet=%s surface=%s tectonic=%s poi=%s\n",
                 camera ? "PASS" : "FAIL", registration ? "PASS" : "FAIL", queue ? "PASS" : "FAIL",
                 planetFile ? "PASS" : "FAIL", planetEngine ? "PASS" : "FAIL", surface ? "PASS" : "FAIL",
-                tectonic ? "PASS" : "FAIL");
-    return (camera && registration && queue && planetFile && planetEngine && surface && tectonic) ? 0 : 1;
+                tectonic ? "PASS" : "FAIL", pointsOfInterest ? "PASS" : "FAIL");
+    return (camera && registration && queue && planetFile && planetEngine && surface && tectonic && pointsOfInterest)
+               ? 0
+               : 1;
 }

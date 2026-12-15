@@ -15,6 +15,7 @@ namespace derivean::application {
 
 struct PlanetSurfaceFrame {
     bool active = false;
+    bool mapOverlayOpen = false;
     bool flatMap = false;
     bool showVoxelGrid = true;
     bool liveTimePlaying = true;

@@ -34,14 +34,8 @@ std::string formatLongitude(double degrees) {
 
 void DiagnosticHud::updateSurfaceStatus(const PlanetFrame& frame) {
     auto& document = *document_;
-    if (!frame.surface.active || !frame.status.snapshot) {
+    if (!frame.surface.active || frame.surface.mapOverlayOpen || !frame.status.snapshot) {
         label(document, "localTerrainStatus", "");
-        return;
-    }
-    if (frame.surface.flatMap) {
-        label(document, "localTerrainStatus",
-              "2:1 Surface Map   ·   Click to inspect   ·   Double-click to teleport   ·   Drag to pan   ·   Wheel "
-              "to zoom   ·   Tab for 3D");
         return;
     }
 
@@ -97,19 +91,26 @@ void DiagnosticHud::updatePlanet(const PlanetFrame& frame) {
             openForm(*document_, status.configuration, displayedRun_ != 0U);
         }
         homeMenuVisible_ = false;
+        closeAllMapOverlays();
+        pointOfInterestFilter_ = {};
+        lastPointOfInterestCatalog_.reset();
         showSetup(false);
     }
     const bool available = status.snapshot != nullptr;
     const bool requested = planet_ && helpVisible_ ? planet_->inspectorVisible() : frame.inspectorVisible;
-    const bool surfaceChanged = surfaceModeActive_ != frame.surface.active || surfaceFlatMap_ != frame.surface.flatMap;
+    const bool surfaceChanged =
+        surfaceModeActive_ != frame.surface.active || surfaceMapOverlayOpen_ != frame.surface.mapOverlayOpen;
     if (inspectorVisible_ != requested || globeAvailable_ != available || surfaceChanged || runChanged || !available) {
         if (surfaceChanged) {
             cancelPointerInteractions(true);
+            if (frame.surface.active && !frame.surface.mapOverlayOpen) {
+                closeAllMapOverlays();
+            }
         }
         inspectorVisible_ = requested;
         globeAvailable_ = available;
         surfaceModeActive_ = frame.surface.active;
-        surfaceFlatMap_ = frame.surface.flatMap;
+        surfaceMapOverlayOpen_ = frame.surface.mapOverlayOpen;
         updateLayout();
     }
     updateStorage(frame, runChanged);
@@ -143,11 +144,12 @@ void DiagnosticHud::updatePlanet(const PlanetFrame& frame) {
     }
 
     updateSurfaceStatus(frame);
-    if (frame.surface.active && !frame.surface.flatMap) {
+    if (frame.surface.active && !frame.surface.mapOverlayOpen) {
         show(document, "legend", false);
     } else {
         displayScale(document, frame);
     }
+    updateMapOverlays(frame);
     if (inspectorVisible_) {
         displayInspector(document, frame, interactive_);
     }

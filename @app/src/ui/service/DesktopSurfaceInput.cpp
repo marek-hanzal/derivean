@@ -7,8 +7,8 @@
 namespace derivean::application::ui {
 
 void DiagnosticHud::acquireSurfacePointerLock(bool allowWithInspector) noexcept {
-    if (!interactive_ || !surfaceModeActive_ || surfaceFlatMap_ || setupVisible_ || helpVisible_ || homeMenuVisible_ ||
-        (!allowWithInspector && inspectorVisible()) || surfaceLookCaptured_ || window_ == nullptr) {
+    if (!interactive_ || !surfaceModeActive_ || surfaceMapOverlayOpen_ || setupVisible_ || helpVisible_ ||
+        homeMenuVisible_ || (!allowWithInspector && inspectorVisible()) || surfaceLookCaptured_ || window_ == nullptr) {
         return;
     }
     const bool hiddenWindow = (SDL_GetWindowFlags(window_) & SDL_WINDOW_HIDDEN) != 0U;
@@ -31,7 +31,7 @@ void DiagnosticHud::releaseSurfacePointerLock() noexcept {
 
 engine::surfaceExplorer::SurfaceMotion DiagnosticHud::consumeSurfaceMotion() noexcept {
     const bool jump = std::exchange(pendingSurfaceJump_, false);
-    if (!interactive_ || !context_ || !surfaceModeActive_ || surfaceFlatMap_ || setupVisible_ || helpVisible_ ||
+    if (!interactive_ || !context_ || !surfaceModeActive_ || surfaceMapOverlayOpen_ || setupVisible_ || helpVisible_ ||
         homeMenuVisible_ || input::editing(*context_)) {
         return {};
     }
@@ -94,6 +94,73 @@ void DiagnosticHud::handleSurfacePointer(const SDL_Event& event) {
         } else {
             handleInterfaceLeftButtonUp(event.button);
         }
+    }
+}
+
+void DiagnosticHud::handleSurfaceKeyboard(const SDL_KeyboardEvent& event) {
+    if (!planet_) {
+        return;
+    }
+    const auto reportIfFailed = [this](const PlanetControl::Result& result) {
+        if (!result) {
+            setFeedback(result.error());
+        }
+    };
+    const SDL_Keycode key = event.key;
+    constexpr double arrowTurnRadians = 0.08;
+    if (key == SDLK_SPACE) {
+        if (event.repeat) {
+            return;
+        }
+        constexpr std::uint64_t doublePressWindowNanoseconds = 380'000'000U;
+        const std::uint64_t now = event.timestamp == 0U ? SDL_GetTicksNS() : event.timestamp;
+        if (lastSurfaceSpaceNanoseconds_ > 0U && now >= lastSurfaceSpaceNanoseconds_ &&
+            now - lastSurfaceSpaceNanoseconds_ <= doublePressWindowNanoseconds) {
+            reportIfFailed(planet_->toggleSurfaceFlight());
+            lastSurfaceSpaceNanoseconds_ = 0U;
+            pendingSurfaceJump_ = false;
+        } else {
+            lastSurfaceSpaceNanoseconds_ = now;
+            if (!planet_->surfaceState().explorer.flying) {
+                pendingSurfaceJump_ = true;
+            }
+        }
+        return;
+    }
+    if (event.repeat && key != SDLK_LEFT && key != SDLK_RIGHT && key != SDLK_UP && key != SDLK_DOWN &&
+        key != SDLK_LEFTBRACKET && key != SDLK_RIGHTBRACKET) {
+        return;
+    }
+    switch (key) {
+    case SDLK_F:
+        reportIfFailed(planet_->cycleSurfaceFlashlightMode());
+        break;
+    case SDLK_G:
+        activate("grid");
+        break;
+    case SDLK_P:
+        reportIfFailed(planet_->toggleSurfaceLiveTime());
+        break;
+    case SDLK_LEFTBRACKET:
+        reportIfFailed(planet_->adjustSurfaceCruiseSpeed(-1.0));
+        break;
+    case SDLK_RIGHTBRACKET:
+        reportIfFailed(planet_->adjustSurfaceCruiseSpeed(1.0));
+        break;
+    case SDLK_LEFT:
+        reportIfFailed(planet_->turnSurface(-arrowTurnRadians, 0.0));
+        break;
+    case SDLK_RIGHT:
+        reportIfFailed(planet_->turnSurface(arrowTurnRadians, 0.0));
+        break;
+    case SDLK_UP:
+        reportIfFailed(planet_->turnSurface(0.0, arrowTurnRadians));
+        break;
+    case SDLK_DOWN:
+        reportIfFailed(planet_->turnSurface(0.0, -arrowTurnRadians));
+        break;
+    default:
+        break;
     }
 }
 

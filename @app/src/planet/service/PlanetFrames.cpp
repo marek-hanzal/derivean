@@ -7,6 +7,7 @@
 #include "camera/fn/OrbitalGlobeConstants.hpp"
 #include "lunar-eclipse/fn/EvaluateLunarEclipse.hpp"
 #include "lunar-observation/fn/ObserveMoon.hpp"
+#include "planet-poi/fn/ExtractPlanetPointsOfInterest.hpp"
 #include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
 #include "solar-eclipse/fn/ObserveSolarEclipse.hpp"
 #include "space-sky/fn/BuildPlanetSpaceSkyLayout.hpp"
@@ -30,7 +31,7 @@ render::world::SpaceSkyLayout evaluateSpaceSky(const simulation::time::SampleTim
     }
     const auto sky = simulation::astronomy::evaluatePlanetSkyAstronomy(orbitConfiguration, clock);
     simulation::math::Vector3Double observerPositionMeters{};
-    if (surface.active && !surface.flatMap) {
+    if (surface.active && !surface.mapOverlayOpen) {
         const auto surfaceView = engine::surfaceExplorer::readSurfaceExplorerView(surface.explorer, planetRadiusMeters,
                                                                                   surface.relief.get());
         const glm::dvec3 worldEye = engine::surfaceExplorer::surfaceDirectionToWorld(
@@ -114,10 +115,20 @@ std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare() {
             cachedMapRunIdentity_ = status.runIdentity;
             cachedMapRevision_ = revision;
         }
+        if (cachedPointOfInterestRunIdentity_ != status.runIdentity || cachedPointOfInterestRevision_ != revision ||
+            !cachedPointOfInterestCatalog_) {
+            cachedPointOfInterestCatalog_ =
+                std::make_shared<const engine::planetPointOfInterest::PlanetPointOfInterestCatalog>(
+                    engine::planetPointOfInterest::extractPlanetPointsOfInterest(*status.snapshot,
+                                                                                 status.configuration.seed));
+            cachedPointOfInterestRunIdentity_ = status.runIdentity;
+            cachedPointOfInterestRevision_ = revision;
+        }
         if (surface_.active) {
             synchronizeSurfaceWithSnapshot(*status.snapshot);
         }
         frame->surfaceMap = cachedSurfaceMap_;
+        frame->pointOfInterestCatalog = cachedPointOfInterestCatalog_;
         frame->surface = surface_;
         frame->surface.surfaceRevision = surfaceRevision_;
         frame->spaceSky = evaluateSpaceSky(status.snapshot->sample->time, view_, surface_,

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "planet-poi/schema/PlanetPointOfInterestCatalog.hpp"
 #include "planet-run/service/PlanetRun.hpp"
 #include "planet-storage/schema/Operation.hpp"
 #include "planet-surface-map/schema/PlanetSurfaceMap.hpp"
@@ -24,6 +25,7 @@ struct PlanetFrame {
     bool inspectorVisible = false;
     std::optional<engine::planetStorage::Operation> storageOperation;
     std::shared_ptr<const render::world::PlanetSurfaceMap> surfaceMap;
+    std::shared_ptr<const engine::planetPointOfInterest::PlanetPointOfInterestCatalog> pointOfInterestCatalog;
     render::world::SpaceSkyLayout spaceSky{};
     PlanetSurfaceFrame surface{};
 };

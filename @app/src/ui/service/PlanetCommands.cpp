@@ -106,6 +106,9 @@ void DiagnosticHud::activate(const std::string& action) {
     if (!planet_) {
         return;
     }
+    if (handleMapOverlayAction(action)) {
+        return;
+    }
     if (action == "savePlanet" || action == "menuSavePlanet") {
         requestStorage(engine::planetStorage::OperationKind::save);
         return;
@@ -166,20 +169,23 @@ void DiagnosticHud::activate(const std::string& action) {
         outcome = planet_->setDaylight(!planet_->view().daylight);
     } else if (action == "flatMap" || action == "globeMode" || action == "mapMode") {
         if (action == "flatMap") {
-            outcome = planet_->surfaceActive() ? planet_->toggleSurfaceFlatMap() : planet_->toggleFlatMap();
+            outcome = planet_->surfaceActive() ? planet_->toggleSurfaceMapOverlay() : planet_->toggleFlatMap();
         } else {
-            const bool enableFlatMap = action == "mapMode";
-            outcome = planet_->surfaceActive() ? planet_->setSurfaceFlatMap(enableFlatMap)
-                                               : planet_->setFlatMap(enableFlatMap);
+            const bool enableMap = action == "mapMode";
+            outcome =
+                planet_->surfaceActive() ? planet_->setSurfaceMapOverlay(enableMap) : planet_->setFlatMap(enableMap);
         }
         if (outcome && planet_->surfaceActive()) {
             surfaceModeActive_ = planet_->surfaceActive();
-            surfaceFlatMap_ = planet_->surfaceFlatMap();
+            surfaceMapOverlayOpen_ = planet_->surfaceMapOverlayOpen();
+            if (!surfaceMapOverlayOpen_) {
+                closeAllMapOverlays();
+            }
             updateLayout();
         }
     } else if (action == "grid") {
-        outcome = (planet_->surfaceActive() && !planet_->surfaceFlatMap()) ? planet_->toggleSurfaceVoxelGrid()
-                                                                           : planet_->toggleShowGrid();
+        outcome = (planet_->surfaceActive() && !planet_->surfaceMapOverlayOpen()) ? planet_->toggleSurfaceVoxelGrid()
+                                                                                  : planet_->toggleShowGrid();
     } else if (action == "nextLayer") {
         outcome = planet_->cycleLayer();
     } else if (action == "top") {

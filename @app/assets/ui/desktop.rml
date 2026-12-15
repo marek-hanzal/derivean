@@ -29,10 +29,56 @@
             <div id="status">No planet available</div>
             <div id="reason" class="note"></div>
         </div>
+        <div id="atlasLabelLayer"></div>
+        <div id="poiLayer"></div>
         <div id="navigation" class="line">
             <button id="zoomOut" class="quiet">−</button>
             <button id="zoomIn" class="quiet">+</button>
             <button id="resetView" class="quiet">Reset</button>
+            <button id="toggleProjection" class="quiet">Flat Map [P]</button>
+            <button id="toggleLegendPanel" class="quiet">Legend [L]</button>
+            <button id="toggleMapLayersPanel" class="quiet">Layers [M]</button>
+        </div>
+        <div id="legendPanel" class="floatingPanel">
+            <div class="split panelHeader">
+                <div class="eyebrow">MAP LEGEND</div>
+                <button id="closeLegendPanel" class="quiet bannerClose">×</button>
+            </div>
+            <div id="legendQuickActions" class="line">
+                <button id="poiFilterAll" class="quiet smallChip">All</button>
+                <button id="poiFilterNone" class="quiet smallChip">None</button>
+                <button id="toggleAtlasLabels" class="quiet smallChip chosen">Atlas [A]</button>
+            </div>
+            <div id="legendCategoryFilters"></div>
+            <div id="legendListHeader" class="caption"></div>
+            <div id="legendPoiList"></div>
+        </div>
+        <div id="mapLayersPanel" class="floatingPanel">
+            <div class="split panelHeader">
+                <div class="eyebrow">MAP LAYERS</div>
+                <button id="closeMapLayersPanel" class="quiet bannerClose">×</button>
+            </div>
+            <div id="mapLayersList">
+                <button id="mapLayer_natural" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Natural</div></button>
+                <button id="mapLayer_temperature" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Temperature</div></button>
+                <button id="mapLayer_iron" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Iron</div></button>
+                <button id="mapLayer_pressure" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Pressure</div></button>
+                <button id="mapLayer_density" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Density</div></button>
+                <button id="mapLayer_liquid" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Liquid / Melt</div></button>
+                <button id="mapLayer_gravity" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Gravity</div></button>
+            </div>
+            <div class="panelSectionDivider"></div>
+            <div class="split panelFooterRow">
+                <div class="caption">Projection</div>
+                <button id="mapPanelProjection" class="quiet smallChip">Flat Map [P]</button>
+            </div>
+        </div>
+        <div id="poiPopover" class="floatingPanel">
+            <div id="poiPopoverHeader" class="split panelHeader">
+                <div id="poiPopoverTitle" class="eyebrow"></div>
+                <button id="closePoiPopover" class="quiet bannerClose">×</button>
+            </div>
+            <div id="poiPopoverList"></div>
         </div>
         <div id="crosshair">
             <div id="sightLeft"></div><div id="sightRight"></div>
@@ -201,13 +247,16 @@
         </div>
         <div class="group">
             <div class="eyebrow">ORBITAL VIEW &amp; MAP</div>
-            <div class="split"><div>Inspect Voronoi column</div><span>Click</span></div>
+            <div class="split"><div>Inspect column or POI pin / cluster</div><span>Click</span></div>
             <div class="split"><div>Land / teleport to site</div><span>Double-click</span></div>
             <div class="split"><div>Free 360° orbit / pan map</div><span>Drag / Arrows</span></div>
-            <div class="split"><div>Zoom</div><span>Wheel / + −</span></div>
-            <div class="split"><div>Toggle 2:1 map</div><span>Tab</span></div>
+            <div class="split"><div>Zoom (spreads POI clusters)</div><span>Wheel / + −</span></div>
+            <div class="split"><div>Globe ↔ 2:1 flat map</div><span>P</span></div>
+            <div class="split"><div>POI legend &amp; filters</div><span>L</span></div>
+            <div class="split"><div>Map layers selector</div><span>M</span></div>
+            <div class="split"><div>Toggle landmark names on map</div><span>A</span></div>
+            <div class="split"><div>In-game map ↔ 3D play</div><span>Tab</span></div>
             <div class="split"><div>Toggle Voronoi grid</div><span>G</span></div>
-            <div class="split"><div>Next diagnostic layer</div><span>M</span></div>
             <div class="split"><div>Toggle daylight</div><span>D</span></div>
             <div class="split"><div>Reset upright framing</div><span>R</span></div>
             <div class="split"><div>Inspector</div><span>I</span></div>
@@ -224,7 +273,7 @@
             <div class="split"><div>Flashlight (4 modes)</div><span>F</span></div>
             <div class="split"><div>Voxel grid overlay</div><span>G</span></div>
             <div class="split"><div>Pause / resume live time</div><span>P</span></div>
-            <div class="split"><div>In-game 2:1 map</div><span>Tab</span></div>
+            <div class="split"><div>In-game map ↔ 3D play</div><span>Tab</span></div>
             <div class="split"><div>Pause / Home menu</div><span>Esc</span></div>
         </div>
         <div class="group">

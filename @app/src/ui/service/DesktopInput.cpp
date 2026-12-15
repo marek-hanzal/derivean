@@ -94,7 +94,7 @@ void DiagnosticHud::handlePointer(const SDL_Event& event) {
     if (!interactive_ || !context_ || !document_) {
         return;
     }
-    if (surfaceModeActive_ && !surfaceFlatMap_ && !setupVisible_ && !helpVisible_ && !homeMenuVisible_) {
+    if (surfaceModeActive_ && !surfaceMapOverlayOpen_ && !setupVisible_ && !helpVisible_ && !homeMenuVisible_) {
         handleSurfacePointer(event);
         return;
     }

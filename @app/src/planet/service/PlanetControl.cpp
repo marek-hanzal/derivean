@@ -97,6 +97,9 @@ void PlanetControl::resetView(std::uint64_t runIdentity) {
     cachedMapRunIdentity_ = 0U;
     cachedMapRevision_ = 0U;
     cachedSurfaceMap_.reset();
+    cachedPointOfInterestRunIdentity_ = 0U;
+    cachedPointOfInterestRevision_ = 0U;
+    cachedPointOfInterestCatalog_.reset();
     resetSurfaceState();
     prepared_.reset();
     submitted_.reset();
@@ -119,7 +122,7 @@ bool PlanetControl::inspectorVisible() const {
 }
 
 SDL_Rect PlanetControl::currentPlanetViewport() const noexcept {
-    const bool fullViewport = surface_.active && !surface_.flatMap;
+    const bool fullViewport = surface_.active && !surface_.mapOverlayOpen;
     return ui::planetViewport(widthPixels_, heightPixels_, pixelDensity_, inspectorVisible_ || guideVisible_,
                               fullViewport);
 }
@@ -180,9 +183,17 @@ PlanetControl::Result PlanetControl::setDaylight(bool daylight) {
 }
 
 PlanetControl::Result PlanetControl::setFlatMap(bool enabled) {
+    const bool wasFlatMap = view_.flatMap;
     view_.flatMap = enabled;
     if (enabled) {
         view_ = engine::planetView::clampFlatMapView(view_, currentViewportAspectRatio());
+    } else if (wasFlatMap) {
+        view_ = engine::planetView::setViewSphericalAngles(view_, -view_.flatCenterLongitudeRadians,
+                                                           view_.flatCenterLatitudeRadians);
+    }
+    if (surface_.active && surface_.mapOverlayOpen) {
+        surface_.flatMap = enabled;
+        ++surfaceRevision_;
     }
     prepared_.reset();
     return {};
@@ -291,6 +302,10 @@ PlanetControl::Result PlanetControl::landAtPixel(double horizontal, double verti
 
 PlanetControl::Result PlanetControl::applyView(engine::planetView::View nextView) {
     view_ = engine::planetView::clampFlatMapView(nextView, currentViewportAspectRatio());
+    if (surface_.active && surface_.mapOverlayOpen) {
+        surface_.flatMap = view_.flatMap;
+        ++surfaceRevision_;
+    }
     prepared_.reset();
     return {};
 }

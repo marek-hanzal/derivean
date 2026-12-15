@@ -68,7 +68,7 @@ bool drawOrbitalScene(render::device::GraphicsDevice& graphicsDevice, SDL_GPUCom
 
     const auto& frame = *scene.prepared;
     const bool drawPlanetGlobe = planetVisible && frame.surfaceMap != nullptr;
-    if (drawPlanetGlobe && frame.surface.active && !frame.surface.flatMap) {
+    if (drawPlanetGlobe && frame.surface.active && !frame.surface.mapOverlayOpen) {
         SDL_GPUTexture* depthTarget = graphicsDevice.prepareDepthTarget(width, height);
         if (depthTarget == nullptr) {
             return false;
@@ -93,10 +93,7 @@ bool drawOrbitalScene(render::device::GraphicsDevice& graphicsDevice, SDL_GPUCom
         return drawn;
     }
 
-    auto effectiveView = frame.view;
-    if (drawPlanetGlobe && frame.surface.active && frame.surface.flatMap) {
-        effectiveView.flatMap = true;
-    }
+    const auto& effectiveView = frame.view;
     const auto cameraState = engine::planetView::toCameraState(effectiveView);
     const auto overlayMode = engine::planetView::toOverlayMode(effectiveView.layer);
     const float meanTemperature =

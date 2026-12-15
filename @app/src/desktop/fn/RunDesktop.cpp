@@ -131,7 +131,7 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
             std::clamp(std::chrono::duration<double>(nowClock - lastMotionClock).count(), 0.0, 0.05);
         lastMotionClock = nowClock;
         bool activeSurfaceMotion = false;
-        if (window && desktop && scene.planet.surfaceActive() && !scene.planet.surfaceFlatMap() &&
+        if (window && desktop && scene.planet.surfaceActive() && !scene.planet.surfaceMapOverlayOpen() &&
             !desktop->setupVisible() && !desktop->helpVisible() && !desktop->homeMenuVisible()) {
             const auto motion = desktop->consumeSurfaceMotion();
             const auto& explorer = scene.planet.surfaceState().explorer;

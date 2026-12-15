@@ -1,6 +1,11 @@
 #pragma once
 
+#include "planet-poi/schema/PlacedAtlasLabel.hpp"
+#include "planet-poi/schema/PlanetPointOfInterestCatalog.hpp"
+#include "planet-poi/schema/PointOfInterestCluster.hpp"
+#include "planet-poi/schema/PointOfInterestFilter.hpp"
 #include "planet-storage/schema/Operation.hpp"
+#include "planet-view/schema/View.hpp"
 #include "surface-explorer/schema/SurfaceMotion.hpp"
 #include "ui/planet/fn/PlanetViewport.hpp"
 #include "ui/schema/InterfaceResourceFunctions.hpp"
@@ -14,11 +19,14 @@
 #include <RmlUi/Core/EventListener.h>
 #include <SDL3/SDL.h>
 #include <bitset>
+#include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace derivean::application {
 class PlanetControl;
@@ -86,6 +94,30 @@ class DiagnosticHud final : public Rml::EventListener {
         return helpVisible_ && (!runIdentity || *runIdentity == displayedRun_);
     }
 
+    [[nodiscard]] bool legendPanelVisible() const noexcept {
+        return legendPanelVisible_;
+    }
+
+    [[nodiscard]] bool mapLayersPanelVisible() const noexcept {
+        return mapLayersPanelVisible_;
+    }
+
+    [[nodiscard]] bool atlasLabelsVisible() const noexcept {
+        return atlasLabelsVisible_;
+    }
+
+    [[nodiscard]] bool pointOfInterestPopoverVisible() const noexcept {
+        return !openPopoverPointIdentifier_.empty();
+    }
+
+    [[nodiscard]] std::size_t visiblePointOfInterestClusterCount() const noexcept {
+        return visibleClusters_.size();
+    }
+
+    [[nodiscard]] std::size_t visibleAtlasLabelCount() const noexcept {
+        return visibleAtlasLabels_.size();
+    }
+
     [[nodiscard]] float displayDensityScale() const noexcept {
         return displayDensityScale_;
     }
@@ -131,6 +163,14 @@ class DiagnosticHud final : public Rml::EventListener {
     void selectPlace(float horizontal, float vertical);
     void landOrTeleportAtPlace(float horizontal, float vertical);
     void updateSurfaceStatus(const PlanetFrame& frame);
+    void updateMapOverlays(const PlanetFrame& frame);
+    void refreshMapOverlays();
+    [[nodiscard]] bool handleMapOverlayAction(const std::string& action);
+    void toggleLegendPanel();
+    void toggleMapLayersPanel();
+    void toggleAtlasLabels();
+    void closePointOfInterestPopover();
+    void closeAllMapOverlays();
 
     bool interactive_ = false;
     bool setupVisible_ = false;
@@ -139,8 +179,20 @@ class DiagnosticHud final : public Rml::EventListener {
     bool helpVisible_ = false;
     bool globeAvailable_ = false;
     bool surfaceModeActive_ = false;
-    bool surfaceFlatMap_ = false;
+    bool surfaceMapOverlayOpen_ = false;
     bool surfaceLookCaptured_ = false;
+    bool legendPanelVisible_ = false;
+    bool mapLayersPanelVisible_ = false;
+    bool atlasLabelsVisible_ = true;
+    engine::planetPointOfInterest::PointOfInterestFilter pointOfInterestFilter_{};
+    std::shared_ptr<const engine::planetPointOfInterest::PlanetPointOfInterestCatalog> lastPointOfInterestCatalog_;
+    engine::planetView::View lastOverlayView_{};
+    std::optional<std::uint32_t> lastSelectedColumnIndex_;
+    std::vector<engine::planetPointOfInterest::PointOfInterestCluster> visibleClusters_;
+    std::vector<engine::planetPointOfInterest::PlacedAtlasLabel> visibleAtlasLabels_;
+    std::string openPopoverPointIdentifier_;
+    std::optional<std::size_t> lastFocusedPopoverCatalogIndex_;
+    std::uint64_t lastFocusedPopoverNanoseconds_ = 0U;
     bool dragging_ = false;
     std::optional<std::uint8_t> dragButton_;
     std::optional<SDL_FPoint> dragOrigin_;

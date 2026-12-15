@@ -10,7 +10,7 @@ namespace derivean::application::ui {
 void DiagnosticHud::updateLayout() {
     auto& document = *document_;
     const bool home = setupVisible_ && !customSetup_;
-    const bool inThreeDimensionalSurface = surfaceModeActive_ && !surfaceFlatMap_;
+    const bool inThreeDimensionalSurface = surfaceModeActive_ && !surfaceMapOverlayOpen_;
     const bool hideChromeForSurface = inThreeDimensionalSurface && !setupVisible_;
     const auto viewport = ui::planetViewport(viewportWidthPixels_, viewportHeightPixels_, displayDensityScale_,
                                              inspectorVisible_ || helpVisible_, hideChromeForSurface);
@@ -72,9 +72,12 @@ void DiagnosticHud::updateLayout() {
     show(document, "zoomOut", !inThreeDimensionalSurface);
     show(document, "zoomIn", !inThreeDimensionalSurface);
     show(document, "resetView", !inThreeDimensionalSurface);
+    show(document, "toggleProjection", !inThreeDimensionalSurface);
+    show(document, "toggleLegendPanel", !inThreeDimensionalSurface);
+    show(document, "toggleMapLayersPanel", !inThreeDimensionalSurface);
     show(document, "crosshair",
          inThreeDimensionalSurface && globeAvailable_ && !setupVisible_ && !helpVisible_ && !homeMenuVisible_);
-    show(document, "localTerrainStatus", surfaceModeActive_ && globeAvailable_ && !setupVisible_);
+    show(document, "localTerrainStatus", inThreeDimensionalSurface && globeAvailable_ && !setupVisible_);
     show(document, "navigation", globeAvailable_ && interactive_ && !hideChromeForSurface);
     show(document, "timeline", !setupVisible_ && displayedRun_ != 0U && !hideChromeForSurface);
     show(document, "transport", interactive_);
@@ -91,6 +94,7 @@ void DiagnosticHud::updateLayout() {
     if (!globeAvailable_ || inThreeDimensionalSurface) {
         show(document, "legend", false);
     }
+    refreshMapOverlays();
     if (!inThreeDimensionalSurface || setupVisible_ || helpVisible_ || homeMenuVisible_ || inspectorVisible()) {
         releaseSurfacePointerLock();
     } else if (globeAvailable_) {

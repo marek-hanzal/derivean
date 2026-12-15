@@ -147,6 +147,7 @@ PlanetControl::Result PlanetControl::enterLocalSurface(std::optional<core::Vecto
     }
 
     surface_.active = true;
+    surface_.mapOverlayOpen = false;
     surface_.flatMap = false;
     surface_.showVoxelGrid = true;
     surface_.liveTimePlaying = true;
@@ -190,18 +191,19 @@ PlanetControl::Result PlanetControl::leaveLocalSurface() {
     }
     view_.flatMap = false;
     surface_.active = false;
+    surface_.mapOverlayOpen = false;
     surface_.flatMap = false;
     ++surfaceRevision_;
     prepared_.reset();
     return {};
 }
 
-PlanetControl::Result PlanetControl::setSurfaceFlatMap(bool enabled) {
+PlanetControl::Result PlanetControl::setSurfaceMapOverlay(bool open) {
     if (!surface_.active) {
-        return setFlatMap(enabled);
+        return setFlatMap(open);
     }
-    surface_.flatMap = enabled;
-    if (enabled) {
+    surface_.mapOverlayOpen = open;
+    if (open) {
         const auto status = read();
         if (status.snapshot) {
             const auto direction =
@@ -211,16 +213,30 @@ PlanetControl::Result PlanetControl::setSurfaceFlatMap(bool enabled) {
             constexpr double radiansPerDegree = std::numbers::pi / 180.0;
             view_.flatCenterLongitudeRadians = geographic.longitudeDegrees * radiansPerDegree;
             view_.flatCenterLatitudeRadians = geographic.latitudeDegrees * radiansPerDegree;
+            view_ = engine::planetView::setViewSphericalAngles(view_, -geographic.longitudeDegrees * radiansPerDegree,
+                                                               geographic.latitudeDegrees * radiansPerDegree);
         }
+        view_.flatMap = true;
         view_ = engine::planetView::clampFlatMapView(view_, currentViewportAspectRatio());
+        surface_.flatMap = true;
+    } else {
+        surface_.flatMap = false;
     }
     ++surfaceRevision_;
     prepared_.reset();
     return {};
 }
 
+PlanetControl::Result PlanetControl::toggleSurfaceMapOverlay() {
+    return setSurfaceMapOverlay(!surface_.mapOverlayOpen);
+}
+
+PlanetControl::Result PlanetControl::setSurfaceFlatMap(bool enabled) {
+    return setSurfaceMapOverlay(enabled);
+}
+
 PlanetControl::Result PlanetControl::toggleSurfaceFlatMap() {
-    return setSurfaceFlatMap(!surface_.flatMap);
+    return toggleSurfaceMapOverlay();
 }
 
 PlanetControl::Result PlanetControl::teleportSurface(core::Vector3Double unitDirection) {
@@ -242,6 +258,7 @@ PlanetControl::Result PlanetControl::teleportSurface(core::Vector3Double unitDir
         settleSurfaceLanding(surface_.explorer, radiusMeters, *surface_.relief);
     }
     surface_.explorer.altitudeMeters = std::min(preservedAltitude, maximumSurfaceAltitudeMeters);
+    surface_.mapOverlayOpen = false;
     surface_.flatMap = false;
     surface_.chunkStream = {};
     if (surfaceCollision_) {
@@ -255,23 +272,20 @@ PlanetControl::Result PlanetControl::teleportSurface(core::Vector3Double unitDir
 }
 
 PlanetControl::Result PlanetControl::teleportSurfacePixel(double horizontal, double vertical) {
-    if (!surface_.active || !surface_.flatMap) {
+    if (!surface_.active || !surface_.mapOverlayOpen) {
         return pickPixel(horizontal, vertical);
     }
     const auto status = read();
     const auto* frame = presented() ? presented() : prepared_.get();
     if (!status.snapshot || !frame || frame->viewport.w <= 0 || frame->viewport.h <= 0) {
-        return std::unexpected("No flat map on screen.");
+        return std::unexpected("No map on screen.");
     }
     const double normalizedX = (horizontal - static_cast<double>(frame->viewport.x)) / frame->viewport.w;
     const double normalizedY = (vertical - static_cast<double>(frame->viewport.y)) / frame->viewport.h;
     if (!(normalizedX >= 0.0 && normalizedX <= 1.0 && normalizedY >= 0.0 && normalizedY <= 1.0)) {
-        return std::unexpected("The pixel is outside the flat map viewport.");
+        return std::unexpected("The pixel is outside the map viewport.");
     }
-    auto mapView = view_;
-    mapView.flatMap = true;
-    auto picked =
-        engine::planetView::pickScreen(*status.snapshot, mapView, frame->aspectRatio, normalizedX, normalizedY);
+    auto picked = engine::planetView::pickScreen(*status.snapshot, view_, frame->aspectRatio, normalizedX, normalizedY);
     if (!picked) {
         return std::unexpected(std::move(picked.error()));
     }
