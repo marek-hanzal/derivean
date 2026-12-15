@@ -42,10 +42,11 @@ void checkFlightDrawable() {
         require(planet.presented() == initial.get() && planet.presented()->localTerrain->appearance,
                 "Preparation replaced the old native presentation");
         const auto& local = pending->localTerrain;
-        require(local && local->flight && local->flightTerrain && !local->flightTerrain->native &&
-                    local->flightTerrain->pages.empty() && !local->flightTerrain->regions.empty() &&
-                    !local->appearance && !local->terrain && !local->selection && !local->reading &&
-                    !pending->selection,
+        require(local && local->flight &&
+                    local->flight->viewport == engine::camera::FlightViewport{0, 0, width, height} &&
+                    local->flightTerrain && !local->flightTerrain->native && local->flightTerrain->pages.empty() &&
+                    !local->flightTerrain->regions.empty() && !local->appearance && !local->terrain &&
+                    !local->selection && !local->reading && !pending->selection,
                 "The oversized drawable retained a native attachment or marker");
         require(!planet.requestSurfaceFlight() && !planet.surfaceFlight() && planet.presented() == initial.get(),
                 "The crosshair accepted a resized viewport before its first submission");

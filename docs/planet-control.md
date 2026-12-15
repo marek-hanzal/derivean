@@ -409,8 +409,10 @@ the centered view with offset `[0,0]`.
 
 ## Local terrain view
 
-Use `game_set_view` to select a site on the globe or cut. Call
-`game_set_local_view` with exactly one action.
+The desktop [Play action](architecture.md#desktop-lifecycle) enters flight
+automatically on the default planet. Starting a planet over the socket leaves
+the globe available for selection. Use `game_set_view` to select a site on the
+globe or cut. Call `game_set_local_view` with exactly one action.
 
 | Argument | Action |
 | --- | --- |
@@ -429,17 +431,25 @@ Use `game_set_view` to select a site on the globe or cut. Call
 
 ### Flying to a surface
 
-In flight, **Shift + left click** over the scene uses the crosshair. The pointer
-decides whether the interface consumes the click. The sight is centered inside
-the drawable planet viewport, with the center left clear. At even widths or
+**Play** and **Fly [F]** face the horizon with the inspector closed.
+A socket request with `flight: true` aims at the selected site and inherits
+the requested inspector visibility. Both use the same camera projection.
+Without a panel the viewport covers the entire drawable. The inspector and
+guide reserve space when open. Use the submitted `viewport` for image pixels.
+
+In free flight **Shift + left click** uses the crosshair. The sight is centered
+inside the drawable planet viewport, with the center left clear. At even widths or
 heights the optical axis falls between pixel centers. The
 [submitted perspective](../@app/src/planet/service/PlanetSurfaceFlight.cpp)
 supplies the continuous ray through `[0.5, 0.5]` from the near to the far plane.
-An ordinary click still inspects the drawable pixel under the pointer.
+Open the inspector with **I** to release the pointer and click a drawable
+pixel for inspection. Closing the panel resumes mouse look immediately.
 
 **Tab** opens the [observer map](observer-map.md). Select a visible surface
 on the globe and choose **Fly here** to confirm that map ray. **Tab** or
-**Esc** without confirmation resumes the previous view. A section or a
+**Esc** without confirmation resumes the previous view. Returning to flight
+closes the flight inspector. The map keeps its own selection and inspector.
+A section or a
 selection below the surface cannot provide a destination. A queued cut or
 new pick revokes the previous marker immediately. Close the guide before
 requesting a destination from either input path. If the viewport or display

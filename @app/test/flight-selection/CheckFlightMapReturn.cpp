@@ -59,6 +59,8 @@ void checkFlightMapArrival() {
         return true;
     });
     require(number && planet.presented() == arrival.get() && planet.flightActive() && !planet.mapActive() &&
+                !planet.inspectorVisible() && !arrival->inspectorVisible &&
+                arrival->localTerrain->flight->viewport == engine::camera::FlightViewport{0, 0, 1088, 900} &&
                 planet.localTerrain() == arrival->localTerrain && arrival->status.snapshot == departure->snapshot &&
                 planet.read().snapshot != departure->snapshot && !planet.surfaceFlight()->source,
             "A later commit separated an already submitted map arrival from its camera");

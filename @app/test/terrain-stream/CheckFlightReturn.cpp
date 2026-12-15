@@ -32,7 +32,7 @@ void checkFlightReturn() {
     planet.resizeViewport(548, 708, 1);
     flightMap::until("missing native window on return", [&] {
         const auto frame = show();
-        require(frame->flight->viewport == engine::camera::FlightViewport{0, 56, 548, 524} &&
+        require(frame->flight->viewport == engine::camera::FlightViewport{0, 0, 548, 708} &&
                     frame->flight->speedMetersPerSecond == 1,
                 "late coverage restored an old viewport or speed");
         return frame->phase == LocalTerrainPhase::ready && frame->terrain && frame->appearance;

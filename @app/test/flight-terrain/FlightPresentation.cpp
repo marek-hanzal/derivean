@@ -73,15 +73,16 @@ void checkFlightPresentation(GraphicsDevice&) {
         return drawDesktop(graphics, desktop, &capture, &scene);
     };
     require(draw() == DesktopFrameResult::Retry && planet.presented() == original.get() &&
-                planet.presentedFrameNumber() == number && planet.pickPixel(720.5, 426.5),
+                planet.presentedFrameNumber() == number && planet.pickPixel(720.5, 450.5),
             "an unavailable drawable invalidated the last complete projection");
     submit(graphics, desktop, scene, initial);
     const auto reference = initial.download();
     const auto published = initial.identity()->planet;
     const auto& view = *published->localTerrain->flight;
-    require(view.viewport.topPixels == 64 && published->pixelDensity == 1, "wrong initial pixel mapping");
-    const auto shown = checked(engine::camera::pixelRay(view, 360, 149));
-    const auto stale = checked(engine::camera::pixelRay(view, 720, 362));
+    require(view.viewport == engine::camera::FlightViewport{0, 0, 1440, 900} && published->pixelDensity == 1,
+            "wrong initial pixel mapping");
+    const auto shown = checked(engine::camera::pixelRay(view, 360, 225));
+    const auto stale = checked(engine::camera::pixelRay(view, 720, 450));
     require(shown.direction != stale.direction, "stretched and stale picks must distinguish two rays");
     PresentedFrame destination;
     const auto acquire = [&] {
@@ -92,9 +93,9 @@ void checkFlightPresentation(GraphicsDevice&) {
     require(acquire() == DesktopFrameResult::Retry && !drawableTexture, "resize race did not retry");
     destination.publish({});
     const auto stretched = destination.download();
-    require(reference && stretched && pixel(stretched, 720, 426) == pixel(reference, 360, 213),
+    require(reference && stretched && pixel(stretched, 720, 450) == pixel(reference, 360, 225),
             "the submitted drawable did not contain the stretched flight image");
-    const auto accepted = planet.pickPixel(720.5, 426.5);
+    const auto accepted = planet.pickPixel(720.5, 450.5);
     require(!accepted && !planet.presented() && !planet.presentedFrameNumber() && !capture.identity() &&
                 !capture.download() && planet.needsRedraw() && planet.read().snapshot == published->status.snapshot,
             "a stretched presentation left the old camera available for picking");
@@ -105,7 +106,9 @@ void checkFlightPresentation(GraphicsDevice&) {
                 capture.identity()->planet.get() == planet.presented() &&
                 planet.presentedFrameNumber() == capture.identity()->frameNumber &&
                 capture.identity()->frameNumber == initial.identity()->frameNumber.value() + 1 &&
-                planet.presented()->viewport.w == 2880 && planet.pickPixel(1440.5, 876.5),
+                planet.presented()->localTerrain->flight->viewport ==
+                    engine::camera::FlightViewport{0, 0, 2880, 1800} &&
+                planet.pickPixel(1440.5, 900.5),
             "a complete matching drawable did not restore the submitted camera");
 }
 
