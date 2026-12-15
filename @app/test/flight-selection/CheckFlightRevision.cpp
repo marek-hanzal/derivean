@@ -76,8 +76,8 @@ void checkFlightRevision() {
         const auto before = approach(planet, 43);
         const auto& camera = *before->localTerrain->flight;
         if (onMap) {
-            planet.toggleMap().value();
-            flightMap::submit(planet);
+            // Queue an ascent without submitting it. The next revision clears this higher eye.
+            planet.moveFlight({.outward = 1, .elapsedSeconds = 2}).value();
         }
         planet.advance(5).value();
         flightMap::awaitStep(planet, 5);
@@ -88,6 +88,11 @@ void checkFlightRevision() {
         require(!reverse.crossings.empty() && !reverse.crossings.front().entering,
                 "The advancing surface must enclose the stationary eye after 50 s");
         if (onMap) {
+            planet.pumpLocalTerrain();
+            require(planet.flightActive(), "The higher eye must remain clear");
+            planet.toggleMap().value();
+            require(flightMap::submit(planet)->mapObserver->originMeters == camera.eyeMeters,
+                    "Tab must restore the submitted eye, not the queued ascent");
             planet.toggleMap().value();
         }
         flightMap::until("The advancing surface never appeared", [&] {
