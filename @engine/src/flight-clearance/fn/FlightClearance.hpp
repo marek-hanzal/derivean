@@ -1,0 +1,28 @@
+#pragma once
+#include "voxel-collision/schema/CollisionStatus.hpp"
+#include "voxel-grid/constant/VoxelScale.hpp"
+#include "world-vector/schema/Vector3Double.hpp"
+
+namespace derivean::engine::planetRun {
+struct Snapshot;
+}
+
+namespace derivean::engine::terrainStream {
+struct TerrainFrame;
+}
+
+namespace derivean::engine::voxelStream {
+struct Frame;
+}
+
+namespace derivean::engine::flightClearance {
+inline constexpr double eyeRadiusMeters = voxelGrid::VoxelEdgeMeters / 4;
+
+[[nodiscard]] const voxelStream::Frame* matchingFrame(const planetRun::Snapshot& snapshot,
+                                                      const terrainStream::TerrainFrame* terrain);
+
+[[nodiscard]] voxelCollision::CollisionStatus checkClearance(const planetRun::Snapshot& snapshot,
+                                                             const voxelStream::Frame* native,
+                                                             world::Vector3Double start, world::Vector3Double end,
+                                                             double chordErrorMeters, bool requireNative);
+} // namespace derivean::engine::flightClearance

@@ -33,8 +33,15 @@ class CollisionSnapshot {
                                            const RayContactFilter& accepts = {}) const;
 
     // Contact distance is the distance traveled by the center, including zero for an initial contact.
+    [[nodiscard]] CollisionReading castSphere(world::Vector3Double startCenterMeters,
+                                              world::Vector3Double endCenterMeters, double radiusMeters,
+                                              CollisionSurface surface) const;
     [[nodiscard]] CollisionReading castSupportSphere(world::Vector3Double startCenterMeters,
                                                      world::Vector3Double endCenterMeters, double radiusMeters) const;
+
+    // A hit alone cannot certify coverage of the approach.
+    [[nodiscard]] bool coversSweep(world::Vector3Double startMeters, world::Vector3Double endMeters,
+                                   double radiusMeters) const;
 
   private:
     struct State;

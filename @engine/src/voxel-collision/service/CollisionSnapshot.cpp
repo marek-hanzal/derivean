@@ -181,6 +181,19 @@ CollisionReading CollisionSnapshot::castRay(world::Vector3Double startMeters, wo
 
 CollisionReading CollisionSnapshot::castSupportSphere(world::Vector3Double startCenterMeters,
                                                       world::Vector3Double endCenterMeters, double radiusMeters) const {
+    return castSphere(startCenterMeters, endCenterMeters, radiusMeters, CollisionSurface::verifiedSupport);
+}
+
+bool CollisionSnapshot::coversSweep(world::Vector3Double startMeters, world::Vector3Double endMeters,
+                                    double radiusMeters) const {
+    return radiusMeters > 0 && radiusMeters <= MaximumShapeCoordinateMeters &&
+           coversSupportSweep(state_->boxes, world::subtractVectors(startMeters, state_->originMeters),
+                              world::subtractVectors(endMeters, state_->originMeters), radiusMeters);
+}
+
+CollisionReading CollisionSnapshot::castSphere(world::Vector3Double startCenterMeters,
+                                               world::Vector3Double endCenterMeters, double radiusMeters,
+                                               CollisionSurface surface) const {
     const auto start = world::subtractVectors(startCenterMeters, state_->originMeters);
     const auto end = world::subtractVectors(endCenterMeters, state_->originMeters);
     const float radius = static_cast<float>(radiusMeters);
@@ -189,9 +202,10 @@ CollisionReading CollisionSnapshot::castSupportSphere(world::Vector3Double start
         radiusMeters > MaximumShapeCoordinateMeters) {
         return {CollisionStatus::invalid, std::nullopt};
     }
-    if (state_->meshes.support) {
+    const auto& shape = surface == CollisionSurface::verifiedSupport ? state_->meshes.support : state_->meshes.matter;
+    if (shape) {
         const auto direction = world::subtractVectors(end, start);
-        const auto mesh = transformedMesh(state_->meshes.support.GetPtr());
+        const auto mesh = transformedMesh(shape.GetPtr());
         const JPH::SphereShape sphere(radius);
         const JPH::RShapeCast cast(&sphere, JPH::Vec3::sReplicate(1.0f),
                                    JPH::RMat44::sTranslation(preciseVector(start)), floatVector(direction));

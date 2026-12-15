@@ -1,0 +1,120 @@
+#include "CheckVoxelControls.hpp"
+#include "camera/fn/FlightMotion.hpp"
+#include "surface-height/fn/SurfaceHeight.hpp"
+#include "terrain-stream/StreamControls.hpp"
+#include "voxel-collision/service/CollisionSnapshot.hpp"
+#include "voxel-view/fn/FlightSafety.hpp"
+#include <numbers>
+
+namespace derivean::engine::test::voxelControl {
+namespace {
+using planetChecks::checked;
+using terrainChecks::addBox;
+using voxelCollision::CollisionStatus;
+using world::Vector3Double;
+constexpr double site = 6'371'000;
+constexpr double speed = camera::maximumFlightSpeedMetersPerSecond;
+
+void checkArc() {
+    // At radius 5 the chord meets (2.5,2.5) and misses (3,4). The quarter circle does the opposite.
+    const camera::FlightState start{{5, 0, 0}, {0, 0, -1}, {1, 0, 0}, 0, speed};
+    const camera::FlightMotion quarter{.forward = 1, .elapsedSeconds = 2.5 * std::numbers::pi / speed};
+    ControlPoints points;
+    addBox(points, {2.375, 2.375, -0.125}, {2.625, 2.625, 0.125});
+    const auto clear = streamSnapshot(terrainChecks::makeSource(points, 1), 520);
+    const auto around = checked(voxelView::moveFlight(start, *clear, quarter, nullptr));
+    require(around.status == CollisionStatus::clear && around.flight == checked(camera::moveFlight(start, {}, quarter)),
+            "chord through matter blocked the clear arc");
+    addBox(points, {2.875, 3.875, -0.125}, {3.125, 4.125, 0.125});
+    const auto blocked = streamSnapshot(terrainChecks::makeSource(points, 2), 520);
+    const auto stopped = checked(voxelView::moveFlight(start, *blocked, quarter, nullptr));
+    require(stopped.status != CollisionStatus::clear && stopped.flight.eyeMeters.coordinateX > 3.125,
+            "a clear chord admitted a blocked arc");
+}
+
+void checkPassage(const planetRun::Snapshot& snapshot, const terrainStream::TerrainFrame& terrain) {
+    const auto fly = [&](double side, double sign, const terrainStream::TerrainFrame* frame) {
+        const camera::FlightState start{{site - sign, side, 0}, {0, 1, 0}, {1, 0, 0}, 0, speed};
+        const camera::FlightMotion motion{.outward = sign, .elapsedSeconds = 2 / speed};
+        return checked(voxelView::moveFlight(start, snapshot, motion, frame));
+    };
+    for (double sign : {-1., 1.}) {
+        const auto wall = fly(0.25, sign, &terrain);
+        const double face = sign > 0 ? site : site + 0.625;
+        const double distance = (face - wall.flight.eyeMeters.coordinateX) * sign;
+        require(wall.status == CollisionStatus::hit && distance >= 0.03125 && distance < 0.05,
+                std::format("2 m sweep through 0.125 m wall, sign {} stopped {} m from first face", sign, distance));
+        const auto opening = fly(0.0625, sign, &terrain);
+        require(opening.status == CollisionStatus::clear && (opening.flight.eyeMeters.coordinateX - site) * sign > 0.99,
+                "one native voxel of open space must pass the camera");
+    }
+    require(fly(0.0625, 1, nullptr).status == CollisionStatus::unavailable,
+            "a missing native aperture was interpreted as empty");
+    require(fly(1.5, 1, nullptr).status == CollisionStatus::clear, "distant S01 vacuum required local Jolt");
+    require(fly(0.75, 1, &terrain).status == CollisionStatus::hit, "flight crossed a subvoxel S01 sheet");
+    // The projected wall protrudes to Y=0.125. The S01 side starts at 0.171875 m.
+    require(fly(0.109375, 1, &terrain).status == CollisionStatus::hit,
+            "the eye clipped a native lip despite a clear physical center ray");
+}
+
+void checkTargets(const terrainStream::TerrainStream::Snapshot& snapshot) {
+    const camera::FlightState start{{site - 2, 0.25, 0}, {0, 1, 0}, {1, 0, 0}, 0, 8};
+    const auto aim = [&](Vector3Double origin, Vector3Double direction, double limit = 16'000'000) {
+        return voxelView::findFlightTarget(*snapshot, {origin, {}, direction, limit}, start);
+    };
+    require(!aim(start.eyeMeters, {-1, 0, 0}) && !aim(start.eyeMeters, {1, 0, 0}, 1),
+            "sky or a crossing beyond the ray limit produced a destination");
+    require(!aim({site + 0.140625, 0.25, 0}, {1, 0, 0}), "the eye overlaps the back of the first layer");
+    terrainStream::TerrainStream stream;
+    for (const auto direction : {Vector3Double{1, 0, 0}, Vector3Double{-1, 0, 0}, Vector3Double{0, 0, 1}}) {
+        const Vector3Double face{site + (direction.coordinateX > 0   ? 0
+                                         : direction.coordinateX < 0 ? 0.625
+                                                                     : 0.0625),
+                                 0.25, direction.coordinateZ > 0 ? -0.375 : 0.};
+        const auto target =
+            checked(aim(world::subtractVectors(face, world::scaleVector(direction, 8'388'608)), direction));
+        const auto eye = world::subtractVectors(face, world::scaleVector(direction, 1.5));
+        require(target.crossing.entering && target.crossing.positionMeters == face && target.flight.eyeMeters == eye &&
+                    target.flight.speedMetersPerSecond == 8,
+                "far target changed the first surface, the side of approach or flight speed");
+        const auto view = checked(camera::projectFlight(target.flight, target.revision, {0, 0, 96, 60}));
+        const auto frame = receive(stream, snapshot, view);
+        require(voxelView::checkFlightTarget(*snapshot, *frame, target) == CollisionStatus::clear,
+                "the selected side or underside is not reachable");
+        const auto end = world::addVectors(face, world::scaleVector(direction, 0.0625));
+        const auto contact = frame->nativeFrame->collision->castRay(eye, end).contact;
+        require(contact && !contact->hasVerifiedSupport && contact->positionMeters == face &&
+                    snapshot->material.at(target.crossing.point).components.front().solidMassKilograms == 0,
+                "the hot target did not match the unsupported native face");
+        auto rebased = *frame;
+        rebased.view = checked(camera::projectFlight(target.flight, target.revision, view.viewport, face));
+        require(voxelView::checkFlightTarget(*snapshot, rebased, target) == CollisionStatus::clear,
+                "rebasing the projection changed the target");
+        rebased.nativeFrame.reset();
+        require(voxelView::checkFlightTarget(*snapshot, rebased, target) == CollisionStatus::unavailable,
+                "an incomplete target was accepted without collision");
+        if (direction.coordinateX > 0) {
+            checkPassage(*snapshot, *frame);
+            auto behind = target;
+            behind.crossing.positionMeters.coordinateX += 0.5;
+            require(voxelView::checkFlightTarget(*snapshot, *frame, behind) == CollisionStatus::hit,
+                    "an occluded second layer was accepted");
+            auto stale = target;
+            ++stale.revision.revision;
+            require(voxelView::checkFlightTarget(*snapshot, *frame, stale) == CollisionStatus::unavailable,
+                    "arrival accepted a stale revision");
+        }
+    }
+}
+} // namespace
+
+void checkFlightSafety() {
+    ControlPoints points;
+    addBox(points, {site, -0.5, -0.375}, {site + 0.125, 0, 0.375});
+    addBox(points, {site, 0.171875, -0.375}, {site + 0.125, 0.5, 0.375});
+    addBox(points, {site + 0.5, 0.171875, -0.375}, {site + 0.625, 0.5, 0.375});
+    addBox(points, {site, 0.625, -0.25}, {site + 0.03125, 0.875, 0.25});
+    checkTargets(streamSnapshot(terrainChecks::makeSource(std::move(points), 1, 3000), 520));
+    checkArc();
+}
+} // namespace derivean::engine::test::voxelControl

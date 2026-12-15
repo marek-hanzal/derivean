@@ -14,6 +14,7 @@ bool checkVoxelControls() {
                               std::pair{"shallow exposure and region seams", checkCropBoundaries},
                               std::pair{"disconnected neighbouring plate", checkDisconnectedPlate},
                               std::pair{"slope, passage and liquid selection", checkCollisions},
+                              std::pair{"S10f flight clearance and first visible surface", checkFlightSafety},
                               std::pair{"revision replacement", checkRevisionReplacement},
                               std::pair{"flight region priority and cancellation", checkFlightRegions},
                               std::pair{"flight coverage and restoration", checkTerrainStream}};
