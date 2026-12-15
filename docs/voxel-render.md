@@ -411,6 +411,10 @@ the [planner](../@render/src/flight-coverage/fn/ProjectCoverage.cpp) clips
 triangles crossing the near plane to the frustum. A projected triangle with
 positive area requests refinement if its longer axis span is at most 4 px
 or its mean width (area divided by that span) is at most 1 px.
+On wider triangles, the cross-section grows linearly from each tip to
+the middle vertex along the longer axis. If it stays below 1 px for
+more than 4 px, request just the first 16 px of that narrow section
+or its full length if shorter.
 
 After the native draw, the coverage pass
 reads the wall depth and color without drawing the walls again.

@@ -221,11 +221,14 @@ checks the same segment again and accepts only faces of the first layer
 before the next physical boundary. Distance, voxel coordinates and face
 order break ties. The closest accepted wall must pass the orientation
 test, including a check for opposite contacts tied at the stored depth.
-A foreground surface page of this layer also masks the pick. A matching
-face wins depth ties because the renderer draws pages last. An opposite
-face writes the strict depth limit. Without a visible native face, an
-incomplete segment leaves the pick unavailable. The full physical ray
-still reports the first surface and its reading.
+
+The renderer draws the native window before the surface pages. At equal
+D32 depth, strict `GREATER` keeps the first accepted fragment. The CPU
+conservatively rejects the native pick if a page face of the same layer
+ties that depth or lies closer to the eye, regardless of orientation.
+Without a visible native face, an incomplete segment leaves the pick
+unavailable. The full physical ray still reports the first surface and
+its reading.
 
 Before submission, [the renderer's budget check](../@render/src/voxel-render/fn/FitFlightTerrain.cpp)
 uses the entire drawable size, including pixels outside the viewport.

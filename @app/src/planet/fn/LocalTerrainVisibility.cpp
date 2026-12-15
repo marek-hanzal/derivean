@@ -96,7 +96,7 @@ bool coveredByFlightPage(const LocalTerrainFrame& frame, const Ray& ray, double 
     constexpr double edge = engine::voxelGrid::VoxelEdgeMeters;
     constexpr double width = edge * engine::terrainDetail::surfacePageEdgeVoxels;
     for (const auto& page : terrain.pages) {
-        // Clip the whole page first. A D32 tie still matters because pages are drawn last.
+        // Keep D32 ties for the per-face check.
         const auto minimum = engine::voxelGrid::voxelCornerMeters(page.origin);
         const auto maximum = world::addVectors(minimum, {width, width, width});
         double entry, exit;
@@ -118,8 +118,9 @@ bool coveredByFlightPage(const LocalTerrainFrame& frame, const Ray& ray, double 
             const auto& lower = face.lowerCornerMeters;
             const double plane = lower[axis] + (positive ? edge : 0);
             const double along = (plane - origin[axis]) / direction[axis];
-            // A same-layer page with matching polarity wins a D32 tie by draw order.
-            // Opposite polarity writes the strict depth limit instead. Both block the pick.
+            // Strict GREATER keeps the native fragment drawn first on a D32 tie.
+            // The CPU conservatively rejects ties and closer faces of this layer
+            // regardless of orientation.
             if (along < 0 || along > ray.maximumDistanceMeters || projectedDepth(view, forward, along) < selected) {
                 continue;
             }
