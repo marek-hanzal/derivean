@@ -7,6 +7,8 @@
 #include "hydrostatic-balance/fn/Balance.hpp"
 #include "hydrostatic-thermal/ThermalInput.hpp"
 #include "hydrostatic/fn/InitializePlanet.hpp"
+#include "matter-section/fn/ReadSection.hpp"
+#include "section/fn/ProjectGravity.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
 #include <chrono>
 #include <cstdio>

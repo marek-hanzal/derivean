@@ -8,6 +8,7 @@
 #include "hydrostatic-balance/fn/Balance.hpp"
 #include "initial-planet/ControlInputs.hpp"
 #include "initial-planet/fn/InitializePlanet.hpp"
+#include "matter-section/fn/ReadSection.hpp"
 #include "section/fn/ProjectThermalSurface.hpp"
 #include "seeded-planet/fn/InitializePlanet.hpp"
 #include <chrono>

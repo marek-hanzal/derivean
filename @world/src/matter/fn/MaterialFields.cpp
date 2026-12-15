@@ -50,6 +50,14 @@ std::size_t materialStorageBytes(const MaterialFields& fields) {
            fields.fieldGradients.capacity() * sizeof(MaterialFieldGradient);
 }
 
+std::size_t fieldPayloadBytes(const MaterialFields& fields) {
+    return fields.extents.size() * sizeof(MaterialVolume) + fields.componentOffsets.size() * sizeof(std::size_t) +
+           fields.components.size() * sizeof(ComponentMass) + fields.internalEnergyJoules.size() * sizeof(double) +
+           fields.momentumKilogramMetersPerSecond.size() * sizeof(Vector3Double) +
+           fields.fieldGradientRanges.size() * sizeof(MaterialFieldGradientRange) +
+           fields.fieldGradients.size() * sizeof(MaterialFieldGradient);
+}
+
 namespace {
 std::string validateMaterialPoint(const MaterialFields& fields, std::uint32_t point) {
     const auto& extent = fields.extents[point];

@@ -9,6 +9,7 @@
 #include "hydrostatic-geometry/constant/LayerVolumeTolerance.hpp"
 #include "initial-planet/ControlInputs.hpp"
 #include "initial-planet/fn/InitializePlanet.hpp"
+#include "matter-section/fn/ReadSection.hpp"
 #include "section/fn/ProjectThermalSurface.hpp"
 #include <chrono>
 #include <cmath>

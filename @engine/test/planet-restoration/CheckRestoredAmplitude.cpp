@@ -1,5 +1,4 @@
 #include "CheckRestoredAmplitude.hpp"
-#include "CheckRestoredGeometry.hpp"
 #include "ProductionControl.hpp"
 #include "gravity/fn/Gravity.hpp"
 #include "initial-equilibrium/fn/Solve.hpp"
@@ -198,7 +197,6 @@ void checkRestoredAmplitude() {
     checkResealedArchive(mixed);
     const auto mixedAfterStep = advance(mixed);
     checkResealedArchive(mixedAfterStep);
-    checkRefinedRestore(mixedAfterStep);
     const auto mixedSaved = checked(planetArchive::decodeArchive(checked(planetRestoration::encode(mixedAfterStep))));
     require(mixedSaved.metadata.mixingAmplitude == 0.01 && mixedSaved.time.step == 1 &&
                 mixedSaved.matter->revision == 2 &&

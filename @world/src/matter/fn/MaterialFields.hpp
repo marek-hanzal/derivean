@@ -13,4 +13,5 @@ namespace derivean::world {
 [[nodiscard]] std::expected<std::shared_ptr<const MaterialFields>, std::string> assembleMaterialFields(
     std::span<const MaterialPointInput> input, std::uint64_t revision);
 [[nodiscard]] std::size_t materialStorageBytes(const MaterialFields& fields);
+[[nodiscard]] std::size_t fieldPayloadBytes(const MaterialFields& fields);
 } // namespace derivean::world

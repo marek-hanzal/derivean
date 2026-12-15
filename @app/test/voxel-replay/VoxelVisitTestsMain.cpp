@@ -152,7 +152,6 @@ void run(const std::filesystem::path& directory, Configuration configuration, Ro
         const auto previousSource = voxelStream::sourceFrom(original).value();
         const auto movingSource = voxelStream::sourceFrom(status.snapshot).value();
         const auto referenceSurface = siteSurface(*original, Site::referenceMeridian);
-        checkStationarySubdivision(*original, referenceSurface);
         reportSurfaceMotion(*original, *status.snapshot);
         checkLateCollision(previousSource, movingSource, referenceSurface);
     }

@@ -3,7 +3,6 @@
 #include "calculation-execution/CheckExecution.hpp"
 #include "camera/fn/CameraOperations.hpp"
 #include "flight-camera/CheckFlightCamera.hpp"
-#include "gravity-graph/CheckGravityGraph.hpp"
 #include "hydrostatic-graph/CheckHydrostaticGraph.hpp"
 #include "initial-planet/CheckInitialPlanet.hpp"
 #include "jolt/service/JoltLibrary.hpp"
@@ -103,7 +102,6 @@ int main(int argumentCount, char* arguments[]) {
     const bool execution = derivean::engine::test::checkExecution();
     const bool acceptance = derivean::engine::test::checkCalculationAcceptance();
     const bool thermodynamics = derivean::engine::test::checkThermodynamicGraph();
-    const bool gravity = derivean::engine::test::checkGravityGraph();
     const bool hydrostatic = derivean::engine::test::checkHydrostaticGraph();
     try {
         derivean::engine::test::checkSeededControls();
@@ -120,7 +118,7 @@ int main(int argumentCount, char* arguments[]) {
     const bool planetStorage = derivean::engine::test::checkPlanetStorage();
     const bool voxelControls = derivean::engine::test::voxelControl::checkVoxelControls();
     const bool passed = camera && registration && queue && activation && execution && acceptance && thermodynamics &&
-                        gravity && hydrostatic && planet && planetEndpointBalance && planetArchive && planetFile &&
+                        hydrostatic && planet && planetEndpointBalance && planetArchive && planetFile &&
                         planetRestoration && planetStorage && voxelControls && terrain;
     return passed ? 0 : 1;
 }

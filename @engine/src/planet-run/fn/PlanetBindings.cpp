@@ -1,5 +1,5 @@
 #include "planet-run/schema/PlanetBindings.hpp"
-#include "refined-inventory/fn/BuildRefinedInventory.hpp"
+#include "matter/fn/MaterialFields.hpp"
 #include <cmath>
 #include <limits>
 

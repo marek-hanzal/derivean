@@ -64,7 +64,6 @@ int runPhysicalTransferTests();
 int runPlanetChronologyTests();
 int runSampleTimeTests();
 int runSignedClockOffsetContinuityTests();
-int runSilicateThermalTests();
 int runSimulationClockRolloverContinuityTests();
 int runSimulationClockTickAndToleranceTests();
 int runSolarCoronaTests();
@@ -134,7 +133,6 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "planetChronology", .core = runPlanetChronologyTests},
     {.name = "sampleTime", .core = runSampleTimeTests},
     {.name = "signedClockOffsetContinuity", .core = runSignedClockOffsetContinuityTests},
-    {.name = "silicateThermal", .core = runSilicateThermalTests},
     {.name = "simulationClockRollover", .core = runSimulationClockRolloverContinuityTests},
     {.name = "simulationClockTicks", .core = runSimulationClockTickAndToleranceTests},
     {.name = "solarCorona", .core = runSolarCoronaTests},

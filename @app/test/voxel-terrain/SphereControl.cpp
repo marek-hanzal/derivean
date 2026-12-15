@@ -3,7 +3,6 @@
 #include "voxel-terrain/TerrainImage.hpp"
 
 #include "hydrostatic-geometry/fn/ShellSurface.hpp"
-#include "spatial-accuracy/ShapeDetailSphereBoundary.hpp"
 #include "voxel-collision/service/AcquireJoltLibrary.hpp"
 #include "voxel-collision/service/CollisionSnapshot.hpp"
 #include "voxel-grid/fn/VoxelGrid.hpp"
@@ -22,7 +21,6 @@ namespace {
 namespace collision = engine::voxelCollision;
 namespace control = engine::test::voxelControl;
 namespace grid = engine::voxelGrid;
-namespace spatial = engine::test::spatialAccuracy;
 using Clock = std::chrono::steady_clock;
 using simulation::hydrostatic::ShellFace;
 
@@ -30,6 +28,8 @@ constexpr double spanMeters = 2.5;
 constexpr double pixelSizeMeters = spanMeters / viewport.h;
 constexpr double voxelEdgeMeters = 0.125;
 constexpr double collisionToleranceMeters = 2e-6;
+constexpr double sphereFacetInnerRadiusMeters = 0.99547;
+constexpr double sphereFacetOuterRadiusMeters = 1.000000000000001;
 
 // Project the S09d exterior triangles along Y. The maximum Z at fixed X occurs on a triangle edge.
 double facetSilhouette(const std::vector<ShellFace>& faces, double horizontalMeters) {
@@ -91,8 +91,8 @@ void checkSphereProfile(const std::vector<ShellFace>& faces, const grid::Geometr
 
     const double analyticHeightMeters = circleHeight(1, horizontalMeters);
     const double facetHeightMeters = facetSilhouette(faces, horizontalMeters);
-    const double innerRadius = spatial::shapeDetailInnerRadiusMeters;
-    const double outerRadius = spatial::shapeDetailOuterRadiusMeters;
+    const double innerRadius = sphereFacetInnerRadiusMeters;
+    const double outerRadius = sphereFacetOuterRadiusMeters;
     require(facetHeightMeters >= circleHeight(innerRadius, horizontalMeters) &&
                 facetHeightMeters <= circleHeight(outerRadius, horizontalMeters),
             "curved silhouette lies outside the S09d radial certificate");

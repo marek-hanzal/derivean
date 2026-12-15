@@ -1,4 +1,3 @@
-#include "AdaptiveRestart.hpp"
 #include "EventHistory.hpp"
 #include "PlanetHistory.hpp"
 #include <cstdio>
@@ -18,8 +17,6 @@ int main(int argumentCount, char* arguments[]) try {
         }
         runPlanet(arguments[2], arguments[3], static_cast<unsigned>(std::stoul(arguments[4])),
                   std::stoull(arguments[5]), arguments[6], mixing == "quiet");
-    } else if (scenario == "affine" && argumentCount == 4) {
-        runAdaptive(arguments[2], arguments[3]);
     } else if (scenario == "event" && argumentCount == 6) {
         runEvent(arguments[2], arguments[3], arguments[4], arguments[5]);
     } else {

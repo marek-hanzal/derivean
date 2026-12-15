@@ -23,12 +23,6 @@ def verify_mixing_argument(binary: Path, directory: Path) -> None:
         raise RuntimeError(f"Unknown mixing mode was not rejected by the native runner: {result.stderr}")
 
 
-def verify_affine(binary: Path, directory: Path) -> None:
-    for action in ("reference", "save", "resume"):
-        run(binary, "affine", action, directory)
-    print("S09g affine | v2, fresh process, reverse visits and order, further refinement and balance PASS", flush=True)
-
-
 def verify_events(binary: Path, directory: Path) -> None:
     for event, checkpoints in (
         ("fixed", ("fixed-5",)),
@@ -60,9 +54,7 @@ def verify_planet(binary: Path, directory: Path, refinement: int, seed: int, mix
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
-    scenarios = parser.add_mutually_exclusive_group()
-    scenarios.add_argument("--events-only", action="store_true")
-    scenarios.add_argument("--affine-only", action="store_true")
+    parser.add_argument("--events-only", action="store_true")
     parser.add_argument("--seed", type=int, choices=(42, 43), action="append")
     parser.add_argument("--refinement", type=int, choices=(0, 1, 2), action="append")
     parser.add_argument("--mixing", choices=("seeded", "quiet"), action="append")
@@ -72,11 +64,8 @@ def main() -> None:
     with TemporaryDirectory(prefix="planet-restart-", dir=binary.parent) as output:
         directory = Path(output)
         verify_mixing_argument(binary, directory)
-        if not arguments.affine_only:
-            verify_events(binary, directory)
+        verify_events(binary, directory)
         if not arguments.events_only:
-            verify_affine(binary, directory)
-        if not arguments.events_only and not arguments.affine_only:
             for refinement in arguments.refinement or (0, 1, 2):
                 for seed in arguments.seed or (42, 43):
                     modes = arguments.mixing or (("seeded", "quiet") if (refinement, seed) == (1, 43) else ("seeded",))

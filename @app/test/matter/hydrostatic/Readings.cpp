@@ -3,6 +3,7 @@
 #include "calculation-acceptance/Expect.hpp"
 #include "matter-query/fn/ReadMatter.hpp"
 #include "matter/fn/MaterialTotals.hpp"
+#include "section/fn/ProjectGravity.hpp"
 #include "section/fn/ThermalColor.hpp"
 #include "thermodynamic-graph/schema/ThermodynamicReading.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
