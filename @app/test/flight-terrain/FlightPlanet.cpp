@@ -3,6 +3,7 @@
 #include "surface-height/fn/SurfaceHeight.hpp"
 #include "terrain-detail/fn/SelectDetail.hpp"
 #include "terrain-surface/fn/BuildSurfaceTile.hpp"
+#include "voxel-render/constant/FlightBudget.hpp"
 #include "voxel-stream/fn/Source.hpp"
 #include <cmath>
 #include <cstdio>
@@ -106,6 +107,9 @@ void nearSeededSurface(GraphicsDevice& graphics, const Coverage& coverage, const
     const auto downloaded = Clock::now();
     const auto transfer = graphics.voxelTerrainResources().flight().transfer();
     require(transfer.uploadedPages && transfer.uploadedBytes > 0, "missing seeded device detail");
+    require(transfer.uploadedBytes <= transfer.residentBytes && transfer.residentBytes <= transfer.chargedBytes &&
+                transfer.chargedBytes <= render::flightBudgetBytes,
+            "seeded 8 m payload or queued retirements exceed the flight budget");
     double repeated = 0;
     requireSameImage(detailed, renderImage(graphics, view, *terrain, lighting, &repeated));
     require(!graphics.voxelTerrainResources().flight().transfer().uploadedBytes,
@@ -119,7 +123,11 @@ void nearSeededSurface(GraphicsDevice& graphics, const Coverage& coverage, const
             changed += prior != after;
         }
     }
-    std::printf("[flight-terrain] seeded 8 m | native D32 %zu pixels\n", nativePixelCount(graphics, view));
+    const auto nativePixels = nativePixelCount(graphics, view);
+    std::printf("[flight-terrain] seeded 8 m | native D32 %zu pixels | charged %zu B of %zu B\n", nativePixels,
+                transfer.chargedBytes, render::flightBudgetBytes);
+    require(nativePixels > 0, "seeded 8 m approach produced no native depth");
+    require(changed > 0, "seeded 8 m approach never displayed native detail over the fallback");
     saveImage(detailed, "flight-seed-eight", graphics);
     std::printf("[flight-terrain] seeded 8 m | %zu tiles %zu pages | build %.3f pack %.3f record %.3f readback total "
                 "%.3f repeat %.3f ms | uploaded %zu B resident %zu B | %zu pixels differ from fallback\n",

@@ -44,6 +44,15 @@ LocalTerrainControl::Result LocalTerrainControl::restoreFlight(const Frame& subm
         submitted->flight->revision.runIdentity != flight_->revision.runIdentity) {
         return std::unexpected("Wait for a complete flight image from this visit.");
     }
+    // A move after returning can make a previously rejected pose eligible again.
+    // Revoke both the abandoned build and its stream input, leaving the submitted image intact.
+    if (preparingFlightSource_ && !samePose(preparingFlightSource_->view, *submitted->flight)) {
+        preparingFlightSource_.reset();
+        requestError_.clear();
+    }
+    if (flightStream_ && (flightPending_ || !samePose(*flight_, *submitted->flight))) {
+        flightStream_->reset();
+    }
     // A prepared image can replace every internal handle before it reaches the screen.
     // Restore the submitted publication as a unit, including its original coverage and inspector.
     flight_ = submitted->flight;

@@ -74,24 +74,17 @@ void visit(CoverageGrid& grid, double top, double bottom, Range range, bool inse
             for (auto index = first; index <= last && chargeVisit(grid); ++index) {
                 const auto tileLeft = static_cast<std::uint32_t>(index % grid.columns) * edge;
                 const auto tileTop = static_cast<std::uint32_t>(index / grid.columns) * edge;
-                auto firstColumn = static_cast<std::uint32_t>(std::max<double>(tileLeft, std::floor(left)));
-                auto firstRow = static_cast<std::uint32_t>(std::max<double>(tileTop, std::floor(top)));
-                auto lastColumn = static_cast<std::uint32_t>(
+                const auto firstColumn = static_cast<std::uint32_t>(std::max<double>(tileLeft, std::floor(left)));
+                const auto firstRow = static_cast<std::uint32_t>(std::max<double>(tileTop, std::floor(top)));
+                const auto lastColumn = static_cast<std::uint32_t>(
                     std::min({double(tileLeft) + edge, double(viewport.widthPixels), std::ceil(right)}));
-                auto lastLine = static_cast<std::uint32_t>(
+                const auto lastLine = static_cast<std::uint32_t>(
                     std::min({double(tileTop) + edge, double(viewport.heightPixels), std::ceil(bottom)}));
                 if (firstColumn >= lastColumn || firstRow >= lastLine) {
                     continue;
                 }
                 auto& tile = grid.tiles[index];
-                auto& box = tile.footprint;
-                if (box.widthPixels) {
-                    firstColumn = std::min(firstColumn, box.leftPixels);
-                    firstRow = std::min(firstRow, box.topPixels);
-                    lastColumn = std::max(lastColumn, box.leftPixels + box.widthPixels);
-                    lastLine = std::max(lastLine, box.topPixels + box.heightPixels);
-                }
-                box = {firstColumn, firstRow, lastColumn - firstColumn, lastLine - firstRow};
+                includeFootprint(tile.current, {firstColumn, firstRow, lastColumn - firstColumn, lastLine - firstRow});
                 visitor(tile);
             }
         } else {
@@ -116,6 +109,18 @@ void visitTriangle(CoverageGrid& grid, const ProjectedTriangle& triangle, bool i
 }
 
 } // namespace
+
+void includeFootprint(engine::camera::FlightViewport& footprint, engine::camera::FlightViewport crop) {
+    if (!footprint.widthPixels) {
+        footprint = crop;
+        return;
+    }
+    const auto left = std::min(footprint.leftPixels, crop.leftPixels);
+    const auto top = std::min(footprint.topPixels, crop.topPixels);
+    const auto right = std::max(footprint.leftPixels + footprint.widthPixels, crop.leftPixels + crop.widthPixels);
+    const auto bottom = std::max(footprint.topPixels + footprint.heightPixels, crop.topPixels + crop.heightPixels);
+    footprint = {left, top, right - left, bottom - top};
+}
 
 void selectTiles(CoverageGrid& grid, std::span<const ProjectedTriangle> triangles) {
     for (const auto& triangle : triangles) {
@@ -150,7 +155,7 @@ void bindRegions(CoverageGrid& grid, std::span<const ProjectedTriangle> triangle
             return;
         }
         const auto bind = [&](CoverageTile& tile) {
-            if (tile.footprint.widthPixels && !triangle.crossesEye) {
+            if (!triangle.crossesEye) {
                 const auto& box = tile.footprint;
                 const auto [left, right] = strip(triangle, box.topPixels - triangle.paddingPixels,
                                                  box.topPixels + box.heightPixels + triangle.paddingPixels);
