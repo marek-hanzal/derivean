@@ -179,26 +179,21 @@ To repeat just the 100 s phase, run `.out/engine/derivean-motion-replay-tests lo
 Seed 42 uses 200 initial tetrahedra and 1,441,551,168,000,000 intervals. Each of six advances
 checks the full receipt. A separate +5 and +1 run must match every boundary and report bit for bit.
 
-With the earlier S07 initial condition a [trial at 110.842439 s](motion-run.md#rejected-material-trials)
-in the direct material study requested an unsupported point 3 state. That trial time only identifies
-a rejected evaluation on its own subdivision schedule. For a reproduction with the S03 code of
-`d9fb4ded`, use `c98bd63e` (the same production code with the test binding updated) and run
+The earlier S07 [material trial at 110.842439 s](motion-run.md#rejected-material-trials) rejected point 3
+on its own schedule. Reproduce S03 at `c98bd63e` (production `d9fb4ded`, updated test binding).
 
 ```sh
 .out/engine/derivean-engine-tests --planet-query 42 0 1441551168000000 1 0 0 0
 .out/engine/derivean-engine-tests --planet-query 42 0 1441551168000000 2 0 0 0
 ```
 
-An earlier replay at `88ba113d` retried until the cut at approximately 110.742551 s exhausted the S02
-coordinate representation. At that point its reported work discrepancy no longer identified the
-material-domain failure. Changing the requested interval to 10 s for the 60 s controls does not
-resolve any initial force imbalance or extend S04's domain.
+At `88ba113d` the cut near 110.742551 s exhausted S02 coordinates and the work error obscured the
+material-domain failure. A 10 s step cannot correct initial force imbalance or extend S04's domain.
 
 ## Local measurements
 
-These release runs used seed 42, 200 initial volumes and a shared macOS arm64 host. Wall time and
-peak resident bytes come from `/usr/bin/time -l`. Windows x64 and the multi-resolution `--planet-history`
-workload were outside this comparison.
+Seed 42, 200 initial volumes, shared macOS arm64 host, release build. Wall time and peak resident
+bytes use `/usr/bin/time -l`. Windows x64 and multi-resolution `--planet-history` were unverified here.
 
 ### Earlier initialization
 
@@ -239,11 +234,17 @@ Pressures sample committed boundaries only. Energy residuals and allowances cove
 | `150e2087` · `verify.py` | 118.95 | 80.16 | 19,202,048 |
 | `150e2087` · `derivean-planet-diagnostics-tests` | 44.05 | — | 15,024,128 |
 | `3b637b4d` · `verify.py` | 133.87 | 81.93 | 19,283,968 |
+| `2ba0cd96` · `verify.py` | 120.32 | 77.44 | 19,218,432 |
+| `4c7fcf31` · `verify.py` | 160.13 | 118.91 | 19,136,512 |
 
-Driver memory measures Python separately from its native children. At the shared baseline `150e2087`,
-S09j matched serial and observed runs through 60 s and restored continuations in both modes.
-All five phases passed on each listed driver run. The late S04 control joined after `a3382385`.
-The printed inventories and six 100 s results matched across the three builds, including the
-[center-frame work change](motion-balance.md#uniform-translation) in `3b637b4d`. At 50 s the 10 s
-route gave 6.844345 × 10²³ J kinetic energy. The 100 s roots used 8, 7, 8, 7, 7 and 7 substeps.
-The highest pressure at those six boundaries was 160.931125 GPa at 400 s.
+Driver memory covers Python separately from native children. All five phases passed. At `150e2087`,
+S09j also matched serial and observed runs through 60 s and restored continuations in both modes.
+The late S04 control joined after `a3382385`. Inventories and 100 s results through `2ba0cd96` agreed across the
+[work frame change](motion-balance.md#uniform-translation) at `3b637b4d`. The 10 s route gave 6.844345 × 10²³ J kinetic energy at 50 s.
+The 100 s roots used 8, 7, 8, 7, 7 and 7 substeps with peak boundary pressure 160.931125 GPa at 400 s.
+
+At `4c7fcf31` both routes matched bitwise in a test limited to the first 600 s. Accepted substeps per
+route rose 36% from 44 at `2ba0cd96` to 60 (9, 9, 10, 10, 11, 11). Logging the [pressure increment estimate](../@simulation/src/planet-motion-stage/fn/PressureChange.cpp)
+from `8191242e` on six separate +1 commands showed 11 cuts in 71 evaluations. The first 15.788 s trial
+at owner 38 gave 83,713 Pa versus a 65,932 Pa limit. Two half steps changed the endpoint by 83,698 Pa.
+The peak boundary pressure was 160.932004 GPa at 400 s. Contact changes and concurrent tracing also affect timings.
