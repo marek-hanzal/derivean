@@ -5,6 +5,7 @@
 #include "terrain-stream/WaitUntil.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 #include <atomic>
+#include <mutex>
 #include <utility>
 
 namespace derivean::application::test::flightTerrain {
@@ -109,10 +110,12 @@ void checkFlightPresentation(GraphicsDevice&) {
 }
 
 void checkFlightRecovery(GraphicsDevice& graphics) {
+    std::mutex firstBuild;
     std::atomic<unsigned> attempts{};
     std::atomic<bool> failing = true;
     std::atomic<bool> repeatedRegion = false;
     const auto prepareFrame = [&](const auto&... inputs) -> decltype(render::prepareFlightTerrain(inputs...)) {
+        const std::lock_guard building(firstBuild);
         ++attempts;
         if (failing) {
             return std::unexpected("controlled initial appearance failure");
@@ -137,9 +140,17 @@ void checkFlightRecovery(GraphicsDevice& graphics) {
         require(image != nullptr, "missing submitted flight image");
         return image;
     };
+    std::unique_lock blocked(firstBuild);
     planet.enterFlight().value();
     // Isolate an exterior-only request. No native page arrives later to trigger a fresh attempt.
     planet.moveFlight({.speedDoublings = 14, .outward = 1, .elapsedSeconds = 1}).value();
+    draw();
+    blocked.unlock();
+    const auto& pending = scene.prepared->localTerrain;
+    const auto area = scene.prepared->viewport;
+    require(pending && pending->flight && !pending->flightTerrain && pending->phase == LocalTerrainPhase::pending &&
+                !planet.pickPixel(area.x + area.w / 2 + 0.5, area.y + area.h / 2 + 0.5),
+            "first flight view must present without a terrain pick while the worker is pending");
     waitUntil("both initial appearance failures", [&] {
         planet.pumpLocalTerrain();
         const auto local = planet.localTerrain();
