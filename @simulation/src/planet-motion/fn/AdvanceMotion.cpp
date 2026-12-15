@@ -51,6 +51,16 @@ std::expected<double, MotionError> chooseDuration(const MotionStage& stage, doub
     }
     return remaining / parts;
 }
+
+std::unexpected<MotionError> withEarlierTrial(MotionError failure, const std::optional<MotionError>& materialLimit) {
+    if (materialLimit && !failure.materialLimit) {
+        const auto& earlier = *materialLimit;
+        const auto where = earlier.point ? std::format("point {}", *earlier.point) : "whole body";
+        failure.reason += std::format(". Earlier unresolved S04 trial at {}, +{} s. {}", where, earlier.elapsedSeconds,
+                                      earlier.reason);
+    }
+    return std::unexpected(std::move(failure));
+}
 } // namespace
 
 std::expected<MotionResult, MotionError> advanceMotion(const world::MatterView& start, std::uint64_t revision,
@@ -81,15 +91,20 @@ std::expected<MotionResult, MotionError> advanceMotion(const world::MatterView& 
         const double remaining = world::roundRationalToBinary64(uncovered);
         auto seconds = chooseDuration(*stage, remaining, limits, report);
         if (!seconds) {
-            return std::unexpected(seconds.error());
-        }
-        for (unsigned attempt = 0;; ++attempt) {
-            if (!(*seconds * 0.5 > 0 && *seconds <= remaining)) {
-                return std::unexpected(
-                    materialLimit.value_or(MotionError{"unrepresentable motion interval", {}, report.elapsedSeconds}));
-            }
             if (cancellation.stop_requested()) {
                 return std::unexpected(MotionError{"motion cancelled", {}, report.elapsedSeconds});
+            }
+            return withEarlierTrial(std::move(seconds.error()), materialLimit);
+        }
+        // A shorter accepted drift may exhaust the remaining budget. Once a new drift
+        // is admitted, only trials from its own starting state can explain its failure.
+        materialLimit.reset();
+        for (unsigned attempt = 0;; ++attempt) {
+            if (cancellation.stop_requested()) {
+                return std::unexpected(MotionError{"motion cancelled", {}, report.elapsedSeconds});
+            }
+            if (!(*seconds * 0.5 > 0 && *seconds <= remaining)) {
+                return withEarlierTrial({"unrepresentable motion interval", {}, report.elapsedSeconds}, materialLimit);
             }
             auto trial = advanceMotionStage(*stage, revision, *seconds, material, cancellation, limits);
             if (trial) {
@@ -111,26 +126,21 @@ std::expected<MotionResult, MotionError> advanceMotion(const world::MatterView& 
             ++report.rejectedSubsteps;
             auto failure = std::move(trial.error());
             failure.elapsedSeconds += report.elapsedSeconds;
-            if (failure.materialLimit) {
-                materialLimit = failure;
-                materialLimit->retrySeconds.reset();
-            }
-            if (failure.coordinateLimit && materialLimit && !cancellation.stop_requested()) {
-                const auto& earlier = *materialLimit;
-                const auto where = earlier.point ? std::format("point {}", *earlier.point) : "whole body";
-                failure.reason += std::format(". Earlier unresolved S04 trial at {}, +{} s. {}", where,
-                                              earlier.elapsedSeconds, earlier.reason);
-            }
-            if (attempt >= 24 && failure.retrySeconds && materialLimit && !cancellation.stop_requested()) {
-                return std::unexpected(std::move(*materialLimit));
-            }
-            if (cancellation.stop_requested() || attempt >= 24) {
+            if (cancellation.stop_requested()) {
                 failure.retrySeconds.reset();
+                return std::unexpected(std::move(failure));
+            }
+            if (failure.coordinateLimit || (attempt >= 24 && failure.retrySeconds)) {
+                failure.retrySeconds.reset();
+                return withEarlierTrial(std::move(failure), materialLimit);
             }
             if (!failure.retrySeconds || limits.maximumSubsteps == 1) {
                 return std::unexpected(std::move(failure));
             }
             seconds = *failure.retrySeconds;
+            if (failure.materialLimit) {
+                materialLimit = std::move(failure);
+            }
         }
     }
     if (report.substeps > 1) {
