@@ -19,7 +19,7 @@ Vector3Double axialRotation(Vector3Double position, double direction) {
 }
 
 world::MatterView rotatingPair(double massKilograms, std::array<double, 2> internalJoules, double offsetMeters,
-                               Velocity velocity, double translationMeters = 0, double slope = 0) {
+                               Velocity velocity, Vector3Double translationMeters = {}, double slope = 0) {
     std::array volumes{world::MaterialVolume{{{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, -1}}}},
                        world::MaterialVolume{{{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}}}}};
     for (auto& site : volumes[1].cornersMeters) {
@@ -31,7 +31,7 @@ world::MatterView rotatingPair(double massKilograms, std::array<double, 2> inter
             auto& site = volumes[owner].cornersMeters[corner];
             site.coordinateZ += slope * site.coordinateY;
             velocities[owner][corner] = velocity(site, owner == 0 ? -1 : 1);
-            site.coordinateX += translationMeters;
+            site = world::addVectors(site, translationMeters);
         }
     }
     return storeRotatingPair(volumes, velocities, massKilograms, internalJoules);
@@ -167,7 +167,7 @@ void checkMaterial(double massKilograms, double internalJoules, motion::Material
     }
     if (material == recoverReferenceGas) {
         checkGasResolution(diagonal, acceleration);
-        const auto inclined = rotatingPair(massKilograms, energies, 0, combinedVelocity, 0, -shortSeconds);
+        const auto inclined = rotatingPair(massKilograms, energies, 0, combinedVelocity, {}, -shortSeconds);
         constexpr auto trial = "combined gas rotation ending horizontal at 2^-21 s";
         const auto step =
             checked(motion::advanceMotion(inclined, 475, shortSeconds, material, {}, {.maximumSubsteps = 1}), trial);
@@ -181,9 +181,14 @@ void checkMaterial(double massKilograms, double internalJoules, motion::Material
         }
     } else {
         advance(diagonal, shortSeconds / 4, "diagonal slip");
-        const auto translated = rotatingPair(massKilograms, energies, 0, diagonalVelocity, 10);
+        const auto translated = rotatingPair(massKilograms, energies, 0, diagonalVelocity, {10, 0, 0});
         const auto result = advance(translated, shortSeconds, "diagonal slip translated 10 m along X");
         checkTriangularSupport(result, "S04 diagonal slip at X = 10 m over 2^-28 s");
+        const auto shifted = rotatingPair(massKilograms, energies, 0, diagonalVelocity, {1, 1, 1});
+        constexpr auto trial = "diagonal slip translated by (1, 1, 1) m";
+        advance(shifted, 0x1p-29, trial);
+        const auto halfway = advance(shifted, 0x1p-30, trial);
+        advance(halfway, 0x1p-30, trial);
     }
 }
 
