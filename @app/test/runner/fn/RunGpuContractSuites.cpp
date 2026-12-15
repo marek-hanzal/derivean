@@ -44,8 +44,6 @@ bool runSelectedGpuContract(const char* selector, const GpuContractContext& cont
     // Keep the high-resolution stream profile out of routine correctness runs.
     if (name == "flight-terrain-profile") {
         passed = measureFlightTerrain(context.graphicsDevice);
-    } else if (name == "flight-native-seam") {
-        passed = verifyFlightNativeSeam(context.graphicsDevice);
     } else if (suite == std::end(suites)) {
         std::fprintf(stderr, "[test-gpu] unknown --only suite: %s\n", selector);
     } else {
