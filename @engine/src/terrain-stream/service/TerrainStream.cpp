@@ -18,11 +18,11 @@ bool older(const planetRun::Revision& incoming, const planetRun::Revision& curre
 }
 } // namespace
 
-TerrainStream::TerrainStream(CoverageBuilder build, DetailSelector select) {
-    if (!build || !select) {
-        throw std::invalid_argument("Flight terrain requires coverage and detail operations");
+TerrainStream::TerrainStream(CoverageBuilder build) {
+    if (!build) {
+        throw std::invalid_argument("Flight terrain requires a coverage builder");
     }
-    state = std::make_unique<State>(std::move(build), std::move(select));
+    state = std::make_unique<State>(std::move(build));
 }
 
 TerrainStream::~TerrainStream() = default;
@@ -44,95 +44,75 @@ std::expected<void, std::string> TerrainStream::request(Snapshot snapshot, const
             return std::unexpected("Superseded or ambiguous flight terrain source");
         }
         if (latest->view.revision.runIdentity != view.revision.runIdentity) {
-            state->clear();
+            state->discardExcept(nullptr);
         } else {
             displacement = world::subtractVectors(view.eyeMeters, latest->view.eyeMeters);
         }
     }
-    latest = State::Request{std::move(snapshot), view, displacement, State::Clock::now()};
+    latest = State::Request{std::move(snapshot), view, displacement};
     state->queued = true;
-    state->status.pending = true;
-    state->status.error.clear();
+    state->error.clear();
     state->changed.notify_one();
     return {};
 }
 
 TerrainStatus TerrainStream::read() const {
     const std::lock_guard lock(state->mutex);
-    state->refreshNative();
-    auto result = state->status;
-    if (result.frame && !result.frame->nativeFrame && !result.frame->nativeRegions.empty() && result.error.empty()) {
-        result.pending = true;
+    auto& frame = state->frame;
+    const bool pending = state->queued || state->active.has_value();
+    if (frame && !frame->nativeFrame && !frame->nativeRegions.empty()) {
+        const auto candidate = state->native.read();
+        if (candidate && candidate->source == frame->coverage->source) {
+            if (!pending && !candidate->error.empty()) {
+                state->error = candidate->error;
+            } else if (candidate->collision) {
+                auto complete = std::make_shared<TerrainFrame>(*frame);
+                complete->nativeFrame = candidate;
+                frame = std::move(complete);
+            }
+        }
+        if (!frame->nativeFrame && state->error.empty()) {
+            return {frame, true, {}};
+        }
     }
-    return result;
+    return {frame, pending, state->error};
 }
 
 void TerrainStream::retainPose(const camera::FlightView& view) {
     const std::lock_guard lock(state->mutex);
-    // The active revision can still be building coverage while a newer request waits in latest.
-    // The already published frame can belong to a third pose. Retire each independently.
-    if (state->active && !camera::sameFlightPose(state->active->view, view)) {
-        state->active->cancellation.request_stop();
-    }
-    if (state->latest && !camera::sameFlightPose(state->latest->view, view)) {
-        state->queued = false;
-        state->latest.reset();
-    }
-    if (state->status.frame && !camera::sameFlightPose(state->status.frame->view, view)) {
-        state->native.reset();
-        state->status = {};
-    }
-    state->status.pending = state->queued || (state->active && !state->active->cancellation.stop_requested());
+    state->discardExcept(&view);
 }
 
 void TerrainStream::reset() {
     const std::lock_guard lock(state->mutex);
-    state->clear();
+    state->discardExcept(nullptr);
 }
 
-TerrainStream::State::State(CoverageBuilder builder, DetailSelector selector)
-    : build(std::move(builder)), select(std::move(selector)), worker([this] {
-          work();
+TerrainStream::State::State(CoverageBuilder builder)
+    : build(std::move(builder)), worker([this](std::stop_token shutdown) {
+          work(shutdown);
       }) {
 }
 
 TerrainStream::State::~State() {
-    {
-        const std::lock_guard lock(mutex);
-        closing = true;
-        clear();
-    }
-    changed.notify_one();
+    const std::lock_guard lock(mutex);
+    discardExcept(nullptr);
 }
 
-void TerrainStream::State::clear() {
-    if (active) {
+void TerrainStream::State::discardExcept(const camera::FlightView* retained) {
+    // The active revision, queued request and visible frame can belong to three different poses.
+    if (active && (!retained || !camera::sameFlightPose(active->view, *retained))) {
         active->cancellation.request_stop();
+        active.reset();
     }
-    queued = false;
-    latest.reset();
-    native.reset();
-    status = {};
-}
-
-void TerrainStream::State::refreshNative() {
-    if (!status.frame || status.frame->nativeFrame || status.frame->nativeRegions.empty()) {
-        return;
+    if (!retained || (latest && !camera::sameFlightPose(latest->view, *retained))) {
+        queued = false;
+        latest.reset();
     }
-    const auto candidate = native.read();
-    if (!candidate || candidate->source != status.frame->coverage->source) {
-        return;
-    }
-    if (!candidate->error.empty()) {
-        if (!status.pending) {
-            status.error = candidate->error;
-        }
-        return;
-    }
-    if (candidate->collision) {
-        auto next = std::make_shared<TerrainFrame>(*status.frame);
-        next->nativeFrame = candidate;
-        status.frame = std::move(next);
+    if (!retained || (frame && !camera::sameFlightPose(frame->view, *retained))) {
+        native.reset();
+        frame.reset();
+        error.clear();
     }
 }
 } // namespace derivean::engine::terrainStream

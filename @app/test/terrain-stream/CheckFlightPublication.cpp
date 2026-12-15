@@ -7,14 +7,12 @@
 #include "terrain-stream/CheckFlightLight.hpp"
 #include "terrain-stream/CheckFlightRecovery.hpp"
 #include "terrain-stream/CheckFlightReturn.hpp"
+#include "terrain-stream/StreamControls.hpp"
 #include "voxel-control/IronMatter.hpp"
 #include "voxel-render/fn/VoxelFaceStorage.hpp"
 #include "voxel-render/schema/FlightTerrain.hpp"
 #include <chrono>
-#include <cstdio>
-#include <format>
 #include <numbers>
-#include <thread>
 
 namespace derivean::application::test {
 namespace {
@@ -30,22 +28,14 @@ LocalTerrainControl::Snapshot sample(std::uint64_t revision = 1, double temperat
         engine::test::terrainChecks::addBox(points, {512, 0, 0}, {520, 8, 8});
     }
     const auto source = engine::test::terrainChecks::makeSource(std::move(points), revision, temperatureKelvin);
-    using Sample = engine::seededPlanet::Store::Sample;
-    auto committed = std::make_shared<const Sample>(Sample{source.matter, source.revision.time, {}});
-    return std::make_shared<const engine::planetRun::Snapshot>(
-        runIdentity, std::move(committed),
-        engine::planetRun::MaterialColumn::States(source.material->begin(), source.material->end()),
-        simulation::gravity::GravityMechanics{}, std::vector<std::size_t>(source.material->size()),
-        world::SurfaceReference{});
+    return engine::test::streamSnapshot(source, runIdentity);
 }
 
 LocalTerrainControl::Frame settle(LocalTerrainControl& terrain, const LocalTerrainControl::Snapshot& snapshot,
                                   const engine::camera::FlightState& camera) {
-    const auto started = std::chrono::steady_clock::now();
-    auto lastProgress = started;
+    auto lastProgress = std::chrono::steady_clock::now();
     std::shared_ptr<const engine::terrainStream::SurfaceSet> previous;
-    std::size_t batches = 0;
-    for (;;) {
+    engine::test::waitUntil("flight publication timed out", [&] {
         terrain.update(snapshot, viewport, camera);
         const auto frame = terrain.frame();
         require(frame && frame->error.empty(), frame ? frame->error : "missing flight terrain publication");
@@ -53,40 +43,22 @@ LocalTerrainControl::Frame settle(LocalTerrainControl& terrain, const LocalTerra
         if (previous != frame->flightSurface) {
             previous = frame->flightSurface;
             lastProgress = now;
-            ++batches;
         }
         if (frame->flightTerrain) {
             checkFlightLight(*frame);
         }
-        if (frame->phase == LocalTerrainPhase::ready) {
-            if (now - started >= 10s) {
-                std::printf("[flight-stream] %.2f seconds for %zu batches at (%.3f, %.3f, %.3f) m\n",
-                            std::chrono::duration<double>(now - started).count(), batches, camera.eyeMeters.coordinateX,
-                            camera.eyeMeters.coordinateY, camera.eyeMeters.coordinateZ);
-            }
-            require(frame->flight && !frame->projection && frame->flightTerrain &&
-                        frame->flightTerrain->native == frame->appearance &&
-                        frame->flight->revision == engine::planetRun::describeRevision(*frame->snapshot) &&
-                        frame->snapshot == snapshot && frame->flightTerrain->revision == frame->flight->revision &&
-                        frame->flight->eyeMeters == camera.eyeMeters && frame->flight->right == camera.right &&
-                        frame->flight->pitchRadians == camera.pitchRadians,
-                    "published flight terrain mixes revisions or camera modes");
-            return frame;
-        }
-        if (now - lastProgress >= 10s || now - started >= 30s) {
-            throw std::runtime_error(std::format(
-                "flight timeout for revision {} at ({}, {}, {}) m, phase {}, displayed revision {} at ({}, {}, {}) m, "
-                "native {}, exterior {}, tiles {}/{} after {} batches, last progress {:.3f} seconds ago",
-                frame->requestedRevision, camera.eyeMeters.coordinateX, camera.eyeMeters.coordinateY,
-                camera.eyeMeters.coordinateZ, static_cast<int>(frame->phase),
-                engine::planetRun::describeRevision(*frame->snapshot).revision, frame->focusMeters.coordinateX,
-                frame->focusMeters.coordinateY, frame->focusMeters.coordinateZ, frame->terrain != nullptr,
-                frame->flightTerrain != nullptr, previous ? previous->tiles.size() : 0,
-                previous ? previous->requestedCount : 0, batches,
-                std::chrono::duration<double>(now - lastProgress).count()));
-        }
-        std::this_thread::sleep_for(1ms);
-    }
+        require(now - lastProgress < 10s, "flight publication stopped progressing");
+        return frame->phase == LocalTerrainPhase::ready;
+    });
+    const auto frame = terrain.frame();
+    require(frame->flight && !frame->projection && frame->flightTerrain &&
+                frame->flightTerrain->native == frame->appearance &&
+                frame->flight->revision == engine::planetRun::describeRevision(*frame->snapshot) &&
+                frame->snapshot == snapshot && frame->flightTerrain->revision == frame->flight->revision &&
+                frame->flight->eyeMeters == camera.eyeMeters && frame->flight->right == camera.right &&
+                frame->flight->pitchRadians == camera.pitchRadians,
+            "published flight terrain mixes revisions or camera modes");
+    return frame;
 }
 } // namespace
 

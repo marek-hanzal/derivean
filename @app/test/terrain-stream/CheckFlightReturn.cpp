@@ -6,10 +6,10 @@
 #include "surface-height/fn/SurfaceHeight.hpp"
 #include "terrain-detail/TerrainControls.hpp"
 #include "terrain-stream/CheckFlightLight.hpp"
+#include "terrain-stream/StreamControls.hpp"
 #include <atomic>
 #include <chrono>
 #include <format>
-#include <thread>
 
 namespace derivean::application::test {
 namespace {
@@ -24,14 +24,10 @@ LocalTerrainControl::Snapshot controlSnapshot(std::uint64_t revision) {
     engine::test::terrainChecks::addBox(points, {-1, 1, 6370999}, {1, 2, 6371002});
     engine::test::terrainChecks::addBox(points, {-1, 512, 6370999}, {1, 514, 6371002});
     const auto source = engine::test::terrainChecks::makeSource(std::move(points), revision);
-    using Sample = engine::seededPlanet::Store::Sample;
-    auto sample = std::make_shared<const Sample>(Sample{source.matter, source.revision.time, {}});
     auto gravity = checked(simulation::gravity::assembleGravityField(source.matter->fields)
                                .and_then(simulation::gravity::gravityMechanics));
-    return std::make_shared<const engine::planetRun::Snapshot>(
-        516, sample, engine::planetRun::MaterialColumn::States(source.material->begin(), source.material->end()),
-        std::move(gravity), std::vector<std::size_t>(source.material->size()),
-        checked(world::measureSurfaceReference(source.matter)));
+    return engine::test::streamSnapshot(source, 516, std::move(gravity),
+                                        checked(world::measureSurfaceReference(source.matter)));
 }
 
 enum class StepChange { paused, departure, returnToOrigin };
@@ -64,21 +60,7 @@ void checkReturn(StepChange change) {
         require(frame && frame->error.empty(), frame ? frame->error : "missing return frame");
         return frame;
     };
-    const auto until = [&](const char* stage, auto action) {
-        const auto deadline = std::chrono::steady_clock::now() + 30s;
-        while (!action()) {
-            if (std::chrono::steady_clock::now() >= deadline) {
-                const auto frame = terrain.frame();
-                throw std::runtime_error(std::format(
-                    "{} timeout at requested revision {}, displayed {} Z = {} m, native {}, tiles {}/{}", stage,
-                    frame->requestedRevision, frame->flight->revision.revision, frame->focusMeters.coordinateZ,
-                    frame->terrain != nullptr, frame->flightSurface ? frame->flightSurface->tiles.size() : 0,
-                    frame->flightSurface ? frame->flightSurface->requestedCount : 0));
-            }
-            std::this_thread::sleep_for(1ms);
-        }
-    };
-    until("initial flight", [&] {
+    engine::test::waitUntil("initial flight", [&] {
         return update(original)->phase == LocalTerrainPhase::ready;
     });
     const auto initial = terrain.frame();
@@ -93,7 +75,7 @@ void checkReturn(StepChange change) {
     hold = true;
     camera = checked(engine::camera::moveFlight(camera, {}, {.outward = 1, .elapsedSeconds = 0.0625}));
     require(camera.eyeMeters.coordinateZ == 6371065, "unexpected flight destination");
-    until("delayed destination", [&] {
+    engine::test::waitUntil("delayed destination", [&] {
         update(original);
         return started.wait_for(0s) == std::future_status::ready;
     });
@@ -110,7 +92,7 @@ void checkReturn(StepChange change) {
     }
     release.set_value();
     require(heldExterior, "the delayed view must contain a complete exterior without a native window");
-    until("return flight", [&] {
+    engine::test::waitUntil("return flight", [&] {
         terrain.finishAppearance();
         const auto frame = update(viewport);
         require(frame->flight && frame->flight->eyeMeters == camera.eyeMeters,

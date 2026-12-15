@@ -1,18 +1,9 @@
-#include "terrain-stream/CheckDistantSequence.hpp"
-#include "camera/fn/FlightProjection.hpp"
-#include "planet-run/fn/DescribeRevision.hpp"
-#include "planet-run/schema/Snapshot.hpp"
 #include "surface-height/fn/SurfaceHeight.hpp"
-#include "terrain-detail/TerrainControls.hpp"
-#include "terrain-stream/service/TerrainStream.hpp"
-#include <chrono>
-#include <cstdio>
+#include "terrain-stream/StreamControls.hpp"
 #include <numbers>
-#include <thread>
 
 namespace derivean::engine::test {
 namespace {
-using namespace std::chrono_literals;
 using terrainChecks::addBox;
 using terrainChecks::checked;
 using terrainStream::TerrainStream;
@@ -33,32 +24,15 @@ TerrainStream::Snapshot scene(std::uint64_t revision, int offset, bool widesprea
         addBox(points, {center - 32, -32, 320}, {center + 32, 32, 384});
     }
     const auto source = terrainChecks::makeSource(std::move(points), revision);
-    using Sample = seededPlanet::Store::Sample;
-    auto committed = std::make_shared<const Sample>(Sample{source.matter, source.revision.time, {}});
-    return std::make_shared<const planetRun::Snapshot>(
-        source.revision.runIdentity, std::move(committed),
-        planetRun::MaterialColumn::States(source.material->begin(), source.material->end()),
-        simulation::gravity::GravityMechanics{}, std::vector<std::size_t>(source.material->size()),
-        world::SurfaceReference{});
+    return streamSnapshot(source, source.revision.runIdentity);
 }
 
-Frame receive(TerrainStream& stream, const TerrainStream::Snapshot& snapshot, double eyeOffset) {
+Frame distantFrame(TerrainStream& stream, const TerrainStream::Snapshot& snapshot, double eyeOffset) {
     const auto view = checked(camera::projectFlight({{eyeOffset, 0, 8192}, {1, 0, 0}, {0, 0, 1}, -std::numbers::pi / 2},
                                                     planetRun::describeRevision(*snapshot), {0, 0, 1440, 900}));
-    planetChecks::accept(stream.request(snapshot, view));
-    const auto deadline = std::chrono::steady_clock::now() + 10s;
-    for (;;) {
-        const auto status = stream.read();
-        require(status.error.empty(), status.error);
-        if (!status.pending) {
-            require(status.frame && status.frame->snapshot == snapshot && status.frame->view == view &&
-                        status.frame->coverage->source.revision == view.revision && !status.frame->nativeFrame,
-                    "far frame mixed a queued camera, source or near collision product");
-            return status.frame;
-        }
-        require(std::chrono::steady_clock::now() < deadline, "distant motion publication timeout");
-        std::this_thread::sleep_for(1ms);
-    }
+    auto frame = receive(stream, snapshot, view);
+    require(!frame->nativeFrame && frame->nativeRegions.empty(), "distant frame retained a native window");
+    return frame;
 }
 
 void checkScene(const Frame& frame, int offset, bool present) {
@@ -89,24 +63,17 @@ void checkDistantSequence() {
     TerrainStream stream;
     std::uint64_t revision = 0;
     for (const bool widespread : {false, true}) {
-        std::size_t reused = 0, peak = 0;
-        double longest = 0;
         for (const int offset : {-4, -3, -2, -1, 0, 1, 2, 3, 4, 3, 2, 1, 0, -1, -2, -3, -4}) {
             const auto snapshot = scene(++revision, offset, widespread, true);
-            const auto frame = receive(stream, snapshot, widespread ? 32 * offset : 0);
+            const auto eye = widespread ? 32 * offset : 0;
+            const auto frame = distantFrame(stream, snapshot, eye);
             checkScene(frame, offset, true);
-            require(receive(stream, snapshot, widespread ? 32 * offset : 0) == frame, "motion advanced during pause");
+            require(distantFrame(stream, snapshot, eye) == frame, "motion advanced during pause");
             if (revision > 1 && !widespread) {
                 require(frame->coverage->reusedRegionCount >= 1, "local motion rebuilt every region");
             }
-            reused += frame->coverage->reusedRegionCount;
-            longest = std::max(longest, frame->preparationMilliseconds);
-            peak = std::max(peak, frame->coverage->storageBytes);
         }
-        std::printf(
-            "[flight-stream] 8 km x 8 km %s | 17 frames | %zu reused | peak %zu bytes | worst preparation %.3f ms\n",
-            widespread ? "widespread" : "local", reused, peak, longest);
-        checkScene(receive(stream, scene(++revision, 0, false, false), 0), 0, false);
+        checkScene(distantFrame(stream, scene(++revision, 0, false, false), 0), 0, false);
     }
 }
 } // namespace derivean::engine::test

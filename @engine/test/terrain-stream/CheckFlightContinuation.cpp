@@ -1,20 +1,14 @@
-#include "terrain-stream/CheckFlightContinuation.hpp"
-#include "camera/fn/FlightProjection.hpp"
 #include "planet-restoration/fn/PlanetRestoration.hpp"
-#include "planet-run/RunExpectations.hpp"
-#include "planet-run/fn/DescribeRevision.hpp"
 #include "sample-time/fn/SampleTimeOperations.hpp"
-#include "terrain-stream/service/TerrainStream.hpp"
-#include "voxel-stream/fn/Source.hpp"
+#include "terrain-stream/StreamControls.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include <numbers>
 
 namespace derivean::engine::test {
 namespace {
-using namespace std::chrono_literals;
 using planetChecks::checked;
 using terrainStream::TerrainStream;
-constexpr planetRun::Configuration configuration{42, 1, 8, 0};
+constexpr planetRun::Configuration configuration{42, 1, 14'415'511'680'000'000, 0};
 
 std::vector<std::byte> physicalState(const TerrainStream::Snapshot& snapshot) {
     planetRun::Status status;
@@ -28,24 +22,10 @@ void observe(TerrainStream& stream, const TerrainStream::Snapshot& snapshot, con
              bool close) {
     // Limit projected detail for the routine CPU suite. Full drawable sizes belong to the separate route measurement.
     const auto view = checked(camera::projectFlight(camera, planetRun::describeRevision(*snapshot), {0, 0, 96, 60}));
-    planetChecks::accept(stream.request(snapshot, view));
-    const auto deadline = std::chrono::steady_clock::now() + 10s;
-    for (;;) {
-        const auto status = stream.read();
-        require(status.error.empty(), status.error);
-        if (!status.pending) {
-            const auto& frame = status.frame;
-            require(frame && frame->snapshot == snapshot && frame->view == view && !frame->visibleRegions.empty() &&
-                        frame->coverage->source == *voxelStream::sourceFrom(snapshot),
-                    "planetary flight lost the committed exterior");
-            require(close == (frame->nativeFrame && frame->nativeFrame->collision) &&
-                        close == (frame->surface->faceCount > 0),
-                    "planetary flight did not transition between native and distant coverage");
-            return;
-        }
-        require(std::chrono::steady_clock::now() < deadline, "planetary flight did not settle");
-        std::this_thread::sleep_for(1ms);
-    }
+    const auto frame = receive(stream, snapshot, view);
+    require(!frame->visibleRegions.empty() && close == (frame->nativeFrame && frame->nativeFrame->collision) &&
+                frame->surface && close == (frame->surface->faceCount > 0),
+            "planetary flight did not transition between native and distant coverage");
 }
 } // namespace
 
@@ -68,11 +48,10 @@ void checkFlightContinuation() {
     }
     require(physicalState(initial) == before, "viewing the planet changed its archived physical state");
     const auto advanced = checked(planetRun::PlanetModel::advance(*initial, prepared, workers));
+    planetChecks::checkTime(advanced->sample->time, 1, configuration.stepCount, simulation::time::TimeMode::DeepTime);
     require(physicalState(advanced) == control, "viewing the planet changed its next physical boundary");
     const auto stable = stream.read().frame->view.eyeMeters;
     observe(stream, advanced, {stable, right, triangle.outward, -std::numbers::pi / 2}, false);
     require(physicalState(advanced) == control, "viewing the new committed state modified the continuation");
-    std::printf("[flight-stream] seed 42 refinement 1 | steps 0/8 and 1/8 | identical archive bytes %zu and %zu\n",
-                before.size(), control.size());
 }
 } // namespace derivean::engine::test

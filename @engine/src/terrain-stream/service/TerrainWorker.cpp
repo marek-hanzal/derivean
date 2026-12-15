@@ -1,3 +1,4 @@
+#include "terrain-detail/fn/SelectDetail.hpp"
 #include "terrain-stream/constant/CoverageBudget.hpp"
 #include "terrain-stream/constant/SurfaceBudget.hpp"
 #include "terrain-stream/fn/SurfaceReuse.hpp"
@@ -10,10 +11,6 @@
 
 namespace derivean::engine::terrainStream {
 namespace {
-double elapsedMilliseconds(std::chrono::steady_clock::time_point start) {
-    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
-}
-
 template <class Value> Value requireResult(std::expected<Value, std::string> result) {
     if (!result) {
         throw std::runtime_error(result.error().empty() ? "Flight terrain preparation failed" : result.error());
@@ -22,19 +19,15 @@ template <class Value> Value requireResult(std::expected<Value, std::string> res
 }
 } // namespace
 
-void TerrainStream::State::work() {
+void TerrainStream::State::work(std::stop_token shutdown) {
     threading::applyCurrentThreadQualityOfService(threading::ThreadQualityOfService::Utility);
-    for (;;) {
-        std::unique_lock lock(mutex);
-        changed.wait(lock, [this] {
-            return closing || queued;
-        });
-        if (closing) {
-            return;
-        }
+    std::unique_lock lock(mutex);
+    while (changed.wait(lock, shutdown, [this] {
+        return queued;
+    })) {
         queued = false;
         auto requested = *latest;
-        auto previous = status.frame;
+        auto previous = frame;
         const auto stop = active.emplace(Active{requested.view, {}}).cancellation.get_token();
         lock.unlock();
         std::string failure;
@@ -48,11 +41,8 @@ void TerrainStream::State::work() {
         previous.reset();
         lock.lock();
         active.reset();
-        if (!stop.stop_requested() && !queued) {
-            status.pending = false;
-            if (!failure.empty()) {
-                status.error = std::move(failure);
-            }
+        if (!stop.stop_requested() && !queued && !failure.empty()) {
+            error = std::move(failure);
         }
     }
 }
@@ -61,9 +51,7 @@ void TerrainStream::State::prepare(Request request, const std::shared_ptr<const 
                                    std::stop_token stop) {
     const auto source = *voxelStream::sourceFrom(request.snapshot);
     auto coverage = previous ? previous->coverage : nullptr;
-    double buildMilliseconds = 0;
     if (!coverage || coverage->source != source) {
-        const auto start = Clock::now();
         auto built = requireResult(build(source, coverage.get(), stop));
         if (stop.stop_requested()) {
             return;
@@ -72,7 +60,6 @@ void TerrainStream::State::prepare(Request request, const std::shared_ptr<const 
             throw std::runtime_error("Mismatched or oversized flight terrain coverage");
         }
         coverage = std::make_shared<const terrainDetail::Coverage>(std::move(built));
-        buildMilliseconds = elapsedMilliseconds(start);
     }
 
     {
@@ -90,13 +77,7 @@ void TerrainStream::State::prepare(Request request, const std::shared_ptr<const 
     }
     const std::span<const voxelStream::RegionCoordinate> previousRegions =
         previous ? std::span(previous->nativeRegions) : std::span<const voxelStream::RegionCoordinate>{};
-    auto selection = requireResult(select(*coverage, request.view, previousRegions));
-    if (selection.visibleRegions.size() > coverage->regions.size() ||
-        std::ranges::any_of(selection.visibleRegions, [&](std::size_t index) {
-            return index >= coverage->regions.size() || !coverage->regions[index];
-        })) {
-        throw std::runtime_error("Flight detail selected unavailable coverage");
-    }
+    auto selection = requireResult(terrainDetail::selectDetail(*coverage, request.view, previousRegions));
     auto plan = requireResult(
         voxelStream::planFlightRegions(selection.nativeRegions, request.view.eyeMeters, request.displacementMeters));
     SurfaceSet surface;
@@ -118,15 +99,9 @@ void TerrainStream::State::prepare(Request request, const std::shared_ptr<const 
         }
     }
 
-    auto next = std::make_shared<TerrainFrame>(TerrainFrame{std::move(request.snapshot),
-                                                            std::move(request.view),
-                                                            coverage,
-                                                            std::move(selection.visibleRegions),
-                                                            std::move(plan.visible),
-                                                            {},
-                                                            sortedSurface(surface),
-                                                            buildMilliseconds,
-                                                            elapsedMilliseconds(request.submitted)});
+    auto next = std::make_shared<TerrainFrame>(std::move(request.snapshot), std::move(request.view), coverage,
+                                               std::move(selection.visibleRegions), std::move(plan.visible), nullptr,
+                                               sortedSurface(surface));
     {
         const std::lock_guard lock(mutex);
         if (stop.stop_requested()) {
@@ -144,10 +119,9 @@ void TerrainStream::State::prepare(Request request, const std::shared_ptr<const 
                    !submitted) {
             throw std::runtime_error(submitted.error());
         }
-        status.frame = std::move(next);
-        status.error.clear();
-        refreshNative();
-        if (queued && latest->snapshot != status.frame->snapshot) {
+        frame = std::move(next);
+        error.clear();
+        if (queued && latest->snapshot != frame->snapshot) {
             return;
         }
     }

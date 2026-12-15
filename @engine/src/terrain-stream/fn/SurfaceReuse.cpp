@@ -3,7 +3,6 @@
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "voxel-grid/fn/VoxelBoxLayout.hpp"
 #include <algorithm>
-#include <unordered_set>
 
 namespace derivean::engine::terrainStream {
 namespace {
@@ -60,26 +59,6 @@ SurfaceSet::Tile reuseSurface(const SurfaceSet& previous, voxelGrid::VoxelIndex 
     }
     return std::make_shared<const terrainDetail::SurfaceTile>(source, tile.box, tile.geometry, tile.faceCount,
                                                               tile.storageBytes, tile.singlePlane);
-}
-
-std::size_t uniqueSurfaceBytes(std::span<const SurfaceSet* const> sets) {
-    std::unordered_set<const terrainDetail::SurfaceTile*> wrappers;
-    std::unordered_set<const terrainDetail::SurfaceGeometry*> payloads;
-    std::size_t bytes = 0;
-    for (const auto* set : sets) {
-        if (!set) {
-            continue;
-        }
-        for (const auto& tile : set->tiles) {
-            if (wrappers.insert(tile.get()).second) {
-                bytes += sizeof(*tile);
-                if (payloads.insert(tile->geometry.get()).second) {
-                    bytes += tile->storageBytes - sizeof(*tile);
-                }
-            }
-        }
-    }
-    return bytes;
 }
 
 std::shared_ptr<const SurfaceSet> sortedSurface(const SurfaceSet& set) {
