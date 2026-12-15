@@ -173,8 +173,7 @@ void PlanetControl::pumpLocalTerrain() {
 
 void PlanetControl::updateLocalTerrain(const std::shared_ptr<const engine::planetRun::Snapshot>& snapshot) {
     if (snapshot && localTerrainActive()) {
-        const auto* displayed = presented();
-        localTerrain_.update(snapshot, viewport(), flight_, displayed ? displayed->localTerrain : nullptr);
+        localTerrain_.update(snapshot, viewport(), flight_);
     } else {
         localTerrain_.finishAppearance();
     }

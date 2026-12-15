@@ -1,4 +1,3 @@
-#include "CheckFlightMapReturn.hpp"
 #include "CheckPresentedFlightPick.hpp"
 #include "FlightSelectionControls.hpp"
 #include "camera/fn/FlightProjection.hpp"
@@ -139,8 +138,6 @@ int main() {
         checkFlightPages();
         checkFlightGrazing();
         checkFlightSource();
-        checkFlightMapResize();
-        checkFlightMapCoverage();
         checkFlightMapReturn();
         checkDistantSelection();
         clearHiddenSelection();

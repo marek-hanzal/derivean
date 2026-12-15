@@ -110,7 +110,8 @@ nlohmann::json describeLocalTerrain(const LocalTerrainFrame& local) {
     if (local.flight) {
         data.erase("spanMeters");
         data.erase("focusMeters");
-        if (hasFlightImage(local)) {
+        if (hasFlightImage(local) || (!local.flightTerrain && local.snapshot &&
+                                      local.flight->revision == engine::planetRun::describeRevision(*local.snapshot))) {
             data["camera"] = describeFlight(*local.flight);
         }
     } else if (local.projection) {
