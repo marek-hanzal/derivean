@@ -90,13 +90,13 @@ bool drawNative(device::GraphicsDevice& graphics, SDL_GPUCommandBuffer* commands
         return SDL_SetError("A packed flight page requires the composite pipeline");
     }
     auto& resources = graphics.voxelTerrainResources();
-    resources.flight().clear();
     auto* depthTarget = graphics.prepareDepthTarget(widthPixels, heightPixels);
     const auto name = order == DepthOrder::nearAtOne ? "voxel/flight" : "voxel/terrain";
     auto* pipeline = graphics.acquireCachedGraphicsPipeline(name, graphics.swapchainFormat(), [&](SDL_GPUDevice*) {
         return createVoxelPipeline(graphics, order, false);
     });
-    if (!depthTarget || !pipeline || !resources.local().update(graphics.deviceHandle(), terrain)) {
+    if (!depthTarget || !pipeline ||
+        !resources.flight().prepareLocal(graphics.deviceHandle(), resources.local(), terrain)) {
         return false;
     }
     auto* pass = beginOpaquePass(commands, image, depthTarget, order);

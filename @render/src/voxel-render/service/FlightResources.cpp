@@ -3,6 +3,7 @@
 #include "device/service/GraphicsDevice.hpp"
 #include "voxel-render/constant/FlightBudget.hpp"
 #include "voxel-render/fn/FlightCoverageAtlas.hpp"
+#include "voxel-render/fn/VoxelFaceStorage.hpp"
 #include "voxel-render/schema/FlightTerrain.hpp"
 #include "voxel-render/service/VoxelBuffers.hpp"
 #include <span>
@@ -116,27 +117,8 @@ bool FlightResources::allocate(SDL_GPUDevice* device, const ClippedRegions& clip
     return true;
 }
 
-bool FlightResources::update(SDL_GPUDevice* device, const FlightTerrain& terrain,
-                             const engine::camera::FlightView& view, unsigned width, unsigned height,
-                             SDL_GPUTextureFormat format, decltype(&SDL_CreateGPUTexture) createTexture,
-                             device::GraphicsDevice* graphics) {
-    FlightResources next;
-    ClippedRegions clipped;
-    if (!device || !next.select(*this, terrain, view, width, height, format, clipped)) {
-        return false;
-    }
-    auto& transfer = next.lastTransfer;
+bool FlightResources::reservePayload(SDL_GPUDevice* device, FlightTransfer& transfer, bool resize) {
     const auto incoming = transfer.residentBytes - transfer.retainedBytes;
-    bool resize = depth && (width != depthWidth || height != depthHeight);
-    if (graphics) {
-        resize |= graphics->depthTexture() &&
-                  (graphics->depthWidthPixels() != width || graphics->depthHeightPixels() != height);
-        graphics->voxelTerrainResources().local().clear();
-        graphics->releaseMismatchedDepth(width, height);
-    }
-    // Keep reused handles alive in next and retire only the previous publication's surplus.
-    // The last submitted image has separate storage. No current draw can reference this set yet.
-    clear();
     if (resize || allocationFailed || incoming > flightBudgetBytes - chargedBytes) {
         // Both SDL backends drain pending destruction after the last submitted command buffer
         // (see the SDL references in docs/credits.md). Never rely on a dropped reference alone.
@@ -149,6 +131,56 @@ bool FlightResources::update(SDL_GPUDevice* device, const FlightTerrain& terrain
     }
     chargedBytes += incoming;
     transfer.chargedBytes = chargedBytes;
+    return true;
+}
+
+bool FlightResources::prepareLocal(SDL_GPUDevice* device, VoxelBuffers& standalone,
+                                   const std::shared_ptr<const VoxelTerrain>& terrain) {
+    if (!device || !terrain || !completeVoxelStorage(*terrain)) {
+        return SDL_SetError("Invalid local terrain storage");
+    }
+    FlightTransfer transfer{};
+    transfer.residentBytes = faceStorage(*terrain).size() + terrain->materialTexels.size() * sizeof(float);
+    if (transfer.residentBytes > flightBudgetBytes) {
+        return SDL_SetError("Local terrain exceeds the device budget");
+    }
+    clear();
+    if (standalone.retains(device, terrain)) {
+        transfer.retainedBytes = transfer.residentBytes;
+    } else {
+        standalone.clear();
+    }
+    if (!reservePayload(device, transfer, false) || !standalone.update(device, terrain)) {
+        allocationFailed = true;
+        return false;
+    }
+    allocationFailed = false;
+    return true;
+}
+
+bool FlightResources::update(SDL_GPUDevice* device, const FlightTerrain& terrain,
+                             const engine::camera::FlightView& view, unsigned width, unsigned height,
+                             SDL_GPUTextureFormat format, decltype(&SDL_CreateGPUTexture) createTexture,
+                             device::GraphicsDevice* graphics) {
+    FlightResources next;
+    ClippedRegions clipped;
+    if (!device || !next.select(*this, terrain, view, width, height, format, clipped)) {
+        return false;
+    }
+    auto& transfer = next.lastTransfer;
+    bool resize = depth && (width != depthWidth || height != depthHeight);
+    if (graphics) {
+        resize |= graphics->depthTexture() &&
+                  (graphics->depthWidthPixels() != width || graphics->depthHeightPixels() != height);
+        graphics->voxelTerrainResources().local().clear();
+        graphics->releaseMismatchedDepth(width, height);
+    }
+    // Keep reused handles alive in next and retire only the previous publication's surplus.
+    // The last submitted image has separate storage. No current draw can reference this set yet.
+    clear();
+    if (!reservePayload(device, transfer, resize)) {
+        return false;
+    }
     next.chargedBytes = chargedBytes;
     if (!next.allocate(device, clipped, format, createTexture)) {
         allocationFailed = true;

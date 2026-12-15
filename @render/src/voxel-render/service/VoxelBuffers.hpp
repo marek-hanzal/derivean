@@ -15,6 +15,12 @@ class VoxelBuffers {
     VoxelBuffers& operator=(const VoxelBuffers&) = delete;
 
     [[nodiscard]] bool update(SDL_GPUDevice* device, const std::shared_ptr<const VoxelTerrain>& terrain);
+
+    [[nodiscard]] bool retains(SDL_GPUDevice* device,
+                               const std::shared_ptr<const VoxelTerrain>& terrain) const noexcept {
+        return device == owner && terrain && cached.lock() == terrain;
+    }
+
     void clear() noexcept;
 
     [[nodiscard]] SDL_GPUBuffer* faces() const noexcept {

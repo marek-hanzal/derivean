@@ -35,6 +35,8 @@ class FlightResources final {
                               device::GraphicsDevice* graphics = nullptr);
     // A prepared render target may still be abandoned on a resize race or failed submission.
     void publishCoverage(bool visible) noexcept;
+    [[nodiscard]] bool prepareLocal(SDL_GPUDevice* device, VoxelBuffers& standalone,
+                                    const std::shared_ptr<const VoxelTerrain>& terrain);
     void clear() noexcept;
 
     [[nodiscard]] const FlightCoverageAtlas& coverage() const {
@@ -81,6 +83,7 @@ class FlightResources final {
                               SDL_GPUTextureFormat format, ClippedRegions& clipped);
     [[nodiscard]] bool allocate(SDL_GPUDevice* device, const ClippedRegions& clipped, SDL_GPUTextureFormat format,
                                 decltype(&SDL_CreateGPUTexture) createTexture);
+    [[nodiscard]] bool reservePayload(SDL_GPUDevice* device, FlightTransfer& transfer, bool resize);
     // Keep the charge across clear(), partial uploads and failed allocations.
     std::size_t chargedBytes = 0;
     bool allocationFailed = false;

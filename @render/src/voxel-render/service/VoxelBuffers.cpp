@@ -30,7 +30,7 @@ void VoxelBuffers::clear() noexcept {
 }
 
 bool VoxelBuffers::update(SDL_GPUDevice* device, const std::shared_ptr<const VoxelTerrain>& terrain) {
-    if (device == owner && terrain && cached.lock() == terrain) {
+    if (retains(device, terrain)) {
         return true;
     }
     clear();
