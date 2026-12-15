@@ -182,7 +182,7 @@ bindings and optical inputs. Clipped buffers also depend on eye, basis,
 frustum and viewport. A change to light alone only affects uniforms.
 The resident payload limit is 256 MiB and the exterior has at most 16384
 region buffers. The native payload and all three optional attachments
-count against this limit. The second crossing and native draw each use
+count against this limit. The native depth limit and native draw each use
 D32. The first crossing also writes its signed source index to R32_FLOAT.
 The three attachments together consume 12 bytes per drawable pixel
 (15,552,000 bytes at 1440 × 900, 89,911,296 bytes at 3456 × 2168).
@@ -244,16 +244,29 @@ reads back the cleared value and both signs of all pairs of endpoints
 outward normal and the vector from eye to fragment, independent of the
 backend's screen winding. Rasterize the same two-sided triangles again.
 [FlightBoundary](../@render/shader/voxel-render/FlightBoundary.frag.slang)
-discards fragments with the first crossing's direction. The nearest
-opposite crossing can be the exit of a thin sheet or an entry into another
-volume when the eye starts inside matter. This avoids mistaking a rounded
-depth from the same triangle for another layer.
+keeps the depth of the nearest opposite crossing. This can be the exit
+of a thin sheet or an entry into another volume when the eye starts inside
+matter. A repeated fragment of the first triangle still has the same
+orientation, even if its interpolated depth rounds differently.
 
-Native faces use a third reversed D32 for their own ordering. Given
-increasing distances from the near plane, a native hit must satisfy
-`native < second`. Missing crossings leave the cleared far depth.
-Equality at the second interface belongs to the exterior. Point-sample
-the first source and the second depth at the same physical pixel
+The same pass also bounds how far behind the first plane a native step
+can lie. When the near plane clips the first voxel wall, an entirely
+different face of the same tetrahedron may have a step facing the eye.
+For a unit outward normal **n**, the perpendicular distance from the eye
+to the plane is `p = |n · (surface − eye)|`. Moving along the same ray
+until the perpendicular offset reaches one voxel diagonal
+`D = √3 × 0.125 m` scales forward distance by `(p + D) / p`. For reversed
+depth `z = slope + intercept / forward`, write
+`max(0, slope + (z − slope) × p / (p + D))` for fragments with the
+first orientation. At tangency this contributes zero. In a closed exterior,
+later crossings of the same orientation lie beyond the first opposite
+crossing. Their shifted limits cannot tighten the result.
+
+The larger of the two reversed depths is the strict limit for the
+native pass. A tie keeps the exterior. A missing crossing contributes
+zero. This limit only rejects candidates. The exterior and native
+surfaces each keep their own actual depth in separate D32 attachments.
+Point-sample the first source and the limit at the same physical pixel
 using the fragment's drawable position and reciprocal target dimensions.
 Where there is an S01 hit, the native hit must have the same entry or
 exit sense. A native silhouette can remain visible where S01 misses.
@@ -278,8 +291,11 @@ The [native face bound](voxel-grid.md#geometric-error) limits distance
 to an interface in space. At a grazing angle a displacement of 0.062 m
 in the normal direction moves a hit by 0.252 m along the ray in the
 [delayed entry control](../@app/test/flight-terrain/FlightCandidate.cpp).
-The same local ownership and second crossing tests apply at all angles. Pixels with no native fragment
-retain their true exterior, including subvoxel details. The renderer never
+The same control checks a +Z step with two rays through one tetrahedron.
+The first ray enters its sloped face. The other enters the opposite face
+and encounters the same step 2.759375 m beyond that plane. Only the first
+ray may display or select the step. Pixels without a qualifying native
+fragment retain their true exterior, including subvoxel details. The renderer never
 extends an edge, caps a hole or advances a time sample.
 
 ### Native detail outside the collision window

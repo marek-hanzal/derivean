@@ -2,6 +2,7 @@
 #include "device/service/GraphicsDevice.hpp"
 #include "opaque/fn/OpaquePass.hpp"
 #include "terrain-detail/schema/Region.hpp"
+#include "voxel-grid/constant/VoxelScale.hpp"
 #include "voxel-render/fn/CompositeFlightVoxels.hpp"
 #include "voxel-render/fn/FlightCoverageAtlas.hpp"
 #include "voxel-render/fn/FlightPass.hpp"
@@ -9,6 +10,7 @@
 #include "voxel-render/fn/ResolveFlightCoverage.hpp"
 #include "voxel-render/schema/FlightTerrain.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
+#include <numbers>
 
 namespace derivean::render {
 namespace {
@@ -154,8 +156,8 @@ bool recordFlightDraw(device::GraphicsDevice& graphics, SDL_GPUCommandBuffer* co
     const auto viewport = flightViewport(view, widthPixels, heightPixels);
     const auto light = makeVoxelLighting(lighting, world::scaleVector(view.forward, -1), 1, LightReceiver::exterior);
     auto* handle = graphics.deviceHandle();
-    if (!handle || !commands || !image || !viewport || !light || view.revision != terrain.revision ||
-        !flightPassCamera(view, view.eyeMeters)) {
+    const auto camera = flightPassCamera(view, view.eyeMeters);
+    if (!handle || !commands || !image || !viewport || !light || view.revision != terrain.revision || !camera) {
         return SDL_SetError("Flight draw requires a valid projection, viewport and matching committed revision");
     }
     auto& resources = graphics.voxelTerrainResources();
@@ -199,8 +201,10 @@ bool recordFlightDraw(device::GraphicsDevice& graphics, SDL_GPUCommandBuffer* co
         setOpaqueViewport(depthPass, *viewport);
         SDL_BindGPUGraphicsPipeline(depthPass, peel);
         SDL_BindGPUFragmentSamplers(depthPass, 0, &first, 1);
-        const std::array dimensions{1.f / widthPixels, 1.f / heightPixels, 0.f, 0.f};
-        SDL_PushGPUFragmentUniformData(commands, 0, dimensions.data(), sizeof(dimensions));
+        constexpr float diagonal = static_cast<float>(std::numbers::sqrt3 * engine::voxelGrid::VoxelEdgeMeters);
+        const std::array boundaryParameters{1.f / widthPixels, 1.f / heightPixels, diagonal,
+                                            camera->horizontalAndDepthSlope[3]};
+        SDL_PushGPUFragmentUniformData(commands, 0, boundaryParameters.data(), sizeof(boundaryParameters));
         const bool recorded = drawRegions(commands, depthPass, view, terrain, resources.flight());
         SDL_EndGPURenderPass(depthPass);
         if (!recorded) {
