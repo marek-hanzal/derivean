@@ -28,7 +28,6 @@ class LocalTerrainControl final {
     [[nodiscard]] Frame frame() const;
     [[nodiscard]] Result enter(const engine::voxelView::View& camera, SDL_Rect viewport, bool daylight);
     [[nodiscard]] Result changeCamera(const engine::voxelView::View& camera, SDL_Rect viewport);
-    [[nodiscard]] Result restoreFlight(const Frame& submitted);
     void setDaylight(bool daylight);
     [[nodiscard]] Result pick(const Frame& frame, const engine::voxelView::Ray& ray,
                               const LocalTerrainFrame* presented = nullptr);
@@ -42,7 +41,7 @@ class LocalTerrainControl final {
     }
 
     void update(const Snapshot& snapshot, SDL_Rect viewport,
-                const std::optional<engine::camera::FlightState>& flight = std::nullopt, const Frame& submitted = {});
+                const std::optional<engine::camera::FlightState>& flight = std::nullopt);
     void finishAppearance();
     void leave();
     void reset();
@@ -51,14 +50,11 @@ class LocalTerrainControl final {
     using FlightFrame = std::shared_ptr<const engine::terrainStream::TerrainFrame>;
     using FlightTerrain = std::shared_ptr<const render::FlightTerrain>;
     using FlightResult = std::expected<FlightTerrain, std::string>;
-    void keepSubmitted(const Frame& submitted);
-    [[nodiscard]] bool acceptFlight(const FlightFrame& candidate) const;
     void prepareFlightAppearance(const FlightFrame& frame);
     void finishFlightAppearance();
-    [[nodiscard]] engine::camera::FlightView presentedFlight() const;
     using Regions = std::vector<engine::voxelStream::RegionCoordinate>;
     [[nodiscard]] Result changeFlight(const Snapshot& snapshot, SDL_Rect viewport,
-                                      const engine::camera::FlightState& flight, const Frame& submitted);
+                                      const engine::camera::FlightState& flight);
     void observeRequest();
     void startAppearance();
     void clearRequest();

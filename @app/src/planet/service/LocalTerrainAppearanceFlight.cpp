@@ -17,7 +17,7 @@ LocalTerrainControl::LocalTerrainControl(FlightBuilder build, CoverageBuilder co
 }
 
 void LocalTerrainControl::prepareFlightAppearance(const FlightFrame& frame) {
-    if (frame == completeFlightSource_ || preparingFlight_.valid() || !acceptFlight(frame)) {
+    if (!frame || frame == completeFlightSource_ || preparingFlight_.valid()) {
         return;
     }
     // A consumed future leaves its input here only after failure. Retry once without requiring
@@ -62,8 +62,7 @@ void LocalTerrainControl::finishFlightAppearance() {
     try {
         auto prepared = preparingFlight_.get();
         // Reset and run replacement revoke the admitted appearance even if its computation did finish.
-        if (!acceptFlight(preparingFlightSource_)) {
-            preparingFlightSource_.reset();
+        if (!preparingFlightSource_) {
             return;
         }
         if (!prepared || !*prepared) {
@@ -87,10 +86,8 @@ void LocalTerrainControl::finishFlightAppearance() {
             clearSelection();
         }
     } catch (const std::exception& failure) {
-        if (acceptFlight(preparingFlightSource_)) {
+        if (preparingFlightSource_) {
             requestError_ = failure.what();
-        } else {
-            preparingFlightSource_.reset();
         }
     }
 }

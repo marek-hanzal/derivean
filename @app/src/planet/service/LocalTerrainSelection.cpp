@@ -66,12 +66,13 @@ LocalTerrainControl::Result LocalTerrainControl::pick(const Frame& frame, const 
         }
     };
     const auto& hit = result.selection;
-    if (hit.status == engine::voxelCollision::CollisionStatus::clear || (result.collision.contact && !hit.contact)) {
-        record({}, {});
-        return std::unexpected("No visible voxel at that location.");
-    }
     if (!hit.contact) {
-        return std::unexpected("The local matter intersection is unavailable.");
+        const bool missed = hit.status == engine::voxelCollision::CollisionStatus::clear || result.collision.contact;
+        if (frame->flight || missed) {
+            record({}, {});
+        }
+        return std::unexpected(missed ? "No visible voxel at that location."
+                                      : "The local matter intersection is unavailable.");
     }
 
     const auto outward = frame->flight ? frame->flight->outward : camera_->outwardDirection;

@@ -76,16 +76,9 @@ simulation worker leave these controls available. Changing focus, opening
 a modal or editing text releases relative mode and clears held movement.
 Key repeat cannot restart it. Tab opens the [observer map](observer-map.md)
 at the last submitted eye and direction. Returning keeps the displayed
-position, heading, pitch and speed. Even if a later move has already been
-prepared, the [map return](../@app/src/planet/service/PlanetMap.cpp)
-retains the submitted snapshot, coverage, native geometry and inspector
-together. If the planet advances during the map, the first stale image
-can still use that publication until the newer revision covers this eye.
-The stream finishes an admitted revision at the same pose across repeated
-Tab presses. A pending move or resize cannot replace the restored image
-with an unsubmitted eye or a different pixel budget. Even equal fields of
-view can request different detail at different resolutions. Speed belongs
-to the controls even while the screen still shows an earlier position.
+position, heading, pitch and speed. The [map](../@app/src/planet/service/PlanetMap.cpp)
+stores just the camera for a rapid reopen. Terrain preparation can
+finish while the map is open.
 
 Inspecting the map never moves that eye. Replacing the run or restoring
 an archive discards the flight. A newer revision of the same run keeps the
@@ -118,26 +111,20 @@ most 2⁻²² m. This is less than 1/256 of a pixel at 0.125 m depth and
 2,160 rows. These bounds describe navigation. They do not constrain the
 underlying matter.
 
-A new movement supersedes any undrawn move. Its fallback is the submitted
-image, including a replacement click or miss on that physical window.
-This also covers a radial reversal rounded across a region edge without
-rounding the requested eye or changing region lookup. A resize crops the
-original covered frustum to the drawable aspect on every presentation.
-A submitted turn may reuse the same terrain as a different heading.
-Its source still has to cover the turned rays at the original viewport.
-A wider view waits for the required regions before revealing new rays.
-
 ### Projection and picking
 
 [FlightView](../@engine/src/camera/schema/FlightView.hpp) binds the
 submitted eye, axes, speed, working origin, drawable rectangle and
 perspective parameters to the retained run, revision and exact sample time.
-A pending request can leave the preceding complete eye on screen. Its
-viewport follows a drawable resize. Desktop picks use the pixel density,
-viewport and camera of the submitted image. A pending resize or failed
-submission leaves all three unchanged for mouse input.
-The stream's native coverage and the requested pose stay separate until
-the corresponding geometry is ready.
+Motion, turns and drawable size take effect independently of loading.
+The renderer projects the available terrain of one committed sample
+through the current camera at the full field of view. Missing regions
+can be empty until their geometry arrives. Before the first terrain
+publication the camera still has a pose and projection. An uncovered
+ray cannot claim a native selection, collision or verified support.
+Desktop picks use the pixel density, viewport and camera of the
+submitted image. A pending resize or failed submission leaves all
+three unchanged for mouse input.
 
 The working origin is the lower metre corner of the eye. Translate geometry
 in binary64 before narrowing camera-relative coordinates. The vertical

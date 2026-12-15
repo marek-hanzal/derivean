@@ -1,14 +1,11 @@
 #include "FlightSelectionControls.hpp"
 #include "camera/fn/FlightProjection.hpp"
 #include "planet/fn/LocalTerrainInterface.hpp"
-#include "planet/fn/LocalTerrainRay.hpp"
 #include "voxel-collision/service/CollisionSnapshot.hpp"
 #include "voxel-grid/fn/VoxelGrid.hpp"
 #include "voxel-stream/schema/Frame.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include <cmath>
-#include <cstdio>
-#include <format>
 #include <numbers>
 
 namespace derivean::application::test {
@@ -79,8 +76,7 @@ void checkPath(Path path, bool foreground, double nearZ, std::initializer_list<d
     constexpr SDL_Rect screen{0, 0, 1089, 725};
     terrain.enter({{0, 1, slab ? 6371001. : 1.}, {0, 0, 1}, {}}, screen, true).value();
     const auto frame = submit(terrain, snapshot, screen, pose);
-    const auto ray = checked(engine::camera::pixelRay(*frame->flight, 544, 362));
-    const auto result = readLocalTerrainRay(*frame, ray);
+    const auto result = checkPixel(terrain, frame, !foreground);
     require(result.matter && result.matter->crossings.size() == distances.size() && result.collision.contact,
             "missing grazing control");
     const auto& crossings = result.matter->crossings;
@@ -91,34 +87,6 @@ void checkPath(Path path, bool foreground, double nearZ, std::initializer_list<d
     compare(contact.distanceMeters, nativeDistance, "native grazing intersection (m)", 1e-6);
     require(contact.face == (slab ? engine::voxelGrid::VoxelFace::negativeY : engine::voxelGrid::VoxelFace::negativeZ),
             "unexpected grazing orientation");
-    const auto data = readScreen(*frame, 0.5, 0.5);
-    const bool visible = result.selection.contact.has_value();
-    require((data.at("selection").at("status") == "hit") == visible && data.contains("voxel") == visible &&
-                data.at("collision").at("status") == "hit" &&
-                (data.at("matter").at("status") == "hit") == !crossings.empty(),
-            "MCP and pick disagree at grazing incidence");
-    std::printf("path %d foreground %d native %.9g m, expected %d picked %d\n", static_cast<int>(path), foreground,
-                contact.distanceMeters, !foreground, visible);
-    std::fflush(stdout);
-    require(visible == !foreground, "incorrect first layer at grazing incidence");
-    const auto picked = terrain.pick(frame, ray);
-    const auto submitted = submit(terrain, snapshot, screen, pose);
-    if (foreground) {
-        require(!picked && picked.error() == "No visible voxel at that location." && !submitted->selection &&
-                    !submitted->reading,
-                "an invisible wall reached the inspector");
-    } else {
-        require(picked && submitted->selection && submitted->reading, picked ? "missing visible pick" : picked.error());
-        if (!crossings.empty()) {
-            const auto& position = submitted->reading->positionMeters;
-            const auto& expected = crossings.front().positionMeters;
-            require(position == expected && submitted->reading->material &&
-                        submitted->reading->material->point == crossings.front().point,
-                    std::format("Inspector at ({}, {}, {}) m, expected ({}, {}, {}) m on S01 point {}",
-                                position.coordinateX, position.coordinateY, position.coordinateZ, expected.coordinateX,
-                                expected.coordinateY, expected.coordinateZ, crossings.front().point));
-        }
-    }
 }
 
 void checkOppositeWall() {
@@ -137,7 +105,7 @@ void checkOppositeWall() {
         const engine::camera::FlightState pose{eye, {0, slope ? 1. : -1., 0}, {0, 0, 1}, -std::asin(0.6), 1};
         const auto frame = submit(terrain, snapshot, screen, pose);
         const auto ray = checked(engine::camera::pixelRay(*frame->flight, 544, 362));
-        const auto result = readLocalTerrainRay(*frame, ray);
+        const auto result = checkPixel(terrain, frame, slope);
         require(result.matter && result.matter->crossings.size() == 2 && result.collision.contact,
                 "Missing S01 or raw Jolt contact for the opposing faces");
         const auto& first = result.matter->crossings.front();
@@ -149,10 +117,6 @@ void checkOppositeWall() {
             });
         require(step.contact.has_value(), "Missing the +Z step");
         const auto& wall = *step.contact;
-        std::printf("slope %d S01 %.9g..%.9g m, raw %.9g m, +Z step %.9g m, selected %.9g m\n", slope,
-                    first.distanceMeters, exit.distanceMeters, result.collision.contact->distanceMeters,
-                    wall.distanceMeters, result.selection.contact ? result.selection.contact->distanceMeters : 0.);
-        std::fflush(stdout);
         compare(result.collision.contact->distanceMeters, slope ? 0.484375 : 3.42578125, "unfiltered Jolt (m)", 1e-6);
         require(first.point == 0 && exit.point == 0 && first.entering && !exit.entering &&
                     wall.face == engine::voxelGrid::VoxelFace::positiveZ &&
@@ -163,11 +127,6 @@ void checkOppositeWall() {
         if (!slope) {
             compare(first.distanceMeters, 0.0078125, "clipped voxel entry (m)", 1e-10);
         }
-        const auto response = readScreen(*frame, 0.5, 0.5);
-        require(response.at("matter").at("status") == "hit" && response.at("collision").at("status") == "hit" &&
-                    (response.at("selection").at("status") == "hit") == slope &&
-                    result.selection.contact.has_value() == slope && terrain.pick(frame, ray).has_value() == slope,
-                "The opposite wall of the same volume disagrees with the submitted first plane");
     }
 }
 
@@ -183,7 +142,7 @@ void checkDelayedEntry() {
     const auto frame = submit(terrain, snapshot, screen, pose);
     for (const unsigned row : {518U, 522U, 535U, 540U, 545U, 550U, 555U}) {
         const auto ray = checked(engine::camera::pixelRay(*frame->flight, 543, row));
-        const auto result = readLocalTerrainRay(*frame, ray);
+        const auto result = checkPixel(terrain, frame, true, 543, row);
         require(result.matter && result.matter->crossings.size() == 2 && result.collision.contact,
                 "The shallow entry needs native coverage and a physical slab");
         const auto& crossings = result.matter->crossings;
@@ -197,13 +156,6 @@ void checkDelayedEntry() {
                     wall.distanceMeters < crossings.back().distanceMeters &&
                     ownsFlightInterface(*frame->flightTerrain, ray, wall, first),
                 "The visible wall needs the first interface and its polarity");
-        const auto response = readScreen(*frame, 543.5 / screen.w, (row + 0.5) / screen.h);
-        require(result.selection.contact && response.at("selection").at("status") == "hit" && terrain.pick(frame, ray),
-                std::format("Missed the visible wall at pixel (543, {}), S01 {} m, native {} m", row,
-                            first.distanceMeters, wall.distanceMeters));
-        const auto picked = submit(terrain, snapshot, screen, pose);
-        require(picked->reading && picked->reading->positionMeters == first.positionMeters,
-                "The inspector lost the shallow physical entry");
     }
 }
 } // namespace

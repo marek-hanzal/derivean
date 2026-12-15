@@ -153,12 +153,7 @@ PlanetControl::Result PlanetControl::pickLocalTerrainRay(const std::shared_ptr<c
         return std::unexpected(ray.error());
     }
     const auto* image = presented();
-    const auto previous = localTerrain_.pendingFlightPick();
     auto picked = localTerrain_.pick(frame, *ray, image ? image->localTerrain.get() : nullptr);
-    // A replacement click supersedes a queued inspector redraw, never a prepared move.
-    if (previous && previous != localTerrain_.pendingFlightPick() && prepared_ && prepared_->localTerrain == previous) {
-        prepared_.reset();
-    }
     pumpLocalTerrain();
     return picked;
 }
@@ -173,8 +168,7 @@ void PlanetControl::pumpLocalTerrain() {
 
 void PlanetControl::updateLocalTerrain(const std::shared_ptr<const engine::planetRun::Snapshot>& snapshot) {
     if (snapshot && localTerrainActive()) {
-        const auto* displayed = presented();
-        localTerrain_.update(snapshot, viewport(), flight_, displayed ? displayed->localTerrain : nullptr);
+        localTerrain_.update(snapshot, viewport(), flight_);
     } else {
         localTerrain_.finishAppearance();
     }
