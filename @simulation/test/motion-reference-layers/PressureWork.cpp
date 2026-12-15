@@ -1,5 +1,6 @@
 #include "LayerChecks.hpp"
 #include "PressureTranslation.hpp"
+#include "PressureTurns.hpp"
 #include "planet-motion-field/fn/StoreMotion.hpp"
 #include "planet-motion-stage/fn/EvaluateStage.hpp"
 #include "planet-motion-stage/fn/StepResolution.hpp"
@@ -69,8 +70,10 @@ void checkStationaryCorner() {
             "a stationary corner suppressed compression or heating");
 }
 
+} // namespace
+
 // Isolate the time error estimator. Supply the net accelerations directly, retaining S04's pressure loads.
-motion::MotionStage prescribedStage(Vector3Double origin, double neighborLength = 0) {
+motion::MotionStage prescribedStage(Vector3Double origin, double neighborLength) {
     std::vector points{mixture(origin, 1)};
     std::vector volumes{points.front().extent};
     if (neighborLength > 0) {
@@ -84,8 +87,9 @@ motion::MotionStage prescribedStage(Vector3Double origin, double neighborLength 
     return stage;
 }
 
-auto estimateDrift(const motion::MotionStage& start, motion::MotionStage& end, double seconds,
-                   std::span<motion::MotionWork> work) {
+std::expected<motion::LocatedValue, motion::MotionError> estimateDrift(const motion::MotionStage& start,
+                                                                       motion::MotionStage& end, double seconds,
+                                                                       std::span<motion::MotionWork> work) {
     auto average = start.mesh.velocities;
     auto kick = motion::pressureKick(start, start, seconds, end.mesh.velocities, average, work, {});
     require(kick.has_value(), "failed pressure kick for prescribed acceleration");
@@ -94,6 +98,7 @@ auto estimateDrift(const motion::MotionStage& start, motion::MotionStage& end, d
     return motion::motionError(start, start, end, seconds, work, motion::MotionLimits{}.maximumRelativeError);
 }
 
+namespace {
 void checkRoundedTranslation() {
     auto start = prescribedStage({});
     start.mesh.velocities.front().fill({0.3, 0, 0});
@@ -126,56 +131,6 @@ void checkRoundedTranslation() {
     const auto missing =
         motion::motionError(start, start, end, 1.e-6, work, motion::MotionLimits{}.maximumRelativeError);
     require(missing && std::isinf(missing->first), "zero work passed a resolved expansion");
-}
-
-void checkFirstStroke(const motion::MotionStage& start, bool compression) {
-    auto end = start;
-    std::array<motion::MotionWork, 1> work{};
-    const auto full = checked(estimateDrift(start, end, 1.e-6, work), "resolvable turning point");
-    require(std::isinf(full.first), "accepted cancelling strokes");
-    const auto half = checked(estimateDrift(start, end, 5.e-7, work), "first half of resolved turn");
-    const double heating = work[0].pressureWorkJoules;
-    require(half.first <= motion::MotionLimits{}.maximumRelativeError && (compression ? heating > 0 : heating < 0),
-            "lost a resolved first stroke");
-}
-
-void checkResolvableTurn(double initialSpeed, double acceleration) {
-    for (auto corner : {0, 1}) {
-        auto start = prescribedStage({1.e6, 1.e6, 1.e6});
-        start.mesh.velocities[0][corner].coordinateX = initialSpeed;
-        start.forces.accelerationMetersPerSecondSquared[0][corner].coordinateX = acceleration;
-        checkFirstStroke(start, corner == 1);
-    }
-}
-
-void checkUnresolvedTurn(double transverseOffset, double transverseSpeed) {
-    auto start = prescribedStage({1.e6, transverseOffset, transverseOffset});
-    start.mesh.velocities[0][0].coordinateY = transverseSpeed;
-    start.mesh.velocities.front()[1].coordinateX = -1.e-16;
-    start.forces.accelerationMetersPerSecondSquared.front()[1].coordinateX = 0.01;
-    auto end = start;
-    std::array<motion::MotionWork, 1> work{};
-    const auto result = estimateDrift(start, end, 1.e-6, work);
-    require(end.mesh.velocities.front()[1].coordinateX > 0 && work[0].pressureWorkJoules < 0 && !result &&
-                result.error().coordinateLimit && !result.error().retrySeconds && result.error().point == 0 &&
-                result.error().elapsedSeconds == 1.e-6,
-            "a turn below coordinate resolution requested a shorter step");
-}
-
-void checkOpposingAxes() {
-    auto start = prescribedStage({1.e6, 1.e6, 0});
-    start.mesh.velocities[0].fill({0, 0, 1.e-18});
-    start.mesh.velocities[0][1].coordinateX = -1.e-16;
-    start.forces.accelerationMetersPerSecondSquared[0][2].coordinateY = 0.01;
-    auto end = start;
-    std::array<motion::MotionWork, 1> work{};
-    const auto small = estimateDrift(start, end, 1.e-6, work);
-    require(!small && small.error().coordinateLimit && small.error().point == 0 && !small.error().retrySeconds,
-            "a uniform Z velocity hid an unresolved volume reversal in X and Y");
-
-    start.mesh.velocities[0][1].coordinateX = -1.e-3;
-    start.forces.accelerationMetersPerSecondSquared[0][2].coordinateY = 2000.1;
-    checkFirstStroke(start, true);
 }
 
 void checkRetryPriority() {
@@ -238,11 +193,7 @@ void checkPressureWork() {
     checkUnresolvedGeometry();
     checkRoundedTranslation();
     checkPressureTranslation();
-    checkResolvableTurn(-1.e-3, 2000.1);
-    checkResolvableTurn(-3.6e-4, 615);
-    checkUnresolvedTurn(1.e6, 0);
-    checkUnresolvedTurn(0, 1.e-18);
-    checkOpposingAxes();
+    checkPressureTurns();
     checkRetryPriority();
     checkZeroPressure();
 }

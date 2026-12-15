@@ -1,5 +1,6 @@
 #include "planet-motion-stage/fn/PressureError.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
+#include "matter/fn/MaterialTotals.hpp"
 #include "world-time/fn/ExactSum.hpp"
 #include <algorithm>
 #include <array>
@@ -54,41 +55,53 @@ bool resolvesTurn(const MotionStage& start, const MotionStage& end, std::size_t 
     const auto& initial = start.mesh.velocities[point];
     const auto& final = end.mesh.velocities[point];
     const auto& corners = start.matter->fields->extents[point].cornersMeters;
-    bool turningAxis = false;
-    bool opposingMotion = false;
+    world::CompensatedSum initialRate, finalRate;
     using world::Vector3Double;
     for (const auto axis : {&Vector3Double::coordinateX, &Vector3Double::coordinateY, &Vector3Double::coordinateZ}) {
-        // A common translation on this axis cannot contribute to a change in volume.
-        bool uniform = true;
-        for (std::size_t corner = 1; corner < 4; ++corner) {
-            uniform = uniform && initial[corner].*axis == initial[0].*axis && final[corner].*axis == final[0].*axis;
+        // The volume gradient sums to zero. Distribute positive loads over the opposite
+        // loads so each term depends only on a relative velocity (motion-work.md).
+        double negativeSum = 0;
+        for (const auto& plane : planes) {
+            negativeSum += std::max(0., -(plane.inward.*axis));
         }
-        if (uniform) {
-            continue;
-        }
-        for (std::size_t corner = 0; corner < 4; ++corner) {
-            if (planes[corner].inward.*axis == 0) {
+        for (std::size_t positive = 0; positive < 4; ++positive) {
+            const double positiveGradient = planes[positive].inward.*axis;
+            if (positiveGradient <= 0) {
                 continue;
             }
-            const double origin = corners[corner].*axis;
-            const double first = initial[corner].*axis;
-            const double last = final[corner].*axis;
-            if (first != 0 && last != 0 && (first < 0) != (last < 0)) {
-                turningAxis = true;
-                const double stroke = 0.5 * seconds * first * (first / (first - last));
-                if (origin + stroke != origin) {
-                    return true;
+            for (std::size_t negative = 0; negative < 4; ++negative) {
+                const double negativeMagnitude = -(planes[negative].inward.*axis);
+                if (negativeMagnitude <= 0) {
+                    continue;
                 }
-            } else {
-                // With opposing monotone displacements only the volume rate changes sign.
-                // Integrate this coordinate's linear velocity up to that common zero.
-                const double average = std::lerp(first, last, 0.5 * turnFraction);
-                const double stroke = (seconds * turnFraction) * average;
-                opposingMotion = opposingMotion || origin + stroke != origin;
+                const double first = initial[positive].*axis - initial[negative].*axis;
+                const double last = final[positive].*axis - final[negative].*axis;
+                const bool turns = first != 0 && last != 0 && (first < 0) != (last < 0);
+                const double fraction = turns ? first / (first - last) : turnFraction;
+                const double time = seconds * fraction;
+                const double stroke = time * (turns ? first * 0.5 : std::lerp(first, last, 0.5 * fraction));
+                const auto visible = [&](std::size_t corner, double relative) {
+                    const double origin = corners[corner].*axis;
+                    const double before = initial[corner].*axis;
+                    const double after = final[corner].*axis;
+                    // At a relative turn the corners have the same velocity. Remove
+                    // that tangent drift before testing each corner's own displacement.
+                    const double average =
+                        turns ? 0.5 * fraction * (before - after) : std::lerp(before, after, 0.5 * fraction);
+                    const double displacement = time * average;
+                    return origin + relative != origin && origin + displacement != origin;
+                };
+                if (visible(positive, stroke) || visible(negative, -stroke)) {
+                    const double weight = positiveGradient * (negativeMagnitude / negativeSum);
+                    accumulate(initialRate, weight * first);
+                    accumulate(finalRate, weight * last);
+                }
             }
         }
     }
-    return !turningAxis && opposingMotion;
+    const double before = combined(initialRate);
+    const double after = combined(finalRate);
+    return before != 0 && after != 0 && (before < 0) != (after < 0);
 }
 
 double tripleProduct(world::Vector3Double first, world::Vector3Double second, world::Vector3Double third) {

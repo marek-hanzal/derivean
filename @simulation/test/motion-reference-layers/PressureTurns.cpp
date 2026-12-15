@@ -1,0 +1,162 @@
+#include "PressureTurns.hpp"
+#include "LayerChecks.hpp"
+#include "planet-motion/schema/MotionLimits.hpp"
+#include <algorithm>
+#include <array>
+
+namespace derivean::simulation::test::motionReference::layers {
+namespace {
+constexpr std::array axes{&Vector3Double::coordinateX, &Vector3Double::coordinateY, &Vector3Double::coordinateZ};
+
+void checkFirstStroke(const motion::MotionStage& start, bool compression) {
+    auto end = start;
+    std::array<motion::MotionWork, 1> work{};
+    const auto full = checked(estimateDrift(start, end, 1.e-6, work), "resolvable turning point");
+    require(std::isinf(full.first), "accepted cancelling strokes");
+    const auto half = checked(estimateDrift(start, end, 5.e-7, work), "first half of resolved turn");
+    const double heating = work[0].pressureWorkJoules;
+    require(half.first <= motion::MotionLimits{}.maximumRelativeError && (compression ? heating > 0 : heating < 0),
+            "lost a resolved first stroke");
+}
+
+void checkResolvableTurn(double initialSpeed, double acceleration) {
+    for (auto corner : {0, 1}) {
+        auto start = prescribedStage({1.e6, 1.e6, 1.e6});
+        start.mesh.velocities[0][corner].coordinateX = initialSpeed;
+        start.forces.accelerationMetersPerSecondSquared[0][corner].coordinateX = acceleration;
+        checkFirstStroke(start, corner == 1);
+    }
+}
+
+void checkUnresolvedTurn(double transverseOffset, double transverseSpeed) {
+    auto start = prescribedStage({1.e6, transverseOffset, transverseOffset});
+    start.mesh.velocities[0][0].coordinateY = transverseSpeed;
+    start.mesh.velocities.front()[1].coordinateX = -1.e-16;
+    start.forces.accelerationMetersPerSecondSquared.front()[1].coordinateX = 0.01;
+    auto end = start;
+    std::array<motion::MotionWork, 1> work{};
+    const auto result = estimateDrift(start, end, 1.e-6, work);
+    require(end.mesh.velocities.front()[1].coordinateX > 0 && work[0].pressureWorkJoules < 0 && !result &&
+                result.error().coordinateLimit && !result.error().retrySeconds && result.error().point == 0 &&
+                result.error().elapsedSeconds == 1.e-6,
+            "a turn below coordinate resolution requested a shorter step");
+}
+
+void checkOpposingAxes() {
+    auto start = prescribedStage({1.e6, 1.e6, 0});
+    start.mesh.velocities[0].fill({0, 0, 1.e-18});
+    start.mesh.velocities[0][1].coordinateX = -1.e-16;
+    start.forces.accelerationMetersPerSecondSquared[0][2].coordinateY = 0.01;
+    auto end = start;
+    std::array<motion::MotionWork, 1> work{};
+    const auto small = estimateDrift(start, end, 1.e-6, work);
+    require(!small && small.error().coordinateLimit && small.error().point == 0 && !small.error().retrySeconds,
+            "a uniform Z velocity hid an unresolved volume reversal in X and Y");
+
+    start.mesh.velocities[0][1].coordinateX = -1.e-3;
+    start.forces.accelerationMetersPerSecondSquared[0][2].coordinateY = 2000.1;
+    checkFirstStroke(start, true);
+}
+
+void checkCombinedTurns(const std::array<std::size_t, 3>& order, bool shifted, double acceleration) {
+    const auto [first, second, third] = order;
+    Vector3Double origin{1.e6, 1.e6, 1.e6};
+    if (shifted) {
+        origin.*axes[third] = 0;
+    }
+    auto start = prescribedStage(origin);
+    auto& velocities = start.mesh.velocities.front();
+    auto& accelerations = start.forces.accelerationMetersPerSecondSquared.front();
+    if (shifted) {
+        for (auto& velocity : velocities) {
+            velocity.*axes[third] = 1.e-18;
+        }
+    }
+    velocities[third + 1].*axes[third] = -1.e-16;
+    accelerations[third + 1].*axes[third] = acceleration;
+
+    velocities[first + 1].*axes[first] = -1.e-16;
+    accelerations[second + 1].*axes[second] = 0.01;
+    auto end = start;
+    std::array<motion::MotionWork, 1> work{};
+    const auto small = estimateDrift(start, end, 1.e-6, work);
+    require(!small && small.error().coordinateLimit && !small.error().retrySeconds && small.error().point == 0 &&
+                small.error().elapsedSeconds == 1.e-6,
+            "unresolved strokes requested a shorter step");
+
+    // Only the two monotone motions now resolve. The third axis still turns below one spacing.
+    velocities[first + 1].*axes[first] = -1.e-3;
+    accelerations[second + 1].*axes[second] = 2000.1;
+    checkFirstStroke(start, true);
+}
+
+void requireCoordinateLimit(const motion::MotionStage& start, std::string_view message) {
+    auto end = start;
+    std::array<motion::MotionWork, 1> work{};
+    const auto estimate = estimateDrift(start, end, 1.e-6, work);
+    require(!estimate && estimate.error().coordinateLimit && !estimate.error().retrySeconds &&
+                estimate.error().point == 0 && estimate.error().elapsedSeconds == 1.e-6 &&
+                work.front().pressureWorkJoules < 0,
+            message);
+}
+
+void checkTranslationOfTurn() {
+    for (std::size_t active = 0; active < axes.size(); ++active) {
+        const auto axis = axes[active];
+        auto start = prescribedStage({1.e6, 1.e6, 1.e6});
+        for (double speed : {0., 0.0006, 0.0007, 2000.}) {
+            for (auto& vertex : start.mesh.velocities.front()) {
+                vertex.*axis = speed;
+            }
+            start.mesh.velocities[0][active + 1].*axis = speed - 7 * 0x1p-42;
+            for (double acceleration : {49., 50.}) {
+                start.forces.accelerationMetersPerSecondSquared[0][active + 1].*axis = acceleration;
+                requireCoordinateLimit(start, "common drift made unresolved compression visible");
+            }
+            start.mesh.velocities[0][active + 1].*axis = speed - 1.e-3;
+            start.forces.accelerationMetersPerSecondSquared[0][active + 1].*axis = 2000.1;
+            checkFirstStroke(start, true);
+        }
+    }
+}
+
+void checkShear(const std::array<std::size_t, 3>& order) {
+    const auto [first, second, third] = order;
+    Vector3Double origin{1.e6, 1.e6, 1.e6};
+    origin.*axes[third] = 0;
+    auto start = prescribedStage(origin);
+    auto& velocities = start.mesh.velocities.front();
+    auto& accelerations = start.forces.accelerationMetersPerSecondSquared.front();
+    // Exactly these two corners have nonzero volume gradient on the third axis.
+    velocities[0].*axes[third] = velocities[third + 1].*axes[third] = 1.e-18;
+    velocities[first + 1].*axes[first] = -1.e-16;
+    accelerations[second + 1].*axes[second] = 0.01;
+    requireCoordinateLimit(start, "constant shear across the loaded corners hid the coordinate limit");
+    velocities[first + 1].*axes[first] = -1.e-3;
+    accelerations[second + 1].*axes[second] = 2000.1;
+    checkFirstStroke(start, true);
+}
+
+void checkPermutations() {
+    std::array<std::size_t, 3> order{0, 1, 2};
+    do {
+        checkShear(order);
+        for (bool shifted : {false, true}) {
+            for (double acceleration : {0.01, 2.e-10}) {
+                checkCombinedTurns(order, shifted, acceleration);
+            }
+        }
+    } while (std::next_permutation(order.begin(), order.end()));
+}
+} // namespace
+
+void checkPressureTurns() {
+    checkResolvableTurn(-1.e-3, 2000.1);
+    checkResolvableTurn(-3.6e-4, 615);
+    checkUnresolvedTurn(1.e6, 0);
+    checkUnresolvedTurn(0, 1.e-18);
+    checkOpposingAxes();
+    checkPermutations();
+    checkTranslationOfTurn();
+}
+} // namespace derivean::simulation::test::motionReference::layers
