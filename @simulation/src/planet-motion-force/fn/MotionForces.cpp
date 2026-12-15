@@ -11,6 +11,24 @@ Vector3Double mean(const CornerVectors& values) {
     return scaleVector(addVectors(addVectors(values[0], values[1]), addVectors(values[2], values[3])), 0.25);
 }
 
+// For an unshared tetrahedron, M = m(I + 11ᵀ)/20 gives aᵢ − mean(a) = 20(Fᵢ − mean(F))/m.
+// Combine opposing loads before the inverse so their small difference sets the rounding scale.
+// S05 supplies the translation separately, excluding self-attraction and retaining distant loads.
+CornerVectors isolatedAcceleration(const CornerVectors& pressureNewtons, const CornerVectors& gravityNewtons,
+                                   double massKilograms, Vector3Double translationMetersPerSecondSquared) {
+    CornerVectors loads{};
+    for (std::size_t corner = 0; corner < 4; ++corner) {
+        loads[corner] = addVectors(pressureNewtons[corner], gravityNewtons[corner]);
+    }
+    const auto average = mean(loads);
+    CornerVectors acceleration{};
+    for (std::size_t corner = 0; corner < 4; ++corner) {
+        const auto relative = scaleVector(subtractVectors(loads[corner], average), 20 / massKilograms);
+        acceleration[corner] = addVectors(translationMetersPerSecondSquared, relative);
+    }
+    return acceleration;
+}
+
 // Dobrev, Kolev & Rieben (2012), Eqs. 3.6, 3.14–17. The face integral of a linear shape is area / 3.
 // Opposite S01 normals and the common pressure cancel at every shared degree of freedom.
 CornerVectors pressureLoads(const MotionMesh& mesh, const MotionMaterial& material, std::size_t point,
@@ -60,17 +78,22 @@ std::expected<MotionForces, MotionError> motionForces(const MotionMesh& mesh, co
         return std::unexpected(gravitational.error());
     }
     for (std::size_t point = 0; point < count; ++point) {
+        auto& total = (*pressure)[point];
         if (std::ranges::any_of(mesh.neighbors[point], [](const auto& neighbor) {
                 return neighbor.has_value();
             })) {
-            result.averages[point] = {mean((*pressure)[point]), mean((*gravitational)[point])};
+            result.averages[point] = {mean(total), mean((*gravitational)[point])};
+            for (std::size_t corner = 0; corner < 4; ++corner) {
+                total[corner] = addVectors(total[corner], (*gravitational)[point][corner]);
+            }
         } else {
-            // No shared nodes. Summing the four mass rows analytically cancels internal pressure
-            // and self-attraction before rounding. Contact reactions enter after this solve.
-            result.averages[point] = {{}, gravity.mechanics.volumes[point].meanAccelerationMetersPerSecondSquared};
+            const auto translation = gravity.mechanics.volumes[point].meanAccelerationMetersPerSecondSquared;
+            result.averages[point] = {{}, translation};
+            total = isolatedAcceleration(result.pressureNewtons[point], gravity.cornerForcesNewtons[point],
+                                         field.massesKilograms[point], translation);
         }
-        for (std::size_t corner = 0; corner < 4; ++corner) {
-            (*pressure)[point][corner] = addVectors((*pressure)[point][corner], (*gravitational)[point][corner]);
+        if (!std::ranges::all_of(total, world::finitePosition)) {
+            return std::unexpected(MotionError{"unrepresentable corner acceleration", point});
         }
     }
     result.accelerationMetersPerSecondSquared = std::move(*pressure);
