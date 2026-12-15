@@ -55,6 +55,9 @@ void checkGlobeFlight(const Player& player) {
     player.press("enterFlight");
     require(planet.flightActive() && !planet.inspectorVisible() && !planet.presented(),
             "Fly failed to release the old globe and inspector");
+    const auto first = player.submit();
+    require(first->localTerrain && visible("crosshair") == static_cast<bool>(first->localTerrain->flightTerrain),
+            "The crosshair must appear with the first terrain image");
     engine::test::waitUntil("The player's terrain did not appear", [&] {
         planet.pumpLocalTerrain();
         const auto terrain = planet.localTerrain();
