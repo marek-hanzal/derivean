@@ -39,6 +39,82 @@ std::optional<OpeningFace> openingFace(const ContactPatch& patch, const SlidingS
     return std::nullopt;
 }
 
+// The affine normal rate at a single loaded vertex is a nonnegative
+// combination of the two shape functions vanishing on its incident edges.
+// Each adjacent vertex determines one coefficient independently.
+std::optional<std::array<OpeningFace, 2>> openingPoint(const ContactPatch& patch, const SlidingSurface& surface,
+                                                       std::span<const CornerVectors> velocities, double uncertainty) {
+    if (patch.rows.size() < 4) {
+        return std::nullopt;
+    }
+    const auto sites = std::span{patch.rows}.subspan(1);
+    const auto speed = [&](const auto& row) {
+        return normalRate(patch.contact, row, velocities);
+    };
+    const ContactConstraint* active = nullptr;
+    for (const auto& row : sites) {
+        const double rate = speed(row);
+        if (!std::isfinite(rate) || rate < 0) {
+            return std::nullopt;
+        }
+        if (rate <= uncertainty) {
+            if (active) {
+                return std::nullopt;
+            }
+            active = &row;
+        }
+    }
+    if (!active) {
+        return std::nullopt;
+    }
+    const auto weight = [&](const auto& row, const OpeningFace& candidate) {
+        return std::abs(computeDotProduct(surface.normal, row[candidate.side][candidate.corner]));
+    };
+    const auto magnitude = [&](const auto& candidate, const auto& other) {
+        for (const auto& row : sites) {
+            if (weight(row, other) == 0 && weight(row, candidate) > 0) {
+                return speed(row) / weight(row, candidate);
+            }
+        }
+        return 0.;
+    };
+    std::array<OpeningFace, 6> candidates{};
+    std::size_t count = 0;
+    for (std::size_t side = 0; side < 2; ++side) {
+        for (std::size_t corner = 0; corner < 4; ++corner) {
+            if (corner != surface.oppositeCorners[side] && (*active)[side][corner] == world::Vector3Double{}) {
+                candidates[count++] = {side, corner, 0};
+            }
+        }
+    }
+    for (std::size_t first = 0; first < count; ++first) {
+        for (std::size_t second = first + 1; second < count; ++second) {
+            auto left = candidates[first], right = candidates[second];
+            const auto firstMagnitude = magnitude(left, right), secondMagnitude = magnitude(right, left);
+            if (!(firstMagnitude > 0 && secondMagnitude > 0) || !std::isfinite(firstMagnitude) ||
+                !std::isfinite(secondMagnitude)) {
+                continue;
+            }
+            if (std::ranges::all_of(sites, [&](const auto& row) {
+                    const double predicted = firstMagnitude * weight(row, left) + secondMagnitude * weight(row, right);
+                    return std::abs(predicted - speed(row)) <= uncertainty;
+                })) {
+                left.normalSpeedMetersPerSecond = left.side == 0 ? -firstMagnitude : firstMagnitude;
+                right.normalSpeedMetersPerSecond = right.side == 0 ? -secondMagnitude : secondMagnitude;
+                return std::array{left, right};
+            }
+        }
+    }
+    return std::nullopt;
+}
+
+bool loadsOpeningCorner(const SlidingSurface& surface, const ContactConstraint& row) {
+    const auto loaded = [&](const std::optional<OpeningFace>& opening) {
+        return opening && row[opening->side][opening->corner] != world::Vector3Double{};
+    };
+    return loaded(surface.opening) || loaded(surface.secondOpening);
+}
+
 // The active segment has one triangle and one edge. Carry no state or plane
 // between revisions. Recover the departing side from the two positive clearances.
 bool continueOpeningEdge(const ContactPatch& patch, SlidingSurface& surface,

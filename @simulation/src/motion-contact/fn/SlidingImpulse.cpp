@@ -3,6 +3,7 @@
 #include "matter-section/fn/ExactPlaneGeometry.hpp"
 #include "motion-contact/fn/ClosedContacts.hpp"
 #include "motion-contact/fn/ContactLoad.hpp"
+#include "motion-contact/fn/OpeningFace.hpp"
 #include "moving-contact/fn/SweptContact.hpp"
 #include <algorithm>
 #include <limits>
@@ -35,10 +36,14 @@ std::expected<Rows, MotionError> overlap(const SlidingSurface& surface, std::spa
     if (surface.opening) {
         auto& sites = support->polygonMeters;
         const auto bounds = std::minmax_element(sites.begin(), sites.end());
-        if (bounds.first == sites.end() || *bounds.first == *bounds.second) {
+        if (bounds.first == sites.end() || surface.secondOpening.has_value() != (*bounds.first == *bounds.second)) {
             return result;
         }
-        sites = {*bounds.first, *bounds.second};
+        if (surface.secondOpening) {
+            sites.resize(1);
+        } else {
+            sites = {*bounds.first, *bounds.second};
+        }
     }
     actual = support->unitNormalFromFirst;
     for (const auto& site : support->polygonMeters) {
@@ -50,7 +55,7 @@ std::expected<Rows, MotionError> overlap(const SlidingSurface& surface, std::spa
             (**loads)[1][surface.oppositeCorners[1]] != Vector3Double{}) {
             return Rows{};
         }
-        if (surface.opening && (**loads)[surface.opening->side][surface.opening->corner] != Vector3Double{}) {
+        if (loadsOpeningCorner(surface, **loads)) {
             return Rows{};
         }
         result.push_back(**loads);
