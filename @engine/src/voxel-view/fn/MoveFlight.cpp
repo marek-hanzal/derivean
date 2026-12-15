@@ -27,18 +27,17 @@ std::expected<FlightStep, std::string> moveFlight(const camera::FlightState& sta
         return std::unexpected(turned.error());
     }
     const auto native = flightClearance::matchingFrame(snapshot, terrain);
-    const double horizontal = std::hypot(motion.right, motion.forward * std::cos(turned->pitchRadians));
+    const auto [tangent, vertical] = camera::flightAxes(*turned, motion);
+    const double horizontal = world::computeVectorLength(tangent);
     const auto radius = [center](const auto& flight) {
         return world::computeVectorLength(world::subtractVectors(flight.eyeMeters, center));
     };
     const auto destination = at(motion.elapsedSeconds);
     if (!destination) {
         // Only a supported descent reaching zero radius may still have an earlier obstruction.
-        const double inward = -motion.outward - motion.forward * std::sin(turned->pitchRadians);
-        const double distance =
-            turned->speedMetersPerSecond * motion.elapsedSeconds / std::max(1., std::hypot(horizontal, inward));
-        if (!(inward > 0 && distance <= camera::maximumFlightCoordinateMeters &&
-              distance * inward >= radius(*turned))) {
+        const auto scale = camera::flightMotionScaleMeters(turned->speedMetersPerSecond * motion.elapsedSeconds,
+                                                           std::hypot(horizontal, vertical));
+        if (!scale || radius(*turned) + *scale * vertical > 0) {
             return std::unexpected(destination.error());
         }
     }

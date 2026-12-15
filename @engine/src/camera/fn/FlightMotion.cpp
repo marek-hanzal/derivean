@@ -8,6 +8,8 @@
 namespace derivean::engine::camera {
 namespace {
 constexpr double quarterTurn = std::numbers::pi / 2;
+// At 2^30 m a binary64 spacing is 2^-22 m, below 1/256 pixel one voxel away at 2160 rows.
+constexpr double maximumCoordinateMeters = 0x1p30;
 constexpr double basisTolerance = 64 * std::numeric_limits<double>::epsilon();
 
 bool validMotion(const FlightMotion& motion) {
@@ -56,9 +58,23 @@ void followArc(FlightState& state, world::Vector3Double tangent, double angleRad
 }
 } // namespace
 
+std::pair<world::Vector3Double, double> flightAxes(const FlightState& turned, const FlightMotion& motion) {
+    const auto tangent =
+        world::addVectors(world::scaleVector(heading(turned), motion.forward * horizontalFraction(turned.pitchRadians)),
+                          world::scaleVector(turned.right, motion.right));
+    return {tangent, motion.outward + motion.forward * std::sin(turned.pitchRadians)};
+}
+
+std::optional<double> flightMotionScaleMeters(double commandedMeters, double inputLength) {
+    if (!(commandedMeters >= 0 && inputLength >= 0 && std::isfinite(inputLength) &&
+          commandedMeters * std::min(inputLength, 1.) <= maximumCoordinateMeters)) {
+        return std::nullopt;
+    }
+    return commandedMeters / std::max(inputLength, 1.);
+}
+
 bool validFlight(const FlightState& state) {
-    return world::computeVectorLengthSquared(state.eyeMeters) <=
-               maximumFlightCoordinateMeters * maximumFlightCoordinateMeters &&
+    return world::computeVectorLengthSquared(state.eyeMeters) <= maximumCoordinateMeters * maximumCoordinateMeters &&
            std::abs(world::computeVectorLengthSquared(state.outward) - 1) <= basisTolerance &&
            std::abs(world::computeVectorLengthSquared(state.right) - 1) <= basisTolerance &&
            std::abs(world::computeDotProduct(state.outward, state.right)) <= basisTolerance &&
@@ -117,20 +133,17 @@ std::expected<FlightState, std::string> moveFlight(const FlightState& state, wor
         }
     }
     turn(moved, motion);
-    const auto tangent =
-        world::addVectors(world::scaleVector(heading(moved), motion.forward * horizontalFraction(moved.pitchRadians)),
-                          world::scaleVector(moved.right, motion.right));
+    const auto [tangent, vertical] = flightAxes(moved, motion);
     const double horizontal = world::computeVectorLength(tangent);
-    const double vertical = motion.outward + motion.forward * std::sin(moved.pitchRadians);
-    const double distanceMeters =
-        moved.speedMetersPerSecond * motion.elapsedSeconds / std::max(1., std::hypot(horizontal, vertical));
-    if (distanceMeters > maximumFlightCoordinateMeters) {
+    const auto scale =
+        flightMotionScaleMeters(moved.speedMetersPerSecond * motion.elapsedSeconds, std::hypot(horizontal, vertical));
+    if (!scale) {
         return std::unexpected("A single flight motion exceeds the supported travel distance.");
     }
-    if (distanceMeters == 0 || (horizontal == 0 && vertical == 0)) {
+    if (*scale == 0 || (horizontal == 0 && vertical == 0)) {
         return moved;
     }
-    const double riseMeters = distanceMeters * vertical;
+    const double riseMeters = *scale * vertical;
     const double finalRadiusMeters = radiusMeters + riseMeters;
     if (!std::isfinite(finalRadiusMeters) || finalRadiusMeters <= 0) {
         return std::unexpected("The requested flight crosses the planet's center or exceeds coordinate range.");
@@ -138,8 +151,8 @@ std::expected<FlightState, std::string> moveFlight(const FlightState& state, wor
     if (horizontal > 0) {
         // Integrate horizontal speed / radius exactly for a constant climb rate.
         const double riseFraction = riseMeters / radiusMeters;
-        const double arc = horizontal * (distanceMeters / radiusMeters) *
-                           (riseFraction == 0 ? 1 : std::log1p(riseFraction) / riseFraction);
+        const double arc =
+            horizontal * (*scale / radiusMeters) * (riseFraction == 0 ? 1 : std::log1p(riseFraction) / riseFraction);
         followArc(moved, world::scaleVector(tangent, 1 / horizontal), arc);
     }
     moved.eyeMeters = world::addVectors(centerOfMassMeters, world::scaleVector(moved.outward, finalRadiusMeters));
