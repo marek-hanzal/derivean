@@ -118,14 +118,14 @@ one tenth of the local inverse-gradient length each for relative velocity and ac
 predictor and final chord both require |ΔV|/V ≤ 1/8 and Σ |Δxᵢ − Δx₀| |∇Nᵢ| < 1/2. The latter bounds the norm of the change in the deformation gradient. It
 excludes a singular intermediate tetrahedron even when both endpoint volumes are positive. These safety factors are numerical choices tested by halving h.
 
-The default accuracy limit is 10⁻³ on the maximum over owners and vertices of
+The [integration limit](motion-precision.md#independent-limits) defaults to 10⁻³ on the maximum over owners and vertices of
 
 - h |a* − (a₀ + a₁)/2| divided by max(c, max |vᵢ−vⱼ|, 1/(hH)),
 - h² H |a₁ − a₀|/12 from the missing first derivative of acceleration in displacement,
 - the per-element [pressure work](motion-work.md) error, including the sign of heating, storage resolution, reversals and pressure quadrature.
 
-These estimate temporal discrepancies within the resolved mesh. Spatial pressure and gravity errors require their own comparisons. The [balance
-checks](motion-balance.md) are independent acceptance conditions, including the scale of actual energy exchange.
+Check the [pressure increment](motion-reference.md#estimating-the-pressure-increment-before-acceptance) separately on smooth bodies. Spatial accuracy
+and [balances](motion-balance.md) require independent checks against their own scales.
 
 ### Events and rejection
 

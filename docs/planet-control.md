@@ -142,10 +142,10 @@ MCP omits each owner's S05 load impulse. The reported `gravityImpulseKilogramMet
 includes the effects of shared vertices and cannot substitute for that load.
 
 When P or G is positive, `balance.energyAllowanceJoules` equals `0.001 × E` exactly
-in binary64. The factor is the [default work tolerance](../@simulation/src/planet-motion/schema/MotionLimits.hpp),
-independent of the observed `maximumRelativeError`. When both sums vanish, the allowance
-covers endpoint storage rounding. In either case the magnitude of `balance.energyResidualJoules`
-must stay within that allowance.
+in binary64. The [work tolerance](../@simulation/src/motion-balance/constant/BalanceAccuracy.hpp) is
+independent of the [integration limit and observed maximum](motion-precision.md#independent-limits).
+When both sums vanish, the allowance covers endpoint storage rounding. In either case
+the magnitude of `balance.energyResidualJoules` must stay within that allowance.
 
 Separate contact transfers and individual subinterval balances are unavailable
 with `evidenceNotRetained`. The external work mechanism is inactive. The report

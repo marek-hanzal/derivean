@@ -44,7 +44,7 @@ guaranteeing accuracy below one spacing. For positive p* apply these conditions 
   adding the same rounded h v to each initial corner must reproduce every stored coordinate exactly. This verifies the actual rounding
   at its source, independent of how D, S and R accumulate rounding errors. Retry any other excess. The turn estimate still applies.
 - For W ≠ 0, reject D = 0 or a sign of W opposite to that of −D, even below one spacing. When |D| ≤ R **or** |W| ≤ p* R,
-  also require |W + p* S| ≤ η |p* D| with relative limit η. A full rounding allowance here could hide nearly the entire exchange.
+  also require |W + p* S| ≤ ε |p* D| with the step limit ε. A full rounding allowance here could hide nearly the entire exchange.
 - On a conflict with W ≠ 0, retry if |D| exceeds R, |W| exceeds p* R or the first stroke is resolvable as defined below.
   Otherwise record the first such point as a coordinate limit, with the time, W, D, p* and R.
 
@@ -80,9 +80,9 @@ For nonzero W and D with positive p* passing the sign and resolution checks, inc
 
 B = R when both |D| > R and |W| > p* R. Otherwise B = 0. The third term compares predictor and isentropic volume trapezoid, differing
 by O(h²) for smooth motion. Use f = min(1,hω) with [frequency bound](motion-law.md#duration-and-error) ω = √20 c₀ H in s⁻¹, or f = 1 for ω = 0.
-This budgets the pressure discrepancy over one inverse frequency. Take the maximum with turn, impulse and position estimates. The default local
-limit is 10⁻³. Multiple turns between equal-sign endpoint rates, abrupt phase changes and cancellation over many intervals remain outside the
-estimate. This check establishes neither spatial convergence nor experimental validation of a material law.
+This budgets the discrepancy over one inverse frequency. Compare the maximum including turn, impulse and position with the
+[integration limit](motion-precision.md#independent-limits) ε, default 10⁻³. The estimate can miss multiple turns between equal-sign
+rates, abrupt phase changes and cancellation across drifts. Spatial convergence and material validation require separate checks.
 
 ## Reproduction on a liquid element
 
@@ -107,8 +107,8 @@ geometry, so each row has its own isentropic reference.
 | `a1715a0e`, 7.8125 × 10⁻⁹ | 257 / 0 | −5.4451951 × 10⁻⁷ | +14836.084261 | +14836.096489 | −5.50 × 10⁻⁷ |
 
 The three finest caps reduce the discrepancy by factors of 3.87 and 3.95. At default limits the longest accepted h was 6.47352 × 10⁻⁸ s.
-The inexpensive test uses −p₀ ΔV = 14826.463603 J. At strain 3.27 × 10⁻⁶ the isentropic correction is about 8 × 10⁻⁶ relative, below the 10⁻³
-test tolerance. The separate stored heating versus summed work comparison allows 512 binary64 epsilons times U₀ for repeated additions over
+The inexpensive test uses −p₀ ΔV = 14826.463603 J. At strain 3.27 × 10⁻⁶ the isentropic correction is about 8 × 10⁻⁶ relative, below the
+independent 10⁻³ target. The separate stored heating versus summed work comparison allows 512 binary64 epsilons times U₀ for repeated additions over
 42 accepted substeps. Increasing all three incoming speeds by 0.01 m/s gives +15098.365909 J against +15098.470096 J.
 
 For both incoming speed sets and caps 2 × 10⁻⁶ s divided by 1, 2, 4, 8, 16 and 32, including the isentrope searches, one macOS arm64 run
