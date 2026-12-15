@@ -6,6 +6,7 @@
 #include "motion-contact/fn/SlidingImpulse.hpp"
 #include "motion-contact/fn/SlidingSurfaces.hpp"
 #include "motion-contact/fn/SpinningSection.hpp"
+#include "motion-contact/fn/TransportReaction.hpp"
 #include "planet-motion-force/fn/MotionForces.hpp"
 #include <algorithm>
 #include <limits>
@@ -58,6 +59,14 @@ std::expected<void, MotionError> constrainMotionKick(const MotionStage& start, c
                 return std::unexpected(computed.error());
             }
             unconstrained = std::move(*computed);
+        }
+        if (surface.transportInitialReaction) {
+            auto carried = transportReaction(start, middle, *unconstrained, surface, durationSeconds, finalVelocities,
+                                             averageVelocities, work);
+            if (!carried) {
+                return carried;
+            }
+            continue;
         }
         ContactConstraint velocities, drift;
         const ContactConstraint initialRates{start.mesh.velocities[surface.owners[0]],

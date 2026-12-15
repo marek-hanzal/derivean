@@ -147,7 +147,10 @@ std::expected<void, MotionError> solveReactions(const world::MatterView& atConta
             // The centroid is a convex combination of the extreme sites.
             for (std::size_t site = 1; site < patch.rows.size(); ++site) {
                 const auto& row = patch.rows[site];
-                if (normalRate(patch.contact, row, mesh.velocities) != 0) {
+                const auto rateAtStart = normalRate(patch.contact, row, mesh.velocities);
+                if (rateAtStart != 0 &&
+                    (patch.rows.size() < 4 ||
+                     std::abs(rateAtStart) > normalRateResolution(patch.contact, row, volumes, mesh.velocities))) {
                     continue;
                 }
                 const auto rate = start ? driftOpening(*start, patch.contact, row, acceleration, seconds)

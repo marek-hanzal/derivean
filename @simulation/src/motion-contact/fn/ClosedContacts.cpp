@@ -4,6 +4,7 @@
 #include "matter/fn/MaterialTotals.hpp"
 #include "moving-contact/fn/RadialSeparation.hpp"
 #include "planet-motion-force/fn/SolveInertia.hpp"
+#include "planet-motion-mesh/fn/ConnectMotion.hpp"
 #include <algorithm>
 #include <map>
 #include <numeric>
@@ -147,6 +148,22 @@ std::expected<std::vector<ContactPatch>, MotionError> closedContacts(
         });
     }
     return patches;
+}
+
+double normalRateResolution(const MotionContact& contact, const ContactConstraint& constraint,
+                            std::span<const world::MaterialVolume> extents, std::span<const CornerVectors> velocities) {
+    double total = 0;
+    const std::array owners{contact.firstPoint, contact.secondPoint};
+    for (std::size_t side = 0; side < 2; ++side) {
+        const auto owner = owners[side];
+        const auto bound = velocityResolution(extents[owner], velocities[owner]);
+        for (const auto& load : constraint[side]) {
+            for (auto member : world::coordinateAxes) {
+                total += std::abs(load.*member) * (bound.*member);
+            }
+        }
+    }
+    return total;
 }
 
 double normalRate(const MotionContact& contact, const ContactConstraint& constraint,
