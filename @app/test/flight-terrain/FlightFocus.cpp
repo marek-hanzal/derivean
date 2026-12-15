@@ -1,4 +1,5 @@
 #include "flight-terrain/FlightWalls.hpp"
+#include "planet-run/RunExpectations.hpp"
 #include "planet/fn/LocalTerrainRay.hpp"
 #include "planet/service/PlanetControl.hpp"
 #include "terrain-stream/WaitUntil.hpp"
@@ -6,6 +7,7 @@
 #include "voxel-material/fn/ProjectVoxelMaterial.hpp"
 #include "voxel-stream/schema/Frame.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -107,17 +109,11 @@ void checkFlightFocus(GraphicsDevice& graphics) {
     PlanetControl planet;
     constexpr std::uint64_t targetStep = 5;
     planet.start({42, 1, 14'415'511'680'000'000, targetStep}).value();
-    // Bound each physical commit separately from the terrain publications.
-    for (std::uint64_t step = 0; step <= targetStep; ++step) {
-        engine::test::waitUntil("missing focus step", [&] {
-            const auto status = planet.read();
-            require(status.phase != engine::planetRun::Phase::failed, status.error);
-            return status.snapshot && status.snapshot->sample->time.step >= step &&
-                   (step < targetStep || status.phase == engine::planetRun::Phase::paused);
-        });
-    }
-    const auto snapshot = planet.read().snapshot;
-    require(snapshot && snapshot->sample->time.step == targetStep && snapshot->sample->time.elapsedSeconds == 50,
+    // Use the 800-volume CPU budget for initialization and all five steps (docs/planet-adaptive-checks.md).
+    const auto status = engine::test::planetChecks::settled(planet, engine::planetRun::Phase::paused,
+                                                            std::chrono::seconds{600});
+    const auto& snapshot = status.snapshot;
+    require(snapshot->sample->time.step == targetStep && snapshot->sample->time.elapsedSeconds == 50,
             "unexpected focus boundary");
     planet.resizeViewport(2880, 1800, 2);
     const auto submit = [&] {

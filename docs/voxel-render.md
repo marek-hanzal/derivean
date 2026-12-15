@@ -399,8 +399,13 @@ disabled isolates coverage and emission from this directional response.
 
 The [coverage planner](../@render/src/flight-coverage/fn/PlanFlightCoverage.hpp)
 selects at most one rectangle per 16 × 16 drawable cell. Every
-overlapping exterior buffer must fit the replay budget. The planner
-examines exterior triangles. After the native draw, the coverage pass
+overlapping exterior buffer must fit the replay budget. For sample selection,
+the [planner](../@render/src/flight-coverage/fn/ProjectCoverage.cpp) clips
+triangles crossing the near plane to the frustum. A projected triangle with
+positive area requests refinement if its longer axis span is at most 4 px
+or its mean width (area divided by that span) is at most 1 px.
+
+After the native draw, the coverage pass
 reads the wall depth and color without drawing the walls again.
 The footprint of the last submitted image can request a fresh evaluation
 when matter moves. Preparing a target without submitting it leaves the

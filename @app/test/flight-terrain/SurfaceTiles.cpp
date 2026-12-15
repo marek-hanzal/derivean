@@ -32,6 +32,9 @@ void compareTile(GraphicsDevice& graphics, const Coverage& coverage, const rende
                                                       coverage.source.revision, drawable));
     const auto focal = drawable.heightPixels / (2 * view.tangentHalfVertical);
     const auto distance = grid::VoxelEdgeMeters * focal / edgePixels;
+    // Avoid a shared-edge tangent at four pixels per voxel. The standalone
+    // draw accepts equal depths and the composite draw requires a nearer face.
+    view.eyeMeters.coordinateX += grid::VoxelEdgeMeters / 64;
     view.eyeMeters.coordinateZ = 2 + distance;
     view.originMeters.coordinateZ = std::floor(view.eyeMeters.coordinateZ);
     const auto selection = checked(detail::selectDetail(coverage, view));
