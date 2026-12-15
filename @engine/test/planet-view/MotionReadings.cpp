@@ -6,6 +6,7 @@
 #include "thermodynamics/constant/ComponentKeys.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include <array>
+#include <string_view>
 
 namespace derivean::engine::test::planetChecks {
 namespace {
@@ -74,19 +75,21 @@ planetRun::Snapshot observation(std::uint64_t revision, double firstMassKilogram
 void checkLayers(const Source& source, const Selection& selection) {
     View view{.selection = selection};
     view.section = checked(makeSection(source, view, 0));
-    const auto check = [&](Layer layer, std::array<double, 2> expected) {
+    const auto check = [&](Layer layer, std::array<double, 2> expected, std::string_view expectedUnit) {
         view.layer = layer;
         const auto cut = checked(project(source, view, 1));
         require(cut.marker && cut.section && !cut.section->patches.empty(), "motion layer lost the selected cut");
+        require(cut.scale.unit == expectedUnit, std::format("motion layer {} expected {}, got {}",
+                                                            static_cast<int>(layer), expectedUnit, cut.scale.unit));
         for (std::size_t point = 0; point < expected.size(); ++point) {
             compare(cut.valuesByPoint.at(point), expected[point],
                     std::format("motion layer {} point {} {}", static_cast<int>(layer), point, cut.scale.unit));
         }
     };
-    check(Layer::pressureAcceleration, {5, 5});
-    check(Layer::gravityAcceleration, {3, 5});
-    check(Layer::resultantAcceleration, {4, 0});
-    check(Layer::speed, {5, 5});
+    check(Layer::pressureAcceleration, {5, 5}, "m/s²");
+    check(Layer::gravityAcceleration, {3, 5}, "m/s²");
+    check(Layer::resultantAcceleration, {4, 0}, "m/s²");
+    check(Layer::speed, {5, 5}, "m/s");
 }
 } // namespace
 
