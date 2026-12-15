@@ -88,6 +88,7 @@ void checkCompression(const thermal::mixture::Composition& composition) {
                           simulation::initialMixing::algorithmVersion,
                           1,
                           std::make_shared<const simulation::motion::MotionReport>(std::move(initial->report))};
+    checkReceiptComparison(source);
     // Intercept the pressure cut both before and after the first accepted private substep.
     checkPressureDeficit(composition, interceptPressureCut(source, 1, false));
     checkPressureDeficit(composition, interceptPressureCut(source, 8, true));

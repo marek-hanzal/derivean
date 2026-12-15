@@ -45,8 +45,8 @@ spatial index, tetrahedra, conserved fields and sparse gradients, shell ownershi
 S05 sources and volume mechanics, surface reference and instantaneous pressure and gravity accelerations.
 [Motion evidence](../@engine/test/motion-replay/Replay.cpp) also covers the accepted interval's duration,
 substep counts, extremes and error, energy, momentum and center of mass residuals, and both kinds of
-work plus three impulses per volume. Starting a run, entering Day Time and restoring an archive expose
-instantaneous acceleration without carrying a receipt or work from a preceding interval.
+work plus three impulses per volume. Require receipts on both sides for completed intervals and
+neither side at initialization. Restoration and Day Time entry retain acceleration without prior work.
 
 The [diagnostic check](../@engine/test/planet-diagnostics-replay/CheckMotionReadings.cpp) recomputes
 each maximum from the published columns before 32 consecutive reads. Require the exact magnitude,
@@ -96,10 +96,9 @@ in `advanceMotionInterval` with a reason and positive duration after private pro
 of the lease and working state without publication. Re-read all original fields, retry on that store
 and compare against the clean solve on the same schedule. Compare default continuation with step 6.
 
-A separate [edge request](../@engine/test/planet-run/RepairOnce.hpp) at 50 s exercises actual S03
-refinement during motion. Four parents split, giving 204 owners through the two substeps to 60 s.
-Check both public endpoints and repeat the motion integrals from the captured post-repair fields.
-The request isolates transfer. The contact fixture below tests the physical selection rule.
+An [edge request](../@engine/test/planet-run/RepairOnce.hpp) at 50 s split four moving parents in S03,
+giving 204 owners through two substeps to 60 s. Check both public endpoints and repeat the motion
+integrals from the post-repair fields. The contact fixture below tests selection separately.
 
 ## Independent inventory calculation
 
@@ -124,11 +123,12 @@ conversion of signed endpoint differences. Compare the mechanical potential chan
 difference of stored S05 estimates. Each counts every pair once, following
 [Mullen, Hanawa and Gammie, equations 9 and 11](credits.md#isolated-gravitational-field).
 
-For center transport, independently sum the first moments Σmc on each boundary and subtract
-Δt ΣP₀ from their difference before dividing by opening mass M. Round each constituent sum once
-to get its S05 owner mass. For each axis let D = Δt Σ|P₀|/M. Use 8ε (D + maximum displacement)
-for subtraction, products, the rounded mass, reciprocal and final rounding. Only the comparison
-spanning transfer adds 10⁻¹⁰ (D + maximum absolute opening coordinate).
+For center transport, round each owner mass once as in S05. Form X = Σmc/M separately on each
+boundary, allowing different sums M only across repair. Compare X₁ − X₀ − Δt ΣP₀/M₀ with the report.
+For each axis let D = Δt Σ|P₀|/M₀. Allow 8ε (D + maximum displacement) for subtraction, products,
+rounded mass, reciprocal and final rounding. Only transfer adds 10⁻¹⁰ (D + maximum absolute opening
+coordinate). The `limit` arithmetic control starts at 2³⁰ m with 1 kg moving at 2 m/s for 0.5 s.
+Changing the closing mass to 1 + 2⁻⁵² kg must leave both 0 m and 0.25 m residuals exact.
 
 Scale the sum of absolute contributions by binary64 epsilon. Use 12ε for kinetic normalization,
 products, vector reduction and the bulk and internal terms. Angular products use 32ε for coordinate
