@@ -1,4 +1,5 @@
 #include "camera/fn/FlightProjection.hpp"
+#include "camera/fn/SameFlightPose.hpp"
 #include "planet-run/fn/DescribeRevision.hpp"
 #include "planet/service/LocalTerrainControl.hpp"
 #include "terrain-selection/fn/Visibility.hpp"
@@ -7,8 +8,24 @@
 
 namespace derivean::application {
 namespace {
-bool samePose(const engine::camera::FlightView& first, const engine::camera::FlightView& second) {
-    return first.eyeMeters == second.eyeMeters && first.forward == second.forward && first.right == second.right;
+bool advancesSameView(const LocalTerrainFrame& current, const engine::camera::FlightView& submitted) {
+    if (!current.flight || !current.flightTerrain || !current.flightSource ||
+        current.flight->revision.runIdentity != submitted.revision.runIdentity ||
+        current.flight->revision.revision <= submitted.revision.revision) {
+        return false;
+    }
+    // A newer physical image is usable only with the exact submitted projection. Speed is a control.
+    auto view = *current.flight;
+    view.revision = submitted.revision;
+    view.speedMetersPerSecond = submitted.speedMetersPerSecond;
+    return view == submitted;
+}
+
+double coveredTangent(const engine::camera::FlightView& view, engine::camera::FlightViewport destination) {
+    const auto aspect = [](engine::camera::FlightViewport area) {
+        return static_cast<double>(area.widthPixels) / area.heightPixels;
+    };
+    return view.tangentHalfVertical * std::min(1.0, aspect(view.viewport) / aspect(destination));
 }
 
 bool coversMotion(const engine::terrainStream::TerrainFrame& frame, const engine::camera::FlightView& requested) {
@@ -47,28 +64,26 @@ LocalTerrainControl::Result LocalTerrainControl::restoreFlight(const Frame& imag
     }
     // A move after returning can make a previously rejected pose eligible again.
     // Revoke both the abandoned build and its stream input, leaving the submitted image intact.
-    const bool abandoned = preparingFlightSource_ && !samePose(preparingFlightSource_->view, *submitted->flight);
-    if (abandoned) {
+    if (preparingFlightSource_ && !engine::camera::sameFlightPose(preparingFlightSource_->view, *submitted->flight)) {
         preparingFlightSource_.reset();
         requestError_.clear();
     }
-    // A newer physical revision admitted at this camera must survive repeated trips to the map.
-    if (flightStream_ && (abandoned || !samePose(*flight_, *submitted->flight))) {
-        flightStream_->reset();
+    if (flightStream_) {
+        flightStream_->retainPose(*submitted->flight);
     }
-    // A prepared image can replace every internal handle before it reaches the screen.
-    // Restore the submitted publication as a unit, including its original coverage and inspector.
+    // Keep an already finished step at this camera, or restore the submitted image as a unit.
+    const auto& retained = frame_ && advancesSameView(*frame_, *submitted->flight) ? frame_ : submitted;
     flight_ = submitted->flight;
-    completeFlightSource_ = submitted->flightSource;
-    completeFlightTerrain_ = submitted->flightTerrain;
-    completeSnapshot_ = submitted->snapshot;
-    complete_ = submitted->terrain;
-    completeAppearance_ = {submitted->appearance, submitted->appearanceMilliseconds};
-    coveredFlight_ = submitted->flight;
-    selection_ = submitted->selection;
-    reading_ = submitted->reading;
+    completeFlightSource_ = retained->flightSource;
+    completeFlightTerrain_ = retained->flightTerrain;
+    completeSnapshot_ = retained->snapshot;
+    complete_ = retained->terrain;
+    completeAppearance_ = {retained->appearance, retained->appearanceMilliseconds};
+    coveredFlight_ = retained->flight;
+    selection_ = retained->selection;
+    reading_ = retained->reading;
     selectionChanged_ = false;
-    frame_ = submitted;
+    frame_ = retained;
     return {};
 }
 
@@ -113,9 +128,13 @@ bool LocalTerrainControl::retainFlightOver(const FlightFrame& candidate) const {
     }
     // A physical commit cannot make an abandoned camera current again. Hold the entire previous
     // image on return, but allow a completed step at that pose even if a newer step is pending.
-    const bool returned = coveredFlight_ && samePose(*coveredFlight_, *flight_);
-    if (returned && !samePose(candidate->view, *flight_)) {
-        return true;
+    const bool returned = coveredFlight_ && engine::camera::sameFlightPose(*coveredFlight_, *flight_);
+    if (returned) {
+        // Even a newer step can carry an abandoned resize. Its crop must cover every retained ray.
+        if (!engine::camera::sameFlightPose(candidate->view, *flight_) ||
+            coveredTangent(candidate->view, flight_->viewport) < coveredTangent(*coveredFlight_, flight_->viewport)) {
+            return true;
+        }
     }
     if (candidate->snapshot != completeSnapshot_) {
         return false;
@@ -151,10 +170,7 @@ engine::camera::FlightView LocalTerrainControl::presentedFlight() {
     view.speedMetersPerSecond = flight_->speedMetersPerSecond;
     if (view.viewport != flight_->viewport) {
         // Until the wider frustum has been selected, show only rays inside the retained coverage.
-        const auto aspect = [](engine::camera::FlightViewport viewport) {
-            return static_cast<double>(viewport.widthPixels) / viewport.heightPixels;
-        };
-        view.tangentHalfVertical *= std::min(1.0, aspect(view.viewport) / aspect(flight_->viewport));
+        view.tangentHalfVertical = coveredTangent(view, flight_->viewport);
         view.viewport = flight_->viewport;
     }
     return view;
