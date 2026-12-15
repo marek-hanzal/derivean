@@ -140,7 +140,6 @@ class PlanetControl final {
     engine::planetStorage::PlanetStorage storage_;
     LocalTerrainControl localTerrain_;
     std::optional<engine::camera::FlightState> flight_;
-    LocalTerrainControl::Frame heldFlight_;
     std::uint64_t clearedFlightRevision_ = 0;
     std::string flightError_;
     std::optional<SurfaceFlight> surfaceFlight_;

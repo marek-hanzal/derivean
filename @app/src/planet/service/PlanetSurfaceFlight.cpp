@@ -151,7 +151,6 @@ void PlanetControl::finishSurfaceFlight() {
         std::swap(view_, *map_.inactiveView);
         std::swap(inspectorVisible_, map_.inactiveInspectorVisible);
     }
-    heldFlight_.reset();
     flight_ = surfaceFlight_->target.flight;
     clearedFlightRevision_ = surfaceFlight_->target.revision.revision;
     surfaceFlight_->source.reset();

@@ -488,9 +488,10 @@ as the stream catches up. The [revision check](../@app/test/flight-selection/Che
 starts 0.5 m above seed 43 and verifies an exit ray from inside matter at
 50 s, both in flight and across a visit to the map. Conversely, when the
 surface recedes (seed 42), a new eye can be clear in the current physical
-sample but inside the old image. Hold the submitted view until that conflict
-ends. Without a matching viewport, omit the obsolete geometry. Motion still
-uses the current sample throughout.
+sample but inside the old image. Omit only the conflicting geometry and
+retain the current camera. The local view reports the requested revision,
+`pending` or `failed` and any error until coverage recovers. Compatible
+older geometry remains visible as `stale`.
 
 The [socket check](../@app/test/mcp/verify_surface_flight.py) uses seed 42,
 200 initial volumes and step zero. It climbs 8,388,608 m, captures the
