@@ -148,9 +148,9 @@ int main() {
     using namespace derivean::application::test;
     try {
         checkFlightPages();
+        checkFlightDrawable();
         checkFlightRevision();
         checkPresentedFlightPick();
-        checkFlightDrawable();
         checkFlightGrazing();
         checkFlightSource();
         checkFlightMapReturn();

@@ -1,5 +1,7 @@
+#include "FlightMapControls.hpp"
 #include "FlightSelectionControls.hpp"
 #include "camera/fn/FlightProjection.hpp"
+#include "planet/fn/LocalTerrainInterface.hpp"
 #include "planet/fn/LocalTerrainRay.hpp"
 #include "planet/fn/LocalTerrainVisibility.hpp"
 #include "terrain-stream/schema/TerrainFrame.hpp"
@@ -8,6 +10,7 @@
 #include "voxel-view/fn/FlightSafety.hpp"
 #include <cmath>
 #include <format>
+#include <future>
 #include <numbers>
 
 namespace derivean::application::test {
@@ -110,6 +113,53 @@ void checkLowerWindowExit() {
     require(away.status == CollisionStatus::clear, "A native window edge blocked a safe exit");
 }
 
+void checkResizedDeparture() {
+    using engine::voxelCollision::CollisionStatus;
+    std::future<void> ready;
+    std::promise<std::shared_ptr<const render::FlightTerrain>> exterior;
+    auto first = exterior.get_future();
+    bool held = false;
+    LocalTerrainControl terrain([&](const auto& coverage, auto regions, const auto* native, const auto* previous,
+                                    auto tiles) {
+        if (native && !held) {
+            held = true;
+            // Recreate the first exterior-only product even if this machine completed Jolt in one poll.
+            exterior.set_value(checked(render::prepareFlightTerrain(coverage, regions)));
+            require(ready.wait_for(std::chrono::seconds(10)) == std::future_status::ready, "Native release timed out");
+        }
+        return render::prepareFlightTerrain(coverage, regions, native, previous, tiles);
+    });
+    std::promise<void> release;
+    ready = release.get_future();
+    constexpr SDL_Rect screen{0, 0, 513, 321};
+    terrain.enter({{0, 1, 0}, {0, 0, 1}, {}}, screen, true).value();
+    const auto source = boxes(true, 3);
+    const double scale = 1 / std::sqrt(257.);
+    const engine::camera::FlightState pose{{0.009765625, 1.4765625, 0.0625}, {16 * scale, -scale, 0}, {0, 0, 1}, 0, 1};
+    flightMap::until("Native image never started", [&] {
+        require(terrain.update(source, screen, pose, true) == CollisionStatus::unavailable, "Expected unresolved eye");
+        return first.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+    });
+    LocalTerrainFrame displayed;
+    displayed.snapshot = source;
+    displayed.flight = terrain.frame()->flight;
+    displayed.flightTerrain = first.get();
+    const auto center = checked(engine::camera::cameraRay(*displayed.flight, 0.5, 0.5));
+    const auto target = checked(engine::voxelView::findFlightTarget(*source, center, pose));
+    require(hasFlightImage(displayed) && showsFlightSurface(*displayed.flightTerrain, center, target.crossing) &&
+                std::abs(target.crossing.positionMeters.coordinateY - 4.125) < 1e-10,
+            "The original crosshair must reach the rear box through the physical opening");
+    release.set_value();
+    const auto resized = submit(terrain, source, {0, 0, 515, 321}, pose);
+    const auto ray = checked(engine::camera::pixelRay(*resized->flight, 240, 160));
+    const auto hit = readLocalTerrainRay(*resized, ray);
+    require(hit.matter && hit.matter->crossings.empty() && hit.selection.contact &&
+                hit.selection.contact->voxel.coordinateY == 12 && hit.selection.contact->distanceMeters < 0.01 &&
+                checked(engine::voxelView::moveFlight(pose, *source, {}, resized->flightSource.get())).status ==
+                    CollisionStatus::hit,
+            "Switching to the newly built terrain should expose a visible face within the eye");
+}
+
 void checkPage(bool oblique, bool foreground) {
     const auto snapshot = oblique ? inclined() : boxes(foreground);
     constexpr SDL_Rect screen{0, 0, 513, 321};
@@ -178,6 +228,7 @@ void checkPage(bool oblique, bool foreground) {
 void checkFlightPages() {
     checkUncoveredPage();
     checkLowerWindowExit();
+    checkResizedDeparture();
     checkPage(false, false);
     checkPage(false, true);
     checkPage(true, true);
