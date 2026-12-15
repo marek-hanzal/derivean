@@ -115,10 +115,10 @@ SearchResult bracketedContact(const CornerPaths& paths, const Projections& proje
                 return hit;
             }
             const auto prefix = restrictTo(projections, (hit->sampleFraction - start) / (finish - start));
-            // An old shared site may persist after the axis expires. Certify the full prefix in that case.
-            const bool closes =
-                exact ? !strict && separation(prefix[index], Portion::throughout, false) != 0 : !separatedAtEnd;
-            if (closes && !separated(prefix, Portion::afterEnd, strict)) {
+            // A projected sample may already overshoot the loss of another separator.
+            if (!separated(prefix, Portion::afterEnd, strict) &&
+                (exact ? !strict && separation(prefix[index], Portion::throughout, false) != 0
+                       : !separatedAtEnd && contactGeometry::lastSeparator(prefix, index, direction, strict))) {
                 return hit;
             }
         }

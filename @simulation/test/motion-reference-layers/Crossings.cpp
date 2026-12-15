@@ -1,4 +1,4 @@
-// 279 lines. Keep the regular sweeps and exact first-contact checks together for all competing roots.
+// 299 lines. Keep the regular sweeps and exact first-contact checks together for all competing roots.
 #include "LayerChecks.hpp"
 #include "matter-section/fn/ExactPlaneGeometry.hpp"
 #include "moving-contact/fn/ContactLocation.hpp"
@@ -159,6 +159,25 @@ void checkRotatingSeparator(bool disjoint) {
     checkHorizontalFace(paths, expected, disjoint ? world::ContactPolygon{tip} : world::ContactPolygon{{0, 1, 0}, tip});
 }
 
+void checkSecantOvershoot() {
+    // The rotating face loses separation at u ≈ 0.298, but its secant reaches u ≈ 0.8, after the Z hit.
+    constexpr world::MaterialVolume lower{{{{0, 0, 0}, {0, 1, 0}, {-0.0625, 0, -1}, {1, 0, 0}}}};
+    auto final = lower;
+    final.cornersMeters[2].coordinateX = 0.0625;
+    constexpr world::MaterialVolume upper{
+        {{{-9 * 0x1p-61 - 0x1p-110, 0.25, 0.375}, {-0.25, 0.25, 0.625}, {-0.25, 0.5, 0.625}, {-0.25, 0.25, 0.875}}}};
+    auto target = upper;
+    for (auto& corner : target.cornersMeters) {
+        corner.coordinateZ -= 0.75;
+    }
+    target.cornersMeters[0] = {9 * 0x1p-61, 0.25, -0.375 + spacing};
+    const auto paths = regularPaths(lower, final, upper, target);
+    const Fraction expected = 3 / (6 - 8 * world::rationalCoordinate(spacing));
+    const auto tip = world::moving::contactGeometry::position(paths[4], expected);
+    require(tip[0] > 0 && tip[0] + tip[1] < 1 && tip[2] == 0, "tip outside horizontal triangle");
+    checkHorizontalFace(paths, expected, {tip});
+}
+
 void checkCoincidentCorners() {
     // Stretch both bases. The separating triple product is proportional to (1+s)^2 (1-3s).
     world::moving::CornerPaths paths;
@@ -245,6 +264,7 @@ void checkContactCrossings() {
         checkRotatingSeparator(disjoint);
         checkCubicReopening(disjoint);
     }
+    checkSecantOvershoot();
     checkCoincidentCorners();
     checkClosureAfterGraze(2, 0.125);
     checkClosureAfterGraze(2, 0.0625);
