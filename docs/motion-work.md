@@ -12,11 +12,10 @@ marked by *, vertex i, gᵢ = V* ∇Nᵢ* in m², endpoint average velocity ū�
 
     W = −h p* Σ gᵢ · (ūᵢ − ū₀).
 
-The endpoint average follows from the difference of two kinetic energies with constant mass matrix
-([Dobrev, Kolev and Rieben, §7.1, proposition 7.1](credits.md#planetary-motion)). Replacing W by an independent thermodynamic integral would change the
-energy balance. The [integrator](motion-law.md#one-private-substep) keeps W and tests its consistency with the motion **per element** before any endpoint
-impact. It repeats an inaccurate trial from the original state with a shorter duration. The [balance checks](motion-balance.md) separately test storage,
-kinetic energy, gravity and the complete interval. Cancellation of kinetic and internal energy errors alone can hide a wrong sign of heating.
+The endpoint average follows from the kinetic energy difference at constant mass matrix
+([Dobrev, Kolev and Rieben, §7.1, proposition 7.1](credits.md#planetary-motion)). The [integrator](motion-law.md#one-private-substep) retains W
+to preserve energy. Opposite errors can hide a wrong sign of heating, so check W against motion per element before impact and retry an inaccurate
+trial from the same start. The [balance checks](motion-balance.md) separately test storage, kinetic energy, gravity and the complete interval.
 
 ## Geometry and storage
 
@@ -27,24 +26,19 @@ product and σ the sign of T(a₁,a₂,a₃). Orientation is preserved by the dr
     D = σ [T(q₁,a₂,a₃) + T(b₁,q₂,a₃) + T(b₁,b₂,q₃)] / 6
     S = Σ gᵢ · qᵢ.
 
-D is the volume change and S its first variation at the predictor, both in m³. Forming qᵢ from displacements avoids subtracting two separately rounded
-large volumes. A displacement itself can lose a low bit when a corner crosses zero. Apply [TwoSum](../@world/src/world-time/fn/ExactSum.hpp)
-to each endpoint coordinate and the negated start coordinate. The rounded value and residual sum exactly to that difference for finite results
-([Ogita, Rump and Oishi, algorithm 3.1 and equation 3.1](credits.md#exact-geometry-of-repeated-gravity-pairs)). Subtract the common displacement
-separately in the rounded values and residuals before combining them into qᵢ. The determinant identity is exact in real arithmetic.
-Cancellation among its three terms or poor element conditioning can still limit binary64 accuracy.
+D is the volume change and S its first variation at the predictor in m³. Use displacements to avoid differencing large rounded volumes.
+Apply [TwoSum](../@world/src/world-time/fn/ExactSum.hpp) to each final and negated initial coordinate. Its rounded sum and residual give the
+exact difference for finite results ([Ogita, Rump and Oishi, algorithm 3.1 and equation 3.1](credits.md#exact-geometry-of-repeated-gravity-pairs)).
+Subtract the common motion in both parts before combining them into qᵢ. Cancellation and poor conditioning can still limit accuracy.
 
-The final position addition can lose up to half a spacing to rounding. Take the larger adjacent spacing at a power of two
-([IEEE 754-2019, table 3.5 and §4.3.1](credits.md#geometry-and-numerical-methods)). Project the rounding intervals onto the volume gradient. With endpoint
-coordinate xᵢₖ in m and k ranging over the three axes, the projected half spacing and its total in m³ are
+The final position addition can lose half a spacing. Use the larger spacing at powers of two
+([IEEE 754-2019, table 3.5 and §4.3.1](credits.md#geometry-and-numerical-methods)). Project the rounding intervals at final xᵢₖ onto g in m³.
 
     Rᵢₖ = ½ |gᵢₖ| [nextafter(|xᵢₖ|, +∞) − |xᵢₖ|]
     R = Σᵢₖ Rᵢₖ.
 
-Include only coordinates with nonzero gradient component and either a stored displacement or a nonzero endpoint velocity component.
-R estimates how much the displacement used in W can differ from its stored projection S. Motion below one spacing has no accuracy guarantee.
-
-For positive p* apply these conditions to each tetrahedron.
+Include only nonzero gradient components with a stored displacement or a nonzero endpoint velocity. R estimates rounding in S without
+guaranteeing accuracy below one spacing. For positive p* apply these conditions per element.
 
 - If W = 0, require max(|D|, |S|) ≤ R or a directly verified translation. Use the largest |gᵢₖ| across the start, predictor and end
   in each Rᵢₖ for this test alone. S still uses the predictor. For a translation all initial and final velocities must equal v, and
@@ -69,10 +63,18 @@ have opposite signs, linearly interpolating the rate gives the first triangular 
     E₀ = h |r₀|² / (2 |r₁ − r₀|)
     E  = h min(|r₀|, |r₁|)² / (2 |r₁ − r₀|).
 
-Take both as zero without a turn. Exclude axes with uniform motion across all corners. If an active coordinate reverses from speed u to w,
-the first stroke resolves when adding h u² / [2 (u − w)] changes any such starting coordinate in binary64. Otherwise a volume reversal can
-come from opposing monotone displacements. At the zero of the interpolated volume rate, t = h |r₀| / |r₁ − r₀|, test the displacement
-t [u + (w − u) t / (2h)] instead. A common shift of all corners along another axis cannot make this reversal resolvable.
+Take both as zero without a turn. To check if the turn is resolvable, split the predictor gradient by Cartesian component g.
+Since Σ gᵢ = 0, each positive gᵢ pairs with each negative gⱼ using weight bᵢⱼ = gᵢ |gⱼ| / Σₖ max(0, −gₖ) in m².
+The row sums are gᵢ and column sums are −gⱼ, so Σ bᵢⱼ (vᵢ − vⱼ) = Σ gᵢ vᵢ. Common drift and unloaded components vanish.
+
+For relative velocity changing linearly from u to w, test the stroke up to t = h u/(u − w) if the signs differ strictly.
+Otherwise use the volume turn t = h |r₀| / |r₁ − r₀|. Relative displacement in m is t [u + (w − u) t / (2h)].
+Use the same integral for each corner's own displacement. At a relative turn subtract the common tangent velocity times t.
+With corner velocities v₀ and v₁ this leaves t² (v₀ − v₁) / (2h), independent of a uniform velocity offset.
+Test the relative displacement at i and its negative at j. Keep the pair if at either corner this offset and that corner's own displacement
+each change the initial coordinate when added separately in binary64. Sum bᵢⱼ u and bᵢⱼ w separately over retained pairs on all axes.
+Only opposite nonzero signs warrant retrying this conflict for a turn. This test never changes the pressure work.
+
 At the endpoint with smaller absolute rate, estimate both fractional volume excursion E/V and fractional pressure excursion (ρ c²/p) E/V.
 Here ρ is density in kg/m³ and c the [isentropic sound speed](motion-state.md#acoustic-restriction) in m/s. The latter follows from
 (∂p/∂ρ)ₛ = c² and dρ/ρ = −dV/V. Use only E/V at zero endpoint pressure. Include this estimate even when W vanishes.
@@ -83,14 +85,11 @@ For nonzero W and D with positive p* that pass the sign and resolution checks, t
     max(0, |W + p* S| − p* B) / |p* D|
     |p* − (p₀ + p₁)/2| / (p* f).
 
-Use B = R only when both |D| > R and |W| > p* R. Otherwise B = 0. The first two indicators measure geometric and kinetic work error.
-The third compares the predictor with a trapezoid in volume along the isentrope. Their difference is O(h²) for smooth pressure and motion.
-Use f = min(1, hω), where ω = √20 c₀ H is the [local acoustic frequency bound](motion-law.md#duration-and-error) in s⁻¹, and f = 1 if ω vanishes.
-At fixed ω this caps the sum of allowed fractional discrepancies over one inverse frequency at the selected tolerance.
-
-Take the maximum with the turn and existing impulse and position estimates. The default local limit is 10⁻³. These are numerical indicators.
-Multiple turns between equal-sign endpoint rates, abrupt changes of phase and relative errors in a nearly cancelling sum over many accepted intervals
-are outside this local estimate. The checks do not establish spatial convergence or validate a condensed material law experimentally.
+B = R when both |D| > R and |W| > p* R. Otherwise B = 0. The third term compares predictor and isentropic volume trapezoid, differing
+by O(h²) for smooth motion. Use f = min(1,hω) with [frequency bound](motion-law.md#duration-and-error) ω = √20 c₀ H in s⁻¹, or f = 1 for ω = 0.
+This budgets the pressure discrepancy over one inverse frequency. Take the maximum with turn, impulse and position estimates. The default local
+limit is 10⁻³. Multiple turns between equal-sign endpoint rates, abrupt phase changes and cancellation over many intervals remain outside the
+estimate. This check establishes neither spatial convergence nor experimental validation of a material law.
 
 ## Reproduction on a liquid element
 
@@ -131,11 +130,10 @@ all four corners stayed fixed. At `a1715a0e` either case returns point 0 at 10�
 At the origin the expansion resolves and W = −1.71133988 J. With the translated element alone and the **incoming** velocities above, the first
 corner stays fixed, the other three move and the step succeeds with ΔV = −1.25961349 × 10⁻⁷ m³ and ΔU = +3431.290184 J.
 
-For the planetary control, retain the 200 inventories and corners from `initialEquilibrium::solve({}, 4, 0, 0)` at `29f61e19` after 12 iterations.
-From rest, use `motionLayout`, `makeMatterView` at revision 474, `recoverMotionMaterial` and `seededPlanet::redistribute` with seed 42. Rebuild the
-view, call `evaluateStage` and use default `advanceMotionStage` limits, incrementing the revision per step. At `a1715a0e` with amplitude 0.01,
-1/128 s succeeded both from rest and after a 10 s step. After 10 s the short step had maximum error indicator 1.72 × 10⁻⁸ and total energy residual
-+2.33 × 10¹⁶ J against 7.30 × 10¹⁹ J allowed.
+For the 200-element planetary control, retain inventories and corners from `initialEquilibrium::solve({}, 4, 0, 0)` at `29f61e19` after 12 iterations.
+From rest use `motionLayout`, `makeMatterView` at revision 474, `recoverMotionMaterial` and `seededPlanet::redistribute` with seed 42. Rebuild the view,
+call `evaluateStage` and use default `advanceMotionStage` limits, incrementing the revision per step. At `a1715a0e` with amplitude 0.01, 1/128 s passed
+both from rest and after 10 s. The latter had maximum indicator 1.72 × 10⁻⁸ and energy residual +2.33 × 10¹⁶ J against 7.30 × 10¹⁹ J allowed.
 
 With amplitude zero the 10 s step passed. For point 198 subtracting rounded volumes gave −3876864 m³ against −3871530.77 m³ from the stored
 displacements. A subsequent 1/128 s step passed the pressure checks but failed the separate gravitational balance at this revision.
@@ -147,24 +145,20 @@ p* = 148.36023 GPa and W = +1.31527 × 10¹¹ J. No smaller interval is requeste
 
 ## Controls for rounded translations and small turns
 
-The [checks](../@simulation/test/motion-reference-layers/PressureWork.cpp) prescribe accelerations on the liquid simplex, bypassing stability
-selection. The 1 s trial isolates arithmetic. Repeat at `867dea71` and `2484e620` on macOS arm64.
+The [checks](../@simulation/test/motion-reference-layers/PressureWork.cpp) prescribe accelerations on the liquid simplex without
+stability selection. Repeat at `867dea71` and `2484e620` on macOS arm64. The 1 s trial isolates arithmetic.
 
-- Translate all corners at (0.3, 0, 0) m/s with zero net acceleration for 1 s. The work is exactly zero. The first two stored X displacements differ
-  by 2⁻⁵⁴ m. D = S = +9.25186 × 10⁻¹⁸ m³ and R = 6.01371 × 10⁻¹⁷ m³. The original coordinate failure becomes a zero error estimate. The test
-  repeats at 2⁻²⁰ s and checks that injecting 10⁻⁸ J with the wrong sign rejects the identical geometry in both cases. Adding 0.1 m/s at vertex 1
-  for 10⁻⁶ s resolves expansion. Clearing that work requests subdivision.
-- Translate the starting simplex by +10⁶ m on all axes. Give vertex 1 a velocity of −10⁻¹⁶ m/s and acceleration +0.01 m/s² along X.
-  In 10⁻⁶ s the velocity changes sign, but E = 8.33 × 10⁻³² m³ is far below R = 5.82077 × 10⁻¹¹ m³. W = −2.27050 × 10⁻⁵ J and all corners
-  remain fixed. The original estimate remained infinite through 24 halvings. The new estimate returns the coordinate limit at 10⁻⁶ s immediately.
-- Start that vertex at rest and add an identical simplex based at (−64,−64,−64) m. Set the second simplex's final X acceleration at vertex 1 to
-  10¹⁰ m/s², keeping the predicted acceleration zero. Its impulse discrepancy 0.01224745 now requests a retry at the default tolerance.
-  At equal tolerance `2484e620` reports the coordinate limit. At `29cda0a7` the X acceleration independently triggers the
-  [pressure increment check](../@simulation/src/planet-motion-stage/fn/PressureChange.cpp). Rotate it to Y to keep the impulse magnitude
-  with zero volume projection. The coordinate limit returns. A 1 J work conflict on the second simplex takes precedence.
-- Set only the midpoint pressure to zero. The original estimator returned zero for W = 0 with positive endpoint pressures. The new one requests
-  subdivision. With all three pressures zero and X velocities −0.02 and +0.02 m/s at vertex 1 over 1 s, E/V = 0.005 from the two equal triangles.
-  The measured value agrees within 512 binary64 epsilons relative.
+- Translate at (0.3,0,0) m/s for 1 s. W = 0. The first two stored X displacements differ by 2⁻⁵⁴ m. D = S = +9.25186 × 10⁻¹⁸ m³,
+  R = 6.01371 × 10⁻¹⁷ m³. The original coordinate failure becomes zero error. Repeat at 2⁻²⁰ s. At `fb3a8044` injecting ±10⁻⁸ J fails both.
+  Add 0.1 m/s at vertex 1 for 10⁻⁶ s to resolve expansion. Clearing that work requests subdivision.
+- At offset 10⁶ m on all axes use −10⁻¹⁶ m/s and +0.01 m/s² on vertex 1 along X for 10⁻⁶ s. E = 8.33 × 10⁻³² m³ lies far below
+  the original R = 5.82077 × 10⁻¹¹ m³. W = −2.27050 × 10⁻⁵ J. All corners stay fixed. The coordinate limit replaces 24 halvings.
+- Start at rest, add an identical simplex at (−64,−64,−64) m and set its final X acceleration at vertex 1 to 10¹⁰ m/s².
+  The predicted zero gives an impulse discrepancy of 0.01224745. At equal tolerance `2484e620` reports the coordinate limit.
+  At `29cda0a7` the [pressure increment](../@simulation/src/planet-motion-stage/fn/PressureChange.cpp) triggers a retry.
+  Rotation to Y keeps impulse magnitude and restores the limit. A separate 1 J work conflict takes priority.
+- Zero midpoint pressure with positive endpoints requests subdivision. With all pressures zero and X velocities −0.02 and +0.02 m/s
+  at vertex 1 over 1 s, E/V agrees with 0.005 within 512 binary64 epsilons relative.
 
 ### Active coordinate controls
 
@@ -184,21 +178,27 @@ In the third row move vertex 1's X velocity one spacing toward −∞ at both en
 The estimate requests subdivision. Applying the same perturbation to all four vertices also fails because the stored positions disagree.
 In the last row R = 5.5511151231257898 × 10⁻¹⁵ m³. All twelve coordinates match the common translation exactly.
 
-Repeat with the prescribed liquid element controls above.
+In the 0.3 m/s translation add 2⁻⁵⁴ m/s in X at vertex 1 for 2⁻²⁰ s. At `0d685d99` the estimate was zero although W = −2.40399 × 10⁻¹³ J
+and −p* D = −2.01661 × 10⁻⁷ J. At `fb3a8044` the coordinate limit reports D = 7.40149 × 10⁻¹⁸ m³ and R = 1.85037 × 10⁻¹⁷ m³.
+Over 1 s, W = −2.52076 × 10⁻⁷ J passes.
 
-- In the 0.3 m/s translation add 2⁻⁵⁴ m/s in X at vertex 1 for 2⁻²⁰ s. At `0d685d99` the estimate was zero although W = −2.40399 × 10⁻¹³ J
-  and −p* D = −2.01661 × 10⁻⁷ J. At `fb3a8044` the coordinate limit reports D = 7.40149 × 10⁻¹⁸ m³ and R = 1.85037 × 10⁻¹⁷ m³.
-  Both signs of an injected 10⁻⁸ J are rejected in the uniform translation. With the extra speed over 1 s, W = −2.52076 × 10⁻⁷ J passes.
-- At offset 10⁶ m use initial X speed −0.001 m/s and acceleration +2000.1 m/s² at vertex 1 only. Repeat using vertex 0 only.
-  Over 10⁻⁶ s the endpoint rounds in place. E = 4.16646 × 10⁻¹¹ m³ lies below the old total 5.82077 × 10⁻¹¹ m³ but above the active
-  projection 9.70128 × 10⁻¹² m³. At `fb3a8044` a half interval moves the corner two spacings with W = ±1.13519 J, positive for vertex 1.
-- Use −0.00036 m/s and +615 m/s². E = 8.81098 × 10⁻¹² m³ lies below the active half spacing while E₀ = 1.75610 × 10⁻¹¹ m³ exceeds it.
-  The terminal error at `184ea7ea` becomes a retry at `1a5ebc42`. The half interval moves one spacing with W = ±0.468291 J.
-- Repeat the −10⁻¹⁶ m/s turn at (10⁶,0,0) m. Set vertex 0 Y speed to 10⁻¹⁸ m/s. Its 10⁻²⁴ m displacement formerly induced 27 halvings
-  at `69a0230e`, exceeding the 24 retry budget. The X turn reaches just −5 × 10⁻³¹ m. The coordinate limit now returns at 10⁻⁶ s.
-- At (10⁶,10⁶,0) m use −10⁻¹⁶ m/s at vertex 1 along X, +0.01 m/s² at vertex 2 along Y and +10⁻¹⁸ m/s along Z at all corners.
-  At `dcbe8ccf` the isolated estimate required 27 halvings. At t = 10⁻¹⁴ s neither X nor Y resolves, so the first trial now returns the
-  coordinate limit. Repeat with −0.001 m/s and +2000.1 m/s². The full trial requests subdivision and the half passes with W = +1.13519 J.
+For the [turn checks](../@simulation/test/motion-reference-layers/PressureTurns.cpp) take h = 10⁻⁶ s and offset 10⁶ m on all axes unless specified.
+
+- Give vertex 1 X velocity −0.001 m/s and acceleration +2000.1 m/s². Repeat on vertex 0. E = 4.16646 × 10⁻¹¹ m³ exceeds the active
+  projection 9.70128 × 10⁻¹² m³. At `fb3a8044` the half step moves two spacings with W = ±1.13519 J, positive for vertex 1.
+- Use −0.00036 m/s and +615 m/s². E = 8.81098 × 10⁻¹² m³ lies below that projection while E₀ = 1.75610 × 10⁻¹¹ m³ exceeds it.
+  The terminal error at `184ea7ea` becomes a retry at `1a5ebc42`. The half step moves one spacing with W = ±0.468291 J.
+- Repeat the −10⁻¹⁶ m/s turn at (10⁶,0,0) m with 10⁻¹⁸ m/s on vertex 0 along Y. The X stroke reaches only −5 × 10⁻³¹ m.
+  The estimate at `69a0230e` needed 27 halvings. The coordinate limit now returns immediately.
+- At (10⁶,10⁶,0) m use −10⁻¹⁶ m/s on vertex 1 along X and +0.01 m/s² on vertex 2 along Y. Add +10⁻¹⁸ m/s along Z to all
+  vertices or just 0 and 3. Neither X nor Y resolves at t = 10⁻¹⁴ s. Both now stop immediately instead of 27 halvings at
+  `dcbe8ccf` and `ed35b7a5` respectively. With −0.001 m/s and +2000.1 m/s² the retry passes with W = +1.13519 J.
+- Superpose −10⁻¹⁶ m/s and +0.01 or +2 × 10⁻¹⁰ m/s² at vertex 3 along Z, replacing the shared speed there. Also test the
+  original offset with no shared speed. At `ed35b7a5` all 24 combinations including axis permutations lost the resolved X/Y
+  stroke. At `66025286` each resolves on halving while its small X/Y control stops immediately.
+- Give all vertices X velocity V and subtract 7 × 2⁻⁴² m/s at vertex 1. Accelerate that vertex by 49 or 50 m/s². At V = 2000 m/s
+  `ed35b7a5` took 25 halvings for 49 and gave zero work after 24 for 50. Both now stop immediately. Replacing the decrement by
+  0.001 m/s and acceleration by 2000.1 m/s² resolves on halving. Repeat on all axes with V = 0, 0.0006, 0.0007 and 2000 m/s.
 
 ### Short planetary intervals at `fb3a8044`
 
