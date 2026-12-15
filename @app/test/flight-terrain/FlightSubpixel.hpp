@@ -152,12 +152,12 @@ inline bool covers(const render::FlightCoveragePlan& plan, unsigned column, unsi
     });
 }
 
-inline void checkSpeedHistory() {
+inline void checkSpeedHistory(double displacementMeters) {
     render::FlightCoveragePlan previous{};
     for (unsigned revision : {1U, 2U}) {
         ControlPoints points;
         addBox(points, {136, 4096, 136}, {776, 8192, 776});
-        const double offset = (revision - 1) * 192.;
+        const double offset = (revision - 1) * displacementMeters;
         addBox(points, {33.6 + offset, 2048, 81.6}, {38.4 + offset, 2052.8, 86.4});
         engine::test::voxelControl::assignIron(points, 2700);
         const auto coverage = checked(buildCoverage(controlSource(points, revision)));
@@ -178,8 +178,7 @@ inline void checkSpeedHistory() {
                 }
                 require(4 * hits == 3 * divisions * divisions, "departed pixel S01 coverage");
             }
-            require(std::ranges::contains(previous.departedTiles, 304U) && covers(previous, 273, 168),
-                    "missing departed footprint");
+            require(!previous.departedTiles.empty() && covers(previous, 273, 168), "missing departed footprint");
             view.speedMetersPerSecond *= 2;
             auto paused = checked(render::planFlightCoverage(view, *terrain, {}, &previous));
             paused.view = previous.view;

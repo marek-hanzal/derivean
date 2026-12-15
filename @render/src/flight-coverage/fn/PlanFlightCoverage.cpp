@@ -24,8 +24,8 @@ auto projection(const engine::camera::FlightView& view) {
 
 void addDepartures(CoverageGrid& grid, const FlightCoveragePlan* previous) {
     auto& plan = grid.plan;
-    for (const auto& entry : grid.tiles) {
-        plan.currentTiles.push_back(entry.first);
+    for (auto& entry : grid.tiles) {
+        entry.second.footprint = entry.second.current;
     }
     if (!previous || previous->view.revision.runIdentity != plan.view.revision.runIdentity ||
         previous->view.revision.revision > plan.view.revision.revision) {
@@ -38,10 +38,18 @@ void addDepartures(CoverageGrid& grid, const FlightCoveragePlan* previous) {
     // request unchanged. Never reuse sample values, geometry, owners or region indices.
     const auto& prior =
         previous->view.revision == plan.view.revision ? previous->departedTiles : previous->currentTiles;
-    const auto count = grid.columns * ((plan.view.viewport.heightPixels - 1) / edge + 1);
-    for (const auto tile : prior) {
-        if (tile < count && grid.tiles.try_emplace(tile).second) {
-            plan.departedTiles.push_back(tile);
+    const auto& viewport = plan.view.viewport;
+    for (const auto crop : prior) {
+        const auto [left, top, width, height] = crop;
+        if (!width || !height || left >= viewport.widthPixels || top >= viewport.heightPixels ||
+            width > std::min(edge - left % edge, viewport.widthPixels - left) ||
+            height > std::min(edge - top % edge, viewport.heightPixels - top)) {
+            continue;
+        }
+        auto& tile = grid.tiles[top / edge * grid.columns + left / edge];
+        includeFootprint(tile.footprint, crop);
+        if (tile.footprint != tile.current) {
+            plan.departedTiles.push_back(crop);
         }
     }
 }
@@ -60,18 +68,12 @@ void publish(CoverageGrid& grid) {
     std::uint32_t usedRows = 0;
     for (unsigned priority = 0; priority < 4; ++priority) {
         for (auto& [index, tile] : grid.tiles) {
-            const unsigned category = tile.narrow ? 0 : tile.small ? 1 : tile.footprint.widthPixels ? 2 : 3;
+            const unsigned category = tile.narrow ? 0 : tile.small ? 1 : tile.current.widthPixels ? 2 : 3;
             if (priority != category || tile.regions.empty()) {
                 // A departed tile with no new matter is already clear in the base pass.
                 continue;
             }
-            auto [left, top, width, height] = tile.footprint;
-            if (!width) {
-                left = static_cast<std::uint32_t>(index % grid.columns) * edge;
-                top = static_cast<std::uint32_t>(index / grid.columns) * edge;
-                width = std::min(edge, viewport.widthPixels - left);
-                height = std::min(edge, viewport.heightPixels - top);
-            }
+            const auto [left, top, width, height] = tile.footprint;
             const bool newShelf = width > columns - shelfUsed[height];
             if (width > columns || (newShelf && height > rows - usedRows) ||
                 tile.regions.size() > budget.maximumRegionDraws - plan.regionDraws ||
@@ -88,6 +90,9 @@ void publish(CoverageGrid& grid) {
             const auto atlasLeft = shelfUsed[height] * scale;
             const auto atlasTop = shelfTop[height] * scale;
             shelfUsed[height] += width;
+            if (tile.current.widthPixels) {
+                plan.currentTiles.push_back(tile.current);
+            }
             std::ranges::sort(tile.regions);
             plan.rectangles.push_back({{viewport.leftPixels + left, viewport.topPixels + top, width, height},
                                        {atlasLeft, atlasTop, width * scale, height * scale},
@@ -156,7 +161,9 @@ std::expected<FlightCoveragePlan, std::string> planFlightCoverage(const engine::
         if (auto result = excludeNative(grid, terrain); !result) {
             return std::unexpected(result.error());
         }
-        if (!plan.incompleteScan) {
+        if (plan.incompleteScan) {
+            plan.departedTiles.clear();
+        } else {
             applyBudgetExclusions(grid);
             publish(grid);
         }

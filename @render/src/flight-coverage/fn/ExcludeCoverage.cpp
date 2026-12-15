@@ -27,8 +27,8 @@ void maskUnresolved(CoverageGrid& grid, Viewport bounds) {
     excludeBounds(grid, bounds);
 }
 
-// Only the atlas crop can overwrite native shading. A departed tile has no
-// crop and is replayed in full. Charge every map entry examined, including gaps.
+// Only the atlas crop can overwrite native shading. Charge every map entry
+// examined, including gaps between columns in neighbouring rows.
 bool visitNative(CoverageGrid& grid, Viewport bounds, bool probe) {
     const auto left = bounds.leftPixels / edge;
     const auto right = (bounds.leftPixels + bounds.widthPixels - 1) / edge;
@@ -48,10 +48,10 @@ bool visitNative(CoverageGrid& grid, Viewport bounds, bool probe) {
             continue;
         }
         const auto& crop = candidate->second.footprint;
-        if (crop.widthPixels && (crop.leftPixels >= bounds.leftPixels + bounds.widthPixels ||
-                                 crop.topPixels >= bounds.topPixels + bounds.heightPixels ||
-                                 bounds.leftPixels >= crop.leftPixels + crop.widthPixels ||
-                                 bounds.topPixels >= crop.topPixels + crop.heightPixels)) {
+        if (crop.leftPixels >= bounds.leftPixels + bounds.widthPixels ||
+            crop.topPixels >= bounds.topPixels + bounds.heightPixels ||
+            bounds.leftPixels >= crop.leftPixels + crop.widthPixels ||
+            bounds.topPixels >= crop.topPixels + crop.heightPixels) {
             ++candidate;
             continue;
         }
