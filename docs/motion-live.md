@@ -10,17 +10,14 @@ python3 -B @app/test/planet/verify_motion.py --binary .out/app/derivean \
 ```
 
 The two headless instances share a private profile under `.out/planet/motion-*`.
-The report identifies binary SHA-256, revision, platform and settings. Each
-process checks the instance list and socket tools, copies and decodes the
-startup screenshot and pauses with `--review`. Open the printed PNG before
-continuing. Measurements start when the world becomes available.
+The report identifies binary SHA-256, revision, platform and settings. Each process
+checks the instance list and socket tools, decodes the startup screenshot and pauses
+with `--review`. Open the PNG before continuing. Measure only an available world.
 
-Run `python3 -B @app/test/planet/compare_motion.py BEFORE AFTER` on
-two completed six-step runs. The reader rechecks each archive, projected
-depths, temperatures and pixels. It requires the same seed, grid, mixture,
-intervals, fixed XYZ sites and globe camera. It reports after minus before
-at 0 and 5 steps separately, plus process times, memory, voxel, texture
-and support observations. Across versions the changes are measurements.
+Run `python3 -B @app/test/planet/compare_motion.py BEFORE AFTER` on two completed six-step
+runs. Recheck each archive, projected depths, temperatures and pixels at the same seed,
+grid, mixture, intervals, fixed XYZ sites and globe camera. Report after minus before
+at 0 and 5 steps separately, plus process times, memory, voxel, texture and support.
 Within either build, replay still requires exact physical bytes.
 
 ## Physical time and controls
@@ -31,25 +28,18 @@ Send N as a decimal string over MCP. The short run uses
 50 s, revision 6. The next step ends at 60 s, revision 7. A different N
 changes the ordered physical intervals even at a matching elapsed time.
 
-1. Start at revision 1. Save before and after the globe, local voxel and
-   section visits. Request five steps, disconnect and reattach to that
-   private instance. Check the skipped-revision diagnostic and the
-   selected material before changing the view. Repeat the visits and save
-   the next step as well.
-2. Start a new process. Restore step 5, repeat the measurements and take
-   one step. The instantaneous diagnostics must match. Previous work is
-   unavailable on load. The next accepted interval produces new work.
-3. Start the same planet again. Advance one step per request without the
-   visits, retaining all seven boundaries. Compare the jump's last
-   interval to steps 4–5 and check all six balances. The newest interval
-   alone cannot describe all five steps of a jump.
+1. Start at revision 1. Save before and after the globe, local voxel and section visits.
+   Request five steps, disconnect and reattach. Check the skipped revision and selected
+   material before changing the view. Repeat the visits and save step 6 as well.
+2. In another process restore step 5, repeat the measurements and take one step.
+   Instantaneous diagnostics must match. Work is unavailable on load until the next interval.
+3. Restart from the same initial conditions with single steps and no visits. Check all six
+   balances and compare the jump's last interval to steps 4–5. It describes only that interval.
 
-[Archive v2](motion-archive.md) and simulation version 3 are independent.
-Verify their identifiers, length, CRC, writer, clock, configuration and
-table extents. Zero only the writer identity and omit the already checked
-CRC. Compare every remaining byte, including corners, momenta, gradient
-rows and exact time. A mismatch reports its first byte offset. Initial
-rest and a lack of gradients apply at step zero. Later states can move.
+Check [archive v2](motion-archive.md), simulation version 3, length, CRC, writer, clock,
+configuration and table extents. Zero only the writer identity and omit the checked CRC.
+Compare all other bytes including corners, momenta, gradient rows and exact time.
+Report the first differing offset. At step zero require rest and no gradients.
 
 ## Independent measurements
 
@@ -80,15 +70,24 @@ Palette and emission comparisons allow one 8-bit code for shader rounding.
 Replay bytes must match exactly. The [balance reader](../@app/test/planet/motion_balance.py)
 checks ΔU, ΔK, ΔP and ΔL against the published endpoint sums, exactly without
 remap and with the [S09e](material-refinement.md) relative budget per repair otherwise.
-For [energy](motion-balance.md#energy-and-work) allow 16 spacings per exchange.
-With zero work, bound storage by 32ε of both kinetic stocks plus changed potential.
-MCP omits absolute impulse sums. For these short runs use M Δt times each peak
-endpoint acceleration as an impulse scale, adding M times peak corner speed for
-momentum. Use the farthest reported maximum plus peak travel as arm. Apply the
-[10⁻¹⁰ and 32ε budgets](motion-balance.md#state-impulses-and-transport) at these
-scales and recompute center displacement from both archives. These diagnostics
-cannot certify private drifts. For sampled owners compare pressure work with ΔU,
-combined impulses with ΔP and the signed remainder against unsampled absolute work.
+For [energy](motion-balance.md#energy-and-work) take P and B as absolute pressure and
+gravity work sums. MCP lacks the individual gravitational load impulses needed by
+[replay](motion-replay.md). Require P ≤ E ≤ max(P,B) for the published exchange E,
+with equality at the upper end for zero opening momentum without remap. For P or B
+positive require the exact allowance 0.001 E, even if E = 0. Check the total residual
+against that allowance. With B positive bound the gravity discrepancy by 0.001 min(B,E).
+Allow 16 spacings for separately rounded terms of work identities with positive budgets.
+With no work, subtract the changed potential's 32ε storage allowance before checking
+the kinetic residual and cap the remainder by 32ε of both kinetic stocks.
+
+MCP omits absolute impulse sums. For these short runs use M Δt times each peak endpoint
+acceleration, adding M times peak corner speed for momentum. Use the farthest reported
+peak position as arm and Δt times the momentum scale divided by mass as travel.
+Apply the [transport budgets](motion-balance.md#state-impulses-and-transport) independently
+of reported displacement. Recompute center displacement from both archives. Compare
+sampled pressure work with ΔU, impulses with ΔP and the signed remainder against
+unsampled absolute work. Require at least one surviving sampled slot. These checks
+cannot certify private drifts.
 
 Use fixed XYZ sites A = (−2496000, 1872000, 2340000) m and −A. At A select
 the cut with angle zero and zoom one. Check pressure, mean speed and the
@@ -96,9 +95,16 @@ three acceleration layers, including the pixel inside the open marker.
 The S05 acceleration at XYZ is a separate quantity from the acceleration
 of a material owner. Check the latter's pressure and gravity sum, mean
 velocity, velocity at the probe, local work and the archived geometry.
-Follow a selected owner only while its constituent inventory is retained.
-After refinement the previous archive can bound displacement using retained
-owners but cannot provide the unseen initial corners of a new child.
+Track an owner while its slot retains the same constituents and masses.
+Only [pre-drift cuts](planet-adaptation.md#subdivision-and-publication) can commit.
+Reverse each shared split by pairing its retained and appended slots in order.
+Replay those cuts on the opening archive with exactly averaged coordinates rounded
+once to binary64. Check both endpoints of the reported displacement and the maximum
+over every corner. Reject incomplete or ambiguous pairings.
+To test the reader alone, bisect the X edge from 6000000 to 6000004 m at Y = Z = 0.
+Move the common midpoint 0.25 m along Y. Either child can report the maximum.
+Replacing the start with the origin and recomputing the distance must fail.
+A work sample containing only the appended child must also fail.
 
 [The archive projection](../@app/test/planet/archive_projection.py) sums
 occupied volumes and mass moments independently for the equal-volume
@@ -110,29 +116,21 @@ and take the first surface beyond the buried sample. Compare that radial
 depth with MCP. This check uses interior probes, away from tangencies, and
 requires matching triangulations on internal faces.
 
-The globe uses longitude 0.63 rad, latitude 0.31 rad, zoom one and daylight
-off. Query the central ray and sample 0.0625 m on either side of the
-exposed surface. The center pixel of the local orthographic view has its
-own ray. Check the S01 plane crossing, the native 0.125 m voxel queried
-by ray and index, exposed texture source, S04 temperature, emission, Jolt
-contact and verified support independently. A voxel collision alone
-provides no evidence of structural strength.
+With longitude 0.63 rad, latitude 0.31 rad, zoom one and daylight off, sample the central
+globe ray 0.0625 m on either side of the exposed surface. The local orthographic center
+pixel has its own ray. Check the S01 crossing, the native 0.125 m voxel by ray and index,
+exposed texture source, S04 temperature, emission, Jolt contact and verified support
+independently. A collision alone provides no evidence of structural strength.
 
-[The pixel check](../@app/test/planet/surface_color.py) integrates the
-frequency form of Planck radiance at the observed temperature with the
-[existing independent reader](../@simulation/test/material/BlackbodyReference.py).
+[The pixel check](../@app/test/planet/surface_color.py) integrates the frequency form of Planck
+radiance at the observed temperature with the [independent reader](../@simulation/test/material/BlackbodyReference.py).
 See [CIE 17-24-005, the SI constants, CIE 018:2019 Table 6 and ICC A.7–8](credits.md#thermal-surface-rendering).
-Check the bundled observer against the digest of every fifth original
-CSV row packed as four little-endian binary64 values each. Integrate every
-bundled row with 5 nm weight. Apply the 0.5 grey display emissivity and
-[exposure](globe-render.md#exposed-matter). This predicts pixel values
-from the selected S04 sample, without treating display assumptions as
-measured optical properties. To compare resolution, follow the
-[1 nm CSV procedure](thermal-rendering.md#visible-radiance) with the
-observed temperatures. Across the seven paired globe and local captures
-below the maximum channel difference between 5 nm and 1 nm sampling
-was below 1.07 × 10⁻⁶ of peak radiance. Both integrations gave the same
-8-bit values.
+Check the bundled observer against the digest of every fifth original CSV row packed as
+four little-endian binary64 values each. Integrate every bundled row with 5 nm weight.
+Use 0.5 grey display emissivity and [exposure](globe-render.md#exposed-matter) as display assumptions.
+Repeat the [1 nm CSV procedure](thermal-rendering.md#visible-radiance) at the observed temperatures.
+Across seven paired captures the largest channel difference between 5 nm and 1 nm sampling
+was below 1.07 × 10⁻⁶ of peak radiance. Both integrations gave the same 8-bit values.
 
 ## Historical boundaries before the S07 correction
 
@@ -147,25 +145,20 @@ in one headless process. Record both sites at steps 0 and 5. For `fb2a7577` use
 | Control | 800 → 802 | 0–500 s | 3.341 | 2.981 | 6439689.600 → 6439689.600 |
 | Moving | 200 → 200 | 0–50 s | 2.226 | 6.321 | 6262196.632 → 6269937.257 |
 
-The control peaked at 117981184 bytes. The moving writer and reader peaked
-at 117506048 and 115539968 bytes. Loading step 5 took 0.440 s. At A, pressure
-changed from 84.087566 to 82.957023 GPa in 50 s. The initial resultant was
-1.629951 m/s². Replay and restored continuation matched exactly.
+The control peaked at 117981184 bytes. The moving writer and reader peaked at 117506048 and
+115539968 bytes. Loading step 5 took 0.440 s. At A, pressure went from 84.087566 to 82.957023 GPa
+in 50 s. The initial resultant was 1.629951 m/s². Replay and restored continuation matched exactly.
 
 ## Corrected S07 on 200 volumes
 
-Repeat before 3D relaxation on macOS arm64 at `45c33794`, seed 42, mixing 0.01 and steps of
-10 and 100 s. The measured game had SHA-256
-`4f0444819562a6fba1275b0b40ea70b2cb1e06d6cdaf4510529b0fe86aedc78c`.
-Both start at rest. The archive check verifies four [cube-root mass
-intervals](hydrostatic.md) with mass shares (1, 7, 19, 37)/64, 30% Fe
-and 70% forsterite globally. The pre-relaxation projection gave equal density
-within each depth class across angular faces.
-Use the [2⁻⁴⁰ projection allowance](initial-graph.md) plus [16 binary64
-epsilons for component exchange](seeded-matter.md). Recompute the mass
-center, radii and depths for both visits. The independent CPU queries in
-`verify.py` repeat both historical XYZ probes for seeds 42 and 43, the
-seed 0 site and the optional 3200-volume site on their own grids.
+Before 3D relaxation on macOS arm64 at `45c33794` use seed 42, mixing 0.01 and steps of 10 and 100 s.
+The game SHA-256 was `4f0444819562a6fba1275b0b40ea70b2cb1e06d6cdaf4510529b0fe86aedc78c`.
+Both start at rest. Verify four [cube-root mass intervals](hydrostatic.md) with mass shares
+(1, 7, 19, 37)/64, 30% Fe and 70% forsterite globally. The pre-relaxation projection gave equal
+density within each depth class across angular faces. Use the [2⁻⁴⁰ projection allowance](initial-graph.md)
+plus [16 binary64 epsilons for component exchange](seeded-matter.md). Recompute center, radii and depths.
+The independent CPU queries in `verify.py` repeat both historical XYZ probes for seeds 42 and 43,
+the seed 0 site and the optional 3200-volume site on their own grids.
 
 | Step | Start (s) | Jump (s) | Writer peak (bytes) | Radius change along the ray (m) | K after 5 steps (J) |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -192,15 +185,13 @@ substeps after six cuts. Among the seven sampled boundaries
 of the 100 s run, the highest reported pressure was 155.447 GPa at 500 s.
 At 600 s the last energy residual was 7.5310 × 10²² J within 7.6617 × 10²⁵ J.
 
-On `45c33794`, [PlanetBindings](../@engine/src/planet-run/fn/PlanetBindings.cpp)
-increments `motion.rejectedSubsteps` for every motion cut. Each cut replaces
-one planned interval with two, so `execution.subdivisions = 6` gives
-`execution.acceptedIntervals = 7`. The [duration check](../@simulation/src/planet-motion-stage/fn/AdvanceMotionStage.cpp)
-can request a shorter interval **before** calling `trialMotion`. A computed
-trial can also fail and request a cut. Neither contributes time or work.
-These socket counters do not distinguish the two causes. The direct
-[law control](../@simulation/src/planet-motion/fn/AdvanceMotion.cpp)
-chooses the shorter duration first and counts failed stage attempts separately.
+On `45c33794`, [PlanetBindings](../@engine/src/planet-run/fn/PlanetBindings.cpp) increments
+`motion.rejectedSubsteps` for every cut. Each replaces one interval with two, so six subdivisions
+give seven accepted intervals. The [duration check](../@simulation/src/planet-motion-stage/fn/AdvanceMotionStage.cpp)
+can request a cut **before** calling `trialMotion`. A computed trial can also fail and request a cut.
+Neither contributes time or work. Socket counters combine the two causes. The direct
+[law control](../@simulation/src/planet-motion/fn/AdvanceMotion.cpp) chooses the shorter duration
+first and counts failed stage attempts separately.
 
 ## Corrected S07 on 800 volumes
 
@@ -225,8 +216,17 @@ acceleration screenshot timed out after 30 s before the first advance.
 [Both repeat runs on `b524d013`](planet-delivery.md#motion-after-three-dimensional-relaxation)
 used the same initial matter and retained the 30 s socket timeout.
 
+At `3db60584` repeat the 200-volume command above with `--first-interval`. The physical bytes at
+0 and 10 s matched `b524d013`. Six owners passed. The largest displacement was 3.383208 m.
+Pressure determined E. The energy residual was −1.66585 × 10¹⁸ J within 4.67108 × 10²² J.
+Creation took 3.048 s, the step 0.721 s and peak resident memory was 112132096 bytes.
+
 ## Other production checks and limits
 
+- On each grid `verify_adaptive.py` compares initial component tables, support and mass at ±A,
+  and records differences in initial acceleration and velocity at 50 s. Zero mixing permits rest.
+  Use the [native seed and amplitude controls](motion-reference.md#independent-initial-load)
+  for independent initial forces and [first direction](motion-reference.md#first-step-and-numerical-resolution).
 - `verify_adaptive.py`, `verify_restart.py` and `verify_voxel_visits.py` report
   appended child coverage explicitly. Use `--require-child` on an adaptive test
   to require CPU and socket comparison in each selected case. No split occurred

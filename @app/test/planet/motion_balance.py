@@ -24,11 +24,10 @@ def check_transport(motion, endpoint, inventory, remap):
     mass = material["massKilograms"]
     duration = motion["coveredSeconds"]
     maxima = inventory["motion"]
-    distance = motion["maximumCornerDisplacement"]["distanceMeters"]
     speed = maxima[CORNER]["magnitude"]
     radius = max(math.hypot(*vector(maxima[key], "centroidMeters")) for key in (MEAN, PRESSURE, GRAVITY, RESULTANT))
-    radius = max(radius, math.hypot(*vector(maxima[CORNER], "cornerMeters"))) + distance
-    assert 0 < mass < math.inf and 0 < radius < math.inf and 0 <= speed < math.inf and 0 <= distance < math.inf
+    radius = max(radius, math.hypot(*vector(maxima[CORNER], "cornerMeters")))
+    assert 0 < mass < math.inf and 0 < radius < math.inf and 0 <= speed < math.inf
     # MCP exports endpoint maxima, not the sum of absolute impulses. Use independent
     # dimensional checks on these short, isolated runs. The solver checks every drift.
     impulses = []
@@ -55,7 +54,7 @@ def check_transport(motion, endpoint, inventory, remap):
 
     center = vector(balance, "centerOfMassResidualMeters")
     shift = vector(motion, "centerOfMassDisplacementMeters")
-    travel = distance + duration * momentum_scale / mass
+    travel = duration * momentum_scale / mass
     bounded("center residual m", math.hypot(*center), 2 * STORAGE * radius + RELATIVE * travel)
     opening = difference(vector(material, MOMENTUM), endpoint[MOMENTUM])
     predicted = [residual + momentum * duration / mass for residual, momentum in zip(center, opening)]
@@ -65,8 +64,10 @@ def check_transport(motion, endpoint, inventory, remap):
 def check_energy(motion, endpoint, inventory, remap):
     balance, work = motion["balance"], motion["work"]
     pressure, gravity = work["absolutePressureWorkJoules"], work["absoluteGravityWorkJoules"]
-    exchange = max(pressure, gravity)
-    assert balance["energyExchangeJoules"] == exchange, balance
+    exchange = balance["energyExchangeJoules"]
+    # MCP omits individual gravity load impulses. The center-of-mass correction
+    # can only reduce the gravity scale. Pressure remains a known lower bound.
+    assert 0 <= gravity and 0 <= pressure <= exchange <= max(pressure, gravity) < math.inf, (balance, work)
     internal, kinetic, potential = (balance[field + "EnergyChangeJoules"] for field in ("internal", "kinetic", "potential"))
     for label, change, key, stock in (
         ("internal", internal, "internalEnergyJoules", inventory["material"]["internalEnergyJoules"]),
@@ -79,22 +80,32 @@ def check_energy(motion, endpoint, inventory, remap):
     allowance = balance["energyAllowanceJoules"]
     bounded("energy residual J", abs(balance["energyResidualJoules"]), allowance)
     final_potential = inventory["gravitationalPotentialEnergy"]["joules"]
-    gravity_limit = WORK_ERROR * gravity
+    gravity_limit = WORK_ERROR * min(gravity, exchange)
     if not gravity and potential:
         gravity_limit = STORAGE * (abs(final_potential) + abs(final_potential - potential))
-    kinetic_limit = WORK_ERROR * exchange
-    if exchange:
-        assert allowance == kinetic_limit, balance
+    if pressure or gravity:
+        # Even fully carried gravity with zero exchange is active work.
+        assert allowance == WORK_ERROR * exchange, balance
+        kinetic_limit = allowance
     else:
-        # The changed bulk and relative terms are a subset of nonnegative endpoint energies.
+        # Only the changed subset of the nonnegative kinetic stocks can contribute.
         final_kinetic = inventory["resolvedMotion"]["kineticEnergyJoules"]
-        kinetic_limit = STORAGE * (abs(final_kinetic) + abs(final_kinetic - kinetic))
-        bounded("zero exchange allowance J", allowance, (kinetic_limit + gravity_limit) * (1 + STORAGE))
-    bounded("kinetic work J", abs(kinetic + work["pressureWorkJoules"] - work["gravityWorkJoules"]),
-            kinetic_limit + 16 * math.ulp(exchange))
+        storage = STORAGE * (abs(final_kinetic) + abs(final_kinetic - kinetic))
+        bounded("zero work allowance J", allowance, (storage + gravity_limit) * (1 + STORAGE))
+        assert allowance >= gravity_limit, balance
+        kinetic_limit = allowance - gravity_limit
+        if gravity_limit:
+            kinetic_limit += math.ulp(allowance)
+    # The published changes and signed works are independently rounded. In
+    # particular a large common translation may leave a small exchange.
+    signed_pressure, signed_gravity = work["pressureWorkJoules"], work["gravityWorkJoules"]
+    kinetic_error = abs(math.fsum((kinetic, signed_pressure, -signed_gravity)))
+    scale = max(abs(kinetic), abs(signed_pressure), abs(signed_gravity))
+    bounded("kinetic work J", kinetic_error, kinetic_limit + 16 * math.ulp(scale) if kinetic_limit else 0)
     pressure_limit = WORK_ERROR * pressure + 16 * math.ulp(pressure) if pressure else 0
-    bounded("pressure work J", abs(internal - work["pressureWorkJoules"]), pressure_limit)
-    bounded("gravity work J", abs(potential + work["gravityWorkJoules"]), gravity_limit + 16 * math.ulp(gravity))
+    bounded("pressure work J", abs(internal - signed_pressure), pressure_limit)
+    bounded("gravity work J", abs(potential + signed_gravity),
+            gravity_limit + 16 * math.ulp(abs(signed_gravity)) if gravity_limit else 0)
 
 
 def check_balance(interval, counts, inventory):
@@ -142,4 +153,5 @@ def check_owner_balances(observed, interval, before, after):
         limit += RELATIVE * (math.hypot(*pressure) + math.hypot(*gravity))
         bounded(f"owner {index} impulse kg m/s", math.dist(difference(end.momentum, opening.momentum), impulse), limit)
         checked.append(index)
+    assert checked, ("All sampled owners were remapped", remapped)
     return {"checkedOwners": sorted(checked), "missingOpeningChildren": sorted(remapped)}
