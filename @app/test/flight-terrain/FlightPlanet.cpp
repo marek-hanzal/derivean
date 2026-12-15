@@ -119,6 +119,7 @@ void nearSeededSurface(GraphicsDevice& graphics, const Coverage& coverage, const
             changed += prior != after;
         }
     }
+    std::printf("[flight-terrain] seeded 8 m | native D32 %zu pixels\n", nativePixelCount(graphics, view));
     saveImage(detailed, "flight-seed-eight", graphics);
     std::printf("[flight-terrain] seeded 8 m | %zu tiles %zu pages | build %.3f pack %.3f record %.3f readback total "
                 "%.3f repeat %.3f ms | uploaded %zu B resident %zu B | %zu pixels differ from fallback\n",
