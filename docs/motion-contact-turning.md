@@ -1,50 +1,50 @@
 # Slip across a turning triangle
 
-[Sliding contact](motion-contact-sliding.md) gives the mass projection,
-normal impulse and work equations used here. Both tetrahedra must have
-private nodes and an actual shared support. The following kinematics
-are local approximations for a short interval of duration `h` seconds.
-They make no assumption about a sticking coefficient. Each new step
-uses the stored points and velocities.
+[Sliding contact](motion-contact-sliding.md) requires private nodes and shared support. Each step uses the stored fields.
 
 ## Choosing the section
 
-Use the largest tangential velocity difference evaluated on the actual
-overlap. Write `n` for the unit normal toward the second owner, and
-`g = ∇ₜ(n·v)` for the tangential gradient of the initial normal speed
-in s⁻¹. On a closed planar patch this affine speed is common to the
-two faces. The derivative of the normal follows by differentiating
-its orthogonality to each of the two edge vectors. It is `−g`.
+With `n` the unit normal toward the second owner, `g = ∇ₜ(n·v)` is the tangential gradient of normal speed in s⁻¹.
+Both faces share this affine speed on a closed planar patch. Differentiating the normal's orthogonality to the
+edge vectors gives its derivative `−g`.
 
 For a flat section let `R` be the range of the six initial normal speeds, `σ` the summed normal reconstruction
-bound and `T` the estimate of [tangential variation](motion-contact-sliding.md#turning-about-the-slip-axis)
-between unmatched vertices. For tetrahedron s define `Gₛ = |∇(vₛ·n)|` in s⁻¹ using the full volume gradient
-and `Vₛ = maxᵢ |vₛᵢ − vₛ,apex|` in m/s over its face corners.
-Require `R ≤ σ + B` with `B = min(T, h Σₛ Gₛ Vₛ)`.
+bound and `T` the [tangential variation](motion-contact-sliding.md#turning-about-the-slip-axis) between unmatched vertices.
+For each element s use the full gradient magnitude `Gₛ = |∇(vₛ·n)|` and `Vₛ = maxᵢ |vₛᵢ − vₛ,apex|` over its face corners.
+Relative to the apex a P1 trace travels at most `h Vₛ` at the initial rates. Require `R ≤ σ + B` with `B = min(T, h Σₛ Gₛ Vₛ)`.
 
-Relative to the apex a P1 trace travels at most `h Vₛ` at the initial rates. Multiplication by the
-gradient bounds the corresponding normal velocity change. For a sliding label also consider the
-relative tangential speed `u` on the overlap. Its maximum occurs at an extreme point by convexity.
-Taking the larger of the two travel estimates gives `S = min(T, h Σₛ Gₛ max(Vₛ, u))`.
-Both displacement allowances shrink as `h²` for bounded gradients and speeds.
+A sliding label moves in the tangent plane. Its normal speed changes at rate `gₛ·u`, independent of the derivative
+through the thickness. The maximum tangential slip speed `|u|` occurs at an extreme overlap point by convexity.
+Use `S = min(T, h Σₛ max(Gₛ Vₛ, |gₛ| |u|))`. Both displacement allowances shrink as `h²` for bounded gradients and speeds.
 
 For a [ruled section](../@simulation/src/motion-contact/fn/SlidingTurn.cpp) project a copy of the initial velocities.
-Check every corner including the apex, which absorbs the negative sum of the three face corrections.
-For each corner let `δ` be the projected velocity minus the input. Take the normal allowance `b = B`.
-Use `b = S` only if that corner keeps identical stored positions at both `h/2` and `h`.
-Every component of `δ − n clamp(n·δ, −b, b)` must fit the summed reconstruction bounds for that component.
-This protects [tangential motion](motion-contact-resolution.md#checking-the-initial-trace) without changing gap or balance limits.
+Test every corner including the apex, which absorbs the negative sum of the three face corrections. Use `b = B`
+unless both positions at `h/2` and `h` round identically before and after projection, when `b = S`. For velocity change `δ`,
+each component of `δ − n clamp(n·δ, −b, b)` must fit its [reconstruction bound](motion-contact-resolution.md#checking-the-initial-trace).
 
 In [SlidingChords](../@simulation/test/motion-reference-layers/SlidingChords.cpp) the gas pair at Z = 10⁶ m
-with apex speeds ±7/512 m/s travels 7/16 of a spacing (2⁻³³ m) over 2⁻²⁸ s at those speeds.
-Half a spacing needs a mean speed change of 2⁻⁹ m/s. Averaging the initial and final speeds gives a change below
-2 × 10⁻⁸ m/s. The rejected projection would add `3 × 0.0125 × 0.25/2 = 0.0046875` m/s in magnitude to each apex.
-With ±9/512 m/s, or ±7/512 m/s over 2⁻³¹ s, all stored samples hide the projection. Yet `S < 2 × 10⁻⁶` m/s
-and `T = 1024` m/s. Using T alone erased a 0.0125 m/s edge difference before the moment solve and reversed
-the lower corner's X motion. Check both orders and the [asymmetric gas bound](motion-layers.md#drift-at-asymmetric-contacts)
-on the metre-scale axes of any accepted interval. At `ef0874c6` the X drifts were +56.1423 and +57.3732 m/s
-from −2 m/s. With S, the first interval failed the initial contact check, the shorter one the impulse or swept
-volume check. Neither advanced time or changed the input revision, coordinates or velocities on macOS arm64.
+with apex speeds ±7/512 m/s travels 7/16 of a spacing (2⁻³³ m) over 2⁻²⁸ s. Half a spacing needs a speed change of
+2⁻⁹ m/s. Averaging the endpoint speeds gives less than 2 × 10⁻⁸ m/s change. Projection would add 0.0046875 m/s.
+With ±9/512 m/s or ±7/512 m/s over 2⁻³¹ s all stored samples hide the projection. Yet `S < 2 × 10⁻⁶` m/s and `T = 1024` m/s.
+At `ef0874c6` using T erased the 0.0125 m/s edge difference and reversed the lower X motion from −2 to +56.1423
+and +57.3732 m/s. With S at `beefb8cf` both requests failed without changing the boundary. With the work correction
+in `8c1c2237` both passed the [asymmetric gas check](motion-layers.md#drift-at-asymmetric-contacts) in both owner orders.
+
+In [SlidingContact](../@simulation/test/motion-reference-layers/SlidingContact.cpp) repeat at height H = 8 × 10⁶ m
+with `h=2⁻²⁵` s, velocities `(±1000+100x, −(z−H)/8, w)` in SI, `w=0.0125(x−11/24)+y/8` on the face and ±100 m/s
+at the apex. With slip 2000 m/s the sliding term is 1.498×10⁻⁵ m/s and B is 8.429×10⁻⁴ m/s. The full gradient
+times slip gave 0.01192 m/s and admitted a 0.009896 m/s correction. At `beefb8cf`, `c683670f` and `8c1c2237` the
+trial lost the slope but failed convergence. Both orders completed in two halves, matching the seven arrays from
+explicit halves byte for byte. The final normal speed differences were 0.01249970 and 0.01250010 m/s.
+At `0e3ce68a` one chord gave 0.01249980 m/s on both edges. Check the change in recovered edge rates against
+`20 |Jₙ|/m + 2 × 40 h` in SI from the inverse mass row difference and two free corner increments. The 1 kg gas
+starts at 4 Pa. At strains below 10⁻⁴ each free component stays below 40 m/s² even allowing twice the face areas and gravity.
+
+The Z spacing divided by h is 0.03125 m/s. Rounding the initial Z displacements gives signed rate errors
+`(11,−13,11,0)/1920` and `(5,−19,5,0)/1920` m/s. Their first moments cancel. Cross each displacement error with
+its P1 momentum `(vᵢ+Σv)/20` for 1 kg. In X the momentum numerators start at −4900 and 5225 m/s and rise by
+100 at corner 1. This predicts a Y angular change of `h [9(−4900−5225)−100(13+19)]/38400` or −7.321×10⁻⁸ kg m²/s.
+On macOS arm64 both earlier halves and the full chord passed the local balance check with this signed storage contribution.
 
 * A translation in the normal direction needs no tilt. A common rotation
   about the slip axis permits a [straight section](motion-contact-sliding.md#turning-about-the-slip-axis).

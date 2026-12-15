@@ -130,10 +130,7 @@ void pressurizedContact(const world::MaterialVolume& top, double tangent, double
     advanceContact(start, tangent, seconds, material, name);
 }
 
-// The projected tilt fits the transport estimate and all rounded Z samples.
-// The separate moment solve can still amplify it into a resolved X displacement.
-void checkSlidingProjection() {
-    constexpr double seconds = 0x1p-28;
+world::MatterView tiltedGasPair(double height, double speed, double strainRate, double tilt, double apexSpeed) {
     std::array volumes{lower, upper};
     std::array<motion::CornerVectors, 2> velocities{};
     for (std::size_t owner : {0, 1}) {
@@ -142,13 +139,43 @@ void checkSlidingProjection() {
             auto& site = volumes[owner].cornersMeters[corner];
             site.coordinateX += owner == 0 ? 0 : 0.25;
             const double elevation = site.coordinateZ;
-            site.coordinateZ += 1'000'000;
-            const double normal = corner == 3 ? direction * 9 / 512
-                                              : (site.coordinateX - (1. / 3 + 0.125)) * 0x1p-19 + site.coordinateY / 8;
-            velocities[owner][corner] = {2 * direction + 2048 * site.coordinateX, -elevation / 8, normal};
+            site.coordinateZ += height;
+            const double normal = corner == 3 ? direction * apexSpeed
+                                              : (site.coordinateX - (1. / 3 + 0.125)) * tilt + site.coordinateY / 8;
+            velocities[owner][corner] = {speed * direction + strainRate * site.coordinateX, -elevation / 8, normal};
         }
     }
-    const auto start = storeRotatingPair(volumes, velocities, 1, {1, 1});
+    return storeRotatingPair(volumes, velocities, 1, {1, 1});
+}
+
+void checkTangentialTransport() {
+    constexpr double seconds = 0x1p-25;
+    constexpr double tilt = 0.0125;
+    const auto start = tiltedGasPair(8'000'000, 1000, 100, tilt, 100);
+    const auto step =
+        checked(motion::advanceMotion(start, 475, seconds, recoverReferenceGas, {}, {.maximumSubsteps = 1}),
+                "sliding across a large normal gradient in one chord");
+    // Signed Z rounding times the initial P1 momenta. See motion-contact-turning.md.
+    constexpr double scale = seconds / (1920 * 20);
+    const Vector3Double storage{-2 * 9 * scale / 8, (9 * (-4900 - 5225) - 100 * (13 + 19)) * scale, 0};
+    checkContactBalance(start, step, seconds, {}, storage);
+    const auto rates = checked(motion::motionVelocities(*step.matter->fields), "recover sliding edge speeds");
+    for (std::size_t owner : {0, 1}) {
+        // The inverse mass row difference is 20/kg times the difference of two contact weights.
+        const auto impulse = step.report.work.at(owner).pressureImpulseKilogramMetersPerSecond;
+        const double limit = 20 * world::computeVectorLength(impulse) + 2 * 40 * seconds;
+        compare(rates[owner][1].coordinateZ - rates[owner][0].coordinateZ, tilt, limit,
+                std::format("sliding owner {} normal speed difference across edge 0-1 (m/s)", owner));
+    }
+}
+
+// The projected tilt fits the transport estimate and all rounded Z samples.
+// The separate moment solve can still amplify it into a resolved X displacement.
+void checkSlidingProjection() {
+    constexpr double seconds = 0x1p-28;
+    const auto start = tiltedGasPair(1'000'000, 2, 2048, 0x1p-19, 9. / 512);
+    const auto& volumes = start->fields->extents;
+    const auto velocities = checked(motion::motionVelocities(*start->fields), "recover projected gas input");
     const auto trial = motion::advanceMotion(start, 475, seconds, recoverReferenceGas, {}, {.maximumSubsteps = 1});
     if (!trial) {
         const auto& error = trial.error();
@@ -210,6 +237,7 @@ void checkSlidingContact() {
     pressurizedContact(upper, 2, mass, mass * mixture->internalEnergyJoules, 1.e-6, motion::recoverMotionMaterial,
                        "translated S04 face", translationMeters);
     checkSlidingProjection();
+    checkTangentialTransport();
     checkShiftedContact(0.5);
     checkShiftedContact(0.2);
     checkShiftedContact(0.8);
