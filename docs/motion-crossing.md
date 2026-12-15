@@ -26,12 +26,15 @@ This one-sided estimate stays in the original bracket. Arbitrary irrational root
 
 ## Order before a projected sample
 
-A sample past a root can also be past the loss of another separator.
-[SweptContact](../@world/src/moving-contact/fn/SweptContact.cpp) tests separation immediately to the right of
-the sample. Exact coincidence of two material sites already excludes strict separation. A persistent shared
-site also needs separation on the prefix up to an exact hit and loss of all weak separators immediately after it.
-For a nonzero support residual and multiple remaining axes, [compare the roots](../@world/src/moving-contact/fn/ContactLocation.hpp)
-on the prefix ending at the sample. This additional test only runs inside the final binary64 spacing.
+Coincidence of two sites proves contact at the sample. An earlier contact can still exist on the same axis.
+[SweptContact](../@world/src/moving-contact/fn/SweptContact.cpp) requires the selected axis to separate
+throughout the open prefix up to every exact hit inside the final bracket. Each nonzero projection must have
+Bernstein ordinates of one common sign. For initially disjoint bodies every projection also has that sign just
+after the lower bound. For bodies already touching, require loss of all weak separators immediately after the hit.
+
+For a nonzero support residual, keep the corner pair that generated the sample. Require no separation at the
+upper bound or immediately after the sample. Since a secant can overshoot several roots, also
+[compare the roots](../@world/src/moving-contact/fn/ContactLocation.hpp) up to the sample, even on a single axis.
 
 Rescale the open prefix to `0 < v < 1`. With `r = v/(1−v)`, dividing a cubic by the positive `(1−v)³` gives
 power coefficients `(b₀,3b₁,3b₂,b₃)` in ascending order. Ignore zero coefficients. A constant sign proves that
@@ -39,7 +42,11 @@ sign on the open prefix. One change gives exactly one positive root. To see this
 positive and divide by the first power carrying that sign. The negative lower powers then increase strictly
 from −∞ to zero and the nonnegative powers have a positive constant term and never decrease.
 
-For each projection `F` that could lose separation, require one sign change and a reversed endpoint sign.
+Require one sign change and a reversed endpoint sign for the generating projection `F`. On the same axis,
+any other projection with an ordinate opposing separation must also have one sign change and a reversed
+endpoint sign. At its root, prove that `F` has crossed already or crosses simultaneously. This proves that
+the chosen pair closes first on this axis.
+
 Each competing axis needs projections of opposite signs immediately after the root of `F`. An identically zero
 projection already rules out strict separation. An axis with only zero projections cannot separate.
 For a competing projection `G` with one sign change, prove its root occurs no later than that of `F`.
@@ -51,13 +58,16 @@ For a competing projection `G` with one sign change, prove its root occurs no la
   `sign R(root F) = −sign F(root R) sign F(∞) sign R(∞)`. Exactly one polynomial has crossed its root
   when evaluated at the other's root. Each swap reduces the degree. More changes leave the sign unproved.
 
-If no axis passes, reject the unresolved bracket. The [spatial bounds](motion-contact.md#impact-at-the-resolution-of-the-input-positions)
+If the proof fails at an interior sample, try once more on the shorter prefix ending there. This can
+expose an earlier cubic root by factoring out the new endpoint or change the order of two secants. Repeat
+the full proof for the new proposal. If no axis passes, reject the unresolved bracket.
+The [spatial bounds](motion-contact.md#impact-at-the-resolution-of-the-input-positions)
 on the normal gap, lever arm and residual still apply.
 
 ## Reproduction on macOS arm64
 
 Run the [layer checks](motion-layers.md) in `simulation-motion-reference`. The controls in
-[Crossings.cpp](../@simulation/test/motion-reference-layers/Crossings.cpp) verify orientation over the whole path
+[CrossingOrder.cpp](../@simulation/test/motion-reference-layers/CrossingOrder.cpp) verify orientation over the whole path
 and cover both a persistent common vertex and initially disjoint bodies. Set `h = 2⁻⁵³` and `u = (s−½)/h`.
 
 * In `checkRotatingSeparator`, the plane `Z = (1+8s)X` stops separating before `Z = 0`.
@@ -101,6 +111,30 @@ Take `m,n` independently from 1 through 5 and `(a,b,c)` from (1,1,1), (3,2,1), (
 Keep one sign change in the first polynomial of each ordered pair. Compare positive roots by their exact
 squares `(m/n)²` or `m/n`. Of 144,000 comparisons, 63,260 certified the requested order, including 7,464
 equal roots. None certified an incorrect order. In 12,788 cases a valid order remained unproved.
+
+### Several crossings on one axis
+
+* In the second `checkSecantOvershoot` case, the added tip at `Y = ½` m has `Z = −X`. Its exact hit at
+  `u = 3/(4−6h)` follows the first tip's horizontal hit at `2/(3−4h)`. The rotating axis has already
+  lost separation at the earlier root near 0.298.
+* In `checkThreeRoots` the gap to `Z = t(Y−tX)` with `t = hu` is
+  `16h³(¼−u)(¾−u)(13/16−u)` m. The secant lands exactly on the third root. Restricting to that endpoint
+  and factoring it out yields the first root at ¼. Its in-plane weights `X = 28h` and `Y−tX = 39h²/4`
+  are positive and sum to less than one. Moving the height to either adjacent binary64 value leaves
+  the order unproved. Both perturbations gave an explicit rejection in all 96 combinations each.
+* In `checkReversedSecants` the rotating projections at `Y = ¼` and `½` m, scaled by `64/h²` and `128/h²`
+  respectively, are `4−(10+8h)u+(5+4h)u²` and `8−(13+16h)u+(2+6h)u²`. The first zeros are near
+  0.552786 and 0.688262, but the secants give 0.8 and 0.727273. The shorter prefix yields a sample near
+  0.628571 on the correct first corner with the other gap still positive. The sample has a nonzero
+  residual and differs from the first root by about `8.4 × 10⁻¹⁸` in chord fraction `s`.
+
+Across the same 96 combinations per unperturbed case, correct results rose from 48, 0 and 0 on `682dfc87`
+to 96 each on `6f05eb6a`. All bodies preserved orientation. The first two cases and the upward height
+perturbation together took 1.29 and 1.35 s with peak resident sizes of 8,454,144 and 8,765,440 bytes.
+The reversed secants took 0.41 and 0.46 s with 4,079,616 and 4,358,144 bytes. The 374 S04 replays retained
+374 sites in 1.54 and 1.69 s with 1.44 s user CPU each and 3,883,008 and 3,801,088 bytes peak resident.
+On the prescribed endpoints `firstMotionContact` reproduced the errors. The material predictor at 2⁻¹² s
+rejected excessive deformation or compression, so these checks establish no accepted faulty full step.
 
 ## Coupled check with material recovery
 
