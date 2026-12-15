@@ -4,12 +4,14 @@
 #include "camera/fn/FlightProjection.hpp"
 #include "mcp/fn/DescribeLocalTerrain.hpp"
 #include "planet/service/LocalTerrainControl.hpp"
+#include "surface-ray/fn/ReadSurfaceTraceRay.hpp"
 #include "terrain-detail/TerrainControls.hpp"
 #include "voxel-stream/schema/Frame.hpp"
 #include "voxel-view/fn/VoxelView.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include <cmath>
 #include <cstdio>
+#include <numbers>
 
 namespace derivean::application::test {
 namespace {
@@ -23,6 +25,8 @@ void checkFlightAim() {
     PlanetControl planet;
     planet.start({42, 0, 16, 0}).value();
     flightMap::awaitStep(planet, 0);
+    // The +X sight in the 200-volume control intersects a broad plane tilted about 22 degrees.
+    planet.setView({.longitudeRadians = 0}).value();
     flightMap::submit(planet);
     planet.pick(0.5, 0.5).value();
     const auto selected = planet.view().selection.value().positionMeters;
@@ -30,24 +34,35 @@ void checkFlightAim() {
     const auto targeted = planet.localTerrain()->flight.value();
     const auto anchor = world::addVectors(targeted.eyeMeters, world::scaleVector(targeted.forward, 1.5));
     compare(world::computeVectorLength(world::subtractVectors(anchor, selected)), 0, "selection aim [m]", 1e-7);
+    const auto matter = planet.read().snapshot->sample->matter;
+    const auto trace = checked(world::readSurfaceTraceRay(matter, targeted.eyeMeters, targeted.forward));
+    const auto normal = trace.crossings.at(0).outwardUnitNormal.value();
+    require(world::computeDotProduct(normal, targeted.outward) < 0.99, "The control needs a tilted plane");
     planet.leaveLocalTerrain();
 
     planet.enterFlight(FlightAim::horizon).value();
     const auto player = planet.localTerrain()->flight.value();
-    require(player.eyeMeters == targeted.eyeMeters && player.right == targeted.right &&
-                player.outward == targeted.outward && player.speedMetersPerSecond == targeted.speedMetersPerSecond,
-            "Looking ahead changed the cleared eye, heading or speed");
-    // Rays across the local horizontal must share a row just above the crosshair, including after yaw.
-    for (double turn : {0., 1.25, 2.5}) {
-        planet.moveFlight({.turnRightRadians = turn}).value();
+    require(player.eyeMeters == targeted.eyeMeters && player.outward == targeted.outward &&
+                player.speedMetersPerSecond == targeted.speedMetersPerSecond,
+            "Looking ahead changed the cleared eye, radial axis or speed");
+    // The vanishing line of the physical plane must stay on the same row for the full turn.
+    for (unsigned step = 0; step <= 8; ++step) {
+        if (step) {
+            planet.moveFlight({.turnRightRadians = std::numbers::pi / 4}).value();
+        }
         const auto view = planet.localTerrain()->flight.value();
         const double row = (1 - std::tan(0.035) / view.tangentHalfVertical) / 2;
         require(row > 0 && row < 0.5, "The local horizontal is outside the upper half of the view");
         for (double column : {0., 0.5, 1.}) {
             const auto ray = checked(engine::camera::cameraRay(view, column, row));
-            compare(world::computeDotProduct(ray.direction, player.outward), 0, "horizontal ray [cosine]", 2e-15);
+            compare(world::computeDotProduct(ray.direction, normal), 0, "surface horizon [cosine]", 2e-15);
         }
     }
+    const auto submitted = flightMap::submit(planet)->localTerrain->flight.value();
+    planet.toggleMap().value();
+    require(flightMap::submit(planet)->mapObserver->direction == submitted.forward, "Map lost the surface heading");
+    planet.toggleMap().value();
+    require(planet.localTerrain()->flight == submitted, "Map return changed the surface horizon");
 }
 
 void checkDistantSelection() {
