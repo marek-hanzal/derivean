@@ -40,6 +40,7 @@ PlanetControl::Result PlanetControl::enterFlight(FlightAim aim) {
     }
     map_ = {};
     flight_ = *initial;
+    flightInspectorVisible_ = aim != FlightAim::horizon && inspectorVisible_;
     clearedFlightRevision_ = status.snapshot->sample->matter->fields->revision;
     flightError_.clear();
     prepared_.reset();
