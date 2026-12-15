@@ -8,6 +8,7 @@
 #include "terrain-stream/service/TerrainStream.hpp"
 #include "terrain-surface/fn/BuildSurfaceTile.hpp"
 #include "voxel-grid/fn/VoxelGrid.hpp"
+#include "voxel-render/fn/FlightPass.hpp"
 #include <algorithm>
 #include <cstdio>
 #include <format>
@@ -48,13 +49,18 @@ struct Difference {
 };
 
 Difference compare(const Image& actual, const Image& reference, const FlightView& view) {
+    const auto area = render::flightViewport(view, actual->w, actual->h);
+    require(area && actual->w == reference->w && actual->h == reference->h, "invalid flight comparison viewport");
+    const auto black = [](const std::uint8_t* color) {
+        return !color[0] && !color[1] && !color[2];
+    };
     Difference result{};
     result.left = actual->w;
     result.top = actual->h;
-    for (int row = 0; row < static_cast<int>(view.viewport.heightPixels); ++row) {
+    for (int row = area->y; row < area->y + area->h; ++row) {
         const auto* first = static_cast<const std::uint8_t*>(actual->pixels) + row * actual->pitch;
         const auto* second = static_cast<const std::uint8_t*>(reference->pixels) + row * reference->pitch;
-        for (int column = 0; column < static_cast<int>(view.viewport.widthPixels); ++column) {
+        for (int column = area->x; column < area->x + area->w; ++column) {
             const auto* original = first + column * 3;
             const auto* replacement = second + column * 3;
             if (original[0] == replacement[0] && original[1] == replacement[1] && original[2] == replacement[2]) {
@@ -65,8 +71,7 @@ Difference compare(const Image& actual, const Image& reference, const FlightView
             result.right = std::max(column, result.right);
             result.top = std::min(row, result.top);
             result.bottom = std::max(row, result.bottom);
-            result.coverage += ((original[0] | original[1] | original[2]) == 0) !=
-                               ((replacement[0] | replacement[1] | replacement[2]) == 0);
+            result.coverage += black(original) != black(replacement);
             for (int channel = 0; channel < 3; ++channel) {
                 const int difference = std::abs(original[channel] - replacement[channel]);
                 result.peak = std::max(result.peak, difference);
@@ -99,6 +104,9 @@ void compareSurfaceLimit(GraphicsDevice& graphics, const streaming::TerrainStrea
     const auto admitted = std::erase_if(tiles, [&](const auto& current) {
         return current->box.lower == *missing;
     });
+    if (target) {
+        require(admitted == 1, "the 145 m inclined control lost its visible tile");
+    }
     const auto tile = std::make_shared<const engine::terrainDetail::SurfaceTile>(
         checked(engine::terrainDetail::buildSurfaceTile(coverage, *missing)));
     const auto displayed = checked(
@@ -120,6 +128,7 @@ void compareSurfaceLimit(GraphicsDevice& graphics, const streaming::TerrainStrea
         stellar.irradianceWattsPerSquareMeter);
     // Compare the same committed sample with and without this one tile. For an
     // admitted tile the detailed image is the production frame, otherwise the coarse one is.
+    // Horizon differences, timings and exact RGB magnitudes are profiling data.
     bool saved = false;
     for (const double offset : {0., 0.03125, 0.0625, 0.125, 0.0625, 0.03125, 0.}) {
         auto shifted = view;
@@ -134,6 +143,13 @@ void compareSurfaceLimit(GraphicsDevice& graphics, const streaming::TerrainStrea
                     offset, change.changed, change.coverage, change.peak, change.sum / std::max(1U, width * height),
                     change.left, change.top, width, height);
         if (!saved) {
+            if (target) {
+                require(change.changed > 0, "the 145 m control tile made no visible difference");
+                auto crop = shifted;
+                crop.viewport = {static_cast<unsigned>(change.left), static_cast<unsigned>(change.top), width, height};
+                require(compare(actual, detailed, crop).changed == change.changed,
+                        "offset flight viewport missed changes inside the measured rectangle");
+            }
             saved = true;
             const auto label = std::format("flight-limit-{}-{}x{}", target ? "incline" : "horizon",
                                            view.viewport.widthPixels, view.viewport.heightPixels);
