@@ -18,7 +18,7 @@ using world::Vector3Double;
 std::optional<SlidingSurface> slidingSurface(const MotionStage& start, const ContactPatch& patch,
                                              std::span<const std::size_t> incidence, double durationSeconds,
                                              std::span<CornerVectors> predictor) {
-    if (patch.rows.size() < 3) {
+    if (patch.rows.size() < 2) {
         return std::nullopt;
     }
     const auto& mesh = start.mesh;
@@ -51,8 +51,8 @@ std::optional<SlidingSurface> slidingSurface(const MotionStage& start, const Con
         }
         resolution[side] = velocityResolution(extents[owner], mesh.velocities[owner]);
     }
-    const auto segment = patch.rows.size() == 3;
-    if (segment && !continueOpeningEdge(patch, surface, extents, mesh.velocities)) {
+    const auto reduced = patch.rows.size() <= 3;
+    if (reduced && !continueOpeningEdge(patch, surface, extents, mesh.velocities)) {
         return std::nullopt;
     }
     double uncertainty = 0;
@@ -63,8 +63,9 @@ std::optional<SlidingSurface> slidingSurface(const MotionStage& start, const Con
                                                    std::abs(normal.coordinateZ)});
     }
     Vector3Double slip{};
-    if (segment) {
-        if (std::abs(surface.opening->normalSpeedMetersPerSecond) <= uncertainty) {
+    if (reduced) {
+        if (std::abs(surface.opening->normalSpeedMetersPerSecond) <= uncertainty ||
+            (surface.secondOpening && std::abs(surface.secondOpening->normalSpeedMetersPerSecond) <= uncertainty)) {
             return std::nullopt;
         }
     } else {
@@ -77,7 +78,7 @@ std::optional<SlidingSurface> slidingSurface(const MotionStage& start, const Con
         }
     }
     for (const auto& row : patch.rows) {
-        if ((segment || !surface.opening) && std::abs(normalRate(patch.contact, row, mesh.velocities)) > uncertainty) {
+        if ((reduced || !surface.opening) && std::abs(normalRate(patch.contact, row, mesh.velocities)) > uncertainty) {
             return std::nullopt;
         }
         const auto reference = mesh.velocities[surface.owners.front()].front();
@@ -227,6 +228,7 @@ std::expected<void, MotionError> constrainMotionPredictor(const MotionStage& sta
         const auto [first, second] = surface.owners;
         ContactConstraint drift{rates[first], rates[second]};
         projectDrift(surface, start.gravity.mechanics.field->massesKilograms, drift);
+        preserveOpeningVolume(surface, start.matter->fields->extents, {rates[first], rates[second]}, drift);
         representSection(surface, start.matter->fields->extents, halfDurationSeconds, drift);
         rates[first] = drift[0];
         rates[second] = drift[1];
