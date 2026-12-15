@@ -1,5 +1,6 @@
 #include "planet-motion-step/fn/TrialMotion.hpp"
 #include "motion-contact/fn/ResolveMotionContact.hpp"
+#include "planet-motion-event/fn/EndpointContact.hpp"
 #include "planet-motion-event/fn/RefineContactTime.hpp"
 #include "planet-motion-stage/fn/EvaluateStage.hpp"
 #include "planet-motion-stage/fn/StepResolution.hpp"
@@ -86,16 +87,33 @@ std::expected<MotionStepTrial, MotionError> moveFromBoundary(const MotionStage& 
     if (!kick) {
         return rejectTrial(std::move(kick.error()), durationSeconds);
     }
-    const auto volumes = displaceMatter(start, averageVelocities, durationSeconds);
+    auto volumes = displaceMatter(start, averageVelocities, durationSeconds);
     if (!volumes) {
         return rejectTrial(volumes.error(), durationSeconds);
     }
-    const auto contacts = firstMotionContacts(start.matter, *volumes, start.mesh.components, cancellation);
+    auto contacts = firstMotionContacts(start.matter, *volumes, start.mesh.components, cancellation);
     if (!contacts) {
         return rejectTrial(contacts.error(), durationSeconds);
     }
+    Volumes witness;
     if (!contacts->empty() && contacts->front().timeFraction < 1) {
-        return refineContactTime(start, revision, contacts->front(), durationSeconds, material, cancellation);
+        const auto first = contacts->front();
+        if (first.timeFraction == 0 && opensInPredictor(first, predictor)) {
+            return std::unexpected(
+                MotionError{"motion turns after separation", first.firstPoint, 0, durationSeconds * 0.5});
+        }
+        bool reached = false;
+        if (first.timeFraction > 0) {
+            auto resolved =
+                endpointContact(start, revision, durationSeconds, material, cancellation, *volumes, *contacts, witness);
+            if (!resolved) {
+                return rejectTrial(std::move(resolved.error()), durationSeconds);
+            }
+            reached = *resolved;
+        }
+        if (!reached) {
+            return refineContactTime(start, revision, first, durationSeconds, material, cancellation);
+        }
     }
     const auto candidate = movedInventory(start, revision, *volumes, finalVelocities, work);
     if (!candidate) {
@@ -126,7 +144,7 @@ std::expected<MotionStepTrial, MotionError> moveFromBoundary(const MotionStage& 
     }
     if (!contacts->empty()) {
         // The smooth drift, the instantaneous collision and their composition must each balance.
-        auto updated = impact(*end, revision, *contacts, work, material, cancellation);
+        auto updated = impact(*end, revision, *contacts, work, material, cancellation, witness);
         if (!updated) {
             updated.error().elapsedSeconds = durationSeconds;
             return rejectTrial(std::move(updated.error()), durationSeconds);
