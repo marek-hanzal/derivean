@@ -2,9 +2,14 @@
 
 #include "desktop/schema/DesktopScene.hpp"
 #include "input/viewport/fn/DesktopViewportMetrics.hpp"
+#include "planet-run/fn/DescribeRevision.hpp"
 #include "planet/fn/PreparePlanetSurface.hpp"
+#include "voxel-render/fn/DrawFlightTerrain.hpp"
 #include "voxel-render/fn/DrawVoxelTerrain.hpp"
+#include "voxel-render/schema/FlightTerrain.hpp"
+#include "voxel-stream/schema/Frame.hpp"
 #include <chrono>
+#include <utility>
 
 namespace derivean::application {
 namespace {
@@ -37,12 +42,35 @@ bool drawPlanet(render::device::GraphicsDevice& graphics, SDL_GPUCommandBuffer* 
     if (scene.surface && !render::drawGlobe(graphics, commands, screen, width, height, *scene.surface)) {
         return false;
     }
-    if (const auto& local = scene.prepared->localTerrain) {
-        return !local->appearance ||
-               render::drawVoxelTerrain(graphics, commands, screen, width, height, scene.prepared->viewport,
-                                        local->appearance, *local->projection, local->lighting);
+    const auto& frame = *scene.prepared;
+    const auto& local = frame.localTerrain;
+    if (!local || (!local->flight && !local->appearance)) {
+        return true;
     }
-    return true;
+    if (local->flight) {
+        const auto& view = *local->flight;
+        const auto& viewport = view.viewport;
+        const auto& terrain = local->flightTerrain;
+        // A terminal first-build failure has only the HUD to present. If an earlier
+        // complete image survived, draw and publish it with its own view and snapshot.
+        if (!terrain && local->phase == LocalTerrainPhase::failed) {
+            return true;
+        }
+        if (!terrain || !local->snapshot || local->snapshot != frame.status.snapshot || local->projection ||
+            view.revision != engine::planetRun::describeRevision(*local->snapshot) ||
+            view.revision != terrain->revision || terrain->native != local->appearance ||
+            static_cast<bool>(local->terrain) != static_cast<bool>(terrain->native) ||
+            (local->terrain && view.revision != local->terrain->source.revision) ||
+            !std::cmp_equal(viewport.leftPixels, frame.viewport.x) ||
+            !std::cmp_equal(viewport.topPixels, frame.viewport.y) ||
+            !std::cmp_equal(viewport.widthPixels, frame.viewport.w) ||
+            !std::cmp_equal(viewport.heightPixels, frame.viewport.h)) {
+            return SDL_SetError("Flight geometry, sample and viewport must belong to one image.");
+        }
+        return render::recordFlightDraw(graphics, commands, screen, width, height, view, *terrain, local->lighting);
+    }
+    return local->projection && render::drawVoxelTerrain(graphics, commands, screen, width, height, frame.viewport,
+                                                         local->appearance, *local->projection, local->lighting);
 }
 
 bool clearTarget(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* screen) {
@@ -93,8 +121,16 @@ DesktopFrameResult drawDesktop(render::device::GraphicsDevice& graphicsDevice, u
     if (scene && !prepareScene(*scene, desktop)) {
         return DesktopFrameResult::Failed;
     }
-    if (scene && (!scene->prepared->localTerrain || !scene->prepared->localTerrain->appearance)) {
-        graphicsDevice.voxelTerrainResources().clear();
+    if (scene) {
+        const auto& local = scene->prepared->localTerrain;
+        if (!local || (!local->appearance && !local->flightTerrain)) {
+            graphicsDevice.voxelTerrainResources().clear();
+        }
+        // Keep the last complete presentation while awaiting the first exterior. Jolt detail is optional.
+        if (local && local->flight && !local->flightTerrain && local->phase != LocalTerrainPhase::failed &&
+            !desktop.setupVisible()) {
+            return DesktopFrameResult::Retry;
+        }
     }
 
     // Only attach the swapchain after both the planet and the interface have recorded successfully.
@@ -103,6 +139,16 @@ DesktopFrameResult drawDesktop(render::device::GraphicsDevice& graphicsDevice, u
     const auto width = desktop.widthPixels();
     const auto height = desktop.heightPixels();
     auto* device = graphicsDevice.deviceHandle();
+    // A resize can retire the entire prior depth set. Do this before recording commands
+    // and before invalidating the last submitted capture and its corresponding pick.
+    const bool visible = !desktop.setupVisible();
+    if (visible && scene) {
+        const auto& local = scene->prepared->localTerrain;
+        if (local && local->flight && local->flightTerrain &&
+            !render::prepareFlightDraw(graphicsDevice, width, height, *local->flight, *local->flightTerrain)) {
+            return DesktopFrameResult::Retry;
+        }
+    }
     auto* screen = frame.prepare(device, graphicsDevice.swapchainFormat(), width, height);
     if (!screen) {
         return DesktopFrameResult::Retry;
@@ -115,7 +161,6 @@ DesktopFrameResult drawDesktop(render::device::GraphicsDevice& graphicsDevice, u
         SDL_CancelGPUCommandBuffer(commands);
         return DesktopFrameResult::Failed;
     }
-    const bool visible = !desktop.setupVisible();
     const bool planetDrawn = !visible || !scene || drawPlanet(graphicsDevice, commands, screen, width, height, *scene);
     const bool drawn = planetDrawn && desktop.renderOverlay(commands, screen);
     auto outcome = drawn ? DesktopFrameResult::Complete : DesktopFrameResult::Retry;
@@ -144,7 +189,11 @@ DesktopFrameResult drawDesktop(render::device::GraphicsDevice& graphicsDevice, u
                 }
             }
         }
+        const bool flightVisible = identity.planet && identity.planet->localTerrain &&
+                                   identity.planet->localTerrain->flight &&
+                                   identity.planet->localTerrain->flightTerrain;
         frame.publish(std::move(identity));
+        graphicsDevice.voxelTerrainResources().flight().publishCoverage(flightVisible);
     }
     return outcome;
 }

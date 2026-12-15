@@ -1,3 +1,4 @@
+// 254 lines. Keep timeline, viewport and inspector updates together so a view change uses one submitted frame.
 #include "planet/service/PlanetControl.hpp"
 #include "ui/map/fn/MapPresentation.hpp"
 #include "ui/map/fn/ReleasePointer.hpp"
@@ -75,10 +76,14 @@ void displayTimeline(Rml::ElementDocument& document, const PlanetFrame& frame) {
     }
     element(document, "runTo").SetClass("inactive", !canAdvance && !failed);
     label(document, "hint",
-          !time                ? "Preparing the first complete state"
-          : frame.localTerrain ? "Tab  Map   /   Shift + drag to pan"
-          : frame.view.section ? "Click to sample   /   L  Layer   /   S  Surface"
-                               : "Drag to rotate   /   Scroll to zoom   /   Click to inspect");
+          !time ? "Preparing the first complete state"
+          : frame.localTerrain && frame.localTerrain->flight
+              ? "WASD  Fly   /   E Q  Rise or descend   /   Hold right to look   /   Tab  Map"
+          : frame.localTerrain   ? "Tab  Map   /   Shift + drag to pan"
+          : frame.mapObserver    ? "Tab  Return   /   Click to inspect"
+          : frame.view.selection ? "F  Fly   /   V  Local terrain   /   Click to inspect"
+          : frame.view.section   ? "Click to sample   /   L  Layer   /   S  Surface"
+                                 : "Drag to rotate   /   Scroll to zoom   /   Click to inspect");
 }
 } // namespace
 

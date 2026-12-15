@@ -27,9 +27,10 @@ class RegionStream final {
     RegionStream(GeometryBuilder geometryBuilder, CollisionBuilder collisionBuilder);
     ~RegionStream();
 
-    // Coordinates are unique and ordered by increasing priority. Reprioritizing the same set preserves the request.
+    // Both disjoint lists use highest priority first. Ahead jobs can only populate the cache after publication.
     [[nodiscard]] std::expected<void, std::string> request(Source source, std::uint64_t selection,
-                                                           std::span<const RegionCoordinate> regions);
+                                                           std::span<const RegionCoordinate> regions,
+                                                           std::span<const RegionCoordinate> ahead = {});
     [[nodiscard]] FrameHandle read() const;
 
     // Drop queued and in-flight work, retaining completed products for a return to this snapshot.

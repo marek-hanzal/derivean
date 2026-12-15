@@ -1,6 +1,7 @@
 #include "planet-view/fn/Neighborhoods.hpp"
 #include "planet/service/PlanetControl.hpp"
 #include "ui/planet/fn/PlanetViewport.hpp"
+#include "voxel-render/fn/FitFlightTerrain.hpp"
 #include <array>
 
 namespace derivean::application {
@@ -41,11 +42,29 @@ void readInspectorNeighborhoods(PlanetFrame& frame, const PlanetFrame* previous)
     }
 }
 
-std::expected<PlanetControl::Frame, std::string> buildFrame(PlanetControl::StorageStatus status,
-                                                            const engine::planetView::View& view, SDL_Rect viewport,
-                                                            bool inspectorVisible, const PlanetFrame* previous,
-                                                            const std::optional<engine::planetView::Ray>& observer,
-                                                            const LocalTerrainControl* localTerrain = nullptr) {
+LocalTerrainControl::Frame fitDrawable(const LocalTerrainControl::Frame& local, unsigned width, unsigned height) {
+    if (!local || !local->flight || !local->flightTerrain || local->fullFlight) {
+        return local;
+    }
+    const auto fitted = render::fitFlightTerrain(local->flightTerrain, *local->flight, width, height);
+    if (fitted == local->flightTerrain) {
+        return local;
+    }
+    // Preserve the complete streaming product, but publish only what the renderer can actually draw.
+    auto exterior = std::make_shared<LocalTerrainFrame>(*local);
+    exterior->fullFlight = local;
+    exterior->flightTerrain = fitted;
+    exterior->appearance.reset();
+    exterior->terrain.reset();
+    exterior->selection.reset();
+    exterior->reading.reset();
+    return exterior;
+}
+
+std::expected<PlanetControl::Frame, std::string> buildFrame(
+    PlanetControl::StorageStatus status, const engine::planetView::View& view, SDL_Rect viewport, float pixelDensity,
+    bool inspectorVisible, const PlanetFrame* previous, const std::optional<engine::planetView::Ray>& observer,
+    const LocalTerrainControl::Frame& localTerrain = {}, const std::optional<engine::voxelView::View>& camera = {}) {
     if (viewport.w <= 0 || viewport.h <= 0) {
         return std::unexpected("The planet viewport must have a positive finite aspect ratio.");
     }
@@ -55,11 +74,12 @@ std::expected<PlanetControl::Frame, std::string> buildFrame(PlanetControl::Stora
     frame->view = view;
     frame->mapObserver = observer;
     frame->viewport = viewport;
+    frame->pixelDensity = pixelDensity;
     frame->aspectRatio = static_cast<double>(viewport.w) / viewport.h;
     frame->inspectorVisible = inspectorVisible;
     if (localTerrain) {
-        frame->localTerrain = localTerrain->frame();
-        frame->localCamera = localTerrain->camera();
+        frame->localTerrain = localTerrain;
+        frame->localCamera = camera;
         frame->selection = frame->localTerrain->reading;
     } else if (frame->status.snapshot) {
         const auto source = planetSource(*frame->status.snapshot);
@@ -122,8 +142,8 @@ PlanetControl::Result PlanetControl::setView(engine::planetView::View view) {
     }
     engine::planetView::adjustSectionZoom(source, view_, view);
     const auto* previous = prepared_ ? prepared_.get() : submitted_.get();
-    auto frame =
-        buildFrame(std::move(status), view, viewport(), inspectorVisible_ && !helpVisible_, previous, map_.observer);
+    auto frame = buildFrame(std::move(status), view, viewport(), pixelDensity_, inspectorVisible_ && !helpVisible_,
+                            previous, map_.observer);
     if (!frame) {
         return std::unexpected(frame.error());
     }
@@ -158,8 +178,9 @@ std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare() {
         return prepared_;
     }
     const auto* previous = prepared_ ? prepared_.get() : submitted_.get();
-    auto frame = buildFrame(std::move(status), view_, viewport(), inspectorVisible_ && !helpVisible_, previous,
-                            map_.observer, local ? &localTerrain_ : nullptr);
+    auto frame =
+        buildFrame(std::move(status), view_, viewport(), pixelDensity_, inspectorVisible_ && !helpVisible_, previous,
+                   map_.observer, fitDrawable(local, widthPixels_, heightPixels_), localTerrain_.camera());
     if (frame) {
         prepared_ = *frame;
     }

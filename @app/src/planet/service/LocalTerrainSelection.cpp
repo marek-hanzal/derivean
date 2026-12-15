@@ -2,24 +2,18 @@
 
 #include "planet-view/fn/PlanetView.hpp"
 #include "planet/fn/LocalTerrainCrossing.hpp"
+#include "planet/fn/LocalTerrainRay.hpp"
 #include "planet/fn/PlanetSource.hpp"
 #include "surface-height/fn/SurfaceHeight.hpp"
-#include "voxel-collision/service/CollisionSnapshot.hpp"
 #include "voxel-grid/fn/VoxelGrid.hpp"
-#include "voxel-view/fn/VoxelView.hpp"
+#include "voxel-stream/schema/Frame.hpp"
 
 namespace derivean::application {
 namespace {
 std::expected<engine::planetView::Reading, std::string> inspectVoxel(
     const engine::planetView::Source& source, const engine::voxelView::Ray& ray,
-    const engine::voxelCollision::CollisionContact& contact, world::Vector3Double outwardDirection) {
-    const auto physicalRay = world::readSurfaceRay(source.matter, ray.originMeters, ray.direction);
-    if (!physicalRay) {
-        return std::unexpected(physicalRay.error());
-    }
-    const auto corner = engine::voxelGrid::voxelCornerMeters(contact.voxel);
-    const auto* crossing = findLocalTerrainCrossing(physicalRay->crossings, corner, ray.maximumDistanceMeters);
-
+    const engine::voxelCollision::CollisionContact& contact, world::Vector3Double outwardDirection,
+    const world::SurfaceCrossing* crossing) {
     engine::planetView::Selection site{.positionMeters = contact.positionMeters, .centerDirection = outwardDirection};
     if (crossing) {
         site.positionMeters = crossing->positionMeters;
@@ -37,14 +31,18 @@ void LocalTerrainControl::clearSelection() {
 }
 
 LocalTerrainControl::Result LocalTerrainControl::pick(const Frame& frame, const engine::voxelView::Ray& ray) {
-    if (!frame || !frame->terrain || !frame->terrain->collision || !frame->projection) {
+    if (!frame || !frame->terrain || !frame->terrain->collision || (!frame->flight && !frame->projection)) {
         return std::unexpected("Local terrain is unavailable.");
     }
     if (!camera_ || frame->selectionIdentity != selectionIdentity_ || frame->terrain != complete_) {
         return std::unexpected("The local terrain view has changed. Wait for the next image.");
     }
-    const auto hit = engine::voxelView::pick(ray, frame->terrain->collision.get()).matter;
-    if (hit.status == engine::voxelCollision::CollisionStatus::clear) {
+    const auto result = readLocalTerrainRay(*frame, ray);
+    if (!result.matter) {
+        return std::unexpected(result.matter.error());
+    }
+    const auto& hit = result.selection;
+    if (hit.status == engine::voxelCollision::CollisionStatus::clear || (result.collision.contact && !hit.contact)) {
         clearSelection();
         return std::unexpected("No visible voxel at that location.");
     }
@@ -52,7 +50,20 @@ LocalTerrainControl::Result LocalTerrainControl::pick(const Frame& frame, const 
         return std::unexpected("The local matter intersection is unavailable.");
     }
 
-    auto reading = inspectVoxel(planetSource(*frame->snapshot), ray, *hit.contact, camera_->outwardDirection);
+    const auto outward = frame->flight ? frame->flight->outward : camera_->outwardDirection;
+    const auto& crossings = result.matter->crossings;
+    const world::SurfaceCrossing* crossing = nullptr;
+    if (frame->flight) {
+        // The composite has accepted this native wall. Anchor the physical reading at the
+        // same first interface as the screen query, even if a grazing wall precedes it.
+        if (!crossings.empty() && crossings.front().distanceMeters <= ray.maximumDistanceMeters) {
+            crossing = &crossings.front();
+        }
+    } else {
+        const auto corner = engine::voxelGrid::voxelCornerMeters(hit.contact->voxel);
+        crossing = findLocalTerrainCrossing(crossings, corner, ray.maximumDistanceMeters);
+    }
+    auto reading = inspectVoxel(planetSource(*frame->snapshot), ray, *hit.contact, outward, crossing);
     if (!reading) {
         return std::unexpected(reading.error());
     }
