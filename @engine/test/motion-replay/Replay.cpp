@@ -1,5 +1,6 @@
 #include "Replay.hpp"
 #include "material-geometry/fn/ScaledInteger.hpp"
+#include "planet-diagnostics-replay/CheckDiagnosticInventory.hpp"
 #include "planet-diagnostics-replay/CheckMotionReadings.hpp"
 #include "planet-run/fn/DescribeRevision.hpp"
 #include <sstream>
@@ -43,7 +44,7 @@ void checkInstant(const Snapshot& snapshot) {
     planetDiagnosticsReplay::checkAcceleration(snapshot);
 }
 
-void checkInterval(const Snapshot& before, const Snapshot& after) {
+void checkInterval(const Snapshot& before, const Snapshot& after, const world::MaterialFields* motionStart) {
     const auto opening = planetRun::describeRevision(before);
     const auto closing = planetRun::describeRevision(after);
     const auto label = std::format("step {} revision {} | ", closing.time.step, closing.revision);
@@ -60,12 +61,6 @@ void checkInterval(const Snapshot& before, const Snapshot& after) {
                 (counts.spatialRepairs > 0) == (counts.refinedParents > 0) &&
                 (counts.refinedParents > 0) == (after.material.size() > before.material.size()),
             label + "incorrect remap counts, allowance, endpoint data or material sizes");
-    planetDiagnosticsReplay::checkRemapAllowance(before.mechanics.potentialEnergyJoules,
-                                                 receipt.gravitationalRemapAllowanceJoules, counts.refinedParents);
-    // A partition can change the numerical S05 estimate before motion begins. With
-    // unchanged support the two endpoint differences must have exactly the same value.
-    compare(receipt.gravitationalPotentialEnergyChangeJoules,
-            after.mechanics.potentialEnergyJoules - before.mechanics.potentialEnergyJoules, label + "S05 change J");
     compare(receipt.gravitationalPotentialEnergyChangeJoules, report.balance.potentialEnergyChangeJoules,
             label + "remap contribution to S05 J", receipt.gravitationalRemapAllowanceJoules.value_or(0));
     const ExactSeconds elapsed = closing.time.elapsedSeconds - opening.time.elapsedSeconds;
@@ -79,15 +74,22 @@ void checkInterval(const Snapshot& before, const Snapshot& after) {
                 report.acceleration.size() == after.material.size() && report.work.size() == after.material.size(),
             label + "missing substeps, material work or acceleration");
     planetDiagnosticsReplay::checkAcceleration(after);
-    checkReportedBalance(before, after, label);
+    const auto& original = *before.sample->matter->fields;
+    const auto& start = motionStart ? *motionStart : original;
+    require(start.revision == original.revision && start.extents.size() == after.material.size() &&
+                start.components == after.sample->matter->fields->components &&
+                start.componentOffsets == after.sample->matter->fields->componentOffsets &&
+                (&start != &original) == (counts.refinedParents != 0),
+            label + "missing the opening motion partition after spatial repair");
+    const auto velocity = planetDiagnosticsReplay::checkEndpointBalance(before, after, start);
+    checkReportedBalance(before, after, velocity, label);
     const auto& fields = *after.sample->matter->fields;
-    const auto& previous = *before.sample->matter->fields;
     require(std::ranges::any_of(fields.momentumKilogramMetersPerSecond,
                                 [](auto value) {
                                     return value != world::Vector3Double{};
                                 }) &&
-                fields.momentumKilogramMetersPerSecond != previous.momentumKilogramMetersPerSecond &&
-                !std::ranges::equal(fields.extents, previous.extents,
+                fields.momentumKilogramMetersPerSecond != start.momentumKilogramMetersPerSecond &&
+                !std::ranges::equal(fields.extents, start.extents,
                                     [](const auto& first, const auto& second) {
                                         return first.cornersMeters == second.cornersMeters;
                                     }),

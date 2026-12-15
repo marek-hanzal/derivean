@@ -76,7 +76,14 @@ Route observeSingles(const std::filesystem::path& checkpoint) {
     }
     planetDiagnosticsReplay::checkInventory(*route.front().snapshot);
     planetDiagnosticsReplay::checkInventory(*route.at(5).snapshot);
-    planetDiagnosticsReplay::checkEndpointBalance(*route.front().snapshot, *route.at(1).snapshot);
+    const auto& first = *route.at(1).snapshot->lastInterval;
+    std::puts(std::format(
+                  "S09j interval | revision {} -> {}, repairs={} parents={} unresolved={} internal change={} J, "
+                  "S05 estimate change={} J, S05 remap allowance={} J",
+                  first.before.revision, first.after.revision, first.counts.spatialRepairs, first.counts.refinedParents,
+                  first.counts.deferredRefinements, first.endpointBalance->internalEnergyJoules,
+                  first.gravitationalPotentialEnergyChangeJoules, first.gravitationalRemapAllowanceJoules.value_or(0))
+                  .c_str());
     return route;
 }
 

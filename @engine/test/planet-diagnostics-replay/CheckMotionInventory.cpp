@@ -39,6 +39,14 @@ struct Totals {
 
 using ExactVector = std::array<ExactNumber, 3>;
 
+struct Center {
+    ExactNumber mass{};
+    ExactVector firstMoment{};
+    ExactVector momentum{};
+    ExactVector absoluteMomentum{};
+    double radius = 0;
+};
+
 void addMoment(Totals& totals, const ExactVector& position, const ExactVector& momentum, int sign) {
     for (unsigned axis = 0; axis < 3; ++axis) {
         const auto first = (axis + 1) % 3;
@@ -50,16 +58,21 @@ void addMoment(Totals& totals, const ExactVector& position, const ExactVector& m
 
 // Integrate the affine trace directly from its coefficients in the fixed planet frame.
 // The five-point quadrature is derived in docs/motion-replay.md from Powell & Abel (2015), Eq. 3.3.
-void integrate(Totals& totals, const world::MaterialFields& fields, int sign) {
+Center integrate(Totals& totals, const world::MaterialFields& fields, int sign) {
+    Center body;
     using world::rationalCoordinate;
     using enum world::MaterialFieldQuantity;
     constexpr std::array quantities{momentumX, momentumY, momentumZ};
     for (std::uint32_t owner = 0; owner < fields.extents.size(); ++owner) {
         ExactNumber mass{};
         for (const auto& component : world::pointComponents(fields, owner)) {
+            require(std::isfinite(component.kilograms), "nonfinite source mass in kg");
             mass += rationalCoordinate(component.kilograms);
         }
         require(mass > 0, "inventory reference needs positive mass");
+        // S05 assigns one binary64 mass per owner. Round each exact constituent sum only once.
+        const auto ownerMass = rationalCoordinate(world::roundRationalToBinary64(mass));
+        body.mass += ownerMass;
         const auto& extent = fields.extents[owner];
         const auto volume = rationalCoordinate(world::materialVolumeCubicMeters(extent));
         const auto gradients = world::pointFieldGradients(fields, owner);
@@ -71,12 +84,19 @@ void integrate(Totals& totals, const world::MaterialFields& fields, int sign) {
         ExactNumber squaredMomentum{};
         ExactVector momentum{};
         ExactVector center{};
+        require(world::finitePosition(fields.momentumKilogramMetersPerSecond.at(owner)), "nonfinite momentum kg m/s");
         for (unsigned axis = 0; axis < 3; ++axis) {
             momentum[axis] = rationalCoordinate(coordinates(fields.momentumKilogramMetersPerSecond.at(owner))[axis]);
             totals.linear[axis].add(momentum[axis], sign);
+            body.momentum[axis] += momentum[axis];
+            body.absoluteMomentum[axis] += abs(momentum[axis]);
             for (const auto corner : extent.cornersMeters) {
-                center[axis] += rationalCoordinate(coordinates(corner)[axis]) / 4;
+                const double position = coordinates(corner)[axis];
+                require(std::isfinite(position), "nonfinite corner position m");
+                body.radius = std::max(body.radius, std::abs(position));
+                center[axis] += rationalCoordinate(position) / 4;
             }
+            body.firstMoment[axis] += ownerMass * center[axis];
         }
         const auto sample = [&](const ExactVector& position, int weight) {
             ExactVector contribution{};
@@ -102,23 +122,77 @@ void integrate(Totals& totals, const world::MaterialFields& fields, int sign) {
         const auto energy = world::roundRationalToBinary64(squaredMomentum / (2 * mass));
         totals.kinetic.add(rationalCoordinate(energy), sign);
     }
+    require(body.mass > 0, "empty affine reference");
+    return body;
 }
-} // namespace
 
-void checkMotionInventory(const world::MaterialFields& fields, world::Vector3Double momentum, double kineticEnergy,
-                          world::Vector3Double angularMomentum, const world::MaterialFields* opening) {
-    Totals totals;
-    if (opening) {
-        integrate(totals, *opening, -1);
-    }
-    integrate(totals, fields, 1);
-    const auto label = std::format("revision {} {}", fields.revision, opening ? "endpoint change" : "inventory");
-    totals.kinetic.check(kineticEnergy, 12, label + " kinetic energy J");
+void checkTotals(const Totals& totals, world::Vector3Double momentum, double kineticEnergy,
+                 world::Vector3Double angularMomentum, const std::string& label, bool opening) {
+    totals.kinetic.check(kineticEnergy, 12, label + (opening ? " endpoint kinetic change J" : " kinetic energy J"));
     for (unsigned axis = 0; axis < 3; ++axis) {
         totals.linear[axis].check(coordinates(momentum)[axis], opening ? 0 : 4,
                                   std::format("{} momentum[{}] kg m/s", label, axis));
         totals.angular[axis].check(coordinates(angularMomentum)[axis], 32,
                                    std::format("{} angular momentum[{}] kg m²/s", label, axis));
     }
+}
+
+// Exact planet-frame first moments work even when the populations on the two boundaries differ.
+// Only the public-to-private transfer may spend the remap budget.
+void checkTransport(const Center& opening, const Center& closing, const planetRun::Snapshot& after,
+                    double relativeTransfer) {
+    using world::roundRationalToBinary64;
+    const auto& report = *after.motion;
+    const auto& interval = *after.lastInterval;
+    require(interval.maximumCornerDisplacement.has_value(), "missing displacement for center transport");
+    const double distance = interval.maximumCornerDisplacement->distanceMeters;
+    const auto duration = world::rationalCoordinate(report.elapsedSeconds);
+    const auto recorded = coordinates(report.balance.centerOfMassResidualMeters);
+    for (unsigned axis = 0; axis < 3; ++axis) {
+        const ExactNumber transport = opening.momentum[axis] * duration;
+        const ExactNumber change = closing.firstMoment[axis] - opening.firstMoment[axis];
+        const double drift = roundRationalToBinary64(opening.absoluteMomentum[axis] * duration / opening.mass);
+        // Corner subtraction, product, time product, rounded mass and reciprocal, final product.
+        const double rounding = 8 * std::numeric_limits<double>::epsilon() * (distance + drift);
+        compare(recorded[axis], roundRationalToBinary64((change - transport) / opening.mass),
+                std::format("revision {} center of mass transport[{}] m", interval.after.revision, axis),
+                rounding + relativeTransfer * (opening.radius + drift));
+    }
+}
+} // namespace
+
+void checkMotionInventory(const world::MaterialFields& fields, world::Vector3Double momentum, double kineticEnergy,
+                          world::Vector3Double angularMomentum) {
+    Totals totals;
+    integrate(totals, fields, 1);
+    checkTotals(totals, momentum, kineticEnergy, angularMomentum, std::format("revision {} inventory", fields.revision),
+                false);
+}
+
+world::Vector3Double checkEndpointMotion(const world::MaterialFields& opening, const world::MaterialFields& motionStart,
+                                         const planetRun::Snapshot& after) {
+    const auto& fields = *after.sample->matter->fields;
+    Totals closing;
+    const auto final = integrate(closing, fields, 1);
+    auto difference = closing;
+    auto initial = integrate(difference, opening, -1);
+    const auto& balance = *after.lastInterval->endpointBalance;
+    checkTotals(difference, balance.linearMomentumKilogramMetersPerSecond, balance.resolvedKineticEnergyJoules,
+                balance.angularMomentumKilogramMetersSquaredPerSecond, std::format("revision {}", fields.revision),
+                true);
+    if (&opening != &motionStart) {
+        checkTransport(initial, final, after, 1e-10);
+        auto physical = closing;
+        initial = integrate(physical, motionStart, -1);
+        const auto& motion = after.motion->balance;
+        checkTotals(physical, motion.momentumResidualKilogramMetersPerSecond, motion.kineticEnergyChangeJoules,
+                    motion.angularMomentumResidualKilogramSquareMetersPerSecond,
+                    std::format("revision {} post-repair", fields.revision), true);
+    }
+    checkTransport(initial, final, after, 0);
+    const auto velocity = [&](unsigned axis) {
+        return world::roundRationalToBinary64(initial.momentum[axis] / initial.mass);
+    };
+    return {velocity(0), velocity(1), velocity(2)};
 }
 } // namespace derivean::engine::test::planetDiagnosticsReplay
