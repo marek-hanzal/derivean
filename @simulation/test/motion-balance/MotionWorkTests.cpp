@@ -8,8 +8,10 @@
 #include "planet-motion/fn/AdvanceMotion.hpp"
 #include "planet-motion/fn/CheckMotionBalance.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
+#include <algorithm>
 #include <array>
 #include <bit>
+#include <format>
 #include <limits>
 
 namespace derivean::simulation::test {
@@ -32,7 +34,7 @@ bool equalWork(const MotionWork& first, const MotionWork& second) {
            same(first.gravityLoadImpulseKilogramMetersPerSecond, second.gravityLoadImpulseKilogramMetersPerSecond);
 }
 
-void checkInvalidLoad(int& failures, const motion::MotionTrial& trial, const time::PhysicalInterval& root) {
+void checkInvalidLoad(int& failures, const motion::MotionTrial& trial) {
     auto altered = std::make_shared<motion::MotionStepTrial>(*trial.step);
     auto& load = altered->work[0].gravityLoadImpulseKilogramMetersPerSecond;
     const auto& start = trial.source->gravity.mechanics;
@@ -47,10 +49,41 @@ void checkInvalidLoad(int& failures, const motion::MotionTrial& trial, const tim
     const auto invalid = check();
     requireSimulationCondition(failures, !invalid && invalid.error().point == 0,
                                "reject infinite gravity load at owner zero");
-    motion::MotionHistory history;
+}
+
+void checkHistoryRetry(int& failures, const motion::MotionHistory& previous, const time::PhysicalInterval& root,
+                       const gravity::GravityMechanics& start, const motion::MotionTrial& trial) {
+    auto history = previous;
+    auto altered = std::make_shared<motion::MotionStepTrial>(*trial.step);
+    const bool closing = previous.coveredSeconds + trial.physical.durationSeconds == root.durationSeconds;
+    if (closing) {
+        altered->end.gravity.mechanics.potentialEnergyJoules *= 2;
+    } else {
+        altered->work.back().gravityLoadImpulseKilogramMetersPerSecond.coordinateY =
+            std::numeric_limits<double>::infinity();
+    }
     const auto rejected = motion::recordMotion(history, root, start, {trial.source, trial.physical, altered});
-    requireSimulationCondition(failures, !rejected && history.report.substeps == 0,
-                               "an infinite load cannot enter the first S03 work receipt");
+    const auto& report = history.report;
+    const auto& prior = previous.report;
+    const auto label = std::format("after {} drifts, rejected trial left {} s and {} work rows", prior.substeps,
+                                   history.coveredSeconds.str(), report.work.size());
+    requireSimulationCondition(
+        failures, !rejected && rejected.error().contains(closing ? "potential energy" : "point 1"), label.c_str());
+    requireSimulationCondition(failures,
+                               history.coveredSeconds == previous.coveredSeconds && report.substeps == prior.substeps &&
+                                   report.elapsedSeconds == prior.elapsedSeconds &&
+                                   report.shortestSubstepSeconds == prior.shortestSubstepSeconds &&
+                                   report.longestSubstepSeconds == prior.longestSubstepSeconds &&
+                                   report.maximumRelativeError == prior.maximumRelativeError &&
+                                   report.acceleration.empty() &&
+                                   std::ranges::equal(report.work, prior.work, equalWork) &&
+                                   std::ranges::equal(history.roundoff, previous.roundoff, equalWork),
+                               label.c_str());
+    const auto retry = motion::recordMotion(history, root, start, trial);
+    requireSimulationCondition(failures,
+                               retry && report.substeps == prior.substeps + 1 &&
+                                   history.coveredSeconds == previous.coveredSeconds + trial.physical.durationSeconds,
+                               retry ? "record the same interval after a failed trial" : retry.error().c_str());
 }
 
 void checkCancellation(int& failures) {
@@ -104,8 +137,9 @@ void checkRepeatedMotionWork(int& failures, const world::MatterView& start) {
         }
         const motion::MotionTrial trial{source, {time::ExactSeconds{index} / 512, time::ExactSeconds{1} / 512}, step};
         if (index == 0) {
-            checkInvalidLoad(failures, trial, root);
+            checkInvalidLoad(failures, trial);
         }
+        checkHistoryRetry(failures, history, root, opening->gravity.mechanics, trial);
         const auto recorded = motion::recordMotion(history, root, opening->gravity.mechanics, trial);
         requireSimulationCondition(failures, recorded.has_value(),
                                    recorded ? "record iron drift" : recorded.error().c_str());
