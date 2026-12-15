@@ -1,11 +1,13 @@
-// Cohesive UI interaction tests (~268 lines): clean Home layout, compact orbital chrome, free 360-degree pole-crossing
+// Cohesive UI interaction tests (~280 lines): clean Home layout, compact orbital chrome, free 360-degree pole-crossing
 // trackball drag, Reset framing, jittered single-click dispatch, and 2:1 flat map pan/zoom.
 #include "GpuContractTests.hpp"
+#include "camera/fn/OrbitalGlobeConstants.hpp"
 #include "camera/fn/OrbitalOrientationOperations.hpp"
 #include "ui/DesktopUiTestHelpers.hpp"
 
 #include <cmath>
 #include <cstdio>
+#include <numbers>
 
 namespace derivean::application::test {
 namespace {
@@ -211,6 +213,9 @@ bool checkSingleClickAndDrag(render::device::GraphicsDevice& graphics) {
 
     // Keyboard shortcuts D (daylight) and F1 (Help) work without the removed secondary toolbar.
     const bool daylightBefore = scene.planet.view().daylight;
+    if (!daylightBefore) {
+        return fail("Expected solar daylight enabled by default in orbital view.");
+    }
     sendKeyDown(desktop, SDLK_D);
     if (scene.planet.view().daylight == daylightBefore) {
         return fail("D keyboard shortcut did not toggle daylight.");
@@ -222,24 +227,29 @@ bool checkSingleClickAndDrag(render::device::GraphicsDevice& graphics) {
     }
     sendKeyDown(desktop, SDLK_F1, SDL_KMOD_NONE, SDL_SCANCODE_F1);
 
-    // 6. 2:1 flat map centers cleanly at zoom 1.0 (zero vertical drift), pans 1:1 horizontally, and pans vertically
-    // within pole clamps once zoomed in via mouse wheel.
+    // 6. 2:1 cover flat map fills 100% edge-to-edge (scale >= 1), pans 1:1 horizontally & vertically within pole
+    // clamps, and zooms cleanly via mouse wheel.
     if (!scene.planet.setFlatMap(true) || !drawTestFrame(graphics, desktop, scene)) {
         scene.releaseRenderResources();
         return false;
     }
     const auto beforeFlatDrag = scene.planet.view();
-    if (std::abs(beforeFlatDrag.flatZoom - 1.0) > 1.0e-5 ||
-        std::abs(beforeFlatDrag.flatCenterLatitudeRadians) > 1.0e-5) {
-        return fail("Expected centered flat map (zoom=1.0, centerLat=0).");
+    const float flatAspect = static_cast<float>(viewport.w) / static_cast<float>(std::max(1, viewport.h));
+    const glm::vec2 baseFlatScale =
+        engine::camera::computeOrbitalFlatMapScale(flatAspect, static_cast<float>(beforeFlatDrag.flatZoom));
+    const double baseMaximumLatitude = (std::numbers::pi * 0.5) * (1.0 - 1.0 / std::max(baseFlatScale.y, 1.0f));
+    if (std::abs(beforeFlatDrag.flatZoom - 1.0) > 1.0e-5 || baseFlatScale.x < 1.0f - 1.0e-5f ||
+        baseFlatScale.y < 1.0f - 1.0e-5f ||
+        std::abs(beforeFlatDrag.flatCenterLatitudeRadians) > baseMaximumLatitude + 1.0e-5) {
+        return fail("Expected edge-to-edge cover flat map (zoom=1.0, scale>=1, clamped latitude).");
     }
     sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, dragStartX, dragStartY);
     sendMouseMotion(desktop, dragStartX + 70.0f, dragStartY + 30.0f);
     sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, dragStartX + 70.0f, dragStartY + 30.0f);
     const auto afterFlatDrag = scene.planet.view();
     if ((beforeFlatDrag.flatCenterLongitudeRadians - afterFlatDrag.flatCenterLongitudeRadians) < 0.05 ||
-        std::abs(afterFlatDrag.flatCenterLatitudeRadians) > 1.0e-5) {
-        return fail("2:1 flat map drag at zoom 1.0 failed horizontal pan or latitude clamp.");
+        std::abs(afterFlatDrag.flatCenterLatitudeRadians) > baseMaximumLatitude + 1.0e-4) {
+        return fail("2:1 flat map drag at zoom 1.0 failed horizontal pan or pole latitude clamp.");
     }
     sendMouseWheel(desktop, dragStartX, dragStartY, 6.0f);
     const auto zoomedFlat = scene.planet.view();

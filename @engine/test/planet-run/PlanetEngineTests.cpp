@@ -13,6 +13,7 @@
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <numbers>
 #include <thread>
 
 namespace derivean::engine::test {
@@ -99,8 +100,34 @@ bool checkPlanetEngine() {
         }
     }
     view.flatMap = true;
+    ok &= checkFailure(view.daylight, "default PlanetView enables solar daylight");
     const auto mapPick = planetView::pickScreen(*stepOne.snapshot, view, 16.0 / 9.0, 0.5, 0.5);
     ok &= checkFailure(mapPick.has_value(), "2:1 flat map center pick succeeds");
+    // Cover framing must map every edge/corner of 4:3, 16:9, and 21:9 viewports onto valid planet surface.
+    for (const double aspect : {4.0 / 3.0, 16.0 / 9.0, 21.0 / 9.0}) {
+        for (const double cornerX : {0.001, 0.999}) {
+            for (const double cornerY : {0.001, 0.999}) {
+                const auto cornerPick = planetView::pickScreen(*stepOne.snapshot, view, aspect, cornerX, cornerY);
+                ok &= checkFailure(cornerPick.has_value(), "cover 2:1 flat map corner pick hits planet surface");
+            }
+        }
+    }
+    // Round-trip a zoomed & panned flat-map pick back to exact geographic coordinates.
+    auto pannedMap = view;
+    pannedMap.flatZoom = 2.0;
+    pannedMap.flatCenterLongitudeRadians = 0.65;
+    pannedMap.flatCenterLatitudeRadians = 0.35;
+    pannedMap = planetView::clampFlatMapView(pannedMap, 16.0 / 9.0);
+    const auto pannedCenterPick = planetView::pickScreen(*stepOne.snapshot, pannedMap, 16.0 / 9.0, 0.5, 0.5);
+    ok &= checkFailure(pannedCenterPick.has_value(), "zoomed/panned flat map center pick succeeds");
+    if (pannedCenterPick) {
+        const auto reading = planetView::inspectPosition(*stepOne.snapshot, pannedCenterPick->positionMeters);
+        const double expectedLongitudeDegrees = pannedMap.flatCenterLongitudeRadians * (180.0 / std::numbers::pi);
+        const double expectedLatitudeDegrees = pannedMap.flatCenterLatitudeRadians * (180.0 / std::numbers::pi);
+        ok &= checkFailure(std::abs(reading.longitudeDegrees - expectedLongitudeDegrees) < 0.05 &&
+                               std::abs(reading.latitudeDegrees - expectedLatitudeDegrees) < 0.05,
+                           "flat map center pick matches panned center longitude and latitude");
+    }
 
     // 2. Test PlanetaryLight in Y-up frame.
     const auto light = planetaryLight::evaluateAt(stepOne.snapshot->sample->time.elapsedSeconds);

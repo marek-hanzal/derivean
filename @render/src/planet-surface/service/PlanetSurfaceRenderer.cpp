@@ -179,7 +179,7 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
         .solarIrradianceAndLightingOptions =
             {
                 skyLayout.sunDirectionAndIrradianceScale.w,
-                options.unlitDaylightOverride ? 1.0f : 0.0f,
+                options.daylightEnabled ? 1.0f : 0.0f,
                 options.surfaceAtmosphericPressureScale,
                 options.atmosphericScaleHeightMeters,
             },

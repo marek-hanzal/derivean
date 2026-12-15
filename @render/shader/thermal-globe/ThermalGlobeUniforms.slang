@@ -37,6 +37,7 @@ struct ThermalGlobeUniforms {
     float4x4 inverseViewProjection;
     float4 cameraPositionAndRadius;
     float4 temperatureEmissivityAndMapCenter;
+    // x, y: flat map clip scale, z: flat map enabled (>0.5), w: solar daylight enabled (>0.5).
     float4 mapScaleAndVisibility;
     SpaceSkyLayout spaceSky;
     float4 flatMarkerLocationAndHeading;

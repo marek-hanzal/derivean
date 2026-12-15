@@ -23,6 +23,24 @@ float3 evaluateNaturalSurfaceRadiance(ThermalGlobeRegionSample regionSample, flo
     return matteAlbedo * reflectedIrradiance + blackbodyEmission;
 }
 
+// Evaluates physical Lambertian solar irradiance + analytic lunar eclipse shadow when daylight is enabled,
+// or pure nightside ambient (emission-only night view) when daylight is toggled off.
+float evaluateSolarReflectedIrradiance(float3 surfaceNormal) {
+    const float nightAmbient = 0.018;
+    if (uniforms.mapScaleAndVisibility.w <= 0.5) {
+        return nightAmbient;
+    }
+    const float3 sunDirection = uniforms.spaceSky.eclipseGeometry.sunCenterAndRadius.w > 0.0 ?
+        normalize(uniforms.spaceSky.eclipseGeometry.sunCenterAndRadius.xyz - surfaceNormal) :
+        uniforms.spaceSky.sunDirectionAndIrradianceScale.xyz;
+    // Strictly matte Lambertian diffuse solar illumination + analytic eclipse shadow (zero Phong specular!).
+    float sunlight = saturate(dot(surfaceNormal, sunDirection)) * uniforms.spaceSky.sunDirectionAndIrradianceScale.w;
+    if (sunlight > 0.0 && uniforms.spaceSky.solarDiscAndEclipseModes.w > 0.5) {
+        sunlight *= evaluatePlanetSolarVisibility(surfaceNormal, surfaceNormal, uniforms.spaceSky.eclipseGeometry);
+    }
+    return nightAmbient + 1.15 * sunlight;
+}
+
 [shader("fragment")]
 float4 fragmentMain(ThermalGlobeVertexOutput input) : SV_Target {
     const float exposure = 0.94;
@@ -39,12 +57,13 @@ float4 fragmentMain(ThermalGlobeVertexOutput input) : SV_Target {
         const float2 normalizedCoordinates = input.clipCoordinates / uniforms.mapScaleAndVisibility.xy;
         const float2 degreesAtPixel =
             normalizedCoordinates * float2(180.0, 90.0) + degrees(uniforms.temperatureEmissivityAndMapCenter.zw);
-        const float3 direction = regionalMap ? directionFromThermalMapCoordinates(degreesAtPixel) : float3(0.0);
+        const float2 clampedDegreesAtPixel = float2(degreesAtPixel.x, clamp(degreesAtPixel.y, -90.0, 90.0));
+        const float3 direction = directionFromThermalMapCoordinates(clampedDegreesAtPixel);
         const float3 rightDirectionStep = sampleRegionalDerivatives ? ddx(direction) : float3(0.0);
         const float3 downDirectionStep = sampleRegionalDerivatives ? ddy(direction) : float3(0.0);
         const float2 graticuleDistance = abs(frac(degreesAtPixel / 30.0 + 0.5) - 0.5) * 30.0;
         const float2 graticuleWidth = fwidth(degreesAtPixel);
-        const bool insideMap = abs(normalizedCoordinates.x) <= 1.0 && abs(degreesAtPixel.y) <= 90.0;
+        const bool insideMap = abs(normalizedCoordinates.x) <= 1.00001 && abs(degreesAtPixel.y) <= 90.001;
         const float2 lineWeight = 1.0 - smoothstep(float2(0.0), graticuleWidth, graticuleDistance);
         float3 displayColor = float3(0.015, 0.014, 0.022);
         if (insideMap) {
@@ -53,9 +72,10 @@ float4 fragmentMain(ThermalGlobeVertexOutput input) : SV_Target {
             if (diagnosticMap) {
                 displayColor = regionalMap ? loadGlobeCellVisual(region).colorAndScalar.xyz : float3(0.0);
             } else {
+                const float reflectedIrradiance = evaluateSolarReflectedIrradiance(direction);
                 const float3 radiance = regionalMap
-                    ? evaluateNaturalSurfaceRadiance(sample, 0.42)
-                    : (input.previewEmissionRadiance + float3(0.09, 0.10, 0.12));
+                    ? evaluateNaturalSurfaceRadiance(sample, reflectedIrradiance)
+                    : (input.previewEmissionRadiance + float3(0.32, 0.34, 0.38) * reflectedIrradiance);
                 const float3 linearColor = applyAgxToneMapping(radiance, exposure);
                 const float graticule = max(lineWeight.x, lineWeight.y) * 0.12;
                 displayColor = encodeLinearToSrgb(lerp(linearColor, float3(0.42, 0.54, 0.68), graticule));
@@ -112,7 +132,7 @@ float4 fragmentMain(ThermalGlobeVertexOutput input) : SV_Target {
     const float atmospherePressureScale = uniforms.atmosphericShellParameters.x;
     float3 atmosphereTransmittance = float3(1.0, 1.0, 1.0);
     float3 atmosphereInscatter = float3(0.0, 0.0, 0.0);
-    if (atmospherePressureScale > 0.0 && !diagnosticMap) {
+    if (atmospherePressureScale > 0.0 && !diagnosticMap && uniforms.mapScaleAndVisibility.w > 0.5) {
         const float3 sunDirection = uniforms.spaceSky.sunDirectionAndIrradianceScale.xyz;
         const float solarLuminosity = uniforms.spaceSky.sunDirectionAndIrradianceScale.w;
         const float visibleSurfaceMeters = planetCoverage > 0.5 ? (distanceToSurface * metersPerUnit) : -1.0;
@@ -139,16 +159,7 @@ float4 fragmentMain(ThermalGlobeVertexOutput input) : SV_Target {
         if (diagnosticMap) {
             globeColor = regionalMap ? loadGlobeCellVisual(locatedRegion).colorAndScalar.xyz : float3(0.0);
         } else {
-            const float3 sunDirection = uniforms.spaceSky.eclipseGeometry.sunCenterAndRadius.w > 0.0 ?
-                normalize(uniforms.spaceSky.eclipseGeometry.sunCenterAndRadius.xyz - normal) :
-                uniforms.spaceSky.sunDirectionAndIrradianceScale.xyz;
-            // Strictly matte Lambertian diffuse solar illumination + analytic eclipse shadow (zero Phong specular!).
-            float sunlight = saturate(dot(normal, sunDirection)) * uniforms.spaceSky.sunDirectionAndIrradianceScale.w;
-            if (sunlight > 0.0 && uniforms.spaceSky.solarDiscAndEclipseModes.w > 0.5) {
-                sunlight *= evaluatePlanetSolarVisibility(normal, normal, uniforms.spaceSky.eclipseGeometry);
-            }
-            const float nightAmbient = 0.018;
-            const float reflectedIrradiance = uniforms.mapScaleAndVisibility.w > 0.5 ? 0.52 : (nightAmbient + 1.15 * sunlight);
+            const float reflectedIrradiance = evaluateSolarReflectedIrradiance(normal);
             const float3 surfaceRadiance = regionalMap
                 ? evaluateNaturalSurfaceRadiance(sample, reflectedIrradiance)
                 : (input.previewEmissionRadiance + float3(0.32, 0.34, 0.38) * reflectedIrradiance);

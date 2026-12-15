@@ -28,7 +28,7 @@ struct SpaceSkyLayout;
 
 struct PlanetSurfaceDrawOptions {
     bool showVoxelGrid = false;
-    bool unlitDaylightOverride = false;
+    bool daylightEnabled = true;
     SurfaceFlashlightMode flashlightMode = SurfaceFlashlightMode::Off;
     float surfaceAtmosphericPressureScale = 0.0f;
     float atmosphericScaleHeightMeters = 8400.0f;

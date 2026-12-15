@@ -104,7 +104,7 @@ bool drawThermalGlobe(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* color
                 mapScale.x,
                 mapScale.y,
                 (hasPlanet && clampedCamera.orbitalFlatMapEnabled) ? 1.0f : 0.0f,
-                clampedCamera.orbitalUnlitEnabled ? 1.0f : 0.0f,
+                clampedCamera.orbitalDaylightEnabled ? 1.0f : 0.0f,
             },
         .spaceSky = spaceSky,
         .flatMarkerLocationAndHeading = {},

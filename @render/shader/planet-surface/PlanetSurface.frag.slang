@@ -39,12 +39,13 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
         evaluateSurfaceMaterialMicroGrain(voxelCoordinates, faceCoordinates, uniforms.surfaceGrid.xy, input.materialFaceAxis);
 
     // Strictly Lambertian diffuse illumination; upwardFacing contrast keeps 0.125 m voxel risers readable.
+    const bool daylightEnabled = uniforms.solarIrradianceAndLightingOptions.y > 0.5;
     const float upwardFacing = 0.5 + 0.5 * dot(surfaceNormal, radialUp);
     const float verticalFaceContrast = lerp(0.70, 1.0, smoothstep(0.45, 0.95, upwardFacing));
     const float ambientIrradiance = (0.020 + 0.016 * upwardFacing) * verticalFaceContrast;
-    const float reflectedIrradiance = uniforms.solarIrradianceAndLightingOptions.y > 0.5
-        ? ((0.30 + 0.18 * upwardFacing) * verticalFaceContrast)
-        : (ambientIrradiance + 1.15 * sunlight * uniforms.solarIrradianceAndLightingOptions.x);
+    const float reflectedIrradiance = daylightEnabled
+        ? (ambientIrradiance + 1.15 * sunlight * uniforms.solarIrradianceAndLightingOptions.x)
+        : ambientIrradiance;
     const float3 flashlightIrradiance = evaluateSurfaceFlashlightIrradiance(
         input.surfaceOffsetFromEyeMeters,
         surfaceNormal,
@@ -68,7 +69,7 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
 
     // Physical atmospheric aerial perspective (strictly 0.0 on airless Year-0 world).
     const float atmospherePressureScale = uniforms.solarIrradianceAndLightingOptions.z;
-    if (atmospherePressureScale > 0.0 && uniforms.solarIrradianceAndLightingOptions.y <= 0.5) {
+    if (atmospherePressureScale > 0.0 && daylightEnabled) {
         const float planetRadiusMeters = uniforms.eyeMetersAndRadius.w;
         const float3 surfacePointMeters = input.planetCenteredPosition * planetRadiusMeters;
         const float3 viewOffsetMeters = surfacePointMeters - uniforms.localObserverAndSolarRadiusRadians.xyz;

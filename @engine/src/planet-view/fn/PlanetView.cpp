@@ -19,7 +19,6 @@ namespace {
 
 constexpr double minimumOrbitZoom = 0.35;
 constexpr double maximumOrbitZoom = 12.0;
-constexpr double defaultOrbitDistanceMultiplier = 3.15;
 
 void synchronizeDerivedSphericalAngles(View& view) noexcept {
     const camera::OrbitalBasis basis = camera::computeOrbitalBasis(view.orbitalOrientation);
@@ -40,20 +39,21 @@ void synchronizeDerivedSphericalAngles(View& view) noexcept {
 
 camera::CameraState toCameraState(const View& view) noexcept {
     const double clampedZoom = std::clamp(view.zoom, minimumOrbitZoom, maximumOrbitZoom);
-    const double distanceUnits =
-        std::clamp(static_cast<double>(camera::orbitalGlobeRenderRadius) * defaultOrbitDistanceMultiplier / clampedZoom,
-                   static_cast<double>(camera::orbitalGlobeRenderRadius) * 1.18, 95.0);
+    const double distanceUnits = std::clamp(static_cast<double>(camera::defaultOrbitalDistanceUnits) / clampedZoom,
+                                            static_cast<double>(camera::orbitalGlobeRenderRadius) *
+                                                static_cast<double>(camera::minimumOrbitalDistanceMultiplier),
+                                            static_cast<double>(camera::maximumOrbitalDistanceUnits));
     return camera::CameraState{
         .orbitalAzimuthRadians = view.longitudeRadians,
         .orbitalElevationRadians = static_cast<float>(view.latitudeRadians),
         .orbitalOrientation = camera::normalizeOrbitalOrientation(view.orbitalOrientation),
         .orbitalDistanceUnits = static_cast<float>(distanceUnits),
-        .verticalFieldOfViewRadians = 1.082104f,
+        .verticalFieldOfViewRadians = camera::defaultOrbitalVerticalFieldOfViewRadians,
         .orbitalFlatMapEnabled = view.flatMap,
         .orbitalFlatZoom = static_cast<float>(std::clamp(view.flatZoom, 1.0, 8.0)),
         .orbitalFlatCenterLongitudeRadians = static_cast<float>(view.flatCenterLongitudeRadians),
         .orbitalFlatCenterLatitudeRadians = static_cast<float>(view.flatCenterLatitudeRadians),
-        .orbitalUnlitEnabled = !view.daylight,
+        .orbitalDaylightEnabled = view.daylight,
     };
 }
 
@@ -257,11 +257,12 @@ std::expected<Selection, std::string> pickScreen(const planetRun::Snapshot& snap
         const double longitudeDegrees = longitudeRadians * (180.0 / std::numbers::pi);
         const double latitudeDegrees =
             normalizedMapY * 90.0 + clampedView.flatCenterLatitudeRadians * (180.0 / std::numbers::pi);
-        if (std::abs(normalizedMapX) > 1.0 || std::abs(latitudeDegrees) > 90.0) {
+        if (std::abs(normalizedMapX) > 1.0 + 1.0e-5 || std::abs(latitudeDegrees) > 90.0 + 1.0e-3) {
             return std::unexpected("No planet surface at the selected map coordinate");
         }
+        const double clampedLatitudeDegrees = std::clamp(latitudeDegrees, -90.0, 90.0);
         const auto direction =
-            simulation::sphere::computeDirectionFromGeographicDegrees(latitudeDegrees, longitudeDegrees);
+            simulation::sphere::computeDirectionFromGeographicDegrees(clampedLatitudeDegrees, longitudeDegrees);
         const auto surface = world::querySurfaceAtDirection(
             matter, {direction.coordinateX, direction.coordinateY, direction.coordinateZ});
         return Selection{

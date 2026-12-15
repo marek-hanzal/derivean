@@ -48,9 +48,56 @@ bool verifyNaturalGrabDrag(const derivean::engine::planetView::View& startView) 
     return downScreen.y < -0.05f && std::abs(downScreen.x) < 1.0e-3f;
 }
 
+bool verifyTelephotoFieldOfViewAndCoverFlatMap() {
+    using namespace derivean::engine::camera;
+    using namespace derivean::engine::planetView;
+
+    const View defaultView{};
+    const CameraState defaultCamera = toCameraState(defaultView);
+    constexpr float expectedVerticalFieldOfViewRadians = 32.0f * std::numbers::pi_v<float> / 180.0f;
+    if (!defaultView.daylight || !defaultCamera.orbitalDaylightEnabled ||
+        std::abs(defaultCamera.verticalFieldOfViewRadians - expectedVerticalFieldOfViewRadians) > 1.0e-5f ||
+        std::abs(defaultCamera.orbitalDistanceUnits - defaultOrbitalDistanceUnits) > 1.0e-4f) {
+        return false;
+    }
+
+    // Planet silhouette fills ~53.5% of viewport height at zoom = 1.0 while cutting 16:9 edge Moon stretch.
+    const float tangentHalfNew = std::tan(0.5f * defaultCamera.verticalFieldOfViewRadians);
+    const float tangentHalfOld = std::tan(0.5f * (62.0f * std::numbers::pi_v<float> / 180.0f));
+    const float distanceRatio = defaultCamera.orbitalDistanceUnits / orbitalGlobeRenderRadius;
+    const float planetNormalizedRadius = 1.0f / (std::sqrt(distanceRatio * distanceRatio - 1.0f) * tangentHalfNew);
+    const float aspectWide = 16.0f / 9.0f;
+    const float edgeNormalizedDeviceHorizontal = 0.85f;
+    const float newEdgeMoonAspect = std::hypot(1.0f, edgeNormalizedDeviceHorizontal * aspectWide * tangentHalfNew);
+    const float oldEdgeMoonAspect = std::hypot(1.0f, edgeNormalizedDeviceHorizontal * aspectWide * tangentHalfOld);
+    if (!(planetNormalizedRadius > 0.50f && planetNormalizedRadius < 0.58f && newEdgeMoonAspect < 1.10f &&
+          oldEdgeMoonAspect > 1.34f && newEdgeMoonAspect < oldEdgeMoonAspect - 0.24f)) {
+        return false;
+    }
+
+    // 2:1 flat map "cover" framing: scaleX >= 1, scaleY >= 1, exact 2:1 ratio, zero pole void across all aspects.
+    for (const float aspectRatio : {4.0f / 3.0f, 16.0f / 10.0f, 16.0f / 9.0f, 2.0f, 21.0f / 9.0f}) {
+        const glm::vec2 baseScale = computeOrbitalFlatMapScale(aspectRatio, 1.0f);
+        const float aspectProduct = (baseScale.x / baseScale.y) * aspectRatio;
+        if (!(baseScale.x >= 1.0f - 1.0e-6f && baseScale.y >= 1.0f - 1.0e-6f &&
+              std::abs(aspectProduct - 2.0f) < 1.0e-4f)) {
+            return false;
+        }
+        const float clampedPole = clampOrbitalFlatMapCenterLatitude(std::numbers::pi_v<float>, baseScale.y);
+        const float topLatitudeRadians = clampedPole + (std::numbers::pi_v<float> * 0.5f) / baseScale.y;
+        if (std::abs(topLatitudeRadians - std::numbers::pi_v<float> * 0.5f) > 1.0e-4f) {
+            return false;
+        }
+    }
+    return true;
+}
+
 bool checkCamera() {
     using namespace derivean::engine::camera;
     using namespace derivean::engine::planetView;
+    if (!verifyTelephotoFieldOfViewAndCoverFlatMap()) {
+        return false;
+    }
     const CameraState camera{};
     const auto ray = computeCameraRayFromNormalizedScreen(camera, 1.5f, 0.5f, 0.5f);
     const auto view = computeCameraViewMatrix(camera);

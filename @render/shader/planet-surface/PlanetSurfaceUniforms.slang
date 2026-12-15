@@ -6,7 +6,7 @@ struct PlanetSurfaceUniforms {
     float4x4 viewProjection;
     float4 eyeMetersAndRadius;
     float4 localSunAndCellsPerSide;
-    // x: solar irradiance scale, y: unlit daylight fill override (>0.5), z: atmospheric pressure scale, w: scale height (m).
+    // x: solar irradiance scale, y: solar daylight enabled (>0.5), z: atmospheric pressure scale, w: scale height (m).
     float4 solarIrradianceAndLightingOptions;
     // xyz: observer position relative to planet center in chart axes (m), w: solar angular radius (rad).
     float4 localObserverAndSolarRadiusRadians;

@@ -117,20 +117,33 @@ bool verifyPlanetSurface(render::device::GraphicsDevice&) {
             return frame.download();
         };
 
-        // 1. Land on surface and verify matte terrain + space sky render + WorkQueue batch determinism.
-        passed = scene.planet.enterLocalSurface(std::nullopt, true, 120.0, 0.45, -0.20).has_value();
+        // 1. Land on sunlit surface with daylight ON by default and verify matte terrain + WorkQueue determinism.
+        passed = scene.planet.view().daylight;
+        const auto preparedOrbital = scene.planet.prepare();
+        std::optional<world::Vector3Double> sunlitSite{};
+        if (preparedOrbital) {
+            const auto sunDirection = (*preparedOrbital)->spaceSky.sunDirectionAndIrradianceScale;
+            sunlitSite = world::Vector3Double{sunDirection.x, sunDirection.y, sunDirection.z};
+        }
+        passed &= scene.planet.enterLocalSurface(sunlitSite, true, 120.0, 0.45, -0.20).has_value();
         passed &= verifyWorkQueueBatchDeterminism(scene.planet);
         const auto renderStart = std::chrono::steady_clock::now();
         const auto landed = renderFrame("surface-landing");
         const double landedMs =
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - renderStart).count();
-        if (landed != nullptr) {
+        passed &= scene.planet.setDaylight(false).has_value();
+        const auto landedNoDaylight = renderFrame("surface-landing-no-daylight");
+        passed &= scene.planet.setDaylight(true).has_value();
+        if (landed != nullptr && landedNoDaylight != nullptr) {
             const double groundLuminance = sampleMeanLuminance(*landed, 160, 210, 320, 120);
+            const double groundNoDaylightLuminance = sampleMeanLuminance(*landedNoDaylight, 160, 210, 320, 120);
             const std::size_t visibleChunks = scene.planet.surfaceVisibleChunkCount();
-            std::printf("[planet-surface-test] landed %.1fms groundLum=%.2f visibleChunks=%zu mixed=%u walls=%u\n",
-                        landedMs, groundLuminance, visibleChunks, scene.planet.surfaceMixedChunkCount(),
-                        scene.planet.surfaceWallCount());
-            passed &= (visibleChunks > 20U) && (groundLuminance > 15.0);
+            std::printf("[planet-surface-test] landed %.1fms groundLum=%.2f noDaylightLum=%.2f visibleChunks=%zu "
+                        "mixed=%u walls=%u\n",
+                        landedMs, groundLuminance, groundNoDaylightLuminance, visibleChunks,
+                        scene.planet.surfaceMixedChunkCount(), scene.planet.surfaceWallCount());
+            passed &= (visibleChunks > 20U) && (groundLuminance > 15.0) &&
+                      (groundLuminance > groundNoDaylightLuminance + 8.0);
         } else {
             passed = false;
         }

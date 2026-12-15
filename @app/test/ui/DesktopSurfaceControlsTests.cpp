@@ -71,6 +71,9 @@ bool verifySurfaceControlsAndMapInteractions(render::device::GraphicsDevice& gra
 
     // 4. G toggles grid; F cycles 4 flashlight modes without toggling flight; D does not toggle daylight.
     const bool daylightBefore = scene.planet.view().daylight;
+    if (!daylightBefore) {
+        return fail("Expected solar daylight enabled by default when entering 3D surface.");
+    }
     sendKeyDown(desktop, SDLK_G, SDL_KMOD_NONE, SDL_SCANCODE_G);
     sendKeyUp(desktop, SDLK_G, SDL_SCANCODE_G);
     sendKeyDown(desktop, SDLK_D, SDL_KMOD_NONE, SDL_SCANCODE_D);
@@ -158,16 +161,21 @@ bool verifySurfaceControlsAndMapInteractions(render::device::GraphicsDevice& gra
         return fail("Second Double-Space failed to turn flight OFF.");
     }
 
-    // 8. Tab <-> Tab toggles In-Game 2:1 Map cleanly centered with wheel zoom, 1:1 pan, and double-click teleport.
+    // 8. Tab <-> Tab toggles In-Game 2:1 cover Map with zero black void, wheel zoom, 1:1 pan, & double-click teleport.
     sendKeyDown(desktop, SDLK_TAB, SDL_KMOD_NONE, SDL_SCANCODE_TAB);
     if (!scene.planet.surfaceFlatMap() || desktop.setupVisible() || !drawTestFrame(graphics, desktop, scene)) {
         return fail("Tab failed to open In-Game 2:1 Map without touching setup.");
     }
-    if (std::abs(scene.planet.view().flatZoom - 1.0) > 1.0e-5 ||
-        std::abs(scene.planet.view().flatCenterLatitudeRadians) > 1.0e-5) {
-        return fail("In-Game 2:1 Map did not open centered with zero vertical black void.");
-    }
     const auto mapViewport = desktop.planetViewport();
+    const float aspectRatio = static_cast<float>(mapViewport.w) / static_cast<float>(std::max(1, mapViewport.h));
+    const glm::vec2 initialMapScale =
+        engine::camera::computeOrbitalFlatMapScale(aspectRatio, static_cast<float>(scene.planet.view().flatZoom));
+    const double initialMaximumLatitude = (std::numbers::pi * 0.5) * (1.0 - 1.0 / std::max(initialMapScale.y, 1.0f));
+    if (std::abs(scene.planet.view().flatZoom - 1.0) > 1.0e-5 || initialMapScale.x < 1.0f - 1.0e-5f ||
+        initialMapScale.y < 1.0f - 1.0e-5f ||
+        std::abs(scene.planet.view().flatCenterLatitudeRadians) > initialMaximumLatitude + 1.0e-5) {
+        return fail("In-Game 2:1 cover Map did not open edge-to-edge with zero vertical black void.");
+    }
     const float mapCenterX = static_cast<float>(mapViewport.x) + static_cast<float>(mapViewport.w) * 0.5f;
     const float mapCenterY = static_cast<float>(mapViewport.y) + static_cast<float>(mapViewport.h) * 0.5f;
     sendMouseWheel(desktop, mapCenterX, mapCenterY, 5.0f);
@@ -176,7 +184,6 @@ bool verifySurfaceControlsAndMapInteractions(render::device::GraphicsDevice& gra
     sendMouseMotion(desktop, mapCenterX + 60.0f, mapCenterY + 35.0f);
     sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, mapCenterX + 60.0f, mapCenterY + 35.0f);
     const auto mapPanned = scene.planet.view();
-    const float aspectRatio = static_cast<float>(mapViewport.w) / static_cast<float>(std::max(1, mapViewport.h));
     const glm::vec2 mapScale =
         engine::camera::computeOrbitalFlatMapScale(aspectRatio, static_cast<float>(mapPanned.flatZoom));
     const double maximumLatitude = (std::numbers::pi * 0.5) * (1.0 - 1.0 / std::max(mapScale.y, 1.0f));
