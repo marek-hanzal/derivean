@@ -1,11 +1,11 @@
 #include "planet/fn/LocalTerrainRay.hpp"
 
+#include "planet/fn/LocalTerrainInterface.hpp"
 #include "planet/schema/LocalTerrainFrame.hpp"
 #include "surface-height/fn/SurfaceHeight.hpp"
 #include "voxel-collision/fn/CollisionCoordinates.hpp"
 #include "voxel-collision/service/CollisionSnapshot.hpp"
-#include "voxel-grid/fn/UniqueVolumePoint.hpp"
-#include "voxel-material/fn/ProjectVoxelMaterial.hpp"
+#include "voxel-grid/fn/VoxelGrid.hpp"
 #include "voxel-stream/schema/Frame.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include <algorithm>
@@ -80,31 +80,6 @@ double outwardComponent(engine::voxelGrid::VoxelFace face, world::Vector3Double 
     return 0;
 }
 
-bool ownsBoundary(const engine::voxelStream::Frame& terrain, const collision::CollisionContact& contact,
-                  std::uint32_t point) {
-    using namespace engine::voxelGrid;
-    if (!terrain.source.material) {
-        return false;
-    }
-    for (const auto& region : terrain.regions) {
-        if (!region.product || !region.product->geometry) {
-            continue;
-        }
-        const auto& geometry = *region.product->geometry;
-        const auto* voxel = findVoxel(geometry, contact.voxel);
-        if (!voxel) {
-            continue;
-        }
-        if (!hasFace(*voxel, contact.face) || uniqueVolumePoint(volumeContributions(geometry, *voxel)) != point) {
-            return false;
-        }
-        // A connected neighbor can supply the texture. Match both witnesses used by VoxelAtlas.
-        const auto material = render::projectVoxelMaterial(geometry, *voxel, *terrain.source.material);
-        return material && *material && (**material).sourcePoint == point;
-    }
-    return false;
-}
-
 bool visibleBoundary(const LocalTerrainFrame& frame, const Ray& ray, const collision::CollisionContact& contact,
                      std::span<const world::SurfaceCrossing> crossings) {
     if (crossings.empty() || crossings.front().distanceMeters > ray.maximumDistanceMeters) {
@@ -125,21 +100,25 @@ bool visibleBoundary(const LocalTerrainFrame& frame, const Ray& ray, const colli
         return false;
     }
     const auto& first = crossings.front();
-    const auto opposite = std::ranges::find(crossings, !first.entering, &world::SurfaceCrossing::entering);
-    if (opposite == crossings.end() || opposite->distanceMeters > ray.maximumDistanceMeters) {
-        return true;
+    // A lateral entry behind the only exit can be displaced into the ray even in open space.
+    if (first.entering != (outwardComponent(contact.face, ray.direction) < 0)) {
+        return false;
     }
-    const auto second = depth(opposite->distanceMeters);
+    const auto opposite = std::ranges::find(crossings, !first.entering, &world::SurfaceCrossing::entering);
+    const auto second = opposite == crossings.end() || opposite->distanceMeters > ray.maximumDistanceMeters
+                            ? 0.f
+                            : depth(opposite->distanceMeters);
     if (depth(distance) <= second) {
         return false;
     }
-    // A majority-filled cell may advance the rear entry into a narrow gap. Within reach of
-    // both boundaries, the native wall must enter or leave matter just like the first crossing.
-    if (depth(distance + diagonalMeters) <= second) {
-        const double component = outwardComponent(contact.face, ray.direction);
-        return (first.entering ? component < 0 : component > 0) && ownsBoundary(*frame.terrain, contact, first.point);
+    // A majority-filled cell may advance the rear entry into a narrow gap.
+    // At grazing incidence even a legitimate step may precede its own layer by more than a diagonal.
+    const auto behind = depth(distance + diagonalMeters);
+    const bool grazing = behind >= depth(first.distanceMeters);
+    if (behind <= 0 || (behind > second && !grazing)) {
+        return true;
     }
-    return true;
+    return frame.flightTerrain && ownsFlightInterface(*frame.flightTerrain, ray, contact, first, grazing);
 }
 } // namespace
 

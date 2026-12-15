@@ -1,5 +1,6 @@
 #include "flight-coverage/fn/ProjectCoverage.hpp"
 #include "material-geometry/fn/BoxBounds.hpp"
+#include "terrain-detail/constant/CoverageBudget.hpp"
 #include "terrain-detail/schema/Region.hpp"
 #include "voxel-render/fn/ClipFlightRegion.hpp"
 #include "voxel-render/fn/FlightPass.hpp"
@@ -146,6 +147,9 @@ std::expected<void, std::string> projectCoverage(CoverageGrid& grid, const Fligh
         for (const auto& triangle : buffer) {
             ProjectedTriangle leaf{};
             leaf.region = projected.index;
+            // FlightInterfaces puts the owning ordinal in the low bits. Clipped
+            // fan triangles preserve that word, including its distinct neighbour.
+            leaf.point = triangle.sourcePair & (engine::terrainDetail::maximumSourcePoints - 1);
             leaf.drawCount = buffer.size();
             if (project(*camera, view.viewport, triangle, leaf)) {
                 triangles.push_back(leaf);

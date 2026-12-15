@@ -152,6 +152,7 @@ void checkUnambiguousDetail(bool silhouette) {
 
 int main() {
     try {
+        derivean::application::test::checkFlightGrazing();
         derivean::application::test::checkFlightSource();
         derivean::application::test::checkFlightMapReturn();
         derivean::application::test::checkDistantSelection();

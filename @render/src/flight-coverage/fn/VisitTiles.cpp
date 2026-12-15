@@ -1,4 +1,5 @@
 #include "flight-coverage/fn/VisitTiles.hpp"
+#include "flight-coverage/fn/ClassifySupport.hpp"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -113,6 +114,7 @@ void visitTriangle(CoverageGrid& grid, const ProjectedTriangle& triangle, bool i
         },
         insert, visitor);
 }
+
 } // namespace
 
 void selectTiles(CoverageGrid& grid, std::span<const ProjectedTriangle> triangles) {
@@ -128,13 +130,14 @@ void selectTiles(CoverageGrid& grid, std::span<const ProjectedTriangle> triangle
         const auto [left, right] = std::ranges::minmax(horizontal);
         const auto [top, bottom] = std::ranges::minmax(vertical);
         const double span = std::max(right - left, bottom - top);
-        const double twiceArea = std::abs((horizontal[1] - horizontal[0]) * (vertical[2] - vertical[0]) -
-                                          (vertical[1] - vertical[0]) * (horizontal[2] - horizontal[0]));
+        const double twiceArea = projectedDoubleArea(triangle);
         // A four-pixel patch or a strip at most one pixel thick can lose a large
         // fraction to centre testing. The longest axis span bounds edge length below.
         const bool small = span <= 4;
-        if (twiceArea > 0 && (small || twiceArea <= span)) {
-            visitTriangle(grid, triangle, true, [small](CoverageTile& tile) {
+        const bool narrow = triangle.narrow;
+        if (twiceArea > 0 && (narrow || small || twiceArea <= span)) {
+            visitTriangle(grid, triangle, true, [small, narrow](CoverageTile& tile) {
+                tile.narrow |= narrow;
                 tile.small |= small;
             });
         }

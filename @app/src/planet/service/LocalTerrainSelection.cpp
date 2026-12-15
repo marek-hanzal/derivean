@@ -51,17 +51,18 @@ LocalTerrainControl::Result LocalTerrainControl::pick(const Frame& frame, const 
     }
 
     const auto outward = frame->flight ? frame->flight->outward : camera_->outwardDirection;
-    std::span<const world::SurfaceCrossing> crossings = result.matter->crossings;
-    if (frame->flight && !crossings.empty()) {
-        crossings = crossings.first(1);
+    const auto& crossings = result.matter->crossings;
+    const world::SurfaceCrossing* crossing = nullptr;
+    if (frame->flight) {
+        // The composite has accepted this native wall. Anchor the physical reading at the
+        // same first interface as the screen query, even if a grazing wall precedes it.
+        if (!crossings.empty() && crossings.front().distanceMeters <= ray.maximumDistanceMeters) {
+            crossing = &crossings.front();
+        }
+    } else {
+        const auto corner = engine::voxelGrid::voxelCornerMeters(hit.contact->voxel);
+        crossing = findLocalTerrainCrossing(crossings, corner, ray.maximumDistanceMeters);
     }
-    // A visible displaced flight wall can sit in the cell after the real entry. The composite
-    // comparison has already excluded a second boundary between the entry and this contact.
-    const auto corner = engine::voxelGrid::voxelCornerMeters(hit.contact->voxel);
-    const auto* crossing =
-        frame->flight && !crossings.empty() && crossings.front().distanceMeters <= hit.contact->distanceMeters
-            ? &crossings.front()
-            : findLocalTerrainCrossing(crossings, corner, ray.maximumDistanceMeters);
     auto reading = inspectVoxel(planetSource(*frame->snapshot), ray, *hit.contact, outward, crossing);
     if (!reading) {
         return std::unexpected(reading.error());
