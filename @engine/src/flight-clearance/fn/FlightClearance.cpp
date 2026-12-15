@@ -43,8 +43,17 @@ CollisionStatus checkClearance(const planetRun::Snapshot& snapshot, const voxelS
         }
     }
     // Use the existing discovery margin for local float coordinates and the Jolt mesh codec.
-    const auto reading =
-        native->collision->castSphere(start, end, radius + 1. / 1024, voxelCollision::CollisionSurface::matterBoundary);
-    return reading.status == CollisionStatus::invalid ? CollisionStatus::unavailable : reading.status;
+    const auto sweep = [&](world::Vector3Double from) {
+        return native->collision
+            ->castSphere(from, end, radius + 1. / 1024, voxelCollision::CollisionSurface::matterBoundary)
+            .status;
+    };
+    const auto status = sweep(start);
+    // Jolt checks initial overlap but can treat a short approach to a voxel edge as parallel.
+    // Close the other end explicitly. See the 5 mm reproduction and bound in voxel-collision.md.
+    if (status == CollisionStatus::clear && start != end) {
+        return sweep(end);
+    }
+    return status == CollisionStatus::invalid ? CollisionStatus::unavailable : status;
 }
 } // namespace derivean::engine::flightClearance

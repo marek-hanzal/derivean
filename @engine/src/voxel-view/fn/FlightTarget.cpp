@@ -8,7 +8,6 @@
 #include "voxel-collision/service/CollisionSnapshot.hpp"
 #include "voxel-view/fn/FlightSafety.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
-#include <algorithm>
 #include <cmath>
 #include <limits>
 
@@ -68,6 +67,9 @@ std::expected<FlightTarget, std::string> findFlightTarget(const planetRun::Snaps
 
 CollisionStatus checkFlightTarget(const planetRun::Snapshot& snapshot, const terrainStream::TerrainFrame& terrain,
                                   const FlightTarget& target) {
+    if (!snapshot.sample || !snapshot.sample->matter || !snapshot.sample->matter->fields || !target.crossing.entering) {
+        return CollisionStatus::invalid;
+    }
     const auto native = flightClearance::matchingFrame(snapshot, &terrain);
     if (!native || target.revision != terrain.view.revision || camera::flightState(terrain.view) != target.flight) {
         return CollisionStatus::unavailable;
@@ -89,6 +91,7 @@ CollisionStatus checkFlightTarget(const planetRun::Snapshot& snapshot, const ter
     }
     const auto position = target.crossing.positionMeters;
     if (visible->crossings.empty() || !visible->crossings.front().entering ||
+        visible->crossings.front().point != target.crossing.point ||
         world::computeVectorLength(world::subtractVectors(visible->crossings.front().positionMeters, position)) >
             0x1p-18) {
         return CollisionStatus::hit;
