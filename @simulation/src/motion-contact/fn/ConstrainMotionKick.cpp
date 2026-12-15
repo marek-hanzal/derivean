@@ -5,6 +5,7 @@
 #include "motion-contact/fn/RepresentSection.hpp"
 #include "motion-contact/fn/SlidingImpulse.hpp"
 #include "motion-contact/fn/SlidingSurfaces.hpp"
+#include "motion-contact/fn/SpinningSection.hpp"
 #include "planet-motion-force/fn/MotionForces.hpp"
 #include <algorithm>
 #include <limits>
@@ -71,12 +72,20 @@ std::expected<void, MotionError> constrainMotionKick(const MotionStage& start, c
                 drift[side][corner] = addVectors(initial, scaleVector(change, 0.5));
             }
         }
-        projectDrift(surface, masses, drift);
+        const bool spinning = surface.turn && surface.turn->spin;
+        ContactConstraint midpoint{};
+        if (spinning) {
+            placeSpinningSection(start, surface, durationSeconds, drift, midpoint);
+        } else {
+            projectDrift(surface, masses, drift);
+        }
         const auto& extents = start.matter->fields->extents;
-        const bool coupled = representSection(surface, extents, durationSeconds, drift);
+        const bool coupled = !spinning && representSection(surface, extents, durationSeconds, drift);
         auto predicted = initialRates;
         projectDrift(surface, masses, predicted);
-        representSection(surface, extents, durationSeconds * 0.5, predicted);
+        if (!spinning) {
+            representSection(surface, extents, durationSeconds * 0.5, predicted);
+        }
         preserveOpeningVolume(surface, extents, initialRates, predicted);
         const auto freeVelocities = velocities;
         for (unsigned iteration = 0;; ++iteration) {
@@ -84,15 +93,34 @@ std::expected<void, MotionError> constrainMotionKick(const MotionStage& start, c
                 return std::unexpected(MotionError{"sliding contact cancelled"});
             }
             velocities = freeVelocities;
-            const auto impulse =
-                slidingImpulse(surface, start.matter->fields->extents, masses, durationSeconds, drift, velocities);
+            const auto impulse = slidingImpulse(surface, start.matter->fields->extents, masses, durationSeconds, drift,
+                                                velocities, spinning ? &midpoint : nullptr);
             if (!impulse) {
                 return std::unexpected(impulse.error());
             }
             if (!*impulse) {
+                if (spinning) {
+                    return std::unexpected(MotionError{.reason = "rotating support not representable",
+                                                       .point = surface.owners.front(),
+                                                       .shorterStepMayHelp = true});
+                }
                 break;
             }
-            auto projected = projectSlidingDrift(surface, masses, initialRates, freeVelocities, velocities, predicted);
+            std::optional<ContactConstraint> projected;
+            auto nextMidpoint = midpoint;
+            if (spinning) {
+                projected = initialRates;
+                for (std::size_t side = 0; side < 2; ++side) {
+                    for (std::size_t corner = 0; corner < 4; ++corner) {
+                        (*projected)[side][corner] =
+                            scaleVector(addVectors(velocities[side][corner], initialRates[side][corner]), 0.5);
+                    }
+                }
+                placeSpinningSection(start, surface, durationSeconds, *projected, nextMidpoint);
+                preserveSectionWork(surface, extents, durationSeconds, initialRates, velocities, *projected);
+            } else {
+                projected = projectSlidingDrift(surface, masses, initialRates, freeVelocities, velocities, predicted);
+            }
             if (!projected || iteration == 16) {
                 return std::unexpected(MotionError{.reason = "sliding motion projection did not converge",
                                                    .point = surface.owners.front(),
@@ -102,9 +130,15 @@ std::expected<void, MotionError> constrainMotionKick(const MotionStage& start, c
                 representSection(surface, extents, durationSeconds, *projected);
                 preserveSectionWork(surface, extents, durationSeconds, initialRates, velocities, *projected);
             }
-            if (!converged(drift, *projected)) {
+            if (!converged(drift, *projected) || (spinning && !converged(midpoint, nextMidpoint))) {
+                midpoint = nextMidpoint;
                 drift = *projected;
                 continue;
+            }
+            if (spinning && !clearSpinningPath(start, surface, durationSeconds, drift, midpoint)) {
+                return std::unexpected(MotionError{.reason = "rotating support crossed between samples",
+                                                   .point = surface.owners.front(),
+                                                   .shorterStepMayHelp = true});
             }
             for (std::size_t side = 0; side < 2; ++side) {
                 const auto owner = surface.owners[side];
