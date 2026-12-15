@@ -8,8 +8,6 @@
 namespace derivean::engine::camera {
 namespace {
 constexpr double quarterTurn = std::numbers::pi / 2;
-// At 2^30 m a binary64 spacing is 2^-22 m, below 1/256 pixel one voxel away at 2160 rows.
-constexpr double maximumCoordinateMeters = 0x1p30;
 constexpr double basisTolerance = 64 * std::numeric_limits<double>::epsilon();
 
 bool validMotion(const FlightMotion& motion) {
@@ -59,7 +57,8 @@ void followArc(FlightState& state, world::Vector3Double tangent, double angleRad
 } // namespace
 
 bool validFlight(const FlightState& state) {
-    return world::computeVectorLengthSquared(state.eyeMeters) <= maximumCoordinateMeters * maximumCoordinateMeters &&
+    return world::computeVectorLengthSquared(state.eyeMeters) <=
+               maximumFlightCoordinateMeters * maximumFlightCoordinateMeters &&
            std::abs(world::computeVectorLengthSquared(state.outward) - 1) <= basisTolerance &&
            std::abs(world::computeVectorLengthSquared(state.right) - 1) <= basisTolerance &&
            std::abs(world::computeDotProduct(state.outward, state.right)) <= basisTolerance &&
@@ -125,7 +124,7 @@ std::expected<FlightState, std::string> moveFlight(const FlightState& state, wor
     const double vertical = motion.outward + motion.forward * std::sin(moved.pitchRadians);
     const double distanceMeters =
         moved.speedMetersPerSecond * motion.elapsedSeconds / std::max(1., std::hypot(horizontal, vertical));
-    if (distanceMeters > maximumCoordinateMeters) {
+    if (distanceMeters > maximumFlightCoordinateMeters) {
         return std::unexpected("A single flight motion exceeds the supported travel distance.");
     }
     if (distanceMeters == 0 || (horizontal == 0 && vertical == 0)) {
