@@ -161,13 +161,17 @@ void verifyPlanetBoundaries(const Player& player) {
             "a hidden submission released its frame when the preparation cache changed");
     player.update();
     auto& planet = player.planet;
-    player.press("play");
+    auto& play = ui::element(player.document, "play");
+    require(play.IsVisible(true) && player.document.GetContext()->GetFocusElement() == &play,
+            "The main menu opened without focus on Play");
+    player.key(SDLK_RETURN);
     require(player.document.GetContext()->Update() && !player.desktop.setupVisible() && planet.playPending() &&
                 planet.read().configuration == engine::planetRun::Configuration{} &&
                 ui::element(player.document, "launch").IsVisible(true) &&
+                ui::element(player.document, "launchTip").IsVisible(true) &&
                 !ui::element(player.document, "header").IsVisible(true) &&
                 !ui::element(player.document, "timeline").IsVisible(true),
-            "Play did not start the default planet with only the creation message");
+            "Enter did not start the default planet with its flight tip");
     // A replacement command can arrive before the first sample is submitted.
     engine::planetRun::Configuration replacement;
     replacement.surfaceRefinements = 0;

@@ -51,7 +51,7 @@ class DiagnosticHud final : public Rml::EventListener {
     void finishFrameSubmission(bool wasSubmitted) noexcept;
     [[nodiscard]] bool windowFramePresented(const PlanetFrame& frame);
     void pollQuitAfterSave();
-    [[nodiscard]] bool expireFlightFeedback();
+    [[nodiscard]] bool expireFlightFeedback(std::uint64_t nowMilliseconds = SDL_GetTicks());
     [[nodiscard]] bool quitFailureNeedsPresentation() const;
     void handleEvent(const SDL_Event& event);
     void resetFlightInput() noexcept;

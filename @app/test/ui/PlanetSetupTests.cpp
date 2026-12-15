@@ -1,13 +1,37 @@
 #include "ui/PlanetSetupTests.hpp"
+#include "flight/CheckFlightDesktop.hpp"
 #include "terrain-stream/WaitUntil.hpp"
 #include "ui/Player.hpp"
 #include "ui/planet/fn/PlanetForm.hpp"
 #include <cmath>
 #include <format>
 #include <limits>
+#include <numbers>
 
 namespace derivean::application::test {
 namespace {
+void checkFlightRefusal(const Player& player) {
+    player.refocus();
+    player.planet.moveFlight({.lookUpRadians = std::numbers::pi}).value();
+    engine::test::waitUntil("The sky view did not settle", [&] {
+        return player.update().localTerrain->phase == LocalTerrainPhase::ready;
+    });
+    const auto area = player.desktop.planetViewport();
+    auto& feedback = ui::element(player.document, "feedback");
+    shift(player, true);
+    for (unsigned attempt = 0; attempt < 2; ++attempt) {
+        player.click(area.w / 2.f, area.h / 2.f);
+        player.update();
+        require(!player.planet.surfaceFlight() && feedback.IsVisible(true) &&
+                    feedback.GetInnerRML().contains("misses the planet"),
+                "A Shift + click into the sky lost its refusal");
+        require(player.desktop.expireFlightFeedback(SDL_GetTicks() + 3501), "Flight refusal had no deadline");
+        player.update();
+        require(!feedback.IsVisible(true), "A redraw brought back the expired refusal");
+    }
+    shift(player, false);
+}
+
 void checkGlobeFlight(const Player& player) {
     auto& planet = player.planet;
     const auto visible = [&](const char* identifier) {
@@ -38,18 +62,21 @@ void checkGlobeFlight(const Player& player) {
                 area.h == 1800 && visible("crosshair"),
             "Fly missed the center, changed the physical sample or cropped the drawable");
     for (const auto* control : {"header", "navigation", "timeline", "localTerrainStatus", "feedback", "details",
-                                "setup", "launch", "guide", "mapOverlay"}) {
+                                "setup", "launch", "launchTip", "guide", "mapOverlay"}) {
         require(!visible(control), std::format("{} remained visible during flight", control));
     }
     player.key(SDLK_I);
     const auto panel = player.submit();
-    require(panel->inspectorVisible && visible("details") && panel->viewport.w < area.w,
-            "The inspector did not reserve its column");
+    require(panel->inspectorVisible && visible("details") && panel->viewport.w < area.w &&
+                ui::element(player.document, "localTerrain").GetInnerRML() == "Back to globe [V]" &&
+                ui::element(player.document, "localTerrainStatus").GetInnerRML().contains("Esc to close panel"),
+            "The inspector did not reserve its column or explain how to return");
     player.key(SDLK_ESCAPE);
     const auto resumed = player.submit();
     require(!resumed->inspectorVisible && resumed->localTerrain &&
                 resumed->localTerrain->flight == flight->localTerrain->flight && !visible("header"),
             "Escape did not restore the full flight view");
+    checkFlightRefusal(player);
     player.key(SDLK_ESCAPE);
     const auto& restored = player.update();
     require(planet.inspectorVisible() && restored.inspectorVisible && restored.projection &&
