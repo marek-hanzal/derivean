@@ -102,12 +102,12 @@ std::pair<world::Vector3Double, double> flightAxes(const FlightState& turned, co
     if (vertical != turned.outward) {
         // Resolve once at the turned start. The collision sweep follows the same constant-climb arc.
         const auto [forward, right] = sightAxes(turned, vertical);
-        const auto travel =
+        const auto viewTravel =
             world::addVectors(world::scaleVector(forward, motion.forward), world::scaleVector(right, motion.right));
+        const auto travel = world::addVectors(viewTravel, world::scaleVector(vertical, motion.outward));
         // Keep the tangent orthogonal even when the requested view direction is almost radial.
         const auto across = world::computeCrossProduct(turned.outward, travel);
-        return {world::computeCrossProduct(across, turned.outward),
-                motion.outward + world::computeDotProduct(travel, turned.outward)};
+        return {world::computeCrossProduct(across, turned.outward), world::computeDotProduct(travel, turned.outward)};
     }
     const auto tangent =
         world::addVectors(world::scaleVector(heading(turned), motion.forward * horizontalFraction(turned.pitchRadians)),
