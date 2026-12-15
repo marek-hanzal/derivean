@@ -42,6 +42,7 @@ std::expected<render::VoxelLighting, std::string> flightLighting(const LocalTerr
     result.distanceMeters = sample->light.distanceMeters;
     result.irradianceWattsPerSquareMeter = frame.daylight ? sample->light.irradianceWattsPerSquareMeter : 0;
     result.reflectionExposure = render::stellarReflectionExposure;
+    result.emissionOnly = !frame.daylight;
     return result;
 }
 } // namespace
@@ -221,8 +222,9 @@ void LocalTerrainControl::publish(const Snapshot& snapshot, std::string projecti
     frame->terrain = terrain;
     frame->projection = projection;
     if (flight || projection) {
-        const auto lighting =
-            flight ? flightLighting(*frame, frame_) : localTerrainLighting(*boundary, *projection, daylight_);
+        const auto lighting = flight ? flightLighting(*frame, frame_)
+                                     : localTerrainLighting(*boundary, *projection, daylight_,
+                                                            covered ? completeAppearance_.terrain.get() : nullptr);
         if (!lighting) {
             frame->phase = LocalTerrainPhase::failed;
             projectionError = lighting.error();

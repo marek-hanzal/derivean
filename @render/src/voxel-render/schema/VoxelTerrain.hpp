@@ -1,5 +1,6 @@
 #pragma once
-#include "voxel-grid/schema/VoxelIndex.hpp"
+#include "terrain-light/schema/LightSurface.hpp"
+#include "voxel-grid/schema/VoxelBox.hpp"
 #include "voxel-render/constant/VoxelTextureLayout.hpp"
 #include "voxel-render/schema/VoxelFaceInstance.hpp"
 #include <cstddef>
@@ -16,6 +17,9 @@ struct VoxelTerrain {
     std::vector<std::uint32_t> pageFaces;
 
     std::uint32_t materialTextureWidth = VoxelTextureWidth;
+
+    engine::voxelGrid::VoxelBox receiverBounds;
+    std::vector<LightSurface> lightSurfaces;
 
     bool operator==(const VoxelTerrain&) const = default;
 };

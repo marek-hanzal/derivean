@@ -1,12 +1,11 @@
 #include "GpuContractTests.hpp"
 #include "flight-coverage/schema/FlightCoveragePlan.hpp"
-#include "flight-terrain/FlightControls.hpp"
+#include "flight-terrain/FlightImages.hpp"
 #include "flight-terrain/FlightSubpixel.hpp"
 #include "surface-height/fn/SurfaceHeight.hpp"
 #include "voxel-collision/service/AcquireJoltLibrary.hpp"
 #include "voxel-collision/service/CollisionSnapshot.hpp"
 #include "voxel-render/fn/ClipFlightRegion.hpp"
-#include "voxel-render/fn/DrawFlightVoxels.hpp"
 #include "voxel-stream/schema/Frame.hpp"
 #include <cstdio>
 
@@ -40,8 +39,9 @@ streaming::Frame nativeFrame(const Coverage& coverage) {
 bool crossesEdge(const FlightView& view, const Coverage& coverage, unsigned column, unsigned row, int samples) {
     int hits = 0, front = 0;
     for (int sample = 0; sample < 16; ++sample) {
-        const auto ray = checked(engine::camera::cameraRay(view, (column + (sample % 4 + 0.5) / 4) / drawable.widthPixels,
-                                                          (row + (sample / 4 + 0.5) / 4) / drawable.heightPixels));
+        const auto ray =
+            checked(engine::camera::cameraRay(view, (column + (sample % 4 + 0.5) / 4) / drawable.widthPixels,
+                                              (row + (sample / 4 + 0.5) / 4) / drawable.heightPixels));
         const auto reading = checked(world::readSurfaceRay(coverage.source.matter, ray.originMeters, ray.direction));
         if (!reading.crossings.empty()) {
             ++hits;
@@ -69,11 +69,10 @@ void nativeSeam(GraphicsDevice& graphics) {
     const auto samples = readCoverage(graphics, view);
     const auto combined = renderImage(graphics, view, *detailed);
     const auto depths = nativeDepths(graphics, view);
-    const auto nativeOnly =
-        readGpuImage(graphics, coarse->w, coarse->h, {0, 0, 0, 1}, [&](auto* commands, auto* target) {
-            return render::drawFlightVoxels(graphics, commands, target, coarse->w, coarse->h, view, detailed->native,
-                                            light);
-        });
+    // Flight shares the light surfaces across all draws of a single committed frame.
+    auto reference = std::make_shared<render::VoxelTerrain>(*detailed->native);
+    reference->lightSurfaces = *detailed->lightSurfaces;
+    const auto nativeOnly = nativeImage(graphics, view, reference, light, coarse->w, coarse->h);
     int maximumDifference = 0;
     for (int row = 0; row < coarse->h; ++row) {
         for (int column = 0; column < coarse->w; ++column) {

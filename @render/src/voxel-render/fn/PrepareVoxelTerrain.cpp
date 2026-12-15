@@ -1,6 +1,7 @@
 #include "voxel-render/fn/PrepareVoxelTerrain.hpp"
 
 #include "planet-run/service/MaterialColumn.hpp"
+#include "terrain-light/fn/LightSurfaces.hpp"
 #include "thermodynamic-graph/fn/UniformThermodynamicInput.hpp"
 #include "thermodynamic-graph/schema/ThermodynamicReading.hpp"
 #include "voxel-grid/fn/ConnectedVolumePoints.hpp"
@@ -101,6 +102,13 @@ std::expected<std::shared_ptr<const VoxelTerrain>, std::string> prepareTerrain(
         }
     }
     finishAtlas(*terrain, textureSlots);
+    if (binding == VoxelBinding::appearance && !terrain->faces.empty()) {
+        auto surfaces = lightSurfaces(regions, states);
+        if (!surfaces) {
+            return std::unexpected(surfaces.error());
+        }
+        terrain->lightSurfaces = std::move(*surfaces);
+    }
     return terrain;
 }
 } // namespace
