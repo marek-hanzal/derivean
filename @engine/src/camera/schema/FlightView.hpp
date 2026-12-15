@@ -1,7 +1,9 @@
 #pragma once
+#include "camera/schema/FlightHorizon.hpp"
 #include "camera/schema/FlightViewport.hpp"
 #include "planet-run/schema/Revision.hpp"
 #include "world-vector/schema/Vector3Double.hpp"
+#include <optional>
 
 namespace derivean::engine::camera {
 // Publish with the matching geometry. Subtract originMeters in double before narrowing positions.
@@ -19,6 +21,9 @@ struct FlightView {
     FlightViewport viewport;
     double speedMetersPerSecond = 1;
     double pitchRadians = 0;
+    // Restore the exact transported heading on map return without inverting the displayed rotation.
+    std::optional<FlightHorizon> horizon{};
+    world::Vector3Double radialRight{};
 
     bool operator==(const FlightView&) const = default;
 };

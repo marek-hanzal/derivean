@@ -27,21 +27,26 @@ std::expected<FlightView, std::string> projectFlight(const FlightState& state, c
     const auto eye = state.eyeMeters;
     const auto origin = originMeters.value_or(
         world::Vector3Double{std::floor(eye.coordinateX), std::floor(eye.coordinateY), std::floor(eye.coordinateZ)});
-    const auto forward = flightForward(state);
-    const auto up = world::computeCrossProduct(state.right, forward);
+    const auto [forward, right] = flightSight(state);
+    const auto up = world::computeCrossProduct(right, forward);
     const double tangent = std::tan(0.5 * CameraState{}.verticalFieldOfViewRadians);
     constexpr double nearMeters = voxelGrid::VoxelEdgeMeters / 8;
     const double farMeters = std::max(268'435'456., 2 * world::computeVectorLength(eye));
     if (!world::finitePosition(world::subtractVectors(eye, origin)) || !std::isfinite(farMeters)) {
         return std::unexpected("Flight projection exceeds coordinate range.");
     }
-    return FlightView{revision,          eye,     origin,     forward,   state.right, up,
-                      state.outward,     tangent, nearMeters, farMeters, viewport,    state.speedMetersPerSecond,
-                      state.pitchRadians};
+    return FlightView{revision,           eye,           origin,     forward,   right,    up,
+                      state.outward,      tangent,       nearMeters, farMeters, viewport, state.speedMetersPerSecond,
+                      state.pitchRadians, state.horizon, state.right};
 }
 
 FlightState flightState(const FlightView& view) {
-    return {view.eyeMeters, view.right, view.outward, view.pitchRadians, view.speedMetersPerSecond};
+    return {view.eyeMeters,
+            view.horizon ? view.radialRight : view.right,
+            view.outward,
+            view.pitchRadians,
+            view.speedMetersPerSecond,
+            view.horizon};
 }
 
 std::optional<world::Vector3Double> clipPosition(const FlightView& view, world::Vector3Double positionMeters) {

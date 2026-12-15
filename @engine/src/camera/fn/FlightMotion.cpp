@@ -26,6 +26,46 @@ world::Vector3Double heading(const FlightState& state) {
     return world::computeCrossProduct(state.outward, state.right);
 }
 
+world::Vector3Double sightVertical(const FlightState& state) {
+    if (!state.horizon) {
+        return state.outward;
+    }
+    const auto& horizon = *state.horizon;
+    const double distance = world::computeVectorLength(world::subtractVectors(state.eyeMeters, horizon.siteMeters));
+    const double fraction = distance / horizon.rangeMeters;
+    if (fraction >= 1 || world::computeDotProduct(state.outward, horizon.normal) <= 0) {
+        return state.outward;
+    }
+    constexpr double localFraction = 1. / 16;
+    if (fraction <= localFraction) {
+        return horizon.normal;
+    }
+    const double progress = (fraction - localFraction) / (1 - localFraction);
+    const double radialWeight = progress * progress * (3 - 2 * progress);
+    return world::normalizeVector(world::addVectors(world::scaleVector(horizon.normal, 1 - radialWeight),
+                                                    world::scaleVector(state.outward, radialWeight)));
+}
+
+// Shortest rotation between the two verticals, restricted to a horizontal vector.
+world::Vector3Double sightRight(const FlightState& state, world::Vector3Double vertical) {
+    if (vertical == state.outward) {
+        return state.right;
+    }
+    const auto bisector = world::addVectors(state.outward, vertical);
+    const double projection =
+        world::computeDotProduct(state.right, vertical) / (1 + world::computeDotProduct(state.outward, vertical));
+    return world::subtractVectors(state.right, world::scaleVector(bisector, projection));
+}
+
+std::pair<world::Vector3Double, world::Vector3Double> sightAxes(const FlightState& state,
+                                                                world::Vector3Double vertical) {
+    const auto right = sightRight(state, vertical);
+    const auto horizontal = world::computeCrossProduct(vertical, right);
+    return {world::addVectors(world::scaleVector(horizontal, horizontalFraction(state.pitchRadians)),
+                              world::scaleVector(vertical, std::sin(state.pitchRadians))),
+            right};
+}
+
 void turn(FlightState& state, const FlightMotion& motion) {
     if (motion.turnRightRadians != 0) {
         const auto side = world::scaleVector(state.right, std::cos(motion.turnRightRadians));
@@ -59,6 +99,17 @@ void followArc(FlightState& state, world::Vector3Double tangent, double angleRad
 } // namespace
 
 std::pair<world::Vector3Double, double> flightAxes(const FlightState& turned, const FlightMotion& motion) {
+    const auto vertical = sightVertical(turned);
+    if (vertical != turned.outward) {
+        // Resolve once at the turned start. The collision sweep follows the same constant-climb arc.
+        const auto [forward, right] = sightAxes(turned, vertical);
+        const auto travel =
+            world::addVectors(world::scaleVector(forward, motion.forward), world::scaleVector(right, motion.right));
+        // Keep the tangent orthogonal even when the requested view direction is almost radial.
+        const auto across = world::computeCrossProduct(turned.outward, travel);
+        return {world::computeCrossProduct(across, turned.outward),
+                motion.outward + world::computeDotProduct(travel, turned.outward)};
+    }
     const auto tangent =
         world::addVectors(world::scaleVector(heading(turned), motion.forward * horizontalFraction(turned.pitchRadians)),
                           world::scaleVector(turned.right, motion.right));
@@ -74,6 +125,11 @@ std::optional<double> flightMotionScaleMeters(double commandedMeters, double inp
 }
 
 bool validFlight(const FlightState& state) {
+    if (state.horizon && !(world::finitePosition(state.horizon->siteMeters) && state.horizon->rangeMeters > 0 &&
+                           std::isfinite(state.horizon->rangeMeters) &&
+                           std::abs(world::computeVectorLengthSquared(state.horizon->normal) - 1) <= basisTolerance)) {
+        return false;
+    }
     return world::computeVectorLengthSquared(state.eyeMeters) <= maximumCoordinateMeters * maximumCoordinateMeters &&
            std::abs(world::computeVectorLengthSquared(state.outward) - 1) <= basisTolerance &&
            std::abs(world::computeVectorLengthSquared(state.right) - 1) <= basisTolerance &&
@@ -83,9 +139,12 @@ bool validFlight(const FlightState& state) {
            state.speedMetersPerSecond <= maximumFlightSpeedMetersPerSecond;
 }
 
+std::pair<world::Vector3Double, world::Vector3Double> flightSight(const FlightState& state) {
+    return sightAxes(state, sightVertical(state));
+}
+
 world::Vector3Double flightForward(const FlightState& state) {
-    return world::addVectors(world::scaleVector(heading(state), horizontalFraction(state.pitchRadians)),
-                             world::scaleVector(state.outward, std::sin(state.pitchRadians)));
+    return flightSight(state).first;
 }
 
 std::expected<FlightState, std::string> beginFlight(const voxelView::View& site,
