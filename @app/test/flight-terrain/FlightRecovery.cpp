@@ -56,7 +56,7 @@ void checkFlightRecovery(GraphicsDevice& graphics) {
         require(complete, diagnostic + " timed out");
         std::puts(diagnostic.c_str());
     };
-    planet.start({42, 0, 8, 0}).value();
+    planet.start({42, 0, 14'415'511'680'000'000, 0}).value();
     await("planet startup", [&] {
         const auto status = planet.read();
         require(status.phase != engine::planetRun::Phase::failed, status.error);

@@ -93,7 +93,7 @@ void checkFlightSubmission() {
                     capture.identity()->frameNumber == planet.presentedFrameNumber(),
                 std::format("flight draw did not present the prepared frame: {}", SDL_GetError()));
     };
-    planet.start({42, 0, 8, 0}).value();
+    planet.start({42, 0, 14'415'511'680'000'000, 0}).value();
     const auto initial = committed(planet, 0);
     const auto revision = engine::planetRun::describeRevision(*initial).revision;
     draw();

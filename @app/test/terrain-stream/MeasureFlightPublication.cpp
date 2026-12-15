@@ -89,7 +89,8 @@ void measure(LocalTerrainControl& terrain, const LocalTerrainControl::Snapshot& 
 
 void measureFlightPublication(int widthPixels, int heightPixels) {
     engine::WorkQueue workers(2);
-    const auto initial = checked(engine::planetRun::PlanetModel::initialize({42, 1, 8, 0}, 517, {}, workers));
+    const auto initial =
+        checked(engine::planetRun::PlanetModel::initialize({42, 1, 14'415'511'680'000'000, 0}, 517, {}, workers));
     const auto coverage = checked(engine::terrainDetail::buildCoverage(*engine::voxelStream::sourceFrom(initial)));
     const auto& triangle = coverage.regions.front()->triangles.front();
     const auto& vertices = triangle.cornersMeters;

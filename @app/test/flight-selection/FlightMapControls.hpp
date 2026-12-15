@@ -92,7 +92,7 @@ inline PlanetControl::Frame submit(PlanetControl& planet) {
 }
 
 inline LocalTerrainControl::Frame departure(PlanetControl& planet) {
-    planet.start({42, 0, 16, 0}).value();
+    planet.start({42, 0, 14'415'511'680'000'000, 0}).value();
     awaitStep(planet, 0);
     planet.resizeViewport(1088, 900, 1);
     submit(planet);
