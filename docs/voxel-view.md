@@ -188,10 +188,9 @@ including when the ray starts in matter. Equal stored depth there fails.
 An entry can represent only an entry, and an exit only an exit. A native
 silhouette against vacuum needs no S01 crossing.
 
-If the next boundary also lies within a diagonal of the native face,
-the cell must belong to the first physical layer. The same check applies
-when a grazing wall precedes the first S01 crossing by at least a diagonal
-along the ray. The [local contact check](../@engine/src/voxel-grid/fn/ConnectedVolumePoints.cpp)
+Whenever the ray crosses a physical surface, the cell must belong to the
+first layer. A thin sheet can start within a diagonal and end beyond it.
+The [local contact check](../@engine/src/voxel-grid/fn/ConnectedVolumePoints.cpp)
 joins positive volume contributions only across a shared face with
 positive area inside that cell. Detached pieces have no common owner.
 A projected material from another cell contributes no proof unless its
@@ -199,16 +198,19 @@ source also occupies the hit cell.
 
 The [screen pick](../@app/src/planet/fn/LocalTerrainInterface.cpp) reads
 the submitted native face's atlas slot. The connected sources must include
-the first crossing's point. For grazing incidence the submitted triangle's
-unique coplanar neighbour across an exterior edge can also establish the
-match. An ambiguous neighbour cannot. Without a match, the first S01
+the first crossing's point or the submitted triangle's unique coplanar
+neighbour across an exterior edge. An ambiguous neighbour cannot. Without a match, the first S01
 surface remains visible. When a native wall passes this check, the
 inspector anchors the physical reading at that same first S01 crossing
 even if the voxel face lies several cells ahead along the ray.
 
-An occluded native contact remains a collision measurement. It supplies
-no selection or voxel readback for the screen pick. The full physical ray
-still reports the first surface and its reading.
+An occluded native contact remains a collision measurement. If the nearest
+contact fails these tests, the [Jolt collector](../@engine/src/voxel-collision/service/CollisionSnapshot.cpp)
+checks the same segment again and accepts only visible faces. Distance,
+voxel coordinates and face order break ties identically on both passes.
+A later accepted wall supplies the pick and voxel readback. Without a
+visible face, an incomplete segment leaves the pick unavailable. The
+full physical ray still reports the first surface and its reading.
 
 On macOS, `python3 @app/test/planet/verify_flight.py` runs the production
 socket checks in isolated profiles. Add `--poles` to cross both polar

@@ -4,6 +4,7 @@
 #include "voxel-grid/fn/VoxelGrid.hpp"
 
 #include <expected>
+#include <functional>
 #include <memory>
 #include <span>
 #include <string>
@@ -23,9 +24,13 @@ class CollisionSnapshot {
 
     ~CollisionSnapshot();
 
+    // A synchronous, order-independent predicate on exact native faces. An empty filter accepts every contact.
+    using RayContactFilter = std::function<bool(const CollisionContact&)>;
+
     // Finite segments in planet coordinates. A hit refers to published geometry.
     [[nodiscard]] CollisionReading castRay(world::Vector3Double startMeters, world::Vector3Double endMeters,
-                                           CollisionSurface surface = CollisionSurface::matterBoundary) const;
+                                           CollisionSurface surface = CollisionSurface::matterBoundary,
+                                           const RayContactFilter& accepts = {}) const;
 
     // Contact distance is the distance traveled by the center, including zero for an initial contact.
     [[nodiscard]] CollisionReading castSupportSphere(world::Vector3Double startCenterMeters,

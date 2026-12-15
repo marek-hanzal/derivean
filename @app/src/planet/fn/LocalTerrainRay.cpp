@@ -111,14 +111,9 @@ bool visibleBoundary(const LocalTerrainFrame& frame, const Ray& ray, const colli
     if (depth(distance) <= second) {
         return false;
     }
-    // A majority-filled cell may advance the rear entry into a narrow gap.
-    // At grazing incidence even a legitimate step may precede its own layer by more than a diagonal.
-    const auto behind = depth(distance + diagonalMeters);
-    const bool grazing = behind >= depth(first.distanceMeters);
-    if (behind <= 0 || (behind > second && !grazing)) {
-        return true;
-    }
-    return frame.flightTerrain && ownsFlightInterface(*frame.flightTerrain, ray, contact, first, grazing);
+    // A native wall can precede a thin sheet by less than a diagonal even though
+    // the sheet's exit lies farther away. Every crossing needs the published witness.
+    return frame.flightTerrain && ownsFlightInterface(*frame.flightTerrain, ray, contact, first);
 }
 } // namespace
 
@@ -138,8 +133,9 @@ LocalTerrainRayReading readLocalTerrainRay(const LocalTerrainFrame& frame, const
     const auto from = pointAlong(ray, start);
     const auto to = frame.flight ? pointAlong(ray, end)
                                  : world::addVectors(ray.originMeters, world::scaleVector(ray.direction, end));
-    const auto cast = [&](collision::CollisionSurface surface) {
-        auto reading = frame.terrain->collision->castRay(from, to, surface);
+    const auto cast = [&](collision::CollisionSurface surface,
+                          const collision::CollisionSnapshot::RayContactFilter& accepts = {}) {
+        auto reading = frame.terrain->collision->castRay(from, to, surface, accepts);
         if (reading.contact) {
             reading.contact->distanceMeters += start;
         } else if (reading.status == collision::CollisionStatus::clear &&
@@ -154,6 +150,14 @@ LocalTerrainRayReading readLocalTerrainRay(const LocalTerrainFrame& frame, const
     if (!frame.flight || !result.collision.contact ||
         (result.matter && visibleBoundary(frame, ray, *result.collision.contact, result.matter->crossings))) {
         result.selection = result.collision;
+    } else if (result.matter) {
+        // A protruding side voxel can hide the actual wall from the raw query. Keep the
+        // original segment and let the same collector order every admissible native face.
+        result.selection =
+            cast(collision::CollisionSurface::matterBoundary, [&](collision::CollisionContact candidate) {
+                candidate.distanceMeters += start;
+                return visibleBoundary(frame, ray, candidate, result.matter->crossings);
+            });
     }
     return result;
 }

@@ -82,8 +82,7 @@ bool ownsPoint(const render::VoxelTerrain& terrain, std::uint32_t slot, std::uin
 } // namespace
 
 bool ownsFlightInterface(const render::FlightTerrain& terrain, const Ray& ray,
-                         const engine::voxelCollision::CollisionContact& contact, const world::SurfaceCrossing& first,
-                         bool grazing) {
+                         const engine::voxelCollision::CollisionContact& contact, const world::SurfaceCrossing& first) {
     if (!terrain.native) {
         return false;
     }
@@ -109,7 +108,7 @@ bool ownsFlightInterface(const render::FlightTerrain& terrain, const Ray& ray,
     if (ownsPoint(native, slot, first.point)) {
         return true;
     }
-    const auto adjacent = grazing ? adjoiningPoint(terrain, ray, first) : std::nullopt;
+    const auto adjacent = adjoiningPoint(terrain, ray, first);
     return adjacent && ownsPoint(native, slot, *adjacent);
 }
 } // namespace derivean::application
