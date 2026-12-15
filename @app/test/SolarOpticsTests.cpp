@@ -128,10 +128,12 @@ bool verifySolarOptics(render::device::GraphicsDevice&) {
             using namespace simulation::astronomy;
             using namespace simulation::math;
             constexpr double planetRadiusMeters = 6'371'000.0;
+            constexpr double perigeeLunarDistanceMeters = 362'000'000.0;
             const auto configuration = makeInitialOrbitConfiguration();
             const double modernSeconds = 4.568e9 * simulation::chronology::secondsPerJulianYear;
             auto fullSunSky = evaluatePlanetSkyAstronomy(configuration, {modernSeconds, 0.0});
             const Vector3Double sunUnit = normalizeVector(fullSunSky.earthCenteredSunPositionMeters);
+            const glm::dvec3 sunDirection{sunUnit.coordinateX, sunUnit.coordinateY, sunUnit.coordinateZ};
             // Move Moon well behind observer for clean unoccluded blazing Sun measurement.
             fullSunSky.moon.earthCenteredPositionMeters = scaleVector(sunUnit, -384'400'000.0);
             const auto fullSunLayout = render::world::buildPlanetSpaceSkyLayout(
@@ -140,7 +142,7 @@ bool verifySolarOptics(render::device::GraphicsDevice&) {
 
             // Place Moon dead-center at perigee (362,000 km) for clean total solar eclipse + PSI 2020 corona.
             auto totalitySky = fullSunSky;
-            totalitySky.moon.earthCenteredPositionMeters = scaleVector(sunUnit, 362'000'000.0);
+            totalitySky.moon.earthCenteredPositionMeters = scaleVector(sunUnit, perigeeLunarDistanceMeters);
             const auto totalityLayout = render::world::buildPlanetSpaceSkyLayout(
                 totalitySky, observeMoon(totalitySky, {}), observeSolarEclipse(totalitySky, {}, planetRadiusMeters),
                 evaluateLunarEclipse(totalitySky, planetRadiusMeters), planetRadiusMeters);
@@ -150,9 +152,16 @@ bool verifySolarOptics(render::device::GraphicsDevice&) {
 
             constexpr std::uint32_t width = 640U;
             constexpr std::uint32_t height = 360U;
-            const auto camera =
-                makeSpaceCameraLookingAt(glm::dvec3{sunUnit.coordinateX, sunUnit.coordinateY, sunUnit.coordinateZ},
-                                         32.0f * std::numbers::pi_v<float> / 180.0f);
+            const auto camera = makeSpaceCameraLookingAt(sunDirection, 32.0f * std::numbers::pi_v<float> / 180.0f);
+            const auto partialCamera =
+                makeSpaceCameraLookingAt(sunDirection, 8.0f * std::numbers::pi_v<float> / 180.0f);
+            const SpaceCameraBasis partialBasis = extractSpaceCameraBasis(partialCamera);
+            const double displaySolarRadiusRadians =
+                std::asin(std::clamp(static_cast<double>(fullSunLayout.solarDiscAndEclipseModes.x), 0.0, 1.0));
+            const auto partialFiftyLayout = buildModernPartialEclipseLayout(
+                fullSunSky, -partialBasis.rightDirection, 0.85, perigeeLunarDistanceMeters, planetRadiusMeters);
+            const auto partialNinetyLayout = buildModernPartialEclipseLayout(
+                fullSunSky, -partialBasis.rightDirection, 0.22, perigeeLunarDistanceMeters, planetRadiusMeters);
 
             const auto fullSunSurface = renderSpaceSkyImage(headless, pipeline, skyTextures, storageBuffers, camera,
                                                             fullSunLayout, width, height);
@@ -163,29 +172,47 @@ bool verifySolarOptics(render::device::GraphicsDevice&) {
             if (fullSunSurface && totalitySurface && darkSkySurface) {
                 const PixelRgbSample fullCore = sampleBoxRgb(*fullSunSurface, 320, 180, 2);
                 const PixelRgbSample fullInnerAureole = sampleBoxRgb(*fullSunSurface, 344, 180, 2); // ~2.1 deg
-                const PixelRgbSample fullWideHalo = sampleBoxRgb(*fullSunSurface, 405, 180, 4);     // ~7.5 deg
+                const int wideHaloColumn = projectHorizontalOffsetToColumn(
+                    5.5 * std::numbers::pi / 180.0, camera.verticalFieldOfViewRadians, width, height);
+                const PixelRgbSample fullWideHalo = sampleBoxRgb(*fullSunSurface, wideHaloColumn, 180, 4);
+                const int farOuterColumn = projectHorizontalOffsetToColumn(
+                    12.5 * std::numbers::pi / 180.0, camera.verticalFieldOfViewRadians, width, height);
+                const PixelRgbSample fullFarOuter = sampleBoxRgb(*fullSunSurface, farOuterColumn, 180, 4);
+                const PixelRgbSample darkSkyFarOuter = sampleBoxRgb(*darkSkySurface, farOuterColumn, 180, 4);
                 const PixelRgbSample totalityCore = sampleBoxRgb(*totalitySurface, 320, 180, 2);
-                const PixelRgbSample totalityWideHalo = sampleBoxRgb(*totalitySurface, 405, 180, 4);
-                const PixelRgbSample darkSkyWide = sampleBoxRgb(*darkSkySurface, 405, 180, 4);
+                const PixelRgbSample totalityWideHalo = sampleBoxRgb(*totalitySurface, wideHaloColumn, 180, 4);
+                const PixelRgbSample darkSkyWide = sampleBoxRgb(*darkSkySurface, wideHaloColumn, 180, 4);
                 const double totalityCoronaMean = sampleAnnulusMeanLuminance(*totalitySurface, 320, 180, 9.8, 16.0);
                 const double darkSkyCoronaMean = sampleAnnulusMeanLuminance(*darkSkySurface, 320, 180, 9.8, 16.0);
                 const double fullWideGlare = fullWideHalo.luminance - darkSkyWide.luminance;
+                const double fullFarOuterGlare = fullFarOuter.luminance - darkSkyFarOuter.luminance;
                 const double totalityWideGlare = totalityWideHalo.luminance - darkSkyWide.luminance;
                 const double coronaLift = totalityCoronaMean - darkSkyCoronaMean;
 
-                std::printf("[solar-optics-test] fullCore=%.1f inner=%.1f(R=%.1f,B=%.1f) wideGlare=+%.1f | "
-                            "totalityCore=%.1f totalityWideGlare=+%.2f coronaMean=%.1f(bg=%.1f,lift=+%.1f)\n",
+                std::printf("[solar-optics-test] fullCore=%.1f inner=%.1f(R=%.1f,B=%.1f) wideGlare=+%.1f "
+                            "far12.5deg=+%.2f | totalityCore=%.1f totalityWideGlare=+%.2f "
+                            "coronaMean=%.1f(bg=%.1f,lift=+%.1f)\n",
                             fullCore.luminance, fullInnerAureole.luminance, fullInnerAureole.red, fullInnerAureole.blue,
-                            fullWideGlare, totalityCore.luminance, totalityWideGlare, totalityCoronaMean,
-                            darkSkyCoronaMean, coronaLift);
+                            fullWideGlare, fullFarOuterGlare, totalityCore.luminance, totalityWideGlare,
+                            totalityCoronaMean, darkSkyCoronaMean, coronaLift);
+
+                const bool partialFiftyPassed = verifyPartialEclipseContinuity(
+                    headless, pipeline, skyTextures, storageBuffers, partialCamera, partialFiftyLayout,
+                    displaySolarRadiusRadians, -1.20, -0.82, -0.35, 0.55, "partial50%");
+                const bool partialNinetyPassed = verifyPartialEclipseContinuity(
+                    headless, pipeline, skyTextures, storageBuffers, partialCamera, partialNinetyLayout,
+                    displaySolarRadiusRadians, -1.12, -0.78, 0.45, 0.91, "partial90%");
 
                 passed = (fullCore.luminance > 235.0) && (fullInnerAureole.luminance > 75.0) &&
                          (fullInnerAureole.red > fullInnerAureole.blue + 15.0) && (fullWideGlare > 15.0) &&
-                         (totalityCore.luminance < 15.0) && (std::abs(totalityWideGlare) < 1.0) && (coronaLift > 25.0);
+                         (std::abs(fullFarOuterGlare) < 1.0) && (totalityCore.luminance < 15.0) &&
+                         (std::abs(totalityWideGlare) < 1.0) && (coronaLift > 25.0) && partialFiftyPassed &&
+                         partialNinetyPassed;
 
                 if (const char* captureDirectory = std::getenv("DERIVEAN_CAPTURE_OPTICS_DIR");
                     passed && captureDirectory && *captureDirectory != '\0') {
-                    captureSolarOpticsProofImages(headless, pipeline, skyTextures, storageBuffers, totalityLayout,
+                    captureSolarOpticsProofImages(headless, pipeline, skyTextures, storageBuffers, fullSunLayout,
+                                                  partialFiftyLayout, partialNinetyLayout, totalityLayout,
                                                   captureDirectory);
                 }
             }

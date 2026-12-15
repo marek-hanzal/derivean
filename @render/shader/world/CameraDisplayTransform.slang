@@ -63,3 +63,17 @@ float3 encodeLinearToSrgb(float3 linearColor) {
         1.055 * pow(max(linearColor, float3(0.0, 0.0, 0.0)), float3(1.0 / 2.4, 1.0 / 2.4, 1.0 / 2.4)) - 0.055;
     return select(linearColor <= 0.0031308, lowSegment, highSegment);
 }
+
+// Deterministic screen-space Interleaved Gradient Noise (Jiménez 2014, see docs/credits.md).
+float evaluateInterleavedGradientNoise(float2 pixelCoordinates) {
+    const float3 interleavedConstants = float3(0.06711056, 0.00583715, 52.9829189);
+    return frac(interleavedConstants.z * frac(dot(floor(pixelCoordinates), interleavedConstants.xy)));
+}
+
+// Sub-bit symmetric Interleaved Gradient Noise dithering (+/-0.5 / 255.0) before 8-bit sRGB output
+// breaks up concentric dark-sky and solar-halo banding while preserving exact 0.0 and 1.0 endpoints.
+float3 encodeLinearToDitheredSrgb(float3 linearColor, float2 pixelCoordinates) {
+    const float3 encodedSrgb = encodeLinearToSrgb(linearColor);
+    const float centeredDitherOffset = (evaluateInterleavedGradientNoise(pixelCoordinates) - 0.5) / 255.0;
+    return saturate(encodedSrgb + float3(centeredDitherOffset, centeredDitherOffset, centeredDitherOffset));
+}

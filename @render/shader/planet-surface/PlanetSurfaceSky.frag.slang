@@ -11,12 +11,15 @@ ConstantBuffer<PlanetSurfaceSkyUniforms> uniforms;
 
 [shader("fragment")]
 float4 fragmentMain(PlanetSurfaceSkyVertexOutput input) : SV_Target {
+    const float3 observerUpDirection = length(uniforms.observerPositionMeters.xyz) > 0.0 ?
+        normalize(uniforms.observerPositionMeters.xyz) : float3(0.0);
     const float sunHeightAboveHorizonRadians = evaluateSunHeightAbovePlanetLimbRadians(
         uniforms.observerPositionMeters.xyz,
         uniforms.atmosphericShellParameters.z,
         uniforms.layout.sunDirectionAndIrradianceScale.xyz);
     float3 radiance = evaluateSpaceSky(
-        input.worldRay, ddx(input.worldRay), ddy(input.worldRay), uniforms.layout, sunHeightAboveHorizonRadians);
+        input.worldRay, ddx(input.worldRay), ddy(input.worldRay), uniforms.layout,
+        sunHeightAboveHorizonRadians, observerUpDirection);
     const float atmospherePressureScale = uniforms.atmosphericShellParameters.x;
     if (atmospherePressureScale > 0.0) {
         float3 transmittance = float3(1.0);
@@ -33,5 +36,6 @@ float4 fragmentMain(PlanetSurfaceSkyVertexOutput input) : SV_Target {
             -1.0);
         radiance = radiance * transmittance + inscatter;
     }
-    return float4(encodeLinearToSrgb(applyAgxToneMapping(radiance, uniforms.worldLookAndExposure.w)), 1.0);
+    return float4(encodeLinearToDitheredSrgb(
+        applyAgxToneMapping(radiance, uniforms.worldLookAndExposure.w), input.clipPosition.xy), 1.0);
 }

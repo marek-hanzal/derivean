@@ -71,20 +71,29 @@ float3 evaluateSolarCorona(float3 ray, float3 rightRayStep, float3 downRayStep, 
         length(cross(direction, sunDirection)) > outerRadius * solarSineRadius + 0.5 * pixelAngle) return float3(0.0);
 
     float scatteredFraction = 0.0;
+    const float unoccludedLunarTransmission = 1.0 - saturate(lunarCoverage);
     // At gameplay FOV the limb gradient and lunar edge span multiple subpixel rays.
+    // Average only unoccluded subpixel rays so inner corona hidden behind the Moon never leaks across the edge,
+    // and strictly multiply by (1.0 - lunarCoverage) so distant corona never bleeds over the foreground Moon.
     if (pixelAngle > 0.10 * solarSineRadius) {
         const float3 moonDirection = layout.moonDirectionAndAngularRadius.xyz;
         const float lunarSineRadius = sin(layout.moonDirectionAndAngularRadius.w);
+        float unoccludedSampleSum = 0.0;
+        float unoccludedSampleCount = 0.0;
         for (uint sampleIndex = 0u; sampleIndex < 4u; ++sampleIndex) {
             const float horizontalOffset = (sampleIndex & 1u) == 0u ? -0.25 : 0.25;
             const float verticalOffset = sampleIndex < 2u ? -0.25 : 0.25;
             const float3 sampleRay = normalize(ray + rightRayStep * horizontalOffset + downRayStep * verticalOffset);
             if (lunarCoverage <= 0.0 || !rayHitsApparentSphere(sampleRay, moonDirection, lunarSineRadius)) {
-                scatteredFraction += 0.25 * integrateCoronalRay(sampleRay, sunDirection, solarSineRadius, optics);
+                unoccludedSampleSum += integrateCoronalRay(sampleRay, sunDirection, solarSineRadius, optics);
+                unoccludedSampleCount += 1.0;
             }
         }
+        if (unoccludedSampleCount > 0.0) {
+            scatteredFraction = unoccludedLunarTransmission * (unoccludedSampleSum / unoccludedSampleCount);
+        }
     } else {
-        scatteredFraction = (1.0 - lunarCoverage) * integrateCoronalRay(direction, sunDirection, solarSineRadius, optics);
+        scatteredFraction = unoccludedLunarTransmission * integrateCoronalRay(direction, sunDirection, solarSineRadius, optics);
     }
     // Reveal the faint Thomson-scattered PSI 2020 coronal streamers naturally as eclipse totality darkens the glare.
     const float eclipseAdaptationGain = lerp(90.0, 1.0, smoothstep(0.0, 0.14, lunarVisibleFraction));

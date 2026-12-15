@@ -5,7 +5,6 @@
 struct SolarPhotosphereSample {
     float3 radiance;
     float visibleCoverage;
-    float solarDiscCoverage;
 };
 
 bool rayHitsApparentSphere(float3 ray, float3 directionToCenter, float sineAngularRadius) {
@@ -41,7 +40,6 @@ SolarPhotosphereSample evaluateSolarPhotosphere(float3 ray, float3 rightRayStep,
     const float halfPixelAngle = 0.5 * pixelAngle;
     const float solarCoverage = 1.0 - smoothstep(solarSineRadius - halfPixelAngle,
         solarSineRadius + halfPixelAngle, solarOffset);
-    result.solarDiscCoverage = solarCoverage;
     if (layout.solarDiscAndEclipseModes.y > 0.5 || lunarCoverage >= 1.0 || solarCoverage <= 0.0) {
         return result;
     }

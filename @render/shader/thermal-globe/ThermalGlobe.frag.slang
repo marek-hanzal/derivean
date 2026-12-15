@@ -78,7 +78,8 @@ float4 fragmentMain(ThermalGlobeVertexOutput input) : SV_Target {
                     : (input.previewEmissionRadiance + float3(0.32, 0.34, 0.38) * reflectedIrradiance);
                 const float3 linearColor = applyAgxToneMapping(radiance, exposure);
                 const float graticule = max(lineWeight.x, lineWeight.y) * 0.12;
-                displayColor = encodeLinearToSrgb(lerp(linearColor, float3(0.42, 0.54, 0.68), graticule));
+                displayColor = encodeLinearToDitheredSrgb(
+                    lerp(linearColor, float3(0.42, 0.54, 0.68), graticule), input.clipPosition.xy);
             }
             if (showGrid || showEdgeOverlay) {
                 const ThermalGlobeEdgeSample edgeSample = evaluateThermalGlobeEdges(
@@ -109,7 +110,7 @@ float4 fragmentMain(ThermalGlobeVertexOutput input) : SV_Target {
     // Pure Space Sky background when no planet is active (welcome/setup screen).
     if (radius <= 0.0) {
         const float3 skyRadiance = compositeSpaceSky(input.worldRay, rightRayStep, downRayStep, pixelAngle, moon, uniforms.spaceSky);
-        return float4(encodeLinearToSrgb(applyAgxToneMapping(skyRadiance, exposure)), 1.0);
+        return float4(encodeLinearToDitheredSrgb(applyAgxToneMapping(skyRadiance, exposure), input.clipPosition.xy), 1.0);
     }
 
     const float projectedDistance = dot(-cameraPosition, ray);
@@ -143,6 +144,18 @@ float4 fragmentMain(ThermalGlobeVertexOutput input) : SV_Target {
             atmosphereTransmittance, visibleSurfaceMeters);
     }
 
+    const float3 observerUpDirection = length(cameraPosition) > 0.0 ? normalize(cameraPosition) : float3(0.0);
+    const float sunHeightAboveLimbRadians = evaluateSunHeightAbovePlanetLimbRadians(
+        cameraPosition, radius, uniforms.spaceSky.sunDirectionAndIrradianceScale.xyz);
+    const float3 sunDirection = uniforms.spaceSky.sunDirectionAndIrradianceScale.xyz;
+    float3 foregroundSolarVeil = float3(0.0);
+    if (!diagnosticMap && planetCoverage > 0.0 && uniforms.spaceSky.solarDiscAndEclipseModes.x > 0.0 &&
+        uniforms.spaceSky.sunDirectionAndIrradianceScale.w > 0.0 && dot(ray, sunDirection) > 0.96) {
+        const DisplayedSolarVisibility limbVisibility = evaluateDisplayedSolarVisibility(
+            uniforms.spaceSky, sunHeightAboveLimbRadians, observerUpDirection);
+        foregroundSolarVeil = evaluateSolarOpticalGlare(ray, 1.0, uniforms.spaceSky, limbVisibility);
+    }
+
     float3 globeColor = float3(0.0);
     uint locatedRegion = 0u;
     ThermalGlobeEdgeSample edgeSample;
@@ -163,32 +176,27 @@ float4 fragmentMain(ThermalGlobeVertexOutput input) : SV_Target {
             const float3 surfaceRadiance = regionalMap
                 ? evaluateNaturalSurfaceRadiance(sample, reflectedIrradiance)
                 : (input.previewEmissionRadiance + float3(0.32, 0.34, 0.38) * reflectedIrradiance);
-            const float3 planetRadiance = surfaceRadiance * atmosphereTransmittance + atmosphereInscatter;
+            const float3 planetRadiance =
+                surfaceRadiance * atmosphereTransmittance + atmosphereInscatter + foregroundSolarVeil;
             globeColor = applyAgxToneMapping(planetRadiance, exposure);
         }
     }
 
-    const float3 foregroundMoonColor = foregroundMoon ? applyAgxToneMapping(moon.radiance, exposure) : float3(0.0);
+    const float3 foregroundMoonColor =
+        foregroundMoon ? applyAgxToneMapping(moon.radiance + foregroundSolarVeil, exposure) : float3(0.0);
+    const float3 globeLinear = diagnosticMap ? decodeSrgbToLinear(globeColor) : globeColor;
+    const float3 foregroundLinear = foregroundMoon ? lerp(globeLinear, foregroundMoonColor, moon.coverage) : globeLinear;
     float3 shadedColor;
     if (planetCoverage >= 1.0) {
-        shadedColor = foregroundMoon ?
-            encodeLinearToSrgb(lerp(diagnosticMap ? decodeSrgbToLinear(globeColor) : globeColor, foregroundMoonColor, moon.coverage)) :
-            (diagnosticMap ? globeColor : encodeLinearToSrgb(globeColor));
+        shadedColor = (!foregroundMoon && diagnosticMap)
+            ? globeColor
+            : encodeLinearToDitheredSrgb(foregroundLinear, input.clipPosition.xy);
     } else {
-        const float sunHeightAboveLimbRadians = evaluateSunHeightAbovePlanetLimbRadians(
-            cameraPosition, radius, uniforms.spaceSky.sunDirectionAndIrradianceScale.xyz);
-        const float3 skyRadiance = compositeSpaceSky(
-            input.worldRay, rightRayStep, downRayStep, pixelAngle, moon, uniforms.spaceSky, sunHeightAboveLimbRadians);
+        const float3 skyRadiance = compositeSpaceSky(input.worldRay, rightRayStep, downRayStep, pixelAngle, moon,
+            uniforms.spaceSky, sunHeightAboveLimbRadians, observerUpDirection);
         const float3 limbRadiance = skyRadiance * atmosphereTransmittance + atmosphereInscatter;
         const float3 skyColor = applyAgxToneMapping(limbRadiance, exposure);
-        if (foregroundMoon) {
-            const float3 globeLinear = diagnosticMap ? decodeSrgbToLinear(globeColor) : globeColor;
-            const float3 planetAndMoon = lerp(globeLinear, foregroundMoonColor, moon.coverage);
-            shadedColor = encodeLinearToSrgb(lerp(skyColor, planetAndMoon, planetCoverage));
-        } else {
-            const float3 globeLinear = diagnosticMap ? decodeSrgbToLinear(globeColor) : globeColor;
-            shadedColor = encodeLinearToSrgb(lerp(skyColor, globeLinear, planetCoverage));
-        }
+        shadedColor = encodeLinearToDitheredSrgb(lerp(skyColor, foregroundLinear, planetCoverage), input.clipPosition.xy);
     }
 
     const float surfaceOverlayCoverage = foregroundMoon ? planetCoverage * (1.0 - moon.coverage) : planetCoverage;

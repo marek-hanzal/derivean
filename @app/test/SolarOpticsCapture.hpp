@@ -1,31 +1,39 @@
 #pragma once
 
+#include "SolarOpticsSampling.hpp"
+
 #include "astronomy/fn/MakeInitialOrbitConfiguration.hpp"
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "astronomy/schema/PlanetSkyAstronomyState.hpp"
+#include "camera/fn/CameraOperations.hpp"
 #include "camera/fn/OrbitalOrientationOperations.hpp"
 #include "chronology/constant/JulianTime.hpp"
-#include "desktop/fn/DrawDesktop.hpp"
-#include "desktop/schema/DesktopScene.hpp"
 #include "frame-capture/service/PresentedFrame.hpp"
 #include "lunar-eclipse/fn/EvaluateLunarEclipse.hpp"
 #include "lunar-observation/fn/ObserveMoon.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "solar-eclipse/fn/ObserveSolarEclipse.hpp"
 #include "space-sky/fn/BuildPlanetSpaceSkyLayout.hpp"
+#include "space-sky/fn/ComputeSolarLunarDisplayScale.hpp"
 #include "space-sky/service/SpaceSkyTextures.hpp"
 #include "thermal-globe/fn/DrawThermalGlobe.hpp"
 #include "thermal-globe/service/ThermalGlobeStorageBuffers.hpp"
-#include "ui/DesktopUiTestHelpers.hpp"
 
 #include <SDL3/SDL.h>
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <filesystem>
 #include <glm/geometric.hpp>
 #include <numbers>
 
 namespace derivean::application::test {
+
+struct SpaceCameraBasis {
+    glm::dvec3 rightDirection;
+    glm::dvec3 upDirection;
+    glm::dvec3 forwardDirection;
+};
 
 inline engine::camera::CameraState makeSpaceCameraLookingAt(const glm::dvec3& targetDirection,
                                                             float verticalFieldOfViewRadians) {
@@ -40,6 +48,47 @@ inline engine::camera::CameraState makeSpaceCameraLookingAt(const glm::dvec3& ta
     camera.orbitalDistanceUnits = engine::camera::defaultOrbitalDistanceUnits;
     camera.verticalFieldOfViewRadians = verticalFieldOfViewRadians;
     return camera;
+}
+
+inline SpaceCameraBasis extractSpaceCameraBasis(const engine::camera::CameraState& camera) {
+    const glm::mat4 viewMatrix = engine::camera::computeCameraViewMatrix(camera);
+    return {
+        .rightDirection = glm::normalize(glm::dvec3{viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]}),
+        .upDirection = glm::normalize(glm::dvec3{viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]}),
+        .forwardDirection = glm::normalize(glm::dvec3{-viewMatrix[0][2], -viewMatrix[1][2], -viewMatrix[2][2]}),
+    };
+}
+
+inline int projectHorizontalOffsetToColumn(double offsetRadians, float verticalFieldOfViewRadians, std::uint32_t width,
+                                           std::uint32_t height) {
+    const double aspectRatio = static_cast<double>(width) / static_cast<double>(height);
+    const double tangentHalfVertical = std::tan(0.5 * static_cast<double>(verticalFieldOfViewRadians));
+    const double normalizedX = std::tan(offsetRadians) / (aspectRatio * tangentHalfVertical);
+    return static_cast<int>(std::lround(0.5 * (normalizedX + 1.0) * static_cast<double>(width)));
+}
+
+inline render::world::SpaceSkyLayout buildModernPartialEclipseLayout(
+    const simulation::astronomy::PlanetSkyAstronomyState& baseSky, const glm::dvec3& moonOffsetAxisUnit,
+    double separationInDisplaySolarRadii, double lunarDistanceMeters, double planetRadiusMeters) {
+    using namespace simulation::astronomy;
+    using namespace simulation::math;
+    const Vector3Double sunUnit = normalizeVector(baseSky.earthCenteredSunPositionMeters);
+    const auto solarReference = observeSolarEclipse(baseSky, {}, planetRadiusMeters);
+    auto placedSky = baseSky;
+    placedSky.moon.earthCenteredPositionMeters = scaleVector(sunUnit, lunarDistanceMeters);
+    const auto lunarReference = observeMoon(placedSky, {});
+    const auto displayRadii = render::world::computeSolarLunarDisplayRadii(solarReference.solarAngularRadiusRadians,
+                                                                           lunarReference.angularRadiusRadians);
+    const double separationRadians = separationInDisplaySolarRadii * displayRadii.displaySolarAngularRadiusRadians;
+    const Vector3Double offsetAxis{moonOffsetAxisUnit.x, moonOffsetAxisUnit.y, moonOffsetAxisUnit.z};
+    const Vector3Double moonUnit = normalizeVector(addVectors(scaleVector(sunUnit, std::cos(separationRadians)),
+                                                              scaleVector(offsetAxis, std::sin(separationRadians))));
+    placedSky.moon.earthCenteredPositionMeters = scaleVector(moonUnit, lunarDistanceMeters);
+    const auto moonObservation = observeMoon(placedSky, {});
+    const auto solarObservation = observeSolarEclipse(placedSky, {}, planetRadiusMeters);
+    const auto lunarObservation = evaluateLunarEclipse(placedSky, planetRadiusMeters);
+    return render::world::buildPlanetSpaceSkyLayout(placedSky, moonObservation, solarObservation, lunarObservation,
+                                                    planetRadiusMeters);
 }
 
 inline PresentedFrame::Surface renderSpaceSkyImage(render::device::GraphicsDevice& graphics,
@@ -75,128 +124,104 @@ inline PresentedFrame::Surface renderSpaceSkyImage(render::device::GraphicsDevic
     return frame.download();
 }
 
+inline bool verifyPartialEclipseContinuity(render::device::GraphicsDevice& headless, SDL_GPUGraphicsPipeline* pipeline,
+                                           const render::world::SpaceSkyTextures& skyTextures,
+                                           render::world::ThermalGlobeStorageBuffers& storageBuffers,
+                                           const engine::camera::CameraState& camera,
+                                           const render::world::SpaceSkyLayout& partialLayout,
+                                           double displaySolarRadiusRadians, double outsideSolarRadii,
+                                           double overlapNearRimRadii, double overlapNearCrescentRadii,
+                                           double crescentRadii, const char* label) {
+    constexpr std::uint32_t width = 640U;
+    constexpr std::uint32_t height = 360U;
+    const auto surface =
+        renderSpaceSkyImage(headless, pipeline, skyTextures, storageBuffers, camera, partialLayout, width, height);
+    if (!surface) {
+        return false;
+    }
+    const int centerRow = static_cast<int>(height / 2U);
+    const auto columnAt = [&](double solarRadii) {
+        return projectHorizontalOffsetToColumn(solarRadii * displaySolarRadiusRadians,
+                                               camera.verticalFieldOfViewRadians, width, height);
+    };
+    const PixelRgbSample outsideSunOnMoon = sampleBoxRgb(*surface, columnAt(outsideSolarRadii), centerRow, 1);
+    const PixelRgbSample overlapNearRim = sampleBoxRgb(*surface, columnAt(overlapNearRimRadii), centerRow, 1);
+    const PixelRgbSample overlapNearCrescent = sampleBoxRgb(*surface, columnAt(overlapNearCrescentRadii), centerRow, 1);
+    const PixelRgbSample exposedCrescent = sampleBoxRgb(*surface, columnAt(crescentRadii), centerRow, 1);
+    std::printf("[solar-optics-test] %s moonOut=%.1f overlapRim=%.1f overlapCrescent=%.1f crescent=%.1f\n", label,
+                outsideSunOnMoon.luminance, overlapNearRim.luminance, overlapNearCrescent.luminance,
+                exposedCrescent.luminance);
+    return (overlapNearRim.luminance + 0.5 >= outsideSunOnMoon.luminance) &&
+           (overlapNearCrescent.luminance > overlapNearRim.luminance + 3.0) && (outsideSunOnMoon.luminance < 75.0) &&
+           (exposedCrescent.luminance > 200.0);
+}
+
 inline void captureSolarOpticsProofImages(render::device::GraphicsDevice& graphics, SDL_GPUGraphicsPipeline* pipeline,
                                           const render::world::SpaceSkyTextures& skyTextures,
                                           render::world::ThermalGlobeStorageBuffers& storageBuffers,
+                                          const render::world::SpaceSkyLayout& fullSunLayout,
+                                          const render::world::SpaceSkyLayout& partialFiftyLayout,
+                                          const render::world::SpaceSkyLayout& partialNinetyLayout,
                                           const render::world::SpaceSkyLayout& totalityLayout,
                                           const std::filesystem::path& outputDirectory) {
     std::filesystem::create_directories(outputDirectory);
-    constexpr double planetRadiusMeters = 6'371'000.0;
+    constexpr std::uint32_t captureWidth = 1280U;
+    constexpr std::uint32_t captureHeight = 720U;
+    const glm::dvec3 sunDirection = glm::normalize(glm::dvec3{fullSunLayout.sunDirectionAndIrradianceScale.x,
+                                                              fullSunLayout.sunDirectionAndIrradianceScale.y,
+                                                              fullSunLayout.sunDirectionAndIrradianceScale.z});
 
-    // 1. Capture 3D surface horizon looking toward the rising blazing Sun AND orbital globe + blazing Sun.
-    {
-        ui::DiagnosticHud desktop;
-        if (desktop.initialize(graphics, 1280, 720, 1.0f, false, false)) {
-            DesktopScene scene;
-            desktop.bindPlanet(scene.planet);
-            engine::planetRun::Configuration configuration{};
-            configuration.seed = 42U;
-            configuration.surfaceRefinements = 2U;
-            configuration.stepCount = 4568U;
-            configuration.targetStep = 0U;
-            configuration.mixingAmplitude = 0.05;
-            if (scene.planet.start(configuration) && waitPlanetReady(scene.planet)) {
-                const auto prepared = scene.planet.prepare();
-                if (prepared) {
-                    const glm::dvec3 sunDirection =
-                        glm::normalize(glm::dvec3((*prepared)->spaceSky.sunDirectionAndIrradianceScale));
-                    const glm::dvec3 referenceUp =
-                        std::abs(sunDirection.y) < 0.9 ? glm::dvec3{0.0, 1.0, 0.0} : glm::dvec3{1.0, 0.0, 0.0};
-                    const glm::dvec3 tangentSide = glm::normalize(glm::cross(referenceUp, sunDirection));
-
-                    // Shot 02: Orbital globe positioned beside the blazing Sun + Milky Way!
-                    const glm::dvec3 orbitalLook = glm::normalize(sunDirection * 0.96 + tangentSide * 0.28);
-                    auto orbitalView = scene.planet.view();
-                    const double orbitalAzimuth = std::atan2(-orbitalLook.z, -orbitalLook.x);
-                    const double orbitalElevation = std::asin(std::clamp(-orbitalLook.y, -1.0, 1.0));
-                    orbitalView.longitudeRadians = orbitalAzimuth;
-                    orbitalView.latitudeRadians = orbitalElevation;
-                    orbitalView.orbitalOrientation =
-                        engine::camera::orbitalOrientationFromSpherical(orbitalAzimuth, orbitalElevation);
-                    orbitalView.zoom = 0.72;
-                    orbitalView.daylight = true;
-                    if (scene.planet.applyView(orbitalView)) {
-                        PresentedFrame orbitalFrame;
-                        if (drawDesktop(graphics, desktop, &orbitalFrame, &scene) == DesktopFrameResult::Complete) {
-                            if (const auto orbitalSurface = orbitalFrame.download()) {
-                                SDL_SavePNG(orbitalSurface.get(),
-                                            (outputDirectory / "02_orbital_sun_and_planet.png").string().c_str());
-                            }
-                        }
-                    }
-
-                    // Shot 01: 3D surface near the terminator with Sun ~5.5 deg above the curved 3D voxel horizon!
-                    const glm::dvec3 siteNormal =
-                        glm::normalize(tangentSide * std::cos(0.10) + sunDirection * std::sin(0.10));
-                    if (scene.planet.enterLocalSurface(core::Vector3Double{siteNormal.x, siteNormal.y, siteNormal.z},
-                                                       true, 22.0, 0.0, 0.0)) {
-                        const auto& explorer = scene.planet.surfaceState().explorer;
-                        const double sunEast = glm::dot(sunDirection, explorer.east);
-                        const double sunNorth = -glm::dot(sunDirection, explorer.south);
-                        const double chartYaw = std::atan2(sunEast, sunNorth);
-                        const double userYaw = chartYaw - explorer.terrainChartYawOffsetRadians.value_or(0.0);
-                        if (scene.planet.setSurfaceOrientation(userYaw, -0.02)) {
-                            PresentedFrame surfaceFrame;
-                            if (drawDesktop(graphics, desktop, &surfaceFrame, &scene) == DesktopFrameResult::Complete) {
-                                if (const auto surfaceImage = surfaceFrame.download()) {
-                                    SDL_SavePNG(surfaceImage.get(),
-                                                (outputDirectory / "01_surface_blazing_sun.png").string().c_str());
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            scene.releaseRenderResources();
-        }
+    // 1. ~50% partial lunar eclipse: zero black Sun-shaped hole inside the Moon, continuous optical veil.
+    const auto eclipseCamera = makeSpaceCameraLookingAt(sunDirection, 10.0f * std::numbers::pi_v<float> / 180.0f);
+    if (const auto partialFiftySurface =
+            renderSpaceSkyImage(graphics, pipeline, skyTextures, storageBuffers, eclipseCamera, partialFiftyLayout,
+                                captureWidth, captureHeight)) {
+        SDL_SavePNG(partialFiftySurface.get(), (outputDirectory / "01_partial_eclipse_50pct.png").string().c_str());
     }
 
-    // 2. Shot 03: Modern 4.568 Gyr epoch framing BOTH the 2.8x boosted Moon and blazing Sun!
+    // 2. ~90% deep partial eclipse (diamond-ring crescent): glowing crescent, zero dark cutout hole inside Moon.
+    if (const auto partialNinetySurface =
+            renderSpaceSkyImage(graphics, pipeline, skyTextures, storageBuffers, eclipseCamera, partialNinetyLayout,
+                                captureWidth, captureHeight)) {
+        SDL_SavePNG(partialNinetySurface.get(), (outputDirectory / "02_partial_eclipse_90pct.png").string().c_str());
+    }
+
+    // 3. Sun resting at the top screen edge against deep pitch-black starfield (high galactic latitude, +0.25 yr):
+    // tighter ~10-12 deg warm halo + sub-bit IGN dithering against 8-bit concentric banding.
     {
         using namespace simulation::astronomy;
         using namespace simulation::math;
+        constexpr double planetRadiusMeters = 6'371'000.0;
         const auto orbitConfiguration = makeInitialOrbitConfiguration();
-        const double modernSeconds = 4.568e9 * simulation::chronology::secondsPerJulianYear;
-        auto sky = evaluatePlanetSkyAstronomy(orbitConfiguration, {modernSeconds, 0.0});
-        const Vector3Double sunUnit = normalizeVector(sky.earthCenteredSunPositionMeters);
-        const Vector3Double referenceUp =
-            std::abs(sunUnit.coordinateY) < 0.9 ? Vector3Double{0.0, 1.0, 0.0} : Vector3Double{1.0, 0.0, 0.0};
-        const Vector3Double sideUnit = normalizeVector(computeCrossProduct(referenceUp, sunUnit));
-        const double moonDistanceMeters = computeVectorLength(sky.moon.earthCenteredPositionMeters);
-        // Place the real 4.568 Gyr Moon at 6.5 deg angular separation (waxing crescent/gibbous lit side toward Sun!)
-        constexpr double separationRadians = 6.5 * std::numbers::pi / 180.0;
-        const Vector3Double placedMoonUnit = addVectors(scaleVector(sunUnit, std::cos(separationRadians)),
-                                                        scaleVector(sideUnit, std::sin(separationRadians)));
-        sky.moon.earthCenteredPositionMeters = scaleVector(placedMoonUnit, moonDistanceMeters);
-        // Illuminate Moon strongly from the side so craters/maria and crisp 1.5-deg disc are unmistakable.
-        const auto observer = Vector3Double{0.0, 0.0, 0.0};
-        auto moonObservation = observeMoon(sky, observer);
-        moonObservation.sunwardDirectionUnit =
-            normalizeVector(addVectors(scaleVector(sunUnit, -0.55), scaleVector(sideUnit, -0.835)));
-        const auto solarEclipse = observeSolarEclipse(sky, observer, planetRadiusMeters);
-        const auto lunarEclipse = evaluateLunarEclipse(sky, planetRadiusMeters);
-        const auto layout = render::world::buildPlanetSpaceSkyLayout(sky, moonObservation, solarEclipse, lunarEclipse,
-                                                                     planetRadiusMeters);
-        const glm::dvec3 midpointLook = glm::normalize(
-            glm::dvec3{sunUnit.coordinateX, sunUnit.coordinateY, sunUnit.coordinateZ} * 0.5 +
-            glm::dvec3{placedMoonUnit.coordinateX, placedMoonUnit.coordinateY, placedMoonUnit.coordinateZ} * 0.5);
-        const auto camera = makeSpaceCameraLookingAt(midpointLook, 22.0f * std::numbers::pi_v<float> / 180.0f);
-        if (const auto modernSurface =
-                renderSpaceSkyImage(graphics, pipeline, skyTextures, storageBuffers, camera, layout, 1280U, 720U)) {
-            SDL_SavePNG(modernSurface.get(), (outputDirectory / "03_modern_epoch_moon_and_sun.png").string().c_str());
+        const double darkFieldSeconds = (4.568e9 + 0.25) * simulation::chronology::secondsPerJulianYear;
+        auto darkFieldSky = evaluatePlanetSkyAstronomy(orbitConfiguration, {darkFieldSeconds, 0.0});
+        const Vector3Double darkSunUnit = normalizeVector(darkFieldSky.earthCenteredSunPositionMeters);
+        darkFieldSky.moon.earthCenteredPositionMeters = scaleVector(darkSunUnit, -384'400'000.0);
+        const auto darkFieldLayout = render::world::buildPlanetSpaceSkyLayout(
+            darkFieldSky, observeMoon(darkFieldSky, {}), observeSolarEclipse(darkFieldSky, {}, planetRadiusMeters),
+            evaluateLunarEclipse(darkFieldSky, planetRadiusMeters), planetRadiusMeters);
+        const glm::dvec3 darkSunDirection{darkSunUnit.coordinateX, darkSunUnit.coordinateY, darkSunUnit.coordinateZ};
+        const auto referenceCamera =
+            makeSpaceCameraLookingAt(darkSunDirection, 32.0f * std::numbers::pi_v<float> / 180.0f);
+        const SpaceCameraBasis referenceBasis = extractSpaceCameraBasis(referenceCamera);
+        constexpr double topEdgePitchRadians = 15.6 * std::numbers::pi / 180.0;
+        const glm::dvec3 topEdgeLookDirection =
+            glm::normalize(darkSunDirection * std::cos(topEdgePitchRadians) -
+                           referenceBasis.upDirection * std::sin(topEdgePitchRadians));
+        const auto topEdgeCamera =
+            makeSpaceCameraLookingAt(topEdgeLookDirection, 32.0f * std::numbers::pi_v<float> / 180.0f);
+        if (const auto topEdgeSurface =
+                renderSpaceSkyImage(graphics, pipeline, skyTextures, storageBuffers, topEdgeCamera, darkFieldLayout,
+                                    captureWidth, captureHeight)) {
+            SDL_SavePNG(topEdgeSurface.get(), (outputDirectory / "03_sun_top_edge_dithered.png").string().c_str());
         }
     }
 
-    // 3. Bonus proof: Total solar eclipse with collapsed glare + vivid PSI 2020 solar corona!
-    {
-        const glm::dvec3 sunDirection{totalityLayout.sunDirectionAndIrradianceScale.x,
-                                      totalityLayout.sunDirectionAndIrradianceScale.y,
-                                      totalityLayout.sunDirectionAndIrradianceScale.z};
-        const auto camera = makeSpaceCameraLookingAt(sunDirection, 14.0f * std::numbers::pi_v<float> / 180.0f);
-        if (const auto totalitySurface = renderSpaceSkyImage(graphics, pipeline, skyTextures, storageBuffers, camera,
-                                                             totalityLayout, 1280U, 720U)) {
-            SDL_SavePNG(totalitySurface.get(), (outputDirectory / "05_totality_corona.png").string().c_str());
-        }
+    // 4. Full totality: zero daytime glare bleed and vivid PSI 2020 solar corona around pitch-black Moon.
+    const auto totalityCamera = makeSpaceCameraLookingAt(sunDirection, 14.0f * std::numbers::pi_v<float> / 180.0f);
+    if (const auto totalitySurface = renderSpaceSkyImage(graphics, pipeline, skyTextures, storageBuffers,
+                                                         totalityCamera, totalityLayout, captureWidth, captureHeight)) {
+        SDL_SavePNG(totalitySurface.get(), (outputDirectory / "04_totality_corona.png").string().c_str());
     }
 }
 

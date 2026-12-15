@@ -89,20 +89,21 @@ MoonDiscSample evaluateMoonDisc(float3 direction, float pixelAngle, SpaceSkyLayo
 }
 
 float3 compositeSpaceSky(float3 unnormalizedRay, float3 rightRayStep, float3 downRayStep,
-    float pixelAngle, MoonDiscSample moon, SpaceSkyLayout layout, float sunHeightAboveHorizonRadians = skyPi) {
+    float pixelAngle, MoonDiscSample moon, SpaceSkyLayout layout, float sunHeightAboveHorizonRadians = skyPi,
+    float3 horizonUpDirection = float3(0.0)) {
     const float3 direction = normalize(unnormalizedRay);
     float3 background = float3(0.0016, 0.0020, 0.0028) + sampleMilkyWay(projectSkyDirectionToGalactic(direction, layout));
     background += 0.55 * evaluateSiderealStarfield(projectSkyDirectionToGalactic(unnormalizedRay, layout),
         projectSkyDirectionToGalactic(rightRayStep, layout), projectSkyDirectionToGalactic(downRayStep, layout));
-    const DisplayedSolarVisibility visibility = evaluateDisplayedSolarVisibility(layout, sunHeightAboveHorizonRadians);
+    const DisplayedSolarVisibility visibility =
+        evaluateDisplayedSolarVisibility(layout, sunHeightAboveHorizonRadians, horizonUpDirection);
     float3 photosphereRadiance = float3(0.0);
     float3 glareRadiance = float3(0.0);
     if (layout.solarDiscAndEclipseModes.x > 0.0) {
         const SolarPhotosphereSample photosphere = evaluateSolarPhotosphere(
             unnormalizedRay, rightRayStep, downRayStep, pixelAngle, moon.coverage, layout);
         photosphereRadiance = photosphere.radiance;
-        glareRadiance = evaluateSolarOpticalGlare(
-            direction, photosphere.solarDiscCoverage, moon.coverage, layout, visibility);
+        glareRadiance = evaluateSolarOpticalGlare(direction, moon.coverage, layout, visibility);
     } else {
         photosphereRadiance = (1.0 - moon.coverage) * layout.sunDirectionAndIrradianceScale.w *
             drawPreviewSun(direction, layout.sunDirectionAndIrradianceScale.xyz, pixelAngle);
@@ -113,9 +114,9 @@ float3 compositeSpaceSky(float3 unnormalizedRay, float3 rightRayStep, float3 dow
 }
 
 float3 evaluateSpaceSky(float3 unnormalizedRay, float3 rightRayStep, float3 downRayStep, SpaceSkyLayout layout,
-    float sunHeightAboveHorizonRadians = skyPi) {
+    float sunHeightAboveHorizonRadians = skyPi, float3 horizonUpDirection = float3(0.0)) {
     const float pixelAngle = max(length(rightRayStep), length(downRayStep)) / length(unnormalizedRay);
     const MoonDiscSample moon = evaluateMoonDisc(normalize(unnormalizedRay), pixelAngle, layout);
     return compositeSpaceSky(unnormalizedRay, rightRayStep, downRayStep, pixelAngle, moon, layout,
-        sunHeightAboveHorizonRadians);
+        sunHeightAboveHorizonRadians, horizonUpDirection);
 }
