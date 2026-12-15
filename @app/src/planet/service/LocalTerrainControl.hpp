@@ -20,7 +20,9 @@ class LocalTerrainControl final {
     using Result = std::expected<void, std::string>;
     using FlightBuilder = std::function<decltype(render::prepareFlightTerrain)>;
 
-    explicit LocalTerrainControl(FlightBuilder build = render::prepareFlightTerrain);
+    using CoverageBuilder = engine::terrainStream::TerrainStream::CoverageBuilder;
+
+    explicit LocalTerrainControl(FlightBuilder build = render::prepareFlightTerrain, CoverageBuilder coverage = {});
 
     [[nodiscard]] const std::optional<engine::voxelView::View>& camera() const;
     [[nodiscard]] Frame frame() const;

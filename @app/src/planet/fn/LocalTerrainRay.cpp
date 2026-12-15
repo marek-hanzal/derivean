@@ -181,12 +181,13 @@ bool coveredByPage(const LocalTerrainFrame& frame, const Ray& ray, double distan
 LocalTerrainRayReading readLocalTerrainRay(const LocalTerrainFrame& frame, const Ray& ray) {
     LocalTerrainRayReading result;
     result.matter = world::readSurfaceRay(frame.snapshot->sample->matter, ray.originMeters, ray.direction);
-    if (!frame.terrain || !frame.terrain->collision) {
+    const auto& terrain = frame.fullFlight ? frame.fullFlight->terrain : frame.terrain;
+    if (!terrain || !terrain->collision) {
         return result;
     }
     double start = 0;
     double end = ray.maximumDistanceMeters;
-    if (frame.flight && !clipSegment(*frame.terrain, ray, start, end)) {
+    if (frame.flight && !clipSegment(*terrain, ray, start, end)) {
         return result;
     }
     result.nativeMinimumDistanceMeters = start;
@@ -196,7 +197,7 @@ LocalTerrainRayReading readLocalTerrainRay(const LocalTerrainFrame& frame, const
                                  : world::addVectors(ray.originMeters, world::scaleVector(ray.direction, end));
     const auto cast = [&](collision::CollisionSurface surface,
                           const collision::CollisionSnapshot::RayContactFilter& accepts = {}) {
-        auto reading = frame.terrain->collision->castRay(from, to, surface, accepts);
+        auto reading = terrain->collision->castRay(from, to, surface, accepts);
         if (reading.contact) {
             reading.contact->distanceMeters += start;
         } else if (reading.status == collision::CollisionStatus::clear &&

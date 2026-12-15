@@ -81,6 +81,11 @@ prepared, the [map return](../@app/src/planet/service/PlanetMap.cpp)
 retains the submitted snapshot, coverage, native geometry and inspector
 together. If the planet advances during the map, the first stale image
 can still use that publication until the newer revision covers this eye.
+The stream finishes an admitted revision at the same pose across repeated
+Tab presses. A pending move or resize cannot replace the restored image
+with an unsubmitted eye or a narrower field of view. Speed belongs to the
+controls even while the screen still shows an earlier position.
+
 Inspecting the map never moves that eye. Replacing the run or restoring
 an archive discards the flight. A newer revision of the same run keeps the
 requested eye in planet XYZ. These actions have no physical inputs.
@@ -118,7 +123,9 @@ underlying matter.
 submitted eye, axes, speed, working origin, drawable rectangle and
 perspective parameters to the retained run, revision and exact sample time.
 A pending request can leave the preceding complete eye on screen. Its
-viewport follows a drawable resize. Picking uses the submitted camera.
+viewport follows a drawable resize. Desktop picks use the pixel density,
+viewport and camera of the submitted image. A pending resize or failed
+submission leaves all three unchanged for mouse input.
 The stream's native coverage and the requested pose stay separate until
 the corresponding geometry is ready.
 
@@ -181,10 +188,12 @@ query uses the completed CPU publication.
 
 In flight the first S01 crossing, the native collision face and the visible
 selection are independent results. The [shared ray query](../@app/src/planet/fn/LocalTerrainRay.cpp)
-applies the composite pass's reversed D32 comparisons. A face behind the
-first physical boundary may be displaced by at most one [voxel diagonal](voxel-grid.md#geometric-error).
-It must be strictly closer than the next boundary of opposite polarity,
-including when the ray starts in matter. Equal stored depth there fails.
+applies the composite pass's reversed D32 comparisons. The
+[voxel diagonal](voxel-grid.md#geometric-error) bounds spatial error.
+On a grazing ray a small normal offset can shift the contact by many
+cells along that ray. A visible face must be strictly closer than the
+next boundary of opposite polarity, including when the ray starts in matter.
+Equal stored depth there fails.
 An entry can represent only an entry, and an exit only an exit. A native
 silhouette against vacuum needs no S01 crossing.
 
@@ -208,9 +217,20 @@ An occluded native contact remains a collision measurement. If the nearest
 contact fails these tests, the [Jolt collector](../@engine/src/voxel-collision/service/CollisionSnapshot.cpp)
 checks the same segment again and accepts only visible faces. Distance,
 voxel coordinates and face order break ties identically on both passes.
-A later accepted wall supplies the pick and voxel readback. Without a
-visible face, an incomplete segment leaves the pick unavailable. The
-full physical ray still reports the first surface and its reading.
+A later accepted wall supplies the pick and voxel readback. A visible
+surface page in front of that wall masks its pick. Pages use the same
+source and polarity checks and win ties at the stored depth because the
+renderer draws them last. Without a visible native face, an incomplete
+segment leaves the pick unavailable. The full physical ray still reports
+the first surface and its reading.
+
+Before submission, [the renderer's budget check](../@render/src/voxel-render/fn/FitFlightTerrain.cpp)
+uses the entire drawable size, including pixels outside the viewport.
+If the voxel attachments cannot fit, the frame shows the committed S01
+exterior alone. The native marker and selection are unavailable. Raw
+collision and support readings remain available where the underlying
+snapshot has a native window. Shrinking the drawable can use the retained
+native product again.
 
 On macOS, `python3 @app/test/planet/verify_flight.py` runs the production
 socket checks in isolated profiles. Add `--poles` to cross both polar

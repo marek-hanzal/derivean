@@ -1,4 +1,5 @@
 #include "flight-coverage/fn/ProjectCoverage.hpp"
+#include "flight-coverage/fn/TileSupport.hpp"
 #include "material-geometry/fn/BoxBounds.hpp"
 #include "terrain-surface/fn/SurfacePage.hpp"
 #include "voxel-grid/fn/VoxelGrid.hpp"
@@ -58,8 +59,12 @@ bool visitNative(CoverageGrid& grid, Viewport bounds, bool probe) {
         if (probe) {
             return true;
         }
-        grid.plan.nativeExcludedTiles.push_back(candidate->first);
-        candidate = grid.tiles.erase(candidate);
+        if (!candidate->second.departed && retainUncovered(candidate->second, bounds)) {
+            ++candidate;
+        } else {
+            grid.plan.nativeExcludedTiles.push_back(candidate->first);
+            candidate = grid.tiles.erase(candidate);
+        }
     }
     return false;
 }

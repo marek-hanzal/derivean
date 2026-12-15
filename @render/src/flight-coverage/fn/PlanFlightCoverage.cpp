@@ -1,6 +1,7 @@
 #include "flight-coverage/fn/PlanFlightCoverage.hpp"
 #include "flight-coverage/fn/ClassifySupport.hpp"
 #include "flight-coverage/fn/ProjectCoverage.hpp"
+#include "flight-coverage/fn/TileSupport.hpp"
 #include "flight-coverage/fn/VisitTiles.hpp"
 #include "voxel-render/fn/FlightPass.hpp"
 #include <algorithm>
@@ -182,6 +183,18 @@ std::expected<FlightCoveragePlan, std::string> planFlightCoverage(const engine::
     }
     addDepartures(grid, previous);
     grid.visitLimit = budget.maximumTileVisits;
+    applyBudgetExclusions(grid);
+    if (!grid.tiles.empty() && (terrain.native || !terrain.pages.empty())) {
+        if (auto result = excludeNative(grid, terrain); !result) {
+            return std::unexpected(result.error());
+        }
+        if (plan.incompleteScan) {
+            plan.departedTiles.clear();
+            return plan;
+        }
+        applyBudgetExclusions(grid);
+        splitSupport(grid);
+    }
     for (const auto& region : regions) {
         if (!region.count) {
             continue;
@@ -194,17 +207,7 @@ std::expected<FlightCoveragePlan, std::string> planFlightCoverage(const engine::
         }
     }
     applyBudgetExclusions(grid);
-    if (!grid.tiles.empty()) {
-        if (auto result = excludeNative(grid, terrain); !result) {
-            return std::unexpected(result.error());
-        }
-        if (plan.incompleteScan) {
-            plan.departedTiles.clear();
-        } else {
-            applyBudgetExclusions(grid);
-            publish(grid);
-        }
-    }
+    publish(grid);
     return plan;
 } catch (const std::bad_alloc&) {
     return std::unexpected("Unable to allocate flight coverage plan");

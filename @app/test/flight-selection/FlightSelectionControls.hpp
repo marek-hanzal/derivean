@@ -13,6 +13,7 @@ LocalTerrainControl::Frame submit(LocalTerrainControl& terrain, const LocalTerra
 LocalTerrainControl::Frame submit(LocalTerrainControl& terrain, const LocalTerrainControl::Snapshot& snapshot,
                                   SDL_Rect viewport, const engine::camera::FlightState& pose);
 nlohmann::json readScreen(const LocalTerrainFrame& frame, double horizontal, double vertical);
+void checkFlightDrawable();
 void checkFlightPages();
 void checkFlightSource();
 void checkFlightGrazing();
