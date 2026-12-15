@@ -208,7 +208,7 @@ coefficient for a real mixture.
 
 ## Curvature at the gas step boundary
 
-Isolate the pre-impact gas law without gravity. Measure length in the initial leg L = 1 m.
+The pre-impact reference omits gravity and assumes equal legs L = 1 m throughout the initial pair.
 For the [ideal gas](credits.md#motion-controls) with γ = 5/3, pV = (γ−1)U and dU = −p dV
 give U/U₀ = (V/V₀)^(−2/3). Use the [pressure load and inertia](motion-law.md#pressure-and-body-forces)
 of [Dobrev et al., Eqs. 3.6–3.12 and Powell and Abel, Eq. 3.3](credits.md#planetary-motion). On a zero-sum pressure
@@ -227,7 +227,7 @@ Then 4u−6u² ≤ z = (5 log a + 4 log b)/3 ≤ 4u by x−x²/2 ≤ log(1+x) �
 Using exp(−z) ≤ 1−z+z²/2 and integrating gives a ≤ 1+2u−4u²/3+28u³/15.
 The full gap at T lies in [2.6464420, 2.6464428] × 10⁻¹⁴ m. Bisecting the two
 polynomial bounds puts first contact 6.61072 to 6.61073 fs after T. This bounds
-the isolated gas model only. Linear collision detection sees the supplied chord.
+the reference only. In storage the upper Z leg is (1 + 2⁻⁵²) m, and collision detection sees linear chords.
 
 On macOS arm64 at `6b6ccc93`, use roots T+δ and T−δ and cap substeps at each
 root's duration divided by N = 1, 2, 4 or 8. At δ = 0 the coarse run stored both
