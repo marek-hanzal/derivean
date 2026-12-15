@@ -188,12 +188,17 @@ query uses the completed CPU publication.
 
 In flight the first S01 crossing, the native collision face and the visible
 selection are independent results. The [shared ray query](../@app/src/planet/fn/LocalTerrainRay.cpp)
-applies the composite pass's reversed D32 comparisons. The
+applies the composite pass's [reversed D32 comparisons](../@app/src/planet/fn/LocalTerrainVisibility.cpp). The
 [voxel diagonal](voxel-grid.md#geometric-error) bounds spatial error.
 On a grazing ray a small normal offset can shift the contact by many
-cells along that ray. A visible face must be strictly closer than the
-next boundary of opposite polarity, including when the ray starts in matter.
-Equal stored depth there fails.
+cells along that ray. The [first plane limit](voxel-render.md) uses the
+unit outward normal of the submitted S01 triangle. From the first crossing
+at distance `d`, a normal offset of one voxel diagonal `D` lies at
+`d + D / |normal · ray|`, with no finite limit at tangency. This keeps
+a step on the opposite side of the same volume from replacing the entrance
+when the near plane clips its voxel. A visible face must be strictly closer
+than both that limit and the next boundary of opposite polarity, including
+when the ray starts in matter. Equal stored depth at either limit fails.
 An entry can represent only an entry, and an exit only an exit. A native
 silhouette against vacuum needs no S01 crossing.
 
