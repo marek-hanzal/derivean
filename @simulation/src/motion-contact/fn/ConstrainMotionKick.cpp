@@ -1,5 +1,6 @@
 #include "motion-contact/fn/ConstrainMotionKick.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
+#include "motion-contact/fn/OpeningFace.hpp"
 #include "motion-contact/fn/ProjectSlidingDrift.hpp"
 #include "motion-contact/fn/RepresentSection.hpp"
 #include "motion-contact/fn/SlidingImpulse.hpp"
@@ -76,6 +77,7 @@ std::expected<void, MotionError> constrainMotionKick(const MotionStage& start, c
         auto predicted = initialRates;
         projectDrift(surface, masses, predicted);
         representSection(surface, extents, durationSeconds * 0.5, predicted);
+        preserveOpeningVolume(surface, extents, initialRates, predicted);
         const auto freeVelocities = velocities;
         for (unsigned iteration = 0;; ++iteration) {
             if (cancellation.stop_requested()) {
