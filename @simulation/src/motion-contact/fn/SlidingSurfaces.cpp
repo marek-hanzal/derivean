@@ -68,6 +68,12 @@ std::optional<SlidingSurface> slidingSurface(const MotionStage& start, const Con
         }
     } else {
         surface.opening = openingFace(patch, surface, mesh.velocities, uncertainty);
+        if (!surface.opening) {
+            if (const auto point = openingPoint(patch, surface, mesh.velocities, uncertainty)) {
+                surface.opening = point->front();
+                surface.secondOpening = point->back();
+            }
+        }
     }
     for (const auto& row : patch.rows) {
         if ((segment || !surface.opening) && std::abs(normalRate(patch.contact, row, mesh.velocities)) > uncertainty) {
@@ -117,9 +123,12 @@ void projectDrift(const SlidingSurface& surface, std::span<const double> masses,
         return;
     }
     const auto offset = [&](std::size_t side, std::size_t corner) {
-        return surface.opening && surface.opening->side == side && surface.opening->corner == corner
-                   ? surface.opening->normalSpeedMetersPerSecond
-                   : 0.;
+        for (const auto& tip : {surface.opening, surface.secondOpening}) {
+            if (tip && tip->side == side && tip->corner == corner) {
+                return tip->normalSpeedMetersPerSecond;
+            }
+        }
+        return 0.;
     };
     const auto reference = drift.front().front();
     std::array<double, 2> sums{};
@@ -188,7 +197,7 @@ std::expected<std::vector<SlidingSurface>, MotionError> slidingSurfaces(const Mo
             unconstrained = std::move(*forces);
         }
         if (std::ranges::any_of(patch.rows, [&](const auto& row) {
-                if (surface->opening && row[surface->opening->side][surface->opening->corner] != Vector3Double{}) {
+                if (loadsOpeningCorner(*surface, row)) {
                     return false;
                 }
                 return normalRate(patch.contact, row, unconstrained->accelerationMetersPerSecondSquared) < 0;
