@@ -80,7 +80,7 @@ void checkDelayedEntry(GraphicsDevice& graphics) {
     addBox(points, {-0.5, -0.5, 8}, {0.5, 0.062, 13});
     const auto source = makeSource(points, 1, 1800);
     const auto coverage = checked(buildCoverage(source));
-    const auto frame = nativeFrame(source, {{-5, -5, 63}, {5, 2, 105}});
+    const auto frame = nativeFrame(source, {{-2, -2, 72}, {3, 2, 100}});
     const auto view = checked(engine::camera::projectFlight({{0, 3.062, 0}, {-1, 0, 0}, {0, 1, 0}, 0, 1},
                                                             source.revision, {0, 0, 1089, 725}));
     const auto detailed = prepare(coverage, &frame);
