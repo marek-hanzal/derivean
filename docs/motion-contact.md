@@ -56,8 +56,8 @@ after 53 bisections rejects the drift. The 53 levels cover one binary64
 significand of normalized time. The pair search visits the earliest half first,
 discards only intervals with a separating axis and rejects an unresolved
 ordering within one representable spacing. See [early crossings](motion-boost.md).
-At a bracketed encounter the secant gives the feature location, exact for
-relative translation. The lower time bounds an unrepresentable collision.
+[Competing roots](motion-crossing.md) determine the support within that spacing.
+For an unrepresentable sample the sweep returns the lower fraction as its time bound.
 If both adjacent binary64 times are separated, a rational grazing instant
 may still exist between them. Accept that instant only when the two feature
 locations coincide, no axis strictly separates at the instant and an axis
@@ -164,15 +164,15 @@ resolution. No corner is snapped and no pressure patch is added.
 1. Recompute the swept pair from the complete predictor. Require the same
    impact fraction, normal and position. A stationary or opening gap fails
    this check irrespective of its width.
-2. At the rational event time interpolate each corner exactly. Use each
+2. At the rational sample interpolate each corner exactly. Use each
    side's actual support to obtain the barycentric weights. Transport the
    weights back to the initial positions to get material sites `a,b`. Keep
-   the residual vector between the two supports at the secant time.
+   the residual vector between the two supports at that sample.
 3. For each site set `w(a) = Σⱼ |nⱼ| ulp(aⱼ)` in metres. Use the spacing
    above the absolute rounded coordinate, or the inward spacing at the
    largest finite value. Rounding to nearest on each side contributes
    half a spacing to the projected position. Require `|(b−a)·n|`,
-   `‖(b−a)×n‖` and the secant residual norm each to be at most
+   `‖(b−a)×n‖` and the support residual norm each to be at most
    `(w(a)+w(b))/2`. Compare as rationals at the centroid and every
    extreme point. Otherwise require a shorter drift.
 

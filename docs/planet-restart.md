@@ -75,7 +75,7 @@ The initial equality alone says nothing about a positive step. On the
 same build the restored zero-amplitude control exhausted the subdivision
 budget at the beginning of a 10 s root interval. The final trial duration
 was 5.960464477539062 × 10⁻⁷ s. The diagnostic at owner 0 reported an
-impulse or swept-volume error. With the [pressure work correction](../@simulation/src/planet-motion-stage/fn/StepResolution.cpp)
+impulse or swept-volume error. With the [pressure work correction](../@simulation/src/planet-motion-stage/fn/PressureError.cpp)
 in bc537d63 this same control completed 10 s from the restored state.
 The [mixed control](motion-archive.md) also completed 10 s. Refinement
 then split six owners and all 206 resulting tetrahedra survived an exact

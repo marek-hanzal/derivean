@@ -20,7 +20,7 @@ kinetic energy, gravity and the complete interval. Cancellation of kinetic and i
 
 ## Geometry and storage
 
-[StepResolution](../@simulation/src/planet-motion-stage/fn/StepResolution.cpp) reads the candidate corners actually stored in binary64. Write aᵢ and bᵢ
+[PressureError](../@simulation/src/planet-motion-stage/fn/PressureError.cpp) reads the candidate corners actually stored in binary64. Write aᵢ and bᵢ
 for the initial and final edges from vertex 0 to vertex i, dᵢ for the change in position of vertex i and qᵢ = dᵢ − d₀. Let T be the scalar triple
 product and σ the sign of T(a₁,a₂,a₃). Orientation is preserved by the drift check. Replacing the edge columns one at a time gives
 
@@ -41,30 +41,25 @@ coordinate xᵢₖ in m and k ranging over the three axes, the projected half sp
     Rᵢₖ = ½ |gᵢₖ| [nextafter(|xᵢₖ|, +∞) − |xᵢₖ|]
     R = Σᵢₖ Rᵢₖ.
 
-Include only coordinates with nonzero gradient component and either a stored displacement or a nonzero velocity component at one or both
-endpoints. A stationary axis contributes no rounding error to the pressure displacement. R estimates how much the displacement used in W
-can differ from its stored projection S. A turn in a single active coordinate can exceed that coordinate's half spacing while still remaining
-below the total. Use the smallest active Rᵢₖ to decide whether subdivision can expose a return stroke. This is a conservative retry test.
-There is no accuracy guarantee for motion below a spacing.
+Include only coordinates with nonzero gradient component and either a stored displacement or a nonzero endpoint velocity component.
+R estimates how much the displacement used in W can differ from its stored projection S. Motion below one spacing has no accuracy guarantee.
 
 For positive p* apply these conditions to each tetrahedron.
 
-- If W = 0 exactly, require both |D| ≤ R and |S| ≤ R. For this test alone, take the largest |gᵢₖ| at the start, predictor and end in each Rᵢₖ.
-  A common translation can round differently at each corner and change the rounded face areas. S still uses the predictor.
-  The turn estimate still applies. A resolved volume change with zero work requests a shorter step.
+- If W = 0, compare max(|D|, |S|) with R. Use the largest |gᵢₖ| across the start, predictor and end in each Rᵢₖ for this test alone.
+  S still uses the predictor. Rounding the determinant sum before division by six can give the next binary64 number above R. At that
+  adjacent value require identical velocities v at all four corners at both ends and exact agreement of every stored endpoint with the
+  rounded translation x + h v. Retry any other excess. The turn estimate still applies.
 - For W ≠ 0, reject D = 0 or a sign of W opposite to that of −D, even below one spacing. When |D| ≤ R **or** |W| ≤ p* R,
-  also require |W + p* S| ≤ η |p* D|, with η the selected relative limit. Subtracting the full rounding allowance in that regime could hide
-  nearly the entire exchange. This test is symmetric in which measurement loses resolution.
-- On a conflict with W ≠ 0, try a shorter step if the first excursion E₀ defined below exceeds the smallest active Rᵢₖ, |D| exceeds R or
-  |W| exceeds p* R. Otherwise record the first such point as a coordinate limit, with the time, W, D, p* and R.
+  also require |W + p* S| ≤ η |p* D| with relative limit η. A full rounding allowance here could hide nearly the entire exchange.
+- On a conflict with W ≠ 0, retry if |D| exceeds R, |W| exceeds p* R or the first stroke is resolvable as defined below.
+  Otherwise record the first such point as a coordinate limit, with the time, W, D, p* and R.
 
 A coordinate limit is terminal for that work discrepancy. Only a separate retryable error in impulse, position, pressure or work above tolerance
 takes precedence. Otherwise return the first coordinate limit without a retry or material flag. The original state remains intact.
 
-The generic [stage evaluator](../@simulation/src/planet-motion-stage/fn/EvaluateStage.cpp) also accepts zero pressure.
-At p* = 0 require W = 0 and zero pressures at both endpoints. A positive endpoint would give a nonzero trapezoid pressure and the relative discrepancy
-has no finite scale at p* = 0. For a pressureless element use |D − S|/V₀ together with the turn estimate. The S04 occupied-volume domains of
-[iron](iron.md) and [forsterite](forsterite.md) both have strictly positive minimum pressures.
+The [stage evaluator](../@simulation/src/planet-motion-stage/fn/EvaluateStage.cpp) allows p* = 0. Then require W = 0 and zero endpoint
+pressures. Use |D − S|/V₀ and the turn estimate. S04 [iron](iron.md) and [forsterite](forsterite.md) have positive minimum pressures.
 
 ## Turning points and quadrature
 
@@ -74,7 +69,9 @@ have opposite signs, linearly interpolating the rate gives the first triangular 
     E₀ = h |r₀|² / (2 |r₁ − r₀|)
     E  = h min(|r₀|, |r₁|)² / (2 |r₁ − r₀|).
 
-Use zero for both in the absence of a turn. A shorter trial starts at the same position, so E₀ determines whether it can expose a resolved stroke.
+Use zero for both without a turn. For E₀ > 0 consider active coordinates whose velocity changes sign from u to w. The first stroke
+is resolvable if adding h u² / [2 (u − w)] changes any such starting coordinate in binary64. When opposing monotone motions reverse the
+volume rate without an axis reversal, the stroke is resolvable if E₀ exceeds the smallest active Rᵢₖ.
 At the endpoint with smaller absolute rate, estimate both fractional volume excursion E/V and fractional pressure excursion (ρ c²/p) E/V.
 Here ρ is density in kg/m³ and c the [isentropic sound speed](motion-state.md#acoustic-restriction) in m/s. The latter follows from
 (∂p/∂ρ)ₛ = c² and dρ/ρ = −dV/V. Use only E/V at zero endpoint pressure. Include this estimate even when W vanishes.
@@ -85,12 +82,10 @@ For nonzero W and D with positive p* that pass the sign and resolution checks, t
     max(0, |W + p* S| − p* B) / |p* D|
     |p* − (p₀ + p₁)/2| / (p* f).
 
-Use B = R only when both |D| > R and |W| > p* R. Otherwise B = 0. The first indicator measures the geometric error relative to the increment
-being integrated. The second isolates disagreement with the actual kinetic work.
-The last compares the predictor with a trapezoid in volume along the isentrope. For smooth pressure and motion their pressure difference is O(h²).
+Use B = R only when both |D| > R and |W| > p* R. Otherwise B = 0. The first two indicators measure geometric and kinetic work error.
+The third compares the predictor with a trapezoid in volume along the isentrope. Their difference is O(h²) for smooth pressure and motion.
 Use f = min(1, hω), where ω = √20 c₀ H is the [local acoustic frequency bound](motion-law.md#duration-and-error) in s⁻¹, and f = 1 if ω vanishes.
-This allocates the quadrature tolerance linearly over one inverse frequency. At fixed ω the sum of the allowed fractional discrepancies over that
-duration is at most the selected tolerance.
+At fixed ω this caps the sum of allowed fractional discrepancies over one inverse frequency at the selected tolerance.
 
 Take the maximum with the turn and existing impulse and position estimates. The default local limit is 10⁻³. These are numerical indicators.
 Multiple turns between equal-sign endpoint rates, abrupt changes of phase and relative errors in a nearly cancelling sum over many accepted intervals
@@ -151,9 +146,8 @@ p* = 148.36023 GPa and W = +1.31527 × 10¹¹ J. No smaller interval is requeste
 
 ## Controls for rounded translations and small turns
 
-These [pressure work checks](../@simulation/test/motion-reference-layers/PressureWork.cpp) isolate the error estimate with prescribed
-accelerations, using the same liquid simplex and pressure loads. They bypass the stability selection. A one-second trial serves as an arithmetic
-control only. Starting at `867dea71` and repeating at `2484e620` on macOS arm64 gave the following results.
+The [checks](../@simulation/test/motion-reference-layers/PressureWork.cpp) prescribe accelerations on the liquid simplex, bypassing stability
+selection. The 1 s trial isolates arithmetic. Repeat at `867dea71` and `2484e620` on macOS arm64.
 
 - Translate all corners at (0.3, 0, 0) m/s with zero net acceleration for 1 s. The work is exactly zero. The first two stored X displacements differ
   by 2⁻⁵⁴ m. D = S = +9.25186 × 10⁻¹⁸ m³ and R = 6.01371 × 10⁻¹⁷ m³. The original coordinate failure becomes a zero error estimate. The test
@@ -164,10 +158,9 @@ control only. Starting at `867dea71` and repeating at `2484e620` on macOS arm64 
   remain fixed. The original estimate remained infinite through 24 halvings. The new estimate returns the coordinate limit at 10⁻⁶ s immediately.
 - Start that vertex at rest and add an identical simplex based at (−64,−64,−64) m. Set the second simplex's final X acceleration at vertex 1 to
   10¹⁰ m/s², keeping the predicted acceleration zero. Its impulse discrepancy 0.01224745 now requests a retry at the default tolerance.
-  At a tolerance equal to the discrepancy the first coordinate limit was terminal at `2484e620`. At `29cda0a7` the X acceleration independently
-  triggers the [pressure increment check](../@simulation/src/planet-motion-stage/fn/PressureChange.cpp). Rotate it to Y to keep the impulse
-  magnitude while eliminating its volume projection. This restores the coordinate limit. A separate 1 J work conflict on the second simplex
-  takes priority over that limit.
+  At equal tolerance `2484e620` reports the coordinate limit. At `29cda0a7` the X acceleration independently triggers the
+  [pressure increment check](../@simulation/src/planet-motion-stage/fn/PressureChange.cpp). Rotate it to Y to keep the impulse magnitude
+  with zero volume projection. The coordinate limit returns. A 1 J work conflict on the second simplex takes precedence.
 - Set only the midpoint pressure to zero. The original estimator returned zero for W = 0 with positive endpoint pressures. The new one requests
   subdivision. With all three pressures zero and X velocities −0.02 and +0.02 m/s at vertex 1 over 1 s, E/V = 0.005 from the two equal triangles.
   The measured value agrees within 512 binary64 epsilons relative.
@@ -191,14 +184,21 @@ Repeat the following cases at `0d685d99` and `fb3a8044` on macOS arm64. The firs
   active projection 9.70128 × 10⁻¹² m³. The terminal failure becomes a retry. The half interval moves the corner by two spacings and
   resolves W = +1.13519 J for vertex 1 or −1.13519 J for vertex 0.
 
-Repeat the turn and gas controls at `184ea7ea` and `1a5ebc42` on macOS arm64 with these inputs.
+At `184ea7ea` and `1a5ebc42` vary the turn and gas controls.
 
 - Use −0.00036 m/s and +615 m/s². At 10⁻⁶ s the endpoint rounds in place. E = 8.81098 × 10⁻¹² m³ lies below the active half spacing
   9.70128 × 10⁻¹² m³ while E₀ = 1.75610 × 10⁻¹¹ m³ exceeds it. The original terminal error becomes a retry. The half interval moves
   the corner one spacing with W = +0.468291 J for vertex 1 or −0.468291 J for vertex 0.
 - Use s = 1 + 5 × 2⁻⁵² and r = −1 − 2 × 2⁻⁵² in m. The rounded predictor gave R = 4.440892098500632 × 10⁻¹⁶ m³, just below
-  |D| = 4.440892098500634 × 10⁻¹⁶ m³. Including endpoint areas gives R = |D|. The 1 s trial passes with W = 0 and
-  total energy residual −2.61 × 10⁻²⁷ J.
+  |D| = 4.440892098500634 × 10⁻¹⁶ m³. Including endpoint areas gives R = |D|. The 1 s trial passes with W = 0 and residual −2.61 × 10⁻²⁷ J.
+
+Two further controls reproduce failures at `69a0230e` on macOS arm64.
+
+- Set s = 1.25 + 7 × 2⁻⁵² and r = −1.25 in m. D = 6.938893903907239 × 10⁻¹⁶ m³ is adjacent to R = S = 6.938893903907238 × 10⁻¹⁶ m³.
+  Verifying the translation admits 1 s with W = 0 and residual −2.60 × 10⁻²⁷ J. Moving vertex 1's X velocity one spacing toward −∞ at
+  both ends, keeping W = 0 and the same coordinates, still requests a retry.
+- Repeat the −10⁻¹⁶ m/s turn at (10⁶,0,0) m. Set vertex 0 Y speed to 10⁻¹⁸ m/s. Its 10⁻²⁴ m displacement formerly induced 27 halvings
+  in the isolated estimate, exceeding the 24 retry budget. The X turn reaches just −5 × 10⁻³¹ m. The coordinate limit now returns at 10⁻⁶ s.
 
 ### Short planetary intervals at `fb3a8044`
 
