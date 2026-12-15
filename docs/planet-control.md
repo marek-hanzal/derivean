@@ -411,11 +411,11 @@ the centered view with offset `[0,0]`.
 
 The desktop [Play action](architecture.md#desktop-lifecycle) enters flight
 automatically on the default planet. While Play is preparing the first view,
-`game_set_local_view` rejects changes even if the first snapshot is available.
-Restore a minimized game window to let it prepare that view. Starting a planet
-over the socket leaves the globe available for selection. Use `game_set_view` to
-select a site on the globe or cut. Call `game_set_local_view` with exactly one
-action.
+both `game_set_view` and `game_set_local_view` reject changes even if the first
+snapshot is available. Restore a minimized game window to let it prepare that
+view. Starting a planet over the socket leaves the globe available for selection.
+Use `game_set_view` to select a site on the globe or cut. Call
+`game_set_local_view` with exactly one action.
 
 | Argument | Action |
 | --- | --- |
@@ -449,11 +449,13 @@ Open the inspector with **I** to release the pointer and click a drawable
 pixel for inspection. Closing the panel resumes mouse look immediately.
 
 **Tab** opens the [observer map](observer-map.md). Select a visible surface
-on the globe and choose **Fly here** to confirm that map ray. **Tab** or
-**Esc** without confirmation resumes the previous view. Returning to flight
-closes the flight inspector. The map keeps its own selection and inspector.
-A section or a
-selection below the surface cannot provide a destination. A queued cut or
+on the globe and choose **Fly here** to confirm that map ray. From orthographic
+terrain this starts a player flight at 12 m/s with the local horizon where
+available. An existing flight keeps its speed and horizon preference.
+**Tab** or **Esc** without confirmation resumes the previous view. Returning to
+flight closes the flight inspector. The map keeps its own selection and inspector.
+A section or a selection below the surface cannot provide a destination.
+A queued cut or
 new pick revokes the previous marker immediately. Close the guide before
 requesting a destination from either input path. If the viewport or display
 scale changes, both commands reject the request until the new image appears.
