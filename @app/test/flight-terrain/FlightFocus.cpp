@@ -63,7 +63,7 @@ void sampleFocus(GraphicsDevice& graphics, const LocalTerrainFrame& frame, const
     const auto& view = *frame.flight;
     const auto& terrain = *frame.flightTerrain;
     const auto& viewport = view.viewport;
-    require(viewport.widthPixels == 2880 && viewport.heightPixels == 1448 && terrain.native,
+    require(viewport == engine::camera::FlightViewport{0, 0, 2880, 1800} && terrain.native,
             "missing native focus view");
     const auto width = viewport.leftPixels + viewport.widthPixels;
     const auto height = viewport.topPixels + viewport.heightPixels;
@@ -110,8 +110,8 @@ void checkFlightFocus(GraphicsDevice& graphics) {
     constexpr std::uint64_t targetStep = 5;
     planet.start({42, 1, 14'415'511'680'000'000, targetStep}).value();
     // Use the 800-volume CPU budget for initialization and all five steps (docs/planet-adaptive-checks.md).
-    const auto status = engine::test::planetChecks::settled(planet, engine::planetRun::Phase::paused,
-                                                            std::chrono::seconds{600});
+    const auto status =
+        engine::test::planetChecks::settled(planet, engine::planetRun::Phase::paused, std::chrono::seconds{600});
     const auto& snapshot = status.snapshot;
     require(snapshot->sample->time.step == targetStep && snapshot->sample->time.elapsedSeconds == 50,
             "unexpected focus boundary");
@@ -165,6 +165,8 @@ void checkFlightFocus(GraphicsDevice& graphics) {
     planet.leaveLocalTerrain();
     submit();
     // The equatorial native window lies inside a single volume at 50 s. Visit the junction on the same snapshot.
+    // Keep the original 2880 × 1448 projection for the specific rejected ray at (1580, 860).
+    planet.resizeViewport(2880, 1448, 2);
     enter(-0.28896137508587427, 2.5739479698352499);
     planet.moveFlight({.lookUpRadians = -std::numbers::pi / 2}).value();
     checkUnprovenStep(graphics, *publishedTerrain());

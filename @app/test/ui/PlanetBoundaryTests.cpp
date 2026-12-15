@@ -160,10 +160,22 @@ void verifyPlanetBoundaries(const Player& player) {
     require(player.desktop.setupVisible() && !player.planet.presented() && !hidden.expired(),
             "a hidden submission released its frame when the preparation cache changed");
     player.update();
-    player.press("coarse");
-    player.press("start");
-    player.waitFor(0);
     auto& planet = player.planet;
+    player.press("play");
+    require(player.document.GetContext()->Update() && !player.desktop.setupVisible() && planet.playPending() &&
+                planet.read().configuration == engine::planetRun::Configuration{} &&
+                ui::element(player.document, "launch").IsVisible(true) &&
+                !ui::element(player.document, "header").IsVisible(true) &&
+                !ui::element(player.document, "timeline").IsVisible(true),
+            "Play did not start the default planet with only the creation message");
+    // A replacement command can arrive before the first sample is submitted.
+    engine::planetRun::Configuration replacement;
+    replacement.surfaceRefinements = 0;
+    planet.start(replacement).value();
+    const auto& globe = player.waitFor(0);
+    require(!planet.playPending() && globe.projection && !globe.localTerrain && !globe.view.selection &&
+                globe.status.configuration == replacement && !ui::element(player.document, "launch").IsVisible(true),
+            "Play escaped into the replacement run");
     const auto previousVacuum = checkDisplayedPick(planet);
     player.key(SDLK_I);
     const auto& selected = player.update();

@@ -1,4 +1,5 @@
 #include "ui/PlanetSetupTests.hpp"
+#include "terrain-stream/WaitUntil.hpp"
 #include "ui/Player.hpp"
 #include "ui/planet/fn/PlanetForm.hpp"
 #include <cmath>
@@ -6,7 +7,62 @@
 #include <limits>
 
 namespace derivean::application::test {
+namespace {
+void checkGlobeFlight(const Player& player) {
+    auto& planet = player.planet;
+    const auto visible = [&](const char* identifier) {
+        return ui::element(player.document, identifier).IsVisible(true);
+    };
+    const auto globe = player.submit();
+    require(globe->projection && !globe->view.selection && globe->inspectorVisible && visible("enterFlight"),
+            "The globe needs a visible flight action even without a site");
+    const auto expected =
+        engine::planetView::pick(planetSource(*globe->status.snapshot), globe->view, globe->aspectRatio, 0.5, 0.5)
+            .value();
+    player.press("enterFlight");
+    require(planet.flightActive() && !planet.inspectorVisible() && !planet.presented(),
+            "Fly failed to release the old globe and inspector");
+    engine::test::waitUntil("The player's terrain did not appear", [&] {
+        planet.pumpLocalTerrain();
+        const auto terrain = planet.localTerrain();
+        require(terrain && terrain->error.empty(), terrain ? terrain->error : "missing flight terrain");
+        return terrain->phase == LocalTerrainPhase::ready;
+    });
+    const auto flight = player.submit();
+    const auto area = player.desktop.planetViewport();
+    require(flight->status.snapshot == globe->status.snapshot && flight->view.selection &&
+                flight->view.selection->positionMeters == expected.positionMeters && !flight->inspectorVisible &&
+                flight->localTerrain && flight->localTerrain->flight && !flight->localTerrain->projection &&
+                flight->localTerrain->flight->viewport == engine::camera::FlightViewport{0, 0, 2880, 1800} &&
+                SDL_RectsEqual(&area, &flight->viewport) && area.x == 0 && area.y == 0 && area.w == 2880 &&
+                area.h == 1800 && visible("crosshair"),
+            "Fly missed the center, changed the physical sample or cropped the drawable");
+    for (const auto* control : {"header", "navigation", "timeline", "localTerrainStatus", "feedback", "details",
+                                "setup", "launch", "guide", "mapOverlay"}) {
+        require(!visible(control), std::format("{} remained visible during flight", control));
+    }
+    player.key(SDLK_I);
+    const auto panel = player.submit();
+    require(panel->inspectorVisible && visible("details") && panel->viewport.w < area.w,
+            "The inspector did not reserve its column");
+    player.key(SDLK_ESCAPE);
+    const auto resumed = player.submit();
+    require(!resumed->inspectorVisible && resumed->localTerrain &&
+                resumed->localTerrain->flight == flight->localTerrain->flight && !visible("header"),
+            "Escape did not restore the full flight view");
+    player.key(SDLK_ESCAPE);
+    const auto& restored = player.update();
+    require(planet.inspectorVisible() && restored.inspectorVisible && restored.projection &&
+                restored.status.snapshot == globe->status.snapshot && restored.view.selection &&
+                restored.view.selection->positionMeters == expected.positionMeters && visible("enterFlight") &&
+                !visible("crosshair"),
+            "Leaving flight lost the globe's inspector or selected site");
+}
+} // namespace
+
 void verifyDesktopZeroAmplitude(const Player& player) {
+    player.press("customPlanet");
+    player.update();
     require(ui::field(player.document, "stepCount").GetValue() == "14415511680000000" &&
                 ui::element(player.document, "stepDuration").GetInnerRML() == "10 s per step" &&
                 ui::readForm(player.document) == engine::planetRun::Configuration{},
@@ -19,7 +75,7 @@ void verifyDesktopZeroAmplitude(const Player& player) {
     require(amplitude == 0 && !std::signbit(amplitude), "desktop committed a signed zero for mixing amplitude");
     player.key(SDLK_I);
     player.update();
-    player.planet.pick(0.5, 0.5).value();
+    checkGlobeFlight(player);
     const auto& initial = player.update();
     const auto readings = ui::element(player.document, "readings").GetInnerRML();
     require(initial.selection && initial.selection->velocityMetersPerSecond == world::Vector3Double{} &&
@@ -34,6 +90,18 @@ void verifyDesktopZeroAmplitude(const Player& player) {
 }
 
 void createDesktopPlanet(const Player& player) {
+    require(ui::element(player.document, "play").IsVisible(true) &&
+                ui::element(player.document, "loadPlanet").IsVisible(true) &&
+                !ui::element(player.document, "form").IsVisible(true),
+            "Startup exposed the setup form");
+    player.press("customPlanet");
+    player.update();
+    player.key(SDLK_ESCAPE);
+    player.update();
+    require(player.desktop.running() && ui::element(player.document, "play").IsVisible(true),
+            "Escape quit instead of returning to Play");
+    player.press("customPlanet");
+    player.update();
     player.press("coarse");
     player.edit("seed", "18446744073709551615");
     player.edit("stepCount", "18446744073709551615");
