@@ -95,10 +95,11 @@ planetRun::Snapshot seededReference(Configuration configuration) {
     const auto& matter = initial->sample->matter;
     auto instant = simulation::motion::advanceMotion(matter, matter->fields->revision, 0);
     require(instant && instant->matter == matter, "instant evaluation changed the independent S08 source");
+    checkInitialMaterial(*matter->fields, initial->material, instant->material);
     return {0,
             std::move(initial->sample),
             std::move(instant->material),
-            std::move(instant->mechanics),
+            std::move(initial->mechanics),
             std::move(initial->layerByPoint),
             reference,
             initial->version,
