@@ -18,8 +18,10 @@ Read the resulting status to find out which boundary it has reached.
   The default division of 14,415,511,680,000,000 gives exactly 10 s per
   Deep Time step. A request for five steps asks for five successive commits.
   The division, destination and internal substep count are independent.
-  The [first six samples](motion-run.md#starting-from-the-projected-s07-inventory)
-  include measured timings and motion on both 200 and 800 volumes.
+  See the [3D equilibrium measurements](motion-startproof.md#spatial-relaxation-at-fixed-composition-and-entropy)
+  for initialization on 200 and 800 owners and the [first step](motion-reference.md#first-step-and-numerical-resolution)
+  for duration limits. The [six samples at `980a9e2e`](motion-run.md#historical-projection-before-3d-relaxation)
+  predate 3D relaxation.
 - Each start gets a new identity within the controller. An empty or initializing
   run has no measurements. Keep the immutable snapshot returned by one `read()`
   for a whole frame or query. Use its sample for revision, step, mode and exact
@@ -169,6 +171,14 @@ v2 archive. Retrying without a fault reproduced the clean closing archive.
 The allocation sizes depend on the build and platform.
 
 ## Initial force evaluation
+
+The [step-zero check](../@engine/test/planet-run/CheckInitialMaterial.cpp)
+compares both S04 inversions against the same volume, energy and density
+exactly. Each pressure and temperature must reproduce the published phases.
+Allow four binary64 epsilons for reconstructing the liquid fraction,
+interpolation and rounding back to stock units. Summing phases uses the
+[S08 inventory budgets](seeded-checks.md). Gravity comes directly from S08.
+Replaying S10 still requires identical motion and material columns.
 
 On the S07/S08 inventory at `7b912916`, use a release CPU build on macOS
 arm64, seed 42, four shells, 200 volumes, amplitude 0.01 and 10 s roots.
