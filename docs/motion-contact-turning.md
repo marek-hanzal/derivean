@@ -16,35 +16,35 @@ in s⁻¹. On a closed planar patch this affine speed is common to the
 two faces. The derivative of the normal follows by differentiating
 its orthogonality to each of the two edge vectors. It is `−g`.
 
-For a flat section let `R` be the range of the six initial normal
-speeds, `σ` the summed normal reconstruction bound and `T` the estimate
-of [tangential variation](motion-contact-sliding.md#turning-about-the-slip-axis)
-between unmatched vertices. Require
+For a flat section let `R` be the range of the six initial normal speeds, `σ` the summed normal reconstruction
+bound and `T` the estimate of [tangential variation](motion-contact-sliding.md#turning-about-the-slip-axis)
+between unmatched vertices. For tetrahedron s define `Gₛ = |∇(vₛ·n)|` in s⁻¹ using the full volume gradient
+and `Vₛ = maxᵢ |vₛᵢ − vₛ,apex|` in m/s over its face corners.
+Require `R ≤ σ + B` with `B = min(T, h Σₛ Gₛ Vₛ)`.
 
-```
-B = min(T, h Σₛ |∇(vₛ·n)| maxᵢ |vₛᵢ − vₛ,apex|)
-R ≤ σ + B.
-```
-
-Here `s` indexes the two tetrahedra and `i` their face corners. This
-uses the full volume gradient. Relative to the apex a P1 trace travels
-at most `h maxᵢ |vₛᵢ − vₛ,apex|` at the initial rates. Multiplication by
-the gradient bounds the corresponding normal velocity change in m/s.
-The resulting displacement allowance above reconstruction error is of
-order `h²` for bounded gradients. A large tangential mismatch alone
-cannot authorize flattening.
+Relative to the apex a P1 trace travels at most `h Vₛ` at the initial rates. Multiplication by the
+gradient bounds the corresponding normal velocity change. For a sliding label also consider the
+relative tangential speed `u` on the overlap. Its maximum occurs at an extreme point by convexity.
+Taking the larger of the two travel estimates gives `S = min(T, h Σₛ Gₛ max(Vₛ, u))`.
+Both displacement allowances shrink as `h²` for bounded gradients and speeds.
 
 For a [ruled section](../@simulation/src/motion-contact/fn/SlidingTurn.cpp) project a copy of the initial velocities.
-Check all four corners of each tetrahedron. The apex absorbs the negative sum of the three face corrections.
+Check every corner including the apex, which absorbs the negative sum of the three face corrections.
 For each corner let `δ` be the projected velocity minus the input. Take the normal allowance `b = B`.
-Use `b = T` only if that corner keeps identical stored positions at both `h/2` and `h`.
+Use `b = S` only if that corner keeps identical stored positions at both `h/2` and `h`.
 Every component of `δ − n clamp(n·δ, −b, b)` must fit the summed reconstruction bounds for that component.
 This protects [tangential motion](motion-contact-resolution.md#checking-the-initial-trace) without changing gap or balance limits.
 
 In [SlidingChords](../@simulation/test/motion-reference-layers/SlidingChords.cpp) the gas pair at Z = 10⁶ m
-has apex speeds ±7/512 m/s. Over 2⁻²⁸ s this moves each apex by 7/16 of a spacing (2⁻³³ m).
+with apex speeds ±7/512 m/s travels 7/16 of a spacing (2⁻³³ m) over 2⁻²⁸ s at those speeds.
 Half a spacing needs a mean speed change of 2⁻⁹ m/s. Averaging the initial and final speeds gives a change below
 2 × 10⁻⁸ m/s. The rejected projection would add `3 × 0.0125 × 0.25/2 = 0.0046875` m/s in magnitude to each apex.
+With ±9/512 m/s, or ±7/512 m/s over 2⁻³¹ s, all stored samples hide the projection. Yet `S < 2 × 10⁻⁶` m/s
+and `T = 1024` m/s. Using T alone erased a 0.0125 m/s edge difference before the moment solve and reversed
+the lower corner's X motion. Check both orders and the [asymmetric gas bound](motion-layers.md#drift-at-asymmetric-contacts)
+on the metre-scale axes of any accepted interval. At `ef0874c6` the X drifts were +56.1423 and +57.3732 m/s
+from −2 m/s. With S, the first interval failed the initial contact check, the shorter one the impulse or swept
+volume check. Neither advanced time or changed the input revision, coordinates or velocities on macOS arm64.
 
 * A translation in the normal direction needs no tilt. A common rotation
   about the slip axis permits a [straight section](motion-contact-sliding.md#turning-about-the-slip-axis).
