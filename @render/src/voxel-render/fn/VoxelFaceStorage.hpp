@@ -1,4 +1,5 @@
 #pragma once
+#include "voxel-grid/constant/VoxelScale.hpp"
 #include "voxel-render/schema/VoxelTerrain.hpp"
 #include <span>
 
@@ -10,6 +11,19 @@ namespace derivean::render {
 
 [[nodiscard]] inline std::size_t faceCount(const VoxelTerrain& terrain) {
     return terrain.pageFaces.empty() ? terrain.faces.size() : terrain.pageFaces.size();
+}
+
+// Read exactly the instance consumed by FlightPage.vert.slang or FlightVoxel.vert.slang.
+// Coordinates are relative to voxelCornerMeters(terrain.origin). The low three bits are the face ordinal.
+[[nodiscard]] inline VoxelFaceInstance voxelFaceAt(const VoxelTerrain& terrain, std::size_t index) {
+    if (terrain.pageFaces.empty()) {
+        return terrain.faces.at(index);
+    }
+    const auto word = terrain.pageFaces.at(index);
+    const auto offset = [word](unsigned shift) {
+        return static_cast<float>((word >> shift) & 63U) * static_cast<float>(engine::voxelGrid::VoxelEdgeMeters);
+    };
+    return {{offset(0), offset(6), offset(12)}, word >> 18U};
 }
 
 [[nodiscard]] inline bool completeVoxelStorage(const VoxelTerrain& terrain) {
