@@ -6,6 +6,7 @@
 #include "voxel-control/ControlMatter.hpp"
 #include "voxel-view/fn/VoxelView.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
+#include <numbers>
 
 namespace derivean::engine::test {
 namespace {
@@ -47,9 +48,11 @@ void checkTravel(const FlightState& state) {
     };
     travel({.forward = 1}, view.forward);
     travel({.right = 1}, view.right);
-    travel({.outward = 1}, state.outward);
+    travel({.lookUpRadians = -std::numbers::pi, .forward = 1, .outward = 1}, {});
+    travel({.outward = 1}, normal);
+    travel({.outward = -1}, world::scaleVector(normal, -1));
     travel({.forward = 1, .right = 1, .outward = 1},
-           world::normalizeVector(world::addVectors(world::addVectors(view.forward, view.right), state.outward)));
+           world::normalizeVector(world::addVectors(world::addVectors(view.forward, view.right), normal)));
 }
 
 void checkAscent(const FlightState& state) {
@@ -60,16 +63,22 @@ void checkAscent(const FlightState& state) {
     };
     const double fullDifference = difference(normal, state.outward);
     auto previous = normal;
-    for (unsigned index = 1; index <= intervals; ++index) {
-        const auto moved = checked(moveFlight(state, {}, {.outward = 1, .elapsedSeconds = index * range / intervals}));
+    auto current = state;
+    for (unsigned index = 0; index <= intervals; ++index) {
+        const FlightMotion climb{.outward = 1, .elapsedSeconds = range / intervals};
+        const auto [tangent, radial] = flightAxes(current, climb);
+        const auto direction = world::addVectors(tangent, world::scaleVector(current.outward, radial));
+        compare(difference(direction, previous), 0, "climb along local up [unit chord]", 2e-15);
+        const auto moved = checked(moveFlight(current, {}, climb));
         const auto view = checked(projectFlight(moved, {}, {0, 0, 1440, 900}));
         // The cubic's maximum derivative is 1.5 over 15/16 of the range. Normalization here costs <1%.
         require(flightState(view) == moved && difference(view.up, previous) <= 2 * fullDifference / intervals &&
-                    difference(view.up, moved.outward) <= difference(previous, moved.outward) + 2e-15,
+                    difference(view.up, moved.outward) <= difference(previous, current.outward) + 2e-15,
                 "The local horizon jumped or reversed while climbing");
         previous = view.up;
+        current = moved;
     }
-    compare(difference(previous, state.outward), 0, "radial horizon at departure [unit chord]", 2e-15);
+    compare(difference(previous, current.outward), 0, "radial horizon at departure [unit chord]", 2e-15);
 }
 } // namespace
 
