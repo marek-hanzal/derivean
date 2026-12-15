@@ -15,8 +15,8 @@ using world::Vector3Double;
 constexpr std::array<std::array<std::size_t, 3>, 4> faceCorners{{{1, 2, 3}, {0, 2, 3}, {0, 1, 3}, {0, 1, 2}}};
 
 // Limit normal transport by the P1 trace gradient and the speed relative
-// to the apex. A sliding label can also traverse the overlap at the slip
-// speed. Both estimates give O(h²) displacement even below coordinate resolution.
+// to the apex. A label sliding along the face samples only the tangential
+// derivative. Both displacement bounds are O(h²) even below coordinate resolution.
 std::array<double, 3> slidingLimits(const MotionStage& stage, const SlidingSurface& surface, double slipSpeed,
                                     double seconds) {
     double variation = 0, normalTransportRate = 0, slidingTransportRate = 0;
@@ -54,7 +54,8 @@ std::array<double, 3> slidingLimits(const MotionStage& stage, const SlidingSurfa
         const auto gradientScale = computeVectorLength(gradient);
         const auto determinant = 6 * materialVolumeCubicMeters(volume);
         normalTransportRate += gradientScale * relativeSpeed / determinant;
-        slidingTransportRate += gradientScale * std::max(relativeSpeed, slipSpeed) / determinant;
+        const auto alongFace = computeVectorLength(projectOntoTangentPlane(gradient, surface.normal));
+        slidingTransportRate += std::max(gradientScale * relativeSpeed, alongFace * slipSpeed) / determinant;
     }
     return {variation, std::min(variation, seconds * normalTransportRate),
             std::min(variation, seconds * slidingTransportRate)};
@@ -101,8 +102,9 @@ bool setCompatibleTurn(const MotionStage& stage, SlidingSurface& surface, const 
 
 bool setSlidingTurn(const MotionStage& stage, SlidingSurface& surface, Vector3Double slip, double uncertainty,
                     double durationSeconds) {
+    const auto tangent = projectOntoTangentPlane(slip, surface.normal);
     const auto [variation, normalTransport, slidingTransport] =
-        slidingLimits(stage, surface, computeVectorLength(slip), durationSeconds);
+        slidingLimits(stage, surface, computeVectorLength(tangent), durationSeconds);
     if (auto spin = spinningTurn(stage, surface, slip, uncertainty, durationSeconds)) {
         surface.turn = *spin;
         return true;
@@ -111,7 +113,7 @@ bool setSlidingTurn(const MotionStage& stage, SlidingSurface& surface, Vector3Do
         return setCompatibleTurn(stage, surface, *common, normalTransport, slidingTransport, durationSeconds);
     }
     const auto normal = surface.normal;
-    const auto axis = normalizeVector(projectOntoTangentPlane(slip, normal));
+    const auto axis = normalizeVector(tangent);
     const auto transverse = normalizeVector(computeCrossProduct(normal, axis));
     SlidingTurn turn{axis, transverse};
     const auto& extents = stage.matter->fields->extents;
