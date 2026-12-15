@@ -15,7 +15,8 @@ inline void checkFlightLight(const LocalTerrainFrame& frame) {
             light.distanceMeters == expected.light.distanceMeters &&
             light.irradianceWattsPerSquareMeter ==
                 (frame.daylight ? expected.light.irradianceWattsPerSquareMeter : 0) &&
-            !light.occluded && light.reflectionExposure == render::stellarReflectionExposure,
+            light.emissionOnly == !frame.daylight && !light.occluded &&
+            light.reflectionExposure == render::stellarReflectionExposure,
         "flight light must use the displayed clock without a single receiver shadow for the entire view");
 }
 

@@ -58,6 +58,9 @@ std::vector<std::uint8_t> readCoverage(GraphicsDevice& graphics, const FlightVie
 double wallErrorPixels(const FlightView& view, const engine::voxelView::Ray& ray, double distanceMeters,
                        double Vector3Double::* axis, double planeMeters);
 void measureDepth(GraphicsDevice& graphics, const FlightView& view, unsigned column, unsigned row);
+void checkCrowdedShadows(GraphicsDevice& graphics);
+bool checkOrthographicShadow(GraphicsDevice& graphics);
+void measureTerrainLighting(GraphicsDevice& graphics, const Coverage& coverage);
 void checkOptics(GraphicsDevice& graphics);
 engine::voxelStream::Frame nativeFrame(const engine::voxelStream::Source& source, engine::voxelGrid::VoxelBox box);
 void checkSelection(const engine::voxelStream::Frame& frame, const FlightView& view, const Coverage& coverage,

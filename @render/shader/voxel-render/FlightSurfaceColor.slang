@@ -2,7 +2,7 @@
 #include "voxel-render/ShadeVoxel.slang"
 
 float3 surfaceDisplayColor(FlightSurfaceVaryings input, float3 towardEye) {
-    if (voxelLighting.directionAndIrradiance.w == 0) {
+    if (voxelLighting.directionAndIrradiance.w == 0 && voxelLighting.towardCamera.w == 0) {
         return linearVoxelDisplay(input.emissionAndGloss.rgb, float3(0, 0, 0));
     }
     // A unit planar patch projects |n_i| area onto each voxel lattice plane.
@@ -23,7 +23,7 @@ float3 surfaceDisplayColor(FlightSurfaceVaryings input, float3 towardEye) {
             // Resolve projected area in linear display light before sRGB encoding.
             // Applying nonlinear exposure after the sum brightens the unlit projected area.
             display += (weights[axis] / total) *
-                linearVoxelColor(input.reflectanceAndRoughness, input.emissionAndGloss, normal, towardEye);
+                linearVoxelColor(input.reflectanceAndRoughness, input.emissionAndGloss, normal, towardEye, input.fromEye);
         }
     }
     return display;

@@ -2,6 +2,7 @@
 #include "device/service/GraphicsDevice.hpp"
 #include "opaque/fn/OpaquePass.hpp"
 #include "terrain-detail/schema/Region.hpp"
+#include "terrain-light/fn/SelectLightTriangles.hpp"
 #include "voxel-render/fn/CompositeFlightVoxels.hpp"
 #include "voxel-render/fn/FlightCoverageAtlas.hpp"
 #include "voxel-render/fn/FlightPass.hpp"
@@ -32,6 +33,7 @@ SDL_GPUGraphicsPipeline* createPipeline(const device::GraphicsDevice& graphics,
 
 bool drawRegion(SDL_GPUCommandBuffer* commands, SDL_GPURenderPass* pass, const engine::camera::FlightView& view,
                 const std::shared_ptr<const FlightRegion>& region, const FlightResources& resources,
+                VoxelPassLighting* lighting, std::span<const LightSurface> surfaces,
                 const engine::camera::FlightViewport* crop = nullptr) {
     const auto& buffer = resources.buffer(region);
     if (!buffer.count) {
@@ -58,6 +60,10 @@ bool drawRegion(SDL_GPUCommandBuffer* commands, SDL_GPURenderPass* pass, const e
                 verticalScale * camera->verticalAndDepthOffset[axis] + verticalOffset * camera->forward[axis]);
         }
     }
+    if (lighting && !surfaces.empty()) {
+        selectLightTriangles(*lighting, surfaces, view.eyeMeters, region->source->bounds);
+        SDL_PushGPUFragmentUniformData(commands, 0, lighting, sizeof(*lighting));
+    }
     const SDL_GPUBufferBinding binding{buffer.handle.get(), 0};
     SDL_BindGPUVertexBuffers(pass, 0, &binding, 1);
     SDL_PushGPUVertexUniformData(commands, 0, &*camera, sizeof(*camera));
@@ -66,9 +72,10 @@ bool drawRegion(SDL_GPUCommandBuffer* commands, SDL_GPURenderPass* pass, const e
 }
 
 bool drawRegions(SDL_GPUCommandBuffer* commands, SDL_GPURenderPass* pass, const engine::camera::FlightView& view,
-                 const FlightTerrain& terrain, const FlightResources& resources) {
+                 const FlightTerrain& terrain, const FlightResources& resources, VoxelPassLighting* lighting = nullptr,
+                 std::span<const LightSurface> surfaces = {}) {
     for (const auto& region : terrain.regions) {
-        if (!drawRegion(commands, pass, view, region, resources)) {
+        if (!drawRegion(commands, pass, view, region, resources, lighting, surfaces)) {
             return false;
         }
     }
@@ -76,7 +83,7 @@ bool drawRegions(SDL_GPUCommandBuffer* commands, SDL_GPURenderPass* pass, const 
 }
 
 bool drawCoverage(device::GraphicsDevice& graphics, SDL_GPUCommandBuffer* commands, SDL_GPUTexture* image,
-                  const FlightTerrain& terrain, const VoxelPassLighting& lighting) {
+                  const FlightTerrain& terrain, VoxelPassLighting& lighting, std::span<const LightSurface> surfaces) {
     const auto& resources = graphics.voxelTerrainResources().flight();
     const auto& atlas = resources.coverage();
     if (atlas.plan.rectangles.empty()) {
@@ -124,7 +131,8 @@ bool drawCoverage(device::GraphicsDevice& graphics, SDL_GPUCommandBuffer* comman
         setOpaqueViewport(
             pass, {static_cast<int>(left), static_cast<int>(top), static_cast<int>(width), static_cast<int>(height)});
         for (const auto index : rectangle.regionIndices) {
-            if (!drawRegion(commands, pass, atlas.plan.view, terrain.regions[index], resources, &rectangle.drawable)) {
+            if (!drawRegion(commands, pass, atlas.plan.view, terrain.regions[index], resources, &lighting, surfaces,
+                            &rectangle.drawable)) {
                 SDL_EndGPURenderPass(pass);
                 return false;
             }
@@ -160,7 +168,7 @@ bool recordFlightDraw(device::GraphicsDevice& graphics, SDL_GPUCommandBuffer* co
                       unsigned widthPixels, unsigned heightPixels, const engine::camera::FlightView& view,
                       const FlightTerrain& terrain, const VoxelLighting& lighting) {
     const auto viewport = flightViewport(view, widthPixels, heightPixels);
-    const auto light = makeVoxelLighting(lighting, world::scaleVector(view.forward, -1), 1, LightReceiver::exterior);
+    auto light = makeVoxelLighting(lighting, world::scaleVector(view.forward, -1), 1, LightReceiver::exterior);
     auto* handle = graphics.deviceHandle();
     if (!handle || !commands || !image || !viewport || !light || view.revision != terrain.revision ||
         !flightPassCamera(view, view.eyeMeters)) {
@@ -194,10 +202,13 @@ bool recordFlightDraw(device::GraphicsDevice& graphics, SDL_GPUCommandBuffer* co
     setOpaqueViewport(pass, *viewport);
     SDL_BindGPUGraphicsPipeline(pass, exterior);
     SDL_PushGPUFragmentUniformData(commands, 0, &*light, sizeof(*light));
-    const bool shaded = drawRegions(commands, pass, view, terrain, flight);
+    const auto surfaces = !lighting.emissionOnly && terrain.lightSurfaces
+                              ? std::span<const LightSurface>(*terrain.lightSurfaces)
+                              : std::span<const LightSurface>{};
+    const bool shaded = drawRegions(commands, pass, view, terrain, flight, &*light, surfaces);
     SDL_EndGPURenderPass(pass);
     if (!shaded || !first.texture) {
-        return shaded && drawCoverage(graphics, commands, image, terrain, *light);
+        return shaded && drawCoverage(graphics, commands, image, terrain, *light, surfaces);
     }
 
     // One depth competition. Start at the second physical crossing, then let
@@ -224,6 +235,6 @@ bool recordFlightDraw(device::GraphicsDevice& graphics, SDL_GPUCommandBuffer* co
     return combined &&
            resolveFlightVoxels(graphics, commands, image, *viewport, {flight.nativeColor(), first.sampler},
                                dimensions) &&
-           drawCoverage(graphics, commands, image, terrain, *light);
+           drawCoverage(graphics, commands, image, terrain, *light, surfaces);
 }
 } // namespace derivean::render
