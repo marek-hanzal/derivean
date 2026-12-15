@@ -137,7 +137,7 @@ bool drawVoxelTerrain(device::GraphicsDevice& graphics, SDL_GPUCommandBuffer* co
 
     if (!lighting.emissionOnly) {
         selectLightTriangles(*light, terrain->lightSurfaces, engine::voxelGrid::voxelCornerMeters(terrain->origin),
-                             engine::voxelGrid::voxelSpaceBox({terrain->origin, terrain->upper}));
+                             engine::voxelGrid::voxelSpaceBox(terrain->receiverBounds));
     }
     return drawNative(graphics, commands, image, widthPixels, heightPixels, viewport, terrain, *camera, *light,
                       DepthOrder::nearAtZero);
@@ -162,7 +162,7 @@ bool drawFlightVoxels(device::GraphicsDevice& graphics, SDL_GPUCommandBuffer* co
     }
     if (!lighting.emissionOnly) {
         selectLightTriangles(*light, terrain->lightSurfaces, view.eyeMeters,
-                             engine::voxelGrid::voxelSpaceBox({terrain->origin, terrain->upper}));
+                             engine::voxelGrid::voxelSpaceBox(terrain->receiverBounds));
     }
     return drawNative(graphics, commands, image, widthPixels, heightPixels, *viewport, terrain, *camera, *light,
                       DepthOrder::nearAtOne);
@@ -207,7 +207,7 @@ bool recordFlightVoxels(device::GraphicsDevice& graphics, SDL_GPUCommandBuffer* 
         }
         if (!lighting.emissionOnly && terrain.lightSurfaces) {
             selectLightTriangles(*light, *terrain.lightSurfaces, view.eyeMeters,
-                                 engine::voxelGrid::voxelSpaceBox({geometry->origin, geometry->upper}));
+                                 engine::voxelGrid::voxelSpaceBox(geometry->receiverBounds));
         }
         drawFaces(commands, pass, resources.voxels(geometry), *geometry, *local, *light);
         return true;

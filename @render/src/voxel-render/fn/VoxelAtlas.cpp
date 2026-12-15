@@ -2,6 +2,7 @@
 #include "terrain-detail/constant/CoverageBudget.hpp"
 #include "voxel-material/fn/SelectVoxelMaterial.hpp"
 #include "voxel-render/constant/VoxelTextureLayout.hpp"
+#include "voxel-render/fn/VoxelFaceStorage.hpp"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -127,6 +128,7 @@ std::optional<std::uint32_t> assignTexture(VoxelTerrain& terrain, VoxelTextureSl
 }
 
 void addExposedFaces(VoxelTerrain& terrain, const Voxel& voxel, std::uint32_t textureSlot) {
+    includeReceiver(terrain, voxel.index);
     const auto lower = localCorner(voxel.index, terrain.origin);
     for (std::uint32_t faceOrdinal = 0; faceOrdinal < facesByOrdinal.size(); ++faceOrdinal) {
         if (hasFace(voxel, facesByOrdinal[faceOrdinal])) {

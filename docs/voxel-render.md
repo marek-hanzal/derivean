@@ -149,16 +149,20 @@ region and corner for each candidate.
 
 [Selection](../@render/src/terrain-light/fn/SelectLightTriangles.cpp)
 passes the whole list when it fits. Otherwise it checks each triangle
-against the receiver bounds. Sweep the bounds toward the star with
-a 1 m margin for indirect hits. Give potential blockers priority by
+against the receiver bounds. Exterior draws use the region's triangle
+bounds. Native groups and pages accumulate bounds of cells contributing
+at least one wall while packing the existing instances. Empty parts of a
+page cannot displace a blocker. A crop, camera or origin change alone
+does not affect selection. Sweep the bounds toward the star with a 1 m
+margin for indirect hits. Give potential blockers priority by
 decreasing area projected across the beam. A distant sheet can block a
 whole patch even when small local triangles are nearer. Fill remaining
 slots by increasing squared box gap up to 1 m, breaking ties in source
-order. At zero irradiance only the local test applies. This is a per-draw
-approximation.
-With more than 32 relevant triangles it can miss a shadow, lose a
-source or admit a contribution from behind an omitted blocker. Different
-receiver groups can choose different subsets in that case.
+order. At zero irradiance only the local test applies. With more than 32
+relevant triangles this per-draw approximation can miss a shadow, lose
+a source or admit a contribution from behind an omitted blocker.
+Receiver groups can choose different subsets if their bounds differ, for
+example when other surfaces share one group or after voxel projection.
 
 The CPU subtracts the eye or mesh origin in binary64 before narrowing
 the triangle origin. Edges narrow independently. Reject a plane separation
@@ -178,8 +182,10 @@ another code for rounding in the display response. Check self-emission,
 a 2700 K neighbour, a 31.25 mm cold screen, grazing direct light, a
 vertical beam reaching only the shelf, cropping and origin changes,
 a 1 km cast shadow over a fixed 64 km² receiver, a 7.875 m blocker
-behind eight nearby boxes outside the central beam and thermal radiance
-at 0° and 60° from 10,000 km. The [paired timing](../@app/test/flight-terrain/MeasureTerrainLighting.cpp)
+behind eight nearby boxes outside the central beam and a smaller blocker
+at that distance beside a stack of 16 larger plates. Compare the same
+shadow across exterior, native and packed page draws. Check thermal
+radiance at 0° and 60° from 10,000 km. The [paired timing](../@app/test/flight-terrain/MeasureTerrainLighting.cpp)
 keeps the target and geometry fixed and compares the same draw with
 and without secondary surfaces. CPU recording excludes submission.
 The submit-to-fence interval includes driver and queue latency.
