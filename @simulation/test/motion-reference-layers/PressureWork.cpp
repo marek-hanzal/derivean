@@ -1,4 +1,5 @@
 #include "LayerChecks.hpp"
+#include "motion-reference/ReferenceGas.hpp"
 #include "planet-motion-field/fn/StoreMotion.hpp"
 #include "planet-motion-stage/fn/EvaluateStage.hpp"
 #include "planet-motion-stage/fn/StepResolution.hpp"
@@ -71,11 +72,11 @@ void checkStationaryCorner() {
 }
 
 // Isolate the time error estimator. Supply the net accelerations directly, retaining S04's pressure loads.
-motion::MotionStage prescribedStage(double offset, bool neighbor = false) {
+motion::MotionStage prescribedStage(double offset, double neighborLength = 0) {
     std::vector points{mixture(offset, 1)};
     std::vector volumes{points.front().extent};
-    if (neighbor) {
-        points.push_back(mixture(-64, 1));
+    if (neighborLength > 0) {
+        points.push_back(mixture(-64, neighborLength));
         volumes.push_back(points.back().extent);
     }
     const auto layout = checked(motion::motionLayout(volumes), "layout for pressure resolution");
@@ -110,12 +111,20 @@ void checkRoundedTranslation() {
         require(difference != 0, "translation control needs unequal rounding");
         compare(work[0].pressureWorkJoules, 0, 0, "translation work (J)");
         compare(estimate.first, 0, 0, "relative error for translation");
-        // Even a receipt below p*R fails if its sign opposes the work of the stored displacement.
-        work.front().pressureWorkJoules = std::copysign(1.e-8, difference);
-        const auto opposite =
-            motion::motionError(start, start, end, seconds, work, motion::MotionLimits{}.maximumRelativeError);
-        require(!opposite && opposite.error().coordinateLimit, "accepted nonzero work of the wrong sign");
+        for (double receipt : {-1.e-8, 1.e-8}) {
+            work.front().pressureWorkJoules = receipt;
+            const auto conflict =
+                motion::motionError(start, start, end, seconds, work, motion::MotionLimits{}.maximumRelativeError);
+            require(!conflict && conflict.error().coordinateLimit, "accepted unresolved work during translation");
+        }
     }
+    auto slightExpansion = start;
+    slightExpansion.mesh.velocities.front()[1].coordinateX += 0x1p-54;
+    auto endpoint = slightExpansion;
+    std::array<motion::MotionWork, 1> tiny{};
+    const auto rejected = estimateDrift(slightExpansion, endpoint, 0x1p-20, tiny);
+    require(tiny[0].pressureWorkJoules < 0 && !rejected && rejected.error().coordinateLimit,
+            "a subspacing expansion passed with a work discrepancy above 99 percent");
     start.mesh.velocities.front()[1].coordinateX += 0.1;
     auto end = start;
     std::array<motion::MotionWork, 1> work{};
@@ -126,6 +135,38 @@ void checkRoundedTranslation() {
         checked(motion::motionError(start, start, end, 1.e-6, work, motion::MotionLimits{}.maximumRelativeError),
                 "retry resolved expansion with missing work");
     require(std::isinf(missing.first), "zero work passed a resolved expansion");
+}
+
+void checkCrossingOrigin() {
+    constexpr double first = 2 - 0x1p-52, other = 1 - 3 * 0x1p-53;
+    // A very light translating gas has unchanged velocities to binary64 precision.
+    // The remote expanding gas supplies a resolved energy exchange for the balance.
+    constexpr double momentum = -first * 0x1p-30;
+    const world::MaterialVolume extent{
+        {{{first, first, first}, {other, first, first}, {first, other, first}, {first, first, other}}}};
+    const world::MaterialPointInput moving{extent, {{0, 0x1p-30}}, 0x1p-100, {momentum, momentum, momentum}};
+    const world::MaterialPointInput remote{mixture(1024, 1).extent, {{0, 0x1p-10}}, 0x1p-34, {}};
+    const auto layout = checked(motion::motionLayout(std::array{extent, remote.extent}), "translation layout");
+    const auto start = checked(world::makeMatterView(std::array{moving, remote}, 474, layout), "translation setup");
+    const auto step = checked(motion::advanceMotion(start, 475, 1., recoverReferenceGas, {}, {.maximumSubsteps = 1}),
+                              "translation across zero");
+    compare(step.report.work.front().pressureWorkJoules, 0, 0, "translation across zero (J)");
+    compare(step.matter->fields->extents.front().cornersMeters.front(), {}, 0, "translated corner (m)");
+}
+
+void checkResolvableTurn() {
+    for (auto corner : {0, 1}) {
+        auto start = prescribedStage(1.e6);
+        start.mesh.velocities.front()[corner].coordinateX = -1.e-3;
+        start.forces.accelerationMetersPerSecondSquared.front()[corner].coordinateX = 2000.1;
+        auto end = start;
+        std::array<motion::MotionWork, 1> work{};
+        const auto whole = checked(estimateDrift(start, end, 1.e-6, work), "resolvable turning point");
+        require(std::isinf(whole.first), "accepted a frozen turn");
+        const auto half = checked(estimateDrift(start, end, 5.e-7, work), "first half of resolved turn");
+        require(half.first <= motion::MotionLimits{}.maximumRelativeError && work[0].pressureWorkJoules != 0,
+                "lost a resolved first stroke");
+    }
 }
 
 void checkUnresolvedTurn() {
@@ -142,7 +183,7 @@ void checkUnresolvedTurn() {
 }
 
 void checkRetryPriority() {
-    auto start = prescribedStage(1.e6, true);
+    auto start = prescribedStage(1.e6, 1);
     start.forces.accelerationMetersPerSecondSquared.front()[1].coordinateX = 0.01;
     auto end = start;
     end.forces.accelerationMetersPerSecondSquared.back()[1].coordinateX = 1.e10;
@@ -182,16 +223,14 @@ void checkZeroPressure() {
 }
 
 void checkUnresolvedGeometry() {
-    const std::array points{mixture(3'600'000, 1), mixture(-64, 20)};
-    const std::array volumes{points.front().extent, points.back().extent};
-    const auto layout = checked(motion::motionLayout(volumes), "layout for unresolved pressure work");
-    const auto start = checked(world::makeMatterView(points, 474, layout), "store unresolved pressure work");
+    const auto start = prescribedStage(3'600'000, 20).matter;
+    const auto original = mixture(3'600'000, 1);
     const auto result = motion::advanceMotion(start, 475, 1.e-9);
     require(!result && result.error().point == 0 && !result.error().retrySeconds &&
                 result.error().elapsedSeconds == 1.e-9 && result.error().coordinateLimit &&
                 !result.error().materialLimit && !result.error().shorterStepMayHelp && start->fields->revision == 474 &&
-                start->fields->extents.front().cornersMeters == volumes.front().cornersMeters &&
-                start->fields->internalEnergyJoules.front() == points.front().internalEnergyJoules,
+                start->fields->extents.front().cornersMeters == original.extent.cornersMeters &&
+                start->fields->internalEnergyJoules.front() == original.internalEnergyJoules,
             "neighbour masked pressure work on a stationary tetrahedron");
 }
 } // namespace
@@ -201,6 +240,8 @@ void checkPressureWork() {
     checkStationaryCorner();
     checkUnresolvedGeometry();
     checkRoundedTranslation();
+    checkCrossingOrigin();
+    checkResolvableTurn();
     checkUnresolvedTurn();
     checkRetryPriority();
     checkZeroPressure();

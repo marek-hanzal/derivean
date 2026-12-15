@@ -1,5 +1,6 @@
 #include "planet-motion-stage/fn/StepResolution.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
+#include "world-time/fn/ExactSum.hpp"
 #include <algorithm>
 #include <format>
 #include <limits>
@@ -67,47 +68,55 @@ double tripleProduct(world::Vector3Double first, world::Vector3Double second, wo
 // Replace one edge column at a time. Form edge increments from the stored displacements first,
 // since two large, separately rounded volume determinants can differ by only a few spacings.
 double volumeChange(const world::MaterialVolume& initial, const world::MaterialVolume& final,
-                    const CornerVectors& displacement) {
+                    const CornerVectors& increments) {
     const auto edge = [](const auto& vertices, std::size_t corner) {
         return subtractVectors(vertices[corner], vertices.front());
     };
     const auto& before = initial.cornersMeters;
     const auto& after = final.cornersMeters;
     const double orientation = tripleProduct(edge(before, 1), edge(before, 2), edge(before, 3));
-    const double change = tripleProduct(edge(displacement, 1), edge(before, 2), edge(before, 3)) +
-                          tripleProduct(edge(after, 1), edge(displacement, 2), edge(before, 3)) +
-                          tripleProduct(edge(after, 1), edge(after, 2), edge(displacement, 3));
+    const double change = tripleProduct(increments[1], edge(before, 2), edge(before, 3)) +
+                          tripleProduct(edge(after, 1), increments[2], edge(before, 3)) +
+                          tripleProduct(edge(after, 1), edge(after, 2), increments[3]);
     return std::copysign(1., orientation) * change / 6;
-}
-
-double storageResolution(world::Vector3Double endpoint, world::Vector3Double normal) {
-    double allowance = 0;
-    for (const auto axis :
-         {&world::Vector3Double::coordinateX, &world::Vector3Double::coordinateY, &world::Vector3Double::coordinateZ}) {
-        const double magnitude = std::abs(endpoint.*axis);
-        const double larger = std::nextafter(magnitude, std::numeric_limits<double>::infinity());
-        allowance += std::abs(normal.*axis) * (larger - magnitude) * 0.5;
-    }
-    return allowance;
 }
 
 std::expected<double, MotionError> pressureError(const MotionStage& start, const MotionStage& middle,
                                                  const MotionStage& end, std::size_t point, double seconds,
-                                                 double spatialRate, double work) {
+                                                 double spatialRate, double work, double maximumRelativeError) {
     const auto& volume = start.matter->fields->extents[point];
     const auto& nextVolume = end.matter->fields->extents[point];
+    using world::Vector3Double;
     const auto planes = volumePlanes(middle.matter->fields->extents[point]);
-    CornerVectors displacement;
-    double swept = 0;
+    CornerVectors increments{};
     double resolution = 0;
-    for (std::size_t corner = 0; corner < 4; ++corner) {
-        const auto endpoint = nextVolume.cornersMeters[corner];
-        displacement[corner] = subtractVectors(endpoint, volume.cornersMeters[corner]);
-        const auto relative = subtractVectors(displacement[corner], displacement.front());
-        swept += computeDotProduct(planes[corner].inward, relative) / 6;
-        resolution += storageResolution(endpoint, planes[corner].inward) / 6;
+    double turnResolution = std::numeric_limits<double>::infinity();
+    for (const auto axis : {&Vector3Double::coordinateX, &Vector3Double::coordinateY, &Vector3Double::coordinateZ}) {
+        // Subtract the common displacement before rounding its small differences. TwoSum
+        // retains the low part even when the translation carries corners through zero.
+        const auto [base, remainder] =
+            world::exactSum(nextVolume.cornersMeters.front().*axis, -(volume.cornersMeters.front().*axis));
+        for (std::size_t corner = 0; corner < 4; ++corner) {
+            const double endpoint = nextVolume.cornersMeters[corner].*axis;
+            const auto [shift, residual] = world::exactSum(endpoint, -(volume.cornersMeters[corner].*axis));
+            increments[corner].*axis = (shift - base) + (residual - remainder);
+            const double normal = std::abs(planes[corner].inward.*axis);
+            if (normal == 0 || (shift == 0 && start.mesh.velocities[point][corner].*axis == 0 &&
+                                end.mesh.velocities[point][corner].*axis == 0)) {
+                continue;
+            }
+            const double magnitude = std::abs(endpoint);
+            const double larger = std::nextafter(magnitude, std::numeric_limits<double>::infinity());
+            const double projected = normal * (larger - magnitude) / 12;
+            resolution += projected;
+            turnResolution = std::min(turnResolution, projected);
+        }
     }
-    const double change = volumeChange(volume, nextVolume, displacement);
+    double swept = 0;
+    for (std::size_t corner = 1; corner < 4; ++corner) {
+        swept += computeDotProduct(planes[corner].inward, increments[corner]) / 6;
+    }
+    const double change = volumeChange(volume, nextVolume, increments);
     const double pressure = middle.material.states[point].pressurePascals;
     const double geometricWork = -pressure * change;
     if (!std::isfinite(geometricWork) || !std::isfinite(work) || !std::isfinite(resolution) || !std::isfinite(swept) ||
@@ -130,10 +139,13 @@ std::expected<double, MotionError> pressureError(const MotionStage& start, const
         const bool unresolved = std::abs(change) <= resolution && std::abs(swept) <= resolution;
         return unresolved ? reversal : std::numeric_limits<double>::infinity();
     }
-    if (change == 0 || (change < 0) != (work > 0)) {
+    const double discrepancy = std::abs(work + pressure * swept);
+    const bool unresolved = std::abs(change) <= resolution || std::abs(work) <= pressure * resolution;
+    const bool inaccurate = unresolved && discrepancy > maximumRelativeError * std::abs(geometricWork);
+    if (change == 0 || (change < 0) != (work > 0) || inaccurate) {
         // A resolved turn can hide large compression and expansion in one trial. Retry it.
-        // A smaller excursion than one storage interval cannot resolve the sign by halving.
-        if (excursion <= resolution && std::abs(change) <= resolution && std::abs(work) <= pressure * resolution) {
+        // One active coordinate can resolve a stroke even below the total rounding interval.
+        if (excursion <= turnResolution && std::abs(change) <= resolution && std::abs(work) <= pressure * resolution) {
             return std::unexpected(MotionError{
                 .reason =
                     std::format("Pressure work {} J conflicts with volume change {} m^3 at {} Pa below coordinate "
@@ -150,7 +162,7 @@ std::expected<double, MotionError> pressureError(const MotionStage& start, const
     if (geometricWork == 0) {
         return std::numeric_limits<double>::infinity();
     }
-    const double mismatch = std::max(0., std::abs(work + pressure * swept) - pressure * resolution);
+    const double mismatch = unresolved ? discrepancy : std::max(0., discrepancy - pressure * resolution);
     // Compare the predicted pressure to the endpoint trapezoid in volume. Allocate its
     // relative budget over one inverse acoustic frequency. See docs/motion-work.md.
     const double acousticRate = std::sqrt(20.) * start.material.soundSpeedMetersPerSecond[point] * spatialRate;
@@ -206,8 +218,8 @@ std::expected<LocatedValue, MotionError> motionError(const MotionStage& start, c
                 computeVectorLength(subtractVectors(last, first)) * durationSeconds * durationSeconds / 12;
             relative = std::max({relative, impulse / velocityScale, position * spatialRate});
         }
-        auto workError =
-            pressureError(start, middle, end, point, durationSeconds, spatialRate, work[point].pressureWorkJoules);
+        auto workError = pressureError(start, middle, end, point, durationSeconds, spatialRate,
+                                       work[point].pressureWorkJoules, maximumRelativeError);
         if (!workError && !coordinateLimit) {
             coordinateLimit.emplace(std::move(workError.error()));
         }
