@@ -111,6 +111,26 @@ void checkRelease(bool spin) {
     checkOpening(volumes, step.matter->fields->extents, name);
 }
 
+void checkOppositeCorners() {
+    constexpr double height = 1'000'000;
+    constexpr Pair volumes{
+        world::MaterialVolume{{{{0, 0, height}, {1, 0, height}, {0, 1, height}, {0, 0, height - 1}}}},
+        world::MaterialVolume{{{{0.25, 0, height}, {1.25, 0, height}, {0.25, 1, height}, {0.25, 0, height + 1}}}}};
+    const auto step =
+        gasChord(volumes, 0x1p-28, "tilt at one million metres", [](Vector3Double position, double direction) {
+            const auto [coordinateX, coordinateY, coordinateZ] = position;
+            const double vertical = coordinateZ == height ? (coordinateX - (1. / 3 + 0.125)) * 0.0125 + coordinateY / 8
+                                                          : direction * 7 / 512;
+            return Vector3Double{2 * direction + 2048 * coordinateX, -(coordinateZ - height) / 8, vertical};
+        });
+    // The apex travels 7/16 of a spacing before acceleration. See motion-contact-turning.md.
+    for (std::size_t owner : {0, 1}) {
+        const auto initial = volumes[owner].cornersMeters[3].coordinateZ;
+        const auto finalHeight = step.matter->fields->extents[owner].cornersMeters[3].coordinateZ;
+        compare(finalHeight - initial, 0, 0, std::format("owner {} apex drift over 2^-28 s (m)", owner));
+    }
+}
+
 void checkMovingSpin() {
     constexpr double seconds = 0x1p-21;
     constexpr Pair volumes{world::MaterialVolume{{{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, -1}}}},
@@ -160,5 +180,6 @@ void checkSlidingChords() {
     checkRelease(false);
     checkSlantedSlip();
     checkMovingSpin();
+    checkOppositeCorners();
 }
 } // namespace derivean::simulation::test::motionReference::layers

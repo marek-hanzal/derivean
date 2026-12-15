@@ -34,17 +34,17 @@ The resulting displacement allowance above reconstruction error is of
 order `h²` for bounded gradients. A large tangential mismatch alone
 cannot authorize flattening.
 
-For a [ruled section](../@simulation/src/motion-contact/fn/SlidingTurn.cpp),
-project the initial velocities on a copy. At each of the six face
-corners let `δ` be the projected velocity minus the input. Take the
-normal allowance `b=B`, except when the original and projected rates
-give identical stored positions at **both** `h/2` and `h` for that
-corner. Only then may `b=T` for that corner. Subtract
-`n clamp(n·δ, −b, b)` from `δ`. Each Cartesian component of the remainder
-must fit within the two owners' summed reconstruction bounds for that
-component. This permits small normal transport while protecting resolved
-[tangential motion](motion-contact-resolution.md#checking-the-initial-trace).
-Neither test enlarges the physical gap or balance allowances.
+For a [ruled section](../@simulation/src/motion-contact/fn/SlidingTurn.cpp) project a copy of the initial velocities.
+Check all four corners of each tetrahedron. The apex absorbs the negative sum of the three face corrections.
+For each corner let `δ` be the projected velocity minus the input. Take the normal allowance `b = B`.
+Use `b = T` only if that corner keeps identical stored positions at both `h/2` and `h`.
+Every component of `δ − n clamp(n·δ, −b, b)` must fit the summed reconstruction bounds for that component.
+This protects [tangential motion](motion-contact-resolution.md#checking-the-initial-trace) without changing gap or balance limits.
+
+In [SlidingChords](../@simulation/test/motion-reference-layers/SlidingChords.cpp) the gas pair at Z = 10⁶ m
+has apex speeds ±7/512 m/s. Over 2⁻²⁸ s this moves each apex by 7/16 of a spacing (2⁻³³ m).
+Half a spacing needs a mean speed change of 2⁻⁹ m/s. Averaging the initial and final speeds gives a change below
+2 × 10⁻⁸ m/s. The rejected projection would add `3 × 0.0125 × 0.25/2 = 0.0046875` m/s in magnitude to each apex.
 
 * A translation in the normal direction needs no tilt. A common rotation
   about the slip axis permits a [straight section](motion-contact-sliding.md#turning-about-the-slip-axis).

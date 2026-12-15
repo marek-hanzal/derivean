@@ -70,14 +70,13 @@ bool setCompatibleTurn(const MotionStage& stage, SlidingSurface& surface, const 
     const auto resolution = addVectors(velocityResolution(volumes[first], velocities[first]),
                                        velocityResolution(volumes[second], velocities[second]));
     for (std::size_t side = 0; side < 2; ++side) {
-        for (auto corner : faceCorners[surface.oppositeCorners[side]]) {
-            const auto owner = surface.owners[side];
+        const auto owner = surface.owners[side];
+        // Include the opposite corner. It absorbs the sum of all three face corrections.
+        for (std::size_t corner = 0; corner < 4; ++corner) {
             const auto initial = velocities[owner][corner];
             const auto change = subtractVectors(projected[side][corner], initial);
             const auto offsetSpeed = computeDotProduct(change, surface.normal);
             const auto site = volumes[owner].cornersMeters[corner];
-            // A larger normal discrepancy within the original variation is harmless
-            // only if both stored samples remain identical.
             const auto unchanged = [&](double duration) {
                 return addVectors(site, scaleVector(initial, duration)) ==
                        addVectors(site, scaleVector(projected[side][corner], duration));
