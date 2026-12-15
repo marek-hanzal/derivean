@@ -5,6 +5,7 @@
 #include "ui/service/DiagnosticHud.hpp"
 #include <atomic>
 #include <cstdio>
+#include <format>
 
 namespace derivean::application::test::flightTerrain {
 void checkFlightRecovery(GraphicsDevice& graphics) {
@@ -12,8 +13,8 @@ void checkFlightRecovery(GraphicsDevice& graphics) {
     std::atomic<bool> failing = true;
     std::atomic<bool> repeatedRegion = false;
     const auto prepareFrame = [&](const auto&... inputs) -> decltype(render::prepareFlightTerrain(inputs...)) {
+        ++attempts;
         if (failing) {
-            ++attempts;
             return std::unexpected("controlled initial appearance failure");
         }
         auto result = render::prepareFlightTerrain(inputs...);
@@ -36,15 +37,27 @@ void checkFlightRecovery(GraphicsDevice& graphics) {
                     scene.prepared.get() == planet.presented() && capture.download(),
                 "a terminal flight status failed to reach the submitted desktop");
     };
-    const auto await = [&](auto ready) {
+    const auto await = [&](std::string_view stage, auto ready) {
         const auto limit = SDL_GetTicks() + 30000;
-        while (!ready()) {
-            require(SDL_GetTicks() < limit, "initial flight recovery timed out");
+        bool complete = false;
+        while (!(complete = ready()) && SDL_GetTicks() < limit) {
             SDL_Delay(1);
         }
+        const auto local = planet.localTerrain();
+        const auto revision = [](const auto& snapshot) {
+            return snapshot ? engine::planetRun::describeRevision(*snapshot).revision : 0;
+        };
+        const auto confirmed = capture.identity() ? capture.identity()->planet : nullptr;
+        const auto diagnostic =
+            std::format("[flight-terrain] recovery {} | request {} ready {} submitted {} frame {} phase {} attempts {}",
+                        stage, local ? local->requestedRevision : 0, local ? revision(local->snapshot) : 0,
+                        confirmed ? revision(confirmed->status.snapshot) : 0, planet.presentedFrameNumber().value_or(0),
+                        local ? static_cast<int>(local->phase) : -1, attempts.load());
+        require(complete, diagnostic + " timed out");
+        std::puts(diagnostic.c_str());
     };
     planet.start({42, 0, 8, 0}).value();
-    await([&] {
+    await("planet startup", [&] {
         const auto status = planet.read();
         require(status.phase != engine::planetRun::Phase::failed, status.error);
         return status.phase == engine::planetRun::Phase::paused && status.snapshot;
@@ -54,7 +67,7 @@ void checkFlightRecovery(GraphicsDevice& graphics) {
     planet.enterFlight().value();
     // Isolate an exterior-only request. No native page arrives later to trigger a fresh attempt.
     planet.moveFlight({.speedDoublings = 14, .outward = 1, .elapsedSeconds = 1}).value();
-    await([&] {
+    await("both initial appearance failures", [&] {
         planet.pumpLocalTerrain();
         const auto local = planet.localTerrain();
         return attempts >= 2 && local && local->phase == LocalTerrainPhase::failed;
@@ -71,7 +84,7 @@ void checkFlightRecovery(GraphicsDevice& graphics) {
     const auto retries = attempts.load();
     failing = false;
     planet.moveFlight({.outward = 1, .elapsedSeconds = 0.0625}).value();
-    await([&] {
+    await("first successful appearance", [&] {
         planet.pumpLocalTerrain();
         const auto local = planet.localTerrain();
         return local && local->phase == LocalTerrainPhase::ready && local->flightTerrain;
@@ -82,6 +95,18 @@ void checkFlightRecovery(GraphicsDevice& graphics) {
                 recovered->flightTerrain->revision ==
                     engine::planetRun::describeRevision(*scene.prepared->status.snapshot),
             "the next flight request did not submit the confirmed sample");
+    const auto beforeMotion = attempts.load();
+    planet.moveFlight({.outward = 1, .elapsedSeconds = 0.125}).value();
+    await("outward motion", [&] {
+        planet.pumpLocalTerrain();
+        const auto local = planet.localTerrain();
+        return local && local->phase == LocalTerrainPhase::ready && local->flight && local->flightTerrain &&
+               local->flight->eyeMeters != recovered->flight->eyeMeters && local->snapshot == recovered->snapshot;
+    });
+    draw();
+    std::printf("[flight-terrain] recovery motion | same geometry %d additional builds %u\n",
+                scene.prepared->localTerrain->flightTerrain == recovered->flightTerrain,
+                attempts.load() - beforeMotion);
     const auto previous = capture.download();
     const auto published = capture.identity()->planet;
     const auto number = capture.identity()->frameNumber;
@@ -90,7 +115,7 @@ void checkFlightRecovery(GraphicsDevice& graphics) {
     const auto advance = [&](std::uint64_t step) {
         const auto boundary = engine::planetRun::describeRevision(*planet.read().snapshot);
         planet.advance(1, boundary.runIdentity, boundary.revision).value();
-        await([&] {
+        await(std::format("step {}", step), [&] {
             const auto status = planet.read();
             require(status.phase != engine::planetRun::Phase::failed, status.error);
             planet.pumpLocalTerrain();
