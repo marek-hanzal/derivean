@@ -85,6 +85,15 @@ void displayTimeline(Rml::ElementDocument& document, const PlanetFrame& frame) {
 }
 } // namespace
 
+bool DiagnosticHud::expireFlightFeedback() {
+    if (!flightFeedbackDeadline_ || SDL_GetTicks() < flightFeedbackDeadline_) {
+        return false;
+    }
+    flightFeedbackDeadline_ = 0;
+    show(*document_, "feedback", false);
+    return true;
+}
+
 void DiagnosticHud::updateFeedback() {
     std::string message = feedback_;
     if (planet_ && !planet_->flightError().empty()) {
@@ -100,7 +109,16 @@ void DiagnosticHud::updateFeedback() {
         }
         message += calculationError_;
     }
-    show(*document_, "feedback", !message.empty());
+    const bool flying = flightVisible_ && !inspectorVisible_ && !helpVisible_ && !setupVisible_;
+    if (!flying || message.empty()) {
+        flightFeedbackDeadline_ = 0;
+        lastFlightFeedback_.clear();
+    } else if (message != lastFlightFeedback_) {
+        // Streaming and camera redraws must not keep the same refusal on screen indefinitely.
+        lastFlightFeedback_ = message;
+        flightFeedbackDeadline_ = SDL_GetTicks() + 3500;
+    }
+    show(*document_, "feedback", !message.empty() && (!flying || flightFeedbackDeadline_));
     label(*document_, "feedback", message);
 }
 
@@ -154,6 +172,12 @@ void DiagnosticHud::updatePlanet(const PlanetFrame& frame) {
     }
     auto& document = *document_;
     calculationError_ = status.error;
+    if (flight && frame.localTerrain->flightTerrain && !frame.localTerrain->error.empty()) {
+        if (!calculationError_.empty()) {
+            calculationError_ += "  ·  ";
+        }
+        calculationError_ += frame.localTerrain->error;
+    }
     updateFeedback();
     label(document, "identity",
           available ? std::format("Seed {}   /   {} active volumes", status.configuration.seed,

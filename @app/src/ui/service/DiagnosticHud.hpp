@@ -51,6 +51,7 @@ class DiagnosticHud final : public Rml::EventListener {
     void finishFrameSubmission(bool wasSubmitted) noexcept;
     [[nodiscard]] bool windowFramePresented(const PlanetFrame& frame);
     void pollQuitAfterSave();
+    [[nodiscard]] bool expireFlightFeedback();
     [[nodiscard]] bool quitFailureNeedsPresentation() const;
     void handleEvent(const SDL_Event& event);
     void resetFlightInput() noexcept;
@@ -134,6 +135,8 @@ class DiagnosticHud final : public Rml::EventListener {
     bool mapDepthActive_ = false;
     std::optional<std::uint64_t> depthVisit_;
     std::string feedback_;
+    std::string lastFlightFeedback_;
+    std::uint64_t flightFeedbackDeadline_ = 0;
     std::string calculationError_;
 
     PlanetControl* planet_ = nullptr;

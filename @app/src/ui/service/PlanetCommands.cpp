@@ -165,6 +165,7 @@ void DiagnosticHud::activate(const std::string& action) {
         }
     } else if (action == "flyHere" || action == "flyToCrosshair") {
         if (planet_ && !helpVisible_ && planet_->mapActive() == (action == "flyHere")) {
+            lastFlightFeedback_.clear();
             const auto result = planet_->requestSurfaceFlight();
             feedback_ = result ? "" : result.error();
             updateFeedback();
