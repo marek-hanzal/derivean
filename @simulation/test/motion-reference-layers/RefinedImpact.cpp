@@ -1,6 +1,9 @@
 #include "LayerChecks.hpp"
+#include "planet-motion-stage/fn/AdvanceMotionStage.hpp"
+#include "planet-motion-stage/fn/EvaluateStage.hpp"
 #include "planet-motion/fn/AdvanceMotion.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
+#include <algorithm>
 #include <vector>
 
 namespace derivean::simulation::test::motionReference::layers {
@@ -21,9 +24,9 @@ void checkCut(double durationSeconds, double speedMetersPerSecond, double halfGa
     }
     const auto label = std::format("S04 impact over {} s with half gap {} m", durationSeconds, halfGapMeters);
     const auto start = checked(world::makeMatterView(owners, 474, {{{-2, -2, -2}, {2, 2, 2}}, 2, 200}), label);
-    const auto trial =
-        motion::advanceMotion(start, 475, durationSeconds, motion::recoverMotionMaterial, {}, {.maximumSubsteps = 1});
-    require(!trial && trial.error().retrySeconds,
+    const auto stage = checked(motion::evaluateStage(start, motion::recoverMotionMaterial, {}), label);
+    const auto trial = motion::advanceMotionStage(stage, 475, durationSeconds, motion::recoverMotionMaterial, {}, {});
+    require(!trial && trial.error().retrySeconds && trial.error().reason.contains("contact"),
             std::format("{} expected a shorter trial, got {}", label, trial ? "accepted" : trial.error().reason));
 
     // Uniform translation preserves pressure in the predictor. With S05 gravity, midpoint tip
@@ -33,6 +36,31 @@ void checkCut(double durationSeconds, double speedMetersPerSecond, double halfGa
     const double rate = speedMetersPerSecond / scale;
     const double expected = 2 * scale / (rate + std::hypot(rate, std::sqrt(2 * acceleration)));
     compare(*trial.error().retrySeconds, expected, rounding * expected, label + " proposed cut (s)");
+
+    if (halfGapMeters == std::numeric_limits<double>::denorm_min()) {
+        // Every positive S02 fraction exceeds 2^-128, even with the largest 128-bit denominator.
+        require(expected / durationSeconds < 0x1p-128, label + " expected an unrepresentable S02 cut");
+        const auto opening = *start->fields;
+        const auto result = motion::advanceMotion(start, 475, durationSeconds);
+        require(!result && !result.error().retrySeconds && !result.error().materialLimit &&
+                    !result.error().coordinateLimit && result.error().elapsedSeconds == 0 &&
+                    result.error().reason.contains("exceeds the local S02 coordinate range"),
+                std::format("{} expected terminal S02 rejection, got {}", label,
+                            result ? "accepted" : result.error().reason));
+        const auto& fields = *start->fields;
+        require(fields.revision == opening.revision &&
+                    fields.momentumKilogramMetersPerSecond == opening.momentumKilogramMetersPerSecond &&
+                    fields.internalEnergyJoules == opening.internalEnergyJoules &&
+                    std::ranges::equal(fields.extents, opening.extents, {}, &world::MaterialVolume::cornersMeters,
+                                       &world::MaterialVolume::cornersMeters),
+                label + " rejection moved the opening pair");
+        return;
+    }
+    const auto scheduled =
+        motion::advanceMotion(start, 475, durationSeconds, motion::recoverMotionMaterial, {}, {.maximumSubsteps = 1});
+    require(
+        !scheduled && scheduled.error().retrySeconds == trial.error().retrySeconds,
+        std::format("{} expected the proposed cut, got {}", label, scheduled ? "accepted" : scheduled.error().reason));
 }
 } // namespace
 

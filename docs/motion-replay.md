@@ -137,6 +137,11 @@ For independent rounding checks, two thirds rounded up leave a third
 two units of 2⁻⁶⁴ s shorter. Nine binary64 tenths leave a tenth four units of 2⁻⁶⁶ s shorter.
 Nine slots must fail before any progress. These checks cover one root per case.
 
+[RefinedImpact](../@simulation/test/motion-reference-layers/RefinedImpact.cpp) checks the physical
+proposal directly. With a 2⁻¹⁰⁷⁴ m half gap the predicted 2.8046299583901894 × 10⁻¹⁶⁶ s is
+4655142270916057 / 2⁵⁷⁶ of the 2⁻²⁶ s root. S02 has a 128-bit denominator, so execution
+must reject this existing arithmetic control without a retry, elapsed time or motion.
+
 An [edge request](../@engine/test/planet-run/RepairOnce.hpp) at 50 s split four moving parents in S03,
 giving 204 owners through two substeps to 60 s. Check both public endpoints and repeat the motion
 integrals from the post-repair fields. The contact fixture below tests selection separately.
