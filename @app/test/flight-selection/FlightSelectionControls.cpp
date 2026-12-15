@@ -15,7 +15,10 @@ using nlohmann::json;
 
 LocalTerrainControl::Snapshot snapshotFor(ControlPoints points, std::uint64_t revision,
                                           FlightMeasurements measurements) {
-    auto source = engine::test::terrainChecks::makeSource(std::move(points), revision);
+    return snapshotFor(engine::test::terrainChecks::makeSource(std::move(points), revision), measurements);
+}
+
+LocalTerrainControl::Snapshot snapshotFor(const engine::voxelStream::Source& source, FlightMeasurements measurements) {
     const auto& matter = source.matter;
     using Sample = engine::seededPlanet::Store::Sample;
     simulation::gravity::GravityMechanics mechanics{};

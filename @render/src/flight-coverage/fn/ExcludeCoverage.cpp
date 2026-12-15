@@ -73,16 +73,7 @@ void excludeBox(CoverageGrid& grid, const FlightPassCamera& camera, world::Space
 // Match FlightPage.vert and VoxelCorner. The prepared buffers have already
 // dropped cells owned by the local collision window, in either stride.
 world::SpaceBox pageFace(const VoxelTerrain& page, std::size_t index) {
-    VoxelFaceInstance face;
-    if (page.pageFaces.empty()) {
-        face = page.faces[index];
-    } else {
-        const auto word = page.pageFaces[index];
-        const auto coordinate = [word](unsigned shift) {
-            return static_cast<float>((word >> shift) & 63U) * static_cast<float>(voxel);
-        };
-        face = {{coordinate(0), coordinate(6), coordinate(12)}, word >> 18U};
-    }
+    const auto face = voxelFaceAt(page, index);
     const auto [left, near, bottom] = face.lowerCornerMeters;
     world::SpaceBox box{{left, near, bottom}, {left + voxel, near + voxel, bottom + voxel}};
     const auto ordinal = face.faceAndMaterial & 7U;
@@ -129,14 +120,14 @@ void applyBudgetExclusions(CoverageGrid& grid) {
             const auto index = row * stride + column;
             count += grid.excluded[index];
             grid.excluded[index] = count + (row ? grid.excluded[index - stride] : 0);
-            if (candidate->first != row * grid.columns + column) {
-                continue;
-            }
-            if (grid.excluded[index] > 0) {
-                grid.plan.budgetExcludedTiles.push_back(candidate->first);
-                candidate = grid.tiles.erase(candidate);
-            } else {
-                ++candidate;
+            const auto tileIndex = row * grid.columns + column;
+            while (candidate != grid.tiles.end() && candidate->first == tileIndex) {
+                if (grid.excluded[index] > 0) {
+                    grid.plan.budgetExcludedTiles.push_back(tileIndex);
+                    candidate = grid.tiles.erase(candidate);
+                } else {
+                    ++candidate;
+                }
             }
         }
     }
