@@ -172,6 +172,12 @@ void verifyPlanetBoundaries(const Player& player) {
                 !ui::element(player.document, "header").IsVisible(true) &&
                 !ui::element(player.document, "timeline").IsVisible(true),
             "Enter did not start the default planet with its flight tip");
+    for (const auto key : {SDLK_V, SDLK_L}) {
+        player.key(key);
+        auto& feedback = ui::element(player.document, "feedback");
+        require(player.document.GetContext()->Update() && planet.playPending() && !feedback.IsVisible(true),
+                "A globe shortcut reached the pending Play screen: " + feedback.GetInnerRML());
+    }
     // A replacement command can arrive before the first sample is submitted.
     engine::planetRun::Configuration replacement;
     replacement.surfaceRefinements = 0;
