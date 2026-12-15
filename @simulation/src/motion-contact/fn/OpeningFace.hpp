@@ -10,6 +10,8 @@ namespace derivean::simulation::motion {
                                                                      std::span<const CornerVectors> velocities,
                                                                      double uncertainty);
 [[nodiscard]] bool loadsOpeningCorner(const SlidingSurface& surface, const ContactConstraint& row);
+void preserveOpeningVolume(const SlidingSurface& surface, std::span<const world::MaterialVolume> extents,
+                           const ContactConstraint& initial, ContactConstraint& predicted);
 [[nodiscard]] bool continueOpeningEdge(const ContactPatch& patch, SlidingSurface& surface,
                                        std::span<const world::MaterialVolume> extents,
                                        std::span<const CornerVectors> velocities);
