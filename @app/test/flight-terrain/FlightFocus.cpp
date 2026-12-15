@@ -6,9 +6,9 @@
 #include "voxel-stream/schema/Frame.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <numbers>
-#include <string_view>
 
 namespace derivean::application::test::flightTerrain {
 namespace {
@@ -20,15 +20,17 @@ void waitForPublication(auto ready) {
     }
 }
 
-void checkUnprovenStep(GraphicsDevice& graphics, const LocalTerrainFrame& frame, const Image& image) {
-    // At 5/16 the projected equatorial ray hits a different tetrahedron than either local contributor.
+void checkUnprovenStep(GraphicsDevice& graphics, const LocalTerrainFrame& frame) {
+    // After five 10 s steps S01 and the optical sample agree, but neither occupied volume owns this ray.
+    constexpr unsigned sampleColumn = 1580;
+    constexpr unsigned sampleRow = 860;
     namespace grid = engine::voxelGrid;
     const auto& view = *frame.flight;
-    const auto ray = checked(engine::camera::pixelRay(view, 1420, 20));
+    const auto ray = checked(engine::camera::pixelRay(view, sampleColumn, sampleRow));
     const auto reading = readLocalTerrainRay(frame, ray);
     require(reading.collision.contact && !reading.selection.contact && reading.matter &&
                 !reading.matter->crossings.empty(),
-            "missing equatorial rejected step");
+            "missing junction rejected step");
     const auto index = reading.collision.contact->voxel;
     const auto first = reading.matter->crossings.front().point;
     bool found = false;
@@ -40,27 +42,28 @@ void checkUnprovenStep(GraphicsDevice& graphics, const LocalTerrainFrame& frame,
         }
         const auto optical = checked(render::projectVoxelMaterial(geometry, *cell, *frame.terrain->source.material));
         const auto volumes = grid::volumeContributions(geometry, *cell);
-        require(optical && volumes.size() == 2 &&
+        require(optical && optical->sourcePoint == first && volumes.size() == 2 &&
                     std::ranges::none_of(volumes,
                                          [&](const auto& source) {
                                              return source.point == first;
                                          }),
                 "a rejected step owns the source");
-        std::printf("[flight-terrain] nadir (1420,20) source %u optical %u occupied %u,%u\n", first,
-                    optical->sourcePoint, volumes[0].point, volumes[1].point);
+        std::printf("[flight-terrain] nadir (%u,%u) source %u optical %u occupied %u,%u\n", sampleColumn, sampleRow,
+                    first, optical->sourcePoint, volumes[0].point, volumes[1].point);
         found = true;
     }
-    require(found, "missing equatorial native cell");
+    require(found, "missing junction native cell");
+    const auto image = renderImage(graphics, view, *frame.flightTerrain, frame.lighting);
     auto exterior = *frame.flightTerrain;
     exterior.native.reset();
     exterior.pages.clear();
     const auto reference = renderImage(graphics, view, exterior, frame.lighting);
-    const auto column = view.viewport.leftPixels + 1420;
-    const auto row = view.viewport.topPixels + 20;
+    const auto column = view.viewport.leftPixels + sampleColumn;
+    const auto row = view.viewport.topPixels + sampleRow;
     const auto expected = pixel(reference, column, row);
     const auto visible = pixel(image, column, row);
-    std::printf("[flight-terrain] nadir (1420,20) S01 %d %d %d visible %d %d %d\n", expected[0], expected[1],
-                expected[2], visible[0], visible[1], visible[2]);
+    std::printf("[flight-terrain] nadir (%u,%u) S01 %d %d %d visible %d %d %d\n", sampleColumn, sampleRow, expected[0],
+                expected[1], expected[2], visible[0], visible[1], visible[2]);
     require(visible != Color{}, "empty nadir sample");
     requireSameColor(visible, expected, 0, "nadir fallback is not the committed surface");
 }
@@ -131,19 +134,26 @@ void sampleFocus(GraphicsDevice& graphics, const LocalTerrainFrame& frame, const
     std::printf("[flight-terrain] focus %s | raw %u selected %u matched %u conflicts %u worst %.8f m | cold %.3f "
                 "repeat %.3f readback %.3f ms\n",
                 name, raw, selected, matched, conflicts, worst, cold, warm, elapsed);
-    if (std::string_view(name) == "nadir") {
-        checkUnprovenStep(graphics, frame, image);
-    }
     require(raw && matched == selected && !conflicts, "focus pick and GPU depth disagree");
 }
 } // namespace
 
 void checkFlightFocus(GraphicsDevice& graphics) {
     PlanetControl planet;
-    planet.start({42, 1, 16, 5}).value();
-    waitForPublication([&] {
-        return planet.read().phase == engine::planetRun::Phase::paused;
-    });
+    constexpr std::uint64_t targetStep = 5;
+    planet.start({42, 1, 14'415'511'680'000'000, targetStep}).value();
+    // Bound each physical commit separately from the terrain publications.
+    for (std::uint64_t step = 0; step <= targetStep; ++step) {
+        waitForPublication([&] {
+            const auto status = planet.read();
+            require(status.phase != engine::planetRun::Phase::failed, status.error);
+            return status.snapshot && status.snapshot->sample->time.step >= step &&
+                   (step < targetStep || status.phase == engine::planetRun::Phase::paused);
+        });
+    }
+    const auto snapshot = planet.read().snapshot;
+    require(snapshot && snapshot->sample->time.step == targetStep && snapshot->sample->time.elapsedSeconds == 50,
+            "unexpected focus boundary");
     planet.resizeViewport(2880, 1800, 2);
     const auto submit = [&] {
         const auto frame = planet.prepare().value();
@@ -154,24 +164,35 @@ void checkFlightFocus(GraphicsDevice& graphics) {
         return frame->localTerrain;
     };
     submit();
-    auto globe = planet.view();
-    globe.latitudeRadians = 0;
-    globe.longitudeRadians = 0;
-    globe.daylight = false;
-    planet.setView(globe).value();
-    submit();
-    planet.pick(.5, .5).value();
-    planet.enterFlight().value();
-    const auto visit = [&](const char* name) {
+    const auto enter = [&](double latitudeRadians, double longitudeRadians) {
+        auto globe = planet.view();
+        globe.latitudeRadians = latitudeRadians;
+        globe.longitudeRadians = longitudeRadians;
+        globe.daylight = false;
+        planet.setView(globe).value();
+        submit();
+        planet.pick(.5, .5).value();
+        planet.enterFlight().value();
+    };
+    const auto publishedTerrain = [&] {
         waitForPublication([&] {
             planet.pumpLocalTerrain();
-            return planet.localTerrain()->phase == LocalTerrainPhase::ready;
+            const auto frame = planet.localTerrain();
+            require(frame && frame->error.empty(), frame ? frame->error : "missing local terrain");
+            return frame->phase == LocalTerrainPhase::ready;
         });
         const auto frame = submit();
-        require(frame && frame->flight && frame->flightTerrain, "incomplete focus publication");
+        require(frame && frame->snapshot == snapshot && frame->flight && frame->terrain && frame->flightTerrain &&
+                    frame->flightTerrain->native,
+                "incomplete focus publication");
+        return frame;
+    };
+    const auto visit = [&](const char* name) {
+        const auto frame = publishedTerrain();
         sampleFocus(graphics, *frame, name);
         return frame->flight->pitchRadians;
     };
+    enter(0, 0);
     const auto initial = visit("entry");
     planet.moveFlight({.forward = 1, .elapsedSeconds = .125}).value();
     visit("forward");
@@ -179,5 +200,12 @@ void checkFlightFocus(GraphicsDevice& graphics) {
     visit("horizon");
     planet.moveFlight({.lookUpRadians = -std::numbers::pi / 2}).value();
     visit("nadir");
+
+    planet.leaveLocalTerrain();
+    submit();
+    // The equatorial native window lies inside a single volume at 50 s. Visit the junction on the same snapshot.
+    enter(-0.28896137508587427, 2.5739479698352499);
+    planet.moveFlight({.lookUpRadians = -std::numbers::pi / 2}).value();
+    checkUnprovenStep(graphics, *publishedTerrain());
 }
 } // namespace derivean::application::test::flightTerrain
