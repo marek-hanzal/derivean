@@ -331,6 +331,34 @@ At the origin the 2⁻¹⁹ s control went from 65 to 182 attempts per path. The
 together went from 68 to 188 attempts per frame and path. The run includes repeated contact
 searches. Its cost cannot be extrapolated to a planet without measuring the contact workload.
 
+### Six roots with the revised cut policy
+
+Run `long` with seed 42, normal mixing, 200 owners and `N = 1,441,551,168,000,000` fixed at startup.
+The first six roots each span `T/N = 100 s`. At each revision the six +1 commands and the +5
+followed by +1 gave bitwise identical fields and reports at every boundary. Counts below cover
+one route. The baseline log identifies `324a1a14`, with the same executable source as `00beb612`.
+
+| End (s) | Accepted / rejected at `324a1a14` | Accepted / rejected at `d2859e8e` | New peak pressure (GPa) | New energy residual (J) | Allowance (J) |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 100 | 9 / 8 | 8 / 10 | 160.798236 | −1.70453e+20 | 3.43361e+24 |
+| 200 | 9 / 8 | 8 / 10 | 160.821378 | −6.04442e+19 | 4.78430e+24 |
+| 300 | 10 / 9 | 10 / 16 | 160.890097 | +4.10016e+19 | 4.70917e+24 |
+| 400 | 10 / 9 | 10 / 16 | 160.931709 | +1.02036e+19 | 4.32001e+24 |
+| 500 | 11 / 10 | 10 / 16 | 160.901876 | +4.50713e+19 | 4.71736e+24 |
+| 600 | 11 / 10 | 9 / 13 | 160.842869 | +3.80617e+19 | 3.99661e+24 |
+
+Each earlier rejection left two children, adding one final part. This gives 60 − 6 = 54
+rejections from the logged accepted counts. At `d2859e8e`, [replaced cuts](motion-run.md#resolution-and-rejection)
+also count as rejected attempts. The reports give 55 accepted and 81 rejected, or 136 attempts
+compared with 114. The largest absolute energy residual divided by its root allowance changed
+from 4.67 × 10⁻⁵ to 4.96 × 10⁻⁵.
+
+Pressure is the largest owner value at each published boundary. The largest of those six values
+changed from 160.932004 to 160.931709 GPa at 400 s. These maxima alone cannot identify a local
+pressure error or an extremum inside a root. Wall time for both routes went from 236.59 s to
+127.91 s in separate shared-host runs. Neither log isolates the native `long` process peak memory.
+The two samples cannot establish a speedup or predict geological evolution.
+
 ### Earlier initialization
 
 At `d9fb4ded`, all 200 volumes remained through six single-substep 10 s intervals. The 50 s
