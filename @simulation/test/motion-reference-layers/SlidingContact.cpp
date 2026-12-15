@@ -2,6 +2,7 @@
 #include "motion-reference/ReferenceGas.hpp"
 #include "planet-motion/fn/AdvanceMotion.hpp"
 #include "planet-motion/fn/EvaluateMotionGravity.hpp"
+#include "planet-motion/fn/MotionLayout.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
 #include "thermodynamics/fn/Mixture.hpp"
@@ -71,12 +72,11 @@ void pressurizedContact(const world::MaterialVolume& top, double tangent, double
             site = world::addVectors(site, translationMeters);
         }
     }
-    const world::SpaceBox bounds{world::addVectors(translationMeters, {0, 0, -1}),
-                                 world::addVectors(translationMeters, {1, 1, 2})};
-    const auto start = checked(world::makeMatterView(pair, 474, {bounds, 1, 100}), "store pressurized contact");
+    const auto layout = checked(motion::motionLayout(std::array{pair[0].extent, pair[1].extent}), "contact layout");
+    const auto start = checked(world::makeMatterView(pair, 474, layout), "store pressurized contact");
     if (top.cornersMeters == upper.cornersMeters) {
         checkMirrorLoad(start, material, mass);
-    } else {
+    } else if (tangent == 0) {
         checkRestingLoad(start, top.cornersMeters == partial.cornersMeters);
     }
     const auto step = checked(motion::advanceMotion(start, 475, seconds, material),
@@ -126,6 +126,15 @@ void checkSlidingContact() {
     pressurizedContact(upper, 2, 1, 1, seconds, recoverReferenceGas, "translated gas face", translationMeters);
     pressurizedContact(upper, 2, mass, mass * mixture->internalEnergyJoules, 1.e-6, motion::recoverMotionMaterial,
                        "translated S04 face", translationMeters);
+    // A shifted overlap can have a separating site with no reaction.
+    for (double offsetMeters : {0.2, 0.5}) {
+        auto shifted = upper;
+        for (auto& site : shifted.cornersMeters) {
+            site.coordinateX += offsetMeters;
+        }
+        pressurizedContact(shifted, 2, 1, 1, 1. / 4096, recoverReferenceGas,
+                           std::format("gas face shifted by {} m", offsetMeters));
+    }
     // Zero initial relative speed. The unconstrained pressure accelerations close the contact.
     pressurizedContact(partial, 0, 1, 1, seconds, recoverReferenceGas, "partial face at rest");
     pressurizedContact(vertex, 0, 1, 1, seconds, recoverReferenceGas, "vertex at rest");
