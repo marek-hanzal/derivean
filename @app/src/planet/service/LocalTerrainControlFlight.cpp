@@ -4,8 +4,9 @@
 #include "planet/service/LocalTerrainControl.hpp"
 #include "terrain-selection/fn/Visibility.hpp"
 #include "voxel-stream/fn/RegionCoordinates.hpp"
+#include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include <algorithm>
-#include <cmath>
+#include <limits>
 
 namespace derivean::application {
 namespace {
@@ -56,16 +57,23 @@ bool coversMotion(const engine::terrainStream::TerrainFrame& frame, const engine
     return true;
 }
 
-// A radial round trip reconstructs the eye from the unit vector and radius. One binary64
-// neighbour per axis can cross a region edge even though its spacing is at most 2^-22 m
-// over the supported flight range. Only the fallback decision uses this comparison.
-bool returnsToPose(const engine::camera::FlightView& submitted, const engine::camera::FlightView& requested) {
-    const auto& from = submitted.eyeMeters;
-    const auto& to = requested.eyeMeters;
-    return submitted.revision.runIdentity == requested.revision.runIdentity && submitted.forward == requested.forward &&
-           submitted.right == requested.right && std::nextafter(from.coordinateX, to.coordinateX) == to.coordinateX &&
-           std::nextafter(from.coordinateY, to.coordinateY) == to.coordinateY &&
-           std::nextafter(from.coordinateZ, to.coordinateZ) == to.coordinateZ;
+// A radial round trip recomputes the radius even when the outward vector stays fixed.
+// Budget one subtraction, five dot operations, sqrt, reciprocal, normalization, rise,
+// scale and translation per component per step. See docs/voxel-view.md.
+bool returnsToPose(const engine::camera::FlightView& submitted, const engine::camera::FlightView& previous,
+                   const engine::camera::FlightView& requested) {
+    if (submitted.revision.runIdentity != requested.revision.runIdentity || submitted.forward != requested.forward ||
+        submitted.right != requested.right) {
+        return false;
+    }
+    constexpr double unitRoundoff = std::numeric_limits<double>::epsilon() / 2;
+    constexpr double accumulated = 2 * 12 * unitRoundoff;
+    constexpr double relativeError = accumulated / (1 - accumulated);
+    const auto scaleSquared = std::max({world::computeVectorLengthSquared(submitted.eyeMeters),
+                                        world::computeVectorLengthSquared(previous.eyeMeters),
+                                        world::computeVectorLengthSquared(requested.eyeMeters)});
+    const auto difference = world::subtractVectors(submitted.eyeMeters, requested.eyeMeters);
+    return world::computeVectorLengthSquared(difference) <= relativeError * relativeError * scaleSquared;
 }
 
 // A draw can be skipped after preparing a distant move. When reversing it, the submitted
@@ -77,7 +85,7 @@ bool returnsToImage(const LocalTerrainFrame& image, const engine::camera::Flight
         engine::camera::sameFlightPose(previous, *image.flight)) {
         return false;
     }
-    return returnsToPose(*image.flight, next) ||
+    return returnsToPose(*image.flight, previous, next) ||
            (coversMotion(*image.flightSource, next) && !coversMotion(*image.flightSource, previous));
 }
 } // namespace

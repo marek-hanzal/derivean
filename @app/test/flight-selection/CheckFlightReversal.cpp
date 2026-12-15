@@ -6,6 +6,7 @@
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include <atomic>
 #include <cmath>
+#include <cstdio>
 #include <format>
 
 namespace derivean::application::test {
@@ -94,19 +95,29 @@ void reverseMotion(bool prepared, bool replacePick) {
     if (replacePick && prepared) {
         planet.advance(1).value();
         flightMap::awaitStep(planet, 1);
+        const auto destination = planet.read().snapshot;
         flightMap::until("the next revision did not settle after the replacement click", [&] {
             const auto frame = flightMap::submit(planet);
             if (frame->status.snapshot == initial->snapshot) {
                 return false;
             }
-            require(!frame->localTerrain->selection && !frame->localTerrain->reading && !frame->selection,
+            require(frame->status.snapshot == destination && frame->localTerrain->snapshot == destination &&
+                        !frame->localTerrain->selection && !frame->localTerrain->reading && !frame->selection,
                     "the restored pick crossed into another physical snapshot");
             return frame->localTerrain->phase == LocalTerrainPhase::ready;
         });
+        const auto& before = initial->selection->voxel;
+        const auto& after = expected->selection->voxel;
+        std::puts(
+            std::format("pixel (652,426) step {} revision {} voxel ({},{},{}) -> ({},{},{}), step {} revision {} clear",
+                        initial->flight->revision.time.step, initial->flight->revision.revision, before.coordinateX,
+                        before.coordinateY, before.coordinateZ, after.coordinateX, after.coordinateY, after.coordinateZ,
+                        destination->sample->time.step, destination->sample->matter->fields->revision)
+                .c_str());
     }
 }
 
-void reverseRegion(bool prepared, bool boundary) {
+void reverseRegion(bool prepared, double coordinateY, unsigned spacings) {
     constexpr SDL_Rect viewport{0, 0, 1088, 724};
     engine::test::terrainChecks::ControlPoints points;
     engine::test::terrainChecks::addBox(points, {-1, 1, 6370999}, {1, 2, 6371002});
@@ -116,8 +127,8 @@ void reverseRegion(bool prepared, bool boundary) {
     LocalTerrainControl terrain(std::ref(control));
     const flightMap::ReleaseOnExit guard{control.outward, control.returning};
     terrain.enter({{0, 1, 6371001}, {0, 0, 1}, {}}, viewport, true).value();
-    const world::Vector3Double eye =
-        boundary ? world::Vector3Double{0, 0.5625, 6371000} : world::Vector3Double{0, 0, 6371001};
+    const bool boundary = spacings != 0;
+    const world::Vector3Double eye{0, coordinateY, boundary ? 6371000. : 6371001.};
     const auto outward = boundary ? world::normalizeVector(eye) : world::Vector3Double{0, 0, 1};
     const engine::camera::FlightState original{eye, {1, 0, 0}, outward, 0, 1024};
     const auto initial = submit(terrain, snapshot, viewport, original);
@@ -126,9 +137,13 @@ void reverseRegion(bool prepared, bool boundary) {
     const auto away = engine::camera::moveFlight(original, {}, {.outward = 1, .elapsedSeconds = 0.0625}).value();
     const auto back = engine::camera::moveFlight(away, {}, {.outward = -1, .elapsedSeconds = 0.0625}).value();
     if (boundary) {
-        require(
-            back.eyeMeters.coordinateZ == std::nextafter(eye.coordinateZ, 0.),
-            std::format("expected a return one ULP below the region boundary, got Z {}", back.eyeMeters.coordinateZ));
+        double expected = eye.coordinateZ;
+        for (unsigned index = 0; index < spacings; ++index) {
+            expected = std::nextafter(expected, 0.);
+        }
+        require(back.eyeMeters.coordinateZ == expected,
+                std::format("radial return from Y {} m expected Z {} m, got {} m", coordinateY, expected,
+                            back.eyeMeters.coordinateZ));
     } else {
         require(back.eyeMeters == eye, "axial return should be exact");
     }
@@ -172,8 +187,10 @@ void checkFlightReversal() {
     for (const bool prepared : {false, true}) {
         reverseMotion(prepared, true);
         reverseMotion(prepared, false);
-        reverseRegion(prepared, true);
-        reverseRegion(prepared, false);
+        reverseRegion(prepared, 0, 0);
+        reverseRegion(prepared, 0.5625, 1);
+        reverseRegion(prepared, 0.21875, 2);
+        reverseRegion(prepared, -1.5, 3);
     }
 }
 } // namespace derivean::application::test

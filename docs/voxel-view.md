@@ -118,12 +118,21 @@ most 2⁻²² m. This is less than 1/256 of a pixel at 0.125 m depth and
 2,160 rows. These bounds describe navigation. They do not constrain the
 underlying matter.
 
-Reversing an undrawn move can return to the last submitted eye or a
-neighbouring binary64 value on each axis after reconstructing the radius.
-With the same axes and run, either result can keep the exact submitted
-image while the new region is pending. This test only chooses the retained
-image. The requested eye, region lookup and subsequent rays keep their full
-precision, including a return one representable value across a region edge.
+Reversing an undrawn radial move reconstructs the eye twice. Rounding can
+put the requested eye just across a region edge. For an unchanged run and
+axes, the fallback comparison uses the largest XYZ length among the
+submitted, intervening and requested eyes as the position scale. Each step
+allows one subtraction per component, three products and two sums for the
+squared norm, a square root, a reciprocal and a product for normalization,
+a radius increment, a scale and a translation. This counts twelve roundings
+even when the previous unit vector can be reused. With binary64 unit
+roundoff `u = 2⁻⁵³`, budget two steps at `24u / (1 − 24u)` of that scale,
+covering the product of the rounding factors since `(1 + u)²⁴ ≤ 1 / (1 − 24u)`.
+This is about 17 nm at 6,371 km and at most 2.87 µm at the flight limit.
+The comparison only decides whether to hold the exact submitted image.
+The requested eye, region lookup and subsequent rays keep their full
+precision. A replacement click or miss belongs to that same displayed
+window and physical snapshot until a new one is submitted.
 
 ### Projection and picking
 
