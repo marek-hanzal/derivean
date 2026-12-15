@@ -9,6 +9,9 @@ struct VoxelTerrain;
 } // namespace derivean::render
 
 namespace derivean::application {
+[[nodiscard]] double flightInterfaceIncidence(const render::FlightTerrain& terrain, const engine::voxelView::Ray& ray,
+                                              const world::SurfaceCrossing& first);
+
 [[nodiscard]] bool ownsFlightInterface(const render::FlightTerrain& terrain, const engine::voxelView::Ray& ray,
                                        const engine::voxelCollision::CollisionContact& contact,
                                        const world::SurfaceCrossing& first);
