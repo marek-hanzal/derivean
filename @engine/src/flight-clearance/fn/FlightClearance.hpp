@@ -17,6 +17,8 @@ struct Frame;
 
 namespace derivean::engine::flightClearance {
 inline constexpr double eyeRadiusMeters = voxelGrid::VoxelEdgeMeters / 4;
+// Discovery allowance for local float coordinates and the Jolt mesh codec (voxel-collision.md).
+inline constexpr double nativeEyeRadiusMeters = eyeRadiusMeters + 1. / 1024;
 
 [[nodiscard]] const voxelStream::Frame* matchingFrame(const planetRun::Snapshot& snapshot,
                                                       const terrainStream::TerrainFrame* terrain);

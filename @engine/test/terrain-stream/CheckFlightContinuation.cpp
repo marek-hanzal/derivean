@@ -1,4 +1,6 @@
 #include "camera/fn/FlightMotion.hpp"
+#include "flight-clearance/fn/FlightClearance.hpp"
+#include "flight-clearance/fn/MatterClearance.hpp"
 #include "planet-restoration/fn/PlanetRestoration.hpp"
 #include "sample-time/fn/SampleTimeOperations.hpp"
 #include "terrain-stream/StreamControls.hpp"
@@ -66,6 +68,19 @@ void observe(TerrainStream& stream, const TerrainStream::Snapshot& snapshot, con
     require(!frame->visibleRegions.empty() && close == (frame->nativeFrame && frame->nativeFrame->collision) &&
                 frame->surface && close == (frame->surface->faceCount > 0),
             "planetary flight did not transition between native and distant coverage");
+    if (!close) {
+        const auto eye = view.eyeMeters;
+        const auto start = std::chrono::steady_clock::now();
+        const auto status =
+            flightClearance::matterClearance(*snapshot->sample->matter, eye, eye, flightClearance::eyeRadiusMeters);
+        const auto elapsed = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start);
+        require(frame->nativeRegions.empty() && status == voxelCollision::CollisionStatus::clear,
+                "a distant stationary eye requested native coverage or lost clearance");
+        std::printf(
+            "S10f | seed 42 revision %llu | distant eye (%.3f, %.3f, %.3f) m | S01 probe %.3f us | 0 native regions\n",
+            static_cast<unsigned long long>(view.revision.revision), eye.coordinateX, eye.coordinateY, eye.coordinateZ,
+            elapsed.count());
+    }
     if (arrival) {
         checkArrival(stream, snapshot, view);
     }

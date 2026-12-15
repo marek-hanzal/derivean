@@ -1,13 +1,17 @@
 #include "terrain-detail/fn/SelectDetail.hpp"
+#include "flight-clearance/fn/FlightClearance.hpp"
+#include "flight-clearance/fn/MatterClearance.hpp"
 #include "material-geometry/fn/BoxBounds.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "terrain-selection/fn/SurfaceRequests.hpp"
 #include "terrain-selection/fn/Visibility.hpp"
 #include "voxel-grid/constant/VoxelScale.hpp"
+#include "voxel-grid/fn/VoxelGrid.hpp"
 #include "voxel-stream/fn/RegionCoordinates.hpp"
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <optional>
 
 namespace derivean::engine::terrainDetail {
 namespace {
@@ -41,25 +45,47 @@ world::Vector3Double nearest(std::span<const world::Vector3Double> polygon, worl
 }
 
 std::expected<std::vector<voxelStream::RegionCoordinate>, std::string> nativeWindow(
-    world::Vector3Double focus, std::span<const voxelStream::RegionCoordinate> previous) {
-    // A 3³ window contains its lexicographically smallest corner. Keep that window while the
-    // target oscillates by less than a quarter region past a seam (docs/terrain-detail.md).
+    std::optional<world::Vector3Double> focus, std::span<const voxelStream::RegionCoordinate> previous,
+    world::Vector3Double eye, const world::MatterSnapshot& matter) {
+    constexpr double side = 3 * regionSideMeters;
+    std::optional<world::Vector3Double> previousLower;
     if (previous.size() == 27) {
-        const auto lower = std::ranges::min(previous);
-        const auto near = [](double position, std::int64_t start) {
-            return std::abs(position / regionSideMeters - (static_cast<double>(start) + 1.5)) <= 0.75;
-        };
-        if (near(focus.coordinateX, lower.coordinateX) && near(focus.coordinateY, lower.coordinateY) &&
-            near(focus.coordinateZ, lower.coordinateZ)) {
-            return std::vector(previous.begin(), previous.end());
+        if (const auto box = voxelStream::regionBox(std::ranges::min(previous))) {
+            previousLower = voxelGrid::voxelCornerMeters(box->lower);
         }
     }
-    const auto start = [](double coordinate) {
-        return (std::floor(coordinate / regionSideMeters) - 1) * regionSideMeters;
+    const auto lowerCorner = [&](world::Vector3Double point) {
+        // Keep the 3³ window within a quarter region past a seam (docs/terrain-detail.md).
+        if (previousLower && std::ranges::all_of(world::coordinateAxes, [&](auto axis) {
+                return std::abs(point.*axis - ((*previousLower).*axis + side / 2)) <= 0.75 * regionSideMeters;
+            })) {
+            return *previousLower;
+        }
+        for (auto axis : world::coordinateAxes) {
+            point.*axis = (std::floor(point.*axis / regionSideMeters) - 1) * regionSideMeters;
+        }
+        return point;
     };
-    const world::Vector3Double lower{start(focus.coordinateX), start(focus.coordinateY), start(focus.coordinateZ)};
-    constexpr double side = 3 * regionSideMeters;
-    return voxelStream::regionsCovering({lower, world::addVectors(lower, {side, side, side})}, focus);
+    auto lower = focus.transform(lowerCorner);
+    const auto inWindow = [&](auto axis) {
+        const double offset = eye.*axis - (*lower).*axis;
+        constexpr double radius = flightClearance::nativeEyeRadiusMeters;
+        return offset >= radius && offset + radius < side;
+    };
+    const bool coversEye = lower && std::ranges::all_of(world::coordinateAxes, inWindow);
+    // The nearest visible patch can omit an unseen voxel touching the eye. Resolve only that uncertainty.
+    if (!coversEye && flightClearance::matterClearance(matter, eye, eye, flightClearance::eyeRadiusMeters) ==
+                          voxelCollision::CollisionStatus::unavailable) {
+        focus = eye;
+        lower = lowerCorner(eye);
+    }
+    if (!lower) {
+        return std::vector<voxelStream::RegionCoordinate>{};
+    }
+    if (lower == previousLower) {
+        return std::vector(previous.begin(), previous.end());
+    }
+    return voxelStream::regionsCovering({*lower, world::addVectors(*lower, {side, side, side})}, *focus);
 }
 } // namespace
 
@@ -81,7 +107,7 @@ std::expected<Selection, std::string> selectDetail(
     detailPlanes.back() = projection->detailLimit;
     const auto target = world::scaleVector(view.forward, regionSideMeters);
     double closest = std::numeric_limits<double>::infinity();
-    world::Vector3Double focus;
+    std::optional<world::Vector3Double> focus;
     for (std::size_t index = 0; index < coverage.regions.size(); ++index) {
         const auto& region = coverage.regions[index];
         if (!region) {
@@ -117,13 +143,11 @@ std::expected<Selection, std::string> selectDetail(
         }
     }
     prioritizeTiles(result, view.eyeMeters);
-    if (std::isfinite(closest)) {
-        auto window = nativeWindow(focus, previousNativeRegions);
-        if (!window) {
-            return std::unexpected(window.error());
-        }
-        result.nativeRegions = std::move(*window);
+    auto window = nativeWindow(focus, previousNativeRegions, view.eyeMeters, *coverage.source.matter);
+    if (!window) {
+        return std::unexpected(window.error());
     }
+    result.nativeRegions = std::move(*window);
     return result;
 }
 } // namespace derivean::engine::terrainDetail
