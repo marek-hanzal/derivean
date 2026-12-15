@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <limits>
 #include <numbers>
+#include <utility>
 
 namespace derivean::engine::test::voxelControl {
 namespace {
@@ -122,12 +123,12 @@ void checkPassage(const planetRun::Snapshot& snapshot, const terrainStream::Terr
 }
 
 void checkHiddenLip(const terrainStream::TerrainStream::Snapshot& snapshot) {
-    // A voxel 2.1015625 m ahead selects a window ending at X = site. The eye is inside by 23.4375 mm.
+    // A voxel ahead selects a window ending at X = site.
     // Behind it the native edge at Y = 0.125 m protrudes 46.875 mm beyond the S01 side.
     terrainStream::TerrainStream stream;
-    for (double lateral : {1.5, 0.0625, 0.109375}) {
-        const camera::FlightState pose{
-            {site - 0.0234375, lateral, 0.0625}, {0, 1, 0}, {1, 0, 0}, -std::numbers::pi / 2};
+    for (const auto& [gap, lateral] : {std::pair{0.0234375, 1.5}, std::pair{0.0390625, 0.0625},
+                                       std::pair{0.0234375, 0.0625}, std::pair{0.0234375, 0.109375}}) {
+        const camera::FlightState pose{{site - gap, lateral, 0.0625}, {0, 1, 0}, {1, 0, 0}, -std::numbers::pi / 2};
         const auto view = checked(camera::projectFlight(pose, planetRun::describeRevision(*snapshot), {0, 0, 96, 60}));
         const auto frame = receive(stream, snapshot, view);
         const auto still = checked(voxelView::moveFlight(pose, *snapshot, {}, frame.get()));
@@ -141,9 +142,16 @@ void checkHiddenLip(const terrainStream::TerrainStream::Snapshot& snapshot) {
         }
         const auto expected = lateral == 0.0625 ? CollisionStatus::clear : CollisionStatus::hit;
         require(still.status == expected && covered && frame->nativeRegions.size() == 27,
-                std::format("eye 0.0234375 m before window end at Y={} m, covered {}, expected {}, got {}", lateral,
+                std::format("eye {} m before window end at Y={} m, covered {}, expected {}, got {}", gap, lateral,
                             covered, static_cast<int>(expected), static_cast<int>(still.status)));
-        if (expected == CollisionStatus::clear) {
+        if (gap == 0.0390625) {
+            // The stationary sphere fits, but its first 1/64 m step leaves the upper half-open edge.
+            const camera::FlightMotion enter{.outward = 1, .elapsedSeconds = 0.25};
+            const auto across = checked(voxelView::moveFlight(pose, *snapshot, enter, frame.get()));
+            require(across.status == CollisionStatus::clear && across.flight.eyeMeters.coordinateX > site + 0.2,
+                    std::format("stationary eye clear 0.0390625 m before upper edge, moved {} of 0.25 m through gap",
+                                across.flight.eyeMeters.coordinateX - eye.coordinateX));
+        } else if (expected == CollisionStatus::clear) {
             const camera::FlightMotion leave{.outward = -1, .elapsedSeconds = 0.25};
             const auto away = checked(voxelView::moveFlight(pose, *snapshot, leave, frame.get()));
             require(away.status == CollisionStatus::clear && away.flight.eyeMeters.coordinateX < site - 0.25,
