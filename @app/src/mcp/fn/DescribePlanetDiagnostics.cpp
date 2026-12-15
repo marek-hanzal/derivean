@@ -4,7 +4,7 @@
 #include "planet-archive/constant/ProductionGraphSchema.hpp"
 #include "planet-diagnostics/fn/ReadPlanetInventory.hpp"
 #include "planet-run/fn/DescribeRevision.hpp"
-#include "sample-time/fn/SampleTimeOperations.hpp"
+#include "sample-time/schema/SampleTime.hpp"
 #include <span>
 #include <string>
 #include <string_view>
@@ -64,14 +64,12 @@ std::string_view missingIntervalReason(const engine::planetRun::Status& status, 
     if (status.origin && status.origin->revision == boundary.revision && status.origin->time == boundary.time) {
         return "restoredBoundary";
     }
-    if (boundary.time.step == 0) {
+    if (boundary.time.step == 0 && boundary.time.mode == simulation::time::TimeMode::DeepTime &&
+        boundary.time.elapsedSeconds == simulation::time::ExactSeconds{0}) {
         return "initialBoundary";
     }
     if (boundary.time.mode == simulation::time::TimeMode::DayTime) {
-        const auto deepTimeEnd = simulation::time::deepTimeBoundary(boundary.time.stepCount, boundary.time.stepCount);
-        if (deepTimeEnd && deepTimeEnd->elapsedSeconds == boundary.time.elapsedSeconds) {
-            return "dayTimeBoundary";
-        }
+        return "dayTimeBoundary";
     }
     return "noConfirmedInterval";
 }

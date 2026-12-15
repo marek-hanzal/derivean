@@ -48,6 +48,7 @@ class PlanetControl final {
     [[nodiscard]] Result pause();
     [[nodiscard]] Result resume();
     [[nodiscard]] Result enterDayTime();
+    [[nodiscard]] Result returnToDeepTime();
     [[nodiscard]] Result advanceDayTime(simulation::time::ExactSeconds durationSeconds,
                                         std::optional<std::uint64_t> runIdentity = {},
                                         std::optional<std::uint64_t> revision = {});

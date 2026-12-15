@@ -42,13 +42,17 @@ Read the resulting status to find out which boundary it has reached.
   also pauses the run. A failed operation retains its last complete snapshot,
   request and diagnostic. Failed initialization has no snapshot. `resume()`
   retries from that boundary or retries initialization after the cause is removed.
-- At step N, `enterDayTime()` preserves the matter handle, continuation, revision,
-  indices and instant. Its new snapshot differs in clock mode. No excess jump
-  enters Day Time. `advanceDayTime` accepts one positive exact duration per
-  request. Both operations are asynchronous. A mode change alone cannot be
-  identified from a matter revision number. Following a failed Day Time step,
-  a new positive duration replaces the failed request at the retained boundary.
-  `resume()` retries its original duration if no replacement was requested.
+- At any paused Deep Time step `0 ≤ k ≤ N`, `enterDayTime()` preserves the matter
+  handle, continuation, revision, indices and exact instant, changing only the clock
+  mode and clearing any remaining Deep Time jump target. From any paused Day Time
+  state, `returnToDeepTime()` switches back to Deep Time at the exact current clock,
+  advancing `step` across any Deep Time grid boundaries crossed during Day Time.
+  `advanceDayTime` accepts one positive exact duration per request. Mode transitions
+  and Day Time advances are asynchronous. A mode change alone cannot be identified
+  from a matter revision number. Following a failed Day Time step, a new positive
+  duration replaces the failed request at the retained boundary, or
+  `returnToDeepTime()` exits cleanly. `resume()` retries its original duration if no
+  replacement was requested.
 
 ## Publication and cancellation
 

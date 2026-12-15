@@ -24,6 +24,18 @@ unsigned selectedResolutionLevel(Rml::ElementDocument& document) {
     return 4U;
 }
 
+std::string compactYearLabel(std::uint64_t wholeYears) {
+    if (wholeYears >= 1'000'000U) {
+        const std::uint64_t megaYears = wholeYears / 1'000'000U;
+        const std::uint64_t remainderYears = wholeYears % 1'000'000U;
+        if (remainderYears == 0U) {
+            return std::format("{} Myr", megaYears);
+        }
+        return std::format("{}M+{}y", megaYears, remainderYears);
+    }
+    return std::format("{} yr", wholeYears);
+}
+
 } // namespace
 
 std::string ageLabel(const engine::planetRun::ExactYears& years) {
@@ -41,6 +53,43 @@ std::string ageLabel(const engine::planetRun::ExactYears& years) {
         digits.insert(position - 3U, 1U, ' ');
     }
     return digits + " yr";
+}
+
+std::string timelineAgeLabel(const simulation::time::SampleTime& time) {
+    constexpr std::uint64_t secondsPerYear = simulation::chronology::secondsPerJulianYear;
+    constexpr std::uint64_t secondsPerDay = simulation::chronology::secondsPerJulianDay;
+    constexpr std::uint64_t secondsPerHour = 3600U;
+    constexpr std::uint64_t secondsPerMinute = 60U;
+
+    const std::uint64_t wholeSeconds =
+        time.elapsedSeconds.wholeSeconds >= 0 ? static_cast<std::uint64_t>(time.elapsedSeconds.wholeSeconds) : 0U;
+    const std::uint64_t wholeYears = wholeSeconds / secondsPerYear;
+    const std::uint64_t remainderSeconds = wholeSeconds % secondsPerYear;
+    const bool hasSubYear = remainderSeconds > 0U || time.elapsedSeconds.fractionalNumerator > 0U;
+    if (time.mode == simulation::time::TimeMode::DeepTime && !hasSubYear) {
+        return ageLabel(engine::planetRun::ageYears(time));
+    }
+
+    const std::string yearPart = compactYearLabel(wholeYears);
+    const std::uint64_t days = remainderSeconds / secondsPerDay;
+    const std::uint64_t afterDays = remainderSeconds % secondsPerDay;
+    const std::uint64_t hours = afterDays / secondsPerHour;
+    const std::uint64_t afterHours = afterDays % secondsPerHour;
+    const std::uint64_t minutes = afterHours / secondsPerMinute;
+    const std::uint64_t seconds = afterHours % secondsPerMinute;
+    if (days > 0U) {
+        return std::format("{} +{}d {}h", yearPart, days, hours);
+    }
+    if (hours > 0U || minutes > 0U) {
+        return std::format("{} +{}h {:02}m", yearPart, hours, minutes);
+    }
+    if (seconds > 0U || time.elapsedSeconds.fractionalNumerator > 0U) {
+        const double subMinuteSeconds =
+            static_cast<double>(seconds) + static_cast<double>(time.elapsedSeconds.fractionalNumerator) /
+                                               static_cast<double>(time.elapsedSeconds.fractionalDenominator);
+        return std::format("{} +{:.2g}s", yearPart, subMinuteSeconds);
+    }
+    return std::format("{} +0h 00m", yearPart);
 }
 
 std::expected<std::uint64_t, std::string> readWholeNumber(std::string_view text, std::string_view name) {

@@ -26,7 +26,8 @@ Ages are in Julian years. Vectors are arrays in planet X, Y, Z order.
 | `game_run_to` | `targetStep` | Request an absolute main step in the current run. |
 | `game_pause` | none | Stop at a committed boundary. |
 | `game_resume` | none | Continue toward the retained target. |
-| `game_enter_day_time` | none | Enter Day Time explicitly at the final main step. |
+| `game_enter_day_time` | none | Enter Day Time explicitly at any paused Deep Time epoch. |
+| `game_return_to_deep_time` | none | Return from paused Day Time to Deep Time at the current exact clock. |
 | `game_advance_day_time` | `runIdentity`, `revision`, `numerator`, `denominator` | Request one positive rational interval in seconds. |
 | `game_set_view` | one or more view properties below | Edit the shared player view. |
 | `game_set_local_view` | one local view action below | Enter, leave or edit the native terrain view. |

@@ -2,6 +2,7 @@
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
 
 #include <limits>
+#include <numeric>
 
 namespace derivean::simulation::time {
 namespace {
@@ -18,11 +19,59 @@ constexpr std::uint64_t deepTimeSeconds = years * secondsPerYear;
     return {TimeMode::DeepTime, step, stepCount, ExactSeconds::fromProductRatio(step, deepTimeSeconds, stepCount)};
 }
 
+[[nodiscard]] bool isNormalizedExactSeconds(const ExactSeconds& value) noexcept {
+    if (value.fractionalDenominator == 0U || value.fractionalNumerator >= value.fractionalDenominator) {
+        return false;
+    }
+    if (value.fractionalNumerator == 0U) {
+        return value.fractionalDenominator == 1U;
+    }
+    return std::gcd(value.fractionalNumerator, value.fractionalDenominator) == 1U;
+}
+
+[[nodiscard]] bool wouldExceedMaximumSeconds(const ExactSeconds& base, const ExactSeconds& delta) noexcept {
+    constexpr std::int64_t maximumWhole = std::numeric_limits<std::int64_t>::max();
+    if (delta.wholeSeconds < 0) {
+        return true;
+    }
+    if (base.wholeSeconds > maximumWhole - delta.wholeSeconds) {
+        return true;
+    }
+    if (base.wholeSeconds == maximumWhole - delta.wholeSeconds &&
+        (base.fractionalNumerator > 0U || delta.fractionalNumerator > 0U)) {
+        const auto left = multiplyUnsigned64(base.fractionalNumerator, delta.fractionalDenominator);
+        const auto right = multiplyUnsigned64(delta.fractionalNumerator, base.fractionalDenominator);
+        const auto denominator = multiplyUnsigned64(base.fractionalDenominator, delta.fractionalDenominator);
+        if (subtractUnsigned128(denominator, left) <= right) {
+            return true;
+        }
+    }
+    return false;
+}
+
 [[nodiscard]] std::expected<void, SampleTimeError> requireMode(const SampleTime& time, TimeMode required) noexcept {
     if (time.mode != required) {
         return std::unexpected(InvalidMode);
     }
     return validateSampleTime(time);
+}
+
+[[nodiscard]] std::uint64_t findDeepTimeStepForElapsedSeconds(std::uint64_t lowerStep, std::uint64_t stepCount,
+                                                              const ExactSeconds& elapsedSeconds) noexcept {
+    if (elapsedSeconds >= ExactSeconds{deepTimeSeconds}) {
+        return stepCount;
+    }
+    std::uint64_t low = lowerStep;
+    std::uint64_t high = stepCount;
+    while (high - low > 1U) {
+        const std::uint64_t middle = low + (high - low) / 2U;
+        if (boundary(middle, stepCount).elapsedSeconds <= elapsedSeconds) {
+            low = middle;
+        } else {
+            high = middle;
+        }
+    }
+    return low;
 }
 
 } // namespace
@@ -44,12 +93,20 @@ std::expected<void, SampleTimeError> validateSampleTime(const SampleTime& time) 
     if (time.step > time.stepCount) {
         return std::unexpected(InvalidStep);
     }
+    if (!isNormalizedExactSeconds(time.elapsedSeconds)) {
+        return std::unexpected(InconsistentTime);
+    }
+    const ExactSeconds stepStart = boundary(time.step, time.stepCount).elapsedSeconds;
     if (time.mode == TimeMode::DeepTime) {
-        if (time.elapsedSeconds != boundary(time.step, time.stepCount).elapsedSeconds) {
+        if (time.elapsedSeconds < stepStart) {
+            return std::unexpected(InconsistentTime);
+        }
+        if (time.step < time.stepCount &&
+            time.elapsedSeconds >= boundary(time.step + 1U, time.stepCount).elapsedSeconds) {
             return std::unexpected(InconsistentTime);
         }
     } else if (time.mode == TimeMode::DayTime) {
-        if (time.step != time.stepCount || time.elapsedSeconds < ExactSeconds{deepTimeSeconds}) {
+        if (time.elapsedSeconds < stepStart) {
             return std::unexpected(InconsistentTime);
         }
     } else {
@@ -76,17 +133,29 @@ std::expected<PreparedSample, SampleTimeError> prepareDeepTimeSample(const Sampl
         return std::unexpected(DeepTimeComplete);
     }
     const SampleTime next = boundary(time.step + 1U, time.stepCount);
-    return PreparedSample{{time.elapsedSeconds, ExactSeconds{deepTimeSeconds, time.stepCount}}, next};
+    const ExactSeconds durationSeconds = time.elapsedSeconds == boundary(time.step, time.stepCount).elapsedSeconds
+                                             ? ExactSeconds{deepTimeSeconds, time.stepCount}
+                                             : next.elapsedSeconds - time.elapsedSeconds;
+    if (durationSeconds <= ExactSeconds{0}) {
+        return std::unexpected(InvalidDuration);
+    }
+    return PreparedSample{{time.elapsedSeconds, durationSeconds}, next};
 }
 
 std::expected<SampleTime, SampleTimeError> enterDayTime(const SampleTime& time) noexcept {
     if (const auto valid = requireMode(time, TimeMode::DeepTime); !valid) {
         return std::unexpected(valid.error());
     }
-    if (time.step != time.stepCount) {
-        return std::unexpected(DeepTimeIncomplete);
-    }
     return SampleTime{TimeMode::DayTime, time.step, time.stepCount, time.elapsedSeconds};
+}
+
+std::expected<SampleTime, SampleTimeError> returnToDeepTime(const SampleTime& time) noexcept {
+    if (const auto valid = requireMode(time, TimeMode::DayTime); !valid) {
+        return std::unexpected(valid.error());
+    }
+    const std::uint64_t resolvedStep =
+        findDeepTimeStepForElapsedSeconds(time.step, time.stepCount, time.elapsedSeconds);
+    return SampleTime{TimeMode::DeepTime, resolvedStep, time.stepCount, time.elapsedSeconds};
 }
 
 std::expected<PreparedSample, SampleTimeError> prepareDayTimeSample(const SampleTime& time,
@@ -94,7 +163,8 @@ std::expected<PreparedSample, SampleTimeError> prepareDayTimeSample(const Sample
     if (const auto valid = requireMode(time, TimeMode::DayTime); !valid) {
         return std::unexpected(valid.error());
     }
-    if (durationSeconds <= ExactSeconds{0}) {
+    if (!isNormalizedExactSeconds(durationSeconds) || durationSeconds <= ExactSeconds{0} ||
+        wouldExceedMaximumSeconds(time.elapsedSeconds, durationSeconds)) {
         return std::unexpected(InvalidDuration);
     }
     return PreparedSample{{time.elapsedSeconds, durationSeconds},

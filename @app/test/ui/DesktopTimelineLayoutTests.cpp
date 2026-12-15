@@ -13,6 +13,8 @@ struct TimelineAnchors {
     ElementBounds phaseBadge{};
     ElementBounds playback{};
     ElementBounds stepOne{};
+    ElementBounds timeMode{};
+    ElementBounds age{};
     ElementBounds progress{};
     ElementBounds runTo{};
 };
@@ -22,6 +24,8 @@ TimelineAnchors measureTimelineAnchors(ui::DiagnosticHud& desktop) {
         .phaseBadge = readElementBoundsLogical(desktop, "phaseBadge"),
         .playback = readElementBoundsLogical(desktop, "playback"),
         .stepOne = readElementBoundsLogical(desktop, "one"),
+        .timeMode = readElementBoundsLogical(desktop, "timeMode"),
+        .age = readElementBoundsLogical(desktop, "age"),
         .progress = readElementBoundsLogical(desktop, "progress"),
         .runTo = readElementBoundsLogical(desktop, "runTo"),
     };
@@ -29,19 +33,64 @@ TimelineAnchors measureTimelineAnchors(ui::DiagnosticHud& desktop) {
 
 bool anchorsMatchExactly(const TimelineAnchors& reference, const TimelineAnchors& candidate, const char* stateLabel) {
     const float oneDelta = std::abs(candidate.stepOne.left - reference.stepOne.left);
+    const float modeDelta = std::abs(candidate.timeMode.left - reference.timeMode.left);
+    const float modeWidthDelta = std::abs(candidate.timeMode.width - reference.timeMode.width);
+    const float ageDelta = std::abs(candidate.age.left - reference.age.left);
     const float progressDelta = std::abs(candidate.progress.left - reference.progress.left);
     const float runToDelta = std::abs(candidate.runTo.left - reference.runTo.left);
     const float playbackWidthDelta = std::abs(candidate.playback.width - reference.playback.width);
     const float phaseWidthDelta = std::abs(candidate.phaseBadge.width - reference.phaseBadge.width);
-    if (oneDelta > 1.0e-4f || progressDelta > 1.0e-4f || runToDelta > 1.0e-4f || playbackWidthDelta > 1.0e-4f ||
-        phaseWidthDelta > 1.0e-4f) {
+    if (oneDelta > 1.0e-4f || modeDelta > 1.0e-4f || modeWidthDelta > 1.0e-4f || ageDelta > 1.0e-4f ||
+        progressDelta > 1.0e-4f || runToDelta > 1.0e-4f || playbackWidthDelta > 1.0e-4f || phaseWidthDelta > 1.0e-4f) {
         std::fprintf(stderr,
-                     "[timeline-layout-test] Horizontal jump in %s: dOne=%.4f dProgress=%.4f dRunTo=%.4f "
-                     "dPlaybackW=%.4f dPhaseW=%.4f\n",
-                     stateLabel, oneDelta, progressDelta, runToDelta, playbackWidthDelta, phaseWidthDelta);
+                     "[timeline-layout-test] Horizontal jump in %s: dOne=%.4f dMode=%.4f dModeW=%.4f dAge=%.4f "
+                     "dProgress=%.4f dRunTo=%.4f dPlaybackW=%.4f dPhaseW=%.4f\n",
+                     stateLabel, oneDelta, modeDelta, modeWidthDelta, ageDelta, progressDelta, runToDelta,
+                     playbackWidthDelta, phaseWidthDelta);
         return false;
     }
     return true;
+}
+
+bool clickTimelineAndWait(render::device::GraphicsDevice& graphics, ui::DiagnosticHud& desktop, DesktopScene& scene,
+                          const char* identifier) {
+    const auto bounds = readElementBoundsLogical(desktop, identifier);
+    const float centerX = bounds.left + bounds.width * 0.5f;
+    const float centerY = bounds.top + bounds.height * 0.5f;
+    sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, centerX, centerY);
+    sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, centerX, centerY);
+    return waitPlanetReady(scene.planet) && drawTestFrame(graphics, desktop, scene);
+}
+
+bool verifyDayTimeToggleInvariance(render::device::GraphicsDevice& graphics, ui::DiagnosticHud& desktop,
+                                   DesktopScene& scene, const TimelineAnchors& baseline) {
+    if (!clickTimelineAndWait(graphics, desktop, scene, "timeMode")) {
+        return false;
+    }
+    const auto entered = scene.planet.read();
+    if (!entered.snapshot || entered.snapshot->sample->time.mode != simulation::time::TimeMode::DayTime ||
+        desktop.document()->GetElementById("timeMode")->GetInnerRML() != "Deep Time" ||
+        desktop.document()->GetElementById("two")->GetInnerRML() != "+1h" ||
+        !anchorsMatchExactly(baseline, measureTimelineAnchors(desktop), "DayTimePaused")) {
+        return false;
+    }
+    if (!clickTimelineAndWait(graphics, desktop, scene, "two")) {
+        return false;
+    }
+    const std::string ageText = desktop.document()->GetElementById("age")->GetInnerRML();
+    if (scene.planet.read().snapshot->sample->time.elapsedSeconds !=
+            entered.snapshot->sample->time.elapsedSeconds + simulation::time::ExactSeconds{3600} ||
+        ageText.find("+1h 00m") == std::string::npos ||
+        !anchorsMatchExactly(baseline, measureTimelineAnchors(desktop), "DayTimePlusHour")) {
+        return false;
+    }
+    if (!clickTimelineAndWait(graphics, desktop, scene, "timeMode")) {
+        return false;
+    }
+    return scene.planet.read().snapshot->sample->time.mode == simulation::time::TimeMode::DeepTime &&
+           desktop.document()->GetElementById("timeMode")->GetInnerRML() == "Day Time" &&
+           desktop.document()->GetElementById("two")->GetInnerRML() == "+2" &&
+           anchorsMatchExactly(baseline, measureTimelineAnchors(desktop), "ReturnedToDeepTime");
 }
 
 bool waitReachedStep(PlanetControl& planet, std::uint64_t minimumStep) {
@@ -165,6 +214,7 @@ bool verifyTimelineAtResolution(render::device::GraphicsDevice& graphics, int wi
     }
     const TimelineAnchors stepFifteenAnchors = measureTimelineAnchors(desktop);
     const bool stepFifteenPassed = anchorsMatchExactly(baseline, stepFifteenAnchors, "PausedStep15");
+    const bool dayTimeTogglePassed = verifyDayTimeToggleInvariance(graphics, desktop, scene, baseline);
 
     if (captureComparison) {
         if (const char* captureDirectory = std::getenv("DERIVEAN_CAPTURE_OPTICS_DIR");
@@ -181,7 +231,8 @@ bool verifyTimelineAtResolution(render::device::GraphicsDevice& graphics, int wi
         }
     }
 
-    const bool resolutionPassed = runningStatePassed && pausedBelowTargetPassed && stepFifteenPassed;
+    const bool resolutionPassed =
+        runningStatePassed && pausedBelowTargetPassed && stepFifteenPassed && dayTimeTogglePassed;
     std::printf("[timeline-layout-test] %dx%d oneX=%.1f progressX=%.1f runToX=%.1f shift=0.0px passed=%d\n",
                 widthPixels, heightPixels, baseline.stepOne.left, baseline.progress.left, baseline.runTo.left,
                 resolutionPassed ? 1 : 0);

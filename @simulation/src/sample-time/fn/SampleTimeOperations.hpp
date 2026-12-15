@@ -17,6 +17,7 @@ namespace derivean::simulation::time {
 
 [[nodiscard]] std::expected<PreparedSample, SampleTimeError> prepareDeepTimeSample(const SampleTime& time) noexcept;
 [[nodiscard]] std::expected<SampleTime, SampleTimeError> enterDayTime(const SampleTime& time) noexcept;
+[[nodiscard]] std::expected<SampleTime, SampleTimeError> returnToDeepTime(const SampleTime& time) noexcept;
 [[nodiscard]] std::expected<PreparedSample, SampleTimeError> prepareDayTimeSample(
     const SampleTime& time, const ExactSeconds& durationSeconds) noexcept;
 

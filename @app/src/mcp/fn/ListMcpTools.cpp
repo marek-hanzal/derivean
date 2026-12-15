@@ -77,7 +77,8 @@ json definitions() {
     add("game_run_to", "Run Deep Time to a specific target step.", {{"targetStep", integer}});
     add("game_pause", "Pause an active planet calculation at the next boundary.");
     add("game_resume", "Resume a paused Deep Time target.");
-    add("game_enter_day_time", "Enter Day Time at the final Deep Time boundary.");
+    add("game_enter_day_time", "Enter Day Time at any paused Deep Time epoch.");
+    add("game_return_to_deep_time", "Return from paused Day Time to Deep Time at the current exact clock.");
     add("game_advance_day_time", "In Day Time advance by numerator / denominator seconds from the observed revision.",
         {{"numerator", integer}, {"denominator", integer}, {"runIdentity", integer}, {"revision", integer}});
 

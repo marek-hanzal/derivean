@@ -88,14 +88,17 @@ template <class Model> class RunController final {
         if (status.phase != Phase::initializing && status.phase != Phase::running) {
             return std::unexpected("No active planet calculation to pause");
         }
-        status.phase = computing || !status.snapshot || entering || dayDuration ? Phase::pauseRequested : Phase::paused;
+        status.phase =
+            computing || !status.snapshot || requestedMode || dayDuration ? Phase::pauseRequested : Phase::paused;
         return {};
     }
 
     [[nodiscard]] CommandResult resume() {
         const std::lock_guard lock(mutex);
         if (status.phase != Phase::failed &&
-            (status.phase != Phase::paused || status.snapshot->sample->time.step >= status.targetStep)) {
+            (status.phase != Phase::paused || !status.snapshot ||
+             status.snapshot->sample->time.mode != simulation::time::TimeMode::DeepTime ||
+             status.snapshot->sample->time.step >= status.targetStep)) {
             return std::unexpected("No unfinished request to resume");
         }
         schedule();
@@ -103,13 +106,11 @@ template <class Model> class RunController final {
     }
 
     [[nodiscard]] CommandResult enterDayTime() {
-        const std::lock_guard lock(mutex);
-        if (status.phase != Phase::paused || !simulation::time::enterDayTime(status.snapshot->sample->time)) {
-            return std::unexpected("Day Time requires the final paused Deep Time boundary");
-        }
-        entering = true;
-        schedule();
-        return {};
+        return requestTimeMode(simulation::time::TimeMode::DayTime);
+    }
+
+    [[nodiscard]] CommandResult returnToDeepTime() {
+        return requestTimeMode(simulation::time::TimeMode::DeepTime);
     }
 
     [[nodiscard]] CommandResult advanceDayTime(simulation::time::ExactSeconds durationSeconds) {
@@ -119,6 +120,7 @@ template <class Model> class RunController final {
             !simulation::time::prepareDayTimeSample(status.snapshot->sample->time, durationSeconds)) {
             return std::unexpected("A positive duration and an idle Day Time sample are required");
         }
+        requestedMode.reset();
         dayDuration = durationSeconds;
         schedule();
         return {};
@@ -152,8 +154,22 @@ template <class Model> class RunController final {
         std::swap(status, next);
         cancellation.swap(replacement);
         computing = false;
-        entering = false;
+        requestedMode.reset();
         dayDuration.reset();
+    }
+
+    CommandResult requestTimeMode(simulation::time::TimeMode targetMode) {
+        const std::lock_guard lock(mutex);
+        if ((status.phase != Phase::paused && status.phase != Phase::failed) || !status.snapshot ||
+            !transitionSampleTime(status.snapshot->sample->time, targetMode)) {
+            return std::unexpected(targetMode == simulation::time::TimeMode::DayTime
+                                       ? "Entering Day Time requires a paused Deep Time planet"
+                                       : "Returning to Deep Time requires a paused Day Time planet");
+        }
+        dayDuration.reset();
+        requestedMode = targetMode;
+        schedule();
+        return {};
     }
 
     CommandResult setTarget(std::uint64_t targetStep) {
@@ -166,6 +182,8 @@ template <class Model> class RunController final {
         if (targetStep <= status.snapshot->sample->time.step || targetStep > status.configuration.stepCount) {
             return std::unexpected("Target must be ahead of the committed step and within the step count");
         }
+        requestedMode.reset();
+        dayDuration.reset();
         status.targetStep = targetStep;
         schedule();
         return {};
@@ -191,7 +209,7 @@ template <class Model> class RunController final {
             const auto base = status;
             const auto token = cancellation.get_token();
             const auto duration = dayDuration;
-            const auto transition = entering;
+            const auto transition = requestedMode;
             lock.unlock();
 
             auto result = computeBoundary(model, queue, base, token, duration, transition);
@@ -203,9 +221,11 @@ template <class Model> class RunController final {
                     status.error = std::move(result.error());
                 } else {
                     status.snapshot = std::move(*result);
-                    entering = false;
+                    requestedMode.reset();
                     dayDuration.reset();
-                    const auto reached = status.snapshot->sample->time.step == status.targetStep;
+                    const std::uint64_t step = status.snapshot->sample->time.step;
+                    status.targetStep = transition ? step : status.targetStep;
+                    const bool reached = transition || duration || step >= status.targetStep;
                     status.phase = reached || status.phase == Phase::pauseRequested ? Phase::paused : Phase::running;
                 }
             }
@@ -221,7 +241,7 @@ template <class Model> class RunController final {
     RunStatus<State> status;
     std::stop_source cancellation;
     std::optional<simulation::time::ExactSeconds> dayDuration;
-    bool entering = false;
+    std::optional<simulation::time::TimeMode> requestedMode;
     bool computing = false;
     bool closing = false;
     std::jthread worker;

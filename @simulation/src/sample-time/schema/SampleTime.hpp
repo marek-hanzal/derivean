@@ -5,7 +5,7 @@
 namespace derivean::simulation::time {
 enum class TimeMode { DeepTime, DayTime };
 
-// At stepCount, both modes can denote the same instant. Entering play changes only the mode.
+// At any committed epoch, both modes can denote the same instant; switching modes preserves elapsedSeconds.
 struct SampleTime {
     TimeMode mode = TimeMode::DeepTime;
     std::uint64_t step = 0;

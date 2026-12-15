@@ -95,8 +95,7 @@
                 <button id="one" class="single number">+1</button>
                 <button id="two" class="single number">+2</button>
                 <button id="five" class="single number">+5</button>
-                <button id="enterDayTime" class="single primary">Day Time</button>
-                <button id="oneSecond" class="single primary">+1 s</button>
+                <button id="timeMode" class="single">Day Time</button>
             </div>
         </div>
         <div class="timelineDivider"></div>
@@ -233,7 +232,8 @@
             <div class="split"><div>New planet</div><span>N</span></div>
             <div class="split"><div>Save planet</div><span>F5</span></div>
             <div class="split"><div>Load planet</div><span>F9</span></div>
-            <div class="split"><div>Advance steps</div><span>1 / 2 / 5</span></div>
+            <div class="split"><div>Advance steps / Day Time</div><span>1 / 2 / 5</span></div>
+            <div class="split"><div>Toggle Day / Deep Time</div><span>T</span></div>
             <div class="split"><div>Pause / resume</div><span>Space</span></div>
             <div class="split"><div>Help</div><span>F1</span></div>
             <div class="split"><div>Home menu / close</div><span>Esc</span></div>

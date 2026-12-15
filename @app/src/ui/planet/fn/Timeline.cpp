@@ -1,9 +1,9 @@
 #include "ui/planet/fn/Inspector.hpp"
 
-#include "planet-run/fn/AgeYears.hpp"
 #include "ui/planet/fn/Elements.hpp"
 #include "ui/planet/fn/PlanetForm.hpp"
 
+#include <array>
 #include <format>
 
 namespace derivean::application::ui {
@@ -48,7 +48,7 @@ void displayTimeline(Rml::ElementDocument& document, const PlanetFrame& frame, b
     if (available) {
         const auto& time = status.snapshot->sample->time;
         label(document, "step", std::format("Step {} / {}", time.step, time.stepCount));
-        label(document, "age", ageLabel(engine::planetRun::ageYears(time)));
+        label(document, "age", timelineAgeLabel(time));
         element(document, "elapsed").SetProperty("width", percentage(time.step, time.stepCount));
     } else {
         label(document, "step", "");
@@ -56,15 +56,19 @@ void displayTimeline(Rml::ElementDocument& document, const PlanetFrame& frame, b
         element(document, "elapsed").SetProperty("width", "0%");
     }
 
-    const bool deepAdvanceReady = available && paused && !dayTime && !atDeepEnd;
-    for (const char* buttonIdentifier : {"one", "two", "five"}) {
-        show(document, buttonIdentifier, !dayTime);
-        element(document, buttonIdentifier).SetClass("inactive", !deepAdvanceReady);
+    const bool stepButtonsReady = available && paused && (dayTime || !atDeepEnd);
+    constexpr std::array<const char*, 3> stepButtonIdentifiers{"one", "two", "five"};
+    constexpr std::array<const char*, 3> deepTimeLabels{"+1", "+2", "+5"};
+    constexpr std::array<const char*, 3> dayTimeLabels{"+1m", "+1h", "+1d"};
+    for (std::size_t index = 0U; index < stepButtonIdentifiers.size(); ++index) {
+        show(document, stepButtonIdentifiers[index], true);
+        label(document, stepButtonIdentifiers[index], dayTime ? dayTimeLabels[index] : deepTimeLabels[index]);
+        element(document, stepButtonIdentifiers[index]).SetClass("inactive", !stepButtonsReady);
     }
 
     const bool canResume = available && status.phase == Phase::paused && !dayTime &&
                            status.snapshot->sample->time.step < status.targetStep;
-    const bool playbackActive = running || canResume || (failed && !dayTime);
+    const bool playbackActive = running || canResume || failed;
     auto& playbackButton = element(document, "playback");
     show(document, "playback", true);
     playbackButton.SetClass("primary", playbackActive);
@@ -73,11 +77,24 @@ void displayTimeline(Rml::ElementDocument& document, const PlanetFrame& frame, b
         (running || status.phase == Phase::pauseRequested) ? "Pause" : (failed ? "Retry" : "Resume");
     label(document, "playback", playbackText);
 
-    show(document, "enterDayTime", atDeepEnd && paused);
-    show(document, "oneSecond", dayTime && paused);
-    const bool showTargetControls = interactive && available && !dayTime;
+    const bool modeToggleReady = available && paused;
+    auto& modeButton = element(document, "timeMode");
+    show(document, "timeMode", true);
+    label(document, "timeMode", dayTime ? "Deep Time" : "Day Time");
+    modeButton.SetClass("primary", atDeepEnd && paused);
+    modeButton.SetClass("chosen", dayTime && paused);
+    modeButton.SetClass("inactive", !modeToggleReady);
+
+    const bool showTargetControls = interactive && available;
     show(document, "targetControls", showTargetControls);
     show(document, "targetDivider", showTargetControls);
+    auto& destinationInput = element(document, "destination");
+    destinationInput.SetClass("inactive", dayTime || !paused);
+    if (dayTime) {
+        destinationInput.SetAttribute("disabled", "");
+    } else {
+        destinationInput.RemoveAttribute("disabled");
+    }
     updateRunToButtonState(document, status);
 }
 

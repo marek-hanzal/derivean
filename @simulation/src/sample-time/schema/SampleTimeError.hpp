@@ -8,7 +8,6 @@ enum class SampleTimeError {
     InvalidMode,
     InconsistentTime,
     DeepTimeComplete,
-    DeepTimeIncomplete,
     InvalidDuration,
     MissingInterval,
     InconsistentSample

@@ -37,6 +37,7 @@ input {
 }
 input:hover { border-color: #527181; }
 input:focus { border-color: #8addca; background-color: #0f1b22; }
+input:disabled, input.inactive { color: #5f7280; border-color: #22303a; background-color: #0b1117; cursor: default; }
 input selection { background-color: #376d66; color: #ffffff; }
 scrollbarvertical { width: 9dp; }
 scrollbarvertical slidertrack { background-color: #131e27; }
@@ -152,11 +153,12 @@ button.bannerClose {
 #transport { gap: 4dp; flex-shrink: 0; }
 #transport button { height: 26dp; line-height: 24dp; padding: 0 9dp; font-size: 12dp; flex-shrink: 0; }
 #transport #playback { width: 68dp; min-width: 68dp; padding: 0; text-align: center; }
-#transport button.number { width: 32dp; min-width: 32dp; padding: 0; font-size: 12dp; text-align: center; }
+#transport button.number { width: 36dp; min-width: 36dp; padding: 0; font-size: 12dp; text-align: center; }
+#transport #timeMode { width: 76dp; min-width: 76dp; padding: 0; text-align: center; }
 .timelineDivider { width: 1dp; height: 18dp; background-color: #243440; flex-shrink: 0; }
 #clock { flex: 1; min-width: 0; gap: 8dp; }
-#step { width: 124dp; min-width: 124dp; font-size: 12dp; white-space: nowrap; flex-shrink: 0; text-align: left; }
-#age { width: 124dp; min-width: 124dp; font-size: 12dp; white-space: nowrap; flex-shrink: 0; text-align: left; }
+#step { width: 124dp; min-width: 124dp; font-size: 12dp; white-space: nowrap; overflow: hidden; flex-shrink: 0; text-align: left; }
+#age { width: 156dp; min-width: 156dp; font-size: 12dp; white-space: nowrap; overflow: hidden; flex-shrink: 0; text-align: left; }
 .timelineSeparator { color: #5b7282; font-size: 12dp; flex-shrink: 0; }
 #progress { flex: 1; min-width: 24dp; height: 4dp; border-radius: 2dp; overflow: hidden; }
 #elapsed { height: 100%; background-color: #8addca; border-radius: 2dp; }
@@ -227,6 +229,17 @@ button.bannerClose {
     margin-top: 8dp; font-size: 15dp;
 }
 .medium .wide { display: none; }
+.medium #timeline { padding: 0 8dp; gap: 6dp; }
+.medium #timelineLeft { gap: 6dp; }
+.medium #transport { gap: 3dp; }
+.medium #transport button.number { width: 34dp; min-width: 34dp; }
+.medium #transport #timeMode { width: 72dp; min-width: 72dp; }
+.medium #clock { gap: 6dp; }
+.medium #step { width: 112dp; min-width: 112dp; }
+.medium #age { width: 124dp; min-width: 124dp; }
+.medium #targetControls { gap: 5dp; }
+.medium #destination { width: 60dp; }
+.medium #runTo { width: 36dp; min-width: 36dp; }
 .narrow #header { height: 36dp; padding: 0 10dp; }
 .narrow #actions { gap: 2dp; }
 .narrow #actions button { padding: 0 6dp; font-size: 12dp; }
@@ -243,21 +256,22 @@ button.bannerClose {
 .narrow .endpoints, .narrow .formRow { margin-bottom: 18dp; }
 .narrow #start { padding: 0 13dp; }
 .narrow #navigation { left: 8dp; top: 8dp; gap: 3dp; }
-.narrow #timeline { height: 40dp; padding: 0 8dp; gap: 6dp; }
-.narrow #timelineLeft { gap: 5dp; }
+.narrow #timeline { height: 40dp; padding: 0 6dp; gap: 4dp; }
+.narrow #timelineLeft { gap: 4dp; }
 .narrow #phaseBadge { width: 82dp; min-width: 82dp; padding: 0 6dp; gap: 5dp; }
 .narrow #phase { font-size: 11dp; }
-.narrow #transport { gap: 3dp; }
+.narrow #transport { gap: 2dp; }
 .narrow #transport button { font-size: 11dp; padding: 0 6dp; }
 .narrow #transport #playback { width: 60dp; min-width: 60dp; padding: 0; }
-.narrow #transport button.number { width: 26dp; min-width: 26dp; padding: 0; font-size: 11dp; }
-.narrow #clock { gap: 5dp; }
-.narrow #step { width: 112dp; min-width: 112dp; font-size: 11dp; }
-.narrow #age { width: 112dp; min-width: 112dp; font-size: 11dp; }
+.narrow #transport button.number { width: 26dp; min-width: 26dp; padding: 0; font-size: 10dp; }
+.narrow #transport #timeMode { width: 58dp; min-width: 58dp; padding: 0; font-size: 10dp; }
+.narrow #clock { gap: 4dp; }
+.narrow #step { width: 98dp; min-width: 98dp; font-size: 10dp; }
+.narrow #age { width: 102dp; min-width: 102dp; font-size: 10dp; }
 .narrow #progress { min-width: 16dp; }
-.narrow #targetControls { gap: 5dp; }
-.narrow #destination { width: 56dp; font-size: 11dp; padding: 2dp 5dp; }
-.narrow #runTo { width: 34dp; min-width: 34dp; font-size: 11dp; padding: 0; }
+.narrow #targetControls { gap: 3dp; }
+.narrow #destination { width: 44dp; font-size: 10dp; padding: 2dp 4dp; }
+.narrow #runTo { width: 28dp; min-width: 28dp; font-size: 10dp; padding: 0; }
 .narrow .panel .split { flex-wrap: wrap; row-gap: 1dp; }
 .narrow #legend { right: 4%; padding: 6dp; font-size: 10dp; }
 .narrow #layerValue { font-size: 12dp; }

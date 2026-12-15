@@ -10,6 +10,7 @@ from verify_planet_boundary import (
     boundary,
     paused,
     pipeline,
+    settled_any_mode,
     start_planet,
     verify_day_time_refusals,
     verify_deep_time,
@@ -28,6 +29,7 @@ NATIVE_TOOLS = {
     "game_pause",
     "game_resume",
     "game_enter_day_time",
+    "game_return_to_deep_time",
     "game_advance_day_time",
     "game_set_view",
     "game_query",
@@ -213,6 +215,42 @@ def verify_active_run(client, previous_run):
     assert left["surface"]["active"] is False and left["surface"]["flatMap"] is False, left["surface"]
 
 
+def verify_bidirectional_day_time(client, previous_run):
+    started = start_planet(client, {"seed": "7", "surfaceRefinements": 1, "stepCount": "4568", "targetStep": "0"})
+    run = started["runIdentity"]
+    assert run != previous_run
+    initial = paused(client, run, 0)
+    assert initial["timeMode"] == "deepTime" and initial["elapsedSeconds"] == "0", initial
+
+    client.call("game_enter_day_time")
+    in_day_time = settled_any_mode(client, run)
+    assert in_day_time["phase"] == "paused" and in_day_time["timeMode"] == "dayTime", in_day_time
+    assert in_day_time["step"] == "0" and in_day_time["elapsedSeconds"] == "0", in_day_time
+    assert in_day_time["revision"] == initial["revision"], in_day_time
+    client.call("game_enter_day_time", expect_error=True)
+    client.call("game_advance", {**boundary(in_day_time), "steps": 1}, expect_error=True)
+
+    client.call("game_advance_day_time", {**boundary(in_day_time), "numerator": 3600, "denominator": 1})
+    after_hour = settled_any_mode(client, run)
+    assert after_hour["phase"] == "paused" and after_hour["timeMode"] == "dayTime", after_hour
+    assert after_hour["step"] == "0" and after_hour["elapsedSeconds"] == "3600", after_hour
+    assert int(after_hour["revision"]) == int(in_day_time["revision"]) + 1, after_hour
+
+    client.call("game_return_to_deep_time")
+    back_deep = settled_any_mode(client, run)
+    assert back_deep["phase"] == "paused" and back_deep["timeMode"] == "deepTime", back_deep
+    assert back_deep["step"] == "0" and back_deep["elapsedSeconds"] == "3600", back_deep
+    assert back_deep["revision"] == after_hour["revision"], back_deep
+    client.call("game_return_to_deep_time", expect_error=True)
+
+    client.call("game_advance", {**boundary(back_deep), "steps": 1})
+    step_one = settled_any_mode(client, run)
+    assert step_one["phase"] == "paused" and step_one["timeMode"] == "deepTime", step_one
+    assert step_one["step"] == "1" and step_one["elapsedSeconds"] == str(31_557_600 * 1_000_000), step_one
+    assert int(step_one["revision"]) == int(back_deep["revision"]) + 1, step_one
+    return run
+
+
 def verify_precision(binary):
     environment = dict(os.environ, SDL_GPU_DRIVER="unavailable", SDL_VIDEO_DRIVER="unavailable")
     with game_process(binary, environment=environment) as (_, endpoint), connected(endpoint) as client:
@@ -249,5 +287,6 @@ def verify_precision(binary):
             client.call("game_advance", {**jump, **change}, expect_error=True)
         client.call("game_advance", {"steps": 1}, expect_error=True)
         verify_day_time_refusals(client, selected)
-        verify_active_run(client, run)
+        day_time_run = verify_bidirectional_day_time(client, run)
+        verify_active_run(client, day_time_run)
     print("Exact identifiers, Voronoi queries, step advancement, pause and resume passed")

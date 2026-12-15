@@ -1,4 +1,4 @@
-// Cohesive DiagnosticHud UI action & RmlUi click/change command router (~257 lines).
+// Cohesive DiagnosticHud UI action & RmlUi click/change command router (~258 lines).
 #include "matter/fn/MaterialFields.hpp"
 #include "planet/service/PlanetControl.hpp"
 #include "ui/planet/fn/Elements.hpp"
@@ -138,20 +138,21 @@ void DiagnosticHud::activate(const std::string& action) {
         return;
     }
 
+    const auto currentStatus = planet_->read();
+    const bool dayTime =
+        currentStatus.snapshot && currentStatus.snapshot->sample->time.mode == simulation::time::TimeMode::DayTime;
     PlanetControl::Result outcome{};
     if (action == "one") {
-        outcome = planet_->advance(1U);
+        outcome = dayTime ? planet_->advanceDayTime(simulation::time::ExactSeconds{60}) : planet_->advance(1U);
     } else if (action == "two") {
-        outcome = planet_->advance(2U);
+        outcome = dayTime ? planet_->advanceDayTime(simulation::time::ExactSeconds{3600}) : planet_->advance(2U);
     } else if (action == "five") {
-        outcome = planet_->advance(5U);
+        outcome = dayTime ? planet_->advanceDayTime(simulation::time::ExactSeconds{86400}) : planet_->advance(5U);
     } else if (action == "playback") {
-        const auto phase = planet_->read().phase;
+        const auto phase = currentStatus.phase;
         outcome = (phase == Phase::running || phase == Phase::initializing) ? planet_->pause() : planet_->resume();
-    } else if (action == "enterDayTime") {
-        outcome = planet_->enterDayTime();
-    } else if (action == "oneSecond") {
-        outcome = planet_->advanceDayTime(simulation::time::ExactSeconds{1});
+    } else if (action == "timeMode") {
+        outcome = dayTime ? planet_->returnToDeepTime() : planet_->enterDayTime();
     } else if (action == "runTo") {
         auto target = readWholeNumber(field(*document_, "destination").GetValue(), "Target step");
         outcome = target ? planet_->runTo(*target) : std::unexpected(target.error());

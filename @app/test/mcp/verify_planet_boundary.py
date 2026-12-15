@@ -94,8 +94,22 @@ def pipeline(client, name, arguments):
     assert "structuredContent" not in repeat["result"], repeat
 
 
+def settled_any_mode(client, run):
+    stage_timeout = 60
+    deadline = time.monotonic() + stage_timeout
+    while time.monotonic() < deadline:
+        state = client.call("game_get_state")
+        assert state["runIdentity"] == run, state
+        if state["phase"] in ("paused", "failed"):
+            assert state["worldAvailable"], state
+            assert all(isinstance(state[field], str) for field in IDENTITY), state
+            return state
+        time.sleep(0.01)
+    raise AssertionError(f"Run {run} did not settle: {state}")
+
+
 def verify_day_time_refusals(client, state):
-    client.call("game_enter_day_time", expect_error=True)
+    client.call("game_return_to_deep_time", expect_error=True)
     interval = {**boundary(state), "numerator": "1", "denominator": 128}
     for change, reason in (
         ({"numerator": 0}, "must be positive"),

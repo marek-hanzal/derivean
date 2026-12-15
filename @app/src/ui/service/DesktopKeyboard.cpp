@@ -205,6 +205,9 @@ void DiagnosticHud::handleKeyboard(const SDL_KeyboardEvent& event) {
     case SDLK_SPACE:
         activate("playback");
         break;
+    case SDLK_T:
+        activate("timeMode");
+        break;
     case SDLK_G:
         activate("grid");
         break;

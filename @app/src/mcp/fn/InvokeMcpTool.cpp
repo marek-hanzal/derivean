@@ -85,6 +85,9 @@ PlanetControl::Result command(PlanetControl& planet, const std::string& name, co
     if (name == "game_enter_day_time") {
         return planet.enterDayTime();
     }
+    if (name == "game_return_to_deep_time") {
+        return planet.returnToDeepTime();
+    }
     if (name == "game_advance" || name == "game_advance_day_time") {
         return advance(planet, arguments);
     }

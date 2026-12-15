@@ -1,4 +1,4 @@
-// Cohesive PlanetControl view & lifecycle operations (~302 lines): owns orbital/2:1 flat-map view edits,
+// Cohesive PlanetControl view & lifecycle operations (~298 lines): owns orbital/2:1 flat-map view edits,
 // clamping, picking, landing delegation, and simulation stepping forwards.
 #include "planet/service/PlanetControl.hpp"
 
@@ -76,6 +76,10 @@ PlanetControl::Result PlanetControl::resume() {
 
 PlanetControl::Result PlanetControl::enterDayTime() {
     return run_.enterDayTime();
+}
+
+PlanetControl::Result PlanetControl::returnToDeepTime() {
+    return run_.returnToDeepTime();
 }
 
 PlanetControl::Result PlanetControl::advanceDayTime(simulation::time::ExactSeconds durationSeconds,

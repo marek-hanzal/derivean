@@ -9,6 +9,12 @@
 namespace derivean::engine::planetRun {
 template <class State> using BoundaryResult = std::expected<std::shared_ptr<const State>, std::string>;
 
+[[nodiscard]] inline std::expected<simulation::time::SampleTime, simulation::time::SampleTimeError>
+transitionSampleTime(const simulation::time::SampleTime& time, simulation::time::TimeMode targetMode) noexcept {
+    return targetMode == simulation::time::TimeMode::DayTime ? simulation::time::enterDayTime(time)
+                                                             : simulation::time::returnToDeepTime(time);
+}
+
 template <class State>
 BoundaryResult<State> verifyPublication(BoundaryResult<State> result, std::uint64_t runIdentity, std::uint64_t revision,
                                         const simulation::time::SampleTime& time) {
@@ -29,7 +35,7 @@ template <class State>
 BoundaryResult<State> computeBoundary(auto& model, core::WorkQueue& queue, const RunStatus<State>& base,
                                       std::stop_token cancellation,
                                       const std::optional<simulation::time::ExactSeconds>& dayDuration,
-                                      bool entering) try {
+                                      std::optional<simulation::time::TimeMode> requestedMode) try {
     namespace time = simulation::time;
     const auto& previous = base.snapshot;
     if (!previous) {
@@ -39,13 +45,15 @@ BoundaryResult<State> computeBoundary(auto& model, core::WorkQueue& queue, const
     }
 
     const auto& sample = *previous->sample;
-    if (entering) {
-        const auto day = time::enterDayTime(sample.time);
-        if (!day) {
-            return std::unexpected("Cannot enter Day Time before the final Deep Time boundary");
+    if (requestedMode) {
+        const auto transitioned = transitionSampleTime(sample.time, *requestedMode);
+        if (!transitioned) {
+            return std::unexpected(*requestedMode == time::TimeMode::DayTime
+                                       ? "Cannot enter Day Time from this planet clock"
+                                       : "Cannot return to Deep Time from this planet clock");
         }
         auto next = sample;
-        next.time = *day;
+        next.time = *transitioned;
         auto committed = std::make_shared<const decltype(next)>(std::move(next));
         auto state = [&] {
             if constexpr (requires { State{*previous, committed}; }) {
@@ -56,7 +64,8 @@ BoundaryResult<State> computeBoundary(auto& model, core::WorkQueue& queue, const
                 return copy;
             }
         }();
-        return verifyPublication<State>(std::move(state), base.runIdentity, sample.matter->fields->revision, *day);
+        return verifyPublication<State>(std::move(state), base.runIdentity, sample.matter->fields->revision,
+                                        *transitioned);
     }
 
     const auto prepared =

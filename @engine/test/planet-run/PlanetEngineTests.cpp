@@ -38,6 +38,95 @@ namespace {
     return true;
 }
 
+[[nodiscard]] bool waitStorageOperation(planetStorage::PlanetStorage& storage, std::uint64_t operationNumber) {
+    for (int attempt = 0; attempt < 1000; ++attempt) {
+        storage.pump();
+        const auto current = storage.read();
+        if (current.operation && current.operation->number == operationNumber &&
+            current.operation->phase != planetStorage::OperationPhase::pending) {
+            return current.operation->phase == planetStorage::OperationPhase::succeeded;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    return false;
+}
+
+[[nodiscard]] bool checkBidirectionalDayTimeAndArchive(planetRun::PlanetRun& run, const planetRun::Status& stepOne) {
+    bool ok = true;
+    ok &= checkFailure(!run.returnToDeepTime().has_value(), "PlanetRun::returnToDeepTime rejected in Deep Time");
+    ok &= checkFailure(run.enterDayTime().has_value(), "PlanetRun::enterDayTime succeeds at intermediate step 1");
+    const auto midDayStart = waitUntilPausedOrFailed(run);
+    ok &= checkFailure(midDayStart.phase == planetRun::Phase::paused && midDayStart.snapshot &&
+                           midDayStart.snapshot->sample->time.mode == simulation::time::TimeMode::DayTime &&
+                           midDayStart.snapshot->sample->time.step == 1U &&
+                           midDayStart.snapshot->sample->time.elapsedSeconds ==
+                               stepOne.snapshot->sample->time.elapsedSeconds,
+                       "Intermediate enterDayTime preserves step 1 and exact elapsedSeconds");
+    ok &= checkFailure(!run.enterDayTime().has_value(), "PlanetRun::enterDayTime rejected when already in Day Time");
+
+    const simulation::time::ExactSeconds oneHour{3600};
+    ok &= checkFailure(run.advanceDayTime(oneHour).has_value(), "PlanetRun::advanceDayTime(3600 s) succeeds at step 1");
+    const auto midDayAdvanced = waitUntilPausedOrFailed(run);
+    const auto expectedDayElapsed = stepOne.snapshot->sample->time.elapsedSeconds + oneHour;
+    ok &= checkFailure(midDayAdvanced.phase == planetRun::Phase::paused && midDayAdvanced.snapshot &&
+                           midDayAdvanced.snapshot->sample->time.mode == simulation::time::TimeMode::DayTime &&
+                           midDayAdvanced.snapshot->sample->time.step == 1U &&
+                           midDayAdvanced.snapshot->sample->time.elapsedSeconds == expectedDayElapsed,
+                       "Intermediate Day Time step advances by exact 3600 s");
+
+    // Save/load intermediate Day Time state through PlanetStorage and resume Deep Time after reload.
+    const auto archivePath = std::filesystem::temp_directory_path() / "derivean_intermediate_daytime_test.drvplanet";
+    std::error_code removeError;
+    std::filesystem::remove(archivePath, removeError);
+    {
+        planetStorage::PlanetStorage sourceStorage(run, planetStorage::planetCodec());
+        const auto savedOperation = sourceStorage.savePlanet(archivePath);
+        ok &= checkFailure(savedOperation.has_value() && waitStorageOperation(sourceStorage, *savedOperation),
+                           "PlanetStorage saves intermediate Day Time archive");
+    }
+    {
+        planetRun::PlanetRun reloadedRun;
+        planetStorage::PlanetStorage targetStorage(reloadedRun, planetStorage::planetCodec());
+        const auto loadedOperation = targetStorage.loadPlanet(archivePath);
+        ok &= checkFailure(loadedOperation.has_value() && waitStorageOperation(targetStorage, *loadedOperation),
+                           "PlanetStorage reloads intermediate Day Time archive");
+        const auto reloadedStatus = reloadedRun.read();
+        ok &= checkFailure(reloadedStatus.phase == planetRun::Phase::paused && reloadedStatus.snapshot &&
+                               reloadedStatus.snapshot->sample->time == midDayAdvanced.snapshot->sample->time,
+                           "Reloaded intermediate Day Time archive preserves exact clock and mode");
+        ok &= checkFailure(reloadedRun.returnToDeepTime().has_value(),
+                           "Reloaded Day Time planet returns cleanly to Deep Time");
+        const auto reloadedDeep = waitUntilPausedOrFailed(reloadedRun);
+        ok &= checkFailure(reloadedDeep.phase == planetRun::Phase::paused && reloadedDeep.snapshot &&
+                               reloadedDeep.snapshot->sample->time.mode == simulation::time::TimeMode::DeepTime &&
+                               reloadedDeep.snapshot->sample->time.step == 1U &&
+                               reloadedDeep.snapshot->sample->time.elapsedSeconds == expectedDayElapsed,
+                           "Reloaded planet returns to Deep Time at step 1 + 3600 s");
+        ok &= checkFailure(reloadedRun.advance(1U).has_value(), "Reloaded planet advances Deep Time to step 2");
+        const auto reloadedStepTwo = waitUntilPausedOrFailed(reloadedRun);
+        const auto expectedStepTwo = simulation::time::deepTimeBoundary(2U, 4U).value();
+        ok &= checkFailure(reloadedStepTwo.phase == planetRun::Phase::paused && reloadedStepTwo.snapshot &&
+                               reloadedStepTwo.snapshot->sample->time == expectedStepTwo,
+                           "Reloaded planet completes Deep Time step cleanly to exact step 2 boundary");
+    }
+    std::filesystem::remove(archivePath, removeError);
+
+    // Return original run to Deep Time and advance cleanly to step 2.
+    ok &= checkFailure(run.returnToDeepTime().has_value(), "Original PlanetRun::returnToDeepTime succeeds");
+    const auto backDeep = waitUntilPausedOrFailed(run);
+    ok &= checkFailure(backDeep.phase == planetRun::Phase::paused && backDeep.snapshot &&
+                           backDeep.snapshot->sample->time.mode == simulation::time::TimeMode::DeepTime &&
+                           backDeep.snapshot->sample->time.step == 1U &&
+                           backDeep.snapshot->sample->time.elapsedSeconds == expectedDayElapsed,
+                       "Original PlanetRun returns to Deep Time preserving exact elapsedSeconds");
+    ok &= checkFailure(run.advance(1U).has_value(), "Original PlanetRun advances Deep Time after Day Time visit");
+    const auto stepTwo = waitUntilPausedOrFailed(run);
+    ok &= checkFailure(stepTwo.phase == planetRun::Phase::paused && stepTwo.snapshot &&
+                           stepTwo.snapshot->sample->time == simulation::time::deepTimeBoundary(2U, 4U).value(),
+                       "Original PlanetRun lands cleanly on exact step 2 boundary");
+    return ok;
+}
+
 } // namespace
 
 bool checkPlanetEngine() {
@@ -187,7 +276,8 @@ bool checkPlanetEngine() {
                            "PlanetRestoration::decode round-trips cooled Voronoi snapshot bitwise");
     }
 
-    // 4. Test Day Time transition at final Deep Time step.
+    // 4. Test bidirectional Deep Time <-> Day Time at intermediate step 1, archive roundtrip, and final step.
+    ok &= checkBidirectionalDayTimeAndArchive(run, stepOne);
     ok &= checkFailure(run.runTo(4U).has_value(), "PlanetRun::runTo(4) succeeds");
     const auto deepEnd = waitUntilPausedOrFailed(run);
     ok &= checkFailure(deepEnd.phase == planetRun::Phase::paused && deepEnd.snapshot->sample->time.step == 4U,
@@ -203,6 +293,15 @@ bool checkPlanetEngine() {
                            dayNext.snapshot->sample->time.elapsedSeconds ==
                                dayStart.snapshot->sample->time.elapsedSeconds + simulation::time::ExactSeconds{1U, 2U},
                        "Day Time advances by exact 1/2 s");
+    ok &=
+        checkFailure(run.returnToDeepTime().has_value(), "PlanetRun::returnToDeepTime succeeds past 4.568 Gyr horizon");
+    const auto deepPastHorizon = waitUntilPausedOrFailed(run);
+    ok &= checkFailure(deepPastHorizon.phase == planetRun::Phase::paused && deepPastHorizon.snapshot &&
+                           deepPastHorizon.snapshot->sample->time.mode == simulation::time::TimeMode::DeepTime &&
+                           deepPastHorizon.snapshot->sample->time.step == 4U &&
+                           deepPastHorizon.snapshot->sample->time.elapsedSeconds ==
+                               dayNext.snapshot->sample->time.elapsedSeconds,
+                       "Returning to Deep Time past horizon preserves stepCount and exact elapsedSeconds");
 
     // 5. Record startup + step timings for 642, 2,562, and 10,242 columns!
     core::WorkQueue benchmarkQueue{4U};
