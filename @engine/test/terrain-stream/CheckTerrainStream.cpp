@@ -1,3 +1,4 @@
+// 259 lines keep the publication sequences together with their shared snapshot fixture and worker barriers.
 #include "terrain-stream/CheckTerrainStream.hpp"
 #include "camera/fn/FlightProjection.hpp"
 #include "planet-run/RunExpectations.hpp"
@@ -112,10 +113,13 @@ void checkStanding() {
         }
         accept(stream.request(snapshot, view));
         require(stream.read().frame == frame && !stream.read().pending, "paused observation scheduled new work");
-        accept(stream.request(snapshot, project(snapshot, 0.125)));
+        const auto movedView = project(snapshot, 0.125);
+        accept(stream.request(snapshot, movedView));
         const auto moved = settled(stream);
-        require(moved.frame && moved.frame->coverage == frame->coverage &&
-                    moved.frame->nativeFrame == frame->nativeFrame &&
+        require(moved.error.empty() && moved.frame && moved.frame->snapshot == snapshot &&
+                    moved.frame->view == movedView && moved.frame->surface,
+                "camera-only movement failed to publish the requested view");
+        require(moved.frame->coverage == frame->coverage && moved.frame->nativeFrame == frame->nativeFrame &&
                     moved.frame->surface->tiles == frame->surface->tiles && builds.load() == revision,
                 "camera-only movement rebuilt an unchanged terrain window");
     }
@@ -146,13 +150,15 @@ void checkReplacement() {
     require(blocked.get_future().wait_for(10s) == std::future_status::ready, "missing delayed old run");
     require(initial.frame && stream.read().frame == initial.frame && stream.read().pending,
             "lost complete fallback during loading");
-    accept(stream.request(restored, project(restored)));
+    const auto restoredView = project(restored);
+    accept(stream.request(restored, restoredView));
     require(!stream.read().frame && !stream.request(first, project(first)) &&
                 !stream.request(restored, project(second)),
             "stale or mismatched run displaced a restoration");
     release.set_value();
     const auto result = settled(stream);
-    require(cancelled.load() && result.frame && result.frame->snapshot == restored && result.frame->nativeFrame &&
+    require(cancelled.load() && result.error.empty() && result.frame && result.frame->snapshot == restored &&
+                result.frame->view == restoredView && result.frame->nativeFrame &&
                 result.frame->nativeFrame->source.material.get() == &restored->material,
             "late worker contaminated restored run");
     stream.reset();
@@ -179,15 +185,20 @@ void checkContinuous() {
     const auto first = sample(1);
     accept(stream.request(first, project(first)));
     require(blocked.get_future().wait_for(10s) == std::future_status::ready, "worker did not begin initial frame");
-    const auto last = sample(8);
-    for (std::uint64_t revision = 2; revision <= 8; ++revision) {
-        const auto snapshot = revision == 8 ? last : sample(revision);
+    for (std::uint64_t revision = 2; revision < 8; ++revision) {
+        const auto snapshot = sample(revision);
         accept(stream.request(snapshot, project(snapshot)));
     }
+    const auto last = sample(8);
+    const auto lastView = project(last);
+    accept(stream.request(last, lastView));
     release.set_value();
     const auto result = settled(stream);
-    require(result.frame && result.frame->snapshot == last && result.frame->nativeFrame && builds.load() == 2 &&
-                result.error.empty(),
+    const auto& frame = result.frame;
+    const auto source = voxelStream::sourceFrom(last).value();
+    require(result.error.empty() && frame && frame->snapshot == last && frame->view == lastView && frame->coverage &&
+                frame->coverage->source == source && frame->nativeFrame && frame->nativeFrame->source == source &&
+                builds.load() == 2,
             "worker queued history instead of the newest confirmed snapshot");
 }
 
