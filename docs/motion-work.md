@@ -28,25 +28,34 @@ product and σ the sign of T(a₁,a₂,a₃). Orientation is preserved by the dr
     S = Σ gᵢ · qᵢ.
 
 D is the volume change and S its first variation at the predictor, both in m³. Forming qᵢ from displacements avoids subtracting two separately rounded
-large volumes. The determinant identity is exact in real arithmetic. Cancellation among its three terms or poor element conditioning can still limit
-binary64 accuracy.
+large volumes. A displacement itself can lose a low bit when a corner crosses zero. Apply [TwoSum](../@world/src/world-time/fn/ExactSum.hpp)
+to each endpoint coordinate and the negated start coordinate. The rounded value and residual sum exactly to that difference for finite results
+([Ogita, Rump and Oishi, algorithm 3.1 and equation 3.1](credits.md#exact-geometry-of-repeated-gravity-pairs)). Subtract the common displacement
+separately in the rounded values and residuals before combining them into qᵢ. The determinant identity is exact in real arithmetic.
+Cancellation among its three terms or poor element conditioning can still limit binary64 accuracy.
 
 The final position addition can lose up to half a spacing to rounding. Take the larger adjacent spacing at a power of two
 ([IEEE 754-2019, table 3.5 and §4.3.1](credits.md#geometry-and-numerical-methods)). Project the rounding intervals onto the volume gradient. With endpoint
-coordinate xᵢₖ in m and k ranging over the three axes, the absolute resolution in m³ is
+coordinate xᵢₖ in m and k ranging over the three axes, the projected half spacing and its total in m³ are
 
-    R = ½ Σᵢₖ |gᵢₖ| [nextafter(|xᵢₖ|, +∞) − |xᵢₖ|].
+    Rᵢₖ = ½ |gᵢₖ| [nextafter(|xᵢₖ|, +∞) − |xᵢₖ|]
+    R = Σᵢₖ Rᵢₖ.
 
-R estimates how much the displacement used in W can differ from its stored projection S. A single stationary corner can coexist with resolved
-deformation at the other three. There is no accuracy guarantee for motion below a spacing.
+Include only coordinates with nonzero gradient component and either a stored displacement or a nonzero velocity component at one or both
+endpoints. A stationary axis contributes no rounding error to the pressure displacement. R estimates how much the displacement used in W
+can differ from its stored projection S. A turn in a single active coordinate can exceed that coordinate's half spacing while still remaining
+below the total. Use the smallest active Rᵢₖ to decide whether subdivision can expose a return stroke. This is a conservative retry test.
+There is no accuracy guarantee for motion below a spacing.
 
 For positive p* apply these conditions to each tetrahedron.
 
 - If W = 0 exactly, require both |D| ≤ R and |S| ≤ R. A common translation can round differently at each corner. No energy changes hands, and
   the turn estimate still applies. A resolved volume change with zero work requests a shorter step.
-- For W ≠ 0, reject D = 0 or a sign of W opposite to that of −D, even below one spacing. If the smaller turning excursion E defined below exceeds R,
-  |D| exceeds R or |W| exceeds p* R, try a shorter step. Otherwise shortening further reduces the motion available to resolve the conflict.
-  Record the first such point as a coordinate limit, with the time, W, D, p* and R.
+- For W ≠ 0, reject D = 0 or a sign of W opposite to that of −D, even below one spacing. When |D| ≤ R **or** |W| ≤ p* R,
+  also require |W + p* S| ≤ η |p* D|, with η the selected relative limit. Subtracting the full rounding allowance in that regime could hide
+  nearly the entire exchange. This test is symmetric in which measurement loses resolution.
+- On such a conflict try a shorter step if the smaller turning excursion E defined below exceeds the smallest active Rᵢₖ, |D| exceeds R or
+  |W| exceeds p* R. Otherwise record the first such point as a coordinate limit, with the time, W, D, p* and R.
 
 All owners share one time interval. If an impulse, position or work error exceeds the selected tolerance, retry the trial before reporting a coordinate
 limit. Otherwise return that limit without a retry hint or a material classification. The original state remains intact.
@@ -70,10 +79,11 @@ Here ρ is density in kg/m³ and c the [isentropic sound speed](motion-state.md#
 For nonzero W and D with positive p* the additional dimensionless error indicators are
 
     |D − S| / |D|
-    max(0, |W + p* S| − p* R) / |p* D|
+    max(0, |W + p* S| − p* B) / |p* D|
     |p* − (p₀ + p₁)/2| / (p* f).
 
-The first measures the geometric error relative to the increment being integrated. The second isolates disagreement with the actual kinetic work.
+Use B = R only when both |D| > R and |W| > p* R. Otherwise B = 0. The first indicator measures the geometric error relative to the increment
+being integrated. The second isolates disagreement with the actual kinetic work.
 The last compares the predictor with a trapezoid in volume along the isentrope. For smooth pressure and motion their pressure difference is O(h²).
 Use f = min(1, hω), where ω = √20 c₀ H is the [local acoustic frequency bound](motion-law.md#duration-and-error) in s⁻¹, and f = 1 if ω vanishes.
 This allocates the quadrature tolerance linearly over one inverse frequency. At fixed ω the sum of the allowed fractional discrepancies over that
@@ -133,12 +143,12 @@ displacements. A subsequent 1/128 s step passed the pressure checks but failed t
 Starting instead with 1/128 s from rest gives an unresolved pressure stroke. To inspect the rejected candidate use `pressureKick` with the initial
 stage as the unchanged midpoint and `displaceMatter` with the average velocity. Convert each binary64 corner to an exact rational and subtract
 the two absolute determinants divided by six. Rounded volumes were unchanged for 195 of 200 elements. The exact increments had signs inconsistent
-with W in 62 elements and adding W to U rounded back to U in 186. The first refusal was point 6 at 1/128 s, D = +3.9864424 m³, R = 150.04937 m³,
+with W in 62 elements and adding W to U rounded back to U in 186. At `a1715a0e` the first refusal was point 6 at 1/128 s, D = +3.9864424 m³, R = 150.04937 m³,
 p* = 148.36023 GPa and W = +1.31527 × 10¹¹ J. No smaller interval is requested for this conflict.
 
 ## Controls for rounded translations and small turns
 
-The remaining [pressure work checks](../@simulation/test/motion-reference-layers/PressureWork.cpp) isolate the error estimate with prescribed
+These [pressure work checks](../@simulation/test/motion-reference-layers/PressureWork.cpp) isolate the error estimate with prescribed
 accelerations, using the same liquid simplex and pressure loads. They bypass the stability selection. A one-second trial serves as an arithmetic
 control only. Starting at `867dea71` and repeating at `2484e620` on macOS arm64 gave the following results.
 
@@ -156,3 +166,60 @@ control only. Starting at `867dea71` and repeating at `2484e620` on macOS arm64 
 - Set only the midpoint pressure to zero. The original estimator returned zero for W = 0 with positive endpoint pressures. The new one requests
   subdivision. With all three pressures zero and X velocities −0.02 and +0.02 m/s at vertex 1 over 1 s, E/V = 0.005 from the two equal triangles.
   The measured value agrees within 512 binary64 epsilons relative.
+
+### Active coordinate controls
+
+Repeat the following cases at `0d685d99` and `fb3a8044` on macOS arm64. The first uses the full motion call with
+[reference gas](../@simulation/test/motion-reference/ReferenceGas.cpp). The others prescribe accelerations as above.
+
+- Set s = 2 − 2⁻⁵² and r = 1 − 3 × 2⁻⁵³ in m. Use (s,s,s), (r,s,s), (s,r,s), (s,s,r), mass 2⁻³⁰ kg, U = 2⁻¹⁰⁰ J and uniform velocity
+  (−s,−s,−s) m/s. A separate unit simplex at (1024,1024,1024) m with 2⁻¹⁰ kg and 2⁻³⁴ J expands from rest to provide a resolved energy
+  exchange for the balance. These inputs are arithmetic controls. In one 1 s trial all four velocities of the translating element stay equal.
+  Subtracting rounded displacements gave D = −2⁻⁵³ m³ and a retry. Keeping their residuals gives D = −2⁻⁵⁴ m³ within R and the trial passes
+  with W = 0 and total energy residual −2.57 × 10⁻²⁷ J.
+- In the 0.3 m/s translation add 2⁻⁵⁴ m/s in X at vertex 1 for 2⁻²⁰ s. The old error estimate was zero although W = −2.40399 × 10⁻¹³ J
+  and −p* D = −2.01661 × 10⁻⁷ J. The new test reports a coordinate limit at D = 7.40149 × 10⁻¹⁸ m³ and R = 1.85037 × 10⁻¹⁷ m³.
+  Both signs of an injected 10⁻⁸ J are rejected in the uniform translation. With the extra 2⁻⁵⁴ m/s and a full 1 s arithmetic trial,
+  W = −2.52076 × 10⁻⁷ J agrees with the geometric work and passes.
+- At offset 10⁶ m use initial X speed −0.001 m/s and acceleration +2000.1 m/s² at vertex 1 only. Repeat using vertex 0 only.
+  Over 10⁻⁶ s the endpoint rounds in place. E = 4.16646 × 10⁻¹¹ m³ was below the earlier total 5.82077 × 10⁻¹¹ m³. It exceeds the
+  active projection 9.70128 × 10⁻¹² m³. The terminal failure becomes a retry. The half interval moves the corner by two spacings and
+  resolves W = +1.13519 J for vertex 1 or −1.13519 J for vertex 0.
+
+### Short planetary intervals at `fb3a8044`
+
+Repeat the 200-element procedure above from a fresh S07 solve. The starting corners, component masses and energies matched `29f61e19` bitwise.
+Each seeded run accepted one 10 s step and a further 1/128 s from its moving endpoint. The table gives maximum local indicators and total energy
+residuals. These local tests do not compare the pressure changes of two separate time partitions.
+
+| Seed | Amplitude | 10 s indicator | 1/128 s indicator | 1/128 s residual (J) | Allowance (J) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 42 | 0.005 | 5.37231 × 10⁻⁵ | 8.61209 × 10⁻⁹ | −1.57690 × 10¹⁶ | 3.65317 × 10¹⁹ |
+| 42 | 0.01 | 5.06407 × 10⁻⁵ | 1.72372 × 10⁻⁸ | +2.32903 × 10¹⁶ | 7.30136 × 10¹⁹ |
+| 43 | 0.005 | 3.47270 × 10⁻⁴ | 1.18816 × 10⁻⁸ | +1.32898 × 10¹⁶ | 5.17313 × 10¹⁹ |
+| 43 | 0.01 | 2.60189 × 10⁻⁴ | 2.37338 × 10⁻⁸ | −1.89081 × 10¹⁶ | 1.03610 × 10²⁰ |
+
+The same driver with the unmixed control included took 13.62 s wall, 13.12 s user and 7110656 peak resident bytes on macOS arm64.
+From rest at zero amplitude the first refusal at 1/128 s is now point 0. D = −2.43961 m³ and R = 150.485 m³. W = +1.44474 × 10¹² J
+has the correct sign but differs from −p* D = +3.60605 × 10¹¹ J by more than the entire geometric work.
+From the accepted 10 s endpoint at zero amplitude, the 1/128 s trial now requests subdivision at point 98 before the
+[gravitational balance](motion-balance.md) runs. D = 1979.065 m³, R = 1606.690 m³ and −W/p* = 1403.765 m³. The discrepancy is
+29.07% of |p* D|. Its 1/256 s retry reaches a coordinate limit at that point, D = 85.633 m³ and −W/p* = 701.749 m³.
+
+### Pressure resolution after repeated subdivision
+
+At `7f71274c` run the [diagonal slip](../@simulation/test/motion-reference-layers/RotatingContact.cpp) of the two 1 kg gas elements for
+2⁻²³ s. At point 0 the full trial has W = −3.03165 × 10⁻¹³ J, D = 7.57789 × 10⁻¹⁴ m³ and R = 3.70074 × 10⁻¹⁷ m³. It passes the pressure
+estimate. The kinetic residual +1.46796 × 10⁻¹⁵ J exceeds the 6.06330 × 10⁻¹⁶ J allowance.
+
+To isolate this discrepancy, treat the stored binary64 values as exact rationals. Evaluate the [linear element kinetic integral](motion-balance.md#spatial-integrals)
+on the velocities from `pressureKick` and independently on the affine momentum densities from `movedInventory`. For each homogeneous unit mass
+the first calculation gives (|Σvᵢ|² + Σ|vᵢ|²)/40. The second gives |P|²/2 + V² Σ|G(xᵢ − x̄)|²/40, with stored momentum P, momentum density
+gradient G and vertex mean x̄. For the pair, ΔK + Σ(W − Wg) changes from +1.90588 × 10⁻¹⁶ J before storage to +1.48030 × 10⁻¹⁵ J after storage.
+Each component of P is the nearest binary64 value to the corresponding vertex mean. Both X components and the lower element's Y component lie at
+rounding ties. All three round away from zero under ties-to-even. Storing both P vectors accounts for +1.24206 × 10⁻¹⁵ J of the difference.
+
+The first half passes, then the second half fails the kinetic balance. At a retry of 2⁻³⁵ s, point 0 has D = 1.65803 × 10⁻¹⁷ m³ below
+R = 3.70074 × 10⁻¹⁷ m³. W = −7.40330 × 10⁻¹⁷ J disagrees with −p* D by 11.6% of the latter. The closest representable change of the
+starting 0.99999999999992417 J is −1.11022 × 10⁻¹⁶ J. The coordinate refusal at 5.96337 × 10⁻⁸ s occurs after the earlier kinetic failures.
+Both adjacent binary64 durations to the full 2⁻²³ s also fail the kinetic balance. The 2⁻²² s and 2⁻²¹ s trials from the same start pass.
