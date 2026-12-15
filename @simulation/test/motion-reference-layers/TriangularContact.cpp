@@ -44,7 +44,7 @@ void checkObliqueImpact(world::MaterialVolume lower, world::MaterialVolume upper
     const auto start = opposingFaces(lower, upper, {0, 0, 1}, {1, 0, -1});
     const auto result =
         checked(motion::advanceMotion(start, 475, seconds, recoverReferenceGas), "advance one-spacing oblique impact");
-    compare(result.report.elapsedSeconds, seconds, rounding * seconds, "oblique impact interval (s)");
+    checkContactBalance(start, result, seconds);
     // The two unit masses give inverse effective mass 16/3 per kg at the face centroid.
     // The slip shifts the weights by at most one spacing. Reversing 2 m/s still takes 3/4 N s to roundoff.
     compare(result.report.work.at(0).pressureImpulseKilogramMetersPerSecond, {0, 0, -0.75}, rounding,
@@ -79,7 +79,7 @@ void checkMovingImpact() {
         const auto start = opposingFaces(lower, upper, {0, 0, drift + 2}, {0, 0, drift - 2});
         auto result = checked(motion::advanceMotion(start, 475, seconds, recoverReferenceGas),
                               std::format("advance one-spacing impact with drift {} m/s", drift));
-        compare(result.report.elapsedSeconds, seconds, rounding * seconds, "moving impact interval (s)");
+        checkContactBalance(start, result, seconds);
         const auto impulse = result.report.work.at(0).pressureImpulseKilogramMetersPerSecond;
         require(impulse.coordinateZ < 0, "missing repulsive contact impulse");
         compare(world::addVectors(impulse, result.report.work.at(1).pressureImpulseKilogramMetersPerSecond), {},

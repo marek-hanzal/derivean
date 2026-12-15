@@ -75,6 +75,14 @@ void checkContactBalance(const world::MatterView& start, const motion::MotionRes
     }
     const double momentumScale =
         std::max({8., before.maximumSpeedMetersPerSecond, after.maximumSpeedMetersPerSecond}) * mass;
+    for (std::size_t owner = 0; owner < fields.extents.size(); ++owner) {
+        const auto& receipt = result.report.work.at(owner);
+        const auto change = world::subtractVectors(fields.momentumKilogramMetersPerSecond[owner],
+                                                   initial.momentumKilogramMetersPerSecond[owner]);
+        compare(world::subtractVectors(change, receipt.gravityImpulseKilogramMetersPerSecond),
+                receipt.pressureImpulseKilogramMetersPerSecond, rounding * momentumScale,
+                "owner pressure impulse (N s)");
+    }
     compare(after.firstMomentKilogramMeters,
             world::addVectors(before.firstMomentKilogramMeters,
                               world::scaleVector(before.momentumKilogramMetersPerSecond, seconds)),
