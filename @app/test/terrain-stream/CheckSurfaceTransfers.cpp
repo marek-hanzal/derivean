@@ -18,7 +18,6 @@
 
 namespace derivean::application::test {
 namespace {
-using engine::terrainStream::SurfaceSet;
 using engine::test::prepareTiles;
 using engine::test::require;
 using engine::test::planetChecks::checked;
@@ -105,7 +104,8 @@ render::FlightPage checkAtlasWidth(std::size_t boxes, std::uint32_t expectedWidt
     controls::ControlPoints points;
     for (std::size_t index = 0; index < boxes; ++index) {
         const auto column = static_cast<double>(index % 8) * 0.25;
-        const auto row = static_cast<double>(index / 8) * 0.25;
+        const auto rowIndex = index / 8;
+        const auto row = static_cast<double>(rowIndex) * 0.25;
         controls::addBox(points, {column, row, 0}, {column + 0.125, row + 0.125, 0.125});
     }
     const auto coverage = checked(engine::terrainDetail::buildCoverage(controls::makeSource(points, 1)));
@@ -185,7 +185,7 @@ void checkSurfaceTransfers(render::device::GraphicsDevice& graphics) {
         require(atlasBuffers.update(graphics.deviceHandle(), page.appearance), "connected atlas upload failed");
     }
     render::FlightResources resources;
-    SurfaceSet previous;
+    engine::terrainStream::SurfaceSet previous;
     std::shared_ptr<const render::FlightTerrain> terrain;
     std::array<SDL_GPUBuffer*, 4> faces{};
     std::array<SDL_GPUTexture*, 4> materials{};
