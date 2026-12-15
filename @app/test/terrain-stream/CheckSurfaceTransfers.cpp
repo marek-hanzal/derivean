@@ -1,3 +1,4 @@
+// 274 lines keep the physical owner controls, cold reference and device readback in one transfer sequence.
 #include "terrain-stream/CheckSurfaceTransfers.hpp"
 #include "camera/fn/FlightProjection.hpp"
 #include "device/service/GraphicsDevice.hpp"
@@ -10,8 +11,11 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
+#include <memory>
 #include <numbers>
 #include <ranges>
+#include <stdexcept>
 #include <vector>
 
 namespace derivean::application::test {
@@ -32,6 +36,43 @@ SurfaceSet prepareTiles(const engine::terrainDetail::Coverage& coverage, const S
         require(engine::terrainStream::addSurface(next, std::move(tile)), "surface transfer control was truncated");
     }
     return next;
+}
+
+// A released texture address can be reused. Check the submitted RGBA32F contents
+// against the independently rebuilt page, including its trailing owner lists.
+void checkResidentAtlas(SDL_GPUDevice* device, SDL_GPUTexture* texture, const render::VoxelTerrain& reference) {
+    const auto width = reference.materialTextureWidth;
+    const auto height = reference.materialTextureHeight;
+    require(texture && (width == 256 || width == 512) && render::completeVoxelStorage(reference),
+            "invalid atlas readback dimensions");
+    const auto bytes = std::as_bytes(std::span(reference.materialTexels));
+    const SDL_GPUTransferBufferCreateInfo allocation{SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD,
+                                                     static_cast<std::uint32_t>(bytes.size()), 0};
+    const auto release = [device](SDL_GPUTransferBuffer* buffer) {
+        SDL_ReleaseGPUTransferBuffer(device, buffer);
+    };
+    std::unique_ptr<SDL_GPUTransferBuffer, decltype(release)> download(SDL_CreateGPUTransferBuffer(device, &allocation),
+                                                                       release);
+    require(download != nullptr, SDL_GetError());
+    auto* commands = SDL_AcquireGPUCommandBuffer(device);
+    require(commands != nullptr, SDL_GetError());
+    auto* copy = SDL_BeginGPUCopyPass(commands);
+    if (!copy) {
+        SDL_CancelGPUCommandBuffer(commands);
+        throw std::runtime_error(SDL_GetError());
+    }
+    const SDL_GPUTextureRegion source{.texture = texture, .w = width, .h = height, .d = 1};
+    const SDL_GPUTextureTransferInfo destination{download.get(), 0, width, height};
+    SDL_DownloadFromGPUTexture(copy, &source, &destination);
+    SDL_EndGPUCopyPass(copy);
+    if (!SDL_SubmitGPUCommandBuffer(commands) || !SDL_WaitForGPUIdle(device)) {
+        throw std::runtime_error(SDL_GetError());
+    }
+    const auto* mapped = SDL_MapGPUTransferBuffer(device, download.get(), false);
+    require(mapped != nullptr, SDL_GetError());
+    const bool matches = std::memcmp(mapped, bytes.data(), bytes.size()) == 0;
+    SDL_UnmapGPUTransferBuffer(device, download.get());
+    require(matches, "resident atlas differs from the cold page after owner reassignment");
 }
 
 // Read the page as submitted. Lists are addressed backwards from the last
@@ -198,13 +239,15 @@ void checkSurfaceTransfers(render::device::GraphicsDevice& graphics) {
             require(buffers.faces() && buffers.materials().texture, "missing resident surface allocation");
             if (reassigned) {
                 connected += checkOwners(prior->pages[index], page);
-                require(materials[index] != buffers.materials().texture, "the previous atlas survived an owner change");
+                checkResidentAtlas(graphics.deviceHandle(), buffers.materials().texture,
+                                   *cold->pages[index].appearance);
             }
             if (index < changedPages) {
                 expectedBytes += render::faceStorage(*page.appearance).size() +
                                  page.appearance->materialTexels.size() * sizeof(float);
             } else {
-                require(buffers.faces() == faces[index] && buffers.materials().texture == materials[index],
+                require(prior && prior->pages[index].appearance == page.appearance && buffers.faces() == faces[index] &&
+                            buffers.materials().texture == materials[index],
                         "a stable page lost its device buffer or material texture");
             }
             faces[index] = buffers.faces();
