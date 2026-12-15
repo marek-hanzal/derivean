@@ -2,14 +2,48 @@
 
 ## State and reconstruction
 
-Physics graph 3 uses the [v2 records](planet-archive.md). At an accepted
-boundary the four current corners in metres, constituent masses in kg,
-internal energy in J, momentum in kg·m/s and the sparse derivatives of
-momentum density in kg/(m³·s) specify each moving tetrahedron. Layer and
-owner order, revision, exact S03 clock and configuration travel with them.
-The component and energy densities are uniform within each owner. A zero
-derivative has no record. The three entries of a nonzero derivative retain
-all their binary64 bits, including signed zeros.
+In [production graph 3](../@engine/src/planet-archive/constant/ProductionGraphSchema.hpp),
+`@world` owns the immutable [S01 columns](../@world/src/matter/schema/MaterialFields.hpp).
+Each field belongs to one occupied tetrahedron in planet XYZ. The
+[v2 writer and reader](../@engine/src/planet-archive/fn/ArchiveMatter.cpp)
+preserve point and corner order. Per-point counts rebuild `componentOffsets`
+and `fieldGradientRanges` over the separate ordered tables.
+
+| S01 field and v2 record | Independent information | Update in `@simulation` |
+| --- | --- | --- |
+| `extents` · point, four XYZ corners (m) | Equal volumes can occupy different places and shapes, with different faces and gaps. | S07 establishes geometry. S10 moves the corners. |
+| `components` · component key and mass (kg) | Total mass alone loses the Fe and Mg₂SiO₄ shares. | S08 exchanges constituents from S07. Motion carries each mass unchanged. |
+| `internalEnergyJoules` · point (J) | Thermal state can vary at fixed composition and volume. Use the [common energy reference](matter.md#committed-inventory). | S07 assigns energy, S08 carries it with exchanged components and S10 adds signed pressure work. |
+| `momentumKilogramMetersPerSecond` · point, XYZ (kg·m/s) | Integrated momentum fixes translation independently of velocity differences. | Starts at rest. [StoreMotion](../@simulation/src/planet-motion-field/fn/StoreMotion.cpp) computes the integral from mass and updated corner velocities. |
+| `fieldGradients` · gradient tags 2–4, key 0 | XYZ derivatives of each momentum density component (kg/(m³·s)). Equal total momenta can hide different rotation or deformation. | Initially absent. The same mass and velocities fix the derivatives on the new geometry. |
+
+[Generic v2](planet-archive.md#binary-layout-version-2) also encodes component
+mass density gradients (tag 0, kg/m⁴) and internal energy density gradients
+(tag 1, J/m⁴). [Production validation](../@engine/src/planet-restoration/fn/ProductionMatter.cpp)
+requires uniform component and energy densities per owner. Revision 1 also
+requires zero momentum and no gradients. A zero vector has no record. A stored
+[gradient](../@engine/src/planet-archive/fn/ArchiveGradients.cpp) retains all
+three binary64 entries, including signed zeros.
+
+At fixed time [S09e](../@world/src/affine-restriction/fn/RestrictMaterialFields.cpp)
+integrates the same fields over each child and retains their gradients.
+The engine copies the parent's [layer of origin](../@engine/src/planet-run/fn/RefinedPlanetLayers.cpp)
+to each child. This dimensionless point label supports ancestry and stock
+checks. Current radius cannot recover it.
+
+The [engine codec](../@engine/src/planet-archive/fn/PlanetArchive.cpp) records
+the saving run identity. Loading assigns a fresh one. Seed, mixing version,
+dimensionless amplitude and initial refinement stay fixed. The current
+partition alone cannot identify those initial conditions.
+
+The [S03 clock](../@simulation/src/sample-time/fn/SampleTimeOperations.cpp)
+stores mode, confirmed step, fixed step count and exact rational seconds.
+Matter alone cannot date a boundary. Deep Time advances step and time.
+Day Time entry changes only the mode. Subsequent requests add exact seconds.
+The S01 revision starts at one and advances once per committed positive
+root interval. Elapsed Day Time alone cannot recover that count. Graph 3
+has zero continuation bytes. Its accuracy rules belong to the simulation
+version. The requested target stays outside v2.
 
 [ArchiveNumbers](../@engine/src/planet-archive/fn/ArchiveNumbers.hpp) uses
 equal-size, trivially copyable scalars. [ISO C++ WG21 N4950 (2023),
@@ -19,15 +53,16 @@ the binary64 representation on the supported platforms and writes integer
 bytes explicitly. This makes no prediction about simulation equality
 between platforms.
 
-At position x the momentum density is the integral divided by current
-volume plus the stored derivative applied to the displacement from the
-tetrahedron centroid. Division by mass density yields velocity. The same
-production motion evaluator reads this field after load. The [restoration
-adapter](planet-restoration.md) calls it once at zero duration, retaining
-the current material states, mechanics and acceleration. An accepted
-interval supplies its own work and balance. No previous interval diagnostic
-feeds the next physical calculation. A future graph retaining additional
-physical history would require an explicit continuation codec.
+At position x the [affine momentum density](matter.md#locally-affine-fields)
+is the integral divided by current volume plus the stored derivative
+applied to the displacement from the tetrahedron centroid. Division by
+mass density yields [velocity](../@simulation/src/planet-motion-field/fn/MotionVelocities.cpp).
+Kinetic energy and angular momentum follow from the distributed field.
+The [restoration adapter](planet-restoration.md) rebuilds the index and
+surface reference and evaluates motion at zero duration for S04 states,
+S05 mechanics and acceleration. Previous work and impulses are unavailable.
+Any new independent material or interface state requires an explicit
+[persistence decision and continuation check](planet-archive.md#extending-the-archive).
 
 ## Ordered subdivisions
 
