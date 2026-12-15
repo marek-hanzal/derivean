@@ -117,7 +117,7 @@ void addExposedFaces(VoxelTerrain& terrain, const Voxel& voxel, std::uint32_t te
 }
 
 void finishAtlas(VoxelTerrain& terrain, const VoxelTextureSlots& slots) {
-    constexpr auto channelsPerRow = VoxelTextureWidth * ChannelsPerVoxelTexel;
+    const auto channelsPerRow = terrain.materialTextureWidth * ChannelsPerVoxelTexel;
     terrain.materialTextureHeight = static_cast<std::uint32_t>(
         (terrain.materialTexels.size() + slots.owners.size() + slots.connected.size() + channelsPerRow - 1) /
         channelsPerRow);

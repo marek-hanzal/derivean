@@ -49,11 +49,12 @@ inline Image renderImage(GraphicsDevice& graphics, const FlightView& view, const
 
 void comparePacking(GraphicsDevice& graphics, const Coverage& coverage, const engine::voxelStream::Frame& frame,
                     const render::FlightTile& tile, const FlightView& view, const render::VoxelLighting& lighting);
+void checkFlightSources(GraphicsDevice& graphics);
 void measureDepth(GraphicsDevice& graphics, const FlightView& view, unsigned column, unsigned row);
 void checkOptics(GraphicsDevice& graphics);
 engine::voxelStream::Frame nativeFrame(const engine::voxelStream::Source& source, engine::voxelGrid::VoxelBox box);
-void checkSelection(const engine::voxelStream::Frame& frame, const FlightView& view, bool visible,
-                    bool hasCrossing = true);
+void checkSelection(const engine::voxelStream::Frame& frame, const FlightView& view, const Coverage& coverage,
+                    bool visible, bool hasCrossing = true);
 void checkConnected(GraphicsDevice& graphics);
 void checkOutsideSlope(GraphicsDevice& graphics);
 void checkInsideSlope(GraphicsDevice& graphics);

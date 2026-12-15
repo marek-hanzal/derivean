@@ -1,6 +1,4 @@
 #include "flight-terrain/FlightControls.hpp"
-#include "planet/fn/LocalTerrainRay.hpp"
-#include "planet/schema/LocalTerrainFrame.hpp"
 #include "surface-height/fn/SurfaceHeight.hpp"
 #include "voxel-collision/service/AcquireJoltLibrary.hpp"
 #include "voxel-collision/service/CollisionSnapshot.hpp"
@@ -74,7 +72,7 @@ void behind(GraphicsDevice& graphics, double foreground, double sign, bool insid
                 first, nativeDistance, exact[0], cold[0], actual[0]);
     require(exact[0] > cold[0] && cold[0] > 0, "missing distinct optical controls");
     requireSameColor(actual, exact, 0, "a voxel behind a separate S01 sheet must remain hidden");
-    checkSelection(frame, view, false);
+    checkSelection(frame, view, coverage, false);
 }
 
 enum class Aperture { closed, firstWall, open };
@@ -142,7 +140,7 @@ void diagonal(GraphicsDevice& graphics, Aperture aperture) {
                 selected->sourcePoint, coarse[0], native[0], actual[0]);
     require(coarse != native, "diagonal control requires distinct receiver lighting");
     requireSameColor(actual, visible ? native : coarse, 0, "diagonal physical owner mismatch");
-    checkSelection(frame, view, visible);
+    checkSelection(frame, view, coverage, visible);
 }
 
 void displacement(GraphicsDevice& graphics, bool inside, bool thin = false) {
@@ -178,7 +176,7 @@ void displacement(GraphicsDevice& graphics, bool inside, bool thin = false) {
                 inside, thin, physical.crossings.front().point, voxel->volumeContributionCount, visible[0],
                 reference[0], actual[0]);
     requireSameColor(actual, reference, 0, "valid displaced first wall must survive");
-    checkSelection(frame, view, true);
+    checkSelection(frame, view, coverage, true);
     std::printf("[flight-terrain] accepted first wall | inside %d | shift 0.046875 m | red %d\n", inside, actual[0]);
 }
 } // namespace
@@ -192,27 +190,6 @@ streaming::Frame nativeFrame(const streaming::Source& source, grid::VoxelBox box
     frame.collision = checked(
         collision::CollisionSnapshot::build(collision::acquireJoltLibrary(), std::array{product->geometry}, box.lower));
     return frame;
-}
-
-void checkSelection(const streaming::Frame& frame, const FlightView& view, bool visible, bool hasCrossing) {
-    const auto& source = frame.source;
-    using Sample = engine::seededPlanet::Store::Sample;
-    LocalTerrainFrame local{};
-    local.snapshot = std::make_shared<const engine::planetRun::Snapshot>(
-        view.revision.runIdentity, std::make_shared<const Sample>(Sample{source.matter, view.revision.time, {}}),
-        engine::planetRun::MaterialColumn::States(source.material->begin(), source.material->end()),
-        simulation::gravity::GravityMechanics{}, std::vector<std::size_t>(source.material->size()),
-        world::SurfaceReference{});
-    local.flight = view;
-    const auto ray = checked(engine::camera::pixelRay(view, 544, 362));
-    const auto coarse = readLocalTerrainRay(local, ray);
-    require(coarse.matter && hasCrossing == !coarse.matter->crossings.empty() && !coarse.selection.contact &&
-                coarse.selection.status == collision::CollisionStatus::unavailable,
-            "coarse exterior supplied a native pick");
-    local.terrain = std::make_shared<const streaming::Frame>(frame);
-    const auto combined = readLocalTerrainRay(local, ray);
-    require(combined.collision.contact && combined.selection.contact.has_value() == visible,
-            "CPU selection differs from the authored first interface");
 }
 
 void checkConnected(GraphicsDevice& graphics) {

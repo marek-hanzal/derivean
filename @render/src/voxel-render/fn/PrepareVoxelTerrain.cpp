@@ -3,7 +3,7 @@
 #include "planet-run/service/MaterialColumn.hpp"
 #include "thermodynamic-graph/fn/UniformThermodynamicInput.hpp"
 #include "thermodynamic-graph/schema/ThermodynamicReading.hpp"
-#include "voxel-grid/fn/UniqueVolumePoint.hpp"
+#include "voxel-grid/fn/ConnectedVolumePoints.hpp"
 #include "voxel-material/fn/SelectVoxelMaterial.hpp"
 #include "voxel-render/fn/VoxelAtlas.hpp"
 #include <algorithm>
@@ -57,6 +57,7 @@ std::expected<std::shared_ptr<const VoxelTerrain>, std::string> prepareTerrain(
 
     terrain->faces.reserve(expectedFaces);
     VoxelTextureSlots textureSlots;
+    VolumeContactScratch contacts{};
     for (std::size_t regionIndex = 0; regionIndex < regions.size(); ++regionIndex) {
         const auto& region = *regions[regionIndex];
         if (!validRegionBox(region.box, terrain->origin) ||
@@ -81,11 +82,18 @@ std::expected<std::shared_ptr<const VoxelTerrain>, std::string> prepareTerrain(
                 return std::unexpected("Exposed native voxel has no representable material texture");
             }
             std::optional<std::uint32_t> ownerWord;
+            std::span<const std::uint16_t> connected;
             if (binding == VoxelBinding::flight) {
-                const auto point = uniqueVolumePoint(volumeContributions(region, voxel));
-                ownerWord = point ? *point + 1U : 0U;
+                const auto points = connectedVolumePoints(region, voxel, contacts);
+                if (!points) {
+                    return std::unexpected(points.error());
+                }
+                ownerWord = points->size() == 1 ? points->front() + 1U : 0U;
+                if (points->size() > 1) {
+                    connected = *points;
+                }
             }
-            const auto textureSlot = assignTexture(*terrain, textureSlots, **appearance, ownerWord);
+            const auto textureSlot = assignTexture(*terrain, textureSlots, **appearance, ownerWord, connected);
             if (!textureSlot) {
                 return std::unexpected("Native voxel material texture atlas is full");
             }
