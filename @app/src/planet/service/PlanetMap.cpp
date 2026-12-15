@@ -57,15 +57,6 @@ PlanetControl::Result PlanetControl::toggleMap() {
             }
             const auto& flight = *(*submitted)->flight;
             flight_ = engine::camera::flightState(flight);
-            // The map can finish a pending build. Redirect it to the submitted eye and viewport
-            // together, even if a resize has already prepared a narrower image for the next draw.
-            if (const auto snapshot = read().snapshot) {
-                const auto& area = flight.viewport;
-                localTerrain_.update(snapshot,
-                                     {static_cast<int>(area.leftPixels), static_cast<int>(area.topPixels),
-                                      static_cast<int>(area.widthPixels), static_cast<int>(area.heightPixels)},
-                                     flight_);
-            }
             map_.observer = engine::planetView::Ray{flight.eyeMeters, flight.forward};
         } else {
             const auto& local = std::get<MapCamera>(*camera);

@@ -118,21 +118,14 @@ most 2⁻²² m. This is less than 1/256 of a pixel at 0.125 m depth and
 2,160 rows. These bounds describe navigation. They do not constrain the
 underlying matter.
 
-Reversing an undrawn radial move reconstructs the eye twice. Rounding can
-put the requested eye just across a region edge. For an unchanged run and
-axes, the fallback comparison uses the largest XYZ length among the
-submitted, intervening and requested eyes as the position scale. Each step
-allows one subtraction per component, three products and two sums for the
-squared norm, a square root, a reciprocal and a product for normalization,
-a radius increment, a scale and a translation. This counts twelve roundings
-even when the previous unit vector can be reused. With binary64 unit
-roundoff `u = 2⁻⁵³`, budget two steps at `24u / (1 − 24u)` of that scale,
-covering the product of the rounding factors since `(1 + u)²⁴ ≤ 1 / (1 − 24u)`.
-This is about 17 nm at 6,371 km and at most 2.87 µm at the flight limit.
-The comparison only decides whether to hold the exact submitted image.
-The requested eye, region lookup and subsequent rays keep their full
-precision. A replacement click or miss belongs to that same displayed
-window and physical snapshot until a new one is submitted.
+A new movement supersedes any undrawn move. Its fallback is the submitted
+image, including a replacement click or miss on that physical window.
+This also covers a radial reversal rounded across a region edge without
+rounding the requested eye or changing region lookup. A resize crops the
+original covered frustum to the drawable aspect on every presentation.
+A submitted turn may reuse the same terrain as a different heading.
+Its source still has to cover the turned rays at the original viewport.
+A wider view waits for the required regions before revealing new rays.
 
 ### Projection and picking
 
