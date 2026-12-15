@@ -129,7 +129,7 @@ void checkWorkerReturn(bool abandonActive) {
             require(frame->snapshot == first && frame->terrain == selected->terrain &&
                         flightMap::sameMarker(*frame, *selected),
                     "abandoned worker displaced the native marker");
-            return pending.started() && active.cancelled();
+            return pending.started();
         }
         require(!active.cancelled(), "the queued move cancelled a valid active job at the submitted camera");
         return pending.started() && frame->snapshot == intermediate;

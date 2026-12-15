@@ -87,7 +87,6 @@ LocalTerrainControl::Result LocalTerrainControl::restoreFlight(const Frame& imag
         submitted->snapshot->runIdentity != flight_->revision.runIdentity) {
         return std::unexpected("Wait for a complete flight image from this visit.");
     }
-    flightStream_->retainPose(*submitted->flight);
     flight_ = submitted->flight;
     keepSubmitted(submitted);
     return {};
