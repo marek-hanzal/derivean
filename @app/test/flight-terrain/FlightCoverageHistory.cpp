@@ -3,9 +3,52 @@
 #include "flight-terrain/FlightSubpixel.hpp"
 #include "surface-height/fn/SurfaceHeight.hpp"
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 
 namespace derivean::application::test::flightTerrain {
+namespace {
+// With a 256 px focal length the box spans ±x/640 in [128,192) from image centre.
+// The tetrahedron spans ±|x|/32 in [-16,-8). Both miss every centre before and after the shift.
+void checkMovingSilhouettes(GraphicsDevice& graphics) {
+    double worstError = 0;
+    for (bool tapered : {false, true}) {
+        for (unsigned revision : {1U, 2U, 3U}) {
+            const double shift = revision == 2 ? (tapered ? 16. : 4.) : 0.;
+            ControlPoints points;
+            if (tapered) {
+                const world::MaterialVolume shape{{Vector3Double{-1280, 8192, shift - 40}, {-1280, 8192, shift + 40},
+                                                   {0, 8192, shift}, {-1267.5, 8320, shift}}};
+                points.push_back(engine::test::voxelControl::uniformMatter(shape, 0));
+            } else {
+                addBox(points, {1280, -10, shift - 2}, {1408, 4096, shift + 2});
+            }
+            const auto coverage = checked(buildCoverage(makeSource(points, revision, 2700)));
+            auto view = side(coverage, {});
+            view.tangentHalfVertical = drawable.heightPixels / 512.;
+            const auto image = renderImage(graphics, view, *prepare(coverage), emissionOnly);
+            const auto samples = readCoverage(graphics, view);
+            double area = 0;
+            for (int column = tapered ? 240 : 384; column < (tapered ? 248 : 448); ++column) {
+                for (int row = 159; row <= 160; ++row) {
+                    if (pixel(image, drawable.leftPixels + column, drawable.topPixels + row) != Color{}) {
+                        area += samples.at(row * drawable.widthPixels + column) / 16.;
+                    }
+                }
+            }
+            // At shift 4 the box spans [x/704, 3x/640]. On the 4×4 grid the .625 and .875
+            // rows together contribute one row across the strip, in addition to the .375 row.
+            const double expected = tapered ? 6 : 32;
+            std::printf("[flight-terrain] %s revision %u area %.4f expected %.0f px^2\n",
+                        tapered ? "tapered" : "eye crossing", revision, area, expected);
+            worstError = std::max(worstError, std::abs(area - expected));
+        }
+    }
+    // A one-column raster shift at each of two quarter-row crossings changes the area by 0.5 px².
+    requireNear(worstError, 0, 0.5, "moving silhouette coverage (px^2)");
+}
+} // namespace
+
 void checkReturnCoverage(GraphicsDevice& graphics, const FlightView& view, const Coverage& source,
                          const render::FlightTerrain&, const Image& cold, const Image& returned) {
     const auto& plan = graphics.voxelTerrainResources().flight().coverage().plan;
@@ -82,5 +125,6 @@ void checkCoverageHistory(GraphicsDevice& graphics) {
         std::printf("[flight-terrain] return plate (273,168) S01 %d/400 GPU %u/16\n", hits,
                     static_cast<unsigned>(count));
     }
+    checkMovingSilhouettes(graphics);
 }
 } // namespace derivean::application::test::flightTerrain
