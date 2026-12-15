@@ -123,7 +123,7 @@ equal roots. None certified an incorrect order. In 12,788 cases a valid order re
   `16h³(¼−u)(¾−u)(13/16−u)` m. The secant lands exactly on the third root. Restricting to that endpoint
   and factoring it out yields the first root at ¼. Its in-plane weights `X = 28h` and `Y−tX = 39h²/4`
   are positive and sum to less than one. At height `39h³/16` m one binary64 step is `2⁻²¹⁰` m.
-  A change of `δ = ±2⁻²¹⁰` m shifts the secant to `13/16 + δ/(3h³)` in metre coordinates.
+  A change of `δ = ±2⁻²¹⁰ m` shifts the dimensionless secant fraction `u` to `13/16 + δ/(3h³ m)`.
   The perturbed gap there has the sign of `δ` and magnitude about `4.94 × 10⁻⁶⁴` m. Neither sign
   establishes which root comes first.
 * In `checkReversedSecants` the rotating projections at `Y = ¼` and `½` m, scaled by `64/h²` and `128/h²`
