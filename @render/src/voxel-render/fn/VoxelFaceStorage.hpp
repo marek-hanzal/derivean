@@ -1,6 +1,7 @@
 #pragma once
 #include "voxel-grid/constant/VoxelScale.hpp"
 #include "voxel-render/schema/VoxelTerrain.hpp"
+#include <algorithm>
 #include <span>
 
 namespace derivean::render {
@@ -15,6 +16,21 @@ namespace derivean::render {
 
 [[nodiscard]] inline std::size_t faceCount(const VoxelTerrain& terrain) {
     return terrain.pageFaces.empty() ? terrain.faces.size() : terrain.pageFaces.size();
+}
+
+// Only cells that actually contribute a wall can receive light. Empty parts of an 8 m page
+// must not compete for shadow candidates when the same wall switches to native detail.
+inline void includeReceiver(VoxelTerrain& terrain, engine::voxelGrid::VoxelIndex cell) {
+    auto& [lower, upper] = terrain.receiverBounds;
+    if (lower.coordinateX == upper.coordinateX) {
+        lower = upper = cell;
+    }
+    lower.coordinateX = std::min(lower.coordinateX, cell.coordinateX);
+    lower.coordinateY = std::min(lower.coordinateY, cell.coordinateY);
+    lower.coordinateZ = std::min(lower.coordinateZ, cell.coordinateZ);
+    upper.coordinateX = std::max(upper.coordinateX, cell.coordinateX + 1);
+    upper.coordinateY = std::max(upper.coordinateY, cell.coordinateY + 1);
+    upper.coordinateZ = std::max(upper.coordinateZ, cell.coordinateZ + 1);
 }
 
 // Read exactly the instance consumed by FlightPage.vert.slang or FlightVoxel.vert.slang.
