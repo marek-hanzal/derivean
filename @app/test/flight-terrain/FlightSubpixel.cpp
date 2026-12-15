@@ -81,9 +81,17 @@ double difference(const Strip& first, const Strip& second) {
 } // namespace
 
 void checkSubpixel(GraphicsDevice& graphics) {
-    checkSpeedHistory();
+    // Move the 0.6 px cube within tile 304, then repeat across its boundary.
+    checkSpeedHistory(64);
+    checkSpeedHistory(192);
     checkPageAdmission([&](const Source& source, const FlightView& view, const render::FlightTerrain& before,
                            const render::FlightTerrain& after) {
+        render::FlightCoverageBudget interrupted{};
+        interrupted.maximumNativeBounds = 0;
+        const auto empty = checked(render::planFlightCoverage(view, after, interrupted));
+        require(empty.incompleteScan && empty.rectangles.empty() && empty.currentTiles.empty() &&
+                    empty.departedTiles.empty(),
+                "incomplete native scan issued history");
         const auto expected = measure(integrate(source, view, 20).visible);
         requireNear(expected.area, 0.36, 1e-12, "page admission S01 coverage");
         requireNear(measure(integrate(source, view, 1).visible).area, 0, 0, "page admission centre coverage");

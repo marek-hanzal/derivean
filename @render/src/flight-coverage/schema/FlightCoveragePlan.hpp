@@ -6,9 +6,11 @@ namespace derivean::render {
 struct FlightCoveragePlan {
     engine::camera::FlightView view{};
     std::vector<FlightCoverageRectangle> rectangles;
-    // Row-major tile indices relative to view.viewport. History is spatial support only.
-    std::vector<std::size_t> currentTiles;
-    std::vector<std::size_t> departedTiles;
+    // Viewport-local crops. Only published current support can start the next revision.
+    // Keep requests from its predecessor separately to repeat the same work on pause.
+    std::vector<engine::camera::FlightViewport> currentTiles;
+    std::vector<engine::camera::FlightViewport> departedTiles;
+    // Exclusions retain row-major tile indices relative to view.viewport.
     std::vector<std::size_t> nativeExcludedTiles;
     std::vector<std::size_t> budgetExcludedTiles;
     // Current region indices with unexamined leaves. Their entire projected bounds
