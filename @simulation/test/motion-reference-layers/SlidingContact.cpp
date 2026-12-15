@@ -60,9 +60,8 @@ void checkMirrorLoad(const world::MatterView& start, motion::MaterialProvider ma
     }
 }
 
-void pressurizedContact(const world::MaterialVolume& top, double tangent, double mass, double internalJoules,
-                        double seconds, motion::MaterialProvider material, std::string_view name,
-                        Vector3Double translationMeters = {}) {
+world::MatterView initialContact(const world::MaterialVolume& top, double tangent, double mass, double internalJoules,
+                                 Vector3Double translationMeters = {}) {
     const std::vector<world::ComponentMass> composition{{thermodynamics::ironComponent, 0.3 * mass},
                                                         {thermodynamics::forsteriteComponent, 0.7 * mass}};
     std::array pair{world::MaterialPointInput{lower, composition, internalJoules, {-tangent * mass, 0, 0}},
@@ -73,20 +72,25 @@ void pressurizedContact(const world::MaterialVolume& top, double tangent, double
         }
     }
     const auto layout = checked(motion::motionLayout(std::array{pair[0].extent, pair[1].extent}), "contact layout");
-    const auto start = checked(world::makeMatterView(pair, 474, layout), "store pressurized contact");
-    if (top.cornersMeters == upper.cornersMeters) {
-        checkMirrorLoad(start, material, mass);
-    } else if (tangent == 0) {
-        checkRestingLoad(start, top.cornersMeters == partial.cornersMeters);
-    }
-    const auto step = checked(motion::advanceMotion(start, 475, seconds, material),
-                              std::format("{} at opposing tangential speeds {} m/s for {} s", name, tangent, seconds));
+    return checked(world::makeMatterView(pair, 474, layout), "store pressurized contact");
+}
+
+motion::MotionResult balancedStep(const world::MatterView& start, double seconds, motion::MaterialProvider material,
+                                  std::string_view name) {
+    const auto trial = std::format("{} for {} s from revision {}", name, seconds, start->fields->revision);
+    auto step = checked(motion::advanceMotion(start, start->fields->revision + 1, seconds, material), trial);
     try {
         checkContactBalance(start, step, seconds);
     } catch (const std::runtime_error& error) {
-        throw std::runtime_error(
-            std::format("{} at opposing tangential speeds {} m/s, {}", name, tangent, error.what()));
+        throw std::runtime_error(std::format("{}, {}", trial, error.what()));
     }
+    return step;
+}
+
+world::MatterView advanceContact(const world::MatterView& start, double tangent, double seconds,
+                                 motion::MaterialProvider material, std::string_view name) {
+    const auto step =
+        balancedStep(start, seconds, material, std::format("{} at opposing tangential speeds {} m/s", name, tangent));
     const auto first = step.report.work.at(0).pressureImpulseKilogramMetersPerSecond;
     const auto second = step.report.work.at(1).pressureImpulseKilogramMetersPerSecond;
     require(first.coordinateZ < 0 && second.coordinateZ > 0,
@@ -100,9 +104,41 @@ void pressurizedContact(const world::MaterialVolume& top, double tangent, double
         const double topSpeed = world::pointProperties(fields, 1).velocityMetersPerSecond.coordinateX;
         require(bottomSpeed < 0 && topSpeed > 0,
                 std::format("{} lost tangential slip, measured {} and {} m/s", name, bottomSpeed, topSpeed));
-        require(fields.extents[0].cornersMeters[0].coordinateX < fields.extents[1].cornersMeters[0].coordinateX,
-                "sliding face pinned across the interface");
+        const auto offset = [](const world::MaterialFields& state) {
+            return state.extents[1].cornersMeters[0].coordinateX - state.extents[0].cornersMeters[0].coordinateX;
+        };
+        require(offset(fields) > offset(*start->fields),
+                std::format("{} lost relative slip, initial offset {} m, final offset {} m", name,
+                            offset(*start->fields), offset(fields)));
     }
+    return step.matter;
+}
+
+void pressurizedContact(const world::MaterialVolume& top, double tangent, double mass, double internalJoules,
+                        double seconds, motion::MaterialProvider material, std::string_view name,
+                        Vector3Double translationMeters = {}) {
+    const auto start = initialContact(top, tangent, mass, internalJoules, translationMeters);
+    if (top.cornersMeters == upper.cornersMeters) {
+        checkMirrorLoad(start, material, mass);
+    } else {
+        checkRestingLoad(start, top.cornersMeters == partial.cornersMeters);
+    }
+    advanceContact(start, tangent, seconds, material, name);
+}
+
+void checkShiftedContact(double offsetMeters) {
+    // A shifted overlap can have a separating site with no reaction.
+    auto shifted = upper;
+    for (auto& site : shifted.cornersMeters) {
+        site.coordinateX += offsetMeters;
+    }
+    const auto start = initialContact(shifted, 2, 1, 1);
+    const auto name = std::format("gas face shifted by {} m", offsetMeters);
+    advanceContact(start, 2, 1. / 4096, recoverReferenceGas, name);
+    advanceContact(start, 2, 1. / 8192, recoverReferenceGas, name);
+    const auto middle = advanceContact(start, 2, 1. / 16384, recoverReferenceGas, name);
+    // The overlap can change during the first half. Check the continuation without prescribing its active sites.
+    balancedStep(middle, 1. / 16384, recoverReferenceGas, name);
 }
 } // namespace
 
@@ -126,15 +162,8 @@ void checkSlidingContact() {
     pressurizedContact(upper, 2, 1, 1, seconds, recoverReferenceGas, "translated gas face", translationMeters);
     pressurizedContact(upper, 2, mass, mass * mixture->internalEnergyJoules, 1.e-6, motion::recoverMotionMaterial,
                        "translated S04 face", translationMeters);
-    // A shifted overlap can have a separating site with no reaction.
-    for (double offsetMeters : {0.2, 0.5}) {
-        auto shifted = upper;
-        for (auto& site : shifted.cornersMeters) {
-            site.coordinateX += offsetMeters;
-        }
-        pressurizedContact(shifted, 2, 1, 1, 1. / 4096, recoverReferenceGas,
-                           std::format("gas face shifted by {} m", offsetMeters));
-    }
+    checkShiftedContact(0.5);
+    checkShiftedContact(0.2);
     // Zero initial relative speed. The unconstrained pressure accelerations close the contact.
     pressurizedContact(partial, 0, 1, 1, seconds, recoverReferenceGas, "partial face at rest");
     pressurizedContact(vertex, 0, 1, 1, seconds, recoverReferenceGas, "vertex at rest");
