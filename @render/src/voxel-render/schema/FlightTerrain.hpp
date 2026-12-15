@@ -1,5 +1,6 @@
 #pragma once
 #include "planet-run/schema/Revision.hpp"
+#include "terrain-light/schema/LightSurface.hpp"
 #include "voxel-render/schema/FlightPage.hpp"
 #include "voxel-render/schema/FlightRegion.hpp"
 
@@ -18,6 +19,7 @@ struct FlightTerrain {
     engine::planetRun::Revision revision;
     std::vector<std::shared_ptr<const FlightRegion>> regions;
     std::shared_ptr<const FlightInterfaces> interfaces;
+    std::shared_ptr<const std::vector<LightSurface>> lightSurfaces;
     std::shared_ptr<const VoxelTerrain> native;
     std::vector<FlightPage> pages;
     std::weak_ptr<const engine::planetRun::MaterialColumn> nativeMaterial;

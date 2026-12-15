@@ -1,6 +1,6 @@
 #include "voxel-render/fn/PrepareFlightTerrain.hpp"
 #include "terrain-detail/schema/Coverage.hpp"
-#include "voxel-material/fn/SelectVoxelMaterial.hpp"
+#include "terrain-light/fn/LightSurfaces.hpp"
 #include "voxel-render/fn/FlightInterfaces.hpp"
 #include "voxel-render/fn/PrepareFlightPages.hpp"
 #include "voxel-render/fn/PrepareVoxelTerrain.hpp"
@@ -16,7 +16,6 @@
 namespace derivean::render {
 namespace {
 using Region = engine::terrainDetail::Region;
-using MaterialTable = std::unordered_map<std::uint32_t, VoxelMaterialTexture>;
 
 std::optional<std::array<float, 3>> coordinates(world::Vector3Double position) {
     std::array result{static_cast<float>(position.coordinateX), static_cast<float>(position.coordinateY),
@@ -31,32 +30,20 @@ std::optional<std::array<float, 3>> coordinates(world::Vector3Double position) {
 
 std::expected<std::shared_ptr<const FlightRegion>, std::string> prepareRegion(
     const std::shared_ptr<const Region>& region, const engine::planetRun::MaterialColumn& column,
-    MaterialTable& materials, std::span<const std::uint32_t> sourcePairs) {
+    SurfaceMaterials& materials, std::span<const std::uint32_t> sourcePairs) {
     auto result = std::make_shared<FlightRegion>();
     result->source = region;
     result->triangles.reserve(region->triangles.size());
     for (const auto& triangle : region->triangles) {
-        if (triangle.point >= column.size()) {
-            return std::unexpected("A flight surface point is absent from the committed S04 column");
-        }
-        auto [material, inserted] = materials.try_emplace(triangle.point);
-        if (inserted) {
-            // One S01 point supplies the entire patch. Its positive area cancels from the component ranking.
-            const engine::voxelGrid::ExposedContribution contribution{triangle.point, 1};
-            const auto selected = selectVoxelMaterial({&contribution, 1}, column);
-            if (!selected) {
-                return std::unexpected(selected.error());
-            }
-            if (!*selected || !validTexture((**selected).texture)) {
-                return std::unexpected("Flight terrain surface has no optical material");
-            }
-            material->second = (**selected).texture;
+        const auto material = surfaceMaterial(materials, triangle.point, column);
+        if (!material) {
+            return std::unexpected(material.error());
         }
         const auto normal = coordinates(triangle.outward);
         if (!normal || std::abs(world::computeVectorLengthSquared(triangle.outward) - 1) > 1e-6) {
             return std::unexpected("Flight terrain requires unit outward normals");
         }
-        FlightTriangle instance{{}, *normal, material->second, sourcePairs[result->triangles.size()]};
+        FlightTriangle instance{{}, *normal, *material, sourcePairs[result->triangles.size()]};
         for (std::size_t corner = 0; corner < 3; ++corner) {
             const auto offset =
                 coordinates(world::subtractVectors(triangle.cornersMeters[corner], region->originMeters));
@@ -130,7 +117,16 @@ std::expected<std::shared_ptr<const FlightTerrain>, std::string> prepareFlightTe
         return std::unexpected(interfaces.error());
     }
     terrain->interfaces = *interfaces;
-    MaterialTable materials;
+    SurfaceMaterials materials;
+    if (previous && previous->interfaces == terrain->interfaces) {
+        terrain->lightSurfaces = previous->lightSurfaces;
+    } else {
+        auto surfaces = lightSurfaces(coverage, materials);
+        if (!surfaces) {
+            return std::unexpected(surfaces.error());
+        }
+        terrain->lightSurfaces = std::make_shared<const std::vector<LightSurface>>(std::move(*surfaces));
+    }
     std::unordered_set<const Region*> selected;
     terrain->regions.reserve(visibleRegions.size());
     for (const auto index : visibleRegions) {

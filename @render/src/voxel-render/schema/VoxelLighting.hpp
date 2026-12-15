@@ -9,5 +9,6 @@ struct VoxelLighting {
     double distanceMeters = 0;
     bool occluded = false;
     double reflectionExposure = 1;
+    bool emissionOnly = false;
 };
 } // namespace derivean::render

@@ -69,6 +69,7 @@ std::shared_ptr<const FlightTerrain> fitFlightTerrain(const std::shared_ptr<cons
     exterior->revision = terrain->revision;
     exterior->regions = terrain->regions;
     exterior->interfaces = terrain->interfaces;
+    exterior->lightSurfaces = terrain->lightSurfaces;
     return exterior;
 }
 } // namespace derivean::render

@@ -3,5 +3,5 @@
 
 [shader("fragment")]
 float4 fragmentMain(FlightVoxelVaryings input) : SV_Target {
-    return sampleVoxel(input.faceAndMaterial, normalize(-input.fromEye));
+    return sampleVoxel(input.faceAndMaterial, normalize(-input.fromEye), input.fromEye);
 }

@@ -26,9 +26,13 @@ Coverage corner(double shelfKelvin, unsigned revision, bool screen = false, doub
 }
 
 Color sampleCorner(GraphicsDevice& graphics, const Coverage& coverage, const render::VoxelLighting& lighting,
-                   bool native = false) {
-    const auto view = checked(engine::camera::projectFlight({{0, -0.5, 0.125}, {1, 0, 0}, {0, 0, 1}},
-                                                            coverage.source.revision, {0, 0, 257, 257}));
+                   bool native = false, bool offscreen = false) {
+    auto view = checked(engine::camera::projectFlight({{0, -0.5, 0.125}, {1, 0, 0}, {0, 0, 1}},
+                                                      coverage.source.revision, {0, 0, 257, 257}));
+    if (offscreen) {
+        view.tangentHalfVertical = 0.125;
+        view.originMeters = {-3, 5, -2};
+    }
     auto terrain = prepare(coverage);
     if (native) {
         const auto frame = nativeFrame(coverage.source, {{-3, -3, -2}, {3, 2, 5}});
@@ -84,6 +88,50 @@ Color expectedCorner(const Coverage& coverage, double factor, double overheadWat
     return expected;
 }
 
+void checkMovingShadow(GraphicsDevice& graphics) {
+    constexpr render::VoxelLighting beam{160000, {1, -1, 0}, 10000};
+    std::shared_ptr<const render::FlightTerrain> previous;
+    std::optional<Coverage> coverage;
+    Color open{};
+    // The camera is stationary. A detached block 1 km from the wall crosses only the stellar ray.
+    for (unsigned revision = 1; revision <= 3; ++revision) {
+        ControlPoints wall, block;
+        const double left = revision == 2 ? 896 : 2048;
+        addBox(wall, {-4096, 8192, -4096}, {4096, 8256, 4096});
+        addBox(block, {left, 7168, -128}, {left + 256, 7184, 128});
+        const auto source = layers(wall, block, 1200, 2700, revision);
+        coverage = checked(buildCoverage(source, coverage ? &*coverage : nullptr));
+        previous = prepare(*coverage, nullptr, previous.get());
+        const auto view =
+            checked(engine::camera::projectFlight({{}, {1, 0, 0}, {0, 0, 1}}, source.revision, {0, 0, 257, 257}));
+        const auto actual = pixel(renderImage(graphics, view, *previous, beam), 128, 128);
+        if (revision == 1) {
+            open = actual;
+            require(open[0] > 30, "unlit distant control");
+        } else if (revision == 2) {
+            requireSameColor(actual, expectedCorner(*coverage, 0), 1, "distant blocker did not cast its shadow");
+        } else {
+            requireSameColor(actual, open, 0, "stale distant shadow after the blocker moved away");
+        }
+    }
+}
+
+void checkHorizon(GraphicsDevice& graphics) {
+    ControlPoints wall;
+    addBox(wall, {-4096, 0, -4096}, {4096, 64, 4096});
+    const auto coverage = checked(buildCoverage(makeSource(wall, 1, 2700)));
+    const auto terrain = prepare(coverage);
+    for (double angle : {0., std::numbers::pi / 3}) {
+        const Vector3Double right{std::cos(angle), std::sin(angle), 0};
+        const Vector3Double eye{1e7 * std::sin(angle), -1e7 * std::cos(angle), 0};
+        auto view = checked(engine::camera::projectFlight({eye, right, {0, 0, 1}}, coverage.source.revision,
+                                                          {0, 0, 257, 257}, Vector3Double{}));
+        view.tangentHalfVertical = 0.001;
+        requireSameColor(pixel(renderImage(graphics, view, *terrain, night), 128, 128), expectedCorner(coverage, 0), 1,
+                         "thermal emission at 10000 km under a different anchor angle");
+    }
+}
+
 void checkCorner(GraphicsDevice& graphics) {
     const auto open = corner(0, 1);
     const auto hot = corner(0, 2, false, 2700);
@@ -114,10 +162,18 @@ void checkCorner(GraphicsDevice& graphics) {
     requireSameColor(bounce, expectedCorner(coldStep, factor, overhead.irradianceWattsPerSquareMeter), 2,
                      "single diffuse stellar bounce");
     require(neighbor[0] > cold[0] + 10 && bounce[0] > cold[0] + 10, "indirect controls too dark");
+    auto boosted = night;
+    boosted.reflectionExposure = 256;
+    requireSameColor(sampleCorner(graphics, hotStep, boosted), neighbor, 0, "stellar gain amplified a thermal path");
+    boosted.emissionOnly = true;
+    requireSameColor(sampleCorner(graphics, hotStep, boosted), cold, 0, "emission diagnostic included a reflection");
     requireSameColor(hidden, cold, 1, "hot shelf leaked through an opaque 31.25 mm layer");
+    requireSameColor(sampleCorner(graphics, hotStep, night, false, true), neighbor, 0,
+                     "cropping out the emitter or rebasing changed incident light");
     requireSameColor(sampleCorner(graphics, hotStep, night, true), neighbor, 1, "native heat transfer");
     requireSameColor(sampleCorner(graphics, coldStep, grazing, true), shadow, 1, "native shadow");
     requireSameColor(sampleCorner(graphics, open, grazing), lit, 0, "old shadow survived removal");
+    measureTerrainLighting(graphics, hotStep);
 }
 } // namespace
 } // namespace flightTerrain
@@ -125,6 +181,8 @@ void checkCorner(GraphicsDevice& graphics) {
 bool verifyTerrainLighting(render::device::GraphicsDevice& graphics) {
     try {
         flightTerrain::checkCorner(graphics);
+        flightTerrain::checkMovingShadow(graphics);
+        flightTerrain::checkHorizon(graphics);
         return true;
     } catch (const std::exception& failure) {
         std::fprintf(stderr, "[terrain-lighting] FAIL | %s\n", failure.what());

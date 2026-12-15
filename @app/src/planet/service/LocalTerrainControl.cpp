@@ -39,6 +39,7 @@ std::expected<render::VoxelLighting, std::string> flightLighting(const LocalTerr
     result.distanceMeters = sample->light.distanceMeters;
     result.irradianceWattsPerSquareMeter = frame.daylight ? sample->light.irradianceWattsPerSquareMeter : 0;
     result.reflectionExposure = render::stellarReflectionExposure;
+    result.emissionOnly = !frame.daylight;
     return result;
 }
 } // namespace
