@@ -84,6 +84,7 @@ void checkClockRounding();
 void checkContactCrossings();
 void checkBoostContact();
 void checkPressureWork();
+void checkRotatingContact();
 void checkEndpointContacts();
 void checkSlidingContact();
 void checkTriangularContact();
