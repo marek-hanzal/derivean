@@ -19,19 +19,15 @@ template <class Value> Value requireResult(std::expected<Value, std::string> res
 }
 } // namespace
 
-void TerrainStream::State::work() {
+void TerrainStream::State::work(std::stop_token shutdown) {
     threading::applyCurrentThreadQualityOfService(threading::ThreadQualityOfService::Utility);
-    for (;;) {
-        std::unique_lock lock(mutex);
-        changed.wait(lock, [this] {
-            return closing || queued;
-        });
-        if (closing) {
-            return;
-        }
+    std::unique_lock lock(mutex);
+    while (changed.wait(lock, shutdown, [this] {
+        return queued;
+    })) {
         queued = false;
         auto requested = *latest;
-        auto previous = status.frame;
+        auto previous = frame;
         const auto stop = active.emplace(Active{requested.view, {}}).cancellation.get_token();
         lock.unlock();
         std::string failure;
@@ -45,11 +41,8 @@ void TerrainStream::State::work() {
         previous.reset();
         lock.lock();
         active.reset();
-        if (!stop.stop_requested() && !queued) {
-            status.pending = false;
-            if (!failure.empty()) {
-                status.error = std::move(failure);
-            }
+        if (!stop.stop_requested() && !queued && !failure.empty()) {
+            error = std::move(failure);
         }
     }
 }
@@ -126,10 +119,9 @@ void TerrainStream::State::prepare(Request request, const std::shared_ptr<const 
                    !submitted) {
             throw std::runtime_error(submitted.error());
         }
-        status.frame = std::move(next);
-        status.error.clear();
-        refreshNative();
-        if (queued && latest->snapshot != status.frame->snapshot) {
+        frame = std::move(next);
+        error.clear();
+        if (queued && latest->snapshot != frame->snapshot) {
             return;
         }
     }

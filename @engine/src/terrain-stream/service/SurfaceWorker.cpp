@@ -1,6 +1,7 @@
 #include "terrain-stream/fn/SurfaceReuse.hpp"
 #include "terrain-stream/service/TerrainStreamState.hpp"
 #include "terrain-surface/fn/BuildSurfaceTile.hpp"
+#include <chrono>
 #include <stdexcept>
 
 namespace derivean::engine::terrainStream {
@@ -33,9 +34,9 @@ void TerrainStream::State::refine(const terrainDetail::Coverage& coverage, Surfa
                 return;
             }
             // read() can attach collision while the tile set is being sorted.
-            auto next = std::make_shared<TerrainFrame>(*status.frame);
+            auto next = std::make_shared<TerrainFrame>(*frame);
             next->surface = std::move(published);
-            status.frame = std::move(next);
+            frame = std::move(next);
             nextPublication = now + std::chrono::milliseconds(16);
         }
         if (!admitted || queued) {
