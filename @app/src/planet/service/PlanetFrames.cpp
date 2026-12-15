@@ -129,7 +129,13 @@ void PlanetControl::resizeViewport(std::uint32_t widthPixels, std::uint32_t heig
 }
 
 SDL_Rect PlanetControl::viewport() const {
-    return ui::planetViewport(widthPixels_, heightPixels_, pixelDensity_, inspectorVisible_ || helpVisible_);
+    return ui::planetViewport(widthPixels_, heightPixels_, pixelDensity_, inspectorVisible() || helpVisible_,
+                              flightActive());
+}
+
+bool PlanetControl::matchesLayout(const PlanetFrame& frame) const {
+    const auto area = viewport();
+    return SDL_RectsEqual(&area, &frame.viewport) && frame.pixelDensity == pixelDensity_;
 }
 
 double PlanetControl::aspectRatio() const {
@@ -206,6 +212,16 @@ bool PlanetControl::needsRedraw() const {
 
 std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare() {
     auto status = readWithStorage();
+    if (status.run.phase == engine::planetRun::Phase::failed) {
+        playPending_ = false;
+    }
+    if (playPending_ && status.run.snapshot) {
+        const auto entered = enterPlayerFlight();
+        playPending_ = false;
+        if (!entered) {
+            flightError_ = entered.error();
+        }
+    }
     updateLocalTerrain(status.run.snapshot);
     // A pick may report the preceding submitted image to its caller. The next draw always
     // uses the current camera and the latest complete geometry.
@@ -223,8 +239,8 @@ std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare() {
     const bool leavingMap = arrival && mapActive();
     auto frame =
         buildFrame(std::move(status), leavingMap ? *map_.inactiveView : view_, arrival ? arrivalViewport() : viewport(),
-                   pixelDensity_, leavingMap ? map_.inactiveInspectorVisible : inspectorVisible_ && !helpVisible_,
-                   previous, leavingMap ? std::nullopt : map_.observer, fitDrawable(local, widthPixels_, heightPixels_),
+                   pixelDensity_, !leavingMap && inspectorVisible() && !helpVisible_, previous,
+                   leavingMap ? std::nullopt : map_.observer, fitDrawable(local, widthPixels_, heightPixels_),
                    localTerrain_.camera());
     if (frame) {
         prepared_ = *frame;

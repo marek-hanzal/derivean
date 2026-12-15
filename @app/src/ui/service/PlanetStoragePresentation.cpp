@@ -81,7 +81,8 @@ void DiagnosticHud::updateStorageButtons(bool pending) {
 void DiagnosticHud::requestStorage(OperationKind kind) {
     const bool saving = kind == OperationKind::save;
     auto& button = element(*document_, saving ? "savePlanet" : "loadPlanet");
-    if (!planet_ || !button.IsVisible(true) || button.IsClassSet("inactive") || holdsStorageForQuit(saveBeforeQuit_)) {
+    if (!planet_ || (!button.IsVisible(true) && !(flightVisible_ && !setupVisible_)) || button.IsClassSet("inactive") ||
+        holdsStorageForQuit(saveBeforeQuit_)) {
         return;
     }
     const auto request = saving ? planet_->savePlanet() : planet_->loadPlanet();

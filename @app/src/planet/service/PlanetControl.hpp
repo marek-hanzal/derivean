@@ -25,6 +25,13 @@ class PlanetControl final {
     void prepareStorage(std::expected<PlanetSlotDirectories, std::string> directories = preparePlanetSlotDirectories());
 
     [[nodiscard]] Result start(engine::planetRun::Configuration configuration);
+    [[nodiscard]] Result play();
+    [[nodiscard]] Result enterPlayerFlight();
+
+    [[nodiscard]] bool playPending() const noexcept {
+        return playPending_;
+    }
+
     // Window actions require a visible idle sample. A remote caller supplies its observed boundary.
     [[nodiscard]] Result advance(const engine::planetRun::StepInput& steps);
     [[nodiscard]] Result advance(const engine::planetRun::StepInput& steps, std::uint64_t runIdentity,
@@ -123,6 +130,7 @@ class PlanetControl final {
     std::uint64_t recordSubmission(Frame frame, bool visible);
     [[nodiscard]] SDL_Rect viewport() const;
     [[nodiscard]] SDL_Rect arrivalViewport() const;
+    [[nodiscard]] bool matchesLayout(const PlanetFrame& frame) const;
     [[nodiscard]] bool prepareSurfaceFlight(const LocalTerrainControl::Snapshot& snapshot);
     void rejectSurfaceFlight(std::string error);
     void finishSurfaceFlight();
@@ -148,6 +156,8 @@ class PlanetControl final {
     std::uint64_t viewRunIdentity_ = 0;
     engine::planetView::View view_;
     bool inspectorVisible_ = false;
+    bool flightInspectorVisible_ = false;
+    bool playPending_ = false;
     std::uint32_t widthPixels_ = 1440;
     std::uint32_t heightPixels_ = 900;
     float pixelDensity_ = 1;

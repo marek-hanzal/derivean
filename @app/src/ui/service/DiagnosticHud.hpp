@@ -116,6 +116,8 @@ class DiagnosticHud final : public Rml::EventListener {
     bool shiftHeld_ = false;
     bool interactive_ = false;
     bool setupVisible_ = false;
+    bool customSetup_ = false;
+    bool flightVisible_ = false;
     bool helpVisible_ = false;
     bool globeAvailable_ = false;
     bool localTerrainVisible_ = false;

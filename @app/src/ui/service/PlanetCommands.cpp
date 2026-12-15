@@ -108,7 +108,7 @@ PlanetControl::Result planetAction(PlanetControl& planet, Rml::ElementDocument& 
 void DiagnosticHud::ProcessEvent(Rml::Event& event) {
     auto* target = event.GetTargetElement();
     if (event.GetId() == Rml::EventId::Change) {
-        if (setupVisible_) {
+        if (customSetup_) {
             refreshForm(*document_, displayedRun_ != 0);
         }
         return;
@@ -128,13 +128,26 @@ void DiagnosticHud::activate(const std::string& action) {
         showHelp(!helpVisible_);
     } else if (action == "inspect") {
         showInspector(!inspectorVisible());
-    } else if (action == "newPlanet" || action == "cancel") {
-        showSetup(action == "newPlanet");
+    } else if (action == "newPlanet" || action == "customPlanet" || action == "cancel") {
+        if (action == "cancel" && !displayedRun_) {
+            customSetup_ = false;
+            showHelp(false);
+        } else {
+            showSetup(action != "cancel");
+        }
     } else if (action == "savePlanet" || action == "loadPlanet") {
         using engine::planetStorage::OperationKind;
         requestStorage(action == "savePlanet" ? OperationKind::save : OperationKind::load);
     } else if (setupVisible_) {
-        if (action == "coarse" || action == "standard" || action == "fine") {
+        if (!customSetup_) {
+            if (planet_ && !helpVisible_ && !displayedRun_ && (action == "play" || action == "start")) {
+                if (auto started = planet_->play()) {
+                    showSetup(false);
+                } else {
+                    label(*document_, "playError", started.error());
+                }
+            }
+        } else if (action == "coarse" || action == "standard" || action == "fine") {
             chooseResolution(*document_, action == "coarse" ? 0 : action == "standard" ? 1 : 2);
             refreshForm(*document_, displayedRun_ != 0);
         } else if (action == "start" && planet_) {
@@ -156,19 +169,12 @@ void DiagnosticHud::activate(const std::string& action) {
             feedback_ = result ? "" : result.error();
             updateFeedback();
         }
-    } else if (action == "localTerrain" || action == "toggleMap") {
+    } else if (action == "localTerrain" || action == "toggleMap" || action == "enterFlight") {
         if (!planet_ || helpVisible_) {
             return;
         }
-        if (action == "toggleMap" || planet_->mapActive()) {
-            const auto result = planet_->toggleMap();
-            if (result) {
-                // A second key can read the inspector preference before layout sees the new frame.
-                if (inspectorVisible_ != planet_->inspectorVisible()) {
-                    inspectorVisible_ = planet_->inspectorVisible();
-                    updateLayout();
-                }
-            }
+        if (action == "enterFlight" || action == "toggleMap" || planet_->mapActive()) {
+            const auto result = action == "enterFlight" ? planet_->enterPlayerFlight() : planet_->toggleMap();
             feedback_ = result ? "" : result.error();
         } else if (planet_->localTerrainActive()) {
             planet_->leaveLocalTerrain();
@@ -178,6 +184,10 @@ void DiagnosticHud::activate(const std::string& action) {
             const auto result = planet_->enterLocalTerrain();
             feedback_ = result ? "" : result.error();
         }
+        // A second key can read the inspector preference before layout sees the new frame.
+        inspectorVisible_ = planet_->inspectorVisible();
+        flightVisible_ = planet_->flightActive();
+        updateLayout();
         dragOrigin_.reset();
         dragging_ = false;
         panning_ = false;

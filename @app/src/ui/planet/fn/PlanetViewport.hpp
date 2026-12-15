@@ -3,6 +3,6 @@
 #include <cstdint>
 
 namespace derivean::application::ui {
-[[nodiscard]] SDL_Rect planetViewport(std::uint32_t width, std::uint32_t height, float density,
-                                      bool inspectorVisible) noexcept;
+[[nodiscard]] SDL_Rect planetViewport(std::uint32_t width, std::uint32_t height, float density, bool panelVisible,
+                                      bool flight) noexcept;
 } // namespace derivean::application::ui

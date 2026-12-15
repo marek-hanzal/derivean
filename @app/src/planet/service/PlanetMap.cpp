@@ -46,6 +46,7 @@ PlanetControl::Result PlanetControl::toggleMap() {
     surfaceFlight_.reset();
     if (mapActive()) {
         map_.observer.reset();
+        flightInspectorVisible_ = false;
     } else {
         const auto* frame = presented();
         const auto camera = map_.returningCamera ? map_.returningCamera : submittedCamera(frame, viewRunIdentity_);
@@ -76,7 +77,7 @@ PlanetControl::Result PlanetControl::toggleMap() {
         }
         if (!map_.inactiveView) {
             map_.inactiveView = initialMap(*frame, map_.observer->originMeters);
-            map_.inactiveInspectorVisible = inspectorVisible_;
+            map_.inactiveInspectorVisible = inspectorVisible();
         }
     }
     std::swap(view_, *map_.inactiveView);

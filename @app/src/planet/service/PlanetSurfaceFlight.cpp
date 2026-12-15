@@ -49,8 +49,7 @@ PlanetControl::Result PlanetControl::requestSurfaceFlight() {
         current.runIdentity != viewRunIdentity_ || displayed->status.runIdentity != current.runIdentity) {
         return std::unexpected("Wait for the current planet to appear before flying to its surface.");
     }
-    const auto area = viewport();
-    if (!SDL_RectsEqual(&area, &displayed->viewport) || displayed->pixelDensity != pixelDensity_) {
+    if (!matchesLayout(*displayed)) {
         return std::unexpected("Wait for the resized view to appear, then try again.");
     }
     Ray ray{};
@@ -109,8 +108,7 @@ PlanetControl::Result PlanetControl::requestSurfaceFlight() {
 }
 
 SDL_Rect PlanetControl::arrivalViewport() const {
-    return mapActive() ? ui::planetViewport(widthPixels_, heightPixels_, pixelDensity_, map_.inactiveInspectorVisible)
-                       : viewport();
+    return mapActive() ? ui::planetViewport(widthPixels_, heightPixels_, pixelDensity_, false, true) : viewport();
 }
 
 bool PlanetControl::prepareSurfaceFlight(const LocalTerrainControl::Snapshot& snapshot) {
@@ -156,6 +154,7 @@ void PlanetControl::rejectSurfaceFlight(std::string error) {
 void PlanetControl::finishSurfaceFlight() {
     if (mapActive()) {
         map_.observer.reset();
+        flightInspectorVisible_ = false;
         std::swap(view_, *map_.inactiveView);
         std::swap(inspectorVisible_, map_.inactiveInspectorVisible);
     }

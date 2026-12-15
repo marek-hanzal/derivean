@@ -130,7 +130,7 @@ void openForm(Rml::ElementDocument& document, const engine::planetRun::Configura
     field(document, "mixingAmplitude").SetValue(std::format("{}", configuration.mixingAmplitude));
     chooseResolution(document, configuration.surfaceRefinements);
     label(document, "horizon", ageLabel(engine::planetRun::ageYears(1, 1).value()));
-    show(document, "cancel", replacing);
+    label(document, "cancel", replacing ? "Cancel" : "Back");
     element(document, "setup").SetScrollTop(0);
     refreshForm(document, replacing);
 }
