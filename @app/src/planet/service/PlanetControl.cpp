@@ -132,6 +132,7 @@ PlanetControl::Result PlanetControl::setSection(double angleRadians) {
     if (!section) {
         return std::unexpected(section.error());
     }
+    rejectSurfaceFlight("The map changed to a section.");
     // A drag can deliver many valid angles before one draw. Project and measure only the final angle.
     view_.section = *section;
     prepared_.reset();
