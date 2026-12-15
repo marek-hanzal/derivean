@@ -50,6 +50,28 @@ def resized(game, original, fullscreen):
     raise TimeoutError(("flight viewport", current))
 
 
+def check_screen(game, camera):
+    area = camera["viewport"]
+    width, height = area["width"], area["height"]
+    # On even viewports the optical axis is between pixels and can cross a different S01 layer.
+    for column, row in ((width // 2, height // 2), (0, 0), (width - 1, height - 1)):
+        screen = [(column + 0.5) / width, (row + 0.5) / height]
+        result = game.call("game_query_local", screen=screen)
+        if (column, row) == (width // 2, height // 2):
+            pixel_query = result
+        assert result["localTerrain"]["camera"] == camera, result
+        direction = result["ray"]["direction"]
+        focal = height / (2 * camera["tangentHalfVertical"])
+        depth = math.fsum(a * b for a, b in zip(camera["forward"], direction))
+        right = math.fsum(a * b for a, b in zip(camera["right"], direction))
+        up = math.fsum(a * b for a, b in zip(camera["up"], direction))
+        pixel = [width / 2 + focal * right / depth, height / 2 - focal * up / depth]
+        assert math.dist(pixel, [column + 0.5, row + 0.5]) <= 1e-8, (pixel, column, row)
+    central = game.call("game_query_local")
+    assert math.dist(central["ray"]["direction"], camera["forward"]) < 1e-14, central
+    return central, pixel_query
+
+
 def check_stale(game, headless):
     deadline = time.monotonic() + 5
     while time.monotonic() < deadline:
@@ -142,7 +164,7 @@ def transition(game, initial, enabled):
     game.record(fullscreen=enabled, sampledFrames=count)
 
 
-def check_fullscreen(game, initial, check_screen):
+def check_fullscreen(game, initial):
     try:
         transition(game, initial, True)
         expanded = resized(game, initial, True)

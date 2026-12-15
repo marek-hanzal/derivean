@@ -10,7 +10,7 @@ from pathlib import Path
 
 from boundaries import advance, origin, sample, start, wait_for
 from flight_poles import check_poles
-from flight_window import capture, check_fullscreen, check_stale, observe_distance
+from flight_window import capture, check_fullscreen, check_screen, check_stale, observe_distance
 from restart_archives import Archives
 from restart_storage import load, save
 from session import observe
@@ -46,25 +46,6 @@ def ready(game, boundary):
     raise TimeoutError(("flight publication", local))
 
 
-def check_screen(game, camera):
-    area = camera["viewport"]
-    width, height = area["width"], area["height"]
-    for column, row in ((width // 2, height // 2), (0, 0), (width - 1, height - 1)):
-        screen = [(column + 0.5) / width, (row + 0.5) / height]
-        result = game.call("game_query_local", screen=screen)
-        assert result["localTerrain"]["camera"] == camera, result
-        direction = result["ray"]["direction"]
-        focal = height / (2 * camera["tangentHalfVertical"])
-        depth = math.fsum(a * b for a, b in zip(camera["forward"], direction))
-        right = math.fsum(a * b for a, b in zip(camera["right"], direction))
-        up = math.fsum(a * b for a, b in zip(camera["up"], direction))
-        pixel = [width / 2 + focal * right / depth, height / 2 - focal * up / depth]
-        assert math.dist(pixel, [column + 0.5, row + 0.5]) <= 1e-8, (pixel, column, row)
-    central = game.call("game_query_local")
-    assert math.dist(central["ray"]["direction"], camera["forward"]) < 1e-14, central
-    return central
-
-
 def orbit(game, state, center, initial, render):
     # Start on the +X meridian, face north, climb clear of the actual geometry and cross both Z poles.
     pitch = math.asin(math.fsum(a * b for a, b in zip(initial["forward"], initial["outward"])))
@@ -79,7 +60,7 @@ def orbit(game, state, center, initial, render):
     game.call("game_set_local_view", speedDoublings=20)
     game.call("game_set_local_view", flySeconds=[0, 0, 8 - 8 / 2**20])
     high = ready(game, state)
-    distant = check_screen(game, high)
+    distant, _ = check_screen(game, high)
     assert distant["matter"]["status"] == "hit" and "regions" not in distant["localTerrain"], distant
     for field in ("selection", "collision", "support"):
         assert distant[field]["status"] == "unavailable", (field, distant)
@@ -130,11 +111,12 @@ def visit(game, state, render, fullscreen, poles):
     game.call("game_set_local_view", flight=True)
     initial = ready(game, state)
     assert initial["projection"] == "perspective" and initial["speedMetersPerSecond"] == 1, initial
-    central = check_screen(game, initial)
-    assert central["matter"]["status"] == central["selection"]["status"] == "hit", central
+    central, pixel = check_screen(game, initial)
+    assert central["matter"]["status"] == central["collision"]["status"] == "hit", central
     assert central["nativeRayMaximumDistanceMeters"] < central["ray"]["maximumDistanceMeters"]
-    selected = game.call("game_set_local_view", screen=CENTER)["localTerrain"]["selection"]
-    assert selected["voxelCoordinates"] == central["selection"]["voxelCoordinates"], (selected, central)
+    assert pixel["matter"]["status"] == pixel["selection"]["status"] == "hit", pixel
+    selected = game.call("game_set_local_view", screen=pixel["screen"])["localTerrain"]["selection"]
+    assert selected["voxelCoordinates"] == pixel["selection"]["voxelCoordinates"], (selected, pixel)
     assert math.dist(central["matter"]["positionMeters"], site["positionMeters"]) < 1e-7, central
     if render:
         assert ready(game, state) == initial
@@ -151,7 +133,7 @@ def visit(game, state, render, fullscreen, poles):
     if render:
         capture(game, "return", returned)
     if fullscreen:
-        check_fullscreen(game, returned, check_screen)
+        check_fullscreen(game, returned)
     restored = game.call("game_set_local_view", flight=False)
     assert restored["view"] == globe["view"] and "localTerrain" not in restored, restored
     cut = game.call("game_set_view", section=True, sectionAngleRadians=0.3)
@@ -159,7 +141,7 @@ def visit(game, state, render, fullscreen, poles):
     ready(game, state)
     assert game.call("game_set_local_view", flight=False)["view"] == cut["view"]
     if poles:
-        check_poles(game, state, render, ready, check_screen)
+        check_poles(game, state, render, ready)
     game.call("game_set_local_view", flight=True)
     ready(game, state)
 
