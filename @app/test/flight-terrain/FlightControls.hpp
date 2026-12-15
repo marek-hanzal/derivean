@@ -74,7 +74,8 @@ void checkInsideSlope(GraphicsDevice& graphics);
 void checkGrazing(GraphicsDevice& graphics);
 void checkDiagonal(GraphicsDevice& graphics);
 void checkForeground(GraphicsDevice& graphics);
-void checkReturnCoverage(GraphicsDevice& graphics, const FlightView& view, const Image& cold, const Image& returned);
+void checkReturnCoverage(GraphicsDevice& graphics, const FlightView& view, const Coverage& source,
+                         const render::FlightTerrain& terrain, const Image& cold, const Image& returned);
 void checkCoverageHistory(GraphicsDevice& graphics);
 void checkPageVisibility(GraphicsDevice& graphics);
 void checkPageCorner(GraphicsDevice& graphics);
