@@ -73,6 +73,16 @@ positive pressure impulse when all sites already open freely. The solver
 rejects the trial if the impulses fail to converge in 128 sweeps. No tensile
 or tangential impulse is available.
 
+An empty overlap at either sample means missing support. A spinning or
+coupled section then requires a shorter trial. With valid support and
+all terminal rates nonnegative the solver instead returns zero impulse.
+[ConstrainMotionKick](../@simulation/src/motion-contact/fn/ConstrainMotionKick.cpp)
+restores both owners' free velocities and drifts and clears the earlier
+normal reaction. Their private nodes give zero net pressure load, while
+the internal pressure still does work. A continuous search checks the
+[released trajectories](motion-contact-resolution.md#unilateral-release)
+before acceptance.
+
 ## Work and angular momentum
 
 Let `v₁` include the contact impulse, `v̄=(v₀+v₁)/2`, `δ=d−v̄`, and `r`
@@ -163,8 +173,9 @@ contains the three unprojected transverse speeds. The same projection
 maps the zero-mean variations for the moment and work solve. This
 constrains transverse shape changes during a straight step. It does
 not transmit a tangential impulse. In particular, pressure can create
-shear along the edge which a turning plane cannot represent exactly.
-The end velocities retain that shear. The reconstruction has no general
+shear along the edge. The end velocities retain that shear. On the next
+step the [trace check](motion-contact-turning.md#choosing-the-section)
+rules out any section which would erase it. The reconstruction has no general
 accuracy guarantee for large deformation, oblique rotations or loss of
 the two parallel lines. A representable common patch must still exist
 at the halfway and final positions before the projected drift is used.
