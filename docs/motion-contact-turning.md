@@ -16,6 +16,31 @@ in s⁻¹. On a closed planar patch this affine speed is common to the
 two faces. The derivative of the normal follows by differentiating
 its orthogonality to each of the two edge vectors. It is `−g`.
 
+Before applying a [ruled section](../@simulation/src/motion-contact/fn/SlidingTurn.cpp),
+project the initial velocities on a copy. At each of the six face
+corners, every Cartesian component must agree with the input within
+the sum of the two owners' reconstruction bounds for that component.
+This also checks tangential spin. A fit of only the normal velocities
+can erase a resolved in-plane velocity gradient.
+
+For a flat section let `R` be the range of the six initial normal
+speeds, `σ` the summed normal reconstruction bound and `T` the estimate
+of [tangential variation](motion-contact-sliding.md#turning-about-the-slip-axis)
+between unmatched vertices. Require
+
+```
+R ≤ σ + min(T, h Σₛ |∇(vₛ·n)| maxᵢ |vₛᵢ − vₛ,apex|).
+```
+
+Here `s` indexes the two tetrahedra and `i` their face corners. This
+uses the full volume gradient. Relative to the apex a P1 trace travels
+at most `h maxᵢ |vₛᵢ − vₛ,apex|` at the initial rates. Multiplication by
+the gradient bounds the corresponding normal velocity change in m/s.
+The resulting displacement allowance above reconstruction error is of
+order `h²` for bounded gradients. A large tangential mismatch alone
+cannot authorize flattening. These are selection rules only. The
+existing balance limits apply to all trajectories.
+
 * A translation in the normal direction needs no tilt. A common rotation
   about the slip axis permits a [straight section](motion-contact-sliding.md#turning-about-the-slip-axis).
   For a direction with multiple nonzero Cartesian components,
@@ -24,11 +49,13 @@ its orthogonality to each of the two edge vectors. It is `−g`.
   coefficients affine across the section. A displacement increment of
   twice the largest relevant coordinate spacing keeps the half increment
   representable. The slope term gets twice this increment to accommodate
-  a midpoint ordinate. The work correction can use two opposite changes
-  that leave both stored samples unchanged, or move a face corner along
-  the exact section axis and compensate at the apex. Its total magnitude
-  is bounded by the change incurred representing the section. If neither
-  option is available the unchanged work checks decide the trial.
+  a midpoint ordinate. For an axis component which is exactly a signed
+  power of two times the largest component, the longitudinal grids nest.
+  If that ratio has magnitude `2⁻ᵏ`, a component increment `s` corresponds
+  to a major-axis increment `2ᵏ s`. Use the latter only if finite and if
+  the longitudinal displacement lies within `s` of a multiple. The change
+  in the halfway displacement is then at most one coordinate spacing
+  from this alignment, including for nearly axial slip.
 * A common spin about the normal as well as a tilt requires a changing
   transverse speed along the slip. A single affine rate in the transverse
   coordinate alone would destroy this spin.
@@ -89,28 +116,53 @@ r (1−r) (q₁−q₀) (y₁−y₀).
 ```
 
 The sign therefore matters even with exactly coplanar endpoints.
-Round transverse positions on a common grid of four spacings at the
-largest initial transverse magnitude. Shift the two sides in opposite
-directions by two grid increments at halfway and six at the end, in the
-opening sense of this product. These increments allow for rounding
-both samples and their difference. They are numerical choices for
-constructing a candidate. The resulting drift can depend on the origin
-when the physical displacement approaches the coordinate spacing.
-Determine the intercept from the mass-weighted plane heights, rounded to
-the transverse increment times the magnitude of the slope. Compensate
-all changes of the mean at the unloaded apex.
+Take a corner of the first face as the local origin. Let `U(x)` denote
+the spacing to the next larger binary64 value at a nonnegative magnitude
+and `Y` the largest absolute transverse position before translation to
+local coordinates. Start with `ℓ=4 U(W)`. Set `s=U(Y)/2`. When
+`7.5 s ≤ 512 ε W`, use the larger of `ℓ` and `s` as the grid increment.
+Otherwise retain `ℓ`. A remote origin cannot enlarge the local grid
+beyond the [rounding budget](motion-layers.md#common-rotation-during-slip).
+
+Round the transverse coordinates on this grid. Shift the two sides in
+opposite directions by two increments at halfway and six at the end in
+the opening sense of the chord product. Allow half an increment for grid
+rounding and one for storage when the grid can resolve the stored shift.
+The endpoint then costs `6+½+1` increments and the equivalent full-step
+rate at halfway costs `2(2+½+1)`. Coarser storage can still lose support.
+
+Compute the intercept from the mass-weighted plane heights in the local
+frame. Round it by subtracting its remainder modulo the grid increment
+times the absolute slope. When the slope reaches zero, use the initial
+absolute slope for this spacing. With a zero increment leave the intercept
+unchanged. This avoids division by zero and a large quotient near horizontal.
+Calculate the elevation from the horizontal coordinates after rounding
+the actual world-space positions. Restore the mean at the unloaded apex.
 
 Use the actual halfway overlap for the impulse and the end overlap for
 the normal velocity constraints. Reject missing support. Check both half
 chords of this pair by continuous collision detection. The ordinary
 whole-chord search for all pairs remains mandatory. The position update
-uses the end sample only. The work row uses the longitudinal direction
-and the unloaded apex. In this case the local projection does not
+uses the end sample only. In this case the local projection does not
 enforce the moment rows separately. If `dₘ` takes the initial points to
 the halfway sample in `h/2`, the moment correction in the [work and
 angular balance](motion-contact-sliding.md#work-and-angular-momentum)
 includes the extra arm `h (d−dₘ)/2` crossed with the contact impulse.
 The full check uses the actual final positions and momenta.
+
+## Work correction at stored samples
+
+For both coupled and spinning sections bound an opposite pair of rate
+changes by half the sum of the corner changes caused by representing
+the section. Compare against the projected rates in the coupled case
+and against the arithmetic mean rates before placing the spinning
+samples. First seek an equal and opposite pair correction that preserves
+both stored positions at both times. Otherwise choose the face corner
+giving the largest absolute work derivative along the section axis and
+compensate at the apex. Verify by exact cross products that any stored
+face displacement change at either time is parallel to that axis. Discard
+nonfinite or excessive corrections. When no such correction is available
+the ordinary work and balance checks decide the trial.
 
 ## Oblique slip
 

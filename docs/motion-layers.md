@@ -89,6 +89,25 @@ For edges of length L = 1 m the free pressure acceleration along Z has two entri
 
 At `3b637b4d` the corner initially at (0, 1, 0) m moved vertically at a mean 0.333333333408 m/s in the first gas trial. Its stored final speed along Z was 1.00000000002 m/s. The three S04 mean speeds were 0.354872, 0.339892 and 0.335067 m/s. At `acfbf862` on macOS arm64 all six mean speeds at this corner were 1 m/s to twelve significant digits. Both bodies passed the balance checks at each duration.
 
+### Opening and maintained contact on one step
+
+[SlidingChords](../@simulation/test/motion-reference-layers/SlidingChords.cpp) uses the 1 kg, 1 J gas pair with gravity. In each opening test take one step of h = 2⁻¹² s and add 8 z m/s to the lower body's vertical velocity with coordinates in metres. Before applying the velocities, place the upper apex at (a, a, 1) m and translate the whole upper tetrahedron as follows.
+
+| Initial velocity field | a (m) | Upper translation (m) |
+| --- | ---: | --- |
+| Combined X and Z rotation | 9/16 | (7/8 − 2⁻¹⁴, 0, 0) |
+| Diagonal slip and tilt | 5/8 | (3/8 − 2⁻¹⁴, 3/8 − 2⁻¹⁴, 0) |
+
+Require exactly zero pressure impulse in every component for each owner. To check separation independently, let r be the fraction of the straight step. Take the determinant of the lower face's two edges and the vector from its first corner to an upper vertex. All three vectors are affine in r. Let Sᵢ be the partial sums through degree i of the resulting cubic's coefficients. The determinant equals
+
+`(1−r) S₀ + r (1−r) S₁ + r² (1−r) S₂ + r³ S₃`.
+
+S₀ is zero on the initial face and positive at the upper apex. Require S₁, S₂ and S₃ above 512 ε m³ for all four upper vertices. This covers the products and sums for unit initial edges and displacements below 0.003 m. The lower tetrahedron must preserve orientation. Thus the moving lower face strictly separates both interiors for every 0 < r ≤ 1 and the stored end has a positive gap.
+
+Two other gas pairs retain triangular support. Use the combined rotation at h = 2⁻²¹ s with both faces initially at z = −2⁻²¹ y. The prescribed vertical speed y m/s cancels this slope at the end of the linearized rotation. Require horizontal end edges within 512 ε m and the same velocity and balance checks. For the second pair use the common face (10,10,0), (12,11,0), (10,11,0) m and apices (10,10,±1) m. About the first corner rotate at (2,1,0) rad/s and add opposite speeds ±(s,s/2,0), s = 2 + 2⁻²⁸ m/s. At h = 2⁻²⁰ s the extra X displacement is two binary64 spacings at 10 m and the extra Y displacement is one. Check one accepted step and three support vertices on the stored geometry.
+
+On macOS arm64 at `98a275dc` both openings failed at time zero with an unrepresentable rotating support. At `cbe8982c` both passed, but the horizontal sample gave a nonfinite trajectory and the slip along (2,1,0) failed to represent the support. All four passed at `38f03df3`.
+
 ## Drift at asymmetric contacts
 
 Three 1 kg gas pairs isolate the production pressure step. Confirm the predictor has no impact. Evaluate the midpoint and inspect the mean corner velocities that `pressureKick` supplies for the displacement. A later retry can reach the resolution of the pressure work, so this check concerns the resolved trial before acceptance. Use metres, seconds and joules. The upper side takes the positive sign.
@@ -132,7 +151,9 @@ The layer surfaces can tilt or bend. Their height ranges can overlap at differen
 
 On macOS arm64 at `dd9bdc81` the initially touching pair opened to 36.3355 µm, then 71.6543 µm. In the 0.5 m gap check the measured pressure impulses on the complete layers had magnitudes 4.58 × 10⁻¹⁶ and 1.41 × 10⁻¹⁵ N·s. The inward gravitational impulse was 3.86684 × 10⁻⁸ N·s per layer and the total energy residual was −1.21 × 10⁻¹³ J.
 
-The initially separated pair approached to 487.315 µm. The next 1/4,096 s took seven substeps with a total energy residual of +1.11 × 10⁻¹² J. The gap then lay in [130.339, 130.343] µm and after another 1/8,192 s in [256.752, 256.758] µm, rounded outwards. The contact checks passed in both orders. The zero-slip and sliding steps completed for the gas and S04, as did the initially stationary partial face and vertex.
+At `dd9bdc81` the initially separated pair approached to 487.315 µm. The next 1/4,096 s took seven substeps with a total energy residual of +1.11 × 10⁻¹² J. The gap then lay in [130.339, 130.343] µm and after another 1/8,192 s in [256.752, 256.758] µm, rounded outwards. The contact checks passed in both orders. The zero-slip and sliding steps completed for the gas and S04, as did the initially stationary partial face and vertex.
+
+At `38f03df3` the rebound took eight substeps and its total energy residual was −7.10 × 10⁻¹³ J. The next interval gave −3.11 × 10⁻¹³ J. Relative to `dd9bdc81` each measured gap bound changed by less than 10⁻¹² m. These two intervals account for all changes in the 22 printed rows. Running `checkMotionLayers()` alone with the four additional gas cases on this release build took 49.74 s wall time and 47.62 s user CPU, with 15,777,792 bytes peak resident memory.
 
 For the isolated-owner arithmetic change, time only `checkMotionLayers()` using the release objects of the reference target, with no sphere trajectory or build time. The 22 printed measurements were identical at `b4877c31` and `dd9bdc81`. The two runs took 44.12 s and 43.53 s wall time, 41.53 s and 42.78 s user CPU, with 13,025,280 bytes peak resident memory each. The displayed values cover the layers. A separate reading of the shifted S04 pairs showed differences near 2 × 10⁻¹⁶ m/s in relative Y drift, within the derived bound. Single runs on a shared machine do not establish a speed change.
 
