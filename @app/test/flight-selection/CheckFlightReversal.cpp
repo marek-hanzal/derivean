@@ -33,7 +33,7 @@ struct Reversal {
     }
 };
 
-void reverseMotion(bool prepared) {
+void reverseMotion(bool prepared, bool replacePick) {
     Reversal control;
     PlanetControl planet(std::ref(control));
     const flightMap::ReleaseOnExit guard{control.outward, control.returning};
@@ -52,6 +52,16 @@ void reverseMotion(bool prepared) {
         return prepared ? frame->localTerrain->flight->eyeMeters == away.eyeMeters : control.outward.started();
     });
     require(prepared || !control.pending.expired(), "missing held climb appearance");
+    auto expected = initial;
+    if (replacePick) {
+        planet.pickPixel(652, 426).value();
+        expected = planet.localTerrain();
+        require(expected && expected->snapshot == initial->snapshot && expected->terrain == initial->terrain &&
+                    expected->selection && expected->selection->voxel != initial->selection->voxel &&
+                    expected->reading && expected->reading->positionMeters != initial->reading->positionMeters &&
+                    planet.presented()->localTerrain == initial,
+                "missing replacement click on the submitted flight");
+    }
     control.pauseReturn = true;
     planet.moveFlight(descent).value();
     unsigned iteration = 0;
@@ -64,14 +74,14 @@ void reverseMotion(bool prepared) {
                     local.flight->forward == initial->flight->forward,
                 std::format("unsubmitted climb appeared on reversal, prepared {}, eye X {} m instead of {} m", prepared,
                             local.flight->eyeMeters.coordinateX, camera.eyeMeters.coordinateX));
-        require(
-            local.snapshot == initial->snapshot && local.appearance && local.selection &&
-                local.selection->voxel == initial->selection->voxel && local.reading &&
-                local.reading->positionMeters == initial->reading->positionMeters,
-            std::format(
-                "reversal lost selection, prepared {}, submission {}, phase {}, same snapshot {}, native {}, error {}",
-                prepared, iteration, static_cast<int>(local.phase), local.snapshot == initial->snapshot,
-                bool(local.appearance), local.error));
+        require(local.snapshot == initial->snapshot && local.appearance && local.selection &&
+                    local.selection->voxel == expected->selection->voxel && local.reading &&
+                    local.reading->positionMeters == expected->reading->positionMeters && frame->selection &&
+                    frame->selection->positionMeters == expected->reading->positionMeters,
+                std::format("reversal lost selection, prepared {}, replaced {}, submission {}, phase {}, same snapshot "
+                            "{}, native {}, error {}",
+                            prepared, replacePick, iteration, static_cast<int>(local.phase),
+                            local.snapshot == initial->snapshot, bool(local.appearance), local.error));
         return local.phase == LocalTerrainPhase::ready && local.flight->eyeMeters == back.eyeMeters;
     };
     check();
@@ -81,6 +91,19 @@ void reverseMotion(bool prepared) {
     });
     control.returning.release();
     flightMap::until("the restored native flight did not settle", check);
+    if (replacePick && prepared) {
+        planet.advance(1).value();
+        flightMap::awaitStep(planet, 1);
+        flightMap::until("the next revision did not settle after the replacement click", [&] {
+            const auto frame = flightMap::submit(planet);
+            if (frame->status.snapshot == initial->snapshot) {
+                return false;
+            }
+            require(!frame->localTerrain->selection && !frame->localTerrain->reading && !frame->selection,
+                    "the restored pick crossed into another physical snapshot");
+            return frame->localTerrain->phase == LocalTerrainPhase::ready;
+        });
+    }
 }
 
 void reverseRegion(bool prepared, bool boundary) {
@@ -146,9 +169,9 @@ void reverseRegion(bool prepared, bool boundary) {
 } // namespace
 
 void checkFlightReversal() {
-    reverseMotion(true);
-    reverseMotion(false);
-    for (const bool prepared : {true, false}) {
+    for (const bool prepared : {false, true}) {
+        reverseMotion(prepared, true);
+        reverseMotion(prepared, false);
         reverseRegion(prepared, true);
         reverseRegion(prepared, false);
     }

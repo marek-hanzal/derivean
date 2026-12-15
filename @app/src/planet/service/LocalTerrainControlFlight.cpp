@@ -98,8 +98,14 @@ LocalTerrainControl::Result LocalTerrainControl::restoreFlight(const Frame& imag
     if (flightStream_) {
         flightStream_->retainPose(*submitted->flight);
     }
-    // Keep an already finished step at this camera, or restore the submitted image as a unit.
-    const auto& retained = frame_ && advancesSameView(*frame_, *submitted->flight) ? frame_ : submitted;
+    // A later click or miss on this exact image is the authoritative inspector state.
+    // Reuse the immutable response only while restoring its own snapshot and drawn window.
+    const auto& picked = pendingFlightPick_;
+    const bool sameImage = picked && picked->selectionIdentity == submitted->selectionIdentity &&
+                           picked->snapshot == submitted->snapshot && picked->flight == submitted->flight &&
+                           picked->terrain == submitted->terrain && picked->flightTerrain == submitted->flightTerrain;
+    const auto& restored = sameImage ? picked : submitted;
+    const auto& retained = frame_ && advancesSameView(*frame_, *submitted->flight) ? frame_ : restored;
     flight_ = submitted->flight;
     completeFlightSource_ = retained->flightSource;
     completeFlightTerrain_ = retained->flightTerrain;
