@@ -213,7 +213,7 @@ void measurePlanet() {
                     camera::projectFlight({position, right, triangle.outward, pitch}, source.revision, viewport));
                 angled.tangentHalfVertical /= pitch > -1 ? 2 : 1;
                 std::printf("tilted %.0f m pitch %.1f | ", height, pitch);
-                checkSurfaceAdmission(snapshot, angled);
+                checkObliqueAdmission(snapshot, angled, pitch);
             }
         }
         if (viewport.heightPixels == 2168) {

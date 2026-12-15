@@ -3,6 +3,7 @@
 #include "CheckTileOcclusion.hpp"
 #include "TerrainControls.hpp"
 #include "terrain-stream/constant/SurfaceBudget.hpp"
+#include "terrain-stream/fn/SurfaceReuse.hpp"
 #include "terrain-surface/fn/BuildSurfaceTile.hpp"
 #include <algorithm>
 #include <chrono>
@@ -39,12 +40,67 @@ bool retained(const TerrainFrame& frame, voxelGrid::VoxelIndex lower) {
         return tile->box.lower;
     });
 }
+
+void checkReversal(TerrainStream& stream, const TerrainStream::Snapshot& snapshot, const camera::FlightView& view,
+                   voxelGrid::VoxelIndex target) {
+    constexpr std::array offsets{0., 0.03125, 0.0625, 0.125};
+    constexpr std::array<std::size_t, 13> visits{0, 1, 2, 3, 2, 1, 0, 1, 2, 3, 2, 1, 0};
+    std::array<std::array<std::size_t, 4>, offsets.size()> charges{};
+    std::size_t visible = 0, peak = 0, peakPages = 0;
+    for (const auto index : visits) {
+        auto shifted = view;
+        shifted.eyeMeters = world::addVectors(view.eyeMeters, world::scaleVector(view.right, offsets[index]));
+        const auto frame = settled(stream, snapshot, shifted);
+        const auto& set = *frame->surface;
+        auto requested = checked(terrainDetail::selectDetail(*frame->coverage, shifted)).surfaceTiles;
+        std::ranges::sort(requested);
+        require(!set.budgetExceeded && set.requestedCount == requested.size() && set.pages.empty() &&
+                    std::ranges::equal(requested, set.tiles, {}, std::identity{},
+                                       [](const auto& tile) {
+                                           return tile->box.lower;
+                                       }),
+                "reversal lost requested terrain or retained a stale tile");
+        const auto total = set.faceBytes + set.atlasBytes;
+        require(set.storageBytes <= terrainStream::maximumSurfaceBytes &&
+                    set.faceBytes <= terrainStream::maximumSurfaceFaceBytes &&
+                    total <= terrainStream::maximumSurfacePageBytes,
+                "reversal exceeded the published terrain budget");
+        peak = std::max(peak, set.storageBytes);
+        peakPages = std::max(peakPages, total);
+        const std::array sample{set.tiles.size(), set.storageBytes, set.faceBytes, set.atlasBytes};
+        if (charges[index][0]) {
+            require(charges[index] == sample, "arrival direction changed page charges");
+        }
+        charges[index] = sample;
+        if (index == 0) {
+            const auto tile = terrainStream::reuseSurface(set, target, frame->coverage->source);
+            require(tile != nullptr, "missing the visible tile after reversing the flight");
+            const auto count = checkTileOcclusion(*frame, *tile);
+            require(count && (!visible || count == visible), "resolved tile lost visible pixels after returning");
+            visible = count;
+        }
+    }
+    std::printf("two round trips | %zu poses | %zu visible pixels | peak %zu tile bytes, %zu page bytes\n",
+                visits.size(), visible, peak, peakPages);
+}
 } // namespace
+
+void checkObliqueAdmission(const TerrainStream::Snapshot& snapshot, const camera::FlightView& view, double pitch) {
+    // Measured missing tiles at the left, right and upper frustum edges. At 56 m
+    // use the first omitted fullscreen tile with a resolvable camera-facing edge.
+    using voxelGrid::VoxelIndex;
+    const bool panel = view.viewport.heightPixels == 2234;
+    const auto steep =
+        panel ? VoxelIndex{-37928960, -14210272, -28868864} : VoxelIndex{-37930880, -14208128, -28867552};
+    const auto shallow =
+        panel ? VoxelIndex{-37931072, -14210752, -28865888} : VoxelIndex{-37931200, -14210624, -28865792};
+    checkSurfaceAdmission(snapshot, view, pitch < -1. ? steep : shallow);
+}
 
 void checkSurfaceAdmission(const TerrainStream::Snapshot& snapshot, const camera::FlightView& view,
                            std::optional<voxelGrid::VoxelIndex> target) {
     TerrainStream stream;
-    const auto frame = settled(stream, snapshot, view);
+    auto frame = settled(stream, snapshot, view);
     const auto& set = *frame->surface;
     const auto selection = checked(terrainDetail::selectDetail(*frame->coverage, view));
     require(!selection.surfaceTileBudgetExceeded && set.requestedCount == selection.surfaceTiles.size(),
@@ -69,7 +125,7 @@ void checkSurfaceAdmission(const TerrainStream::Snapshot& snapshot, const camera
         const auto selected = std::ranges::find(selection.surfaceTiles, *target);
         require(selected != selection.surfaceTiles.end(), "visible inclined target was not requested");
         const auto rank = static_cast<std::size_t>(selected - selection.surfaceTiles.begin()) + 1;
-        std::printf("inclined target rank %zu admitted %d\n", rank, retained(*frame, *target));
+        std::printf("visible target rank %zu admitted %d\n", rank, retained(*frame, *target));
     }
     for (const auto lower : missing) {
         if (retained(*frame, lower)) {
@@ -99,5 +155,9 @@ void checkSurfaceAdmission(const TerrainStream::Snapshot& snapshot, const camera
         }
     }
     require(missing.empty(), "resolved admission control lost a requested tile");
+    if (target) {
+        frame.reset();
+        checkReversal(stream, snapshot, view, *target);
+    }
 }
 } // namespace derivean::engine::test::terrainChecks
