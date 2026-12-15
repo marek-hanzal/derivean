@@ -1,5 +1,4 @@
 #include "camera/fn/FlightProjection.hpp"
-#include "camera/fn/SameFlightPose.hpp"
 #include "planet-run/schema/Snapshot.hpp"
 #include "terrain-stream/service/TerrainStreamState.hpp"
 #include "voxel-stream/fn/Source.hpp"
@@ -44,7 +43,7 @@ std::expected<void, std::string> TerrainStream::request(Snapshot snapshot, const
             return std::unexpected("Superseded or ambiguous flight terrain source");
         }
         if (latest->view.revision.runIdentity != view.revision.runIdentity) {
-            state->discardExcept(nullptr);
+            state->clear();
         } else {
             displacement = world::subtractVectors(view.eyeMeters, latest->view.eyeMeters);
         }
@@ -78,14 +77,9 @@ TerrainStatus TerrainStream::read() const {
     return {frame, pending, state->error};
 }
 
-void TerrainStream::retainPose(const camera::FlightView& view) {
-    const std::lock_guard lock(state->mutex);
-    state->discardExcept(&view);
-}
-
 void TerrainStream::reset() {
     const std::lock_guard lock(state->mutex);
-    state->discardExcept(nullptr);
+    state->clear();
 }
 
 TerrainStream::State::State(CoverageBuilder builder)
@@ -96,23 +90,18 @@ TerrainStream::State::State(CoverageBuilder builder)
 
 TerrainStream::State::~State() {
     const std::lock_guard lock(mutex);
-    discardExcept(nullptr);
+    clear();
 }
 
-void TerrainStream::State::discardExcept(const camera::FlightView* retained) {
-    // The active revision, queued request and visible frame can belong to three different poses.
-    if (active && (!retained || !camera::sameFlightPose(active->view, *retained))) {
-        active->cancellation.request_stop();
+void TerrainStream::State::clear() {
+    if (active) {
+        active->request_stop();
         active.reset();
     }
-    if (!retained || (latest && !camera::sameFlightPose(latest->view, *retained))) {
-        queued = false;
-        latest.reset();
-    }
-    if (!retained || (frame && !camera::sameFlightPose(frame->view, *retained))) {
-        native.reset();
-        frame.reset();
-        error.clear();
-    }
+    queued = false;
+    latest.reset();
+    native.reset();
+    frame.reset();
+    error.clear();
 }
 } // namespace derivean::engine::terrainStream

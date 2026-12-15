@@ -1,9 +1,9 @@
 #include "terrain-stream/CheckTerrainStream.hpp"
 #include "terrain-stream/StreamControls.hpp"
+#include "terrain-stream/WorkerGate.hpp"
 #include "terrain-stream/constant/CoverageBudget.hpp"
 #include "voxel-collision/service/CollisionSnapshot.hpp"
 #include <atomic>
-#include <future>
 
 namespace derivean::engine::test {
 namespace {
@@ -76,28 +76,24 @@ void checkStanding() {
 }
 
 void checkReplacement() {
-    std::promise<void> blocked;
-    std::promise<void> release;
-    auto ready = release.get_future();
+    WorkerGate gate;
     std::atomic<bool> cancelled = false;
     TerrainStream stream([&](const Source& source, const Coverage* previous, std::stop_token stop) {
         if (source.revision.runIdentity == 517 && source.revision.revision == 2) {
-            blocked.set_value();
-            ready.wait_for(10s);
+            gate.hold();
             cancelled.store(stop.stop_requested());
         }
         require(source.revision.runIdentity == 517 || !previous, "new run inherited previous coverage");
         return terrainDetail::buildCoverage(source, previous);
     });
+    auto release = gate.releaseOnExit();
     const auto first = sample(1);
     const auto second = sample(2);
     const auto restored = sample(1, 518);
-    accept(stream.request(first, project(first)));
-    const auto initial = settled(stream);
+    const auto initial = receive(stream, first, project(first));
     accept(stream.request(second, project(second)));
-    require(blocked.get_future().wait_for(10s) == std::future_status::ready, "missing delayed old run");
-    require(initial.frame && stream.read().frame == initial.frame && stream.read().pending,
-            "lost complete fallback during loading");
+    require(gate.started.wait_for(10s) == std::future_status::ready, "missing delayed old run");
+    require(stream.read().frame == initial && stream.read().pending, "lost complete fallback during loading");
     const auto restoredView = project(restored);
     accept(stream.request(restored, restoredView));
     require(!stream.read().frame && !stream.request(first, project(first)) &&
@@ -113,39 +109,40 @@ void checkReplacement() {
     require(!stream.read().frame && !stream.read().pending, "reset kept a publication");
 }
 
-void checkContinuous() {
-    std::promise<void> blocked;
-    std::promise<void> release;
-    auto ready = release.get_future();
+void checkContinuous(bool advancePhysics) {
+    WorkerGate gate;
     std::atomic<unsigned> builds = 0;
-    TerrainStream stream([&](const Source& source, const Coverage* previous, std::stop_token) {
+    TerrainStream stream([&](const Source& source, const Coverage* previous, std::stop_token stop) {
         ++builds;
         if (!previous) {
-            blocked.set_value();
-            ready.wait_for(10s);
+            gate.hold();
+            require(!stop.stop_requested(), "camera motion cancelled the admitted physical source");
         } else {
             require(previous->source.revision.revision == 1, "continuous input starved the admitted frame");
         }
-        return terrainDetail::buildCoverage(source, previous);
+        return terrainDetail::buildCoverage(source, previous, stop);
     });
+    auto release = gate.releaseOnExit();
     const auto first = sample(1);
-    accept(stream.request(first, project(first)));
-    require(blocked.get_future().wait_for(10s) == std::future_status::ready, "worker did not begin initial frame");
-    for (std::uint64_t revision = 2; revision < 8; ++revision) {
-        const auto snapshot = sample(revision);
-        accept(stream.request(snapshot, project(snapshot)));
+    accept(stream.request(first, project(first, 1024)));
+    require(gate.started.wait_for(10s) == std::future_status::ready, "worker did not begin initial frame");
+    auto last = first;
+    for (std::uint64_t step = 2; step <= 8; ++step) {
+        if (advancePhysics) {
+            last = sample(step);
+        }
+        accept(stream.request(last, project(last, 64.0 * (8 - step))));
     }
-    const auto last = sample(8);
-    const auto lastView = project(last);
-    accept(stream.request(last, lastView));
     release.set_value();
     const auto result = settled(stream);
     const auto& frame = result.frame;
     const auto source = voxelStream::sourceFrom(last).value();
-    require(result.error.empty() && frame && frame->snapshot == last && frame->view == lastView && frame->coverage &&
-                frame->coverage->source == source && frame->nativeFrame && frame->nativeFrame->source == source &&
-                builds.load() == 2,
-            "worker queued history instead of the newest confirmed snapshot");
+    require(result.error.empty() && frame && frame->snapshot == last && frame->view == project(last) &&
+                frame->coverage && frame->coverage->source == source && frame->nativeFrame &&
+                frame->nativeFrame->source == source && builds.load() == (advancePhysics ? 2U : 1U),
+            "worker queued history instead of the newest confirmed snapshot and camera");
+    require(!advancePhysics || (!stream.request(first, project(first)) && stream.read().frame == frame),
+            "an older physical request displaced the newer publication");
 }
 
 void checkDeparture() {
@@ -154,16 +151,13 @@ void checkDeparture() {
     {
         const auto first = sample(1);
         left = first;
-        accept(stream.request(first, project(first)));
-        const auto initial = settled(stream);
-        require(initial.frame && initial.frame->nativeFrame && initial.frame->nativeFrame->collision,
+        const auto initial = receive(stream, first, project(first));
+        require(initial->nativeFrame && initial->nativeFrame->collision,
                 "departure requires a complete native starting window");
     }
     const auto second = sample(2);
-    accept(stream.request(second, project(second, 1000)));
-    const auto distant = settled(stream);
-    require(distant.frame && distant.frame->snapshot == second && distant.frame->nativeRegions.empty() &&
-                left.expired(),
+    const auto distant = receive(stream, second, project(second, 1000));
+    require(distant->nativeRegions.empty() && left.expired(),
             "a distant committed revision pinned the previous native source");
 }
 
@@ -178,13 +172,11 @@ void checkRejection() {
         return result;
     });
     const auto first = sample(1);
-    accept(stream.request(first, project(first)));
-    const auto initial = settled(stream);
+    const auto initial = receive(stream, first, project(first));
     for (const auto& snapshot : {sample(2), sample(3)}) {
         accept(stream.request(snapshot, project(snapshot)));
         const auto rejected = settled(stream);
-        require(!rejected.error.empty() && initial.frame && rejected.frame == initial.frame &&
-                    !stream.request(first, project(first)),
+        require(!rejected.error.empty() && rejected.frame == initial && !stream.request(first, project(first)),
                 "oversized, mismatched or older data replaced the fallback");
     }
 }
@@ -195,7 +187,8 @@ void checkTerrainStream() {
     checkReplacement();
     checkRejection();
     checkDeparture();
-    checkContinuous();
+    checkContinuous(false);
+    checkContinuous(true);
     checkDistantSequence();
     checkSurfaceStream();
     checkFlightContinuation();

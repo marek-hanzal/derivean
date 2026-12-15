@@ -1,16 +1,20 @@
 #include "terrain-stream/CheckFlightPublication.hpp"
 #include "calculation-acceptance/Expect.hpp"
+#include "camera/fn/FlightMotion.hpp"
 #include "planet-run/fn/DescribeRevision.hpp"
+#include "planet/fn/LocalTerrainRay.hpp"
 #include "planet/service/LocalTerrainControl.hpp"
-#include "sample-time/fn/SampleTimeOperations.hpp"
 #include "terrain-detail/TerrainControls.hpp"
 #include "terrain-stream/CheckFlightLight.hpp"
 #include "terrain-stream/CheckFlightRecovery.hpp"
 #include "terrain-stream/CheckFlightReturn.hpp"
 #include "terrain-stream/StreamControls.hpp"
+#include "terrain-stream/WorkerGate.hpp"
 #include "voxel-control/IronMatter.hpp"
 #include "voxel-render/fn/VoxelFaceStorage.hpp"
 #include "voxel-render/schema/FlightTerrain.hpp"
+#include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <numbers>
 
@@ -33,42 +37,85 @@ LocalTerrainControl::Snapshot sample(std::uint64_t revision = 1, double temperat
 
 LocalTerrainControl::Frame settle(LocalTerrainControl& terrain, const LocalTerrainControl::Snapshot& snapshot,
                                   const engine::camera::FlightState& camera) {
-    auto lastProgress = std::chrono::steady_clock::now();
-    std::shared_ptr<const engine::terrainStream::SurfaceSet> previous;
-    engine::test::waitUntil("flight publication timed out", [&] {
-        terrain.update(snapshot, viewport, camera);
-        const auto frame = terrain.frame();
-        require(frame && frame->error.empty(), frame ? frame->error : "missing flight terrain publication");
-        const auto now = std::chrono::steady_clock::now();
-        if (previous != frame->flightSurface) {
-            previous = frame->flightSurface;
-            lastProgress = now;
-        }
-        if (frame->flightTerrain) {
-            checkFlightLight(*frame);
-        }
-        require(now - lastProgress < 10s, "flight publication stopped progressing");
-        return frame->phase == LocalTerrainPhase::ready;
-    });
+    engine::test::waitUntil(
+        "flight publication timed out",
+        [&] {
+            terrain.update(snapshot, viewport, camera);
+            const auto frame = terrain.frame();
+            require(frame && frame->error.empty(), frame ? frame->error : "missing flight terrain publication");
+            require(frame->flight && frame->flight->eyeMeters == camera.eyeMeters, "late terrain moved the camera");
+            if (frame->terrain) {
+                require(frame->flightSource &&
+                            frame->terrain->source == engine::voxelStream::sourceFrom(frame->snapshot).value() &&
+                            std::ranges::is_permutation(frame->terrain->regions, frame->flightSource->nativeRegions, {},
+                                                        &engine::voxelStream::RegionEntry::coordinate),
+                        "native collision came from another snapshot or region window");
+            }
+            if (frame->flightTerrain) {
+                checkFlightLight(*frame);
+            }
+            return frame->phase == LocalTerrainPhase::ready;
+        },
+        10s);
     const auto frame = terrain.frame();
-    require(frame->flight && !frame->projection && frame->flightTerrain &&
+    require(frame->flight && !frame->projection && frame->flightTerrain && frame->flightSource &&
+                frame->flightSource->view == *frame->flight && frame->flightSource->snapshot == snapshot &&
                 frame->flightTerrain->native == frame->appearance &&
                 frame->flight->revision == engine::planetRun::describeRevision(*frame->snapshot) &&
                 frame->snapshot == snapshot && frame->flightTerrain->revision == frame->flight->revision &&
-                frame->flight->eyeMeters == camera.eyeMeters && frame->flight->right == camera.right &&
-                frame->flight->pitchRadians == camera.pitchRadians,
+                frame->flight->right == camera.right && frame->flight->pitchRadians == camera.pitchRadians,
             "published flight terrain mixes revisions or camera modes");
     return frame;
+}
+
+void checkLiveFlight() {
+    engine::test::WorkerGate gate;
+    std::atomic<bool> delay = false;
+    LocalTerrainControl terrain([&](const auto&... inputs) {
+        auto prepared = render::prepareFlightTerrain(inputs...);
+        if (delay.exchange(false)) {
+            gate.hold();
+        }
+        return prepared;
+    });
+    auto release = gate.releaseOnExit();
+    terrain.enter({{0, 0, 1}, {0, 0, 1}, {}}, viewport, true).value();
+    const auto snapshot = sample();
+    engine::camera::FlightState camera{{0, -1, 1}, {1, 0, 0}, {0, 0, 1}, 0, 1024};
+    const auto initial = settle(terrain, snapshot, camera);
+    require(initial->terrain && initial->terrain->collision, "flight must start over a ready native region");
+    delay = true;
+    for (unsigned step = 1; step <= 6; ++step) {
+        camera = engine::camera::moveFlight(camera, {0, -1, 0}, {.outward = 1, .elapsedSeconds = .0625}).value();
+        engine::test::waitUntil(
+            "missing delayed flight appearance",
+            [&] {
+                terrain.update(snapshot, viewport, camera);
+                return gate.started.wait_for(0s) == std::future_status::ready;
+            },
+            10s);
+        const auto frame = terrain.frame();
+        require(frame && frame->flight && frame->flight->eyeMeters.coordinateZ == 1 + 64 * step &&
+                    frame->phase == LocalTerrainPhase::stale && frame->flightSource == initial->flightSource &&
+                    frame->snapshot == snapshot && frame->error.empty(),
+                "a held appearance stopped the live camera");
+        const auto reading = readLocalTerrainRay(*frame, engine::camera::cameraRay(*frame->flight, .5, .5).value());
+        require(reading.collision.status == engine::voxelCollision::CollisionStatus::unavailable &&
+                    reading.selection.status == engine::voxelCollision::CollisionStatus::unavailable,
+                "a ray outside the ready window reported an available region");
+    }
+    release.set_value();
+    settle(terrain, snapshot, camera);
 }
 } // namespace
 
 void checkFlightPublication() {
     checkFlightRecovery(sample(), sample(2), sample(3));
     checkFlightReturn();
+    checkLiveFlight();
     const auto snapshot = sample();
     LocalTerrainControl terrain;
-    const auto entered = terrain.enter({{0, 0, 1}, {0, 0, 1}, {}}, viewport, true);
-    require(entered.has_value(), entered ? "" : entered.error());
+    terrain.enter({{0, 0, 1}, {0, 0, 1}, {}}, viewport, true).value();
     engine::camera::FlightState camera{{0, -1, 1}, {1, 0, 0}, {0, 0, 1}};
     const auto first = settle(terrain, snapshot, camera);
     camera.eyeMeters.coordinateX += 0.125;
@@ -82,22 +129,19 @@ void checkFlightPublication() {
     camera.eyeMeters.coordinateX += 10;
     constexpr SDL_Rect smaller{2, 3, 640, 480};
     terrain.update(snapshot, smaller, camera);
-    auto retained = *moved->flight;
-    retained.viewport = {2, 3, 640, 480};
     const auto waiting = terrain.frame();
-    require(waiting && waiting->phase == LocalTerrainPhase::stale && waiting->flight == retained &&
-                waiting->terrain == moved->terrain && waiting->appearance == moved->appearance &&
-                waiting->snapshot == moved->snapshot,
-            "flight fallback after a 10 m jump and resize must use the covered eye and viewport (2,3,640,480)");
+    require(waiting && waiting->flight && waiting->flight->eyeMeters == camera.eyeMeters &&
+                waiting->flight->viewport == engine::camera::FlightViewport{2, 3, 640, 480} &&
+                waiting->snapshot == snapshot,
+            "a 10 m jump and resize retained the wrong eye or viewport");
     const auto arrived = settle(terrain, snapshot, camera);
     require(!arrived->terrain && !arrived->appearance && arrived->flightTerrain,
             "new native viewport retained the old region products");
     camera.right = {0, -1, 0};
     terrain.update(snapshot, viewport, camera);
     const auto turning = terrain.frame();
-    require(turning && turning->phase == LocalTerrainPhase::stale && turning->flight == arrived->flight &&
-                turning->flightTerrain == arrived->flightTerrain,
-            "a turn displayed a previously culled volume before its appearance was ready");
+    require(turning && turning->flight && turning->flight->right == camera.right,
+            "a turn waited for previously culled terrain");
     const auto turned = settle(terrain, snapshot, camera);
     require(!turned->terrain && turned->flightTerrain->regions.size() == 1,
             "a turn without a native window lost the newly visible remote box");
@@ -122,14 +166,13 @@ void checkFlightPublication() {
     require(settle(terrain, snapshot, camera)->daylight, "flight daylight did not return");
     const auto next = sample(2);
     terrain.update(next, {0, 0, 2880, 900}, camera);
-    auto restricted = *distant->flight;
-    restricted.viewport = {0, 0, 2880, 900};
-    restricted.tangentHalfVertical *= 0.5;
     const auto resizing = terrain.frame();
     require(resizing && resizing->phase == LocalTerrainPhase::stale && resizing->requestedRevision == 2 &&
-                resizing->snapshot == snapshot && resizing->flight == restricted &&
+                resizing->snapshot == snapshot && resizing->flight &&
+                resizing->flight->viewport == engine::camera::FlightViewport{0, 0, 2880, 900} &&
+                resizing->flight->tangentHalfVertical == distant->flight->tangentHalfVertical &&
                 resizing->flightTerrain == distant->flightTerrain && resizing->flightSurface == distant->flightSurface,
-            "a wider viewport exposed unselected rays or mixed the waiting revision into the held image");
+            "a resize cropped the live camera or mixed the waiting revision into the held terrain");
     checkFlightLight(*resizing);
     const auto unchanged = settle(terrain, next, camera);
     require(unchanged->flightTerrain->regions == distant->flightTerrain->regions,
@@ -140,10 +183,13 @@ void checkFlightPublication() {
                 hot->flightTerrain->regions.front()->triangles.front().material.emissionAndGloss !=
                     distant->flightTerrain->regions.front()->triangles.front().material.emissionAndGloss,
             "temperature change at a stationary eye retained old emission");
+    const auto fourth = sample(4);
+    const auto origin = settle(terrain, fourth, {{0, -1, 1}, {1, 0, 0}, {0, 0, 1}});
     camera.eyeMeters = {510, 4, 4};
     camera.pitchRadians = 0;
-    const auto near = settle(terrain, sample(4), camera);
-    require(!near->flightTerrain->pages.empty() && near->terrain &&
+    const auto near = settle(terrain, fourth, camera);
+    require(!near->flightTerrain->pages.empty() && origin->terrain && near->terrain &&
+                origin->terrain != near->terrain &&
                 std::ranges::any_of(near->flightTerrain->pages,
                                     [](const auto& page) {
                                         return page.appearance && render::faceCount(*page.appearance) > 0 &&

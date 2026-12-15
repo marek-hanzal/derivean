@@ -133,15 +133,15 @@ exposed cell. Each slot needs nine floats. Each exceptional list adds its count 
 one float per point. A page of up to 1,024 channels uses one 256-texel RGBA32F row.
 Larger pages use whole 512-texel rows, at most 2,048. Through 2,048 slots one word
 per face holds three 6-bit coordinates, a 3-bit direction and an 11-bit slot.
-A 2,049th slot reprices **every** face on the page at 16 bytes. The entire change,
-including any displaced neighbours, must fit before the worker commits it.
+A 2,049th slot reprices **every** face on the page at 16 bytes. The worker takes
+distinct tiles in priority order, pricing retained and newly built tiles alike.
+If the new page total would exceed a limit, the sweep stops with its accepted prefix.
 
 Each sweep considers at most 16,384 distinct tiles, including empty results.
 One admitted set has 96 MiB of tile objects and vector capacities, 48 MiB of
 instances and 68 MiB for instances plus atlases before native overlap removal.
 An exhausted bound sets `budgetExceeded` and preserves exterior coverage.
-The temporary worker map holds at most one node per tile, with at most one
-additional record per affected page during eviction. A publication copies only
+The temporary worker map holds one record per admitted page. A publication copies only
 handles and totals, then orders handles by their global addresses. When accounting
 for concurrent sets, count shared geometry once, along with each distinct wrapper.
 These limits exclude native windows, frame attachments and allocator overhead.
@@ -191,10 +191,12 @@ horizon at row 453.505293047 in both queries, within two 32-step bisection inter
 This horizon belongs to the actual faceted seed. It depends on the selected world grid.
 
 The approach crosses 22 heights from 1.5 to 8,192 m at pitches 0, −0.55 and −π/2,
-with two magnifications and four drawables. None of the 528 views exceeded selection
-or page limits. In the window 26/132 views exceeded 4,096 requested tiles. On the
-fullscreen drawable 37/132 did. At 448 m looking down in fullscreen, selection
-requested zero tiles at 1× and 6,207 at 2×. The 1× peak was 11,528 at 224 m.
+with two magnifications and four drawables. All 528 selections fit the address
+budget. The peaks were 7,920 requests at 2880 × 1800 and 12,340 at 3456 × 2168.
+In the latter view, looking down from 448 m requested zero tiles at 1× and 6,207
+at 2×. The 1× peak was 11,528 at 224 m. The stream check measures actual page
+charges at those two nadir cases, the horizontal views and the steep and shallow
+approaches below.
 
 | Horizontal at 1.5 m | Window 2880 × 1800 | Fullscreen 3456 × 2168 |
 | --- | ---: | ---: |

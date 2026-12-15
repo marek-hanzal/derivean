@@ -8,7 +8,7 @@ import time
 from argparse import ArgumentParser
 from pathlib import Path
 
-from boundaries import advance, origin, sample, start, wait_for
+from boundaries import SHORT_STEP_COUNT, advance, origin, sample, start, wait_for
 from flight_poles import check_poles
 from flight_window import capture, check_fullscreen, check_screen, check_stale, observe_distance
 from restart_archives import Archives
@@ -17,7 +17,7 @@ from session import observe
 from voxel_archives import compare, physical_bytes
 
 ROOT = Path(__file__).resolve().parents[3]
-SETTINGS = dict(seed=42, refinement=1, count=16, target=5)
+SETTINGS = dict(seed=42, refinement=1, count=SHORT_STEP_COUNT, target=5)
 CENTER = [0.5, 0.5]
 
 
@@ -169,14 +169,13 @@ def check_loaded_flight(game, restored, render):
 
 
 def check_running_flight(game):
-    # A short jump can complete between two socket calls. Use the resting control from controls.running.
-    maximum = 2**64 - 1
-    replaced = start(game, seed=maximum, refinement=0, count=maximum, target=0, mixing_amplitude=0)
+    # Keep the run active across socket replies, using the same ten-second S10 interval.
+    replaced = start(game, seed=2**64 - 1, refinement=0, mixing_amplitude=0)
     assert "localTerrain" not in replaced and "positionMeters" not in replaced["view"]
     game.call("game_set_view", screen=CENTER)
     game.call("game_set_local_view", flight=True)
     before = ready(game, replaced)
-    running = game.call("game_run_to", targetStep=str(maximum - 1))
+    running = game.call("game_run_to", targetStep=str(SHORT_STEP_COUNT - 1))
     turned = game.call("game_set_local_view", lookRadians=[0.1, 0.1])
     moved = game.call("game_set_local_view", flySeconds=[0, 0, 0.125])
     assert running["phase"] == turned["phase"] == moved["phase"] == "running", (running, turned, moved)

@@ -2,8 +2,8 @@
 #include "TerrainControls.hpp"
 #include "camera/fn/FlightMotion.hpp"
 #include "camera/fn/FlightProjection.hpp"
-#include "planet-run/schema/Snapshot.hpp"
 #include "surface-height/fn/SurfaceHeight.hpp"
+#include "terrain-stream/StreamControls.hpp"
 #include "terrain-surface/fn/BuildSurfaceTile.hpp"
 #include "voxel-grid/fn/VoxelGrid.hpp"
 #include <numbers>
@@ -16,12 +16,7 @@ void checkInclinedLimit() {
                                          Vector3Double{2048, -1024, 1028.03125},
                                          Vector3Double{-1024, 2048, -2043.96875}, Vector3Double{2, 2, 2048}}};
     const auto source = makeSource({voxelControl::uniformMatter(support, 0)}, 1);
-    using Sample = seededPlanet::Store::Sample;
-    const auto sample = std::make_shared<const Sample>(Sample{source.matter, source.revision.time, {}});
-    const auto snapshot = std::make_shared<const planetRun::Snapshot>(
-        source.revision.runIdentity, sample,
-        planetRun::MaterialColumn::States(source.material->begin(), source.material->end()),
-        simulation::gravity::GravityMechanics{}, std::vector<std::size_t>{0}, world::SurfaceReference{});
+    const auto snapshot = streamSnapshot(source, source.revision.runIdentity);
     camera::FlightState state{{}, {1, 0, 0}, {0, 0, 1}, std::numbers::pi / 4};
     state.eyeMeters = world::subtractVectors({2, 2, 2.03125}, world::scaleVector(camera::flightForward(state), 145.));
     for (const auto viewport : {camera::FlightViewport{0, 0, 2880, 1800}, camera::FlightViewport{0, 0, 3456, 2168}}) {

@@ -3,36 +3,16 @@
 #include "CheckTileOcclusion.hpp"
 #include "TerrainControls.hpp"
 #include "terrain-detail/fn/SelectDetail.hpp"
+#include "terrain-stream/WaitUntil.hpp"
 #include "terrain-stream/constant/SurfaceBudget.hpp"
 #include "terrain-stream/fn/SurfaceReuse.hpp"
 #include <algorithm>
-#include <chrono>
 #include <cstdio>
-#include <thread>
 
 namespace derivean::engine::test::terrainChecks {
 namespace {
 using terrainStream::TerrainFrame;
 using terrainStream::TerrainStream;
-using namespace std::chrono_literals;
-
-std::shared_ptr<const TerrainFrame> settled(TerrainStream& stream, const TerrainStream::Snapshot& snapshot,
-                                            const camera::FlightView& view) {
-    planetChecks::accept(stream.request(snapshot, view));
-    const auto deadline = std::chrono::steady_clock::now() + 30s;
-    for (;;) {
-        auto status = stream.read();
-        require(status.error.empty(), status.error);
-        if (!status.pending) {
-            require(status.frame && status.frame->snapshot == snapshot && status.frame->view == view &&
-                        status.frame->surface && status.frame->coverage,
-                    "missing settled flight coverage");
-            return status.frame;
-        }
-        require(std::chrono::steady_clock::now() < deadline, "timed out waiting for actual tile admission");
-        std::this_thread::sleep_for(1ms);
-    }
-}
 
 void verifyAdmission(const TerrainFrame& frame) {
     const auto& set = *frame.surface;
@@ -64,7 +44,16 @@ void checkSurfaceAdmission(const TerrainStream::Snapshot& snapshot, const camera
     for (const auto index : visits) {
         auto shifted = view;
         shifted.eyeMeters = world::addVectors(view.eyeMeters, world::scaleVector(view.right, offsets[index]));
-        const auto frame = settled(stream, snapshot, shifted);
+        planetChecks::accept(stream.request(snapshot, shifted));
+        terrainStream::TerrainStatus status;
+        waitUntil("full surface admission timeout", [&] {
+            status = stream.read();
+            return !status.pending;
+        });
+        require(status.error.empty(), status.error);
+        const auto& frame = status.frame;
+        require(frame && frame->snapshot == snapshot && frame->view == shifted && frame->surface && frame->coverage,
+                "missing settled flight coverage");
         verifyAdmission(*frame);
         const auto& set = *frame->surface;
         if (!peak) {
