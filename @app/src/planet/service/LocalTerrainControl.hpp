@@ -3,6 +3,7 @@
 #include "planet/schema/LocalTerrainAppearance.hpp"
 #include "planet/schema/LocalTerrainFrame.hpp"
 #include "terrain-stream/service/TerrainStream.hpp"
+#include "voxel-collision/schema/CollisionStatus.hpp"
 #include "voxel-render/fn/PrepareFlightTerrain.hpp"
 #include "voxel-stream/service/RegionStream.hpp"
 #include "voxel-view/schema/Ray.hpp"
@@ -10,6 +11,7 @@
 #include <SDL3/SDL_rect.h>
 #include <functional>
 #include <future>
+#include <optional>
 
 namespace derivean::application {
 // Owns the local camera and the lifetime of the read-only region stream.
@@ -40,8 +42,10 @@ class LocalTerrainControl final {
         pendingFlightPick_.reset();
     }
 
-    void update(const Snapshot& snapshot, SDL_Rect viewport,
-                const std::optional<engine::camera::FlightState>& flight = std::nullopt);
+    // Returns eye clearance in the requested physical revision, even if an older image remains visible.
+    std::optional<engine::voxelCollision::CollisionStatus> update(
+        const Snapshot& snapshot, SDL_Rect viewport,
+        const std::optional<engine::camera::FlightState>& flight = std::nullopt, bool verifyEye = false);
     void finishAppearance();
     void leave();
     void reset();
@@ -60,7 +64,10 @@ class LocalTerrainControl final {
     void clearRequest();
     void clearSelection();
     void request(const Snapshot& snapshot);
-    void publish(const Snapshot& snapshot, std::string projectionError);
+    [[nodiscard]] engine::voxelCollision::CollisionStatus checkEye(const Snapshot& snapshot,
+                                                                   const engine::camera::FlightState& flight) const;
+    void publish(const Snapshot& snapshot, std::string projectionError,
+                 std::optional<engine::voxelCollision::CollisionStatus> clearance = {});
 
     std::optional<engine::voxelStream::RegionStream> stream_;
     std::optional<engine::voxelView::View> camera_;

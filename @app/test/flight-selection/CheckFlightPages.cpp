@@ -1,6 +1,5 @@
 #include "FlightSelectionControls.hpp"
 #include "camera/fn/FlightProjection.hpp"
-#include "flight-clearance/fn/FlightClearance.hpp"
 #include "planet/fn/LocalTerrainRay.hpp"
 #include "planet/fn/LocalTerrainVisibility.hpp"
 #include "terrain-stream/schema/TerrainFrame.hpp"
@@ -48,22 +47,47 @@ void checkUncoveredPage() {
     constexpr SDL_Rect screen{0, 0, 513, 321};
     LocalTerrainControl terrain;
     terrain.enter({{0, 1, 0}, {0, 0, 1}, {}}, screen, true).value();
-    const engine::camera::FlightState pose{{0.009765625, 1.4765625, 0.0625}, {1, 0, 0}, {0, 0, 1}, 0, 1};
-    const auto clearance = [&](const auto& frame) {
-        return checked(engine::voxelView::moveFlight(pose, *frame->snapshot, {}, frame->flightSource.get())).status;
-    };
-    const auto before = submit(terrain, boxes(true, 1, 1.75), screen, pose);
-    require(clearance(before) == CollisionStatus::clear, "The original eye must be clear");
-    // The front box is 37.109375 mm to the side. Its voxel face advances to 23.4375 mm in
-    // front of the eye, inside the eye radius but outside the Jolt window around the rear box.
-    const auto after = submit(terrain, boxes(true, 2), screen, pose);
-    const auto ray = checked(engine::camera::pixelRay(*after->flight, 256, 160));
-    const auto hit = readLocalTerrainRay(*after, ray);
-    require(clearance(after) == CollisionStatus::unavailable && hit.matter && hit.matter->crossings.empty() &&
-                hit.collision.contact && hit.collision.contact->voxel.coordinateY == 33,
-            "The eye should miss physical matter with only the rear box covered by Jolt");
-    require(!coveredByFlightPage(*after, ray, engine::flightClearance::eyeRadiusMeters - after->flight->nearMeters, {}),
-            "A display page reached the eye outside Jolt coverage");
+    engine::camera::FlightState pose{{0.009765625, 1.25, 0.0625}, {1, 0, 0}, {0, 0, 1}, 0, 1};
+    const auto original = boxes(true);
+    const auto before = submit(terrain, original, screen, pose);
+    const auto ray = checked(engine::camera::pixelRay(*before->flight, 256, 160));
+    const auto hit = readLocalTerrainRay(*before, ray);
+    require(hit.matter && hit.matter->crossings.empty() && hit.collision.contact &&
+                hit.collision.contact->voxel.coordinateY == 33 &&
+                coveredByFlightPage(*before, ray, 0.25 - before->flight->nearMeters, {}),
+            "The original frame needs the front page and only the rear box covered by Jolt");
+
+    // One update can only start a new appearance. The previous page would be 23.4375 mm
+    // from the new eye, though physical matter remains 37.109375 mm to the side.
+    pose.eyeMeters.coordinateY = 1.4765625;
+    const auto retreat = boxes(true, 2, 1.75);
+    require(terrain.update(retreat, screen, pose, true) == CollisionStatus::clear &&
+                terrain.frame()->phase == LocalTerrainPhase::pending && !terrain.frame()->flightTerrain,
+            "An old display page reached the new eye outside Jolt coverage");
+    const auto safe = submit(terrain, retreat, screen, pose);
+    require(terrain.update(retreat, screen, pose, true) == CollisionStatus::clear && terrain.frame() == safe,
+            "The original eye must be clear after retreat");
+
+    const auto advance = boxes(true, 3);
+    // A queued ascent was clear, but Tab restores the earlier submitted eye before the next image.
+    auto farther = pose;
+    farther.eyeMeters.coordinateY = 1.25;
+    submit(terrain, advance, screen, farther);
+    require(terrain.update(advance, screen, pose, true) == CollisionStatus::unavailable &&
+                terrain.frame()->phase == LocalTerrainPhase::pending && !terrain.frame()->flightTerrain,
+            "The same revision showed a page before checking the restored eye");
+    const auto after = submit(terrain, advance, screen, pose);
+    const auto contact = readLocalTerrainRay(*after, checked(engine::camera::pixelRay(*after->flight, 256, 160)));
+    require(contact.matter && contact.matter->crossings.empty() && contact.collision.contact &&
+                contact.collision.contact->voxel.coordinateY == 12 &&
+                terrain.update(advance, screen, pose, true) == CollisionStatus::hit,
+            "The advancing voxel edge never reached the native eye check");
+    pose.eyeMeters.coordinateY = 1.4375;
+    const auto outside = submit(terrain, advance, screen, pose);
+    const auto away = checked(engine::voxelView::moveFlight(pose, *advance, {.outward = 1, .elapsedSeconds = 0.25},
+                                                            outside->flightSource.get()));
+    require(away.status == CollisionStatus::clear && away.flight.eyeMeters.coordinateY < pose.eyeMeters.coordinateY,
+            "An uncovered display page trapped a clear eye moving away");
 }
 
 void checkPage(bool oblique, bool foreground) {

@@ -126,7 +126,6 @@ class PlanetControl final {
     [[nodiscard]] bool prepareSurfaceFlight(const LocalTerrainControl::Snapshot& snapshot);
     void rejectSurfaceFlight(std::string error);
     void finishSurfaceFlight();
-    void checkFlightRevision(const LocalTerrainControl::Snapshot& snapshot);
     [[nodiscard]] Result requestStorage(engine::planetStorage::OperationKind kind,
                                         std::optional<std::string_view> slot);
     void resetView(std::uint64_t runIdentity);

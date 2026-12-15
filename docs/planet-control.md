@@ -495,6 +495,14 @@ retain the current camera. The local view reports the requested revision,
 `pending` or `failed` and any error until coverage recovers. Compatible
 older geometry remains visible as `stale`.
 
+A [display page](../@app/test/flight-selection/CheckFlightPages.cpp) can
+extend closer than the physical face. For example, a box 37.109375 mm
+to one side can project a voxel face 23.4375 mm in front of the eye.
+If such a page could reach the eye before Jolt covers it, omit the terrain
+temporarily. The same rule applies to a previous revision and to a restored
+map camera. Once the native window covers the eye, a confirmed hit ends
+the flight and a clear eye can move away.
+
 The [socket check](../@app/test/mcp/verify_surface_flight.py) uses seed 42,
 200 initial volumes and step zero. It climbs 8,388,608 m, captures the
 downward view, queues a turn skyward without submitting it, then requests
