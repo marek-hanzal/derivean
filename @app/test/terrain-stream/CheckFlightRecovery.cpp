@@ -1,5 +1,6 @@
 #include "terrain-stream/CheckFlightRecovery.hpp"
 #include "terrain-stream/CheckFlightLight.hpp"
+#include "terrain-stream/WaitUntil.hpp"
 #include <atomic>
 #include <chrono>
 #include <numbers>
@@ -35,15 +36,10 @@ void checkFlightRecovery(const LocalTerrainControl::Snapshot& first, const Local
         return frame;
     };
     const auto await = [&](const LocalTerrainControl::Snapshot& snapshot, LocalTerrainPhase phase) {
-        const auto deadline = std::chrono::steady_clock::now() + 30s;
-        for (;;) {
-            auto frame = update(snapshot);
-            if (frame->phase == phase) {
-                return frame;
-            }
-            require(std::chrono::steady_clock::now() < deadline, "timed out waiting for recovery of flight appearance");
-            std::this_thread::sleep_for(1ms);
-        }
+        engine::test::waitUntil("flight recovery timed out", [&] {
+            return update(snapshot)->phase == phase;
+        });
+        return terrain.frame();
     };
     const auto pending = update(first);
     require(pending->phase == LocalTerrainPhase::pending && !pending->flightTerrain && pending->error.empty(),
@@ -61,12 +57,10 @@ void checkFlightRecovery(const LocalTerrainControl::Snapshot& first, const Local
                 retained->flightTerrain == restored->flightTerrain && retained->flight == restored->flight,
             "a failed subsequent appearance did not preserve the complete prior image");
     checkFlightLight(*retained);
-    const auto deadline = std::chrono::steady_clock::now() + 30s;
-    while (attempts < 4) {
-        require(std::chrono::steady_clock::now() < deadline && update(second) == retained,
-                "retry failed to retain the preceding snapshot");
-        std::this_thread::sleep_for(1ms);
-    }
+    engine::test::waitUntil("missing retry", [&] {
+        require(update(second) == retained, "retry failed to retain the preceding snapshot");
+        return attempts == 4;
+    });
     for (unsigned tick = 0; tick < 50; ++tick) {
         require(update(second) == retained, "a persistent error changed the last complete image");
         std::this_thread::sleep_for(1ms);

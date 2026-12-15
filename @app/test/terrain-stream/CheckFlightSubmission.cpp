@@ -5,6 +5,7 @@
 #include "planet-run/fn/DescribeRevision.hpp"
 #include "terrain-stream/CheckFlightLight.hpp"
 #include "terrain-stream/CheckSurfaceTransfers.hpp"
+#include "terrain-stream/WaitUntil.hpp"
 #include "voxel-render/schema/FlightTerrain.hpp"
 #include "voxel-stream/fn/Source.hpp"
 #include <cstdio>
@@ -17,31 +18,22 @@ using Snapshot = LocalTerrainControl::Snapshot;
 
 Snapshot committed(const PlanetControl& planet, std::uint64_t step) {
     // Observe the physical commit without pumping the desktop. Its first draw must still retain the previous image.
-    const auto deadline = SDL_GetTicks() + 30000;
-    do {
+    engine::test::waitUntil("missing physical flight boundary", [&] {
         const auto status = planet.read();
         require(status.phase != engine::planetRun::Phase::failed, status.error);
-        if (status.phase == engine::planetRun::Phase::paused && status.snapshot &&
-            status.snapshot->sample->time.step == step) {
-            return status.snapshot;
-        }
-        SDL_Delay(1);
-    } while (SDL_GetTicks() < deadline);
-    throw std::runtime_error("physical flight boundary did not arrive");
+        return status.phase == engine::planetRun::Phase::paused && status.snapshot &&
+               status.snapshot->sample->time.step == step;
+    });
+    return planet.read().snapshot;
 }
 
 void awaitTerrain(PlanetControl& planet, const Snapshot& snapshot) {
-    const auto deadline = SDL_GetTicks() + 30000;
-    do {
+    engine::test::waitUntil("flight appearance did not settle", [&] {
         planet.pumpLocalTerrain();
         const auto frame = planet.localTerrain();
         require(frame && frame->error.empty(), frame ? frame->error : "missing local terrain");
-        if (frame->phase == LocalTerrainPhase::ready && frame->snapshot == snapshot) {
-            return;
-        }
-        SDL_Delay(1);
-    } while (SDL_GetTicks() < deadline);
-    throw std::runtime_error("flight appearance did not settle");
+        return frame->phase == LocalTerrainPhase::ready && frame->snapshot == snapshot;
+    });
 }
 
 LocalTerrainControl::Frame checkedFrame(const PresentedFrame& capture, const Snapshot& expected,
