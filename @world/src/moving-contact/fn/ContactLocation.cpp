@@ -10,12 +10,18 @@ using Fraction = boost::multiprecision::cpp_rational;
 
 Fraction crossingFraction(const Cubic& values) {
     // In the quadratic case the secant can miss a rational root of a rotating plane.
-    const auto& start = values.front();
+    Integer start = values.front();
     const auto& end = values.back();
-    const Integer cubic = end - 3 * values[2] + 3 * values[1] - start;
-    const Integer quadratic = 3 * (values[2] - 2 * values[1] + start);
+    Integer cubic = end - 3 * values[2] + 3 * values[1] - start;
+    Integer quadratic = 3 * (values[2] - 2 * values[1] + start);
+    if (start == 0) {
+        // An opening root at the lower bound is not the closing root. Divide by u or u².
+        start = 3 * (values[1] == 0 ? values[2] : values[1]);
+        quadratic = values[1] == 0 ? Integer{} : cubic;
+        cubic = 0;
+    }
     if (cubic == 0 && quadratic != 0) {
-        const Integer linear = 3 * (values[1] - start);
+        const Integer linear = end - quadratic - start;
         const Integer discriminant = linear * linear - 4 * quadratic * start;
         // Opposite endpoint signs guarantee a real root with derivative opposed to the initial sign.
         const Integer root = sqrt(discriminant);
@@ -71,14 +77,10 @@ std::optional<std::pair<Fraction, Edge>> firstCrossing(const CornerPaths& paths,
                                                        int direction, const Fraction& lower, const Fraction& upper) {
     std::optional<std::pair<Fraction, Edge>> earliest;
     for (const auto& [edge, values] : projection.distances) {
-        if (values.front() == 0) {
-            if (lower == upper || values.back().sign() == -direction) {
-                return std::pair{lower, edge};
-            }
-            // An opening or persistent corner does not set the time of a new crossing.
-            continue;
+        if (lower == upper && values.front() == 0) {
+            return std::pair{lower, edge};
         }
-        if (lower == upper || values.back().sign() == direction) {
+        if (lower == upper || values.back().sign() == direction || (values.front() == 0 && values.back() == 0)) {
             continue;
         }
         const auto local = crossingFraction(values);
@@ -107,22 +109,6 @@ ContactPolygon support(std::span<const ExactPosition> corners, const ExactPositi
         }
     }
     return feature;
-}
-
-ExactPosition closestPosition(const ContactPolygon& feature, const ExactPosition& other) {
-    if (feature.size() == 1) {
-        return feature.front();
-    }
-    const auto direction = faceDifference(feature.back(), feature.front());
-    const auto distance = faceDotProduct(faceDifference(other, feature.front()), direction);
-    const auto lengthSquared = faceDotProduct(direction, direction);
-    if (distance <= 0) {
-        return feature.front();
-    }
-    if (distance >= lengthSquared) {
-        return feature.back();
-    }
-    return contactGeometry::advance(feature.front(), direction, distance / lengthSquared);
 }
 
 bool reachable(const CornerPaths& paths, const ExactPosition& offset, const Fraction& span) {
@@ -168,6 +154,9 @@ ContactPolygon sharedFeature(ContactPolygon first, ContactPolygon second) {
         if (upper < lower) {
             return {};
         }
+        if (lower == upper) {
+            return {lower};
+        }
         return {lower, upper};
     }
     const auto otherNumerator = faceDotProduct(faceCrossProduct(offset, firstEdge), normal);
@@ -201,24 +190,14 @@ std::optional<ContactInstant> contactLocation(const CornerPaths& paths, const Ax
     }
     auto first = support(std::span{corners}.first<4>(), normal, corners[witness[0]]);
     auto second = support(std::span{corners}.last<4>(), normal, corners[witness[1]]);
-    ExactPosition offset;
-    ContactPolygon polygon;
-    if (first.size() + second.size() <= 3) {
-        // At an edge-vertex root a secant need not place the vertex exactly on the line.
-        // Evaluate each side on its own support, retaining the entire residual.
-        const auto left = closestPosition(first, second.front());
-        const auto right = closestPosition(second, left);
-        polygon.push_back(left);
-        offset = faceDifference(right, left);
-    } else {
-        offset = contactGeometry::advance({}, normal,
-                                          faceDotProduct(faceDifference(second.front(), first.front()), normal) /
-                                              faceDotProduct(normal, normal));
-        for (auto& vertex : second) {
-            vertex = faceDifference(vertex, offset);
-        }
-        polygon = sharedFeature(std::move(first), std::move(second));
+    // A secant may leave a normal gap. A tangential gap means the two features miss each other.
+    const auto offset = contactGeometry::advance({}, normal,
+                                                 faceDotProduct(faceDifference(second.front(), first.front()), normal) /
+                                                     faceDotProduct(normal, normal));
+    for (auto& vertex : second) {
+        vertex = faceDifference(vertex, offset);
     }
+    auto polygon = sharedFeature(std::move(first), std::move(second));
     if (polygon.empty() || (offset != ExactPosition{} && !reachable(paths, offset, upper - start))) {
         return std::nullopt;
     }
