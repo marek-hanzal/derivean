@@ -90,10 +90,12 @@ double storageSpeed(const ContactConstraint& velocities, Vector3Double normal) {
 
 std::expected<std::optional<Vector3Double>, MotionError> slidingImpulse(
     const SlidingSurface& surface, std::span<const world::MaterialVolume> extents, std::span<const double> masses,
-    double durationSeconds, const ContactConstraint& drift, ContactConstraint& velocities) {
+    double durationSeconds, const ContactConstraint& drift, ContactConstraint& velocities,
+    const ContactConstraint* midpointRates) {
     auto halfway = surface;
     Vector3Double endNormal;
-    auto center = overlap(surface, extents, drift, 0.5 * durationSeconds, halfway.normal);
+    auto center =
+        overlap(surface, extents, midpointRates ? *midpointRates : drift, 0.5 * durationSeconds, halfway.normal);
     auto end = overlap(surface, extents, drift, durationSeconds, endNormal);
     if (!center || !end) {
         return std::unexpected(!center ? center.error() : end.error());
