@@ -218,6 +218,7 @@ bool checkFlightCamera() {
     try {
         checkRoute();
         checkVerticalEntry();
+        checkFlightHorizon();
         checkTurningStrafe();
         checkRepeatedLook();
         checkControls();
