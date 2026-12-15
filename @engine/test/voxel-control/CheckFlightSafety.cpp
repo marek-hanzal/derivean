@@ -1,5 +1,6 @@
 #include "CheckVoxelControls.hpp"
 #include "camera/fn/FlightMotion.hpp"
+#include "flight-clearance/fn/FlightClearance.hpp"
 #include "terrain-stream/StreamControls.hpp"
 #include "voxel-collision/service/CollisionSnapshot.hpp"
 #include "voxel-view/fn/FlightSafety.hpp"
@@ -121,22 +122,27 @@ void checkPassage(const planetRun::Snapshot& snapshot, const terrainStream::Terr
 }
 
 void checkHiddenLip(const terrainStream::TerrainStream::Snapshot& snapshot) {
-    // Look away from the entire fixture. S01 ends 62.5 mm to the side, its native lip only 15.625 mm.
+    // A voxel 2.1015625 m ahead selects a window ending at X = site. The eye is inside by 23.4375 mm.
+    // Behind it the native edge at Y = 0.125 m protrudes 46.875 mm beyond the S01 side.
     terrainStream::TerrainStream stream;
-    for (double gap : {0.25, 0.0625, 0.0234375}) {
-        const camera::FlightState pose{{site - gap, 0.109375, 0.0625}, {0, 1, 0}, {1, 0, 0}, -std::numbers::pi / 2};
+    for (double lateral : {1.5, 0.0625, 0.109375}) {
+        const camera::FlightState pose{
+            {site - 0.0234375, lateral, 0.0625}, {0, 1, 0}, {1, 0, 0}, -std::numbers::pi / 2};
         const auto view = checked(camera::projectFlight(pose, planetRun::describeRevision(*snapshot), {0, 0, 96, 60}));
         const auto frame = receive(stream, snapshot, view);
         const auto still = checked(voxelView::moveFlight(pose, *snapshot, {}, frame.get()));
-        if (gap == 0.25) {
-            require(!frame->nativeFrame && still.status == CollisionStatus::clear,
-                    "an empty eye far from the hidden lip requested collision");
+        const auto eye = pose.eyeMeters;
+        const bool covered = frame->nativeFrame && frame->nativeFrame->collision &&
+                             frame->nativeFrame->collision->coversSweep(eye, eye, flightClearance::eyeRadiusMeters);
+        if (lateral == 1.5) {
+            require(!covered && frame->nativeRegions.size() == 27 && still.status == CollisionStatus::clear,
+                    "an empty eye far from the hidden lip displaced the visible window");
             continue;
         }
-        const auto expected = gap == 0.0625 ? CollisionStatus::clear : CollisionStatus::hit;
-        require(still.status == expected && frame->nativeRegions.size() == 27,
-                std::format("eye {} m from hidden lip, expected {}, got {} with {} native regions", gap,
-                            static_cast<int>(expected), static_cast<int>(still.status), frame->nativeRegions.size()));
+        const auto expected = lateral == 0.0625 ? CollisionStatus::clear : CollisionStatus::hit;
+        require(still.status == expected && covered && frame->nativeRegions.size() == 27,
+                std::format("eye 0.0234375 m before window end at Y={} m, covered {}, expected {}, got {}", lateral,
+                            covered, static_cast<int>(expected), static_cast<int>(still.status)));
         if (expected == CollisionStatus::clear) {
             const camera::FlightMotion leave{.outward = -1, .elapsedSeconds = 0.25};
             const auto away = checked(voxelView::moveFlight(pose, *snapshot, leave, frame.get()));
@@ -204,6 +210,7 @@ void checkTargets(const terrainStream::TerrainStream::Snapshot& snapshot) {
 
 void checkFlightSafety() {
     ControlPoints points;
+    addBox(points, {site - 2.25, 0, 0}, {site - 2.125, 0.125, 0.125});
     addBox(points, {site, -0.5, -0.375}, {site + 0.125, 0, 0.375});
     addBox(points, {site, 0.171875, -0.375}, {site + 0.125, 0.5, 0.375});
     addBox(points, {site + 0.5, 0.171875, -0.375}, {site + 0.625, 0.5, 0.375});
