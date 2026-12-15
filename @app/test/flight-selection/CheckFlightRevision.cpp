@@ -94,7 +94,7 @@ void checkFlightRevision() {
             return flightMap::submit(planet)->status.snapshot == current;
         });
         require(!planet.localTerrainActive() && !planet.mapActive() && planet.presented()->projection &&
-                    planet.read().snapshot == current,
+                    planet.read().snapshot == current && !planet.flightError().empty(),
                 onMap ? "Tab returned to a buried eye" : "The new physical revision published a buried eye");
     }
 }

@@ -54,6 +54,7 @@ class DiagnosticHud final : public Rml::EventListener {
     [[nodiscard]] bool quitFailureNeedsPresentation() const;
     void handleEvent(const SDL_Event& event);
     void resetFlightInput() noexcept;
+    void resumeFlight(std::uint64_t submittedNanoseconds) noexcept;
     [[nodiscard]] bool advanceFlight(std::uint64_t nowNanoseconds);
     void ProcessEvent(Rml::Event& event) override;
 
@@ -112,6 +113,7 @@ class DiagnosticHud final : public Rml::EventListener {
     input::FlightInput flightInput_;
     input::FlightMouse flightMouse_;
     bool flightFocused_ = true;
+    bool shiftHeld_ = false;
     bool interactive_ = false;
     bool setupVisible_ = false;
     bool helpVisible_ = false;

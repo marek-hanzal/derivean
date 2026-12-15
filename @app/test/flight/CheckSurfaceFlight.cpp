@@ -97,6 +97,7 @@ void checkSurfaceFlight(const Player& player) {
     require(planet.publish(arrival) && planet.flightActive() && planet.read().snapshot == initial->snapshot &&
                 !request.source && !request.arrival && request.error.empty(),
             "The latest request failed to switch once while paused");
+    player.desktop.resumeFlight(start + 16'000'000);
     const auto eye = planet.localTerrain()->flight->eyeMeters;
     // D was released during the 16 ms submission. Only E should move, for the remaining 4 ms.
     movementKey(player, SDL_SCANCODE_D, false, start + 12'000'000);

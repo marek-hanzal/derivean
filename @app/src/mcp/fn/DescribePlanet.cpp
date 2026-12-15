@@ -180,6 +180,9 @@ nlohmann::json describePlanetState(const McpTools& tools) {
         if (const auto local = tools.planet.localTerrain()) {
             data["localTerrain"] = describeLocalTerrain(*local);
         }
+        if (!tools.planet.flightError().empty()) {
+            data["flightError"] = tools.planet.flightError();
+        }
         if (const auto& flight = tools.planet.surfaceFlight()) {
             auto& receipt = data["surfaceFlight"];
             receipt = describeBoundary(flight->target.revision);

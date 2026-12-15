@@ -9,6 +9,11 @@ void DiagnosticHud::resetFlightInput() noexcept {
     flightInput_ = {};
 }
 
+void DiagnosticHud::resumeFlight(std::uint64_t submittedNanoseconds) noexcept {
+    // Keep held axes, but neither a queued release nor the next poll may charge time before this arrival.
+    flightInput_.lastNanoseconds = submittedNanoseconds;
+}
+
 bool DiagnosticHud::acceptsFlightInput() const {
     return flightFocused_ && planet_ && planet_->flightActive() && !setupVisible_ && !helpVisible_ &&
            !input::editing(*context_);
@@ -47,6 +52,7 @@ bool DiagnosticHud::handleFlightEvent(const SDL_Event& event) {
     if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST || event.type == SDL_EVENT_WINDOW_MINIMIZED ||
         event.type == SDL_EVENT_WINDOW_HIDDEN) {
         flightFocused_ = false;
+        shiftHeld_ = false;
         resetFlightInput();
         return false;
     }
@@ -55,7 +61,7 @@ bool DiagnosticHud::handleFlightEvent(const SDL_Event& event) {
     }
     if (event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP) {
         // SDL_GetModState already reflects the end of the queued batch, including any later Shift release.
-        flightInput_.precise = flightFocused_ && (event.key.mod & SDL_KMOD_SHIFT);
+        shiftHeld_ = flightFocused_ && (event.key.mod & SDL_KMOD_SHIFT);
     }
     if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_F && !event.key.repeat &&
         !(event.key.mod & (SDL_KMOD_GUI | SDL_KMOD_CTRL | SDL_KMOD_ALT)) && flightFocused_ && planet_ &&
@@ -92,14 +98,14 @@ bool DiagnosticHud::handleFlightEvent(const SDL_Event& event) {
     if (event.type == SDL_EVENT_MOUSE_MOTION && flightMouse_.captured()) {
         (void)advanceFlight(event.motion.timestamp);
         if (flightMouse_.looking()) {
-            applyFlightMotion(input::flightLook(event.motion, flightInput_.precise));
+            applyFlightMotion(input::flightLook(event.motion, shiftHeld_));
         }
         return true;
     }
     const bool wheel = event.type == SDL_EVENT_MOUSE_WHEEL;
     const bool button = event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_UP;
     const bool target =
-        event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.button == SDL_BUTTON_LEFT && flightInput_.precise;
+        event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.button == SDL_BUTTON_LEFT && shiftHeld_;
     if (flightMouse_.captured() && button && !(target && flightMouse_.looking())) {
         return true;
     }

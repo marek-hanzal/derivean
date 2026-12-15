@@ -183,6 +183,7 @@ PlanetControl::Result PlanetControl::setView(engine::planetView::View view,
     if (selection && (*frame)->selection && !hasOrigin(*selection)) {
         rememberSelection(*selection, *(*frame)->selection, runIdentity);
     }
+    flightError_.clear();
     rejectSurfaceFlight("The map selection changed.");
     view_ = (*frame)->view;
     prepared_ = std::move(*frame);
