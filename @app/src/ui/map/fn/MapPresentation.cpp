@@ -30,7 +30,7 @@ const char* observerLabel(const MapMarker& marker) {
 void displayMap(Rml::ElementDocument& document, const PlanetFrame& frame) {
     const bool active = frame.mapObserver && frame.projection && frame.status.snapshot;
     show(document, "mapOverlay", active);
-    show(document, "crosshair", frame.localTerrain && frame.localTerrain->flight);
+    show(document, "crosshair", frame.localTerrain && frame.localTerrain->flight && frame.localTerrain->flightTerrain);
     const auto& selection = frame.view.selection;
     show(document, "flyHere",
          active && !frame.view.section && frame.projection->marker && selection && selection->surfaceRay &&
