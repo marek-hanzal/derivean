@@ -72,8 +72,12 @@ scrollbarvertical sliderbar:hover { background-color: #8addca; }
 #crosshair, #crosshair div { position: absolute; pointer-events: none; }
 #crosshair { left: 50%; top: 50%; width: 20dp; height: 20dp; margin-left: -10dp; margin-top: -10dp; }
 #crosshair div { background-color: #ffffff; border: 1dp #07121c; }
-#horizontalSight { left: 0; top: 8dp; width: 20dp; height: 4dp; }
-#verticalSight { left: 8dp; top: 0; width: 4dp; height: 20dp; }
+#sightLeft, #sightRight { top: 8dp; width: 7dp; height: 4dp; }
+#sightTop, #sightBottom { left: 8dp; width: 4dp; height: 7dp; }
+#sightLeft { left: 0; }
+#sightRight { right: 0; }
+#sightTop { top: 0; }
+#sightBottom { bottom: 0; }
 #mapOverlay {
     position: absolute; left: 0; top: 0; width: 100%; height: 100%;
     overflow: hidden; pointer-events: none;

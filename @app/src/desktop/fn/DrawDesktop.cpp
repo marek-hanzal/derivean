@@ -141,10 +141,22 @@ DesktopFrameResult drawDesktop(render::device::GraphicsDevice& graphicsDevice, u
     const bool planetDrawn = !visible || !scene || drawPlanet(graphicsDevice, commands, screen, width, height, *scene);
     const bool drawn = planetDrawn && desktop.renderOverlay(commands, screen);
     using Presentation = PresentedFrame::Presentation;
-    const bool current = !scene || scene->planet.canPresent(scene->prepared);
-    const auto presentation = drawn && current ? frame.present(commands, window) : Presentation::unavailable;
-    // A command buffer with a swapchain attachment must be submitted even on a resize race.
-    const bool submitted = SDL_SubmitGPUCommandBuffer(commands);
+    FrameIdentity identity{desktop.inspectorVisible()};
+    auto presentation = Presentation::unavailable;
+    bool submitted = false;
+    const auto submit = [&](bool accepted) {
+        if (accepted && drawn) {
+            presentation = frame.present(commands, window);
+        }
+        // A command buffer with a swapchain attachment must be submitted even on a resize race.
+        submitted = SDL_SubmitGPUCommandBuffer(commands);
+        return submitted && presentation == Presentation::complete;
+    };
+    if (scene) {
+        identity.frameNumber = scene->planet.publish(scene->prepared, visible, submit);
+    } else {
+        submit(true);
+    }
     const auto frameSubmitted = std::chrono::steady_clock::now();
     desktop.finishFrameSubmission(submitted);
     if (!submitted || presentation == Presentation::failed) {
@@ -157,13 +169,7 @@ DesktopFrameResult drawDesktop(render::device::GraphicsDevice& graphicsDevice, u
         }
         return DesktopFrameResult::Retry;
     }
-    FrameIdentity identity{desktop.inspectorVisible()};
     if (scene) {
-        identity.frameNumber = scene->planet.publish(scene->prepared, visible);
-        if (!identity.frameNumber) {
-            scene->planet.invalidatePresentation();
-            return DesktopFrameResult::Retry;
-        }
         if (visible) {
             identity.planet = scene->prepared;
             if (scene->prepared->localTerrain) {
