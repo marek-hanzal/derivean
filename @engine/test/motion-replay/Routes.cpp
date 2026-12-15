@@ -28,7 +28,7 @@ Status restore(const Status& saved) {
                 restored.snapshot->runIdentity == restored.runIdentity && restored.configuration == expected,
             "restoration lost its origin, configuration or fresh identity");
     checkInstant(*restored.snapshot);
-    compareBoundary(*saved.snapshot, *restored.snapshot, "restored instant");
+    compareBoundary(*saved.snapshot, *restored.snapshot, "restored instant", BoundaryScope::fieldsOnly);
     planetDiagnosticsReplay::readRepeatedly(*restored.snapshot);
     return restored;
 }

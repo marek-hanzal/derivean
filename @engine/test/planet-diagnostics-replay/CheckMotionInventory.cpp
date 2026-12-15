@@ -137,6 +137,12 @@ void checkTotals(const Totals& totals, world::Vector3Double momentum, double kin
     }
 }
 
+ExactNumber centerResidual(const Center& opening, const Center& closing, const ExactNumber& duration, unsigned axis) {
+    // A remap can change the sum of rounded owner masses. A common origin must cancel even then.
+    const ExactNumber predicted = (opening.firstMoment[axis] + opening.momentum[axis] * duration) / opening.mass;
+    return closing.firstMoment[axis] / closing.mass - predicted;
+}
+
 // Exact planet-frame first moments work even when the populations on the two boundaries differ.
 // Only the public-to-private transfer may spend the remap budget.
 void checkTransport(const Center& opening, const Center& closing, const planetRun::Snapshot& after,
@@ -144,22 +150,37 @@ void checkTransport(const Center& opening, const Center& closing, const planetRu
     using world::roundRationalToBinary64;
     const auto& report = *after.motion;
     const auto& interval = *after.lastInterval;
+    require(relativeTransfer > 0 || opening.mass == closing.mass, "motion changed mass on a fixed partition");
     require(interval.maximumCornerDisplacement.has_value(), "missing displacement for center transport");
     const double distance = interval.maximumCornerDisplacement->distanceMeters;
     const auto duration = world::rationalCoordinate(report.elapsedSeconds);
     const auto recorded = coordinates(report.balance.centerOfMassResidualMeters);
     for (unsigned axis = 0; axis < 3; ++axis) {
-        const ExactNumber transport = opening.momentum[axis] * duration;
-        const ExactNumber change = closing.firstMoment[axis] - opening.firstMoment[axis];
+        const ExactNumber residual = centerResidual(opening, closing, duration, axis);
         const double drift = roundRationalToBinary64(opening.absoluteMomentum[axis] * duration / opening.mass);
         // Corner subtraction, product, time product, rounded mass and reciprocal, final product.
         const double rounding = 8 * std::numeric_limits<double>::epsilon() * (distance + drift);
-        compare(recorded[axis], roundRationalToBinary64((change - transport) / opening.mass),
+        compare(recorded[axis], roundRationalToBinary64(residual),
                 std::format("revision {} center of mass transport[{}] m", interval.after.revision, axis),
                 rounding + relativeTransfer * (opening.radius + drift));
     }
 }
 } // namespace
+
+void checkCenterReference() {
+    // At 2^30 m a mass difference of one binary64 step would introduce a spurious drift of about 2^-22 m.
+    Center opening;
+    opening.mass = 1;
+    opening.firstMoment[0] = 1U << 30U;
+    opening.momentum[0] = 2;
+    Center closing;
+    closing.mass = 1 + world::rationalCoordinate(0x1p-52);
+    for (const double offset : {0., 0.25}) {
+        closing.firstMoment[0] = closing.mass * (opening.firstMoment[0] + 1 + world::rationalCoordinate(offset));
+        const auto residual = centerResidual(opening, closing, ExactNumber{1, 2}, 0);
+        compare(world::roundRationalToBinary64(residual), offset, "translated remap center residual m");
+    }
+}
 
 void checkMotionInventory(const world::MaterialFields& fields, world::Vector3Double momentum, double kineticEnergy,
                           world::Vector3Double angularMomentum) {

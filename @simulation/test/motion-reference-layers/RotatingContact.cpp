@@ -12,6 +12,10 @@
 namespace derivean::simulation::test::motionReference::layers {
 namespace {
 using Velocity = Vector3Double (*)(Vector3Double, double);
+// The same fixed S04 inputs as the unit tetrahedron in PressureWork.cpp.
+constexpr double mixtureMassKilograms = 722.96618139221391;
+constexpr double mixtureEnergyJoules = 2127681698.9937918;
+constexpr double mixturePressurePascals = 27.246e9;
 
 Vector3Double axialRotation(Vector3Double position, double direction) {
     return {2 * direction, -position.coordinateZ, position.coordinateY};
@@ -114,25 +118,56 @@ void checkDrift(const world::MatterView& start, double seconds, std::string_view
     }
 }
 
+void checkShiftedMixture(Velocity velocity, std::string_view name) {
+    constexpr double seconds = 2.e-8;
+    constexpr double freeSpeed = seconds * 20 * mixturePressurePascals / (6 * mixtureMassKilograms);
+    constexpr double tolerance = 0.001 * freeSpeed;
+    const auto start = rotatingPair(mixtureMassKilograms, {mixtureEnergyJoules, mixtureEnergyJoules}, 0.2, velocity);
+    const auto step =
+        checked(motion::advanceMotion(start, 475, seconds), std::format("S04 {} over {} s", name, seconds));
+    checkContactBalance(start, step, seconds);
+    const auto initial = checked(motion::motionVelocities(*start->fields), name);
+    const auto drift = [&](std::size_t owner, std::size_t corner) {
+        const auto first = start->fields->extents[owner].cornersMeters[corner];
+        const auto last = step.matter->fields->extents[owner].cornersMeters[corner];
+        return world::scaleVector(world::subtractVectors(last, first), 1 / seconds);
+    };
+    for (std::size_t corner : {0, 1, 2}) {
+        // Equal horizontal pressure accelerations at corresponding corners cancel in the difference.
+        const auto slip = world::subtractVectors(drift(1, corner), drift(0, corner));
+        const auto expected = world::subtractVectors(initial[1][corner], initial[0][corner]);
+        const auto quantity = std::format("S04 {} at 20 ns, corner {} relative drift (m/s)", name, corner);
+        compare(slip.coordinateX, expected.coordinateX, tolerance, quantity + " X");
+        compare(slip.coordinateY, expected.coordinateY, tolerance, quantity + " Y");
+    }
+    for (std::size_t owner : {0, 1}) {
+        // The three active rows give an edge acceleration difference of -10 A/23. See motion-layers.md.
+        const double difference = initial[owner][1].coordinateZ - initial[owner][0].coordinateZ;
+        compare(drift(owner, 1).coordinateZ - drift(owner, 0).coordinateZ, difference - 5 * freeSpeed / 23, tolerance,
+                std::format("S04 {} at 20 ns, owner {} edge 0-1 vertical drift difference (m/s)", name, owner));
+    }
+}
+
 void checkAsymmetricDrifts() {
     checkDrift(rotatingPair(1, {1, 2}, 0, axialRotation), 0x1p-19, "unequal gas pressure");
-    const auto tilted = rotatingPair(1, {1, 1}, 0.2, [](Vector3Double position, double direction) {
+    const auto tilted = [](Vector3Double position, double direction) {
         return Vector3Double{2 * direction + position.coordinateZ, -position.coordinateZ,
                              position.coordinateY - position.coordinateX};
-    });
-    checkDrift(tilted, 0x1p-19, "shifted tilt along slip");
-    const auto oblique = rotatingPair(1, {1, 1}, 0.2, [](Vector3Double position, double direction) {
+    };
+    const auto oblique = [](Vector3Double position, double direction) {
         return Vector3Double{2 * direction, direction, position.coordinateY};
-    });
-    checkDrift(oblique, 0x1p-21, "shifted oblique slip");
+    };
+    checkDrift(rotatingPair(1, {1, 1}, 0.2, tilted), 0x1p-19, "shifted tilt along slip");
+    checkDrift(rotatingPair(1, {1, 1}, 0.2, oblique), 0x1p-21, "shifted oblique slip");
+    checkShiftedMixture(tilted, "shifted tilt along slip");
+    checkShiftedMixture(oblique, "shifted oblique slip");
 }
 } // namespace
 
 void checkRotatingContact() {
     checkMaterial(1, 1, recoverReferenceGas, "gas", 4, 0x1p-19, 0x1p-21);
-    // The same fixed S04 inputs as the unit tetrahedron in PressureWork.cpp.
-    checkMaterial(722.96618139221391, 2127681698.9937918, motion::recoverMotionMaterial, "S04", 27.246e9, 1.e-6 / 256,
-                  0x1p-28);
+    checkMaterial(mixtureMassKilograms, mixtureEnergyJoules, motion::recoverMotionMaterial, "S04",
+                  mixturePressurePascals, 1.e-6 / 256, 0x1p-28);
     checkAsymmetricDrifts();
 }
 } // namespace derivean::simulation::test::motionReference::layers

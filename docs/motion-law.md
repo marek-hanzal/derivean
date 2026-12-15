@@ -129,15 +129,14 @@ checks](motion-balance.md) are independent acceptance conditions, including the 
 
 ### Events and rejection
 
-The predictor and final chord both use [continuous contact](motion-contact.md). If an initial touch opens on the predictor but the final chord closes
-immediately, retry half the interval to resolve the outward leg. A closed, unresolved reaction at zero time has no positive cut.
-[RefineContactTime](../@simulation/src/planet-motion-event/fn/RefineContactTime.cpp) recalculates the midpoint and drift for each proposed time h. With
-this drift frozen, an early crossing in the first half can use the longer chord for finer relative displacement resolution. Its rounded estimate must
-leave a witnessed gap and lever arm within contact resolution. Otherwise bracket the first hit and propose the upper of adjacent binary64 durations.
-The first four probes can use hit fractions. Thereafter a strict endpoint overlap ([Eberly §4, Listing 2](credits.md#geometry-and-numerical-methods))
-proves an earlier encounter. Disjoint endpoints still require a sweep. For gap d and constant acceleration a from rest the frozen speed a h / 2 gives
-t = 2d/(a h). Try √(ht) for a late estimate or h√s for displacement fraction s if the linear cut loses the hit. Interpolate opposite residuals t − h.
-After 80 probes or 12 updates without convergence request a shorter trial. A failing material probe retains the owner and the time h/2.
+[Continuous contact](motion-contact.md) checks both chords. If the predictor opens an initial touch but the drift closes immediately, halve the step.
+[RefineContactTime](../@simulation/src/planet-motion-event/fn/RefineContactTime.cpp) sweeps each proposed predictor before loading its midpoint at h/2.
+With the resulting drift frozen, use the longer chord for early hits only when a sweep bounds the rounded gap and lever arm. Otherwise bracket the hit.
+Double a positive lower bound while the interval spans more than a factor of two. Propose the upper of adjacent binary64 times. After four probes
+strict endpoint overlap ([Eberly §4, Listing 2](credits.md#geometry-and-numerical-methods)) proves a hit. Disjoint endpoints still need a sweep.
+For gap d and constant acceleration a from rest the frozen speed a h / 2 gives t = 2d/(a h). Try √(ht) for a late estimate. If the linear cut misses
+or underflows for positive fraction s, try the swept duration times √s. Require a representable midpoint. Interpolate opposite residuals t − h.
+Request a shorter trial after 80 probes or 12 unsuccessful updates. A material failure keeps its owner and midpoint time.
 
 [EndpointContact](../@simulation/src/planet-motion-event/fn/EndpointContact.cpp) rechecks the preceding duration with its own loads. Require clear
 predictor and drift there and the same earliest pairs across the adjacent endpoints as on the upper drift. Interpolate at the rational crossing fraction
@@ -188,10 +187,13 @@ the cut agreed with √(2d/a) within one binary64 spacing in either order, using
 For [layers](motion-layers.md) 5/6 a cut by fraction alone left 2.4 × 10⁻¹⁶ s to contact. Refinement completed 1/4096 s in eight substeps with
 residual −7.10 × 10⁻¹³ J. The minimum gap grew from 130.34 to 256.75 μm in the next 1/8192 s.
 
-The [frame check](../@simulation/test/motion-reference-layers/BoostContact.cpp) uses the S04 mixture at 27.246 GPa and 3500 K, 30% iron by mass
-in forsterite, 722.96618139221391 kg and 2127681698.9937918 J per side. In the two 1 μs intervals at zero drift and offset, the historical
-`b71004e5` overlap check reduced complete refinement sweeps from 4,142 to 1,415 versus `9fbdd3f8`. Shared arm64 CPU time fell from 14.26 to 2.70 s,
-peak memory from 3.51 to 3.42 MB. All 188 trial outcomes and 42 accepted states matched bitwise.
+At `cdf04fc4` move the mirror bodies (1 kg, 1 J gas each) apart in Z by ±0.55 × 2⁻³⁵ m. Move corners 1 and 2 another ±0.25 m in Z.
+Approach at 3 m/s per side with vₓ = x/(1 s), vᵧ = y/(1 s). The 1/64 s run cut at 5.33570225034 × 10⁻¹² s and balanced to −5.27 × 10⁻¹⁶ J.
+At `af1ca992` a missed bracket led to a predictor overlap at 1.02085 × 10⁻⁷ s.
+
+The [frame check](../@simulation/test/motion-reference-layers/BoostContact.cpp) uses 30% iron by mass in forsterite at 27.246 GPa and 3500 K,
+722.96618139221391 kg and 2127681698.9937918 J per side. In two 1 μs intervals at zero drift and offset, `b71004e5` reduced sweeps from 4,142
+to 1,415 versus `9fbdd3f8`, arm64 CPU time from 14.26 to 2.70 s and peak memory from 3.51 to 3.42 MB. All 188 trial outcomes matched bitwise.
 
 Use those inventories on the touching mirror pair at Z = 0. Start the upper body at velocity (u,0,1) m/s and the lower at its negative. At
 `dfd7d0aa` for u = −2, 0 and 2 m/s, both here and translated by (2,2,2) m, the bodies opened and returned within 16 ns. Separate 16 and 20 ns
@@ -227,11 +229,9 @@ The seed 42 trial took one 10 s step. Owner 131 vertex 0 moved 3.38321 m. The en
 and 6914048 peak resident bytes (`/usr/bin/time -l`). From that same moving endpoint, `advanceMotionStage` accepted independent intervals of 1/128,
 1/256, 1/512 and 1/1024 s with maximum displacements of 5.2883, 2.6436, 1.3217 and 0.6608 mm. Peak absolute energy residual over exchange was 2.39 × 10⁻⁶.
 
-Historical trials from rest at `29f61e19` probe displacements starting at h² a / 2. Form the rounded endpoints for each initial state at
-1/128 s and halve twice. Recompute the determinants in decimal and sum |Wₚ + p* ΔV| over owners before dividing by Σ|Wₚ|. For seed 42 the fractions
-were 0.000232, 0.001026 and 0.004106. At 1/128 s the maximum displacement was 2.065 μm and 34 volumes exceeded 0.001 locally. The control's predicted
-maximum was just 9.92 × 10⁻¹¹ m. Summing |ΔU − Wₚ| for the stored energies in that control gave 86.5%, 98.7% and 100% of Σ|Wₚ|. Shortening a trial
-can therefore worsen resolution. All six trials were refused on this revision. A rejected trial supplies no physical endpoint.
+At `29f61e19` the proposed displacement from rest was h² a / 2. Try 1/128 s and halve twice. For seed 42 the decimal determinants of rounded positions gave
+Σ|Wₚ + p* ΔV| / Σ|Wₚ| of 0.000232, 0.001026 and 0.004106. At 1/128 s the largest displacement was 2.065 μm versus 9.92 × 10⁻¹¹ m in the control.
+For the control, Σ|ΔU − Wₚ| / Σ|Wₚ| rose from 86.5% to 98.7% and 100%. Shortening a trial can worsen resolution. All six trials were refused.
 
 At `43315978` direct determinant increments and a coordinate rounding bound resolved the first two seeded intervals from rest. At 1/512 s gravity
 work failed by 9.03 × 10¹⁵ J against 2.71 × 10¹⁴ J allowed. The unmixed 1/128 s trial first failed at owner 6 under that historical estimator.

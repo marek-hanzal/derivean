@@ -33,34 +33,45 @@ double pressureDifference(const MotionStage& start, const MotionStage& middle, c
 std::optional<std::size_t> unresolvedPressureChange(const MotionStage& start, const MotionStage& middle,
                                                     const MotionStage& end, double seconds,
                                                     double maximumRelativeError) {
-    // Separate patches can acquire a unilateral reaction, even with zero initial normal speed.
-    // The smooth estimate requires a single connected mesh and unchanged corner correspondence.
     const auto& components = start.mesh.components;
-    if (std::ranges::any_of(components,
-                            [&](auto component) {
-                                return component != components.front();
-                            }) ||
-        start.mesh.nodes != middle.mesh.nodes || start.mesh.nodes != end.mesh.nodes) {
-        return {};
+    std::vector<bool> smooth(components.size(), true);
+    for (const auto* stage : {&start, &middle, &end}) {
+        for (const auto point : stage->forces.reactionPoints) {
+            smooth[components[point]] = false;
+        }
     }
-    LocatedValue largest{};
-    double maximumChange = 0;
-    for (std::size_t point = 0; point < start.mesh.nodes.size(); ++point) {
+    // Changing a shared face invalidates that connected body's acceleration comparison.
+    // Neighbours stay comparable when the unrelated nodes of another body are renumbered.
+    for (std::size_t point = 0; point < components.size(); ++point) {
+        if (start.mesh.neighbors[point] != middle.mesh.neighbors[point] ||
+            start.mesh.neighbors[point] != end.mesh.neighbors[point]) {
+            smooth[components[point]] = false;
+        }
+    }
+    std::vector<LocatedValue> largest(components.size());
+    std::vector<double> maximumChange(components.size());
+    for (std::size_t point = 0; point < components.size(); ++point) {
+        const auto component = components[point];
+        if (!smooth[component]) {
+            continue;
+        }
         const double change = end.material.states[point].pressurePascals - start.material.states[point].pressurePascals;
-        maximumChange = std::max(maximumChange, std::abs(change));
+        maximumChange[component] = std::max(maximumChange[component], std::abs(change));
         const double difference = pressureDifference(start, middle, end, point, seconds);
         if (!std::isfinite(difference)) {
             return point;
         }
-        if (difference > largest.first) {
-            largest = {difference, point};
+        if (difference > largest[component].first) {
+            largest[component] = {difference, point};
         }
     }
     // Two S04 recoveries each allow 0.05 Pa. Resolve the increment to ten times the
     // relative work tolerance, comparing directly in Pa even around a pressure reversal.
     constexpr double resolutionPascals = 2 * 0.05;
-    if (largest.first > (10 * maximumRelativeError) * maximumChange + resolutionPascals) {
-        return largest.second;
+    for (std::size_t component = 0; component < largest.size(); ++component) {
+        if (largest[component].first > (10 * maximumRelativeError) * maximumChange[component] + resolutionPascals) {
+            return largest[component].second;
+        }
     }
     return {};
 }

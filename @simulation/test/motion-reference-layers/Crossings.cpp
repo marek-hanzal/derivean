@@ -6,13 +6,13 @@
 
 namespace derivean::simulation::test::motionReference::layers {
 namespace {
+using Fraction = boost::multiprecision::cpp_rational;
 constexpr double spacing = 0x1p-53;
 
 auto regularPaths(const world::MaterialVolume& first, const world::MaterialVolume& firstEnd,
                   const world::MaterialVolume& second, const world::MaterialVolume& secondEnd) {
-    require(world::moving::preservesOrientation(first, firstEnd) &&
-                world::moving::preservesOrientation(second, secondEnd),
-            "singular bracketed contact fixture");
+    using world::moving::preservesOrientation;
+    require(preservesOrientation(first, firstEnd) && preservesOrientation(second, secondEnd), "singular sweep");
     world::moving::CornerPaths paths;
     for (std::size_t corner = 0; corner < 4; ++corner) {
         paths[corner] = {first.cornersMeters[corner], firstEnd.cornersMeters[corner]};
@@ -28,7 +28,7 @@ auto checkCrossing(const world::MaterialVolume& initial, const world::MaterialVo
     const auto event = checked(world::moving::sweptContact(paths, false), "sweep tilted triangle");
     require(event.has_value(), "missed a tilted triangle crossing");
     // The first closing height is 1 - (2 - rise) s metres. Its root lies between adjacent binary64 times.
-    const boost::multiprecision::cpp_rational expected = 1 / (2 - world::rationalCoordinate(riseMeters));
+    const Fraction expected = 1 / (2 - world::rationalCoordinate(riseMeters));
     compare(event->timeFraction, 0.5, 0, "lower crossing fraction");
     require(event->sampleFraction == expected,
             std::format("crossing fraction {}, expected {}", event->sampleFraction.str(), expected.str()));
@@ -52,7 +52,6 @@ void checkTangentialGap(bool faceInterior) {
     };
     const auto paths = regularPaths(lower, lower, upper(-50, 1), upper(50 - 0x1p-47, -1 + 0x1p-52));
     const auto hit = checked(world::moving::sweptContact(paths, false), "sweep grazing tip");
-    using Fraction = boost::multiprecision::cpp_rational;
     const Fraction expected = 1 / (2 - world::rationalCoordinate(0x1p-52));
     const world::ExactPosition tip{Fraction{18, world::powerOfTwo(53) - 1}, 0, 0};
     require(hit.has_value(), "missed closing tip after a tangential miss");
@@ -61,43 +60,68 @@ void checkTangentialGap(bool faceInterior) {
             std::format("expected tip on Z = 0 m at {}, got fraction {}", expected.str(), hit->sampleFraction.str()));
 }
 
-void checkOpeningRoot(double initialCoordinateY) {
-    // Both owners retain the origin. With u = s - 1/2, the tip's gap is 64 u (1/2 + spacing - Y(s)).
+void checkOpeningRoot(double initialCoordinateY, bool disjoint = false) {
+    // With u = s - 1/2, the tip's gap is 64 u (1/2 + spacing - Y(s)).
     constexpr world::MaterialVolume first{{{{0, 0, 0}, {1, 0, 0}, {0, 1, -32}, {0, 0, -1}}}};
     auto firstEnd = first;
     firstEnd.cornersMeters[2].coordinateZ = 32;
     world::MaterialVolume second{{{{-1, initialCoordinateY, -16 - 0x1p-48}, {0, 0, 0}, {-1, 0, 1}, {-1, 1, 40}}}};
     if (initialCoordinateY < 0) {
-        // Keep the larger transverse sweep on one side of the opposite face.
-        second.cornersMeters[2] = {-1, -0.75, 64};
-        second.cornersMeters[3] = {-2, -1.5, 64};
+        const double shift = disjoint ? -0.125 : 0;
+        const double height = disjoint ? 1 : 0;
+        second.cornersMeters[1] = {shift, 0, height};
+        second.cornersMeters[2] = {-1 + shift, -0.75, 64 + height};
+        second.cornersMeters[3] = {-2 + shift, -1.5, 64 + height};
     }
     const double finalCoordinateY = initialCoordinateY < 0 ? 1.5 : 1;
     auto secondEnd = second;
-    secondEnd.cornersMeters[0] = {1, finalCoordinateY, 16 + 0x1p-48};
+    secondEnd.cornersMeters[0] = {disjoint ? 1 - spacing : 1, finalCoordinateY, 16 + 0x1p-48};
     const auto paths = regularPaths(first, firstEnd, second, secondEnd);
     const auto hit = checked(world::moving::sweptContact(paths, false), "sweep reopening tip");
-    using Fraction = boost::multiprecision::cpp_rational;
     const auto start = world::rationalCoordinate(initialCoordinateY);
-    const Fraction ordinate = world::rationalCoordinate(0.5 + spacing);
+    const auto ordinate = world::rationalCoordinate(0.5 + spacing);
     const Fraction expected = (ordinate - start) / (world::rationalCoordinate(finalCoordinateY) - start);
     const Fraction delta = expected - Fraction{1, 2};
-    const world::ExactPosition tip{2 * delta, ordinate, 64 * delta * ordinate};
+    const Fraction abscissa = 2 * delta - (disjoint ? world::rationalCoordinate(spacing) * expected : 0);
+    const world::ExactPosition tip{abscissa, ordinate, 64 * delta * ordinate};
+    const auto support = disjoint ? world::ContactPolygon{tip} : world::ContactPolygon{{}, tip};
     require(hit.has_value(), "missed closure after the opening root");
     require(hit->sampleFraction == expected && hit->secondOffsetMeters == world::ExactPosition{} &&
-                std::ranges::is_permutation(hit->polygonMeters, world::ContactPolygon{{}, tip}),
+                std::ranges::is_permutation(hit->polygonMeters, support),
             std::format("expected closing root {}, got {}", expected.str(), hit->sampleFraction.str()));
 }
 
-void checkChangingSeparator() {
-    // The X face comes first. It stops separating at 1/2, but the Z face still separates just afterwards.
+void checkCubicOpening(bool doubleRoot) {
+    // For u = s - 1/2 and h = spacing the gaps are u²(h - 2u) and u(h - u)(h - 3u).
+    const auto lower = [](double time) -> world::MaterialVolume {
+        return {{{{0, 0, 0}, {1, time, 0}, {0, 1, time}, {0, 0, -1}}}};
+    };
+    const auto upper = [doubleRoot](double time) -> world::MaterialVolume {
+        if (doubleRoot) {
+            return {{{{0.25 - 2 * time, 0.25 + (0.25 - spacing) * time, 0.25 * time}, {}, {-1, 0, 2}, {-2, 0, 2}}}};
+        }
+        const Vector3Double tip{0.25 + 3 * time, (0.25 + 4 * spacing) * time, spacing * spacing * time};
+        return {{{tip, {}, {-12, -1, 16}, {-24, -2, 16}}}};
+    };
+    const auto paths = regularPaths(lower(-0.5), lower(0.5), upper(-0.5), upper(0.5));
+    const auto hit = checked(world::moving::sweptContact(paths, true), "sweep cubic opening");
+    const Fraction expected = Fraction{1, 2} + world::rationalCoordinate(spacing) / (doubleRoot ? 2 : 3);
+    const auto tip = world::moving::contactGeometry::position(paths[4], expected);
+    require(hit && hit->sampleFraction == expected && hit->secondOffsetMeters == world::ExactPosition{} &&
+                std::ranges::is_permutation(hit->polygonMeters, world::ContactPolygon{{}, tip}),
+            std::format("missed a cubic closing edge at {}", expected.str()));
+}
+
+void checkChangingSeparator(double delay) {
+    // X stops separating at or just after 1/2, while Z still separates.
     constexpr world::MaterialVolume lower{{{{0, 0, 0}, {0, 1, 0}, {0, 0, -1}, {1, 0, 0}}}};
     constexpr world::MaterialVolume upper{{{{-1, 0, 2}, {-1, 1, 1}, {0, 1, 0}, {-1, 0.1, 1}}}};
     auto target = upper;
-    target.cornersMeters[3] = {1, 0.1, -1 + 2 * spacing};
+    target.cornersMeters[3] = {1 - delay, 0.1, -1 + 2 * spacing + delay};
     const auto paths = regularPaths(lower, lower, upper, target);
-    const boost::multiprecision::cpp_rational expected = 1 / (2 - world::rationalCoordinate(2 * spacing));
-    const world::ExactPosition tip{2 * expected - 1, world::rationalCoordinate(0.1), 0};
+    const Fraction expected = 1 / (2 - world::rationalCoordinate(2 * spacing + delay));
+    const world::ExactPosition tip{2 * expected * world::rationalCoordinate(spacing), world::rationalCoordinate(0.1),
+                                   0};
     for (bool connected : {false, true}) {
         const auto hit = checked(world::moving::sweptContact(paths, connected), "sweep changing separator");
         require(hit.has_value(), "missed closing edge after the X face stopped separating");
@@ -123,8 +147,8 @@ void checkCoincidentCorners() {
                              Vector3Double{2 * coordinateX, 2 * coordinateY, height - 2}};
     }
     const auto hit = checked(world::moving::sweptContact(paths, false), "sweep stretching tetrahedra");
-    require(hit && hit->sampleFraction == boost::multiprecision::cpp_rational{1, 3} &&
-                hit->positionMeters == world::ExactPosition{} && hit->secondOffsetMeters == world::ExactPosition{},
+    require(hit && hit->sampleFraction == Fraction{1, 3} && hit->positionMeters == world::ExactPosition{} &&
+                hit->secondOffsetMeters == world::ExactPosition{},
             "expected coincident corners at the origin at 1/3");
 
     // A later coincidence must not mask an earlier face hit inside the same binary64 bracket.
@@ -141,7 +165,6 @@ void checkCoincidentCorners() {
 }
 
 void checkClosureAfterGraze(double finalWidthMeters, double finalCoordinateX) {
-    using Fraction = boost::multiprecision::cpp_rational;
     // The origin persists. Against Z = -5 s X, corner 5 has gap (5 s - 2)^2 and only grazes at 2/5.
     world::moving::CornerPaths paths{};
     paths[1] = {Vector3Double{4, 0, 0}, Vector3Double{4, 0, -20}};
@@ -188,7 +211,11 @@ void checkContactCrossings() {
     checkOpeningRoot(0);
     checkOpeningRoot(spacing);
     checkOpeningRoot(-0.5);
-    checkChangingSeparator();
+    checkOpeningRoot(-0.5, true);
+    checkCubicOpening(false);
+    checkCubicOpening(true);
+    checkChangingSeparator(0);
+    checkChangingSeparator(spacing);
     checkCoincidentCorners();
     checkClosureAfterGraze(2, 0.125);
     checkClosureAfterGraze(2, 0.0625);
@@ -203,7 +230,7 @@ void checkContactCrossings() {
     // The second corner still has a gap of 2 / (2^54 - 1) m. Each site must stay on its own surface.
     const auto foot = world::exactPlanePosition({0.5, 0.125, 0});
     auto raised = foot;
-    raised[2] = boost::multiprecision::cpp_rational{2, world::powerOfTwo(54) - 1};
+    raised[2] = Fraction{2, world::powerOfTwo(54) - 1};
     require(std::ranges::contains(sites, std::pair{point, point}) &&
                 std::ranges::contains(sites, std::pair{foot, raised}),
             "projected sites lost the distinct gap at the second corner");
