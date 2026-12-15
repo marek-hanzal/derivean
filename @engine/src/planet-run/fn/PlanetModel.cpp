@@ -1,7 +1,7 @@
 #include "planet-run/schema/PlanetModel.hpp"
 #include "motion-graph/fn/MotionBoundary.hpp"
 #include "planet-interval/fn/RecordCommittedInterval.hpp"
-#include "planet-motion-stage/fn/EvaluateStage.hpp"
+#include "planet-motion/fn/EvaluateMotion.hpp"
 #include "planet-run/fn/CheckConfiguration.hpp"
 #include "planet-run/fn/PlanetDerivation.hpp"
 #include "planet-run/schema/PlanetBindings.hpp"
@@ -107,7 +107,7 @@ PlanetModel::Result PlanetModel::initialize(Configuration configuration, std::ui
     const auto gravityBatch = [&workers](std::size_t count, const auto& evaluate) {
         workers.runBatch(count, evaluate);
     };
-    auto instant = motion::evaluateStage(matter, motion::recoverMotionMaterial, cancellation, gravityBatch);
+    auto instant = motion::evaluateMotion(matter, motion::recoverMotionMaterial, cancellation, gravityBatch);
     if (!instant) {
         const auto& error = instant.error();
         const auto location = error.point ? std::format("point {}", *error.point) : "whole body";
@@ -116,17 +116,15 @@ PlanetModel::Result PlanetModel::initialize(Configuration configuration, std::ui
     if (instant->matter != matter) {
         return std::unexpected("Motion evaluation changed the initial S08 boundary");
     }
-    auto report = std::make_shared<motion::MotionReport>();
-    report->acceleration = std::move(instant->forces.averages);
     return describe({runIdentity,
                      std::move(initial->sample),
-                     std::move(instant->material.states),
-                     std::move(instant->gravity.mechanics),
+                     std::move(instant->material),
+                     std::move(instant->mechanics),
                      std::move(initial->layerByPoint),
                      {},
                      initial->version,
                      std::nullopt,
-                     std::move(report)});
+                     std::make_shared<const motion::MotionReport>(std::move(instant->report))});
 } catch (const std::exception& failure) {
     return std::unexpected(failure.what());
 }

@@ -5,6 +5,7 @@
 #include "planet-motion-stage/fn/EvaluateStage.hpp"
 #include "planet-motion-stage/fn/StepResolution.hpp"
 #include "planet-motion/fn/CheckMotionBalance.hpp"
+#include "planet-motion/fn/EvaluateMotion.hpp"
 #include <algorithm>
 #include <format>
 #include <stdexcept>
@@ -71,14 +72,14 @@ std::expected<MotionResult, MotionError> advanceMotion(const world::MatterView& 
         !(limits.maximumRelativeError > 0) || !limits.maximumSubsteps) {
         return std::unexpected(MotionError{"invalid motion inventory, duration, material provider or limits"});
     }
+    if (durationSeconds == 0) {
+        return evaluateMotion(start, material, cancellation);
+    }
     auto stage = evaluateStage(start, material, cancellation);
     if (!stage) {
         return std::unexpected(stage.error());
     }
     MotionReport report;
-    if (durationSeconds == 0) {
-        return finish(std::move(*stage), std::move(report));
-    }
     const auto initial = stage->gravity.mechanics;
     report.work.resize(start->fields->extents.size());
     std::vector<MotionWork> roundoff(report.work.size());
