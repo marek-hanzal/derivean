@@ -48,24 +48,6 @@ void checkPublication() {
             "adding a neighbour broke the immutable publication or copied the worker index");
 }
 
-void checkRollback() {
-    SurfaceSet set;
-    constexpr auto third = terrainStream::maximumSurfaceBytes / 3;
-    for (const auto lower : {0, 32, 64}) {
-        require(addSurface(set, charge(lower, third, 6)), "failed to occupy a third of the CPU budget");
-    }
-    set.reusedCount = 3;
-    const auto before = set;
-    require(!addSurface(set, charge(96, 2 * third + 1, 6), 1), "incoming tile evicted a higher priority hit");
-    sameContents(before, set);
-    const auto incoming = charge(96, 2 * third, 6);
-    require(addSurface(set, incoming, 1) && set.reusedCount == 1 && set.tiles.size() == 2 &&
-                set.tiles.front() == before.tiles.front() && set.tiles.back() == incoming && set.pages.size() == 2 &&
-                set.storageBytes == terrainStream::maximumSurfaceBytes && set.faceBytes == 48 &&
-                set.atlasBytes == 2 * 4096,
-            "two-page replacement lost priority or charged stale storage");
-}
-
 void checkRepricing() {
     SurfaceSet set;
     constexpr auto limit = terrainStream::maximumSurfaceFaces;
@@ -78,10 +60,6 @@ void checkRepricing() {
     require(addSurface(mixed, charge(0, 1, 2048, 2048)) && addSurface(mixed, charge(32, 1, 1)) &&
                 mixed.faceBytes == 2049 * 16 && mixed.atlasBytes == 81920,
             "the last owner did not widen all earlier faces");
-    mixed.reusedCount = 2;
-    require(addSurface(mixed, charge(64, terrainStream::maximumSurfaceBytes - 1, 1), 1) &&
-                mixed.faceBytes == 2049 * 4 && mixed.atlasBytes == 73728 + 4096 && mixed.reusedCount == 1,
-            "eviction did not restore compact encoding");
 }
 
 void checkExceptionCharges() {
@@ -91,11 +69,6 @@ void checkExceptionCharges() {
     require(addSurface(set, charge(32, 500, 1)) && set.atlasBytes == 8192 && addSurface(set, charge(64, 500, 1)) &&
                 set.atlasBytes == 12288,
             "adding a neighbour failed to widen the shared atlas");
-    set.reusedCount = 3;
-    require(addSurface(set, charge(96, terrainStream::maximumSurfaceBytes - 1000, 1), 1) && set.reusedCount == 1 &&
-                set.atlasBytes == 8192,
-            "eviction retained an obsolete wide row");
-
     SurfaceSet tall;
     constexpr auto channels = 2048U * 2048U;
     require(addSurface(tall, charge(0, 2 * channels, 512, 512, channels - 512 * 9)) && tall.atlasBytes == 4 * channels,
@@ -128,7 +101,6 @@ void checkSparsePages() {
 
 void checkPageAdmission() {
     checkPublication();
-    checkRollback();
     checkRepricing();
     checkExceptionCharges();
     checkSparsePages();

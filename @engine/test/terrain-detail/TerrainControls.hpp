@@ -39,6 +39,8 @@ inline voxelStream::Source makeSource(ControlPoints points, std::uint64_t revisi
 void checkBoundary();
 void checkRevisions();
 void checkMotion();
+[[nodiscard]] double triangleDistance(const terrainDetail::Triangle& triangle, Vector3Double eye,
+                                      Vector3Double direction);
 [[nodiscard]] double selectedHit(const Coverage& coverage, const terrainDetail::Selection& selection, Vector3Double eye,
                                  Vector3Double direction);
 [[nodiscard]] double firstSurface(const Coverage& coverage, Vector3Double eye, Vector3Double direction);

@@ -1,59 +1,144 @@
 #include "terrain-detail/fn/BuildCoverage.hpp"
+#include "material-geometry/fn/BoxBounds.hpp"
+#include "material-geometry/fn/VolumeGeometry.hpp"
 #include "terrain-boundary/fn/Exterior.hpp"
 #include "terrain-detail/constant/CoverageBudget.hpp"
-#include "terrain-revision/fn/BuildRegion.hpp"
-#include "terrain-revision/fn/PlanCoverage.hpp"
+#include "voxel-grid/constant/VoxelScale.hpp"
 #include <algorithm>
+#include <cmath>
 #include <map>
+#include <numeric>
 #include <stdexcept>
+#include <tuple>
 
 namespace derivean::engine::terrainDetail {
 namespace {
-using Groups = std::map<RegionIdentifier, std::vector<Triangle>>;
+constexpr double nativeEdgeMeters = voxelGrid::RegionEdgeVoxels * voxelGrid::VoxelEdgeMeters;
 
-std::expected<Groups, std::string> rebuild(const world::MatterSnapshot& matter, const CoveragePlan& plan,
-                                           std::stop_token cancellation) {
-    const auto exposed = exterior(matter, plan.rebuild, cancellation);
-    if (!exposed) {
-        return std::unexpected(exposed.error());
-    }
-    Groups groups;
-    for (const auto& triangle : *exposed) {
-        const auto key = identifyRegion(matter.fields->extents[triangle.point]);
-        if (!key) {
-            return std::unexpected(key.error());
-        }
-        groups[*key].push_back(triangle);
-    }
-    return groups;
+world::Vector3Double regionOrigin(RegionIdentifier identifier) {
+    const auto side = std::ldexp(nativeEdgeMeters, static_cast<int>(identifier.level));
+    const auto center = [side](std::int64_t index) {
+        return (static_cast<double>(index) + 0.5) * side;
+    };
+    const auto coordinate = identifier.coordinate;
+    return {center(coordinate.coordinateX), center(coordinate.coordinateY), center(coordinate.coordinateZ)};
 }
 
-void retainGeometry(Groups& groups, const CoveragePlan& plan, const Coverage& previous) {
-    for (const auto& original : previous.regions) {
-        const auto retain = [&](const Triangle& triangle) {
-            return plan.retain[triangle.point];
-        };
-        // Empty entries are whole-region references. A disappeared region has no entry.
-        if (!groups.contains(original->identifier) && std::ranges::all_of(original->triangles, retain)) {
-            groups.try_emplace(original->identifier);
-        } else {
-            for (const auto& triangle : original->triangles) {
-                if (retain(triangle)) {
-                    groups[original->identifier].push_back(triangle);
+world::SpaceBox triangleBounds(std::span<const Triangle> triangles) {
+    const auto first = triangles.front().cornersMeters.front();
+    world::SpaceBox bounds{first, first};
+    for (const auto& triangle : triangles) {
+        for (const auto vertex : triangle.cornersMeters) {
+            for (auto axis : world::coordinateAxes) {
+                bounds.lowerMeters.*axis = std::min(bounds.lowerMeters.*axis, vertex.*axis);
+                bounds.upperMeters.*axis = std::max(bounds.upperMeters.*axis, vertex.*axis);
+            }
+        }
+    }
+    return bounds;
+}
+
+RegionRevision appearanceRevision(const voxelStream::Source& source, const voxelStream::Source& previous,
+                                  const Region& original) {
+    // All inputs to S09b's optical selection for one exposed S01 point. No approximate
+    // comparison of temperature or phase volumes, including in an otherwise stationary frame.
+    auto revision = original.revision;
+    const auto optical = [](const auto& component) {
+        return std::tie(component.component, component.solidVolumeCubicMeters, component.liquidVolumeCubicMeters);
+    };
+    for (const auto& triangle : original.triangles) {
+        const auto& current = source.material->at(triangle.point);
+        const auto& prior = previous.material->at(triangle.point);
+        if (current.temperatureKelvin != prior.temperatureKelvin) {
+            revision.thermal = source.revision.revision;
+        }
+        if (!std::ranges::equal(current.components, prior.components, std::ranges::equal_to{}, optical, optical)) {
+            revision.material = source.revision.revision;
+        }
+    }
+    return revision;
+}
+
+std::expected<RegionIdentifier, std::string> identifyRegion(const world::MaterialVolume& volume) {
+    const auto [lower, upper] = world::volumeBounds(volume);
+    double side = nativeEdgeMeters;
+    unsigned level = 0;
+    for (auto axis : world::coordinateAxes) {
+        if (std::max(std::abs(lower.*axis), std::abs(upper.*axis)) >= 0x1p50) {
+            return std::unexpected("Terrain exceeds the native exact coordinate range");
+        }
+        while (side < upper.*axis - lower.*axis) {
+            side *= 2;
+            ++level;
+        }
+    }
+    const auto ordinal = [&](auto axis) {
+        return static_cast<std::int64_t>(std::floor(std::midpoint(lower.*axis, upper.*axis) / side));
+    };
+    return RegionIdentifier{
+        {ordinal(world::coordinateAxes[0]), ordinal(world::coordinateAxes[1]), ordinal(world::coordinateAxes[2])},
+        level};
+}
+
+using RegionHandle = std::shared_ptr<const Region>;
+
+RegionHandle buildRegion(const voxelStream::Source& source, RegionIdentifier identifier,
+                         std::vector<Triangle> triangles, const Coverage* previous, const RegionHandle& original) {
+    // An empty batch references an intact region. Only its optical inputs need comparison.
+    const auto current = source.revision.revision;
+    RegionRevision revision{current, current, current};
+    if (original && (triangles.empty() || std::ranges::equal(triangles, original->triangles, std::ranges::equal_to{},
+                                                             &Triangle::point, &Triangle::point))) {
+        revision = appearanceRevision(source, previous->source, *original);
+        if (!triangles.empty() && triangles != original->triangles) {
+            revision.geometry = current;
+        } else if (revision == original->revision) {
+            return original;
+        } else if (triangles.empty()) {
+            triangles = original->triangles;
+        }
+    }
+    return std::make_shared<const Region>(
+        Region{identifier, revision, regionOrigin(identifier), triangleBounds(triangles), std::move(triangles)});
+}
+
+// A moved or renumbered owner can uncover a neighbour at its old position and
+// hide another at its new position. Mark both endpoints in one point mask.
+std::vector<bool> changedOwners(const world::MatterSnapshot& next, const Coverage* previous,
+                                std::stop_token cancellation) {
+    const auto& current = next.fields->extents;
+    if (!previous) {
+        return std::vector<bool>(current.size(), true);
+    }
+    const auto& before = *previous->source.matter;
+    const auto& old = before.fields->extents;
+    std::vector<bool> changed(std::max(old.size(), current.size()));
+    std::vector<std::uint32_t> moved;
+    for (std::uint32_t point = 0; point < changed.size(); ++point) {
+        if (point >= old.size() || point >= current.size() ||
+            old[point].cornersMeters != current[point].cornersMeters) {
+            changed[point] = true;
+            moved.push_back(point);
+        }
+    }
+    for (const auto point : moved) {
+        if (moved.size() == changed.size() || cancellation.stop_requested()) {
+            break;
+        }
+        for (const auto* snapshot : {&before, &next}) {
+            const auto& volumes = snapshot->fields->extents;
+            if (point >= volumes.size()) {
+                continue;
+            }
+            const auto bounds = world::volumeBounds(volumes[point]);
+            for (auto other : world::closedCandidates(*snapshot, bounds)) {
+                if (world::boxesOverlap(bounds, world::volumeBounds(volumes[other]), true)) {
+                    changed[other] = true;
                 }
             }
         }
     }
-}
-
-std::shared_ptr<const Region> earlierRegion(const Coverage* previous, RegionIdentifier identifier) {
-    if (previous) {
-        const auto found = std::ranges::lower_bound(previous->regions, identifier, {}, &Region::identifier);
-        if (found != previous->regions.end() && (*found)->identifier == identifier) {
-            return *found;
-        }
-    }
-    return {};
+    return changed;
 }
 } // namespace
 
@@ -79,27 +164,45 @@ std::expected<Coverage, std::string> buildCoverage(const voxelStream::Source& so
                      source.revision.revision <= previous->source.revision.revision)) {
         previous = nullptr;
     }
-    const auto plan = planCoverage(*source.matter, previous, cancellation);
-    if (!plan) {
-        return std::unexpected(plan.error());
+    const auto changed = changedOwners(*source.matter, previous, cancellation);
+    auto exposed = exterior(*source.matter, changed, cancellation);
+    if (!exposed) {
+        return std::unexpected(exposed.error());
     }
-    auto groups = rebuild(*source.matter, *plan, cancellation);
-    if (!groups) {
-        return std::unexpected(groups.error());
+    std::map<RegionIdentifier, std::pair<RegionHandle, std::vector<Triangle>>> groups;
+    for (const auto& triangle : *exposed) {
+        const auto key = identifyRegion(source.matter->fields->extents[triangle.point]);
+        if (!key) {
+            return std::unexpected(key.error());
+        }
+        groups[*key].second.push_back(triangle);
     }
     if (previous) {
-        retainGeometry(*groups, *plan, *previous);
+        const auto retain = [&](const Triangle& triangle) {
+            return !changed[triangle.point];
+        };
+        for (const auto& region : previous->regions) {
+            auto& [original, triangles] = groups[region->identifier];
+            original = region;
+            if (triangles.empty() && std::ranges::all_of(region->triangles, retain)) {
+                continue;
+            }
+            std::ranges::copy_if(region->triangles, std::back_inserter(triangles), retain);
+            if (triangles.empty()) {
+                groups.erase(region->identifier);
+            }
+        }
     }
     Coverage result{source, {}};
-    result.regions.reserve(groups->size());
-    result.storageBytes = sizeof(Coverage) + result.regions.capacity() * sizeof(std::shared_ptr<const Region>);
-    for (auto& [identifier, triangles] : *groups) {
+    result.regions.reserve(groups.size());
+    result.storageBytes = sizeof(Coverage) + result.regions.capacity() * sizeof(RegionHandle);
+    for (auto& [identifier, group] : groups) {
         if (cancellation.stop_requested()) {
             return std::unexpected("Terrain coverage cancelled");
         }
-        // Keep the same order as a cold build. Each owner's fragments already have canonical face order.
+        auto& [original, triangles] = group;
+        // Keep the same point and fragment order as a cold build.
         std::ranges::stable_sort(triangles, {}, &Triangle::point);
-        const auto original = earlierRegion(previous, identifier);
         auto region = buildRegion(source, identifier, std::move(triangles), previous, original);
         result.triangleCount += region->triangles.size();
         if (result.triangleCount > maximumBoundaryTriangles) {

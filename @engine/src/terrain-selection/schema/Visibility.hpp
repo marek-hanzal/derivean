@@ -7,7 +7,6 @@ struct Visibility {
     world::Vector3Double eyeMeters;
     std::array<VisibilityPlane, 6> planes;
     double focalLengthPixels;
-    double edgeScalePixelMeters;
-    double tileHalfDepthMeters;
+    VisibilityPlane detailLimit;
 };
 } // namespace derivean::engine::terrainDetail

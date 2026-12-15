@@ -26,7 +26,7 @@ is the stable local origin. Actual triangle bounds govern visibility. Regions ma
 in space, and each patch has exactly one owner. Triangle corners stay in planetary
 binary64 metres. Changing the camera origin cannot renumber them.
 
-[Revision planning](../@engine/src/terrain-revision/fn/PlanCoverage.cpp) compares source
+[Coverage assembly](../@engine/src/terrain-detail/fn/BuildCoverage.cpp) compares source
 extents in point order and invalidates changed addresses and contact candidates at
 **both** endpoints. A split, disappearance or reordering can change point addresses.
 A point number indexes only the source retained by that coverage. After rebuilding
@@ -67,14 +67,8 @@ and world axis `eᵢ`, define `Nᵢ(p) = length(z eᵢ − wᵢ p)`. The project
 along that axis has magnitude `f Nᵢ(p) / z²`. A full edge of length `s` is subpixel
 if `s f Nᵢ(p) < z²` everywhere along it. This also covers a clipped portion.
 
-For a 4 m tile with centre `c`, let `d = dot(c,w)`, `a = 2 m` and
-`m = d − a (|w.x| + |w.y| + |w.z|)`. Keep tiles with `m ≤ 0` or a centre derivative
-that reaches the threshold. On a transverse displacement `u` the squared numerator
-is `wᵢ² |u|² + dot(w,u)² ≤ |u|²`. The numerator ignores displacement along axis
-`i`. The common minimum depth `m` thus permits immediate rejection when
-`s f (maxᵢ Nᵢ(c) + sqrt(2) a) < m²`.
-
-For remaining tiles, use all eight corners. Each numerator is a norm of a linear
+For a 4 m tile with centre `c` let `d = dot(c,w)`. Keep tiles with `d ≤ 0`.
+For positive centre depth use the eight corners. Each numerator is a norm of a linear
 map, hence convex. The affine tangent `d (2 z − d)` lies below `z²` by `(z − d)²`.
 When `s f maxᵢ Nᵢ(p) < d (2 z − d)` at every corner, convex interpolation proves
 the inequality everywhere inside the box. Keep equality. The scale includes a
@@ -84,10 +78,15 @@ addresses edge length. Brightness and silhouette can still change at material
 transitions. Thin matter can fall below the [majority rule](voxel-grid.md).
 Distant coverage always retains the physical surface.
 
-The separate local window uses a 1 px entry and 0.75 px exit threshold on the broad
-bound, with a quarter-region dead band for movement. Its 27 regions follow the closest
-visible patch to a point 2 m along the optical axis. Its retention cannot enlarge the
-display request footprint on a second identical view. The limit is 131,072 distinct
+Only regions intersecting the one-pixel depth range need triangle clipping. The
+local window and display tiles use the same clipped polygon. The 27 native regions
+follow the closest visible patch to a point 2 m along the optical axis. Keep the
+window until the focus moves more than 0.5 m past a face of its central region.
+On thirteen alternating positions 5 mm either side of a region seam this prevents
+twelve changes of window (108 additional region requests). The display tile set
+and retirement at subpixel range are independent of earlier views.
+
+The limit is 131,072 distinct
 addresses (3 MiB of payload). Sort and deduplicate at twice that count and again
 before prioritization. This allows up to 3 MiB more for transient duplicate addresses,
 excluding allocator overhead and capacity rounding. On overflow `surfaceTileBudgetExceeded` is set and
@@ -134,15 +133,15 @@ exposed cell. Each slot needs nine floats. Each exceptional list adds its count 
 one float per point. A page of up to 1,024 channels uses one 256-texel RGBA32F row.
 Larger pages use whole 512-texel rows, at most 2,048. Through 2,048 slots one word
 per face holds three 6-bit coordinates, a 3-bit direction and an 11-bit slot.
-A 2,049th slot reprices **every** face on the page at 16 bytes. The entire change,
-including any displaced neighbours, must fit before the worker commits it.
+A 2,049th slot reprices **every** face on the page at 16 bytes. The worker takes
+distinct tiles in priority order, pricing retained and newly built tiles alike.
+If the new page total would exceed a limit, the sweep stops with its accepted prefix.
 
 Each sweep considers at most 16,384 distinct tiles, including empty results.
 One admitted set has 96 MiB of tile objects and vector capacities, 48 MiB of
 instances and 68 MiB for instances plus atlases before native overlap removal.
 An exhausted bound sets `budgetExceeded` and preserves exterior coverage.
-The temporary worker map holds at most one node per tile, with at most one
-additional record per affected page during eviction. A publication copies only
+The temporary worker map holds one record per admitted page. A publication copies only
 handles and totals, then orders handles by their global addresses. When accounting
 for concurrent sets, count shared geometry once, along with each distinct wrapper.
 These limits exclude native windows, frame attachments and allocator overhead.
@@ -192,10 +191,12 @@ horizon at row 453.505293047 in both queries, within two 32-step bisection inter
 This horizon belongs to the actual faceted seed. It depends on the selected world grid.
 
 The approach crosses 22 heights from 1.5 to 8,192 m at pitches 0, −0.55 and −π/2,
-with two magnifications and four drawables. None of the 528 views exceeded selection
-or page limits. In the window 26/132 views exceeded 4,096 requested tiles. On the
-fullscreen drawable 37/132 did. At 448 m looking down in fullscreen, selection
-requested zero tiles at 1× and 6,207 at 2×. The 1× peak was 11,528 at 224 m.
+with two magnifications and four drawables. All 528 selections fit the address
+budget. The peaks were 7,920 requests at 2880 × 1800 and 12,340 at 3456 × 2168.
+In the latter view, looking down from 448 m requested zero tiles at 1× and 6,207
+at 2×. The 1× peak was 11,528 at 224 m. The stream check measures actual page
+charges at those two nadir cases, the horizontal views and the steep and shallow
+approaches below.
 
 | Horizontal at 1.5 m | Window 2880 × 1800 | Fullscreen 3456 × 2168 |
 | --- | ---: | ---: |

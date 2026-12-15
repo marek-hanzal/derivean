@@ -6,7 +6,6 @@
 #include "voxel-grid/fn/VoxelGrid.hpp"
 #include <algorithm>
 #include <cmath>
-#include <cstdio>
 #include <limits>
 #include <numbers>
 
@@ -129,8 +128,7 @@ std::size_t checkTileOcclusion(const TerrainFrame& frame, const SurfaceTile& can
     const auto box = voxelGrid::voxelSpaceBox(candidate.box);
     terrainDetail::Selection selection;
     selection.visibleRegions = frame.visibleRegions;
-    std::size_t projected = 0, passed = 0, visible = 0;
-    int minimumColumn = right, minimumRow = bottom, maximumColumn = -1, maximumRow = -1;
+    std::size_t visible = 0;
     for (int row = top; row < bottom; ++row) {
         for (int column = left; column < right; ++column) {
             const auto ray = checked(camera::pixelRay(frame.view, column, row));
@@ -141,29 +139,15 @@ std::size_t checkTileOcclusion(const TerrainFrame& frame, const SurfaceTile& can
             if (!std::isfinite(distance)) {
                 continue;
             }
-            ++projected;
             // CompositeFlightVoxel compares the nearest possible true interface against the
             // S01 depth. Both distances here are measured from the same near-plane ray origin.
             const auto exterior = selectedHit(*frame.coverage, selection, ray.originMeters, ray.direction);
-            if (distance > exterior + std::numbers::sqrt3 * voxelGrid::VoxelEdgeMeters) {
-                continue;
-            }
-            ++passed;
-            if (!hidden(frame, ray, distance)) {
-                minimumColumn = std::min(minimumColumn, column);
-                minimumRow = std::min(minimumRow, row);
-                maximumColumn = std::max(maximumColumn, column);
-                maximumRow = std::max(maximumRow, row);
+            if (distance <= exterior + std::numbers::sqrt3 * voxelGrid::VoxelEdgeMeters &&
+                !hidden(frame, ray, distance)) {
                 ++visible;
             }
         }
     }
-    const auto lower = candidate.box.lower;
-    std::printf("tile (%lld,%lld,%lld) | projected %zu exterior %zu visible %zu | rectangle %d %d %dx%d\n",
-                static_cast<long long>(lower.coordinateX), static_cast<long long>(lower.coordinateY),
-                static_cast<long long>(lower.coordinateZ), projected, passed, visible, visible ? minimumColumn : -1,
-                visible ? minimumRow : -1, visible ? maximumColumn - minimumColumn + 1 : 0,
-                visible ? maximumRow - minimumRow + 1 : 0);
     return visible;
 }
 } // namespace derivean::engine::test::terrainChecks
