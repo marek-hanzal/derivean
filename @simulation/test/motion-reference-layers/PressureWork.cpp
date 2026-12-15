@@ -70,12 +70,10 @@ void checkStationaryCorner() {
             "a stationary corner suppressed compression or heating");
 }
 
-} // namespace
-
-// Isolate the time error estimator. Supply the net accelerations directly, retaining S04's pressure loads.
-motion::MotionStage prescribedStage(Vector3Double origin, double neighborLength) {
-    std::vector points{mixture(origin, 1)};
-    std::vector volumes{points.front().extent};
+// Supply the net accelerations directly, retaining S04's pressure loads.
+motion::MotionStage prescribedPoint(const world::MaterialPointInput& point, double neighborLength) {
+    std::vector points{point};
+    std::vector volumes{point.extent};
     if (neighborLength > 0) {
         points.push_back(mixture({-64, -64, -64}, neighborLength));
         volumes.push_back(points.back().extent);
@@ -85,6 +83,23 @@ motion::MotionStage prescribedStage(Vector3Double origin, double neighborLength)
     auto stage = checked(motion::evaluateStage(matter, motion::recoverMotionMaterial, {}), "pressure stage");
     stage.forces.accelerationMetersPerSecondSquared.assign(points.size(), {});
     return stage;
+}
+
+} // namespace
+
+motion::MotionStage prescribedStage(Vector3Double origin, double neighborLength) {
+    return prescribedPoint(mixture(origin, 1), neighborLength);
+}
+
+motion::MotionStage prescribedVolume(const world::MaterialVolume& volume) {
+    auto point = mixture({}, 1);
+    const double ratio = materialVolumeCubicMeters(volume) / materialVolumeCubicMeters(point.extent);
+    point.extent = volume;
+    point.internalEnergyJoules *= ratio;
+    for (auto& component : point.components) {
+        component.kilograms *= ratio;
+    }
+    return prescribedPoint(point, 0);
 }
 
 std::expected<motion::LocatedValue, motion::MotionError> estimateDrift(const motion::MotionStage& start,

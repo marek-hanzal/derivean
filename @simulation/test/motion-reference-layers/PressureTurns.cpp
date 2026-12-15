@@ -122,6 +122,42 @@ void requireCoordinateLimit(const motion::MotionStage& start, std::string_view m
             message);
 }
 
+void checkDriftingOrigin() {
+    auto start = prescribedStage({0, 1.e6, 1.e6});
+    constexpr double drift = 1.e-10;
+    start.mesh.velocities.front().fill({drift, 0, 0});
+    start.mesh.velocities.front()[0].coordinateX = drift + 1.e-25;
+    start.forces.accelerationMetersPerSecondSquared.front()[0].coordinateX = -1.e-5;
+    requireCoordinateLimit(start, "a drift lost at the far corner exposed an unresolved relative turn");
+    // Without drift only the corner at zero moves and the stored expansion agrees with the work.
+    for (auto& velocity : start.mesh.velocities.front()) {
+        velocity.coordinateX -= drift;
+    }
+    auto end = start;
+    std::array<motion::MotionWork, 1> work{};
+    const auto estimate = checked(estimateDrift(start, end, 1.e-6, work), "expansion at zero without drift");
+    require(estimate.first <= motion::MotionLimits{}.maximumRelativeError && work[0].pressureWorkJoules < 0,
+            "lost a representable expansion at zero");
+}
+
+void checkObliqueShear() {
+    auto start =
+        prescribedVolume({{{{1.e6, 1.e6, -1}, {1.e6 + 1, 1.e6 + 1, -1}, {1.e6, 1.e6 + 1, 0}, {1.e6 + 1, 1.e6, 1}}}});
+    auto& velocities = start.mesh.velocities.front();
+    auto& accelerations = start.forces.accelerationMetersPerSecondSquared.front();
+    // Equal Z gradients at corners 2 and 3. Their rates cancel despite unequal coordinate spacings.
+    velocities[2].coordinateZ = 1.e-18;
+    velocities[3].coordinateZ = -1.e-18;
+    accelerations[2].coordinateZ = -1.e-5;
+    accelerations[3].coordinateZ = 1.e-5;
+    velocities[1].coordinateX = -1.e-16;
+    accelerations[2].coordinateY = 0.01;
+    requireCoordinateLimit(start, "a cancelling shear exposed an unresolved volume turn");
+    velocities[1].coordinateX = -1.e-3;
+    accelerations[2].coordinateY = 2000.1;
+    checkFirstStroke(start, true);
+}
+
 void checkTranslationOfTurn() {
     for (std::size_t active = 0; active < axes.size(); ++active) {
         const auto axis = axes[active];
@@ -181,5 +217,7 @@ void checkPressureTurns() {
     checkEarlyRelativeTurn();
     checkPermutations();
     checkTranslationOfTurn();
+    checkDriftingOrigin();
+    checkObliqueShear();
 }
 } // namespace derivean::simulation::test::motionReference::layers

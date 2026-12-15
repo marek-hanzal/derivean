@@ -47,6 +47,12 @@ std::pair<double, double> reversalError(const MotionStage& start, const MotionSt
     return {sensitivity * (excursion / volume), std::abs(initial) / difference};
 }
 
+double projectedHalfSpacing(double normal, double coordinate) {
+    const double magnitude = std::abs(coordinate);
+    const double spacing = std::nextafter(magnitude, std::numeric_limits<double>::infinity()) - magnitude;
+    return std::abs(normal) * spacing / 12;
+}
+
 bool resolvesTurn(const MotionStage& start, const MotionStage& end, std::size_t point,
                   const std::array<world::BoundaryPlane, 4>& planes, double seconds, double turnFraction) {
     if (turnFraction == 0) {
@@ -58,50 +64,44 @@ bool resolvesTurn(const MotionStage& start, const MotionStage& end, std::size_t 
     world::CompensatedSum initialRate, finalRate;
     using world::Vector3Double;
     for (const auto axis : {&Vector3Double::coordinateX, &Vector3Double::coordinateY, &Vector3Double::coordinateZ}) {
-        // The volume gradient sums to zero. Distribute positive loads over the opposite
-        // loads so each term depends only on a relative velocity (motion-work.md).
-        double negativeSum = 0;
-        for (const auto& plane : planes) {
-            negativeSum += std::max(0., -(plane.inward.*axis));
-        }
-        for (std::size_t positive = 0; positive < 4; ++positive) {
-            const double positiveGradient = planes[positive].inward.*axis;
-            if (positiveGradient <= 0) {
-                continue;
+        // A shear can cancel between corners with very different coordinate
+        // spacings. Form the entire axis rate before testing its resolution.
+        const auto axisRate = [&](const CornerVectors& velocities) {
+            world::CompensatedSum rate;
+            for (std::size_t corner = 1; corner < 4; ++corner) {
+                const double relative = velocities[corner].*axis - velocities.front().*axis;
+                accumulate(rate, (planes[corner].inward.*axis) * relative);
             }
-            for (std::size_t negative = 0; negative < 4; ++negative) {
-                const double negativeMagnitude = -(planes[negative].inward.*axis);
-                if (negativeMagnitude <= 0) {
+            return combined(rate) / 6;
+        };
+        const double first = axisRate(initial);
+        const double last = axisRate(final);
+        if (first == 0 && last == 0) {
+            continue;
+        }
+        const auto visibleAt = [&](double fraction, double averageRate) {
+            const double time = seconds * fraction;
+            double resolution = 0;
+            for (std::size_t corner = 0; corner < 4; ++corner) {
+                const double before = initial[corner].*axis;
+                const double after = final[corner].*axis;
+                const double normal = planes[corner].inward.*axis;
+                if (normal == 0 || (before == 0 && after == 0)) {
                     continue;
                 }
-                const double first = initial[positive].*axis - initial[negative].*axis;
-                const double last = final[positive].*axis - final[negative].*axis;
-                const bool turns = first != 0 && last != 0 && (first < 0) != (last < 0);
-                const double pairFraction = turns ? first / (first - last) : 0;
-                // A pair can turn before its displacement resolves, then contribute
-                // a visible return stroke by the time the whole volume turns.
-                const auto visibleAt = [&](double fraction, double relativeAverage) {
-                    const double time = seconds * fraction;
-                    const double stroke = time * relativeAverage;
-                    const auto visible = [&](std::size_t corner, double relative) {
-                        const double origin = corners[corner].*axis;
-                        const double before = initial[corner].*axis;
-                        const double after = final[corner].*axis;
-                        // Remove the velocity shared at a relative turn at both
-                        // sample times so common drift cannot expose a hidden stroke.
-                        const double average = turns ? (pairFraction - 0.5 * fraction) * (before - after)
-                                                     : std::lerp(before, after, 0.5 * fraction);
-                        return origin + relative != origin && origin + time * average != origin;
-                    };
-                    return visible(positive, stroke) || visible(negative, -stroke);
-                };
-                if ((turns && visibleAt(pairFraction, first * 0.5)) ||
-                    visibleAt(turnFraction, std::lerp(first, last, 0.5 * turnFraction))) {
-                    const double weight = positiveGradient * (negativeMagnitude / negativeSum);
-                    accumulate(initialRate, weight * first);
-                    accumulate(finalRate, weight * last);
-                }
+                // Drift cancels in the rate but still has to be stored at every moving corner.
+                const double average = std::lerp(before, after, 0.5 * fraction);
+                const double coordinate = corners[corner].*axis + time * average;
+                resolution += projectedHalfSpacing(normal, coordinate);
             }
+            return std::abs(time * averageRate) > resolution;
+        };
+        // A small early axis turn can precede a resolvable return stroke.
+        const bool turns = first != 0 && last != 0 && (first < 0) != (last < 0);
+        if ((turns && visibleAt(first / (first - last), first * 0.5)) ||
+            visibleAt(turnFraction, std::lerp(first, last, 0.5 * turnFraction))) {
+            accumulate(initialRate, first);
+            accumulate(finalRate, last);
         }
     }
     const double before = combined(initialRate);
@@ -175,9 +175,7 @@ std::expected<double, MotionError> pressureError(const MotionStage& start, const
             if (normal == 0 || (shift == 0 && initial == 0 && final == 0)) {
                 continue;
             }
-            const double magnitude = std::abs(endpoint);
-            const double projected = normal * (std::nextafter(magnitude, infinity) - magnitude) / 12;
-            resolution += projected;
+            resolution += projectedHalfSpacing(normal, endpoint);
         }
     }
     double swept = 0;

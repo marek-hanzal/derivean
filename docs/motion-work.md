@@ -62,17 +62,12 @@ have opposite signs, linearly interpolating the rate gives the first triangular 
     E₀ = h |r₀|² / (2 |r₁ − r₀|)
     E  = h min(|r₀|, |r₁|)² / (2 |r₁ − r₀|).
 
-Take both as zero without a turn. To check if the turn is resolvable, split the predictor gradient by Cartesian component g.
-Since Σ gᵢ = 0, each positive gᵢ pairs with each negative gⱼ using weight bᵢⱼ = gᵢ |gⱼ| / Σₖ max(0, −gₖ) in m².
-The row sums are gᵢ and column sums are −gⱼ, so Σ bᵢⱼ (vᵢ − vⱼ) = Σ gᵢ vᵢ. Common drift and unloaded components vanish.
-
-Test every pair at the volume turn t = h |r₀| / |r₁ − r₀|. For relative velocity varying linearly from u to w with strictly opposite
-signs, also test the pair at its own turn τ = h u/(u − w). The relative displacement at time t in m is t [u + (w − u) t / (2h)].
-Use the same integral for each corner's displacement. For a turning pair subtract the velocity shared at τ times t at both samples.
-With corner velocities v₀ and v₁ this leaves t (τ − t/2) (v₀ − v₁) / h. An early turn can hide a later resolvable return stroke.
-Test the relative displacement at i and its negative at j. Keep the pair once if, at either time and either corner, this offset and
-the corner's displacement each change the starting coordinate when added separately in binary64. Sum bᵢⱼ u and bᵢⱼ w separately over
-retained pairs on all axes. Only opposite nonzero signs warrant retrying this conflict for a turn. Pressure work stays unchanged.
+Take both as zero without a turn. To test resolution, form each axis rate Σᵢ gᵢₖ (vᵢₖ − v₀ₖ) in m³/s at both endpoints, holding the predictor
+gradient fixed. This cancels drift and includes all contributions from shear before rounding can hide a corner. For axis rates u and w, test
+the excursion t [u + (w − u) t / (2h)] in m³ at the volume turn t = h |r₀| / |r₁ − r₀| and, if u and w have opposite signs, at t = h u/(u − w).
+At each sample, integrate each moving corner's absolute velocity by the same linear rule. Evaluate Rᵢₖ at those drifted coordinates.
+Keep the axis once if either excursion magnitude exceeds Σᵢ Rᵢₖ for that axis. Retry a conflict below R for a turn only if the sums of
+retained initial and final rates have opposite nonzero signs. This conservative resolution estimate never changes the pressure work.
 
 At the endpoint with smaller absolute rate, estimate both fractional volume excursion E/V and fractional pressure excursion (ρ c²/p) E/V.
 Here ρ is density in kg/m³ and c the [isentropic sound speed](motion-state.md#acoustic-restriction) in m/s. The latter follows from
@@ -199,6 +194,11 @@ For the [turn checks](../@simulation/test/motion-reference-layers/PressureTurns.
 - Give all vertices X velocity V and subtract 7 × 2⁻⁴² m/s at vertex 1. Accelerate that vertex by 49 or 50 m/s². At V = 2000 m/s
   `ed35b7a5` took 25 halvings for 49 and gave zero work after 24 for 50. Both now stop immediately. Replacing the decrement by
   0.001 m/s and acceleration by 2000.1 m/s² resolves on halving. Repeat on all axes with V = 0, 0.0006, 0.0007 and 2000 m/s.
+- At (0,10⁶,10⁶) m set all X speeds to 10⁻¹⁰ m/s. At vertex 0 add 10⁻²⁵ m/s and −10⁻⁵ m/s². The far corner loses the drift.
+  The limit now replaces 47 isolated halvings at `ef0874c6` (24 allowed). Subtracting the drift from all speeds resolves expansion.
+- Use (0,0,−1), (1,1,−1), (0,1,0), (1,0,1) m translated by (10⁶,10⁶,0) m at fixed density. For the −10⁻¹⁶ m/s X, +0.01 m/s² Y turn, add
+  +10⁻¹⁸ m/s and −10⁻⁵ m/s² in Z to vertex 2 and the opposite to vertex 3. Z rates cancel. The limit replaces 24 halvings at `ef0874c6`.
+  Both cases prescribe acceleration. With stored velocities and S04 forces, 1 µs passed in 20 and 14 substeps before and after the change.
 
 ### Short planetary intervals at `fb3a8044`
 
