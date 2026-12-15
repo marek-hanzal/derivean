@@ -117,14 +117,13 @@ void checkInventory(const planetRun::Snapshot& snapshot) {
                 movement.kineticEnergyJoules);
 }
 
-void checkEndpointBalance(const planetRun::Snapshot& before, const planetRun::Snapshot& after) {
-    require(after.lastInterval && after.lastInterval->endpointBalance, "missing the first interval endpoint balance");
+world::Vector3Double checkEndpointBalance(const planetRun::Snapshot& before, const planetRun::Snapshot& after,
+                                          const world::MaterialFields& motionStart) {
+    require(after.lastInterval && after.lastInterval->endpointBalance, "missing interval endpoint balance");
     const auto& balance = *after.lastInterval->endpointBalance;
     const auto& openingFields = *before.sample->matter->fields;
     const auto& closingFields = *after.sample->matter->fields;
-    checkMotionInventory(closingFields, balance.linearMomentumKilogramMetersPerSecond,
-                         balance.resolvedKineticEnergyJoules, balance.angularMomentumKilogramMetersSquaredPerSecond,
-                         &openingFields);
+    const auto label = std::format("revision {} -> {} ", openingFields.revision, closingFields.revision);
     const auto energy = [](const world::MaterialFields& fields) {
         ExactNumber total = 0;
         for (const double joules : fields.internalEnergyJoules) {
@@ -143,27 +142,26 @@ void checkEndpointBalance(const planetRun::Snapshot& before, const planetRun::Sn
     const auto openingMasses = components(openingFields);
     const auto closingMasses = components(closingFields);
     require(balance.components.size() == openingMasses.size() && openingMasses.size() == closingMasses.size(),
-            "revision 2 endpoint must retain each independently summed component");
+            label + "endpoint must retain each independently summed component");
     compare(balance.internalEnergyJoules, world::roundRationalToBinary64(energyChange),
-            "revision 2 endpoint energy in J");
+            label + "endpoint internal change J");
     for (const auto& component : balance.components) {
         const ExactNumber difference = closingMasses.at(component.component) - openingMasses.at(component.component);
         compare(component.kilograms, world::roundRationalToBinary64(difference),
-                std::format("revision 2 endpoint component {} in kg", component.component));
+                std::format("{}endpoint component {} in kg", label, component.component));
     }
     const auto& receipt = *after.lastInterval;
     const auto openingPotential = before.mechanics.potentialEnergyJoules;
     const auto closingPotential = after.mechanics.potentialEnergyJoules;
     checkRemapAllowance(openingPotential, receipt.gravitationalRemapAllowanceJoules, receipt.counts.refinedParents);
     compare(receipt.gravitationalPotentialEnergyChangeJoules, closingPotential - openingPotential,
-            "revision 2 difference of stored S05 estimates in J");
-    std::printf("S09j interval | revision 1 -> 2, repairs=%llu parents=%llu unresolved=%llu internal change=%.17g J, "
-                "S05 estimate change=%.17g J, S05 remap allowance=%.17g J\n",
-                static_cast<unsigned long long>(receipt.counts.spatialRepairs),
-                static_cast<unsigned long long>(receipt.counts.refinedParents),
-                static_cast<unsigned long long>(receipt.counts.deferredRefinements), balance.internalEnergyJoules,
-                receipt.gravitationalPotentialEnergyChangeJoules,
-                receipt.gravitationalRemapAllowanceJoules.value_or(0));
+            label + "difference of stored S05 estimates in J");
+    if (&openingFields != &motionStart) {
+        const ExactNumber physical = energy(closingFields) - energy(motionStart);
+        compare(after.motion->balance.internalEnergyChangeJoules, world::roundRationalToBinary64(physical),
+                label + "post-repair internal change J");
+    }
+    return checkEndpointMotion(openingFields, motionStart, after);
 }
 
 void checkUnrelatedColumns(const planetRun::Snapshot& snapshot, const planetRun::Snapshot& unrelated) {

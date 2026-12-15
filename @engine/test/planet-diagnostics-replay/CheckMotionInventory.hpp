@@ -3,5 +3,7 @@
 
 namespace derivean::engine::test::planetDiagnosticsReplay {
 void checkMotionInventory(const world::MaterialFields& fields, world::Vector3Double momentum, double kineticEnergy,
-                          world::Vector3Double angularMomentum, const world::MaterialFields* opening = nullptr);
+                          world::Vector3Double angularMomentum);
+world::Vector3Double checkEndpointMotion(const world::MaterialFields& opening, const world::MaterialFields& motionStart,
+                                         const planetRun::Snapshot& after);
 } // namespace derivean::engine::test::planetDiagnosticsReplay

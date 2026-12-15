@@ -71,6 +71,17 @@ void checkInvalidReports(const Snapshot& before, const Snapshot& after) {
         }
         throw std::runtime_error(std::format("accepted corrupt {}", expected));
     };
+    if (before.motion->substeps) {
+        // A shared 1 kg m/s bias is well within the global budget. Exact endpoint subtraction still detects it.
+        auto& endpoint = copy.lastInterval->endpointBalance->linearMomentumKilogramMetersPerSecond.coordinateX;
+        const double original = endpoint;
+        endpoint += 1;
+        require(endpoint != original, "momentum bias was lost to rounding");
+        rejectValue(report->balance.momentumResidualKilogramMetersPerSecond.coordinateX, endpoint, "momentum[0]");
+        endpoint = original;
+        std::puts("S10 | rejected shared 1 kg m/s momentum bias on moving interval PASS");
+        return;
+    }
     constexpr double invalid = std::numeric_limits<double>::quiet_NaN();
     auto& balance = report->balance;
     rejectValue(balance.energyAllowanceJoules, balance.energyExchangeJoules, "mechanical allowance");
@@ -137,6 +148,7 @@ void reference(const path& directory) {
     std::puts("S10 | +5 then +1, all seven publications recorded");
     std::fflush(stdout);
     checkInvalidReports(*history.front(), *history.at(1));
+    checkInvalidReports(*history.at(1), *history.at(2));
     checkPlanetRefinement(*history.front(), *history.at(1));
     checkPlanetDerivation(*history.front());
 }
