@@ -7,10 +7,10 @@
 
 namespace derivean::simulation::thermodynamics {
 // Murnaghan (1944) compression with Simon-Glatzel (1929) melting band, thermal transport,
-// radiative surface parameters, component-bound long-lived radiogenic isotopes, and mechanical
-// phase-mobility rheology parameters.
+// radiative surface parameters, component-bound long-lived radiogenic isotopes, mechanical
+// phase-mobility rheology parameters, and Byerlee (1978) brittle failure parameters.
 // See docs/credits.md#universal-multi-material-equation-of-state, #planetary-thermal-evolution-v6,
-// and #radial-differentiation-and-isostasy-v6.
+// #radial-differentiation-and-isostasy-v6, and #mantle-convection-and-crustal-tectonics-v6.
 struct MaterialEquationOfState {
     std::uint32_t component = 0;
     SimonGlatzelCurve solidus{};
@@ -35,5 +35,7 @@ struct MaterialEquationOfState {
     double solidReferenceViscosityPascalSeconds = 0.0;
     double meltPercolationThreshold = 0.0;
     double characteristicDropletDiameterMeters = 0.0;
+    double internalFrictionCoefficient = 0.0;
+    double cohesionPascals = 0.0;
 };
 } // namespace derivean::simulation::thermodynamics

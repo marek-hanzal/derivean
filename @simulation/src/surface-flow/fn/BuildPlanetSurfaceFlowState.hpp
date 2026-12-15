@@ -26,4 +26,13 @@ struct PlanetSurfaceFlowAssembly {
     std::span<const double> tidalRadialCoefficientsPerSecondSquared, std::span<const thermodynamics::ComponentLaw> laws,
     const PlanetSurfaceFlowConfiguration& configuration);
 
+// Conservatively transfers donor-cell species masses onto a receiver cell as exact matched pairs.
+void transferSurfaceFlowSpeciesMassPair(world::MaterialFields& workingFields,
+                                        const world::MaterialFields& initialFields, std::uint32_t donorCell,
+                                        std::uint32_t receiverCell, double donorFraction) noexcept;
+
+// Verifies global per-species mass conservation across planet surface flow within relativeTolerance.
+[[nodiscard]] std::expected<void, std::string> verifySurfaceFlowSpeciesConservation(
+    const world::MaterialFields& initialFields, const world::MaterialFields& workingFields, double relativeTolerance);
+
 } // namespace derivean::simulation::surfaceFlow

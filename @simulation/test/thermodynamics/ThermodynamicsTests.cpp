@@ -195,27 +195,29 @@ void checkRejectionsAndTiming(int& failures) {
     requireSimulationCondition(failures, !negativePressure && negativePressure.error().failure == invalidInput,
                                "Reject negative pressure");
 
+    auto invalidByerlee = forsteriteEquationOfState;
+    invalidByerlee.internalFrictionCoefficient = -0.1;
+    const bool rejectedFriction = !isValidMaterialEquationOfState(invalidByerlee);
+    invalidByerlee = forsteriteEquationOfState;
+    invalidByerlee.cohesionPascals = -1.0e6;
+    requireSimulationCondition(failures,
+                               isValidMaterialEquationOfState(forsteriteEquationOfState) &&
+                                   isValidMaterialEquationOfState(ironEquationOfState) && rejectedFriction &&
+                                   !isValidMaterialEquationOfState(invalidByerlee),
+                               "Validate Byerlee friction/cohesion parameters and reject negative values");
     constexpr std::size_t volumeCount = 3200;
-
-    struct Sample {
-        double volumeCubicMeters;
-        double internalEnergyJoules;
-    };
-
-    std::vector<Sample> samples;
+    std::vector<std::pair<double, double>> samples;
     samples.reserve(volumeCount);
     for (std::size_t index = 0; index < volumeCount; ++index) {
         const double fraction = static_cast<double>(index) / static_cast<double>(volumeCount - 1);
-        const double pressurePascals = fraction * 300.0e9;
-        const double temperatureKelvin = 300.0 + fraction * 5000.0;
-        const auto state = evaluateAtPressureAndTemperature(mixture, laws, pressurePascals, temperatureKelvin).value();
-        samples.push_back({state.volumeCubicMeters, state.internalEnergyJoules});
+        const auto state =
+            evaluateAtPressureAndTemperature(mixture, laws, fraction * 300.0e9, 300.0 + fraction * 5000.0).value();
+        samples.emplace_back(state.volumeCubicMeters, state.internalEnergyJoules);
     }
     const auto started = std::chrono::steady_clock::now();
     double pressureChecksum = 0.0;
-    for (const auto& sample : samples) {
-        const auto state =
-            recoverFromVolumeAndEnergy(mixture, laws, sample.volumeCubicMeters, sample.internalEnergyJoules);
+    for (const auto& [volumeCubicMeters, internalEnergyJoules] : samples) {
+        const auto state = recoverFromVolumeAndEnergy(mixture, laws, volumeCubicMeters, internalEnergyJoules);
         if (!state) {
             requireSimulationCondition(failures, false, state.error().reason.c_str());
             return;

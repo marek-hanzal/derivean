@@ -16,7 +16,6 @@
 #include <atomic>
 #include <cmath>
 #include <format>
-#include <map>
 #include <mutex>
 #include <optional>
 #include <utility>
@@ -24,28 +23,6 @@
 
 namespace derivean::simulation::surfaceFlow {
 namespace {
-
-void transferSpeciesMassPair(world::MaterialFields& workingFields, const world::MaterialFields& initialFields,
-                             std::uint32_t donorCell, std::uint32_t receiverCell, double donorFraction) noexcept {
-    const std::size_t donorBegin = initialFields.componentOffsets[donorCell];
-    const std::size_t donorEnd = initialFields.componentOffsets[donorCell + 1U];
-    const std::size_t receiverBegin = workingFields.componentOffsets[receiverCell];
-    const std::size_t receiverEnd = workingFields.componentOffsets[receiverCell + 1U];
-    for (std::size_t donorSlot = donorBegin; donorSlot < donorEnd; ++donorSlot) {
-        const auto& sourceEntry = initialFields.components[donorSlot];
-        const double deltaMass = donorFraction * sourceEntry.kilograms;
-        if (!(deltaMass > 0.0)) {
-            continue;
-        }
-        workingFields.components[donorSlot].kilograms -= deltaMass;
-        for (std::size_t receiverSlot = receiverBegin; receiverSlot < receiverEnd; ++receiverSlot) {
-            if (workingFields.components[receiverSlot].component == sourceEntry.component) {
-                workingFields.components[receiverSlot].kilograms += deltaMass;
-                break;
-            }
-        }
-    }
-}
 
 [[nodiscard]] std::expected<void, std::string> recoverSurfaceShellStates(
     const world::MaterialFields& workingFields, std::span<const thermodynamics::ComponentLaw> laws,
@@ -158,36 +135,63 @@ std::expected<PlanetSurfaceFlowResult, std::string> evolvePlanetSurfaceFlow(
 
     world::MaterialFields workingFields = fields;
     std::vector<double> nextSurfaceVolumes(columnCount, 0.0);
+    std::vector<double> columnOutflowVolumes(columnCount, 0.0);
+    world::CompensatedSum surfaceVolumeSum{};
     for (std::uint32_t column = 0U; column < columnCount; ++column) {
-        nextSurfaceVolumes[column] = fields.volumeCubicMeters[world::surfaceCellIndex(column, fields.radialLayerCount)];
+        const double cellVolume = fields.volumeCubicMeters[world::surfaceCellIndex(column, fields.radialLayerCount)];
+        nextSurfaceVolumes[column] = cellVolume;
+        world::accumulate(surfaceVolumeSum, cellVolume);
+    }
+    const double minimumBedrockVolume =
+        columnCount > 0U ? (0.35 * world::combined(surfaceVolumeSum) / static_cast<double>(columnCount)) : 0.0;
+    for (std::size_t edgeIndex = 0U; edgeIndex < assembly->graph.edges.size(); ++edgeIndex) {
+        if (const double flux = stepSummary->edgeVolumeFluxesCubicMeters[edgeIndex]; flux != 0.0) {
+            const auto& edge = assembly->graph.edges[edgeIndex];
+            columnOutflowVolumes[flux > 0.0 ? edge.firstCellIndex : edge.secondCellIndex] += std::abs(flux);
+        }
+    }
+    const double maximumTransferFraction = std::clamp(configuration.maximumCellTransferFraction, 0.05, 0.90);
+    std::vector<double> donorScaleByColumn(columnCount, 1.0);
+    for (std::uint32_t column = 0U; column < columnCount; ++column) {
+        const double availableAboveFloor = std::max(0.0, nextSurfaceVolumes[column] - minimumBedrockVolume);
+        const double allowedOutflow =
+            std::min(maximumTransferFraction * nextSurfaceVolumes[column], availableAboveFloor);
+        if (columnOutflowVolumes[column] > allowedOutflow && columnOutflowVolumes[column] > 0.0) {
+            donorScaleByColumn[column] = allowedOutflow / columnOutflowVolumes[column];
+        }
     }
 
+    world::CompensatedSum realizedViscousHeatingSum{};
     for (std::size_t edgeIndex = 0U; edgeIndex < assembly->graph.edges.size(); ++edgeIndex) {
         const auto& edge = assembly->graph.edges[edgeIndex];
         const std::uint32_t firstCell = world::surfaceCellIndex(edge.firstCellIndex, fields.radialLayerCount);
         const std::uint32_t secondCell = world::surfaceCellIndex(edge.secondCellIndex, fields.radialLayerCount);
         const double volumeFlux = stepSummary->edgeVolumeFluxesCubicMeters[edgeIndex];
+        double edgeScale = 1.0;
         if (volumeFlux != 0.0) {
             const std::uint32_t donorColumn = volumeFlux > 0.0 ? edge.firstCellIndex : edge.secondCellIndex;
             const std::uint32_t receiverColumn = volumeFlux > 0.0 ? edge.secondCellIndex : edge.firstCellIndex;
             const std::uint32_t donorCell = volumeFlux > 0.0 ? firstCell : secondCell;
             const std::uint32_t receiverCell = volumeFlux > 0.0 ? secondCell : firstCell;
-            const double movedVolume = std::abs(volumeFlux);
+            edgeScale = donorScaleByColumn[donorColumn];
+            const double movedVolume = edgeScale * std::abs(volumeFlux);
             const double donorFraction = movedVolume / fields.volumeCubicMeters[donorCell];
 
-            transferSpeciesMassPair(workingFields, fields, donorCell, receiverCell, donorFraction);
+            transferSurfaceFlowSpeciesMassPair(workingFields, fields, donorCell, receiverCell, donorFraction);
             const double movedEnergy = donorFraction * fields.internalEnergyJoules[donorCell];
             workingFields.internalEnergyJoules[donorCell] -= movedEnergy;
             workingFields.internalEnergyJoules[receiverCell] += movedEnergy;
             nextSurfaceVolumes[donorColumn] -= movedVolume;
             nextSurfaceVolumes[receiverColumn] += movedVolume;
         }
-        const double viscousHeat = stepSummary->edgeViscousHeatingJoules[edgeIndex];
+        const double viscousHeat = edgeScale * stepSummary->edgeViscousHeatingJoules[edgeIndex];
         if (viscousHeat > 0.0) {
             workingFields.internalEnergyJoules[firstCell] += 0.5 * viscousHeat;
             workingFields.internalEnergyJoules[secondCell] += 0.5 * viscousHeat;
+            world::accumulate(realizedViscousHeatingSum, viscousHeat);
         }
     }
+    stepSummary->ledger.viscousDissipationEnergyJoules = world::combined(realizedViscousHeatingSum);
 
     for (std::uint32_t column = 0U; column < columnCount; ++column) {
         const std::uint32_t surfaceCell = world::surfaceCellIndex(column, fields.radialLayerCount);
@@ -212,21 +216,10 @@ std::expected<PlanetSurfaceFlowResult, std::string> evolvePlanetSurfaceFlow(
         return std::unexpected(std::move(recovered.error()));
     }
 
-    std::map<std::uint32_t, world::CompensatedSum> speciesBefore;
-    std::map<std::uint32_t, world::CompensatedSum> speciesAfter;
-    for (std::size_t index = 0U; index < fields.components.size(); ++index) {
-        world::accumulate(speciesBefore[fields.components[index].component], fields.components[index].kilograms);
-        world::accumulate(speciesAfter[workingFields.components[index].component],
-                          workingFields.components[index].kilograms);
-    }
-    for (const auto& [componentKey, sumBefore] : speciesBefore) {
-        const double beforeMass = world::combined(sumBefore);
-        const double afterMass = world::combined(speciesAfter[componentKey]);
-        const double error = std::abs(afterMass - beforeMass) / std::max({std::abs(beforeMass), 1.0});
-        if (!std::isfinite(error) || error > configuration.speciesMassConservationRelativeTolerance) {
-            return std::unexpected(
-                std::format("Planet surface flow violated mass conservation for species {}", componentKey));
-        }
+    if (auto conserved = verifySurfaceFlowSpeciesConservation(fields, workingFields,
+                                                              configuration.speciesMassConservationRelativeTolerance);
+        !conserved) {
+        return std::unexpected(std::move(conserved.error()));
     }
 
     return PlanetSurfaceFlowResult{

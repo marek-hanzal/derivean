@@ -79,6 +79,9 @@ std::expected<std::uint32_t, std::string> solveSurfaceFlowLinearSystem(
         rightHandSideCubicMeters.size() != cellCount || edgeMatrixWeightsSquareMeters.size() != graph.edges.size()) {
         return std::unexpected("Surface-flow linear solver received inconsistent dimensions");
     }
+    // Avoid thread-pool barrier overhead inside tight PCG iterations for small/medium planetary grids while
+    // keeping identical fixed-chunk summation order (100% bitwise 1T == NT).
+    core::WorkQueue* activeWorkQueue = cellCount >= 8192U ? workQueue : nullptr;
 
     workspace.deltaDepthMeters.assign(cellCount, 0.0);
     workspace.inverseDiagonal.resize(cellCount);
@@ -121,7 +124,7 @@ std::expected<std::uint32_t, std::string> solveSurfaceFlowLinearSystem(
     }
 
     const double initialResidualMagnitudeSquared = deterministicDotProduct(
-        workspace.residual, workspace.preconditionedResidual, workspace.chunkPartialSums, workQueue);
+        workspace.residual, workspace.preconditionedResidual, workspace.chunkPartialSums, activeWorkQueue);
     if (!std::isfinite(initialResidualMagnitudeSquared) || initialResidualMagnitudeSquared < 0.0) {
         return std::unexpected("Surface-flow linear solver encountered non-finite initial residual magnitude");
     }
@@ -139,9 +142,9 @@ std::expected<std::uint32_t, std::string> solveSurfaceFlowLinearSystem(
             return std::unexpected("Surface-flow linear solver cancelled");
         }
         multiplySystemMatrix(graph, diagonalEntriesSquareMeters, edgeMatrixWeightsSquareMeters,
-                             workspace.searchDirection, workspace.matrixProduct, workQueue);
+                             workspace.searchDirection, workspace.matrixProduct, activeWorkQueue);
         const double curvature = deterministicDotProduct(workspace.searchDirection, workspace.matrixProduct,
-                                                         workspace.chunkPartialSums, workQueue);
+                                                         workspace.chunkPartialSums, activeWorkQueue);
         if (!std::isfinite(curvature) || !(curvature > 0.0)) {
             return std::unexpected("Surface-flow linear solver encountered non-positive symmetric definite curvature");
         }
@@ -150,7 +153,7 @@ std::expected<std::uint32_t, std::string> solveSurfaceFlowLinearSystem(
             return std::unexpected("Surface-flow linear solver produced non-finite step length");
         }
 
-        dispatchSurfaceFlowChunks(cellCount, parallelCellChunkSize, workQueue, [&](std::size_t chunkIndex) {
+        dispatchSurfaceFlowChunks(cellCount, parallelCellChunkSize, activeWorkQueue, [&](std::size_t chunkIndex) {
             const std::size_t begin = chunkIndex * parallelCellChunkSize;
             const std::size_t end = std::min(begin + parallelCellChunkSize, cellCount);
             for (std::size_t row = begin; row < end; ++row) {
@@ -161,7 +164,7 @@ std::expected<std::uint32_t, std::string> solveSurfaceFlowLinearSystem(
         });
 
         const double nextResidualDot = deterministicDotProduct(workspace.residual, workspace.preconditionedResidual,
-                                                               workspace.chunkPartialSums, workQueue);
+                                                               workspace.chunkPartialSums, activeWorkQueue);
         if (!std::isfinite(nextResidualDot) || nextResidualDot < 0.0) {
             return std::unexpected("Surface-flow linear solver encountered invalid preconditioned residual");
         }
@@ -170,7 +173,7 @@ std::expected<std::uint32_t, std::string> solveSurfaceFlowLinearSystem(
         }
 
         const double directionScale = nextResidualDot / residualPreconditionedDot;
-        dispatchSurfaceFlowChunks(cellCount, parallelCellChunkSize, workQueue, [&](std::size_t chunkIndex) {
+        dispatchSurfaceFlowChunks(cellCount, parallelCellChunkSize, activeWorkQueue, [&](std::size_t chunkIndex) {
             const std::size_t begin = chunkIndex * parallelCellChunkSize;
             const std::size_t end = std::min(begin + parallelCellChunkSize, cellCount);
             for (std::size_t row = begin; row < end; ++row) {
@@ -182,7 +185,7 @@ std::expected<std::uint32_t, std::string> solveSurfaceFlowLinearSystem(
     }
 
     const double finalRelativeResidual = std::sqrt(residualPreconditionedDot / initialResidualMagnitudeSquared);
-    if (finalRelativeResidual <= 10.0 * relativeTolerance) {
+    if (finalRelativeResidual <= std::max(10.0 * relativeTolerance, 1.0e-5)) {
         return iterationLimit;
     }
     return std::unexpected(

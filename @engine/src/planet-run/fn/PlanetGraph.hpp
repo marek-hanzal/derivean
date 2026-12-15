@@ -3,6 +3,9 @@
 #include "calculation-quantities/fn/PlanetaryGraph.hpp"
 #include "calculation-quantities/schema/CalculationContext.hpp"
 #include "calculation-quantities/schema/CalculationDecision.hpp"
+#include "crustal-tectonics/fn/EvolveConvectionAndTectonics.hpp"
+#include "crustal-tectonics/schema/TectonicSurfaceState.hpp"
+#include "crustal-tectonics/schema/TectonicsLedger.hpp"
 #include "gravity/fn/Gravity.hpp"
 #include "radial-mechanics/fn/EvolveRadialMechanics.hpp"
 #include "radial-mechanics/schema/RadialMechanicsLedger.hpp"
@@ -50,6 +53,21 @@ using ComputedRadialLedger = simulation::graph::Field<"computedRadialLedger", si
                                                       simulation::graph::Scope::interval>;
 using RadialMechanicsDecision =
     simulation::graph::Field<"radialMechanicsDecision", simulation::graph::Quantity::decision,
+                             simulation::graph::Scope::interval>;
+
+using ConvectionFields = simulation::graph::Field<"convectionFields", simulation::graph::Quantity::materialFields,
+                                                  simulation::graph::Scope::region>;
+using ConvectionMaterial =
+    simulation::graph::Field<"convectionMaterial", simulation::graph::Quantity::thermodynamicStates,
+                             simulation::graph::Scope::region>;
+using ComputedTectonicsLedger =
+    simulation::graph::Field<"computedTectonicsLedger", simulation::graph::Quantity::tectonicsLedger,
+                             simulation::graph::Scope::interval>;
+using ComputedTectonicSurfaceState =
+    simulation::graph::Field<"computedTectonicSurfaceState", simulation::graph::Quantity::tectonicSurfaceState,
+                             simulation::graph::Scope::region>;
+using ConvectionTectonicsDecision =
+    simulation::graph::Field<"convectionTectonicsDecision", simulation::graph::Quantity::decision,
                              simulation::graph::Scope::interval>;
 
 using EvolvedFields = simulation::graph::Field<"evolvedFields", simulation::graph::Quantity::materialFields,
@@ -132,11 +150,39 @@ evolvePlanetRadialMechanics(const ThermalFields& fields, const ThermalMaterial& 
         });
 }
 
+[[nodiscard]] inline std::tuple<ConvectionFields, ConvectionMaterial, ComputedTectonicsLedger,
+                                ComputedTectonicSurfaceState, ConvectionTectonicsDecision>
+evolvePlanetConvectionAndTectonics(const RadialFields& fields, const RadialMaterial& radialMaterial,
+                                   const StepContext& context, const StepCancellation& cancellation) {
+    if (cancellation.value.stop_requested()) {
+        return {{}, {}, {}, {}, {rejectPlanetStep("Planet calculation cancelled")}};
+    }
+    if (!fields.value || !radialMaterial.value) {
+        return {{}, {}, {}, {}, {rejectPlanetStep("Missing radial material fields or thermodynamic states")}};
+    }
+    auto evolved = simulation::crustalTectonics::evolveConvectionAndTectonics(
+        *fields.value, *radialMaterial.value, context.value.physicalInterval, cancellation.value,
+        context.value.workQueue);
+    if (!evolved) {
+        return {{}, {}, {}, {}, {rejectPlanetStep(std::move(evolved.error()))}};
+    }
+    evolved->surfaceState.revision = fields.value->revision + 1U;
+    return {
+        {std::make_shared<const world::MaterialFields>(std::move(evolved->fields))},
+        {std::make_shared<const std::vector<simulation::thermodynamics::ThermodynamicState>>(
+            std::move(evolved->states))},
+        {std::make_shared<const simulation::crustalTectonics::TectonicsLedger>(evolved->ledger)},
+        {std::make_shared<const simulation::crustalTectonics::TectonicSurfaceState>(std::move(evolved->surfaceState))},
+        {{simulation::graph::CalculationAction::accept}},
+    };
+}
+
 [[nodiscard]] inline std::tuple<EvolvedFields, RecoveredMaterial, ComputedSurfaceFlowLedger, SurfaceFlowDecision>
-evolvePlanetSurfaceFlow(const RadialFields& fields, const RadialMaterial& radialMaterial, const StepContext& context,
-                        const StepCancellation& cancellation) {
+evolvePlanetSurfaceFlow(const ConvectionFields& fields, const ConvectionMaterial& convectionMaterial,
+                        const StepContext& context, const StepCancellation& cancellation) {
     return runPlanetEvolutionStage<EvolvedFields, RecoveredMaterial, ComputedSurfaceFlowLedger, SurfaceFlowDecision>(
-        fields, radialMaterial, context, cancellation, "Missing radial material fields or thermodynamic states", true,
+        fields, convectionMaterial, context, cancellation, "Missing convection material fields or thermodynamic states",
+        true,
         [](const auto& stateFields, const auto& states, const auto& interval, std::stop_token token,
            core::WorkQueue* queue) {
             return simulation::surfaceFlow::evolvePlanetSurfaceFlow(stateFields, states, interval, token, queue);
@@ -177,6 +223,7 @@ using PlanetGraph = simulation::graph::Graph<
     simulation::graph::Source<StepContext>, simulation::graph::Source<StepCancellation>,
     simulation::graph::Node<"evolvePlanetThermalState", "planet", evolvePlanetThermalState>,
     simulation::graph::Node<"evolvePlanetRadialMechanics", "planet", evolvePlanetRadialMechanics>,
+    simulation::graph::Node<"evolvePlanetConvectionAndTectonics", "planet", evolvePlanetConvectionAndTectonics>,
     simulation::graph::Node<"evolvePlanetSurfaceFlow", "planet", evolvePlanetSurfaceFlow>,
     simulation::graph::Node<"assemblePlanetGravity", "planet", assemblePlanetGravity>,
     simulation::graph::Node<"integratePlanetGravity", "planet", integratePlanetGravity>>;

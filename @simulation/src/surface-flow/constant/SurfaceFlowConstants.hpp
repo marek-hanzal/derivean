@@ -34,7 +34,7 @@ inline constexpr double defaultSolidBedThermalSkinMeters = defaultSurfaceThermal
 inline constexpr double defaultSpaceSinkTemperatureKelvin = 2.72548;
 
 inline constexpr double defaultConjugateGradientRelativeTolerance = 1.0e-12;
-inline constexpr std::uint32_t defaultMaximumConjugateGradientIterations = 512U;
+inline constexpr std::uint32_t defaultMaximumConjugateGradientIterations = 1024U;
 inline constexpr double defaultVolumeConservationRelativeTolerance = 1.0e-12;
 inline constexpr double defaultSpeciesMassConservationRelativeTolerance = 1.0e-13;
 inline constexpr double defaultPlanetEnergyBalanceRelativeTolerance = 1.0e-10;

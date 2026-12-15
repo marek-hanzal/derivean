@@ -1,0 +1,34 @@
+#pragma once
+
+#include "mantle-convection/schema/ConvectionFace.hpp"
+
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+namespace derivean::simulation::mantleConvection {
+
+struct ConvectionNetwork {
+    std::size_t cellCount = 0U;
+    double characteristicLengthMeters = 0.0;
+    std::vector<ConvectionFace> faces;
+
+    // Canonical compressed sparse row adjacency (ascending neighbor index per row) for SPD pressure projection.
+    std::vector<std::size_t> rowOffsets;
+    std::vector<std::uint32_t> neighborCells;
+    std::vector<double> neighborConductances;
+    std::vector<double> diagonalEntries;
+    std::vector<double> rightHandSideKilogramsPerSecond;
+
+    std::vector<double> cellGravityMetersPerSecondSquared;
+    std::vector<double> cellRadialBuoyancyNewtonsPerCubicMeter;
+    std::vector<double> cellCreepingViscositiesPascalSeconds;
+    std::vector<double> shellMeanDensitiesKilogramsPerCubicMeter;
+    std::vector<double> shellMeanTemperaturesKelvin;
+
+    // O(1) lookup tables for upper-mantle (layer K-2) flow feeding basal lithospheric traction.
+    std::vector<std::uint32_t> upperMantleLateralFaceByVoronoiEdge;
+    std::vector<std::uint32_t> upperMantleBottomRadialFaceByColumn;
+};
+
+} // namespace derivean::simulation::mantleConvection

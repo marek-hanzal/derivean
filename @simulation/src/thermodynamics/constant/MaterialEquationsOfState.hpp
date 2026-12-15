@@ -21,6 +21,10 @@ namespace derivean::simulation::thermodynamics {
 //   solid mantle creep reference (~1e21 Pa*s): Turcotte & Schubert (2014).
 // - Rheological solid-liquid transition melt fraction (~0.40): Costa et al. (2009), Rubie et al. (2003).
 // - Characteristic dispersed droplet length scale (~0.01 m): Stevenson (1990), Rubie et al. (2003).
+// Brittle failure parameters are documented in docs/credits.md#mantle-convection-and-crustal-tectonics-v6:
+// - Rock internal friction coefficient (0.60) and intact-to-fractured cohesion (20 MPa): Byerlee (1978),
+//   Anderson (1905), Turcotte & Schubert (2014).
+// - Metallic iron-alloy reference friction (0.30) and cohesion (50 MPa).
 inline constexpr MaterialEquationOfState ironEquationOfState{
     .component = ironComponent,
     .solidus = {.referenceTemperatureKelvin = 1811.0, .pressureScalePascals = 25.0e9, .exponent = 0.42},
@@ -45,6 +49,8 @@ inline constexpr MaterialEquationOfState ironEquationOfState{
     .solidReferenceViscosityPascalSeconds = 1.0e18,
     .meltPercolationThreshold = 0.40,
     .characteristicDropletDiameterMeters = 0.01,
+    .internalFrictionCoefficient = 0.30,
+    .cohesionPascals = 50.0e6,
 };
 
 inline constexpr MaterialEquationOfState forsteriteEquationOfState{
@@ -85,6 +91,8 @@ inline constexpr MaterialEquationOfState forsteriteEquationOfState{
     .solidReferenceViscosityPascalSeconds = 1.0e21,
     .meltPercolationThreshold = 0.40,
     .characteristicDropletDiameterMeters = 0.01,
+    .internalFrictionCoefficient = 0.60,
+    .cohesionPascals = 20.0e6,
 };
 
 inline constexpr std::array defaultMaterialEquationsOfState{ironEquationOfState, forsteriteEquationOfState};

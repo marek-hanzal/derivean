@@ -43,9 +43,10 @@ std::expected<void, std::string> PlanetBindings::validatePlanetStep(const world:
     if (!beforeMatter || !beforeMatter->fields || !afterMatter || !afterMatter->fields) {
         return std::unexpected("Planet step lost its material inventory");
     }
-    if (!material || !mechanics || !mechanics->field || !thermalLedger || !radialLedger || !surfaceFlowLedger) {
+    if (!material || !mechanics || !mechanics->field || !thermalLedger || !radialLedger || !tectonicsLedger ||
+        !tectonicSurface || !surfaceFlowLedger) {
         return std::unexpected(
-            "Planet step did not populate thermal, radial, surface-flow, thermodynamic, and gravitational state");
+            "Planet step did not populate thermal, radial, tectonics, surface-flow, thermodynamic, and gravity state");
     }
     const auto& beforeFields = *beforeMatter->fields;
     const auto& afterFields = *afterMatter->fields;
@@ -92,7 +93,8 @@ std::expected<void, std::string> PlanetBindings::validatePlanetStep(const world:
     }
 
     // Coupled internal energy conservation:
-    // Delta U == (Q_solar + Q_radiogenic - Q_emitted) + (Q_settling + W_pressure_volume) + Q_surface_viscous.
+    // Delta U == (Q_solar + Q_radiogenic - Q_emitted) + (Q_settling + W_pressure_volume) +
+    //            (Q_convection_viscous + W_tectonics_pressure_volume) + Q_surface_viscous.
     world::CompensatedSum actualNetChangeSum{};
     world::CompensatedSum energyMagnitudeSum{};
     for (std::size_t cellIndex = 0U; cellIndex < cellCountValue; ++cellIndex) {
@@ -109,13 +111,16 @@ std::expected<void, std::string> PlanetBindings::validatePlanetStep(const world:
                                    thermalLedger->radiatedEnergyOutputJoules;
     const double radialExpected =
         radialLedger->gravitationalSettlingHeatingJoules + radialLedger->pressureVolumeWorkJoules;
+    const double tectonicsExpected =
+        tectonicsLedger->viscousDissipationEnergyJoules + tectonicsLedger->pressureVolumeWorkJoules;
     const double surfaceFlowExpected = surfaceFlowLedger->viscousDissipationEnergyJoules;
-    const double expectedNetChange = thermalExpected + radialExpected + surfaceFlowExpected;
-    const double fluxMagnitude = std::abs(thermalLedger->solarEnergyInputJoules) +
-                                 std::abs(thermalLedger->radiogenicEnergyInputJoules) +
-                                 std::abs(thermalLedger->radiatedEnergyOutputJoules) +
-                                 std::abs(radialLedger->gravitationalSettlingHeatingJoules) +
-                                 std::abs(radialLedger->pressureVolumeWorkJoules) + std::abs(surfaceFlowExpected);
+    const double expectedNetChange = thermalExpected + radialExpected + tectonicsExpected + surfaceFlowExpected;
+    const double fluxMagnitude =
+        std::abs(thermalLedger->solarEnergyInputJoules) + std::abs(thermalLedger->radiogenicEnergyInputJoules) +
+        std::abs(thermalLedger->radiatedEnergyOutputJoules) +
+        std::abs(radialLedger->gravitationalSettlingHeatingJoules) + std::abs(radialLedger->pressureVolumeWorkJoules) +
+        std::abs(tectonicsLedger->viscousDissipationEnergyJoules) +
+        std::abs(tectonicsLedger->pressureVolumeWorkJoules) + std::abs(surfaceFlowExpected);
     const double energyScale = std::max({std::abs(actualNetChange), std::abs(expectedNetChange), fluxMagnitude, 1.0});
     const double storageRoundingBound =
         64.0 * std::numeric_limits<double>::epsilon() * world::combined(energyMagnitudeSum);
@@ -124,7 +129,8 @@ std::expected<void, std::string> PlanetBindings::validatePlanetStep(const world:
     const double discrepancy = std::abs(actualNetChange - expectedNetChange);
     if (!std::isfinite(discrepancy) || discrepancy > tolerance ||
         std::abs(thermalLedger->balanceResidualJoules) > tolerance ||
-        std::abs(radialLedger->balanceResidualJoules) > tolerance) {
+        std::abs(radialLedger->balanceResidualJoules) > tolerance ||
+        std::abs(tectonicsLedger->balanceResidualJoules) > tolerance) {
         return std::unexpected(
             std::format("Planet step failed coupled energy balance check (residual {:.3e} J > tolerance {:.3e} J)",
                         discrepancy, tolerance));

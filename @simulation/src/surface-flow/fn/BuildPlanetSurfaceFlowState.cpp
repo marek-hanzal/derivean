@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <map>
 
 namespace derivean::simulation::surfaceFlow {
 namespace {
@@ -149,6 +150,52 @@ std::expected<PlanetSurfaceFlowAssembly, std::string> buildPlanetSurfaceFlowAsse
     }
     assembly.state.edgeUnitDischargesSquareMetersPerSecond.assign(assembly.graph.edges.size(), 0.0);
     return assembly;
+}
+
+void transferSurfaceFlowSpeciesMassPair(world::MaterialFields& workingFields,
+                                        const world::MaterialFields& initialFields, std::uint32_t donorCell,
+                                        std::uint32_t receiverCell, double donorFraction) noexcept {
+    const std::size_t donorBegin = initialFields.componentOffsets[donorCell];
+    const std::size_t donorEnd = initialFields.componentOffsets[donorCell + 1U];
+    const std::size_t receiverBegin = workingFields.componentOffsets[receiverCell];
+    const std::size_t receiverEnd = workingFields.componentOffsets[receiverCell + 1U];
+    for (std::size_t donorSlot = donorBegin; donorSlot < donorEnd; ++donorSlot) {
+        const auto& sourceEntry = initialFields.components[donorSlot];
+        const double deltaMass = donorFraction * sourceEntry.kilograms;
+        if (!(deltaMass > 0.0)) {
+            continue;
+        }
+        for (std::size_t receiverSlot = receiverBegin; receiverSlot < receiverEnd; ++receiverSlot) {
+            if (workingFields.components[receiverSlot].component == sourceEntry.component) {
+                workingFields.components[donorSlot].kilograms -= deltaMass;
+                workingFields.components[receiverSlot].kilograms += deltaMass;
+                break;
+            }
+        }
+    }
+}
+
+std::expected<void, std::string> verifySurfaceFlowSpeciesConservation(const world::MaterialFields& initialFields,
+                                                                      const world::MaterialFields& workingFields,
+                                                                      double relativeTolerance) {
+    std::map<std::uint32_t, world::CompensatedSum> speciesBefore;
+    std::map<std::uint32_t, world::CompensatedSum> speciesAfter;
+    for (std::size_t index = 0U; index < initialFields.components.size(); ++index) {
+        world::accumulate(speciesBefore[initialFields.components[index].component],
+                          initialFields.components[index].kilograms);
+        world::accumulate(speciesAfter[workingFields.components[index].component],
+                          workingFields.components[index].kilograms);
+    }
+    for (const auto& [componentKey, sumBefore] : speciesBefore) {
+        const double beforeMass = world::combined(sumBefore);
+        const double afterMass = world::combined(speciesAfter[componentKey]);
+        const double error = std::abs(afterMass - beforeMass) / std::max({std::abs(beforeMass), 1.0});
+        if (!std::isfinite(error) || error > relativeTolerance) {
+            return std::unexpected(
+                std::format("Planet surface flow violated mass conservation for species {}", componentKey));
+        }
+    }
+    return {};
 }
 
 } // namespace derivean::simulation::surfaceFlow

@@ -56,7 +56,7 @@ PlanetModel::Result publishStep(const Snapshot& base, PlanetSampleStore::View sa
     }
     const auto reference = sample->matter->reference;
     return describe({base.runIdentity, std::move(sample), *bindings.material, std::move(mechanics), reference,
-                     base.version, base.initialPointCount},
+                     base.version, base.initialPointCount, bindings.tectonicSurface},
                     &base, counts);
 }
 

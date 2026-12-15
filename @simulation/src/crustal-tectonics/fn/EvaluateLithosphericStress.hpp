@@ -1,0 +1,39 @@
+#pragma once
+
+#include "crustal-tectonics/fn/ClassifyAndersonFault.hpp"
+#include "crustal-tectonics/schema/CrustalTectonicsConfiguration.hpp"
+#include "crustal-tectonics/schema/TectonicColumnDiagnostics.hpp"
+#include "matter/schema/MaterialFields.hpp"
+#include "thermodynamics/schema/ComponentLaw.hpp"
+#include "thermodynamics/schema/ThermodynamicState.hpp"
+
+#include <cstdint>
+#include <expected>
+#include <span>
+#include <string>
+#include <vector>
+
+namespace derivean::simulation::crustalTectonics {
+
+struct LithosphericStressField {
+    std::vector<TectonicColumnDiagnostics> columns;
+    std::vector<double> unconstrainedViscousStressPascals;
+    std::vector<double> surfaceFluidMobilityFactors;
+    std::vector<double> surfaceCohesionPascals;
+    std::uint32_t activeFaultColumnCount = 0U;
+    std::uint32_t activeThrustFaultColumnCount = 0U;
+    std::uint32_t activeNormalFaultColumnCount = 0U;
+    std::uint32_t activeStrikeSlipFaultColumnCount = 0U;
+};
+
+// Reconstructs upper-mantle (layer K-2) tangent velocities via Perot (2000) Voronoi duality, computes the
+// discrete 2D lithospheric strain-rate tensor, deviatoric stress, Byerlee yield stress, and Anderson faults.
+[[nodiscard]] std::expected<LithosphericStressField, std::string> evaluateLithosphericStress(
+    const world::MaterialFields& fields, std::span<const thermodynamics::ThermodynamicState> states,
+    std::span<const thermodynamics::ComponentLaw> laws,
+    std::span<const double> upperMantleEdgeVelocitiesMetersPerSecond,
+    std::span<const double> cellCreepingViscositiesPascalSeconds,
+    std::span<const double> columnConvectiveHeatFluxWattsPerSquareMeter,
+    const CrustalTectonicsConfiguration& configuration);
+
+} // namespace derivean::simulation::crustalTectonics

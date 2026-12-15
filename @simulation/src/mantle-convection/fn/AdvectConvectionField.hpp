@@ -1,0 +1,31 @@
+#pragma once
+
+#include "mantle-convection/schema/ConvectionNetwork.hpp"
+#include "mantle-convection/schema/MantleConvectionConfiguration.hpp"
+#include "matter/schema/MaterialFields.hpp"
+
+#include <cstdint>
+#include <expected>
+#include <stop_token>
+#include <string>
+#include <vector>
+
+namespace derivean::simulation::mantleConvection {
+
+struct ConvectionAdvectionSummary {
+    double viscousDissipationEnergyJoules = 0.0;
+    double advectionEnergyResidualJoules = 0.0;
+    double convectiveHeatTransportWatts = 0.0;
+    std::vector<double> columnConvectiveHeatFluxWattsPerSquareMeter;
+    std::uint32_t substepCount = 0U;
+    bool massTransferred = false;
+};
+
+// Conservatively advects every conserved species mass and internal energy across all internal
+// radial and lateral faces using CFL-limited paired upwind fluxes, and deposits symmetric
+// viscous shear dissipation heating (S11) to adjoining cells.
+[[nodiscard]] std::expected<ConvectionAdvectionSummary, std::string> advectConvectionField(
+    world::MaterialFields& fields, const ConvectionNetwork& network, double durationSeconds,
+    const MantleConvectionConfiguration& configuration, std::stop_token cancellation = {});
+
+} // namespace derivean::simulation::mantleConvection

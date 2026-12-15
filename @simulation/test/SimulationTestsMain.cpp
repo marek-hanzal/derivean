@@ -15,6 +15,9 @@ int runAstronomyCalendarAndBoundaryTests();
 int runAstronomyOrbitalAndTidalSpinTests();
 int runCalculationGraphTests();
 int runColumnMatterTests();
+int runConvectionTectonicsHistoryBenchmark();
+int runCrustalTectonicsCoreTests();
+int runCrustalTectonicsIntegrationTests();
 int runEclipseAstronomyTests();
 int runGeographicCoordinatesTests();
 int runGraphRejectionTests();
@@ -23,6 +26,7 @@ int runGravityTreeTests();
 int runInsolationTests();
 int runIntervalTests();
 int runLunarAstronomyTests();
+int runMantleConvectionCoreTests();
 int runMaterialPropertiesTests();
 int runPhysicalTransferTests();
 int runPlanetChronologyTests();
@@ -63,6 +67,10 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "astronomyOrbitalTidalSpin", .core = runAstronomyOrbitalAndTidalSpinTests},
     {.name = "calculationGraph", .core = runCalculationGraphTests},
     {.name = "columnMatter", .core = runColumnMatterTests},
+    {.name = "convectionTectonicsHistory", .integration = runConvectionTectonicsHistoryBenchmark, .explicitOnly = true},
+    {.name = "crustalTectonics",
+     .core = runCrustalTectonicsCoreTests,
+     .integration = runCrustalTectonicsIntegrationTests},
     {.name = "eclipseAstronomy", .integration = runEclipseAstronomyTests},
     {.name = "geographicCoordinates", .core = runGeographicCoordinatesTests},
     {.name = "graphRejection", .core = runGraphRejectionTests},
@@ -71,6 +79,7 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "insolation", .core = runInsolationTests},
     {.name = "interval", .core = runIntervalTests},
     {.name = "lunarAstronomy", .integration = runLunarAstronomyTests},
+    {.name = "mantleConvection", .core = runMantleConvectionCoreTests},
     {.name = "materialProperties", .core = runMaterialPropertiesTests},
     {.name = "physicalTransfer", .core = runPhysicalTransferTests},
     {.name = "planetChronology", .core = runPlanetChronologyTests},

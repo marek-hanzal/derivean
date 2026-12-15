@@ -32,6 +32,8 @@ struct PlanetBindings {
     std::shared_ptr<const std::vector<simulation::thermodynamics::ThermodynamicState>> material{};
     std::shared_ptr<const simulation::thermalEvolution::ThermalEnergyLedger> thermalLedger{};
     std::shared_ptr<const simulation::radialMechanics::RadialMechanicsLedger> radialLedger{};
+    std::shared_ptr<const simulation::crustalTectonics::TectonicsLedger> tectonicsLedger{};
+    std::shared_ptr<const simulation::crustalTectonics::TectonicSurfaceState> tectonicSurface{};
     std::shared_ptr<const simulation::surfaceFlow::SurfaceFlowLedger> surfaceFlowLedger{};
     std::shared_ptr<const simulation::gravity::GravityMechanics> mechanics{};
 
@@ -128,6 +130,16 @@ struct PlanetBindings {
                 return std::unexpected("Missing radial mechanics ledger");
             }
             radialLedger = output.value;
+        } else if constexpr (std::same_as<Output, ComputedTectonicsLedger>) {
+            if (!output.value) {
+                return std::unexpected("Missing convection and tectonics ledger");
+            }
+            tectonicsLedger = output.value;
+        } else if constexpr (std::same_as<Output, ComputedTectonicSurfaceState>) {
+            if (!output.value) {
+                return std::unexpected("Missing tectonic surface diagnostics state");
+            }
+            tectonicSurface = output.value;
         } else if constexpr (std::same_as<Output, ComputedSurfaceFlowLedger>) {
             if (!output.value) {
                 return std::unexpected("Missing surface-flow ledger");

@@ -63,7 +63,10 @@ bool isValidMaterialEquationOfState(const MaterialEquationOfState& equation) {
         std::isfinite(equation.meltPercolationThreshold) && equation.meltPercolationThreshold >= 0.0 &&
         equation.meltPercolationThreshold <= 1.0 && std::isfinite(equation.characteristicDropletDiameterMeters) &&
         equation.characteristicDropletDiameterMeters >= 0.0;
-    if (!thermalValid || !mobilityValid) {
+    const bool brittleValid = std::isfinite(equation.internalFrictionCoefficient) &&
+                              equation.internalFrictionCoefficient >= 0.0 && std::isfinite(equation.cohesionPascals) &&
+                              equation.cohesionPascals >= 0.0;
+    if (!thermalValid || !mobilityValid || !brittleValid) {
         return false;
     }
     for (const auto& isotope : equation.radiogenicIsotopes) {
