@@ -1,6 +1,5 @@
-#include "flight-terrain/FlightControls.hpp"
+#include "flight-terrain/FlightImages.hpp"
 #include "terrain-detail/SurfaceOwnerControls.hpp"
-#include "terrain-surface/fn/BuildSurfaceTile.hpp"
 #include "voxel-render/fn/VoxelFaceStorage.hpp"
 #include "voxel-stream/schema/Frame.hpp"
 #include <algorithm>
@@ -11,14 +10,12 @@ namespace derivean::application::test::flightTerrain {
 namespace {
 void checkPageOwners(GraphicsDevice& graphics) {
     using namespace engine::test::terrainChecks;
-    namespace detail = engine::terrainDetail;
     const auto coverage = buildOwnerPage();
     std::vector<render::FlightTile> tiles;
     std::shared_ptr<const render::FlightTerrain> terrain;
     const auto view = side(coverage, {3.5, -8, 2});
     for (const auto lower : ownerTileOrigins) {
-        tiles.push_back(
-            std::make_shared<const detail::SurfaceTile>(checked(detail::buildSurfaceTile(coverage, lower))));
+        tiles.push_back(surfaceTile(coverage, lower));
         if (tiles.size() < 4) {
             continue;
         }
@@ -53,8 +50,7 @@ void comparePacking(GraphicsDevice& graphics, const Coverage& coverage, const en
                     const render::FlightTile& tile, const FlightView& view, const render::VoxelLighting& lighting) {
     namespace detail = engine::terrainDetail;
     // Both tiles occupy a single page. Only the first tile intersects the native exclusion.
-    const auto adjacent = std::make_shared<const detail::SurfaceTile>(
-        checked(detail::buildSurfaceTile(coverage, {detail::surfaceEdgeVoxels, 0, 0})));
+    const auto adjacent = surfaceTile(coverage, {detail::surfaceEdgeVoxels, 0, 0});
     const std::array originals{tile, adjacent};
     const auto pack = [&](bool expand) {
         auto tiles = originals;

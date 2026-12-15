@@ -1,5 +1,5 @@
+#include "flight-terrain/FlightImages.hpp"
 #include "flight-terrain/FlightWalls.hpp"
-#include "terrain-surface/fn/BuildSurfaceTile.hpp"
 #include "voxel-render/fn/VoxelFaceStorage.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include <cmath>
@@ -7,7 +7,6 @@
 namespace derivean::application::test::flightTerrain {
 namespace {
 namespace material = engine::test::voxelControl;
-namespace detail = engine::terrainDetail;
 
 engine::voxelStream::Source makeSlabs() {
     ControlPoints front, rear;
@@ -41,7 +40,7 @@ void checkPage(GraphicsDevice& graphics, bool oblique) {
     const auto raw = frame.collision->castRay(ray.originMeters, end);
     const auto expected = oblique ? grid::VoxelIndex{1, 18, 0} : grid::VoxelIndex{0, 33, 0};
     require(raw.contact && raw.contact->voxel == expected, "missing rear Jolt contact");
-    const auto tile = std::make_shared<const detail::SurfaceTile>(checked(detail::buildSurfaceTile(coverage, {})));
+    const auto tile = surfaceTile(coverage);
     std::vector<std::size_t> indices(coverage.regions.size());
     std::iota(indices.begin(), indices.end(), 0);
     const auto terrain = checked(render::prepareFlightTerrain(coverage, indices, &frame, nullptr, std::array{tile}));
