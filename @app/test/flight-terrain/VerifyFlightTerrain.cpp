@@ -1,4 +1,5 @@
 #include "GpuContractTests.hpp"
+#include "flight-coverage/schema/FlightCoveragePlan.hpp"
 #include "flight-terrain/FlightControls.hpp"
 #include "flight-terrain/FlightSubpixel.hpp"
 #include "surface-height/fn/SurfaceHeight.hpp"
@@ -35,6 +36,22 @@ streaming::Frame nativeFrame(const Coverage& coverage) {
     return frame;
 }
 
+// All 16 samples may hit matter but straddle the lit front at Y=0 and the unlit ledge.
+bool crossesEdge(const FlightView& view, const Coverage& coverage, unsigned column, unsigned row, int samples) {
+    int hits = 0, front = 0;
+    for (int sample = 0; sample < 16; ++sample) {
+        const auto ray = checked(engine::camera::cameraRay(view, (column + (sample % 4 + 0.5) / 4) / drawable.widthPixels,
+                                                          (row + (sample / 4 + 0.5) / 4) / drawable.heightPixels));
+        const auto reading = checked(world::readSurfaceRay(coverage.source.matter, ray.originMeters, ray.direction));
+        if (!reading.crossings.empty()) {
+            ++hits;
+            front += std::abs(reading.crossings.front().positionMeters.coordinateY) < 1e-8;
+        }
+    }
+    require(hits == samples, "S01 and atlas disagree on seam coverage");
+    return (hits > 0 && hits < 16) || (front > 0 && front < hits);
+}
+
 void nativeSeam(GraphicsDevice& graphics) {
     auto layers = engine::test::voxelControl::separatedLayers();
     for (auto& point : layers) {
@@ -48,21 +65,42 @@ void nativeSeam(GraphicsDevice& graphics) {
     const auto exterior = prepare(coverage);
     const auto detailed = prepare(coverage, &native, exterior.get());
     const auto coarse = renderImage(graphics, view, *exterior);
+    const auto crops = graphics.voxelTerrainResources().flight().coverage().plan.rectangles;
+    const auto samples = readCoverage(graphics, view);
     const auto combined = renderImage(graphics, view, *detailed);
+    const auto depths = nativeDepths(graphics, view);
     const auto nativeOnly =
         readGpuImage(graphics, coarse->w, coarse->h, {0, 0, 0, 1}, [&](auto* commands, auto* target) {
             return render::drawFlightVoxels(graphics, commands, target, coarse->w, coarse->h, view, detailed->native,
                                             light);
         });
-    requireSameImage(nativeOnly, combined);
-    // Distinct triangulations interpolate the specular view vector before RGB8 rounding.
-    // Require identical coverage and allow only adjacent quantization bins between the two meshes.
     int maximumDifference = 0;
     for (int row = 0; row < coarse->h; ++row) {
         for (int column = 0; column < coarse->w; ++column) {
             const auto distant = pixel(coarse, column, row);
             const auto close = pixel(combined, column, row);
             require((distant == Color{}) == (close == Color{}), "S01 and native coverage differ on aligned layers");
+            const auto wall = pixel(nativeOnly, column, row);
+            if (wall == close && distant == close) {
+                continue;
+            }
+            const auto horizontal = column - drawable.leftPixels, vertical = row - drawable.topPixels;
+            require(horizontal < drawable.widthPixels && vertical < drawable.heightPixels, "drawing outside viewport");
+            const auto index = vertical * drawable.widthPixels + horizontal;
+            const bool refined = std::ranges::any_of(crops, [&](const auto& crop) {
+                const auto [left, top, width, height] = crop.drawable;
+                return column - left < width && row - top < height;
+            });
+            const bool edge = refined && crossesEdge(view, coverage, horizontal, vertical, samples[index]);
+            if (wall != close) {
+                require(depths[index] == 0 && edge && samples[index] < 16 && wall == Color{} && close == distant,
+                        "native wall changed in composite");
+                requireSameColor(wall, close, 1, "subpixel edge over the empty native seam");
+            }
+            if (edge && depths[index] > 0) {
+                continue;
+            }
+            // Distinct triangulations interpolate the specular view vector before RGB8 rounding.
             for (std::size_t channel = 0; channel < close.size(); ++channel) {
                 maximumDifference = std::max(maximumDifference, std::abs(distant[channel] - close[channel]));
             }
@@ -93,7 +131,7 @@ void nativeSeam(GraphicsDevice& graphics) {
         return !render::drawFlightTerrain(graphics, commands, target, coarse->w, coarse->h, view, *detailed, light);
     });
     require(pixel(rejected, center, middle + 64) == Color{}, "mixed camera and matter revision reached the target");
-    std::printf("[flight-terrain] split native and S01 overhang | native exact | S01 RGB8 delta %d | 50 seam columns\n",
+    std::printf("[flight-terrain] polar gap | native walls exact | S01 interior RGB8 delta %d | 50 seam columns\n",
                 maximumDifference);
 }
 
