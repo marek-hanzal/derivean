@@ -103,7 +103,8 @@ std::expected<MotionStepTrial, MotionError> moveFromBoundary(const MotionStage& 
                 MotionError{"motion turns after separation", first.firstPoint, 0, durationSeconds * 0.5});
         }
         bool reached = false;
-        if (first.timeFraction > 0) {
+        // A hit in the first half needs a shorter trial before resolving its last time bit.
+        if (first.timeFraction > 0.5) {
             auto resolved =
                 endpointContact(start, revision, durationSeconds, material, cancellation, *volumes, *contacts, witness);
             if (!resolved) {

@@ -62,7 +62,7 @@ std::expected<std::optional<double>, MotionError> impactDuration(const MotionSta
     const bool connected = start.mesh.components[first] == start.mesh.components[second];
     double lower = 0;
     double upper = sweptSeconds;
-    // At less than half the chord the displacement on the long probe has at least one more bit.
+    // At fixed coordinate spacing, doubling the chord gains a bit in the resolved displacement.
     const bool early = seconds < 0.5 * sweptSeconds;
     double probe = early ? sweptSeconds : seconds;
     bool bracketed = false;
