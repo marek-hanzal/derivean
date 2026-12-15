@@ -116,7 +116,9 @@ bool queryPlanet(std::span<char*> arguments) try {
     }
     planetRun::PlanetRun run;
     accept(run.start(configuration));
-    const auto status = settled(run, Phase::paused, std::chrono::seconds{300});
+    const auto refinement = configuration.surfaceRefinements;
+    const auto timeout = std::chrono::seconds{refinement == 2 ? 7'200 : refinement == 1 ? 600 : 300};
+    const auto status = settled(run, Phase::paused, timeout);
     const auto& sample = *status.snapshot->sample;
     const auto& fields = *sample.matter->fields;
     const auto& time = sample.time;

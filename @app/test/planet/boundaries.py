@@ -8,6 +8,8 @@ from fractions import Fraction
 DEEP_TIME_SECONDS = 144_155_116_800_000_000
 SHORT_STEP_SECONDS = 10
 SHORT_STEP_COUNT = DEEP_TIME_SECONDS // SHORT_STEP_SECONDS
+# Match QueryPlanet.cpp at each surface refinement. See docs/planet-adaptive-checks.md.
+RUN_TIMEOUT_SECONDS = {0: 300, 1: 600, 2: 7200}
 
 
 def configuration(seed=42, refinement=1, count=SHORT_STEP_COUNT, target=0, mixing_amplitude=None):
@@ -58,8 +60,8 @@ def query(game, state, **arguments):
     return query_reply(game, state, **arguments)["reading"]
 
 
-def wait_for(game, accepted, phase="paused"):
-    deadline = time.monotonic() + 240
+def wait_for(game, accepted, phase="paused", *, timeout_seconds=240):
+    deadline = time.monotonic() + timeout_seconds
     while True:
         state = game.call("game_get_state")
         assert state["runIdentity"] == accepted["runIdentity"], (accepted, state)
@@ -72,7 +74,7 @@ def wait_for(game, accepted, phase="paused"):
 
 
 def complete(game, started, accepted, target):
-    state = wait_for(game, accepted)
+    state = wait_for(game, accepted, timeout_seconds=RUN_TIMEOUT_SECONDS[accepted["surfaceRefinements"]])
     duration = time.monotonic() - started
     sample(state)
     assert state["step"] == state["targetStep"] == accepted["targetStep"] == str(target), state
