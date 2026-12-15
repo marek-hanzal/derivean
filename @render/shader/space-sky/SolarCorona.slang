@@ -60,7 +60,7 @@ float integrateCoronalRay(float3 direction, float3 directionToSun, float sineSol
 }
 
 float3 evaluateSolarCorona(float3 ray, float3 rightRayStep, float3 downRayStep, float pixelAngle,
-    float lunarCoverage, SpaceSkyLayout layout) {
+    float lunarCoverage, float lunarVisibleFraction, SpaceSkyLayout layout) {
     const SolarOpticsLayout optics = layout.solarOptics;
     const float outerRadius = optics.maximumCoronaRadiusAndSolarRadiusMeters.x;
     const float solarSineRadius = layout.solarDiscAndEclipseModes.x;
@@ -86,5 +86,7 @@ float3 evaluateSolarCorona(float3 ray, float3 rightRayStep, float3 downRayStep, 
     } else {
         scatteredFraction = (1.0 - lunarCoverage) * integrateCoronalRay(direction, sunDirection, solarSineRadius, optics);
     }
-    return optics.photosphereCenterRadianceAndLimbDarkening.xyz * scatteredFraction;
+    // Reveal the faint Thomson-scattered PSI 2020 coronal streamers naturally as eclipse totality darkens the glare.
+    const float eclipseAdaptationGain = lerp(90.0, 1.0, smoothstep(0.0, 0.14, lunarVisibleFraction));
+    return optics.photosphereCenterRadianceAndLimbDarkening.xyz * (scatteredFraction * eclipseAdaptationGain);
 }

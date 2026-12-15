@@ -175,7 +175,10 @@ float4 fragmentMain(ThermalGlobeVertexOutput input) : SV_Target {
             encodeLinearToSrgb(lerp(diagnosticMap ? decodeSrgbToLinear(globeColor) : globeColor, foregroundMoonColor, moon.coverage)) :
             (diagnosticMap ? globeColor : encodeLinearToSrgb(globeColor));
     } else {
-        const float3 skyRadiance = compositeSpaceSky(input.worldRay, rightRayStep, downRayStep, pixelAngle, moon, uniforms.spaceSky);
+        const float sunHeightAboveLimbRadians = evaluateSunHeightAbovePlanetLimbRadians(
+            cameraPosition, radius, uniforms.spaceSky.sunDirectionAndIrradianceScale.xyz);
+        const float3 skyRadiance = compositeSpaceSky(
+            input.worldRay, rightRayStep, downRayStep, pixelAngle, moon, uniforms.spaceSky, sunHeightAboveLimbRadians);
         const float3 limbRadiance = skyRadiance * atmosphereTransmittance + atmosphereInscatter;
         const float3 skyColor = applyAgxToneMapping(limbRadiance, exposure);
         if (foregroundMoon) {

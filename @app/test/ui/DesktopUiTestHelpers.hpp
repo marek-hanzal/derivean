@@ -166,5 +166,6 @@ inline void replaceFieldText(ui::DiagnosticHud& desktop, const std::string& iden
 
 [[nodiscard]] bool verifyDisabledStatesAndNotices(render::device::GraphicsDevice& graphicsDevice);
 [[nodiscard]] bool verifySurfaceControlsAndMapInteractions(render::device::GraphicsDevice& graphicsDevice);
+[[nodiscard]] bool verifyTimelineLayoutInvariance(render::device::GraphicsDevice& graphicsDevice);
 
 } // namespace derivean::application::test

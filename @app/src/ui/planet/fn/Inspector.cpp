@@ -1,7 +1,6 @@
 #include "ui/planet/fn/Inspector.hpp"
 
 #include "matter/fn/MaterialFields.hpp"
-#include "planet-run/fn/AgeYears.hpp"
 #include "planet-surface-map/schema/PlanetSurfaceMap.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
 #include "ui/planet/fn/Elements.hpp"
@@ -16,7 +15,6 @@
 namespace derivean::application::ui {
 namespace {
 
-using engine::planetRun::Phase;
 using engine::planetView::Layer;
 
 constexpr std::array<Layer, 7> orderedLayers{{
@@ -44,71 +42,6 @@ std::string formatPercent(double fraction) {
 }
 
 } // namespace
-
-const char* phaseLabel(const engine::planetRun::Status& status) noexcept {
-    switch (status.phase) {
-    case Phase::empty:
-        return "No planet";
-    case Phase::initializing:
-        return "Initializing";
-    case Phase::running:
-        return "Running";
-    case Phase::pauseRequested:
-        return "Pausing";
-    case Phase::paused:
-        return status.snapshot && status.snapshot->sample->time.mode == simulation::time::TimeMode::DayTime ? "Day Time"
-                                                                                                            : "Paused";
-    case Phase::failed:
-        return "Stopped";
-    }
-    return "Paused";
-}
-
-void displayTimeline(Rml::ElementDocument& document, const PlanetFrame& frame, bool interactive) {
-    const auto& status = frame.status;
-    const bool available = status.snapshot != nullptr;
-    const bool running = status.phase == Phase::running || status.phase == Phase::initializing;
-    const bool paused = status.phase == Phase::paused || status.phase == Phase::failed;
-    const bool dayTime = available && status.snapshot->sample->time.mode == simulation::time::TimeMode::DayTime;
-    const bool atDeepEnd =
-        available && !dayTime && status.snapshot->sample->time.step == status.configuration.stepCount;
-
-    label(document, "phase", phaseLabel(status));
-    auto& phaseDot = element(document, "phaseDot");
-    phaseDot.SetClass("running", running);
-    phaseDot.SetClass("failed", status.phase == Phase::failed);
-    phaseDot.SetClass("dayTime", dayTime);
-    show(document, "ageSeparator", available);
-    if (available) {
-        const auto& time = status.snapshot->sample->time;
-        label(document, "step", std::format("Step {} / {}", time.step, time.stepCount));
-        label(document, "age", ageLabel(engine::planetRun::ageYears(time)));
-        element(document, "elapsed").SetProperty("width", percentage(time.step, time.stepCount));
-    } else {
-        label(document, "step", "");
-        label(document, "age", "");
-        element(document, "elapsed").SetProperty("width", "0%");
-    }
-
-    const bool deepAdvanceReady = available && paused && !dayTime && !atDeepEnd;
-    show(document, "one", !dayTime);
-    show(document, "two", !dayTime);
-    show(document, "five", !dayTime);
-    element(document, "one").SetClass("inactive", !deepAdvanceReady);
-    element(document, "two").SetClass("inactive", !deepAdvanceReady);
-    element(document, "five").SetClass("inactive", !deepAdvanceReady);
-
-    const bool canResume = available && paused && !dayTime && status.snapshot->sample->time.step < status.targetStep;
-    show(document, "playback", running || canResume);
-    label(document, "playback", running ? "Pause" : "Resume");
-
-    show(document, "enterDayTime", atDeepEnd && paused);
-    show(document, "oneSecond", dayTime && paused);
-    const bool showTargetControls = interactive && available && !dayTime;
-    show(document, "targetControls", showTargetControls);
-    show(document, "targetDivider", showTargetControls);
-    updateRunToButtonState(document, status);
-}
 
 void displayScale(Rml::ElementDocument& document, const PlanetFrame& frame) {
     const auto* layer = frame.surfaceMap ? render::world::selectPlanetSurfaceMapLayer(

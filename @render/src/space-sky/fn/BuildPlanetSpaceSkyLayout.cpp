@@ -13,6 +13,7 @@
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "solar-corona/constant/SaitoQuietSunDensity.hpp"
 #include "solar-eclipse/schema/SolarDiscOccultation.hpp"
+#include "space-sky/fn/ComputeSolarLunarDisplayScale.hpp"
 
 #include <cmath>
 #include <numbers>
@@ -103,10 +104,16 @@ SpaceSkyLayout buildPlanetSpaceSkyLayout(const ::derivean::simulation::astronomy
     const auto& moonPosition = sky.moon.earthCenteredPositionMeters;
     // At opposition the bodies are on opposite sides of the rendered surface.
     const bool planetShadowPossible = computeDotProduct(sunPosition, moonPosition) > 0.0;
+    const SolarLunarDisplayRadii displayRadii =
+        computeSolarLunarDisplayRadii(solar.solarAngularRadiusRadians, moon.angularRadiusRadians);
+    const bool displayedTotalOccultation = isDisplayedSolarDiscTotallyOcculted(
+        solar.sunDirectionUnit, moon.directionUnit, displayRadii.displaySolarAngularRadiusRadians,
+        displayRadii.displayLunarAngularRadiusRadians);
     // IAU Galactic axis directions in J2000, from the original DeRivean sky (see credits).
     return {
         .sunDirectionAndIrradianceScale = packDirection(solar.sunDirectionUnit, irradianceScale),
-        .moonDirectionAndAngularRadius = packDirection(moon.directionUnit, moon.angularRadiusRadians),
+        .moonDirectionAndAngularRadius =
+            packDirection(moon.directionUnit, displayRadii.displayLunarAngularRadiusRadians),
         .moonSunwardDirectionAndIrradianceScale = packDirection(
             moon.sunwardDirectionUnit, computeAuthoritativeSolarIrradianceScale(moon.incidentSolarWattsPerSquareMeter)),
         .moonPrimeMeridianDirectionAndDistanceMeters =
@@ -119,8 +126,8 @@ SpaceSkyLayout buildPlanetSpaceSkyLayout(const ::derivean::simulation::astronomy
                                           nominalSolarRadiusMeters * inversePlanetRadius),
                             packDirection(scaleVector(moonPosition, inversePlanetRadius),
                                           lunarMeanRadiusMeters * inversePlanetRadius)},
-        .solarDiscAndEclipseModes = {static_cast<float>(std::sin(solar.solarAngularRadiusRadians)),
-                                     solar.kind == SolarDiscOccultationKind::Total ? 1.0f : 0.0f,
+        .solarDiscAndEclipseModes = {static_cast<float>(std::sin(displayRadii.displaySolarAngularRadiusRadians)),
+                                     displayedTotalOccultation ? 1.0f : 0.0f,
                                      lunarEclipse == LunarEclipseKind::None ? 0.0f : 1.0f,
                                      planetShadowPossible ? 1.0f : 0.0f},
         .solarOptics = solarOptics,

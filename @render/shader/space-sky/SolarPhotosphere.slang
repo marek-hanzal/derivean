@@ -2,24 +2,49 @@
 
 #include "space-sky/SpaceSkyLayout.slang"
 
+struct SolarPhotosphereSample {
+    float3 radiance;
+    float visibleCoverage;
+    float solarDiscCoverage;
+};
+
 bool rayHitsApparentSphere(float3 ray, float3 directionToCenter, float sineAngularRadius) {
     const float3 transverse = cross(ray, directionToCenter);
     return dot(ray, directionToCenter) > 0.0 && dot(transverse, transverse) <= sineAngularRadius * sineAngularRadius;
 }
 
-float3 evaluateSolarPhotosphere(float3 ray, float3 rightRayStep, float3 downRayStep, float pixelAngle,
+float3 extractSolarChromaticity(SolarOpticsLayout optics) {
+    const float3 centerRadiance = optics.photosphereCenterRadianceAndLimbDarkening.xyz;
+    const float centerLuminance = dot(centerRadiance, float3(0.2126, 0.7152, 0.0722));
+    if (centerLuminance <= 1.0e-6) {
+        return float3(1.04, 1.00, 0.92);
+    }
+    return centerRadiance / centerLuminance;
+}
+
+// Quadratic wavelength-dependent Eddington / Neckel-Labs solar limb darkening (see docs/credits.md).
+// Shifts smoothly from a dazzling white-hot core (>10 linear HDR under AgX) to a fiery golden-amber limb.
+SolarPhotosphereSample evaluateSolarPhotosphere(float3 ray, float3 rightRayStep, float3 downRayStep, float pixelAngle,
     float lunarCoverage, SpaceSkyLayout layout) {
+    SolarPhotosphereSample result = {};
     const float solarSineRadius = layout.solarDiscAndEclipseModes.x;
     const float3 sunDirection = layout.sunDirectionAndIrradianceScale.xyz;
-    if (layout.solarDiscAndEclipseModes.y > 0.5 || lunarCoverage >= 1.0 ||
-        layout.sunDirectionAndIrradianceScale.w <= 0.0) return float3(0.0);
+    const float irradianceScale = layout.sunDirectionAndIrradianceScale.w;
+    if (solarSineRadius <= 0.0 || irradianceScale <= 0.0) {
+        return result;
+    }
     const float3 direction = normalize(ray);
-    if (dot(direction, sunDirection) <= 0.0) return float3(0.0);
+    if (dot(direction, sunDirection) <= 0.0) {
+        return result;
+    }
     const float solarOffset = length(cross(direction, sunDirection));
     const float halfPixelAngle = 0.5 * pixelAngle;
     const float solarCoverage = 1.0 - smoothstep(solarSineRadius - halfPixelAngle,
         solarSineRadius + halfPixelAngle, solarOffset);
-    if (solarCoverage <= 0.0) return float3(0.0);
+    result.solarDiscCoverage = solarCoverage;
+    if (layout.solarDiscAndEclipseModes.y > 0.5 || lunarCoverage >= 1.0 || solarCoverage <= 0.0) {
+        return result;
+    }
 
     float visibleCoverage = solarCoverage * (1.0 - lunarCoverage);
     if (solarCoverage < 1.0 && lunarCoverage > 0.0) {
@@ -34,16 +59,29 @@ float3 evaluateSolarPhotosphere(float3 ray, float3 rightRayStep, float3 downRayS
                 const float2 offset = (float2(column, row) + 0.5) / float(samplesPerAxis) - 0.5;
                 const float3 sampleRay = normalize(ray + offset.x * rightRayStep + offset.y * downRayStep);
                 if (rayHitsApparentSphere(sampleRay, sunDirection, solarSineRadius) &&
-                    !rayHitsApparentSphere(sampleRay, moonDirection, lunarSineRadius)) ++visibleSamples;
+                    !rayHitsApparentSphere(sampleRay, moonDirection, lunarSineRadius)) {
+                    ++visibleSamples;
+                }
             }
         }
         visibleCoverage = float(visibleSamples) / float(samplesPerAxis * samplesPerAxis);
     }
+    result.visibleCoverage = visibleCoverage;
+    if (visibleCoverage <= 0.0) {
+        return result;
+    }
 
-    // The projected miss distance gives the normal cosine at the near sphere intersection.
-    const float impactParameter = solarOffset / solarSineRadius;
+    // Projected miss distance gives emergence cosine mu = sqrt(1 - r^2) across the displayed solar disc.
+    const float impactParameter = saturate(solarOffset / solarSineRadius);
     const float normalCosine = sqrt(saturate(1.0 - impactParameter * impactParameter));
-    const float4 centerRadianceAndLimbDarkening = layout.solarOptics.photosphereCenterRadianceAndLimbDarkening;
-    const float limbDarkening = 1.0 - centerRadianceAndLimbDarkening.w * (1.0 - normalCosine);
-    return centerRadianceAndLimbDarkening.xyz * (visibleCoverage * limbDarkening);
+    const float oneMinusCosine = 1.0 - normalCosine;
+    const float3 linearLimbCoefficients = float3(0.50, 0.64, 0.79);
+    const float3 quadraticLimbCoefficients = float3(0.35, 0.30, 0.19);
+    const float3 spectralLimbDarkening = max(float3(0.02, 0.01, 0.005),
+        1.0 - linearLimbCoefficients * oneMinusCosine -
+        quadraticLimbCoefficients * (oneMinusCosine * oneMinusCosine));
+    const float3 solarChromaticity = extractSolarChromaticity(layout.solarOptics);
+    const float displayCorePeakRadiance = 14.5 * irradianceScale;
+    result.radiance = solarChromaticity * spectralLimbDarkening * (displayCorePeakRadiance * visibleCoverage);
+    return result;
 }

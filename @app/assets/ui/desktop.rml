@@ -91,7 +91,7 @@
                 <div id="phase" class="accent"></div>
             </div>
             <div id="transport" class="line">
-                <button id="playback" class="single primary">Pause</button>
+                <button id="playback" class="single inactive">Resume</button>
                 <button id="one" class="single number">+1</button>
                 <button id="two" class="single number">+2</button>
                 <button id="five" class="single number">+5</button>

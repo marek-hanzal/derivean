@@ -9,6 +9,7 @@ bool verifyDesktop(render::device::GraphicsDevice& graphicsDevice);
 bool verifyDesktopUiInteractions(render::device::GraphicsDevice& graphicsDevice);
 bool verifyOrbitalGlobe(render::device::GraphicsDevice& graphicsDevice);
 bool verifyPlanetSurface(render::device::GraphicsDevice& graphicsDevice);
+bool verifySolarOptics(render::device::GraphicsDevice& graphicsDevice);
 bool verifyHudUploadRecovery(const render::device::GraphicsDevice& graphicsDevice);
 
 } // namespace derivean::application::test

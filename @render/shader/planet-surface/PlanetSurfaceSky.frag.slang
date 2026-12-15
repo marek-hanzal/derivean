@@ -11,7 +11,12 @@ ConstantBuffer<PlanetSurfaceSkyUniforms> uniforms;
 
 [shader("fragment")]
 float4 fragmentMain(PlanetSurfaceSkyVertexOutput input) : SV_Target {
-    float3 radiance = evaluateSpaceSky(input.worldRay, ddx(input.worldRay), ddy(input.worldRay), uniforms.layout);
+    const float sunHeightAboveHorizonRadians = evaluateSunHeightAbovePlanetLimbRadians(
+        uniforms.observerPositionMeters.xyz,
+        uniforms.atmosphericShellParameters.z,
+        uniforms.layout.sunDirectionAndIrradianceScale.xyz);
+    float3 radiance = evaluateSpaceSky(
+        input.worldRay, ddx(input.worldRay), ddy(input.worldRay), uniforms.layout, sunHeightAboveHorizonRadians);
     const float atmospherePressureScale = uniforms.atmosphericShellParameters.x;
     if (atmospherePressureScale > 0.0) {
         float3 transmittance = float3(1.0);

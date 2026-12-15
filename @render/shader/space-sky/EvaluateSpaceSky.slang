@@ -2,6 +2,7 @@
 
 #include "space-sky/SolarAngularRadius.slang"
 #include "space-sky/SolarCorona.slang"
+#include "space-sky/SolarGlare.slang"
 #include "world/SiderealStarfield.slang"
 
 [[vk::binding(0, 2)]] Sampler2D milkyWayTexture : register(t0, space2) : register(s0, space2);
@@ -88,21 +89,33 @@ MoonDiscSample evaluateMoonDisc(float3 direction, float pixelAngle, SpaceSkyLayo
 }
 
 float3 compositeSpaceSky(float3 unnormalizedRay, float3 rightRayStep, float3 downRayStep,
-    float pixelAngle, MoonDiscSample moon, SpaceSkyLayout layout) {
+    float pixelAngle, MoonDiscSample moon, SpaceSkyLayout layout, float sunHeightAboveHorizonRadians = skyPi) {
     const float3 direction = normalize(unnormalizedRay);
     float3 background = float3(0.0016, 0.0020, 0.0028) + sampleMilkyWay(projectSkyDirectionToGalactic(direction, layout));
     background += 0.55 * evaluateSiderealStarfield(projectSkyDirectionToGalactic(unnormalizedRay, layout),
         projectSkyDirectionToGalactic(rightRayStep, layout), projectSkyDirectionToGalactic(downRayStep, layout));
-    const float3 photosphere = layout.solarDiscAndEclipseModes.x > 0.0 ?
-        evaluateSolarPhotosphere(unnormalizedRay, rightRayStep, downRayStep, pixelAngle, moon.coverage, layout) :
-        (1.0 - moon.coverage) * layout.sunDirectionAndIrradianceScale.w *
+    const DisplayedSolarVisibility visibility = evaluateDisplayedSolarVisibility(layout, sunHeightAboveHorizonRadians);
+    float3 photosphereRadiance = float3(0.0);
+    float3 glareRadiance = float3(0.0);
+    if (layout.solarDiscAndEclipseModes.x > 0.0) {
+        const SolarPhotosphereSample photosphere = evaluateSolarPhotosphere(
+            unnormalizedRay, rightRayStep, downRayStep, pixelAngle, moon.coverage, layout);
+        photosphereRadiance = photosphere.radiance;
+        glareRadiance = evaluateSolarOpticalGlare(
+            direction, photosphere.solarDiscCoverage, moon.coverage, layout, visibility);
+    } else {
+        photosphereRadiance = (1.0 - moon.coverage) * layout.sunDirectionAndIrradianceScale.w *
             drawPreviewSun(direction, layout.sunDirectionAndIrradianceScale.xyz, pixelAngle);
-    const float3 corona = evaluateSolarCorona(unnormalizedRay, rightRayStep, downRayStep, pixelAngle, moon.coverage, layout);
-    return lerp(background, moon.radiance, moon.coverage) + photosphere + corona;
+    }
+    const float3 corona = evaluateSolarCorona(
+        unnormalizedRay, rightRayStep, downRayStep, pixelAngle, moon.coverage, visibility.lunarVisibleFraction, layout);
+    return lerp(background, moon.radiance, moon.coverage) + photosphereRadiance + glareRadiance + corona;
 }
 
-float3 evaluateSpaceSky(float3 unnormalizedRay, float3 rightRayStep, float3 downRayStep, SpaceSkyLayout layout) {
+float3 evaluateSpaceSky(float3 unnormalizedRay, float3 rightRayStep, float3 downRayStep, SpaceSkyLayout layout,
+    float sunHeightAboveHorizonRadians = skyPi) {
     const float pixelAngle = max(length(rightRayStep), length(downRayStep)) / length(unnormalizedRay);
     const MoonDiscSample moon = evaluateMoonDisc(normalize(unnormalizedRay), pixelAngle, layout);
-    return compositeSpaceSky(unnormalizedRay, rightRayStep, downRayStep, pixelAngle, moon, layout);
+    return compositeSpaceSky(unnormalizedRay, rightRayStep, downRayStep, pixelAngle, moon, layout,
+        sunHeightAboveHorizonRadians);
 }

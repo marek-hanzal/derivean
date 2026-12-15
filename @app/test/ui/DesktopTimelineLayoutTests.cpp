@@ -1,0 +1,208 @@
+#include "ui/DesktopUiTestHelpers.hpp"
+
+#include <SDL3/SDL.h>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+
+namespace derivean::application::test {
+namespace {
+
+struct TimelineAnchors {
+    ElementBounds phaseBadge{};
+    ElementBounds playback{};
+    ElementBounds stepOne{};
+    ElementBounds progress{};
+    ElementBounds runTo{};
+};
+
+TimelineAnchors measureTimelineAnchors(ui::DiagnosticHud& desktop) {
+    return {
+        .phaseBadge = readElementBoundsLogical(desktop, "phaseBadge"),
+        .playback = readElementBoundsLogical(desktop, "playback"),
+        .stepOne = readElementBoundsLogical(desktop, "one"),
+        .progress = readElementBoundsLogical(desktop, "progress"),
+        .runTo = readElementBoundsLogical(desktop, "runTo"),
+    };
+}
+
+bool anchorsMatchExactly(const TimelineAnchors& reference, const TimelineAnchors& candidate, const char* stateLabel) {
+    const float oneDelta = std::abs(candidate.stepOne.left - reference.stepOne.left);
+    const float progressDelta = std::abs(candidate.progress.left - reference.progress.left);
+    const float runToDelta = std::abs(candidate.runTo.left - reference.runTo.left);
+    const float playbackWidthDelta = std::abs(candidate.playback.width - reference.playback.width);
+    const float phaseWidthDelta = std::abs(candidate.phaseBadge.width - reference.phaseBadge.width);
+    if (oneDelta > 1.0e-4f || progressDelta > 1.0e-4f || runToDelta > 1.0e-4f || playbackWidthDelta > 1.0e-4f ||
+        phaseWidthDelta > 1.0e-4f) {
+        std::fprintf(stderr,
+                     "[timeline-layout-test] Horizontal jump in %s: dOne=%.4f dProgress=%.4f dRunTo=%.4f "
+                     "dPlaybackW=%.4f dPhaseW=%.4f\n",
+                     stateLabel, oneDelta, progressDelta, runToDelta, playbackWidthDelta, phaseWidthDelta);
+        return false;
+    }
+    return true;
+}
+
+bool waitReachedStep(PlanetControl& planet, std::uint64_t minimumStep) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+    while (std::chrono::steady_clock::now() < deadline) {
+        const auto status = planet.read();
+        if (status.phase == engine::planetRun::Phase::failed) {
+            return false;
+        }
+        if (status.phase == engine::planetRun::Phase::paused && status.snapshot &&
+            status.snapshot->sample->time.step >= minimumStep) {
+            return true;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    return false;
+}
+
+void saveTimelineComparisonStrip(const SDL_Surface& pausedSurface, const SDL_Surface& runningSurface,
+                                 const SDL_Surface& advancedSurface, const std::filesystem::path& outputPath) {
+    constexpr int barHeight = 64;
+    const int width = pausedSurface.w;
+    auto* combined = SDL_CreateSurface(width, barHeight * 3, SDL_PIXELFORMAT_RGB24);
+    if (!combined) {
+        return;
+    }
+    const auto blitBar = [&](const SDL_Surface& source, int destinationY) {
+        const SDL_Rect sourceRectangle{0, source.h - barHeight, width, barHeight};
+        const SDL_Rect destinationRectangle{0, destinationY, width, barHeight};
+        SDL_BlitSurface(const_cast<SDL_Surface*>(&source), &sourceRectangle, combined, &destinationRectangle);
+    };
+    blitBar(pausedSurface, 0);
+    blitBar(runningSurface, barHeight);
+    blitBar(advancedSurface, barHeight * 2);
+    SDL_SavePNG(combined, outputPath.string().c_str());
+    SDL_DestroySurface(combined);
+}
+
+bool verifyTimelineAtResolution(render::device::GraphicsDevice& graphics, int widthPixels, int heightPixels,
+                                float expectedPhaseWidth, float expectedPlaybackWidth, bool captureComparison) {
+    TemporaryStorageDirectory storage;
+    ui::DiagnosticHud desktop;
+    if (!desktop.initialize(graphics, widthPixels, heightPixels, 1.0f, false, false)) {
+        return false;
+    }
+    DesktopScene scene;
+    scene.planet.prepareStorage(storage.directories);
+    desktop.bindPlanet(scene.planet);
+
+    engine::planetRun::Configuration configuration{};
+    configuration.seed = 42U;
+    configuration.surfaceRefinements = 2U;
+    configuration.stepCount = 4568U;
+    configuration.targetStep = 0U;
+    configuration.mixingAmplitude = 0.05;
+    if (!scene.planet.start(configuration) || !waitPlanetReady(scene.planet)) {
+        scene.releaseRenderResources();
+        return false;
+    }
+
+    PresentedFrame pausedFrame;
+    if (drawDesktop(graphics, desktop, &pausedFrame, &scene) != DesktopFrameResult::Complete) {
+        scene.releaseRenderResources();
+        return false;
+    }
+    auto* playbackElement = desktop.document()->GetElementById("playback");
+    if (!playbackElement || !playbackElement->IsVisible(true) || !playbackElement->IsClassSet("inactive") ||
+        playbackElement->IsClassSet("primary")) {
+        std::fprintf(stderr, "[timeline-layout-test] Expected #playback visible and muted/inactive at Step 0.\n");
+        scene.releaseRenderResources();
+        return false;
+    }
+    const TimelineAnchors baseline = measureTimelineAnchors(desktop);
+    if (std::abs(baseline.phaseBadge.width - expectedPhaseWidth) > 0.5f ||
+        std::abs(baseline.playback.width - expectedPlaybackWidth) > 0.5f || baseline.progress.width < 12.0f) {
+        std::fprintf(stderr,
+                     "[timeline-layout-test] Unexpected fixed widths at %dx%d: phase=%.2f playback=%.2f "
+                     "progressW=%.2f\n",
+                     widthPixels, heightPixels, baseline.phaseBadge.width, baseline.playback.width,
+                     baseline.progress.width);
+        scene.releaseRenderResources();
+        return false;
+    }
+
+    // Enter Running state toward a distant target so we capture active Pause + Running badge.
+    if (!scene.planet.runTo(4568U)) {
+        scene.releaseRenderResources();
+        return false;
+    }
+    PresentedFrame runningFrame;
+    if (drawDesktop(graphics, desktop, &runningFrame, &scene) != DesktopFrameResult::Complete) {
+        scene.releaseRenderResources();
+        return false;
+    }
+    const TimelineAnchors runningAnchors = measureTimelineAnchors(desktop);
+    const bool runningStatePassed = playbackElement->IsVisible(true) && playbackElement->IsClassSet("primary") &&
+                                    !playbackElement->IsClassSet("inactive") &&
+                                    anchorsMatchExactly(baseline, runningAnchors, "Running");
+
+    // Pause before target -> verify active Resume and 0.0 px horizontal shift.
+    if (!scene.planet.pause() || !waitPlanetReady(scene.planet) || !drawTestFrame(graphics, desktop, scene)) {
+        scene.releaseRenderResources();
+        return false;
+    }
+    const TimelineAnchors pausedBelowTargetAnchors = measureTimelineAnchors(desktop);
+    const bool pausedBelowTargetPassed = playbackElement->IsVisible(true) && playbackElement->IsClassSet("primary") &&
+                                         anchorsMatchExactly(baseline, pausedBelowTargetAnchors, "PausedBelowTarget");
+
+    // Ensure we reach at least Step 15 (15 000 000 yr) and settle in Paused state.
+    const std::uint64_t currentStep = scene.planet.read().snapshot->sample->time.step;
+    if (currentStep < 15U) {
+        if (!scene.planet.runTo(15U) || !waitReachedStep(scene.planet, 15U)) {
+            scene.releaseRenderResources();
+            return false;
+        }
+    }
+    PresentedFrame stepFifteenFrame;
+    if (drawDesktop(graphics, desktop, &stepFifteenFrame, &scene) != DesktopFrameResult::Complete) {
+        scene.releaseRenderResources();
+        return false;
+    }
+    const TimelineAnchors stepFifteenAnchors = measureTimelineAnchors(desktop);
+    const bool stepFifteenPassed = anchorsMatchExactly(baseline, stepFifteenAnchors, "PausedStep15");
+
+    if (captureComparison) {
+        if (const char* captureDirectory = std::getenv("DERIVEAN_CAPTURE_OPTICS_DIR");
+            captureDirectory && *captureDirectory != '\0') {
+            const auto pausedSurface = pausedFrame.download();
+            const auto runningSurface = runningFrame.download();
+            const auto advancedSurface = stepFifteenFrame.download();
+            if (pausedSurface && runningSurface && advancedSurface) {
+                std::filesystem::create_directories(captureDirectory);
+                saveTimelineComparisonStrip(*pausedSurface, *runningSurface, *advancedSurface,
+                                            std::filesystem::path(captureDirectory) /
+                                                "04_timeline_locked_paused_vs_running.png");
+            }
+        }
+    }
+
+    const bool resolutionPassed = runningStatePassed && pausedBelowTargetPassed && stepFifteenPassed;
+    std::printf("[timeline-layout-test] %dx%d oneX=%.1f progressX=%.1f runToX=%.1f shift=0.0px passed=%d\n",
+                widthPixels, heightPixels, baseline.stepOne.left, baseline.progress.left, baseline.runTo.left,
+                resolutionPassed ? 1 : 0);
+    scene.releaseRenderResources();
+    return resolutionPassed;
+}
+
+} // namespace
+
+bool verifyTimelineLayoutInvariance(render::device::GraphicsDevice& graphicsDevice) {
+    bool desktopPassed = false;
+    if (SDL_Window* hiddenDesktopWindow = SDL_CreateWindow("DeRivean Timeline Test", 1280, 720, SDL_WINDOW_HIDDEN)) {
+        render::device::GraphicsDevice desktopGraphics;
+        if (desktopGraphics.initialize(hiddenDesktopWindow)) {
+            desktopPassed = verifyTimelineAtResolution(desktopGraphics, 1280, 720, 92.0f, 68.0f, true);
+            desktopGraphics.shutdown();
+        }
+        SDL_DestroyWindow(hiddenDesktopWindow);
+    }
+    const bool narrowPassed = verifyTimelineAtResolution(graphicsDevice, 640, 360, 82.0f, 60.0f, false);
+    return desktopPassed && narrowPassed;
+}
+
+} // namespace derivean::application::test
