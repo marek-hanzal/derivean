@@ -2,8 +2,6 @@
 #include "motion-graph/fn/MotionBoundary.hpp"
 #include "planet-motion-stage/fn/AdvanceMotionStage.hpp"
 #include "planet-motion-stage/fn/EvaluateStage.hpp"
-#include "planet-motion-stage/fn/StepResolution.hpp"
-#include <algorithm>
 #include <cmath>
 #include <format>
 
@@ -20,30 +18,38 @@ std::string describeError(const MotionError& error) {
     return std::format("Motion at {}, +{} s. {}", location, error.elapsedSeconds, error.reason);
 }
 
-Result resolveFailure(const graph::CalculationContext& context, const MotionError& error, double seconds,
-                      const std::shared_ptr<const MotionStage>& source, const MotionLimits& limits) {
-    const auto reason = describeError(error);
-    if (!error.retrySeconds) {
-        return reject(reason);
+MotionDecision requestCut(const graph::CalculationContext& context, MotionError& error) {
+    if (error.retrySeconds && !error.coordinateLimit) {
+        const auto boundary = motionBoundary(context, *error.retrySeconds);
+        if (boundary) {
+            return {{graph::CalculationAction::split, *boundary, describeError(error)}};
+        }
+        error.reason += std::format(". Requested {} of {} s. {}", *error.retrySeconds,
+                                    motionDuration(context.physicalInterval.durationSeconds), boundary.error());
     }
-    // Admission estimate for the current state. Never extrapolate this rate into a physical successor.
-    const auto [physicalLimit, point] = stableDuration(*source);
-    const auto limit = std::min(physicalLimit, limits.maximumSubstepSeconds);
-    if (seconds > limit * static_cast<double>(limits.maximumSubsteps)) {
-        return reject(
-            std::format("{}. Motion budget exceeded for {} s, {} substeps left at current limit {} s at point {}",
-                        reason, seconds, limits.maximumSubsteps, limit, point));
-    }
-    const auto retry = *error.retrySeconds;
-    const auto boundary = motionBoundary(context, retry);
-    if (!boundary) {
-        return reject(std::format("{}. Requested {} of {} s. {}", reason, retry, seconds, boundary.error()));
-    }
-    return {MotionOutput{
-                std::make_shared<const MotionTrial>(source, context.physicalInterval, nullptr, error.materialLimit)},
-            MotionDecision{{graph::CalculationAction::split, *boundary, reason}}};
+    return {{graph::CalculationAction::reject, {}, describeError(error)}};
 }
 } // namespace
+
+std::tuple<MotionOutput, MotionDecision> proposeMotion(const graph::CalculationContext& context,
+                                                       const std::shared_ptr<const MotionStage>& source,
+                                                       std::uint64_t revision, MaterialProvider material,
+                                                       std::stop_token cancellation, MotionLimits limits) {
+    const auto& physical = context.physicalInterval;
+    const auto seconds = motionDuration(physical.durationSeconds);
+    if (!source || !(seconds > 0) || !std::isfinite(seconds)) {
+        return reject("Missing motion stage or unrepresentable physical duration");
+    }
+    auto trial = advanceMotionStage(*source, revision, seconds, material, cancellation, limits);
+    if (!trial) {
+        auto error = std::move(trial.error());
+        auto decision = requestCut(context, error);
+        return {MotionOutput{std::make_shared<const MotionTrial>(source, physical, nullptr, std::move(error))},
+                std::move(decision)};
+    }
+    auto step = std::make_shared<const MotionStepTrial>(std::move(*trial));
+    return {MotionOutput{std::make_shared<const MotionTrial>(source, physical, std::move(step))}, MotionDecision{}};
+}
 
 std::tuple<MotionOutput, MotionDecision> advanceMotionInterval(const refinement::SettlementOutput& settled,
                                                                const refinement::IntervalInput& frame,
@@ -58,12 +64,6 @@ std::tuple<MotionOutput, MotionDecision> advanceMotionInterval(const refinement:
         return reject("Lagrangian motion requires a settled inventory without unapplied transfers");
     }
     const auto& matter = (*settled.value)->source;
-    const auto& physical = frame.value.physicalInterval;
-    const double seconds = motionDuration(physical.durationSeconds);
-    if (!(seconds > 0 && std::isfinite(seconds))) {
-        return reject("Physical duration cannot be resolved in seconds");
-    }
-
     auto source = start.value;
     if (source && source->matter != matter) {
         return reject("Superseded motion stage");
@@ -75,15 +75,7 @@ std::tuple<MotionOutput, MotionDecision> advanceMotionInterval(const refinement:
         }
         source = std::make_shared<const MotionStage>(std::move(*initial));
     }
-    // S03 owns subdivision and the successor revision. Every trial starts on the identical settled view.
-    auto single = limits.value;
-    single.maximumSubsteps = 1;
-    auto trial = advanceMotionStage(*source, matter->fields->revision, seconds, recoverMotionMaterial,
-                                    cancellation.value, single);
-    if (!trial) {
-        return resolveFailure(frame.value, trial.error(), seconds, source, limits.value);
-    }
-    auto step = std::make_shared<const MotionStepTrial>(std::move(*trial));
-    return {MotionOutput{std::make_shared<const MotionTrial>(source, physical, std::move(step))}, MotionDecision{}};
+    return proposeMotion(frame.value, source, matter->fields->revision, recoverMotionMaterial, cancellation.value,
+                         limits.value);
 }
 } // namespace derivean::simulation::motion

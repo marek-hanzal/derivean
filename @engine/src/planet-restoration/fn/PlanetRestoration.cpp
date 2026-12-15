@@ -1,6 +1,6 @@
 #include "planet-restoration/fn/PlanetRestoration.hpp"
 #include "planet-archive/fn/PlanetArchive.hpp"
-#include "planet-motion/fn/AdvanceMotion.hpp"
+#include "planet-motion/fn/EvaluateMotion.hpp"
 #include "planet-restoration/fn/ArchivedLayout.hpp"
 #include "planet-restoration/fn/ProductionMatter.hpp"
 #include "planet-restoration/fn/RestoreInventory.hpp"
@@ -155,7 +155,7 @@ std::expected<planetRun::Status, std::string> decode(std::span<const std::byte> 
     WorkQueue workers{std::min<std::size_t>(workerCount, 2)};
     workers.runBatch(2, [&](std::size_t task) {
         if (task == 0) {
-            endpoint = motion::advanceMotion(*matter, revision, 0);
+            endpoint = motion::evaluateMotion(*matter);
         } else {
             reference = world::measureSurfaceReference(*matter);
         }
@@ -182,12 +182,10 @@ std::expected<planetRun::Status, std::string> decode(std::span<const std::byte> 
     }
     auto sample = std::make_shared<const seededPlanet::Store::Sample>(
         seededPlanet::Store::Sample{std::move(*matter), clock, ProductionContinuation{}});
-    auto instantaneous = std::make_shared<motion::MotionReport>();
-    instantaneous->acceleration = std::move(endpoint->report.acceleration);
     auto snapshot = std::make_shared<const planetRun::Snapshot>(
         *runIdentity, std::move(sample), std::move(endpoint->material), std::move(endpoint->mechanics),
         std::move(layers), std::move(*reference), metadata.initializationVersion, initialPointCount,
-        std::move(instantaneous));
+        std::make_shared<const motion::MotionReport>(std::move(endpoint->report)));
     return planetRun::Status{*runIdentity,
                              configuration,
                              configuration.targetStep,

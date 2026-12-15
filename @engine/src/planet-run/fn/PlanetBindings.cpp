@@ -45,9 +45,9 @@ std::expected<bool, execution::ExecutionFailure> PlanetBindings::repair(
         return repaired;
     }
     if (*repaired) {
-        materialTrials.clear();
+        // The rejected proposal and its diagnostics belong to the superseded partition.
+        cuts = {};
         stage.reset();
-        consecutiveCuts = 0;
         if (auto layers = extendPlanetLayers(layerByPoint, changes, matter->fields->extents.size()); !layers) {
             return execution::detail::reject(group.occurrences[planner], layers.error());
         }
@@ -56,6 +56,9 @@ std::expected<bool, execution::ExecutionFailure> PlanetBindings::repair(
 
     constexpr auto decision = simulation::graph::detail::findField(PlanetGraph::plan, "motionDecision");
     constexpr auto motionNode = PlanetGraph::plan.fields[decision].producer;
+    if (group.cut && group.cut->requester != motionNode) {
+        cuts.provisionalParent.reset();
+    }
     if (group.cut && group.cut->requester == motionNode && group.complete[motionNode] &&
         execution::detail::outputAt<decision>(group.results).value.action ==
             simulation::graph::CalculationAction::split) {
@@ -67,20 +70,20 @@ std::expected<bool, execution::ExecutionFailure> PlanetBindings::repair(
             return execution::detail::reject(occurrence, "Motion cut lost its initial state");
         }
         const auto& reason = execution::detail::outputAt<decision>(group.results).value.reason;
-        // Match the law's retry bound for a single unchanged interval start.
-        if (++consecutiveCuts > 24 || !parameters.remaining.work ||
-            history.report.substeps + parameters.pendingIntervals + 2 > derivation.motionLimits.maximumSubsteps) {
+        if (!parameters.remaining.work) {
             return execution::detail::reject(occurrence, "Motion subdivision budget exhausted. " + reason);
         }
-        if (cut->materialLimit) {
-            materialTrials.emplace_back(cut->physical.beginSeconds + cut->physical.durationSeconds,
-                                        execution::ExecutionFailure{occurrence, reason});
+        auto admitted = motion::admitMotionCut(cuts, history, *cut, derivation.motionLimits, occurrence.interval,
+                                               parameters.pendingIntervals, [&] {
+                                                   return execution::ExecutionFailure{occurrence, reason};
+                                               });
+        if (!admitted) {
+            return execution::detail::reject(occurrence, reason + ". " + admitted.error());
         }
         stage = cut->source;
         auto next = parameters;
         --next.remaining.work;
         ++counts.refinementWork;
-        ++history.report.rejectedSubsteps;
         refinementBinding.parameters =
             std::make_shared<const simulation::refinement::RefinementParameters>(std::move(next));
     }
@@ -103,9 +106,6 @@ std::expected<void, std::string> PlanetBindings::applyMotion(const motion::Motio
         fields->componentOffsets != matter->fields->componentOffsets ||
         fields->components != matter->fields->components) {
         return std::unexpected("Motion changed owner identity or returned unrelated S04 or S05 fields");
-    }
-    if (history.report.substeps >= derivation.motionLimits.maximumSubsteps) {
-        return std::unexpected("Motion substep limit exhausted");
     }
 
     const auto bytes =
@@ -132,13 +132,10 @@ std::expected<void, std::string> PlanetBindings::applyMotion(const motion::Motio
     if (auto recorded = motion::recordMotion(history, root, derivation.mechanics, *output.value); !recorded) {
         return recorded;
     }
-    while (!materialTrials.empty() && materialTrials.back().first <= root.beginSeconds + history.coveredSeconds) {
-        materialTrials.pop_back();
-    }
+    motion::resolveMotionCuts(cuts, root.beginSeconds + history.coveredSeconds);
     previous = matter;
     // Alias only this completed step. Retaining the source as well would chain all preceding stages.
     stage = {output.value->step, &result};
-    consecutiveCuts = 0;
     matter = result.matter;
     return {};
 }

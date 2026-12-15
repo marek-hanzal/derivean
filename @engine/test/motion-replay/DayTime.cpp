@@ -5,7 +5,6 @@
 #include "planet-run/fn/DescribeRevision.hpp"
 #include "planet-storage/service/PlanetStorage.hpp"
 #include <cstdio>
-#include <sstream>
 
 namespace derivean::engine::test::motionReplay {
 namespace {
@@ -36,14 +35,7 @@ void compareShifted(const Snapshot& expected, const Snapshot& actual, std::uint6
     require(expected.lastInterval && actual.lastInterval, "clock shift lost an interval receipt");
     const auto shifted = planetRestart::copyBoundary(expected, actual.sample->time, revision);
     compareBoundary(*shifted, actual, "same duration at a different clock origin", BoundaryScope::fieldsOnly);
-    std::stringstream storage{std::ios::in | std::ios::out | std::ios::binary};
-    const auto compareWork = [&](const Snapshot& snapshot, bool record) {
-        planetRestart::FieldEvidence evidence{storage, "same duration work", record};
-        observeReport(evidence, *snapshot.motion);
-        evidence.finish();
-    };
-    compareWork(expected, true);
-    compareWork(actual, false);
+    compareReports(*expected.motion, *actual.motion, "same duration work");
 }
 } // namespace
 

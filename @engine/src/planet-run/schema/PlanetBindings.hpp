@@ -1,5 +1,5 @@
 #pragma once
-#include "motion-graph/schema/MotionHistory.hpp"
+#include "motion-graph/fn/AdmitMotionCut.hpp"
 #include "planet-run/fn/PlanetGraph.hpp"
 #include "planet-run/schema/PlanetDerivation.hpp"
 #include "refinement-execution/fn/RepairRefinement.hpp"
@@ -13,9 +13,7 @@ struct PlanetBindings {
     refinement::RefinementBindings refinementBinding;
     PlanetDerivation derivation;
     std::weak_ptr<const world::MatterSnapshot> previous;
-    std::size_t consecutiveCuts = 0;
-    // Each pending parent trial can have a different S04 failure. Discard it when both children resolve.
-    std::vector<std::pair<simulation::time::ExactSeconds, execution::ExecutionFailure>> materialTrials;
+    motion::MotionCuts<execution::ExecutionFailure> cuts;
 
     std::expected<void, std::string> applyMotion(const motion::MotionOutput& output, const world::MatterView& base,
                                                  world::MatterView& matter, execution::ExecutionCounts& counts);
@@ -45,13 +43,11 @@ struct PlanetBindings {
 
     std::expected<motion::MotionAccuracyLimits, std::string> read(std::type_identity<motion::MotionAccuracyLimits>,
                                                                   const auto&, const execution::Occurrence&) const {
-        auto limits = derivation.motionLimits;
-        const auto reserved = history.report.substeps + refinementBinding.parameters->pendingIntervals;
-        if (reserved >= limits.maximumSubsteps) {
+        if (!motion::remainingMotionSteps(history, derivation.motionLimits,
+                                          refinementBinding.parameters->pendingIntervals)) {
             return std::unexpected("No motion substeps left for this interval");
         }
-        limits.maximumSubsteps -= reserved;
-        return motion::MotionAccuracyLimits{limits};
+        return motion::MotionAccuracyLimits{derivation.motionLimits};
     }
 
     std::expected<motion::MotionStart, std::string> read(std::type_identity<motion::MotionStart>, const auto&,
@@ -65,7 +61,7 @@ struct PlanetBindings {
     }
 
     [[nodiscard]] const execution::ExecutionFailure* unresolvedMaterialTrial() const {
-        return materialTrials.empty() ? nullptr : &materialTrials.back().second;
+        return cuts.unresolved.empty() ? nullptr : &cuts.unresolved.back().second;
     }
 
     [[nodiscard]] const world::MaterialFields* motionStart() const {
@@ -90,6 +86,10 @@ struct PlanetBindings {
     std::expected<bool, execution::ExecutionFailure> repair(const execution::detail::ExecutionGroup<PlanetGraph>& group,
                                                             const world::MatterView& base, world::MatterView& matter,
                                                             execution::ExecutionCounts& counts);
+
+    [[nodiscard]] bool replacesPendingCut(const execution::detail::Subdivision& cut) const {
+        return motion::replacesMotionCut(cuts, cut.position.interval);
+    }
 
     void setPendingIntervals(std::size_t pendingIntervals) {
         refinementBinding.setPendingIntervals(pendingIntervals);

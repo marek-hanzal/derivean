@@ -35,6 +35,7 @@ struct Totals {
     Total kinetic;
     std::array<Total, 3> linear;
     std::array<Total, 3> angular;
+    std::array<Total, 3> orbitalAndLocal;
 };
 
 using ExactVector = std::array<ExactNumber, 3>;
@@ -47,12 +48,12 @@ struct Center {
     double radius = 0;
 };
 
-void addMoment(Totals& totals, const ExactVector& position, const ExactVector& momentum, int sign) {
+void addMoment(std::array<Total, 3>& angular, const ExactVector& position, const ExactVector& momentum, int sign) {
     for (unsigned axis = 0; axis < 3; ++axis) {
         const auto first = (axis + 1) % 3;
         const auto second = (axis + 2) % 3;
-        totals.angular[axis].add(position[first] * momentum[second], sign);
-        totals.angular[axis].add(position[second] * momentum[first], -sign);
+        angular[axis].add(position[first] * momentum[second], sign);
+        angular[axis].add(position[second] * momentum[first], -sign);
     }
 }
 
@@ -98,8 +99,11 @@ Center integrate(Totals& totals, const world::MaterialFields& fields, int sign) 
             }
             body.firstMoment[axis] += ownerMass * center[axis];
         }
+        // Separate center motion and internal variation for the roundoff scale. Their products
+        // can cancel before a planet-frame cross product is formed. Keep both exact integrals.
+        addMoment(totals.orbitalAndLocal, center, momentum, sign);
         const auto sample = [&](const ExactVector& position, int weight) {
-            ExactVector contribution{};
+            ExactVector contribution{}, offset{}, relative{};
             for (unsigned axis = 0; axis < 3; ++axis) {
                 const auto derivative = coordinates(world::fieldGradient(gradients, quantities[axis]));
                 ExactNumber value = momentum[axis];
@@ -108,9 +112,12 @@ Center integrate(Totals& totals, const world::MaterialFields& fields, int sign) 
                         volume * rationalCoordinate(derivative[direction]) * (position[direction] - center[direction]);
                 }
                 contribution[axis] = value * weight / 20;
+                offset[axis] = position[axis] - center[axis];
+                relative[axis] = (value - momentum[axis]) * weight / 20;
                 squaredMomentum += contribution[axis] * value;
             }
-            addMoment(totals, position, contribution, sign);
+            addMoment(totals.angular, position, contribution, sign);
+            addMoment(totals.orbitalAndLocal, offset, relative, sign);
         };
         sample(center, 16);
         for (const auto corner : extent.cornersMeters) {
@@ -132,8 +139,10 @@ void checkTotals(const Totals& totals, world::Vector3Double momentum, double kin
     for (unsigned axis = 0; axis < 3; ++axis) {
         totals.linear[axis].check(coordinates(momentum)[axis], opening ? 0 : 4,
                                   std::format("{} momentum[{}] kg m/s", label, axis));
-        totals.angular[axis].check(coordinates(angularMomentum)[axis], 32,
-                                   std::format("{} angular momentum[{}] kg m²/s", label, axis));
+        const auto& separated = totals.orbitalAndLocal[axis];
+        require(separated.amount == totals.angular[axis].amount, label + " angular integrals disagree");
+        separated.check(coordinates(angularMomentum)[axis], 32,
+                        std::format("{} angular momentum[{}] kg m²/s", label, axis));
     }
 }
 

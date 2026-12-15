@@ -3,6 +3,7 @@
 #include "calculation-execution/fn/OwnBoundary.hpp"
 #include "calculation-execution/fn/PlannedCalls.hpp"
 #include "calculation-execution/schema/ExecutionLimits.hpp"
+#include "interval-execution/fn/SplitInterval.hpp"
 #include <iterator>
 
 namespace derivean::engine::execution::detail {
@@ -97,23 +98,30 @@ Evaluation split(ExecutionGroup<Graph>& group, const ExecutionLimits& limits, co
     if (counts.subdivisions >= limits.maximumSubdivisions) {
         return reject(occurrence, "sample subdivision limit exhausted");
     }
+    bool replacing = false;
+    if constexpr (requires { bindings.replacesPendingCut(*group.cut); }) {
+        replacing = bindings.replacesPendingCut(*group.cut);
+    }
+    if (replacing && group.pending.empty()) {
+        return reject(occurrence, "missing pending interval for replacement");
+    }
     auto right = group.roots;
     for (std::size_t index = 0; index < right.size(); ++index) {
         auto& root = group.roots[index];
-        const auto cut = interval::transferPosition(group.cut->position, root.interval);
-        if (!cut) {
-            return reject(occurrence, "cut outside coupled interval");
+        const auto sibling = replacing ? group.pending.back().at(index).interval : interval::Interval{};
+        auto children = interval::splitInterval(root.interval, group.cut->position, sibling);
+        if (!children) {
+            return reject(occurrence, children.error());
         }
-        auto first = interval::subinterval(root.interval, {0, 1}, cut->coordinate);
-        auto last = interval::subinterval(root.interval, cut->coordinate, {1, 1});
-        if (!first || !last) {
-            return reject(occurrence, "subdivision did not progress or exhausted precision");
-        }
-        root.interval = std::move(*first);
-        right[index].interval = std::move(*last);
+        root.interval = std::move(children->first);
+        right[index].interval = std::move(children->second);
     }
     ++counts.subdivisions;
-    group.pending.push_back(std::move(right));
+    if (replacing) {
+        group.pending.back() = std::move(right);
+    } else {
+        group.pending.push_back(std::move(right));
+    }
     resetInterval(group);
     return startPass(group, bindings, counts);
 }

@@ -167,27 +167,27 @@ void save(const path& directory) {
 }
 
 void checkLongIntervals() {
-    constexpr Configuration longRoot{.seed = 42, .surfaceRefinements = 0, .stepCount = totalSeconds / 100};
+    constexpr Configuration longRoot{.seed = 42, .surfaceRefinements = 0, .stepCount = 1'441'551'168'000'000ULL};
     planetRun::PlanetRun run;
     accept(run.start(longRoot));
     PlanetHistory singles{boundary(run, longRoot, 0).snapshot};
     for (unsigned step = 1; step <= 6; ++step) {
         accept(run.advance(1));
-        const auto current = boundary(run, longRoot, step).snapshot;
-        checkInterval(*singles.back(), *current);
-        singles.push_back(current);
+        const auto& current = singles.emplace_back(boundary(run, longRoot, step).snapshot);
+        checkInterval(*singles.at(step - 1), *current);
         const auto& report = *current->motion;
         require(report.substeps > 1, "100 s did not exercise the stability limit");
         double peakPressure = 0;
         for (const auto& state : current->material) {
             peakPressure = std::max(peakPressure, state.pressurePascals);
         }
-        std::puts(std::format("S10 | seed 42, {} owners, step {} at {} s | {} substeps, {} to {} s | peak {} Pa | "
-                              "residual {} J vs {} J",
-                              current->material.size(), step, 100 * step, report.substeps,
-                              report.shortestSubstepSeconds, report.longestSubstepSeconds, peakPressure,
-                              report.balance.energyResidualJoules, report.balance.energyAllowanceJoules)
-                      .c_str());
+        std::puts(
+            std::format("S10 | seed 42, {} owners, step {} at {} s | {} substeps, {} rejected, {}–{} s | peak {} Pa | "
+                        "residual {} J vs {} J",
+                        current->material.size(), step, current->sample->time.elapsedSeconds.str(), report.substeps,
+                        report.rejectedSubsteps, report.shortestSubstepSeconds, report.longestSubstepSeconds,
+                        peakPressure, report.balance.energyResidualJoules, report.balance.energyAllowanceJoules)
+                .c_str());
         std::fflush(stdout);
     }
     const auto jumped = jumpAndContinue(longRoot);

@@ -1,68 +1,11 @@
-#include "Replay.hpp"
-#include "gravity/fn/Gravity.hpp"
-#include "interval/fn/Intervals.hpp"
-#include "planet-interval/fn/RecordCommittedInterval.hpp"
+#include "ReplayTrial.hpp"
 #include "planet-run/RepairOnce.hpp"
-#include "planet-run/fn/PlanetDerivation.hpp"
-#include "planet-run/schema/PlanetBindings.hpp"
-#include "refinement-execution/fn/BeginRefinementSample.hpp"
-#include "surface-height/fn/SurfaceHeight.hpp"
 #include <cstdio>
 #include <limits>
 #include <sstream>
 
 namespace derivean::engine::test::motionReplay {
 namespace {
-auto beginTrial(seededPlanet::Store& store, const Snapshot& source, double maximumSeconds,
-                execution::ExecutionLimits executionLimits = {},
-                simulation::refinement::RefinementRequestLaw requests = {}) {
-    auto derivation = planetRun::planetDerivation(source);
-    derivation.motionLimits.maximumSubstepSeconds = maximumSeconds;
-    const auto limits = planetRun::planetRefinementLimits(source.initialPointCount);
-    auto inputs = planetRun::planetRefinementInputs(derivation, limits.matter.maximumResultPoints);
-    if (requests) {
-        inputs.requests = std::move(requests);
-    }
-    const auto base = store.read();
-    const auto prepared = simulation::time::prepareDeepTimeSample(base->time).value();
-    const auto root = simulation::interval::rootInterval(base->matter->fields->revision);
-    return refinement::beginRefinementSample<planetRun::PlanetGraph, planetRun::PlanetBindings>(
-        store, base, prepared, root, std::move(inputs), limits, executionLimits, std::move(derivation));
-}
-
-Snapshot checkPublication(const auto& trial, const Snapshot& source) {
-    const auto& published = trial.published;
-    const auto& fields = published->matter->fields;
-    const auto& endpoint = *trial.bindings.stage;
-    const auto& report = trial.bindings.history.report;
-    require(published == trial.store.read() && published->time == trial.targetTime &&
-                fields->revision == source.sample->matter->fields->revision + 1 &&
-                report.substeps == trial.counts.acceptedIntervals && report.elapsedSeconds == intervalSeconds,
-            "the trial did not publish exactly one root interval");
-    auto mechanics = endpoint.gravity.mechanics;
-    mechanics.field = checked(simulation::gravity::assembleGravityField(fields));
-    Snapshot snapshot{source.runIdentity,
-                      published,
-                      endpoint.material.states,
-                      std::move(mechanics),
-                      trial.bindings.layerByPoint,
-                      checked(world::measureSurfaceReference(published->matter)),
-                      source.version,
-                      source.initialPointCount,
-                      std::make_shared<const simulation::motion::MotionReport>(report)};
-    planetInterval::recordCommittedInterval(source, snapshot, trial.counts, trial.bindings.remapAllowanceJoules,
-                                            trial.bindings.motionStart());
-    checkInterval(source, snapshot, trial.bindings.motionStart());
-    return snapshot;
-}
-
-void recordPublished(planetRestart::FieldEvidence& evidence, const auto& trial, const Snapshot& source) {
-    const auto snapshot = checkPublication(trial, source);
-    planetRestart::observePlanet(evidence, snapshot);
-    observeReport(evidence, *snapshot.motion);
-    evidence.finish();
-}
-
 void checkMovingRepair(const Snapshot& source, WorkQueue& queue) {
     seededPlanet::Store store{*source.sample};
     const auto limit = planetRun::planetRefinementLimits(source.initialPointCount).matter.maximumResultPoints;
@@ -96,18 +39,22 @@ std::string interceptPressureCut(const Snapshot& source, std::uint64_t cutLimit,
     const auto outcome = execution::executeSample(trial, queue);
     require(!outcome, "compression beyond the S04 domain was published");
     const auto* limit = trial.bindings.unresolvedMaterialTrial();
-    const auto message = std::format("opening {} Pa, accepted={}, cuts={}, {}", source.material.at(0).pressurePascals,
-                                     trial.counts.acceptedIntervals, trial.counts.subdivisions, outcome.error().reason);
+    const auto message =
+        std::format("opening {} Pa, accepted={}, subdivisions={}, {}", source.material.at(0).pressurePascals,
+                    trial.counts.acceptedIntervals, trial.counts.subdivisions, outcome.error().reason);
     const auto& occurrence = outcome.error().occurrence;
     const auto root = simulation::time::prepareDeepTimeSample(base->time).value().physical;
     const auto failed = simulation::time::physicalInterval(root, occurrence.interval);
+    // Five halvings admit 1/32 s. Three more halve the entire remaining 31/32 s before rejection.
+    const ExactSeconds covered = advanced ? root.durationSeconds / 32 : ExactSeconds{0};
+    const ExactSeconds duration = (root.durationSeconds - covered) / (advanced ? 8 : 2);
     require(limit && limit->occurrence.interval == occurrence.interval && limit->occurrence.node == occurrence.node &&
-                failed && failed->durationSeconds > 0 && failed->durationSeconds < root.durationSeconds &&
-                (failed->beginSeconds > root.beginSeconds) == advanced &&
-                failed->beginSeconds == root.beginSeconds + trial.bindings.history.coveredSeconds &&
-                limit->reason.contains("point 0") && limit->reason.contains("No occupied solution") &&
+                failed && root.durationSeconds == 1 && failed->durationSeconds == duration &&
+                failed->beginSeconds == root.beginSeconds + covered &&
+                trial.bindings.history.coveredSeconds == covered && limit->reason.contains("point 0") &&
+                limit->reason.contains("No occupied solution") &&
                 outcome.error().reason.contains("sample subdivision limit exhausted") &&
-                (trial.counts.acceptedIntervals > 0) == advanced && trial.counts.subdivisions == cutLimit &&
+                trial.counts.acceptedIntervals == (advanced ? 1U : 0U) && trial.counts.subdivisions == cutLimit &&
                 !trial.published && !trial.working && !trial.lease && store.read() == base,
             std::format("{}, S04 {}", message, limit ? limit->reason : "missing"));
     std::puts(std::format("S10 | S03 compression rollback at {} s, duration {} s | {} PASS", failed->beginSeconds.str(),
@@ -126,19 +73,46 @@ void checkRollback(const Snapshot& fifth, const Snapshot& sixth) {
     };
     observeOpening(true);
 
-    const double maximumSeconds = std::min(intervalSeconds / 4., sixth.motion->longestSubstepSeconds / 2);
+    // Only the test requests a shorter attempt. The physical root still spans one of N equal parts.
+    constexpr double maximumSeconds = intervalSeconds / 4.;
     WorkQueue queue{1};
     checkMovingRepair(fifth, queue);
     seededPlanet::Store clean{*fifth.sample};
     auto control = beginTrial(clean, fifth, maximumSeconds);
     const auto completed = execution::executeSample(control, queue);
     require(completed == execution::ExecutionStatus::committed && control.published && control.bindings.stage &&
-                control.counts.subdivisions >= 3 && control.counts.acceptedIntervals >= 4 &&
-                control.bindings.history.report.rejectedSubsteps > 0,
+                control.counts.subdivisions == 3 && control.counts.acceptedIntervals == 4 &&
+                control.bindings.history.report.rejectedSubsteps == 3,
             completed ? "control did not exercise time subdivision" : completed.error().reason);
-    std::stringstream expected{std::ios::in | std::ios::out | std::ios::binary};
-    planetRestart::FieldEvidence recorded{expected, "clean subdivided interval", true};
-    recordPublished(recorded, control, fifth);
+    const auto cleanEndpoint = checkPublication(control, fifth);
+    compareDirect(fifth, cleanEndpoint, maximumSeconds);
+
+    // Non-dividing cap. Three accepted prefixes leave a shorter final sibling.
+    constexpr double prefixSeconds = intervalSeconds * 3. / 10;
+    seededPlanet::Store unequal{*fifth.sample};
+    auto prefixes = beginTrial(unequal, fifth, prefixSeconds);
+    for (std::uint64_t cut = 1; cut <= 3; ++cut) {
+        pauseUntil(prefixes, queue, [&] {
+            return prefixes.counts.subdivisions == cut;
+        });
+        const auto& group = prefixes.groups.at(0);
+        const auto& left = group.roots.at(0).interval;
+        const auto& right = group.pending.back().at(0).interval;
+        const auto end = simulation::interval::positionIdentity({left, {1, 1}}).value();
+        const auto start = simulation::interval::positionIdentity({right, {0, 1}}).value();
+        require(end == start && end.coordinate == simulation::interval::LocalCoordinate{3 * cut, 10} &&
+                    prefixes.counts.acceptedIntervals == cut - 1 &&
+                    prefixes.bindings.history.coveredSeconds == ExactSeconds{3 * (cut - 1), 10} * intervalSeconds &&
+                    unequal.read()->matter == fifth.sample->matter,
+                std::format("expected a private split at {}/10 of root {}", 3 * cut, fifth.sample->time.step));
+    }
+    const auto finished = execution::executeSample(prefixes, queue);
+    require(finished == execution::ExecutionStatus::committed && prefixes.published && prefixes.bindings.stage,
+            finished ? "incomplete unequal split" : finished.error().reason);
+    const auto endpoint = checkPublication(prefixes, fifth);
+    compare(endpoint.motion->shortestSubstepSeconds, intervalSeconds - 3 * prefixSeconds, "trailing interval s");
+    compare(endpoint.motion->longestSubstepSeconds, prefixSeconds, "leading interval s");
+    compareDirect(fifth, endpoint, prefixSeconds);
 
     seededPlanet::Store store{*fifth.sample};
     const auto base = store.read();
@@ -151,13 +125,20 @@ void checkRollback(const Snapshot& fifth, const Snapshot& sixth) {
     const auto& nodes = planetRun::PlanetGraph::plan.nodes;
     const auto root = simulation::time::prepareDeepTimeSample(base->time).value().physical;
     const auto rejected = simulation::time::physicalInterval(root, failure.occurrence.interval);
-    require(failure.occurrence.node < nodes.size() && nodes[failure.occurrence.node].name == "advanceMotionInterval" &&
-                failure.reason.contains("sample subdivision limit exhausted") && rejected &&
-                rejected->beginSeconds > root.beginSeconds && rejected->durationSeconds > 0 &&
-                rejected->beginSeconds == root.beginSeconds + attempt.bindings.history.coveredSeconds &&
-                rejected->beginSeconds + rejected->durationSeconds <= root.beginSeconds + root.durationSeconds &&
-                attempt.counts.acceptedIntervals > 0,
-            "missing late motion failure location: " + failure.reason);
+    const auto first = simulation::interval::positionIdentity({failure.occurrence.interval, {0, 1}});
+    const auto last = simulation::interval::positionIdentity({failure.occurrence.interval, {1, 1}});
+    const auto duration = ExactSeconds{totalSeconds, configuration.stepCount};
+    require(
+        first && last && first->coordinate == simulation::interval::LocalCoordinate{1, 2} &&
+            last->coordinate == simulation::interval::LocalCoordinate{1, 1} && failure.occurrence.node < nodes.size() &&
+            nodes[failure.occurrence.node].name == "advanceMotionInterval" &&
+            failure.reason.contains("sample subdivision limit exhausted") && rejected &&
+            root.durationSeconds == duration && rejected->beginSeconds == duration * (2 * base->time.step + 1) / 2 &&
+            rejected->durationSeconds == duration / 2 &&
+            rejected->beginSeconds == root.beginSeconds + attempt.bindings.history.coveredSeconds &&
+            rejected->beginSeconds + rejected->durationSeconds == root.beginSeconds + root.durationSeconds &&
+            attempt.counts.acceptedIntervals == 2 && attempt.counts.subdivisions == 2,
+        "missing late motion failure location: " + failure.reason);
     require(!attempt.working && !attempt.lease && !attempt.published && store.read() == base,
             "a rejected substep leaked a publication, working state or lease");
     observeOpening(false);
@@ -167,12 +148,12 @@ void checkRollback(const Snapshot& fifth, const Snapshot& sixth) {
     const auto resumed = execution::executeSample(retry, retryQueue);
     require(resumed == execution::ExecutionStatus::committed && retry.published && retry.bindings.stage,
             resumed ? "retry did not publish" : resumed.error().reason);
-    planetRestart::FieldEvidence compared{expected, "retry after rollback", false};
-    recordPublished(compared, retry, fifth);
+    compareBoundary(cleanEndpoint, checkPublication(retry, fifth), "retry after rollback");
     const auto ordinary =
         checked(PlanetModel::advance(fifth, simulation::time::prepareDeepTimeSample(base->time).value(), queue));
     checkInterval(fifth, *ordinary);
     compareBoundary(sixth, *ordinary, "default continuation after rollback");
+    compareDirect(fifth, *ordinary, std::numeric_limits<double>::infinity());
     std::puts(std::format("S10 | rejected at {} s after {} private substeps | {} | retry {} substeps PASS",
                           rejected->beginSeconds.str(), attempt.counts.acceptedIntervals, failure.reason,
                           retry.counts.acceptedIntervals)
