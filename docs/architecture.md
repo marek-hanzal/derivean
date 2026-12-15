@@ -185,7 +185,7 @@ Today the [planet binding](../@engine/src/planet-run/fn/PlanetDerivation.cpp) su
 
 #### Required interface for one attempt
 
-Today [direct integration](../@simulation/src/planet-motion/fn/AdvanceMotion.cpp) and the graph share [one trial](../@simulation/src/planet-motion-stage/fn/AdvanceMotionStage.cpp) but choose subdivisions separately. Both limit retries at an unchanged start to 24. A shorter interval cannot extend [S04 coverage](motion-protocol.md#historical-pressure-rejection).
+S03 selects exact cuts, orders the children and publishes a complete root. [Isolated controls](motion-run.md#isolated-controls) use the same [trial](../@simulation/src/planet-motion-stage/fn/AdvanceMotionStage.cpp), [cut admission](../@simulation/src/motion-graph/fn/AdmitMotionCut.hpp), subdivision and work integral on a settled view. A shorter interval cannot extend [S04 coverage](motion-protocol.md#historical-pressure-rejection).
 
 - [Contact #526](https://github.com/marek-hanzal/derivean/issues/526) owns contact geometry in `@world` and the joint solution of local paths and reactions in `@simulation`. For the proposed motion return the common patch, application points, paired impulses and work, or locate the event or unresolved support requiring refinement.
 - [Time integration #528](https://github.com/marek-hanzal/derivean/issues/528) evaluates the laws and contact in `@simulation` for the settled start, timed inputs, duration and accuracy rules. Return one balanced candidate or report where, when and why it failed. Specify any admissible shorter duration or spatial refinement. Distinguish representation limits from material limits.

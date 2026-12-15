@@ -79,7 +79,7 @@ Differentiate the actual tetrahedral determinants with the three edge-velocity d
 
 ## Resolution and acceptance scales
 
-For b = 1, 0.9 and 1.1 use the same observation times 0, 150, …, 4,200 s. The clock of the test drives equal observation intervals that straddle both predicted turns. The mechanical law chooses its own substeps in each interval.
+For b = 1, 0.9 and 1.1 use the same observation times 0, 150, …, 4,200 s. The clock of the test drives equal observation intervals that straddle both predicted turns. Within each interval the [isolated control](motion-run.md#isolated-controls) uses the S03 cut rules on the mechanical proposals.
 
 For every 150 s interval of the repeated run, cap the substep at the smaller of 30 s and half the shortest accepted substep of the corresponding original interval. Continue from the repeated run’s own state at each boundary. The [production report](../@simulation/src/planet-motion/fn/AdvanceMotion.cpp) records both extrema after a trial succeeds. Compare actual extrema at each matching observation after time zero. Require 0 < shortest ≤ longest in both runs and longest in the repeat ≤ half the original shortest. This also guarantees at least a factor of two in the maximum over the full history. The output lists both accepted extrema and the local cap in seconds. The separate spatial comparison below also synchronizes every accepted subdivision across meshes.
 

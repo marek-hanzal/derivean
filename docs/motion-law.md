@@ -159,10 +159,11 @@ drift and combined change separately. The bound of four impact events per tetrah
 
 [AdvanceMotionStage](../@simulation/src/planet-motion-stage/fn/AdvanceMotionStage.cpp) tries a single interval from one immutable evaluation. A proposed
 cut is measured in seconds from its beginning. Unsupported material carries the owner and trial time, h/2 at the predictor or h at the endpoint.
-A shorter attempt can repair an estimate. A failed search preserves technical errors. No pressure is clipped. At zero duration the matter is unchanged.
+A shorter attempt can repair an estimate. A failed search preserves technical errors. No pressure is clipped.
 
-The direct driver keeps an exact rational remainder, reserving 5% of the physical bound when subdividing. Defaults allow 4096 substeps and 24 retries.
-S03 owns its own budget and clock. Publication requires full interval coverage and a cumulative balance. No time passes on refusal.
+When the starting duration limit is exceeded the proposal leaves 5% of the physical bound in reserve and respects any tighter test ceiling.
+[S03](motion-run.md#resolution-and-rejection) owns subdivision, retries and publication. [Isolated controls](motion-run.md#isolated-controls)
+use the same cut and balance rules. Only a fully covered and balanced root advances time. Initialization and restore evaluate one instant.
 
 ## Checks and reproduction
 

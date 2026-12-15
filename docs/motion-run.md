@@ -3,14 +3,22 @@
 ## Boundaries and units
 
 [PlanetModel](../@engine/src/planet-run/fn/PlanetModel.cpp) starts from the
-[S08 publication](seeded-graph.md) on the selected grid. It calls
-[evaluateStage](../@simulation/src/planet-motion-stage/fn/EvaluateStage.cpp)
-for instantaneous pressure and gravity on the same immutable matter.
-Restoration uses this stage through `advanceMotion(matter, revision, 0)`. Each positive
-[Deep Time or Day Time interval](intervals.md#deep-time-and-day-time)
-uses one [S02 plan](../@simulation/src/motion-graph/fn/MotionGraph.hpp)
-and one private S03 store. Changing the clock mode alone retains the
-acceleration, clears the previous interval work and keeps the revision.
+[S08 publication](seeded-graph.md) on the selected grid. Initialization and
+[restoration](../@engine/src/planet-restoration/fn/PlanetRestoration.cpp)
+call [evaluateMotion](../@simulation/src/planet-motion/fn/EvaluateMotion.cpp)
+on one immutable view. They recover S04, S05 and acceleration without a
+duration, successor revision, impulse or work.
+
+In [Deep Time](intervals.md#deep-time-and-day-time) the run chooses `N` once.
+One root advances the fraction of the scenario from `k/N` to `(k+1)/N`.
+For total duration `T` in seconds, the root begins at `kT/N` and lasts `T/N`.
+Its internal boundaries are dimensionless positions in [0, 1]. A child
+beginning at `a` with width `w` therefore begins at `(k+a)T/N` and lasts
+`wT/N` seconds for the laws. A request for several roots repeats this process.
+Entering Day Time retains acceleration, clears the previous interval work
+and keeps the revision. Day Time supplies its own exact root duration.
+Both modes use the same [fixed S02 plan](../@simulation/src/motion-graph/fn/MotionGraph.hpp)
+and a private S03 store for each positive root.
 
 1. S09e inspects the current material contacts and settles the inventory.
    The [request law](../@simulation/src/motion-accuracy/fn/MotionAccuracy.cpp)
@@ -25,14 +33,17 @@ acceleration, clears the previous interval work and keeps the revision.
    only on the identical immutable matter view inside that S03 attempt.
    Only the just completed step is kept alive. There is no lookup by seed,
    revision, time or material values. Publication and restart end the reuse.
-3. [S03 cuts](../@simulation/src/motion-graph/fn/MotionBoundary.cpp) use the
-   law's suggested offset in seconds. Divide its exact binary64 value by the
-   exact duration of the current occurrence before binding the position to
-   the root. This permits off-centre contacts. The epoch never enters
-   floating-point subtraction. The law receives each positive duration
-   rounded once to binary64 seconds. An unrepresentable S02 position, a
-   nonpositive or nonfinite duration or a cut outside the open interval
-   rejects the whole request.
+3. The law receives each positive duration rounded once to binary64 seconds.
+   It returns a balanced endpoint or a [failure](../@simulation/src/planet-motion/schema/MotionError.hpp)
+   with the affected owner if known, local time, cause and any admissible
+   shorter duration. [MotionBoundary](../@simulation/src/motion-graph/fn/MotionBoundary.cpp)
+   divides the exact binary64 offset by the exact occurrence duration to
+   express the requested cut in local coordinates. S03 selects the earliest
+   request in the group and [splits the interval](../@engine/src/calculation-execution/fn/RefineInterval.hpp).
+   It evaluates the first child before the remainder, including nested
+   off-centre contacts. The epoch never enters floating-point subtraction.
+   An unrepresentable S02 position, invalid duration or cut outside the
+   open interval rejects the root.
 4. [The integral](../@simulation/src/motion-graph/fn/RecordMotion.cpp)
    checks contiguity and coverage. For each owner it adds pressure and gravity
    work in J, assigned impulses and the S05 load impulse in kg·m/s in time order
@@ -64,17 +75,19 @@ mechanics of the work integral.
 
 ## Resolution and rejection
 
-For an interval that needs a cut, the executive estimates admission using
-the [local stable duration](../@simulation/src/planet-motion-stage/fn/StepResolution.cpp)
-and any smaller configured step limit. It reserves one step for each pending
-sibling. If the requested seconds exceed the remaining step count times the
-current limit in seconds, it rejects the request. This conservative work
-estimate can refuse an interval which would fit if the stable duration grew
-during expansion or rebound. A shorter local duration can still exhaust
-the budget after admission.
-The [production limit](../@simulation/src/planet-motion/schema/MotionLimits.hpp)
-is 4,096 steps. The law and the graph permit up to 24 retries at an unchanged
-start. A [rejected trial](planet-run.md#failed-motion-trials) earns no elapsed time.
+[S03 admission](../@simulation/src/motion-graph/fn/AdmitMotionCut.cpp)
+reserves one accepted step for each pending sibling. A cut needs two more
+slots. On the same immutable stage it reads the [local stability limit](../@simulation/src/planet-motion-stage/fn/StepResolution.cpp)
+for a work estimate. The current duration must fit within the remaining
+number of steps at that limit. An early impact or a safety margin on the
+first proposed offset cannot impose that offset on later siblings.
+This conservative estimate may reject an interval that would fit if the
+limit grew during expansion or rebound. A tighter limit later can still
+exhaust the budget. The [production defaults](../@simulation/src/planet-motion/schema/MotionLimits.hpp)
+allow 4,096 accepted parts per root, hence 4,095 binary cuts, and the
+admission check allows 24 cuts at an unchanged start. Production leaves
+`maximumSubstepSeconds` unbounded. Only numerical controls impose a finite
+ceiling. A [rejected trial](planet-run.md#failed-motion-trials) earns no elapsed time.
 
 [Planet limits](../@engine/src/planet-run/fn/PlanetDerivation.cpp) allow
 up to four times the initial owner count, the capacity of two complete binary
@@ -96,9 +109,11 @@ Nor can halving resolve arbitrarily small work. At `bc537d63` the unmixed
 and 0.5 s from rest exceeded the [gravity-work budget](motion-reference.md#first-step-and-numerical-resolution)
 even for the nearest representable energy change.
 
-The graph keeps each unsupported material trial together with the end of
-the corresponding unresolved parent interval. A shorter attempt may succeed.
-The diagnostic expires when the whole parent interval is covered.
+[Pending cuts](../@simulation/src/motion-graph/schema/MotionCuts.hpp)
+retain each unsupported material trial until both children cover its parent.
+A spatial repair replaces the input mesh and invalidates the associated
+stage, retry count and trial diagnostics. S04 is evaluated again on the
+new partition. Cancellation and technical failure stop execution directly.
 If the root fails, the terminal failure and the last still relevant S04
 trial are reported separately. An unsuccessful predictor contributes no
 elapsed time, impulse or work to the published run.
@@ -106,13 +121,31 @@ In the [two-owner control](../@simulation/test/motion-balance/MotionDomainTests.
 both S03 and direct integration retain the failed S04 trial at 0.5 ns
 when the shorter drift reaches the coordinate resolution of another owner.
 
+## Isolated controls
+
 The [standalone motion call](../@simulation/src/planet-motion/fn/AdvanceMotion.cpp)
-uses the same duration convention. It subtracts accepted offsets exactly
-and rounds the remaining duration for the last evaluation. The rounded
-elapsed time is only a reading. At `6e6c753c`, accumulating rounded times
-could exhaust ten steps after seven accepted tenths of 2⁻¹⁰ s. The
-[gas control](../@simulation/test/motion-reference-layers/ClockRounding.cpp)
-also compares thirds to a prescribed partition in units of 2⁻⁶⁴ s.
+takes one settled region, the material provider and a private revision.
+For a positive duration the supplied binary64 value defines the entire
+root exactly. A rounded value of `T/N` can therefore define a different
+root if the original fraction has no exact binary64 representation.
+The call has no graph lease, spatial repair, publication or clock to advance.
+It uses the same proposal, admission, [exact split](../@simulation/src/interval-execution/fn/SplitInterval.hpp),
+pending material diagnostics and work integral as S03. Each child maps to
+the original root. A single-trial caller can inspect the proposed offset
+even if its budget prevents subdivision. Independent analytical and
+[prescribed mesh controls](motion-sphere.md#independent-observations)
+choose their own reference intervals.
+
+For example, the first root at `N = 14415511680000000` lasts 10 s.
+A test ceiling of 3/10 of that root asks for cuts at 3/10, 6/10 and 9/10
+of the root. Relative to the successive remaining intervals these are
+3/10, 3/7 and 3/4. The laws see 3, 3, 3 and 1 s. The three rejected
+proposals contribute no work. This short control measures scheduling
+and replay only. It does not establish geological run cost or stability.
+The [gas control](../@simulation/test/motion-reference-layers/ClockRounding.cpp)
+also checks exact coverage when a binary64 tenth rounds up. At `6e6c753c`,
+accumulating rounded times could exhaust ten steps after seven accepted
+tenths of 2⁻¹⁰ s.
 
 ## Historical projection before 3D relaxation
 
