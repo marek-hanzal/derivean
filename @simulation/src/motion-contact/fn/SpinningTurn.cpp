@@ -65,7 +65,6 @@ std::optional<SlidingTurn> spinningTurn(const MotionStage& stage, const SlidingS
                 acceleration, computeVectorLength(stage.forces.accelerationMetersPerSecondSquared[owner][corner]));
         }
         world::Vector3Double perpendicular{};
-
         perpendicular.*transverse = 1;
         perpendicular.*vertical = across;
         spin += 0.25 * (computeDotProduct(gradient(volume, rates, perpendicular), axis) -
@@ -106,7 +105,14 @@ std::optional<SlidingTurn> spinningTurn(const MotionStage& stage, const SlidingS
     const auto direction = normalizeVector(axis);
     SlidingTurn turn{direction, normalizeVector(computeCrossProduct(normal, direction))};
     const auto spacing = 4 * (std::nextafter(maximum, std::numeric_limits<double>::infinity()) - maximum);
-    turn.spin = SpinningSection{longitudinal, transverse, vertical, along, across, rounded / seconds, shear, spacing};
+    turn.spin = SpinningSection{longitudinal,
+                                transverse,
+                                vertical,
+                                along,
+                                across,
+                                rounded / seconds,
+                                shear * tilt * (slip.*longitudinal) * (normal.*vertical) > 0 ? shear : 0.,
+                                spacing};
     return turn;
 }
 } // namespace derivean::simulation::motion
