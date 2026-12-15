@@ -97,6 +97,22 @@ Use global coordinates. Each normal velocity is the same affine function at a co
 
 Use the larger gas pressure in the acceleration scale A above. The squared mass norm of the free pressure acceleration now includes all three components, at most `3 m A²/5`. For normal velocity w and relative tangential velocity u, differentiating the gap twice at the same in-plane point adds `−2 u · ∇w`, at most 8 m/s² in magnitude. A uniform vertical correction of at most 4 m/s² per side gives a feasible reference, orthogonal in the mass metric to each owner's zero-mean free acceleration. Projection onto the admissible accelerations cannot increase the distance to this reference. The inverse mass bound then gives `4 + 4 √(3 A²/5 + 32)` in SI units, below 4 A for these cases. Allow 6 A for finite-step changes and gravity, giving `3 A h + 512 ε × 8 m/s` for the mean velocity. This bound applies only to the initial short pressure step. It does not impose a common face orientation or an exact endpoint position.
 
+### Shifted S04 faces
+
+Repeat the two shifted velocity fields with the S04 mass and energy above. Check the actual motion over 20 ns. With `A = 20 p L²/(6 m)`, the free pressure speed increment is `A h = 2.51242734 m/s`. At corresponding corners the two initial horizontal pressure accelerations are identical and the contact force is vertical. The difference of mean horizontal velocities must therefore retain the imposed slip (4, 0) or (4, 2) m/s to first order.
+
+The overlap vertices in XY are (0.2, 0), (1, 0), (0.2, 0.8) m. Each lower and upper pair of barycentric rows, omitting the apex, is respectively [(0.8, 0.2, 0), (1, 0, 0)], [(0, 1, 0), (0.2, 0.8, 0)] and [(0, 0.2, 0.8), (0.2, 0, 0.8)]. Apply the [resting contact condition](motion-contact-reaction.md#resting-pressure) with inverse P1 mass. For rows i and j the dimensionless response is 20 times the sum of the two row dot products minus 8. In units of `m A` the three compressive loads f solve
+
+```
+[128   0 −16]       [9]
+[  0 128 −16] f  =  [1]
+[−16 −16  96]       [1]
+```
+
+All loads are positive, `f = (27, 4, 9)/368`. The resulting Z accelerations are `A (6, −4, 1)/23` below and `A (4, −6, −1)/23` above. The difference in mean Z velocity along edge 0–1 on each face is therefore its initial value minus `5 A h/23`, or −1.54618 and −0.54618 m/s in the two cases.
+
+Use 0.001 A h (0.002513 m/s rounded up) as the short-step error budget. The omitted rotation and slip term above is at most 8 m/s² compared with A = 1.2562 × 10⁸ m/s². Gravity is smaller still. The displacement scale `h (4 m/s + 3 A h)` is below 0.24 µm on a 0.8 m patch. The matrix has maximum absolute row sum 144 and minimum diagonal dominance margin 64, so its infinity-norm condition number is at most 2.25. At the initial sound speed of 5528 m/s the isentropic sensitivity `ρ c²/p` is below 5. Even a few parts per million of strain leave ample room for pressure variation and interpolation within the stated budget. This estimate is local to the initial three loaded vertices.
+
 ## Measuring a deformed gap
 
 The layer surfaces can tilt or bend. Their height ranges can overlap at different horizontal coordinates while the actual gap is positive. [The independent distance check](../@simulation/test/motion-reference-layers/LayerClearance.cpp) brackets the distance for all 36 cross-layer tetrahedron pairs. The minimum of the lower bounds and the minimum of the upper bounds enclose the gap. It also checks that the two mass centres stay on their original sides.
