@@ -31,6 +31,10 @@ void checkFlightMapArrival() {
     require(planet.mapActive() && planet.view().section && !planet.surfaceFlight()->source &&
                 !planet.publish(interrupted),
             "Opening a section left the old globe destination active");
+    require(!planet.requestSurfaceFlight(), "The displayed globe revived a target after opening a section");
+    planet.setView(map->view).value();
+    planet.pick(0.48, 0.5).value();
+    require(!planet.requestSurfaceFlight(), "A queued map pick still admitted the previous marker");
     planet.setView(map->view).value();
 
     const auto replaced = prepare();

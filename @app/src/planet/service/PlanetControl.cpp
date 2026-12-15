@@ -91,7 +91,6 @@ engine::planetRun::Status PlanetControl::read() const {
 void PlanetControl::resetView(std::uint64_t runIdentity) {
     viewRunIdentity_ = runIdentity;
     flightError_.clear();
-    heldFlight_.reset();
     surfaceFlight_.reset();
     flight_.reset();
     localTerrain_.reset();
