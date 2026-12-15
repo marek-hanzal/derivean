@@ -14,6 +14,13 @@ void DiagnosticHud::handleKeyboard(const SDL_KeyboardEvent& event) {
     if (event.repeat && (!inField || enter || key == SDLK_ESCAPE || key == SDLK_TAB)) {
         return;
     }
+    if (planet_ && planet_->playPending() && !setupVisible_) {
+        const bool guideControl =
+            helpVisible_ && (enter || key == SDLK_TAB || key == SDLK_PAGEUP || key == SDLK_PAGEDOWN);
+        if (key != SDLK_ESCAPE && key != SDLK_F1 && !guideControl) {
+            return;
+        }
+    }
     const auto switchView = [&](const char* action) {
         releasePointer(*context_);
         activate(action);
@@ -76,12 +83,44 @@ void DiagnosticHud::handleKeyboard(const SDL_KeyboardEvent& event) {
         releasePointer(*context_);
         showInspector(!inspectorVisible());
     } else if (!setupVisible_ && !helpVisible_ && planet_) {
-        constexpr double turn = std::numbers::pi / 12;
         // Number row positions also work on layouts with shifted digits.
         const auto shortcut = event.scancode == SDL_SCANCODE_1   ? SDLK_1
                               : event.scancode == SDL_SCANCODE_2 ? SDLK_2
                               : event.scancode == SDL_SCANCODE_5 ? SDLK_5
                                                                  : key;
+        switch (shortcut) {
+        case SDLK_N:
+            showSetup(true);
+            return;
+        case SDLK_1:
+        case SDLK_KP_1:
+            activate("one");
+            return;
+        case SDLK_2:
+        case SDLK_KP_2:
+            activate("two");
+            return;
+        case SDLK_5:
+        case SDLK_KP_5:
+            activate("five");
+            return;
+        case SDLK_G: {
+            auto& target = field(*document_, "destination");
+            if (target.IsVisible(true) && target.Focus(true)) {
+                target.Select();
+            }
+            return;
+        }
+        case SDLK_V:
+            switchView("localTerrain");
+            return;
+        default:
+            break;
+        }
+        if (planet_->flightActive()) {
+            return;
+        }
+        constexpr double turn = std::numbers::pi / 12;
         const bool localTerrain = planet_->localTerrainActive();
         const auto moveCamera = [&](double horizontal, double vertical) {
             if (localTerrain && (event.mod & SDL_KMOD_SHIFT)) {
@@ -93,35 +132,8 @@ void DiagnosticHud::handleKeyboard(const SDL_KeyboardEvent& event) {
             }
         };
         switch (shortcut) {
-        case SDLK_N:
-            showSetup(true);
-            break;
         case SDLK_SPACE:
-            if (!planet_->flightActive()) {
-                activate("playback");
-            }
-            break;
-        case SDLK_1:
-        case SDLK_KP_1:
-            activate("one");
-            break;
-        case SDLK_2:
-        case SDLK_KP_2:
-            activate("two");
-            break;
-        case SDLK_5:
-        case SDLK_KP_5:
-            activate("five");
-            break;
-        case SDLK_G: {
-            auto& target = field(*document_, "destination");
-            if (target.IsVisible(true) && target.Focus(true)) {
-                target.Select();
-            }
-            break;
-        }
-        case SDLK_V:
-            switchView("localTerrain");
+            activate("playback");
             break;
         case SDLK_S:
             if (!localTerrain) {
@@ -139,9 +151,7 @@ void DiagnosticHud::handleKeyboard(const SDL_KeyboardEvent& event) {
             }
             break;
         case SDLK_D:
-            if (!planet_->flightActive()) {
-                activate("daylight");
-            }
+            activate("daylight");
             break;
         case SDLK_LEFT:
             moveCamera(-1, 0);
