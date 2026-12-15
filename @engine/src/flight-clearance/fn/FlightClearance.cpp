@@ -42,10 +42,10 @@ CollisionStatus checkClearance(const planetRun::Snapshot& snapshot, const voxelS
             return CollisionStatus::hit;
         }
     }
-    // Use the existing discovery margin for local float coordinates and the Jolt mesh codec.
     const auto sweep = [&](world::Vector3Double from) {
         return native->collision
-            ->castSphere(from, end, radius + 1. / 1024, voxelCollision::CollisionSurface::matterBoundary)
+            ->castSphere(from, end, nativeEyeRadiusMeters + chordErrorMeters,
+                         voxelCollision::CollisionSurface::matterBoundary)
             .status;
     };
     const auto status = sweep(start);
