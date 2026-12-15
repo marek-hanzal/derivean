@@ -5,6 +5,7 @@
 #include "terrain-selection/fn/Visibility.hpp"
 #include "voxel-stream/fn/RegionCoordinates.hpp"
 #include <algorithm>
+#include <cmath>
 
 namespace derivean::application {
 namespace {
@@ -55,6 +56,18 @@ bool coversMotion(const engine::terrainStream::TerrainFrame& frame, const engine
     return true;
 }
 
+// A radial round trip reconstructs the eye from the unit vector and radius. One binary64
+// neighbour per axis can cross a region edge even though its spacing is at most 2^-22 m
+// over the supported flight range. Only the fallback decision uses this comparison.
+bool returnsToPose(const engine::camera::FlightView& submitted, const engine::camera::FlightView& requested) {
+    const auto& from = submitted.eyeMeters;
+    const auto& to = requested.eyeMeters;
+    return submitted.revision.runIdentity == requested.revision.runIdentity && submitted.forward == requested.forward &&
+           submitted.right == requested.right && std::nextafter(from.coordinateX, to.coordinateX) == to.coordinateX &&
+           std::nextafter(from.coordinateY, to.coordinateY) == to.coordinateY &&
+           std::nextafter(from.coordinateZ, to.coordinateZ) == to.coordinateZ;
+}
+
 // A draw can be skipped after preparing a distant move. When reversing it, the submitted
 // window still owns the original terrain and pick. A round trip off axis may round the
 // eye differently, so also recognize a return from outside to proven coverage.
@@ -64,7 +77,7 @@ bool returnsToImage(const LocalTerrainFrame& image, const engine::camera::Flight
         engine::camera::sameFlightPose(previous, *image.flight)) {
         return false;
     }
-    return engine::camera::sameFlightPose(next, *image.flight) ||
+    return returnsToPose(*image.flight, next) ||
            (coversMotion(*image.flightSource, next) && !coversMotion(*image.flightSource, previous));
 }
 } // namespace

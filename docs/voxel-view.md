@@ -83,8 +83,9 @@ together. If the planet advances during the map, the first stale image
 can still use that publication until the newer revision covers this eye.
 The stream finishes an admitted revision at the same pose across repeated
 Tab presses. A pending move or resize cannot replace the restored image
-with an unsubmitted eye or a narrower field of view. Speed belongs to the
-controls even while the screen still shows an earlier position.
+with an unsubmitted eye or a different pixel budget. Even equal fields of
+view can request different detail at different resolutions. Speed belongs
+to the controls even while the screen still shows an earlier position.
 
 Inspecting the map never moves that eye. Replacing the run or restoring
 an archive discards the flight. A newer revision of the same run keeps the
@@ -116,6 +117,13 @@ limited to 2³⁰ m. Even there the spacing of binary64 coordinates is at
 most 2⁻²² m. This is less than 1/256 of a pixel at 0.125 m depth and
 2,160 rows. These bounds describe navigation. They do not constrain the
 underlying matter.
+
+Reversing an undrawn move can return to the last submitted eye or a
+neighbouring binary64 value on each axis after reconstructing the radius.
+With the same axes and run, either result can keep the exact submitted
+image while the new region is pending. This test only chooses the retained
+image. The requested eye, region lookup and subsequent rays keep their full
+precision, including a return one representable value across a region edge.
 
 ### Projection and picking
 
