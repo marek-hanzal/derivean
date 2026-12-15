@@ -1,17 +1,19 @@
 """Verify adaptive production planets by the private MCP socket and a separate CPU reader."""
 
+import hashlib
 import math
 import platform
 import subprocess
 import sys
 import tempfile
 from argparse import ArgumentParser
+from itertools import combinations
 from pathlib import Path
 
 from archive_projection import check_initial, check_projection
 from boundaries import advance, start
 from diagnostic_archives import archived_points, close_inventory, inventory
-from motion_material import check_trace
+from motion_material import RESULTANT, VELOCITY, check_kinetic, check_trace
 from neighborhoods import HALF_WIDTHS, read_neighborhood, read_neighborhoods
 from planet_interfaces import child_coverage, detail_position, interface_positions, read_interface
 from readings import compare_engine, vacuum
@@ -66,7 +68,7 @@ def compare_integral(label, key, actual, expected, differences):
 
 def check_shape(observations, original, updated):
     before, after = inventory(original), inventory(updated)
-    assert before["kineticEnergyJoules"] == 0 < after["kineticEnergyJoules"], (before, after)
+    check_kinetic(before, after, observations["zero"]["sample"]["mixingAmplitude"])
     assert before["componentMasses"].keys() == after["componentMasses"].keys()
     for key, mass in before["componentMasses"].items():
         close_inventory("motion", f"component {key} kg", after["componentMasses"][key], mass)
@@ -113,6 +115,8 @@ def case(binary, engine, directory, archives, seed, refinement, amplitude):
         updated = archives.path("five").read_bytes()
         tables = {name: material_tables(data) for name, data in (("zero", original), ("five", updated))}
         check_shape(observations, original, updated)
+        components = original[tables["zero"]["componentOffset"]:tables["zero"]["gradientOffset"]]
+        observations["zero"]["compositionSha256"] = hashlib.sha256(components).hexdigest()
         if amplitude:
             geometry = interface_positions(updated, five["initialPointCount"])
             observations["interface"] = read_interface(game, current, geometry)
@@ -131,6 +135,29 @@ def case(binary, engine, directory, archives, seed, refinement, amplitude):
     coverage = child_coverage(five, probes, require_if_split=True)
     return {"observations": observations, "tables": tables, "measurements": game.metrics,
             "cpuErrors": cpu_errors, "childQueryAndCpu": coverage}
+
+
+def compare_controls(cases):
+    # Compare compositions at rest and report the response at fixed XYZ.
+    # The independent initial direction is tested in docs/motion-reference.md.
+    comparisons = []
+    for (first, first_case), (second, second_case) in combinations(cases.items(), 2):
+        left, right = first_case["observations"], second_case["observations"]
+        initial, other = left["zero"], right["zero"]
+        if initial["sample"]["initialPointCount"] != other["sample"]["initialPointCount"]:
+            continue
+        assert initial["compositionSha256"] != other["compositionSha256"], (first, second)
+        for site in ("near", "far"):
+            for field in ("positionMeters", "cornersMeters", "massKilograms"):
+                assert initial["readings"][site][field] == other["readings"][site][field], (first, second, site, field)
+            comparisons.append({
+                "cases": [first, second], "site": site,
+                "initialAccelerationDifferenceMetersPerSecondSquared": math.dist(
+                    initial["readings"][site][RESULTANT], other["readings"][site][RESULTANT]),
+                "finalVelocityDifferenceMetersPerSecond": math.dist(
+                    left["five"]["readings"][site][VELOCITY], right["five"]["readings"][site][VELOCITY]),
+            })
+    return comparisons
 
 
 def main():
@@ -167,6 +194,7 @@ def main():
                     report["cases"][label] = result
                     write_report(directory / label, "results.json", result)
                     print(f"Verified readings for {label}, child query and CPU {result['childQueryAndCpu']}", flush=True)
+    report["controls"] = compare_controls(report["cases"])
     write_report(directory, "results.json", report)
     if options.require_child:
         missing = [label for label, item in report["cases"].items() if item["childQueryAndCpu"]["status"] != "covered"]
