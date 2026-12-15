@@ -80,10 +80,12 @@ class PlanetControl final {
     [[nodiscard]] bool needsRedraw() const;
     [[nodiscard]] std::expected<Frame, std::string> prepare();
     std::optional<std::uint64_t> publish(Frame frame, bool visible = true);
+
     // A submitted resize blit replaced the old image without a matching drawable projection.
     void invalidatePresentation() noexcept {
         submitted_.reset();
     }
+
     [[nodiscard]] const PlanetFrame* presented() const;
     [[nodiscard]] std::optional<std::uint64_t> presentedFrameNumber() const;
 
