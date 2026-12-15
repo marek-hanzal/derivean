@@ -9,6 +9,7 @@ namespace derivean::engine::test::motionReference {
 void run(std::string_view selected) {
     require(selected == "all" || selected == "200" || selected == "800", "choose 200 or 800 or all");
     checkPressureResolution();
+    checkPressureBodies();
     WorkQueue workers{2};
     const auto reference = checkRadialConvergence();
     for (const auto refinement : {0U, 1U}) {

@@ -108,7 +108,7 @@ std::expected<void, MotionError> constrainMotionKick(const MotionStage& start, c
                 return std::unexpected(impulse.error());
             }
             if (!*impulse) {
-                if (spinning) {
+                if (spinning || coupled) {
                     return std::unexpected(MotionError{.reason = "rotating support not representable",
                                                        .point = surface.owners.front(),
                                                        .shorterStepMayHelp = true});
@@ -136,7 +136,6 @@ std::expected<void, MotionError> constrainMotionKick(const MotionStage& start, c
                                                    .shorterStepMayHelp = true});
             }
             if (coupled) {
-                representSection(surface, extents, durationSeconds, *projected);
                 preserveSectionWork(surface, extents, durationSeconds, initialRates, velocities, *projected);
             }
             if (!converged(drift, *projected) || (spinning && !converged(midpoint, nextMidpoint))) {
