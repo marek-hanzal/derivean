@@ -43,7 +43,7 @@ bool prepareScene(DesktopScene& scene, ui::DiagnosticHud& desktop) {
 bool clearTarget(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* screen) {
     SDL_GPUColorTargetInfo target{};
     target.texture = screen;
-    target.clear_color = {0.025f, 0.032f, 0.044f, 1.0f};
+    target.clear_color = {0.012f, 0.016f, 0.022f, 1.0f};
     target.load_op = SDL_GPU_LOADOP_CLEAR;
     target.store_op = SDL_GPU_STOREOP_STORE;
     SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(commands, &target, 1U, nullptr);
@@ -155,9 +155,9 @@ DesktopFrameResult drawDesktop(render::device::GraphicsDevice& graphicsDevice, u
         return DesktopFrameResult::Failed;
     }
 
-    const bool backgroundDrawn =
-        scene ? drawOrbitalScene(graphicsDevice, commands, screen, width, height, *scene, visible)
-              : clearTarget(commands, screen);
+    const bool backgroundDrawn = (scene && visible)
+                                     ? drawOrbitalScene(graphicsDevice, commands, screen, width, height, *scene, true)
+                                     : clearTarget(commands, screen);
     const bool drawn = backgroundDrawn && desktop.renderOverlay(commands, screen);
 
     using Presentation = PresentedFrame::Presentation;

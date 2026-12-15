@@ -16,11 +16,17 @@ PlanetControl::Result editPlanetView(PlanetControl& planet, const nlohmann::json
         return std::unexpected("Specify at least one view property to update.");
     }
     auto next = planet.view();
+    bool sphericalAnglesUpdated = false;
     if (arguments.contains("longitudeRadians")) {
         next.longitudeRadians = arguments.at("longitudeRadians").get<double>();
+        sphericalAnglesUpdated = true;
     }
     if (arguments.contains("latitudeRadians")) {
         next.latitudeRadians = arguments.at("latitudeRadians").get<double>();
+        sphericalAnglesUpdated = true;
+    }
+    if (sphericalAnglesUpdated) {
+        next = engine::planetView::setViewSphericalAngles(next, next.longitudeRadians, next.latitudeRadians);
     }
     if (arguments.contains("zoom")) {
         const double zoom = arguments.at("zoom").get<double>();

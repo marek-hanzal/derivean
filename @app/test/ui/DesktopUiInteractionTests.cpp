@@ -1,4 +1,7 @@
+// Cohesive UI interaction tests (~268 lines): clean Home layout, compact orbital chrome, free 360-degree pole-crossing
+// trackball drag, Reset framing, jittered single-click dispatch, and 2:1 flat map pan/zoom.
 #include "GpuContractTests.hpp"
+#include "camera/fn/OrbitalOrientationOperations.hpp"
 #include "ui/DesktopUiTestHelpers.hpp"
 
 #include <cmath>
@@ -21,59 +24,66 @@ bool checkSingleClickAndDrag(render::device::GraphicsDevice& graphics) {
         return false;
     }
 
-    // 1. Fresh directory: #loadPlanet and #savePlanet start inactive; clicking #loadPlanet must do nothing.
-    auto* loadButton = desktop.document()->GetElementById("loadPlanet");
-    auto* saveButton = desktop.document()->GetElementById("savePlanet");
-    if (!loadButton || !saveButton || !loadButton->IsClassSet("inactive") || !saveButton->IsClassSet("inactive")) {
-        std::fprintf(stderr, "[ui-test] Expected #loadPlanet and #savePlanet inactive before planet/save.\n");
+    auto fail = [&](const char* message) {
+        std::fprintf(stderr, "[ui-test] %s\n", message);
         scene.releaseRenderResources();
         return false;
+    };
+
+    // 1. Clean Home screen: full-window #setup (top=0), NO #header, NO System button, Help + Quit at bottom of menu.
+    const auto setupBounds = readElementBoundsLogical(desktop, "setup");
+    auto* header = desktop.document()->GetElementById("header");
+    auto* loadButton = desktop.document()->GetElementById("loadPlanet");
+    auto* saveButton = desktop.document()->GetElementById("savePlanet");
+    auto* helpButton = desktop.document()->GetElementById("help");
+    auto* quitButton = desktop.document()->GetElementById("quit");
+    if (!header || header->IsVisible(true) || std::abs(setupBounds.top) > 0.5f ||
+        std::abs(setupBounds.height - 360.0f) > 0.5f || desktop.document()->GetElementById("setupSystem") != nullptr ||
+        desktop.document()->GetElementById("inspect")->IsVisible(true) || !helpButton || !helpButton->IsVisible(true) ||
+        !quitButton || !quitButton->IsVisible(true)) {
+        return fail("Clean Home screen layout contract violated.");
     }
     const auto loadBounds = readElementBoundsLogical(desktop, "loadPlanet");
+    const auto helpBounds = readElementBoundsLogical(desktop, "help");
+    const auto quitBounds = readElementBoundsLogical(desktop, "quit");
+    if (!(loadBounds.top < helpBounds.top && helpBounds.top < quitBounds.top)) {
+        return fail("Expected Help and Quit below Load at bottom of Home menu.");
+    }
+    if (!loadButton || !saveButton || !loadButton->IsClassSet("inactive") || !saveButton->IsClassSet("inactive")) {
+        return fail("Expected #loadPlanet and #savePlanet inactive before planet/save.");
+    }
     const float loadCenterX = loadBounds.left + loadBounds.width * 0.5f;
     const float loadCenterY = loadBounds.top + loadBounds.height * 0.5f;
     sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, loadCenterX, loadCenterY);
     sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, loadCenterX, loadCenterY);
     if (desktop.document()->GetElementById("storageNotice")->IsVisible(true)) {
-        std::fprintf(stderr, "[ui-test] Clicking inactive #loadPlanet unexpectedly displayed a notice.\n");
-        scene.releaseRenderResources();
-        return false;
+        return fail("Clicking inactive #loadPlanet unexpectedly displayed a notice.");
     }
 
-    // 2. Jittered single-click from button border (padding) to button center must activate once.
-    const auto inspectBounds = readElementBoundsLogical(desktop, "inspect");
-    const float borderX = inspectBounds.left + 2.0f;
-    const float borderY = inspectBounds.top + 2.0f;
-    const float centerX = inspectBounds.left + inspectBounds.width * 0.5f;
-    const float centerY = inspectBounds.top + inspectBounds.height * 0.5f;
-    sendMouseMotion(desktop, borderX, borderY);
-    sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, borderX, borderY);
-    sendMouseMotion(desktop, centerX, centerY);
-    sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, centerX, centerY);
-    if (!desktop.inspectorVisible()) {
-        std::fprintf(stderr, "[ui-test] Jittered border->center single-click failed to open inspector.\n");
-        scene.releaseRenderResources();
-        return false;
+    // 2. Jittered single-click on #help opens Help; F1 closes it; dragging off button cancels click.
+    const float helpBorderX = helpBounds.left + 2.0f;
+    const float helpBorderY = helpBounds.top + 2.0f;
+    const float helpCenterX = helpBounds.left + helpBounds.width * 0.5f;
+    const float helpCenterY = helpBounds.top + helpBounds.height * 0.5f;
+    sendMouseMotion(desktop, helpBorderX, helpBorderY);
+    sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, helpBorderX, helpBorderY);
+    sendMouseMotion(desktop, helpCenterX, helpCenterY);
+    sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, helpCenterX, helpCenterY);
+    if (!desktop.helpVisible()) {
+        return fail("Jittered border->center single-click failed to open Help from Home.");
     }
-    // Stationary click closes inspector once (no double-fire).
-    sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, centerX, centerY);
-    sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, centerX, centerY);
-    if (desktop.inspectorVisible()) {
-        std::fprintf(stderr, "[ui-test] Stationary single-click double-fired or failed to close inspector.\n");
-        scene.releaseRenderResources();
-        return false;
+    sendKeyDown(desktop, SDLK_F1, SDL_KMOD_NONE, SDL_SCANCODE_F1);
+    if (desktop.helpVisible()) {
+        return fail("F1 did not close Help overlay.");
     }
-    // Pressing on button then releasing outside cancels the click.
-    sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, centerX, centerY);
+    sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, helpCenterX, helpCenterY);
     sendMouseMotion(desktop, 10.0f, 10.0f);
     sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, 10.0f, 10.0f);
-    if (desktop.inspectorVisible()) {
-        std::fprintf(stderr, "[ui-test] Dragging off button unexpectedly activated it.\n");
-        scene.releaseRenderResources();
-        return false;
+    if (desktop.helpVisible()) {
+        return fail("Dragging off #help button unexpectedly activated it.");
     }
 
-    // Single-click #customPlanet -> #cancel verifies immediate context_->Update() layout transitions.
+    // Single-click #customPlanet -> #form opens with Cancel -> Esc returns cleanly to Home.
     const auto customBounds = readElementBoundsLogical(desktop, "customPlanet");
     sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, customBounds.left + 4.0f,
                     customBounds.top + customBounds.height * 0.5f);
@@ -81,31 +91,26 @@ bool checkSingleClickAndDrag(render::device::GraphicsDevice& graphics) {
                     customBounds.top + customBounds.height * 0.5f);
     sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, customBounds.left + customBounds.width * 0.5f,
                     customBounds.top + customBounds.height * 0.5f);
-    if (!desktop.document()->GetElementById("form")->IsVisible(true)) {
-        std::fprintf(stderr, "[ui-test] Single-click #customPlanet did not open custom setup form.\n");
-        scene.releaseRenderResources();
-        return false;
+    if (!desktop.document()->GetElementById("form")->IsVisible(true) ||
+        !desktop.document()->GetElementById("cancel")->IsVisible(true)) {
+        return fail("Single-click #customPlanet did not open custom setup form with Cancel.");
     }
     sendKeyDown(desktop, SDLK_ESCAPE);
     if (!desktop.document()->GetElementById("home")->IsVisible(true)) {
-        std::fprintf(stderr, "[ui-test] Escape from custom setup did not return to home screen.\n");
-        scene.releaseRenderResources();
-        return false;
+        return fail("Escape from custom setup did not return to home screen.");
     }
 
-    // Double-click (clicks == 2) over #text inside a .single button (#play) must be ignored.
+    // Double-click (clicks == 2) over a .single button (#play) must be ignored.
     const auto playBounds = readElementBoundsLogical(desktop, "play");
     const float playCenterX = playBounds.left + playBounds.width * 0.5f;
     const float playCenterY = playBounds.top + playBounds.height * 0.5f;
     sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, playCenterX, playCenterY, 2U);
     sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, playCenterX, playCenterY, 2U);
     if (!desktop.setupVisible()) {
-        std::fprintf(stderr, "[ui-test] Expected clicks==2 on .single #play button to be ignored.\n");
-        scene.releaseRenderResources();
-        return false;
+        return fail("Expected clicks==2 on .single #play button to be ignored.");
     }
 
-    // 3. Start fast planet and render orbital globe frame.
+    // 3. Start fast planet and verify ultra-compact orbital UI (slim header, no toolbar spam, single-row timeline).
     engine::planetRun::Configuration fastConfiguration{};
     fastConfiguration.seed = 7U;
     fastConfiguration.surfaceRefinements = 2U;
@@ -116,8 +121,36 @@ bool checkSingleClickAndDrag(render::device::GraphicsDevice& graphics) {
         scene.releaseRenderResources();
         return false;
     }
+    const auto headerBounds = readElementBoundsLogical(desktop, "header");
+    const auto timelineBounds = readElementBoundsLogical(desktop, "timeline");
+    const std::string identityText = desktop.document()->GetElementById("identity")->GetInnerRML();
+    if (!header->IsVisible(true) || headerBounds.height > 40.0f || timelineBounds.height > 44.0f ||
+        identityText.find("Seed 7") == std::string::npos || identityText.find("Voronoi") != std::string::npos ||
+        identityText.find("cells") != std::string::npos || desktop.document()->GetElementById("daylight") != nullptr ||
+        desktop.document()->GetElementById("flatMap") != nullptr ||
+        desktop.document()->GetElementById("grid") != nullptr) {
+        return fail("Ultra-compact orbital header/timeline or removed secondary toolbar contract violated.");
+    }
 
-    // 4. Orbital globe left-drag AND right-drag rotate camera in natural grab-and-drag direction.
+    // Jittered single-click on #inspect opens and closes Inspector cleanly.
+    const auto inspectBounds = readElementBoundsLogical(desktop, "inspect");
+    const float inspectCenterX = inspectBounds.left + inspectBounds.width * 0.5f;
+    const float inspectCenterY = inspectBounds.top + inspectBounds.height * 0.5f;
+    sendMouseMotion(desktop, inspectBounds.left + 2.0f, inspectBounds.top + 2.0f);
+    sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, inspectBounds.left + 2.0f,
+                    inspectBounds.top + 2.0f);
+    sendMouseMotion(desktop, inspectCenterX, inspectCenterY);
+    sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, inspectCenterX, inspectCenterY);
+    if (!desktop.inspectorVisible()) {
+        return fail("Jittered single-click on #inspect failed to open Inspector.");
+    }
+    sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, inspectCenterX, inspectCenterY);
+    sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, inspectCenterX, inspectCenterY);
+    if (desktop.inspectorVisible()) {
+        return fail("Second single-click on #inspect failed to close Inspector.");
+    }
+
+    // 4. Orbital globe left-drag & right-drag rotate in natural grab direction AND freely cross the pole (>180 deg).
     const auto viewport = desktop.planetViewport();
     const float density = desktop.displayDensityScale();
     const float dragStartX = (static_cast<float>(viewport.x) + static_cast<float>(viewport.w) * 0.5f) / density;
@@ -129,9 +162,7 @@ bool checkSingleClickAndDrag(render::device::GraphicsDevice& graphics) {
     const auto afterLeftDrag = scene.planet.view();
     if ((afterLeftDrag.longitudeRadians - beforeLeftDrag.longitudeRadians) < 0.05 ||
         (afterLeftDrag.latitudeRadians - beforeLeftDrag.latitudeRadians) < 0.02) {
-        std::fprintf(stderr, "[ui-test] Orbital left-drag did not rotate in natural grab direction.\n");
-        scene.releaseRenderResources();
-        return false;
+        return fail("Orbital left-drag did not rotate in natural grab direction.");
     }
 
     sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_RIGHT, dragStartX, dragStartY);
@@ -140,38 +171,56 @@ bool checkSingleClickAndDrag(render::device::GraphicsDevice& graphics) {
     const auto afterRightDrag = scene.planet.view();
     if ((afterLeftDrag.longitudeRadians - afterRightDrag.longitudeRadians) < 0.05 ||
         (afterLeftDrag.latitudeRadians - afterRightDrag.latitudeRadians) < 0.02) {
-        std::fprintf(stderr, "[ui-test] Orbital right-drag did not rotate in natural grab direction.\n");
-        scene.releaseRenderResources();
-        return false;
+        return fail("Orbital right-drag did not rotate in natural grab direction.");
     }
 
-    // 5. #navigation gap passes through for orbital drag while #daylight button toggles on jittered single-click.
+    // Drag continuously past the North Pole (>180 deg) so upDirection.y flips cleanly negative without clamping.
+    double minimumUpY = 1.0;
+    for (int dragStep = 0; dragStep < 3; ++dragStep) {
+        sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, dragStartX, dragStartY);
+        sendMouseMotion(desktop, dragStartX, dragStartY + 85.0f);
+        sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, dragStartX, dragStartY + 85.0f);
+        minimumUpY = std::min(
+            minimumUpY, engine::camera::computeOrbitalBasis(scene.planet.view().orbitalOrientation).upDirection.y);
+    }
+    if (!(minimumUpY < -0.85)) {
+        return fail("Orbital globe drag failed to rotate freely past the pole.");
+    }
+
+    // 5. #navigation gap passes through for orbital drag, and #resetView snaps cleanly back to upright Prime Meridian.
+    const auto zoomInBounds = readElementBoundsLogical(desktop, "zoomIn");
     const auto resetBounds = readElementBoundsLogical(desktop, "resetView");
-    const auto daylightBounds = readElementBoundsLogical(desktop, "daylight");
-    const float gapX = 0.5f * (resetBounds.left + resetBounds.width + daylightBounds.left);
+    const float gapX = 0.5f * (zoomInBounds.left + zoomInBounds.width + resetBounds.left);
     const float gapY = resetBounds.top + resetBounds.height * 0.5f;
     const auto beforeGapDrag = scene.planet.view();
     sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, gapX, gapY);
     sendMouseMotion(desktop, gapX + 60.0f, gapY + 20.0f);
     sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, gapX + 60.0f, gapY + 20.0f);
-    if (std::abs(scene.planet.view().longitudeRadians - beforeGapDrag.longitudeRadians) < 0.03) {
-        std::fprintf(stderr, "[ui-test] Drag starting in #navigation gap was blocked.\n");
-        scene.releaseRenderResources();
-        return false;
+    if (scene.planet.view().orbitalOrientation == beforeGapDrag.orbitalOrientation) {
+        return fail("Drag starting in #navigation gap was blocked.");
     }
+    sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, resetBounds.left + 2.0f,
+                    resetBounds.top + resetBounds.height * 0.5f);
+    sendMouseMotion(desktop, resetBounds.left + resetBounds.width * 0.5f, resetBounds.top + resetBounds.height * 0.5f);
+    sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, resetBounds.left + resetBounds.width * 0.5f,
+                    resetBounds.top + resetBounds.height * 0.5f);
+    const auto resetBasis = engine::camera::computeOrbitalBasis(scene.planet.view().orbitalOrientation);
+    if (!(resetBasis.upDirection.y > 0.999 && resetBasis.backDirection.x > 0.999)) {
+        return fail("Clicking #resetView did not restore upright Prime Meridian framing.");
+    }
+
+    // Keyboard shortcuts D (daylight) and F1 (Help) work without the removed secondary toolbar.
     const bool daylightBefore = scene.planet.view().daylight;
-    sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, daylightBounds.left + 2.0f,
-                    daylightBounds.top + daylightBounds.height * 0.5f);
-    sendMouseMotion(desktop, daylightBounds.left + daylightBounds.width * 0.5f,
-                    daylightBounds.top + daylightBounds.height * 0.5f);
-    sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT,
-                    daylightBounds.left + daylightBounds.width * 0.5f,
-                    daylightBounds.top + daylightBounds.height * 0.5f);
+    sendKeyDown(desktop, SDLK_D);
     if (scene.planet.view().daylight == daylightBefore) {
-        std::fprintf(stderr, "[ui-test] #navigation button single-click did not toggle daylight.\n");
-        scene.releaseRenderResources();
-        return false;
+        return fail("D keyboard shortcut did not toggle daylight.");
     }
+    sendKeyDown(desktop, SDLK_D);
+    sendKeyDown(desktop, SDLK_F1, SDL_KMOD_NONE, SDL_SCANCODE_F1);
+    if (!desktop.helpVisible()) {
+        return fail("F1 did not open Help overlay in orbital view.");
+    }
+    sendKeyDown(desktop, SDLK_F1, SDL_KMOD_NONE, SDL_SCANCODE_F1);
 
     // 6. 2:1 flat map centers cleanly at zoom 1.0 (zero vertical drift), pans 1:1 horizontally, and pans vertically
     // within pole clamps once zoomed in via mouse wheel.
@@ -182,9 +231,7 @@ bool checkSingleClickAndDrag(render::device::GraphicsDevice& graphics) {
     const auto beforeFlatDrag = scene.planet.view();
     if (std::abs(beforeFlatDrag.flatZoom - 1.0) > 1.0e-5 ||
         std::abs(beforeFlatDrag.flatCenterLatitudeRadians) > 1.0e-5) {
-        std::fprintf(stderr, "[ui-test] Expected centered flat map (zoom=1.0, centerLat=0).\n");
-        scene.releaseRenderResources();
-        return false;
+        return fail("Expected centered flat map (zoom=1.0, centerLat=0).");
     }
     sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, dragStartX, dragStartY);
     sendMouseMotion(desktop, dragStartX + 70.0f, dragStartY + 30.0f);
@@ -192,9 +239,7 @@ bool checkSingleClickAndDrag(render::device::GraphicsDevice& graphics) {
     const auto afterFlatDrag = scene.planet.view();
     if ((beforeFlatDrag.flatCenterLongitudeRadians - afterFlatDrag.flatCenterLongitudeRadians) < 0.05 ||
         std::abs(afterFlatDrag.flatCenterLatitudeRadians) > 1.0e-5) {
-        std::fprintf(stderr, "[ui-test] 2:1 flat map drag at zoom 1.0 failed horizontal pan or latitude clamp.\n");
-        scene.releaseRenderResources();
-        return false;
+        return fail("2:1 flat map drag at zoom 1.0 failed horizontal pan or latitude clamp.");
     }
     sendMouseWheel(desktop, dragStartX, dragStartY, 6.0f);
     const auto zoomedFlat = scene.planet.view();
@@ -204,9 +249,7 @@ bool checkSingleClickAndDrag(render::device::GraphicsDevice& graphics) {
     const auto pannedZoomedFlat = scene.planet.view();
     if (zoomedFlat.flatZoom <= 1.5 ||
         (pannedZoomedFlat.flatCenterLatitudeRadians - zoomedFlat.flatCenterLatitudeRadians) < 0.05) {
-        std::fprintf(stderr, "[ui-test] 2:1 flat map wheel zoom or natural vertical drag failed.\n");
-        scene.releaseRenderResources();
-        return false;
+        return fail("2:1 flat map wheel zoom or natural vertical drag failed.");
     }
 
     scene.releaseRenderResources();

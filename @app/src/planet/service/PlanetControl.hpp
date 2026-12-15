@@ -60,7 +60,7 @@ class PlanetControl final {
     void resizeViewport(std::uint32_t widthPixels, std::uint32_t heightPixels, float pixelDensity,
                         bool guideVisible = false);
 
-    [[nodiscard]] Result rotate(double deltaLongitudeRadians, double deltaLatitudeRadians);
+    [[nodiscard]] Result rotate(double deltaHorizontalRadians, double deltaVerticalRadians);
     [[nodiscard]] Result panFlatMapPixels(double deltaHorizontalPixels, double deltaVerticalPixels);
     [[nodiscard]] Result zoom(double factor);
     [[nodiscard]] Result resetCamera();

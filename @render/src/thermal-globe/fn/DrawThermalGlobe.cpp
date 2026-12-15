@@ -110,7 +110,8 @@ bool drawThermalGlobe(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* color
         .flatMarkerLocationAndHeading = {},
         .globeMarkerNormalAndDepth = {},
         .globeMarkerHeadingAndProjectionScale = {},
-        .projectedGlobeAxis = {},
+        .projectedNorthAxis = {},
+        .projectedSouthAxis = {},
         .regionalMapOptionsAndMetersPerOrbitalUnit = {0.0f, 0.0f, 0.0f, metersPerOrbitalUnit},
         .atmosphericShellParameters =
             {
@@ -140,7 +141,9 @@ bool drawThermalGlobe(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* color
     if (hasPlanet) {
         const auto& grid = *regionalMap->grid;
         if (!camera.orbitalFlatMapEnabled) {
-            uniforms.projectedGlobeAxis = projectGlobeAxis(viewProjection, globeRadius);
+            const ProjectedGlobeAxis axis = projectGlobeAxis(viewProjection, globeRadius);
+            uniforms.projectedNorthAxis = axis.northPoleAndGuide;
+            uniforms.projectedSouthAxis = axis.southPoleAndGuide;
         }
         const auto* layer = selectPlanetSurfaceMapLayer(*regionalMap, mapMode);
         const bool vectorsAvailable =

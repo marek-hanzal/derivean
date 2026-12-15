@@ -2,6 +2,7 @@
 
 #include "desktop/fn/DrawDesktop.hpp"
 #include "input/service/DesktopEventQueue.hpp"
+#include "ui/DesktopUiTestHelpers.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 
 #include <array>
@@ -77,41 +78,52 @@ bool checkControls(render::device::GraphicsDevice& graphics) {
     }
     const bool submitted = SDL_SubmitGPUCommandBuffer(commands);
     desktop.finishFrameSubmission(submitted);
-    if (!submitted || desktop.inspectorVisible()) {
+    if (!submitted || desktop.inspectorVisible() || desktop.helpVisible()) {
         return false;
     }
-    // Click the System button on the 640 x 380 logical desktop.
-    SDL_Event event{};
-    event.button.x = 545;
-    event.button.y = 28;
-    event.button.button = SDL_BUTTON_LEFT;
-    event.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
-    desktop.handleEvent(event);
-    event.type = SDL_EVENT_MOUSE_BUTTON_UP;
-    desktop.handleEvent(event);
-    if (!desktop.inspectorVisible()) {
-        std::fprintf(stderr, "Inspector did not open on click.\n");
+    // Home screen must hide #header completely, remove the System button, and show Help + Quit at bottom of menu.
+    auto* headerElement = desktop.document()->GetElementById("header");
+    auto* inspectElement = desktop.document()->GetElementById("inspect");
+    auto* setupSystemElement = desktop.document()->GetElementById("setupSystem");
+    auto* helpElement = desktop.document()->GetElementById("help");
+    auto* quitElement = desktop.document()->GetElementById("quit");
+    if (!headerElement || headerElement->IsVisible(true) || (inspectElement && inspectElement->IsVisible(true)) ||
+        setupSystemElement != nullptr || !helpElement || !helpElement->IsVisible(true) || !quitElement ||
+        !quitElement->IsVisible(true)) {
+        std::fprintf(stderr, "Home screen header/System/Help/Quit contract violated.\n");
         return false;
     }
-    event = {};
-    event.type = SDL_EVENT_KEY_DOWN;
-    event.key.key = SDLK_I;
-    desktop.handleEvent(event);
-    event.key.repeat = true;
-    desktop.handleEvent(event);
-    if (desktop.inspectorVisible() || !desktop.running()) {
+    const auto playBounds = readElementBoundsLogical(desktop, "play");
+    const auto helpBounds = readElementBoundsLogical(desktop, "help");
+    const auto quitBounds = readElementBoundsLogical(desktop, "quit");
+    if (!(playBounds.top < helpBounds.top && helpBounds.top < quitBounds.top)) {
+        std::fprintf(stderr, "Expected Help and Quit stacked below Play at bottom of Home menu.\n");
         return false;
     }
-    event.key.repeat = false;
-    event.key.key = SDLK_ESCAPE;
-    desktop.handleEvent(event);
+    // Click Help at bottom of Home menu, then test F1 toggle + repeat ignore + Escape non-quit + Quit button.
+    sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, helpBounds.left + helpBounds.width * 0.5f,
+                    helpBounds.top + helpBounds.height * 0.5f);
+    sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, helpBounds.left + helpBounds.width * 0.5f,
+                    helpBounds.top + helpBounds.height * 0.5f);
+    if (!desktop.helpVisible()) {
+        std::fprintf(stderr, "Help did not open on Home menu click.\n");
+        return false;
+    }
+    sendKeyDown(desktop, SDLK_F1, SDL_KMOD_NONE, SDL_SCANCODE_F1, 0U, false);
+    sendKeyDown(desktop, SDLK_F1, SDL_KMOD_NONE, SDL_SCANCODE_F1, 0U, true);
+    if (desktop.helpVisible() || !desktop.running()) {
+        std::fprintf(stderr, "F1 toggle or repeat guard failed.\n");
+        return false;
+    }
+    sendKeyDown(desktop, SDLK_ESCAPE);
     if (!desktop.running()) {
         std::fprintf(stderr, "Escape unexpectedly quit the application.\n");
         return false;
     }
-    event = {};
-    event.type = SDL_EVENT_QUIT;
-    desktop.handleEvent(event);
+    sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, quitBounds.left + quitBounds.width * 0.5f,
+                    quitBounds.top + quitBounds.height * 0.5f);
+    sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, quitBounds.left + quitBounds.width * 0.5f,
+                    quitBounds.top + quitBounds.height * 0.5f);
     return !desktop.running();
 }
 

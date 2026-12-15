@@ -187,7 +187,7 @@ float4 fragmentMain(ThermalGlobeVertexOutput input) : SV_Target {
             overlaidColor, locatedRegion, normal, rightDirectionStep, downDirectionStep, surfaceOverlayCoverage);
     }
     const float3 displayColor = regionalMap ? drawGlobeAxis(overlaidColor, input.clipCoordinates, pixelSize,
-        uniforms.projectedGlobeAxis, planetCoverage, cameraPosition.y, radius) : overlaidColor;
+        uniforms.projectedNorthAxis, uniforms.projectedSouthAxis, planetCoverage, cameraPosition.y, radius) : overlaidColor;
     return float4(drawGlobeSurfaceLocationArrow(displayColor, normal, rightDirectionStep, downDirectionStep,
         pixelSize.y, planetCoverage, uniforms.globeMarkerNormalAndDepth, uniforms.globeMarkerHeadingAndProjectionScale), 1.0);
 }

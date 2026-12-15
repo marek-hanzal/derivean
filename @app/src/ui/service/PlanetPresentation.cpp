@@ -1,5 +1,4 @@
 #include "geography/fn/GeographicCoordinates.hpp"
-#include "matter/fn/MaterialFields.hpp"
 #include "planet-surface/fn/SurfaceFlashlightSettings.hpp"
 #include "planet/service/PlanetControl.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
@@ -125,36 +124,19 @@ void DiagnosticHud::updatePlanet(const PlanetFrame& frame) {
         updateFeedback();
     }
 
-    if (available && status.snapshot->sample && status.snapshot->sample->matter &&
-        status.snapshot->sample->matter->grid) {
-        const auto& grid = *status.snapshot->sample->matter->grid;
-        label(document, "identity",
-              std::format("Seed {}   /   {} Voronoi cols · {} cells", status.configuration.seed, grid.totalCellCount,
-                          world::cellCount(*status.snapshot->sample->matter->fields)));
-    } else {
-        label(document, "identity", std::format("Seed {}", status.configuration.seed));
-    }
+    label(document, "identity", std::format("·  Seed {}", status.configuration.seed));
 
     if (displayedTarget_ != status.targetStep) {
         field(document, "destination").SetValue(std::to_string(status.targetStep));
         displayedTarget_ = status.targetStep;
     }
-    displayTimeline(document, frame);
+    displayTimeline(document, frame, interactive_);
     if (!available) {
         label(document, "status", phaseLabel(status));
         label(document, "reason", "Building Voronoi planet…");
         return;
     }
 
-    element(document, "daylight").SetClass("chosen", frame.view.daylight);
-    const bool showingFlatMap = frame.surface.active ? frame.surface.flatMap : frame.view.flatMap;
-    element(document, "flatMap").SetClass("chosen", showingFlatMap);
-    label(document, "flatMap",
-          frame.surface.active ? (frame.surface.flatMap ? "3D surface [Tab]" : "Flat map [Tab]")
-                               : (frame.view.flatMap ? "Globe [Tab]" : "Flat map [Tab]"));
-    element(document, "grid")
-        .SetClass("chosen",
-                  (frame.surface.active && !frame.surface.flatMap) ? frame.surface.showVoxelGrid : frame.view.showGrid);
     updateSurfaceStatus(frame);
     if (frame.surface.active && !frame.surface.flatMap) {
         show(document, "legend", false);

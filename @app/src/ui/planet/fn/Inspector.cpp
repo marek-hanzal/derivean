@@ -64,7 +64,7 @@ const char* phaseLabel(const engine::planetRun::Status& status) noexcept {
     return "Paused";
 }
 
-void displayTimeline(Rml::ElementDocument& document, const PlanetFrame& frame) {
+void displayTimeline(Rml::ElementDocument& document, const PlanetFrame& frame, bool interactive) {
     const auto& status = frame.status;
     const bool available = status.snapshot != nullptr;
     const bool running = status.phase == Phase::running || status.phase == Phase::initializing;
@@ -74,16 +74,19 @@ void displayTimeline(Rml::ElementDocument& document, const PlanetFrame& frame) {
         available && !dayTime && status.snapshot->sample->time.step == status.configuration.stepCount;
 
     label(document, "phase", phaseLabel(status));
+    auto& phaseDot = element(document, "phaseDot");
+    phaseDot.SetClass("running", running);
+    phaseDot.SetClass("failed", status.phase == Phase::failed);
+    phaseDot.SetClass("dayTime", dayTime);
+    show(document, "ageSeparator", available);
     if (available) {
         const auto& time = status.snapshot->sample->time;
         label(document, "step", std::format("Step {} / {}", time.step, time.stepCount));
         label(document, "age", ageLabel(engine::planetRun::ageYears(time)));
-        label(document, "goal", dayTime ? "Day Time" : std::format("Target {}", status.targetStep));
         element(document, "elapsed").SetProperty("width", percentage(time.step, time.stepCount));
     } else {
         label(document, "step", "");
         label(document, "age", "");
-        label(document, "goal", "");
         element(document, "elapsed").SetProperty("width", "0%");
     }
 
@@ -101,9 +104,10 @@ void displayTimeline(Rml::ElementDocument& document, const PlanetFrame& frame) {
 
     show(document, "enterDayTime", atDeepEnd && paused);
     show(document, "oneSecond", dayTime && paused);
-    show(document, "targetControls", available && !dayTime);
+    const bool showTargetControls = interactive && available && !dayTime;
+    show(document, "targetControls", showTargetControls);
+    show(document, "targetDivider", showTargetControls);
     updateRunToButtonState(document, status);
-    label(document, "hint", dayTime ? "Day Time active." : "");
 }
 
 void displayScale(Rml::ElementDocument& document, const PlanetFrame& frame) {

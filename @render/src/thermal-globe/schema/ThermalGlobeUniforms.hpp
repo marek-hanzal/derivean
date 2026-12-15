@@ -18,7 +18,8 @@ struct alignas(16) ThermalGlobeUniforms {
     glm::vec4 flatMarkerLocationAndHeading{0.0f};
     glm::vec4 globeMarkerNormalAndDepth{0.0f};
     glm::vec4 globeMarkerHeadingAndProjectionScale{0.0f};
-    glm::vec4 projectedGlobeAxis{0.0f};
+    glm::vec4 projectedNorthAxis{0.0f};
+    glm::vec4 projectedSouthAxis{0.0f};
     glm::vec4 regionalMapOptionsAndMetersPerOrbitalUnit{0.0f};
     glm::vec4 atmosphericShellParameters{0.0f};
     glm::uvec4 regionalGridCountsAndFlags{0U};

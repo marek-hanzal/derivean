@@ -5,18 +5,21 @@
 </head>
 <body>
     <div id="header" class="strip">
-        <div id="signature" class="line"><div id="mark"></div><div id="brand">DeRivean</div><div id="identity" class="number wide"></div></div>
+        <div id="signature" class="line">
+            <div id="mark"></div>
+            <div id="brand">DeRivean</div>
+            <div id="identity" class="number"></div>
+        </div>
         <div id="storageNotice" class="banner">
             <div id="storageNoticeText" class="bannerText"></div>
             <button id="dismissStorageNotice" class="quiet bannerClose">×</button>
         </div>
         <div id="actions" class="line">
-            <button id="newPlanet" class="quiet">New planet</button>
-            <button id="savePlanet" class="quiet single">Save planet</button>
-            <button id="loadPlanet" class="quiet single">Load planet</button>
-            <button id="help" class="quiet">Help</button>
-            <button id="inspect">Inspector   [I]</button>
-            <button id="quit" class="quiet">Quit</button>
+            <button id="newPlanet" class="quiet">New</button>
+            <button id="savePlanet" class="quiet single">Save</button>
+            <button id="loadPlanet" class="quiet single">Load</button>
+            <button id="inspect" class="quiet">Inspector [I]</button>
+            <button id="openMenu" class="quiet">Menu [Esc]</button>
         </div>
     </div>
 
@@ -27,11 +30,9 @@
             <div id="reason" class="note"></div>
         </div>
         <div id="navigation" class="line">
-            <button id="zoomOut">−</button><button id="zoomIn">+</button>
+            <button id="zoomOut" class="quiet">−</button>
+            <button id="zoomIn" class="quiet">+</button>
             <button id="resetView" class="quiet">Reset</button>
-            <button id="daylight" class="quiet">Daylight</button>
-            <button id="flatMap" class="quiet">Flat map [Tab]</button>
-            <button id="grid" class="quiet">Grid [G]</button>
         </div>
         <div id="crosshair">
             <div id="sightLeft"></div><div id="sightRight"></div>
@@ -83,39 +84,45 @@
         </div>
     </div>
 
-    <div id="timeline">
-        <div id="progress"><div id="elapsed"></div></div>
-        <div id="clock" class="split">
-            <div id="phase" class="accent"></div>
-            <div id="step" class="number"></div>
-            <div id="age" class="number warm"></div>
-            <div id="goal" class="number"></div>
-        </div>
-        <div id="transport" class="split">
-            <div class="line">
+    <div id="timeline" class="strip">
+        <div id="timelineLeft" class="line">
+            <div id="phaseBadge" class="line">
+                <div id="phaseDot"></div>
+                <div id="phase" class="accent"></div>
+            </div>
+            <div id="transport" class="line">
+                <button id="playback" class="single primary">Pause</button>
                 <button id="one" class="single number">+1</button>
                 <button id="two" class="single number">+2</button>
                 <button id="five" class="single number">+5</button>
-                <button id="playback" class="single primary">Pause</button>
+                <button id="enterDayTime" class="single primary">Day Time</button>
+                <button id="oneSecond" class="single primary">+1 s</button>
             </div>
-            <div id="hint" class="note wide"></div>
-            <button id="enterDayTime" class="single primary">Enter Day Time</button>
-            <button id="oneSecond" class="single primary">+1 second</button>
-            <div id="targetControls" class="line">
-                <div class="caption wide">Run to step</div>
-                <input id="destination" type="text"/>
-                <button id="runTo" class="single">Go</button>
-            </div>
+        </div>
+        <div class="timelineDivider"></div>
+        <div id="clock" class="line">
+            <div id="step" class="number"></div>
+            <div id="ageSeparator" class="timelineSeparator">·</div>
+            <div id="age" class="number warm"></div>
+            <div id="progress"><div id="elapsed"></div></div>
+        </div>
+        <div id="targetDivider" class="timelineDivider"></div>
+        <div id="targetControls" class="line">
+            <div class="caption wide">Target</div>
+            <input id="destination" type="text"/>
+            <button id="runTo" class="single">Go</button>
         </div>
     </div>
 
     <div id="setup">
-        <div id="setupSystem" class="number"></div>
         <div id="home">
             <div id="title">DeRivean</div>
             <div id="choices">
                 <button id="play" class="single primary">Play</button>
                 <button id="customPlanet" class="single">Custom planet</button>
+                <div id="homeDivider"></div>
+                <button id="help" class="single quiet">Help</button>
+                <button id="quit" class="single quiet">Quit</button>
                 <div id="playError" class="warm"></div>
             </div>
         </div>
@@ -197,13 +204,13 @@
             <div class="eyebrow">ORBITAL VIEW &amp; MAP</div>
             <div class="split"><div>Inspect Voronoi column</div><span>Click</span></div>
             <div class="split"><div>Land / teleport to site</div><span>Double-click</span></div>
-            <div class="split"><div>Rotate globe / pan map</div><span>Drag / Arrows</span></div>
+            <div class="split"><div>Free 360° orbit / pan map</div><span>Drag / Arrows</span></div>
             <div class="split"><div>Zoom</div><span>Wheel / + −</span></div>
             <div class="split"><div>Toggle 2:1 map</div><span>Tab</span></div>
             <div class="split"><div>Toggle Voronoi grid</div><span>G</span></div>
             <div class="split"><div>Next diagnostic layer</div><span>M</span></div>
             <div class="split"><div>Toggle daylight</div><span>D</span></div>
-            <div class="split"><div>Reset camera</div><span>R</span></div>
+            <div class="split"><div>Reset upright framing</div><span>R</span></div>
             <div class="split"><div>Inspector</div><span>I</span></div>
         </div>
         <div class="group">
@@ -228,7 +235,7 @@
             <div class="split"><div>Advance steps</div><span>1 / 2 / 5</span></div>
             <div class="split"><div>Pause / resume</div><span>Space</span></div>
             <div class="split"><div>Help</div><span>F1</span></div>
-            <div class="split"><div>Close menu / panel</div><span>Esc</span></div>
+            <div class="split"><div>Home menu / close</div><span>Esc</span></div>
         </div>
     </div>
 </body>

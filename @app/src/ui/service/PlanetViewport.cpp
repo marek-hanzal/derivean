@@ -15,8 +15,8 @@ SDL_Rect planetViewport(std::uint32_t widthPixels, std::uint32_t heightPixels, f
     const int width = static_cast<int>(widthPixels);
     const int height = static_cast<int>(heightPixels);
     const bool narrow = width < pixels(768);
-    const int top = fullViewport ? 0 : std::min(pixels(narrow ? 56 : 64), std::max(height - 1, 0));
-    const int bottom = fullViewport ? 0 : pixels(narrow ? 128 : 112);
+    const int top = fullViewport ? 0 : std::min(pixels(narrow ? 36 : 38), std::max(height - 1, 0));
+    const int bottom = fullViewport ? 0 : pixels(40);
     const int side = panelVisible ? pixels(narrow ? 270 : 352) : 0;
     return {0, top, std::max(1, width - side), std::max(1, height - top - bottom)};
 }

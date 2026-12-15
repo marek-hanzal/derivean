@@ -34,36 +34,39 @@ void DiagnosticHud::updateLayout() {
             owner.InsertBefore(control.GetParentNode()->RemoveChild(&control), &next);
         }
     };
-    place("navigation", 480.0f, "surfaceControls");
+    place("navigation", 260.0f, "surfaceControls");
     place("legend", 840.0f, "depthControls");
 
     auto& storageNotice = element(document, "storageNotice");
-    auto& storageNoticeOwner = hideChromeForSurface ? stage : element(document, "header");
+    auto& storageNoticeOwner =
+        setupVisible_ ? element(document, "setup") : (hideChromeForSurface ? stage : element(document, "header"));
     if (storageNotice.GetParentNode() != &storageNoticeOwner) {
-        auto& next = element(document, hideChromeForSurface ? "feedback" : "actions");
+        auto& next = element(document, setupVisible_ ? "home" : (hideChromeForSurface ? "feedback" : "actions"));
         storageNoticeOwner.InsertBefore(storageNotice.GetParentNode()->RemoveChild(&storageNotice), &next);
     }
 
     auto& load = element(document, "loadPlanet");
     auto& loadOwner = element(document, home ? "choices" : "actions");
     if (load.GetParentNode() != &loadOwner) {
-        auto& next = element(document, home ? "playError" : "help");
+        auto& next = element(document, home ? "homeDivider" : "inspect");
         loadOwner.InsertBefore(load.GetParentNode()->RemoveChild(&load), &next);
     }
     load.SetClass("quiet", !home);
-    label(document, "loadPlanet", home ? "Load" : "Load planet");
+    label(document, "loadPlanet", "Load");
 
-    show(document, "header", !hideChromeForSurface);
+    const bool showHeaderBar = !hideChromeForSurface && !setupVisible_;
+    show(document, "header", showHeaderBar);
     show(document, "home", home);
     show(document, "form", customSetup_);
-    show(document, "actions", interactive_ && !hideChromeForSurface);
+    show(document, "actions", interactive_ && showHeaderBar);
     show(document, "setup", setupVisible_);
     show(document, "pauseMenu", homeMenuVisible_ && !setupVisible_ && !helpVisible_);
     show(document, "guide", helpVisible_);
     show(document, "shade", helpVisible_ || (homeMenuVisible_ && !setupVisible_));
-    show(document, "newPlanet", !setupVisible_);
-    show(document, "savePlanet", !setupVisible_ && displayedRun_ != 0U);
-    show(document, "identity", !setupVisible_ && displayedRun_ != 0U);
+    show(document, "newPlanet", showHeaderBar);
+    show(document, "savePlanet", showHeaderBar && displayedRun_ != 0U);
+    show(document, "openMenu", showHeaderBar && displayedRun_ != 0U);
+    show(document, "identity", showHeaderBar && displayedRun_ != 0U);
     show(document, "stage", !setupVisible_);
     show(document, "waiting", !globeAvailable_);
     show(document, "zoomOut", !inThreeDimensionalSurface);
@@ -76,16 +79,15 @@ void DiagnosticHud::updateLayout() {
     show(document, "timeline", !setupVisible_ && displayedRun_ != 0U && !hideChromeForSurface);
     show(document, "transport", interactive_);
     show(document, "details", inspectorVisible() && !setupVisible_);
-    show(document, "setupSystem", inspectorVisible() && displayedRun_ == 0U);
     element(document, "guide").SetClass("setupDetails", setupVisible_);
     element(document, "guide").SetClass("fullHeight", hideChromeForSurface);
     show(document, "inspection", globeAvailable_);
-    show(document, "inspect", !setupVisible_ || displayedRun_ == 0U);
+    show(document, "inspect", showHeaderBar && globeAvailable_);
     element(document, "details").SetClass("setupDetails", displayedRun_ == 0U);
     element(document, "details").SetClass("fullHeight", hideChromeForSurface);
     element(document, "inspect").SetClass("chosen", inspectorVisible());
+    element(document, "openMenu").SetClass("chosen", homeMenuVisible_);
     element(document, "help").SetClass("chosen", helpVisible_);
-    label(document, "inspect", globeAvailable_ ? "Inspector   [I]" : "System   [I]");
     if (!globeAvailable_ || inThreeDimensionalSurface) {
         show(document, "legend", false);
     }

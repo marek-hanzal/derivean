@@ -78,9 +78,6 @@ bool DiagnosticHud::initialize(const render::device::GraphicsDevice& graphicsDev
         return false;
     }
     const auto* driver = SDL_GetGPUDeviceDriver(graphicsDevice.deviceHandle());
-    label(*document_, "setupSystem",
-          std::format("Graphics driver   {}     /     Local MCP   {}", driver ? driver : "Unknown",
-                      localControl ? "Listening" : "Off"));
     label(*document_, "renderer", driver ? driver : "Unknown");
     label(*document_, "connection", localControl ? "Listening" : "Off");
     if (interactive_) {

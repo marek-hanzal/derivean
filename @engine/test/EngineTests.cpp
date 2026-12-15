@@ -1,7 +1,10 @@
 #include "camera/fn/CameraOperations.hpp"
+#include "camera/fn/OrbitalGlobeConstants.hpp"
+#include "camera/fn/OrbitalOrientationOperations.hpp"
 #include "jolt/service/JoltLibrary.hpp"
 #include "planet-file/CheckPlanetFile.hpp"
 #include "planet-run/PlanetEngineTests.hpp"
+#include "planet-view/fn/PlanetView.hpp"
 #include "surface-explorer/SurfaceExplorerTests.hpp"
 #include "threading/fn/ApplyThreadQualityOfService.hpp"
 #include "work-queue/WorkQueueTests.hpp"
@@ -11,12 +14,43 @@
 #include <cmath>
 #include <cstdio>
 #include <glm/geometric.hpp>
+#include <numbers>
 #include <thread>
 
 namespace {
 
+bool verifyNaturalGrabDrag(const derivean::engine::planetView::View& startView) {
+    using namespace derivean::engine::camera;
+    using namespace derivean::engine::planetView;
+
+    const OrbitalBasis initialBasis = computeOrbitalBasis(startView.orbitalOrientation);
+    const glm::vec3 grabbedSurfacePoint = glm::vec3(initialBasis.backDirection) * orbitalGlobeRenderRadius;
+
+    const auto projectPoint = [](const View& view, const glm::vec3& worldPoint) {
+        const CameraState state = toCameraState(view);
+        const glm::mat4 projection =
+            computeReversedZProjectionMatrix(state.verticalFieldOfViewRadians, 1.5f, orbitalGlobeNearPlaneDistanceUnits,
+                                             orbitalGlobeFarPlaneDistanceUnits);
+        const glm::vec4 clip = projection * computeCameraViewMatrix(state) * glm::vec4(worldPoint, 1.0f);
+        return glm::vec2{clip.x / clip.w, clip.y / clip.w};
+    };
+
+    // Drag right (+horizontal): surface point under cursor must move right (+NDC X).
+    const View draggedRight = rotateView(startView, 0.15, 0.0);
+    const glm::vec2 rightScreen = projectPoint(draggedRight, grabbedSurfacePoint);
+    if (!(rightScreen.x > 0.05f && std::abs(rightScreen.y) < 1.0e-3f)) {
+        return false;
+    }
+
+    // Drag down (+vertical): surface point under cursor must move down (-NDC Y).
+    const View draggedDown = rotateView(startView, 0.0, 0.15);
+    const glm::vec2 downScreen = projectPoint(draggedDown, grabbedSurfacePoint);
+    return downScreen.y < -0.05f && std::abs(downScreen.x) < 1.0e-3f;
+}
+
 bool checkCamera() {
     using namespace derivean::engine::camera;
+    using namespace derivean::engine::planetView;
     const CameraState camera{};
     const auto ray = computeCameraRayFromNormalizedScreen(camera, 1.5f, 0.5f, 0.5f);
     const auto view = computeCameraViewMatrix(camera);
@@ -26,9 +60,64 @@ bool checkCamera() {
         return clip.z / clip.w;
     };
     constexpr float tolerance = 0.00001f;
-    return glm::length(ray.origin + camera.orbitalDistanceUnits * ray.directionUnit) < tolerance &&
-           glm::length(glm::vec3(view * glm::vec4(ray.origin, 1.0f))) < tolerance &&
-           std::abs(depth(1.0f) - 1.0f) < tolerance && std::abs(depth(100.0f)) < tolerance;
+    if (!(glm::length(ray.origin + camera.orbitalDistanceUnits * ray.directionUnit) < tolerance &&
+          glm::length(glm::vec3(view * glm::vec4(ray.origin, 1.0f))) < tolerance &&
+          std::abs(depth(1.0f) - 1.0f) < tolerance && std::abs(depth(100.0f)) < tolerance)) {
+        return false;
+    }
+
+    // Unconstrained 360-degree trackball orbit across both North and South poles with zero gimbal lock.
+    View orbit = resetViewCamera(View{});
+    if (!verifyNaturalGrabDrag(orbit)) {
+        return false;
+    }
+
+    double maximumBackY = -2.0;
+    double minimumBackY = 2.0;
+    double minimumUpY = 2.0;
+    bool checkedInvertedDrag = false;
+    constexpr int stepCount = 36;
+    const double stepAngle = (2.0 * std::numbers::pi) / static_cast<double>(stepCount);
+    for (int stepIndex = 0; stepIndex < stepCount; ++stepIndex) {
+        orbit = rotateView(orbit, 0.0, stepAngle);
+        const OrbitalBasis basis = computeOrbitalBasis(orbit.orbitalOrientation);
+        const double rightLength = glm::length(basis.rightDirection);
+        const double upLength = glm::length(basis.upDirection);
+        const double backLength = glm::length(basis.backDirection);
+        const double orthogonality = std::abs(glm::dot(basis.rightDirection, basis.upDirection)) +
+                                     std::abs(glm::dot(basis.rightDirection, basis.backDirection)) +
+                                     std::abs(glm::dot(basis.upDirection, basis.backDirection));
+        const double handedness = glm::dot(glm::cross(basis.rightDirection, basis.upDirection), basis.backDirection);
+        if (std::abs(rightLength - 1.0) > 1.0e-9 || std::abs(upLength - 1.0) > 1.0e-9 ||
+            std::abs(backLength - 1.0) > 1.0e-9 || orthogonality > 1.0e-9 || handedness < 1.0 - 1.0e-9) {
+            return false;
+        }
+        maximumBackY = std::max(maximumBackY, basis.backDirection.y);
+        minimumBackY = std::min(minimumBackY, basis.backDirection.y);
+        minimumUpY = std::min(minimumUpY, basis.upDirection.y);
+        if (basis.upDirection.y < -0.95 && !checkedInvertedDrag) {
+            if (!verifyNaturalGrabDrag(orbit)) {
+                return false;
+            }
+            checkedInvertedDrag = true;
+        }
+    }
+    const OrbitalBasis loopedBasis = computeOrbitalBasis(orbit.orbitalOrientation);
+    if (!(maximumBackY > 0.99 && minimumBackY < -0.99 && minimumUpY < -0.99 && checkedInvertedDrag &&
+          glm::length(loopedBasis.backDirection - glm::dvec3{1.0, 0.0, 0.0}) < 1.0e-8 &&
+          glm::length(loopedBasis.upDirection - glm::dvec3{0.0, 1.0, 0.0}) < 1.0e-8)) {
+        return false;
+    }
+
+    // Multi-axis rotation followed by Reset cleanly restores upright Prime Meridian framing and default zoom.
+    orbit = rotateView(orbit, 0.9, 2.3);
+    orbit = zoomView(orbit, 3.0);
+    const View reset = resetViewCamera(orbit);
+    const OrbitalBasis resetBasis = computeOrbitalBasis(reset.orbitalOrientation);
+    return std::abs(reset.zoom - 1.0) < 1.0e-9 &&
+           glm::length(resetBasis.backDirection - glm::dvec3{1.0, 0.0, 0.0}) < 1.0e-9 &&
+           glm::length(resetBasis.upDirection - glm::dvec3{0.0, 1.0, 0.0}) < 1.0e-9 &&
+           glm::length(resetBasis.rightDirection - glm::dvec3{0.0, 0.0, -1.0}) < 1.0e-9;
 }
 
 bool checkJolt() {

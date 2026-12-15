@@ -174,8 +174,8 @@ PlanetControl::Result PlanetControl::leaveLocalSurface() {
         const auto geographic =
             simulation::sphere::computeGeographicCoordinatesDegrees({direction.x, direction.y, direction.z});
         constexpr double radiansPerDegree = std::numbers::pi / 180.0;
-        view_.longitudeRadians = -geographic.longitudeDegrees * radiansPerDegree;
-        view_.latitudeRadians = std::clamp(geographic.latitudeDegrees * radiansPerDegree, -1.54, 1.54);
+        view_ = engine::planetView::setViewSphericalAngles(view_, -geographic.longitudeDegrees * radiansPerDegree,
+                                                           geographic.latitudeDegrees * radiansPerDegree);
         refreshSurfaceSelection(*status.snapshot);
     }
     view_.flatMap = false;

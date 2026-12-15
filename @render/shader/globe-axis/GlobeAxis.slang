@@ -42,26 +42,45 @@ float3 drawGlobePoleLabel(float3 displayColor, float2 offsetPixels, float3 accen
     return lerp(lerp(lerp(displayColor, accent, badgeEdge), globeAxisInk, badgeFill), accent, letter);
 }
 
-float3 drawGlobeAxis(float3 displayColor, float2 clipCoordinates, float2 pixelSize, float4 projectedAxis,
-    float planetCoverage, float cameraHeight, float globeRadius) {
+float3 drawGlobeAxis(float3 displayColor, float2 clipCoordinates, float2 pixelSize, float4 projectedNorthAxis,
+    float4 projectedSouthAxis, float planetCoverage, float cameraHeight, float globeRadius) {
     const float2 screenPixels = clipCoordinates / pixelSize;
-    if (abs(screenPixels.x) > 12.5) return displayColor;
-    const float4 axisPixels = projectedAxis / pixelSize.y;
+    const float2 northPolePixels = projectedNorthAxis.xy / pixelSize;
+    const float2 northGuidePixels = projectedNorthAxis.zw / pixelSize;
+    const float2 southPolePixels = projectedSouthAxis.xy / pixelSize;
+    const float2 southGuidePixels = projectedSouthAxis.zw / pixelSize;
+    const float2 axisVector = northGuidePixels - southGuidePixels;
+    const float axisLength = length(axisVector);
+    const float2 axisDirection = axisLength > 0.5 ? (axisVector / axisLength) : float2(0.0, 1.0);
     const float labelOffsetPixels = 24.0;
-    const float northLabelY = axisPixels.z + labelOffsetPixels;
-    const float southLabelY = axisPixels.w - labelOffsetPixels;
-    if (screenPixels.y < southLabelY - 12.5 || screenPixels.y > northLabelY + 12.5) return displayColor;
+    const float2 northLabelPixels = northGuidePixels + axisDirection * labelOffsetPixels;
+    const float2 southLabelPixels = southGuidePixels - axisDirection * labelOffsetPixels;
 
-    const float spanCoverage = saturate(min(axisPixels.z - screenPixels.y, screenPixels.y - axisPixels.w));
-    const float stroke = saturate(1.4 - abs(screenPixels.x)) * spanCoverage;
-    const float dashPhasePixels = abs(frac(screenPixels.y / 18.0 + 0.5) - 0.5) * 18.0;
-    const float dash = smoothstep(4.0, 5.0, dashPhasePixels);
-    const float opacity = lerp(0.85, 0.60 * dash, planetCoverage);
+    const float2 minimumBound =
+        min(min(northLabelPixels, southLabelPixels), min(northPolePixels, southPolePixels)) - float2(14.0);
+    const float2 maximumBound =
+        max(max(northLabelPixels, southLabelPixels), max(northPolePixels, southPolePixels)) + float2(14.0);
+    if (any(screenPixels < minimumBound) || any(screenPixels > maximumBound)) return displayColor;
+
     const float3 northAccent = float3(0.47, 0.84, 0.95);
     const float3 southAccent = float3(1.0, 0.78, 0.49);
-    float3 color = lerp(displayColor, float3(0.57, 0.77, 0.93), stroke * opacity);
-    color = drawGlobePoleDot(color, float2(screenPixels.x, screenPixels.y - axisPixels.x), northAccent, cameraHeight >= globeRadius);
-    color = drawGlobePoleDot(color, float2(screenPixels.x, screenPixels.y - axisPixels.y), southAccent, cameraHeight <= -globeRadius);
-    color = drawGlobePoleLabel(color, float2(screenPixels.x, screenPixels.y - northLabelY), northAccent, true);
-    return drawGlobePoleLabel(color, float2(screenPixels.x, screenPixels.y - southLabelY), southAccent, false);
+    float3 color = displayColor;
+    if (axisLength > 0.5) {
+        const float axisDistance = globeLabelSegmentDistance(screenPixels, southGuidePixels, northGuidePixels);
+        const float stroke = saturate(1.4 - axisDistance);
+        const float alongAxisPixels = dot(screenPixels - southGuidePixels, axisDirection);
+        const float dashPhasePixels = abs(frac(alongAxisPixels / 18.0 + 0.5) - 0.5) * 18.0;
+        const float dash = smoothstep(4.0, 5.0, dashPhasePixels);
+        const float opacity = lerp(0.85, 0.60 * dash, planetCoverage);
+        color = lerp(color, float3(0.57, 0.77, 0.93), stroke * opacity);
+    }
+    color = drawGlobePoleDot(color, screenPixels - northPolePixels, northAccent, cameraHeight >= globeRadius);
+    color = drawGlobePoleDot(color, screenPixels - southPolePixels, southAccent, cameraHeight <= -globeRadius);
+    if (axisLength > 8.0 || cameraHeight >= 0.0) {
+        color = drawGlobePoleLabel(color, screenPixels - northLabelPixels, northAccent, true);
+    }
+    if (axisLength > 8.0 || cameraHeight < 0.0) {
+        color = drawGlobePoleLabel(color, screenPixels - southLabelPixels, southAccent, false);
+    }
+    return color;
 }

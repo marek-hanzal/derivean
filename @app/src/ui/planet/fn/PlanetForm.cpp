@@ -136,7 +136,7 @@ void openForm(Rml::ElementDocument& document, const engine::planetRun::Configura
     field(document, "targetStep").SetValue(std::to_string(configuration.targetStep));
     field(document, "mixingAmplitude").SetValue(std::format("{:g}", configuration.mixingAmplitude));
     chooseResolution(document, configuration.surfaceRefinements);
-    show(document, "cancel", replacing);
+    show(document, "cancel", true);
     refreshForm(document, replacing);
 }
 

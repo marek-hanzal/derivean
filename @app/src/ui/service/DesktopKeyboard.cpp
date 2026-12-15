@@ -92,11 +92,11 @@ void DiagnosticHud::handleKeyboard(const SDL_KeyboardEvent& event) {
             showHomeMenu(false);
         } else if (inField) {
             document_->Focus();
-        } else if (surfaceModeActive_) {
+        } else if (inspectorVisible() && !surfaceModeActive_) {
+            showInspector(false);
+        } else if (displayedRun_ != 0U) {
             releaseSurfacePointerLock();
             showHomeMenu(true);
-        } else if (inspectorVisible()) {
-            showInspector(false);
         }
         return;
     }
@@ -156,7 +156,7 @@ void DiagnosticHud::handleKeyboard(const SDL_KeyboardEvent& event) {
         }
         return;
     }
-    if (key == SDLK_I && !homeMenuVisible_ && (!setupVisible_ || displayedRun_ == 0U)) {
+    if (key == SDLK_I && !homeMenuVisible_ && !setupVisible_ && globeAvailable_) {
         if (!event.repeat) {
             showInspector(!inspectorVisible());
         }

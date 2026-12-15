@@ -6,7 +6,7 @@
 
 namespace derivean::application::ui {
 
-void displayTimeline(Rml::ElementDocument& document, const PlanetFrame& frame);
+void displayTimeline(Rml::ElementDocument& document, const PlanetFrame& frame, bool interactive);
 void displayScale(Rml::ElementDocument& document, const PlanetFrame& frame);
 void displayInspector(Rml::ElementDocument& document, const PlanetFrame& frame, bool interactive);
 [[nodiscard]] const char* phaseLabel(const engine::planetRun::Status& status) noexcept;

@@ -42,7 +42,8 @@ struct ThermalGlobeUniforms {
     float4 flatMarkerLocationAndHeading;
     float4 globeMarkerNormalAndDepth;
     float4 globeMarkerHeadingAndProjectionScale;
-    float4 projectedGlobeAxis;
+    float4 projectedNorthAxis;
+    float4 projectedSouthAxis;
     float4 regionalMapOptionsAndMetersPerOrbitalUnit;
     // x = surfacePressureScale (0.0 for airless planets), y = densityScaleHeightMeters, z = planetRadiusMeters, w = reserved.
     float4 atmosphericShellParameters;

@@ -7,8 +7,7 @@ PlanetControl::Result PlanetControl::play() {
     auto started = start(defaults);
     if (started) {
         // Opening orbital viewpoint frames the sunlit hemisphere and hot-vs-cooler thermal contrast cleanly.
-        view_.longitudeRadians = 0.55;
-        view_.latitudeRadians = 0.28;
+        view_ = engine::planetView::setViewSphericalAngles(view_, 0.55, 0.28);
         view_.zoom = 1.0;
         view_.layer = engine::planetView::Layer::natural;
         view_.daylight = true;

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "camera/fn/OrbitalOrientationOperations.hpp"
+#include "camera/schema/OrbitalOrientation.hpp"
 #include "planet-view/schema/Layer.hpp"
 #include "planet-view/schema/Selection.hpp"
 
@@ -10,6 +12,7 @@ namespace derivean::engine::planetView {
 struct View {
     double longitudeRadians = 0.55;
     double latitudeRadians = 0.28;
+    camera::OrbitalOrientation orbitalOrientation = camera::orbitalOrientationFromSpherical(0.55, 0.28);
     double zoom = 1.0;
     bool flatMap = false;
     double flatZoom = 1.0;

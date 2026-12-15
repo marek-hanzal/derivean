@@ -1,4 +1,4 @@
-// Cohesive DiagnosticHud UI action & RmlUi click/change command router (~253 lines).
+// Cohesive DiagnosticHud UI action & RmlUi click/change command router (~257 lines).
 #include "matter/fn/MaterialFields.hpp"
 #include "planet/service/PlanetControl.hpp"
 #include "ui/planet/fn/Elements.hpp"
@@ -43,6 +43,10 @@ void DiagnosticHud::activate(const std::string& action) {
     }
     if (action == "menuResume") {
         showHomeMenu(false);
+        return;
+    }
+    if (action == "openMenu") {
+        showHomeMenu(!homeMenuVisible_);
         return;
     }
     if (action == "help") {

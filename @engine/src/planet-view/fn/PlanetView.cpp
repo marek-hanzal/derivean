@@ -1,5 +1,5 @@
-// Cohesive planet-view camera & Voronoi inspection module (~275 lines): owns orbital/2:1 flat-map camera mapping,
-// latitude clamping, 1:1 pan/zoom, screen raycasting, and radial column inspection.
+// Cohesive planet-view camera & Voronoi inspection module (~302 lines): owns free 360-degree trackball orbital
+// framing, 2:1 flat-map clamping and 1:1 pan/zoom, screen raycasting, and radial column inspection.
 #include "planet-view/fn/PlanetView.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
@@ -19,15 +19,21 @@ namespace {
 
 constexpr double minimumOrbitZoom = 0.35;
 constexpr double maximumOrbitZoom = 12.0;
-constexpr double maximumLatitudeRadians = 1.54;
 constexpr double defaultOrbitDistanceMultiplier = 3.15;
 
-[[nodiscard]] double wrapRadiansMinusPiPi(double radians) noexcept {
-    double wrapped = std::fmod(radians + std::numbers::pi, 2.0 * std::numbers::pi);
-    if (wrapped < 0.0) {
-        wrapped += 2.0 * std::numbers::pi;
+void synchronizeDerivedSphericalAngles(View& view) noexcept {
+    const camera::OrbitalBasis basis = camera::computeOrbitalBasis(view.orbitalOrientation);
+    view.latitudeRadians = std::asin(std::clamp(basis.backDirection.y, -1.0, 1.0));
+    if (std::hypot(basis.backDirection.x, basis.backDirection.z) > 1.0e-9) {
+        view.longitudeRadians = std::atan2(basis.backDirection.z, basis.backDirection.x);
     }
-    return wrapped - std::numbers::pi;
+}
+
+[[nodiscard]] world::Vector3Double surfaceContactPosition(const world::Vector3Double& unitDirection,
+                                                          double surfaceRadiusMeters) noexcept {
+    // Offset inward by 1e-12 * R (~7 um) so IEEE-754 vector length rounding never classifies a surface hit as vacuum.
+    const double contactRadius = std::max(0.0, surfaceRadiusMeters * (1.0 - 1.0e-12));
+    return world::scaleVector(world::normalizeVector(unitDirection), contactRadius);
 }
 
 } // namespace
@@ -39,8 +45,8 @@ camera::CameraState toCameraState(const View& view) noexcept {
                    static_cast<double>(camera::orbitalGlobeRenderRadius) * 1.18, 95.0);
     return camera::CameraState{
         .orbitalAzimuthRadians = view.longitudeRadians,
-        .orbitalElevationRadians =
-            static_cast<float>(std::clamp(view.latitudeRadians, -maximumLatitudeRadians, maximumLatitudeRadians)),
+        .orbitalElevationRadians = static_cast<float>(view.latitudeRadians),
+        .orbitalOrientation = camera::normalizeOrbitalOrientation(view.orbitalOrientation),
         .orbitalDistanceUnits = static_cast<float>(distanceUnits),
         .verticalFieldOfViewRadians = 1.082104f,
         .orbitalFlatMapEnabled = view.flatMap,
@@ -49,6 +55,24 @@ camera::CameraState toCameraState(const View& view) noexcept {
         .orbitalFlatCenterLatitudeRadians = static_cast<float>(view.flatCenterLatitudeRadians),
         .orbitalUnlitEnabled = !view.daylight,
     };
+}
+
+View setViewSphericalAngles(View view, double longitudeRadians, double latitudeRadians) noexcept {
+    view.orbitalOrientation = camera::orbitalOrientationFromSpherical(longitudeRadians, latitudeRadians);
+    synchronizeDerivedSphericalAngles(view);
+    return view;
+}
+
+View resetViewCamera(View view) noexcept {
+    // Upright default framing: North Pole (+Y) straight up, Prime Meridian (+X) facing camera, default zoom.
+    view.orbitalOrientation = camera::OrbitalOrientation{};
+    view.longitudeRadians = 0.0;
+    view.latitudeRadians = 0.0;
+    view.zoom = 1.0;
+    view.flatZoom = 1.0;
+    view.flatCenterLongitudeRadians = 0.0;
+    view.flatCenterLatitudeRadians = 0.0;
+    return view;
 }
 
 View clampFlatMapView(View view, double aspectRatio) noexcept {
@@ -76,17 +100,17 @@ View panFlatMapView(View view, double aspectRatio, double horizontalClipDelta, d
     return view;
 }
 
-View rotateView(View view, double deltaLongitudeRadians, double deltaLatitudeRadians, double aspectRatio) noexcept {
+View rotateView(View view, double deltaHorizontalRadians, double deltaVerticalRadians, double aspectRatio) noexcept {
     if (view.flatMap) {
         const double scale = 1.0 / std::clamp(view.flatZoom, 1.0, 8.0);
         view.flatCenterLongitudeRadians =
-            std::remainder(view.flatCenterLongitudeRadians + deltaLongitudeRadians * scale, 2.0 * std::numbers::pi);
-        view.flatCenterLatitudeRadians += deltaLatitudeRadians * scale;
+            std::remainder(view.flatCenterLongitudeRadians + deltaHorizontalRadians * scale, 2.0 * std::numbers::pi);
+        view.flatCenterLatitudeRadians += deltaVerticalRadians * scale;
         return clampFlatMapView(view, aspectRatio);
     }
-    view.longitudeRadians = wrapRadiansMinusPiPi(view.longitudeRadians + deltaLongitudeRadians);
-    view.latitudeRadians =
-        std::clamp(view.latitudeRadians + deltaLatitudeRadians, -maximumLatitudeRadians, maximumLatitudeRadians);
+    view.orbitalOrientation =
+        camera::rotateOrbitalTrackball(view.orbitalOrientation, deltaHorizontalRadians, deltaVerticalRadians);
+    synchronizeDerivedSphericalAngles(view);
     return view;
 }
 
@@ -196,7 +220,8 @@ std::expected<Selection, std::string> selectAtDepth(const planetRun::Snapshot& s
     if (depthMeters > surface.surfaceRadiusMeters) {
         return std::unexpected("Depth exceeds the local radius to the planet center");
     }
-    const double targetRadius = std::max(0.0, surface.surfaceRadiusMeters - depthMeters);
+    const double targetRadius = depthMeters == 0.0 ? std::max(0.0, surface.surfaceRadiusMeters * (1.0 - 1.0e-12))
+                                                   : std::max(0.0, surface.surfaceRadiusMeters - depthMeters);
     const world::Vector3Double position = world::scaleVector(surface.unitDirection, targetRadius);
     return Selection{
         .positionMeters = position,
@@ -240,7 +265,7 @@ std::expected<Selection, std::string> pickScreen(const planetRun::Snapshot& snap
         const auto surface = world::querySurfaceAtDirection(
             matter, {direction.coordinateX, direction.coordinateY, direction.coordinateZ});
         return Selection{
-            .positionMeters = world::scaleVector(surface.unitDirection, surface.surfaceRadiusMeters),
+            .positionMeters = surfaceContactPosition(surface.unitDirection, surface.surfaceRadiusMeters),
             .surfaceDirectionUnit = surface.unitDirection,
             .columnIndex = surface.columnIndex,
             .depthMeters = 0.0,
@@ -266,7 +291,7 @@ std::expected<Selection, std::string> pickScreen(const planetRun::Snapshot& snap
         return std::unexpected("No planet surface under the selected screen coordinate");
     }
     return Selection{
-        .positionMeters = hit->hitPositionMeters,
+        .positionMeters = surfaceContactPosition(hit->surfaceNormalUnit, hit->surfaceRadiusMeters),
         .surfaceDirectionUnit = hit->surfaceNormalUnit,
         .columnIndex = hit->columnIndex,
         .depthMeters = 0.0,

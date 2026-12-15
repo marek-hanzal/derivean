@@ -125,11 +125,11 @@ double PlanetControl::currentViewportAspectRatio() const noexcept {
     return viewport.h > 0 ? static_cast<double>(viewport.w) / static_cast<double>(viewport.h) : 1.6;
 }
 
-PlanetControl::Result PlanetControl::rotate(double deltaLongitudeRadians, double deltaLatitudeRadians) {
+PlanetControl::Result PlanetControl::rotate(double deltaHorizontalRadians, double deltaVerticalRadians) {
     const bool savedOrbitalFlatMap = view_.flatMap;
     auto effectiveView = view_;
     effectiveView.flatMap = isFlatMapActive();
-    effectiveView = engine::planetView::rotateView(effectiveView, deltaLongitudeRadians, deltaLatitudeRadians,
+    effectiveView = engine::planetView::rotateView(effectiveView, deltaHorizontalRadians, deltaVerticalRadians,
                                                    currentViewportAspectRatio());
     effectiveView.flatMap = savedOrbitalFlatMap;
     view_ = effectiveView;
@@ -164,15 +164,7 @@ PlanetControl::Result PlanetControl::zoom(double factor) {
 }
 
 PlanetControl::Result PlanetControl::resetCamera() {
-    const auto selection = view_.selection;
-    const auto layer = view_.layer;
-    const bool grid = view_.showGrid;
-    const bool flatMap = view_.flatMap;
-    view_ = {};
-    view_.selection = selection;
-    view_.layer = layer;
-    view_.showGrid = grid;
-    view_.flatMap = flatMap;
+    view_ = engine::planetView::resetViewCamera(view_);
     prepared_.reset();
     return {};
 }
