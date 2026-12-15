@@ -1,6 +1,7 @@
-#include "flight-terrain/FlightControls.hpp"
+#include "flight-terrain/FlightWalls.hpp"
 #include "planet/fn/LocalTerrainRay.hpp"
 #include "planet/service/PlanetControl.hpp"
+#include "terrain-stream/WaitUntil.hpp"
 #include "voxel-grid/fn/VoxelGrid.hpp"
 #include "voxel-material/fn/ProjectVoxelMaterial.hpp"
 #include "voxel-stream/schema/Frame.hpp"
@@ -12,14 +13,6 @@
 
 namespace derivean::application::test::flightTerrain {
 namespace {
-void waitForPublication(auto ready) {
-    const auto limit = SDL_GetTicks() + 30000;
-    while (!ready()) {
-        require(SDL_GetTicks() < limit, "native focus publication timed out");
-        SDL_Delay(1);
-    }
-}
-
 void checkUnprovenStep(GraphicsDevice& graphics, const LocalTerrainFrame& frame) {
     // After five 10 s steps S01 and the optical sample agree, but neither occupied volume owns this ray.
     constexpr unsigned sampleColumn = 1580;
@@ -48,8 +41,6 @@ void checkUnprovenStep(GraphicsDevice& graphics, const LocalTerrainFrame& frame)
                                              return source.point == first;
                                          }),
                 "a rejected step owns the source");
-        std::printf("[flight-terrain] nadir (%u,%u) source %u optical %u occupied %u,%u\n", sampleColumn, sampleRow,
-                    first, optical->sourcePoint, volumes[0].point, volumes[1].point);
         found = true;
     }
     require(found, "missing junction native cell");
@@ -62,8 +53,6 @@ void checkUnprovenStep(GraphicsDevice& graphics, const LocalTerrainFrame& frame)
     const auto row = view.viewport.topPixels + sampleRow;
     const auto expected = pixel(reference, column, row);
     const auto visible = pixel(image, column, row);
-    std::printf("[flight-terrain] nadir (%u,%u) S01 %d %d %d visible %d %d %d\n", sampleColumn, sampleRow, expected[0],
-                expected[1], expected[2], visible[0], visible[1], visible[2]);
     require(visible != Color{}, "empty nadir sample");
     requireSameColor(visible, expected, 0, "nadir fallback is not the committed surface");
 }
@@ -76,24 +65,15 @@ void sampleFocus(GraphicsDevice& graphics, const LocalTerrainFrame& frame, const
             "missing native focus view");
     const auto width = viewport.leftPixels + viewport.widthPixels;
     const auto height = viewport.topPixels + viewport.heightPixels;
-    const auto renderFocus = [&](double& recorded) {
+    const auto draw = [&] {
         return readGpuImage(graphics, width, height, {0, 0, 0, 1}, [&](auto* commands, auto* target) {
-            const auto start = std::chrono::steady_clock::now();
-            const auto result =
-                render::drawFlightTerrain(graphics, commands, target, width, height, view, terrain, frame.lighting);
-            recorded = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
-            return result;
+            return render::drawFlightTerrain(graphics, commands, target, width, height, view, terrain, frame.lighting);
         });
     };
-    double cold = 0, warm = 0;
-    const auto initial = renderFocus(cold);
-    const auto start = std::chrono::steady_clock::now();
-    const auto image = renderFocus(warm);
-    const auto elapsed = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
-    requireSameImage(initial, image);
+    const auto initial = draw();
+    requireSameImage(initial, draw());
     const auto depths = nativeDepths(graphics, view);
-    unsigned raw = 0, selected = 0, matched = 0, conflicts = 0;
-    double worst = 0;
+    unsigned raw = 0, selected = 0;
     for (unsigned row = 20; row < viewport.heightPixels; row += 40) {
         for (unsigned column = 20; column < viewport.widthPixels; column += 40) {
             const auto ray = checked(engine::camera::pixelRay(view, column, row));
@@ -108,33 +88,18 @@ void sampleFocus(GraphicsDevice& graphics, const LocalTerrainFrame& frame, const
             }
             ++raw;
             const auto depth = depths[row * viewport.widthPixels + column];
-            const double distance = depth ? (view.nearMeters * view.farMeters /
-                                                 (depth * (view.farMeters - view.nearMeters) + view.nearMeters) -
-                                             view.nearMeters) /
-                                                world::computeDotProduct(ray.direction, view.forward)
-                                          : 0;
             const auto& pick = reading.selection.contact;
-            selected += pick.has_value();
-            const double error = std::abs(distance - (pick ? pick->distanceMeters : 0.));
-            // Jolt and rasterization use independent binary32 interpolation in a few-metre neighbourhood.
-            if (pick && depth && error <= 1e-4) {
-                ++matched;
-                worst = std::max(worst, error);
-            } else {
-                conflicts += pick.has_value() || depth;
-                if (conflicts <= 4) {
-                    std::printf("[flight-terrain] %s (%u,%u) source %u raw %.8f selected %.8f native %.8f m\n", name,
-                                column, row,
-                                reading.matter->crossings.empty() ? 0 : reading.matter->crossings.front().point,
-                                reading.collision.contact->distanceMeters, pick ? pick->distanceMeters : 0., distance);
-                }
+            require(pick.has_value() == (depth != 0), "focus pick and GPU disagree on native visibility");
+            if (pick) {
+                ++selected;
+                // Jolt and the rasterizer interpolate independently in binary32 within a few metres.
+                requireNear(wallDistance(view, ray, depth), pick->distanceMeters, 1e-4,
+                            "focus pick versus GPU depth (m)");
             }
         }
     }
-    std::printf("[flight-terrain] focus %s | raw %u selected %u matched %u conflicts %u worst %.8f m | cold %.3f "
-                "repeat %.3f readback %.3f ms\n",
-                name, raw, selected, matched, conflicts, worst, cold, warm, elapsed);
-    require(raw && matched == selected && !conflicts, "focus pick and GPU depth disagree");
+    require(raw > 0, "missing focus contact");
+    std::printf("[flight-terrain] focus %s | raw %u selected %u\n", name, raw, selected);
 }
 } // namespace
 
@@ -144,7 +109,7 @@ void checkFlightFocus(GraphicsDevice& graphics) {
     planet.start({42, 1, 14'415'511'680'000'000, targetStep}).value();
     // Bound each physical commit separately from the terrain publications.
     for (std::uint64_t step = 0; step <= targetStep; ++step) {
-        waitForPublication([&] {
+        engine::test::waitUntil("missing focus step", [&] {
             const auto status = planet.read();
             require(status.phase != engine::planetRun::Phase::failed, status.error);
             return status.snapshot && status.snapshot->sample->time.step >= step &&
@@ -175,7 +140,7 @@ void checkFlightFocus(GraphicsDevice& graphics) {
         planet.enterFlight().value();
     };
     const auto publishedTerrain = [&] {
-        waitForPublication([&] {
+        engine::test::waitUntil("native focus publication timed out", [&] {
             planet.pumpLocalTerrain();
             const auto frame = planet.localTerrain();
             require(frame && frame->error.empty(), frame ? frame->error : "missing local terrain");

@@ -1,8 +1,7 @@
-#include "flight-terrain/FlightControls.hpp"
+#include "flight-terrain/FlightImages.hpp"
 #include "planet-run/schema/PlanetModel.hpp"
 #include "surface-height/fn/SurfaceHeight.hpp"
 #include "terrain-detail/fn/SelectDetail.hpp"
-#include "terrain-surface/fn/BuildSurfaceTile.hpp"
 #include "voxel-render/constant/FlightBudget.hpp"
 #include "voxel-stream/fn/Source.hpp"
 #include <cmath>
@@ -90,51 +89,33 @@ void nearSeededSurface(GraphicsDevice& graphics, const Coverage& coverage, const
     const auto selection = checked(detail::selectDetail(coverage, view));
     require(!selection.surfaceTiles.empty() && !selection.surfaceTileBudgetExceeded,
             "seeded approach requested no native detail");
-    using Clock = std::chrono::steady_clock;
-    const auto start = Clock::now();
     std::vector<render::FlightTile> tiles;
     tiles.reserve(selection.surfaceTiles.size());
     for (const auto lower : selection.surfaceTiles) {
-        tiles.push_back(
-            std::make_shared<const detail::SurfaceTile>(checked(detail::buildSurfaceTile(coverage, lower))));
+        tiles.push_back(surfaceTile(coverage, lower));
     }
-    const auto built = Clock::now();
     const auto terrain =
         checked(render::prepareFlightTerrain(coverage, selection.visibleRegions, nullptr, nullptr, tiles));
-    const auto prepared = Clock::now();
-    double recorded = 0;
-    const auto detailed = renderImage(graphics, view, *terrain, lighting, &recorded);
-    const auto downloaded = Clock::now();
+    const auto detailed = renderImage(graphics, view, *terrain, lighting);
     const auto transfer = graphics.voxelTerrainResources().flight().transfer();
     require(transfer.uploadedPages && transfer.uploadedBytes > 0, "missing seeded device detail");
     require(transfer.uploadedBytes <= transfer.residentBytes && transfer.residentBytes <= transfer.chargedBytes &&
                 transfer.chargedBytes <= render::flightBudgetBytes,
             "seeded 8 m payload or queued retirements exceed the flight budget");
-    double repeated = 0;
-    requireSameImage(detailed, renderImage(graphics, view, *terrain, lighting, &repeated));
+    requireSameImage(detailed, renderImage(graphics, view, *terrain, lighting));
     require(!graphics.voxelTerrainResources().flight().transfer().uploadedBytes,
             "stationary eye reuploaded seeded pages");
-    std::size_t changed = 0;
-    for (unsigned row = 0; row < view.viewport.heightPixels; ++row) {
-        for (unsigned column = 0; column < view.viewport.widthPixels; ++column) {
-            const auto prior = pixel(fallback, column, row);
-            const auto after = pixel(detailed, column, row);
-            require(prior != Color{} && after != Color{}, "empty seeded terrain during the 8 m approach");
-            changed += prior != after;
-        }
-    }
+    bool changed = false;
+    comparePixels(view, fallback, detailed, [&](int, int, Color prior, Color after) {
+        require(prior != Color{} && after != Color{}, "empty seeded terrain during the 8 m approach");
+        changed |= prior != after;
+    });
     const auto nativePixels = nativePixelCount(graphics, view);
     std::printf("[flight-terrain] seeded 8 m | native D32 %zu pixels | charged %zu B of %zu B\n", nativePixels,
                 transfer.chargedBytes, render::flightBudgetBytes);
     require(nativePixels > 0, "seeded 8 m approach produced no native depth");
-    require(changed > 0, "seeded 8 m approach never displayed native detail over the fallback");
+    require(changed, "seeded 8 m approach never displayed native detail over the fallback");
     saveImage(detailed, "flight-seed-eight", graphics);
-    std::printf("[flight-terrain] seeded 8 m | %zu tiles %zu pages | build %.3f pack %.3f record %.3f readback total "
-                "%.3f repeat %.3f ms | uploaded %zu B resident %zu B | %zu pixels differ from fallback\n",
-                tiles.size(), transfer.uploadedPages, std::chrono::duration<double, std::milli>(built - start).count(),
-                std::chrono::duration<double, std::milli>(prepared - built).count(), recorded,
-                std::chrono::duration<double, std::milli>(downloaded - prepared).count(), repeated,
-                transfer.uploadedBytes, transfer.residentBytes, changed);
 }
 } // namespace
 

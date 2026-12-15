@@ -1,6 +1,5 @@
-#include "flight-terrain/FlightControls.hpp"
+#include "flight-terrain/FlightImages.hpp"
 #include "terrain-detail/SurfaceOwnerControls.hpp"
-#include "terrain-surface/fn/BuildSurfaceTile.hpp"
 #include "voxel-render/fn/VoxelFaceStorage.hpp"
 #include "voxel-stream/schema/Frame.hpp"
 #include <algorithm>
@@ -11,14 +10,12 @@ namespace derivean::application::test::flightTerrain {
 namespace {
 void checkPageOwners(GraphicsDevice& graphics) {
     using namespace engine::test::terrainChecks;
-    namespace detail = engine::terrainDetail;
     const auto coverage = buildOwnerPage();
     std::vector<render::FlightTile> tiles;
     std::shared_ptr<const render::FlightTerrain> terrain;
     const auto view = side(coverage, {3.5, -8, 2});
     for (const auto lower : ownerTileOrigins) {
-        tiles.push_back(
-            std::make_shared<const detail::SurfaceTile>(checked(detail::buildSurfaceTile(coverage, lower))));
+        tiles.push_back(surfaceTile(coverage, lower));
         if (tiles.size() < 4) {
             continue;
         }
@@ -49,12 +46,33 @@ void checkPageOwners(GraphicsDevice& graphics) {
 }
 } // namespace
 
+render::FlightTerrain unpackPage(const render::FlightTerrain& packed) {
+    require(packed.pages.size() == 1, "expected one native page");
+    const auto& original = *packed.pages.front().appearance;
+    require(!original.pageFaces.empty() && original.faces.empty(), "expected compact faces");
+    auto full = std::make_shared<render::VoxelTerrain>(original);
+    full->pageFaces.clear();
+    // Decode the 6-bit coordinates and face metadata independently of voxelFaceAt.
+    for (auto word : original.pageFaces) {
+        const auto coordinate = [&](unsigned shift) {
+            return static_cast<float>((word >> shift) & 63U) * 0.125f;
+        };
+        const auto index = full->faces.size();
+        full->faces.push_back({{coordinate(0), coordinate(6), coordinate(12)}, word >> 18U});
+        require(render::voxelFaceAt(original, index) == full->faces.back() &&
+                    render::voxelFaceAt(*full, index) == full->faces.back(),
+                "display query read a different face than the submitted GPU buffer");
+    }
+    auto result = packed;
+    result.pages.front().appearance = std::move(full);
+    return result;
+}
+
 void comparePacking(GraphicsDevice& graphics, const Coverage& coverage, const engine::voxelStream::Frame& frame,
                     const render::FlightTile& tile, const FlightView& view, const render::VoxelLighting& lighting) {
     namespace detail = engine::terrainDetail;
     // Both tiles occupy a single page. Only the first tile intersects the native exclusion.
-    const auto adjacent = std::make_shared<const detail::SurfaceTile>(
-        checked(detail::buildSurfaceTile(coverage, {detail::surfaceEdgeVoxels, 0, 0})));
+    const auto adjacent = surfaceTile(coverage, {detail::surfaceEdgeVoxels, 0, 0});
     const std::array originals{tile, adjacent};
     const auto pack = [&](bool expand) {
         auto tiles = originals;
@@ -78,38 +96,21 @@ void comparePacking(GraphicsDevice& graphics, const Coverage& coverage, const en
     };
     const auto shared = pack(false);
     const auto expanded = pack(true);
-    require(shared->pages.size() == 1 && expanded->pages.size() == 1, "adjacent cells did not share a page");
+    const auto extended = unpackPage(*shared);
+    require(expanded->pages.size() == 1, "adjacent cells did not share a page");
     const auto& first = *shared->pages.front().appearance;
     const auto& second = *expanded->pages.front().appearance;
-    // Independently decode the compact representation to compare a full face set,
-    // including the native exclusion and the zero and high coordinate bits.
-    std::vector<render::VoxelFaceInstance> unpacked;
-    for (auto word : first.pageFaces) {
-        const auto coordinate = [&](unsigned shift) {
-            return static_cast<float>((word >> shift) & 63U) * 0.125f;
-        };
-        unpacked.push_back({{coordinate(0), coordinate(6), coordinate(12)}, word >> 18U});
-    }
+    const auto& unpacked = extended.pages.front().appearance->faces;
     const auto bytes = [](const auto& items) {
         return std::as_bytes(std::span(items));
     };
     require(first.origin == second.origin && first.materialTextureWidth == 256 && second.materialTextureWidth == 256 &&
-                first.materialTextureHeight == second.materialTextureHeight && !first.pageFaces.empty() &&
+                first.materialTextureHeight == second.materialTextureHeight &&
                 (second.pageFaces.empty() ? std::ranges::equal(bytes(unpacked), bytes(second.faces))
                                           : first.pageFaces == second.pageFaces) &&
                 std::ranges::equal(bytes(first.materialTexels), bytes(second.materialTexels)) &&
                 unpacked.size() + shared->native->faces.size() == tile->faceCount + adjacent->faceCount,
             "shared and per-cell exposure produced different face or texture bytes");
-    auto full = std::make_shared<render::VoxelTerrain>(first);
-    full->faces = unpacked;
-    full->pageFaces.clear();
-    for (std::size_t index = 0; index < unpacked.size(); ++index) {
-        require(render::voxelFaceAt(first, index) == unpacked[index] &&
-                    render::voxelFaceAt(*full, index) == unpacked[index],
-                "display query read a different face than the submitted GPU buffer");
-    }
-    auto extended = *shared;
-    extended.pages.front().appearance = std::move(full);
     const auto original = renderImage(graphics, view, *shared, lighting);
     requireSameImage(original, renderImage(graphics, view, *expanded, lighting));
     requireSameImage(original, renderImage(graphics, view, extended, lighting));
