@@ -3,6 +3,7 @@
 #include "terrain-stream/StreamControls.hpp"
 #include "voxel-collision/service/CollisionSnapshot.hpp"
 #include "voxel-view/fn/FlightSafety.hpp"
+#include <cstdio>
 #include <numbers>
 
 namespace derivean::engine::test::voxelControl {
@@ -29,6 +30,36 @@ void checkArc() {
     const auto stopped = checked(voxelView::moveFlight(start, *blocked, quarter, nullptr));
     require(stopped.status != CollisionStatus::clear && stopped.flight.eyeMeters.coordinateX > 3.125,
             "a clear chord admitted a blocked arc");
+}
+
+void checkDescent(const planetRun::Snapshot& snapshot, const terrainStream::TerrainFrame& terrain) {
+    // MCP flySeconds [0, 0, -8] would cross the centre, but reaches an exposed wall after just 0.375 m.
+    const camera::FlightState start{{site + 1, 0.25, 0}, {0, 1, 0}, {1, 0, 0}, 0, speed};
+    const camera::FlightMotion descent{.outward = -1, .elapsedSeconds = 8};
+    const auto stopped = voxelView::moveFlight(start, snapshot, descent, &terrain);
+    if (!stopped) {
+        throw std::runtime_error(std::format("radial descent at {} m/s for 8 s rejected before wall: {}",
+                                             start.speedMetersPerSecond, stopped.error()));
+    }
+    const double clearance = stopped->flight.eyeMeters.coordinateX - (site + 0.625);
+    std::printf("S10f | radial descent %.0f m/s for 8 s | stopped %.9f m before native wall\n",
+                stopped->flight.speedMetersPerSecond, clearance);
+    require(stopped->status == CollisionStatus::hit && clearance >= 0.03125 && clearance < 0.05,
+            "a rejected trip through the centre prevented a legal approach to the wall");
+    const camera::FlightMotion combined{
+        .turnRightRadians = 0.25, .speedDoublings = 20, .outward = -1, .elapsedSeconds = 8};
+    auto slower = start;
+    slower.speedMetersPerSecond = 1;
+    const auto turned = checked(voxelView::moveFlight(slower, snapshot, combined, &terrain));
+    require(turned.status == CollisionStatus::hit && turned.flight.eyeMeters == stopped->flight.eyeMeters &&
+                turned.flight.right != start.right && turned.flight.speedMetersPerSecond == speed,
+            "stopping at a wall lost the turn or speed change");
+    auto clear = start;
+    clear.eyeMeters.coordinateY = 2;
+    require(!voxelView::moveFlight(clear, snapshot, descent, &terrain),
+            "an unobstructed line through the centre became a legal flight");
+    require(!voxelView::moveFlight(start, snapshot, {.outward = -1, .elapsedSeconds = 2048}, &terrain),
+            "a wall excused travel outside the flight coordinate range");
 }
 
 void checkPassage(const planetRun::Snapshot& snapshot, const terrainStream::TerrainFrame& terrain) {
@@ -108,6 +139,7 @@ void checkTargets(const terrainStream::TerrainStream::Snapshot& snapshot) {
                 "an incomplete target was accepted without collision");
         if (direction.coordinateX > 0) {
             checkPassage(*snapshot, *frame);
+            checkDescent(*snapshot, *frame);
             auto behind = target;
             behind.crossing.positionMeters.coordinateX += 0.5;
             require(voxelView::checkFlightTarget(*snapshot, *frame, behind) == CollisionStatus::hit,
