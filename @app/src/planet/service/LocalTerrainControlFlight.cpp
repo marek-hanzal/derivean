@@ -113,14 +113,19 @@ LocalTerrainControl::Result LocalTerrainControl::restoreFlight(const Frame& imag
                            picked->snapshot == submitted->snapshot && picked->flight == submitted->flight &&
                            picked->terrain == submitted->terrain && picked->flightTerrain == submitted->flightTerrain;
     const auto& restored = sameImage ? picked : submitted;
-    const auto& retained = frame_ && advancesSameView(*frame_, *submitted->flight) ? frame_ : restored;
+    // The submitted pose may have moved inside coverage. Only the displayed viewport
+    // and tangent can have been cropped. Compare newer work against the full request.
     flight_ = submitted->flight;
+    flight_->tangentHalfVertical = submitted->flightSource->view.tangentHalfVertical;
+    const auto& retained = frame_ && advancesSameView(*frame_, *flight_) ? frame_ : restored;
     completeFlightSource_ = retained->flightSource;
     completeFlightTerrain_ = retained->flightTerrain;
     completeSnapshot_ = retained->snapshot;
     complete_ = retained->terrain;
     completeAppearance_ = {retained->appearance, retained->appearanceMilliseconds};
     coveredFlight_ = retained->flight;
+    coveredFlight_->viewport = completeFlightSource_->view.viewport;
+    coveredFlight_->tangentHalfVertical = completeFlightSource_->view.tangentHalfVertical;
     selection_ = retained->selection;
     reading_ = retained->reading;
     selectionChanged_ = false;

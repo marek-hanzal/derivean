@@ -1,5 +1,7 @@
 #include "CheckFlightMapReturn.hpp"
 #include "FlightMapControls.hpp"
+#include "FlightSelectionControls.hpp"
+#include "camera/fn/FlightProjection.hpp"
 #include "planet-run/fn/DescribeRevision.hpp"
 #include "voxel-render/schema/FlightTerrain.hpp"
 #include <atomic>
@@ -8,6 +10,76 @@
 namespace derivean::application::test {
 namespace {
 using engine::test::require;
+
+void checkRestoredCrop(bool widening) {
+    const auto sample = [](std::uint64_t revision) {
+        engine::test::terrainChecks::ControlPoints points;
+        engine::test::terrainChecks::addBox(points, {-1, 1, 6370999}, {1, 2, 6371002});
+        return snapshotFor(std::move(points), revision);
+    };
+    flightMap::Gate held, unused;
+    LocalTerrainControl terrain(render::prepareFlightTerrain,
+                                [&](const auto& source, const auto* previous, std::stop_token stop) {
+                                    if (source.revision.revision == 2) {
+                                        held.hold(stop);
+                                    }
+                                    return engine::terrainDetail::buildCoverage(source, previous, stop);
+                                });
+    const flightMap::ReleaseOnExit guard{held, unused};
+    const SDL_Rect original{0, 0, widening ? 800 : 1600, 600};
+    const SDL_Rect resized{0, 0, widening ? 1600 : 800, 600};
+    const auto first = sample(1), next = sample(2);
+    terrain.enter({{0, 1, 6371001}, {0, 0, 1}, {}}, original, true).value();
+    const engine::camera::FlightState pose{{0, 0, 6371001}, {1, 0, 0}, {0, 0, 1}, 0, 1024};
+    const auto initial = submit(terrain, first, original, pose);
+    terrain.pick(initial, engine::camera::cameraRay(*initial->flight, 0.5, 0.5).value()).value();
+    const auto selected = submit(terrain, first, original, pose);
+    const auto verify = [&](const auto& frame, double ratio) {
+        require(frame && frame->snapshot == first && frame->terrain == selected->terrain && frame->flight &&
+                    frame->selection && frame->selection->voxel == selected->selection->voxel && frame->reading &&
+                    frame->reading->positionMeters == selected->reading->positionMeters,
+                "lost the source window while cropping");
+        engine::test::compare(frame->flight->tangentHalfVertical / selected->flight->tangentHalfVertical, ratio,
+                              "restored vertical tangent over original", 1e-14);
+    };
+    flightMap::until("missing delayed coverage while cropping", [&] {
+        terrain.update(next, resized, pose, selected);
+        return held.started();
+    });
+    const auto cropped = terrain.frame();
+    verify(cropped, widening ? 0.5 : 1.);
+    auto away = pose;
+    away.eyeMeters.coordinateZ += 64;
+    terrain.update(next, resized, away, cropped);
+    terrain.update(next, resized, pose, cropped);
+    verify(terrain.frame(), widening ? 0.5 : 1.);
+    terrain.update(next, {0, 0, widening ? 1000 : 1200, 600}, pose, cropped);
+    verify(terrain.frame(), widening ? 0.8 : 1.);
+    terrain.update(next, original, pose, cropped);
+    verify(terrain.frame(), 1.);
+    held.release();
+    require(submit(terrain, next, original, pose)->snapshot == next, "the uncropped window did not finish");
+}
+
+void checkNewVisit() {
+    PlanetControl planet;
+    const auto first = flightMap::departure(planet);
+    planet.leaveLocalTerrain();
+    require(!planet.presented(), "leaving kept a submitted flight");
+    planet.enterFlight().value();
+    planet.moveFlight({.speedDoublings = 10}).value();
+    planet.moveFlight({.outward = 1, .elapsedSeconds = 0.0625}).value();
+    planet.moveFlight({.outward = -1, .elapsedSeconds = 0.0625}).value();
+    flightMap::until("the new visit did not settle", [&] {
+        const auto frame = planet.prepare().value();
+        const auto& local = *frame->localTerrain;
+        require(!planet.presented() && first->snapshot == local.snapshot &&
+                    first->selectionIdentity != local.selectionIdentity && local.error.empty() && !local.selection &&
+                    !local.reading,
+                "re-entry reused the previous visit");
+        return local.phase == LocalTerrainPhase::ready;
+    });
+}
 
 enum class Completion {
     prepared,
@@ -137,6 +209,9 @@ void resizeBeforeMap(Completion completion, unsigned width = 320, unsigned heigh
 } // namespace
 
 void checkFlightMapResize() {
+    checkNewVisit();
+    checkRestoredCrop(true);
+    checkRestoredCrop(false);
     resizeBeforeMap(Completion::intermediateRevision, 1088, 450);
     // The narrow-layout bars consume 184 pixels. This drawable is exactly half the original viewport.
     resizeBeforeMap(Completion::intermediateMotion, 544, 546);
