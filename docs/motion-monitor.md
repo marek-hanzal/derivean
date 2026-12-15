@@ -1,7 +1,7 @@
 # Measuring committed planet motion
 
-The [local socket](planet-control.md#reading-confirmed-diagnostics) reads one
-retained snapshot per request. A physical interval is one Deep Time step or
+The [external observer](motion-observation.md) reads one retained snapshot per
+[MCP request](planet-control.md#reading-confirmed-diagnostics). A physical interval is one Deep Time step or
 one requested Day Time interval. The game retains only the latest confirmed
 interval. Passive reads neither evaluate a trial nor advance a clock.
 
