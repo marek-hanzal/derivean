@@ -6,6 +6,7 @@
 #include "motion-reference/ReferenceGas.hpp"
 #include <algorithm>
 #include <limits>
+#include <string>
 
 namespace derivean::simulation::test::motionReference {
 namespace {
@@ -177,9 +178,8 @@ SphereProfile measureProfile(const SphereSample& initial, const SphereSample& sa
 }
 
 void compareTrajectories(const SphereTrajectory& original, const SphereTrajectory& other, bool translated) {
-    if (original.size() != other.size() ||
-        (!translated && longestSubstepSeconds(other) > 0.5 * longestSubstepSeconds(original))) {
-        throw std::runtime_error("Unequal sample count or ineffective substep refinement");
+    if (original.size() != other.size() || original.size() < 2) {
+        throw std::runtime_error("Unequal or insufficient sphere observations");
     }
     std::array<std::size_t, 3> crossings{};
     double distanceMeters = 0, speedMetersPerSecond = 0, pressurePascals = 0;
@@ -187,6 +187,12 @@ void compareTrajectories(const SphereTrajectory& original, const SphereTrajector
         const auto& first = original[index];
         const auto& second = other[index];
         compare("observation time", second.reading.seconds, first.reading.seconds, 0, "s");
+        if (!translated && index > 0) {
+            const auto quantity =
+                "longest refined substep in interval ending at " + std::to_string(second.reading.seconds) + " s";
+            compare(quantity.c_str(), second.state.report.longestSubstepSeconds, 0,
+                    0.5 * first.state.report.shortestSubstepSeconds, "s");
+        }
         for (std::uint32_t point = 0; point < first.state.material.size(); ++point) {
             if (translated) {
                 countCrossings(original, other, index, point, crossings);

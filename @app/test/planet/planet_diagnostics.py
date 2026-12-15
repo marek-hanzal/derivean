@@ -6,6 +6,7 @@ import time
 
 from diagnostic_archives import check_momentum, check_thermodynamics, close_inventory, compare_delta, component_masses
 from motion_diagnostics import check_motion_interval
+from motion_material import MOMENTUM
 from restart_storage import boundary
 from voxel_archives import PRODUCTION_GRAPH_VERSION
 
@@ -203,7 +204,13 @@ class Diagnostic:
         check_thermodynamics(observed["thermodynamics"], reference["massKilograms"])
         potential_estimate(self.current)
         if previous is not None and self.current["lastInterval"]["availability"] == "available":
-            compare_delta(name, self.current["lastInterval"]["endpointBalance"], reference, previous)
+            interval = self.current["lastInterval"]
+            compare_delta(name, interval["endpointBalance"], reference, previous)
+            # At zero opening momentum without remap the gravity work is frame independent.
+            if previous["pointCount"] == reference["pointCount"] and not any(previous[MOMENTUM]):
+                work = interval["motion"]["work"]
+                exchange = max(work["absolutePressureWorkJoules"], work["absoluteGravityWorkJoules"])
+                assert interval["motion"]["balance"]["energyExchangeJoules"] == exchange, (name, exchange)
 
 
 def potential_estimate(result):

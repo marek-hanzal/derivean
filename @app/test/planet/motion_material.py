@@ -68,19 +68,14 @@ def check_work(reply, interval, observed):
 
 
 def track_material(game, state, points, initial, interval, work):
-    # S01 indices are revision-local. Follow only unambiguously retained component inventories.
-    owners = {}
-    for index, point in enumerate(points):
-        owners.setdefault((point.layer, point.components), []).append(index)
+    # S10 retains each owner's slot. A split changes its constituent masses.
+    # An equal inventory in another slot cannot identify this material.
     tracked = {}
     for name in ("near", "far", "inside"):
-        original = initial["points"][initial["views"][name]["point"]]
-        key = (original.layer, original.components)
-        indices = owners.get(key, [])
-        if len(indices) != 1:
+        index = initial["views"][name]["point"]
+        original = initial["points"][index]
+        if points[index].layer != original.layer or points[index].components != original.components:
             continue
-        assert sum((point.layer, point.components) == key for point in initial["points"]) == 1, key
-        index = indices[0]
         position = centroid(points[index].corners)
         reply = query_reply(game, state, positionMeters=position)
         reading = reply["reading"]
@@ -93,15 +88,23 @@ def track_material(game, state, points, initial, interval, work):
             "volumeChangeCubicMeters": reading["volumeCubicMeters"] - initial["views"][name]["volumeCubicMeters"],
             "temperatureChangeKelvin": reading["temperatureKelvin"] - initial["views"][name]["temperatureKelvin"],
         }
-    assert tracked, "No unique surviving probe inventory. Inspect remapped owner lineage."
+    assert tracked, "No surviving probe inventory. Inspect remapped owner lineage."
     return tracked
+
+
+def check_kinetic(before, after, amplitude):
+    assert before["kineticEnergyJoules"] == 0, before
+    energy = after["kineticEnergyJoules"]
+    assert 0 <= energy < math.inf and (amplitude == 0 or energy > 0), (amplitude, energy)
 
 
 def motion_difference(initial, middle):
     before, after = initial["views"], middle["views"]
-    assert initial["inventory"]["kineticEnergyJoules"] == 0 < middle["inventory"]["kineticEnergyJoules"]
-    assert any(any(item["displacementMeters"]) and item["volumeChangeCubicMeters"] != 0
-               and item["temperatureChangeKelvin"] != 0 for item in middle["material"].values()), middle["material"]
+    amplitude = initial["sample"]["mixingAmplitude"]
+    check_kinetic(initial["inventory"], middle["inventory"], amplitude)
+    if amplitude:
+        assert any(any(item["displacementMeters"]) and item["volumeChangeCubicMeters"] != 0
+                   and item["temperatureChangeKelvin"] != 0 for item in middle["material"].values()), middle["material"]
     for field in ("daylight", "longitudeRadians", "latitudeRadians", "zoom"):
         assert before["globe"]["view"][field] == after["globe"]["view"][field], field
     assert before["globe"]["viewport"] == after["globe"]["viewport"]

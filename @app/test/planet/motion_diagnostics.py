@@ -64,23 +64,77 @@ def check_movement(motion, before, after):
     assert math.dist(actual, expected) <= 2 * tolerance, (actual, expected, 2 * tolerance)
 
 
-def check_displacement(displacement, before, after):
+def split_fan(inserted, closing, after, initial_count):
+    # S09e appends the second children of a shared edge in parent order.
+    incident = [index for index, corners in closing.items() if inserted in corners]
+    half, odd = divmod(len(incident), 2)
+    if odd or incident[half] < initial_count:
+        return None
+    pairs, endpoints = [], set()
+    for parent, child in zip(incident[:half], incident[half:]):
+        left, right = closing[parent], closing[child]
+        lower, upper = right.index(inserted), left.index(inserted)
+        if lower >= upper or left[lower] == right[upper] or after[parent].layer != after[child].layer:
+            return None
+        if any(left[slot] != right[slot] for slot in range(4) if slot not in (lower, upper)):
+            return None
+        endpoints.update((left[lower], right[upper]))
+        pairs.append((parent, child, lower, upper))
+    if len(endpoints) != 2 or any(endpoints.issubset(corners) for corners in closing.values()):
+        return None
+    return inserted, endpoints, pairs
+
+
+def opening_corners(before, after):
+    # Only pre-drift repairs can be published. Reverse the final incidence,
+    # then apply the same cuts to the previous archive, before the vertices moved.
+    assert len(before) <= len(after)
+    if len(before) == len(after):
+        return [point.corners for point in before]
+    closing = {index: list(point.corners) for index, point in enumerate(after)}
+    groups = []
+    for index in reversed(range(len(before), len(after))):
+        if index not in closing:
+            continue
+        candidates = [fan for position in closing[index][:3]
+                      if (fan := split_fan(position, closing, after, len(before)))]
+        # An endpoint of another candidate predates that split.
+        choices = [pairs for inserted, _, pairs in candidates
+                   if all(inserted not in edge for _, edge, _ in candidates)]
+        assert len(choices) == 1, ("Unresolved split", index, candidates)
+        groups.append(choices[0])
+        for parent, child, _, upper in choices[0]:
+            closing[parent][upper] = closing.pop(child)[upper]
+    opening = {index: list(point.corners) for index, point in enumerate(before)}
+    for pairs in reversed(groups):
+        for parent, child, lower, upper in pairs:
+            corners = opening[parent]
+            opening[child] = corners.copy()
+            midpoint = tuple(float((Fraction(first) + Fraction(second)) / 2)
+                             for first, second in zip(corners[lower], corners[upper]))
+            corners[upper] = opening[child][lower] = midpoint
+    return [opening[index] for index in range(len(after))]
+
+
+def displacement_length(displacement):
     assert displacement["availability"] == "available", displacement
+    distance = displacement["distanceMeters"]
+    assert 0 <= distance < math.inf, displacement
+    expected = math.dist(vector(displacement, "startMeters"), vector(displacement, "endMeters"))
+    close_inventory(displacement["point"], "corner displacement m", distance, expected)
+    return distance
+
+
+def check_displacement(displacement, before, after):
+    distance = displacement_length(displacement)
     point, corner = displacement["point"], displacement["corner"]
     assert 0 <= point < len(after) and 0 <= corner < 4, displacement
+    opening = opening_corners(before, after)
+    assert tuple(displacement["startMeters"]) == opening[point][corner], displacement
     assert tuple(displacement["endMeters"]) == after[point].corners[corner], displacement
-    close_inventory(point, "corner displacement m", displacement["distanceMeters"],
-                    math.dist(displacement["startMeters"], displacement["endMeters"]))
-    # The initial private split is absent from the preceding archive. Use all unchanged owner slots as a lower bound.
-    matched = [(earlier, later) for earlier, later in zip(before, after) if earlier.components == later.components]
-    if point < len(before) and before[point].components == after[point].components:
-        assert tuple(displacement["startMeters"]) == before[point].corners[corner], displacement
-    greatest = max((math.dist(first, second) for earlier, later in matched
-                    for first, second in zip(earlier.corners, later.corners)), default=0.0)
-    if len(matched) == len(after):
-        close_inventory("planet", "maximum displacement m", displacement["distanceMeters"], greatest)
-    else:
-        assert displacement["distanceMeters"] + 4 * math.ulp(greatest) >= greatest, displacement
+    greatest = max(math.dist(first, second) for earlier, later in zip(opening, after)
+                   for first, second in zip(earlier, later.corners))
+    close_inventory("planet", "maximum displacement m", distance, greatest)
 
 
 def check_motion_interval(interval, counts, inventory):
@@ -103,4 +157,5 @@ def check_motion_interval(interval, counts, inventory):
         assert abs(work[name.lower() + "WorkJoules"]) <= work["absolute" + name + "WorkJoules"] < math.inf, work
     balance = motion["balance"]
     assert balance["availability"] == "available" and balance["scope"] == "committedMotionBalance", balance
+    displacement_length(motion["maximumCornerDisplacement"])
     check_balance(interval, counts, inventory)

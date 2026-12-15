@@ -1,5 +1,6 @@
 #include "Observation.hpp"
 #include "matter-query/fn/ReadMatter.hpp"
+#include "surface-height/fn/SurfaceHeight.hpp"
 #include <numeric>
 
 namespace derivean::engine::test::motionReference {
@@ -73,18 +74,36 @@ Vector3Double pressureArea(const world::MaterialVolume& volume, const std::array
 }
 } // namespace
 
-Observation observe(const world::MatterView& matter) {
-    auto reading = world::readPosition(matter, positionMeters);
-    require(reading && reading->material.has_value(), "fixed S09f probe is outside matter");
+Observation observeOpposite(const world::MatterView& matter) {
+    // Radial depth is measured from the actual outermost crossing on each ray.
+    const auto radius = [&](Vector3Double direction) {
+        const auto ray = world::readSurfaceRay(matter, {}, direction);
+        require(ray && !ray->crossings.empty() && !ray->crossings.back().entering, "missing exterior surface");
+        return ray->crossings.back().distanceMeters;
+    };
+    const auto direction = scaleVector(normalizeVector(positionMeters), -1);
+    const double depth = radius(positionMeters) - computeVectorLength(positionMeters);
+    const double opposite = radius(direction);
+    require(depth > 0 && opposite > depth, "opposite depth outside the planet");
+    const auto position = scaleVector(direction, opposite - depth);
+    compare(opposite - computeVectorLength(position), depth, "opposite radial depth m",
+            32 * std::numeric_limits<double>::epsilon() * opposite);
+    std::println("paired-depth-m={:.12g} opposite-position-m={}", depth, coordinates(position));
+    return observe(matter, position);
+}
+
+Observation observe(const world::MatterView& matter, Vector3Double position) {
+    auto reading = world::readPosition(matter, position);
+    require(reading && reading->material.has_value(), "fixed probe is outside matter");
     const auto point = reading->material->point;
     const auto& fields = *matter->fields;
     const auto& target = fields.extents.at(point);
     for (const auto& plane : volumePlanes(target)) {
-        require(planeEvaluation(plane, positionMeters) > 0, "probe must be strictly inside one volume");
+        require(planeEvaluation(plane, position) > 0, "probe must be strictly inside one volume");
     }
     const double kilograms = massKilograms(fields, point);
-    std::println("site-m={} owner={} centroid-m={} mass-kg={:.17g} volume-m^3={:.17g}", coordinates(positionMeters),
-                 point, coordinates(volumeCentroid(target)), kilograms, materialVolumeCubicMeters(target));
+    std::println("site-m={} owner={} centroid-m={} mass-kg={:.17g} volume-m^3={:.17g}", coordinates(position), point,
+                 coordinates(volumeCentroid(target)), kilograms, materialVolumeCubicMeters(target));
     return observeFunctional(fields, point, {.25, .25, .25, .25});
 }
 
