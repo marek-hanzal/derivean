@@ -1,4 +1,5 @@
 #include "motion-contact/fn/ConstrainMotionKick.hpp"
+#include "material-geometry/fn/BoxBounds.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "motion-contact/fn/OpeningFace.hpp"
 #include "motion-contact/fn/ProjectSlidingDrift.hpp"
@@ -10,6 +11,7 @@
 #include "planet-motion-force/fn/MotionForces.hpp"
 #include <algorithm>
 #include <limits>
+#include <numeric>
 
 namespace derivean::simulation::motion {
 namespace {
@@ -26,6 +28,47 @@ bool converged(const ContactConstraint& drift, const ContactConstraint& projecte
         }
     }
     return error <= 512 * std::numeric_limits<double>::epsilon() * maximum;
+}
+
+// A contact projection can preserve all integrated moments while moving individual corners
+// too far. See motion-contact-reaction.md. For each velocity impulse the difference between
+// its mean-rate coefficient and 1/2 is at most 1/2. Every inverse mass entry is at most 16/m.
+bool boundedSlidingDrift(const MotionStage& start, const MotionStage& middle, std::size_t owner, double seconds,
+                         double contactImpulse, const CornerVectors& velocities, const CornerVectors& drift,
+                         const CornerVectors* unplaced) {
+    double load = 0;
+    for (std::size_t corner = 0; corner < 4; ++corner) {
+        // The opposite pressure load has magnitude p A / 3. Count all face tractions before cancellation.
+        load += 3 * computeVectorLength(middle.forces.pressureNewtons[owner][corner]) +
+                computeVectorLength(middle.gravity.cornerForcesNewtons[owner][corner]);
+    }
+    const double mass = start.gravity.mechanics.field->massesKilograms[owner];
+    const double speedAllowance = 8 * ((contactImpulse + seconds * load) / mass);
+    const auto& volume = start.matter->fields->extents[owner];
+    const auto bounds = volumeBounds(volume);
+    const auto extent = subtractVectors(bounds.upperMeters, bounds.lowerMeters);
+    constexpr double rounding = 512 * std::numeric_limits<double>::epsilon();
+    for (std::size_t corner = 0; corner < 4; ++corner) {
+        for (auto axis : world::coordinateAxes) {
+            const double initial = start.mesh.velocities[owner][corner].*axis;
+            const double final = velocities[corner].*axis;
+            const double mean = std::midpoint(initial, final);
+            const double limit = speedAllowance + rounding * std::max(std::abs(initial), std::abs(final));
+            // No position rounding belongs in the moment solve, even on an arbitrarily short step.
+            if (unplaced && !(std::abs((*unplaced)[corner].*axis - mean) <= limit)) {
+                return false;
+            }
+            const double reference = seconds * mean;
+            const double motion = seconds * (drift[corner].*axis);
+            const double allowance = seconds * limit + rounding * (extent.*axis);
+            // Bound the increment *before* adding the origin. Monotonic rounding then bounds
+            // the stored endpoint too, without letting a distant origin enlarge the allowance.
+            if (!std::isfinite(allowance) || !(std::abs(motion - reference) <= allowance)) {
+                return false;
+            }
+        }
+    }
+    return true;
 }
 } // namespace
 std::expected<void, MotionError> constrainMotionKick(const MotionStage& start, const MotionStage& middle,
@@ -147,6 +190,7 @@ std::expected<void, MotionError> constrainMotionKick(const MotionStage& start, c
                                                    .point = surface.owners.front(),
                                                    .shorterStepMayHelp = true});
             }
+            const auto unplaced = *projected;
             if (coupled) {
                 preserveSectionWork(surface, extents, durationSeconds, initialRates, velocities, *projected);
             }
@@ -159,6 +203,16 @@ std::expected<void, MotionError> constrainMotionKick(const MotionStage& start, c
                 return std::unexpected(MotionError{.reason = "rotating support crossed between samples",
                                                    .point = surface.owners.front(),
                                                    .shorterStepMayHelp = true});
+            }
+            const double contactImpulse = computeVectorLength(**impulse);
+            for (std::size_t side = 0; side < 2; ++side) {
+                const auto owner = surface.owners[side];
+                if (!boundedSlidingDrift(start, middle, owner, durationSeconds, contactImpulse, velocities[side],
+                                         drift[side], spinning ? nullptr : &unplaced[side])) {
+                    return std::unexpected(MotionError{.reason = "sliding drift exceeds corner impulse bound",
+                                                       .point = owner,
+                                                       .shorterStepMayHelp = true});
+                }
             }
             for (std::size_t side = 0; side < 2; ++side) {
                 const auto owner = surface.owners[side];

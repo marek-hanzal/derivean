@@ -130,6 +130,46 @@ void pressurizedContact(const world::MaterialVolume& top, double tangent, double
     advanceContact(start, tangent, seconds, material, name);
 }
 
+// The projected tilt fits the transport estimate and all rounded Z samples.
+// The separate moment solve can still amplify it into a resolved X displacement.
+void checkSlidingProjection() {
+    constexpr double seconds = 0x1p-28;
+    std::array volumes{lower, upper};
+    std::array<motion::CornerVectors, 2> velocities{};
+    for (std::size_t owner : {0, 1}) {
+        const double direction = owner == 0 ? -1 : 1;
+        for (std::size_t corner = 0; corner < 4; ++corner) {
+            auto& site = volumes[owner].cornersMeters[corner];
+            site.coordinateX += owner == 0 ? 0 : 0.25;
+            const double elevation = site.coordinateZ;
+            site.coordinateZ += 1'000'000;
+            const double normal = corner == 3 ? direction * 9 / 512
+                                              : (site.coordinateX - (1. / 3 + 0.125)) * 0x1p-19 + site.coordinateY / 8;
+            velocities[owner][corner] = {2 * direction + 2048 * site.coordinateX, -elevation / 8, normal};
+        }
+    }
+    const auto start = storeRotatingPair(volumes, velocities, 1, {1, 1});
+    const auto trial = motion::advanceMotion(start, 475, seconds, recoverReferenceGas, {}, {.maximumSubsteps = 1});
+    if (!trial) {
+        const auto& error = trial.error();
+        require(error.reason == "sliding drift exceeds corner impulse bound" && error.retrySeconds == seconds / 2,
+                std::format("unexpected projected drift failure over {} s: {}", seconds, error.reason));
+        return;
+    }
+    checkContactBalance(start, *trial, seconds);
+    // Use the independent asymmetric gas acceleration allowance in motion-layers.md.
+    constexpr double limit = 3 * (40. / 3) * seconds + rounding / seconds;
+    const auto& next = trial->matter->fields->extents;
+    for (std::size_t owner : {0, 1}) {
+        for (std::size_t corner = 0; corner < 4; ++corner) {
+            const double distance =
+                next[owner].cornersMeters[corner].coordinateX - volumes[owner].cornersMeters[corner].coordinateX;
+            compare(distance / seconds, velocities[owner][corner].coordinateX, limit,
+                    std::format("projected X speed owner {} corner {} (m/s)", owner, corner));
+        }
+    }
+}
+
 void checkShiftedContact(double offsetMeters) {
     // A shifted overlap can have a separating site with no reaction.
     auto shifted = upper;
@@ -169,6 +209,7 @@ void checkSlidingContact() {
     pressurizedContact(upper, 2, 1, 1, seconds, recoverReferenceGas, "translated gas face", translationMeters);
     pressurizedContact(upper, 2, mass, mass * mixture->internalEnergyJoules, 1.e-6, motion::recoverMotionMaterial,
                        "translated S04 face", translationMeters);
+    checkSlidingProjection();
     checkShiftedContact(0.5);
     checkShiftedContact(0.2);
     checkShiftedContact(0.8);
