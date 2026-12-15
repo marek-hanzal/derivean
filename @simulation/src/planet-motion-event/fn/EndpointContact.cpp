@@ -136,11 +136,11 @@ std::expected<bool, MotionError> endpointContact(const MotionStage& start, std::
         return false;
     }
     // Round once after interpolation in the adjacent-time bracket. If the nearest point crosses
-    // the surface, first round each increment back toward the safe end, even for opposing motions.
+    // the surface, try one-sided rounding, then round opposing increments toward the safe end.
     // A single rule for the whole mesh preserves shared corners.
     const auto& fraction = (*instant)->sampleFraction;
     for (auto rounding :
-         {std::round_to_nearest, std::round_toward_zero, std::round_toward_neg_infinity, std::round_toward_infinity}) {
+         {std::round_to_nearest, std::round_toward_neg_infinity, std::round_toward_infinity, std::round_toward_zero}) {
         Volumes candidate = lower;
         for (std::size_t point = 0; point < candidate.size(); ++point) {
             for (std::size_t corner = 0; corner < 4; ++corner) {
