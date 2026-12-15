@@ -229,10 +229,17 @@ D32 in the same interval. On a depth resize, failed allocation recovery or
 a charge above 256 MiB, wait for the submitted queue to finish and reclaim
 the pending releases using the [SDL backend contract](credits.md#thermal-surface-rendering).
 Only the retained handles are then charged against the new publication.
-Steady frames reuse the same targets. On the desktop all this happens
-before acquiring a command buffer or invalidating the submitted capture.
-An allocation failure discards the partial set. The previous color image,
-snapshot and selection remain published until a complete retry succeeds.
+Steady frames reuse the same targets. On the desktop this happens before
+acquiring the draw command buffer or invalidating the submitted capture.
+
+[FlightResources](../@render/src/voxel-render/service/FlightResources.cpp)
+submits one copy pass for all new face buffers, atlases and exterior regions
+before drawing. Reusing the entire set needs no upload submission.
+[SDL](credits.md#thermal-surface-rendering) keeps each staging allocation alive
+until the command finishes or is cancelled. The temporary payload can reach
+the full upload size plus driver alignment. A failed allocation or submission
+discards the partial set. The previous image, snapshot and selection stay
+published until a complete retry succeeds.
 
 ### Coverage at a native boundary
 
