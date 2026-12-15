@@ -111,7 +111,19 @@ bool FlightResources::select(const FlightResources& previous, const FlightTerrai
     if (!sameView) {
         previousView = std::make_shared<const engine::camera::FlightView>(view);
     }
-    return selectFlightCoverageAtlas(atlas.emplace(), previous.atlas ? &*previous.atlas : nullptr, format, view,
-                                     terrain, transfer, flightBudgetBytes - transfer.residentBytes);
+    if (!selectFlightCoverageAtlas(atlas.emplace(), previous.atlas ? &*previous.atlas : nullptr,
+                                   previous.publishedFootprint.get(), format, view, terrain, transfer,
+                                   flightBudgetBytes - transfer.residentBytes)) {
+        return false;
+    }
+    const auto& plan = atlas->plan;
+    if (!plan.currentTiles.empty() || !plan.departedTiles.empty()) {
+        // Copy only spatial support. Keeping a resource set or stale colors here would defeat retirement.
+        preparedFootprint = std::make_unique<FlightCoveragePlan>();
+        preparedFootprint->view = plan.view;
+        preparedFootprint->currentTiles = plan.currentTiles;
+        preparedFootprint->departedTiles = plan.departedTiles;
+    }
+    return true;
 }
 } // namespace derivean::render

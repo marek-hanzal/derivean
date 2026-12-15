@@ -44,7 +44,12 @@ std::shared_ptr<SDL_GPUSampler> makeSampler(SDL_GPUDevice* device, SDL_GPUCompar
 }
 } // namespace
 
+void FlightResources::publishCoverage(bool visible) noexcept {
+    publishedFootprint = visible ? std::move(preparedFootprint) : nullptr;
+}
+
 void FlightResources::clear() noexcept {
+    preparedFootprint.reset();
     buffers.clear();
     nativeBuffers.clear();
     previousView.reset();
@@ -149,6 +154,7 @@ bool FlightResources::update(SDL_GPUDevice* device, const FlightTerrain& terrain
         allocationFailed = true;
         return false;
     }
+    next.publishedFootprint = std::move(publishedFootprint);
     *this = std::move(next);
     return true;
 }

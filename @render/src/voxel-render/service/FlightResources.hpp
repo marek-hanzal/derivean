@@ -33,6 +33,8 @@ class FlightResources final {
                               SDL_GPUTextureFormat format = SDL_GPU_TEXTUREFORMAT_INVALID,
                               decltype(&SDL_CreateGPUTexture) createTexture = SDL_CreateGPUTexture,
                               device::GraphicsDevice* graphics = nullptr);
+    // A prepared render target may still be abandoned on a resize race or failed submission.
+    void publishCoverage(bool visible) noexcept;
     void clear() noexcept;
 
     [[nodiscard]] const FlightCoverageAtlas& coverage() const {
@@ -98,5 +100,7 @@ class FlightResources final {
     FlightTransfer lastTransfer;
     // A plan contains an exact simulation time. Destroy it on clear without constructing a new rational.
     std::optional<FlightCoverageAtlas> atlas;
+    std::unique_ptr<FlightCoveragePlan> preparedFootprint;
+    std::unique_ptr<FlightCoveragePlan> publishedFootprint;
 };
 } // namespace derivean::render
