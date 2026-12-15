@@ -32,6 +32,10 @@ struct ComponentLaw;
 struct ThermodynamicState;
 } // namespace derivean::simulation::thermodynamics
 
+namespace derivean::simulation::thermalEvolution {
+struct ThermalEnergyLedger;
+} // namespace derivean::simulation::thermalEvolution
+
 namespace derivean::simulation::graph {
 // Include CalculationContext.hpp when binding the physical clock. Other graphs need no clock arithmetic.
 struct CalculationContext;
@@ -87,6 +91,9 @@ template <> struct QuantityTraits<simulation::graph::Quantity> {
         } else if constexpr (quantity == Quantity::gravityMechanics) {
             return Measurement<std::shared_ptr<const simulation::gravity::GravityMechanics>, ShapeType>{
                 "m, m/s^2, N, N m, J", ShapeType::gravityMechanics};
+        } else if constexpr (quantity == Quantity::thermalLedger) {
+            return Measurement<std::shared_ptr<const simulation::thermalEvolution::ThermalEnergyLedger>, ShapeType>{
+                "J", ShapeType::thermalLedger};
         } else if constexpr (quantity == Quantity::cancellation) {
             return Measurement<std::stop_token, ShapeType>{"1", ShapeType::cancellation};
         } else if constexpr (quantity == Quantity::settlement) {

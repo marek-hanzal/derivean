@@ -1,0 +1,25 @@
+#pragma once
+
+#include "matter/schema/MaterialFields.hpp"
+#include "thermal-evolution/schema/CellThermalProperties.hpp"
+#include "thermal-evolution/schema/ConductanceNetwork.hpp"
+
+#include <expected>
+#include <span>
+#include <string>
+
+namespace derivean::simulation::thermalEvolution {
+
+// Harmonic series thermal conductance across a shared face between two cells:
+//   G = A / (d_1 / k_1 + d_2 / k_2) = (A * k_1 * k_2) / (d_1 * k_2 + d_2 * k_1) [W/K].
+[[nodiscard]] double computePairConductanceWattsPerKelvin(double faceAreaSquareMeters, double firstDistanceMeters,
+                                                          double firstConductivityWattsPerMeterKelvin,
+                                                          double secondDistanceMeters,
+                                                          double secondConductivityWattsPerMeterKelvin) noexcept;
+
+// Constructs the canonical undirected thermal conductance network and CSR adjacency directly
+// from frozen Voronoi-column MaterialFields geometry and per-cell effective thermal conductivities.
+[[nodiscard]] std::expected<ConductanceNetwork, std::string> buildConductanceNetwork(
+    const world::MaterialFields& fields, std::span<const CellThermalProperties> cellProperties);
+
+} // namespace derivean::simulation::thermalEvolution

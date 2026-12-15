@@ -1,0 +1,180 @@
+#include "thermal-evolution/fn/EvaluateThermalResidual.hpp"
+
+#include "matter/fn/MaterialTotals.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <format>
+#include <limits>
+
+namespace derivean::simulation::thermalEvolution {
+
+std::expected<void, std::string> validateThermalStepConfiguration(const ThermalStepConfiguration& configuration) {
+    if (!std::isfinite(configuration.spaceTemperatureKelvin) || !(configuration.spaceTemperatureKelvin > 0.0)) {
+        return std::unexpected("Thermal evolution requires a positive finite space temperature in K");
+    }
+    if (!std::isfinite(configuration.maximumRelativeTemperatureChangePerSubstep) ||
+        !(configuration.maximumRelativeTemperatureChangePerSubstep > 0.0) ||
+        configuration.maximumAdaptiveSubsteps == 0U) {
+        return std::unexpected("Thermal evolution requires valid adaptive substep bounds");
+    }
+    if (!std::isfinite(configuration.newtonRelativeTolerance) || !(configuration.newtonRelativeTolerance > 0.0) ||
+        configuration.maximumNewtonIterations == 0U ||
+        !std::isfinite(configuration.conjugateGradientRelativeTolerance) ||
+        !(configuration.conjugateGradientRelativeTolerance > 0.0) ||
+        configuration.maximumConjugateGradientIterations == 0U ||
+        !std::isfinite(configuration.energyBalanceRelativeTolerance) ||
+        !(configuration.energyBalanceRelativeTolerance > 0.0)) {
+        return std::unexpected("Thermal evolution requires positive finite solver and balance tolerances");
+    }
+    return {};
+}
+
+ResidualEvaluation evaluateBackwardEulerResidual(
+    const ConductanceNetwork& network, const CellCaloricTable& caloricTable,
+    std::span<const double> initialEnergiesJoules, std::span<const double> radiationCoefficients,
+    std::span<const double> radiogenicEnergiesJoules, std::span<const double> solarEnergiesJoules,
+    std::span<const double> cellEnergyScalesJoules, std::span<const double> temperaturesKelvin, double substepSeconds,
+    double spaceTemperatureFourth, std::vector<double>& residualOut, std::vector<double>* diagonalBaseOut) noexcept {
+    const std::size_t totalCells = network.cellCount;
+    double maximumScaledResidual = 0.0;
+    world::CompensatedSum meritNormSquared{};
+
+    for (std::size_t cellIndex = 0U; cellIndex < totalCells; ++cellIndex) {
+        const double temperature = temperaturesKelvin[cellIndex];
+        const auto [equationOfStateEnergyJoules, heatCapacity] =
+            evaluateCellEnergyAndHeatCapacity(caloricTable, cellIndex, temperature);
+        const double radiationCoefficient = radiationCoefficients[cellIndex];
+        const double emissionJoules =
+            radiationCoefficient > 0.0
+                ? (substepSeconds * radiationCoefficient * (fourthPower(temperature) - spaceTemperatureFourth))
+                : 0.0;
+
+        double conductionPowerWatts = 0.0;
+        const std::size_t begin = network.rowOffsets[cellIndex];
+        const std::size_t end = network.rowOffsets[cellIndex + 1U];
+        for (std::size_t entry = begin; entry < end; ++entry) {
+            conductionPowerWatts += network.neighborConductancesWattsPerKelvin[entry] *
+                                    (temperature - temperaturesKelvin[network.neighborCells[entry]]);
+        }
+
+        const double residual = equationOfStateEnergyJoules - initialEnergiesJoules[cellIndex] -
+                                radiogenicEnergiesJoules[cellIndex] - solarEnergiesJoules[cellIndex] + emissionJoules +
+                                substepSeconds * conductionPowerWatts;
+        residualOut[cellIndex] = residual;
+
+        if (diagonalBaseOut != nullptr) {
+            const double radiationDerivative =
+                radiationCoefficient > 0.0
+                    ? (4.0 * substepSeconds * radiationCoefficient * temperature * temperature * temperature)
+                    : 0.0;
+            (*diagonalBaseOut)[cellIndex] = heatCapacity + radiationDerivative;
+        }
+
+        const double scaled = residual / cellEnergyScalesJoules[cellIndex];
+        maximumScaledResidual = std::max(maximumScaledResidual, std::abs(scaled));
+        world::accumulate(meritNormSquared, scaled * scaled);
+    }
+
+    return ResidualEvaluation{maximumScaledResidual, world::combined(meritNormSquared)};
+}
+
+double computeAdaptiveSubstepSeconds(const ConductanceNetwork& network, const CellCaloricTable& caloricTable,
+                                     std::span<const double> radiationCoefficients,
+                                     std::span<const double> radiogenicPowersWatts,
+                                     std::span<const double> solarPowersWatts,
+                                     std::span<const double> temperaturesKelvin, double spaceTemperatureFourth,
+                                     double remainingSeconds, std::uint32_t substepsRemaining,
+                                     double maximumRelativeTemperatureChange) noexcept {
+    if (substepsRemaining <= 1U) {
+        return remainingSeconds;
+    }
+    const std::size_t totalCells = network.cellCount;
+    double characteristicSeconds = remainingSeconds;
+    for (std::size_t cellIndex = 0U; cellIndex < totalCells; ++cellIndex) {
+        const double temperature = temperaturesKelvin[cellIndex];
+        const auto [unusedEnergy, heatCapacity] =
+            evaluateCellEnergyAndHeatCapacity(caloricTable, cellIndex, temperature);
+        const double radiationCoefficient = radiationCoefficients[cellIndex];
+        const double emittedWatts = radiationCoefficient > 0.0
+                                        ? (radiationCoefficient * (fourthPower(temperature) - spaceTemperatureFourth))
+                                        : 0.0;
+        double conductionWatts = 0.0;
+        const std::size_t begin = network.rowOffsets[cellIndex];
+        const std::size_t end = network.rowOffsets[cellIndex + 1U];
+        for (std::size_t entry = begin; entry < end; ++entry) {
+            conductionWatts += network.neighborConductancesWattsPerKelvin[entry] *
+                               (temperature - temperaturesKelvin[network.neighborCells[entry]]);
+        }
+        const double netPowerWatts =
+            radiogenicPowersWatts[cellIndex] + solarPowersWatts[cellIndex] - emittedWatts - conductionWatts;
+        const double temperatureRateKelvinPerSecond = std::abs(netPowerWatts) / heatCapacity;
+        if (temperatureRateKelvinPerSecond > 1.0e-30) {
+            const double allowedDeltaKelvin = maximumRelativeTemperatureChange * std::max(temperature, 100.0);
+            characteristicSeconds =
+                std::min(characteristicSeconds, allowedDeltaKelvin / temperatureRateKelvinPerSecond);
+        }
+    }
+
+    // Ensure geometric growth covers remainingSeconds within the deterministic substep budget.
+    const double exponent = std::min(static_cast<double>(substepsRemaining - 1U), 40.0);
+    const double geometricFloorSeconds = remainingSeconds / std::pow(2.5, exponent);
+    const double selectedSeconds = std::clamp(characteristicSeconds, geometricFloorSeconds, remainingSeconds);
+    if (remainingSeconds - selectedSeconds <= 1.0e-9 * remainingSeconds) {
+        return remainingSeconds;
+    }
+    return selectedSeconds;
+}
+
+std::expected<ThermalEnergyLedger, std::string> verifyAndAssembleThermalLedger(
+    std::span<const double> initialEnergiesJoules, std::span<const double> finalEnergiesJoules,
+    double initialEnergyTotal, double solarJoules, double radiogenicJoules, double radiatedJoules,
+    double conductionResidualJoules, double algebraicNetChange, double relativeTolerance, std::uint32_t substepCount,
+    std::uint32_t totalNewtonIterations, std::uint32_t totalLinearIterations) {
+    world::CompensatedSum finalEnergyTotal{};
+    world::CompensatedSum committedNetChange{};
+    world::CompensatedSum energyMagnitudeSum{};
+    for (std::size_t cellIndex = 0U; cellIndex < initialEnergiesJoules.size(); ++cellIndex) {
+        const double beforeEnergy = initialEnergiesJoules[cellIndex];
+        const double afterEnergy = finalEnergiesJoules[cellIndex];
+        world::accumulate(finalEnergyTotal, afterEnergy);
+        world::accumulate(committedNetChange, afterEnergy - beforeEnergy);
+        world::accumulate(energyMagnitudeSum, std::max(std::abs(beforeEnergy), std::abs(afterEnergy)));
+    }
+
+    const double expectedNetChange = solarJoules + radiogenicJoules - radiatedJoules;
+    const double actualNetChange = world::combined(committedNetChange);
+    const double algebraicResidual = algebraicNetChange - expectedNetChange;
+    const double balanceResidual = actualNetChange - expectedNetChange;
+
+    const double fluxScale =
+        std::max({std::abs(algebraicNetChange), std::abs(expectedNetChange),
+                  std::abs(solarJoules) + std::abs(radiogenicJoules) + std::abs(radiatedJoules), 1.0});
+    const double algebraicTolerance = relativeTolerance * fluxScale + 1.0e-12;
+    const double committedTolerance =
+        relativeTolerance * std::max(fluxScale, std::abs(actualNetChange)) +
+        64.0 * std::numeric_limits<double>::epsilon() * world::combined(energyMagnitudeSum);
+    if (!std::isfinite(algebraicResidual) || std::abs(algebraicResidual) > algebraicTolerance ||
+        !std::isfinite(balanceResidual) || std::abs(balanceResidual) > committedTolerance) {
+        return std::unexpected(std::format(
+            "Thermal evolution violated energy conservation (algebraic residual {:.3e} J, committed residual {:.3e} J)",
+            algebraicResidual, balanceResidual));
+    }
+
+    return ThermalEnergyLedger{
+        .initialTotalInternalEnergyJoules = initialEnergyTotal,
+        .finalTotalInternalEnergyJoules = world::combined(finalEnergyTotal),
+        .solarEnergyInputJoules = solarJoules,
+        .radiogenicEnergyInputJoules = radiogenicJoules,
+        .radiatedEnergyOutputJoules = radiatedJoules,
+        .internalConductionResidualJoules = conductionResidualJoules,
+        .netInternalEnergyChangeJoules = actualNetChange,
+        .algebraicFluxResidualJoules = algebraicResidual,
+        .balanceResidualJoules = balanceResidual,
+        .substepCount = substepCount,
+        .totalNewtonIterations = totalNewtonIterations,
+        .totalLinearIterations = totalLinearIterations,
+    };
+}
+
+} // namespace derivean::simulation::thermalEvolution

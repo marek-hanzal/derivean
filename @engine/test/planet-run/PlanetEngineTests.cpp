@@ -60,7 +60,21 @@ bool checkPlanetEngine() {
         return false;
     }
 
-    // Advance 1 Deep Time step through 3-node PlanetGraph DAG.
+    // Inspect initial magma-ocean surface before stepping.
+    planetView::View view{};
+    const auto initialOrbitalPick = planetView::pickScreen(*initialStatus.snapshot, view, 16.0 / 9.0, 0.5, 0.5);
+    ok &= checkFailure(initialOrbitalPick.has_value(), "initial orbital center pick hits Voronoi planet surface");
+    double initialSurfaceTemperatureKelvin = 0.0;
+    if (initialOrbitalPick) {
+        const auto initialSurfaceReading =
+            planetView::inspectPosition(*initialStatus.snapshot, initialOrbitalPick->positionMeters);
+        initialSurfaceTemperatureKelvin = initialSurfaceReading.temperatureKelvin;
+        ok &= checkFailure(initialSurfaceReading.occupied && !initialSurfaceReading.isCentralCore &&
+                               initialSurfaceReading.temperatureKelvin > 1000.0,
+                           "initial step-0 surface starts at hot magma-ocean temperatures (>1000 K)");
+    }
+
+    // Advance 1 Deep Time step through compile-time PlanetGraph DAG (thermal evolution + gravity).
     ok &= checkFailure(run.advance(1U).has_value(), "PlanetRun::advance(1) succeeds");
     const auto stepOne = waitUntilPausedOrFailed(run);
     ok &= checkFailure(stepOne.phase == planetRun::Phase::paused && stepOne.snapshot &&
@@ -68,7 +82,7 @@ bool checkPlanetEngine() {
                            stepOne.snapshot->sample->matter->fields->revision == 2U,
                        "PlanetRun advances to step 1 revision 2");
 
-    // Verify diagnostics and endpoint balance on committed interval.
+    // Verify diagnostics, real cooling energy loss, and exact mass/momentum conservation on committed interval.
     const auto inventory = planetDiagnostics::readPlanetInventory(*stepOne.snapshot);
     ok &= checkFailure(inventory.material.has_value() && inventory.thermodynamics.has_value() &&
                            inventory.gravitationalPotentialEnergyJoules.has_value(),
@@ -76,17 +90,28 @@ bool checkPlanetEngine() {
     ok &= checkFailure(stepOne.snapshot->lastInterval.has_value() &&
                            stepOne.snapshot->lastInterval->endpointBalance.has_value(),
                        "Committed interval records endpoint balance");
+    if (stepOne.snapshot->lastInterval && stepOne.snapshot->lastInterval->endpointBalance) {
+        const auto& balance = *stepOne.snapshot->lastInterval->endpointBalance;
+        for (const auto& massDelta : balance.components) {
+            ok &= checkFailure(massDelta.kilograms == 0.0, "Thermal cooling step conserves component mass exactly");
+        }
+        // Over a 1.142 Gyr Hadean conductive step, interior radiogenic decay (~3.6e30 J) exceeds the
+        // surface lid quench (~-3e29 J), producing a large nonzero net energy change.
+        ok &= checkFailure(std::abs(balance.internalEnergyJoules) > 1.0e28,
+                           "Deep Time thermal step changes planetary internal energy materially");
+    }
 
-    // Verify Voronoi orbital + flat-map picking and depth inspection.
-    planetView::View view{};
+    // Verify Voronoi orbital + flat-map picking and depth inspection on the cooled solidified planet.
     const auto orbitalPick = planetView::pickScreen(*stepOne.snapshot, view, 16.0 / 9.0, 0.5, 0.5);
     ok &= checkFailure(orbitalPick.has_value(), "orbital center pick hits Voronoi planet surface");
     if (orbitalPick) {
         const auto surfaceReading = planetView::inspectPosition(*stepOne.snapshot, orbitalPick->positionMeters);
         ok &= checkFailure(surfaceReading.occupied && !surfaceReading.isCentralCore &&
-                               surfaceReading.temperatureKelvin > 300.0 &&
+                               surfaceReading.temperatureKelvin > 150.0 && surfaceReading.temperatureKelvin < 320.0 &&
+                               surfaceReading.temperatureKelvin < initialSurfaceTemperatureKelvin - 800.0 &&
+                               surfaceReading.liquidMassFraction < 1.0e-6 &&
                                surfaceReading.gravityMetersPerSecondSquared > 5.0,
-                           "surface inspection returns valid physical readings");
+                           "cooled surface inspection returns solidified radiative-equilibrium readings");
         const auto excessDepth = planetView::selectAtDepth(*stepOne.snapshot, *orbitalPick, 1.0e8);
         ok &= checkFailure(!excessDepth.has_value(), "excess depth beyond planet center is rejected");
         const auto coreSelection =
@@ -151,8 +176,10 @@ bool checkPlanetEngine() {
         const auto restored = planetRestoration::decode(*encoded, 99U);
         ok &= checkFailure(restored.has_value() && restored->snapshot != nullptr &&
                                restored->snapshot->sample->time == stepOne.snapshot->sample->time &&
-                               restored->snapshot->sample->matter->fields->revision == 2U,
-                           "PlanetRestoration::decode round-trips Voronoi snapshot cleanly");
+                               restored->snapshot->sample->matter->fields->revision == 2U &&
+                               restored->snapshot->sample->matter->fields->internalEnergyJoules ==
+                                   stepOne.snapshot->sample->matter->fields->internalEnergyJoules,
+                           "PlanetRestoration::decode round-trips cooled Voronoi snapshot bitwise");
     }
 
     // 4. Test Day Time transition at final Deep Time step.
@@ -189,6 +216,16 @@ bool checkPlanetEngine() {
             auto stepped = planetRun::PlanetModel::advance(**init, prepared, benchmarkQueue);
             const auto t3 = std::chrono::steady_clock::now();
             ok &= checkFailure(stepped.has_value(), "benchmark step succeeds");
+            if (stepped && (*stepped)->lastInterval && (*stepped)->lastInterval->endpointBalance) {
+                ok &= checkFailure((*stepped)->lastInterval->endpointBalance->internalEnergyJoules < -1.0e29,
+                                   "1 Myr magma-ocean step radiates >1e29 J net internal energy to space");
+            }
+            if (level == 3U && stepped) {
+                auto replayed = planetRun::PlanetModel::advance(**init, prepared, benchmarkQueue);
+                ok &= checkFailure(replayed.has_value() && (*replayed)->sample->matter->fields->internalEnergyJoules ==
+                                                               (*stepped)->sample->matter->fields->internalEnergyJoules,
+                                   "PlanetModel::advance is bitwise deterministic on replay");
+            }
             const double initMs = std::chrono::duration<double, std::milli>(t1 - t0).count();
             const double stepMs = std::chrono::duration<double, std::milli>(t3 - t2).count();
             std::printf("  [Voronoi level %u | %u cols | %zu cells] init: %.2f ms | step: %.2f ms\n", level,

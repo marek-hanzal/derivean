@@ -46,12 +46,14 @@ std::string describeFailure(const execution::ExecutionFailure& failure,
 
 PlanetModel::Result publishStep(const Snapshot& base, PlanetSampleStore::View sample, PlanetBindings& bindings,
                                 const execution::ExecutionCounts& counts) {
-    auto field = simulation::gravity::assembleGravityField(sample->matter->fields);
-    if (!field) {
-        return std::unexpected(std::move(field.error()));
-    }
     auto mechanics = *bindings.mechanics;
-    mechanics.field = std::move(*field);
+    if (!mechanics.field || mechanics.field->fields != sample->matter->fields) {
+        auto field = simulation::gravity::assembleGravityField(sample->matter->fields);
+        if (!field) {
+            return std::unexpected(std::move(field.error()));
+        }
+        mechanics.field = std::move(*field);
+    }
     return describe({base.runIdentity, std::move(sample), *bindings.material, std::move(mechanics),
                      base.sample->matter->reference, base.version, base.initialPointCount},
                     &base, counts);
@@ -97,8 +99,11 @@ PlanetModel::Result PlanetModel::advance(const Snapshot& base, const simulation:
     if (!base.sample || !base.sample->matter || !base.sample->matter->fields) {
         return std::unexpected("Planet step requires committed material fields");
     }
+    if (!base.material.belongsTo(base.sample->matter->fields)) {
+        return std::unexpected("Planet step requires matching committed thermodynamic states");
+    }
     PlanetSampleStore store(*base.sample);
-    PlanetBindings bindings{cancellation};
+    PlanetBindings bindings{cancellation, prepared.physical, base.material.values};
     PlanetQueue workers{queue, cancellation};
     const auto root = simulation::interval::rootInterval(base.sample->matter->fields->revision);
     const std::vector<execution::Activation> activations{

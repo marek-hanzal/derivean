@@ -35,6 +35,9 @@ int runSolarCoronaTests();
 int runSolarOrbitTests();
 int runSphereBvhTests();
 int runSynchronousTidalSpinTests();
+int runThermalEvolutionCoreTests();
+int runThermalEvolutionHistoryBenchmark();
+int runThermalEvolutionIntegrationTests();
 int runThermodynamicsTests();
 int runTidalClampedFloorContinuityTests();
 int runTidalDeepEpochPrecisionTests();
@@ -75,6 +78,10 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "solarOrbit", .core = runSolarOrbitTests},
     {.name = "sphereBvh", .core = runSphereBvhTests},
     {.name = "synchronousTidalSpin", .core = runSynchronousTidalSpinTests},
+    {.name = "thermalEvolution",
+     .core = runThermalEvolutionCoreTests,
+     .integration = runThermalEvolutionIntegrationTests},
+    {.name = "thermalEvolutionHistory", .integration = runThermalEvolutionHistoryBenchmark, .explicitOnly = true},
     {.name = "thermodynamics", .core = runThermodynamicsTests},
     {.name = "tidalClampedFloorContinuity", .core = runTidalClampedFloorContinuityTests},
     {.name = "tidalDeepEpochPrecision", .core = runTidalDeepEpochPrecisionTests},
@@ -137,6 +144,13 @@ int main(int argumentCount, char* arguments[]) try {
     const auto startedAt = std::chrono::steady_clock::now();
     std::atomic<int> totalFailures{0};
     for (const auto& item : scheduled) {
+        derivean::simulation::test::currentTest = {
+            .executable = arguments[0],
+            .suiteName = item.name,
+            .groupArguments = "",
+            .verbose = verbose,
+            .checks = 0U,
+        };
         int suiteFailures = 0;
         try {
             suiteFailures = item.function();

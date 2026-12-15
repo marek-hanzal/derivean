@@ -47,6 +47,26 @@ std::expected<void, ThermodynamicError> validatePressure(const MaterialEquationO
 
 bool isValidMaterialEquationOfState(const MaterialEquationOfState& equation) {
     const bool liquidusValid = !equation.liquidus || isValidCurve(*equation.liquidus);
+    const bool thermalValid =
+        std::isfinite(equation.thermalConductivityWattsPerMeterKelvin) &&
+        equation.thermalConductivityWattsPerMeterKelvin >= 0.0 && std::isfinite(equation.surfaceThermalEmissivity) &&
+        equation.surfaceThermalEmissivity >= 0.0 && equation.surfaceThermalEmissivity <= 1.0 &&
+        std::isfinite(equation.surfaceBondAlbedo) && equation.surfaceBondAlbedo >= 0.0 &&
+        equation.surfaceBondAlbedo <= 1.0 && std::isfinite(equation.radiogenicReferenceAgeSeconds) &&
+        equation.radiogenicReferenceAgeSeconds >= 0.0;
+    if (!thermalValid) {
+        return false;
+    }
+    for (const auto& isotope : equation.radiogenicIsotopes) {
+        if (!std::isfinite(isotope.presentHeatProductionWattsPerKilogram) ||
+            isotope.presentHeatProductionWattsPerKilogram < 0.0 || !std::isfinite(isotope.halfLifeSeconds) ||
+            isotope.halfLifeSeconds < 0.0) {
+            return false;
+        }
+        if (isotope.presentHeatProductionWattsPerKilogram > 0.0 && !(isotope.halfLifeSeconds > 0.0)) {
+            return false;
+        }
+    }
     return isValidCurve(equation.solidus) && liquidusValid && std::isfinite(equation.meltingBandKelvin) &&
            equation.meltingBandKelvin > 0.0 && std::isfinite(equation.specificHeatCapacityJoulesPerKilogramKelvin) &&
            equation.specificHeatCapacityJoulesPerKilogramKelvin > 0.0 &&

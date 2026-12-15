@@ -1,0 +1,524 @@
+#include "SimulationTestSupport.hpp"
+
+#include "astronomy/fn/MakeInitialOrbitConfiguration.hpp"
+#include "astronomy/fn/PlanetaryAstronomy.hpp"
+#include "chronology/constant/JulianTime.hpp"
+#include "material/constant/ThermodynamicConstants.hpp"
+#include "matter/fn/ColumnGeometry.hpp"
+#include "matter/fn/MaterialFields.hpp"
+#include "planet-chronology/constant/PlanetGenerationTime.hpp"
+#include "solar-orbit/fn/SolarIrradiance.hpp"
+#include "thermal-evolution/constant/ThermalEvolutionConstants.hpp"
+#include "thermal-evolution/fn/BuildConductanceNetwork.hpp"
+#include "thermal-evolution/fn/ComputeCellThermalProperties.hpp"
+#include "thermal-evolution/fn/ComputeRadiogenicHeating.hpp"
+#include "thermal-evolution/fn/ComputeSurfaceInsolation.hpp"
+#include "thermal-evolution/fn/EvolveThermalState.hpp"
+#include "thermodynamics/constant/ComponentKeys.hpp"
+#include "thermodynamics/constant/MaterialEquationsOfState.hpp"
+#include "thermodynamics/fn/ComponentLaws.hpp"
+#include "thermodynamics/fn/Mixture.hpp"
+#include "thermodynamics/fn/RecoverMaterialStates.hpp"
+#include "voronoi-sphere/fn/BuildVoronoiSphereGrid.hpp"
+
+#include <array>
+#include <cmath>
+#include <numbers>
+#include <stop_token>
+#include <vector>
+
+namespace derivean::simulation::test {
+namespace {
+
+using namespace thermalEvolution;
+using namespace thermodynamics;
+
+struct SyntheticTwoCellWorld {
+    world::MaterialFields fields;
+    std::vector<ThermodynamicState> states;
+    double coreHeatCapacityJoulesPerKelvin = 0.0;
+    double shellHeatCapacityJoulesPerKelvin = 0.0;
+    double pairConductanceWattsPerKelvin = 0.0;
+    double surfaceAreaSquareMeters = 0.0;
+};
+
+SyntheticTwoCellWorld makeTwoCellWorld(const ComponentLaw& coreLaw, const ComponentLaw& shellLaw,
+                                       double coreTemperatureKelvin, double shellTemperatureKelvin) {
+    constexpr double coreRadiusMeters = 1.0e4;
+    constexpr double outerRadiusMeters = 2.0e4;
+    constexpr double fullSphereSolidAngle = 4.0 * std::numbers::pi;
+
+    auto grid = std::make_shared<world::voronoiSphere::VoronoiSphereGrid>();
+    grid->totalCellCount = 1U;
+    grid->planetRadiusMeters = outerRadiusMeters;
+    grid->totalSurfaceAreaSquareMeters = fullSphereSolidAngle * outerRadiusMeters * outerRadiusMeters;
+    grid->cellDirections = {{1.0, 0.0, 0.0}};
+    grid->cellSolidAnglesSteradians = {fullSphereSolidAngle};
+    grid->cellAreasSquareMeters = {grid->totalSurfaceAreaSquareMeters};
+    grid->cellPolygonVertexCounts = {0U};
+
+    const double coreVolume = world::centralCoreVolumeCubicMeters(coreRadiusMeters);
+    const double shellVolume =
+        world::columnCellVolumeCubicMeters(fullSphereSolidAngle, coreRadiusMeters, outerRadiusMeters);
+    const double coreMass = coreVolume * coreLaw.equationOfState.referenceDensityKilogramsPerCubicMeter;
+    const double shellMass = shellVolume * shellLaw.equationOfState.referenceDensityKilogramsPerCubicMeter;
+
+    const std::array coreMixture{world::ComponentMass{coreLaw.component, coreMass}};
+    const std::array shellMixture{world::ComponentMass{shellLaw.component, shellMass}};
+    const std::array laws{coreLaw, shellLaw};
+
+    auto coreState = evaluateAtPressureAndTemperature(coreMixture, laws, 0.0, coreTemperatureKelvin).value();
+    auto shellState = evaluateAtPressureAndTemperature(shellMixture, laws, 0.0, shellTemperatureKelvin).value();
+    const double coreVolumeExact = coreState.volumeCubicMeters;
+    const double shellVolumeExact = shellState.volumeCubicMeters;
+    const double adjustedCoreRadius = std::cbrt((3.0 * coreVolumeExact) / fullSphereSolidAngle);
+    const double adjustedOuterRadius = std::cbrt(adjustedCoreRadius * adjustedCoreRadius * adjustedCoreRadius +
+                                                 (3.0 * shellVolumeExact) / fullSphereSolidAngle);
+
+    world::MaterialFields fields{};
+    fields.revision = 1U;
+    fields.grid = grid;
+    fields.radialLayerCount = 1U;
+    fields.coreInnerRadiusMeters = adjustedCoreRadius;
+    fields.surfaceRadiusMeters = {adjustedOuterRadius};
+    fields.columnIndexByCell = {world::centralCoreColumnSentinel, 0U};
+    fields.layerIndexByCell = {0U, 0U};
+    fields.innerRadiusMeters = {0.0, adjustedCoreRadius};
+    fields.outerRadiusMeters = {adjustedCoreRadius, adjustedOuterRadius};
+    fields.volumeCubicMeters = {coreVolumeExact, shellVolumeExact};
+    const double shellCentroidRadius = world::columnCellCentroidRadiusMeters(adjustedCoreRadius, adjustedOuterRadius);
+    fields.centroidMeters = {{0.0, 0.0, 0.0}, {shellCentroidRadius, 0.0, 0.0}};
+    fields.componentOffsets = {0U, 1U, 2U};
+    fields.components = {coreMixture[0], shellMixture[0]};
+    fields.internalEnergyJoules = {coreState.internalEnergyJoules, shellState.internalEnergyJoules};
+    fields.momentumKilogramMetersPerSecond = {{0.0, 0.0, 0.0}, {0.0, 0.0, 0.0}};
+
+    auto recoveredStates = recoverMaterialStates(fields, laws).value();
+    const double coreFaceArea = world::radialFaceAreaSquareMeters(fullSphereSolidAngle, adjustedCoreRadius);
+    const double conductance = computePairConductanceWattsPerKelvin(
+        coreFaceArea, 0.5 * adjustedCoreRadius, coreLaw.equationOfState.thermalConductivityWattsPerMeterKelvin,
+        shellCentroidRadius - adjustedCoreRadius, shellLaw.equationOfState.thermalConductivityWattsPerMeterKelvin);
+
+    return SyntheticTwoCellWorld{
+        .fields = std::move(fields),
+        .states = std::move(recoveredStates),
+        .coreHeatCapacityJoulesPerKelvin =
+            coreMass * coreLaw.equationOfState.specificHeatCapacityJoulesPerKilogramKelvin,
+        .shellHeatCapacityJoulesPerKelvin =
+            shellMass * shellLaw.equationOfState.specificHeatCapacityJoulesPerKilogramKelvin,
+        .pairConductanceWattsPerKelvin = conductance,
+        .surfaceAreaSquareMeters = world::radialFaceAreaSquareMeters(fullSphereSolidAngle, adjustedOuterRadius),
+    };
+}
+
+void checkAnalyticRadiogenicHeating(int& failures) {
+    const double presentAgeSeconds = chronology::planetGenerationEnd.epochSeconds;
+    const double presentForsteritePower =
+        computeComponentRadiogenicPowerWattsPerKilogram(forsteriteEquationOfState, presentAgeSeconds);
+    const double presentIronPower =
+        computeComponentRadiogenicPowerWattsPerKilogram(ironEquationOfState, presentAgeSeconds);
+    requireSimulationNear(failures, "Present BSE forsterite radiogenic power", presentForsteritePower, 7.38994e-12,
+                          1.0e-15, "W/kg");
+    requireSimulationCondition(failures, presentIronPower == 0.0, "Iron component has zero radiogenic heat production");
+
+    const double primordialForsteritePower =
+        computeComponentRadiogenicPowerWattsPerKilogram(forsteriteEquationOfState, 0.0);
+    requireSimulationCondition(failures,
+                               primordialForsteritePower > 4.0 * presentForsteritePower &&
+                                   primordialForsteritePower < 5.5 * presentForsteritePower,
+                               "Hadean radiogenic power is ~4.7x present BSE rate");
+
+    // Single half-life halving check.
+    constexpr RadiogenicIsotope syntheticIsotope{1.0e-10, 1.0e15};
+    const double powerAtRef = computeIsotopeSpecificEnergyJoulesPerKilogram(syntheticIsotope, 2.0e15, 2.0e15, 1.0);
+    requireSimulationNear(failures, "Short-interval non-cancellation radiogenic integral", powerAtRef, 1.0e-10, 1.0e-22,
+                          "J/kg");
+
+    // Exact interval additivity across both 1 s and Gyr intervals.
+    const double firstHalf = computeComponentRadiogenicEnergyJoulesPerKilogram(
+        forsteriteEquationOfState, 0.0, 1.2e9 * chronology::secondsPerJulianYear);
+    const double secondHalf = computeComponentRadiogenicEnergyJoulesPerKilogram(
+        forsteriteEquationOfState, 1.2e9 * chronology::secondsPerJulianYear,
+        (4.568e9 - 1.2e9) * chronology::secondsPerJulianYear);
+    const double fullSpan =
+        computeComponentRadiogenicEnergyJoulesPerKilogram(forsteriteEquationOfState, 0.0, presentAgeSeconds);
+    requireSimulationNear(failures, "Gyr radiogenic interval additivity", firstHalf + secondHalf, fullSpan,
+                          1.0e-13 * fullSpan, "J/kg");
+
+    const double oneSecondA = computeComponentRadiogenicEnergyJoulesPerKilogram(forsteriteEquationOfState, 1.0e12, 1.0);
+    const double oneSecondB =
+        computeComponentRadiogenicEnergyJoulesPerKilogram(forsteriteEquationOfState, 1.0e12 + 1.0, 1.0);
+    const double twoSeconds = computeComponentRadiogenicEnergyJoulesPerKilogram(forsteriteEquationOfState, 1.0e12, 2.0);
+    requireSimulationNear(failures, "1-second radiogenic interval additivity", oneSecondA + oneSecondB, twoSeconds,
+                          1.0e-14 * twoSeconds, "J/kg");
+}
+
+void checkTwoCellAnalyticConduction(int& failures) {
+    const auto laws = defaultComponentLaws();
+    const auto worldModel = makeTwoCellWorld(ironLaw(), forsteriteLaw(), 900.0, 500.0);
+
+    const double firstCapacity = worldModel.coreHeatCapacityJoulesPerKelvin;
+    const double secondCapacity = worldModel.shellHeatCapacityJoulesPerKelvin;
+    const double equilibriumTemperature =
+        (firstCapacity * 900.0 + secondCapacity * 500.0) / (firstCapacity + secondCapacity);
+    const double relaxationTauSeconds = (firstCapacity * secondCapacity) /
+                                        (worldModel.pairConductanceWattsPerKelvin * (firstCapacity + secondCapacity));
+
+    ThermalStepConfiguration configuration = makeDefaultThermalStepConfiguration();
+    configuration.enableSolarInsolation = false;
+    configuration.enableSurfaceRadiation = false;
+    configuration.enableRadiogenicHeating = false;
+    configuration.enableThermalConduction = true;
+    configuration.maximumAdaptiveSubsteps = 1U;
+
+    // Fine 200-step integration to t = tau checks closed-form exponential decay and 1st-order convergence.
+    auto runSubdivided = [&](std::uint32_t stepCount) {
+        world::MaterialFields currentFields = worldModel.fields;
+        std::vector<ThermodynamicState> currentStates = worldModel.states;
+        const double stepDuration = relaxationTauSeconds / static_cast<double>(stepCount);
+        const time::ExactSeconds exactStep(static_cast<std::int64_t>(std::llround(stepDuration)));
+        for (std::uint32_t step = 0U; step < stepCount; ++step) {
+            const time::PhysicalInterval interval{time::ExactSeconds{0}, exactStep};
+            auto result = evolveThermalState(currentFields, currentStates, interval, laws, configuration);
+            requireSimulationCondition(failures, result.has_value(), "2-cell conduction step succeeds");
+            if (!result) {
+                return std::pair{0.0, 0.0};
+            }
+            requireSimulationNear(failures, "2-cell pure conduction zero energy change",
+                                  result->ledger.netInternalEnergyChangeJoules, 0.0,
+                                  1.0e-12 * result->ledger.initialTotalInternalEnergyJoules, "J");
+            requireSimulationNear(failures, "2-cell pure conduction zero internal residual",
+                                  result->ledger.internalConductionResidualJoules, 0.0,
+                                  1.0e-13 * result->ledger.initialTotalInternalEnergyJoules, "J");
+            currentFields = std::move(result->fields);
+            currentStates = std::move(result->states);
+        }
+        const double actualDuration = static_cast<double>(exactStep.wholeSeconds) * static_cast<double>(stepCount);
+        const double expectedDifference = 400.0 * std::exp(-actualDuration / relaxationTauSeconds);
+        const double actualDifference = currentStates[0].temperatureKelvin - currentStates[1].temperatureKelvin;
+        return std::pair{std::abs(actualDifference - expectedDifference), expectedDifference};
+    };
+
+    const auto [coarseError, coarseExpected] = runSubdivided(100U);
+    const auto [fineError, fineExpected] = runSubdivided(200U);
+    requireSimulationCondition(failures, fineError < 3.0e-3 * fineExpected,
+                               "2-cell conduction matches analytic exponential decay within 0.3%");
+    requireSimulationCondition(failures, fineError < 0.6 * coarseError,
+                               "Halving conduction step size halves Backward Euler truncation error");
+
+    // Exact single-step Backward Euler amplification factor: Delta T(h) = Delta T_0 / (1 + h / tau).
+    const time::ExactSeconds oneTauSeconds{static_cast<std::int64_t>(std::llround(relaxationTauSeconds))};
+    auto singleTauResult = evolveThermalState(worldModel.fields, worldModel.states,
+                                              {time::ExactSeconds{0}, oneTauSeconds}, laws, configuration);
+    requireSimulationCondition(failures, singleTauResult.has_value(), "Single-tau Backward Euler conduction succeeds");
+    if (singleTauResult) {
+        const double actualTauSeconds = oneTauSeconds.toDouble();
+        const double expectedStepDifference = 400.0 / (1.0 + actualTauSeconds / relaxationTauSeconds);
+        const double actualStepDifference =
+            singleTauResult->states[0].temperatureKelvin - singleTauResult->states[1].temperatureKelvin;
+        requireSimulationNear(failures, "Single-step Backward Euler conduction factor", actualStepDifference,
+                              expectedStepDifference, 1.0e-8, "K");
+    }
+
+    // Unconditional stability on giant step t = 1e5 * tau -> exact equilibrium temperature & zero energy drift.
+    const time::PhysicalInterval giantInterval{time::ExactSeconds{0}, time::ExactSeconds{static_cast<std::int64_t>(
+                                                                          std::llround(1.0e5 * relaxationTauSeconds))}};
+    auto giantResult = evolveThermalState(worldModel.fields, worldModel.states, giantInterval, laws, configuration);
+    requireSimulationCondition(failures, giantResult.has_value(), "Giant conduction step converges cleanly");
+    if (giantResult) {
+        requireSimulationNear(failures, "Equilibrated core temperature", giantResult->states[0].temperatureKelvin,
+                              equilibriumTemperature, 0.01, "K");
+        requireSimulationNear(failures, "Equilibrated shell temperature", giantResult->states[1].temperatureKelvin,
+                              equilibriumTemperature, 0.01, "K");
+        requireSimulationNear(failures, "Giant conduction step zero net energy drift",
+                              giantResult->ledger.netInternalEnergyChangeJoules, 0.0,
+                              1.0e-12 * giantResult->ledger.initialTotalInternalEnergyJoules, "J");
+    }
+}
+
+void checkOneCellRadiativeCoolingAndEquilibrium(int& failures) {
+    const auto laws = defaultComponentLaws();
+    const auto worldModel = makeTwoCellWorld(ironLaw(), forsteriteLaw(), 900.0, 1000.0);
+    const double shellCapacity = worldModel.shellHeatCapacityJoulesPerKelvin;
+    const double radiationCoefficient = forsteriteEquationOfState.surfaceThermalEmissivity *
+                                        material::stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth *
+                                        worldModel.surfaceAreaSquareMeters;
+
+    // 1. Pure radiative cooling against closed form T(t)^(-3) - T_0^(-3) = (3 * eps * sigma * A / C) * t.
+    const double targetFinalTemperature = 600.0;
+    const double exactCoolDuration = (shellCapacity / (3.0 * radiationCoefficient)) *
+                                     (1.0 / (targetFinalTemperature * targetFinalTemperature * targetFinalTemperature) -
+                                      1.0 / (1000.0 * 1000.0 * 1000.0));
+
+    ThermalStepConfiguration coolingConfiguration = makeDefaultThermalStepConfiguration();
+    coolingConfiguration.spaceTemperatureKelvin = 1.0e-3;
+    coolingConfiguration.enableSolarInsolation = false;
+    coolingConfiguration.enableSurfaceRadiation = true;
+    coolingConfiguration.enableRadiogenicHeating = false;
+    coolingConfiguration.enableThermalConduction = false;
+    coolingConfiguration.maximumAdaptiveSubsteps = 1U;
+
+    auto runCooling = [&](std::uint32_t steps) {
+        world::MaterialFields currentFields = worldModel.fields;
+        std::vector<ThermodynamicState> currentStates = worldModel.states;
+        const double stepDuration = exactCoolDuration / static_cast<double>(steps);
+        const time::ExactSeconds exactStep(static_cast<std::int64_t>(std::llround(stepDuration)));
+        for (std::uint32_t step = 0U; step < steps; ++step) {
+            auto result = evolveThermalState(currentFields, currentStates, {time::ExactSeconds{0}, exactStep}, laws,
+                                             coolingConfiguration);
+            requireSimulationCondition(failures, result.has_value(), "1-cell radiative cooling step succeeds");
+            if (!result) {
+                return 1.0e9;
+            }
+            requireSimulationNear(
+                failures, "1-cell radiative step exact energy balance", result->ledger.balanceResidualJoules, 0.0,
+                1.0e-11 * std::abs(result->ledger.radiatedEnergyOutputJoules) +
+                    64.0 * std::numeric_limits<double>::epsilon() * result->ledger.initialTotalInternalEnergyJoules,
+                "J");
+            currentFields = std::move(result->fields);
+            currentStates = std::move(result->states);
+        }
+        const double actualDuration = static_cast<double>(exactStep.wholeSeconds) * static_cast<double>(steps);
+        const double exactTemperature =
+            std::cbrt(1.0 / (1.0e-9 + (3.0 * radiationCoefficient / shellCapacity) * actualDuration));
+        return std::abs(currentStates[1].temperatureKelvin - exactTemperature);
+    };
+
+    const double coarseCoolError = runCooling(100U);
+    const double fineCoolError = runCooling(200U);
+    requireSimulationCondition(failures, fineCoolError < 2.0,
+                               "1-cell radiative cooling matches closed-form T^(-3) solution within 2 K");
+    requireSimulationCondition(failures, fineCoolError < 0.6 * coarseCoolError,
+                               "Halving radiative step size halves Backward Euler truncation error");
+
+    // 2. Exact radiative equilibrium T_eq = (((1 - A) * F_solar) / (eps * sigma) + T_space^4)^(1/4).
+    ThermalStepConfiguration equilibriumConfiguration = makeDefaultThermalStepConfiguration();
+    equilibriumConfiguration.spaceTemperatureKelvin = cosmicMicrowaveBackgroundTemperatureKelvin;
+    equilibriumConfiguration.orbitConfiguration.fixedSolarOrbit = astronomy::SolarOrbitElements{
+        .eccentricity = 0.0,
+        .axialObliquityRadians = 0.0,
+        .perihelionLongitudeRadians = 0.0,
+        .source = astronomy::SolarOrbitElements::Source::Prescribed,
+    };
+    equilibriumConfiguration.orbitConfiguration.presentSolarConstantWattsPerSquareMeter = 1361.0;
+    equilibriumConfiguration.enableSolarInsolation = true;
+    equilibriumConfiguration.enableSurfaceRadiation = true;
+    equilibriumConfiguration.enableRadiogenicHeating = false;
+    equilibriumConfiguration.enableThermalConduction = false;
+    equilibriumConfiguration.maximumAdaptiveSubsteps = 1U;
+
+    // Evaluate at present epoch t = 4.568 Gyr where Gough factor == 1.0 so S(t) == 1361 W/m^2.
+    const time::ExactSeconds presentSeconds(static_cast<std::int64_t>(chronology::planetGenerationEnd.epochSeconds));
+    const time::ExactSeconds hugeRelaxationSeconds(10'000'000'000'000'000LL);
+    const time::PhysicalInterval equilibriumInterval{presentSeconds, hugeRelaxationSeconds};
+    const auto midpointAstronomy = astronomy::evaluatePlanetaryAstronomy(
+        equilibriumConfiguration.orbitConfiguration,
+        (equilibriumInterval.beginSeconds + equilibriumInterval.durationSeconds / 2U).toSimulationClock());
+    const double equatorialOrbitFlux = midpointAstronomy.referenceSolarIrradianceWattsPerSquareMeter /
+                                       std::numbers::pi; // exact at phi=0, obliquity=0, e=0
+    const double expectedEquilibriumTemperature =
+        std::pow(((1.0 - forsteriteEquationOfState.surfaceBondAlbedo) * equatorialOrbitFlux) /
+                         (forsteriteEquationOfState.surfaceThermalEmissivity *
+                          material::stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth) +
+                     std::pow(equilibriumConfiguration.spaceTemperatureKelvin, 4.0),
+                 0.25);
+
+    auto hotStart =
+        evolveThermalState(worldModel.fields, worldModel.states, equilibriumInterval, laws, equilibriumConfiguration);
+    const auto coldModel = makeTwoCellWorld(ironLaw(), forsteriteLaw(), 900.0, 50.0);
+    auto coldStart =
+        evolveThermalState(coldModel.fields, coldModel.states, equilibriumInterval, laws, equilibriumConfiguration);
+    requireSimulationCondition(failures, hotStart.has_value() && coldStart.has_value(),
+                               "Radiative equilibrium solves succeed from hot and cold initial states");
+    if (hotStart && coldStart) {
+        requireSimulationNear(failures, "Radiative equilibrium from hot start", hotStart->states[1].temperatureKelvin,
+                              expectedEquilibriumTemperature, 1.0e-3, "K");
+        requireSimulationNear(failures, "Radiative equilibrium from cold start", coldStart->states[1].temperatureKelvin,
+                              expectedEquilibriumTemperature, 1.0e-3, "K");
+    }
+}
+
+void checkOrbitalAndDaytimeInsolation(int& failures) {
+    const auto orbitConfiguration = astronomy::makeInitialOrbitConfiguration();
+    const auto astronomyState =
+        astronomy::evaluatePlanetaryAstronomy(orbitConfiguration, chronology::planetGenerationEnd);
+    const double solarConstant = astronomyState.referenceSolarIrradianceWattsPerSquareMeter;
+    const double expectedGlobalMean =
+        0.25 * solarConstant /
+        std::sqrt(1.0 - astronomyState.solarOrbit.eccentricity * astronomyState.solarOrbit.eccentricity);
+
+    const auto grid = world::voronoiSphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(3U, 6.371e6);
+    double weightedFluxSum = 0.0;
+    double totalSolidAngle = 0.0;
+    double equatorialSum = 0.0;
+    std::size_t equatorialCount = 0U;
+    double polarSum = 0.0;
+    std::size_t polarCount = 0U;
+
+    for (std::uint32_t column = 0U; column < grid->totalCellCount; ++column) {
+        const double latitude = std::asin(std::clamp(grid->cellDirections[column].coordinateY, -1.0, 1.0));
+        const double flux =
+            computeOrbitAveragedInsolationFluxWattsPerSquareMeter(latitude, solarConstant, astronomyState.solarOrbit);
+        weightedFluxSum += flux * grid->cellSolidAnglesSteradians[column];
+        totalSolidAngle += grid->cellSolidAnglesSteradians[column];
+        if (std::abs(latitude) < 0.25) {
+            equatorialSum += flux;
+            ++equatorialCount;
+        } else if (std::abs(latitude) > 1.2) {
+            polarSum += flux;
+            ++polarCount;
+        }
+    }
+    const double actualGlobalMean = weightedFluxSum / totalSolidAngle;
+    requireSimulationNear(failures, "Annual orbit-averaged global mean insolation", actualGlobalMean,
+                          expectedGlobalMean, 5.0e-4 * expectedGlobalMean, "W/m^2");
+    requireSimulationCondition(failures,
+                               equatorialCount > 0U && polarCount > 0U &&
+                                   (equatorialSum / static_cast<double>(equatorialCount)) >
+                                       2.0 * (polarSum / static_cast<double>(polarCount)),
+                               "Equatorial insolation exceeds polar insolation by >2x at Earth obliquity");
+
+    // Short-step Day Time regime: verify exact pi*R^2*S*(a/r)^2 sphere cross-section and zero nightside flux.
+    world::MaterialFields fields{};
+    fields.grid = grid;
+    fields.radialLayerCount = 1U;
+    fields.coreInnerRadiusMeters = 1.0e6;
+    const std::size_t totalCells = world::totalColumnCellCount(grid->totalCellCount, 1U);
+    fields.volumeCubicMeters.assign(totalCells, 1.0);
+    fields.outerRadiusMeters.assign(totalCells, 6.371e6);
+    fields.innerRadiusMeters.assign(totalCells, 1.0e6);
+    std::vector<CellThermalProperties> zeroAlbedoProperties(totalCells, {4.0, 1.0, 0.0});
+
+    const time::PhysicalInterval daytimeInterval{
+        time::ExactSeconds{static_cast<std::int64_t>(chronology::planetGenerationEnd.epochSeconds)},
+        time::ExactSeconds{60}};
+    const auto daytimePowers =
+        computeSurfaceAbsorbedSolarPowersWatts(fields, zeroAlbedoProperties, daytimeInterval, orbitConfiguration);
+    requireSimulationCondition(failures, daytimePowers.has_value(), "Day Time insolation evaluation succeeds");
+    if (daytimePowers) {
+        double totalDaytimeWatts = 0.0;
+        std::size_t nightCellCount = 0U;
+        std::size_t dayCellCount = 0U;
+        for (std::uint32_t column = 0U; column < grid->totalCellCount; ++column) {
+            const double power = (*daytimePowers)[world::surfaceCellIndex(column, 1U)];
+            totalDaytimeWatts += power;
+            if (power == 0.0) {
+                ++nightCellCount;
+            } else if (power > 0.0) {
+                ++dayCellCount;
+            }
+        }
+        const auto midpointState = astronomy::evaluatePlanetaryAstronomy(
+            orbitConfiguration,
+            (daytimeInterval.beginSeconds + daytimeInterval.durationSeconds / 2U).toSimulationClock());
+        const double expectedTotalWatts =
+            std::numbers::pi * 6.371e6 * 6.371e6 *
+            astronomy::solarIrradianceAtDistance(midpointState.referenceSolarIrradianceWattsPerSquareMeter,
+                                                 midpointState.sunDistanceMeters);
+        requireSimulationCondition(failures, dayCellCount > 250U && nightCellCount > 250U,
+                                   "Day Time step produces distinct lit dayside and zero-flux nightside");
+        requireSimulationNear(failures, "Day Time total absorbed power equals exact pi*R^2*S", totalDaytimeWatts,
+                              expectedTotalWatts, 1.0e-11 * expectedTotalWatts, "W");
+    }
+}
+
+void checkDataDrivenCustomMaterialAndRejections(int& failures) {
+    static constexpr MaterialEquationOfState customMaterialA{
+        .component = 91U,
+        .solidus = {.referenceTemperatureKelvin = 3000.0, .pressureScalePascals = 20.0e9, .exponent = 0.4},
+        .liquidus = std::nullopt,
+        .meltingBandKelvin = 50.0,
+        .specificHeatCapacityJoulesPerKilogramKelvin = 1000.0,
+        .latentHeatOfFusionJoulesPerKilogram = 0.0,
+        .referenceDensityKilogramsPerCubicMeter = 4000.0,
+        .referenceBulkModulusPascals = 150.0e9,
+        .bulkModulusPressureDerivative = 4.0,
+        .thermalExpansionCoefficientPerKelvin = 2.0e-5,
+        .meltingExpansionFraction = 0.0,
+        .referenceTemperatureKelvin = 300.0,
+        .maximumPressurePascals = 1.0e12,
+        .maximumTemperatureKelvin = 20000.0,
+        .thermalConductivityWattsPerMeterKelvin = 10.0,
+        .surfaceThermalEmissivity = 0.5,
+        .surfaceBondAlbedo = 0.25,
+        .radiogenicReferenceAgeSeconds = 1.0e15,
+        .radiogenicIsotopes = {{{1.0e-10, 1.0e16}, {}, {}, {}}},
+    };
+    static constexpr MaterialEquationOfState customMaterialB{
+        .component = 92U,
+        .solidus = {.referenceTemperatureKelvin = 3000.0, .pressureScalePascals = 20.0e9, .exponent = 0.4},
+        .liquidus = std::nullopt,
+        .meltingBandKelvin = 50.0,
+        .specificHeatCapacityJoulesPerKilogramKelvin = 1000.0,
+        .latentHeatOfFusionJoulesPerKilogram = 0.0,
+        .referenceDensityKilogramsPerCubicMeter = 4000.0,
+        .referenceBulkModulusPascals = 150.0e9,
+        .bulkModulusPressureDerivative = 4.0,
+        .thermalExpansionCoefficientPerKelvin = 2.0e-5,
+        .meltingExpansionFraction = 0.0,
+        .referenceTemperatureKelvin = 300.0,
+        .maximumPressurePascals = 1.0e12,
+        .maximumTemperatureKelvin = 20000.0,
+        .thermalConductivityWattsPerMeterKelvin = 10.0,
+        .surfaceThermalEmissivity = 1.0,
+        .surfaceBondAlbedo = 0.25,
+        .radiogenicReferenceAgeSeconds = 1.0e15,
+        .radiogenicIsotopes = {{{0.0, 0.0}, {}, {}, {}}},
+    };
+    const std::array customLaws{makeMaterialComponentLaw<customMaterialA>(),
+                                makeMaterialComponentLaw<customMaterialB>()};
+    const auto customWorld = makeTwoCellWorld(customLaws[0], customLaws[1], 1000.0, 1000.0);
+
+    ThermalStepConfiguration configuration = makeDefaultThermalStepConfiguration();
+    configuration.enableSolarInsolation = false;
+    auto customResult =
+        evolveThermalState(customWorld.fields, customWorld.states,
+                           {time::ExactSeconds{0}, time::ExactSeconds{1'000'000'000LL}}, customLaws, configuration);
+    requireSimulationCondition(failures, customResult.has_value(),
+                               "100% data-driven custom material keys (91, 92) evolve cleanly");
+    if (customResult) {
+        requireSimulationCondition(failures,
+                                   customResult->ledger.radiogenicEnergyInputJoules > 0.0 &&
+                                       customResult->ledger.radiatedEnergyOutputJoules > 0.0 &&
+                                       customResult->states[1].temperatureKelvin < 1000.0,
+                                   "Custom material radiogenic & radiative properties drive real thermal evolution");
+    }
+
+    // Rejection checks: cancellation, non-positive duration, invalid space temperature.
+    std::stop_source stopSource;
+    stopSource.request_stop();
+    requireSimulationCondition(failures,
+                               !evolveThermalState(customWorld.fields, customWorld.states,
+                                                   {time::ExactSeconds{0}, time::ExactSeconds{10}}, customLaws,
+                                                   configuration, stopSource.get_token())
+                                    .has_value(),
+                               "Reject cancelled thermal evolution step");
+    requireSimulationCondition(failures,
+                               !evolveThermalState(customWorld.fields, customWorld.states,
+                                                   {time::ExactSeconds{0}, time::ExactSeconds{0}}, customLaws,
+                                                   configuration)
+                                    .has_value(),
+                               "Reject zero-duration thermal evolution step");
+    ThermalStepConfiguration invalidConfiguration = configuration;
+    invalidConfiguration.spaceTemperatureKelvin = -5.0;
+    requireSimulationCondition(failures,
+                               !evolveThermalState(customWorld.fields, customWorld.states,
+                                                   {time::ExactSeconds{0}, time::ExactSeconds{10}}, customLaws,
+                                                   invalidConfiguration)
+                                    .has_value(),
+                               "Reject negative space temperature");
+}
+
+} // namespace
+
+int runThermalEvolutionCoreTests() {
+    int failures = 0;
+    checkAnalyticRadiogenicHeating(failures);
+    checkTwoCellAnalyticConduction(failures);
+    checkOneCellRadiativeCoolingAndEquilibrium(failures);
+    checkOrbitalAndDaytimeInsolation(failures);
+    checkDataDrivenCustomMaterialAndRejections(failures);
+    return failures;
+}
+
+} // namespace derivean::simulation::test

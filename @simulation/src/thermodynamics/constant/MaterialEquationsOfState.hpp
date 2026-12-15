@@ -1,4 +1,6 @@
 #pragma once
+#include "chronology/constant/JulianTime.hpp"
+#include "planet-chronology/constant/PlanetGenerationTime.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
 #include "thermodynamics/schema/MaterialEquationOfState.hpp"
 #include <array>
@@ -6,6 +8,13 @@
 namespace derivean::simulation::thermodynamics {
 // Data-driven planetary material parameters for 0-20,000 K and 0-1,000 GPa.
 // Adding a material adds one table entry here.
+// Thermal, radiative, and radiogenic constants are documented in docs/credits.md#planetary-thermal-evolution-v6:
+// - Iron conductivity: Stacey & Loper (2007), Konopkova et al. (2016) (cf. Pozzo et al. 2012).
+// - Iron emissivity & Bond albedo: Touloukian & DeWitt (1970), Watanabe et al. (2003), Shepard et al. (2017).
+// - Forsterite conductivity: Clauser & Huenges (1995), Hofmeister (1999).
+// - Forsterite IR emissivity & Bond albedo: Christensen et al. (2000), Vasavada et al. (2012).
+// - Bulk Silicate Earth (BSE) radiogenic isotopes (238U, 235U, 232Th, 40K): Turcotte & Schubert (2014) Table 4.2,
+//   McDonough & Sun (1995). Total present-day BSE specific heat production ~7.39e-12 W/kg; 0 W/kg in iron.
 inline constexpr MaterialEquationOfState ironEquationOfState{
     .component = ironComponent,
     .solidus = {.referenceTemperatureKelvin = 1811.0, .pressureScalePascals = 25.0e9, .exponent = 0.42},
@@ -21,6 +30,11 @@ inline constexpr MaterialEquationOfState ironEquationOfState{
     .referenceTemperatureKelvin = 300.0,
     .maximumPressurePascals = 1.0e12,
     .maximumTemperatureKelvin = 20000.0,
+    .thermalConductivityWattsPerMeterKelvin = 40.0,
+    .surfaceThermalEmissivity = 0.35,
+    .surfaceBondAlbedo = 0.20,
+    .radiogenicReferenceAgeSeconds = chronology::planetGenerationEnd.epochSeconds,
+    .radiogenicIsotopes = {},
 };
 
 inline constexpr MaterialEquationOfState forsteriteEquationOfState{
@@ -39,6 +53,24 @@ inline constexpr MaterialEquationOfState forsteriteEquationOfState{
     .referenceTemperatureKelvin = 300.0,
     .maximumPressurePascals = 1.0e12,
     .maximumTemperatureKelvin = 20000.0,
+    .thermalConductivityWattsPerMeterKelvin = 4.0,
+    .surfaceThermalEmissivity = 0.92,
+    .surfaceBondAlbedo = 0.12,
+    .radiogenicReferenceAgeSeconds = chronology::planetGenerationEnd.epochSeconds,
+    .radiogenicIsotopes = {{
+        // 238U: H = 9.46e-5 W/kg, C = 30.8e-9 kg/kg, half-life = 4.47 Gyr
+        {.presentHeatProductionWattsPerKilogram = 9.46e-5 * 30.8e-9,
+         .halfLifeSeconds = 4.47e9 * chronology::secondsPerJulianYear},
+        // 235U: H = 5.69e-4 W/kg, C = 0.22e-9 kg/kg, half-life = 0.704 Gyr
+        {.presentHeatProductionWattsPerKilogram = 5.69e-4 * 0.22e-9,
+         .halfLifeSeconds = 7.04e8 * chronology::secondsPerJulianYear},
+        // 232Th: H = 2.64e-5 W/kg, C = 124.0e-9 kg/kg, half-life = 14.0 Gyr
+        {.presentHeatProductionWattsPerKilogram = 2.64e-5 * 124.0e-9,
+         .halfLifeSeconds = 1.40e10 * chronology::secondsPerJulianYear},
+        // 40K: H = 2.92e-5 W/kg, C = 36.9e-9 kg/kg, half-life = 1.25 Gyr
+        {.presentHeatProductionWattsPerKilogram = 2.92e-5 * 36.9e-9,
+         .halfLifeSeconds = 1.25e9 * chronology::secondsPerJulianYear},
+    }},
 };
 
 inline constexpr std::array defaultMaterialEquationsOfState{ironEquationOfState, forsteriteEquationOfState};

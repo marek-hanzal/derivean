@@ -1,6 +1,8 @@
 #pragma once
 #include "thermodynamics/fn/MaterialEvaluation.hpp"
 #include "thermodynamics/schema/ComponentLaw.hpp"
+#include <cstdint>
+#include <span>
 
 namespace derivean::simulation::thermodynamics {
 template <const MaterialEquationOfState& equation> [[nodiscard]] constexpr ComponentLaw makeMaterialComponentLaw() {
@@ -24,4 +26,7 @@ template <const MaterialEquationOfState& equation> [[nodiscard]] constexpr Compo
 
 [[nodiscard]] ComponentLaw ironLaw();
 [[nodiscard]] ComponentLaw forsteriteLaw();
+[[nodiscard]] std::span<const ComponentLaw> defaultComponentLaws() noexcept;
+[[nodiscard]] const MaterialEquationOfState* findMaterialEquationOfState(std::span<const ComponentLaw> laws,
+                                                                         std::uint32_t component) noexcept;
 } // namespace derivean::simulation::thermodynamics

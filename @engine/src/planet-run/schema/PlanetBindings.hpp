@@ -5,12 +5,12 @@
 #include "calculation-execution/schema/ExecutionGroup.hpp"
 #include "calculation-execution/schema/SpatialFieldProjectionFor.hpp"
 #include "calculation-execution/schema/WorkingState.hpp"
+#include "matter/fn/MaterialFields.hpp"
 #include "planet-run/fn/PlanetGraph.hpp"
 #include "sample-time/schema/PhysicalInterval.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <limits>
 #include <memory>
 #include <stop_token>
 #include <string>
@@ -22,7 +22,10 @@ struct PlanetBindings {
     using SpatialFieldProjection = execution::SpatialFieldProjectionFor<PlanetGraph, PlanetBindings>;
 
     std::stop_token cancellation{};
+    simulation::time::PhysicalInterval physicalInterval{};
+    std::shared_ptr<const std::vector<simulation::thermodynamics::ThermodynamicState>> initialMaterial{};
     std::shared_ptr<const std::vector<simulation::thermodynamics::ThermodynamicState>> material{};
+    std::shared_ptr<const simulation::thermalEvolution::ThermalEnergyLedger> thermalLedger{};
     std::shared_ptr<const simulation::gravity::GravityMechanics> mechanics{};
 
     template <class Continuation>
@@ -33,6 +36,24 @@ struct PlanetBindings {
             return std::unexpected("Planet step requires committed material fields");
         }
         return CommittedFields{state.matter->fields};
+    }
+
+    template <class Continuation>
+    std::expected<CommittedMaterial, std::string> read(std::type_identity<CommittedMaterial>,
+                                                       const execution::WorkingState<Continuation>&,
+                                                       const execution::Occurrence&) const {
+        if (!initialMaterial) {
+            return std::unexpected("Planet step requires committed thermodynamic states");
+        }
+        return CommittedMaterial{initialMaterial};
+    }
+
+    template <class Continuation>
+    std::expected<StepContext, std::string> read(std::type_identity<StepContext>,
+                                                 const execution::WorkingState<Continuation>&,
+                                                 const execution::Occurrence& occurrence) const {
+        return StepContext{{occurrence.area, occurrence.interval, physicalInterval,
+                            simulation::thermalEvolution::defaultNewtonRelativeTolerance}};
     }
 
     template <class Continuation>
@@ -61,21 +82,13 @@ struct PlanetBindings {
         return counts.evaluations < evaluationLimit ? evaluationLimit - counts.evaluations : 0;
     }
 
+    std::expected<void, std::string> validatePlanetStep(const world::MatterView& beforeMatter,
+                                                        const world::MatterView& afterMatter) const;
+
     template <class Continuation>
     std::expected<void, std::string> validate(const execution::WorkingState<Continuation>& before,
                                               const execution::WorkingState<Continuation>& after) const {
-        if (!before.matter || !after.matter || !after.matter->fields) {
-            return std::unexpected("Planet step lost its material inventory");
-        }
-        if (!material || !mechanics || !mechanics->field) {
-            return std::unexpected("Planet step did not populate thermodynamic and gravitational state");
-        }
-        const auto pointCount = after.matter->fields->volumeCubicMeters.size();
-        if (material->size() != pointCount || mechanics->volumes.size() != pointCount ||
-            mechanics->field->fields != after.matter->fields) {
-            return std::unexpected("Planet step columns do not match the candidate material fields");
-        }
-        return {};
+        return validatePlanetStep(before.matter, after.matter);
     }
 
     std::expected<world::MatterView, std::string> preparePublication(const world::MatterView& base,
@@ -83,13 +96,26 @@ struct PlanetBindings {
                                                                      execution::ExecutionCounts& counts) const;
 
     template <class Output, class Continuation>
-    std::expected<void, std::string> apply(const Output& output, const world::MatterView&,
-                                           execution::WorkingState<Continuation>&, execution::ExecutionCounts&) {
-        if constexpr (std::same_as<Output, RecoveredMaterial>) {
+    std::expected<void, std::string> apply(const Output& output, const world::MatterView& base,
+                                           execution::WorkingState<Continuation>& candidate,
+                                           execution::ExecutionCounts& counts) {
+        if constexpr (std::same_as<Output, EvolvedFields>) {
+            if (!output.value || !base) {
+                return std::unexpected("Missing evolved material fields");
+            }
+            candidate.matter = std::make_shared<const world::MatterSnapshot>(
+                world::MatterSnapshot{output.value, base->grid, base->surfaceBvh, base->reference});
+            counts.copiedFieldBytes += world::cellCount(*output.value) * sizeof(double);
+        } else if constexpr (std::same_as<Output, RecoveredMaterial>) {
             if (!output.value) {
                 return std::unexpected("Missing recovered thermodynamic states");
             }
             material = output.value;
+        } else if constexpr (std::same_as<Output, ComputedThermalLedger>) {
+            if (!output.value) {
+                return std::unexpected("Missing thermal evolution energy ledger");
+            }
+            thermalLedger = output.value;
         } else if constexpr (std::same_as<Output, ComputedGravityMechanics>) {
             if (!output.value) {
                 return std::unexpected("Missing gravitational mechanics");

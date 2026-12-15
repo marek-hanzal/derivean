@@ -1,11 +1,14 @@
 #pragma once
+#include "thermodynamics/schema/RadiogenicIsotope.hpp"
 #include "thermodynamics/schema/SimonGlatzelCurve.hpp"
+#include <array>
 #include <cstdint>
 #include <optional>
 
 namespace derivean::simulation::thermodynamics {
-// Murnaghan (1944) compression with Simon-Glatzel (1929) melting band.
-// See docs/credits.md#universal-multi-material-equation-of-state.
+// Murnaghan (1944) compression with Simon-Glatzel (1929) melting band, thermal transport,
+// radiative surface parameters, and component-bound long-lived radiogenic isotopes.
+// See docs/credits.md#universal-multi-material-equation-of-state and #planetary-thermal-evolution-v6.
 struct MaterialEquationOfState {
     std::uint32_t component = 0;
     SimonGlatzelCurve solidus{};
@@ -21,5 +24,10 @@ struct MaterialEquationOfState {
     double referenceTemperatureKelvin = 300.0;
     double maximumPressurePascals = 1.0e12;
     double maximumTemperatureKelvin = 20000.0;
+    double thermalConductivityWattsPerMeterKelvin = 0.0;
+    double surfaceThermalEmissivity = 1.0;
+    double surfaceBondAlbedo = 0.0;
+    double radiogenicReferenceAgeSeconds = 0.0;
+    std::array<RadiogenicIsotope, 4> radiogenicIsotopes{};
 };
 } // namespace derivean::simulation::thermodynamics
