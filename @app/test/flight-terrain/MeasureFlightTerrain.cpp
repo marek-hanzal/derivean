@@ -3,6 +3,7 @@
 #include "flight-terrain/FlightLimit.hpp"
 #include "planet-run/schema/PlanetModel.hpp"
 #include "terrain-stream/service/TerrainStream.hpp"
+#include "voxel-render/constant/FlightBudget.hpp"
 #include "voxel-stream/fn/Source.hpp"
 #include <algorithm>
 #include <chrono>
@@ -28,6 +29,8 @@ struct FlightCosts {
     double worstRecording = 0;
     std::size_t uploaded = 0;
     std::size_t peak = 0;
+    std::size_t charged = 0;
+    std::size_t waits = 0;
     std::size_t submissions = 0;
 };
 
@@ -69,6 +72,12 @@ void measure(GraphicsDevice& graphics, TerrainStream& stream, const TerrainStrea
                 require(resources.transfer().residentBytes >= bytes, "unaccounted native depth");
             }
             costs.peak = std::max(costs.peak, resources.transfer().residentBytes);
+            const auto& transfer = resources.transfer();
+            require(transfer.residentBytes <= transfer.chargedBytes &&
+                        transfer.chargedBytes <= render::flightBudgetBytes,
+                    "flight retirement budget exceeded");
+            costs.charged = std::max(costs.charged, transfer.chargedBytes);
+            costs.waits += transfer.waitedForRetirement;
             ++costs.submissions;
             displayed = frame;
         }
@@ -77,17 +86,18 @@ void measure(GraphicsDevice& graphics, TerrainStream& stream, const TerrainStrea
             const auto settled = elapsed(start);
             double paused = 0;
             requireSameImage(image, renderImage(graphics, view, *previous, illumination, &paused));
-            require(resources.transfer().uploadedBytes == 0, "paused profile uploaded a new page");
+            require(resources.transfer().uploadedBytes == 0 && !resources.transfer().waitedForRetirement,
+                    "paused profile uploaded or drained the queue");
             const auto& surface = *frame->surface;
             std::printf("[flight-profile] %ux%u height %.3f offset %.3f zoom %.1f | "
                         "%zu/%zu tiles limited %d faces %zu pages %zu | "
                         "first %.3f settled %.3f pack %.3f record %.3f worst %.3f paused %.3f ms | "
-                        "%zu submissions %zu B uploaded %zu B peak %zu B CPU tiles\n",
+                        "%zu submissions %zu B uploaded %zu B peak %zu B charged %zu waits %zu B CPU tiles\n",
                         view.viewport.widthPixels, view.viewport.heightPixels, altitude, translation, zoom,
                         surface.tiles.size(), surface.requestedCount, surface.budgetExceeded, surface.faceCount,
                         previous->pages.size(), costs.firstImage, settled, costs.packing, costs.recording,
-                        costs.worstRecording, paused, costs.submissions, costs.uploaded, costs.peak,
-                        surface.storageBytes);
+                        costs.worstRecording, paused, costs.submissions, costs.uploaded, costs.peak, costs.charged,
+                        costs.waits, surface.storageBytes);
             std::fflush(stdout);
             return;
         }

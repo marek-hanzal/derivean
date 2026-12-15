@@ -181,10 +181,29 @@ D32. The first crossing also writes its signed source index to R32_FLOAT.
 The three attachments together consume 12 bytes per drawable pixel
 (15,552,000 bytes at 1440 × 900, 89,911,296 bytes at 3456 × 2168).
 Release all three when no native faces remain.
-The device's existing primary D32, transfer staging
-and driver allocations are additional. During replacement, old and new
-sets can coexist and SDL may defer resource release until queued draws
-finish. An error stops submission of the replacement as a complete frame.
+The device's existing shared primary D32, capture and presentation images,
+staging uploads, samplers and driver allocation overhead are additional.
+At 3456 × 2168 a single extra D32 or four-channel SDR image takes 29,970,432
+bytes before alignment. The budget governs terrain payload, while device
+allocation measurements include other owners.
+
+[Selection](../@render/src/voxel-render/service/SelectFlightResources.cpp)
+validates every requested buffer and the coverage plan before releasing a
+previous reference. Copy the handles of reusable buffers into the next set.
+Each allocation remains charged after release until completion is proven.
+The required charge before allocation is the previous charge plus the
+new resident bytes minus bytes retained by both sets. The previous charge
+includes live resources, pending releases and any failed batch reservation.
+
+Release surplus handles before replacing them. On resize drop the old shared
+D32 in the same interval. On a depth resize, failed allocation recovery or
+a charge above 256 MiB, wait for the submitted queue to finish and reclaim
+the pending releases using the [SDL backend contract](credits.md#thermal-surface-rendering).
+Only the retained handles are then charged against the new publication.
+Steady frames reuse the same targets. On the desktop all this happens
+before acquiring a command buffer or invalidating the submitted capture.
+An allocation failure discards the partial set. The previous color image,
+snapshot and selection remain published until a complete retry succeeds.
 
 ### Coverage at a native boundary
 
@@ -364,13 +383,26 @@ target and reads the RGB24 result after submission.
 * On the seeded planet, compare five columns of the orbit and horizon
   against S01 rays. Bisect each edge 26 times. With pixel-centre coverage
   a single projected edge rounds by at most half a pixel. The extra 0.01
-  pixel in the test covers raster subpixel rounding and ray bisection. The
+  pixel in the test covers raster subpixel rounding and ray bisection.
+  Refined edges use the read-back fraction of occupied RGBA16F samples
+  instead of counting every partially covered pixel as a whole. The
   metre error is transverse at the crossing depth. The standoff control
   also checks S01 along the viewing direction.
 * On a certified inclined plane, compare the native and compact paths at
   one, two and four pixels per 0.125 m edge on approach and return. Test
   partial and total exclusion by the collision window. A separate thermal
   change keeps the same camera and exposed cells.
+* At seed 42, refinement 1, step 5 of 16, enter at the equator and
+  longitude zero with daylight disabled. Sample every 40th pixel starting
+  at (20, 20) in the 2880 × 1448 flight viewport. Compare the selected
+  Jolt contact with the recovered D32 distance at entry, after 0.125 s
+  forward, looking level and looking down. Check a displaced step with
+  two contributors against the unobscured S01 color.
+* Resize the same publication from 1440 × 900 to 3456 × 2234 and
+  3456 × 2168. Check the charge, depth set, page reuse and a turn without
+  a resize. Reject the third attachment during the return. Require exact
+  RGB recovery. In a separate desktop check reject a repeated region
+  and require the prior capture, frame number and selection to survive.
 * The moving controls provide successive committed inputs outside the game.
   The reference projects at twice the viewport dimensions, using the same
   physical geometry. A separate analytic edge projection checks the front
@@ -393,6 +425,7 @@ The target includes a 17-column and 9-row guard beyond the viewport.
 Each new publication is packed and submitted when observed. First and
 settled times include the readback and worker wait. Packing and recording
 are cumulative across observed publications for that pose. The paused
-repeat must match every channel with zero upload. Peak device payload is
-logical storage, excluding pending driver releases. Use process-level
-memory measurements separately.
+repeat must match every channel with zero upload. Report the resident
+terrain payload, the charge including deferred releases and the number
+of retirement waits separately. Device and process memory require
+independent measurements.
