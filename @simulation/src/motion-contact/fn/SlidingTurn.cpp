@@ -5,8 +5,8 @@
 #include "motion-contact/fn/SpinningSection.hpp"
 #include "planet-motion-mesh/fn/ConnectMotion.hpp"
 #include <algorithm>
+#include <array>
 #include <limits>
-#include <utility>
 
 namespace derivean::simulation::motion {
 namespace {
@@ -14,12 +14,12 @@ using world::Vector3Double;
 // Ascending corner order for each opposing apex keeps ties and sums deterministic.
 constexpr std::array<std::array<std::size_t, 3>, 4> faceCorners{{{1, 2, 3}, {0, 2, 3}, {0, 1, 3}, {0, 1, 2}}};
 
-// Tangential variation across unmatched vertices bounds drift along the ruling.
-// Bound normal transport separately. Relative to the apex, P1 motion carries
-// any point at most h max|v_i - v_apex|. Multiplication by |grad(v.n)| bounds
-// the change in its normal trace. The allowed displacement error is O(h²).
-std::pair<double, double> slidingVariation(const MotionStage& stage, const SlidingSurface& surface) {
-    double variation = 0, normalTransportRate = 0;
+// Limit normal transport by the P1 trace gradient and the speed relative
+// to the apex. A sliding label can also traverse the overlap at the slip
+// speed. Both estimates give O(h²) displacement even below coordinate resolution.
+std::array<double, 3> slidingLimits(const MotionStage& stage, const SlidingSurface& surface, double slipSpeed,
+                                    double seconds) {
+    double variation = 0, normalTransportRate = 0, slidingTransportRate = 0;
     for (std::size_t side = 0; side < 2; ++side) {
         const auto owner = surface.owners[side];
         const auto& volume = stage.matter->fields->extents[owner];
@@ -51,15 +51,19 @@ std::pair<double, double> slidingVariation(const MotionStage& stage, const Slidi
             maximum = std::max(maximum, computeVectorLength(projectOntoTangentPlane(change, surface.normal)));
         }
         variation += maximum;
-        normalTransportRate += computeVectorLength(gradient) * relativeSpeed / (6 * materialVolumeCubicMeters(volume));
+        const auto gradientScale = computeVectorLength(gradient);
+        const auto determinant = 6 * materialVolumeCubicMeters(volume);
+        normalTransportRate += gradientScale * relativeSpeed / determinant;
+        slidingTransportRate += gradientScale * std::max(relativeSpeed, slipSpeed) / determinant;
     }
-    return {variation, normalTransportRate};
+    return {variation, std::min(variation, seconds * normalTransportRate),
+            std::min(variation, seconds * slidingTransportRate)};
 }
 
 // Only the normal trace can use the same local transport bound as a flat
 // section. A transverse change beyond reconstruction error would erase spin.
 bool setCompatibleTurn(const MotionStage& stage, SlidingSurface& surface, const SlidingTurn& turn,
-                       double normalTransport, double variation, double seconds) {
+                       double normalTransport, double slidingTransport, double seconds) {
     const auto [first, second] = surface.owners;
     const auto& velocities = stage.mesh.velocities;
     const auto& masses = stage.gravity.mechanics.field->massesKilograms;
@@ -81,7 +85,7 @@ bool setCompatibleTurn(const MotionStage& stage, SlidingSurface& surface, const 
                 return addVectors(site, scaleVector(initial, duration)) ==
                        addVectors(site, scaleVector(projected[side][corner], duration));
             };
-            const auto bound = unchanged(seconds / 2) && unchanged(seconds) ? variation : normalTransport;
+            const auto bound = unchanged(seconds / 2) && unchanged(seconds) ? slidingTransport : normalTransport;
             const auto normal = std::clamp(offsetSpeed, -bound, bound);
             if (!std::ranges::all_of(world::coordinateAxes, [&](auto axis) {
                     return std::abs(change.*axis - normal * (surface.normal.*axis)) <= resolution.*axis;
@@ -97,14 +101,14 @@ bool setCompatibleTurn(const MotionStage& stage, SlidingSurface& surface, const 
 
 bool setSlidingTurn(const MotionStage& stage, SlidingSurface& surface, Vector3Double slip, double uncertainty,
                     double durationSeconds) {
-    const auto [variation, normalTransportRate] = slidingVariation(stage, surface);
-    const auto normalTransport = std::min(variation, durationSeconds * normalTransportRate);
+    const auto [variation, normalTransport, slidingTransport] =
+        slidingLimits(stage, surface, computeVectorLength(slip), durationSeconds);
     if (auto spin = spinningTurn(stage, surface, slip, uncertainty, durationSeconds)) {
         surface.turn = *spin;
         return true;
     }
     if (auto common = ruledContact(stage, surface, slip, uncertainty, variation)) {
-        return setCompatibleTurn(stage, surface, *common, normalTransport, variation, durationSeconds);
+        return setCompatibleTurn(stage, surface, *common, normalTransport, slidingTransport, durationSeconds);
     }
     const auto normal = surface.normal;
     const auto axis = normalizeVector(projectOntoTangentPlane(slip, normal));
@@ -147,7 +151,7 @@ bool setSlidingTurn(const MotionStage& stage, SlidingSurface& surface, Vector3Do
             coordinate = (coordinate - lower) / (upper - lower);
         }
     }
-    return setCompatibleTurn(stage, surface, turn, normalTransport, variation, durationSeconds) || flat;
+    return setCompatibleTurn(stage, surface, turn, normalTransport, slidingTransport, durationSeconds) || flat;
 }
 
 // For n(t)=n-t grad(v_n), the relative normal displacement on a straight

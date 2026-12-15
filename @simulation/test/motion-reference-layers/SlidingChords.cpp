@@ -1,7 +1,9 @@
 #include "LayerChecks.hpp"
+#include "motion-contact/fn/SlidingSurfaces.hpp"
 #include "motion-reference/ReferenceGas.hpp"
 #include "moving-contact/fn/SweptContact.hpp"
 #include "planet-motion-field/fn/StoreMotion.hpp"
+#include "planet-motion-stage/fn/EvaluateStage.hpp"
 #include "planet-motion/fn/AdvanceMotion.hpp"
 #include "planet-motion/fn/MotionLayout.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
@@ -40,14 +42,18 @@ void checkTriangularSupport(const world::MatterView& view, std::string_view name
 namespace {
 using Pair = std::array<world::MaterialVolume, 2>;
 
-motion::MotionResult gasChord(const Pair& volumes, double seconds, std::string_view name, auto velocity) {
+world::MatterView gasPair(const Pair& volumes, auto velocity) {
     std::array<motion::CornerVectors, 2> velocities{};
     for (std::size_t owner : {0, 1}) {
         for (std::size_t corner = 0; corner < 4; ++corner) {
             velocities[owner][corner] = velocity(volumes[owner].cornersMeters[corner], owner == 0 ? -1. : 1.);
         }
     }
-    const auto start = storeRotatingPair(volumes, velocities, 1, {1, 1});
+    return storeRotatingPair(volumes, velocities, 1, {1, 1});
+}
+
+motion::MotionResult gasChord(const Pair& volumes, double seconds, std::string_view name, auto velocity) {
+    const auto start = gasPair(volumes, velocity);
     auto step =
         checked(motion::advanceMotion(start, 475, seconds, recoverReferenceGas, {}, {.maximumSubsteps = 1}), name);
     require(step.report.substeps == 1, std::format("{} expected one straight chord", name));
@@ -111,18 +117,75 @@ void checkRelease(bool spin) {
     checkOpening(volumes, step.matter->fields->extents, name);
 }
 
+constexpr double contactHeightMeters = 1'000'000;
+
+Vector3Double tiltedRate(Vector3Double position, double direction, double apexSpeed) {
+    const auto [coordinateX, coordinateY, coordinateZ] = position;
+    const double vertical = coordinateZ == contactHeightMeters
+                                ? (coordinateX - (1. / 3 + 0.125)) * 0.0125 + coordinateY / 8
+                                : direction * apexSpeed;
+    return {2 * direction + 2048 * coordinateX, -(coordinateZ - contactHeightMeters) / 8, vertical};
+}
+
+void checkApexDrift(Pair volumes, double seconds, double apexSpeed, bool reversed) {
+    if (reversed) {
+        std::swap(volumes[0], volumes[1]);
+    }
+    const auto name = std::format("apex speed {} m/s, {} s, reversed {}", apexSpeed, seconds, reversed);
+    const auto start = gasPair(volumes, [=](Vector3Double position, double direction) {
+        return tiltedRate(position, reversed ? -direction : direction, apexSpeed);
+    });
+    const auto initialStage = checked(motion::evaluateStage(start, recoverReferenceGas, {}), name);
+    const auto& velocities = initialStage.mesh.velocities;
+    const auto surfaces = checked(motion::slidingSurfaces(initialStage, {}, seconds), name);
+    require(surfaces.size() == 1 && surfaces.front().transportInitialReaction,
+            name + " projected away the gradient of normal speed along slip");
+    const auto step = motion::advanceMotion(start, 475, seconds, recoverReferenceGas);
+    if (!step) {
+        const auto& error = step.error();
+        require(!error.materialLimit && !error.retrySeconds && error.point && error.elapsedSeconds == 0 &&
+                    (error.reason == "unresolved initial contact after normal reaction" ||
+                     error.reason == "motion impulse or swept volume exceeds error limit"),
+                name + " " + error.reason);
+        require(start->fields->revision == 474 &&
+                    checked(motion::motionVelocities(*start->fields), name) == velocities &&
+                    std::ranges::equal(volumes, start->fields->extents, {}, &world::MaterialVolume::cornersMeters,
+                                       &world::MaterialVolume::cornersMeters),
+                name + " changed the rejected input");
+        return;
+    }
+    checkContactBalance(start, *step, seconds);
+    // The asymmetric gas allowance in motion-layers.md, plus position rounding on the metre-scale axes.
+    const double limit = 3 * (40. / 3) * seconds + rounding / seconds;
+    for (std::size_t owner : {0, 1}) {
+        for (std::size_t corner = 0; corner < 4; ++corner) {
+            const auto displacement = world::subtractVectors(step->matter->fields->extents[owner].cornersMeters[corner],
+                                                             volumes[owner].cornersMeters[corner]);
+            const auto initial = velocities[owner][corner];
+            const auto site = std::format("{} owner {} corner {}", name, owner, corner);
+            compare(displacement.coordinateX / seconds, initial.coordinateX, limit, site + " X drift (m/s)");
+            compare(displacement.coordinateY / seconds, initial.coordinateY, limit, site + " Y drift (m/s)");
+        }
+    }
+}
+
 void checkOppositeCorners() {
-    constexpr double height = 1'000'000;
-    constexpr Pair volumes{
-        world::MaterialVolume{{{{0, 0, height}, {1, 0, height}, {0, 1, height}, {0, 0, height - 1}}}},
-        world::MaterialVolume{{{{0.25, 0, height}, {1.25, 0, height}, {0.25, 1, height}, {0.25, 0, height + 1}}}}};
+    constexpr Pair volumes{world::MaterialVolume{{{{0, 0, contactHeightMeters},
+                                                   {1, 0, contactHeightMeters},
+                                                   {0, 1, contactHeightMeters},
+                                                   {0, 0, contactHeightMeters - 1}}}},
+                           world::MaterialVolume{{{{0.25, 0, contactHeightMeters},
+                                                   {1.25, 0, contactHeightMeters},
+                                                   {0.25, 1, contactHeightMeters},
+                                                   {0.25, 0, contactHeightMeters + 1}}}}};
     const auto step =
         gasChord(volumes, 0x1p-28, "tilt at one million metres", [](Vector3Double position, double direction) {
-            const auto [coordinateX, coordinateY, coordinateZ] = position;
-            const double vertical = coordinateZ == height ? (coordinateX - (1. / 3 + 0.125)) * 0.0125 + coordinateY / 8
-                                                          : direction * 7 / 512;
-            return Vector3Double{2 * direction + 2048 * coordinateX, -(coordinateZ - height) / 8, vertical};
+            return tiltedRate(position, direction, 7. / 512);
         });
+    for (bool reversed : {false, true}) {
+        checkApexDrift(volumes, 0x1p-28, 9. / 512, reversed);
+        checkApexDrift(volumes, 0x1p-31, 7. / 512, reversed);
+    }
     // The apex travels 7/16 of a spacing before acceleration. See motion-contact-turning.md.
     for (std::size_t owner : {0, 1}) {
         const auto initial = volumes[owner].cornersMeters[3].coordinateZ;
