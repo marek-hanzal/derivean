@@ -25,8 +25,8 @@ and redistributes internal energy together. These controls cannot isolate a comp
 ## Independent initial load
 
 Use the [Euler momentum equation](credits.md#isolated-gravitational-field) and the [kinematic mass matrix](credits.md#planetary-motion) of Dobrev, Kolev and Rieben, equations 3.6–3.10
-and 3.14–3.17. On this connected initial mesh, linear shape functions Nᵢ share a vertex value. Integrating Nᵢ Nⱼ over a uniform tetrahedron T gives local mass entries mₜ (1 + δᵢⱼ) / 20.
-The integral of Nᵢ alone gives mₜ / 4. For target B solve M ψ = b by dense elimination with bᵢ = mᵦ / 4 at its four corners and zero elsewhere. Symmetry gives bᵀ M⁻¹ f = ψᵀ f.
+and 3.14–3.17. Linear shape functions Nᵢ share vertex values. With uniform density ρₜ in each tetrahedron T, ∫ₜ ρₜ Nᵢ Nⱼ dV = mₜ (1 + δᵢⱼ) / 20 and ∫ₜ ρₜ Nᵢ dV = mₜ / 4.
+For target B solve M ψ = b by dense elimination with bᵢ = mᵦ / 4 at its four corners and zero elsewhere. Symmetry gives bᵀ M⁻¹ f = ψᵀ f.
 [Observation.cpp](../@engine/test/motion-reference/Observation.cpp) assembles the connected mesh at rest and checks residuals within 10⁻¹² of the largest right-hand side.
 The 10⁻¹⁰ tolerance on a constant field also accounts for quadrature sums after up to 169 elimination rows.
 
@@ -72,8 +72,8 @@ For a separate inventory diagnostic, difference cumulative mass and internal ene
 Outside the reference body all three contributions vanish. [Integrate](../@engine/test/motion-reference/Distribution.cpp) over each actual tetrahedron using orders 7 and 15 and report
 the last difference. Substituting mean pressure holds mass and geometry fixed. This diagnostic cannot replace S04 or validate the hot mixture.
 
-At (−959,691, −366,569, 0) m, the follow-up probe for the old central compression, V″/V = div **a** at rest by the determinant derivative. Use ∂Nᵢ/∂xⱼ in place of 1/4 in three
-observation solves and sum the diagonal. Compare orders 3 and 5 and the observed single kick within 10⁻⁸ s⁻², equivalent to 5 × 10⁻⁹ of initial volume over 1 s at leading order.
+At (−959,691, −366,569, 0) m, V″/V = div **a** at rest. For each axis j solve M ψⱼ = b with bᵢ = mᵦ ∂Nᵢ/∂xⱼ (kg/m) on B. Sum ψⱼᵀ fⱼ / mᵦ over j for pressure and gravity (s⁻²).
+Compare orders 3 and 5 and the observed single kick within 10⁻⁸ s⁻², equivalent to 5 × 10⁻⁹ of initial volume over 1 s at leading order.
 [Reverse the internal cuts](../@engine/test/motion-reference/Compression.cpp) by reversing the ray order of each triangular frustum. For this sensitivity pair use common volume-mean
 pressure and density per layer in both cases. This keeps every interface, the initial central tetrahedron and the spatial loads fixed while changing the basis. Actual unequal subvolumes
 would move density jumps under such a recut. These comparisons never modify the production forces or the committed inventory.
