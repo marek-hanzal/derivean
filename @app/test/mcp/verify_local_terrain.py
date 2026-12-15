@@ -4,7 +4,7 @@ import time
 
 
 LOCAL_ACTIONS = {"enabled", "positionMeters", "orbitRadians", "zoomFactor", "panMeters", "daylight", "screen",
-                 "flight", "lookRadians", "speedDoublings", "flySeconds"}
+                 "flight", "lookRadians", "speedDoublings", "flySeconds", "flyToSurface"}
 BORDER = [str(-(2**63)), str(2**63 - 1), -9007199254740991]
 BOUNDARY_FIELDS = ("runIdentity", "revision", "timeMode", "elapsedSeconds", "ageYears")
 
@@ -42,7 +42,8 @@ def verify_local_terrain(client):
     inactive = client.call("game_query_local")
     assert inactive["localTerrain"]["phase"] == "inactive", inactive
     assert inactive["selection"]["status"] == "unavailable", inactive
-    for arguments in ({}, {"enabled": True, "zoomFactor": 2}, {"zoomFactor": 0}, {"zoomFactor": True},
+    for arguments in ({}, {"flyToSurface": "crosshair"}, {"flyToSurface": "map"}, {"flyToSurface": True},
+                      {"enabled": True, "zoomFactor": 2}, {"zoomFactor": 0}, {"zoomFactor": True},
                       {"orbitRadians": [0]}, {"screen": [1.01, 0]}, {"panMeters": [0, None]}):
         client.call("game_set_local_view", arguments, expect_error=True)
     for coordinate in (2**53, -(2**53), 2**64 - 1, str(2**63), str(-(2**63) - 1), "-0", "-01", "+1", True, 0.25):

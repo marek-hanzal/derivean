@@ -5,7 +5,7 @@
 #include "planet/fn/PlanetSlot.hpp"
 #include "planet/fn/PlanetSource.hpp"
 #include "planet/map/schema/MapState.hpp"
-#include "planet/schema/PlanetFrame.hpp"
+#include "planet/schema/SurfaceFlight.hpp"
 #include "planet/service/LocalTerrainControl.hpp"
 #include <memory>
 #include <string_view>
@@ -59,6 +59,14 @@ class PlanetControl final {
     [[nodiscard]] Result enterFlight();
     [[nodiscard]] Result moveFlight(const engine::camera::FlightMotion& motion);
     [[nodiscard]] bool flightActive() const;
+    [[nodiscard]] Result requestSurfaceFlight();
+
+    [[nodiscard]] const std::optional<SurfaceFlight>& surfaceFlight() const {
+        return surfaceFlight_;
+    }
+
+    // Check once before attaching a swapchain and again at publication.
+    [[nodiscard]] bool canPresent(const Frame& frame) const;
     [[nodiscard]] Result toggleMap();
     [[nodiscard]] bool mapActive() const;
     void leaveLocalTerrain();
@@ -94,6 +102,10 @@ class PlanetControl final {
 
   private:
     [[nodiscard]] SDL_Rect viewport() const;
+    [[nodiscard]] SDL_Rect arrivalViewport() const;
+    [[nodiscard]] bool prepareSurfaceFlight(const LocalTerrainControl::Snapshot& snapshot);
+    void rejectSurfaceFlight(std::string error);
+    void finishSurfaceFlight();
     [[nodiscard]] Result requestStorage(engine::planetStorage::OperationKind kind,
                                         std::optional<std::string_view> slot);
     void resetView(std::uint64_t runIdentity);
@@ -107,6 +119,8 @@ class PlanetControl final {
     engine::planetStorage::PlanetStorage storage_;
     LocalTerrainControl localTerrain_;
     std::optional<engine::camera::FlightState> flight_;
+    std::optional<SurfaceFlight> surfaceFlight_;
+    std::uint64_t nextSurfaceFlight_ = 0;
     MapState map_;
     std::expected<PlanetSlotDirectories, std::string> directories_ = std::unexpected("Planet storage is unavailable");
     std::uint64_t viewRunIdentity_ = 0;

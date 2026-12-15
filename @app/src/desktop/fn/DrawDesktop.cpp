@@ -141,7 +141,8 @@ DesktopFrameResult drawDesktop(render::device::GraphicsDevice& graphicsDevice, u
     const bool planetDrawn = !visible || !scene || drawPlanet(graphicsDevice, commands, screen, width, height, *scene);
     const bool drawn = planetDrawn && desktop.renderOverlay(commands, screen);
     using Presentation = PresentedFrame::Presentation;
-    const auto presentation = drawn ? frame.present(commands, window) : Presentation::unavailable;
+    const bool current = !scene || scene->planet.canPresent(scene->prepared);
+    const auto presentation = drawn && current ? frame.present(commands, window) : Presentation::unavailable;
     // A command buffer with a swapchain attachment must be submitted even on a resize race.
     const bool submitted = SDL_SubmitGPUCommandBuffer(commands);
     const auto frameSubmitted = std::chrono::steady_clock::now();
@@ -159,7 +160,11 @@ DesktopFrameResult drawDesktop(render::device::GraphicsDevice& graphicsDevice, u
     FrameIdentity identity{desktop.inspectorVisible()};
     if (scene) {
         identity.frameNumber = scene->planet.publish(scene->prepared, visible);
-        if (visible && identity.frameNumber) {
+        if (!identity.frameNumber) {
+            scene->planet.invalidatePresentation();
+            return DesktopFrameResult::Retry;
+        }
+        if (visible) {
             identity.planet = scene->prepared;
             if (scene->prepared->localTerrain) {
                 identity.viewport = scene->prepared->viewport;

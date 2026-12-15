@@ -1,5 +1,6 @@
 #include "camera/fn/FlightMotion.hpp"
 #include "planet/service/PlanetControl.hpp"
+#include "voxel-view/fn/FlightSafety.hpp"
 #include "voxel-view/fn/VoxelView.hpp"
 
 namespace derivean::application {
@@ -26,6 +27,10 @@ PlanetControl::Result PlanetControl::enterFlight() {
     if (!initial) {
         return std::unexpected(initial.error());
     }
+    const auto start = engine::voxelView::moveFlight(*initial, *status.snapshot, {}, nullptr);
+    if (!start || start->status != engine::voxelCollision::CollisionStatus::clear) {
+        return std::unexpected(start ? "Cannot confirm clearance at the flight origin." : start.error());
+    }
     if (auto entered = localTerrain_.enter(*site, viewport(), view_.daylight); !entered) {
         return entered;
     }
@@ -46,12 +51,15 @@ PlanetControl::Result PlanetControl::moveFlight(const engine::camera::FlightMoti
         return std::unexpected("The flight's planet is unavailable.");
     }
     // The requested pose remains independent of the last complete image while coverage catches up.
-    const auto moved = engine::camera::moveFlight(*flight_, status.snapshot->reference.centerOfMassMeters, motion);
+    const auto local = localTerrain();
+    const auto moved =
+        engine::voxelView::moveFlight(*flight_, *status.snapshot, motion, local ? local->flightSource.get() : nullptr);
     if (!moved) {
         return std::unexpected(moved.error());
     }
-    if (*moved != *flight_) {
-        flight_ = *moved;
+    if (moved->flight != *flight_) {
+        rejectSurfaceFlight("Flight controls cancelled the surface request.");
+        flight_ = moved->flight;
         prepared_.reset();
         updateLocalTerrain(status.snapshot);
     }

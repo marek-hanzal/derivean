@@ -94,7 +94,9 @@ bool DiagnosticHud::handleFlightEvent(const SDL_Event& event) {
     }
     const bool wheel = event.type == SDL_EVENT_MOUSE_WHEEL;
     const bool button = event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_UP;
-    if (flightMouse_.captured() && button) {
+    const bool target =
+        event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.button == SDL_BUTTON_LEFT && flightInput_.precise;
+    if (flightMouse_.captured() && button && !(target && flightMouse_.looking())) {
         return true;
     }
     if (!wheel && !button) {
@@ -118,7 +120,9 @@ bool DiagnosticHud::handleFlightEvent(const SDL_Event& event) {
     }
     if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
         document_->Focus();
-        if (event.button.button == SDL_BUTTON_RIGHT && !flightMouse_.capture(event.button.windowID)) {
+        if (target) {
+            activate("flyToCrosshair");
+        } else if (event.button.button == SDL_BUTTON_RIGHT && !flightMouse_.capture(event.button.windowID)) {
             feedback_ = SDL_GetError();
             updateFeedback();
         } else if (event.button.button == SDL_BUTTON_LEFT) {

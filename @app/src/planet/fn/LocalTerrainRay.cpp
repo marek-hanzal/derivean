@@ -1,5 +1,6 @@
 #include "planet/fn/LocalTerrainRay.hpp"
 
+#include "planet-run/fn/DescribeRevision.hpp"
 #include "planet/fn/LocalTerrainBounds.hpp"
 #include "planet/fn/LocalTerrainVisibility.hpp"
 #include "planet/schema/LocalTerrainFrame.hpp"
@@ -48,6 +49,18 @@ world::Vector3Double pointAlong(const Ray& ray, double distance) {
 }
 
 } // namespace
+
+bool hasFlightImage(const LocalTerrainFrame& local) {
+    // Exterior coverage can be complete beyond the reach of all native voxel and collision products.
+    if (!local.flight || !local.flightTerrain || !local.snapshot || local.projection) {
+        return false;
+    }
+    const auto& revision = local.flight->revision;
+    return revision == engine::planetRun::describeRevision(*local.snapshot) &&
+           revision == local.flightTerrain->revision && local.flightTerrain->native == local.appearance &&
+           static_cast<bool>(local.terrain) == static_cast<bool>(local.appearance) &&
+           (!local.terrain || revision == local.terrain->source.revision);
+}
 
 LocalTerrainRayReading readLocalTerrainRay(const LocalTerrainFrame& frame, const Ray& ray) {
     LocalTerrainRayReading result;

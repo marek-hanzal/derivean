@@ -4,6 +4,12 @@
 
 namespace derivean::application {
 PlanetControl::Result editLocalTerrain(PlanetControl& planet, bool headless, const nlohmann::json& arguments) {
+    if (const auto action = arguments.find("flyToSurface"); action != arguments.end()) {
+        if (planet.mapActive() != (*action == "map")) {
+            return std::unexpected("The requested surface view is not active.");
+        }
+        return planet.requestSurfaceFlight();
+    }
     if (planet.mapActive()) {
         return std::unexpected("Close the map before changing local terrain.");
     }
