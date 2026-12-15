@@ -39,18 +39,22 @@ std::string interceptPressureCut(const Snapshot& source, std::uint64_t cutLimit,
     const auto outcome = execution::executeSample(trial, queue);
     require(!outcome, "compression beyond the S04 domain was published");
     const auto* limit = trial.bindings.unresolvedMaterialTrial();
-    const auto message = std::format("opening {} Pa, accepted={}, cuts={}, {}", source.material.at(0).pressurePascals,
-                                     trial.counts.acceptedIntervals, trial.counts.subdivisions, outcome.error().reason);
+    const auto message =
+        std::format("opening {} Pa, accepted={}, subdivisions={}, {}", source.material.at(0).pressurePascals,
+                    trial.counts.acceptedIntervals, trial.counts.subdivisions, outcome.error().reason);
     const auto& occurrence = outcome.error().occurrence;
     const auto root = simulation::time::prepareDeepTimeSample(base->time).value().physical;
     const auto failed = simulation::time::physicalInterval(root, occurrence.interval);
+    // Five halvings admit 1/32 s. Three more halve the entire remaining 31/32 s before rejection.
+    const ExactSeconds covered = advanced ? root.durationSeconds / 32 : ExactSeconds{0};
+    const ExactSeconds duration = (root.durationSeconds - covered) / (advanced ? 8 : 2);
     require(limit && limit->occurrence.interval == occurrence.interval && limit->occurrence.node == occurrence.node &&
-                failed && failed->durationSeconds == (advanced ? ExactSeconds{1, 32} : ExactSeconds{1, 2}) &&
-                failed->beginSeconds == (advanced ? ExactSeconds{1, 8} : ExactSeconds{0}) &&
-                failed->beginSeconds == root.beginSeconds + trial.bindings.history.coveredSeconds &&
-                limit->reason.contains("point 0") && limit->reason.contains("No occupied solution") &&
+                failed && root.durationSeconds == 1 && failed->durationSeconds == duration &&
+                failed->beginSeconds == root.beginSeconds + covered &&
+                trial.bindings.history.coveredSeconds == covered && limit->reason.contains("point 0") &&
+                limit->reason.contains("No occupied solution") &&
                 outcome.error().reason.contains("sample subdivision limit exhausted") &&
-                trial.counts.acceptedIntervals == (advanced ? 4U : 0U) && trial.counts.subdivisions == cutLimit &&
+                trial.counts.acceptedIntervals == (advanced ? 1U : 0U) && trial.counts.subdivisions == cutLimit &&
                 !trial.published && !trial.working && !trial.lease && store.read() == base,
             std::format("{}, S04 {}", message, limit ? limit->reason : "missing"));
     std::puts(std::format("S10 | S03 compression rollback at {} s, duration {} s | {} PASS", failed->beginSeconds.str(),

@@ -13,11 +13,11 @@ namespace {
 namespace motion = simulation::motion;
 namespace physical = simulation::refinement;
 constexpr double unlimited = std::numeric_limits<double>::infinity();
+constexpr double massKilograms = 722.96618139221391;
 
-// The two stationary S04 frames from BoostContact.cpp. The gap fixes the input only. Read the actual
+// The S04 frames from BoostContact.cpp. The gap fixes the input only. Read the actual
 // contact offset from one isolated trial and compare the dimensionless S03 cut at the Day Time epoch.
-Snapshot approachingPair(double originMeters) {
-    constexpr double massKilograms = 722.96618139221391;
+Snapshot approachingPair(double originMeters, double driftMetersPerSecond = 0) {
     constexpr double speedMetersPerSecond = 2;
     constexpr double halfGapMeters = 2.e-6 + (10 * 27.246e9 / (6 * massKilograms)) * 1.e-6 * 1.e-6;
     std::vector<world::MaterialPointInput> owners;
@@ -31,7 +31,8 @@ Snapshot approachingPair(double originMeters) {
                           {{simulation::thermodynamics::ironComponent, 0.3 * massKilograms},
                            {simulation::thermodynamics::forsteriteComponent, 0.7 * massKilograms}},
                           2127681698.9937918,
-                          {0, 0, -side * speedMetersPerSecond * massKilograms}});
+                          world::scaleVector({driftMetersPerSecond, driftMetersPerSecond, -side * speedMetersPerSecond},
+                                             massKilograms)});
     }
     const auto matter = checked(world::makeMatterView(owners, 2, {{{-1, -1, 0}, {15, 3, 3}}, 2, 200}));
     auto initial = motion::advanceMotion(matter, 3, 0);
@@ -49,6 +50,38 @@ Snapshot approachingPair(double originMeters) {
             simulation::initialMixing::algorithmVersion,
             2,
             std::make_shared<const motion::MotionReport>(std::move(initial->report))};
+}
+
+void checkBoostedImpact(WorkQueue& workers) {
+    // Match the two binary64 intervals in BoostContact.cpp. Impact can straddle their boundary.
+    const ExactSeconds duration{world::rationalCoordinate(1.e-6)};
+    const auto next = [&](const Snapshot& before) {
+        const auto prepared = simulation::time::prepareDayTimeSample(before.sample->time, duration).value();
+        auto after = checked(PlanetModel::advance(before, prepared, workers));
+        require(after->sample->time == prepared.after, "wrong Day Time boundary at impact");
+        checkInterval(before, *after);
+        compareDirect(before, *after, unlimited);
+        return after;
+    };
+    const auto change = [&](double driftMetersPerSecond) {
+        const auto start = approachingPair(0, driftMetersPerSecond);
+        const auto first = next(start);
+        const auto last = next(*first);
+        const auto momentum = [](const Snapshot& snapshot) {
+            return snapshot.sample->matter->fields->momentumKilogramMetersPerSecond.at(0).coordinateX;
+        };
+        return momentum(*last) - momentum(start);
+    };
+    // Apply the S04 speed scale from docs/motion-boost.md to the stored owner momentum.
+    constexpr double speedScaleMetersPerSecond = 512;
+    constexpr double allowance =
+        512 * std::numeric_limits<double>::epsilon() * speedScaleMetersPerSecond * massKilograms;
+    const auto stationary = change(0);
+    const auto moving = change(128);
+    compare(moving, stationary, "owner 0 change in X momentum at 128 m/s drift (kg m/s)", allowance);
+    std::puts(std::format("S10 | owner 0 change in X momentum at 0 and 128 m/s drift | {} and {} kg m/s PASS",
+                          stationary, moving)
+                  .c_str());
 }
 
 void checkAngularBias(const Snapshot& source, Snapshot copy) {
@@ -171,6 +204,7 @@ void checkScheduling(const Snapshot& compression) {
     checkRepairedLimit(compression, workers);
     checkImpact(workers, 0);
     checkImpact(workers, 2);
+    checkBoostedImpact(workers);
 }
 
 void compareDirect(const Snapshot& source, const Snapshot& published, double maximumSeconds) {
@@ -182,7 +216,7 @@ void compareDirect(const Snapshot& source, const Snapshot& published, double max
     require(direct.has_value(), direct ? "" : direct.error().reason);
     const auto& measured = direct->report;
     const auto bound = std::isfinite(maximumSeconds) ? std::format("test limit {} s", maximumSeconds) : "default";
-    std::puts(std::format("S10 | {} s, {}, direct accepted={} cuts={} vs S03 accepted={} cuts={}",
+    std::puts(std::format("S10 | {} s, {}, direct accepted={} rejected={} vs S03 accepted={} rejected={}",
                           report.elapsedSeconds, bound, measured.substeps, measured.rejectedSubsteps, report.substeps,
                           report.rejectedSubsteps)
                   .c_str());
