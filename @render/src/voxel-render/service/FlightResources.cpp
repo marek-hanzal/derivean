@@ -140,7 +140,7 @@ bool FlightResources::prepareLocal(SDL_GPUDevice* device, VoxelBuffers& standalo
         return SDL_SetError("Invalid local terrain storage");
     }
     FlightTransfer transfer{};
-    transfer.residentBytes = faceStorage(*terrain).size() + terrain->materialTexels.size() * sizeof(float);
+    transfer.residentBytes = voxelStorageBytes(*terrain);
     if (transfer.residentBytes > flightBudgetBytes) {
         return SDL_SetError("Local terrain exceeds the device budget");
     }

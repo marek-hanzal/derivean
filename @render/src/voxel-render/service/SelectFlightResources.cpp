@@ -14,7 +14,7 @@ bool FlightResources::select(const FlightResources& previous, const FlightTerrai
         if (!appearance || !faceCount(*appearance)) {
             return true;
         }
-        const auto bytes = faceStorage(*appearance).size() + appearance->materialTexels.size() * sizeof(float);
+        const auto bytes = voxelStorageBytes(*appearance);
         if (!completeVoxelStorage(*appearance) || bytes > flightBudgetBytes - transfer.residentBytes ||
             nativeBuffers.size() == maximumFlightBuffers || nativeBuffers.contains(appearance)) {
             return SDL_SetError("Invalid, repeated or oversized native flight page");
@@ -41,12 +41,10 @@ bool FlightResources::select(const FlightResources& previous, const FlightTerrai
     }
     const bool native = !nativeBuffers.empty();
     if (native) {
-        constexpr std::size_t attachmentBytesPerPixel = 3 * sizeof(float);
-        if (!height || !width ||
-            width > (flightBudgetBytes - transfer.residentBytes) / attachmentBytesPerPixel / height) {
+        if (!fitsFlightAttachments(width, height, flightBudgetBytes - transfer.residentBytes)) {
             return SDL_SetError("Native flight depth exceeds the terrain budget");
         }
-        const auto bytes = width * height * attachmentBytesPerPixel;
+        const auto bytes = width * height * flightAttachmentBytesPerPixel;
         transfer.residentBytes += bytes;
         depthWidth = width;
         depthHeight = height;

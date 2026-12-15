@@ -8,7 +8,7 @@ namespace derivean::render {
 namespace {
 using world::Vector3Double;
 // Clipping a convex triangle with six planes adds at most six corners.
-using Polygon = std::array<Vector3Double, 9>;
+using Polygon = std::array<Vector3Double, maximumClippedTriangles + 2>;
 
 Vector3Double intersection(Vector3Double first, Vector3Double second, double firstDistance, double secondDistance) {
     // Always interpolate from inside. Adjacent triangles traverse the common edge in opposite directions.

@@ -9,6 +9,10 @@ namespace derivean::render {
                                      : std::as_bytes(std::span(terrain.pageFaces));
 }
 
+[[nodiscard]] inline std::size_t voxelStorageBytes(const VoxelTerrain& terrain) {
+    return faceStorage(terrain).size() + terrain.materialTexels.size() * sizeof(float);
+}
+
 [[nodiscard]] inline std::size_t faceCount(const VoxelTerrain& terrain) {
     return terrain.pageFaces.empty() ? terrain.faces.size() : terrain.pageFaces.size();
 }
