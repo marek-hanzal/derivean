@@ -74,6 +74,13 @@ void checkGlobeFlight(const Player& player) {
                                 "setup", "launch", "launchTip", "guide", "mapOverlay"}) {
         require(!visible(control), std::format("{} remained visible during flight", control));
     }
+    player.refocus();
+    for (const auto key : {SDLK_RIGHT, SDLK_PLUS}) {
+        player.key(key);
+        require(player.document.GetContext()->Update() && planet.flightActive() && !visible("feedback"),
+                "An orthographic shortcut reached free flight: " +
+                    ui::element(player.document, "feedback").GetInnerRML());
+    }
     player.key(SDLK_I);
     const auto panel = player.submit();
     require(panel->inspectorVisible && visible("details") && panel->viewport.w < area.w &&
