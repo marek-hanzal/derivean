@@ -138,8 +138,7 @@ void checkRoundedTranslation() {
 }
 
 void checkCrossingOrigin(double first, double other) {
-    // A very light translating gas has unchanged velocities to binary64 precision.
-    // The remote expanding gas supplies a resolved energy exchange for the balance.
+    // The remote gas supplies a resolved exchange while the translating gas keeps its binary64 velocity.
     const double momentum = -first * 0x1p-30;
     const world::MaterialVolume extent{
         {{{first, first, first}, {other, first, first}, {first, other, first}, {first, first, other}}}};
@@ -191,13 +190,14 @@ void checkRetryPriority() {
     require(estimate.second == 1 && estimate.first > motion::MotionLimits{}.maximumRelativeError &&
                 std::isfinite(estimate.first),
             "coordinate resolution hid a retryable impulse error");
-    const auto atLimit = motion::motionError(start, start, end, 1.e-6, work, estimate.first);
-    require(!atLimit && atLimit.error().coordinateLimit && atLimit.error().point == 0,
-            "an impulse at the selected tolerance hid unresolved work");
+    const auto pressure = motion::motionError(start, start, end, 1.e-6, work, estimate.first);
+    require(pressure && pressure->second == 1 && std::isinf(pressure->first), "missed pressure discrepancy");
+    end.forces.accelerationMetersPerSecondSquared.back()[1] = {0, 1.e10, 0}; // Same impulse magnitude, tangent.
+    const auto limit = motion::motionError(start, start, end, 1.e-6, work, estimate.first);
+    require(!limit && limit.error().coordinateLimit && limit.error().point == 0, "lost coordinate limit");
     work.back().pressureWorkJoules = 1.;
-    const auto infinite = checked(motion::motionError(start, start, end, 1.e-6, work, estimate.first),
-                                  "retry before coordinate resolution on another owner");
-    require(infinite.second == 1 && std::isinf(infinite.first), "coordinate resolution hid a work error");
+    const auto conflict = motion::motionError(start, start, end, 1.e-6, work, estimate.first);
+    require(conflict && conflict->second == 1 && std::isinf(conflict->first), "missed work discrepancy");
 }
 
 void checkZeroPressure() {
