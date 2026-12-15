@@ -67,14 +67,8 @@ and world axis `eᵢ`, define `Nᵢ(p) = length(z eᵢ − wᵢ p)`. The project
 along that axis has magnitude `f Nᵢ(p) / z²`. A full edge of length `s` is subpixel
 if `s f Nᵢ(p) < z²` everywhere along it. This also covers a clipped portion.
 
-For a 4 m tile with centre `c`, let `d = dot(c,w)`, `a = 2 m` and
-`m = d − a (|w.x| + |w.y| + |w.z|)`. Keep tiles with `m ≤ 0` or a centre derivative
-that reaches the threshold. On a transverse displacement `u` the squared numerator
-is `wᵢ² |u|² + dot(w,u)² ≤ |u|²`. The numerator ignores displacement along axis
-`i`. The common minimum depth `m` thus permits immediate rejection when
-`s f (maxᵢ Nᵢ(c) + sqrt(2) a) < m²`.
-
-For remaining tiles, use all eight corners. Each numerator is a norm of a linear
+For a 4 m tile with centre `c` let `d = dot(c,w)`. Keep tiles with `d ≤ 0`.
+For positive centre depth use the eight corners. Each numerator is a norm of a linear
 map, hence convex. The affine tangent `d (2 z − d)` lies below `z²` by `(z − d)²`.
 When `s f maxᵢ Nᵢ(p) < d (2 z − d)` at every corner, convex interpolation proves
 the inequality everywhere inside the box. Keep equality. The scale includes a
