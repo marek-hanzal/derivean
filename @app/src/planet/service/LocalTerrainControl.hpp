@@ -32,6 +32,15 @@ class LocalTerrainControl final {
     void setDaylight(bool daylight);
     [[nodiscard]] Result pick(const Frame& frame, const engine::voxelView::Ray& ray,
                               const LocalTerrainFrame* presented = nullptr);
+
+    [[nodiscard]] const Frame& pendingFlightPick() const {
+        return pendingFlightPick_;
+    }
+
+    void discardFlightPick() {
+        pendingFlightPick_.reset();
+    }
+
     void update(const Snapshot& snapshot, SDL_Rect viewport,
                 const std::optional<engine::camera::FlightState>& flight = std::nullopt);
     void finishAppearance();
@@ -83,6 +92,7 @@ class LocalTerrainControl final {
     engine::voxelStream::RegionStream::FrameHandle complete_;
     LocalTerrainAppearance completeAppearance_{};
     Frame frame_;
+    Frame pendingFlightPick_;
     engine::voxelStream::RegionStream::FrameHandle appearanceSource_;
     std::future<std::expected<LocalTerrainAppearance, std::string>> preparingAppearance_;
     std::optional<engine::voxelCollision::CollisionContact> selection_;

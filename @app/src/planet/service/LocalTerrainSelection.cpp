@@ -25,6 +25,9 @@ std::expected<engine::planetView::Reading, std::string> inspectVoxel(
 } // namespace
 
 void LocalTerrainControl::clearSelection() {
+    if (!flight_) {
+        discardFlightPick();
+    }
     selection_.reset();
     reading_.reset();
     selectionChanged_ = true;
@@ -46,11 +49,25 @@ LocalTerrainControl::Result LocalTerrainControl::pick(const Frame& frame, const 
     if (!result.matter) {
         return std::unexpected(result.matter.error());
     }
+    // A pick can precede both completion of a different window and its eventual submission.
+    // Keep an immutable response for the displayed eye, independently of the worker's next frame.
+    const auto record = [&](std::optional<engine::voxelCollision::CollisionContact> contact,
+                            std::optional<engine::planetView::Reading> reading) {
+        if (displayed) {
+            auto picked = std::make_shared<LocalTerrainFrame>(*frame);
+            picked->selection = contact;
+            picked->reading = reading;
+            pendingFlightPick_ = std::move(picked);
+        }
+        if (current) {
+            selection_ = contact;
+            reading_ = std::move(reading);
+            selectionChanged_ = true;
+        }
+    };
     const auto& hit = result.selection;
     if (hit.status == engine::voxelCollision::CollisionStatus::clear || (result.collision.contact && !hit.contact)) {
-        if (current) {
-            clearSelection();
-        }
+        record({}, {});
         return std::unexpected("No visible voxel at that location.");
     }
     if (!hit.contact) {
@@ -74,12 +91,7 @@ LocalTerrainControl::Result LocalTerrainControl::pick(const Frame& frame, const 
     if (!reading) {
         return std::unexpected(reading.error());
     }
-    // The hit belongs to the submitted snapshot. Only its own window can carry the marker forward.
-    if (current) {
-        selection_ = hit.contact;
-        reading_ = std::move(*reading);
-        selectionChanged_ = true;
-    }
+    record(hit.contact, std::move(*reading));
     return {};
 }
 } // namespace derivean::application
