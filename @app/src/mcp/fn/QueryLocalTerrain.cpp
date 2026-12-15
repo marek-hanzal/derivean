@@ -31,7 +31,8 @@ nlohmann::json queryLocalTerrain(const PlanetControl& planet, bool headless, con
                                 {"requestedRevision", std::to_string(active->requestedRevision)}};
     }
     if (const auto coordinate = arguments.find("voxelCoordinates"); coordinate != arguments.end()) {
-        data["voxel"] = describeVoxel(local, {coordinate->at(0), coordinate->at(1), coordinate->at(2)});
+        const auto* physical = local && local->fullFlight ? local->fullFlight.get() : local;
+        data["voxel"] = describeVoxel(physical, {coordinate->at(0), coordinate->at(1), coordinate->at(2)});
     } else {
         describeLocalTerrainRay(data, local, arguments);
     }

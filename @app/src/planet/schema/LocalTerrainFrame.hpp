@@ -42,6 +42,8 @@ struct LocalTerrainFrame {
     std::shared_ptr<const engine::voxelView::Projection> projection;
     std::optional<engine::camera::FlightView> flight;
     std::shared_ptr<const render::FlightTerrain> flightTerrain;
+    // Only the drawable-limited exterior needs the original frame for raw collision and restoration.
+    std::shared_ptr<const LocalTerrainFrame> fullFlight;
     std::shared_ptr<const engine::terrainStream::SurfaceSet> flightSurface;
     std::shared_ptr<const engine::terrainStream::TerrainFrame> flightSource;
     std::optional<engine::voxelCollision::CollisionContact> selection;
