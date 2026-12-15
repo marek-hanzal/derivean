@@ -22,11 +22,9 @@ Within either build, replay still requires exact physical bytes.
 
 ## Physical time and controls
 
-For Deep Time the step count N divides 144 155 116 800 000 000 seconds.
-Send N as a decimal string over MCP. The short run uses
-`N = 14415511680000000`, a 10 s step. A request for five steps ends at
-50 s, revision 6. The next step ends at 60 s, revision 7. A different N
-changes the ordered physical intervals even at a matching elapsed time.
+Send N as a decimal string over MCP. Each Deep Time step spans 144155116800000000/N seconds.
+With N = 14415511680000000 the first five steps end at 50 s, revision 6. The next ends at
+60 s, revision 7. A different N changes the ordered intervals even at a matching elapsed time.
 
 1. Start at revision 1. Save before and after the globe, local voxel and section visits.
    Request five steps, disconnect and reattach. Check the skipped revision and selected
@@ -89,13 +87,12 @@ sampled pressure work with ΔU, impulses with ΔP and the signed remainder again
 unsampled absolute work. Require at least one surviving sampled slot. These checks
 cannot certify private drifts.
 
-Use fixed XYZ sites A = (−2496000, 1872000, 2340000) m and −A. At A select
-the cut with angle zero and zoom one. Check pressure, mean speed and the
-three acceleration layers, including the pixel inside the open marker.
-The S05 acceleration at XYZ is a separate quantity from the acceleration
-of a material owner. Check the latter's pressure and gravity sum, mean
-velocity, velocity at the probe, local work and the archived geometry.
-Track an owner while its slot retains the same constituents and masses.
+Use fixed XYZ sites A = (−2496000, 1872000, 2340000) m and −A. At A select the cut with
+angle zero and zoom one. Check pressure, mean speed and three acceleration layers, including
+the pixel inside the open marker. Distinguish S05 acceleration at XYZ from the acceleration
+of a material owner. Check the latter's pressure and gravity sum, mean velocity, velocity
+at the probe, local work and archived geometry. Track an owner while its slot retains the
+same constituents and masses.
 Only [pre-drift cuts](planet-adaptation.md#subdivision-and-publication) can commit.
 Reverse each shared split by pairing its retained and appended slots in order.
 Replay those cuts on the opening archive with exactly averaged coordinates rounded
@@ -106,15 +103,12 @@ Move the common midpoint 0.25 m along Y. Either child can report the maximum.
 Replacing the start with the origin and recomputing the distance must fail.
 A work sample containing only the appended child must also fail.
 
-[The archive projection](../@app/test/planet/archive_projection.py) sums
-occupied volumes and mass moments independently for the equal-volume
-radius and mass center. Cancel matching interior vertex triples on the
-conforming mesh. On the plane normal to each radial ray, the three signed
-areas subtended by the projected edges are proportional to the barycentric
-weights of the ray. Interpolate the distances of the vertices along the ray
-and take the first surface beyond the buried sample. Compare that radial
-depth with MCP. This check uses interior probes, away from tangencies, and
-requires matching triangulations on internal faces.
+[The archive projection](../@app/test/planet/archive_projection.py) independently sums volumes and
+mass moments for equal-volume radius and mass center. Cancel matching interior vertex triples
+on the conforming mesh. On the plane normal to each radial ray the signed areas subtended by
+the projected edges are proportional to barycentric weights. Interpolate vertex distances.
+Compare the first surface beyond each buried probe with MCP depth. Use interior points away
+from tangencies and require matching triangulations on internal faces.
 
 With longitude 0.63 rad, latitude 0.31 rad, zoom one and daylight off, sample the central
 globe ray 0.0625 m on either side of the exposed surface. The local orthographic center
@@ -165,55 +159,44 @@ the seed 0 site and the optional 3200-volume site on their own grids.
 | 10 s | 1.381 | 7.268 | 116129792 | +22.256 | 2.277510 × 10²⁶ |
 | 100 s | 0.961 | 50.592 | 111771648 | +15878.729 | 5.595515 × 10²⁷ |
 
-Both start with equal-volume radius 6307097.577 m and measured surface
-radius 6273654.220 m. Compared with the [independent spherical reference](initial-reference.md),
-the four-shell radius error was −23216.839 m. The earlier −34735.505 m
-applies only to the original S07. At A the initial resultant was 0.140334 m/s².
-Pressure and temperature went from 76.928300 GPa and 4077.123 K to
-76.979690 GPa and 4077.810 K at 50 s. Owner 100 moved by (29.790,
-−85.176, 147.926) m. Its volume decreased by 7.82431 × 10¹⁴ m³.
-The center voxel went from (38621202, 28159288, 15310659) to (38621340,
-28159388, 15310713). Contact minus S01 distance went from +0.099070 to
-−0.046509 m. At 500 s in the second run, A read 76.580482 GPa and
-4072.471 K. Globe and native colors agreed at 0, 50 and 500 s with
-(129, 88, 47), (129, 89, 47) and (126, 86, 45). Support was absent.
+Both start with equal-volume radius 6307097.577 m and measured surface radius 6273654.220 m.
+Against the [independent spherical reference](initial-reference.md), the four-shell radius error
+was −23216.839 m. The earlier −34735.505 m applies only to the original S07. At A the initial
+resultant was 0.140334 m/s². Pressure and temperature went from 76.928300 GPa and 4077.123 K to
+76.979690 GPa and 4077.810 K at 50 s. Owner 100 moved by (29.790, −85.176, 147.926) m.
+Its volume decreased by 7.82431 × 10¹⁴ m³. The center voxel went from (38621202, 28159288,
+15310659) to (38621340, 28159388, 15310713). Contact minus S01 distance went from +0.099070 to
+−0.046509 m. At 500 s in the second run, A read 76.580482 GPa and 4072.471 K. Globe and native
+colors agreed at 0, 50 and 500 s with (129, 88, 47), (129, 89, 47) and (126, 86, 45). Support was absent.
 
-Both jumps, single-step replays and new-process restores agreed byte for
-byte at shared boundaries through 60 and 600 s respectively. Each 10 s
-interval took one substep. Each 100 s interval took seven accepted
-substeps after six cuts. Among the seven sampled boundaries
-of the 100 s run, the highest reported pressure was 155.447 GPa at 500 s.
-At 600 s the last energy residual was 7.5310 × 10²² J within 7.6617 × 10²⁵ J.
+Both jumps, single-step replays and new-process restores agreed byte for byte at shared boundaries
+through 60 and 600 s respectively. Each 10 s interval took one substep. Each 100 s interval took seven
+accepted substeps after six cuts. Among the seven sampled boundaries of the 100 s run, the highest
+pressure was 155.447 GPa at 500 s. The last energy residual was 7.5310 × 10²² J within 7.6617 × 10²⁵ J.
 
-On `45c33794`, [PlanetBindings](../@engine/src/planet-run/fn/PlanetBindings.cpp) increments
-`motion.rejectedSubsteps` for every cut. Each replaces one interval with two, so six subdivisions
-give seven accepted intervals. The [duration check](../@simulation/src/planet-motion-stage/fn/AdvanceMotionStage.cpp)
-can request a cut **before** calling `trialMotion`. A computed trial can also fail and request a cut.
-Neither contributes time or work. Socket counters combine the two causes. The direct
-[law control](../@simulation/src/planet-motion/fn/AdvanceMotion.cpp) chooses the shorter duration
-first and counts failed stage attempts separately.
+[PlanetBindings](../@engine/src/planet-run/fn/PlanetBindings.cpp) increments `motion.rejectedSubsteps`
+for every cut. Each replaces one interval with two, so six subdivisions give seven accepted intervals.
+The [duration check](../@simulation/src/planet-motion-stage/fn/AdvanceMotionStage.cpp) can request
+a cut **before** calling `trialMotion`. A computed trial can also fail and request a cut. Neither
+contributes time or work. Socket counters combine the two causes. The direct [law control](../@simulation/src/planet-motion/fn/AdvanceMotion.cpp)
+chooses the shorter duration first and counts failed stage attempts separately.
 
 ## Corrected S07 on 800 volumes
 
-Run the same test with `--volumes 800 --step-seconds 10 --first-interval`.
-On `45c33794`, seed 42, both fixed probes passed at 0 and 10 s.
-Owners 403 and 451 started at depth 2306911.168 m. At A, pressure went from 76.891809 to 76.892465 GPa.
-The ray radius increased by 4.414 m. One accepted substep with zero cuts
-gave K = 4.322034 × 10²⁴ J and residual −1.08855 × 10²⁰ J within
-3.11950 × 10²³ J. Creation took 7.105 s, the step 7.454 s, and the process
-peaked at 120733696 bytes. This run omitted restart and later steps.
+Use `--volumes 800 --step-seconds 10 --first-interval`. At `45c33794` both fixed probes passed
+at 0 and 10 s with seed 42. Owners 403 and 451 started at depth 2306911.168 m. At A, pressure
+went from 76.891809 to 76.892465 GPa. The ray radius increased by 4.414 m. One accepted substep
+with zero cuts gave K = 4.322034 × 10²⁴ J and residual −1.08855 × 10²⁰ J within 3.11950 × 10²³ J.
+Creation took 7.105 s, the step 7.454 s, and the process peaked at 120733696 bytes. No restart.
 
 ## Relaxed initial geometry
 
-At `455d2b41` [relaxation](../@simulation/src/initial-equilibrium-trial/fn/Evaluate.cpp)
-moves vertices at fixed mass. Compare corresponding descendants of the 20
-congruent [initial faces](../@simulation/src/hydrostatic-geometry/fn/ShellSurface.cpp)
-by mass within 2⁻⁴⁰. Require positive volumes and exactly 20 × 4ʳ exposed faces
-for refinement r. On 200 volumes at seed 42 the innermost densities spanned
-6071.663–6240.161 kg/m³. At 0 s, A gave 76.654247 GPa, 4073.379 K and
-0.004479 m/s². With `--first-interval`, creation took 5.458 s. The pressure
-acceleration screenshot timed out after 30 s before the first advance.
-[Both repeat runs on `b524d013`](planet-delivery.md#motion-after-three-dimensional-relaxation)
+At `455d2b41` [relaxation](../@simulation/src/initial-equilibrium-trial/fn/Evaluate.cpp) moves vertices at fixed
+mass. Compare corresponding descendants of the 20 congruent [initial faces](../@simulation/src/hydrostatic-geometry/fn/ShellSurface.cpp)
+by mass within 2⁻⁴⁰. Require positive volumes and exactly 20 × 4ʳ exposed faces for refinement r. On 200
+volumes at seed 42 the innermost densities spanned 6071.663–6240.161 kg/m³. At 0 s, A gave 76.654247 GPa,
+4073.379 K and 0.004479 m/s². With `--first-interval`, creation took 5.458 s. The pressure acceleration
+screenshot timed out after 30 s before the first advance. [Both repeats on `b524d013`](planet-delivery.md#motion-after-three-dimensional-relaxation)
 used the same initial matter and retained the 30 s socket timeout.
 
 At `3db60584` repeat the 200-volume command above with `--first-interval`. The physical bytes at
@@ -221,17 +204,34 @@ At `3db60584` repeat the 200-volume command above with `--first-interval`. The p
 Pressure determined E. The energy residual was −1.66585 × 10¹⁸ J within 4.67108 × 10²² J.
 Creation took 3.048 s, the step 0.721 s and peak resident memory was 112132096 bytes.
 
+## Sensitivity at 100 s per step
+
+Run the opening command with `--step-seconds 100` at `b524d013` and `dd9bdc81`, then use
+`compare_motion.py`. Both started from identical physical bytes. With the [pressure increment check](../@simulation/src/planet-motion-stage/fn/PressureChange.cpp),
+accepted counts changed from 8, 7, 8, 7, 7, 7 to 9, 9, 10, 10, 11, 11. The latter match
+[native replay](motion-replay.md#3d-s07-initialization). Other solver changes also separate these builds.
+Peak sampled pressure was 160.932004 GPa at 400 s. At 600 s the last energy residual was
+4.00510 × 10¹⁹ J within 4.00147 × 10²⁴ J. Jump, single steps and restored continuation matched
+byte for byte within the build. Creation, jump and load took 3.041, 45.880 and 1.051 s on
+shared hardware. Writer and reader peaked at 118210560 and 119013376 bytes.
+
+At 500 s pressure at A fell by 144464 Pa between builds. The central globe ray hit 0.15312 m
+farther out (1.225 voxel widths). The local +X face hits fell on opposite sides of both the
+Y = 3543630 m and Z = 1926728.75 m grid planes. The voxel changed from (38881452, 28349039,
+15413829) to (38881452, 28349040, 15413830). Collision minus S01 distance changed from
+−0.09754 to +0.04097 m. Neither hit verified support. Owner 190 supplied both textures.
+The identifier changed from 1859213847094956947 to 6304185943137086337 and temperature
+from 2866.670111 to 2866.669345 K. At fixed exposure the two radiances rounded to the
+same globe and local RGB (128, 88, 46).
+
 ## Other production checks and limits
 
-- On each grid `verify_adaptive.py` compares initial component tables, support and mass at ±A,
-  and records differences in initial acceleration and velocity at 50 s. Zero mixing permits rest.
-  Use the [native seed and amplitude controls](motion-reference.md#independent-initial-load)
-  for independent initial forces and [first direction](motion-reference.md#first-step-and-numerical-resolution).
-- `verify_adaptive.py`, `verify_restart.py` and `verify_voxel_visits.py` report
-  appended child coverage explicitly. Use `--require-child` on an adaptive test
-  to require CPU and socket comparison in each selected case. No split occurred
-  in the measured S10 runs above. The separate [native subdivision control](motion-archive.md)
-  exercises a moving split and restoration outside MCP.
+- [Adaptive checks](planet-adaptive-checks.md) compare seeds on each grid. Zero mixing permits rest.
+  Use the [native seed and amplitude controls](motion-reference.md#independent-initial-load) for
+  independent initial forces and [first direction](motion-reference.md#first-step-and-numerical-resolution).
+  The adaptive, restart and voxel drivers report appended child coverage. Use `--require-child`
+  for a mandatory CPU and socket comparison in each adaptive case. No split occurred above.
+  The [native subdivision control](motion-archive.md) exercises a moving split and restoration.
 - `verify_motion.py` and `verify_planet_diagnostics.py` accept `--terminal-archive`,
   as do the restart and voxel matrices. Use a separate native v2 boundary with
   matching seed, grid, mixture and version and its own positive N at k = N.
@@ -244,7 +244,6 @@ Creation took 3.048 s, the step 0.721 s and peak resident memory was 112132096 b
   checks the [50 s reference](../@engine/test/planetary-light/ReferenceLight.cpp)
   on 800 volumes, 954.724823 W/m² normal flux at 150956337189.51 m, facet and
   voxel orientations, occlusion, zero flux with daylight disabled and split replay.
-- The [earlier 100 s control](motion-protocol.md#historical-pressure-rejection)
-  on `588e5bbf` reached the 170 GPa applicability limit at about 110.842 s
-  and retained the 100 s boundary. That result belongs to the original
-  initial state. No run above tests longer histories, Day Time or Windows.
+- The [earlier 100 s control](motion-protocol.md#historical-pressure-rejection) on `588e5bbf` reached
+  the 170 GPa applicability limit near 110.842 s and retained the 100 s boundary. This applies to
+  the original initial state. No run above tests longer histories, Day Time or Windows.
