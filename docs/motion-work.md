@@ -37,13 +37,24 @@ coordinate xᵢₖ in m and k ranging over the three axes, the absolute resoluti
 
     R = ½ Σᵢₖ |gᵢₖ| [nextafter(|xᵢₖ|, +∞) − |xᵢₖ|].
 
-This allowance covers only the difference between the displacement used in W and its stored projection S. It supplies no accuracy guarantee for motion
-below a spacing. A single stationary corner can coexist with resolved deformation at the other three.
+R estimates how much the displacement used in W can differ from its stored projection S. A single stationary corner can coexist with resolved
+deformation at the other three. There is no accuracy guarantee for motion below a spacing.
 
-For positive p*, W must have the sign of −D, **including zero**. On a conflict, retry if there is evidence of a turn or either magnitude exceeds
-its storage resolution. Otherwise |D| ≤ R and |W| ≤ p* R on a single stroke. Shortening would reduce the motion further. Return a failure at the trial
-endpoint with the point, time, W, D, p* and R and no retry hint. The original state remains intact. At p* = 0 require W = 0 and use |D − S|/V₀
-for geometry.
+For positive p* apply these conditions to each tetrahedron.
+
+- If W = 0 exactly, require both |D| ≤ R and |S| ≤ R. A common translation can round differently at each corner. No energy changes hands, and
+  the turn estimate still applies. A resolved volume change with zero work requests a shorter step.
+- For W ≠ 0, reject D = 0 or a sign of W opposite to that of −D, even below one spacing. If the smaller turning excursion E defined below exceeds R,
+  |D| exceeds R or |W| exceeds p* R, try a shorter step. Otherwise shortening further reduces the motion available to resolve the conflict.
+  Record the first such point as a coordinate limit, with the time, W, D, p* and R.
+
+All owners share one time interval. If an impulse, position or work error exceeds the selected tolerance, retry the trial before reporting a coordinate
+limit. Otherwise return that limit without a retry hint or a material classification. The original state remains intact.
+
+The generic [stage evaluator](../@simulation/src/planet-motion-stage/fn/EvaluateStage.cpp) also accepts zero pressure.
+At p* = 0 require W = 0 and zero pressures at both endpoints. A positive endpoint would give a nonzero trapezoid pressure and the relative discrepancy
+has no finite scale at p* = 0. For a pressureless element use |D − S|/V₀ together with the turn estimate. The S04 occupied-volume domains of
+[iron](iron.md) and [forsterite](forsterite.md) both have strictly positive minimum pressures.
 
 ## Turning points and quadrature
 
@@ -54,9 +65,9 @@ have opposite signs, linearly interpolating the rate gives the smaller of the tw
 
 At the endpoint with smaller absolute rate, estimate both fractional volume excursion E/V and fractional pressure excursion (ρ c²/p) E/V.
 Here ρ is density in kg/m³ and c the [isentropic sound speed](motion-state.md#acoustic-restriction) in m/s. The latter follows from
-(∂p/∂ρ)ₛ = c² and dρ/ρ = −dV/V. Use only E/V at zero endpoint pressure. Include this estimate even if D and W both vanish at positive p*.
+(∂p/∂ρ)ₛ = c² and dρ/ρ = −dV/V. Use only E/V at zero endpoint pressure. Include this estimate even when W vanishes.
 
-For nonzero D and positive p* the additional dimensionless error indicators are
+For nonzero W and D with positive p* the additional dimensionless error indicators are
 
     |D − S| / |D|
     max(0, |W + p* S| − p* R) / |p* D|
@@ -124,3 +135,24 @@ stage as the unchanged midpoint and `displaceMatter` with the average velocity. 
 the two absolute determinants divided by six. Rounded volumes were unchanged for 195 of 200 elements. The exact increments had signs inconsistent
 with W in 62 elements and adding W to U rounded back to U in 186. The first refusal was point 6 at 1/128 s, D = +3.9864424 m³, R = 150.04937 m³,
 p* = 148.36023 GPa and W = +1.31527 × 10¹¹ J. No smaller interval is requested for this conflict.
+
+## Controls for rounded translations and small turns
+
+The remaining [pressure work checks](../@simulation/test/motion-reference-layers/PressureWork.cpp) isolate the error estimate with prescribed
+accelerations, using the same liquid simplex and pressure loads. They bypass the stability selection. A one-second trial serves as an arithmetic
+control only. Starting at `867dea71` and repeating at `2484e620` on macOS arm64 gave the following results.
+
+- Translate all corners at (0.3, 0, 0) m/s with zero net acceleration for 1 s. The work is exactly zero. The first two stored X displacements differ
+  by 2⁻⁵⁴ m. D = S = +9.25186 × 10⁻¹⁸ m³ and R = 6.01371 × 10⁻¹⁷ m³. The original coordinate failure becomes a zero error estimate. The test
+  repeats at 2⁻²⁰ s and checks that injecting 10⁻⁸ J with the wrong sign rejects the identical geometry in both cases. Adding 0.1 m/s at vertex 1
+  for 10⁻⁶ s resolves expansion. Clearing that work requests subdivision.
+- Translate the starting simplex by +10⁶ m on all axes. Give vertex 1 a velocity of −10⁻¹⁶ m/s and acceleration +0.01 m/s² along X.
+  In 10⁻⁶ s the velocity changes sign, but E = 8.33 × 10⁻³² m³ is far below R = 5.82077 × 10⁻¹¹ m³. W = −2.27050 × 10⁻⁵ J and all corners
+  remain fixed. The original estimate remained infinite through 24 halvings. The new estimate returns the coordinate limit at 10⁻⁶ s immediately.
+- Start that vertex at rest and add an identical simplex based at (−64,−64,−64) m. Set the second simplex's final X acceleration at vertex 1 to
+  10¹⁰ m/s², keeping the predicted acceleration zero. Its impulse discrepancy 0.01224745 now requests a retry at the default tolerance.
+  At a tolerance equal to the discrepancy the first coordinate limit remains terminal. A separate 1 J work conflict on the second simplex takes
+  priority over that limit.
+- Set only the midpoint pressure to zero. The original estimator returned zero for W = 0 with positive endpoint pressures. The new one requests
+  subdivision. With all three pressures zero and X velocities −0.02 and +0.02 m/s at vertex 1 over 1 s, E/V = 0.005 from the two equal triangles.
+  The measured value agrees within 512 binary64 epsilons relative.

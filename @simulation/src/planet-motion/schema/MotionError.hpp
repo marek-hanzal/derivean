@@ -13,5 +13,7 @@ struct MotionError {
     bool materialLimit = false;
     // A numerical or physical failure of this trial that may resolve at a shorter duration.
     bool shorterStepMayHelp = false;
+    // The drift is below spatial resolution. Terminal, without a retry duration or material classification.
+    bool coordinateLimit = false;
 };
 } // namespace derivean::simulation::motion

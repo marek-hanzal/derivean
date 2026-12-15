@@ -2,6 +2,7 @@
 #include "gravity-spheres/SphereChecks.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "motion-gravity-interaction/constant/CloseQuadrature.hpp"
+#include "motion-gravity/GravityStudyChecks.hpp"
 #include "motion-gravity/SameGravity.hpp"
 #include "planet-motion/fn/EvaluateMotionGravity.hpp"
 #include <format>
@@ -106,6 +107,7 @@ void checkIsolated(int& failures) {
     const std::array unitBody{MaterialPointInput{upper, {{0, 1}}, 1, {}}};
     const auto isolated = solve(assemble(unitBody));
     checkCornerSums(failures, "1 kg on positive unit axes, self attraction only", isolated, gravitation);
+    motionGravityStudy::checkZeroForceReference(failures, isolated.mechanics);
 
     const std::array points{MaterialPointInput{lower, {{1, 1000}}, 40, {}}};
     const auto original = solve(assemble(points));

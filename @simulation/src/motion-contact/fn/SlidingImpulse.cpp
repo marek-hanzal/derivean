@@ -106,7 +106,9 @@ std::expected<std::optional<Vector3Double>, MotionError> slidingImpulse(
             if (!(inverseMass > 0) || !std::isfinite(inverseMass)) {
                 return std::nullopt;
             }
-            if (speed >= outward && speed <= 2 * outward) {
+            // Silcowitz et al. (2010), Eqs. 16–17. An opening row at the zero lower bound
+            // already projects to zero. A positive impulse must still be allowed to decrease.
+            if (std::isfinite(speed) && speed >= outward && (speed <= 2 * outward || impulses[index] == 0)) {
                 continue;
             }
             const double change = std::max(-impulses[index], (1.5 * outward - speed) / inverseMass);

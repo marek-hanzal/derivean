@@ -1,4 +1,5 @@
 #include "Replay.hpp"
+#include "material-geometry/fn/RoundRational.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "planet-diagnostics-replay/CheckMotionReadings.hpp"
 #include "planet-motion/fn/CheckMotionBalance.hpp"
@@ -70,12 +71,51 @@ void checkMass(const Snapshot& before, const planetInterval::EndpointBalance& en
     require(kilograms.empty(), "missing endpoint component");
 }
 
-void checkEnergy(const Snapshot& after, const PlanetWork& work, const Scales& opening, double remap,
-                 const std::string& label) {
+// Accumulate the opening S01 momenta and owner masses as exact rationals. A rounded total
+// divided by a rounded mass would change the reference velocity of a nearly stationary body.
+Vector3Double centerVelocity(const Snapshot& before) {
+    using world::rationalCoordinate;
+    boost::multiprecision::cpp_rational mass = 0;
+    for (double kilograms : before.mechanics.field->massesKilograms) {
+        require(kilograms > 0 && std::isfinite(kilograms), "invalid opening mass in kg");
+        mass += rationalCoordinate(kilograms);
+    }
+    const auto& momenta = before.sample->matter->fields->momentumKilogramMetersPerSecond;
+    const auto velocity = [&](auto coordinate) {
+        boost::multiprecision::cpp_rational momentum = 0;
+        for (const auto& owner : momenta) {
+            require(std::isfinite(owner.*coordinate), "invalid opening momentum in kg m/s");
+            momentum += rationalCoordinate(owner.*coordinate);
+        }
+        return world::roundRationalToBinary64(momentum / mass);
+    };
+    return {velocity(&Vector3Double::coordinateX), velocity(&Vector3Double::coordinateY),
+            velocity(&Vector3Double::coordinateZ)};
+}
+
+double translatedGravityWork(const Snapshot& before, const Snapshot& after) {
+    const auto [first, second, third] = centerVelocity(before);
+    boost::multiprecision::cpp_rational absoluteWork = 0;
+    for (const auto& owner : after.motion->work) {
+        const auto [alongFirst, alongSecond, alongThird] = owner.gravityLoadImpulseKilogramMetersPerSecond;
+        const double carried = first * alongFirst + second * alongSecond + third * alongThird;
+        const double relative = owner.gravityWorkJoules - carried;
+        require(std::isfinite(relative), "nonfinite gravity work in the center frame in J");
+        absoluteWork += world::rationalCoordinate(std::abs(relative));
+    }
+    const double result = world::roundRationalToBinary64(absoluteWork);
+    require(std::isfinite(result), "unrepresentable absolute gravity work in the center frame in J");
+    return result;
+}
+
+void checkEnergy(const Snapshot& before, const Snapshot& after, const PlanetWork& work, const Scales& opening,
+                 double remap, const std::string& label) {
     const auto& balance = after.motion->balance;
     const auto& interval = *after.lastInterval;
     const auto& endpoint = *interval.endpointBalance;
-    const auto exchange = std::max(work.absolutePressureWorkJoules, work.absoluteGravityWorkJoules);
+    // Only the work scale is translation-limited. Signed changes and work stay in the planet frame.
+    const auto gravityExchange = std::min(work.absoluteGravityWorkJoules, translatedGravityWork(before, after));
+    const auto exchange = std::max(work.absolutePressureWorkJoules, gravityExchange);
     require(exchange > 0 && work.absoluteGravityWorkJoules > 0, label + "no gravitational work on moving matter");
     compare(balance.energyExchangeJoules, exchange, label + "work scale J");
     compare(balance.energyAllowanceJoules, relativeWork * exchange, label + "mechanical allowance J");
@@ -85,7 +125,7 @@ void checkEnergy(const Snapshot& after, const PlanetWork& work, const Scales& op
     compare(balance.kineticEnergyChangeJoules, work.total.gravityWorkJoules - work.total.pressureWorkJoules,
             label + "net kinetic work J", balance.energyAllowanceJoules);
     compare(balance.potentialEnergyChangeJoules, -work.total.gravityWorkJoules, label + "gravitational work J",
-            relativeWork * work.absoluteGravityWorkJoules);
+            relativeWork * gravityExchange);
 
     const double internal = endpoint.internalEnergyJoules;
     const double kinetic = endpoint.resolvedKineticEnergyJoules;
@@ -110,9 +150,11 @@ void checkTransport(const Snapshot& before, const Snapshot& after, const PlanetW
     const auto& endpoint = *interval.endpointBalance;
     double pressure = 0;
     double gravity = 0;
+    double load = 0;
     for (const auto& owner : report.work) {
         pressure += magnitude(owner.pressureImpulseKilogramMetersPerSecond);
         gravity += magnitude(owner.gravityImpulseKilogramMetersPerSecond);
+        load += magnitude(owner.gravityLoadImpulseKilogramMetersPerSecond);
     }
     const double momentum = opening.momentum + closing.momentum;
     const double impulse = pressure + gravity;
@@ -124,6 +166,9 @@ void checkTransport(const Snapshot& before, const Snapshot& after, const PlanetW
     bounded(work.total.pressureImpulseKilogramMetersPerSecond, relativeBalance * pressure,
             "net pressure impulse kg m/s");
     bounded(work.total.gravityImpulseKilogramMetersPerSecond, relativeBalance * gravity, "net gravity impulse kg m/s");
+    require(load > 0, label + "no source gravity load impulse on the moving planet");
+    bounded(work.total.gravityLoadImpulseKilogramMetersPerSecond, relativeBalance * load,
+            "net S05 volume load impulse kg m/s");
     const auto linear = balance.momentumResidualKilogramMetersPerSecond;
     const auto angular = balance.angularMomentumResidualKilogramSquareMetersPerSecond;
     bounded(linear, storage * momentum + relativeBalance * impulse, "linear momentum kg m/s");
@@ -156,7 +201,7 @@ void checkReportedBalance(const Snapshot& before, const Snapshot& after, const s
     const auto opening = measureScales(before);
     const double remap = after.lastInterval->counts.refinedParents == 0 ? 0 : relativeBalance;
     checkMass(before, *after.lastInterval->endpointBalance, remap);
-    checkEnergy(after, work, opening, remap, label);
+    checkEnergy(before, after, work, opening, remap, label);
     checkTransport(before, after, work, opening, remap, label);
     if (remap == 0) {
         // Re-run the local owner identities on the published fields. After remapping the original owners and

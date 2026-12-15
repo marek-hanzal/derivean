@@ -85,10 +85,16 @@ SearchResult locate(const CornerPaths& paths, const Projections& projections, do
     const bool separatedAtStart = separated(projections, Portion::start, true);
     for (const auto& projection : projections) {
         const int direction = separation(projection, Portion::start, separatedAtStart);
-        if (direction != 0) {
-            if (auto contact = contactLocation(paths, projection, direction, lower, rationalCoordinate(upper))) {
-                return contact;
-            }
+        if (direction == 0) {
+            continue;
+        }
+        // A weak separator can expire at the lower bound while another axis still separates the interiors.
+        // Strict separation persists locally by continuity. An instantaneous query only needs the bound.
+        if (lower < upper && !separatedAtStart && separation(projection, Portion::afterStart, false) != direction) {
+            continue;
+        }
+        if (auto contact = contactLocation(paths, projection, direction, lower, rationalCoordinate(upper))) {
+            return contact;
         }
     }
     return std::unexpected("could not resolve a common contact feature");
