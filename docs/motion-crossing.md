@@ -116,23 +116,34 @@ equal roots. None certified an incorrect order. In 12,788 cases a valid order re
 
 * In the second `checkSecantOvershoot` case, the added tip at `Y = ½` m has `Z = −X`. Its exact hit at
   `u = 3/(4−6h)` follows the first tip's horizontal hit at `2/(3−4h)`. The rotating axis has already
-  lost separation at the earlier root near 0.298.
+  lost separation at the earlier root near 0.298. Swapping lower corners `(0,1)(2,3)` tests the horizontal
+  face first while preserving orientation. With the lower body first, `682dfc87` missed the correct
+  hit in the original order and found it after the swap.
 * In `checkThreeRoots` the gap to `Z = t(Y−tX)` with `t = hu` is
   `16h³(¼−u)(¾−u)(13/16−u)` m. The secant lands exactly on the third root. Restricting to that endpoint
   and factoring it out yields the first root at ¼. Its in-plane weights `X = 28h` and `Y−tX = 39h²/4`
-  are positive and sum to less than one. Moving the height to either adjacent binary64 value leaves
-  the order unproved. Both perturbations gave an explicit rejection in all 96 combinations each.
+  are positive and sum to less than one. At height `39h³/16` m one binary64 step is `2⁻²¹⁰` m.
+  A change of `δ = ±2⁻²¹⁰` m shifts the secant to `13/16 + δ/(3h³)` in metre coordinates.
+  The perturbed gap there has the sign of `δ` and magnitude about `4.94 × 10⁻⁶⁴` m. Neither sign
+  establishes which root comes first.
 * In `checkReversedSecants` the rotating projections at `Y = ¼` and `½` m, scaled by `64/h²` and `128/h²`
   respectively, are `4−(10+8h)u+(5+4h)u²` and `8−(13+16h)u+(2+6h)u²`. The first zeros are near
-  0.552786 and 0.688262, but the secants give 0.8 and 0.727273. The shorter prefix yields a sample near
-  0.628571 on the correct first corner with the other gap still positive. The sample has a nonzero
-  residual and differs from the first root by about `8.4 × 10⁻¹⁸` in chord fraction `s`.
+  0.552786 and 0.688262. The secants `4/(5+4h)` and `8/(11+10h)` reverse this order.
+  The shorter prefix yields a sample near 0.628571 on the correct first corner with the other gap
+  still positive. The sample has a nonzero residual and differs from the first root by about
+  `8.4 × 10⁻¹⁸` in chord fraction `s`. The time bound stays at ½ and the lower site lies exactly
+  on `−X−huZ/8 = 0` at the sample.
 
 Across the same 96 combinations per unperturbed case, correct results rose from 48, 0 and 0 on `682dfc87`
 to 96 each on `6f05eb6a`. All bodies preserved orientation. The first two cases and the upward height
 perturbation together took 1.29 and 1.35 s with peak resident sizes of 8,454,144 and 8,765,440 bytes.
 The reversed secants took 0.41 and 0.46 s with 4,079,616 and 4,358,144 bytes. The 374 S04 replays retained
 374 sites in 1.54 and 1.69 s with 1.44 s user CPU each and 3,883,008 and 3,801,088 bytes peak resident.
+
+The downward perturbation alone took 0.69 s on `682dfc87` and 0.71 s on `ce3b52fe` with peak resident
+sizes of 8,372,224 and 8,749,056 bytes. Both revisions explicitly rejected all 96 downward cases as
+unresolved. All 96 upward cases were also rejected on `682dfc87` and `6f05eb6a`.
+
 On the prescribed endpoints `firstMotionContact` reproduced the errors. The material predictor at 2⁻¹² s
 rejected excessive deformation or compression, so these checks establish no accepted faulty full step.
 

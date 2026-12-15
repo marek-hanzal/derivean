@@ -73,7 +73,12 @@ void checkSecantOvershoot() {
     target.cornersMeters[1] = {0.5 - 1.5 * spacing, 0.5, -0.5 + 1.5 * spacing};
     upper.cornersMeters[2].coordinateY = 0.25;
     target.cornersMeters[2].coordinateY = 0.25;
-    checkHorizontalFace(regularPaths(lower, final, upper, target), expected, {tip});
+    auto twoTips = regularPaths(lower, final, upper, target);
+    checkHorizontalFace(twoTips, expected, {tip});
+    // Reverse the order of the horizontal and rotating faces while preserving orientation.
+    std::swap(twoTips[0], twoTips[1]);
+    std::swap(twoTips[2], twoTips[3]);
+    checkHorizontalFace(twoTips, expected, {tip});
 }
 
 void checkThreeRoots() {
@@ -87,7 +92,7 @@ void checkThreeRoots() {
     const Fraction expected = Fraction{1, 2} + world::rationalCoordinate(spacing) / 4;
     exactCrossing(paths, expected, {world::moving::contactGeometry::position(paths[4], expected)});
 
-    // One spacing in the height breaks the exact secant. Only the first zero lies before u = 1/2.
+    // One binary64 step in height (2⁻²¹⁰ m) breaks the exact secant. Only the first zero lies before u = 1/2.
     for (double toward : {0., 1.}) {
         auto initial = upper(-0.5), final = upper(0.5);
         const double height = std::nextafter(initial.cornersMeters[0].coordinateZ, toward);
@@ -120,6 +125,7 @@ void checkReversedSecants() {
     const auto paths = regularPaths(lower(-0.0625), lower(0.0625), upper, target);
     const auto hit = checked(world::moving::sweptContact(paths, false), "sweep reversed secants");
     require(hit.has_value(), "missed the earlier of two rotating-face crossings");
+    compare(hit->timeFraction, 0.5, 0, "lower fraction for reversed secants");
     // The Y=1/4 corner hits first although its secant is later. The other corner still has positive gap.
     const auto gap = [&](const world::ExactPosition& point) -> Fraction {
         return -point[0] - (hit->sampleFraction - Fraction{1, 2}) * point[2] / 8;
@@ -127,6 +133,8 @@ void checkReversedSecants() {
     const auto first = world::moving::contactGeometry::position(paths[4], hit->sampleFraction);
     const auto second = world::moving::contactGeometry::position(paths[5], hit->sampleFraction);
     const auto tip = world::moving::contactGeometry::advance(hit->positionMeters, hit->secondOffsetMeters, 1);
+    const auto faceGap = gap(hit->positionMeters);
+    require(faceGap == 0, std::format("expected zero gap on the rotating face, got {} m", faceGap.str()));
     require(tip == first && gap(first) <= 0 && gap(second) > 0,
             std::format("expected Y=1/4 m before Y=1/2 m, got {} m at {}", tip[1].str(), hit->sampleFraction.str()));
 }
