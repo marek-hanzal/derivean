@@ -3,13 +3,14 @@
 #include <cstdio>
 
 namespace derivean::application::test::flightTerrain {
+namespace {
 // Keep setup, compilation, allocation and download out of the samples. A fence measures submission,
 // queue and backend latency too. This is not a GPU timestamp for a single shader.
-void measureTerrainLighting(GraphicsDevice& graphics, const Coverage& coverage) {
-    constexpr unsigned width = 1440, height = 900;
+void measure(GraphicsDevice& graphics, const Coverage& coverage, unsigned width, unsigned height) {
     const auto view = checked(engine::camera::projectFlight({{0, -0.5, 0.125}, {1, 0, 0}, {0, 0, 1}},
                                                             coverage.source.revision, {0, 0, width, height}));
     const auto terrain = prepare(coverage);
+    require(terrain->lightSurfaces && !terrain->lightSurfaces->empty(), "no active lighting candidates");
     auto control = *terrain;
     control.lightSurfaces.reset();
     auto* device = graphics.deviceHandle();
@@ -53,10 +54,18 @@ void measureTerrainLighting(GraphicsDevice& graphics, const Coverage& coverage) 
     for (unsigned index = 0; index < 2; ++index) {
         std::ranges::sort(recording[index]);
         std::ranges::sort(submission[index]);
-        std::printf("[terrain-lighting] %ux%u | %zu triangles %zu sources | %d samples | CPU record median %.4f ms "
+        std::printf("[terrain-lighting] %ux%u | %zu triangles %zu sources %zu B CPU storage | %d samples | CPU record "
+                    "median %.4f ms "
                     "| submit-to-fence median %.4f max %.4f ms\n",
-                    width, height, coverage.triangleCount, index ? terrain->lightSurfaces->size() : 0, repetitions,
+                    width, height, coverage.triangleCount, index ? terrain->lightSurfaces->size() : 0,
+                    index ? terrain->lightSurfaces->capacity() * sizeof(render::LightSurface) : 0, repetitions,
                     recording[index][repetitions / 2], submission[index][repetitions / 2], submission[index].back());
     }
+}
+} // namespace
+
+void measureTerrainLighting(GraphicsDevice& graphics, const Coverage& coverage) {
+    measure(graphics, coverage, 1440, 900);
+    measure(graphics, coverage, 3456, 2168);
 }
 } // namespace derivean::application::test::flightTerrain

@@ -89,15 +89,18 @@ void measure(GraphicsDevice& graphics, TerrainStream& stream, const TerrainStrea
             require(resources.transfer().uploadedBytes == 0 && !resources.transfer().waitedForRetirement,
                     "paused profile uploaded or drained the queue");
             const auto& surface = *frame->surface;
+            const auto& lightSurfaces = *previous->lightSurfaces;
             std::printf("[flight-profile] %ux%u height %.3f offset %.3f zoom %.1f | "
                         "%zu/%zu tiles limited %d faces %zu pages %zu | "
                         "first %.3f settled %.3f pack %.3f record %.3f worst %.3f paused %.3f ms | "
-                        "%zu submissions %zu B uploaded %zu B peak %zu B charged %zu waits %zu B CPU tiles\n",
+                        "%zu submissions %zu B uploaded %zu B peak %zu B charged %zu waits %zu B CPU tiles | "
+                        "%zu lighting candidates %zu B CPU storage\n",
                         view.viewport.widthPixels, view.viewport.heightPixels, altitude, translation, zoom,
                         surface.tiles.size(), surface.requestedCount, surface.budgetExceeded, surface.faceCount,
                         previous->pages.size(), costs.firstImage, settled, costs.packing, costs.recording,
                         costs.worstRecording, paused, costs.submissions, costs.uploaded, costs.peak, costs.charged,
-                        costs.waits, surface.storageBytes);
+                        costs.waits, surface.storageBytes, lightSurfaces.size(),
+                        lightSurfaces.capacity() * sizeof(render::LightSurface));
             std::fflush(stdout);
             return;
         }
