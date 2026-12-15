@@ -1,5 +1,6 @@
 #include "flight-coverage/fn/VisitTiles.hpp"
 #include "flight-coverage/fn/ClassifySupport.hpp"
+#include "flight-coverage/fn/TileSupport.hpp"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -101,6 +102,10 @@ void visit(CoverageGrid& grid, double top, double bottom, Range range, bool inse
                 }
                 includeFootprint(tile->second.footprint,
                                  {firstColumn, firstRow, lastColumn - firstColumn, lastLine - firstRow});
+                const auto mask = columnsInTile(firstColumn - tileLeft, lastColumn - firstColumn);
+                for (auto line = firstRow; line < lastLine; ++line) {
+                    tile->second.support[line - tileTop] |= mask;
+                }
                 visitor(tile->second);
             }
         } else {

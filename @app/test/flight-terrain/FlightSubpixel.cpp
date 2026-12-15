@@ -1,4 +1,4 @@
-// 291 lines keep the S01 sampling and display comparisons for the same subpixel controls together.
+// 312 lines keep the S01 sampling and display comparisons for the same subpixel controls together.
 #include "flight-terrain/FlightSubpixel.hpp"
 #include "surface-height/fn/SurfaceHeight.hpp"
 #include <algorithm>
@@ -76,15 +76,26 @@ Signal measure(const Strip& values) {
 template <typename Observe> void checkSeparatedCrops(const Observe& observe) {
     namespace detail = engine::terrainDetail;
     render::FlightCoveragePlan previous{};
-    for (unsigned revision : {1U, 2U}) {
+    for (unsigned revision : {1U, 2U, 3U}) {
         ControlPoints points, cube;
         addBox(points, {1.5, 16, 1.5}, {6.5, 32, 6.5});
         engine::test::voxelControl::assignIron(points, 1800);
-        const double shift = (revision - 1) * 80.;
-        addBox(cube, {21.6 + shift, 2048, 105.6 - shift}, {26.4 + shift, 2049.2, 110.4 - shift});
+        // The third case has both solids in one snapshot, with no inherited support.
+        std::vector<unsigned> offsets;
+        for (unsigned pose : {1U, 2U}) {
+            if (revision == pose || revision == 3) {
+                const double shift = (pose - 1) * 80.;
+                addBox(cube, {21.6 + shift, 2048, 105.6 - shift}, {26.4 + shift, 2049.2, 110.4 - shift});
+                offsets.push_back((pose - 1) * 10);
+            }
+        }
         engine::test::voxelControl::assignIron(cube, 2700);
         points.append_range(cube);
-        const auto coverage = checked(buildCoverage(controlSource(points, revision)));
+        auto source = controlSource(points, revision);
+        if (revision == 3) {
+            ++source.revision.runIdentity;
+        }
+        const auto coverage = checked(buildCoverage(source));
         auto view = side(coverage, {});
         view.tangentHalfVertical = drawable.heightPixels / 512.;
         const auto selection = checked(detail::selectDetail(coverage, view));
@@ -99,10 +110,15 @@ template <typename Observe> void checkSeparatedCrops(const Observe& observe) {
         previous = checked(render::planFlightCoverage(view, *terrain, {}, &previous));
         require(previous == checked(render::planFlightCoverage(view, *terrain, {}, &previous)),
                 "paused split crops changed");
-        const unsigned offset = (revision - 1) * 10;
-        require(covers(previous, 271 + offset, 165 + offset) && covers(previous, 272 + offset, 165 + offset),
-                "native wall between disjoint crops suppressed the current cube");
-        observe(view, *terrain, fullPixel(coverage.source.material->back()), offset);
+        if (revision == 3) {
+            require(previous.departedTiles.empty() && previous.rectangles.size() == 2 && !previous.budgetExceeded,
+                    "simultaneous cubes require two independent current crops");
+        }
+        for (const auto offset : offsets) {
+            require(covers(previous, 271 + offset, 165 + offset) && covers(previous, 272 + offset, 165 + offset),
+                    "native wall between disjoint crops suppressed the current cube");
+        }
+        observe(view, *terrain, fullPixel(coverage.source.material->back()), offsets);
     }
 }
 
@@ -136,12 +152,20 @@ void checkSubpixel(GraphicsDevice& graphics) {
         requireNear(area, expected.area, 0.125, "page admission cube coverage");
         require(initial == admitted, "stationary distant light changed on off-axis page admission");
     });
-    checkSeparatedCrops([&](const FlightView& view, const render::FlightTerrain& terrain, double hot, unsigned offset) {
+    checkSeparatedCrops([&](const FlightView& view, const render::FlightTerrain& terrain, double hot,
+                            const auto& offsets) {
         const auto image = renderImage(graphics, view, terrain, emissionOnly);
+        const auto samples = readCoverage(graphics, view);
         // The 0.6 px face straddles a column boundary and spans two of four sample rows.
-        for (int column : {271, 272}) {
-            const auto color = pixel(image, column + offset, 165 + offset);
-            requireNear(decodedLuminance(color) / hot, 2. / 16, 0.01, "split crop hot area after display quantization");
+        for (const auto offset : offsets) {
+            for (unsigned column : {271U, 272U}) {
+                const auto color = pixel(image, column + offset, 165 + offset);
+                const auto index =
+                    (165 + offset - drawable.topPixels) * drawable.widthPixels + column + offset - drawable.leftPixels;
+                require(samples.at(index) == 2, "split crop did not receive two of sixteen samples");
+                requireNear(decodedLuminance(color) / hot, 2. / 16, 0.01,
+                            "split crop hot area after display quantization");
+            }
         }
     });
     for (double slope : {0., 0.125}) {
