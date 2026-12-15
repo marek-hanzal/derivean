@@ -15,8 +15,16 @@ bool sameCamera(const FlightView& first, const FlightView& second) {
     return first.viewport == second.viewport && engine::camera::sameFlightPose(first, second);
 }
 
-bool advances(const FlightView& candidate, const FlightView& image) {
-    return sameCamera(candidate, image) && candidate.revision.revision > image.revision.revision;
+// The source certifies the retained pose before any number of drawable crops.
+FlightView coveredView(const LocalTerrainFrame& image) {
+    auto view = *image.flight;
+    view.viewport = image.flightSource->view.viewport;
+    view.tangentHalfVertical = image.flightSource->view.tangentHalfVertical;
+    return view;
+}
+
+bool advances(const FlightView& candidate, const LocalTerrainFrame& image) {
+    return sameCamera(candidate, coveredView(image)) && candidate.revision.revision > image.flight->revision.revision;
 }
 
 double coveredTangent(const engine::camera::FlightView& view, engine::camera::FlightViewport destination) {
@@ -56,14 +64,13 @@ bool coversMotion(const engine::terrainStream::TerrainFrame& frame, const engine
 
 void LocalTerrainControl::keepSubmitted(const Frame& submitted) {
     // Preserve completed physical progress at the displayed camera, even during another commit.
-    if (frame_ && frame_->flightSource && advances(frame_->flightSource->view, *submitted->flight)) {
-        return;
+    if (!frame_ || !frame_->flightSource || !advances(coveredView(*frame_), *submitted)) {
+        const auto& picked = pendingFlightPick_;
+        frame_ = picked && picked->flight == submitted->flight && picked->terrain == submitted->terrain &&
+                         picked->snapshot == submitted->snapshot && picked->selectionIdentity == selectionIdentity_
+                     ? picked
+                     : submitted;
     }
-    const auto& picked = pendingFlightPick_;
-    frame_ = picked && picked->flight == submitted->flight && picked->terrain == submitted->terrain &&
-                     picked->snapshot == submitted->snapshot && picked->selectionIdentity == selectionIdentity_
-                 ? picked
-                 : submitted;
     completeFlightSource_ = frame_->flightSource;
     completeFlightTerrain_ = frame_->flightTerrain;
     completeSnapshot_ = frame_->snapshot;
@@ -137,7 +144,7 @@ bool LocalTerrainControl::acceptFlight(const FlightFrame& candidate) const {
     // A worker can finish after movement, a resize, Tab or a physics step. Only the requested
     // camera and a newer physical sample at the retained camera are useful.
     if (!sameCamera(candidate->view, *flight_) &&
-        !(frame_ && frame_->flightSource && advances(candidate->view, *frame_->flight))) {
+        !(frame_ && frame_->flightSource && advances(candidate->view, *frame_))) {
         return false;
     }
     // Keep an existing native window at the same location until its replacement has collision.
@@ -153,11 +160,7 @@ FlightView LocalTerrainControl::presentedFlight() const {
     if (coversMotion(source, *flight_)) {
         view = *flight_;
     } else if (frame_ && frame_->flightSource == completeFlightSource_) {
-        // Only this exact source could have admitted the retained pose. Crop its original
-        // frustum once, even across consecutive changes of drawable size.
-        view = *frame_->flight;
-        view.viewport = source.view.viewport;
-        view.tangentHalfVertical = source.view.tangentHalfVertical;
+        view = coveredView(*frame_);
     }
     view.speedMetersPerSecond = flight_->speedMetersPerSecond;
     view.tangentHalfVertical = coveredTangent(view, flight_->viewport);

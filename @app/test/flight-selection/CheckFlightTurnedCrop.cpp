@@ -21,15 +21,9 @@ LocalTerrainControl::Snapshot cropScene(std::uint64_t revision) {
 }
 
 void checkCrop(int initialWidth, double turn) {
-    flightMap::Gate held, unused;
-    LocalTerrainControl terrain(render::prepareFlightTerrain,
-                                [&](const auto& source, const auto* previous, std::stop_token stop) {
-                                    if (source.revision.revision == 2) {
-                                        held.hold(stop);
-                                    }
-                                    return engine::terrainDetail::buildCoverage(source, previous, stop);
-                                });
-    const flightMap::ReleaseOnExit guard{held, unused};
+    flightMap::Gate held;
+    LocalTerrainControl terrain(render::prepareFlightTerrain, flightMap::blockCoverage(2, held));
+    const flightMap::ReleaseOnExit guard{held};
     constexpr SDL_Rect wide{0, 0, 1600, 600}, narrow{0, 0, 800, 600};
     const SDL_Rect original{0, 0, initialWidth, 600};
     const auto first = cropScene(1), next = cropScene(2);
@@ -78,10 +72,8 @@ void checkCrop(int initialWidth, double turn) {
         require(displayed->phase == LocalTerrainPhase::stale && displayed->snapshot == first &&
                     displayed->terrain == marker->terrain && view.right == pose.right &&
                     view.eyeMeters == pose.eyeMeters && view.viewport.widthPixels == static_cast<unsigned>(width) &&
-                    displayed->selection && displayed->reading &&
-                    displayed->selection->voxel == marker->selection->voxel &&
-                    displayed->reading->positionMeters == marker->reading->positionMeters &&
-                    visible.visibleRegions == source.visibleRegions && visible.visibleRegions.size() == 1,
+                    flightMap::sameMarker(*displayed, *marker) && visible.visibleRegions == source.visibleRegions &&
+                    visible.visibleRegions.size() == 1,
                 std::format("return at width {} and yaw {} needs {} regions, retained {} with tangent {}", width, turn,
                             visible.visibleRegions.size(), source.visibleRegions.size(), view.tangentHalfVertical));
         engine::test::compare(view.tangentHalfVertical / initial->flight->tangentHalfVertical,
