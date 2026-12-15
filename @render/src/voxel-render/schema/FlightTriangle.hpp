@@ -9,7 +9,7 @@ struct FlightTriangle {
     std::array<std::array<float, 3>, 3> cornersMeters;
     std::array<float, 3> outward;
     VoxelMaterialTexture material;
-    std::uint32_t sourcePoint;
+    std::uint32_t sourcePair;
 };
 
 static_assert(sizeof(FlightTriangle) == 84);

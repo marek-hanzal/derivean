@@ -1,6 +1,4 @@
 #include "flight-terrain/FlightControls.hpp"
-#include "planet/fn/LocalTerrainRay.hpp"
-#include "planet/schema/LocalTerrainFrame.hpp"
 #include "surface-height/fn/SurfaceHeight.hpp"
 #include "voxel-collision/service/AcquireJoltLibrary.hpp"
 #include "voxel-collision/service/CollisionSnapshot.hpp"
@@ -15,38 +13,10 @@ namespace grid = engine::voxelGrid;
 namespace collision = engine::voxelCollision;
 namespace streaming = engine::voxelStream;
 
-streaming::Frame nativeFrame(const streaming::Source& source, double sign) {
+streaming::Frame foregroundFrame(const streaming::Source& source, double sign) {
     const grid::VoxelBox box{*grid::voxelIndexAt({-0.25, sign > 0 ? 0.75 : -2.25, 6371000.75}),
                              *grid::voxelIndexAt({0.375, sign > 0 ? 2.25 : -0.75, 6371001.375})};
-    auto product = std::make_shared<streaming::RegionProduct>();
-    product->geometry = checked(grid::buildGeometry(source.matter, box));
-    streaming::Frame frame{};
-    frame.source = source;
-    frame.regions.push_back({{}, streaming::RegionStatus::ready, product, {}});
-    frame.collision = checked(
-        collision::CollisionSnapshot::build(collision::acquireJoltLibrary(), std::array{product->geometry}, box.lower));
-    return frame;
-}
-
-void checkSelection(const streaming::Frame& frame, const FlightView& view, bool visible) {
-    const auto& source = frame.source;
-    using Sample = engine::seededPlanet::Store::Sample;
-    LocalTerrainFrame local{};
-    local.snapshot = std::make_shared<const engine::planetRun::Snapshot>(
-        view.revision.runIdentity, std::make_shared<const Sample>(Sample{source.matter, view.revision.time, {}}),
-        engine::planetRun::MaterialColumn::States(source.material->begin(), source.material->end()),
-        simulation::gravity::GravityMechanics{}, std::vector<std::size_t>(source.material->size()),
-        world::SurfaceReference{});
-    local.flight = view;
-    const auto ray = checked(engine::camera::pixelRay(view, 544, 362));
-    const auto coarse = readLocalTerrainRay(local, ray);
-    require(coarse.matter && !coarse.matter->crossings.empty() && !coarse.selection.contact &&
-                coarse.selection.status == collision::CollisionStatus::unavailable,
-            "coarse exterior supplied a native pick");
-    local.terrain = std::make_shared<const streaming::Frame>(frame);
-    const auto combined = readLocalTerrainRay(local, ray);
-    require(combined.collision.contact && combined.selection.contact.has_value() == visible,
-            "CPU selection differs from the authored first interface");
+    return nativeFrame(source, box);
 }
 
 void behind(GraphicsDevice& graphics, double foreground, double sign, bool inside = false, double rearEntry = 2) {
@@ -81,7 +51,7 @@ void behind(GraphicsDevice& graphics, double foreground, double sign, bool insid
         requireNear(physical.crossings[1].distanceMeters, first + 0.03125, 1e-10, "foreground exit (m)");
     }
 
-    const auto frame = nativeFrame(source, sign);
+    const auto frame = foregroundFrame(source, sign);
     const auto contact = frame.collision->castRay(ray.originMeters, {0.0625, sign * 2.25, 6371001.0625});
     require(contact.contact && contact.contact->voxel.coordinateY == (sign > 0 ? 16 : -17),
             "expected the rear native wall");
@@ -102,7 +72,7 @@ void behind(GraphicsDevice& graphics, double foreground, double sign, bool insid
                 first, nativeDistance, exact[0], cold[0], actual[0]);
     require(exact[0] > cold[0] && cold[0] > 0, "missing distinct optical controls");
     requireSameColor(actual, exact, 0, "a voxel behind a separate S01 sheet must remain hidden");
-    checkSelection(frame, view, false);
+    checkSelection(frame, view, coverage, false);
 }
 
 enum class Aperture { closed, firstWall, open };
@@ -135,7 +105,7 @@ void diagonal(GraphicsDevice& graphics, Aperture aperture) {
     source.matter = checked(world::makeMatterView(front, 1, source.matter->layout));
     source.material = engine::test::voxelControl::ironColumn(source.matter);
     const auto coverage = checked(buildCoverage(source));
-    const auto frame = nativeFrame(source, 1);
+    const auto frame = foregroundFrame(source, 1);
     constexpr double axis = std::numbers::sqrt2 / 2;
     const auto view = checked(engine::camera::projectFlight(
         {{-2.015625, 0, 6371001.0625}, {axis, -axis, 0}, {0, 0, 1}, 0, 1024}, source.revision, {0, 0, 1089, 725}));
@@ -170,22 +140,21 @@ void diagonal(GraphicsDevice& graphics, Aperture aperture) {
                 selected->sourcePoint, coarse[0], native[0], actual[0]);
     require(coarse != native, "diagonal control requires distinct receiver lighting");
     requireSameColor(actual, visible ? native : coarse, 0, "diagonal physical owner mismatch");
-    checkSelection(frame, view, visible);
+    checkSelection(frame, view, coverage, visible);
 }
 
-void displacement(GraphicsDevice& graphics, bool inside) {
+void displacement(GraphicsDevice& graphics, bool inside, bool thin = false) {
     ControlPoints points;
     const double first = inside ? 0 : 1.953125;
-    const double last = inside ? 2.078125 : 3;
+    const double last = inside ? 2.078125 : thin ? 2.125 : 3;
     addBox(points, {-1, first, 6370999}, {1, last, 6371002});
     const auto source = makeSource(points, 1, 1800);
     const auto coverage = checked(buildCoverage(source));
-    const auto frame = nativeFrame(source, 1);
+    const auto frame = foregroundFrame(source, 1);
     const auto view = checked(engine::camera::projectFlight({{0.0625, 1, 6371001.0625}, {1, 0, 0}, {0, 0, 1}, 0, 1024},
                                                             source.revision, {0, 0, 1089, 725}));
     const auto ray = checked(engine::camera::pixelRay(view, 544, 362));
     const auto physical = checked(world::readSurfaceRay(source.matter, ray.originMeters, ray.direction));
-    checkSelection(frame, view, true);
     const auto nativeContact = frame.collision->castRay(ray.originMeters, {0.0625, 2.25, 6371001.0625});
     require(!physical.crossings.empty() && nativeContact.contact, "missing displaced native interface");
     requireNear(nativeContact.contact->distanceMeters - physical.crossings.front().distanceMeters, 0.046875, 1e-6,
@@ -199,10 +168,33 @@ void displacement(GraphicsDevice& graphics, bool inside) {
     const auto reference = sample(checked(render::prepareFlightTerrain(coverage, {}, &frame)));
     const auto visible = sample(prepare(coverage));
     require(visible != reference, "displaced control responses must differ");
+    const auto& geometry = *frame.regions.front().product->geometry;
+    const auto* voxel = grid::findVoxel(geometry, nativeContact.contact->voxel);
+    require(!thin || voxel->volumeContributionCount == 3, "the connected control must span three tetrahedra");
+    std::printf("[flight-terrain] displaced | inside %d thin %d | owner %u | contributions %zu | red coarse %d native "
+                "%d combined %d\n",
+                inside, thin, physical.crossings.front().point, voxel->volumeContributionCount, visible[0],
+                reference[0], actual[0]);
     requireSameColor(actual, reference, 0, "valid displaced first wall must survive");
+    checkSelection(frame, view, coverage, true);
     std::printf("[flight-terrain] accepted first wall | inside %d | shift 0.046875 m | red %d\n", inside, actual[0]);
 }
 } // namespace
+
+streaming::Frame nativeFrame(const streaming::Source& source, grid::VoxelBox box) {
+    auto product = std::make_shared<streaming::RegionProduct>();
+    product->geometry = checked(grid::buildGeometry(source.matter, box));
+    streaming::Frame frame{};
+    frame.source = source;
+    frame.regions.push_back({{}, streaming::RegionStatus::ready, product, {}});
+    frame.collision = checked(
+        collision::CollisionSnapshot::build(collision::acquireJoltLibrary(), std::array{product->geometry}, box.lower));
+    return frame;
+}
+
+void checkConnected(GraphicsDevice& graphics) {
+    displacement(graphics, false, true);
+}
 
 void checkDiagonal(GraphicsDevice& graphics) {
     for (const auto aperture : {Aperture::firstWall, Aperture::open, Aperture::closed}) {

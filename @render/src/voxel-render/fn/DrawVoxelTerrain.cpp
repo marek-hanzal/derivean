@@ -223,7 +223,7 @@ bool compositeFlightVoxels(device::GraphicsDevice& graphics, SDL_GPUCommandBuffe
         const auto local = voxelCamera(view, geometry->origin);
         const auto receiver = geometry == terrain.native ? LightReceiver::local : LightReceiver::exterior;
         auto light = makeVoxelLighting(lighting, world::scaleVector(view.forward, -1), geometry->materialTextureHeight,
-                                       receiver);
+                                       receiver, geometry->materialTextureWidth);
         if (!local || !light) {
             return SDL_SetError("Invalid native flight page camera or material");
         }

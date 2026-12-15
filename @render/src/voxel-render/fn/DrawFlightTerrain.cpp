@@ -21,7 +21,7 @@ SDL_GPUGraphicsPipeline* createPipeline(const device::GraphicsDevice& graphics, 
         {4, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, offsetof(FlightTriangle, material)},
         {5, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4,
          offsetof(FlightTriangle, material) + offsetof(VoxelMaterialTexture, emissionAndGloss)},
-        {6, 0, SDL_GPU_VERTEXELEMENTFORMAT_UINT, offsetof(FlightTriangle, sourcePoint)}};
+        {6, 0, SDL_GPU_VERTEXELEMENTFORMAT_UINT, offsetof(FlightTriangle, sourcePair)}};
     if (output == OpaqueOutput::depthOnly) {
         return createOpaquePipeline(graphics,
                                     {"shader/voxel-render/FlightSurface.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0, 1},

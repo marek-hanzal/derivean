@@ -93,8 +93,8 @@ void comparePacking(GraphicsDevice& graphics, const Coverage& coverage, const en
     const auto bytes = [](const auto& items) {
         return std::as_bytes(std::span(items));
     };
-    require(first.origin == second.origin && first.materialTextureHeight == second.materialTextureHeight &&
-                !first.pageFaces.empty() &&
+    require(first.origin == second.origin && first.materialTextureWidth == 256 && second.materialTextureWidth == 256 &&
+                first.materialTextureHeight == second.materialTextureHeight && !first.pageFaces.empty() &&
                 (second.pageFaces.empty() ? std::ranges::equal(bytes(unpacked), bytes(second.faces))
                                           : first.pageFaces == second.pageFaces) &&
                 std::ranges::equal(bytes(first.materialTexels), bytes(second.materialTexels)) &&
