@@ -64,8 +64,7 @@ gravitational potential changes in time. No equilibrium load is subtracted durin
 
 - Finer spherical profile to the nominal S07 uniform spherical shells measures radial error.
 - Changing the shell radii to those enclosing the actual layer volumes isolates radial expansion or contraction.
-- Spherical shells to the actual facets at uniform layer density measures angular shape.
-- Uniform layers to each tetrahedron's own density measures redistribution.
+- Compare facets to spheres at uniform layer density for shape. Then change each tetrahedron to its own density for redistribution.
 - Fine spherical gravity plus actual pressure, both projected, measures the remaining discrepancy. These five contributions sum to the unmixed acceleration.
 - Each mixed prediction minus zero isolates the S08 pressure change on that mesh. The fields and mass matrix are identical within each pair.
 
@@ -111,6 +110,9 @@ With ε = 0.001 this allocates one fewer significant digit to the increment than
 Keep [pressure work and reversal](motion-work.md) checks everywhere. Nonlinear geometry, thermal work, phase changes and changing force directions can limit this estimate.
 [PressureResolution.cpp](../@engine/test/motion-reference/PressureResolution.cpp) tests a unit edge responding as x″ = −16x, with bulk modulus 6 MPa. At 0.01 m from rest
 over 0.0998 s the split difference is 47.617 Pa. The coarse threshold is 47.908 Pa and the finer one 47.432 Pa. Only the independent rerun checks the requested finer scale.
+[PressureBodies.cpp](../@engine/test/motion-reference/PressureBodies.cpp) uses regular tetrahedra at S04's 27.246 GPa and 3500 K. At fixed density, balance 3pV ∝ L³ against
+−Ω ∝ L⁵. At +0.25% in L the `8191242e` check skipped refinement at 200 s with a copy 10⁹ m away (2.207% error). With production `dd9bdc81` and test `fc767dc5`,
+one body and a gravitating pair took two steps in 200 s. Differences against four steps at +0.01%, +0.1% and +0.25% in L were 0.535%, 0.533% and 0.531%.
 
 [Check](../@engine/test/motion-reference/FirstStep.cpp) the numerical limit for the unmixed 200-volume case. For a single kick from rest the gravitational work W scales as t². Scale the
 accepted 10 s work and sum of absolute contributions to the shorter trial. The two stored planetary binding energies have spacing h = 3.60288 × 10¹⁶ J, so the smallest possible residual
@@ -167,15 +169,14 @@ Seed 42 at 0.01 gave an independent force prediction of (2.70414, 2.70744, 15.39
 | 10 s | 42 half−zero | 0.018692 / 0.000629 | 0.111967 / 0.002969 |
 | 10 s | 42 full−half | 0.018580 / 0.000773 | 0.111972 / 0.003328 |
 
-The global velocity discrepancies after 10 s were 0.37–0.51% of maximum speed, above 0.1%. Across the 1 s cases they were below 0.006%. All runs passed the independent balances,
-spending at most 3.48% of any energy budget. On a shared macOS arm64 host the study took 88.40 s elapsed, 87.29 s user CPU and 11,419,648 resident bytes. Isolated S05 calls took 0.705
-and 1.053 CPU seconds for the first and second seed-42 seconds at full amplitude, compared with 0.781 and 1.092 for complete steps and 1.521 and 1.883 for their refined counterparts.
-See [the production graph](planet-reference.md#equilibrated-200-volume-planet) for the corresponding 50 and 600 s diagnostics.
+Global velocity discrepancies were 0.37–0.51% after 10 s and below 0.006% after 1 s. The largest energy budget share used was 3.48%. For 50 and 600 s see [S03](planet-reference.md#equilibrated-200-volume-planet).
+The run took 88.40 s elapsed, 87.29 s user CPU and 11,419,648 resident bytes. For the first two seed-42 seconds S05 took 0.705 and 1.053 CPU seconds, complete steps
+0.781 and 1.092 and refined steps 1.521 and 1.883.
 
 With production `8dbff962` and tests `1d1a12d3`, opposite owner 112 at depth 2,079,872.572 m had 43−42 tangential accelerations 0.005860 and 0.002931 m/s² at 0.01 and 0.005,
 against 0.00005624 and 0.00005604 m/s² of error and drift. Unmixed pressure changed by up to 133.988 Pa over 10 s, with a 0.470 Pa refinement difference.
 Seed 42 at 0.01 gave 26,450 and 1.347 Pa at 1 s. The two-site study took 75.32 s elapsed, 83.75 s user CPU and 11,075,584 resident bytes.
-With `f19b686b` plus 36 pressure cases in `efafa836` the five starts passed in 63.61 s elapsed, 79.08 s user CPU and 10,928,128 resident bytes.
+With `dd9bdc81` and tests `fc767dc5`, five starts, 36 linear cases and six S04 body runs passed in 80.14 s elapsed, 84.73 s user CPU and 11,747,328 resident bytes.
 
 ## Equilibrated 800-volume result
 
@@ -223,10 +224,9 @@ The stored ΔV was −64.702 m³ at a resolution of 104.190 m³. Repeating with 
 
 ## Earlier initial inventories
 
-Before vertex equilibration, `1184f7f7` over `980a9e2e` gave unmixed speeds at 1 s of 0.13664 and 0.07330 m/s on 200 and 800 volumes. The [paired histories](planet-reference.md#four-shell-redistribution-before-vertex-equilibration) quantify that drift.
-
-Before redistribution, study `d555cf50` over `d9fb4ded` and the S07 header, and graph study `33d8f6b0` over `317d6d0a`, used 3.6170366698 × 10²² kg at owner 100 of 200.
-The radius discrepancy was −34,735.5 m and the angular offsets −340,547.8 and −100,003.4 m on this ray, with local radial field error 0.12144 m/s² on both grids.
+Before vertex equilibration [study `1184f7f7`](planet-reference.md#four-shell-redistribution-before-vertex-equilibration) gave unmixed speeds 0.13664 and 0.07330 m/s after 1 s.
+Before redistribution `d555cf50` over `d9fb4ded` plus the S07 header and `33d8f6b0` over `317d6d0a` used 3.6170366698 × 10²² kg at owner 100 of 200. Radius error was
+−34,735.5 m and angular offsets −340,547.8 and −100,003.4 m on this ray, with local radial field error 0.12144 m/s² on both grids.
 
 | Initial volumes | Owner | Point shape error m/s² | Unmixed acceleration m/s² | 43−42 speed at 0.01 / 0.005 m/s | Change on halving step m/s |
 |---|---|---|---|---|---|
