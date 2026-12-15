@@ -196,15 +196,12 @@ The production calculation also includes self-gravity.
   0 and 2 m/s common drift per horizontal component.
 
 An impact can fall on either side of a step boundary. Check balances per step.
-Compare the combined pressure impulse, final corner velocities, positions and
-internal energies after subtracting the common motion. Use the [layer checks](motion-layers.md#error-budgets-and-limits)
-arithmetic allowance 512ε on 4 m for the shifted geometry, the initial
-energy per owner, and 8 or 512 m/s for gas or S04. These powers of two
-cover the fixture's corner speeds including the imposed drift. Scale
-the impulse allowance by owner mass. Independent XY exchange symmetry
-requires equal vertical velocities at corners 1 and 2. This tests frame
-sensitivity at fixed resolution and does not establish a restitution
-coefficient for a real mixture.
+In `checkBoostContact` compare the combined pressure impulse, final corner velocities,
+positions and internal energies after subtracting common motion. Apply the [layer checks](motion-layers.md#error-budgets-and-limits)
+allowance 512ε to 4 m, initial energy per owner and 8 or 512 m/s for gas or S04.
+The speed scales include drift. Multiply the speed allowance by owner mass for impulse.
+XY symmetry requires equal Z velocities at corners 1 and 2. These fixed steps test frame
+sensitivity and cannot establish a restitution coefficient for a real mixture.
 
 ## Curvature at the gas step boundary
 
@@ -245,6 +242,9 @@ arises during storage. On `2484e620` all 14 rejected drifts expanded before roun
 translated exactly, three retaining a gap and three first touching at the endpoint.
 All 14 reported a coordinate limit. No case justifies an earlier impulse.
 
-For δ = ±2⁻²⁸ s on `3b637b4d` all 16 continuations passed their balances. Corner 1 differed in Z velocity
-by up to 2.64 × 10⁻⁶ m/s at 2T. At N = 4 and negative δ, one edge site's squared relocation was
-1.0000000000000295 times the squared tip separation, excluding the corner candidate.
+For δ = ±2⁻²⁸ s all 16 continuations passed their balances on both revisions below.
+At 2T the (2,2,0) m shift changed corner 1 Z velocity most at N = 8, δ > 0, by
+2.636 × 10⁻⁶ m/s on `3b637b4d` and 2.635 × 10⁻⁶ m/s on `7f71274c`. On `7f71274c` the
+N = 4, δ < 0 case gave 8.63 × 10⁻⁷ m/s, above the fixed-step gas allowance of 9.095 × 10⁻¹³ m/s.
+In both unshifted cases on `7f71274c` the edges formed a slightly acute angle (cosine 1.987 × 10⁻⁷).
+One squared site displacement reached 1.0000000000000295 times ‖b−a‖², excluding the corner candidate.
