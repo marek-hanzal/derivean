@@ -63,6 +63,16 @@ void checkFlightDrawable() {
                     !planet.pick(0.5, 0.5) && !planet.pickPixel(width / 2., height / 2.),
                 "The exterior lost its raw measurements or selected an invisible voxel");
         if (width == 6144) {
+            // The input layout can change before the old image is replaced.
+            planet.resizeViewport(1440, 900, 1);
+            planet.requestSurfaceFlight().value();
+            const auto departure = planet.localTerrain();
+            require(departure && departure->flight &&
+                        departure->flight->viewport == initial->localTerrain->flight->viewport &&
+                        departure->flightTerrain == local->flightTerrain && !departure->appearance &&
+                        planet.presented() == pending.get(),
+                    "A resize revealed unpublished native geometry while holding the crosshair departure");
+            planet.resizeViewport(width, height, 2);
             planet.requestSurfaceFlight().value();
             flightMap::until("The over-budget native target did not settle", [&] {
                 planet.pumpLocalTerrain();
