@@ -81,6 +81,53 @@ bool setSlidingTurn(const MotionStage& stage, SlidingSurface& surface, Vector3Do
     return true;
 }
 
+// For n(t)=n-t grad(v_n), the relative normal displacement on a straight
+// predictor has a quadratic term -t^2 grad(v_n) dot (v_2-v_1). Bound it on
+// the two triangles by extrema at vertices. Only the predictor changes.
+// The last outward increment covers storage of the two initial traces.
+void constrainTurningPredictor(const MotionStage& stage, const SlidingSurface& surface,
+                               std::span<CornerVectors> predictor, double seconds, double uncertainty) {
+    const auto& extents = stage.matter->fields->extents;
+    const auto [first, second] = surface.owners;
+    const auto& volume = extents[first];
+    const auto planes = volumePlanes(volume);
+    const auto& velocities = stage.mesh.velocities;
+    const auto normal = surface.normal;
+    const auto reference = velocities[first][(surface.oppositeCorners[0] + 1) % 4];
+    Vector3Double gradient{};
+    for (std::size_t corner = 0; corner < 4; corner++) {
+        if (corner == surface.oppositeCorners[0]) {
+            continue;
+        }
+        const auto velocity = subtractVectors(velocities[first][corner], reference);
+        gradient =
+            addVectors(gradient, scaleVector(planes[corner].inward, computeDotProduct(velocity, normal) /
+                                                                        (6 * materialVolumeCubicMeters(volume))));
+    }
+    gradient = projectOntoTangentPlane(gradient, normal);
+    double closing = 0;
+    for (std::size_t lower = 0; lower < 4; lower++) {
+        for (std::size_t upper = 0; upper < 4; upper++) {
+            if (lower == surface.oppositeCorners[0] || upper == surface.oppositeCorners[1]) {
+                continue;
+            }
+            auto difference = subtractVectors(velocities[second][upper], velocities[first][lower]);
+            closing = std::max(closing, computeDotProduct(gradient, difference));
+        }
+    }
+    const auto& masses = stage.gravity.mechanics.field->massesKilograms;
+    if (!(closing > 0)) {
+        return;
+    }
+    const auto rate = (seconds * closing + uncertainty) / (masses[first] + masses[second]);
+    for (std::size_t side = 0; side < 2; side++) {
+        const auto offset = scaleVector(normal, (side == 0 ? -1 : 1) * rate * masses[surface.owners[1 - side]]);
+        for (auto& velocity : predictor[surface.owners[side]]) {
+            velocity = addVectors(velocity, offset);
+        }
+    }
+}
+
 void projectTurningDrift(const SlidingSurface& surface, const std::array<double, 2>& masses, ContactConstraint& drift,
                          bool variation) {
     const auto& turn = *surface.turn;
