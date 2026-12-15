@@ -57,7 +57,7 @@ orthographic inspection described above from the globe or a cut.
 | Mouse | Look around immediately. A half turn takes 1,200 relative mouse units. |
 | W / S | Travel along / opposite the viewing direction. |
 | A / D | Strafe left / right. |
-| Space / either Ctrl | Rise / descend along the radius from the current center of mass. |
+| Space / either Ctrl | Rise / descend along the local vertical, radial away from the entry plane. |
 | Wheel | Double or halve cruise speed per notch. Fractional wheel changes work too. |
 | Hold Shift | Fly at 6.25 times cruise speed, up to the speed limit. |
 | Shift + left click | Fly to the surface under the submitted center crosshair. |
