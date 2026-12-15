@@ -51,10 +51,11 @@ class LocalTerrainControl final {
     using FlightFrame = std::shared_ptr<const engine::terrainStream::TerrainFrame>;
     using FlightTerrain = std::shared_ptr<const render::FlightTerrain>;
     using FlightResult = std::expected<FlightTerrain, std::string>;
-    [[nodiscard]] bool retainFlightOver(const FlightFrame& candidate) const;
+    void keepSubmitted(const Frame& submitted);
+    [[nodiscard]] bool acceptFlight(const FlightFrame& candidate) const;
     void prepareFlightAppearance(const FlightFrame& frame);
     void finishFlightAppearance();
-    [[nodiscard]] engine::camera::FlightView presentedFlight();
+    [[nodiscard]] engine::camera::FlightView presentedFlight() const;
     using Regions = std::vector<engine::voxelStream::RegionCoordinate>;
     [[nodiscard]] Result changeFlight(const Snapshot& snapshot, SDL_Rect viewport,
                                       const engine::camera::FlightState& flight, const Frame& submitted);
@@ -71,7 +72,6 @@ class LocalTerrainControl final {
     std::uint64_t selectionIdentity_ = 0;
     std::shared_ptr<const engine::voxelView::Projection> projection_;
     std::optional<engine::camera::FlightView> flight_;
-    std::optional<engine::camera::FlightView> coveredFlight_;
     std::optional<engine::terrainStream::TerrainStream> flightStream_;
     FlightBuilder buildFlight_;
     FlightFrame completeFlightSource_;
