@@ -80,7 +80,9 @@ std::optional<std::pair<Fraction, Edge>> firstCrossing(const CornerPaths& paths,
         if (lower == upper && values.front() == 0) {
             return std::pair{lower, edge};
         }
-        if (lower == upper || values.back().sign() == direction || (values.front() == 0 && values.back() == 0)) {
+        // With two zero endpoints the sign inside is that of (1-u)b1 + u b2.
+        if (lower == upper || values.back().sign() == direction ||
+            (values.front() == 0 && values.back() == 0 && values[1].sign() * values[2].sign() >= 0)) {
             continue;
         }
         const auto local = crossingFraction(values);

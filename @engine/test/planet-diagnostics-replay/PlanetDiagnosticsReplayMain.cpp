@@ -20,7 +20,8 @@ void checkDiagnostics() {
                 observedSeconds.count());
     checkUnrelatedColumns(*observed.front().snapshot, *baseline.front().snapshot);
     for (unsigned step = 0; step <= 6; ++step) {
-        compareBoundary(*baseline.at(step).snapshot, *observed.at(step).snapshot, std::format("step {}", step));
+        compareBoundary(*baseline.at(step).snapshot, *observed.at(step).snapshot, std::format("step {}", step),
+                        step ? BoundaryScope::interval : BoundaryScope::instant);
     }
 
     WorkQueue queue{2};
