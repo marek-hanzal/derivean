@@ -90,6 +90,7 @@ bool DiagnosticHud::expireFlightFeedback(std::uint64_t nowMilliseconds) {
         return false;
     }
     flightFeedbackDeadline_ = 0;
+    feedback_.clear();
     show(*document_, "feedback", false);
     return true;
 }

@@ -25,9 +25,18 @@ void checkFlightRefusal(const Player& player) {
         require(!player.planet.surfaceFlight() && feedback.IsVisible(true) &&
                     feedback.GetInnerRML().contains("misses the planet"),
                 "A Shift + click into the sky lost its refusal");
+        if (attempt == 1) {
+            // A paused scene can reuse its prepared frame across both menu changes, skipping updatePlanet.
+            player.key(SDLK_N);
+            require(player.desktop.setupVisible(), "New planet did not cover flight");
+            player.key(SDLK_ESCAPE);
+            require(!player.desktop.setupVisible() && player.document.GetContext()->Update() &&
+                        feedback.IsVisible(true),
+                    "Closing setup lost the pending refusal");
+        }
         require(player.desktop.expireFlightFeedback(SDL_GetTicks() + 3501), "Flight refusal had no deadline");
         player.update();
-        require(!feedback.IsVisible(true), "A redraw brought back the expired refusal");
+        require(!feedback.IsVisible(true) && feedback.GetInnerRML().empty(), "A redraw retained the expired refusal");
     }
     shift(player, false);
 }
