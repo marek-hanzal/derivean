@@ -15,5 +15,8 @@ struct Prediction {
     double innerDivergence;
     double potentialJoules;
     Vector3Double conditionalGravityNewtons;
+    std::size_t oppositePoint;
+    Vector3Double oppositeAcceleration;
+    double oppositeDrift;
 };
 } // namespace derivean::engine::test::motionReference

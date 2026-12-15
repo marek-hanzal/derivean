@@ -120,8 +120,9 @@ void compareEvolution(std::string_view pair, const Evolution& first, const Evolu
         radiusBackground = std::max(radiusBackground, std::abs(shift));
     }
     const auto bound = [&](auto member, double background) {
-        const double restError = &first == &control || &second == &control ? 0 : control.*member;
-        return background + first.*member + second.*member + restError;
+        // The unseeded run enters twice when it is also one endpoint of the
+        // signal. It can reduce the difference and increase the threshold.
+        return background + first.*member + second.*member + control.*member;
     };
     aboveError("field m/s²", maximumFieldChange, bound(&Evolution::fieldError, fieldBackground));
     aboveError("ray m", maximumShift, bound(&Evolution::radiusError, radiusBackground));

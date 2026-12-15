@@ -1,5 +1,6 @@
 #include "CornerComparison.hpp"
 #include "Evolution.hpp"
+#include "FirstResponse.hpp"
 #include "Projection.hpp"
 #include "Refinement.hpp"
 #include "hydrostatic-balance/fn/PressureForces.hpp"
@@ -73,6 +74,7 @@ void runResolution(unsigned refinement, const spherical::Profile& sphere, WorkQu
     const std::uint64_t measuredBoundary = selection == "pair" ? 6 : 5;
     CornerComparison comparison;
     std::optional<Reading> unmixed;
+    std::vector<FirstResponse> responses;
     const auto runSeed = [&](std::uint64_t seed, double amplitude) {
         RunStatus status{.runIdentity = seed,
                          .configuration = {.seed = seed,
@@ -122,6 +124,9 @@ void runResolution(unsigned refinement, const spherical::Profile& sphere, WorkQu
                 *status.snapshot->sample->matter->fields, status.snapshot->mechanics.potentialEnergyJoules,
                 motion->elapsedSeconds, motion.get());
             shortestSeconds = std::min(shortestSeconds, motion->shortestSubstepSeconds);
+            if (step == 1 && selection == "all" && stepSeconds == 10) {
+                responses.push_back(firstResponse(*initial, *status.snapshot));
+            }
             if (selection == "pair") {
                 compareCorners(comparison, committed, status.snapshot->sample->matter, amplitude, step);
             }
@@ -170,6 +175,11 @@ void runResolution(unsigned refinement, const spherical::Profile& sphere, WorkQu
     compareEvolution("half43-half42", weakerSecond, weakerFirst, zero);
     compareEvolution("42-half42", first, weakerFirst, zero);
     compareEvolution("43-half43", second, weakerSecond, zero);
+    if (stepSeconds == 10) {
+        require(responses.size() == 6, "missing first 10 s responses");
+        compareStrength(42, responses[0], responses[2], responses[4]);
+        compareStrength(43, responses[1], responses[3], responses[5]);
+    }
 }
 } // namespace
 

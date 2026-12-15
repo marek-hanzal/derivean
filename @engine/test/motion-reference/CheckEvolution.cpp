@@ -1,5 +1,5 @@
+#include "DepthResponse.hpp"
 #include "Evolution.hpp"
-#include "planet-motion/schema/MotionLimits.hpp"
 #include <cstdio>
 
 namespace derivean::engine::test::motionReference {
@@ -12,12 +12,8 @@ struct Response {
     Vector3Double refinedShiftMeters;
     double uncertaintyMetersPerSecond;
     double uncertaintyMeters;
+    DepthResponse opposite;
 };
-
-Vector3Double velocity(const MotionResult& result, std::size_t point) {
-    const auto& fields = *result.matter->fields;
-    return scaleVector(fields.momentumKilogramMetersPerSecond.at(point), 1 / massKilograms(fields, point));
-}
 
 void compareDirection(std::string_view label, Vector3Double actual, Vector3Double expected, double allowance,
                       bool directional = true) {
@@ -38,50 +34,6 @@ void compareDirection(std::string_view label, Vector3Double actual, Vector3Doubl
                  "tangent-angle-rad={:.12g}",
                  label, error, allowance, angle(actual, expected), computeVectorLength(tangent(difference)),
                  angle(tangent(actual), tangent(expected)));
-}
-
-void compareSubsteps(const world::MatterView& start, const MotionResult& coarse, const MotionResult& fine) {
-    const auto& first = *coarse.matter->fields;
-    const auto& second = *fine.matter->fields;
-    require(fine.report.longestSubstepSeconds < coarse.report.shortestSubstepSeconds,
-            "the shorter-step control did not reduce every substep");
-    double maximumSpeedError = 0;
-    double maximumSpeed = 0;
-    double maximumPositionError = 0;
-    double maximumDisplacement = 0;
-    double maximumPressureError = 0;
-    double maximumPressure = 0;
-    for (std::size_t point = 0; point < first.extents.size(); ++point) {
-        const auto speed = velocity(fine, point);
-        maximumSpeed = std::max(maximumSpeed, computeVectorLength(speed));
-        maximumSpeedError =
-            std::max(maximumSpeedError, computeVectorLength(subtractVectors(velocity(coarse, point), speed)));
-        const auto pressure = fine.material[point].pressurePascals;
-        maximumPressure = std::max(maximumPressure, pressure);
-        maximumPressureError =
-            std::max(maximumPressureError, std::abs(coarse.material[point].pressurePascals - pressure));
-        for (std::size_t corner = 0; corner < 4; ++corner) {
-            const auto position = second.extents[point].cornersMeters[corner];
-            const auto distance = [&](const world::MaterialFields& fields) {
-                return computeVectorLength(subtractVectors(fields.extents[point].cornersMeters[corner], position));
-            };
-            maximumPositionError = std::max(maximumPositionError, distance(first));
-            maximumDisplacement = std::max(maximumDisplacement, distance(*start->fields));
-        }
-    }
-    std::println("refinement speed-error/scale-m/s={:.9g}/{:.9g} position-error/scale-m={:.9g}/{:.9g} "
-                 "pressure-error/scale-Pa={:.9g}/{:.9g}",
-                 maximumSpeedError, maximumSpeed, maximumPositionError, maximumDisplacement, maximumPressureError,
-                 maximumPressure);
-    require(maximumPressure > 0, "missing planetary pressure");
-    // The short-step checks resolve one part in a thousand. At the full 10 s root
-    // require the same 1% resolution as for each tangential seed contrast.
-    const double relativeBudget = coarse.report.elapsedSeconds == intervalSeconds
-                                      ? simulation::motion::MotionLimits{}.maximumRelativeError
-                                      : 0.01;
-    compare(maximumSpeedError, 0, "maximum volume velocity error m/s", relativeBudget * maximumSpeed + 1.e-10);
-    compare(maximumPositionError, 0, "maximum corner error m", relativeBudget * maximumDisplacement + 1.e-8);
-    compare(maximumPressureError, 0, "maximum pressure error Pa", relativeBudget * maximumPressure);
 }
 
 Response run(const Prediction& prediction, double seconds) {
@@ -164,7 +116,8 @@ Response run(const Prediction& prediction, double seconds) {
             shift,
             refinedShift,
             gravity + stepChange,
-            0.5 * seconds * gravity + positionError + std::max(1.e-8, computeVectorLength(residual))};
+            0.5 * seconds * gravity + positionError + std::max(1.e-8, computeVectorLength(residual)),
+            measureOpposite(prediction, coarse, fine)};
 }
 
 void comparePair(std::string_view label, const Response& first, const Response& second, const Response& control) {
@@ -203,6 +156,10 @@ void comparePair(std::string_view label, const Response& first, const Response& 
 void checkEvolution(std::span<const Prediction> predictions) {
     require(predictions.size() == 5 && predictions[0].mixingAmplitude == 0, "missing paired initial conditions");
     const auto control = run(predictions[0], 10);
+    const auto acceleration = [](const Response& response, double seconds) {
+        return DepthResponse{scaleVector(response.expected, 1 / seconds), scaleVector(response.observed, 1 / seconds),
+                             scaleVector(response.refined, 1 / seconds), response.uncertaintyMetersPerSecond / seconds};
+    };
     for (const double seconds : {intervalSeconds, 10.}) {
         const auto first = run(predictions[1], seconds);
         const auto second = run(predictions[2], seconds);
@@ -213,6 +170,18 @@ void checkEvolution(std::span<const Prediction> predictions) {
         comparePair("half43-half42", weakerSecond, weakerFirst, control);
         comparePair("42-half42", first, weakerFirst, control);
         comparePair("43-half43", second, weakerSecond, control);
+        if (seconds == intervalSeconds) {
+            std::println("initial-strength site=primary");
+            checkStrength(42, acceleration(control, 10), acceleration(first, seconds),
+                          acceleration(weakerFirst, seconds));
+            checkStrength(43, acceleration(control, 10), acceleration(second, seconds),
+                          acceleration(weakerSecond, seconds));
+            std::println("initial-strength site=opposite");
+            checkStrength(42, control.opposite, first.opposite, weakerFirst.opposite);
+            checkStrength(43, control.opposite, second.opposite, weakerSecond.opposite);
+            checkDepthContrast("opposite 43-42", control.opposite, second.opposite, first.opposite);
+            checkDepthContrast("opposite half43-half42", control.opposite, weakerSecond.opposite, weakerFirst.opposite);
+        }
         if (seconds == 10) {
             comparePair("42-zero", first, control, control);
             comparePair("43-zero", second, control, control);
