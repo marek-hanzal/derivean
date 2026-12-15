@@ -1,6 +1,7 @@
 #pragma once
 
 #include "surface-relief/schema/SurfaceVoxelColumn.hpp"
+#include "tectonic-relief/schema/PlanetaryTectonicRelief.hpp"
 #include "voronoi-sphere/schema/VoronoiSphereGrid.hpp"
 
 #include <cstdint>
@@ -13,6 +14,7 @@ namespace derivean::engine::surfaceExplorer {
 // Authoritative Voronoi-sphere surface relief, temperature, and strictly matte diffuse albedo.
 struct PlanetarySurfaceRelief {
     std::shared_ptr<const world::voronoiSphere::VoronoiSphereGrid> grid;
+    std::shared_ptr<const tectonicRelief::PlanetaryTectonicRelief> tectonicDetail;
     double referenceRadiusMeters = 0.0;
     std::vector<double> cellElevationsMeters;
     std::vector<SurfaceVoxelColumn> cellColumns;

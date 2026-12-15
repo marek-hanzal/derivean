@@ -5,9 +5,12 @@
 #include "surface-relief/fn/SampleLocalSurfaceFlow.hpp"
 #include "surface-relief/schema/SurfaceMaterialSample.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
+#include "tectonic-relief/fn/EvaluateTectonicReliefDetail.hpp"
 #include "voronoi-sphere/location/fn/LocateDelaunayCell.hpp"
 
+#include <algorithm>
 #include <cstdint>
+#include <glm/common.hpp>
 #include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
 #include <limits>
@@ -69,32 +72,62 @@ inline constexpr std::uint32_t invalidDelaunayTriangleHint = std::numeric_limits
     const double secondWeight = location.barycentricWeights[1];
     const double thirdWeight = location.barycentricWeights[2];
 
-    const double elevationMeters = firstWeight * relief.cellElevationsMeters[firstVertexIndex] +
-                                   secondWeight * relief.cellElevationsMeters[secondVertexIndex] +
-                                   thirdWeight * relief.cellElevationsMeters[thirdVertexIndex];
+    const double baseElevationMeters = firstWeight * relief.cellElevationsMeters[firstVertexIndex] +
+                                       secondWeight * relief.cellElevationsMeters[secondVertexIndex] +
+                                       thirdWeight * relief.cellElevationsMeters[thirdVertexIndex];
+    double elevationMeters = baseElevationMeters;
+    float surfaceTemperatureKelvin = 0.0f;
+    if (!relief.cellSurfaceTemperaturesKelvin.empty()) {
+        surfaceTemperatureKelvin = static_cast<float>(
+            firstWeight * static_cast<double>(relief.cellSurfaceTemperaturesKelvin[firstVertexIndex]) +
+            secondWeight * static_cast<double>(relief.cellSurfaceTemperaturesKelvin[secondVertexIndex]) +
+            thirdWeight * static_cast<double>(relief.cellSurfaceTemperaturesKelvin[thirdVertexIndex]));
+    }
+    glm::vec3 matteAlbedoRgb = defaultMatteSurfaceAlbedoRgb;
+    if (!relief.cellMatteAlbedoRgb.empty()) {
+        matteAlbedoRgb = static_cast<float>(firstWeight) * relief.cellMatteAlbedoRgb[firstVertexIndex] +
+                         static_cast<float>(secondWeight) * relief.cellMatteAlbedoRgb[secondVertexIndex] +
+                         static_cast<float>(thirdWeight) * relief.cellMatteAlbedoRgb[thirdVertexIndex];
+    }
+
+    tectonicRelief::TectonicReliefSample tectonicSample{};
+    if (relief.tectonicDetail && relief.tectonicDetail->hasActiveRelief) {
+        tectonicSample = tectonicRelief::evaluateTectonicReliefDetail(
+            *relief.tectonicDetail, surfaceDirection, location.vertexCellIndices, location.barycentricWeights);
+        elevationMeters += tectonicSample.elevationOffsetMeters;
+        if (tectonicSample.temperatureOffsetKelvin > 0.0f || tectonicSample.minimumCalderaTemperatureKelvin > 0.0f) {
+            surfaceTemperatureKelvin = std::max(surfaceTemperatureKelvin + tectonicSample.temperatureOffsetKelvin,
+                                                tectonicSample.minimumCalderaTemperatureKelvin);
+        }
+        matteAlbedoRgb =
+            glm::clamp(matteAlbedoRgb * tectonicSample.matteAlbedoScale, glm::vec3{0.025f}, glm::vec3{0.35f});
+    }
+
     if (continuousElevationOut != nullptr) {
         *continuousElevationOut = elevationMeters;
     }
     sample.column = makeSurfaceVoxelColumn(elevationMeters);
+    sample.surfaceTemperatureKelvin = surfaceTemperatureKelvin;
+    sample.matteAlbedoRgb = matteAlbedoRgb;
 
-    if (relief.hasSurfaceGaps) {
+    if (tectonicSample.hasOverhang) {
+        const std::int32_t floorLayer =
+            makeSurfaceVoxelColumn(baseElevationMeters + tectonicSample.overhangFloorOffsetMeters).topLayer;
+        const std::int32_t ceilingLayer =
+            makeSurfaceVoxelColumn(baseElevationMeters + tectonicSample.overhangCeilingOffsetMeters).topLayer;
+        constexpr std::int32_t minimumOverhangRoofLayers = 16;
+        constexpr std::int32_t minimumOverhangGapLayers = 4;
+        if (ceilingLayer >= floorLayer + minimumOverhangGapLayers &&
+            ceilingLayer + minimumOverhangRoofLayers <= sample.column.topLayer) {
+            sample.column.floorLayer = floorLayer;
+            sample.column.ceilingLayer = ceilingLayer;
+        }
+    } else if (relief.hasSurfaceGaps) {
         const auto& nearestColumn = relief.cellColumns[location.nearestCellIndex];
         if (hasSurfaceGap(nearestColumn) && nearestColumn.ceilingLayer < sample.column.topLayer) {
             sample.column.floorLayer = nearestColumn.floorLayer;
             sample.column.ceilingLayer = nearestColumn.ceilingLayer;
         }
-    }
-
-    if (!relief.cellSurfaceTemperaturesKelvin.empty()) {
-        sample.surfaceTemperatureKelvin = static_cast<float>(
-            firstWeight * static_cast<double>(relief.cellSurfaceTemperaturesKelvin[firstVertexIndex]) +
-            secondWeight * static_cast<double>(relief.cellSurfaceTemperaturesKelvin[secondVertexIndex]) +
-            thirdWeight * static_cast<double>(relief.cellSurfaceTemperaturesKelvin[thirdVertexIndex]));
-    }
-    if (!relief.cellMatteAlbedoRgb.empty()) {
-        sample.matteAlbedoRgb = static_cast<float>(firstWeight) * relief.cellMatteAlbedoRgb[firstVertexIndex] +
-                                static_cast<float>(secondWeight) * relief.cellMatteAlbedoRgb[secondVertexIndex] +
-                                static_cast<float>(thirdWeight) * relief.cellMatteAlbedoRgb[thirdVertexIndex];
     }
     return sample;
 }

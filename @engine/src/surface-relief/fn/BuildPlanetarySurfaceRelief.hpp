@@ -78,17 +78,37 @@ inline void refreshPlanetarySurfaceReliefBounds(PlanetarySurfaceRelief& relief) 
             return value == firstAlbedo;
         });
     }
+
+    if (relief.tectonicDetail && relief.tectonicDetail->hasActiveRelief) {
+        const auto minimumInt32 = static_cast<std::int64_t>(std::numeric_limits<std::int32_t>::min());
+        const auto maximumInt32 = static_cast<std::int64_t>(std::numeric_limits<std::int32_t>::max());
+        const auto upliftLayers = static_cast<std::int64_t>(
+            std::max(0, makeSurfaceVoxelColumn(relief.tectonicDetail->maximumUpliftMeters).topLayer));
+        const auto depressionLayers = static_cast<std::int64_t>(
+            std::max(0, makeSurfaceVoxelColumn(relief.tectonicDetail->maximumDepressionMeters).topLayer));
+        relief.minimumTopLayer = static_cast<std::int32_t>(std::clamp(
+            static_cast<std::int64_t>(relief.minimumTopLayer) - depressionLayers, minimumInt32, maximumInt32));
+        relief.maximumTopLayer = static_cast<std::int32_t>(
+            std::clamp(static_cast<std::int64_t>(relief.maximumTopLayer) + upliftLayers, minimumInt32, maximumInt32));
+        relief.isUniformElevation = false;
+        relief.isUniformAlbedo = false;
+        if (relief.tectonicDetail->hasActiveVolcanoes) {
+            relief.isUniformTemperature = false;
+        }
+    }
 }
 
 [[nodiscard]] inline PlanetarySurfaceRelief buildPlanetarySurfaceRelief(
     std::shared_ptr<const world::voronoiSphere::VoronoiSphereGrid> grid, double referenceRadiusMeters = 0.0,
     std::span<const double> cellElevationsMeters = {}, std::span<const double> cellSurfaceTemperaturesKelvin = {},
-    std::span<const glm::vec3> cellMatteAlbedoRgb = {}, bool interpolateDelaunay = true) {
+    std::span<const glm::vec3> cellMatteAlbedoRgb = {}, bool interpolateDelaunay = true,
+    std::shared_ptr<const tectonicRelief::PlanetaryTectonicRelief> tectonicDetail = nullptr) {
     PlanetarySurfaceRelief relief{};
     if (grid == nullptr || grid->totalCellCount == 0U) {
         return relief;
     }
     relief.grid = std::move(grid);
+    relief.tectonicDetail = std::move(tectonicDetail);
     relief.referenceRadiusMeters =
         referenceRadiusMeters > 0.0 ? referenceRadiusMeters : relief.grid->planetRadiusMeters;
     relief.interpolateDelaunay = interpolateDelaunay;
