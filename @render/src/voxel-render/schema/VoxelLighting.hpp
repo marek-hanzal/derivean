@@ -10,5 +10,6 @@ struct VoxelLighting {
     bool occluded = false;
     double reflectionExposure = 1;
     bool emissionOnly = false;
+    bool shadowResolvedLocally = false;
 };
 } // namespace derivean::render
