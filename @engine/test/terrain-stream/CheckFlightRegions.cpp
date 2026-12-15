@@ -1,6 +1,7 @@
 #include "terrain-stream/CheckFlightRegions.hpp"
 #include "planet-run/RunExpectations.hpp"
 #include "terrain-detail/TerrainControls.hpp"
+#include "terrain-stream/WorkerGate.hpp"
 #include "voxel-collision/service/AcquireJoltLibrary.hpp"
 #include "voxel-collision/service/CollisionSnapshot.hpp"
 #include "voxel-control/StreamChecks.hpp"
@@ -8,7 +9,6 @@
 #include "voxel-stream/fn/PlanFlightRegions.hpp"
 #include "voxel-stream/fn/RegionCoordinates.hpp"
 #include <atomic>
-#include <future>
 #include <limits>
 #if defined(__APPLE__)
 #include <pthread/qos.h>
@@ -78,9 +78,7 @@ void checkEviction(const Source& source) {
 }
 
 void checkSpeculation(const Source& source) {
-    std::promise<void> blocked;
-    std::promise<void> release;
-    auto ready = release.get_future();
+    WorkerGate gate;
     std::atomic<bool> cancelled = false;
 #if defined(__APPLE__)
     std::atomic<unsigned> prefetchPriority = 0, visiblePriority = 0, collisionPriority = 0;
@@ -102,8 +100,7 @@ void checkSpeculation(const Source& source) {
             }
 #endif
             if (box == delayed && !cancelled.load()) {
-                blocked.set_value();
-                ready.wait_for(10s);
+                gate.hold();
                 cancelled.store(stop.stop_requested());
             }
             return result;
@@ -115,8 +112,9 @@ void checkSpeculation(const Source& source) {
 #endif
             return voxelCollision::CollisionSnapshot::build(library, regions, origin);
         });
+    auto release = gate.releaseOnExit();
     accept(stream.request(source, 1, visible, ahead));
-    require(blocked.get_future().wait_for(10s) == std::future_status::ready, "worker did not prefetch after collision");
+    require(gate.started.wait_for(10s) == std::future_status::ready, "worker did not prefetch after collision");
     const auto complete = stream.read();
     require(complete && complete->collision && complete->regions.size() == visible.size() &&
                 complete->collision->castRay({2.25, 1, 1}, {2.5, 1, 1}).status ==

@@ -7,6 +7,7 @@
 #include "terrain-detail/TerrainControls.hpp"
 #include "terrain-stream/CheckFlightLight.hpp"
 #include "terrain-stream/StreamControls.hpp"
+#include "terrain-stream/WorkerGate.hpp"
 #include <atomic>
 #include <chrono>
 #include <format>
@@ -37,9 +38,7 @@ void checkReturn(StepChange change) {
     const auto destination = change == StepChange::departure ? controlSnapshot(2) : initialSnapshot;
     const auto returned = change == StepChange::returnToOrigin ? controlSnapshot(2) : destination;
     auto snapshot = initialSnapshot;
-    std::promise<void> blocked, release;
-    auto started = blocked.get_future();
-    auto released = release.get_future();
+    engine::test::WorkerGate gate;
     std::atomic<bool> hold = false;
     bool heldExterior = false;
     LocalTerrainControl terrain([&](const auto&... arguments) {
@@ -47,11 +46,11 @@ void checkReturn(StepChange change) {
         if (hold.exchange(false)) {
             heldExterior = prepared && !(*prepared)->native && !(*prepared)->regions.empty() &&
                            (*prepared)->revision == engine::planetRun::describeRevision(*destination);
-            blocked.set_value();
-            released.wait_for(10s);
+            gate.hold();
         }
         return prepared;
     });
+    auto release = gate.releaseOnExit();
     terrain.enter({{0, 1, 6371001}, {0, 0, 1}, {}}, original, true).value();
     engine::camera::FlightState camera{{0, 0, 6371001}, {1, 0, 0}, {0, 0, 1}, 0, 1024};
     const auto update = [&](SDL_Rect viewport) {
@@ -77,7 +76,7 @@ void checkReturn(StepChange change) {
     require(camera.eyeMeters.coordinateZ == 6371065, "unexpected flight destination");
     engine::test::waitUntil("delayed destination", [&] {
         update(original);
-        return started.wait_for(0s) == std::future_status::ready;
+        return gate.started.wait_for(0s) == std::future_status::ready;
     });
     camera = checked(engine::camera::moveFlight(camera, {}, {.outward = -1, .elapsedSeconds = 0.0625}));
     update(original);
