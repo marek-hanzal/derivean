@@ -8,7 +8,7 @@ class GraphicsDevice;
 
 namespace derivean::render {
 enum class DepthOrder { nearAtZero, nearAtOne };
-enum class OpaqueOutput { colorAndDepth, colorWithOwner, depthOnly };
+enum class OpaqueOutput { colorAndDepth, colorWithOwner, depthOnly, linearCoverage, colorOnly };
 
 [[nodiscard]] SDL_GPUGraphicsPipeline* createOpaquePipeline(const device::GraphicsDevice& graphics,
                                                             const device::ShaderLoadSpecification& vertexShader,

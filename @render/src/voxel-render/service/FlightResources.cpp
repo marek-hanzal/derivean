@@ -1,6 +1,7 @@
 #include "voxel-render/service/FlightResources.hpp"
 #include "device/fn/UploadDeviceResources.hpp"
 #include "voxel-render/fn/ClipFlightRegion.hpp"
+#include "voxel-render/fn/FlightCoverageAtlas.hpp"
 #include "voxel-render/fn/VoxelFaceStorage.hpp"
 #include "voxel-render/schema/FlightTerrain.hpp"
 #include "voxel-render/service/VoxelBuffers.hpp"
@@ -58,9 +59,10 @@ void FlightResources::clear() noexcept {
     comparison.reset();
     strictComparison.reset();
     lastTransfer = {};
+    atlas = {};
 }
 
-bool FlightResources::update(SDL_GPUDevice* device, const FlightTerrain& terrain,
+bool FlightResources::update(SDL_GPUDevice* device, SDL_GPUTextureFormat format, const FlightTerrain& terrain,
                              const engine::camera::FlightView& view, unsigned width, unsigned height) {
     FlightTransfer transfer{};
     NativeBuffers nextNative;
@@ -177,6 +179,10 @@ bool FlightResources::update(SDL_GPUDevice* device, const FlightTerrain& terrain
         interfaceTexture.reset();
         depth.reset();
         boundary.reset();
+    }
+    if (!prepareFlightCoverageAtlas(atlas, device, format, view, terrain, transfer,
+                                    budgetBytes - transfer.residentBytes)) {
+        return false;
     }
     transfer.releasedRegions = buffers.size() - transfer.reusedRegions;
     if (!sameView) {
