@@ -132,7 +132,7 @@ void checkSource(Scene scene) {
     }
 }
 
-void checkEarlyWall(bool foreground) {
+void checkEarlyWall(double slope, bool foreground) {
     ControlPoints points;
     if (foreground) {
         addBox(points, {0.0078125, 2.03125, 6370999}, {1, 2.046875, 6371002});
@@ -140,9 +140,9 @@ void checkEarlyWall(bool foreground) {
     addBox(points, {-1, 2.0546875, 6370999}, {1, 3, 6371002});
     const auto snapshot = snapshotFor(std::move(points), 1,
                                       foreground ? FlightMeasurements::geometryOnly : FlightMeasurements::withGravity);
-    const double scale = std::sqrt(26.);
+    const double scale = std::hypot(1., slope);
     const engine::camera::FlightState pose{
-        {-0.640625, 1.875, 6371001.0625}, {1 / scale, -5 / scale, 0}, {0, 0, 1}, 0, 1024};
+        {-0.015625 - slope * 0.125, 1.875, 6371001.0625}, {1 / scale, -slope / scale, 0}, {0, 0, 1}, 0, 1024};
     LocalTerrainControl terrain;
     constexpr SDL_Rect screen{0, 0, 1089, 725};
     terrain.enter({{0, 1, 6371001}, {0, 0, 1}, {}}, screen, true).value();
@@ -161,15 +161,16 @@ void checkEarlyWall(bool foreground) {
     if (foreground) {
         compare(crossings[1].distanceMeters, native + 0.046875 * scale, "first exit (m)", 1e-10);
         constexpr auto diagonal = std::numbers::sqrt3 * engine::voxelGrid::VoxelEdgeMeters;
-        require(crossings[0].distanceMeters < native + diagonal && native + diagonal < crossings[1].distanceMeters,
-                "expected the voxel diagonal to fall inside the first physical sheet");
+        require((crossings[0].distanceMeters < native + diagonal) == (slope < 7) &&
+                    (native + diagonal < crossings[1].distanceMeters) == (slope > 4),
+                "expected to probe both sides of the voxel diagonal");
     }
     const auto data = readScreen(*frame, 0.5, 0.5);
     const auto picked = terrain.pick(frame, ray);
     const auto presented = submit(terrain, snapshot, screen, pose);
-    std::printf("early wall foreground %d native %.9g m, first %.9g m, next %.9g m, selected %d MCP %d\n", foreground,
-                native, crossings[0].distanceMeters, crossings[1].distanceMeters, result.selection.contact.has_value(),
-                data.at("selection").at("status") == "hit");
+    std::printf("early wall slope %.0f foreground %d native %.9g m, first %.9g m, next %.9g m, selected %d MCP %d\n",
+                slope, foreground, native, crossings[0].distanceMeters, crossings[1].distanceMeters,
+                result.selection.contact.has_value(), data.at("selection").at("status") == "hit");
     std::fflush(stdout);
     require(result.selection.contact.has_value() == !foreground &&
                 (data.at("selection").at("status") == "hit") == !foreground && data.contains("voxel") == !foreground &&
@@ -229,8 +230,10 @@ void checkNextWall() {
 
 void checkFlightSource() {
     checkNextWall();
-    checkEarlyWall(false);
-    checkEarlyWall(true);
+    for (double slope : {4., 5., 6., 7.}) {
+        checkEarlyWall(slope, false);
+        checkEarlyWall(slope, true);
+    }
     for (const auto scene : {Scene::rearWall, Scene::frontWall, Scene::opening, Scene::mixed, Scene::transferred}) {
         checkSource(scene);
     }
