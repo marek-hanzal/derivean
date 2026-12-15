@@ -1,6 +1,5 @@
 #include "flight-terrain/FlightImages.hpp"
 #include "flight-terrain/FlightWalls.hpp"
-#include "voxel-render/fn/VoxelFaceStorage.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include <cmath>
 
@@ -44,8 +43,6 @@ void checkPage(GraphicsDevice& graphics, bool oblique) {
     std::vector<std::size_t> indices(coverage.regions.size());
     std::iota(indices.begin(), indices.end(), 0);
     const auto terrain = checked(render::prepareFlightTerrain(coverage, indices, &frame, nullptr, std::array{tile}));
-    require(terrain->pages.size() == 1 && !terrain->pages.front().appearance->pageFaces.empty(),
-            "expected a compact front page");
     const render::VoxelLighting emission{0, {0, -1, 0}, 10000};
     const auto standalone = [&](const auto& reference) {
         const auto native = checked(render::prepareFlightTerrain(coverage, {}, &reference));
@@ -59,14 +56,7 @@ void checkPage(GraphicsDevice& graphics, bool oblique) {
     const auto behind = readNativeDistance(graphics, view, 256, 160);
     const auto packed = renderImage(graphics, view, *terrain, emission);
     const auto visible = readNativeDistance(graphics, view, 256, 160);
-    auto expanded = *terrain;
-    auto page = std::make_shared<render::VoxelTerrain>(*terrain->pages.front().appearance);
-    for (std::size_t index = 0; index < page->pageFaces.size(); ++index) {
-        page->faces.push_back(render::voxelFaceAt(*page, index));
-    }
-    page->pageFaces.clear();
-    expanded.pages.front().appearance = std::move(page);
-    const auto full = renderImage(graphics, view, expanded, emission);
+    const auto full = renderImage(graphics, view, unpackPage(*terrain), emission);
     const auto distance = readNativeDistance(graphics, view, 256, 160);
     if (oblique) {
         requireNear(raw.contact->distanceMeters, (9 * std::sqrt(17.) - 1) / 64., 1e-6, "rear Jolt distance (m)");

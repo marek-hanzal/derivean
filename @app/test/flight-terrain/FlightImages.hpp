@@ -5,6 +5,8 @@
 #include "voxel-render/fn/FlightPass.hpp"
 
 namespace derivean::application::test::flightTerrain {
+render::FlightTerrain unpackPage(const render::FlightTerrain& packed);
+
 inline render::FlightTile surfaceTile(const Coverage& coverage, engine::voxelGrid::VoxelIndex lower = {}) {
     return std::make_shared<const engine::terrainDetail::SurfaceTile>(
         checked(engine::terrainDetail::buildSurfaceTile(coverage, lower)));
