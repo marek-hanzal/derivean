@@ -69,17 +69,26 @@ f ← f + Δf
 ```
 
 Evaluate at the extreme sites. Affine interpolation covers their convex
-hull. A nonzero normal velocity leaves this solve to free opening or the
-impact law. A tangential velocity is unconstrained. When the contact
-polygon slides, check the original material sites as well as the midpoint
-polygon. Discard reactions after each trial. The pressure receipt includes
+hull. On an area support the resolution of the initial normal velocity
+is the sum of the two reconstructed velocity bounds weighted by the
+absolute components of the load row. This is the triangle inequality for
+the P1 interpolation of the two traces. A resolved normal velocity leaves
+this solve to free opening or impact. A point or edge requires exact normal rest.
+Tangential velocity is unconstrained. On a sliding polygon, check the
+original material sites as well as the midpoint polygon.
+[Planar sliding](motion-contact-sliding.md) couples the predictor,
+position update and impulse for an isolated pair under compression.
+Discard reactions after each trial. The pressure receipt includes
 the change of the four-corner mean acceleration, integrated with the mass
 and duration. A unilateral reaction at zero normal speed has zero power.
 
 A negative rate always requires correction. An active reaction allows a
 remaining positive rate up to `512 ε f Jz` from the row residual of the
 inertia solve, with binary64 epsilon `ε`. An increasing reaction must
-advance by at least one representable force spacing. Reject a singular row
+advance by at least one representable force spacing. If the stored corner
+accelerations still produce the same inward rate, use one spacing of each
+acceleration component weighted by its absolute load and divide their sum
+by the inverse mass. Reject a stalled inward correction, a singular row
 or failure to settle in 128 sweeps. This budget limits work and supplies
 no relaxation of the nonpenetration test.
 
@@ -104,9 +113,18 @@ The denominators must have the same nonzero sign. A displacement
 negative minimum in magnitude divided by the squared step length to
 correct the acceleration through the same compressive mass response.
 Recompute the chord as the face itself responds. Use at least one
-spacing of the largest projected acceleration contribution for a
-correction below the resolution of that row. The additional compressive
-load is a finite-step approximation. The original force, work and
+spacing of the larger of the following two acceleration scales over both
+elements, with step duration `h` and corner index `i`.
+
+```
+|n · aᵢ|,  2 |n · (vᵢ − v₀)| / h
+```
+
+Here `v₀` is the velocity of corner zero in the same element. The factor
+of two follows from the mean rate `vᵢ + h aᵢ/2`. Changing a stored
+acceleration alone may leave this drift rate unchanged if the surface
+turns. This minimum update only applies to an inward chord. The additional
+compressive load is a finite-step approximation. The original force, work and
 kinetic energy checks still bound its error. The full continuous search
 remains mandatory for intermediate contacts, edge pairs and changes of
 support. A failure rejects the trial without changing any owner.
