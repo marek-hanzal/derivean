@@ -5,11 +5,13 @@
 #include "terrain-selection/fn/Visibility.hpp"
 #include "voxel-stream/fn/RegionCoordinates.hpp"
 #include <algorithm>
+#include <cmath>
 
 namespace derivean::application {
 namespace {
 bool advancesSameView(const LocalTerrainFrame& current, const engine::camera::FlightView& submitted) {
     if (!current.flight || !current.flightTerrain || !current.flightSource ||
+        current.flightSource->view.viewport != submitted.viewport ||
         current.flight->revision.runIdentity != submitted.revision.runIdentity ||
         current.flight->revision.revision <= submitted.revision.revision) {
         return false;
@@ -54,6 +56,18 @@ bool coversMotion(const engine::terrainStream::TerrainFrame& frame, const engine
     return true;
 }
 
+// A radial round trip reconstructs the eye from the unit vector and radius. One binary64
+// neighbour per axis can cross a region edge even though its spacing is at most 2^-22 m
+// over the supported flight range. Only the fallback decision uses this comparison.
+bool returnsToPose(const engine::camera::FlightView& submitted, const engine::camera::FlightView& requested) {
+    const auto& from = submitted.eyeMeters;
+    const auto& to = requested.eyeMeters;
+    return submitted.revision.runIdentity == requested.revision.runIdentity && submitted.forward == requested.forward &&
+           submitted.right == requested.right && std::nextafter(from.coordinateX, to.coordinateX) == to.coordinateX &&
+           std::nextafter(from.coordinateY, to.coordinateY) == to.coordinateY &&
+           std::nextafter(from.coordinateZ, to.coordinateZ) == to.coordinateZ;
+}
+
 // A draw can be skipped after preparing a distant move. When reversing it, the submitted
 // window still owns the original terrain and pick. A round trip off axis may round the
 // eye differently, so also recognize a return from outside to proven coverage.
@@ -63,7 +77,7 @@ bool returnsToImage(const LocalTerrainFrame& image, const engine::camera::Flight
         engine::camera::sameFlightPose(previous, *image.flight)) {
         return false;
     }
-    return engine::camera::sameFlightPose(next, *image.flight) ||
+    return returnsToPose(*image.flight, next) ||
            (coversMotion(*image.flightSource, next) && !coversMotion(*image.flightSource, previous));
 }
 } // namespace
@@ -151,9 +165,12 @@ bool LocalTerrainControl::retainFlightOver(const FlightFrame& candidate) const {
     if (returned && !engine::camera::sameFlightPose(candidate->view, *flight_)) {
         return true;
     }
-    // A move after returning cannot validate an unsubmitted narrower projection either.
-    if (coveredFlight_ &&
-        coveredTangent(candidate->view, flight_->viewport) < coveredTangent(*coveredFlight_, flight_->viewport)) {
+    // The projected detail budget uses pixels, so even a resize with the same aspect can
+    // lose native coverage. Preserve a matching window through later movement and commits.
+    // If neither fits yet, keep the wider safe crop until the requested viewport arrives.
+    if (coveredFlight_ && candidate->view.viewport != flight_->viewport &&
+        (coveredFlight_->viewport == flight_->viewport ||
+         coveredTangent(candidate->view, flight_->viewport) < coveredTangent(*coveredFlight_, flight_->viewport))) {
         return true;
     }
     if (candidate->snapshot != completeSnapshot_) {

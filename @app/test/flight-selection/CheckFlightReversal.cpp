@@ -3,7 +3,9 @@
 #include "FlightSelectionControls.hpp"
 #include "camera/fn/FlightMotion.hpp"
 #include "camera/fn/FlightProjection.hpp"
+#include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include <atomic>
+#include <cmath>
 #include <format>
 
 namespace derivean::application::test {
@@ -81,7 +83,7 @@ void reverseMotion(bool prepared) {
     flightMap::until("the restored native flight did not settle", check);
 }
 
-void exactReversal(bool prepared) {
+void reverseRegion(bool prepared, bool boundary) {
     constexpr SDL_Rect viewport{0, 0, 1088, 724};
     engine::test::terrainChecks::ControlPoints points;
     engine::test::terrainChecks::addBox(points, {-1, 1, 6370999}, {1, 2, 6371002});
@@ -91,31 +93,49 @@ void exactReversal(bool prepared) {
     LocalTerrainControl terrain(std::ref(control));
     const flightMap::ReleaseOnExit guard{control.outward, control.returning};
     terrain.enter({{0, 1, 6371001}, {0, 0, 1}, {}}, viewport, true).value();
-    const engine::camera::FlightState original{{0, 0, 6371001}, {1, 0, 0}, {0, 0, 1}, 0, 1024};
+    const world::Vector3Double eye =
+        boundary ? world::Vector3Double{0, 0.5625, 6371000} : world::Vector3Double{0, 0, 6371001};
+    const auto outward = boundary ? world::normalizeVector(eye) : world::Vector3Double{0, 0, 1};
+    const engine::camera::FlightState original{eye, {1, 0, 0}, outward, 0, 1024};
     const auto initial = submit(terrain, snapshot, viewport, original);
     terrain.pick(initial, engine::camera::cameraRay(*initial->flight, 0.5, 0.5).value()).value();
     const auto selected = submit(terrain, snapshot, viewport, original);
-    auto away = original;
-    away.eyeMeters.coordinateZ += 64;
+    const auto away = engine::camera::moveFlight(original, {}, {.outward = 1, .elapsedSeconds = 0.0625}).value();
+    const auto back = engine::camera::moveFlight(away, {}, {.outward = -1, .elapsedSeconds = 0.0625}).value();
+    if (boundary) {
+        require(
+            back.eyeMeters.coordinateZ == std::nextafter(eye.coordinateZ, 0.),
+            std::format("expected a return one ULP below the region boundary, got Z {}", back.eyeMeters.coordinateZ));
+    } else {
+        require(back.eyeMeters == eye, "axial return should be exact");
+    }
     control.pauseOutward = !prepared;
     flightMap::until("missing unsubmitted ascent", [&] {
         terrain.update(snapshot, viewport, away, selected);
-        return prepared ? terrain.frame()->flight->eyeMeters == away.eyeMeters : control.outward.started();
+        return prepared ? terrain.frame()->phase == LocalTerrainPhase::ready &&
+                              terrain.frame()->flight->eyeMeters == away.eyeMeters
+                        : control.outward.started();
     });
     require(prepared || !control.pending.expired(), "missing held climb appearance");
     control.pauseReturn = true;
     const auto check = [&] {
-        terrain.update(snapshot, viewport, original, selected);
+        terrain.update(snapshot, viewport, back, selected);
         const auto frame = terrain.frame();
         require(frame && frame->flight && frame->error.empty(), "missing return pose");
-        require(frame->flight->eyeMeters == original.eyeMeters && frame->selection &&
-                    frame->selection->voxel == selected->selection->voxel && frame->reading &&
-                    frame->reading->positionMeters == selected->reading->positionMeters,
-                std::format("unsubmitted reversal, prepared {}, eye Z {} instead of {}", prepared,
-                            frame->flight->eyeMeters.coordinateZ, original.eyeMeters.coordinateZ));
-        return frame->phase == LocalTerrainPhase::ready;
+        const auto displayed = frame->flight->eyeMeters;
+        require(displayed == eye || displayed == back.eyeMeters,
+                std::format("unsubmitted reversal, prepared {}, eye Z {} instead of {} or {}", prepared,
+                            displayed.coordinateZ, eye.coordinateZ, back.eyeMeters.coordinateZ));
+        if (displayed == eye) {
+            require(frame->selection && frame->selection->voxel == selected->selection->voxel && frame->reading &&
+                        frame->reading->positionMeters == selected->reading->positionMeters,
+                    "the last submitted position lost its marker");
+        }
+        return frame->phase == LocalTerrainPhase::ready && displayed == back.eyeMeters;
     };
     check();
+    require(terrain.frame()->flight->eyeMeters == eye && terrain.frame()->terrain == selected->terrain,
+            "the first return must use the exact submitted eye and geometry");
     control.outward.release();
     flightMap::until("missing native restoration", [&] {
         return (check() || control.returning.started()) && control.pending.expired();
@@ -128,7 +148,9 @@ void exactReversal(bool prepared) {
 void checkFlightReversal() {
     reverseMotion(true);
     reverseMotion(false);
-    exactReversal(true);
-    exactReversal(false);
+    for (const bool prepared : {true, false}) {
+        reverseRegion(prepared, true);
+        reverseRegion(prepared, false);
+    }
 }
 } // namespace derivean::application::test
