@@ -1,10 +1,12 @@
 #include "planet-motion-event/fn/RefineContactTime.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
+#include "matter-section/fn/ExactPlaneGeometry.hpp"
 #include "motion-contact/fn/ContactLoad.hpp"
 #include "moving-contact/fn/SweptContact.hpp"
 #include "planet-motion-step/fn/PredictMiddle.hpp"
 #include "planet-motion-step/fn/PressureKick.hpp"
 #include "planet-motion/fn/CanShorten.hpp"
+#include "planet-motion/fn/FirstMotionContact.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include <algorithm>
 #include <cmath>
@@ -25,7 +27,7 @@ bool overlapAtEnd(const world::moving::CornerPaths& paths) {
 // The long frozen chord can resolve an early impact more accurately than a rounded short displacement.
 // Use it only as a proposal when the remaining normal gap and moment arm already meet the contact bound.
 // Otherwise bracket on the original trajectories. The actual trial still sweeps all owners.
-bool resolvedEstimate(MotionContact contact, std::span<const CornerVectors> velocities, double seconds,
+bool resolvedEstimate(const MotionContact& contact, std::span<const CornerVectors> velocities, double seconds,
                       world::moving::CornerPaths paths, bool connected) {
     std::array<world::MaterialVolume, 2> initial{}, final{};
     for (std::size_t owner = 0; owner < 2; ++owner) {
@@ -44,9 +46,9 @@ bool resolvedEstimate(MotionContact contact, std::span<const CornerVectors> velo
     if (!hit || !*hit) {
         return false;
     }
-    contact.firstPoint = 0;
-    contact.secondPoint = 1;
-    auto loads = contactLoads(initial, final, contact, (*hit)->positionMeters, **hit);
+    const MotionContact local{(*hit)->timeFraction, 0, 1, world::roundExactPosition((*hit)->positionMeters),
+                              (*hit)->unitNormalFromFirst};
+    auto loads = contactLoads(initial, final, local, (*hit)->positionMeters, **hit);
     return loads && loads->has_value();
 }
 
@@ -113,10 +115,14 @@ std::expected<std::optional<double>, MotionError> impactDuration(const MotionSta
                 if (probe == sweptSeconds) {
                     return std::nullopt;
                 }
+                // The long chord can establish an upper bound many exponents above a missed short
+                // estimate. Grow from the latter before spending the bisection budget on its significand.
+                if (lower > 0 && upper > 2 * lower) {
+                    probe = 2 * lower;
+                    continue;
+                }
                 if (!bracketed) {
-                    // A cut just before impact can be many orders shorter than the full interval.
-                    // Keep the bracket local so subdivision resolves the exponent of the event time.
-                    probe = iteration == 0 ? std::min(upper, 2 * probe) : upper;
+                    probe = upper;
                     continue;
                 }
             }
@@ -133,47 +139,67 @@ std::expected<std::optional<double>, MotionError> impactDuration(const MotionSta
 std::unexpected<MotionError> refineContactTime(const MotionStage& start, std::uint64_t revision,
                                                const MotionContact& contact, double sweptSeconds,
                                                MaterialProvider material, std::stop_token cancellation) {
-    const double original = sweptSeconds * contact.timeFraction;
-    if (!(original > 0)) {
+    if (!(contact.timeFraction > 0)) {
         // The acceleration constraint has already acted. There is no positive interval to bracket.
         return std::unexpected(MotionError{"unresolved initial contact after normal reaction", contact.firstPoint});
     }
+    const auto timeLimit = [&] {
+        return std::unexpected(
+            MotionError{"positive contact estimate has no representable midpoint", contact.firstPoint});
+    };
     const auto request = [&](double seconds) {
-        return std::unexpected(MotionError{"motion reaches a new material contact", contact.firstPoint, 0,
-                                           seconds > 0 && seconds < sweptSeconds ? seconds : sweptSeconds * 0.5});
+        const double cut = seconds > 0 && seconds < sweptSeconds ? seconds : sweptSeconds * 0.5;
+        if (!(0.5 * cut > 0)) {
+            return timeLimit();
+        }
+        return std::unexpected(MotionError{"motion reaches a new material contact", contact.firstPoint, 0, cut});
     };
     const auto count = start.mesh.nodes.size();
     std::vector<CornerVectors> finalVelocities(count);
     std::vector<CornerVectors> averageVelocities(count);
     std::vector<MotionWork> work(count);
-    double seconds = original;
+    // A positive displacement fraction can underflow on the time scale of the probe.
+    // The acceleration estimate only seeds the search. Every trial still requires its own sweep.
+    const double original = sweptSeconds * contact.timeFraction;
+    double seconds = original > 0 ? original : sweptSeconds * std::sqrt(contact.timeFraction);
     double previous = 0;
     double previousResidual = 0;
     for (unsigned iteration = 0; iteration < 12; ++iteration) {
         // The midpoint load depends on the cut. Reusing the longer chord leaves a second, sometimes
         // unrepresentably short interval before impact. Freeze only the new mean velocity for this search.
-        const auto half = predictorVolumes(start, seconds * 0.5, cancellation);
-        if (!half) {
-            if (!canShorten(half.error()) || cancellation.stop_requested()) {
-                return std::unexpected(half.error());
+        const double midpointSeconds = seconds * 0.5;
+        if (!(midpointSeconds > 0)) {
+            return timeLimit();
+        }
+        const auto failure = [&](MotionError error) {
+            if (canShorten(error) && !cancellation.stop_requested() && 0.5 * midpointSeconds > 0) {
+                error.retrySeconds = midpointSeconds;
+            } else {
+                error.retrySeconds.reset();
             }
-            break;
+            return std::unexpected(std::move(error));
+        };
+        auto half = predictorVolumes(start, midpointSeconds, cancellation);
+        if (!half) {
+            return failure(std::move(half.error()));
+        }
+        // Later estimates can extend beyond the original incident time. Never evaluate forces
+        // on a predictor that has already encountered another owner.
+        auto earlier = firstMotionContact(start.matter, *half, start.mesh.components, cancellation);
+        if (!earlier) {
+            return failure(std::move(earlier.error()));
+        }
+        if (*earlier) {
+            return failure(
+                MotionError{"motion predictor reaches an earlier contact", (*earlier)->firstPoint, 0, {}, false, true});
         }
         auto middle = predictMiddle(start, revision, seconds, *half, material, cancellation);
         if (!middle) {
-            // Keep the material owner and physical time of this probe, including on a shorter retry.
-            auto error = std::move(middle.error());
-            if (canShorten(error) && !cancellation.stop_requested()) {
-                error.retrySeconds = 0.5 * seconds;
-            }
-            return std::unexpected(std::move(error));
+            return failure(std::move(middle.error()));
         }
         auto kick = pressureKick(start, *middle, seconds, finalVelocities, averageVelocities, work, cancellation);
         if (!kick) {
-            if (!canShorten(kick.error()) || cancellation.stop_requested()) {
-                return std::unexpected(std::move(kick.error()));
-            }
-            break;
+            return failure(std::move(kick.error()));
         }
         auto result = impactDuration(start, contact, averageVelocities, seconds, sweptSeconds, cancellation);
         if (!result) {
