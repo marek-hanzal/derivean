@@ -1,8 +1,15 @@
 #include "camera/fn/FlightProjection.hpp"
 #include "planet-run/fn/DescribeRevision.hpp"
 #include "planet/service/LocalTerrainControl.hpp"
+#include "voxel-view/fn/FlightSafety.hpp"
 
 namespace derivean::application {
+engine::voxelCollision::CollisionStatus LocalTerrainControl::checkEye(const Snapshot& snapshot,
+                                                                      const engine::camera::FlightState& flight) const {
+    const auto eye = engine::voxelView::moveFlight(flight, *snapshot, {}, completeFlightSource_.get());
+    return eye ? eye->status : engine::voxelCollision::CollisionStatus::invalid;
+}
+
 LocalTerrainControl::Result LocalTerrainControl::changeFlight(const Snapshot& snapshot, SDL_Rect viewport,
                                                               const engine::camera::FlightState& flight) {
     if (viewport.x < 0 || viewport.y < 0 || viewport.w <= 0 || viewport.h <= 0) {

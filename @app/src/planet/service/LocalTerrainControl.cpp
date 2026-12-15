@@ -6,13 +6,14 @@
 #include "planetary-light/fn/Evaluate.hpp"
 #include "sky/constant/ReflectionExposure.hpp"
 #include "voxel-stream/fn/Source.hpp"
-#include "voxel-view/fn/FlightSafety.hpp"
 #include "voxel-view/fn/VoxelView.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include <algorithm>
 #include <utility>
 
 namespace derivean::application {
+using engine::voxelCollision::CollisionStatus;
+
 namespace {
 bool covers(std::span<const engine::voxelStream::RegionCoordinate> sortedCoverage,
             std::span<const engine::voxelStream::RegionCoordinate> requiredRegions) {
@@ -117,10 +118,11 @@ void LocalTerrainControl::request(const Snapshot& snapshot) {
     }
 }
 
-void LocalTerrainControl::update(const Snapshot& snapshot, SDL_Rect viewport,
-                                 const std::optional<engine::camera::FlightState>& flight) {
+std::optional<CollisionStatus> LocalTerrainControl::update(const Snapshot& snapshot, SDL_Rect viewport,
+                                                           const std::optional<engine::camera::FlightState>& flight,
+                                                           bool verifyEye) {
     if (requestedSnapshot_ && snapshot->runIdentity < requestedSnapshot_->runIdentity) {
-        return;
+        return CollisionStatus::invalid;
     }
     std::string projectionError;
     const bool switching = flight.has_value() != flight_.has_value();
@@ -132,8 +134,9 @@ void LocalTerrainControl::update(const Snapshot& snapshot, SDL_Rect viewport,
         if (const auto changed = changeFlight(snapshot, viewport, *flight); !changed) {
             projectionError = changed.error();
         }
-        publish(snapshot, std::move(projectionError));
-        return;
+        const auto clearance = verifyEye ? std::optional{checkEye(snapshot, *flight)} : std::nullopt;
+        publish(snapshot, std::move(projectionError), clearance);
+        return clearance;
     }
     if (switching || !std::cmp_equal(viewport.w, projection_->widthPixels) ||
         !std::cmp_equal(viewport.h, projection_->heightPixels)) {
@@ -157,16 +160,19 @@ void LocalTerrainControl::update(const Snapshot& snapshot, SDL_Rect viewport,
     }
 
     publish(snapshot, std::move(projectionError));
+    return {};
 }
 
-void LocalTerrainControl::publish(const Snapshot& snapshot, std::string projectionError) {
+void LocalTerrainControl::publish(const Snapshot& snapshot, std::string projectionError,
+                                  std::optional<CollisionStatus> clearance) {
     auto flightSource = completeFlightSource_;
-    // Current motion can enter space that the preceding revision still filled. Treat that
-    // image as unavailable while keeping the requested eye, revision and any stream error.
-    if (flight_ && flightSource && completeSnapshot_ != snapshot) {
-        const auto eye = engine::voxelView::moveFlight(engine::camera::flightState(*flight_), *completeSnapshot_, {},
-                                                       flightSource.get());
-        if (eye && eye->status == engine::voxelCollision::CollisionStatus::hit) {
+    // The old surface may still fill newly vacated space. Display-only pages can also
+    // reach the eye before the matching Jolt window arrives, even outside S01 matter.
+    if (flight_ && flightSource) {
+        const bool stale = completeSnapshot_ != snapshot;
+        const auto eye = stale ? checkEye(completeSnapshot_, engine::camera::flightState(*flight_)) : clearance;
+        if ((stale && eye == CollisionStatus::hit) ||
+            (eye == CollisionStatus::unavailable && !completeFlightTerrain_->pages.empty())) {
             flightSource.reset();
         }
     }

@@ -178,9 +178,14 @@ void PlanetControl::updateLocalTerrain(const std::shared_ptr<const engine::plane
         return;
     }
     if (snapshot && localTerrainActive()) {
-        localTerrain_.update(snapshot, viewport(), flight_);
-        if (flight_ && localTerrain_.frame()->requestedRevision != clearedFlightRevision_) {
-            checkFlightRevision(snapshot);
+        using engine::voxelCollision::CollisionStatus;
+        const bool verifyEye = flight_ && clearedFlightRevision_ != snapshot->sample->matter->fields->revision;
+        const auto clearance = localTerrain_.update(snapshot, viewport(), flight_, verifyEye);
+        if (clearance == CollisionStatus::clear) {
+            clearedFlightRevision_ = localTerrain_.frame()->requestedRevision;
+        } else if (clearance == CollisionStatus::hit) {
+            leaveLocalTerrain();
+            flightError_ = "Moving matter reached the camera. Select a new surface to resume flight.";
         }
     } else {
         localTerrain_.finishAppearance();
