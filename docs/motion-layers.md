@@ -83,6 +83,20 @@ For edges of length L = 1 m the free pressure acceleration along Z has two entri
 
 At `3b637b4d` the corner initially at (0, 1, 0) m moved vertically at a mean 0.333333333408 m/s in the first gas trial. Its stored final speed along Z was 1.00000000002 m/s. The three S04 mean speeds were 0.354872, 0.339892 and 0.335067 m/s. At `acfbf862` on macOS arm64 all six mean speeds at this corner were 1 m/s to twelve significant digits. Both bodies passed the balance checks at each duration.
 
+## Drift at asymmetric contacts
+
+Three 1 kg gas pairs isolate the production pressure step. Confirm the predictor has no impact. Evaluate the midpoint and inspect the mean corner velocities that `pressureKick` supplies for the displacement. A later retry can reach the resolution of the pressure work, so this check concerns the resolved trial before acceptance. Use metres, seconds and joules. The upper side takes the positive sign.
+
+| Upper offset in X | Internal energies | Corner velocity | Duration |
+| --- | --- | --- | --- |
+| 0 | 1, 2 | (±2, −z, y) | 2⁻¹⁹ s |
+| 0.2 | 1, 1 | (±2 + z, −z, y − x) | 2⁻¹⁹ s |
+| 0.2 | 1, 1 | (±2, ±1, y) | 2⁻²¹ s |
+
+Use global coordinates. Each normal velocity is the same affine function at a common point on both faces. None calls for an instantaneous impact. Compare **all three components** of every mean corner velocity to the initial field.
+
+Use the larger gas pressure in the acceleration scale A above. The squared mass norm of the free pressure acceleration now includes all three components, at most `3 m A²/5`. For normal velocity w and relative tangential velocity u, differentiating the gap twice at the same in-plane point adds `−2 u · ∇w`, at most 8 m/s² in magnitude. A uniform vertical correction of at most 4 m/s² per side gives a feasible reference, orthogonal in the mass metric to each owner's zero-mean free acceleration. Projection onto the admissible accelerations cannot increase the distance to this reference. The inverse mass bound then gives `4 + 4 √(3 A²/5 + 32)` in SI units, below 4 A for these cases. Allow 6 A for finite-step changes and gravity, giving `3 A h + 512 ε × 8 m/s` for the mean velocity. This bound applies only to the initial short pressure step. It does not impose a common face orientation or an exact endpoint position.
+
 ## Measuring a deformed gap
 
 The layer surfaces can tilt or bend. Their height ranges can overlap at different horizontal coordinates while the actual gap is positive. [The independent distance check](../@simulation/test/motion-reference-layers/LayerClearance.cpp) brackets the distance for all 36 cross-layer tetrahedron pairs. The minimum of the lower bounds and the minimum of the upper bounds enclose the gap. It also checks that the two mass centres stay on their original sides.
