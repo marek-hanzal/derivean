@@ -11,9 +11,9 @@ struct PlanetModel {
     using Result = std::expected<std::shared_ptr<const Snapshot>, std::string>;
 
     static Result initialize(Configuration configuration, std::uint64_t runIdentity, std::stop_token cancellation,
-                             WorkQueue& queue);
-    static Result advance(const Snapshot& base, const simulation::time::PreparedSample& prepared, WorkQueue& queue,
-                          std::stop_token cancellation = {});
+                             core::WorkQueue& queue);
+    static Result advance(const Snapshot& base, const simulation::time::PreparedSample& prepared,
+                          core::WorkQueue& queue, std::stop_token cancellation = {});
 };
 
 } // namespace derivean::engine::planetRun

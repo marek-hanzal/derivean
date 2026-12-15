@@ -1,5 +1,5 @@
 #pragma once
-#include "world-vector/schema/Vector3Double.hpp"
+#include "vector/schema/Vector3Double.hpp"
 #include <array>
 #include <cstdint>
 
@@ -9,7 +9,7 @@ inline constexpr std::uint32_t emptyBarnesHutChild = ~std::uint32_t{0};
 // Deterministic monopole octree node over equivalent-sphere sources.
 // boundingRadiusMeters encloses all descendant centroids around centerOfMassMeters.
 struct BarnesHutNode {
-    world::Vector3Double centerOfMassMeters{};
+    core::Vector3Double centerOfMassMeters{};
     double massKilograms{};
     double boundingRadiusMeters{};
     double maximumSofteningRadiusMeters{};

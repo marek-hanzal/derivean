@@ -400,7 +400,7 @@ std::expected<InitializedPlanet, std::string> initializePlanet(const PlanetIniti
             fields.innerRadiusMeters[cellIndex] = innerRadius;
             fields.outerRadiusMeters[cellIndex] = outerRadius;
             fields.volumeCubicMeters[cellIndex] = exactVolume;
-            fields.centroidMeters[cellIndex] = world::scaleVector(direction, centroidRadius);
+            fields.centroidMeters[cellIndex] = core::scaleVector(direction, centroidRadius);
             fields.internalEnergyJoules[cellIndex] = state->internalEnergyJoules;
             fields.componentOffsets[cellIndex] = static_cast<std::size_t>(cellIndex) * 2U;
             fields.components[static_cast<std::size_t>(cellIndex) * 2U] = mixture[0];

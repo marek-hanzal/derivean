@@ -1,6 +1,6 @@
 #pragma once
 
-#include "world-vector/schema/Vector3Double.hpp"
+#include "vector/schema/Vector3Double.hpp"
 
 #include <array>
 #include <cmath>
@@ -25,7 +25,7 @@ namespace detail {
 }
 
 struct SphericalHarmonicWave {
-    world::Vector3Double waveVector{};
+    core::Vector3Double waveVector{};
     double phaseRadians = 0.0;
     double amplitude = 0.0;
 };
@@ -41,7 +41,7 @@ struct SeededSphericalField {
         constexpr std::array<double, 4> octaveAmplitudes{0.48, 0.28, 0.16, 0.08};
         for (std::size_t index = 0U; index < waveCount; ++index) {
             const std::size_t octave = index / 6U;
-            world::Vector3Double direction{nextUnitSigned(state), nextUnitSigned(state), nextUnitSigned(state)};
+            core::Vector3Double direction{nextUnitSigned(state), nextUnitSigned(state), nextUnitSigned(state)};
             const double length = std::sqrt(direction.coordinateX * direction.coordinateX +
                                             direction.coordinateY * direction.coordinateY +
                                             direction.coordinateZ * direction.coordinateZ);
@@ -56,7 +56,7 @@ struct SeededSphericalField {
         return field;
     }
 
-    [[nodiscard]] double evaluate(const world::Vector3Double& unitDirection) const noexcept {
+    [[nodiscard]] double evaluate(const core::Vector3Double& unitDirection) const noexcept {
         double value = 0.0;
         for (const auto& wave : waves) {
             const double argument = unitDirection.coordinateX * wave.waveVector.coordinateX +

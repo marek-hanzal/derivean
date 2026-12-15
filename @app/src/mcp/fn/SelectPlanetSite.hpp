@@ -9,8 +9,8 @@
 
 namespace derivean::application::detail {
 
-[[nodiscard]] inline std::expected<world::Vector3Double, std::string> parseVector3(const nlohmann::json& array) {
-    return world::Vector3Double{array.at(0).get<double>(), array.at(1).get<double>(), array.at(2).get<double>()};
+[[nodiscard]] inline std::expected<core::Vector3Double, std::string> parseVector3(const nlohmann::json& array) {
+    return core::Vector3Double{array.at(0).get<double>(), array.at(1).get<double>(), array.at(2).get<double>()};
 }
 
 [[nodiscard]] inline std::expected<engine::planetView::Selection, std::string> selectSite(

@@ -85,7 +85,8 @@ struct ExactSeconds {
 
     // Preserves full sub-second precision even at 4.568 Gyr by splitting integer seconds on an exact binary boundary.
     [[nodiscard]] constexpr SimulationClock toSimulationClock() const noexcept {
-        const std::int64_t maskedHigh = wholeSeconds & ~std::int64_t{0xFFFFFFFFLL};
+        const auto unsignedSeconds = static_cast<std::uint64_t>(wholeSeconds);
+        const auto maskedHigh = static_cast<std::int64_t>(unsignedSeconds & ~std::uint64_t{0xFFFFFFFFULL});
         const double epochPart = static_cast<double>(maskedHigh);
         const double localPart = static_cast<double>(wholeSeconds - maskedHigh) +
                                  static_cast<double>(fractionalNumerator) / static_cast<double>(fractionalDenominator);

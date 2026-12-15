@@ -1,6 +1,6 @@
 #include "sphere-bvh/fn/BuildSphereBvh.hpp"
 
-#include "world-vector/fn/Vector3DoubleOperations.hpp"
+#include "vector/fn/Vector3DoubleOperations.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -11,12 +11,12 @@ namespace derivean::world::sphereBvh {
 namespace {
 
 struct BoundingSphere {
-    Vector3Double centerMeters{};
+    core::Vector3Double centerMeters{};
     double radiusMeters = 0.0;
 };
 
 [[nodiscard]] BoundingSphere mergeBoundingSpheres(const BoundingSphere& first, const BoundingSphere& second) noexcept {
-    const Vector3Double delta = subtractVectors(second.centerMeters, first.centerMeters);
+    const core::Vector3Double delta = subtractVectors(second.centerMeters, first.centerMeters);
     const double distance = computeVectorLength(delta);
     if (distance + second.radiusMeters <= first.radiusMeters) {
         return first;
@@ -35,11 +35,11 @@ struct BoundingSphere {
 [[nodiscard]] BoundingSphere computeColumnSurfaceSphere(const voronoiSphere::VoronoiSphereGrid& grid,
                                                         std::uint32_t columnIndex,
                                                         double surfaceRadiusMeters) noexcept {
-    const Vector3Double centerMeters = scaleVector(grid.cellDirections[columnIndex], surfaceRadiusMeters);
+    const core::Vector3Double centerMeters = scaleVector(grid.cellDirections[columnIndex], surfaceRadiusMeters);
     const std::uint8_t cornerCount = grid.cellPolygonVertexCounts[columnIndex];
     double maximumSquaredDistance = 0.0;
     for (std::uint8_t cornerIndex = 0; cornerIndex < cornerCount; ++cornerIndex) {
-        const Vector3Double cornerPosition =
+        const core::Vector3Double cornerPosition =
             scaleVector(grid.cellPolygonCornerDirections[columnIndex][cornerIndex], surfaceRadiusMeters);
         const double squaredDistance = computeVectorLengthSquared(subtractVectors(cornerPosition, centerMeters));
         maximumSquaredDistance = std::max(maximumSquaredDistance, squaredDistance);

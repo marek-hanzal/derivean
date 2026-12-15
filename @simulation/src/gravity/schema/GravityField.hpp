@@ -1,7 +1,7 @@
 #pragma once
 #include "gravity/schema/BarnesHutTree.hpp"
 #include "matter/schema/MaterialFields.hpp"
-#include "world-vector/schema/Vector3Double.hpp"
+#include "vector/schema/Vector3Double.hpp"
 #include <expected>
 #include <memory>
 #include <string>
@@ -16,7 +16,7 @@ using GravityView = std::shared_ptr<const GravityField>;
 struct GravityField {
     const std::shared_ptr<const world::MaterialFields> fields;
     const std::vector<double> massesKilograms;
-    const std::vector<world::Vector3Double> centroidsMeters;
+    const std::vector<core::Vector3Double> centroidsMeters;
     const std::vector<double> equivalentRadiiMeters;
     const BarnesHutTree tree;
 
@@ -25,7 +25,7 @@ struct GravityField {
     friend std::expected<GravityView, std::string> assembleGravityField(std::shared_ptr<const world::MaterialFields>);
 
     GravityField(std::shared_ptr<const world::MaterialFields> source, std::vector<double> masses,
-                 std::vector<world::Vector3Double> centroids, std::vector<double> equivalentRadii,
+                 std::vector<core::Vector3Double> centroids, std::vector<double> equivalentRadii,
                  BarnesHutTree accelerationTree)
         : fields(std::move(source)), massesKilograms(std::move(masses)), centroidsMeters(std::move(centroids)),
           equivalentRadiiMeters(std::move(equivalentRadii)), tree(std::move(accelerationTree)) {

@@ -35,15 +35,16 @@ namespace derivean::world {
 [[nodiscard]] std::expected<MatterView, std::string> makeMatterView(MaterialFields fields);
 
 // O(log N) point query using 20-root 4-ary Delaunay hierarchy + radial binary search.
-[[nodiscard]] PointQueryResult queryPoint(const MatterSnapshot& snapshot, const Vector3Double& positionMeters) noexcept;
+[[nodiscard]] PointQueryResult queryPoint(const MatterSnapshot& snapshot,
+                                          const core::Vector3Double& positionMeters) noexcept;
 
 // O(log N) direction lookup returning the surface column, surface cell index, and surface radius.
 [[nodiscard]] PointQueryResult querySurfaceAtDirection(const MatterSnapshot& snapshot,
-                                                       const Vector3Double& unitDirection) noexcept;
+                                                       const core::Vector3Double& unitDirection) noexcept;
 
 // Fast 4-ary Bounding-Sphere BVH raycast against Voronoi surface columns.
 [[nodiscard]] std::optional<sphereBvh::ColumnRayHit> traceSurfaceRay(const MatterSnapshot& snapshot,
-                                                                     const Vector3Double& originMeters,
-                                                                     const Vector3Double& unitDirection) noexcept;
+                                                                     const core::Vector3Double& originMeters,
+                                                                     const core::Vector3Double& unitDirection) noexcept;
 
 } // namespace derivean::world

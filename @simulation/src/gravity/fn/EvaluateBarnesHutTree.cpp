@@ -8,7 +8,7 @@
 
 namespace derivean::simulation::gravity {
 std::expected<GravitySample, std::string> evaluateTreeSample(const GravityField& field,
-                                                             world::Vector3Double targetPositionMeters,
+                                                             core::Vector3Double targetPositionMeters,
                                                              double targetSofteningRadiusMeters,
                                                              std::optional<std::size_t> excludedPoint) {
     static_assert(7U * barnesHutMaximumDepth + 8U <= 256U, "Traversal stack must cover maximum octree depth");
@@ -107,7 +107,7 @@ std::expected<GravitySample, std::string> evaluateTreeSample(const GravityField&
         world::combined(potential),
         {world::combined(accelerationX), world::combined(accelerationY), world::combined(accelerationZ)}};
     if (!std::isfinite(result.potentialJoulesPerKilogram) ||
-        !world::finitePosition(result.accelerationMetersPerSecondSquared)) {
+        !core::finitePosition(result.accelerationMetersPerSecondSquared)) {
         return std::unexpected("gravity sum exceeds the representable range");
     }
     return result;

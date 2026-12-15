@@ -30,7 +30,7 @@ std::expected<void, std::string_view> validateMaterial(const world::MaterialFiel
     for (std::size_t cellIndex = 0U; cellIndex < count; ++cellIndex) {
         if (offsets[cellIndex + 1U] <= offsets[cellIndex] || offsets[cellIndex + 1U] > fields.components.size() ||
             !std::isfinite(fields.internalEnergyJoules[cellIndex]) ||
-            !world::finitePosition(fields.momentumKilogramMetersPerSecond[cellIndex])) {
+            !core::finitePosition(fields.momentumKilogramMetersPerSecond[cellIndex])) {
             return std::unexpected("Invalid material cell");
         }
     }
@@ -75,9 +75,9 @@ std::expected<PlanetMaterialTotals, std::string_view> readPlanetMaterialTotals(
     }
     const double totalMass = world::combined(totals.mass);
     const double totalEnergy = world::combined(totals.internalEnergy);
-    const world::Vector3Double totalMomentum = detail::combinedVector(totals.momentum);
+    const core::Vector3Double totalMomentum = detail::combinedVector(totals.momentum);
     if (!(totalMass > 0.0) || !std::isfinite(totalMass) || !std::isfinite(totalEnergy) ||
-        !world::finitePosition(totalMomentum)) {
+        !core::finitePosition(totalMomentum)) {
         return std::unexpected("Material totals exceed the representable range");
     }
     return PlanetMaterialTotals{world::cellCount(fields), std::move(components), totalMass, totalEnergy, totalMomentum};

@@ -2,7 +2,7 @@
 
 namespace derivean::application {
 
-nlohmann::json coordinates(world::Vector3Double position) {
+nlohmann::json coordinates(core::Vector3Double position) {
     return {position.coordinateX, position.coordinateY, position.coordinateZ};
 }
 

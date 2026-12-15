@@ -3,7 +3,7 @@
 #include "matter/fn/MaterialFields.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-diagnostics/schema/ResolvedMotion.hpp"
-#include "world-vector/fn/Vector3DoubleOperations.hpp"
+#include "vector/fn/Vector3DoubleOperations.hpp"
 
 #include <array>
 #include <cmath>
@@ -25,22 +25,22 @@ namespace derivean::engine::planetDiagnostics::detail {
         }
         for (std::size_t cellIndex = 0U; cellIndex < count; ++cellIndex) {
             const auto momentum = fields.momentumKilogramMetersPerSecond[cellIndex];
-            if (!world::finitePosition(momentum)) {
+            if (!core::finitePosition(momentum)) {
                 return std::unexpected("Non-finite linear momentum");
             }
             const double massKilograms = world::cellMassKilograms(fields, cellIndex);
             if (!(massKilograms > 0.0) || !std::isfinite(massKilograms)) {
                 return std::unexpected("Invalid material cell mass");
             }
-            const double momentumSquared = world::computeVectorLengthSquared(momentum);
+            const double momentumSquared = core::computeVectorLengthSquared(momentum);
             const double ownerKineticEnergyJoules = 0.5 * momentumSquared / massKilograms;
             if (!std::isfinite(ownerKineticEnergyJoules)) {
                 return std::unexpected("Kinetic energy exceeds the representable range");
             }
             world::accumulate(kineticEnergy, sign * ownerKineticEnergyJoules);
             const auto centroidMeters = fields.centroidMeters[cellIndex];
-            const auto ownerAngularMomentum = world::computeCrossProduct(centroidMeters, momentum);
-            if (!world::finitePosition(centroidMeters) || !world::finitePosition(ownerAngularMomentum)) {
+            const auto ownerAngularMomentum = core::computeCrossProduct(centroidMeters, momentum);
+            if (!core::finitePosition(centroidMeters) || !core::finitePosition(ownerAngularMomentum)) {
                 return std::unexpected("Angular momentum exceeds the representable range");
             }
             world::accumulate(angularMomentum[0], sign * ownerAngularMomentum.coordinateX);
@@ -61,7 +61,7 @@ namespace derivean::engine::planetDiagnostics::detail {
                                 {world::combined(angularMomentum[0]), world::combined(angularMomentum[1]),
                                  world::combined(angularMomentum[2])}};
     if (!std::isfinite(result.kineticEnergyJoules) ||
-        !world::finitePosition(result.angularMomentumKilogramMetersSquaredPerSecond)) {
+        !core::finitePosition(result.angularMomentumKilogramMetersSquaredPerSecond)) {
         return std::unexpected("Motion integral exceeds the representable range");
     }
     return result;

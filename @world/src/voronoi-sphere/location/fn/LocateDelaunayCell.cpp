@@ -1,7 +1,7 @@
 #include "voronoi-sphere/location/fn/LocateDelaunayCell.hpp"
 
+#include "vector/fn/Vector3DoubleOperations.hpp"
 #include "voronoi-sphere/schema/VoronoiSphereGrid.hpp"
-#include "world-vector/fn/Vector3DoubleOperations.hpp"
 
 #include <algorithm>
 #include <array>
@@ -20,7 +20,8 @@ struct DelaunayWalkResult {
     return candidateDot > bestDot || (candidateDot == bestDot && candidateCell < bestCell);
 }
 
-DelaunayWalkResult walkDelaunayFromStartingTriangle(const VoronoiSphereGrid& grid, const Vector3Double& unitDirection,
+DelaunayWalkResult walkDelaunayFromStartingTriangle(const VoronoiSphereGrid& grid,
+                                                    const core::Vector3Double& unitDirection,
                                                     std::uint32_t startingTriangleIndex) noexcept {
     std::uint32_t currentTriangleIndex = startingTriangleIndex;
     double signedVolume0 = 0.0;
@@ -30,9 +31,9 @@ DelaunayWalkResult walkDelaunayFromStartingTriangle(const VoronoiSphereGrid& gri
 
     for (std::uint32_t walkStep = 0; walkStep < 24U; ++walkStep) {
         const DelaunayTriangle& triangle = grid.triangles[currentTriangleIndex];
-        const Vector3Double& vertex0 = grid.cellDirections[triangle.vertexIndices[0]];
-        const Vector3Double& vertex1 = grid.cellDirections[triangle.vertexIndices[1]];
-        const Vector3Double& vertex2 = grid.cellDirections[triangle.vertexIndices[2]];
+        const core::Vector3Double& vertex0 = grid.cellDirections[triangle.vertexIndices[0]];
+        const core::Vector3Double& vertex1 = grid.cellDirections[triangle.vertexIndices[1]];
+        const core::Vector3Double& vertex2 = grid.cellDirections[triangle.vertexIndices[2]];
 
         signedVolume0 = computeDotProduct(unitDirection, computeCrossProduct(vertex0, vertex1));
         signedVolume1 = computeDotProduct(unitDirection, computeCrossProduct(vertex1, vertex2));
@@ -53,9 +54,9 @@ DelaunayWalkResult walkDelaunayFromStartingTriangle(const VoronoiSphereGrid& gri
 
     const DelaunayTriangle& matchedTriangle = grid.triangles[currentTriangleIndex];
     if (!converged) {
-        const Vector3Double& vertex0 = grid.cellDirections[matchedTriangle.vertexIndices[0]];
-        const Vector3Double& vertex1 = grid.cellDirections[matchedTriangle.vertexIndices[1]];
-        const Vector3Double& vertex2 = grid.cellDirections[matchedTriangle.vertexIndices[2]];
+        const core::Vector3Double& vertex0 = grid.cellDirections[matchedTriangle.vertexIndices[0]];
+        const core::Vector3Double& vertex1 = grid.cellDirections[matchedTriangle.vertexIndices[1]];
+        const core::Vector3Double& vertex2 = grid.cellDirections[matchedTriangle.vertexIndices[2]];
         signedVolume0 = computeDotProduct(unitDirection, computeCrossProduct(vertex0, vertex1));
         signedVolume1 = computeDotProduct(unitDirection, computeCrossProduct(vertex1, vertex2));
         signedVolume2 = computeDotProduct(unitDirection, computeCrossProduct(vertex2, vertex0));
@@ -123,7 +124,7 @@ DelaunayWalkResult walkDelaunayFromStartingTriangle(const VoronoiSphereGrid& gri
 } // namespace
 
 DelaunayBarycentricLocation locateDelaunayBarycentric(const VoronoiSphereGrid& grid,
-                                                      const Vector3Double& unitDirection) noexcept {
+                                                      const core::Vector3Double& unitDirection) noexcept {
     std::uint32_t activeNodeIndex = grid.rootHierarchyNodeIndices[0];
     double bestRootDot = -2.0;
     for (const std::uint32_t rootIndex : grid.rootHierarchyNodeIndices) {
@@ -161,9 +162,9 @@ DelaunayBarycentricLocation locateDelaunayBarycentric(const VoronoiSphereGrid& g
     for (std::uint32_t triangleIndex = 0U; triangleIndex < static_cast<std::uint32_t>(grid.triangles.size());
          ++triangleIndex) {
         const DelaunayTriangle& triangle = grid.triangles[triangleIndex];
-        const Vector3Double& vertex0 = grid.cellDirections[triangle.vertexIndices[0]];
-        const Vector3Double& vertex1 = grid.cellDirections[triangle.vertexIndices[1]];
-        const Vector3Double& vertex2 = grid.cellDirections[triangle.vertexIndices[2]];
+        const core::Vector3Double& vertex0 = grid.cellDirections[triangle.vertexIndices[0]];
+        const core::Vector3Double& vertex1 = grid.cellDirections[triangle.vertexIndices[1]];
+        const core::Vector3Double& vertex2 = grid.cellDirections[triangle.vertexIndices[2]];
         const double volume0 = computeDotProduct(unitDirection, computeCrossProduct(vertex0, vertex1));
         const double volume1 = computeDotProduct(unitDirection, computeCrossProduct(vertex1, vertex2));
         const double volume2 = computeDotProduct(unitDirection, computeCrossProduct(vertex2, vertex0));
@@ -180,7 +181,7 @@ DelaunayBarycentricLocation locateDelaunayBarycentric(const VoronoiSphereGrid& g
 }
 
 DelaunayBarycentricLocation locateDelaunayBarycentricWithHint(const VoronoiSphereGrid& grid,
-                                                              const Vector3Double& unitDirection,
+                                                              const core::Vector3Double& unitDirection,
                                                               std::uint32_t& hintTriangleIndex) noexcept {
     if (hintTriangleIndex < static_cast<std::uint32_t>(grid.triangles.size())) {
         const double alignment = computeDotProduct(unitDirection, grid.triangles[hintTriangleIndex].centroidDirection);
@@ -197,7 +198,7 @@ DelaunayBarycentricLocation locateDelaunayBarycentricWithHint(const VoronoiSpher
     return location;
 }
 
-std::uint32_t locateVoronoiCell(const VoronoiSphereGrid& grid, const Vector3Double& unitDirection) noexcept {
+std::uint32_t locateVoronoiCell(const VoronoiSphereGrid& grid, const core::Vector3Double& unitDirection) noexcept {
     return locateDelaunayBarycentric(grid, unitDirection).nearestCellIndex;
 }
 

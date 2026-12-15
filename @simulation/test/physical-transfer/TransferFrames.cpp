@@ -71,7 +71,7 @@ void checkRelativeMotion(int& failures, const interval::IntervalPosition& positi
         requireSimulationCondition(failures,
                                    emptied.stocks[0].amount.internalEnergyJoules == 0 &&
                                        emptied.stocks[0].amount.momentumKilogramMetersPerSecond ==
-                                           world::Vector3Double{} &&
+                                           core::Vector3Double{} &&
                                        emptied.balance.before.components == emptied.balance.after.components &&
                                        emptied.balance.before.momentumKilogramMetersPerSecond ==
                                            emptied.balance.after.momentumKilogramMetersPerSecond,

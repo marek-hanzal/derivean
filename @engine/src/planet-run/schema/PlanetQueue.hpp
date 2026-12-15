@@ -4,7 +4,7 @@
 
 namespace derivean::engine::planetRun {
 struct PlanetQueue {
-    WorkQueue& workers;
+    core::WorkQueue& workers;
     std::stop_token cancellation;
 
     // Abandon an obsolete physical batch without releasing any of its partial results.

@@ -45,7 +45,7 @@ inline void appendRegionalSurfaceBatch(RegionalSurfaceGeometry& geometry, const 
 template <typename PlanChunk, typename AppendChunk>
 void appendRegionalSurfaceBatches(RegionalSurfaceGeometry& geometry, std::span<const glm::vec4> chunks,
                                   const PlanChunk& planChunk, const AppendChunk& appendChunk,
-                                  engine::WorkQueue* workQueue, std::vector<RegionalSurfaceGeometry>& scratchBatches) {
+                                  core::WorkQueue* workQueue, std::vector<RegionalSurfaceGeometry>& scratchBatches) {
     constexpr std::size_t minimumParallelDetailedChunks = 16U;
     constexpr std::size_t maximumParallelBatches = 32U;
 

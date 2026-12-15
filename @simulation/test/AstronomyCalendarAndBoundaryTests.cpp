@@ -9,7 +9,7 @@
 #include "planet-calendar/fn/ReadPlanetCalendarDate.hpp"
 #include "solar-calendar/fn/ComputeMeanSolarCalendar.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
-#include "world-vector/fn/GeographicTangents.hpp"
+#include "vector/fn/GeographicTangents.hpp"
 
 #include <array>
 #include <cmath>
@@ -181,8 +181,8 @@ int runAstronomyCalendarAndBoundaryTests() {
         math::Vector3Double northNorth{};
         math::Vector3Double southEast{};
         math::Vector3Double southNorth{};
-        world::computeGeographicEastNorthTangents({0.0, 1.0, 0.0}, northEast, northNorth);
-        world::computeGeographicEastNorthTangents({0.0, -1.0, 0.0}, southEast, southNorth);
+        core::computeGeographicEastNorthTangents({0.0, 1.0, 0.0}, northEast, northNorth);
+        core::computeGeographicEastNorthTangents({0.0, -1.0, 0.0}, southEast, southNorth);
         const bool polesConsistent =
             northEast.coordinateX == 0.0 && northEast.coordinateY == 0.0 && northEast.coordinateZ == -1.0 &&
             northNorth.coordinateX == -1.0 && northNorth.coordinateY == 0.0 && northNorth.coordinateZ == 0.0 &&

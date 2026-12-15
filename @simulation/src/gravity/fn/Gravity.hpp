@@ -11,7 +11,7 @@ namespace derivean::simulation::gravity {
 [[nodiscard]] std::expected<GravityView, std::string> assembleGravityField(
     std::shared_ptr<const world::MaterialFields> fields);
 [[nodiscard]] std::expected<GravitySample, std::string> gravityAt(const GravityView& field,
-                                                                  world::Vector3Double positionMeters);
+                                                                  core::Vector3Double positionMeters);
 [[nodiscard]] std::expected<GravityMechanics, std::string> gravityMechanics(const GravityView& field);
 [[nodiscard]] std::expected<GravityMechanics, GravityMechanicsError> gravityMechanicsWithDiagnostics(
     const GravityView& field, std::stop_token cancellation = {});

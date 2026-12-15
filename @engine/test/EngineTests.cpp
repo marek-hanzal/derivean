@@ -180,14 +180,15 @@ bool checkJolt() {
 } // namespace
 
 int main() {
-    using namespace derivean::engine::threading;
+    using namespace derivean::core::threading;
     std::jthread worker([] {
         applyCurrentThreadQualityOfService(ThreadQualityOfService::EfficiencyCore);
         applyCurrentThreadQualityOfService(ThreadQualityOfService::PerformanceCore);
     });
     worker.join();
     const bool camera = checkCamera();
-    const bool registration = checkJolt() && checkJolt();
+    const bool firstJoltCycle = checkJolt();
+    const bool registration = firstJoltCycle && checkJolt();
     const bool queue = derivean::engine::test::checkWorkQueue();
     const bool planetFile = derivean::engine::test::checkPlanetFile();
     const bool planetEngine = derivean::engine::test::checkPlanetEngine();

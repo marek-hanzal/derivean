@@ -2,7 +2,7 @@
 
 #include "surface-chart/fn/TerrainChart.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
-#include "world-vector/fn/GeographicTangents.hpp"
+#include "vector/fn/GeographicTangents.hpp"
 
 #include <glm/geometric.hpp>
 
@@ -11,8 +11,8 @@ namespace derivean::engine::surfaceExplorer {
 SurfaceExplorer placeSurfaceExplorer(glm::dvec3 unitDirection) noexcept {
     SurfaceExplorer explorer;
     explorer.up = glm::normalize(unitDirection);
-    world::Vector3Double east{}, north{};
-    world::computeGeographicEastNorthTangents({explorer.up.x, explorer.up.y, explorer.up.z}, east, north);
+    core::Vector3Double east{}, north{};
+    core::computeGeographicEastNorthTangents({explorer.up.x, explorer.up.y, explorer.up.z}, east, north);
     explorer.east = {east.coordinateX, east.coordinateY, east.coordinateZ};
     explorer.south = {-north.coordinateX, -north.coordinateY, -north.coordinateZ};
     return explorer;

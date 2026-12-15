@@ -1,7 +1,10 @@
+includes("../@core")
+
 target("derivean-world")
     set_kind("static")
     set_default(false)
     set_languages("cxx23")
     set_warnings("all", "extra")
+    add_deps("derivean-core", {public = true})
     add_files("src/**.cpp")
     add_includedirs("src", {public = true})

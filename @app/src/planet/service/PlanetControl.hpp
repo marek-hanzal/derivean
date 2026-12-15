@@ -72,21 +72,21 @@ class PlanetControl final {
     [[nodiscard]] Result setLayer(engine::planetView::Layer layer);
     [[nodiscard]] Result cycleLayer();
     [[nodiscard]] Result setDepth(double depthMeters);
-    [[nodiscard]] Result selectPosition(world::Vector3Double positionMeters);
+    [[nodiscard]] Result selectPosition(core::Vector3Double positionMeters);
     [[nodiscard]] Result pick(double normalizedHorizontal, double normalizedVertical);
     [[nodiscard]] Result pickPixel(double horizontal, double vertical);
     [[nodiscard]] Result landAtPixel(double horizontal, double vertical);
     [[nodiscard]] Result applyView(engine::planetView::View nextView);
 
     // 3D surface landing, walking/flying navigation, and chunk streaming controls.
-    [[nodiscard]] Result enterLocalSurface(std::optional<world::Vector3Double> targetDirection = {},
+    [[nodiscard]] Result enterLocalSurface(std::optional<core::Vector3Double> targetDirection = {},
                                            bool startFlying = false, double startAltitudeMeters = 0.0,
                                            std::optional<double> yawRadians = {},
                                            std::optional<double> pitchRadians = {});
     [[nodiscard]] Result leaveLocalSurface();
     [[nodiscard]] Result setSurfaceFlatMap(bool enabled);
     [[nodiscard]] Result toggleSurfaceFlatMap();
-    [[nodiscard]] Result teleportSurface(world::Vector3Double unitDirection);
+    [[nodiscard]] Result teleportSurface(core::Vector3Double unitDirection);
     [[nodiscard]] Result teleportSurfacePixel(double horizontal, double vertical);
     [[nodiscard]] Result turnSurface(double deltaYawRadians, double deltaPitchRadians);
     [[nodiscard]] Result setSurfaceOrientation(double yawRadians, double pitchRadians);

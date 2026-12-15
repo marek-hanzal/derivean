@@ -98,7 +98,7 @@ bool PlanetSurfaceRenderer::initialize(const device::GraphicsDevice& graphicsDev
     if (!workQueue_) {
         const std::size_t hardwareThreads = std::thread::hardware_concurrency();
         const std::size_t workerThreadCount = std::clamp<std::size_t>(hardwareThreads / 2U, 1U, 6U);
-        workQueue_ = std::make_unique<engine::WorkQueue>(workerThreadCount);
+        workQueue_ = std::make_unique<core::WorkQueue>(workerThreadCount);
     }
     return true;
 }

@@ -1,7 +1,7 @@
 #include "physical-transfer/fn/TransferArithmetic.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "physical-transfer/fn/OrderComponents.hpp"
-#include "world-vector/fn/Vector3DoubleOperations.hpp"
+#include "vector/fn/Vector3DoubleOperations.hpp"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -9,7 +9,7 @@
 
 namespace derivean::simulation::transfer::detail {
 namespace {
-bool finiteMomentum(world::Vector3Double momentum) {
+bool finiteMomentum(core::Vector3Double momentum) {
     return std::isfinite(momentum.coordinateX) && std::isfinite(momentum.coordinateY) &&
            std::isfinite(momentum.coordinateZ);
 }
@@ -30,14 +30,14 @@ std::string checkState(const TransferAmount& amount) {
         return "non-finite mass, energy or momentum";
     }
     if (mass == 0 &&
-        (amount.internalEnergyJoules != 0 || amount.momentumKilogramMetersPerSecond != world::Vector3Double{})) {
+        (amount.internalEnergyJoules != 0 || amount.momentumKilogramMetersPerSecond != core::Vector3Double{})) {
         return "empty stock retains energy or momentum";
     }
     return {};
 }
 
-double kineticEnergy(double mass, world::Vector3Double momentum) {
-    if (momentum == world::Vector3Double{}) {
+double kineticEnergy(double mass, core::Vector3Double momentum) {
+    if (momentum == core::Vector3Double{}) {
         return 0;
     }
     if (!(mass > 0)) {
@@ -67,7 +67,7 @@ std::string prepareAmount(TransferAmount& amount, bool isRequest) {
         }
     }
     if (isRequest && world::componentMassKilograms(components) == 0) {
-        if (amount.momentumKilogramMetersPerSecond != world::Vector3Double{} ||
+        if (amount.momentumKilogramMetersPerSecond != core::Vector3Double{} ||
             !std::isfinite(amount.internalEnergyJoules) || amount.internalEnergyJoules < 0) {
             return "energy-only transfer requires finite nonnegative joules and zero momentum";
         }
@@ -87,7 +87,7 @@ std::expected<TransferAmount, std::string> scaledAmount(const TransferAmount& am
     }
     result.internalEnergyJoules *= fraction;
     const auto momentum = amount.momentumKilogramMetersPerSecond;
-    result.momentumKilogramMetersPerSecond = world::scaleVector(momentum, fraction);
+    result.momentumKilogramMetersPerSecond = core::scaleVector(momentum, fraction);
     const auto scaled = result.momentumKilogramMetersPerSecond;
     if ((amount.internalEnergyJoules != 0 && result.internalEnergyJoules == 0) ||
         (momentum.coordinateX != 0 && scaled.coordinateX == 0) ||
@@ -123,8 +123,8 @@ double relativeMomentum(double momentum, double mass, double frameMomentum, doub
     return std::fma(-mass, velocity, momentum) - correction;
 }
 
-world::Vector3Double relativeMomentum(const TransferAmount& amount, double mass, world::Vector3Double frame,
-                                      double frameMass) {
+core::Vector3Double relativeMomentum(const TransferAmount& amount, double mass, core::Vector3Double frame,
+                                     double frameMass) {
     const auto momentum = amount.momentumKilogramMetersPerSecond;
     return {relativeMomentum(momentum.coordinateX, mass, frame.coordinateX, frameMass),
             relativeMomentum(momentum.coordinateY, mass, frame.coordinateY, frameMass),
@@ -152,7 +152,7 @@ void beginMixing(StockChange& change, const TransferAmount& remainder) {
     // All withdrawals have already contributed their kinetic change. Express the remaining
     // stock and all arrivals in the rest frame of the heaviest participant.
     const auto mass = world::componentMassKilograms(remainder.components);
-    world::Vector3Double local{};
+    core::Vector3Double local{};
     if (mass >= change.frameKilograms) {
         change.frameKilograms = mass;
         change.frameMomentum = remainder.momentumKilogramMetersPerSecond;
@@ -199,9 +199,9 @@ std::expected<TransferAmount, std::string> finishChange(const TransferAmount& in
         component->kilograms = kilograms;
     }
     const auto original = initial.momentumKilogramMetersPerSecond;
-    const world::Vector3Double momentum{updatedValue(original.coordinateX, change.momentumX),
-                                        updatedValue(original.coordinateY, change.momentumY),
-                                        updatedValue(original.coordinateZ, change.momentumZ)};
+    const core::Vector3Double momentum{updatedValue(original.coordinateX, change.momentumX),
+                                       updatedValue(original.coordinateY, change.momentumY),
+                                       updatedValue(original.coordinateZ, change.momentumZ)};
     if (lostChange(original.coordinateX, momentum.coordinateX, change.momentumX) ||
         lostChange(original.coordinateY, momentum.coordinateY, change.momentumY) ||
         lostChange(original.coordinateZ, momentum.coordinateZ, change.momentumZ)) {
@@ -212,9 +212,9 @@ std::expected<TransferAmount, std::string> finishChange(const TransferAmount& in
     // across withdrawal and mixing so the budget check never rounds the final inventory twice.
     const double remaining = world::componentMassKilograms(updated.components);
     if (remaining > 0) {
-        const world::Vector3Double local{world::combined(update.relativeMomentumX),
-                                         world::combined(update.relativeMomentumY),
-                                         world::combined(update.relativeMomentumZ)};
+        const core::Vector3Double local{world::combined(update.relativeMomentumX),
+                                        world::combined(update.relativeMomentumY),
+                                        world::combined(update.relativeMomentumZ)};
         world::accumulate(change.kineticEnergy, -kineticEnergy(remaining, local));
     }
     auto energy = change.internalEnergy;

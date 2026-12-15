@@ -54,7 +54,9 @@ void appendGap(RegionalSurfaceGeometry& geometry, glm::vec4 chunk, std::size_t i
 void appendUniformChunk(RegionalSurfaceGeometry& geometry, glm::vec4 chunk, const SampledSurfaceCell& cell) {
     appendUniformRoof(geometry, chunk, cell);
     if (hasSurfaceGap(cell.column)) {
-        for (std::size_t index = 0U; index < static_cast<std::size_t>(cellsPerSide * cellsPerSide); ++index) {
+        constexpr std::size_t cellCount =
+            static_cast<std::size_t>(cellsPerSide) * static_cast<std::size_t>(cellsPerSide);
+        for (std::size_t index = 0U; index < cellCount; ++index) {
             appendGap(geometry, chunk, index, cell);
         }
     }
@@ -209,9 +211,11 @@ void appendPlanetaryChunk(RegionalSurfaceGeometry& geometry, const SurfaceChunkS
     };
 
     SampledChunkCells cells{};
+    constexpr std::size_t sideCells = static_cast<std::size_t>(cellsPerSide);
     for (std::size_t index = 0U; index < cells.size(); ++index) {
-        const auto center =
-            glm::dvec2{static_cast<double>(index % cellsPerSide), static_cast<double>(index / cellsPerSide)} + 0.5;
+        const std::size_t column = index % sideCells;
+        const std::size_t row = index / sideCells;
+        const auto center = glm::dvec2{static_cast<double>(column), static_cast<double>(row)} + 0.5;
         cells[index] = readSurfaceCell(center);
         if (hasSurfaceGap(cells[index].column)) {
             appendGap(geometry, chunk, index, cells[index]);
@@ -227,7 +231,7 @@ void appendPlanetaryChunk(RegionalSurfaceGeometry& geometry, const SurfaceChunkS
 
 void buildRegionalSurfaceGeometry(RegionalSurfaceGeometry& geometry, PlanetSurfaceUniforms& uniforms,
                                   std::span<const glm::vec4> chunks, const SurfaceExplorer& explorer,
-                                  double radiusMeters, const SurfaceRelief* relief, engine::WorkQueue* workQueue,
+                                  double radiusMeters, const SurfaceRelief* relief, core::WorkQueue* workQueue,
                                   std::vector<RegionalSurfaceGeometry>* scratchBatches) {
     clearRegionalSurfaceBatch(geometry);
     geometry.drawWords.reserve(chunks.size() * surfaceChunkDrawWords);

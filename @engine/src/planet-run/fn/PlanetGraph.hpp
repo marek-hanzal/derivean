@@ -1,10 +1,7 @@
 #pragma once
 
-#include "calculation-graph/fn/CompileGraph.hpp"
-#include "calculation-graph/schema/CalculationDecision.hpp"
-#include "calculation-graph/schema/Field.hpp"
-#include "calculation-graph/schema/Node.hpp"
-#include "calculation-graph/schema/Source.hpp"
+#include "calculation-quantities/fn/PlanetaryGraph.hpp"
+#include "calculation-quantities/schema/CalculationDecision.hpp"
 #include "gravity/fn/Gravity.hpp"
 #include "thermodynamics/fn/RecoverMaterialStates.hpp"
 

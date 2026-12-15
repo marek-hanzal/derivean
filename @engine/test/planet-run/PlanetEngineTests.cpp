@@ -173,7 +173,7 @@ bool checkPlanetEngine() {
                        "Day Time advances by exact 1/2 s");
 
     // 5. Record startup + step timings for 642, 2,562, and 10,242 columns!
-    WorkQueue benchmarkQueue{4U};
+    core::WorkQueue benchmarkQueue{4U};
     for (unsigned level : {3U, 4U, 5U}) {
         planetRun::Configuration benchConfig{};
         benchConfig.seed = 42U;

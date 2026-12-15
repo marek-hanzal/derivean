@@ -4,7 +4,7 @@
 #include "gravity/constant/NewtonianGravitationalConstant.hpp"
 #include "gravity/fn/Gravity.hpp"
 #include "matter/schema/MaterialFields.hpp"
-#include "world-vector/fn/Vector3DoubleOperations.hpp"
+#include "vector/fn/Vector3DoubleOperations.hpp"
 
 #include <cmath>
 #include <cstdint>
@@ -16,7 +16,7 @@
 namespace derivean::simulation::test::gravitySpheres {
 
 struct SyntheticCell {
-    world::Vector3Double centroidMeters{};
+    core::Vector3Double centroidMeters{};
     double volumeCubicMeters = 1.0;
     double massKilograms = 1.0;
     std::uint32_t component = 2U;
@@ -46,7 +46,7 @@ struct SyntheticCell {
     return std::move(*field);
 }
 
-[[nodiscard]] inline SyntheticCell makeCubeCell(world::Vector3Double centerMeters, double edgeMeters,
+[[nodiscard]] inline SyntheticCell makeCubeCell(core::Vector3Double centerMeters, double edgeMeters,
                                                 double massKilograms) noexcept {
     return SyntheticCell{centerMeters, edgeMeters * edgeMeters * edgeMeters, massKilograms, 2U};
 }

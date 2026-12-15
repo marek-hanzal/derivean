@@ -1,6 +1,6 @@
 #pragma once
 
-#include "world-vector/fn/Vector3DoubleOperations.hpp"
+#include "vector/fn/Vector3DoubleOperations.hpp"
 
 #include <algorithm>
 #include <array>
@@ -22,8 +22,8 @@ inline constexpr double chartProjectionRoundoff = 16.0 * std::numeric_limits<dou
     return {(normal + 1) % 3 + 1, sign * ((normal + 2) % 3 + 1), sign * (normal + 1)};
 }
 
-[[nodiscard]] inline world::Vector3Double orientEquiangularPanelVector(std::uint32_t panel, double across, double up,
-                                                                       double outward) noexcept {
+[[nodiscard]] inline core::Vector3Double orientEquiangularPanelVector(std::uint32_t panel, double across, double up,
+                                                                      double outward) noexcept {
     const auto axes = equiangularPanelAxes(panel);
     const std::array<double, 3> local{across, up, outward};
     std::array<double, 3> result{};
@@ -33,13 +33,13 @@ inline constexpr double chartProjectionRoundoff = 16.0 * std::numeric_limits<dou
     return {result[0], result[1], result[2]};
 }
 
-[[nodiscard]] inline double projectSignedAxis(world::Vector3Double point, int signedAxis) noexcept {
+[[nodiscard]] inline double projectSignedAxis(core::Vector3Double point, int signedAxis) noexcept {
     const std::array<double, 3> values{point.coordinateX, point.coordinateY, point.coordinateZ};
     const double value = values[static_cast<std::size_t>(std::abs(signedAxis) - 1)];
     return signedAxis > 0 ? value : -value;
 }
 
-[[nodiscard]] inline std::uint32_t dominantEquiangularPanel(world::Vector3Double point) noexcept {
+[[nodiscard]] inline std::uint32_t dominantEquiangularPanel(core::Vector3Double point) noexcept {
     const double largest =
         std::max({std::abs(point.coordinateX), std::abs(point.coordinateY), std::abs(point.coordinateZ)});
     int normal = 1;
@@ -64,10 +64,10 @@ inline constexpr double chartProjectionRoundoff = 16.0 * std::numeric_limits<dou
     return std::abs(rawIndex - nearestInteger) <= chartProjectionRoundoff * width ? nearestInteger : rawIndex;
 }
 
-[[nodiscard]] inline world::Vector3Double equiangularPanelDirection(std::uint32_t panel, double column, double row,
-                                                                    std::uint32_t width) noexcept {
-    return world::normalizeVector(orientEquiangularPanelVector(panel, equiangularTangentCoordinate(column, width),
-                                                               equiangularTangentCoordinate(row, width), 1.0));
+[[nodiscard]] inline core::Vector3Double equiangularPanelDirection(std::uint32_t panel, double column, double row,
+                                                                   std::uint32_t width) noexcept {
+    return core::normalizeVector(orientEquiangularPanelVector(panel, equiangularTangentCoordinate(column, width),
+                                                              equiangularTangentCoordinate(row, width), 1.0));
 }
 
 } // namespace derivean::engine::surfaceExplorer

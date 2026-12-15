@@ -103,7 +103,7 @@ target("derivean")
     add_rules("embed-application-resources")
     add_files("src/**.cpp")
     add_includedirs("src")
-    add_deps("derivean-engine", "derivean-simulation", "derivean-world", "derivean-render")
+    add_deps("derivean-engine", "derivean-simulation", "derivean-world", "derivean-core", "derivean-render")
     add_packages("libsdl3", "rmlui", "nlohmann_json")
     if is_plat("windows") then
         add_syslinks("ws2_32", "advapi32")
@@ -126,7 +126,7 @@ target("derivean-gpu-tests")
         "src/frame-capture/service/PresentedFrame.cpp", "src/desktop/fn/DrawDesktop.cpp",
         "src/mcp/fn/EditPlanetView.cpp")
     add_includedirs("src", "test", "../@simulation/test", "../@engine/test")
-    add_deps("derivean-engine", "derivean-simulation", "derivean-world", "derivean-render")
+    add_deps("derivean-engine", "derivean-simulation", "derivean-world", "derivean-core", "derivean-render")
     add_packages("libsdl3", "rmlui", "nlohmann_json")
     set_targetdir("../.out/app")
 

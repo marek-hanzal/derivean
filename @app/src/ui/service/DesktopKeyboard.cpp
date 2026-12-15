@@ -12,6 +12,11 @@ void DiagnosticHud::handleSurfaceKeyboard(const SDL_KeyboardEvent& event) {
     if (!planet_) {
         return;
     }
+    const auto reportIfFailed = [this](const PlanetControl::Result& result) {
+        if (!result) {
+            setFeedback(result.error());
+        }
+    };
     const SDL_Keycode key = event.key;
     constexpr double arrowTurnRadians = 0.08;
     if (key == SDLK_SPACE) {
@@ -22,7 +27,7 @@ void DiagnosticHud::handleSurfaceKeyboard(const SDL_KeyboardEvent& event) {
         const std::uint64_t now = event.timestamp == 0U ? SDL_GetTicksNS() : event.timestamp;
         if (lastSurfaceSpaceNanoseconds_ > 0U && now >= lastSurfaceSpaceNanoseconds_ &&
             now - lastSurfaceSpaceNanoseconds_ <= doublePressWindowNanoseconds) {
-            static_cast<void>(planet_->toggleSurfaceFlight());
+            reportIfFailed(planet_->toggleSurfaceFlight());
             lastSurfaceSpaceNanoseconds_ = 0U;
             pendingSurfaceJump_ = false;
         } else {
@@ -39,28 +44,28 @@ void DiagnosticHud::handleSurfaceKeyboard(const SDL_KeyboardEvent& event) {
     }
     switch (key) {
     case SDLK_F:
-        static_cast<void>(planet_->cycleSurfaceFlashlightMode());
+        reportIfFailed(planet_->cycleSurfaceFlashlightMode());
         break;
     case SDLK_G:
         activate("grid");
         break;
     case SDLK_LEFTBRACKET:
-        static_cast<void>(planet_->adjustSurfaceCruiseSpeed(-1.0));
+        reportIfFailed(planet_->adjustSurfaceCruiseSpeed(-1.0));
         break;
     case SDLK_RIGHTBRACKET:
-        static_cast<void>(planet_->adjustSurfaceCruiseSpeed(1.0));
+        reportIfFailed(planet_->adjustSurfaceCruiseSpeed(1.0));
         break;
     case SDLK_LEFT:
-        static_cast<void>(planet_->turnSurface(-arrowTurnRadians, 0.0));
+        reportIfFailed(planet_->turnSurface(-arrowTurnRadians, 0.0));
         break;
     case SDLK_RIGHT:
-        static_cast<void>(planet_->turnSurface(arrowTurnRadians, 0.0));
+        reportIfFailed(planet_->turnSurface(arrowTurnRadians, 0.0));
         break;
     case SDLK_UP:
-        static_cast<void>(planet_->turnSurface(0.0, arrowTurnRadians));
+        reportIfFailed(planet_->turnSurface(0.0, arrowTurnRadians));
         break;
     case SDLK_DOWN:
-        static_cast<void>(planet_->turnSurface(0.0, -arrowTurnRadians));
+        reportIfFailed(planet_->turnSurface(0.0, -arrowTurnRadians));
         break;
     default:
         break;

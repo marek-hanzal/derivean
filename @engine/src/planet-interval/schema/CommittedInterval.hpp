@@ -18,6 +18,6 @@ struct CommittedInterval {
     double gravitationalPotentialEnergyChangeJoules;
     std::optional<double> gravitationalRemapAllowanceJoules;
     std::optional<CornerDisplacement> maximumCornerDisplacement{};
-    std::optional<world::Vector3Double> centerOfMassDisplacementMeters{};
+    std::optional<core::Vector3Double> centerOfMassDisplacementMeters{};
 };
 } // namespace derivean::engine::planetInterval

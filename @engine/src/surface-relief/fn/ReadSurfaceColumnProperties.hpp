@@ -5,7 +5,7 @@
 #include "planet-run/schema/Snapshot.hpp"
 #include "surface-relief/fn/ComputeMatteSurfaceAlbedo.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
-#include "world-vector/fn/Vector3DoubleOperations.hpp"
+#include "vector/fn/Vector3DoubleOperations.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -47,7 +47,7 @@ struct SurfaceColumnProperties {
         return properties;
     }
 
-    const auto& state = snapshot.material.at(topCell);
+    const auto& state = snapshot.material[topCell];
     const double cellMass = world::cellMassKilograms(fields, topCell);
     double ironMass = 0.0;
     double liquidMass = 0.0;
@@ -65,7 +65,7 @@ struct SurfaceColumnProperties {
     properties.densityKilogramsPerCubicMeter = state.densityKilogramsPerCubicMeter;
     if (topCell < snapshot.mechanics.volumes.size()) {
         properties.gravityMetersPerSecondSquared =
-            world::computeVectorLength(snapshot.mechanics.volumes[topCell].meanAccelerationMetersPerSecondSquared);
+            core::computeVectorLength(snapshot.mechanics.volumes[topCell].meanAccelerationMetersPerSecondSquared);
     }
     properties.matteAlbedoRgb =
         computeMatteSurfaceAlbedoRgb(properties.ironFraction, properties.liquidFraction, properties.temperatureKelvin);

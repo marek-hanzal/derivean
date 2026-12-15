@@ -16,7 +16,7 @@ inline std::uint32_t expandBits10To30(std::uint32_t value) noexcept {
     return value;
 }
 
-inline std::uint32_t computeUnitDirectionMortonCode(const Vector3Double& unitDirection) noexcept {
+inline std::uint32_t computeUnitDirectionMortonCode(const core::Vector3Double& unitDirection) noexcept {
     const auto quantizeCoordinate = [](double coordinate) noexcept -> std::uint32_t {
         const double normalized = std::clamp((coordinate + 1.0) * 0.5, 0.0, 1.0);
         return static_cast<std::uint32_t>(normalized * 1023.0);
@@ -43,7 +43,7 @@ void orderVoronoiCellsSpatially(VoronoiSphereGrid& grid,
               });
 
     std::vector<std::uint32_t> oldToNewCellIndex(grid.totalCellCount);
-    std::vector<Vector3Double> reorderedDirections(grid.totalCellCount);
+    std::vector<core::Vector3Double> reorderedDirections(grid.totalCellCount);
     std::vector<std::uint8_t> reorderedPolygonCounts(grid.totalCellCount);
     std::vector<std::array<std::uint32_t, 6>> reorderedIncidentTriangles(grid.totalCellCount);
     for (std::uint32_t newCellIndex = 0; newCellIndex < grid.totalCellCount; ++newCellIndex) {

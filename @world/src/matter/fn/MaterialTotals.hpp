@@ -2,7 +2,7 @@
 
 #include "matter/schema/CompensatedSum.hpp"
 #include "matter/schema/ComponentMass.hpp"
-#include "world-vector/fn/SphericalGeometry.hpp"
+#include "vector/fn/SphericalGeometry.hpp"
 
 #include <cmath>
 #include <span>

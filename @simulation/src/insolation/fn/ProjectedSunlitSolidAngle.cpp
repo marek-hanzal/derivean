@@ -1,6 +1,6 @@
 #include "insolation/fn/ProjectedSunlitSolidAngle.hpp"
 
-#include "world-vector/fn/SphericalArea.hpp"
+#include "vector/fn/SphericalArea.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -23,7 +23,7 @@ double projectedSunlitSolidAngle(std::span<const Vector3Double> corners,
         if (count == 0) {
             first = corner;
         } else {
-            sum += computeDotProduct(world::sphericalArcMoment(last, corner), sunDirectionUnit);
+            sum += computeDotProduct(core::sphericalArcMoment(last, corner), sunDirectionUnit);
         }
         last = corner;
         ++count;
@@ -47,7 +47,7 @@ double projectedSunlitSolidAngle(std::span<const Vector3Double> corners,
         return 0.0;
     }
     // Roundoff can change the sign of a vanishingly thin crescent.
-    return std::max(sum + computeDotProduct(world::sphericalArcMoment(last, first), sunDirectionUnit), 0.0);
+    return std::max(sum + computeDotProduct(core::sphericalArcMoment(last, first), sunDirectionUnit), 0.0);
 }
 
 } // namespace derivean::simulation::insolation

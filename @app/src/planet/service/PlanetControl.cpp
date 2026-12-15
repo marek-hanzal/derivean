@@ -84,7 +84,7 @@ PlanetControl::Result PlanetControl::advanceDayTime(simulation::time::ExactSecon
     if (auto valid = verifyBoundary(runIdentity, revision); !valid) {
         return valid;
     }
-    return run_.advanceDayTime(std::move(durationSeconds));
+    return run_.advanceDayTime(durationSeconds);
 }
 
 void PlanetControl::resetView(std::uint64_t runIdentity) {
@@ -227,7 +227,7 @@ PlanetControl::Result PlanetControl::setDepth(double depthMeters) {
     return {};
 }
 
-PlanetControl::Result PlanetControl::selectPosition(world::Vector3Double positionMeters) {
+PlanetControl::Result PlanetControl::selectPosition(core::Vector3Double positionMeters) {
     const auto status = read();
     if (!status.snapshot) {
         return std::unexpected("No planet available.");
@@ -286,7 +286,7 @@ PlanetControl::Result PlanetControl::landAtPixel(double horizontal, double verti
 }
 
 PlanetControl::Result PlanetControl::applyView(engine::planetView::View nextView) {
-    view_ = engine::planetView::clampFlatMapView(std::move(nextView), currentViewportAspectRatio());
+    view_ = engine::planetView::clampFlatMapView(nextView, currentViewportAspectRatio());
     prepared_.reset();
     return {};
 }

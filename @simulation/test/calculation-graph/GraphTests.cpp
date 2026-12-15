@@ -1,12 +1,40 @@
-#include "calculation-graph/fn/CompileGraph.hpp"
+#include "calculation-quantities/fn/PlanetaryGraph.hpp"
 
 #include "GraphFixture.hpp"
 #include "SimulationTestSupport.hpp"
 #include <cstdio>
 
+namespace derivean::simulation::test::customDomain {
+enum class QuantityKind : std::uint8_t { signal };
+enum class ShapeKind : std::uint8_t { scalar };
+} // namespace derivean::simulation::test::customDomain
+
+template <>
+struct derivean::core::graph::QuantityTraits<derivean::simulation::test::customDomain::QuantityKind>
+    : derivean::core::graph::DefaultQuantityTraits<derivean::simulation::test::customDomain::QuantityKind,
+                                                   derivean::simulation::test::customDomain::ShapeKind> {
+    template <derivean::simulation::test::customDomain::QuantityKind> static consteval auto measure() {
+        return Measurement<double, derivean::simulation::test::customDomain::ShapeKind>{
+            "1", derivean::simulation::test::customDomain::ShapeKind::scalar};
+    }
+};
+
 namespace derivean::simulation::test {
 namespace {
 using namespace fixture;
+
+using CustomInput = core::graph::Field<"input", customDomain::QuantityKind::signal, core::graph::Scope::point,
+                                       core::graph::Origin::committed>;
+using CustomOutput = core::graph::Field<"output", customDomain::QuantityKind::signal, core::graph::Scope::point>;
+
+constexpr CustomOutput doubleSignal(const CustomInput& input) noexcept {
+    return {2.0 * input.value};
+}
+
+using CustomDomainGraph =
+    core::graph::Graph<core::graph::Source<CustomInput>, core::graph::Node<"doubleSignal", "custom", doubleSignal>>;
+static_assert(CustomDomainGraph::plan.nodes.size() == 1U);
+static_assert(CustomDomainGraph::evaluate<"doubleSignal">(CustomInput{3.5}).value == 7.0);
 
 using Coordinate = Field<"coordinate", Quantity::localCoordinate, Scope::interval>;
 using BoundPosition = Field<"bound", Quantity::intervalPosition, Scope::interval>;

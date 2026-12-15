@@ -78,11 +78,13 @@ using TileColumns = std::array<std::array<SurfaceVoxelColumn, width + 2>, width 
 
     bool uniform = true;
     std::uint32_t triangleHint = invalidDelaunayTriangleHint;
-    for (int south = -1; south <= width; ++south) {
-        for (int east = -1; east <= width; ++east) {
+    for (int southOffset = 0; southOffset <= width + 1; ++southOffset) {
+        const int south = southOffset - 1;
+        for (int eastOffset = 0; eastOffset <= width + 1; ++eastOffset) {
+            const int east = eastOffset - 1;
             const auto center = readSurfaceVoxelCellCenterMeters(minimumCell + glm::ivec2{east, south}) / radiusMeters;
             const auto direction = glm::normalize(surfaceDirectionToWorld(explorer, {center.x, 1.0, center.y}));
-            auto& column = columns[static_cast<std::size_t>(south + 1)][static_cast<std::size_t>(east + 1)];
+            auto& column = columns[static_cast<std::size_t>(southOffset)][static_cast<std::size_t>(eastOffset)];
             column = samplePlanetarySurfaceWithHint(planetary, direction, triangleHint).column;
             uniform = uniform && column == columns.front().front();
         }
@@ -158,8 +160,8 @@ void appendMixedTile(JPH::TriangleList& triangles, const TileColumns& columns) {
             const float northEdge = static_cast<float>(south) * cellMeters;
             const float eastEdge = westEdge + cellMeters;
             const float southEdge = northEdge + cellMeters;
-            const auto rowIndex = static_cast<std::size_t>(south + 1);
-            const auto columnIndex = static_cast<std::size_t>(east + 1);
+            const std::size_t rowIndex = static_cast<std::size_t>(south) + 1U;
+            const std::size_t columnIndex = static_cast<std::size_t>(east) + 1U;
             const auto& column = columns[rowIndex][columnIndex];
             appendHorizontalFaces(triangles, column, westEdge, northEdge, eastEdge, southEdge);
             appendExposedWalls(triangles, column, columns[rowIndex][columnIndex - 1U], {westEdge, northEdge},

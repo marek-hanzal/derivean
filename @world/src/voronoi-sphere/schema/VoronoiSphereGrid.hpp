@@ -1,9 +1,9 @@
 #pragma once
 
+#include "vector/schema/Vector3Double.hpp"
 #include "voronoi-sphere/schema/DelaunayTriangle.hpp"
 #include "voronoi-sphere/schema/TriangleHierarchyNode.hpp"
 #include "voronoi-sphere/schema/VoronoiSphereEdge.hpp"
-#include "world-vector/schema/Vector3Double.hpp"
 
 #include <array>
 #include <cstdint>
@@ -26,17 +26,17 @@ struct VoronoiSphereGrid {
     double maximumCentroidOffsetFraction = 0.0;
     double totalSurfaceAreaSquareMeters = 0.0;
 
-    std::vector<Vector3Double> cellDirections;
-    std::vector<Vector3Double> cellEastTangents;
-    std::vector<Vector3Double> cellNorthTangents;
+    std::vector<core::Vector3Double> cellDirections;
+    std::vector<core::Vector3Double> cellEastTangents;
+    std::vector<core::Vector3Double> cellNorthTangents;
     std::vector<double> cellSolidAnglesSteradians;
     std::vector<double> cellAreasSquareMeters;
-    std::vector<Vector3Double> cellNormalIntegrals;
+    std::vector<core::Vector3Double> cellNormalIntegrals;
     std::vector<double> cellInverseAreasPerSquareMeter;
 
     // Each Voronoi polygon has 5 vertices (the 12 icosahedral pentagons) or 6 vertices (hexagons), ordered CCW outward.
     std::vector<std::uint8_t> cellPolygonVertexCounts;
-    std::vector<std::array<Vector3Double, 6>> cellPolygonCornerDirections;
+    std::vector<std::array<core::Vector3Double, 6>> cellPolygonCornerDirections;
     std::vector<std::array<std::uint32_t, 6>> cellNeighborIndices;
 
     // Per-cell incident edge table for lock-free exact antisymmetric finite-volume updates.

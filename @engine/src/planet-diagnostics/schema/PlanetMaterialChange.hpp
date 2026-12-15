@@ -8,7 +8,7 @@ namespace derivean::engine::planetDiagnostics {
 struct PlanetMaterialChange {
     std::vector<world::ComponentMass> componentMasses;
     double internalEnergyJoules;
-    world::Vector3Double momentumKilogramMetersPerSecond;
+    core::Vector3Double momentumKilogramMetersPerSecond;
     ResolvedMotion resolvedMotion;
 };
 } // namespace derivean::engine::planetDiagnostics

@@ -4,7 +4,7 @@
 #include "calculation-execution/schema/Delivery.hpp"
 #include "calculation-execution/schema/PassResults.hpp"
 #include "calculation-execution/schema/Subdivision.hpp"
-#include "calculation-graph/schema/CalculationDecision.hpp"
+#include "calculation-quantities/schema/CalculationDecision.hpp"
 #include <string>
 
 namespace derivean::engine::execution::detail {

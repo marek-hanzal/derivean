@@ -15,7 +15,7 @@
 namespace derivean::application {
 namespace {
 
-[[nodiscard]] std::expected<std::optional<world::Vector3Double>, std::string> parseOptionalDirection(
+[[nodiscard]] std::expected<std::optional<core::Vector3Double>, std::string> parseOptionalDirection(
     const nlohmann::json& arguments, const char* vectorKey, const char* latitudeKey, const char* longitudeKey) {
     const bool hasVector = arguments.contains(vectorKey);
     const bool hasLatitude = arguments.contains(latitudeKey);
@@ -28,7 +28,7 @@ namespace {
     }
     if (hasVector) {
         const auto& vector = arguments.at(vectorKey);
-        const world::Vector3Double direction{vector[0].get<double>(), vector[1].get<double>(), vector[2].get<double>()};
+        const core::Vector3Double direction{vector[0].get<double>(), vector[1].get<double>(), vector[2].get<double>()};
         if (!std::isfinite(direction.coordinateX) || !std::isfinite(direction.coordinateY) ||
             !std::isfinite(direction.coordinateZ)) {
             return std::unexpected("Direction vector must be finite.");
@@ -42,9 +42,9 @@ namespace {
             return std::unexpected("Latitude must be in [-90, 90] and longitude must be finite.");
         }
         const auto unit = simulation::sphere::computeDirectionFromGeographicDegrees(latitude, longitude);
-        return world::Vector3Double{unit.coordinateX, unit.coordinateY, unit.coordinateZ};
+        return core::Vector3Double{unit.coordinateX, unit.coordinateY, unit.coordinateZ};
     }
-    return std::optional<world::Vector3Double>{};
+    return std::optional<core::Vector3Double>{};
 }
 
 [[nodiscard]] PlanetControl::Result applyOptionalFlashlightMode(PlanetControl& planet,

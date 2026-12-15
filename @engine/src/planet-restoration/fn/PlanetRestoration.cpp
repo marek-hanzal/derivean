@@ -72,7 +72,7 @@ std::expected<planetRun::Status, std::string> decode(std::span<const std::byte> 
                   simulation::thermodynamics::MaterialRecoveryError>
         materialStates;
     std::expected<simulation::gravity::GravityMechanics, std::string> mechanics;
-    WorkQueue workers{std::min<std::size_t>(std::max<std::size_t>(workerCount, 1U), 2U)};
+    core::WorkQueue workers{std::min<std::size_t>(std::max<std::size_t>(workerCount, 1U), 2U)};
     workers.runBatch(2U, [&](std::size_t task) {
         if (task == 0U) {
             materialStates = simulation::thermodynamics::recoverMaterialStates(*fields);

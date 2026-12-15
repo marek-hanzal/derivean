@@ -33,9 +33,10 @@ int runSampleTimeTests() {
                                "three 1/3 s Day Time steps sum to exactly 1 s beyond 4.568 Gyr");
 
     const auto clock = oneSecond.after.elapsedSeconds.toSimulationClock();
+    const auto unsignedDeepTime = static_cast<std::uint64_t>(deepTimeSeconds);
     const double reconstructedDelta =
-        (clock.epochSeconds - static_cast<double>(deepTimeSeconds & ~std::int64_t{0xFFFFFFFFLL})) +
-        (clock.localSeconds - static_cast<double>(deepTimeSeconds & std::int64_t{0xFFFFFFFFLL}));
+        (clock.epochSeconds - static_cast<double>(unsignedDeepTime & ~std::uint64_t{0xFFFFFFFFULL})) +
+        (clock.localSeconds - static_cast<double>(unsignedDeepTime & std::uint64_t{0xFFFFFFFFULL}));
     requireSimulationNear(failures, "SimulationClock preserves 1 s offset at 4.568 Gyr", reconstructedDelta, 1.0,
                           1.0e-12, "s");
 

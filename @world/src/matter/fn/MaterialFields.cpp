@@ -4,8 +4,8 @@
 #include "matter/fn/ColumnGeometry.hpp"
 #include "sphere-bvh/fn/BuildSphereBvh.hpp"
 #include "sphere-bvh/fn/QuerySphereBvh.hpp"
+#include "vector/fn/SphericalGeometry.hpp"
 #include "voronoi-sphere/location/fn/LocateDelaunayCell.hpp"
-#include "world-vector/fn/SphericalGeometry.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -179,12 +179,12 @@ std::expected<MatterView, std::string> makeMatterView(MaterialFields fields) {
         MatterSnapshot{std::move(sharedFields), std::move(grid), std::move(surfaceBvh), reference});
 }
 
-PointQueryResult queryPoint(const MatterSnapshot& snapshot, const Vector3Double& positionMeters) noexcept {
+PointQueryResult queryPoint(const MatterSnapshot& snapshot, const core::Vector3Double& positionMeters) noexcept {
     const auto& fields = *snapshot.fields;
     const auto& grid = *snapshot.grid;
     const double radiusMeters = computeVectorLength(positionMeters);
-    const Vector3Double unitDirection =
-        radiusMeters > 0.0 ? scaleVector(positionMeters, 1.0 / radiusMeters) : Vector3Double{1.0, 0.0, 0.0};
+    const core::Vector3Double unitDirection =
+        radiusMeters > 0.0 ? scaleVector(positionMeters, 1.0 / radiusMeters) : core::Vector3Double{1.0, 0.0, 0.0};
     const std::uint32_t columnIndex = voronoiSphere::locateVoronoiCell(grid, unitDirection);
     const double surfaceRadius = fields.surfaceRadiusMeters[columnIndex];
     const double signedHeight = radiusMeters - snapshot.reference.equalVolumeRadiusMeters;
@@ -237,10 +237,11 @@ PointQueryResult queryPoint(const MatterSnapshot& snapshot, const Vector3Double&
     };
 }
 
-PointQueryResult querySurfaceAtDirection(const MatterSnapshot& snapshot, const Vector3Double& unitDirection) noexcept {
+PointQueryResult querySurfaceAtDirection(const MatterSnapshot& snapshot,
+                                         const core::Vector3Double& unitDirection) noexcept {
     const auto& fields = *snapshot.fields;
     const auto& grid = *snapshot.grid;
-    const Vector3Double normalized = normalizeVector(unitDirection);
+    const core::Vector3Double normalized = normalizeVector(unitDirection);
     const std::uint32_t columnIndex = voronoiSphere::locateVoronoiCell(grid, normalized);
     const double surfaceRadius = fields.surfaceRadiusMeters[columnIndex];
     const std::uint32_t topLayerIndex = fields.radialLayerCount - 1U;
@@ -258,8 +259,8 @@ PointQueryResult querySurfaceAtDirection(const MatterSnapshot& snapshot, const V
 }
 
 std::optional<sphereBvh::ColumnRayHit> traceSurfaceRay(const MatterSnapshot& snapshot,
-                                                       const Vector3Double& originMeters,
-                                                       const Vector3Double& unitDirection) noexcept {
+                                                       const core::Vector3Double& originMeters,
+                                                       const core::Vector3Double& unitDirection) noexcept {
     return sphereBvh::traceSurfaceRay(snapshot.surfaceBvh, *snapshot.grid, snapshot.fields->surfaceRadiusMeters,
                                       snapshot.fields->radialLayerCount, originMeters, unitDirection);
 }

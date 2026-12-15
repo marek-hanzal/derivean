@@ -8,7 +8,7 @@
 #include "gravity/fn/Gravity.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
-#include "world-vector/fn/SphericalGeometry.hpp"
+#include "vector/fn/SphericalGeometry.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -28,11 +28,11 @@ void synchronizeDerivedSphericalAngles(View& view) noexcept {
     }
 }
 
-[[nodiscard]] world::Vector3Double surfaceContactPosition(const world::Vector3Double& unitDirection,
-                                                          double surfaceRadiusMeters) noexcept {
+[[nodiscard]] core::Vector3Double surfaceContactPosition(const core::Vector3Double& unitDirection,
+                                                         double surfaceRadiusMeters) noexcept {
     // Offset inward by 1e-12 * R (~7 um) so IEEE-754 vector length rounding never classifies a surface hit as vacuum.
     const double contactRadius = std::max(0.0, surfaceRadiusMeters * (1.0 - 1.0e-12));
-    return world::scaleVector(world::normalizeVector(unitDirection), contactRadius);
+    return core::scaleVector(core::normalizeVector(unitDirection), contactRadius);
 }
 
 } // namespace
@@ -127,7 +127,7 @@ View zoomView(View view, double factor, double aspectRatio) noexcept {
     return view;
 }
 
-Reading inspectPosition(const planetRun::Snapshot& snapshot, const world::Vector3Double& positionMeters) {
+Reading inspectPosition(const planetRun::Snapshot& snapshot, const core::Vector3Double& positionMeters) {
     Reading reading{};
     if (!snapshot.sample || !snapshot.sample->matter || !snapshot.sample->matter->fields) {
         return reading;
@@ -156,7 +156,7 @@ Reading inspectPosition(const planetRun::Snapshot& snapshot, const world::Vector
         if (const auto sample = simulation::gravity::gravityAt(snapshot.mechanics.field, positionMeters); sample) {
             reading.gravityAccelerationMetersPerSecondSquared = sample->accelerationMetersPerSecondSquared;
             reading.gravityMetersPerSecondSquared =
-                world::computeVectorLength(sample->accelerationMetersPerSecondSquared);
+                core::computeVectorLength(sample->accelerationMetersPerSecondSquared);
         }
     }
 
@@ -192,8 +192,8 @@ Reading inspectPosition(const planetRun::Snapshot& snapshot, const world::Vector
 }
 
 std::expected<Selection, std::string> selectAtPosition(const planetRun::Snapshot& snapshot,
-                                                       const world::Vector3Double& positionMeters) {
-    if (!world::finitePosition(positionMeters)) {
+                                                       const core::Vector3Double& positionMeters) {
+    if (!core::finitePosition(positionMeters)) {
         return std::unexpected("Selection position must be finite");
     }
     if (!snapshot.sample || !snapshot.sample->matter) {
@@ -222,7 +222,7 @@ std::expected<Selection, std::string> selectAtDepth(const planetRun::Snapshot& s
     }
     const double targetRadius = depthMeters == 0.0 ? std::max(0.0, surface.surfaceRadiusMeters * (1.0 - 1.0e-12))
                                                    : std::max(0.0, surface.surfaceRadiusMeters - depthMeters);
-    const world::Vector3Double position = world::scaleVector(surface.unitDirection, targetRadius);
+    const core::Vector3Double position = core::scaleVector(surface.unitDirection, targetRadius);
     return Selection{
         .positionMeters = position,
         .surfaceDirectionUnit = surface.unitDirection,
@@ -278,14 +278,14 @@ std::expected<Selection, std::string> pickScreen(const planetRun::Snapshot& snap
                                                                   static_cast<float>(normalizedVertical));
     const double metersPerOrbitalUnit =
         matter.reference.meanSurfaceRadiusMeters / static_cast<double>(camera::orbitalGlobeRenderRadius);
-    const world::Vector3Double originMeters{
+    const core::Vector3Double originMeters{
         static_cast<double>(ray.origin.x) * metersPerOrbitalUnit,
         static_cast<double>(ray.origin.y) * metersPerOrbitalUnit,
         static_cast<double>(ray.origin.z) * metersPerOrbitalUnit,
     };
-    const world::Vector3Double directionUnit =
-        world::normalizeVector({static_cast<double>(ray.directionUnit.x), static_cast<double>(ray.directionUnit.y),
-                                static_cast<double>(ray.directionUnit.z)});
+    const core::Vector3Double directionUnit =
+        core::normalizeVector({static_cast<double>(ray.directionUnit.x), static_cast<double>(ray.directionUnit.y),
+                               static_cast<double>(ray.directionUnit.z)});
 
     const auto hit = world::traceSurfaceRay(matter, originMeters, directionUnit);
     if (!hit) {

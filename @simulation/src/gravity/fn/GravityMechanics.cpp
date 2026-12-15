@@ -29,7 +29,7 @@ std::expected<GravityMechanics, GravityMechanicsError> computeDirectMechanics(
             return std::unexpected(GravityMechanicsError{"Gravity integration cancelled"});
         }
         const double firstMassKilograms = field->massesKilograms[first];
-        const world::Vector3Double firstCentroidMeters = field->centroidsMeters[first];
+        const core::Vector3Double firstCentroidMeters = field->centroidsMeters[first];
         const double firstRadiusMeters = field->equivalentRadiiMeters[first];
 
         for (std::size_t second = first + 1; second < count; ++second) {
@@ -51,9 +51,9 @@ std::expected<GravityMechanics, GravityMechanicsError> computeDirectMechanics(
                 return std::unexpected(
                     GravityMechanicsError{"Unrepresentable total gravitational energy", first, second});
             }
-            const world::Vector3Double forceOnFirstNewtons =
-                world::scaleVector(sample.accelerationMetersPerSecondSquared, firstMassKilograms);
-            if (!world::finitePosition(forceOnFirstNewtons)) {
+            const core::Vector3Double forceOnFirstNewtons =
+                core::scaleVector(sample.accelerationMetersPerSecondSquared, firstMassKilograms);
+            if (!core::finitePosition(forceOnFirstNewtons)) {
                 return std::unexpected(
                     GravityMechanicsError{"Unrepresentable gravitational force in newtons", first, second});
             }
@@ -75,12 +75,12 @@ std::expected<GravityMechanics, GravityMechanicsError> computeDirectMechanics(
     std::vector<VolumeGravity> volumes;
     volumes.reserve(count);
     for (std::size_t point = 0; point < count; ++point) {
-        const world::Vector3Double forceNewtons{world::combined(accumulators[point].forceX),
-                                                world::combined(accumulators[point].forceY),
-                                                world::combined(accumulators[point].forceZ)};
-        const world::Vector3Double meanAccelerationMetersPerSecondSquared =
-            world::scaleVector(forceNewtons, 1.0 / field->massesKilograms[point]);
-        if (!world::finitePosition(forceNewtons) || !world::finitePosition(meanAccelerationMetersPerSecondSquared)) {
+        const core::Vector3Double forceNewtons{world::combined(accumulators[point].forceX),
+                                               world::combined(accumulators[point].forceY),
+                                               world::combined(accumulators[point].forceZ)};
+        const core::Vector3Double meanAccelerationMetersPerSecondSquared =
+            core::scaleVector(forceNewtons, 1.0 / field->massesKilograms[point]);
+        if (!core::finitePosition(forceNewtons) || !core::finitePosition(meanAccelerationMetersPerSecondSquared)) {
             return std::unexpected(
                 GravityMechanicsError{"invalid gravity interaction for source " + std::to_string(point), point});
         }
@@ -110,11 +110,11 @@ std::expected<GravityMechanics, GravityMechanicsError> computeBarnesHutMechanics
             return std::unexpected(GravityMechanicsError{sample.error(), point});
         }
         const double massKilograms = field->massesKilograms[point];
-        const world::Vector3Double meanAccelerationMetersPerSecondSquared = sample->accelerationMetersPerSecondSquared;
-        const world::Vector3Double forceNewtons =
-            world::scaleVector(meanAccelerationMetersPerSecondSquared, massKilograms);
+        const core::Vector3Double meanAccelerationMetersPerSecondSquared = sample->accelerationMetersPerSecondSquared;
+        const core::Vector3Double forceNewtons =
+            core::scaleVector(meanAccelerationMetersPerSecondSquared, massKilograms);
         const double halfMutualEnergyJoules = 0.5 * (massKilograms * sample->potentialJoulesPerKilogram);
-        if (!world::finitePosition(forceNewtons) || !world::finitePosition(meanAccelerationMetersPerSecondSquared) ||
+        if (!core::finitePosition(forceNewtons) || !core::finitePosition(meanAccelerationMetersPerSecondSquared) ||
             !std::isfinite(halfMutualEnergyJoules) || !(halfMutualEnergyJoules < 0.0)) {
             return std::unexpected(GravityMechanicsError{"Unrepresentable total gravitational energy", point});
         }

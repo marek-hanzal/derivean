@@ -133,7 +133,7 @@ std::expected<std::shared_ptr<const world::MaterialFields>, std::string> takeArc
             fields->layerIndexByCell[cellIndex] = layerIndex;
             fields->volumeCubicMeters[cellIndex] = world::columnCellVolumeCubicMeters(
                 grid->cellSolidAnglesSteradians[columnIndex], innerRadius, outerRadius);
-            fields->centroidMeters[cellIndex] = world::scaleVector(
+            fields->centroidMeters[cellIndex] = core::scaleVector(
                 grid->cellDirections[columnIndex], world::columnCellCentroidRadiusMeters(innerRadius, outerRadius));
             if (layerIndex + 1U == radialLayerCount) {
                 fields->surfaceRadiusMeters[columnIndex] = outerRadius;

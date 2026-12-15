@@ -29,7 +29,7 @@ double basisChangeRadians(glm::dvec3 fromEast, glm::dvec3 toEast, glm::dvec3 dir
 }
 
 bool anchorAt(SurfaceExplorer& explorer, glm::dvec3 direction, double radiusMeters) noexcept {
-    const world::Vector3Double point{direction.x, direction.y, direction.z};
+    const core::Vector3Double point{direction.x, direction.y, direction.z};
     const auto panel = dominantEquiangularPanel(point);
     const auto axes = equiangularPanelAxes(panel);
     const double outward = projectSignedAxis(point, axes[2]);

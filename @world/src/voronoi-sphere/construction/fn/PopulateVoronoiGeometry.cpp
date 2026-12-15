@@ -1,8 +1,8 @@
 #include "voronoi-sphere/construction/fn/PopulateVoronoiGeometry.hpp"
 
+#include "vector/fn/SphericalGeometry.hpp"
 #include "voronoi-sphere/construction/fn/OrderedVertexPairKey.hpp"
 #include "voronoi-sphere/schema/VoronoiSphereGrid.hpp"
-#include "world-vector/fn/SphericalGeometry.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -31,30 +31,30 @@ void populateVoronoiGeometry(VoronoiSphereGrid& grid,
     const double planetRadiusSquared = planetRadiusMeters * planetRadiusMeters;
 
     for (std::uint32_t cellIndex = 0; cellIndex < grid.totalCellCount; ++cellIndex) {
-        const Vector3Double& centerDirection = grid.cellDirections[cellIndex];
+        const core::Vector3Double& centerDirection = grid.cellDirections[cellIndex];
         computeLocalEastNorthTangents(centerDirection, grid.cellEastTangents[cellIndex],
                                       grid.cellNorthTangents[cellIndex]);
 
         const std::uint8_t vertexCount = grid.cellPolygonVertexCounts[cellIndex];
         double polygonSolidAngle = 0.0;
-        Vector3Double normalIntegral{};
-        Vector3Double weightedCentroidSum{0.0, 0.0, 0.0};
+        core::Vector3Double normalIntegral{};
+        core::Vector3Double weightedCentroidSum{0.0, 0.0, 0.0};
         for (std::uint8_t cornerIndex = 0; cornerIndex < vertexCount; ++cornerIndex) {
             const std::uint8_t nextCornerIndex = static_cast<std::uint8_t>((cornerIndex + 1U) % vertexCount);
-            const Vector3Double& cornerA =
+            const core::Vector3Double& cornerA =
                 grid.triangles[orderedIncidentTriangles[cellIndex][cornerIndex]].circumcenterDirection;
-            const Vector3Double& cornerB =
+            const core::Vector3Double& cornerB =
                 grid.triangles[orderedIncidentTriangles[cellIndex][nextCornerIndex]].circumcenterDirection;
             grid.cellPolygonCornerDirections[cellIndex][cornerIndex] = cornerA;
             normalIntegral = addVectors(normalIntegral, sphericalArcMoment(cornerA, cornerB));
             const double subSolidAngle = computeSphericalTriangleSolidAngle(centerDirection, cornerA, cornerB);
             polygonSolidAngle += subSolidAngle;
-            const Vector3Double subCentroid =
+            const core::Vector3Double subCentroid =
                 normalizeVector(addVectors(addVectors(centerDirection, cornerA), cornerB));
             weightedCentroidSum = addVectors(weightedCentroidSum, scaleVector(subCentroid, subSolidAngle));
         }
 
-        const Vector3Double exactAreaCentroid = normalizeVector(weightedCentroidSum);
+        const core::Vector3Double exactAreaCentroid = normalizeVector(weightedCentroidSum);
         const double centroidOffsetMeters =
             computeGreatCircleArcLengthMeters(centerDirection, exactAreaCentroid, planetRadiusMeters);
         maximumCentroidOffsetMeters = std::max(maximumCentroidOffsetMeters, centroidOffsetMeters);
@@ -107,10 +107,11 @@ void populateVoronoiGeometry(VoronoiSphereGrid& grid,
                     grid.cellNeighborIndices[secondCellIndex][neighborFillCounts[secondCellIndex]++] = firstCellIndex;
                 }
 
-                const Vector3Double& firstDirection = grid.cellDirections[firstCellIndex];
-                const Vector3Double& secondDirection = grid.cellDirections[secondCellIndex];
-                const Vector3Double& voronoiStart = grid.triangles[partnerRecord.triangleIndex].circumcenterDirection;
-                const Vector3Double& voronoiEnd = grid.triangles[triangleIndex].circumcenterDirection;
+                const core::Vector3Double& firstDirection = grid.cellDirections[firstCellIndex];
+                const core::Vector3Double& secondDirection = grid.cellDirections[secondCellIndex];
+                const core::Vector3Double& voronoiStart =
+                    grid.triangles[partnerRecord.triangleIndex].circumcenterDirection;
+                const core::Vector3Double& voronoiEnd = grid.triangles[triangleIndex].circumcenterDirection;
 
                 const double voronoiEdgeArcRadians = computeGreatCircleArcRadians(voronoiStart, voronoiEnd);
                 const double centerArcRadians = computeGreatCircleArcRadians(firstDirection, secondDirection);
@@ -118,11 +119,11 @@ void populateVoronoiGeometry(VoronoiSphereGrid& grid,
                 const double centerDistanceMeters = centerArcRadians * planetRadiusMeters;
                 grid.minimumCellWidthMeters = std::min(grid.minimumCellWidthMeters, centerDistanceMeters);
 
-                const Vector3Double outwardTangentFromFirst = normalizeVector(
+                const core::Vector3Double outwardTangentFromFirst = normalizeVector(
                     projectOntoTangentPlane(subtractVectors(secondDirection, firstDirection), firstDirection));
-                const Vector3Double outwardTangentFromSecond = normalizeVector(
+                const core::Vector3Double outwardTangentFromSecond = normalizeVector(
                     projectOntoTangentPlane(subtractVectors(firstDirection, secondDirection), secondDirection));
-                const Vector3Double midpointDirection = normalizeVector(addVectors(voronoiStart, voronoiEnd));
+                const core::Vector3Double midpointDirection = normalizeVector(addVectors(voronoiStart, voronoiEnd));
 
                 grid.edges.push_back(VoronoiSphereEdge{
                     firstCellIndex,

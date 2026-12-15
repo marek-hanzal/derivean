@@ -3,7 +3,7 @@
 #include "camera/schema/CameraState.hpp"
 #include "geography/fn/GeographicCoordinates.hpp"
 #include "surface-location-marker/schema/SurfaceLocationMarker.hpp"
-#include "world-vector/fn/GeographicTangents.hpp"
+#include "vector/fn/GeographicTangents.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -38,8 +38,8 @@ namespace derivean::render::world {
         static_cast<float>((deltaLatitudeDegrees / 90.0) * static_cast<double>(mapScale.y)),
     };
 
-    derivean::world::Vector3Double east{}, north{};
-    derivean::world::computeGeographicEastNorthTangents(
+    derivean::core::Vector3Double east{}, north{};
+    derivean::core::computeGeographicEastNorthTangents(
         {marker.surfaceDirection.x, marker.surfaceDirection.y, marker.surfaceDirection.z}, east, north);
     const double eastHeading =
         glm::dot(marker.tangentHeading, glm::dvec3{east.coordinateX, east.coordinateY, east.coordinateZ});

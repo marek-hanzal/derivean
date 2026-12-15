@@ -43,7 +43,7 @@ struct Snapshot {
              std::optional<std::size_t> startingPoints = std::nullopt)
         : runIdentity(identity), sample(std::move(committed)),
           material(sample && sample->matter ? sample->matter->fields : nullptr, std::move(states)),
-          mechanics(std::move(gravity)), reference(std::move(surface)), version(initializationVersion),
+          mechanics(std::move(gravity)), reference(surface), version(initializationVersion),
           initialPointCount(startingPoints.value_or(material.size())) {
     }
 };

@@ -5,7 +5,7 @@
 #include "astronomy/solar/constant/NominalSolarRadius.hpp"
 #include "sample-time/fn/SampleTimeOperations.hpp"
 #include "solar-orbit/fn/SolarIrradiance.hpp"
-#include "world-vector/fn/Vector3DoubleOperations.hpp"
+#include "vector/fn/Vector3DoubleOperations.hpp"
 
 #include <cmath>
 #include <limits>
@@ -27,11 +27,11 @@ std::expected<PlanetaryLight, std::string> evaluateAt(const simulation::time::Ex
     const double irradiance =
         astronomy::solarIrradianceAtDistance(planet.referenceSolarIrradianceWattsPerSquareMeter, distance);
     // Unified Y-up planet-fixed frame (+Y North Pole, +X Prime Meridian, -Z +90 deg East).
-    const world::Vector3Double towardStar{planet.sunDirectionUnit.coordinateX, planet.sunDirectionUnit.coordinateY,
-                                          planet.sunDirectionUnit.coordinateZ};
+    const core::Vector3Double towardStar{planet.sunDirectionUnit.coordinateX, planet.sunDirectionUnit.coordinateY,
+                                         planet.sunDirectionUnit.coordinateZ};
     if (!(distance > astronomy::nominalSolarRadiusMeters) || !std::isfinite(distance) || !(irradiance > 0.0) ||
         !std::isfinite(irradiance) ||
-        !(std::abs(world::computeVectorLengthSquared(towardStar) - 1.0) <=
+        !(std::abs(core::computeVectorLengthSquared(towardStar) - 1.0) <=
           16.0 * std::numeric_limits<double>::epsilon())) {
         return std::unexpected("Stellar geometry outside the representable scenario");
     }

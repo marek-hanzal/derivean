@@ -1,7 +1,7 @@
 #include "SimulationTestSupport.hpp"
+#include "vector/fn/Vector3DoubleOperations.hpp"
 #include "voronoi-sphere/fn/BuildVoronoiSphereGrid.hpp"
 #include "voronoi-sphere/location/fn/LocateDelaunayCell.hpp"
-#include "world-vector/fn/Vector3DoubleOperations.hpp"
 
 #include <cmath>
 #include <numbers>

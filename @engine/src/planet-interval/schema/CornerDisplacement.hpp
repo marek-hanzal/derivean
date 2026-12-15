@@ -1,5 +1,5 @@
 #pragma once
-#include "world-vector/schema/Vector3Double.hpp"
+#include "vector/schema/Vector3Double.hpp"
 #include <cstddef>
 
 namespace derivean::engine::planetInterval {
@@ -7,8 +7,8 @@ namespace derivean::engine::planetInterval {
 struct CornerDisplacement {
     std::size_t point;
     std::size_t corner;
-    world::Vector3Double startMeters;
-    world::Vector3Double endMeters;
+    core::Vector3Double startMeters;
+    core::Vector3Double endMeters;
     double distanceMeters;
 };
 } // namespace derivean::engine::planetInterval

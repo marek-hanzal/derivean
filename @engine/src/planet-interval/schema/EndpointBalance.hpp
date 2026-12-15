@@ -1,6 +1,6 @@
 #pragma once
 #include "matter/schema/ComponentMass.hpp"
-#include "world-vector/schema/Vector3Double.hpp"
+#include "vector/schema/Vector3Double.hpp"
 #include <vector>
 
 namespace derivean::engine::planetInterval {
@@ -10,8 +10,8 @@ struct EndpointBalance {
     std::vector<world::ComponentMass> components;
     double internalEnergyJoules = 0;
     double resolvedKineticEnergyJoules = 0;
-    world::Vector3Double linearMomentumKilogramMetersPerSecond{};
-    world::Vector3Double angularMomentumKilogramMetersSquaredPerSecond{};
+    core::Vector3Double linearMomentumKilogramMetersPerSecond{};
+    core::Vector3Double angularMomentumKilogramMetersSquaredPerSecond{};
     bool spatiallyVarying = false;
 };
 } // namespace derivean::engine::planetInterval

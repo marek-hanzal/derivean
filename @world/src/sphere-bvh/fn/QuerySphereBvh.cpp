@@ -1,6 +1,6 @@
 #include "sphere-bvh/fn/QuerySphereBvh.hpp"
 
-#include "world-vector/fn/Vector3DoubleOperations.hpp"
+#include "vector/fn/Vector3DoubleOperations.hpp"
 
 #include <algorithm>
 #include <array>
@@ -12,10 +12,11 @@ namespace derivean::world::sphereBvh {
 
 namespace {
 
-[[nodiscard]] bool intersectRayBoundingSphere(const Vector3Double& originMeters, const Vector3Double& unitDirection,
-                                              const Vector3Double& centerMeters, double radiusMeters,
+[[nodiscard]] bool intersectRayBoundingSphere(const core::Vector3Double& originMeters,
+                                              const core::Vector3Double& unitDirection,
+                                              const core::Vector3Double& centerMeters, double radiusMeters,
                                               double maximumDistanceMeters, double& nearDistanceOut) noexcept {
-    const Vector3Double offset = subtractVectors(originMeters, centerMeters);
+    const core::Vector3Double offset = subtractVectors(originMeters, centerMeters);
     const double projection = computeDotProduct(offset, unitDirection);
     const double distanceSquaredMinusRadiusSquared = computeVectorLengthSquared(offset) - radiusMeters * radiusMeters;
     if (distanceSquaredMinusRadiusSquared > 0.0 && projection > 0.0) {
@@ -36,7 +37,7 @@ namespace {
 }
 
 [[nodiscard]] bool belongsToVoronoiColumn(const voronoiSphere::VoronoiSphereGrid& grid, std::uint32_t columnIndex,
-                                          const Vector3Double& unitDirection) noexcept {
+                                          const core::Vector3Double& unitDirection) noexcept {
     const double cellAlignment = computeDotProduct(unitDirection, grid.cellDirections[columnIndex]);
     const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[columnIndex];
     const auto& neighbors = grid.cellNeighborIndices[columnIndex];
@@ -55,8 +56,8 @@ namespace {
 
 std::optional<ColumnRayHit> traceSurfaceRay(const SphereBvh& bvh, const voronoiSphere::VoronoiSphereGrid& grid,
                                             std::span<const double> surfaceRadiusMeters, std::uint32_t radialLayerCount,
-                                            const Vector3Double& originMeters,
-                                            const Vector3Double& unitDirection) noexcept {
+                                            const core::Vector3Double& originMeters,
+                                            const core::Vector3Double& unitDirection) noexcept {
     if (bvh.nodes.empty() || radialLayerCount == 0U) {
         return std::nullopt;
     }
@@ -102,8 +103,9 @@ std::optional<ColumnRayHit> traceSurfaceRay(const SphereBvh& bvh, const voronoiS
                     if (hitDistance < 0.0 || hitDistance >= bestDistanceMeters) {
                         continue;
                     }
-                    const Vector3Double hitPosition = addVectors(originMeters, scaleVector(unitDirection, hitDistance));
-                    const Vector3Double hitDirection = normalizeVector(hitPosition);
+                    const core::Vector3Double hitPosition =
+                        addVectors(originMeters, scaleVector(unitDirection, hitDistance));
+                    const core::Vector3Double hitDirection = normalizeVector(hitPosition);
                     if (belongsToVoronoiColumn(grid, columnIndex, hitDirection)) {
                         bestDistanceMeters = hitDistance;
                         const std::uint32_t surfaceCellIndex =
@@ -146,14 +148,14 @@ std::optional<ColumnRayHit> traceSurfaceRay(const SphereBvh& bvh, const voronoiS
     return bestHit;
 }
 
-std::vector<std::uint32_t> queryColumnsInSphere(const SphereBvh& bvh, const Vector3Double& centerMeters,
+std::vector<std::uint32_t> queryColumnsInSphere(const SphereBvh& bvh, const core::Vector3Double& centerMeters,
                                                 double radiusMeters) {
     std::vector<std::uint32_t> results;
     if (bvh.nodes.empty() || !(radiusMeters >= 0.0) || !std::isfinite(radiusMeters)) {
         return results;
     }
 
-    auto spheresOverlap = [&](const Vector3Double& otherCenter, double otherRadius) noexcept {
+    auto spheresOverlap = [&](const core::Vector3Double& otherCenter, double otherRadius) noexcept {
         const double combinedRadius = radiusMeters + otherRadius;
         return computeVectorLengthSquared(subtractVectors(centerMeters, otherCenter)) <=
                combinedRadius * combinedRadius;

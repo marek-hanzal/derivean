@@ -1,5 +1,5 @@
 #include "SimulationTestSupport.hpp"
-#include "calculation-graph/fn/CompileGraph.hpp"
+#include "calculation-quantities/fn/PlanetaryGraph.hpp"
 #include "graph-rejection/PassBoundary.hpp"
 #include <algorithm>
 #include <cstdio>

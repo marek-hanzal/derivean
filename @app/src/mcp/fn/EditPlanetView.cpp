@@ -74,7 +74,7 @@ PlanetControl::Result editPlanetView(PlanetControl& planet, const nlohmann::json
     if (arguments.contains("inspectorVisible")) {
         planet.showInspector(arguments.at("inspectorVisible").get<bool>());
     }
-    return planet.applyView(std::move(next));
+    return planet.applyView(next);
 }
 
 } // namespace derivean::application

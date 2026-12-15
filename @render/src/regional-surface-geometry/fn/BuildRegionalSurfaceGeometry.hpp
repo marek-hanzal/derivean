@@ -15,7 +15,7 @@ void buildRegionalSurfaceGeometry(RegionalSurfaceGeometry& geometry, PlanetSurfa
                                   std::span<const glm::vec4> chunks,
                                   const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
                                   const engine::surfaceExplorer::SurfaceRelief* relief,
-                                  engine::WorkQueue* workQueue = nullptr,
+                                  core::WorkQueue* workQueue = nullptr,
                                   std::vector<RegionalSurfaceGeometry>* scratchBatches = nullptr);
 
 } // namespace derivean::render::world

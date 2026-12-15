@@ -6,7 +6,7 @@
 
 namespace derivean::application {
 
-[[nodiscard]] nlohmann::json coordinates(world::Vector3Double position);
+[[nodiscard]] nlohmann::json coordinates(core::Vector3Double position);
 [[nodiscard]] nlohmann::json describeReading(const engine::planetView::Reading& reading);
 
 } // namespace derivean::application

@@ -7,11 +7,11 @@
 #include <stdexcept>
 
 namespace derivean::simulation::gravity {
-std::expected<GravitySample, std::string> gravityAt(const GravityView& field, world::Vector3Double positionMeters) try {
+std::expected<GravitySample, std::string> gravityAt(const GravityView& field, core::Vector3Double positionMeters) try {
     if (!field) {
         return std::unexpected("missing gravity field");
     }
-    if (!world::finitePosition(positionMeters)) {
+    if (!core::finitePosition(positionMeters)) {
         return std::unexpected("non-finite gravity probe position in meters");
     }
 
@@ -45,7 +45,7 @@ std::expected<GravitySample, std::string> gravityAt(const GravityView& field, wo
         world::combined(potential),
         {world::combined(accelerationX), world::combined(accelerationY), world::combined(accelerationZ)}};
     if (!std::isfinite(result.potentialJoulesPerKilogram) ||
-        !world::finitePosition(result.accelerationMetersPerSecondSquared)) {
+        !core::finitePosition(result.accelerationMetersPerSecondSquared)) {
         return std::unexpected("gravity sum exceeds the representable range");
     }
     return result;

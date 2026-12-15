@@ -75,7 +75,7 @@ class PlanetSurfaceRenderer {
     SDL_GPUBuffer* chunks_ = nullptr;
     SDL_GPUTransferBuffer* transfer_ = nullptr;
     std::uint32_t chunkCapacityBytes_ = 0U;
-    std::unique_ptr<engine::WorkQueue> workQueue_;
+    std::unique_ptr<core::WorkQueue> workQueue_;
     std::vector<glm::vec4> visibleChunks_;
     std::vector<RegionalSurfaceGeometry> scratchBatches_;
     RegionalSurfaceGeometry regionalGeometry_;

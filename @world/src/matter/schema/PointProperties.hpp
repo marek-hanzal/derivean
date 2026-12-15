@@ -1,5 +1,5 @@
 #pragma once
-#include "world-vector/schema/Vector3Double.hpp"
+#include "vector/schema/Vector3Double.hpp"
 #include <cstdint>
 
 namespace derivean::world {
@@ -8,6 +8,6 @@ struct PointProperties {
     double volumeCubicMeters;
     double massKilograms;
     double densityKilogramsPerCubicMeter;
-    Vector3Double velocityMetersPerSecond;
+    core::Vector3Double velocityMetersPerSecond;
 };
 } // namespace derivean::world

@@ -1,8 +1,8 @@
 #include "voronoi-sphere/construction/fn/BuildIcosahedralSubdivision.hpp"
 
+#include "vector/fn/SphericalGeometry.hpp"
 #include "voronoi-sphere/construction/fn/OrderedVertexPairKey.hpp"
 #include "voronoi-sphere/schema/VoronoiSphereGrid.hpp"
-#include "world-vector/fn/SphericalGeometry.hpp"
 
 #include <array>
 #include <cmath>
@@ -14,10 +14,10 @@ namespace derivean::world::voronoiSphere {
 
 namespace {
 
-void buildBaseIcosahedron(std::vector<Vector3Double>& verticesOut,
+void buildBaseIcosahedron(std::vector<core::Vector3Double>& verticesOut,
                           std::vector<std::array<std::uint32_t, 3>>& trianglesOut) {
     const double goldenRatio = 0.5 * (1.0 + std::sqrt(5.0));
-    const std::array<Vector3Double, 12> rawVertices = {{
+    const std::array<core::Vector3Double, 12> rawVertices = {{
         {-1.0, goldenRatio, 0.0},
         {1.0, goldenRatio, 0.0},
         {-1.0, -goldenRatio, 0.0},
@@ -34,7 +34,7 @@ void buildBaseIcosahedron(std::vector<Vector3Double>& verticesOut,
 
     verticesOut.clear();
     verticesOut.reserve(12U);
-    for (const Vector3Double& vertex : rawVertices) {
+    for (const core::Vector3Double& vertex : rawVertices) {
         verticesOut.push_back(normalizeVector(vertex));
     }
 
@@ -47,10 +47,10 @@ void buildBaseIcosahedron(std::vector<Vector3Double>& verticesOut,
     trianglesOut.clear();
     trianglesOut.reserve(20U);
     for (std::array<std::uint32_t, 3> face : rawFaces) {
-        const Vector3Double& vertex0 = verticesOut[face[0]];
-        const Vector3Double& vertex1 = verticesOut[face[1]];
-        const Vector3Double& vertex2 = verticesOut[face[2]];
-        const Vector3Double normal =
+        const core::Vector3Double& vertex0 = verticesOut[face[0]];
+        const core::Vector3Double& vertex1 = verticesOut[face[1]];
+        const core::Vector3Double& vertex2 = verticesOut[face[2]];
+        const core::Vector3Double normal =
             computeCrossProduct(subtractVectors(vertex1, vertex0), subtractVectors(vertex2, vertex0));
         if (computeDotProduct(normal, vertex0) < 0.0) {
             std::swap(face[1], face[2]);
@@ -62,7 +62,7 @@ void buildBaseIcosahedron(std::vector<Vector3Double>& verticesOut,
 } // namespace
 
 void buildIcosahedralSubdivision(VoronoiSphereGrid& grid, std::uint32_t refinementPasses) {
-    std::vector<Vector3Double> vertices;
+    std::vector<core::Vector3Double> vertices;
     std::vector<std::array<std::uint32_t, 3>> currentLevelTriangles;
     buildBaseIcosahedron(vertices, currentLevelTriangles);
 
@@ -88,7 +88,7 @@ void buildIcosahedralSubdivision(VoronoiSphereGrid& grid, std::uint32_t refineme
             if (foundIterator != edgeMidpointCache.end()) {
                 return foundIterator->second;
             }
-            const Vector3Double midpointDirection =
+            const core::Vector3Double midpointDirection =
                 normalizeVector(addVectors(vertices[firstVertex], vertices[secondVertex]));
             const std::uint32_t midpointIndex = static_cast<std::uint32_t>(vertices.size());
             vertices.push_back(midpointDirection);

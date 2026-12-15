@@ -14,21 +14,21 @@ struct TreeBuilderContext {
     std::vector<BarnesHutBody>& scratchBodies;
 };
 
-[[nodiscard]] unsigned selectOctant(world::Vector3Double positionMeters, world::Vector3Double boxCenterMeters) {
+[[nodiscard]] unsigned selectOctant(core::Vector3Double positionMeters, core::Vector3Double boxCenterMeters) {
     return (positionMeters.coordinateX >= boxCenterMeters.coordinateX ? 1U : 0U) |
            (positionMeters.coordinateY >= boxCenterMeters.coordinateY ? 2U : 0U) |
            (positionMeters.coordinateZ >= boxCenterMeters.coordinateZ ? 4U : 0U);
 }
 
-[[nodiscard]] world::Vector3Double childBoxCenter(world::Vector3Double parentCenterMeters, double childHalfExtentMeters,
-                                                  unsigned octant) {
+[[nodiscard]] core::Vector3Double childBoxCenter(core::Vector3Double parentCenterMeters, double childHalfExtentMeters,
+                                                 unsigned octant) {
     return {parentCenterMeters.coordinateX + ((octant & 1U) != 0U ? childHalfExtentMeters : -childHalfExtentMeters),
             parentCenterMeters.coordinateY + ((octant & 2U) != 0U ? childHalfExtentMeters : -childHalfExtentMeters),
             parentCenterMeters.coordinateZ + ((octant & 4U) != 0U ? childHalfExtentMeters : -childHalfExtentMeters)};
 }
 
 std::expected<std::uint32_t, std::string> buildNode(TreeBuilderContext& context, std::uint32_t firstEntry,
-                                                    std::uint32_t entryCount, world::Vector3Double boxCenterMeters,
+                                                    std::uint32_t entryCount, core::Vector3Double boxCenterMeters,
                                                     double boxHalfExtentMeters, unsigned depth) {
     const auto nodeIndex = static_cast<std::uint32_t>(context.tree.nodes.size());
     context.tree.nodes.emplace_back();
@@ -43,20 +43,19 @@ std::expected<std::uint32_t, std::string> buildNode(TreeBuilderContext& context,
         return std::unexpected("non-finite Barnes-Hut node mass in kilograms");
     }
 
-    const world::Vector3Double referencePositionMeters = context.tree.bodies[firstEntry].centroidMeters;
+    const core::Vector3Double referencePositionMeters = context.tree.bodies[firstEntry].centroidMeters;
     world::CompensatedSum offsetX, offsetY, offsetZ;
     for (std::uint32_t entry = firstEntry; entry < endEntry; ++entry) {
         const auto& body = context.tree.bodies[entry];
         const double weight = body.massKilograms / totalMassKilograms;
-        const world::Vector3Double relativeMeters =
-            world::subtractVectors(body.centroidMeters, referencePositionMeters);
+        const core::Vector3Double relativeMeters = core::subtractVectors(body.centroidMeters, referencePositionMeters);
         world::accumulate(offsetX, weight * relativeMeters.coordinateX);
         world::accumulate(offsetY, weight * relativeMeters.coordinateY);
         world::accumulate(offsetZ, weight * relativeMeters.coordinateZ);
     }
-    const world::Vector3Double centerOfMassMeters = world::addVectors(
+    const core::Vector3Double centerOfMassMeters = core::addVectors(
         referencePositionMeters, {world::combined(offsetX), world::combined(offsetY), world::combined(offsetZ)});
-    if (!world::finitePosition(centerOfMassMeters)) {
+    if (!core::finitePosition(centerOfMassMeters)) {
         return std::unexpected("non-finite Barnes-Hut node center of mass in meters");
     }
 
@@ -65,7 +64,7 @@ std::expected<std::uint32_t, std::string> buildNode(TreeBuilderContext& context,
     for (std::uint32_t entry = firstEntry; entry < endEntry; ++entry) {
         const auto& body = context.tree.bodies[entry];
         const double centroidDistanceMeters =
-            displacementDistanceMeters(world::subtractVectors(body.centroidMeters, centerOfMassMeters));
+            displacementDistanceMeters(core::subtractVectors(body.centroidMeters, centerOfMassMeters));
         if (!std::isfinite(centroidDistanceMeters)) {
             return std::unexpected("non-finite Barnes-Hut node bounding radius in meters");
         }
@@ -124,7 +123,7 @@ std::expected<std::uint32_t, std::string> buildNode(TreeBuilderContext& context,
 }
 } // namespace
 
-std::expected<BarnesHutTree, std::string> buildBarnesHutTree(std::span<const world::Vector3Double> centroidsMeters,
+std::expected<BarnesHutTree, std::string> buildBarnesHutTree(std::span<const core::Vector3Double> centroidsMeters,
                                                              std::span<const double> massesKilograms,
                                                              std::span<const double> equivalentRadiiMeters) {
     BarnesHutTree tree;
@@ -133,8 +132,8 @@ std::expected<BarnesHutTree, std::string> buildBarnesHutTree(std::span<const wor
         return tree;
     }
 
-    world::Vector3Double minimumMeters = centroidsMeters.front();
-    world::Vector3Double maximumMeters = centroidsMeters.front();
+    core::Vector3Double minimumMeters = centroidsMeters.front();
+    core::Vector3Double maximumMeters = centroidsMeters.front();
     tree.bodies.reserve(count);
     for (std::size_t index = 0; index < count; ++index) {
         const auto& centroidMeters = centroidsMeters[index];
@@ -148,13 +147,13 @@ std::expected<BarnesHutTree, std::string> buildBarnesHutTree(std::span<const wor
                                             static_cast<std::uint32_t>(index)});
     }
 
-    const world::Vector3Double rootCenterMeters{std::midpoint(minimumMeters.coordinateX, maximumMeters.coordinateX),
-                                                std::midpoint(minimumMeters.coordinateY, maximumMeters.coordinateY),
-                                                std::midpoint(minimumMeters.coordinateZ, maximumMeters.coordinateZ)};
+    const core::Vector3Double rootCenterMeters{std::midpoint(minimumMeters.coordinateX, maximumMeters.coordinateX),
+                                               std::midpoint(minimumMeters.coordinateY, maximumMeters.coordinateY),
+                                               std::midpoint(minimumMeters.coordinateZ, maximumMeters.coordinateZ)};
     const double rootHalfExtentMeters = std::max({0.5 * maximumMeters.coordinateX - 0.5 * minimumMeters.coordinateX,
                                                   0.5 * maximumMeters.coordinateY - 0.5 * minimumMeters.coordinateY,
                                                   0.5 * maximumMeters.coordinateZ - 0.5 * minimumMeters.coordinateZ});
-    if (!world::finitePosition(rootCenterMeters) || !std::isfinite(rootHalfExtentMeters)) {
+    if (!core::finitePosition(rootCenterMeters) || !std::isfinite(rootHalfExtentMeters)) {
         return std::unexpected("non-finite Barnes-Hut root bounds in meters");
     }
 

@@ -12,7 +12,7 @@ includes("../@world")
 
 target("derivean-simulation")
     set_default(false)
-    add_deps("derivean-world")
+    add_deps("derivean-world", {public = true})
     set_kind("static")
     set_warnings("all", "extra")
     add_files("src/**.cpp")

@@ -95,7 +95,7 @@ struct ScheduledTest {
 
 } // namespace
 
-int main(int argumentCount, char* arguments[]) {
+int main(int argumentCount, char* arguments[]) try {
     TestGroup selectedGroup = TestGroup::All;
     std::vector<std::string_view> selectedSuites;
     bool verbose = false;
@@ -155,4 +155,10 @@ int main(int argumentCount, char* arguments[]) {
     std::printf("Simulation tests: %zu suites, %d failures (%.3f s)\n", scheduled.size(), totalFailures.load(),
                 elapsedSeconds);
     return totalFailures.load() == 0 ? 0 : 1;
+} catch (const std::exception& failure) {
+    std::fprintf(stderr, "Simulation tests fatal error: %s\n", failure.what());
+    return 1;
+} catch (...) {
+    std::fprintf(stderr, "Simulation tests fatal unknown error\n");
+    return 1;
 }

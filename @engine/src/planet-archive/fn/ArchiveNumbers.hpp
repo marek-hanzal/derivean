@@ -1,5 +1,5 @@
 #pragma once
-#include "world-vector/schema/Vector3Double.hpp"
+#include "vector/schema/Vector3Double.hpp"
 #include <bit>
 #include <concepts>
 #include <cstddef>
@@ -37,14 +37,14 @@ inline double takeBinary64(std::span<const std::byte>& bytes) {
     return std::bit_cast<double>(take<std::uint64_t>(bytes));
 }
 
-inline void appendVector(std::vector<std::byte>& bytes, const world::Vector3Double& vector) {
+inline void appendVector(std::vector<std::byte>& bytes, const core::Vector3Double& vector) {
     const auto& [coordinateX, coordinateY, coordinateZ] = vector;
     appendBinary64(bytes, coordinateX);
     appendBinary64(bytes, coordinateY);
     appendBinary64(bytes, coordinateZ);
 }
 
-inline world::Vector3Double takeVector(std::span<const std::byte>& bytes) {
+inline core::Vector3Double takeVector(std::span<const std::byte>& bytes) {
     return {takeBinary64(bytes), takeBinary64(bytes), takeBinary64(bytes)};
 }
 

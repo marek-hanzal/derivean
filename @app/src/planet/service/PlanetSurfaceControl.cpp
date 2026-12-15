@@ -12,7 +12,7 @@
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-player-collision/service/SurfacePlayerCollision.hpp"
 #include "surface-relief/fn/PrepareSurfaceRelief.hpp"
-#include "world-vector/fn/Vector3DoubleOperations.hpp"
+#include "vector/fn/Vector3DoubleOperations.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -25,10 +25,10 @@ namespace {
 using namespace engine::surfaceExplorer;
 
 [[nodiscard]] double resolveLocalGravity(const engine::planetRun::Snapshot& snapshot,
-                                         const world::Vector3Double& positionMeters) noexcept {
+                                         const core::Vector3Double& positionMeters) noexcept {
     if (snapshot.mechanics.field) {
         if (const auto sample = simulation::gravity::gravityAt(snapshot.mechanics.field, positionMeters); sample) {
-            const double magnitude = world::computeVectorLength(sample->accelerationMetersPerSecondSquared);
+            const double magnitude = core::computeVectorLength(sample->accelerationMetersPerSecondSquared);
             if (std::isfinite(magnitude) && magnitude > 0.05) {
                 return magnitude;
             }
@@ -86,19 +86,19 @@ void PlanetControl::refreshSurfaceSelection(const engine::planetRun::Snapshot& s
     }
     const double radiusMeters = snapshot.reference.meanSurfaceRadiusMeters;
     const auto direction = surfaceExplorerDirection(surface_.explorer, radiusMeters);
-    const world::Vector3Double unitDirection{direction.x, direction.y, direction.z};
+    const core::Vector3Double unitDirection{direction.x, direction.y, direction.z};
     const auto query = world::querySurfaceAtDirection(*snapshot.sample->matter, unitDirection);
     // Offset 0.5 m inward from the exact outer radius so IEEE-754 rounding never classifies the surface as vacuum.
     const double sampleRadius = std::max(0.0, query.surfaceRadiusMeters - 0.5);
     view_.selection = engine::planetView::Selection{
-        .positionMeters = world::scaleVector(query.unitDirection, sampleRadius),
+        .positionMeters = core::scaleVector(query.unitDirection, sampleRadius),
         .surfaceDirectionUnit = query.unitDirection,
         .columnIndex = query.columnIndex,
         .depthMeters = 0.0,
     };
 }
 
-PlanetControl::Result PlanetControl::enterLocalSurface(std::optional<world::Vector3Double> targetDirection,
+PlanetControl::Result PlanetControl::enterLocalSurface(std::optional<core::Vector3Double> targetDirection,
                                                        bool startFlying, double startAltitudeMeters,
                                                        std::optional<double> yawRadians,
                                                        std::optional<double> pitchRadians) {
@@ -114,7 +114,7 @@ PlanetControl::Result PlanetControl::enterLocalSurface(std::optional<world::Vect
     const double radiusMeters = snapshot.reference.meanSurfaceRadiusMeters;
     glm::dvec3 landingDirection{0.0, 0.0, 1.0};
     if (targetDirection) {
-        const double length = world::computeVectorLength(*targetDirection);
+        const double length = core::computeVectorLength(*targetDirection);
         if (!std::isfinite(length) || length <= 0.0) {
             return std::unexpected("Landing direction must be a nonzero finite vector.");
         }
@@ -213,12 +213,12 @@ PlanetControl::Result PlanetControl::toggleSurfaceFlatMap() {
     return setSurfaceFlatMap(!surface_.flatMap);
 }
 
-PlanetControl::Result PlanetControl::teleportSurface(world::Vector3Double unitDirection) {
+PlanetControl::Result PlanetControl::teleportSurface(core::Vector3Double unitDirection) {
     const auto status = read();
     if (!status.snapshot || !surface_.active) {
         return std::unexpected("Enter 3D surface mode before teleporting.");
     }
-    const double length = world::computeVectorLength(unitDirection);
+    const double length = core::computeVectorLength(unitDirection);
     if (!std::isfinite(length) || length <= 0.0) {
         return std::unexpected("Teleport direction must be finite and nonzero.");
     }

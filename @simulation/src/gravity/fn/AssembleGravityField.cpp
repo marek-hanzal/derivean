@@ -15,7 +15,7 @@ namespace {
 
 struct SourceProperties {
     double massKilograms;
-    world::Vector3Double centroidMeters;
+    core::Vector3Double centroidMeters;
     double equivalentRadiusMeters;
 };
 
@@ -47,9 +47,9 @@ struct SourceProperties {
         !std::isfinite(massKilograms / volumeCubicMeters) || !(massKilograms / volumeCubicMeters > 0.0)) {
         return std::unexpected("invalid source volume or density");
     }
-    const world::Vector3Double centroidMeters = fields.centroidMeters[cellIndex];
+    const core::Vector3Double centroidMeters = fields.centroidMeters[cellIndex];
     const double equivalentRadiusMeters = equivalentSphereRadiusMeters(volumeCubicMeters);
-    if (!world::finitePosition(centroidMeters) || !std::isfinite(equivalentRadiusMeters) ||
+    if (!core::finitePosition(centroidMeters) || !std::isfinite(equivalentRadiusMeters) ||
         !(equivalentRadiusMeters > 0.0)) {
         return std::unexpected("invalid source centroid or equivalent sphere radius");
     }
@@ -68,7 +68,7 @@ std::expected<GravityView, std::string> assembleGravityField(std::shared_ptr<con
 
     const std::size_t count = fields->volumeCubicMeters.size();
     std::vector<double> massesKilograms;
-    std::vector<world::Vector3Double> centroidsMeters;
+    std::vector<core::Vector3Double> centroidsMeters;
     std::vector<double> equivalentRadiiMeters;
     massesKilograms.reserve(count);
     centroidsMeters.reserve(count);

@@ -1,0 +1,7 @@
+target("derivean-core")
+    set_kind("static")
+    set_default(false)
+    set_languages("cxx23")
+    set_warnings("all", "extra")
+    add_files("src/**.cpp")
+    add_includedirs("src", {public = true})

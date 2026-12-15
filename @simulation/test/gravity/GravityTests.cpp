@@ -14,7 +14,6 @@ namespace {
 
 using gravitySpheres::assembleCells;
 using gravitySpheres::makeCubeCell;
-using gravitySpheres::SyntheticCell;
 constexpr double gravitationalConstant = gravity::newtonianGravitationalConstantCubicMetersPerKilogramSecondSquared;
 
 void checkEmptyAndValidation(int& failures) {
@@ -28,7 +27,7 @@ void checkEmptyAndValidation(int& failures) {
     const auto sample = gravity::gravityAt(empty, {10.0, -20.0, 30.0});
     requireSimulationCondition(failures,
                                sample && sample->potentialJoulesPerKilogram == 0.0 &&
-                                   sample->accelerationMetersPerSecondSquared == world::Vector3Double{},
+                                   sample->accelerationMetersPerSecondSquared == core::Vector3Double{},
                                "empty inventory has zero potential and acceleration");
     const auto mechanics = gravity::gravityMechanics(empty);
     requireSimulationCondition(failures,
@@ -42,7 +41,7 @@ void checkEmptyAndValidation(int& failures) {
 void checkSingleVolume(int& failures) {
     constexpr double massKilograms = 5.0e18;
     constexpr double edgeMeters = 10'000.0;
-    const world::Vector3Double centerMeters{1000.0, -2000.0, 3000.0};
+    const core::Vector3Double centerMeters{1000.0, -2000.0, 3000.0};
     const std::array cells{makeCubeCell(centerMeters, edgeMeters, massKilograms)};
     const auto field = assembleCells(cells);
     const double radiusMeters = gravity::equivalentSphereRadiusMeters(cells[0].volumeCubicMeters);
@@ -56,7 +55,7 @@ void checkSingleVolume(int& failures) {
     requireSimulationNear(failures, "single volume total energy", mechanics->potentialEnergyJoules, expectedSelfEnergy,
                           1.0e-14 * std::abs(expectedSelfEnergy), "J");
 
-    const world::Vector3Double exteriorProbe = world::addVectors(centerMeters, {3.0 * radiusMeters, 0.0, 0.0});
+    const core::Vector3Double exteriorProbe = core::addVectors(centerMeters, {3.0 * radiusMeters, 0.0, 0.0});
     const auto exterior = gravity::gravityAt(field, exteriorProbe).value();
     const double expectedExteriorPotential = -gravitationalConstant * massKilograms / (3.0 * radiusMeters);
     const double expectedExteriorAcceleration =
@@ -73,10 +72,10 @@ void checkPairSymmetryAndActionReaction(int& failures) {
                           makeCubeCell({5000.0, 0.0, 0.0}, 2000.0, 7.0e16)};
     const auto field = assembleCells(pair);
     const auto mechanics = gravity::gravityMechanics(field).value();
-    const world::Vector3Double totalForce =
-        world::addVectors(mechanics.volumes[0].forceNewtons, mechanics.volumes[1].forceNewtons);
-    requireSimulationNear(failures, "action-reaction force sum", world::computeVectorLength(totalForce), 0.0,
-                          1.0e-12 * world::computeVectorLength(mechanics.volumes[0].forceNewtons), "N");
+    const core::Vector3Double totalForce =
+        core::addVectors(mechanics.volumes[0].forceNewtons, mechanics.volumes[1].forceNewtons);
+    requireSimulationNear(failures, "action-reaction force sum", core::computeVectorLength(totalForce), 0.0,
+                          1.0e-12 * core::computeVectorLength(mechanics.volumes[0].forceNewtons), "N");
     const double expectedPairForce = gravitationalConstant * 2.0e16 * 7.0e16 / (5000.0 * 5000.0);
     requireSimulationNear(failures, "Newton pair force", mechanics.volumes[0].forceNewtons.coordinateX,
                           expectedPairForce, 1.0e-13 * expectedPairForce, "N");

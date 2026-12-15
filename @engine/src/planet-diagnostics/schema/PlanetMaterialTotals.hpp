@@ -1,6 +1,6 @@
 #pragma once
 #include "matter/schema/ComponentMass.hpp"
-#include "world-vector/schema/Vector3Double.hpp"
+#include "vector/schema/Vector3Double.hpp"
 #include <cstddef>
 #include <vector>
 
@@ -11,6 +11,6 @@ struct PlanetMaterialTotals {
     std::vector<world::ComponentMass> componentMasses;
     double massKilograms;
     double internalEnergyJoules;
-    world::Vector3Double momentumKilogramMetersPerSecond;
+    core::Vector3Double momentumKilogramMetersPerSecond;
 };
 } // namespace derivean::engine::planetDiagnostics

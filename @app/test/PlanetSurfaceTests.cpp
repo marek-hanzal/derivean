@@ -59,7 +59,7 @@ bool verifyWorkQueueBatchDeterminism(const PlanetControl& planet) {
     render::world::buildRegionalSurfaceGeometry(sequentialGeometry, sequentialUniforms, visible, surface.explorer,
                                                 radiusMeters, surface.relief.get(), nullptr, nullptr);
 
-    engine::WorkQueue queue(4U);
+    core::WorkQueue queue(4U);
     std::vector<render::world::RegionalSurfaceGeometry> scratch;
     render::world::RegionalSurfaceGeometry parallelGeometry{};
     render::world::PlanetSurfaceUniforms parallelUniforms{};
@@ -120,10 +120,10 @@ bool verifyPlanetSurface(render::device::GraphicsDevice&) {
         // 1. Land on sunlit surface with daylight ON by default and verify matte terrain + WorkQueue determinism.
         passed = scene.planet.view().daylight;
         const auto preparedOrbital = scene.planet.prepare();
-        std::optional<world::Vector3Double> sunlitSite{};
+        std::optional<core::Vector3Double> sunlitSite{};
         if (preparedOrbital) {
             const auto sunDirection = (*preparedOrbital)->spaceSky.sunDirectionAndIrradianceScale;
-            sunlitSite = world::Vector3Double{sunDirection.x, sunDirection.y, sunDirection.z};
+            sunlitSite = core::Vector3Double{sunDirection.x, sunDirection.y, sunDirection.z};
         }
         passed &= scene.planet.enterLocalSurface(sunlitSite, true, 120.0, 0.45, -0.20).has_value();
         passed &= verifyWorkQueueBatchDeterminism(scene.planet);
@@ -181,7 +181,7 @@ bool verifyPlanetSurface(render::device::GraphicsDevice&) {
         const auto snapshot = scene.planet.read().snapshot;
         const auto& grid = *snapshot->sample->matter->grid;
         const auto& fields = *snapshot->sample->matter->fields;
-        world::Vector3Double darkSite = grid.cellDirections.front();
+        core::Vector3Double darkSite = grid.cellDirections.front();
         double lowestTemperature = 1.0e9;
         for (std::uint32_t column = 0U; column < grid.totalCellCount; ++column) {
             const double temperature =

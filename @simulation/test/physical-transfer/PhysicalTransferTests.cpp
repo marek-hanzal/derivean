@@ -73,7 +73,7 @@ void checkTiming(int& failures) {
             requireSimulationCondition(failures,
                                        balance.before == balance.after && balance.after.totalEnergyJoules == 7200 &&
                                            balance.after.momentumKilogramMetersPerSecond ==
-                                               world::Vector3Double{1200, 0, 0},
+                                               core::Vector3Double{1200, 0, 0},
                                        "Moving control conserves 7200 J and (1200, 0, 0) kg m/s");
             const auto& first = result->approved.at(0);
             requireSimulationCondition(failures,
@@ -137,7 +137,7 @@ void checkEnergy(int& failures) {
     requireSimulationCondition(failures,
                                balance.incoming.totalEnergyJoules == 16.5 && balance.outgoing.totalEnergyJoules == 2 &&
                                    balance.before.totalEnergyJoules == 24 && balance.after.totalEnergyJoules == 38.5 &&
-                                   balance.after.momentumKilogramMetersPerSecond == world::Vector3Double{1, -2, 2} &&
+                                   balance.after.momentumKilogramMetersPerSecond == core::Vector3Double{1, -2, 2} &&
                                    balance.incoming.components ==
                                        std::vector<world::ComponentMass>{{1, 0.25}, {4, 0.75}},
                                "External input carries 1 kg, 16.5 J and (1, -2, 2) kg m/s, output carries 2 J");

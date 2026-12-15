@@ -60,7 +60,7 @@ PlanetModel::Result publishStep(const Snapshot& base, PlanetSampleStore::View sa
 } // namespace
 
 PlanetModel::Result PlanetModel::initialize(Configuration configuration, std::uint64_t runIdentity,
-                                            std::stop_token cancellation, WorkQueue&) try {
+                                            std::stop_token cancellation, core::WorkQueue&) try {
     if (auto valid = checkConfiguration(configuration); !valid) {
         return std::unexpected(std::move(valid.error()));
     }
@@ -93,7 +93,7 @@ PlanetModel::Result PlanetModel::initialize(Configuration configuration, std::ui
 }
 
 PlanetModel::Result PlanetModel::advance(const Snapshot& base, const simulation::time::PreparedSample& prepared,
-                                         WorkQueue& queue, std::stop_token cancellation) try {
+                                         core::WorkQueue& queue, std::stop_token cancellation) try {
     if (!base.sample || !base.sample->matter || !base.sample->matter->fields) {
         return std::unexpected("Planet step requires committed material fields");
     }

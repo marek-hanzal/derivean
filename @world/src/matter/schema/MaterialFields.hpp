@@ -1,8 +1,8 @@
 #pragma once
 
 #include "matter/schema/ComponentMass.hpp"
+#include "vector/schema/Vector3Double.hpp"
 #include "voronoi-sphere/schema/VoronoiSphereGrid.hpp"
-#include "world-vector/schema/Vector3Double.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -29,12 +29,12 @@ struct MaterialFields {
     std::vector<double> innerRadiusMeters;
     std::vector<double> outerRadiusMeters;
     std::vector<double> volumeCubicMeters;
-    std::vector<Vector3Double> centroidMeters;
+    std::vector<core::Vector3Double> centroidMeters;
 
     std::vector<std::size_t> componentOffsets;
     std::vector<ComponentMass> components;
     std::vector<double> internalEnergyJoules;
-    std::vector<Vector3Double> momentumKilogramMetersPerSecond;
+    std::vector<core::Vector3Double> momentumKilogramMetersPerSecond;
 };
 
 } // namespace derivean::world

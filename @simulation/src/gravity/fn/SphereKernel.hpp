@@ -1,7 +1,7 @@
 #pragma once
 #include "gravity/constant/NewtonianGravitationalConstant.hpp"
 #include "gravity/schema/GravitySample.hpp"
-#include "world-vector/fn/Vector3DoubleOperations.hpp"
+#include "vector/fn/Vector3DoubleOperations.hpp"
 #include <algorithm>
 #include <cmath>
 #include <expected>
@@ -13,8 +13,8 @@ namespace derivean::simulation::gravity {
     return std::cbrt((3.0 * volumeCubicMeters) / (4.0 * std::numbers::pi));
 }
 
-[[nodiscard]] inline double displacementDistanceMeters(world::Vector3Double displacementMeters) {
-    const double squaredDistanceMetersSquared = world::computeVectorLengthSquared(displacementMeters);
+[[nodiscard]] inline double displacementDistanceMeters(core::Vector3Double displacementMeters) {
+    const double squaredDistanceMetersSquared = core::computeVectorLengthSquared(displacementMeters);
     if (std::isnormal(squaredDistanceMetersSquared)) {
         return std::sqrt(squaredDistanceMetersSquared);
     }
@@ -45,9 +45,8 @@ namespace derivean::simulation::gravity {
 
 // Fast register-only equivalent-sphere kernel for normal finite inputs.
 // Returns false on overflow, underflow, or extreme scaling so callers fall back to evaluateSphereSample.
-[[nodiscard]] inline bool tryEvaluateSphereSample(world::Vector3Double sourcePositionMeters, double sourceMassKilograms,
-                                                  double softeningRadiusMeters,
-                                                  world::Vector3Double probePositionMeters,
+[[nodiscard]] inline bool tryEvaluateSphereSample(core::Vector3Double sourcePositionMeters, double sourceMassKilograms,
+                                                  double softeningRadiusMeters, core::Vector3Double probePositionMeters,
                                                   GravitySample& outputSample) noexcept {
     const double displacementX = sourcePositionMeters.coordinateX - probePositionMeters.coordinateX;
     const double displacementY = sourcePositionMeters.coordinateY - probePositionMeters.coordinateY;
@@ -72,9 +71,8 @@ namespace derivean::simulation::gravity {
                 (squaredDistance > 0.0 && !std::isnormal(accelerationScale))) {
                 return false;
             }
-            const world::Vector3Double acceleration{accelerationScale * displacementX,
-                                                    accelerationScale * displacementY,
-                                                    accelerationScale * displacementZ};
+            const core::Vector3Double acceleration{accelerationScale * displacementX, accelerationScale * displacementY,
+                                                   accelerationScale * displacementZ};
             if (!std::isfinite(acceleration.coordinateX) || !std::isfinite(acceleration.coordinateY) ||
                 !std::isfinite(acceleration.coordinateZ)) {
                 return false;
@@ -95,9 +93,9 @@ namespace derivean::simulation::gravity {
         !std::isnormal(accelerationOverDistance)) {
         return false;
     }
-    const world::Vector3Double acceleration{accelerationOverDistance * displacementX,
-                                            accelerationOverDistance * displacementY,
-                                            accelerationOverDistance * displacementZ};
+    const core::Vector3Double acceleration{accelerationOverDistance * displacementX,
+                                           accelerationOverDistance * displacementY,
+                                           accelerationOverDistance * displacementZ};
     if (!std::isfinite(acceleration.coordinateX) || !std::isfinite(acceleration.coordinateY) ||
         !std::isfinite(acceleration.coordinateZ)) {
         return false;
@@ -108,15 +106,15 @@ namespace derivean::simulation::gravity {
 
 // Full-range fallback equivalent-sphere kernel with std::hypot and explicit error reporting.
 [[nodiscard]] inline std::expected<GravitySample, std::string> evaluateSphereSample(
-    world::Vector3Double sourcePositionMeters, double sourceMassKilograms, double softeningRadiusMeters,
-    world::Vector3Double probePositionMeters) {
+    core::Vector3Double sourcePositionMeters, double sourceMassKilograms, double softeningRadiusMeters,
+    core::Vector3Double probePositionMeters) {
     GravitySample fastSample{};
     if (tryEvaluateSphereSample(sourcePositionMeters, sourceMassKilograms, softeningRadiusMeters, probePositionMeters,
                                 fastSample)) {
         return fastSample;
     }
 
-    const world::Vector3Double displacementMeters = world::subtractVectors(sourcePositionMeters, probePositionMeters);
+    const core::Vector3Double displacementMeters = core::subtractVectors(sourcePositionMeters, probePositionMeters);
     if (!std::isfinite(displacementMeters.coordinateX) || !std::isfinite(displacementMeters.coordinateY) ||
         !std::isfinite(displacementMeters.coordinateZ)) {
         return std::unexpected("non-finite gravity displacement in meters");
@@ -142,9 +140,9 @@ namespace derivean::simulation::gravity {
             return GravitySample{potentialJoulesPerKilogram, {0.0, 0.0, 0.0}};
         }
         const double surfaceGravity = surfacePotentialMagnitude / softeningRadiusMeters;
-        const world::Vector3Double normalizedDisplacement =
-            world::scaleVector(displacementMeters, 1.0 / softeningRadiusMeters);
-        const world::Vector3Double acceleration = world::scaleVector(normalizedDisplacement, surfaceGravity);
+        const core::Vector3Double normalizedDisplacement =
+            core::scaleVector(displacementMeters, 1.0 / softeningRadiusMeters);
+        const core::Vector3Double acceleration = core::scaleVector(normalizedDisplacement, surfaceGravity);
         if (!std::isfinite(acceleration.coordinateX) || !std::isfinite(acceleration.coordinateY) ||
             !std::isfinite(acceleration.coordinateZ)) {
             return std::unexpected("gravity acceleration outside normal floating-point range");
@@ -160,8 +158,8 @@ namespace derivean::simulation::gravity {
     if (!std::isnormal(potentialMagnitude) || !std::isnormal(accelerationMagnitude)) {
         return std::unexpected("gravity acceleration outside normal floating-point range");
     }
-    const world::Vector3Double unitDisplacement = world::scaleVector(displacementMeters, 1.0 / distanceMeters);
-    const world::Vector3Double acceleration = world::scaleVector(unitDisplacement, accelerationMagnitude);
+    const core::Vector3Double unitDisplacement = core::scaleVector(displacementMeters, 1.0 / distanceMeters);
+    const core::Vector3Double acceleration = core::scaleVector(unitDisplacement, accelerationMagnitude);
     if (!std::isfinite(acceleration.coordinateX) || !std::isfinite(acceleration.coordinateY) ||
         !std::isfinite(acceleration.coordinateZ)) {
         return std::unexpected("gravity acceleration outside normal floating-point range");

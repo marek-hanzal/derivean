@@ -140,9 +140,10 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
             const bool airborne =
                 !explorer.flying && (explorer.altitudeMeters > 0.0 || explorer.radialVelocityMetersPerSecond != 0.0);
             if ((driving || airborne) && elapsedSeconds > 0.0) {
-                static_cast<void>(scene.planet.stepSurfaceMotion(motion, elapsedSeconds));
-                activeSurfaceMotion = true;
-                redraw = true;
+                if (const auto moved = scene.planet.stepSurfaceMotion(motion, elapsedSeconds); moved) {
+                    activeSurfaceMotion = true;
+                    redraw = true;
+                }
             }
         }
 

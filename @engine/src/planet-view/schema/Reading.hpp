@@ -1,7 +1,7 @@
 #pragma once
 
 #include "thermodynamics/schema/ComponentPhases.hpp"
-#include "world-vector/schema/Vector3Double.hpp"
+#include "vector/schema/Vector3Double.hpp"
 
 #include <cstdint>
 #include <vector>
@@ -11,8 +11,8 @@ namespace derivean::engine::planetView {
 struct Reading {
     bool occupied = false;
     bool isCentralCore = false;
-    world::Vector3Double positionMeters{};
-    world::Vector3Double unitDirection{1.0, 0.0, 0.0};
+    core::Vector3Double positionMeters{};
+    core::Vector3Double unitDirection{1.0, 0.0, 0.0};
     std::uint32_t columnIndex = 0U;
     std::uint32_t cellIndex = 0U;
     std::uint32_t layerIndex = 0U;
@@ -31,7 +31,7 @@ struct Reading {
     double silicateMassFraction = 0.0;
     double liquidMassFraction = 0.0;
     double gravityMetersPerSecondSquared = 0.0;
-    world::Vector3Double gravityAccelerationMetersPerSecondSquared{};
+    core::Vector3Double gravityAccelerationMetersPerSecondSquared{};
     std::vector<simulation::thermodynamics::ComponentPhases> components;
 };
 

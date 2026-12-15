@@ -1,5 +1,5 @@
 #pragma once
-#include "calculation-graph/fn/Declarations.hpp"
+#include "calculation-quantities/fn/PlanetaryGraph.hpp"
 #include <algorithm>
 
 namespace derivean::simulation::test::fixture {

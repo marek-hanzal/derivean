@@ -52,7 +52,7 @@ std::expected<TransferBalance, std::string> computeBalance(std::span<const Trans
     TransferSums final;
     TransferSums incoming;
     TransferSums outgoing;
-    world::Vector3Double momentumScale{};
+    core::Vector3Double momentumScale{};
     double energyScale = 0;
     const auto measureAmount = [&](TransferSums& sums, const TransferAmount& amount, double direction) {
         addAmount(sums, amount, 1);

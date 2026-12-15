@@ -1,6 +1,6 @@
 #pragma once
 
-#include "world-vector/schema/Vector3Double.hpp"
+#include "vector/schema/Vector3Double.hpp"
 
 #include <cstdint>
 
@@ -13,11 +13,11 @@ struct VoronoiSphereEdge {
     double centerArcRadians = 0.0;
     double edgeLengthMeters = 0.0;
     double centerDistanceMeters = 0.0;
-    Vector3Double outwardTangentFromFirst;
-    Vector3Double outwardTangentFromSecond;
-    Vector3Double voronoiStartDirection;
-    Vector3Double voronoiEndDirection;
-    Vector3Double midpointDirection;
+    core::Vector3Double outwardTangentFromFirst;
+    core::Vector3Double outwardTangentFromSecond;
+    core::Vector3Double voronoiStartDirection;
+    core::Vector3Double voronoiEndDirection;
+    core::Vector3Double midpointDirection;
 };
 
 } // namespace derivean::world::voronoiSphere

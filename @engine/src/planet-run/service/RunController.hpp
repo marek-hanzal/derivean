@@ -119,7 +119,7 @@ template <class Model> class RunController final {
             !simulation::time::prepareDayTimeSample(status.snapshot->sample->time, durationSeconds)) {
             return std::unexpected("A positive duration and an idle Day Time sample are required");
         }
-        dayDuration = std::move(durationSeconds);
+        dayDuration = durationSeconds;
         schedule();
         return {};
     }
@@ -215,7 +215,7 @@ template <class Model> class RunController final {
     }
 
     Model model;
-    WorkQueue queue{4};
+    core::WorkQueue queue{4};
     mutable std::mutex mutex;
     std::condition_variable changed;
     RunStatus<State> status;

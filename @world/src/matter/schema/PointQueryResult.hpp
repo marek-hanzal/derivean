@@ -1,7 +1,7 @@
 #pragma once
 
 #include "matter/schema/MaterialFields.hpp"
-#include "world-vector/schema/Vector3Double.hpp"
+#include "vector/schema/Vector3Double.hpp"
 
 #include <cstdint>
 
@@ -16,7 +16,7 @@ struct PointQueryResult {
     double surfaceRadiusMeters = 0.0;
     double depthBelowSurfaceMeters = 0.0;
     double signedHeightMeters = 0.0;
-    Vector3Double unitDirection{1.0, 0.0, 0.0};
+    core::Vector3Double unitDirection{1.0, 0.0, 0.0};
 };
 
 } // namespace derivean::world

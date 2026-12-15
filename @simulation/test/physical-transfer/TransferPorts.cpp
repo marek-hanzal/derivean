@@ -1,6 +1,6 @@
 #include "SimulationTestSupport.hpp"
-#include "calculation-graph/fn/CompileGraph.hpp"
-#include "calculation-graph/schema/CalculationContext.hpp"
+#include "calculation-quantities/fn/PlanetaryGraph.hpp"
+#include "calculation-quantities/schema/CalculationContext.hpp"
 #include "interval/fn/Intervals.hpp"
 #include "physical-transfer/fn/ResolveTransfers.hpp"
 

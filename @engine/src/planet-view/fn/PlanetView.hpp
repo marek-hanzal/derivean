@@ -21,10 +21,10 @@ namespace derivean::engine::planetView {
                               double aspectRatio = 1.6) noexcept;
 [[nodiscard]] View zoomView(View view, double factor, double aspectRatio = 1.6) noexcept;
 
-[[nodiscard]] Reading inspectPosition(const planetRun::Snapshot& snapshot, const world::Vector3Double& positionMeters);
+[[nodiscard]] Reading inspectPosition(const planetRun::Snapshot& snapshot, const core::Vector3Double& positionMeters);
 
 [[nodiscard]] std::expected<Selection, std::string> selectAtPosition(const planetRun::Snapshot& snapshot,
-                                                                     const world::Vector3Double& positionMeters);
+                                                                     const core::Vector3Double& positionMeters);
 
 [[nodiscard]] std::expected<Selection, std::string> selectAtDepth(const planetRun::Snapshot& snapshot,
                                                                   const Selection& selection, double depthMeters);

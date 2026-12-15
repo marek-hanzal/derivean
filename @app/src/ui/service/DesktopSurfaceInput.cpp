@@ -36,7 +36,8 @@ engine::surfaceExplorer::SurfaceMotion DiagnosticHud::consumeSurfaceMotion() noe
         return {};
     }
     const auto held = [&](SDL_Scancode code) noexcept {
-        return heldKeys_.test(static_cast<std::size_t>(code));
+        const auto index = static_cast<std::size_t>(code);
+        return index < heldKeys_.size() && heldKeys_[index];
     };
     const double ascend = held(SDL_SCANCODE_SPACE) ? 1.0 : 0.0;
     const double descend = (held(SDL_SCANCODE_LCTRL) || held(SDL_SCANCODE_RCTRL)) ? 1.0 : 0.0;
@@ -67,8 +68,12 @@ void DiagnosticHud::handleSurfacePointer(const SDL_Event& event) {
     if (event.type == SDL_EVENT_MOUSE_MOTION) {
         if (surfaceLookCaptured_) {
             if (planet_) {
-                static_cast<void>(planet_->turnSurface(static_cast<double>(event.motion.xrel) * radiansPerMouseUnit,
-                                                       -static_cast<double>(event.motion.yrel) * radiansPerMouseUnit));
+                if (const auto turned =
+                        planet_->turnSurface(static_cast<double>(event.motion.xrel) * radiansPerMouseUnit,
+                                             -static_cast<double>(event.motion.yrel) * radiansPerMouseUnit);
+                    !turned) {
+                    setFeedback(turned.error());
+                }
             }
             return;
         }

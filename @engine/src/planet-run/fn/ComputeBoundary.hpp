@@ -26,7 +26,7 @@ BoundaryResult<State> verifyPublication(BoundaryResult<State> result, std::uint6
 
 // Only the worker runs this function. The caller must still check run identity before publication.
 template <class State>
-BoundaryResult<State> computeBoundary(auto& model, WorkQueue& queue, const RunStatus<State>& base,
+BoundaryResult<State> computeBoundary(auto& model, core::WorkQueue& queue, const RunStatus<State>& base,
                                       std::stop_token cancellation,
                                       const std::optional<simulation::time::ExactSeconds>& dayDuration,
                                       bool entering) try {

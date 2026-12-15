@@ -21,21 +21,21 @@ namespace {
 
 void checkThreadCount() {
     const auto caller = std::this_thread::get_id();
-    WorkQueue queue;
+    core::WorkQueue queue;
     queue.runBatch(8, [caller](std::size_t) {
         if (std::this_thread::get_id() != caller) {
             throw std::runtime_error("A default queue left the calling thread");
         }
     });
     try {
-        WorkQueue invalid{0};
+        core::WorkQueue invalid{0};
     } catch (const std::invalid_argument&) {
         return;
     }
     throw std::runtime_error("A queue accepted zero threads");
 }
 
-void checkIndexedResults(WorkQueue& queue, std::size_t count) {
+void checkIndexedResults(core::WorkQueue& queue, std::size_t count) {
     std::vector<std::atomic<unsigned>> visits(count);
     std::vector<std::size_t> results(count);
     queue.runBatch(count, [&, offset = std::make_unique<std::size_t>(7)](std::size_t index) {
@@ -60,7 +60,7 @@ struct Failure final : std::exception {
 };
 
 // Require concurrent work without relying on sleep or on the order in which the caller and workers start.
-void checkReverseCompletion(WorkQueue& queue, std::size_t count, bool fail) {
+void checkReverseCompletion(core::WorkQueue& queue, std::size_t count, bool fail) {
     std::mutex mutex;
     std::condition_variable changed;
     std::size_t remaining = count;
@@ -99,7 +99,7 @@ void checkReverseCompletion(WorkQueue& queue, std::size_t count, bool fail) {
 
 // On two threads, indices 7 and 23 lie inside separate claims of 16. Force both throw orders.
 void checkFailureInsideClaim(std::size_t first) {
-    WorkQueue queue{2};
+    core::WorkQueue queue{2};
     std::mutex mutex;
     std::condition_variable changed;
     std::size_t arrived = 0;
@@ -150,7 +150,7 @@ void checkFailureInsideClaim(std::size_t first) {
     checkIndexedResults(queue, visits.size());
 }
 
-void checkCancellation(WorkQueue& queue, std::size_t threadCount) {
+void checkCancellation(core::WorkQueue& queue, std::size_t threadCount) {
     std::atomic<std::size_t> calls{};
     try {
         queue.runBatch(std::numeric_limits<std::size_t>::max(), [&](std::size_t index) {
@@ -166,7 +166,7 @@ void checkCancellation(WorkQueue& queue, std::size_t threadCount) {
     }
 }
 
-void checkOverlap(WorkQueue& queue) {
+void checkOverlap(core::WorkQueue& queue) {
     std::atomic<unsigned> rejected{};
     const auto submit = [&] {
         try {
@@ -187,7 +187,7 @@ void checkOverlap(WorkQueue& queue) {
     }
 }
 
-void checkRecovery(WorkQueue& queue) {
+void checkRecovery(core::WorkQueue& queue) {
     constexpr std::size_t count = 257;
     for (std::size_t failingIndex : {0, 7, 126, 256}) {
         try {
@@ -213,7 +213,7 @@ bool checkWorkQueue() try {
     checkFailureInsideClaim(7);
     checkFailureInsideClaim(23);
     for (std::size_t threadCount : {1, 2, 4}) {
-        WorkQueue queue{threadCount};
+        core::WorkQueue queue{threadCount};
         checkOverlap(queue);
         checkCancellation(queue, threadCount);
         for (std::size_t count : {0, 1, 2, 3, 4, 17, 256, 4097}) {

@@ -82,8 +82,7 @@ nlohmann::json FrameArchive::save(const PresentedFrame& frame, const std::filesy
         metadata["viewport"] = {{"x", viewport.x}, {"y", viewport.y}, {"width", viewport.w}, {"height", viewport.h}};
     }
     writing = std::async(std::launch::async, [this, path = std::move(path), surface = std::move(surface)]() mutable {
-        engine::threading::applyCurrentThreadQualityOfService(
-            engine::threading::ThreadQualityOfService::EfficiencyCore);
+        core::threading::applyCurrentThreadQualityOfService(core::threading::ThreadQualityOfService::EfficiencyCore);
         // Only this writer touches the archive until joined by finish() or destruction.
         constexpr std::size_t retainedFrames = 8;
         auto temporary = path;

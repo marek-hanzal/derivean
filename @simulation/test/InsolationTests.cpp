@@ -2,7 +2,7 @@
 #include "insolation/fn/ProjectedSunlitSolidAngle.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 
-#include "world-vector/fn/SphericalArea.hpp"
+#include "vector/fn/SphericalArea.hpp"
 #include <array>
 #include <numbers>
 
@@ -14,7 +14,7 @@ int runInsolationTests() {
     constexpr double quarterDisk = std::numbers::pi / 4.0;
     constexpr std::array octant{Vector3Double{1, 0, 0}, Vector3Double{0, 1, 0}, Vector3Double{0, 0, 1}};
     requireSimulationNear(failures, "Octant solid angle",
-                          world::computeSphericalTriangleSolidAngle(octant[0], octant[1], octant[2]),
+                          core::computeSphericalTriangleSolidAngle(octant[0], octant[1], octant[2]),
                           std::numbers::pi / 2.0, 1.0e-14, "sr");
     const auto projected = [&](const Vector3Double& sun) {
         return insolation::projectedSunlitSolidAngle(octant, normalizeVector(sun));

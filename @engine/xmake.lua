@@ -79,7 +79,7 @@ end
 add_requires("glm 1.0.3")
 
 target("derivean-engine")
-    add_deps("derivean-simulation", "derivean-world")
+    add_deps("derivean-simulation", "derivean-world", "derivean-core")
     set_kind("static")
     set_warnings("all", "extra")
     set_languages("cxx23")
@@ -110,5 +110,5 @@ target("derivean-engine-tests")
         add_deps("derivean-planet-file-writer", {inherit = false})
     end
     add_includedirs("test", "../@simulation/test")
-    add_deps("derivean-engine", "derivean-simulation", "derivean-world")
+    add_deps("derivean-engine", "derivean-simulation", "derivean-world", "derivean-core")
     set_targetdir("../.out/engine")

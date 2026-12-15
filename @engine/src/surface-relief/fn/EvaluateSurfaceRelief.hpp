@@ -44,7 +44,7 @@ inline constexpr std::uint32_t invalidDelaunayTriangleHint = std::numeric_limits
         }
         return sample;
     }
-    const world::Vector3Double direction{surfaceDirection.x, surfaceDirection.y, surfaceDirection.z};
+    const core::Vector3Double direction{surfaceDirection.x, surfaceDirection.y, surfaceDirection.z};
     const auto location =
         world::voronoiSphere::locateDelaunayBarycentricWithHint(*relief.grid, direction, hintTriangleIndex);
     sample.nearestColumnIndex = location.nearestCellIndex;

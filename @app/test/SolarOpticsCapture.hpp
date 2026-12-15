@@ -128,7 +128,7 @@ inline void captureSolarOpticsProofImages(render::device::GraphicsDevice& graphi
                     // Shot 01: 3D surface near the terminator with Sun ~5.5 deg above the curved 3D voxel horizon!
                     const glm::dvec3 siteNormal =
                         glm::normalize(tangentSide * std::cos(0.10) + sunDirection * std::sin(0.10));
-                    if (scene.planet.enterLocalSurface(world::Vector3Double{siteNormal.x, siteNormal.y, siteNormal.z},
+                    if (scene.planet.enterLocalSurface(core::Vector3Double{siteNormal.x, siteNormal.y, siteNormal.z},
                                                        true, 22.0, 0.0, 0.0)) {
                         const auto& explorer = scene.planet.surfaceState().explorer;
                         const double sunEast = glm::dot(sunDirection, explorer.east);
