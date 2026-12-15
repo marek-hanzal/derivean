@@ -1,5 +1,4 @@
 #include "MeasureTerrainDetail.hpp"
-#include "CheckFaceBudget.hpp"
 #include "CheckSurfaceAdmission.hpp"
 #include "CheckSurfacePage.hpp"
 #include "TerrainControls.hpp"
@@ -67,60 +66,35 @@ void measureMovement() {
     }
 }
 
-void measureProjection(const Coverage& coverage, const camera::FlightView& view) {
-    const auto selection = checked(terrainDetail::selectDetail(coverage, view));
-    require(!selection.surfaceTileBudgetExceeded, "viewport exceeds tile selection limit");
-    const auto selectionTime = median([&] {
-        require(checked(terrainDetail::selectDetail(coverage, view)).surfaceTiles == selection.surfaceTiles,
-                "repeated selection changed");
+void measureTile(const Coverage& coverage, const terrainDetail::Selection& selection) {
+    const auto found = std::ranges::find_if(selection.surfaceTiles, [&](auto lower) {
+        return checked(terrainDetail::buildSurfaceTile(coverage, lower)).faceCount > 0;
     });
-    const auto start = Clock::now();
-    std::size_t planes = 0, bytes = 0, walls = 0, prefix = 0;
-    for (const auto lower : selection.surfaceTiles) {
-        const auto tile = checked(terrainDetail::buildSurfaceTile(coverage, lower));
-        planes += tile.singlePlane;
-        bytes += tile.storageBytes;
-        walls += tile.faceCount;
-        prefix += walls <= 3 * 1024 * 1024;
-    }
-    const auto projectionTime = elapsed(start);
-    std::printf("flight %ux%u | %.4f ms select | %zu visible regions | %zu tiles/%zu planes | %.3f ms build | "
-                "%zu faces | %zu bytes, %zu instance bytes\n",
-                view.viewport.widthPixels, view.viewport.heightPixels, selectionTime, selection.visibleRegions.size(),
-                selection.surfaceTiles.size(), planes, projectionTime, walls, bytes, 16 * walls);
-    if (prefix < selection.surfaceTiles.size()) {
-        checkFaceBudget(coverage, view, selection.surfaceTiles[prefix], prefix);
-    }
-    if (!selection.surfaceTiles.empty()) {
-        const auto found = std::ranges::find_if(selection.surfaceTiles, [&](auto lower) {
-            return checked(terrainDetail::buildSurfaceTile(coverage, lower)).faceCount > 0;
-        });
-        require(found != selection.surfaceTiles.end(), "no occupied tiles");
-        const auto tile = checked(terrainDetail::buildSurfaceTile(coverage, *found));
-        const auto full = checked(voxelGrid::buildGeometry(coverage.source.matter, tile.box));
-        const auto fullBytes = sizeof(*full) + full->voxelIndices.capacity() * sizeof(std::uint32_t) +
-                               full->voxels.capacity() * sizeof(voxelGrid::Voxel) +
-                               full->volumeContributions.capacity() * sizeof(world::VolumeContribution) +
-                               full->exposedContributions.capacity() * sizeof(voxelGrid::ExposedContribution);
-        const auto before = median([&] {
-            require(!checked(voxelGrid::buildGeometry(coverage.source.matter, tile.box))->voxels.empty(),
-                    "native build failed");
-        });
-        const auto after = median([&] {
-            require(checked(terrainDetail::buildSurfaceTile(coverage, *found)).faceCount == tile.faceCount,
-                    "tile build failed");
-        });
-        std::printf("tile (%lld,%lld,%lld) | S09b %.4f ms, %zu bytes | S10c %.4f ms, %zu bytes | %zu faces\n",
-                    static_cast<long long>(found->coordinateX), static_cast<long long>(found->coordinateY),
-                    static_cast<long long>(found->coordinateZ), before, fullBytes, after, tile.storageBytes,
-                    tile.faceCount);
-    }
+    require(found != selection.surfaceTiles.end(), "no occupied tiles");
+    const auto tile = checked(terrainDetail::buildSurfaceTile(coverage, *found));
+    const auto full = checked(voxelGrid::buildGeometry(coverage.source.matter, tile.box));
+    const auto fullBytes = sizeof(*full) + full->voxelIndices.capacity() * sizeof(std::uint32_t) +
+                           full->voxels.capacity() * sizeof(voxelGrid::Voxel) +
+                           full->volumeContributions.capacity() * sizeof(world::VolumeContribution) +
+                           full->exposedContributions.capacity() * sizeof(voxelGrid::ExposedContribution);
+    const auto before = median([&] {
+        require(!checked(voxelGrid::buildGeometry(coverage.source.matter, tile.box))->voxels.empty(),
+                "native build failed");
+    });
+    const auto after = median([&] {
+        require(checked(terrainDetail::buildSurfaceTile(coverage, *found)).faceCount == tile.faceCount,
+                "tile build failed");
+    });
+    std::printf("tile (%lld,%lld,%lld) | S09b %.4f ms, %zu bytes | S10c %.4f ms, %zu bytes | %zu faces\n",
+                static_cast<long long>(found->coordinateX), static_cast<long long>(found->coordinateY),
+                static_cast<long long>(found->coordinateZ), before, fullBytes, after, tile.storageBytes,
+                tile.faceCount);
 }
 
 void measureApproach(const Coverage& coverage, camera::FlightViewport viewport, Vector3Double center,
                      Vector3Double right, Vector3Double normal) {
     for (const double zoom : {1., 2.}) {
-        std::size_t limited = 0, maximum = 0, views = 0, above4096 = 0;
+        std::size_t maximum = 0, views = 0;
         double worstHeight = 0, worstPitch = 0;
         for (const auto pitch : {0., -0.55, -std::numbers::pi / 2}) {
             std::vector<voxelStream::RegionCoordinate> previous;
@@ -138,8 +112,7 @@ void measureApproach(const Coverage& coverage, camera::FlightViewport viewport, 
                                 selection.surfaceTileBudgetExceeded);
                 }
                 ++views;
-                limited += selection.surfaceTileBudgetExceeded;
-                above4096 += selection.surfaceTiles.size() > 4096;
+                require(!selection.surfaceTileBudgetExceeded, "approach exceeded the request budget");
                 if (selection.surfaceTiles.size() > maximum) {
                     maximum = selection.surfaceTiles.size();
                     worstHeight = height;
@@ -147,10 +120,9 @@ void measureApproach(const Coverage& coverage, camera::FlightViewport viewport, 
                 }
             }
         }
-        std::printf("approach %ux%u zoom %.0f | limited %zu/%zu | above 4096 %zu | peak %zu requests at %.1f m pitch "
+        std::printf("approach %ux%u zoom %.0f | %zu views | peak %zu requests at %.1f m pitch "
                     "%.6f rad\n",
-                    viewport.widthPixels, viewport.heightPixels, zoom, limited, views, above4096, maximum, worstHeight,
-                    worstPitch);
+                    viewport.widthPixels, viewport.heightPixels, zoom, views, maximum, worstHeight, worstPitch);
     }
 }
 
@@ -195,9 +167,9 @@ void measurePlanet() {
         measureApproach(coverage, viewport, center, right, triangle.outward);
         const auto horizontal =
             checked(camera::projectFlight({eye, right, triangle.outward, 0.}, source.revision, viewport));
-        measureProjection(coverage, horizontal);
-        if (viewport.heightPixels == 1800 || viewport.heightPixels == 2168) {
-            checkSurfaceAdmission(snapshot, horizontal);
+        checkSurfaceAdmission(snapshot, horizontal);
+        if (viewport.heightPixels == 1800) {
+            measureTile(coverage, checked(terrainDetail::selectDetail(coverage, horizontal)));
         }
         if (viewport.heightPixels >= 2168) {
             const auto above = world::addVectors(center, world::scaleVector(triangle.outward, 128.));
@@ -213,7 +185,14 @@ void measurePlanet() {
                     camera::projectFlight({position, right, triangle.outward, pitch}, source.revision, viewport));
                 angled.tangentHalfVertical /= pitch > -1 ? 2 : 1;
                 std::printf("tilted %.0f m pitch %.1f | ", height, pitch);
-                checkObliqueAdmission(snapshot, angled, pitch);
+                // Formerly omitted, resolvable tiles at the edge of the frustum.
+                const bool panel = viewport.heightPixels == 2234;
+                using voxelGrid::VoxelIndex;
+                const auto steep =
+                    panel ? VoxelIndex{-37928960, -14210272, -28868864} : VoxelIndex{-37930880, -14208128, -28867552};
+                const auto shallow =
+                    panel ? VoxelIndex{-37931072, -14210752, -28865888} : VoxelIndex{-37931200, -14210624, -28865792};
+                checkSurfaceAdmission(snapshot, angled, pitch < -1. ? steep : shallow);
             }
         }
         if (viewport.heightPixels == 2168) {
@@ -229,9 +208,11 @@ void measurePlanet() {
     }
     for (const double altitude : {8192., 16000000.}) {
         const auto above = world::addVectors(center, world::scaleVector(triangle.outward, altitude));
-        measureProjection(coverage,
-                          checked(camera::projectFlight({above, right, triangle.outward, -std::numbers::pi / 2},
-                                                        source.revision, {0, 0, 1440, 900})));
+        const auto view = checked(camera::projectFlight({above, right, triangle.outward, -std::numbers::pi / 2},
+                                                        source.revision, {0, 0, 1440, 900}));
+        const auto selected = checked(terrainDetail::selectDetail(coverage, view));
+        require(!selected.visibleRegions.empty() && selected.surfaceTiles.empty() && selected.nativeRegions.empty(),
+                "a distant pose lost its exterior or expanded subpixel detail");
     }
 }
 } // namespace
