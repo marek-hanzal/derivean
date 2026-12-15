@@ -170,19 +170,10 @@ bool PlanetControl::needsRedraw() const {
 std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare() {
     auto status = readWithStorage();
     updateLocalTerrain(status.run.snapshot);
-    if (!presented()) {
-        localTerrain_.discardFlightPick();
-    }
-    auto local = localTerrain();
-    if (local && local == localTerrain_.pendingFlightPick()) {
-        // A click can be inspected on its original projection. Never stretch it over the new drawable.
-        const auto area = viewport();
-        const auto& original = local->flight->viewport;
-        if (!std::cmp_equal(area.x, original.leftPixels) || !std::cmp_equal(area.y, original.topPixels) ||
-            !std::cmp_equal(area.w, original.widthPixels) || !std::cmp_equal(area.h, original.heightPixels)) {
-            local = localTerrain_.frame();
-        }
-    }
+    // A pick may report the preceding submitted image to its caller. The next draw always
+    // uses the current camera and the latest complete geometry.
+    localTerrain_.discardFlightPick();
+    const auto local = localTerrain();
     if (local) {
         status.run.snapshot = local->snapshot;
     }
@@ -201,8 +192,7 @@ std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare() {
 }
 
 std::optional<std::uint64_t> PlanetControl::publish(Frame frame, bool visible) {
-    if (!frame || frame != prepared_ ||
-        (frame->localTerrain && frame->localTerrain == localTerrain_.pendingFlightPick() && !presented())) {
+    if (!frame || frame != prepared_) {
         return std::nullopt;
     }
     localTerrain_.discardFlightPick();

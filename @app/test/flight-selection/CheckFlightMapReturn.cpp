@@ -50,7 +50,8 @@ void checkFlightMapReturn() {
                 "terrain preparation froze or cropped the camera");
         const auto screen = readScreen(local, 0.5, 0.5);
         require(screen.at("selection").at("status") == "unavailable" &&
-                    screen.at("collision").at("status") == "unavailable" && !planet.pick(0.5, 0.5),
+                    screen.at("collision").at("status") == "unavailable" && !planet.pick(0.5, 0.5) &&
+                    !planet.localTerrain()->selection && !planet.localTerrain()->reading,
                 "a ray pointing away from the loaded window selected a voxel");
     };
     planet.resizeViewport(800, 600, 1);

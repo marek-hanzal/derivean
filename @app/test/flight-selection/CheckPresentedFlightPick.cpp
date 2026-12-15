@@ -6,7 +6,6 @@
 #include "mcp/fn/DescribeLocalTerrain.hpp"
 #include "planet/fn/LocalTerrainRay.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
-#include <cstdio>
 #include <format>
 
 namespace derivean::application::test {
@@ -49,18 +48,16 @@ void checkPickAuthority() {
     require(!terrain.pick(restarted, ray, restarted.get()), "a pick crossed into another terrain visit");
 }
 
-enum class NextImage { moved, inspected, invalidated, replaced, resized };
-
-void checkDesktopPick(NextImage nextImage) {
+void checkDesktopPick(bool inspector) {
     PlanetControl planet;
-    planet.showInspector(nextImage == NextImage::inspected);
+    planet.showInspector(inspector);
     const auto visible = flightMap::departure(planet);
     const auto number = planet.presentedFrameNumber();
     const auto& original = *visible->flight;
     const engine::camera::FlightMotion motion{.outward = 1, .elapsedSeconds = 0.0625};
     const auto center = visible->snapshot->reference.centerOfMassMeters;
     const auto moved = engine::camera::moveFlight(engine::camera::flightState(original), center, motion).value();
-    if (nextImage == NextImage::moved) {
+    if (!inspector) {
         // Headless clients can pick after taking a screenshot and never request another image.
         planet.pickLocalTerrain(0.5, 0.5).value();
     }
@@ -95,7 +92,7 @@ void checkDesktopPick(NextImage nextImage) {
     require(expected.at("selection").at("status") == "hit" &&
                 expected.at("selection").at("voxelCoordinates") != describeVoxelIndex(visible->selection->voxel),
             "the second pixel must identify a different visible voxel");
-    if (nextImage == NextImage::inspected) {
+    if (inspector) {
         planet.pickPixel(area.leftPixels + column, area.topPixels + row).value();
     } else {
         planet.pick(horizontal, vertical).value();
@@ -111,50 +108,28 @@ void checkDesktopPick(NextImage nextImage) {
                 visible->selection->voxel != selected->selection->voxel,
             "a pick changed the submitted screenshot identity");
 
-    auto destination = prepared;
-    if (nextImage == NextImage::inspected || nextImage == NextImage::invalidated || nextImage == NextImage::replaced) {
-        const auto redraw = planet.prepare().value();
-        require(redraw->localTerrain == selected && redraw->selection &&
-                    redraw->selection->positionMeters == selected->reading->positionMeters &&
-                    planet.prepare().value() == redraw,
-                "the submitted eye lost its new inspector reading on retry");
-        if (nextImage == NextImage::inspected) {
-            require(redraw->inspectorVisible && planet.publish(redraw) && planet.presented() == redraw.get(),
-                    "the inspected flight was not published");
-        } else {
-            if (nextImage == NextImage::replaced) {
-                planet.pick(0.5, 0.5).value();
-            }
-            planet.invalidatePresentation();
-            require(!planet.presented() && planet.localTerrain() != selected && !planet.publish(redraw),
-                    "a discarded resize image retained its pending pick");
-        }
-        destination = planet.prepare().value();
-    } else if (nextImage == NextImage::resized) {
+    if (!inspector) {
+        planet.invalidatePresentation();
+        require(!planet.pick(0.5, 0.5) && planet.localTerrain() != selected, "invalidated image remained selectable");
         planet.resizeViewport(900, 900, 1);
-        destination = planet.prepare().value();
-        require(destination->localTerrain != selected && destination->localTerrain->flight->viewport.widthPixels == 900,
-                "a pending pick reused the old viewport after a resize");
     }
+    const auto destination = planet.prepare().value();
+    require(destination->localTerrain != selected && destination->inspectorVisible == inspector &&
+                destination->localTerrain->flight->viewport.widthPixels == (inspector ? area.widthPixels : 900) &&
+                planet.prepare().value() == destination,
+            "a click replayed the old eye or its viewport on the next draw");
     require(planet.publish(destination) && planet.presented() == destination.get() && !destination->selection &&
                 !destination->localTerrain->selection && !destination->localTerrain->reading &&
                 engine::camera::flightState(*destination->localTerrain->flight) == moved &&
                 planet.localTerrain() == destination->localTerrain,
             "the submitted marker crossed into a different flight window or rewound the move");
     require(!planet.pick(0.5, 0.5), "the previous flight remained selectable after publication");
-    std::printf(
-        "[flight-selection] seed 42 step 0 | 1088x900 | case %d | %s -> %s | %s m | %.3f m move without marker\n",
-        static_cast<int>(nextImage), describeVoxelIndex(visible->selection->voxel).dump().c_str(),
-        response.at("selection").at("voxelCoordinates").dump().c_str(),
-        response.at("reading").at("positionMeters").dump().c_str(), distance);
 }
 } // namespace
 
 void checkPresentedFlightPick() {
-    for (auto next :
-         {NextImage::moved, NextImage::inspected, NextImage::invalidated, NextImage::replaced, NextImage::resized}) {
-        checkDesktopPick(next);
-    }
+    checkDesktopPick(true);
+    checkDesktopPick(false);
     checkPickAuthority();
 }
 } // namespace derivean::application::test
