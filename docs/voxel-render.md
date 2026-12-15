@@ -151,7 +151,7 @@ Each visible exterior region supplies true 3D triangles, with outward
 normals and a point binding into the matching S04 column. The material of
 one point uses the same component ranking as a single exposed voxel patch.
 An instance takes 84 bytes including its three regional corners, outward
-normal, two material texels and the source point ordinal. The camera translation subtracts the working origin in
+normal, two material texels and a packed pair of source ordinals. The camera translation subtracts the working origin in
 binary64. On a large interface close to the eye, even the regional
 coordinates can lose a visible feature before that translation.
 
@@ -191,9 +191,16 @@ finish. An error stops submission of the replacement as a complete frame.
 Draw the complete selected exterior first, including internal passages and
 disconnected volumes. Preserve its nearest depth. With native detail present,
 [FlightInterface](../@render/shader/voxel-render/FlightInterface.frag.slang)
-writes one plus the point ordinal, positive for entry and negative for exit.
-This integer is exact through the maximum 16,384 points. Zero is reserved
-for an uncovered pixel. The sign follows the dot product between the
+writes the two 14-bit source ordinals in the low 28 bits of a word,
+with the primary ordinal in the least significant bits. Adding
+`0x38000000` and reinterpreting the result as binary32 maps every pair
+into the normal finite magnitude range with bit patterns `0x38000000`
+through `0x47ffffff`. Zero remains reserved for uncovered pixels.
+[SDL3 texture formats](https://wiki.libsdl.org/SDL3/SDL_GPUTextureFormat)
+include R32_FLOAT under both COLOR_TARGET and SAMPLER. Point sampling
+preserves the bits. The [GPU transport check](../@app/test/flight-terrain/FlightDepth.cpp)
+reads back the cleared value and both signs of all pairs of endpoints
+0 and 16383. Entry is positive and exit negative. The sign follows the dot product between the
 outward normal and the vector from eye to fragment, independent of the
 backend's screen winding. Rasterize the same two-sided triangles again.
 [FlightBoundary](../@render/shader/voxel-render/FlightBoundary.frag.slang)
@@ -208,6 +215,22 @@ increasing distances from the near plane, a native hit must satisfy both
 leave the cleared far depth. Equality at the second interface belongs to
 the exterior. Point-sample both comparisons at the same physical pixel
 using the fragment's drawable position and reciprocal target dimensions.
+Where there is an S01 hit, the native hit must have the same entry or
+exit sense. A native silhouette can remain visible where S01 misses.
+For each hit, require the selected optical point and the first S01
+point (or its one proven neighbouring point) to belong to the same
+local layer. In a multi-point cell all positive volumes must be connected by
+positive-area contacts clipped to that cell. A bare edge, a connection
+elsewhere or a neighbour supplying only the texture is insufficient.
+
+[FlightInterfaces](../@render/src/voxel-render/fn/FlightInterfaces.cpp)
+finds a single neighbouring point across an exact shared exterior
+triangle edge, with opposite traversal, like-facing normals and a zero
+orientation determinant. With no unique such point it repeats the
+original point. This bounded test does not infer a path across multiple
+triangles. An unproven candidate leaves S01 visible. Retained regions
+are checked again when neighbouring region identities change.
+
 No depth is displaced. The [foreground test](../@app/test/flight-terrain/FlightForeground.cpp)
 checks S01 and Jolt independently at this pixel, including a detached
 0.03125 m sheet in both directions and valid 0.046875 m displacements.
@@ -227,9 +250,16 @@ origin. Negative indices use floor division. Each cube can hold at most
 64³ distinct exposed cells. Each cell has one material. Its slot stores
 two optical RGBA32F texels and a separate word for physical provenance.
 The words grow backwards from the last atlas channel. A slot may be shared
-only if both optics and provenance agree. Even one slot per cell fits the
-512 × 2048 atlas. Each page uses `8192 × ceil(9 × slots / 2048)` bytes for
-the atlas, including its last partly occupied row.
+only if both optics and provenance agree. A positive provenance word
+identifies one point plus one. Zero marks an unproven layer. A negative
+word addresses a length and a sorted list of zero-based point indices
+behind the provenance words. Only cells with a verified local connection
+need these extra channels. The scheduler accounts for them before
+rounding a page to the next row. With `C = 9 × slots + extra channels`,
+a nonempty page uses 4096 bytes if `C ≤ 1024` (256 RGBA32F texels) or
+`8192 × ceil(C / 2048)` bytes otherwise (512 texels per row). The
+maximum height is 2048 rows. The upload uses actual slot and list
+counts and rejects payloads above the admitted bound.
 
 The [admission bound](../@engine/src/terrain-surface/fn/SurfacePage.hpp)
 sums the conservative number of slots across all tiles before choosing
@@ -291,6 +321,33 @@ The resolved pass retains each actual face normal and one material per
 voxel. The inclined-plane control compares the area average of RGB8
 over the same central 16 × 16 voxel patch. A second draw with reflection
 disabled isolates coverage and emission from this directional response.
+
+### Spatial sampling of distant matter
+
+The [coverage planner](../@render/src/flight-coverage/fn/PlanFlightCoverage.hpp)
+selects rectangles in the drawable. Each must have complete exterior
+overlap and exclude native geometry. The preceding footprint can request
+a fresh evaluation when matter moves. No previous color, depth or matter
+participates in that evaluation. Areas without a complete plan keep
+the current full-resolution draw.
+
+Before drawing the exterior, copy the existing sky pixels under these
+rectangles. Replay every overlapping buffer in the original order with
+the same depth coefficients, geometry, illumination and camera. Only
+the horizontal and vertical clip coordinates are remapped to the crop.
+Each drawable pixel receives four regularly spaced samples per axis at
+offsets 1/8, 3/8, 5/8 and 7/8. Reversed D32 orders all samples, including
+occluding matter. Store linear display light and a covered flag per
+sample. [ResolveFlightCoverage](../@render/shader/voxel-render/ResolveFlightCoverage.frag.slang)
+uses the original sky pixel decoded to linear light for uncovered samples
+and encodes the average once. This refines S01 terrain only. The sky retains
+its original sampling resolution, and collision queries still use the
+camera's centre ray.
+
+At 512 × 512 samples, RGBA16F and D32 use 3,145,728 bytes. A 128 × 128
+four-channel background copy adds 65,536 bytes. Count all 3,211,264 bytes
+against the 256 MiB budget while rectangles are active and release them
+when none are active. A budget shortfall leaves the complete base draw.
 
 ### Flight image checks
 
