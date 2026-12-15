@@ -43,7 +43,8 @@ double accelerationSpacing(const CornerVectors& values, const CornerVectors& loa
 
 std::expected<bool, MotionError> correctReaction(const ContactPatch& patch, const ContactConstraint& row,
                                                  const MotionMesh& mesh, std::span<const double> masses,
-                                                 Rates& acceleration, double& reaction, double rate, bool finiteDrift) {
+                                                 Rates& acceleration, double& reaction, double rate, double seconds) {
+    const bool finiteDrift = seconds > 0;
     const auto& contact = patch.contact;
     if (!std::isfinite(rate)) {
         return std::unexpected(
@@ -94,16 +95,7 @@ std::expected<bool, MotionError> correctReaction(const ContactPatch& patch, cons
         }
     }
     if (finiteDrift) {
-        const auto magnitude = [&](std::size_t owner, const CornerVectors& loads) {
-            double maximum = 0;
-            for (std::size_t corner = 0; corner < 4; ++corner) {
-                maximum = std::max(maximum, std::abs(computeDotProduct(acceleration[owner][corner], loads[corner])));
-            }
-            return maximum;
-        };
-        const double scale = std::max(magnitude(contact.firstPoint, row[0]), magnitude(contact.secondPoint, row[1]));
-        change =
-            std::max(change, (std::nextafter(scale, std::numeric_limits<double>::infinity()) - scale) / inverseMass);
+        change = std::max(change, driftReactionSpacing(mesh, contact, row, acceleration, seconds) / inverseMass);
     }
     if (!std::isfinite(reaction + change)) {
         return std::unexpected(MotionError{"unrepresentable contact reaction", contact.firstPoint});
@@ -155,8 +147,8 @@ std::expected<void, MotionError> solveReactions(const world::MatterView& atConta
                 }
                 const auto rate = start ? driftOpening(*start, patch.contact, row, acceleration, seconds)
                                         : normalRate(patch.contact, row, acceleration);
-                const auto update = correctReaction(patch, row, mesh, masses, acceleration, reactions[index][site],
-                                                    rate, start != nullptr);
+                const auto update =
+                    correctReaction(patch, row, mesh, masses, acceleration, reactions[index][site], rate, seconds);
                 if (!update) {
                     return std::unexpected(update.error());
                 }

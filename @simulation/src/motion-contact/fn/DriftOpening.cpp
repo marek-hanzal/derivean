@@ -56,6 +56,28 @@ double opening(const std::array<Vector3Double, 4>& first, const std::array<Vecto
 }
 } // namespace
 
+// A bent face couples all its corners. Resolve a change in relative normal
+// velocity after the half kick as well as a change of stored acceleration.
+double driftReactionSpacing(const MotionMesh& mesh, const MotionContact& contact, const ContactConstraint& row,
+                            std::span<const CornerVectors> acceleration, double seconds) {
+    world::Vector3Double normal{};
+    for (auto load : row[1]) {
+        normal = addVectors(normal, load);
+    }
+    const auto magnitude = [&](std::size_t owner) {
+        double maximum = 0;
+        for (std::size_t corner = 0; corner < 4; ++corner) {
+            const auto relative = subtractVectors(mesh.velocities[owner][corner], mesh.velocities[owner][0]);
+            const auto speed = std::abs(computeDotProduct(relative, normal));
+            maximum = std::max(
+                {maximum, 2 * speed / seconds, std::abs(computeDotProduct(acceleration[owner][corner], normal))});
+        }
+        return maximum;
+    };
+    const double scale = std::max(magnitude(contact.firstPoint), magnitude(contact.secondPoint));
+    return std::nextafter(scale, std::numeric_limits<double>::infinity()) - scale;
+}
+
 double driftOpening(const MotionStage& start, const MotionContact& contact, const ContactConstraint& row,
                     std::span<const CornerVectors> acceleration, double durationSeconds) {
     const std::array owners{contact.firstPoint, contact.secondPoint};
