@@ -15,7 +15,7 @@ PlanetControl::Frame approach(PlanetControl& planet, std::uint64_t seed) {
     flightMap::awaitStep(planet, 0);
     flightMap::submit(planet);
     planet.pick(0.5, 0.5).value();
-    planet.enterLocalTerrain().value();
+    planet.enterFlight().value();
     flightMap::submit(planet);
     planet.toggleMap().value();
     planet.setView({.longitudeRadians = 2.498091544796509, .latitudeRadians = 0.6435011087932844}).value();
