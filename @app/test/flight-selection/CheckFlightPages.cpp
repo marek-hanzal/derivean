@@ -8,6 +8,7 @@
 #include "voxel-view/fn/FlightSafety.hpp"
 #include <cmath>
 #include <format>
+#include <numbers>
 
 namespace derivean::application::test {
 namespace {
@@ -90,6 +91,25 @@ void checkUncoveredPage() {
             "An uncovered display page trapped a clear eye moving away");
 }
 
+void checkLowerWindowExit() {
+    using engine::voxelCollision::CollisionStatus;
+    constexpr SDL_Rect screen{0, 0, 513, 321};
+    LocalTerrainControl terrain;
+    terrain.enter({{0, 1, 0}, {0, 0, 1}, {}}, screen, true).value();
+    const engine::camera::FlightState pose{
+        {0.3984375, 2.0390625, 0.25}, {1, 0, 0}, {0, -1, 0}, -std::numbers::pi / 2, 1};
+    // The rear box keeps the lower edge at Y = 2 m. The stationary eye fits with only 7 mm to spare.
+    submit(terrain, boxes(true, 1, 3.625), screen, pose);
+    const auto advance = boxes(true, 2, 2.125);
+    const auto frame = submit(terrain, advance, screen, pose);
+    require(terrain.update(advance, screen, pose, true) == CollisionStatus::clear,
+            "The approaching wall should leave the stationary eye clear");
+    const auto away = checked(engine::voxelView::moveFlight(pose, *advance, {.outward = 1, .elapsedSeconds = 0.25},
+                                                            frame->flightSource.get()));
+    compare(away.flight.eyeMeters.coordinateY, 1.7890625, "Flight through the lower window edge Y (m)", 1e-14);
+    require(away.status == CollisionStatus::clear, "A native window edge blocked a safe exit");
+}
+
 void checkPage(bool oblique, bool foreground) {
     const auto snapshot = oblique ? inclined() : boxes(foreground);
     constexpr SDL_Rect screen{0, 0, 513, 321};
@@ -157,6 +177,7 @@ void checkPage(bool oblique, bool foreground) {
 
 void checkFlightPages() {
     checkUncoveredPage();
+    checkLowerWindowExit();
     checkPage(false, false);
     checkPage(false, true);
     checkPage(true, true);
