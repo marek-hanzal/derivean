@@ -208,15 +208,15 @@ selection are independent results. The [shared ray query](../@app/src/planet/fn/
 applies the composite pass's [reversed D32 comparisons](../@app/src/planet/fn/LocalTerrainVisibility.cpp). The
 [voxel diagonal](voxel-grid.md#geometric-error) bounds spatial error.
 On a grazing ray a small normal offset can shift the contact by many
-cells along that ray. The [first plane limit](voxel-render.md) uses the
-unit outward normal of the submitted S01 triangle. From the first crossing
-at distance `d`, a normal offset of one voxel diagonal `D` lies at
-`d + D / |normal · ray|`, with no finite limit at tangency. This keeps
-a step on the opposite side of the same volume from replacing the entrance
-when the near plane clips its voxel. A visible face must be strictly closer
-than both that limit and the next boundary of opposite polarity, including
-when the ray starts in matter. Equal stored depth at either limit fails.
-An entry can represent only an entry, and an exit only an exit. A native
+cells along that ray. At a convex edge the first native step may even
+belong to a different face of the same volume. Select the nearest step
+of the first physical layer before comparing the crossing directions.
+An entry can represent only an entry, and an exit only an exit. If the
+near plane clips a native entrance, its exit can be the first native
+wall. It then blocks a subsequent entrance of the same layer. The
+[renderer](voxel-render.md) and CPU both require a candidate strictly
+closer than the next opposite S01 crossing and any opposite step of this
+layer. Equal stored depth at either limit keeps the exterior. A native
 silhouette against vacuum needs no S01 crossing.
 
 Whenever the ray crosses a physical surface, the cell must belong to the
@@ -236,15 +236,16 @@ inspector anchors the physical reading at that same first S01 crossing
 even if the voxel face lies several cells ahead along the ray.
 
 An occluded native contact remains a collision measurement. If the nearest
-contact fails these tests, the [Jolt collector](../@engine/src/voxel-collision/service/CollisionSnapshot.cpp)
-checks the same segment again and accepts only visible faces. Distance,
-voxel coordinates and face order break ties identically on both passes.
-A later accepted wall supplies the pick and voxel readback. A visible
-surface page in front of that wall masks its pick. Pages use the same
-source and polarity checks and win ties at the stored depth because the
-renderer draws them last. Without a visible native face, an incomplete
-segment leaves the pick unavailable. The full physical ray still reports
-the first surface and its reading.
+contact has a different source, the [Jolt collector](../@engine/src/voxel-collision/service/CollisionSnapshot.cpp)
+checks the same segment again and accepts only faces of the first layer
+before the next physical boundary. Distance, voxel coordinates and face
+order break ties. The closest accepted wall must pass the orientation
+test, including a check for opposite contacts tied at the stored depth.
+A foreground surface page of this layer also masks the pick. A matching
+face wins depth ties because the renderer draws pages last. An opposite
+face writes the strict depth limit. Without a visible native face, an
+incomplete segment leaves the pick unavailable. The full physical ray
+still reports the first surface and its reading.
 
 Before submission, [the renderer's budget check](../@render/src/voxel-render/fn/FitFlightTerrain.cpp)
 uses the entire drawable size, including pixels outside the viewport.

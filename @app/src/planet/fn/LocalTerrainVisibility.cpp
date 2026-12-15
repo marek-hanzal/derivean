@@ -11,7 +11,6 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <numbers>
 
 namespace derivean::application {
 namespace {
@@ -42,8 +41,8 @@ float projectedDepth(const engine::camera::FlightView& view, double forward, dou
                               ((view.farMeters - eyeDepth) / (view.farMeters - view.nearMeters)));
 }
 
-bool visibleBoundary(const LocalTerrainFrame& frame, const Ray& ray, double distance, double outward,
-                     std::span<const world::SurfaceCrossing> crossings, const auto& ownsBoundary) {
+bool matchesLayer(const LocalTerrainFrame& frame, const Ray& ray, double distance,
+                  std::span<const world::SurfaceCrossing> crossings, const auto& ownsBoundary) {
     if (crossings.empty() || crossings.front().distanceMeters > ray.maximumDistanceMeters) {
         return true;
     }
@@ -55,39 +54,36 @@ bool visibleBoundary(const LocalTerrainFrame& frame, const Ray& ray, double dist
         return projectedDepth(view, forward, distanceMeters);
     };
     const auto& first = crossings.front();
-    // A lateral entry behind the only exit can be displaced into the ray even in open space.
-    if (first.entering != (outward < 0)) {
-        return false;
-    }
     const auto opposite = std::ranges::find(crossings, !first.entering, &world::SurfaceCrossing::entering);
     const auto second = opposite == crossings.end() || opposite->distanceMeters > ray.maximumDistanceMeters
                             ? 0.f
                             : depth(opposite->distanceMeters);
-    const auto candidate = depth(distance);
-    if (candidate <= second) {
-        return false;
-    }
-    // A ray within one diagonal already passes the plane bound at every angle.
-    constexpr double diagonal = std::numbers::sqrt3 * engine::voxelGrid::VoxelEdgeMeters;
-    if (candidate <= depth(first.distanceMeters + diagonal)) {
-        const auto incidence = flightInterfaceIncidence(*frame.flightTerrain, ray, first);
-        if (incidence > 0 && candidate <= depth(first.distanceMeters + diagonal / incidence)) {
-            return false;
-        }
-    }
-    // A native wall can precede a thin sheet by less than a diagonal even though
-    // the sheet's exit lies farther away. Every crossing needs the published witness.
-    return ownsBoundary(first);
+    return depth(distance) > second && ownsBoundary(first);
 }
 } // namespace
 
-bool visibleFlightWall(const LocalTerrainFrame& frame, const Ray& ray,
-                       const engine::voxelCollision::CollisionContact& contact,
-                       std::span<const world::SurfaceCrossing> crossings) {
-    return visibleBoundary(frame, ray, contact.distanceMeters, outwardComponent(contact.face, ray.direction), crossings,
-                           [&](const auto& first) {
-                               return ownsFlightInterface(*frame.flightTerrain, ray, contact, first);
-                           });
+bool matchesFlightLayer(const LocalTerrainFrame& frame, const Ray& ray,
+                        const engine::voxelCollision::CollisionContact& contact,
+                        std::span<const world::SurfaceCrossing> crossings) {
+    return matchesLayer(frame, ray, contact.distanceMeters, crossings, [&](const auto& first) {
+        return ownsFlightInterface(*frame.flightTerrain, ray, contact, first);
+    });
+}
+
+bool opposesFlightEntry(const Ray& ray, const engine::voxelCollision::CollisionContact& contact,
+                        const world::SurfaceCrossing& first) {
+    return first.entering != (outwardComponent(contact.face, ray.direction) < 0);
+}
+
+bool blocksFlightDepth(const LocalTerrainFrame& frame, const Ray& ray, double distance,
+                       const engine::voxelCollision::CollisionContact& other, const world::SurfaceCrossing& first) {
+    if (!opposesFlightEntry(ray, other, first)) {
+        return false;
+    }
+    const auto& view = *frame.flight;
+    const auto forward = world::computeDotProduct(ray.direction, view.forward);
+    return projectedDepth(view, forward, other.distanceMeters) >= projectedDepth(view, forward, distance) &&
+           ownsFlightInterface(*frame.flightTerrain, ray, other, first);
 }
 
 bool coveredByFlightPage(const LocalTerrainFrame& frame, const Ray& ray, double distance,
@@ -122,7 +118,8 @@ bool coveredByFlightPage(const LocalTerrainFrame& frame, const Ray& ray, double 
             const auto& lower = face.lowerCornerMeters;
             const double plane = lower[axis] + (positive ? edge : 0);
             const double along = (plane - origin[axis]) / direction[axis];
-            // The page is recorded after native faces with GREATER_OR_EQUAL, including tied D32 values.
+            // A same-layer page with matching polarity wins a D32 tie by draw order.
+            // Opposite polarity writes the strict depth limit instead. Both block the pick.
             if (along < 0 || along > ray.maximumDistanceMeters || projectedDepth(view, forward, along) < selected) {
                 continue;
             }
@@ -134,8 +131,7 @@ bool coveredByFlightPage(const LocalTerrainFrame& frame, const Ray& ray, double 
                 const auto slot = face.faceAndMaterial >> render::VoxelFaceBits;
                 return ownsFlightInterface(terrain, geometry, slot, ray, first);
             };
-            if (inside((axis + 1) % 3) && inside((axis + 2) % 3) &&
-                visibleBoundary(frame, ray, along, positive ? direction[axis] : -direction[axis], crossings, owns)) {
+            if (inside((axis + 1) % 3) && inside((axis + 2) % 3) && matchesLayer(frame, ray, along, crossings, owns)) {
                 return true;
             }
         }
