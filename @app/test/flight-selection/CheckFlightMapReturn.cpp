@@ -17,6 +17,10 @@ void checkFlightMapArrival() {
     planet.toggleMap().value();
     flightMap::submit(planet);
     planet.pick(0.52, 0.5).value();
+    const auto original = flightMap::submit(planet);
+    planet.showInspector(!planet.inspectorVisible());
+    require(!planet.requestSurfaceFlight() && !planet.surfaceFlight() && planet.presented() == original.get(),
+            "Fly here accepted a changed inspector layout before submission");
     const auto map = flightMap::submit(planet);
     const auto target = requestMapSurfaceTarget(*map, planet.read()).value();
     const auto prepare = [&] {

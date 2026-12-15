@@ -47,6 +47,8 @@ void checkFlightDrawable() {
                     !local->appearance && !local->terrain && !local->selection && !local->reading &&
                     !pending->selection,
                 "The oversized drawable retained a native attachment or marker");
+        require(!planet.requestSurfaceFlight() && !planet.surfaceFlight() && planet.presented() == initial.get(),
+                "The crosshair accepted a resized viewport before its first submission");
         require(planet.publish(pending) && planet.presented() == pending.get() && planet.localTerrain() == local &&
                     planet.prepare().value() == pending && !planet.needsRedraw(),
                 "The published exterior lost the displayed frame identity");
@@ -63,17 +65,6 @@ void checkFlightDrawable() {
                     !planet.pick(0.5, 0.5) && !planet.pickPixel(width / 2., height / 2.),
                 "The exterior lost its raw measurements or selected an invisible voxel");
         if (width == 6144) {
-            // The input layout can change before the old image is replaced.
-            planet.resizeViewport(1440, 900, 1);
-            planet.requestSurfaceFlight().value();
-            const auto departure = planet.localTerrain();
-            require(departure && departure->flight &&
-                        departure->flight->viewport == initial->localTerrain->flight->viewport &&
-                        departure->flightTerrain == local->flightTerrain &&
-                        departure->fullFlight == local->fullFlight && !departure->appearance &&
-                        planet.presented() == pending.get(),
-                    "A resize revealed unpublished native geometry while holding the crosshair departure");
-            planet.resizeViewport(width, height, 2);
             planet.requestSurfaceFlight().value();
             flightMap::until("The over-budget native target did not settle", [&] {
                 planet.pumpLocalTerrain();
