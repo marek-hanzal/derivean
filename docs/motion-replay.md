@@ -19,8 +19,7 @@ A different simulation version, platform, input history or root interval sequenc
 
 The common case uses seed 42, normal mixing and 200 initial tetrahedra on surface refinement 0.
 The chosen Deep Time count is 14,415,511,680,000,000 intervals. Each interval spans exactly 10 s.
-The run covers 0 to 60 s. The absolute interval count, the requested number of steps and the number
-of private substeps are three distinct quantities.
+The 60 s run requests six such intervals. Each may contain several private substeps.
 
 1. `reference` runs the production model through the four-worker controller. The recorder retains every
    immutable publication of a single +5 followed by +1. It first reads the physical fields after step 6.
@@ -100,12 +99,10 @@ For [rollback](../@engine/test/motion-replay/Rollback.cpp), start at 50 s. Limit
 interval to at most 2.5 s. A clean solve measures the required split count. Repeat in a separate
 store with one fewer S03 subdivision available. Keeping the motion budget unchanged lets earlier
 private intervals advance before the failing split. Require a later failing occurrence of `advanceMotionInterval`,
-a reason and a positive rejected duration after at least one private acceptance. The execution must
-release its working state and lease without publishing the candidate. Re-read all fields of the
-original public boundary.
-Retry on that same store with adequate capacity and compare its fields and report against the clean
-solve. Check the original default continuation independently against step 6. The four-substep route
-has its own reference because changing the integration schedule may change the numerical solution.
+a reason and a positive rejected duration after at least one private acceptance. Require lease and working
+state release without publication, then re-read all original fields. Retry with full capacity on that
+store and compare against the clean solve on the same schedule. Check default continuation against
+step 6 separately because a different schedule can change the numerical solution.
 
 ## Independent inventory calculation
 
@@ -141,18 +138,15 @@ no tolerance. Neither calculation validates the material law experimentally.
 
 ## Scope of the controls
 
-The short engine suite retains the transfer and storage controller fixtures and adds the opposing normal
-velocity check. The separate `--planet-history` engine test retains additional seeds, resolutions,
-jump patterns and 128 physical Day Time ticks of 1/128 s at 200 initial volumes. It compares moving
-runs at corresponding times. The independent year-zero reference starts S08 and evaluates S10 at zero
-duration. A remap-only check compares density, mass, energy and gravity on the same supports at zero
-elapsed time. The S09h transaction test prescribes one local resolution request on a conforming edge.
-The actual motion-based selection rule is tested separately in [the contact fixture](../@engine/test/motion-accuracy/CheckMotionAccuracy.cpp).
+The short suite keeps transfer, storage and opposing normal velocity checks. `--planet-history` covers
+additional seeds, resolutions, jumps and 128 Day Time ticks of 1/128 s at 200 initial volumes.
+S08 and S10 at zero duration provide a year-zero reference. A zero-time partition checks density,
+mass, energy and gravity. S09h requests one conforming edge split. The [contact fixture](../@engine/test/motion-accuracy/CheckMotionAccuracy.cpp)
+checks selection by actual motion.
 
-S09j previously assumed 800 initial owners, exactly two prescribed iron-interface splits, unchanged
-inventories and a complete 16-step passage through Deep Time. The moving replay covers 200 initial
-owners and six real intervals plus separate end-of-clock controls. It no longer makes a claim about a
-full geological trajectory, a fixed number of splits or a stationary zero-amplitude solution.
+The old S09j assumed 800 owners, two iron-interface splits, unchanged inventories and 16 steps through
+Deep Time. Six moving intervals at 200 owners and separate clock controls establish neither a full
+geological trajectory nor a fixed split count or static zero-amplitude solution.
 
 ## Pressure boundary and longer intervals
 
@@ -202,12 +196,13 @@ resolve any initial force imbalance or extend S04's domain.
 
 ## Local measurements
 
-All measurements here use macOS arm64 and a release build on a shared host. Durations are wall
-times for the stated workloads. Process memory is the maximum resident size from `/usr/bin/time -l`.
+These release runs used seed 42, 200 initial volumes and a shared macOS arm64 host. Wall time and
+peak resident bytes come from `/usr/bin/time -l`. Windows x64 and the multi-resolution `--planet-history`
+workload were outside this comparison.
 
 ### Earlier initialization
 
-At `d9fb4ded`, seed 42 retained 200 volumes for six single-substep 10 s intervals. The 50 s
+At `d9fb4ded`, all 200 volumes remained through six single-substep 10 s intervals. The 50 s
 kinetic energy was 4.9029608953987622 × 10²⁸ J. The private 2.5 s cap led to a split rejection
 at 55 s after two accepted subintervals. Both the clean and retried solve accepted four.
 
@@ -218,15 +213,14 @@ at 55 s after two accepted subintervals. Both the clean and retried solve accept
 | Fresh restoration and continuation | 1.93 | 5,783,552 |
 | S09j diagnostic route | 27.63 | 12,386,304 |
 
-### Revised S07 initialization
+### Revised S07 before the 3D solve
 
-At `45c33794`, seed 42 and 200 volumes gave 2.2775096918939292 × 10²⁶ J kinetic energy at 50 s.
+At `45c33794`, the planet had 2.2775096918939292 × 10²⁶ J kinetic energy at 50 s.
 The same six single-substep intervals and rollback took 61.22 s across four processes including
 the isolated pressure control. S09j matched the serial and restored routes in 59.06 s (11,681,792 B).
 The six single 100 s commands took 83.61 s (7,454,720 B). Including the matching +5 and +1 run,
 `long` took 146.41 s (9,814,016 B). Each root used seven substeps of 6.57145 s to 15.58157 s.
-Pressure maxima below sample only the 200 owners at the committed boundaries. Each residual and
-allowance covers just the preceding 100 s.
+Pressures sample committed boundaries only. Energy residuals and allowances cover the preceding 100 s.
 
 | Boundary (s) | Maximum pressure (GPa) | Energy residual (J) | Allowance (J) |
 | ---: | ---: | ---: | ---: |
@@ -237,12 +231,19 @@ allowance covers just the preceding 100 s.
 | 500 | 155.447030 | 8.155253e+22 | 6.854647e+25 |
 | 600 | 154.566341 | 7.530995e+22 | 7.661696e+25 |
 
-On `bc537d63` the five phases took 184.06 s, including 134.31 s for `long`. With the 3D
-S07 start the six 100 s requests took 8, 7, 8, 7, 7 and 7 substeps. The largest pressure sampled at
-those boundaries was 160.931125 GPa at 400 s. The separate 10 s route gave 6.844345 × 10²³ J
-of kinetic energy at 50 s. The late S04 control was added after the single-owner correction in `a3382385`.
+### 3D S07 initialization
 
-With the production code at `3b637b4d` all five phases passed in 133.87 s including 81.93 s for
-`long`. The two inventories, first endpoint changes and all six printed 100 s results matched
-`150e2087`. This isolated planet exercises little center translation. The separate
-[boosted controls](motion-balance.md#uniform-translation) cover large uniform velocities.
+| Revision and process | Wall time (s) | Included `long` (s) | Peak resident bytes |
+| --- | ---: | ---: | ---: |
+| `bc537d63` · `verify.py` | 184.06 | 134.31 | 19,234,816 |
+| `150e2087` · `verify.py` | 118.95 | 80.16 | 19,202,048 |
+| `150e2087` · `derivean-planet-diagnostics-tests` | 44.05 | — | 15,024,128 |
+| `3b637b4d` · `verify.py` | 133.87 | 81.93 | 19,283,968 |
+
+Driver memory measures Python separately from its native children. At the shared baseline `150e2087`,
+S09j matched serial and observed runs through 60 s and restored continuations in both modes.
+All five phases passed on each listed driver run. The late S04 control joined after `a3382385`.
+The printed inventories and six 100 s results matched across the three builds, including the
+[center-frame work change](motion-balance.md#uniform-translation) in `3b637b4d`. At 50 s the 10 s
+route gave 6.844345 × 10²³ J kinetic energy. The 100 s roots used 8, 7, 8, 7, 7 and 7 substeps.
+The highest pressure at those six boundaries was 160.931125 GPa at 400 s.
