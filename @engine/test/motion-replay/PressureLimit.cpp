@@ -92,6 +92,7 @@ void checkCompression(const thermal::mixture::Composition& composition) {
     // Intercept the pressure cut both before and after the first accepted private substep.
     checkPressureDeficit(composition, interceptPressureCut(source, 1, false));
     checkPressureDeficit(composition, interceptPressureCut(source, 8, true));
+    checkScheduling(source);
 }
 } // namespace
 

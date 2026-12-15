@@ -18,8 +18,11 @@ representations, including signed zeros, names the first difference and checks f
 A different simulation version, platform, input history or root interval sequence needs its own reference.
 
 The common case uses seed 42, normal mixing and 200 initial tetrahedra on surface refinement 0.
-The chosen Deep Time count is 14,415,511,680,000,000 intervals. Each interval spans exactly 10 s.
-The 60 s run requests six such intervals. Each may contain several private substeps.
+[The run](../@engine/test/motion-replay/Replay.hpp) fixes `N = 14,415,511,680,000,000` at startup.
+Each Deep Time step advances from `k/N` to `(k+1)/N` of the scenario. Here the total duration
+`T = 4,568,000,000 × 31,557,600 s` gives `T/N = 10 s`. S03 subdivides the dimensionless root [0, 1].
+The laws receive `(b − a)T/N` seconds for a part [a, b]. The first six publications after initialization
+cover 60 s. This short control measures replay and scheduling. Geological run cost and stability remain open.
 
 1. `reference` runs the production model through the four-worker controller. The recorder retains every
    immutable publication of a single +5 followed by +1. It first reads the physical fields after step 6.
@@ -29,9 +32,10 @@ The 60 s run requests six such intervals. Each may contain several private subst
 3. `resume` starts in a fresh process. The driver checks the file signature, archive version 2 and graph
    version 3 independently of the loader. The production decoder reconstructs the paused step 5 and a new
    run identity with the original revision as its origin. One worker continues through step 6.
-4. `limit` isolates the measured pressure-domain failure below and tests S03 rejection during compression.
-5. `long` repeats the jump and single-step comparison to 600 s. This mandatory phase must exercise
-   multiple physically selected substeps on each 100 s interval.
+4. `limit` isolates the pressure-domain failure, repeats it on a repaired mesh and checks a contact
+   away from the midpoint in Day Time.
+5. `long` repeats the comparison with a new run at `N = 1,441,551,168,000,000`. This gives `T/N = 100 s`.
+   Require multiple physically selected substeps on each of the first six roots through 600 s.
 
 [The S09j diagnostic route](../@engine/test/planet-diagnostics-replay/PlanetDiagnosticsReplayMain.cpp)
 compares all seven boundaries with an independently initialized single-worker run. It also checks
@@ -90,11 +94,42 @@ the final Deep Time interval and next 10 s of Day Time with ordinary steps 5 and
 revisions independently before aligning only those values. Compare a restored Day Time +1/128 s with
 uninterrupted continuation. This tests clock origin and mode without simulating 4.568 billion years.
 
-[Rollback](../@engine/test/motion-replay/Rollback.cpp) starts at 50 s with a 2.5 s cap. Measure the
-clean split count and allow one fewer S03 subdivision in a separate store. Require a later failure
-in `advanceMotionInterval` with a reason and positive duration after private progress. Verify release
-of the lease and working state without publication. Re-read all original fields, retry on that store
-and compare against the clean solve on the same schedule. Compare default continuation with step 6.
+### Comparing direct integration and S03
+
+[Rollback](../@engine/test/motion-replay/Rollback.cpp) opens root 5 at 50 s. Compare the default
+advance and two test ceilings on individual attempts. The run configuration stays fixed.
+[The direct call](motion-run.md#isolated-controls) receives the same settled matter, exact dyadic
+duration and limits. It supplies no clock or publication. Independently validate the S03 clock
+and compare every field and the complete report, including rejected counts, bit for bit.
+
+| Test ceiling as a share of the root | Direct at `00beb612` | S03 at `00beb612` and both paths at `0a2ba801` |
+| --- | --- | --- |
+| Default | Whole root, no cuts | Whole root, no cuts |
+| 1/4 | Four quarters, no counted cuts | Four quarters, three cuts |
+| 3/10 | Four quarters, no counted cuts | 3/10, 3/10, 3/10, 1/10 with three cuts |
+
+At `00beb612`, the direct caller divided the remaining duration equally before invoking the law.
+S03 instead retried the suggested prefix and retained its sibling. Both selected retries, enforced
+a 24-cut limit and accumulated work independently. For matching quarters, S01, work and impulses
+already agreed. With the 3/10 ceiling the largest corner difference was 0.00178448 m at 60 s.
+Both balances passed. The two partitions sampled different intermediate states. The test now
+checks the successive cuts at 3/10, 6/10 and 9/10, private coverage and untouched public matter.
+
+For the quarters, remove one S03 subdivision. The third cut must fail in `advanceMotionInterval`
+on [1/2, 1] of the root, exactly [55, 60] s, after two private acceptances. Check release of the
+lease and working state and reread the original fields. Retry from the same store with two workers
+and compare against the clean one-worker solve. Compare default continuation with step 6.
+
+[ClockRounding](../@simulation/test/motion-reference-layers/ClockRounding.cpp) independently
+prescribes intervals for a 1 kg, 1 J gas tetrahedron over 2⁻¹⁰ s. With a 3/8 ceiling the old caller
+chose thirds. The shared policy encounters two local error cuts at 3/8. Three available steps
+exhaust the budget after 3/8. Five cover four parts of 3/16 and the last 1/4. The prescribed
+sequence matched every corner position, velocity and the final internal energy exactly. Relative
+to the old thirds the maxima changed by 7.89 × 10⁻¹² m and 2.64 × 10⁻⁸ m/s, and energy by
++5.21 × 10⁻¹¹ J. The respective root residuals were +7.60 × 10⁻¹⁷ J and −3.52 × 10⁻¹⁸ J
+within 2.55 × 10⁻⁸ J. For independent rounding checks, two thirds rounded up leave a third
+two units of 2⁻⁶⁴ s shorter. Nine binary64 tenths leave a tenth four units of 2⁻⁶⁶ s shorter.
+Nine slots must fail before any progress. These checks cover one root per case.
 
 An [edge request](../@engine/test/planet-run/RepairOnce.hpp) at 50 s split four moving parents in S03,
 giving 204 owners through two substeps to 60 s. Check both public endpoints and repeat the motion
@@ -136,6 +171,39 @@ differences, moments and cross products. Linear stocks allow 4ε for compensated
 Endpoint momentum changes and bitwise replay allow zero discrepancy. These numerical checks on
 well-scaled inputs cannot validate a material law experimentally.
 
+### Off-center impact and angular roundoff
+
+[Scheduling](../@engine/test/motion-replay/Scheduling.cpp) places the two 1 m S04 tetrahedra
+from [BoostContact](../@simulation/test/motion-reference-layers/BoostContact.cpp) in Day Time at
+epoch T. They approach at 2 m/s each. Pause at the first cut of a 2⁻¹⁹ s root. Compare both exact
+children to the binary64 offset returned by a single trial. Require no credited time or work,
+then finish the root, check opposite pressure impulses and compare with isolated integration.
+The two placements translate both owners equally along X and Y. Each has its own rounded inputs.
+At `00beb612` the isolated calculation accepted 39 and rejected 143 attempts in each placement.
+S03 accepted 33 and rejected 32. After unification both paths used the S03 counts.
+
+The five-point angular integral must agree exactly with
+`c × P + mean((r − c) × (Q(r) − P))`, since both deviations average to zero.
+Sum absolute products in this separated expression per axis before cancellation, over both
+endpoints. This tracks the terms in the [local angular calculation](../@simulation/src/motion-balance-integral/fn/MeasureOwnerMotion.cpp).
+The 32ε allowance is an arithmetic margin for these well-scaled fixtures. For scale,
+[Ogita, Rump and Oishi, equation 2.4](credits.md#exact-geometry-of-repeated-gravity-pairs)
+give a summation bound of γ₆₃ for 64 terms, below 32ε. This comparison alone supplies
+no general forward error bound for arbitrary geometry.
+
+| X and Y origin (m) | First offset (s) | Net momentum residual (kg·m/s) | Reported ΔLz (kg·m²/s) | Exact integral ΔLz (kg·m²/s) | Absolute difference (kg·m²/s) |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | 1.0000000000003426e−6 | 4.74e−11 | −3.42557e−12 | −2.82455e−12 | 6.01e−13 |
+| 2 | 9.999999999986028e−7 | 5.52e−11 | −1.33456e−10 | −1.34232e−10 | 7.76e−13 |
+
+At the origin, the old planet-frame product sum was only 11.102 kg·m²/s. Its 7.89e−14 kg·m²/s
+allowance falsely rejected a committed result in the test. The separated sum gives 17,304.05
+kg·m²/s. After translation it gives 17,309.85 in place of 138,352.62 kg·m²/s. The resulting
+32ε allowances are both about 1.23e−10 kg·m²/s. Each placement must reject a +10⁻⁶ kg·m²/s
+bias in a private receipt. Both production balances passed unchanged. The discrepancy between
+the receipt and the integral has no path back into the inventory. These single impacts do not
+measure long-term accumulation of state errors.
+
 ## Scope of the controls
 
 The short suite keeps transfer, storage and opposing normal velocity checks. `--planet-history` covers
@@ -175,6 +243,13 @@ At `e1e14f72` the first control failed at 0.25 s with a volume deficit of 8.4432
 The second accepted four substeps to 0.125 s, then failed on a 1/32 s interval with a deficit of
 9.18815 × 10¹³ m³. Both tolerances were below 4,450 m³.
 
+On the first retry the [repair control](../@engine/test/motion-replay/Scheduling.cpp) requests
+a bisection of the compressed owner before motion. Discard its old stage and associated failure.
+Recompute the 1/2 s trial on the two children and compare the reported S04 cause with a separate
+single attempt on those exact fields. The midpoint at 1/4 s failed for 3.13003588365753664 × 10¹⁷ m³
+and 1.5289688057151155 × 10²⁸ J. Exhausting the subdivision budget must preserve that new cause
+and leave the original store untouched.
+
 To repeat just the 100 s phase, run `.out/engine/derivean-motion-replay-tests long .out/engine`.
 Seed 42 uses 200 initial tetrahedra and 1,441,551,168,000,000 intervals. Each of six advances
 checks the full receipt. A separate +5 and +1 run must match every boundary and report bit for bit.
@@ -194,6 +269,24 @@ material-domain failure. A 10 s step cannot correct initial force imbalance or e
 
 Seed 42, 200 initial volumes, shared macOS arm64 host, release build. Wall time and peak resident
 bytes use `/usr/bin/time -l`. Windows x64 and multi-resolution `--planet-history` were unverified here.
+
+### Shared scheduling controls
+
+The seven recorded boundaries, six interval reports and both v2 archives from the 60 s run
+matched byte for byte between `00beb612` and `0a2ba801`. Each default root used one attempt.
+The table reports one run per revision. Both save runs included direct comparisons. The earlier
+run measured discrepancies while the later one required exact agreement. The pressure and contact
+process added the translated pair and both angular bias checks. Its timing includes different work.
+The shared host and single samples preclude a speedup estimate.
+
+| Process | `00beb612` (s) | Peak bytes | `0a2ba801` (s) | Peak bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Reference | 14.97 | 12,320,768 | 14.68 | 11,337,728 |
+| Save, transition, repair and rollback | 34.78 | 14,024,704 | 35.21 | 14,303,232 |
+| Fresh restoration and continuation | 1.41 | 6,291,456 | 1.43 | 6,078,464 |
+| Pressure and contact | 4.61 | 6,291,456 | 2.14 | 6,455,296 |
+
+The independent S09j diagnostic route passed at `0a2ba801` in 31.95 s with 13,860,864 peak bytes.
 
 ### Earlier initialization
 

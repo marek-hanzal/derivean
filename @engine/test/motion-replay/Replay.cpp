@@ -36,9 +36,23 @@ void observeReport(planetRestart::FieldEvidence& evidence, const simulation::mot
     evidence.region = 0;
 }
 
+void compareReports(const simulation::motion::MotionReport& expected, const simulation::motion::MotionReport& actual,
+                    std::string_view label) {
+    std::stringstream storage{std::ios::in | std::ios::out | std::ios::binary};
+    const auto observe = [&](const auto& receipt, bool record) {
+        planetRestart::FieldEvidence evidence{storage, std::string(label), record};
+        observeReport(evidence, receipt);
+        evidence.finish();
+    };
+    observe(expected, true);
+    observe(actual, false);
+}
+
 void checkInstant(const Snapshot& snapshot) {
     require(!snapshot.lastInterval && snapshot.hasBoundMotion() && snapshot.motion->substeps == 0 &&
-                snapshot.motion->elapsedSeconds == 0 && snapshot.motion->work.empty() &&
+                snapshot.motion->rejectedSubsteps == 0 && snapshot.motion->elapsedSeconds == 0 &&
+                snapshot.motion->shortestSubstepSeconds == 0 && snapshot.motion->longestSubstepSeconds == 0 &&
+                snapshot.motion->maximumRelativeError == 0 && snapshot.motion->work.empty() &&
                 snapshot.motion->acceleration.size() == snapshot.material.size(),
             "a newly initialized, restored or clock-only boundary lost its acceleration or retained work");
     planetDiagnosticsReplay::checkAcceleration(snapshot);
