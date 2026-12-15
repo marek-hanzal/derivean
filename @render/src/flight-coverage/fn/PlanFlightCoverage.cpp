@@ -27,6 +27,19 @@ auto projection(const engine::camera::FlightView& view) {
 // gap inside an apparently solid current envelope, even without camera motion.
 void requestDeparture(CoverageGrid& grid, std::size_t index, engine::camera::FlightViewport prior) {
     grid.plan.departedTiles.push_back(prior);
+    // Native exclusion removes the same pixels from both masks. A subset of
+    // current support stays covered even when the envelope later splits.
+    const auto current = grid.tiles.lower_bound(index);
+    if (current != grid.tiles.end() && current->first == index && !current->second.departed) {
+        const auto [left, top, width, height] = prior;
+        const auto mask = columnsInTile(left % edge, width);
+        const auto first = current->second.support.begin() + top % edge;
+        if (std::all_of(first, first + height, [mask](auto row) {
+                return (row & mask) == mask;
+            })) {
+            return;
+        }
+    }
     if (grid.tiles.size() >= grid.budget.maximumGridTiles) {
         grid.plan.budgetExceeded = true;
         grid.plan.budgetExcludedTiles.push_back(index);

@@ -1,4 +1,4 @@
-// 313 lines keep the S01 sampling and display comparisons for the same subpixel controls together.
+// 343 lines keep the S01 sampling and display comparisons for the same subpixel controls together.
 #include "flight-terrain/FlightSubpixel.hpp"
 #include "surface-height/fn/SurfaceHeight.hpp"
 #include <algorithm>
@@ -122,6 +122,35 @@ template <typename Observe> void checkSeparatedCrops(const Observe& observe) {
     }
 }
 
+// Two stationary cubes fill the two-column grid. In a third column the moving
+// cube leaves the middle tile to the plate, which needs its own historical crop.
+void checkGridCapacity() {
+    for (unsigned columns : {2U, 3U}) {
+        render::FlightCoverageBudget budget{};
+        budget.maximumGridTiles = columns;
+        render::FlightCoveragePlan previous{};
+        for (unsigned revision : {1U, 2U}) {
+            ControlPoints points;
+            addBox(points, {-512, 4096, -512}, {512, 4200, 512});
+            for (unsigned tile : {0U, revision == 1 ? 1U : columns - 1}) {
+                const double centerMeters = 8. * (16. * tile + 8. - 8. * columns);
+                addBox(points, {centerMeters - 2.4, 2048, -2.4}, {centerMeters + 2.4, 2049.2, 2.4});
+            }
+            engine::test::voxelControl::assignIron(points, 2700);
+            const auto coverage = checked(buildCoverage(controlSource(points, revision)));
+            auto view = side(coverage, {});
+            view.viewport = {0, 0, 16 * columns, 16};
+            view.tangentHalfVertical = view.viewport.heightPixels / 512.;
+            const auto terrain = prepare(coverage);
+            previous = checked(render::planFlightCoverage(view, *terrain, budget, &previous));
+            require(!previous.budgetExceeded && previous.currentTiles.size() == 2 &&
+                        previous.rectangles.size() == (revision == 1 ? 2 : columns) && covers(previous, 24, 8) &&
+                        previous == checked(render::planFlightCoverage(view, *terrain, budget, &previous)),
+                    "redundant history consumed grid capacity");
+        }
+    }
+}
+
 double difference(const Strip& first, const Strip& second) {
     double sum = 0;
     for (std::size_t column = 0; column < first.size(); ++column) {
@@ -132,6 +161,7 @@ double difference(const Strip& first, const Strip& second) {
 } // namespace
 
 void checkSubpixel(GraphicsDevice& graphics) {
+    checkGridCapacity();
     checkSplitOwnership();
     checkPageAdmission([&](const Source& source, const FlightView& view, const render::FlightTerrain& before,
                            const render::FlightTerrain& after) {
