@@ -1,6 +1,7 @@
 #include "flight-terrain/FlightControls.hpp"
 #include "voxel-render/constant/FlightBudget.hpp"
 #include "voxel-render/fn/DrawFlightVoxels.hpp"
+#include "voxel-render/fn/FitFlightTerrain.hpp"
 #include "voxel-render/fn/VoxelFaceStorage.hpp"
 #include "voxel-stream/schema/Frame.hpp"
 #include <cstdio>
@@ -31,6 +32,33 @@ void checkFlightResize(GraphicsDevice& graphics) {
     panel.viewport = {0, 0, 3456, 2234};
     auto full = panel;
     full.viewport.heightPixels = 2168;
+    require(render::fitFlightTerrain(terrain, panel, 3456, 2234) == terrain &&
+                render::fitFlightTerrain(terrain, full, 3456, 2168) == terrain,
+            "a supported drawable lost its native representation");
+    const auto exterior = renderImage(graphics, view, *prepare(coverage));
+    const auto checkExterior = [&](unsigned width, unsigned height) {
+        auto oversized = view;
+        oversized.viewport = {0, 0, width, height};
+        require(!resources.update(graphics.deviceHandle(), *terrain, oversized, width, height) &&
+                    std::string_view(SDL_GetError()) == "Native flight depth exceeds the terrain budget",
+                "over-budget control did not fail before allocation");
+        SDL_ClearError();
+        const auto fitted = render::fitFlightTerrain(terrain, oversized, width, height);
+        require(fitted && !fitted->native && fitted->pages.empty() && fitted->revision == terrain->revision &&
+                    fitted->regions == terrain->regions && fitted->interfaces == terrain->interfaces &&
+                    render::fitFlightTerrain(fitted, oversized, width, height) == fitted,
+                "fallback changed the exterior or retained a native pick");
+        require(resources.update(graphics.deviceHandle(), *fitted, oversized, width, height) &&
+                    !resources.nativeDepth() && !resources.firstInterface().texture && !resources.nextBoundary(),
+                "oversized exterior could not be uploaded");
+        std::printf("[flight-terrain] drawable %ux%u | native attachments %zu exceed %zu, exterior %zu bytes\n", width,
+                    height, width * height * render::flightAttachmentBytesPerPixel, render::flightBudgetBytes,
+                    resources.transfer().residentBytes);
+        requireSameImage(exterior, renderImage(graphics, view, *fitted));
+    };
+    checkExterior(6144, 3840);
+    checkExterior(7680, 4320);
+    requireSameImage(original, renderImage(graphics, view, *terrain));
     const auto resize = [&](const FlightView& target) {
         const auto image = renderImage(graphics, target, *terrain);
         const auto& transfer = resources.transfer();
