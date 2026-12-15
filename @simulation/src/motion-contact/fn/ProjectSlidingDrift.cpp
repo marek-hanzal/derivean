@@ -83,15 +83,15 @@ CornerVectors momentRow(const CornerVectors& values, Vector3Double axis) {
 std::optional<ContactConstraint> projectSlidingDrift(const SlidingSurface& surface, std::span<const double> masses,
                                                      const ContactConstraint& initial,
                                                      const ContactConstraint& unconstrained,
-                                                     const ContactConstraint& finalVelocities) {
+                                                     const ContactConstraint& finalVelocities,
+                                                     const ContactConstraint& predicted) {
     const Masses localMasses{masses[surface.owners[0]], masses[surface.owners[1]]};
     auto change = finalVelocities;
     increment(change, initial, -1);
     auto mean = initial;
     increment(mean, change, 0.5);
-    auto drift = mean, predicted = initial;
+    auto drift = mean;
     projectDrift(surface, masses, drift);
-    projectDrift(surface, masses, predicted);
     auto difference = mean;
     increment(difference, drift, -1);
     for (std::size_t side = 0; side < 2; ++side) {

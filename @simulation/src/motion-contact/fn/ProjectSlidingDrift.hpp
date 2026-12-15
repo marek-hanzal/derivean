@@ -7,5 +7,6 @@ namespace derivean::simulation::motion {
                                                                    std::span<const double> masses,
                                                                    const ContactConstraint& initial,
                                                                    const ContactConstraint& unconstrained,
-                                                                   const ContactConstraint& finalVelocities);
+                                                                   const ContactConstraint& finalVelocities,
+                                                                   const ContactConstraint& predicted);
 } // namespace derivean::simulation::motion

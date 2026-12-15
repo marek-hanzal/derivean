@@ -4,5 +4,5 @@
 
 namespace derivean::simulation::motion {
 [[nodiscard]] std::optional<SlidingTurn> ruledContact(const MotionStage& stage, const SlidingSurface& surface,
-                                                      world::Vector3Double slip, double uncertainty);
+                                                      world::Vector3Double slip, double uncertainty, double variation);
 } // namespace derivean::simulation::motion
