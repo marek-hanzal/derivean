@@ -53,9 +53,10 @@ struct Reading {
     double brightness = 0;
 };
 
-Reading measure(const Image& image, const FlightView& view, unsigned scale) {
+Reading measure(GraphicsDevice& graphics, const Image& image, const FlightView& view, unsigned scale) {
     const auto [left, top, width, height] = view.viewport;
     const auto row = static_cast<unsigned>(height / 2. - 560 * height / (2 * view.tangentHalfVertical * depthMeters));
+    const auto samples = readCoverage(graphics, view);
     Reading result{};
     result.topPixels = height;
     for (unsigned vertical = 0; vertical < height; ++vertical) {
@@ -64,11 +65,13 @@ Reading measure(const Image& image, const FlightView& view, unsigned scale) {
             const auto* sample = line + 3 * horizontal;
             const auto value = sample[0] + sample[1] + sample[2];
             if (value) {
-                result.topPixels = std::min(result.topPixels, static_cast<double>(vertical));
+                const double fraction = samples[vertical * width + horizontal] / 16.;
+                require(fraction > 0, "visible light escaped the geometric coverage");
+                result.topPixels = std::min(result.topPixels, vertical + 1. - fraction);
                 if (vertical == row) {
-                    result.frontPixels = horizontal + 1;
+                    result.frontPixels = horizontal + fraction;
                 }
-                result.coverage += 1;
+                result.coverage += fraction;
                 result.brightness += value / 3.;
             }
         }
@@ -118,11 +121,11 @@ void sequence(GraphicsDevice& graphics, bool wave) {
         uploaded += transfer.uploadedBytes;
         peak = std::max(peak, transfer.residentBytes);
         reused += transfer.reusedRegions;
-        const auto actual = measure(image, view, 1);
+        const auto actual = measure(graphics, image, view, 1);
         auto referenceView = view;
         referenceView.viewport.widthPixels *= 2;
         referenceView.viewport.heightPixels *= 2;
-        const auto reference = measure(renderImage(graphics, referenceView, *terrain), referenceView, 2);
+        const auto reference = measure(graphics, renderImage(graphics, referenceView, *terrain), referenceView, 2);
         const double edge = left + frontWidthMeters - view.eyeMeters.coordinateX;
         const double focal = drawable.heightPixels / (2 * view.tangentHalfVertical);
         const double expected = drawable.widthPixels / 2. + edge * focal / (depthMeters + (edge < 0 ? 32 : 0));
@@ -165,7 +168,8 @@ void sequence(GraphicsDevice& graphics, bool wave) {
     const auto cleared = checked(buildCoverage(bodies(0, wave, false, 34), &*coverage));
     const auto removed = prepare(cleared, nullptr, terrain.get());
     const auto view = side(cleared, {});
-    require(measure(renderImage(graphics, view, *removed), view, 1).frontPixels == 0, "ghost front after removal");
+    require(measure(graphics, renderImage(graphics, view, *removed), view, 1).frontPixels == 0,
+            "ghost front after removal");
     require(graphics.voxelTerrainResources().flight().transfer().releasedRegions > 0,
             "departed volumes still resident");
     std::printf(
