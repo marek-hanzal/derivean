@@ -190,7 +190,7 @@ def main():
     seeds = tuple(dict.fromkeys(options.seed or (42, 43)))
     with tempfile.TemporaryDirectory(prefix="profiles-", dir=directory) as home:
         for amplitude in dict.fromkeys(options.mixing_amplitude or (0.01, 0)):
-            for seed in seeds if amplitude else seeds[:1]:
+            for seed in seeds if options.seed or amplitude else seeds[:1]:
                 for volumes in dict.fromkeys(options.volumes or REFINEMENTS):
                     label = f"{seed}-{volumes}-{amplitude:g}"
                     result = case(binary, engine, directory / label, Archives(Path(home) / label), seed, REFINEMENTS[volumes], amplitude)
