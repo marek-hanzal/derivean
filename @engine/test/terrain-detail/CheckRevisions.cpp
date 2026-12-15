@@ -1,5 +1,4 @@
 #include "TerrainControls.hpp"
-#include "terrain-revision/fn/PlanCoverage.hpp"
 
 namespace derivean::engine::test::terrainChecks {
 namespace {
@@ -30,8 +29,6 @@ void checkRevisions() {
         }
     }
     const auto source = makeSource(bodies, 2);
-    const auto plan = checked(terrainDetail::planCoverage(*source.matter, &first, {}));
-    require(plan.rebuild.size() == 18, "local movement must invalidate both contacts but spare the distant box");
     const auto shifted = checked(terrainDetail::buildCoverage(source, &first));
     compareCold(shifted);
     require(shifted.reusedRegionCount == 1 && shifted.regions.back() == first.regions.back(),

@@ -139,11 +139,17 @@ std::expected<void, std::string> appendExterior(std::vector<Triangle>& triangles
 } // namespace
 
 std::expected<std::vector<Triangle>, std::string> exterior(const world::MatterSnapshot& matter,
-                                                           std::span<const std::uint32_t> owners,
+                                                           const std::vector<bool>& changed,
                                                            std::stop_token cancellation) {
+    if (cancellation.stop_requested()) {
+        return std::unexpected("Terrain coverage cancelled");
+    }
     std::vector<SourceFace> faces;
-    faces.reserve(owners.size() * 4);
-    for (const auto point : owners) {
+    faces.reserve(std::ranges::count(changed, true) * 4);
+    for (std::uint32_t point = 0; point < matter.fields->extents.size(); ++point) {
+        if (!changed[point]) {
+            continue;
+        }
         const auto& vertices = matter.fields->extents[point].cornersMeters;
         for (unsigned opposite = 0; opposite < vertices.size(); ++opposite) {
             Corners corners{vertices[(opposite + 1) % 4], vertices[(opposite + 2) % 4], vertices[(opposite + 3) % 4]};
