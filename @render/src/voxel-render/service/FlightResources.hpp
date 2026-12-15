@@ -1,6 +1,7 @@
 #pragma once
 #include "voxel-render/schema/FlightBuffer.hpp"
 #include "voxel-render/schema/FlightCoverageAtlas.hpp"
+#include "voxel-render/schema/FlightPageBinding.hpp"
 #include "voxel-render/schema/FlightTransfer.hpp"
 #include <SDL3/SDL_gpu.h>
 #include <memory>
@@ -64,7 +65,11 @@ class FlightResources final {
     }
 
     [[nodiscard]] const VoxelBuffers& voxels(const std::shared_ptr<const VoxelTerrain>& terrain) const {
-        return *nativeBuffers.at(terrain);
+        return *pageBinding(terrain).buffers;
+    }
+
+    [[nodiscard]] const FlightPageBinding& pageBinding(const std::shared_ptr<const VoxelTerrain>& terrain) const {
+        return nativeBuffers.at(terrain);
     }
 
   private:
@@ -75,11 +80,12 @@ class FlightResources final {
                               SDL_GPUTextureFormat format, ClippedRegions& clipped);
     [[nodiscard]] bool allocate(SDL_GPUDevice* device, const ClippedRegions& clipped, SDL_GPUTextureFormat format,
                                 decltype(&SDL_CreateGPUTexture) createTexture);
+    [[nodiscard]] bool uploadPages(SDL_GPUDevice* device, SDL_GPUCopyPass* copies);
     [[nodiscard]] bool reservePayload(SDL_GPUDevice* device, FlightTransfer& transfer, bool resize);
     // Keep the charge across clear(), partial uploads and failed allocations.
     std::size_t chargedBytes = 0;
     bool allocationFailed = false;
-    using NativeBuffers = std::unordered_map<std::shared_ptr<const VoxelTerrain>, std::shared_ptr<const VoxelBuffers>>;
+    using NativeBuffers = std::unordered_map<std::shared_ptr<const VoxelTerrain>, FlightPageBinding>;
     NativeBuffers nativeBuffers;
     using Buffers = std::unordered_map<std::shared_ptr<const FlightRegion>, FlightBuffer>;
     Buffers buffers;

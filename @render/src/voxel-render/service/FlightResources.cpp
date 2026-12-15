@@ -122,17 +122,8 @@ bool FlightResources::allocate(SDL_GPUDevice* device, const ClippedRegions& clip
         SDL_AcquireGPUCommandBuffer(device), SDL_CancelGPUCommandBuffer);
     std::unique_ptr<SDL_GPUCopyPass, decltype(&SDL_EndGPUCopyPass)> copies(
         commands ? SDL_BeginGPUCopyPass(commands.get()) : nullptr, SDL_EndGPUCopyPass);
-    if (!copies) {
+    if (!copies || !uploadPages(device, copies.get())) {
         return false;
-    }
-    for (auto& [appearance, buffer] : nativeBuffers) {
-        if (!buffer) {
-            auto uploaded = std::make_shared<VoxelBuffers>();
-            if (!uploaded->update(device, appearance, copies.get())) {
-                return false;
-            }
-            buffer = std::move(uploaded);
-        }
     }
     for (auto& [region, buffer] : buffers) {
         if (!buffer.handle && buffer.count) {

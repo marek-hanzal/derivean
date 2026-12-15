@@ -10,6 +10,7 @@ bool FlightResources::select(const FlightResources& previous, const FlightTerrai
                              const engine::camera::FlightView& view, unsigned width, unsigned height,
                              SDL_GPUTextureFormat format, ClippedRegions& clippedRegions) {
     auto& transfer = lastTransfer;
+    std::unordered_map<const VoxelBuffers*, std::size_t> retainedCharges;
     const auto addNative = [&](const std::shared_ptr<const VoxelTerrain>& appearance) {
         if (!appearance || !faceCount(*appearance)) {
             return true;
@@ -21,12 +22,16 @@ bool FlightResources::select(const FlightResources& previous, const FlightTerrai
         }
         transfer.residentBytes += bytes;
         if (const auto found = previous.nativeBuffers.find(appearance); found != previous.nativeBuffers.end()) {
-            nativeBuffers.emplace(appearance, found->second);
+            const auto& binding = found->second;
+            nativeBuffers.emplace(appearance, binding);
+            if (binding.sharedAllocationBytes) {
+                retainedCharges[binding.buffers.get()] += bytes;
+            }
             ++transfer.reusedPages;
             transfer.retainedBytes += bytes;
             return true;
         }
-        nativeBuffers.emplace(appearance, nullptr);
+        nativeBuffers.try_emplace(appearance);
         transfer.uploadedBytes += bytes;
         ++transfer.uploadedPages;
         return true;
@@ -37,6 +42,21 @@ bool FlightResources::select(const FlightResources& previous, const FlightTerrai
     for (const auto& page : terrain.pages) {
         if (!addNative(page.appearance)) {
             return false;
+        }
+    }
+    // Every selected page is charged for its own atlas. Even after an idle wait the remaining
+    // charges must cover all pinned faces, including the offsets of pages that have left the view.
+    if (!retainedCharges.empty()) {
+        for (auto& [appearance, binding] : nativeBuffers) {
+            if (binding.sharedAllocationBytes &&
+                retainedCharges.at(binding.buffers.get()) < binding.sharedAllocationBytes) {
+                binding = {};
+                const auto bytes = voxelStorageBytes(*appearance);
+                transfer.retainedBytes -= bytes;
+                transfer.uploadedBytes += bytes;
+                --transfer.reusedPages;
+                ++transfer.uploadedPages;
+            }
         }
     }
     const bool native = !nativeBuffers.empty();

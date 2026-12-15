@@ -73,8 +73,9 @@ std::optional<FlightPassCamera> voxelCamera(const engine::camera::FlightView& vi
 
 template <class Camera>
 void drawFaces(SDL_GPUCommandBuffer* commands, SDL_GPURenderPass* pass, const VoxelBuffers& resources,
-               const VoxelTerrain& terrain, const Camera& camera, const VoxelPassLighting& light) {
-    const SDL_GPUBufferBinding faceBinding{resources.faces(), 0};
+               const VoxelTerrain& terrain, const Camera& camera, const VoxelPassLighting& light,
+               std::uint32_t offsetBytes = 0) {
+    const SDL_GPUBufferBinding faceBinding{resources.faces(), offsetBytes};
     const auto materialBinding = resources.materials();
     SDL_BindGPUVertexBuffers(pass, 0, &faceBinding, 1);
     SDL_BindGPUFragmentSamplers(pass, 0, &materialBinding, 1);
@@ -209,7 +210,8 @@ bool recordFlightVoxels(device::GraphicsDevice& graphics, SDL_GPUCommandBuffer* 
             selectLightTriangles(*light, *terrain.lightSurfaces, view.eyeMeters,
                                  engine::voxelGrid::voxelSpaceBox(geometry->receiverBounds));
         }
-        drawFaces(commands, pass, resources.voxels(geometry), *geometry, *local, *light);
+        const auto& binding = resources.pageBinding(geometry);
+        drawFaces(commands, pass, *binding.buffers, *geometry, *local, *light, binding.offsetBytes);
         return true;
     };
     return record(terrain.native) && std::ranges::all_of(terrain.pages, record, &FlightPage::appearance);
