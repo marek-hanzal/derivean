@@ -88,7 +88,7 @@ void sampleFocus(GraphicsDevice& graphics, const LocalTerrainFrame& frame, const
     const auto image = renderFocus(warm);
     const auto elapsed = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
     requireSameImage(initial, image);
-    const auto depths = nativeDepths(graphics, width, height);
+    const auto depths = nativeDepths(graphics, view);
     unsigned raw = 0, selected = 0, matched = 0, conflicts = 0;
     double worst = 0;
     for (unsigned row = 20; row < viewport.heightPixels; row += 40) {
@@ -97,10 +97,14 @@ void sampleFocus(GraphicsDevice& graphics, const LocalTerrainFrame& frame, const
             const auto reading = readLocalTerrainRay(frame, ray);
             require(reading.matter.has_value(), "focus ray has no physical state");
             if (!reading.collision.contact) {
+                // A clipped Jolt miss says nothing about display pages outside the collision window.
+                require(!reading.selection.contact && reading.selection.status == reading.collision.status &&
+                            reading.selection.status == engine::voxelCollision::CollisionStatus::unavailable,
+                        "a clipped raw miss was published as a native hit or a clear camera ray");
                 continue;
             }
             ++raw;
-            const auto depth = depths[(row + viewport.topPixels) * width + column + viewport.leftPixels];
+            const auto depth = depths[row * viewport.widthPixels + column];
             const double distance = depth ? (view.nearMeters * view.farMeters /
                                                  (depth * (view.farMeters - view.nearMeters) + view.nearMeters) -
                                              view.nearMeters) /
@@ -143,7 +147,10 @@ void checkFlightFocus(GraphicsDevice& graphics) {
     planet.resizeViewport(2880, 1800, 2);
     const auto submit = [&] {
         const auto frame = planet.prepare().value();
-        require(planet.publish(frame) != 0, "focus publication failed");
+        const auto published = planet.publish(frame);
+        require(published.has_value() && planet.presented() == frame.get() &&
+                    planet.presentedFrameNumber() == published,
+                "focus publication failed");
         return frame->localTerrain;
     };
     submit();

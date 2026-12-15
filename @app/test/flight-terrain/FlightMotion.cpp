@@ -173,12 +173,14 @@ void sequence(GraphicsDevice& graphics, bool wave) {
     require(graphics.voxelTerrainResources().flight().transfer().releasedRegions > 0,
             "departed volumes still resident");
     std::printf(
-        "[flight-terrain] %s | 33 images + 2x reference | front %.4f px | outline %.4f px | speed %.4f px/sample | "
+        "[flight-terrain] %s | 33 images with interleaved 2x reference | front %.4f px | outline %.4f px | speed %.4f "
+        "px/sample | "
         "coverage %.6f | mean RGB delta %.4f | upload %zu B | reused %zu | peak %zu B | readback mean %.3f worst %.3f "
         "ms\n",
         wave ? "wave, moving eye and zoom" : "fixed eye", maximumPosition, maximumOutline, maximumSpeed,
         maximumCoverage, maximumBrightness, uploaded, reused, peak, totalMilliseconds / 33, worstMilliseconds);
-    std::printf("[flight-terrain] recording CPU mean %.3f worst %.3f ms | committed to readback worst %.3f ms\n",
+    std::printf("[flight-terrain] 1x recording after interleaved 2x CPU mean %.3f worst %.3f ms | committed to "
+                "readback worst %.3f ms\n",
                 totalRecord / 33, worstRecord, worstPublication);
     require(maximumOutline <= 0.5 && maximumCoverage < 0.005 && maximumBrightness < 1 && maximumSpeed < 1.1 &&
                 reused > 0,
