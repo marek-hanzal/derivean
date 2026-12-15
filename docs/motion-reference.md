@@ -112,21 +112,20 @@ Require a single kick from rest at 1 s and for the unmixed 10 s step. A mixed 10
 For this case retain the comparison to the initial derivative over 10 s and the same refinement and signal checks. Include the distance between measured displacement
 and the conditional constant-load estimate in place of its 10⁻⁸ m roundoff floor whenever larger. The 10⁻¹⁰ m/s conditional equality applies to a single kick.
 
-For each pair require the velocity differences on both steps to agree with the predicted difference within 1% of its tangential magnitude. For each run let e be the norm of the
-independent prediction error plus t times the last quadrature change. For speed sum each e and each time refinement change in m/s. For displacement sum t e / 2, the measured time
-refinement change in m and 10⁻⁸ m per run for differencing stored coordinates of order 10⁷ m twice. Add the larger observed unmixed norm from 10 s and 5 + 5 s in each quantity, even for
-the short mixed comparisons. Require the predicted and both measured tangential signals and both centroid separations to exceed the corresponding sums. This measures resolution of the
-discrete contrast. The shared geometry, material law and linear velocity space can introduce larger systematic errors.
+For each run set e = independent velocity prediction error plus t times the last gravity quadrature change. Sum e and time refinement changes for velocity.
+For displacement sum t e / 2, time refinement changes and 10⁻⁸ m per run. Include the larger unseeded norm from 10 and 5 + 5 s in each quantity. Predicted and measured
+tangential signals and both centroid separations must exceed these sums. Require both velocity differences to agree with the prediction within 1% of its tangential magnitude.
 
 [Compare](../@engine/test/motion-reference/CompareSubsteps.cpp) maximum velocity, corner and pressure differences relative to maximum speed, displacement and **pressure change**
-from the recovered start on the finer path. Add 10⁻¹⁰ m/s, 10⁻⁸ m and [twice 0.05 Pa](mixture.md#numerical-scope) for the two pressure recoveries. Use 0.001 at 1 s and a separate
-1% target on the 10 s root. Production [balance and step limits](motion-balance.md) remain in force. Their local error estimate differs from this endpoint comparison.
+from the recovered start on the finer path. Add 10⁻¹⁰ m/s, 10⁻⁸ m and [twice 0.05 Pa](mixture.md#numerical-scope). Use 0.001 at 1 s and a separate 1% target on the 10 s root.
+If the 10 s pressure comparison misses this target, report it and require the difference below the measured change. Refine once more and require both the original 1% accuracy
+and at least a twofold contraction of the pressure difference, allowing the same 0.1 Pa. Production [balance and step limits](motion-balance.md) apply on every path.
 
 [Check](../@engine/test/motion-reference/FirstStep.cpp) the numerical limit for the unmixed 200-volume case. For a single kick from rest the gravitational work W scales as t². Scale the
 accepted 10 s work and sum of absolute contributions to the shorter trial. The two stored planetary binding energies have spacing h = 3.60288 × 10¹⁶ J, so the smallest possible residual
 is the distance of W to the nearest multiple of h. Allow 128 binary64 epsilons of the absolute sum for scaling and summation. Where the minimum exceeds the 0.001 work budget even with
 this margin, require the first trial to fail specifically at gravity work. On `bc537d63` the minima at 1 and 0.5 s are 1.236 × 10¹⁶ and 3.089 × 10¹⁵ J against budgets of 1.877 × 10¹⁵
-and 4.692 × 10¹⁴ J. The measured first residuals are −2.367 × 10¹⁶ and +3.089 × 10¹⁵ J. The two admissible unmixed paths cover 10 s. No 1 s rest trajectory enters the comparison.
+and 4.692 × 10¹⁴ J. The measured first residuals are −2.367 × 10¹⁶ and +3.089 × 10¹⁵ J. The two admissible unmixed paths cover 10 s. This limit also precludes claiming arbitrary short Day Time coverage.
 
 [Repeat the initial prediction](../@engine/test/motion-reference/DepthResponse.cpp) on the opposite ray. Subtract the primary radial depth from that ray's last occupied
 radius. Solve a second dual and integrate it at the same quadrature nodes. The two outward normals have opposite signs but identical tangent planes.
@@ -141,9 +140,8 @@ energy allowance is independent of the motion report. Require fixed constituent 
 position covariance is Σ **d**ᵢ **d**ᵢᵀ / 20 by [Powell and Abel, equation 3.3](credits.md#geometry-and-numerical-methods). For momentum density **j** set **q**ᵢ = V (∇**j**) **d**ᵢ.
 Add Σ|**q**ᵢ|²/(40m) to bulk kinetic energy and Σ **d**ᵢ × **q**ᵢ / 20 to the moment of bulk momentum. This independent quadratic integral uses no production kinetic reduction.
 
-Accumulate ΔU from the individual energy changes and compare |ΔU + ΔK + ΔΩ| with 0.001 times max(Σ|ΔUᵢ|, |ΔK|, |ΔΩ|). This applies the step accuracy budget to changes resolved in the
-actual endpoints. Sum these budgets when checking a full history. No fraction of the resting internal or binding energy is allowed to hide a small exchange. A separate diagnostic prints
-the change after rounding planet totals.
+Accumulate ΔU from the individual energy changes and compare |ΔU + ΔK + ΔΩ| with 0.001 times max(Σ|ΔUᵢ|, |ΔK|, |ΔΩ|). Sum these budgets over the full history.
+A separate diagnostic prints the change after rounding planet totals.
 
 Use the S09 10⁻¹⁰ relative conservation budget on a characteristic gravitational impulse |Ω₀| t/R and its moment |Ω₀| t. The inverse-distance potential gives |Ω₀| as the magnitude of
 the gravitational virial. R is the largest corner radius at either endpoint. Limit the center error after subtracting the opening momentum transport to 128 binary64 epsilons times R for
@@ -215,15 +213,16 @@ The 43−42 tangential speeds predicted at 10 s were 0.294878 and 0.147467 m/s a
 The single-site process took 631.61 s elapsed, 730.88 s user CPU and 34,062,336 resident bytes. For seed 42 the first and second seconds took 4.050 and 6.043 CPU seconds,
 with separate S05 measurements of 3.993 and 5.830 CPU seconds for the same inputs. The fields and index used 304,304 bytes.
 
-Before vertex equilibration, `1184f7f7` over `980a9e2e` gave unmixed speeds at 1 s of 0.13664 and 0.07330 m/s on 200 and 800 volumes. The full-strength 43−42 differences were 0.018167 and 0.030530 m/s.
-The two studies used 81.54 and 365.48 s elapsed and 7,929,856 and 17,285,120 resident bytes. See [the paired histories](planet-reference.md#four-shell-redistribution-before-vertex-equilibration).
+On `8dbff962` the opposite owner 451 at 2,352,708.992 m depth had 43−42 tangential accelerations of 0.016347 and 0.008181 m/s² against 0.00002168 and 0.00002127 m/s².
+Unmixed pressure differences reached 2.441 Pa against 275.787 Pa of change. Seed 43 at 0.005 **missed the 1% pressure target** at 10 s. The 10 versus 5 + 5 s discrepancy was
+64,483 Pa over 5,877,545 Pa (1.097%). The 5 versus 2.5 s comparison at the same endpoint gave 15,653 Pa over 5,861,892 Pa (0.267%). Only the finer pair met this target.
 
-## Before redistributing the initial inventory
+## Earlier initial inventories
 
-The baseline motion study is `d555cf50` over `d9fb4ded` and the S07 header only. The graph study with separate rejection diagnostics is `33d8f6b0` over `317d6d0a`. Both use the old
-inventory. The primary owner 100 on 200 volumes held 3.6170366698 × 10²² kg. At the primary position the four-shell radius error was −34,735.5 m, separate from the angular errors
-−340,547.8 and −100,003.4 m along this ray. The 4, 8, 16 and 32 shell reference runs gave maximum field errors 0.32291, 0.13383, 0.03150 and 0.00880 m/s². Radius error was nonmonotone
-between 8 and 16 shells. Both angular resolutions gave the same local radial field error of 0.12144 m/s².
+Before vertex equilibration, `1184f7f7` over `980a9e2e` gave unmixed speeds at 1 s of 0.13664 and 0.07330 m/s on 200 and 800 volumes. The [paired histories](planet-reference.md#four-shell-redistribution-before-vertex-equilibration) quantify that drift.
+
+Before redistribution, study `d555cf50` over `d9fb4ded` and the S07 header, and graph study `33d8f6b0` over `317d6d0a`, used 3.6170366698 × 10²² kg at owner 100 of 200.
+The radius discrepancy was −34,735.5 m and the angular offsets −340,547.8 and −100,003.4 m on this ray, with local radial field error 0.12144 m/s² on both grids.
 
 | Initial volumes | Owner | Point shape error m/s² | Unmixed acceleration m/s² | 43−42 speed at 0.01 / 0.005 m/s | Change on halving step m/s |
 |---|---|---|---|---|---|

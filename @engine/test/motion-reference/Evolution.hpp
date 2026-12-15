@@ -11,7 +11,8 @@ inline Vector3Double velocity(const MotionResult& result, std::size_t point) {
     return scaleVector(fields.momentumKilogramMetersPerSecond.at(point), 1 / massKilograms(fields, point));
 }
 
-void compareSubsteps(const world::MatterView& start, const MotionResult& coarse, const MotionResult& fine);
+void compareSubsteps(const world::MatterView& start, double initialPotential, const MotionResult& coarse,
+                     const MotionResult& fine);
 
 [[nodiscard]] MotionResult measureInterval(const world::MatterView& initial, double initialPotential,
                                            double startSeconds, double durationSeconds, double maximumSeconds);
