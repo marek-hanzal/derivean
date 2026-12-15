@@ -146,7 +146,7 @@ void sequence(GraphicsDevice& graphics, bool wave) {
             revealed = sample;
         } else if (index == 2 * turns) {
             requireSameColor(sample, revealed, 0, "return to the revealed background");
-            checkReturnCoverage(graphics, view, playback.front(), image);
+            checkReturnCoverage(graphics, view, *coverage, *terrain, playback.front(), image);
         }
         if (index == turns / 2) {
             require(sample != revealed, "moving front never hid the background");
