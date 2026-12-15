@@ -103,6 +103,11 @@ void comparePacking(GraphicsDevice& graphics, const Coverage& coverage, const en
     auto full = std::make_shared<render::VoxelTerrain>(first);
     full->faces = unpacked;
     full->pageFaces.clear();
+    for (std::size_t index = 0; index < unpacked.size(); ++index) {
+        require(render::voxelFaceAt(first, index) == unpacked[index] &&
+                    render::voxelFaceAt(*full, index) == unpacked[index],
+                "display query read a different face than the submitted GPU buffer");
+    }
     auto extended = *shared;
     extended.pages.front().appearance = std::move(full);
     const auto original = renderImage(graphics, view, *shared, lighting);
