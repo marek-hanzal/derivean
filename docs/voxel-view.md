@@ -185,20 +185,36 @@ applies the composite pass's reversed D32 comparisons. A face behind the
 first physical boundary may be displaced by at most one [voxel diagonal](voxel-grid.md#geometric-error).
 It must be strictly closer than the next boundary of opposite polarity,
 including when the ray starts in matter. Equal stored depth there fails.
-When that next boundary is also within a diagonal of the native face,
-the face must enter or leave matter in the same direction as the first
-crossing. Its projected material and every positive volume contribution
-to the occupied voxel must identify that first S01 point. A texture can
-come from a discarded neighbor and a mixed voxel can contain detached
-layers. Neither case proves ownership by itself. Without that proof the
-first S01 surface stays visible. Outside this overlap, adjacent tetrahedra
-can still supply ordinary steps and silhouettes.
+An entry can represent only an entry, and an exit only an exit. A native
+silhouette against vacuum needs no S01 crossing.
+
+If the next boundary also lies within a diagonal of the native face,
+the cell must belong to the first physical layer. The same check applies
+when a grazing wall precedes the first S01 crossing by at least a diagonal
+along the ray. The [local contact check](../@engine/src/voxel-grid/fn/ConnectedVolumePoints.cpp)
+joins positive volume contributions only across a shared face with
+positive area inside that cell. Detached pieces have no common owner.
+A projected material from another cell contributes no proof unless its
+source also occupies the hit cell.
+
+The [screen pick](../@app/src/planet/fn/LocalTerrainInterface.cpp) reads
+the submitted native face's atlas slot. The connected sources must include
+the first crossing's point. For grazing incidence the submitted triangle's
+unique coplanar neighbour across an exterior edge can also establish the
+match. An ambiguous neighbour cannot. Without a match, the first S01
+surface remains visible. When a native wall passes this check, the
+inspector anchors the physical reading at that same first S01 crossing
+even if the voxel face lies several cells ahead along the ray.
+
 An occluded native contact remains a collision measurement. It supplies
 no selection or voxel readback for the screen pick. The full physical ray
 still reports the first surface and its reading.
 
 On macOS, `python3 @app/test/planet/verify_flight.py` runs the production
-socket checks in isolated profiles. Add `--render` for image checks or
+socket checks in isolated profiles. Add `--poles` to cross both polar
+axes at 1 m/s with native terrain, checking the position, heading,
+first S01 surface and voxel pick at three stops per pole before the
+physical continuation check. Add `--render` for image checks or
 `--window` for the desktop. With Accessibility permission, `--fullscreen`
 also expands and restores the private game window on macOS. The [window
 checks](../@app/test/planet/flight_window.py) read submitted images during

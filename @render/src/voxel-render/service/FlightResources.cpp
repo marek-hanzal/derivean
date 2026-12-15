@@ -1,6 +1,7 @@
 #include "voxel-render/service/FlightResources.hpp"
 #include "device/fn/UploadDeviceResources.hpp"
 #include "voxel-render/fn/ClipFlightRegion.hpp"
+#include "voxel-render/fn/FlightCoverageAtlas.hpp"
 #include "voxel-render/fn/VoxelFaceStorage.hpp"
 #include "voxel-render/schema/FlightTerrain.hpp"
 #include "voxel-render/service/VoxelBuffers.hpp"
@@ -58,10 +59,12 @@ void FlightResources::clear() noexcept {
     comparison.reset();
     strictComparison.reset();
     lastTransfer = {};
+    atlas = {};
 }
 
 bool FlightResources::update(SDL_GPUDevice* device, const FlightTerrain& terrain,
-                             const engine::camera::FlightView& view, unsigned width, unsigned height) {
+                             const engine::camera::FlightView& view, unsigned width, unsigned height,
+                             SDL_GPUTextureFormat format) {
     FlightTransfer transfer{};
     NativeBuffers nextNative;
     const auto addNative = [&](const std::shared_ptr<const VoxelTerrain>& appearance) {
@@ -177,6 +180,13 @@ bool FlightResources::update(SDL_GPUDevice* device, const FlightTerrain& terrain
         interfaceTexture.reset();
         depth.reset();
         boundary.reset();
+    }
+    // Buffer-only preparation has no destination image to refine.
+    if (format == SDL_GPU_TEXTUREFORMAT_INVALID) {
+        atlas = {};
+    } else if (!prepareFlightCoverageAtlas(atlas, device, format, view, terrain, transfer,
+                                           budgetBytes - transfer.residentBytes)) {
+        return false;
     }
     transfer.releasedRegions = buffers.size() - transfer.reusedRegions;
     if (!sameView) {

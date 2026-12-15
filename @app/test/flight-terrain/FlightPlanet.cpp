@@ -13,10 +13,12 @@ namespace {
 constexpr engine::camera::FlightViewport window{0, 0, 1440, 900};
 constexpr double down = -std::numbers::pi / 2;
 
-void outline(const Coverage& coverage, const FlightView& view, const Image& image, bool horizon) {
+void outline(GraphicsDevice& graphics, const Coverage& coverage, const FlightView& view, const Image& image,
+             bool horizon) {
     const auto width = view.viewport.widthPixels;
     const auto height = view.viewport.heightPixels;
     const double focal = height / (2 * view.tangentHalfVertical);
+    const auto samples = readCoverage(graphics, view);
     double maximumPixels = 0, maximumMeters = 0;
     for (const int offset : {-96, -48, 0, 48, 96}) {
         const int column = static_cast<int>(width / 2) + offset;
@@ -38,7 +40,9 @@ void outline(const Coverage& coverage, const FlightView& view, const Image& imag
         while (first < height && pixel(image, column, first) == Color{}) {
             ++first;
         }
-        const double error = std::abs(first - high);
+        require(first < height && samples.at(first * width + column) > 0, "limb lacks GPU coverage");
+        const auto edge = first + 1. - samples.at(first * width + column) / 16.;
+        const double error = std::abs(edge - high);
         maximumPixels = std::max(maximumPixels, error);
         // Pixel offset in a plane perpendicular to the optical axis at the S01 crossing depth.
         const auto point = crossing(high).crossings.front().positionMeters;
@@ -47,7 +51,7 @@ void outline(const Coverage& coverage, const FlightView& view, const Image& imag
     }
     std::printf("[flight-terrain] seeded %s | 5 S01 columns | max edge %.6f px | transverse %.3f m\n",
                 horizon ? "horizon" : "orbit", maximumPixels, maximumMeters);
-    requireNear(maximumPixels, 0, 0.51, "seeded S01 limb vs GPU pixel centres");
+    requireNear(maximumPixels, 0, 0.51, "seeded S01 limb vs GPU coverage");
 }
 
 void footprint(const Coverage& coverage, const FlightView& view, const Image& image) {
@@ -150,12 +154,12 @@ void checkPlanet(GraphicsDevice& graphics) {
                 center.coordinateY, center.coordinateZ);
     const auto [orbit, orbitalImage] = draw(16'000'000, down);
     saveImage(orbitalImage, "flight-seed-orbit", graphics);
-    outline(coverage, orbit, orbitalImage, false);
+    outline(graphics, coverage, orbit, orbitalImage, false);
     const auto [mountain, footprintImage] = draw(8192, down);
     footprint(coverage, mountain, footprintImage);
     const auto [level, horizonImage] = draw(8192, 0);
     saveImage(horizonImage, "flight-seed-horizon", graphics);
-    outline(coverage, level, horizonImage, true);
+    outline(graphics, coverage, level, horizonImage, true);
     for (const double altitude : {1024., 128., 16., 8., 1.5, 16., 128., 1024.}) {
         const auto [view, surface] = draw(altitude, down);
         const auto hit = checked(world::readSurfaceRay(coverage.source.matter, view.eyeMeters, view.forward));

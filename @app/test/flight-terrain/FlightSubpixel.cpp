@@ -1,8 +1,5 @@
 #include "flight-terrain/FlightSubpixel.hpp"
-#include "flight-terrain/FlightControls.hpp"
-#include "material/fn/BlackbodyRadiation.hpp"
 #include "surface-height/fn/SurfaceHeight.hpp"
-#include "voxel-material/constant/VoxelAppearance.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -10,8 +7,8 @@
 
 namespace derivean::application::test::flightTerrain {
 namespace {
+using namespace subpixel;
 using Source = engine::voxelStream::Source;
-constexpr render::VoxelLighting emissionOnly{0, {0, -1, 0}, 10000};
 constexpr int middle = drawable.widthPixels / 2;
 constexpr int row = drawable.heightPixels / 2 - 1;
 constexpr int radius = 3;
@@ -37,38 +34,11 @@ Source scene(unsigned revision, std::optional<double> centerPixels) {
             engine::test::voxelControl::ironColumn(matter)};
 }
 
-// Linear sRGB relative luminance, IEC 61966-2-1 and BT.709 (docs/credits.md).
-double luminance(double red, double green, double blue) {
-    return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
-}
-
-double fullPixel(const simulation::thermodynamics::ThermodynamicState& state) {
-    // Pure iron, no reflection. Apply the documented peak response before area integration.
-    const auto& phases = state.components.at(0);
-    const auto iron =
-        std::ranges::find(render::voxelAppearances, phases.component, &render::VoxelComponentAppearance::component);
-    require(iron != render::voxelAppearances.end(), "missing subpixel iron profile");
-    const double liquid =
-        phases.liquidVolumeCubicMeters / (phases.solidVolumeCubicMeters + phases.liquidVolumeCubicMeters);
-    const double emissivity = std::lerp(iron->solid.emissivity, iron->liquid.emissivity, liquid);
-    const auto radiation = simulation::material::blackbodyRadiance(state.temperatureKelvin);
-    require(radiation.has_value(), "invalid subpixel thermal control");
-    const double red = std::max(0., radiation->redChannel * emissivity);
-    const double green = std::max(0., radiation->greenChannel * emissivity);
-    const double blue = std::max(0., radiation->blueChannel * emissivity);
-    return luminance(red, green, blue) /
-           (emissionOnly.halfResponseWattsPerSquareMeterSteradian + std::max({red, green, blue}));
-}
-
 Strip readStrip(const Image& image) {
-    const auto linear = [](int code) {
-        const double channel = code / 255.;
-        return channel <= 0.04045 ? channel / 12.92 : std::pow((channel + 0.055) / 1.055, 2.4);
-    };
     Strip result{};
     for (int column = 0; column < 2 * radius; ++column) {
         const auto color = pixel(image, drawable.leftPixels + middle - radius + column, drawable.topPixels + row);
-        result[column] = luminance(linear(color[0]), linear(color[1]), linear(color[2]));
+        result[column] = decodedLuminance(color);
     }
     return result;
 }
@@ -134,6 +104,39 @@ double difference(const Strip& first, const Strip& second) {
 } // namespace
 
 void checkSubpixel(GraphicsDevice& graphics) {
+    for (double slope : {0., 0.125}) {
+        checkNarrowFront(slope, [&](const FlightView& view, const render::FlightTerrain& terrain,
+                                    const engine::planetRun::MaterialColumn& material, unsigned phase) {
+            const auto image = renderImage(graphics, view, terrain, emissionOnly);
+            const auto cold = pixel(image, drawable.leftPixels + middle, drawable.topPixels + 179);
+            requireNear(decodedLuminance(cold), fullPixel(material.back()), 0.001, "cold screen linear Y");
+            double minimum = 1, maximum = 0;
+            const auto hot = fullPixel(material.front());
+            for (int offset = -31; offset <= 30; ++offset) {
+                if (offset == -4 || offset == 3) {
+                    continue;
+                }
+                double area = 0;
+                for (int line = 178; line <= 188; ++line) {
+                    const auto sample = pixel(image, drawable.leftPixels + middle + offset, drawable.topPixels + line);
+                    if (offset >= -3 && offset <= 2) {
+                        requireSameColor(sample, cold, 0, "narrow front leaked through the screen");
+                    } else {
+                        area += decodedLuminance(sample) / hot;
+                    }
+                }
+                if (offset < -4 || offset > 3) {
+                    minimum = std::min(minimum, area);
+                    maximum = std::max(maximum, area);
+                }
+            }
+            std::printf(
+                "[flight-terrain] narrow front slope %.3f phase %u | 54 open columns %.5f..%.5f px | 6 hidden\n", slope,
+                phase, minimum, maximum);
+            // 0.6 px spans two or three of four regularly spaced vertical samples.
+            require(minimum >= 0.48 && maximum <= 0.77, "narrow front missing or outside 4x4 coverage");
+        });
+    }
     constexpr int turn = 16;
     std::vector<Image> outward;
     Image background{nullptr, SDL_DestroySurface};

@@ -10,6 +10,7 @@ namespace derivean::engine::test::voxelControl {
 bool checkVoxelControls() {
     const std::array controls{std::pair{"projection and signed coordinates", checkProjection},
                               std::pair{"layers, seams and exposure", checkLayers},
+                              std::pair{"local volume contacts", checkVolumeContacts},
                               std::pair{"shallow exposure and region seams", checkCropBoundaries},
                               std::pair{"disconnected neighbouring plate", checkDisconnectedPlate},
                               std::pair{"slope, passage and liquid selection", checkCollisions},

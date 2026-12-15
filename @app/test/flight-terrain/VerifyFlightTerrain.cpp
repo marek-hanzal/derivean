@@ -158,12 +158,13 @@ void depthOrder(GraphicsDevice& graphics) {
 
 bool verifyFlightTerrain(render::device::GraphicsDevice& graphics) {
     bool passed = true;
-    for (auto check : {flightTerrain::nativeSeam, flightTerrain::depthOrder, flightTerrain::nearWideInterface,
-                       flightTerrain::checkSurfaceTiles, flightTerrain::checkPageCorner,
-                       flightTerrain::checkFlightSources, flightTerrain::checkForeground, flightTerrain::checkDiagonal,
-                       flightTerrain::checkGrazing, flightTerrain::checkInsideSlope, flightTerrain::checkOutsideSlope,
-                       flightTerrain::checkConnected, flightTerrain::checkOptics, flightTerrain::checkTransfers,
-                       flightTerrain::checkMotion, flightTerrain::checkPlanet, flightTerrain::checkSubpixel}) {
+    for (auto check :
+         {flightTerrain::nativeSeam, flightTerrain::depthOrder, flightTerrain::nearWideInterface,
+          flightTerrain::checkSurfaceTiles, flightTerrain::checkPageCorner, flightTerrain::checkFlightSources,
+          flightTerrain::checkForeground, flightTerrain::checkDiagonal, flightTerrain::checkGrazing,
+          flightTerrain::checkInsideSlope, flightTerrain::checkOutsideSlope, flightTerrain::checkConnected,
+          flightTerrain::checkOptics, flightTerrain::checkTransfers, flightTerrain::checkMotion,
+          flightTerrain::checkPlanet, flightTerrain::checkSubpixel, flightTerrain::checkFlightRecovery}) {
         try {
             check(graphics);
         } catch (const std::exception& failure) {

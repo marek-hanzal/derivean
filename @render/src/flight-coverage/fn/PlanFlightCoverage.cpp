@@ -1,4 +1,5 @@
 #include "flight-coverage/fn/PlanFlightCoverage.hpp"
+#include "flight-coverage/fn/ClassifySupport.hpp"
 #include "flight-coverage/fn/ProjectCoverage.hpp"
 #include "flight-coverage/fn/VisitTiles.hpp"
 #include "voxel-render/fn/FlightPass.hpp"
@@ -46,14 +47,14 @@ void publish(CoverageGrid& grid) {
     const auto columns = budget.atlasWidthPixels / scale;
     const auto rows = budget.atlasHeightPixels / scale;
     // One open shelf per integer height avoids charging a full 16x16 tile to a
-    // one-pixel feature. Prioritize small current bodies over long strips and
-    // departed footprints. The input map gives each category deterministic ties.
+    // one-pixel feature. Give unresolved bodies priority over narrow facets
+    // of resolved surfaces and departed footprints. The input map gives each category deterministic ties.
     std::array<std::uint32_t, edge + 1> shelfTop{}, shelfUsed{};
     shelfUsed.fill(columns);
     std::uint32_t usedRows = 0;
-    for (unsigned priority = 0; priority < 3; ++priority) {
+    for (unsigned priority = 0; priority < 4; ++priority) {
         for (auto& [index, tile] : grid.tiles) {
-            const unsigned category = tile.small ? 0 : tile.footprint.widthPixels ? 1 : 2;
+            const unsigned category = tile.narrow ? 0 : tile.small ? 1 : tile.footprint.widthPixels ? 2 : 3;
             if (priority != category || tile.regions.empty()) {
                 // A departed tile with no new matter is already clear in the base pass.
                 continue;
@@ -118,6 +119,7 @@ std::expected<FlightCoveragePlan, std::string> planFlightCoverage(const engine::
     if (auto result = projectCoverage(grid, terrain, regions, triangles); !result) {
         return std::unexpected(result.error());
     }
+    classifySupport(terrain, regions, triangles);
     // Reserve half the visits for proving complete overlap. Every unswept
     // region is masked locally via its conservative bound, even on exhaustion.
     for (const auto& region : regions) {

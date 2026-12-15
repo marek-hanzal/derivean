@@ -1,3 +1,4 @@
+#include "flight-coverage/schema/FlightCoverageBudget.hpp"
 #include "flight-terrain/FlightControls.hpp"
 #include "voxel-render/fn/FlightInterfaces.hpp"
 #include "voxel-stream/schema/Frame.hpp"
@@ -6,16 +7,11 @@
 
 namespace derivean::application::test::flightTerrain {
 namespace {
-unsigned readDepth(GraphicsDevice& graphics, const FlightView& view, unsigned column, unsigned row) {
-    // Copy complete D32 subresources with the same aligned pitch as the desktop readback.
-    const auto& flight = graphics.voxelTerrainResources().flight();
-    const std::array targets{graphics.depthTexture(), flight.nextBoundary(), flight.nativeDepth(),
-                             flight.firstInterface().texture};
+std::vector<std::uint32_t> downloadTargets(GraphicsDevice& graphics, std::span<SDL_GPUTexture* const> targets,
+                                           unsigned width, unsigned height, unsigned wordsPerPixel) {
     auto* device = graphics.deviceHandle();
-    const auto width = view.viewport.widthPixels;
-    const auto height = view.viewport.heightPixels;
     const unsigned stride = ((width + 63) / 64) * 64;
-    const unsigned plane = stride * ((height + 1) / 2 * 2);
+    const unsigned plane = wordsPerPixel * stride * ((height + 1) / 2 * 2);
     const SDL_GPUTransferBufferCreateInfo info{SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD,
                                                static_cast<unsigned>(targets.size() * plane * sizeof(float)), 0};
     const auto release = [device](SDL_GPUTransferBuffer* transfer) {
@@ -47,14 +43,28 @@ unsigned readDepth(GraphicsDevice& graphics, const FlightView& view, unsigned co
     const bool ready = SDL_WaitForGPUFences(device, true, &fence, 1);
     SDL_ReleaseGPUFence(device, fence);
     require(ready, SDL_GetError());
-    const auto* values = static_cast<const float*>(SDL_MapGPUTransferBuffer(device, transfer.get(), false));
+    const auto* values = static_cast<const std::uint32_t*>(SDL_MapGPUTransferBuffer(device, transfer.get(), false));
     require(values != nullptr, SDL_GetError());
-    const auto offset = row * stride + column;
-    const auto first = values[offset];
-    const auto second = values[plane + offset];
-    const auto native = values[2 * plane + offset];
-    const auto sources = std::bit_cast<unsigned>(values[3 * plane + offset]);
+    std::vector<std::uint32_t> words(values, values + targets.size() * plane);
     SDL_UnmapGPUTransferBuffer(device, transfer.get());
+    return words;
+}
+
+unsigned readDepth(GraphicsDevice& graphics, const FlightView& view, unsigned column, unsigned row) {
+    // Copy complete D32 subresources with the same aligned pitch as the desktop readback.
+    const auto& flight = graphics.voxelTerrainResources().flight();
+    const std::array targets{graphics.depthTexture(), flight.nextBoundary(), flight.nativeDepth(),
+                             flight.firstInterface().texture};
+    const auto width = view.viewport.widthPixels;
+    const auto height = view.viewport.heightPixels;
+    const unsigned stride = ((width + 63) / 64) * 64;
+    const unsigned plane = stride * ((height + 1) / 2 * 2);
+    const auto values = downloadTargets(graphics, targets, width, height, 1);
+    const auto offset = row * stride + column;
+    const auto first = std::bit_cast<float>(values[offset]);
+    const auto second = std::bit_cast<float>(values[plane + offset]);
+    const auto native = std::bit_cast<float>(values[2 * plane + offset]);
+    const auto sources = values[3 * plane + offset];
     std::printf("[flight-terrain] D32 %u,%u | first %.10g %08x second %.10g %08x native %.10g %08x R32 %08x\n", column,
                 row, first, std::bit_cast<unsigned>(first), second, std::bit_cast<unsigned>(second), native,
                 std::bit_cast<unsigned>(native), sources);
@@ -88,6 +98,43 @@ void adjoiningTriangles() {
             "an almost parallel triangle supplied the source of a displaced grazing surface");
 }
 } // namespace
+
+std::vector<std::uint8_t> readCoverage(GraphicsDevice& graphics, const FlightView& view) {
+    constexpr render::FlightCoverageBudget budget{};
+    constexpr auto scale = render::FlightCoverageBudget::samplesPerAxis;
+    static_assert(scale == 4 && std::endian::native == std::endian::little);
+    const auto& atlas = graphics.voxelTerrainResources().flight().coverage();
+    const auto [left, top, width, height] = view.viewport;
+    // Outside the atlas the centre sample is still binary. The caller tests
+    // the final RGB image for a hit before applying this area fraction.
+    std::vector<std::uint8_t> result(width * height, 16);
+    if (!atlas.samples) {
+        return result;
+    }
+    require(atlas.plan.view == view, "coverage readback belongs to another view");
+    const auto words = downloadTargets(graphics, std::array{atlas.samples.get()}, budget.atlasWidthPixels,
+                                       budget.atlasHeightPixels, 2);
+    for (const auto& rectangle : atlas.plan.rectangles) {
+        const auto& area = rectangle.drawable;
+        for (unsigned row = 0; row < area.heightPixels; ++row) {
+            for (unsigned column = 0; column < area.widthPixels; ++column) {
+                unsigned count = 0;
+                for (unsigned vertical = 0; vertical < scale; ++vertical) {
+                    const auto y = rectangle.atlas.topPixels + row * scale + vertical;
+                    for (unsigned horizontal = 0; horizontal < scale; ++horizontal) {
+                        const auto x = rectangle.atlas.leftPixels + column * scale + horizontal;
+                        const auto alpha = words.at(2 * (y * budget.atlasWidthPixels + x) + 1) >> 16;
+                        require(alpha == 0 || alpha == 0x3c00, "non-binary RGBA16F coverage sample");
+                        count += alpha != 0;
+                    }
+                }
+                result.at((area.topPixels - top + row) * width + area.leftPixels - left + column) =
+                    static_cast<std::uint8_t>(count);
+            }
+        }
+    }
+    return result;
+}
 
 void measureDepth(GraphicsDevice& graphics, const FlightView& view, unsigned column, unsigned row) {
     readDepth(graphics, view, column, row);

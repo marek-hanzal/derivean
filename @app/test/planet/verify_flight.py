@@ -9,6 +9,7 @@ from argparse import ArgumentParser
 from pathlib import Path
 
 from boundaries import advance, origin, sample, start, wait_for
+from flight_poles import check_poles
 from flight_window import capture, check_fullscreen, check_stale, observe_distance
 from restart_archives import Archives
 from restart_storage import load, save
@@ -115,7 +116,7 @@ def orbit(game, state, center, initial, render):
     return returned
 
 
-def visit(game, state, render, fullscreen):
+def visit(game, state, render, fullscreen, poles):
     game.reject("game_set_local_view", flight=True)
     globe = game.call("game_set_view", longitudeRadians=0, latitudeRadians=0, screen=CENTER, daylight=False)
     site = game.call("game_query", screen=CENTER)["reading"]
@@ -157,6 +158,8 @@ def visit(game, state, render, fullscreen):
     game.call("game_set_local_view", flight=True)
     ready(game, state)
     assert game.call("game_set_local_view", flight=False)["view"] == cut["view"]
+    if poles:
+        check_poles(game, state, render, ready, check_screen)
     game.call("game_set_local_view", flight=True)
     ready(game, state)
 
@@ -203,7 +206,7 @@ def check_running_flight(game):
     game.record(turnPhase=turned["phase"], turnRevision=turned["revision"], finalRevision=stopped["revision"])
 
 
-def verify(binary, directory, settings, render, window, fullscreen):
+def verify(binary, directory, settings, render, window, fullscreen, poles):
     with tempfile.TemporaryDirectory(dir=directory) as home:
         archives = Archives(Path(home) / "flight")
         with observe(binary, directory / "control", render=False, environment=archives.environment) as control:
@@ -212,7 +215,7 @@ def verify(binary, directory, settings, render, window, fullscreen):
             after = archive(control, archives, "control-next", advance(control, state, 1))
         with observe(binary, directory / "visit", render=render, window=window, environment=archives.environment) as game:
             state = start(game, **settings)
-            visit(game, state, render, fullscreen)
+            visit(game, state, render, fullscreen, poles)
             compare("flight", before, archive(game, archives, "visited", state))
             advancing = game.call("game_advance", steps=1, **origin(state))
             game.call("game_set_local_view", lookRadians=[0.25, 0.1])
@@ -236,8 +239,10 @@ if __name__ == "__main__":
     parser.add_argument("--window", action="store_true")
     parser.add_argument("--render", action="store_true")
     parser.add_argument("--fullscreen", action="store_true", help="Also test a native window fullscreen and back")
+    parser.add_argument("--poles", action="store_true", help="Also cross both poles with native voxel coverage")
     options = parser.parse_args()
     output = Path(tempfile.mkdtemp(prefix="flight-", dir=ROOT / ".out"))
     print(output, flush=True)
     window = options.window or options.fullscreen
-    verify(options.binary.resolve(strict=True), output, SETTINGS, options.render or window, window, options.fullscreen)
+    verify(options.binary.resolve(strict=True), output, SETTINGS, options.render or window, window,
+           options.fullscreen, options.poles)

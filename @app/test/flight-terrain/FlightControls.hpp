@@ -49,7 +49,9 @@ inline Image renderImage(GraphicsDevice& graphics, const FlightView& view, const
 
 void comparePacking(GraphicsDevice& graphics, const Coverage& coverage, const engine::voxelStream::Frame& frame,
                     const render::FlightTile& tile, const FlightView& view, const render::VoxelLighting& lighting);
+void checkFlightRecovery(GraphicsDevice& graphics);
 void checkFlightSources(GraphicsDevice& graphics);
+std::vector<std::uint8_t> readCoverage(GraphicsDevice& graphics, const FlightView& view);
 void measureDepth(GraphicsDevice& graphics, const FlightView& view, unsigned column, unsigned row);
 void checkOptics(GraphicsDevice& graphics);
 engine::voxelStream::Frame nativeFrame(const engine::voxelStream::Source& source, engine::voxelGrid::VoxelBox box);
