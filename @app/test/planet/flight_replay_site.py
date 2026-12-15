@@ -19,6 +19,7 @@ from voxel_surface import VOXEL_EDGE_METERS, check_surface_ray, coordinate_toler
 # Directions with native coverage around the same initial eye throughout both 50 s histories.
 SITES = {"east": (2.6, 0.9), "west": (-0.1, 0.3)}
 EXPOSURE = "halfResponseWattsPerSquareMeterSteradian"
+HALF_RESPONSE = 100_000  # W/(m² sr), docs/planetary-light.md, Camera response.
 
 
 def capture(game, name):
@@ -116,10 +117,22 @@ def check_pixel(game, globe, visible, screen, pixel, surface):
     assert texture["temperatureKelvin"] == reading["temperatureKelvin"] == surface["temperatureKelvin"], texture
     assert texture["component"] == next(item["component"] for item in reading["components"] if item["name"] == "forsterite")
     # Same 0.5 emissivity as the independently integrated grey globe, docs/voxel-material.md.
-    expected = display_color(globe_emission(reading["temperatureKelvin"]), half_response=visible[EXPOSURE])
-    projected = display_color(texture["emissionAndGloss"][:3], half_response=visible[EXPOSURE])
+    emission = globe_emission(reading["temperatureKelvin"])
+    exported = texture["emissionAndGloss"][:3]
+    # Allow one binary32 epsilon for texture storage and independent integration. Zero must match exactly.
+    for channel, reference in zip(exported, emission, strict=True):
+        assert math.isfinite(reference) and math.isclose(channel, reference, rel_tol=2**-23, abs_tol=0), (
+            "linear radiance W/(m² sr)", exported, emission
+        )
+    assert visible[EXPOSURE] == HALF_RESPONSE, visible[EXPOSURE]
+    expected = display_color(emission, half_response=HALF_RESPONSE)
+    # Leave one code of rounding tolerance on either side of an unsaturated channel.
+    assert any(1 < channel < 254 for channel in expected), expected
+    projected = display_color(exported, half_response=HALF_RESPONSE)
     for measured in (projected, pixel):
-        assert all(abs(a - b) <= 1 for a, b in zip(measured, expected, strict=True)), (measured, expected, texture)
+        assert all(abs(value - target) <= 1 for value, target in zip(measured, expected, strict=True)), (
+            measured, expected, texture
+        )
     picked = game.call("game_set_local_view", screen=screen)
     same_view(globe, picked, None, "selection")
     local = picked["localTerrain"]
@@ -154,10 +167,8 @@ def visit(game, state, name, initial):
     assert visible["phase"] == "ready" and visible["selectionIdentity"] == entered["localTerrain"]["selectionIdentity"]
     assert visible["requestedRevision"] == visible["revision"] == state["revision"], visible
     assert visible["runIdentity"] == state["runIdentity"] and visible["camera"] == camera, visible
-    assert visible["voxelEdgeMeters"] == VOXEL_EDGE_METERS and visible[EXPOSURE] > 0
+    assert visible["voxelEdgeMeters"] == VOXEL_EDGE_METERS
     assert not visible["daylight"] and visible["irradianceWattsPerSquareMeter"] == 0
-    if initial:
-        assert visible[EXPOSURE] == initial[EXPOSURE]
     evidence = check_pixel(game, globe, visible, screen, pixel, surface)
     left = game.call("game_set_local_view", flight=False)
     same_view(globe, left, None, "leave flight")
