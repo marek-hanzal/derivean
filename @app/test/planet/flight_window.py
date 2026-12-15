@@ -5,7 +5,8 @@ import subprocess
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-from voxel_observation import BACKGROUND_COLOR, night_pixels
+from surface_color import display_color
+from voxel_observation import BACKGROUND_COLOR
 
 
 def set_fullscreen(game, enabled):
@@ -125,7 +126,8 @@ def capture(game, name, camera, *, horizon=False):
     observations = []
     for fraction, screen, probe, pixel in samples:
         if probe["selection"]["status"] == "hit":
-            expected = night_pixels(probe["voxel"]["texture"], local["halfResponseWattsPerSquareMeterSteradian"])
+            emission = probe["voxel"]["texture"]["emissionAndGloss"][:3]
+            expected = display_color(emission, half_response=local["halfResponseWattsPerSquareMeterSteradian"])
         else:
             assert horizon and fraction <= 0.5, (name, probe)
             expected = BACKGROUND_COLOR

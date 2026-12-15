@@ -8,7 +8,7 @@ import time
 from argparse import ArgumentParser
 from pathlib import Path
 
-from boundaries import advance, origin, sample, start, wait_for
+from boundaries import SHORT_STEP_COUNT, advance, origin, sample, start, wait_for
 from flight_poles import check_poles
 from flight_window import capture, check_fullscreen, check_screen, check_stale, observe_distance
 from restart_archives import Archives
@@ -17,7 +17,7 @@ from session import observe
 from voxel_archives import compare, physical_bytes
 
 ROOT = Path(__file__).resolve().parents[3]
-SETTINGS = dict(seed=42, refinement=1, count=16, target=5)
+SETTINGS = dict(seed=42, refinement=1, count=SHORT_STEP_COUNT, target=5)
 CENTER = [0.5, 0.5]
 
 
