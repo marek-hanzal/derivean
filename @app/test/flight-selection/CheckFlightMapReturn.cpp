@@ -32,11 +32,12 @@ void awaitStep(const PlanetControl& planet, std::uint64_t step) {
     });
 }
 
-enum class Departure { prepared, delayed, speedChange };
+enum class Departure { prepared, delayed, speedChange, speedAndWheel };
 
 void checkReturn(Departure departure) {
     const bool alreadyPrepared = departure == Departure::prepared;
-    const bool speedChange = departure == Departure::speedChange;
+    const bool wheel = departure == Departure::speedAndWheel;
+    const bool speedChange = departure == Departure::speedChange || wheel;
     std::promise<void> blocked, release, completed, firstSubmitted;
     auto started = blocked.get_future();
     auto released = release.get_future();
@@ -78,7 +79,7 @@ void checkReturn(Departure departure) {
     planet.pickLocalTerrain(0.5, 0.5).value();
     const auto initial = submit()->localTerrain;
     require(initial->selection && initial->reading, "missing submitted marker");
-    const auto camera = engine::camera::flightState(*initial->flight);
+    auto camera = engine::camera::flightState(*initial->flight);
     require(camera.speedMetersPerSecond == 1024 && initial->appearance, "expected a native departure at 1024 m/s");
     if (speedChange) {
         planet.moveFlight({.speedDoublings = 1}).value();
@@ -154,11 +155,20 @@ void checkReturn(Departure departure) {
         verify(planet.localTerrain());
     }
     const auto first = submit();
-    firstSubmitted.set_value();
     verify(first->localTerrain);
     require(first->localTerrain->phase == LocalTerrainPhase::stale && first->status.snapshot == intermediate,
             "first return must use the last complete physical revision");
     if (speedChange) {
+        if (wheel) {
+            planet.moveFlight({.speedDoublings = -1}).value();
+            camera.speedMetersPerSecond = 512;
+        }
+        planet.moveFlight({.outward = 1, .elapsedSeconds = 0.0625}).value();
+        const auto second = submit();
+        require(second->localTerrain->phase == LocalTerrainPhase::stale &&
+                    second->localTerrain->flightTerrain == first->localTerrain->flightTerrain,
+                "the retained eye should still use the same physical image during movement");
+        verify(second->localTerrain);
         planet.toggleMap().value();
         planet.toggleMap().value();
         verify(planet.localTerrain());
@@ -171,6 +181,7 @@ void checkReturn(Departure departure) {
                     first->localTerrain->reading->positionMeters == initial->reading->positionMeters,
                 "the first return must retain the previously submitted terrain");
     }
+    firstSubmitted.set_value();
     until("returned flight did not settle on the new revision", [&] {
         const auto submitted = submit();
         const auto& local = submitted->localTerrain;
@@ -189,6 +200,7 @@ void checkReturn(Departure departure) {
 } // namespace
 
 void checkFlightMapReturn() {
+    checkReturn(Departure::speedAndWheel);
     checkReturn(Departure::speedChange);
     checkReturn(Departure::prepared);
     checkReturn(Departure::delayed);
