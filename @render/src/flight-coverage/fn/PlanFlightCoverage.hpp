@@ -6,7 +6,8 @@
 #include <string>
 
 namespace derivean::render {
-// Refine only on top of a complete current base pass. An incomplete scan publishes no rectangles.
+// Resolve the complete S01 exterior before native composition. The native
+// depth winner must be the final writer at every occupied pixel.
 // Pass the last published plan to include departed footprints under the same projection.
 [[nodiscard]] std::expected<FlightCoveragePlan, std::string> planFlightCoverage(
     const engine::camera::FlightView& view, const FlightTerrain& terrain, const FlightCoverageBudget& budget,
