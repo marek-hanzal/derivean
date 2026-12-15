@@ -1,6 +1,8 @@
 #include "FlightSelectionControls.hpp"
+#include "camera/fn/FlightProjection.hpp"
 #include "gravity/fn/Gravity.hpp"
 #include "mcp/fn/DescribeLocalTerrain.hpp"
+#include "planet/fn/LocalTerrainRay.hpp"
 #include "surface-height/fn/SurfaceHeight.hpp"
 #include "voxel-stream/schema/Frame.hpp"
 #include <chrono>
@@ -68,4 +70,44 @@ json readScreen(const LocalTerrainFrame& frame, double horizontal, double vertic
     return data;
 }
 
+LocalTerrainRayReading checkPixel(LocalTerrainControl& terrain, const LocalTerrainControl::Frame& frame, bool visible,
+                                  unsigned column, unsigned row) {
+    const auto& view = *frame->flight;
+    const auto& area = view.viewport;
+    const auto ray = checked(engine::camera::pixelRay(view, column, row));
+    auto result = readLocalTerrainRay(*frame, ray);
+    const auto data = readScreen(*frame, (column + 0.5) / area.widthPixels, (row + 0.5) / area.heightPixels);
+    const auto pick = terrain.pick(frame, ray);
+    const SDL_Rect screen{0, 0, static_cast<int>(area.widthPixels), static_cast<int>(area.heightPixels)};
+    const auto displayed = submit(terrain, frame->snapshot, screen, engine::camera::flightState(view));
+    const auto inspector = describeLocalTerrain(*displayed);
+    const auto context =
+        std::format("pixel ({},{}), eye ({},{},{}) m, expected visible {}", column, row, view.eyeMeters.coordinateX,
+                    view.eyeMeters.coordinateY, view.eyeMeters.coordinateZ, visible);
+    require(result.matter && result.collision.contact && data.at("collision").at("status") == "hit" &&
+                (data.at("matter").at("status") == "hit") == !result.matter->crossings.empty(),
+            context);
+    require(result.selection.contact.has_value() == visible &&
+                (data.at("selection").at("status") == "hit") == visible && data.contains("voxel") == visible &&
+                pick.has_value() == visible && displayed->selection.has_value() == visible &&
+                displayed->reading.has_value() == visible && inspector.contains("selection") == visible &&
+                inspector.contains("reading") == visible,
+            context);
+    if (!visible) {
+        require(pick.error() == "No visible voxel at that location.", context);
+    } else {
+        require(displayed->selection->voxel == result.selection.contact->voxel, context);
+    }
+    if (!result.matter->crossings.empty()) {
+        const auto& first = result.matter->crossings.front();
+        engine::test::compare(data.at("matter").at("distanceMeters"), first.distanceMeters,
+                              "MCP first physical boundary (m)", 1e-10);
+        if (visible) {
+            require(displayed->reading->positionMeters == first.positionMeters && displayed->reading->material &&
+                        displayed->reading->material->point == first.point,
+                    context);
+        }
+    }
+    return result;
+}
 } // namespace derivean::application::test

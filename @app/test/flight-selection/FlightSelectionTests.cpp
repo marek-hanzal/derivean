@@ -4,7 +4,6 @@
 #include "camera/fn/FlightProjection.hpp"
 #include "mcp/fn/DescribeLocalTerrain.hpp"
 #include "planet/service/LocalTerrainControl.hpp"
-#include "surface-height/fn/SurfaceHeight.hpp"
 #include "terrain-detail/TerrainControls.hpp"
 #include "voxel-stream/schema/Frame.hpp"
 #include "voxel-view/fn/VoxelView.hpp"
@@ -68,37 +67,18 @@ void checkBoundary(double sign, double foreground, bool inside, bool detached, d
     constexpr SDL_Rect screen{0, 0, 1089, 725};
     terrain.enter({{0, sign, 6371001}, {0, 0, 1}, {}}, screen, true).value();
     const auto frame = submit(terrain, snapshotFor(std::move(points), 1), screen, sign * origin, sign);
-    const auto ray = checked(engine::camera::pixelRay(*frame->flight, 544, 362));
-    const auto data = readScreen(*frame, 0.5, 0.5);
+    const auto result = checkPixel(terrain, frame, !detached);
+    const auto& crossings = result.matter->crossings;
+    require(!crossings.empty() && readScreen(*frame, 0.5, 0.5).contains("reading"), "missing screen reading");
     const double first = detached ? foreground + (inside ? 0.03125 : 0) : inside ? 2.078125 : 1.953125;
     const double native = !detached && inside ? 2.125 : 2;
-    compare(data.at("matter").at("distanceMeters"), first - origin - 0.015625, "first physical boundary (m)", 1e-10);
-    compare(data.at("collision").at("distanceMeters"), native - origin - 0.015625, "Jolt boundary (m)", 1e-10);
+    compare(crossings.front().distanceMeters, first - origin - 0.015625, "first physical boundary (m)", 1e-10);
+    compare(result.collision.contact->distanceMeters, native - origin - 0.015625, "Jolt boundary (m)", 1e-10);
     if (detached && inside) {
-        const auto physical =
-            checked(world::readSurfaceRay(frame->snapshot->sample->matter, ray.originMeters, ray.direction));
-        require(physical.crossings.size() == 3 && !physical.crossings.front().entering &&
-                    physical.crossings[1].entering,
+        require(crossings.size() == 3 && !crossings.front().entering && crossings[1].entering,
                 "the front exit must precede the rear entry");
-        compare(physical.crossings[1].distanceMeters, rearStartMeters - origin - 0.015625, "second physical entry (m)",
-                1e-10);
+        compare(crossings[1].distanceMeters, rearStartMeters - origin - 0.015625, "second physical entry (m)", 1e-10);
     }
-    const bool picked = terrain.pick(frame, ray).has_value();
-    const bool selected = data.at("selection").at("status") == "hit";
-    const auto submitted = submit(terrain, frame->snapshot, screen, sign * origin, sign);
-    const auto inspector = describeLocalTerrain(*submitted);
-    require(submitted->selection.has_value() == picked && submitted->reading.has_value() == picked &&
-                inspector.contains("selection") == picked && inspector.contains("reading") == picked,
-            "The inspector or its local selection still showed a hidden wall");
-    if (picked) {
-        compare(submitted->reading->positionMeters.coordinateY, sign * first, "displayed physical anchor Y (m)", 1e-10);
-    }
-    std::printf("eye Y %g m, sign %g, S01 %g m, native %g m, visible %d, picked %d, MCP %d\n", sign * origin, sign,
-                first, native, !detached, picked, selected);
-    std::fflush(stdout);
-    require(picked == !detached && selected == picked && data.contains("voxel") == picked && data.contains("reading"),
-            std::format("Physical {} m, native {} m, sign {}, inside {}, detached {}, pick {}, readback {}", first,
-                        native, sign, inside, detached, picked, selected));
 }
 
 void clearHiddenSelection() {
@@ -152,27 +132,28 @@ void checkUnambiguousDetail(bool silhouette) {
 } // namespace derivean::application::test
 
 int main() {
+    using namespace derivean::application::test;
     try {
-        derivean::application::test::checkPresentedFlightPick();
-        derivean::application::test::checkFlightDrawable();
-        derivean::application::test::checkFlightPages();
-        derivean::application::test::checkFlightGrazing();
-        derivean::application::test::checkFlightSource();
-        derivean::application::test::checkFlightMapResize();
-        derivean::application::test::checkFlightMapCoverage();
-        derivean::application::test::checkFlightMapReturn();
-        derivean::application::test::checkDistantSelection();
-        derivean::application::test::clearHiddenSelection();
+        checkPresentedFlightPick();
+        checkFlightDrawable();
+        checkFlightPages();
+        checkFlightGrazing();
+        checkFlightSource();
+        checkFlightMapResize();
+        checkFlightMapCoverage();
+        checkFlightMapReturn();
+        checkDistantSelection();
+        clearHiddenSelection();
         for (const double sign : {1., -1.}) {
-            derivean::application::test::checkBoundary(sign, 1.875, true, true, 2.03125);
-            derivean::application::test::checkBoundary(sign, 1., false, true);
-            derivean::application::test::checkBoundary(sign, 1.875, false, true);
-            derivean::application::test::checkBoundary(sign, 1.875, true, true);
-            derivean::application::test::checkBoundary(sign, 0, false, false);
-            derivean::application::test::checkBoundary(sign, 0, true, false);
+            checkBoundary(sign, 1.875, true, true, 2.03125);
+            checkBoundary(sign, 1., false, true);
+            checkBoundary(sign, 1.875, false, true);
+            checkBoundary(sign, 1.875, true, true);
+            checkBoundary(sign, 0, false, false);
+            checkBoundary(sign, 0, true, false);
         }
-        derivean::application::test::checkUnambiguousDetail(false);
-        derivean::application::test::checkUnambiguousDetail(true);
+        checkUnambiguousDetail(false);
+        checkUnambiguousDetail(true);
         std::puts("Flight selection passed");
         return 0;
     } catch (const std::exception& failure) {
