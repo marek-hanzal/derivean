@@ -3,6 +3,7 @@
 #include "planet/service/PlanetControl.hpp"
 #include "voxel-view/fn/FlightSafety.hpp"
 #include "voxel-view/fn/VoxelView.hpp"
+#include <numbers>
 
 namespace derivean::application {
 bool PlanetControl::flightActive() const {
@@ -39,7 +40,8 @@ PlanetControl::Result PlanetControl::enterFlight(FlightAim aim) {
         // Keep the V4 player's slight downward gaze without moving the eye toward the surface.
         initial->pitchRadians = -0.035;
     }
-    const auto start = engine::voxelView::moveFlight(*initial, *status.snapshot, {}, nullptr);
+    const double turn = aim == FlightAim::horizon && playPending_ ? std::numbers::pi / 3 : 0;
+    const auto start = engine::voxelView::moveFlight(*initial, *status.snapshot, {.turnRightRadians = turn}, nullptr);
     if (!start || start->status != engine::voxelCollision::CollisionStatus::clear) {
         return std::unexpected(start ? "Cannot confirm clearance at the flight origin." : start.error());
     }
@@ -47,7 +49,7 @@ PlanetControl::Result PlanetControl::enterFlight(FlightAim aim) {
         return entered;
     }
     map_ = {};
-    flight_ = *initial;
+    flight_ = start->flight;
     flightInspectorVisible_ = aim != FlightAim::horizon && inspectorVisible_;
     clearedFlightRevision_ = status.snapshot->sample->matter->fields->revision;
     flightError_.clear();
