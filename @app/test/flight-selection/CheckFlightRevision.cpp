@@ -4,6 +4,7 @@
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include <cmath>
 #include <future>
+#include <stdexcept>
 
 namespace derivean::application::test {
 namespace {
@@ -23,6 +24,10 @@ PlanetControl::Frame approach(PlanetControl& planet, std::uint64_t seed) {
     flightMap::submit(planet);
     require(planet.publish(flightMap::prepareArrival(planet)).has_value(), "Missing initial flight");
     planet.moveFlight({.outward = -1, .elapsedSeconds = 1}).value();
+    flightMap::until("Initial eye did not settle", [&] {
+        planet.pumpLocalTerrain();
+        return planet.localTerrain()->phase == LocalTerrainPhase::ready;
+    });
     const auto before = flightMap::submit(planet);
     const auto& camera = *before->localTerrain->flight;
     const auto first =
@@ -35,10 +40,13 @@ PlanetControl::Frame approach(PlanetControl& planet, std::uint64_t seed) {
 
 void checkRetreatingSurface() {
     std::future<void> ready;
+    bool firstBuild = true;
     PlanetControl planet(render::prepareFlightTerrain, [&](const auto& source, const auto* previous,
                                                            std::stop_token stop) {
-        if (source.revision.time.step == 5) {
+        if (source.revision.time.step == 5 && firstBuild) {
+            firstBuild = false;
             require(ready.wait_for(std::chrono::seconds(10)) == std::future_status::ready, "Retreat release timed out");
+            throw std::runtime_error("Retreat coverage failed");
         }
         return engine::terrainDetail::buildCoverage(source, previous, stop);
     });
@@ -55,12 +63,24 @@ void checkRetreatingSurface() {
     // Fly 0.75 m toward the new surface, 0.25 m through the old one.
     planet.moveFlight({.outward = -1, .elapsedSeconds = 0.75}).value();
     const auto held = flightMap::submit(planet);
-    require(planet.flightActive() && held->status.snapshot == before->status.snapshot &&
-                held->localTerrain->flight->eyeMeters == camera.eyeMeters,
-            "New eye entered the old displayed matter");
+    const auto& waiting = *held->localTerrain;
+    require(planet.flightActive() && before->localTerrain->requestedRevision == 1 &&
+                before->localTerrain->phase == LocalTerrainPhase::ready && waiting.requestedRevision == 6 &&
+                waiting.phase == LocalTerrainPhase::pending && held->status.snapshot == current &&
+                !waiting.flightTerrain && !waiting.terrain && planet.prepare().value() == held,
+            "Old coverage was reported ready or displayed around the new eye");
     release.set_value();
+    flightMap::until("The stale image hid the coverage failure", [&] {
+        return flightMap::submit(planet)->localTerrain->phase == LocalTerrainPhase::failed;
+    });
+    const auto failed = planet.localTerrain();
+    require(failed->requestedRevision == 6 && failed->error == "Retreat coverage failed" && !failed->flightTerrain &&
+                failed->flight == waiting.flight && !planet.needsRedraw(),
+            "Coverage failure changed the approved eye or lost its current error");
+    planet.resizeViewport(1600, 900, 1);
     flightMap::until("The receded surface never appeared", [&] {
-        return flightMap::submit(planet)->status.snapshot == current;
+        const auto frame = flightMap::submit(planet);
+        return frame->status.snapshot == current && frame->localTerrain->phase == LocalTerrainPhase::ready;
     });
     const auto displacement =
         world::subtractVectors(planet.presented()->localTerrain->flight->eyeMeters, camera.eyeMeters);
