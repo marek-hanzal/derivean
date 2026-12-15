@@ -1,4 +1,5 @@
 #include "flight-coverage/fn/ProjectCoverage.hpp"
+#include "material-geometry/fn/BoxBounds.hpp"
 #include "terrain-surface/fn/SurfacePage.hpp"
 #include "voxel-grid/fn/VoxelGrid.hpp"
 #include "voxel-render/fn/FlightPass.hpp"
@@ -9,20 +10,91 @@ namespace {
 constexpr auto edge = FlightCoverageBudget::tileEdgePixels;
 constexpr auto voxel = engine::voxelGrid::VoxelEdgeMeters;
 
-bool chargeBound(CoverageGrid& grid) {
-    if (grid.plan.nativeBounds == grid.budget.maximumNativeBounds) {
+using Viewport = engine::camera::FlightViewport;
+
+bool chargeBounds(CoverageGrid& grid, std::size_t count) {
+    if (count > grid.budget.maximumNativeBounds - grid.plan.nativeBounds) {
         grid.plan.incompleteScan = true;
         grid.plan.budgetExceeded = true;
         return false;
     }
-    ++grid.plan.nativeBounds;
+    grid.plan.nativeBounds += count;
     return true;
+}
+
+void maskUnresolved(CoverageGrid& grid, Viewport bounds) {
+    grid.plan.budgetExceeded = true;
+    excludeBounds(grid, bounds);
+}
+
+// Only the atlas crop can overwrite native shading. A departed tile has no
+// crop and is replayed in full. Charge every map entry examined, including gaps.
+bool visitNative(CoverageGrid& grid, Viewport bounds, bool probe) {
+    const auto left = bounds.leftPixels / edge;
+    const auto right = (bounds.leftPixels + bounds.widthPixels - 1) / edge;
+    const auto first = bounds.topPixels / edge * grid.columns + left;
+    const auto last = (bounds.topPixels + bounds.heightPixels - 1) / edge * grid.columns + right;
+    auto candidate = grid.tiles.lower_bound(first);
+    while (candidate != grid.tiles.end() && candidate->first <= last) {
+        if (grid.plan.tileVisits == grid.visitLimit) {
+            maskUnresolved(grid, bounds);
+            return false;
+        }
+        ++grid.plan.tileVisits;
+        const auto column = candidate->first % grid.columns;
+        if (column < left || column > right) {
+            const auto row = candidate->first / grid.columns + (column > right);
+            candidate = grid.tiles.lower_bound(row * grid.columns + left);
+            continue;
+        }
+        const auto& crop = candidate->second.footprint;
+        if (crop.widthPixels && (crop.leftPixels >= bounds.leftPixels + bounds.widthPixels ||
+                                 crop.topPixels >= bounds.topPixels + bounds.heightPixels ||
+                                 bounds.leftPixels >= crop.leftPixels + crop.widthPixels ||
+                                 bounds.topPixels >= crop.topPixels + crop.heightPixels)) {
+            ++candidate;
+            continue;
+        }
+        if (probe) {
+            return true;
+        }
+        grid.plan.nativeExcludedTiles.push_back(candidate->first);
+        candidate = grid.tiles.erase(candidate);
+    }
+    return false;
 }
 
 void excludeBox(CoverageGrid& grid, const FlightPassCamera& camera, world::SpaceBox relative) {
     if (const auto bounds = projectBox(grid.plan.view.viewport, camera, relative)) {
-        excludeBounds(grid, *bounds);
+        visitNative(grid, *bounds, false);
     }
+}
+
+// Match FlightPage.vert and VoxelCorner. The prepared buffers have already
+// dropped cells owned by the local collision window, in either stride.
+world::SpaceBox pageFace(const VoxelTerrain& page, std::size_t index) {
+    VoxelFaceInstance face;
+    if (page.pageFaces.empty()) {
+        face = page.faces[index];
+    } else {
+        const auto word = page.pageFaces[index];
+        const auto coordinate = [word](unsigned shift) {
+            return static_cast<float>((word >> shift) & 63U) * static_cast<float>(voxel);
+        };
+        face = {{coordinate(0), coordinate(6), coordinate(12)}, word >> 18U};
+    }
+    const auto [left, near, bottom] = face.lowerCornerMeters;
+    world::SpaceBox box{{left, near, bottom}, {left + voxel, near + voxel, bottom + voxel}};
+    const auto ordinal = face.faceAndMaterial & 7U;
+    if (ordinal < 6) {
+        const auto axis = world::coordinateAxes[ordinal / 2];
+        if (ordinal & 1U) {
+            box.lowerMeters.*axis = box.upperMeters.*axis;
+        } else {
+            box.upperMeters.*axis = box.lowerMeters.*axis;
+        }
+    }
+    return box;
 }
 } // namespace
 
@@ -44,7 +116,7 @@ void excludeBounds(CoverageGrid& grid, engine::camera::FlightViewport bounds) {
     ++grid.excluded[bottom + right];
 }
 
-void applyExclusions(CoverageGrid& grid, bool native) {
+void applyBudgetExclusions(CoverageGrid& grid) {
     if (grid.excluded.empty()) {
         return;
     }
@@ -61,8 +133,7 @@ void applyExclusions(CoverageGrid& grid, bool native) {
                 continue;
             }
             if (grid.excluded[index] > 0) {
-                auto& excluded = native ? grid.plan.nativeExcludedTiles : grid.plan.budgetExcludedTiles;
-                excluded.push_back(candidate->first);
+                grid.plan.budgetExcludedTiles.push_back(candidate->first);
                 candidate = grid.tiles.erase(candidate);
             } else {
                 ++candidate;
@@ -74,6 +145,11 @@ void applyExclusions(CoverageGrid& grid, bool native) {
 
 std::expected<void, std::string> excludeNative(CoverageGrid& grid, const FlightTerrain& terrain) {
     const auto& view = grid.plan.view;
+    // Reserve all page broad bounds before a single page can spend the
+    // remaining projections. Exhaustion on its faces masks only that page.
+    if (!chargeBounds(grid, terrain.pages.size())) {
+        return {};
+    }
     if (terrain.native && faceCount(*terrain.native)) {
         const auto& local = *terrain.native;
         const auto camera = flightPassCamera(view, engine::voxelGrid::voxelCornerMeters(local.origin));
@@ -87,7 +163,7 @@ std::expected<void, std::string> excludeNative(CoverageGrid& grid, const FlightT
             if (index && corner == local.faces[index - 1].lowerCornerMeters) {
                 continue;
             }
-            if (!chargeBound(grid)) {
+            if (!chargeBounds(grid, 1)) {
                 return {};
             }
             const auto [left, near, bottom] = corner;
@@ -104,14 +180,23 @@ std::expected<void, std::string> excludeNative(CoverageGrid& grid, const FlightT
         if (!faceCount(*page.appearance)) {
             continue;
         }
-        if (!chargeBound(grid)) {
-            return {};
-        }
         const auto camera = flightPassCamera(view, engine::voxelGrid::voxelCornerMeters(page.appearance->origin));
         if (!camera) {
             return std::unexpected("Invalid flight coverage page anchor");
         }
-        excludeBox(grid, *camera, {{}, {side, side, side}});
+        const auto bounds = projectBox(view.viewport, *camera, {{}, {side, side, side}});
+        if (!bounds || !visitNative(grid, *bounds, true)) {
+            continue;
+        }
+        const auto count = faceCount(*page.appearance);
+        if (count > grid.budget.maximumNativeBounds - grid.plan.nativeBounds) {
+            maskUnresolved(grid, *bounds);
+            continue;
+        }
+        for (std::size_t index = 0; index < count && !grid.tiles.empty(); ++index) {
+            ++grid.plan.nativeBounds;
+            excludeBox(grid, *camera, pageFace(*page.appearance, index));
+        }
     }
     return {};
 }

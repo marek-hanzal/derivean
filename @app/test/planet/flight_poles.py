@@ -2,10 +2,10 @@
 
 import math
 
-from flight_window import capture
+from flight_window import capture, check_screen
 
 
-def check_poles(game, state, render, ready, check_screen):
+def check_poles(game, state, render, ready):
     game.call("game_set_view", section=False)
     for sign, pole in ((1, "north"), (-1, "south")):
         screen = [0.5, 0.5]
@@ -36,8 +36,9 @@ def check_poles(game, state, render, ready, check_screen):
             game.call("game_set_local_view", lookRadians=[0, -math.pi / 2])
             down = ready(game, state)
             assert down["eyeMeters"] == view["eyeMeters"], (view, down)
-            probe = check_screen(game, down)
-            assert probe["matter"]["status"] == probe["selection"]["status"] == "hit", probe
+            probe, pixel = check_screen(game, down)
+            assert probe["matter"]["status"] == probe["collision"]["status"] == "hit", probe
+            assert pixel["matter"]["status"] == pixel["selection"]["status"] == "hit", pixel
             if index == 1:
                 assert math.dist(probe["matter"]["positionMeters"], site["positionMeters"]) < 1e-8, probe
             if render:
@@ -45,7 +46,7 @@ def check_poles(game, state, render, ready, check_screen):
             game.record(pole=pole, index=index, eyeMeters=view["eyeMeters"], originMeters=view["originMeters"],
                         positionErrorMeters=position_error, directionError=direction_error,
                         clearanceMeters=probe["matter"]["distanceMeters"] + down["nearMeters"],
-                        selected=probe["selection"])
+                        pixel=pixel["screen"], selected=pixel["selection"])
             game.call("game_set_local_view", lookRadians=[0, math.pi / 2])
         assert len(origins) >= 2, (pole, origins)
         game.call("game_set_local_view", flight=False)
