@@ -12,12 +12,14 @@ namespace derivean::simulation::test::motionReference {
 namespace {
 using Timer = std::chrono::steady_clock;
 
-SphereSample endpoint(const world::MaterialFields& initial, motion::MotionResult result, unsigned revision,
+SphereSample endpoint(const world::MaterialFields& initial, motion::MotionResult result, std::size_t revision,
                       double durationSeconds, double elapsedSeconds, double maximumSubstepSeconds) {
     const auto& report = result.report;
     if (!result.matter || !result.matter->fields || result.matter->fields->revision != revision ||
         !(report.longestSubstepSeconds <= maximumSubstepSeconds) ||
-        (durationSeconds > 0 && (report.substeps == 0 || !(report.shortestSubstepSeconds > 0)))) {
+        (durationSeconds > 0 &&
+         (report.substeps == 0 ||
+          !(report.shortestSubstepSeconds > 0 && report.shortestSubstepSeconds <= report.longestSubstepSeconds)))) {
         throw std::runtime_error("Missing sphere endpoint or invalid physical subdivision");
     }
     compare("covered duration", report.elapsedSeconds, durationSeconds, 1e-12, "s");
@@ -25,7 +27,7 @@ SphereSample endpoint(const world::MaterialFields& initial, motion::MotionResult
     return {std::move(result), std::move(reading)};
 }
 
-SphereSample advance(const world::MaterialFields& initial, const world::MatterView& current, unsigned interval,
+SphereSample advance(const world::MaterialFields& initial, const world::MatterView& current, std::size_t interval,
                      double maximumSubstepSeconds) {
     const double seconds = interval == 0 ? 0 : intervalSeconds;
     auto result = motion::advanceMotion(current, interval, seconds, recoverReferenceGas, {}, {maximumSubstepSeconds});
@@ -85,7 +87,6 @@ void verifyBalances(const SphereTrajectory& trajectory, world::Vector3Double vel
                 peakMomentum, peakMoment, peakCenter, peakResidual, peakFraction,
                 energyResidualJoules(start, *previous), sumExchangeJoules);
 }
-} // namespace
 
 double longestSubstepSeconds(const SphereTrajectory& trajectory) {
     double longest = 0;
@@ -95,28 +96,36 @@ double longestSubstepSeconds(const SphereTrajectory& trajectory) {
     return longest;
 }
 
-SphereTrajectory followSphere(const SphereInventory& inventory, double maximumSubstepSeconds, unsigned intervals) {
+} // namespace
+
+SphereTrajectory followSphere(const SphereInventory& inventory, std::span<const double> limitsSeconds) {
+    if (limitsSeconds.empty()) {
+        throw std::invalid_argument("No observation intervals for sphere motion");
+    }
+    const auto intervals = limitsSeconds.size();
     const auto start = Timer::now();
     const auto initial = initialSphere(inventory);
     const auto velocity = inventory.velocityMetersPerSecond;
     std::printf("sphere b=%g angular=%u radial=%u count=%zu boost=(%g,%g,%g) m/s limit=%g s\n",
                 inventory.pressureMultiplier, inventory.angularLevel, inventory.radialLayers,
                 initial->fields->extents.size(), velocity.coordinateX, velocity.coordinateY, velocity.coordinateZ,
-                maximumSubstepSeconds);
+                std::ranges::max(limitsSeconds));
     std::fflush(stdout);
     SphereTrajectory trajectory;
     trajectory.reserve(intervals + 1);
     auto current = initial;
     std::size_t accepted = 0, rejected = 0;
-    for (unsigned interval = 0; interval <= intervals; ++interval) {
-        const auto& sample =
-            trajectory.emplace_back(advance(*initial->fields, current, interval, maximumSubstepSeconds));
+    for (std::size_t interval = 0; interval <= intervals; ++interval) {
+        const double limitSeconds = interval == 0 ? intervalSeconds : limitsSeconds[interval - 1];
+        const auto& sample = trajectory.emplace_back(advance(*initial->fields, current, interval, limitSeconds));
         current = sample.state.matter;
-        accepted += sample.state.report.substeps;
-        rejected += sample.state.report.rejectedSubsteps;
-        std::printf("t=%g s R=%.12g m dR/dt=%.10g m/s substeps=%zu rejected=%zu\n", sample.reading.seconds,
-                    sample.reading.radiusMeters, sample.reading.speedMetersPerSecond, sample.state.report.substeps,
-                    sample.state.report.rejectedSubsteps);
+        const auto& report = sample.state.report;
+        accepted += report.substeps;
+        rejected += report.rejectedSubsteps;
+        std::printf(
+            "t=%g s R=%.12g m dR/dt=%.10g m/s substeps=%zu rejected=%zu shortest=%.17g s longest=%.17g s cap=%.17g s\n",
+            sample.reading.seconds, sample.reading.radiusMeters, sample.reading.speedMetersPerSecond, report.substeps,
+            report.rejectedSubsteps, report.shortestSubstepSeconds, report.longestSubstepSeconds, limitSeconds);
         std::fflush(stdout);
     }
     std::printf("span %g s longest %.8g s accepted %zu rejected %zu wall %.6g s\n", intervals * intervalSeconds,

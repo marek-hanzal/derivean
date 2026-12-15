@@ -1,6 +1,7 @@
 #pragma once
 #include "motion-reference/SphereInventory.hpp"
 #include "motion-reference/SphereReading.hpp"
+#include <span>
 
 namespace derivean::simulation::test::motionReference {
 inline constexpr double intervalSeconds = 150;
@@ -11,8 +12,7 @@ struct SphereSample {
 };
 
 using SphereTrajectory = std::vector<SphereSample>;
-SphereTrajectory followSphere(const SphereInventory& inventory, double maximumSubstepSeconds, unsigned intervals);
-double longestSubstepSeconds(const SphereTrajectory& trajectory);
+SphereTrajectory followSphere(const SphereInventory& inventory, std::span<const double> limitsSeconds);
 void checkSphereProfiles(const SphereTrajectory& trajectory, const SphereInventory& inventory);
 void checkSphere(const SphereTrajectory& trajectory, const SphereInventory& inventory);
 void compareSphereMeshes(double multiplier);
