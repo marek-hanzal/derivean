@@ -1,21 +1,9 @@
-// 259 lines keep the publication sequences together with their shared snapshot fixture and worker barriers.
 #include "terrain-stream/CheckTerrainStream.hpp"
-#include "camera/fn/FlightProjection.hpp"
-#include "planet-run/RunExpectations.hpp"
-#include "planet-run/fn/DescribeRevision.hpp"
-#include "planet-run/schema/Snapshot.hpp"
-#include "terrain-stream/CheckDistantSequence.hpp"
-#include "terrain-stream/CheckFlightContinuation.hpp"
-#include "terrain-stream/CheckSurfaceStream.hpp"
+#include "terrain-stream/StreamControls.hpp"
 #include "terrain-stream/constant/CoverageBudget.hpp"
-#include "terrain-stream/service/TerrainStream.hpp"
 #include "voxel-collision/service/CollisionSnapshot.hpp"
-#include "voxel-control/IronMatter.hpp"
-#include "voxel-stream/fn/Source.hpp"
 #include <atomic>
 #include <future>
-#include <numeric>
-#include <thread>
 
 namespace derivean::engine::test {
 namespace {
@@ -29,69 +17,36 @@ using voxelStream::Source;
 
 Snapshot sample(std::uint64_t revision, std::uint64_t identity = 517) {
     auto points = voxelControl::slope();
-    voxelControl::assignIron(points, 1000);
+    // Place either slope inside the same four-metre tile, clear of the neighbour halo.
     for (auto& point : points) {
         for (auto& corner : point.extent.cornersMeters) {
-            corner.coordinateX += revision % 2 == 0 ? 2 : 0;
+            corner = world::addVectors(corner, {revision % 2 == 0 ? 2.5 : 0.5, 0.5, 0.5});
         }
     }
-    const auto matter = checked(world::makeMatterView(points, revision, {{{-8, -8, -8}, {8, 8, 8}}, 1, 1000}));
-    const auto material = voxelControl::ironColumn(matter);
-    using Sample = seededPlanet::Store::Sample;
-    const auto committed = std::make_shared<const Sample>(
-        Sample{matter, simulation::time::deepTimeBoundary(revision - 1, 16).value(), {}});
-    return std::make_shared<const planetRun::Snapshot>(
-        identity, committed, planetRun::MaterialColumn::States(material->begin(), material->end()),
-        simulation::gravity::GravityMechanics{}, std::vector<std::size_t>(points.size()), world::SurfaceReference{});
+    return streamSnapshot(terrainChecks::makeSource(std::move(points), revision, 1000), identity);
 }
 
 camera::FlightView project(const Snapshot& snapshot, double horizontal = 0) {
-    return checked(camera::projectFlight({{horizontal, -1, 1}, {1, 0, 0}, {0, 0, 1}},
+    return checked(camera::projectFlight({{2 + horizontal, -2, 0.75}, {1, 0, 0}, {0, 0, 1}},
                                          planetRun::describeRevision(*snapshot), {0, 0, 1440, 900}));
-}
-
-terrainStream::TerrainStatus settled(TerrainStream& stream) {
-    const auto limit = std::chrono::steady_clock::now() + 10s;
-    for (;;) {
-        auto result = stream.read();
-        if (!result.pending && (!result.error.empty() ||
-                                (result.frame && (result.frame->nativeRegions.empty() || result.frame->nativeFrame)))) {
-            return result;
-        }
-        require(std::chrono::steady_clock::now() < limit, "flight publication timeout");
-        std::this_thread::sleep_for(1ms);
-    }
-}
-
-// Fix only the selected area. Exercise the production exterior, S09b native grid and Jolt on the same commits.
-terrainDetail::Selection nearWindow(const Coverage& coverage, const camera::FlightView&,
-                                    std::span<const voxelStream::RegionCoordinate>) {
-    std::vector<std::size_t> visible(coverage.regions.size());
-    std::iota(visible.begin(), visible.end(), 0);
-    return {std::move(visible), {{0, 0, 0}, {1, 0, 0}}, 900, {{0, 0, 0}}};
 }
 
 void checkStanding() {
     std::atomic<unsigned> builds = 0;
-    TerrainStream stream(
-        [&](const Source& source, const Coverage* previous, std::stop_token) {
-            ++builds;
-            require(!previous || previous->source.revision.revision + 1 == source.revision.revision,
-                    "worker lost the preceding complete coverage");
-            return terrainDetail::buildCoverage(source, previous);
-        },
-        nearWindow);
+    TerrainStream stream([&](const Source& source, const Coverage* previous, std::stop_token) {
+        ++builds;
+        require(!previous || previous->source.revision.revision + 1 == source.revision.revision,
+                "worker lost the preceding complete coverage");
+        return terrainDetail::buildCoverage(source, previous);
+    });
     for (std::uint64_t revision = 1; revision <= 5; ++revision) {
         const auto snapshot = sample(revision);
         const auto view = project(snapshot);
-        accept(stream.request(snapshot, view));
-        const auto status = settled(stream);
-        const auto& frame = status.frame;
-        require(status.error.empty() && frame && frame->snapshot == snapshot && frame->view == view &&
-                    frame->coverage->source == *voxelStream::sourceFrom(snapshot) && frame->nativeFrame &&
-                    frame->nativeFrame->source == frame->coverage->source && frame->nativeFrame->collision,
+        const auto frame = receive(stream, snapshot, view);
+        require(frame->nativeFrame && frame->nativeFrame->source == frame->coverage->source &&
+                    frame->nativeFrame->collision,
                 "stationary eye mixed terrain, time, source or collision");
-        const double left = revision % 2 == 0 ? 2 : 0;
+        const double left = revision % 2 == 0 ? 2.5 : 0.5;
         require(frame->visibleRegions.size() == 1 && frame->coverage->regions.size() == 1 &&
                     frame->coverage->regions.front()->bounds.lowerMeters.coordinateX == left &&
                     frame->coverage->regions.front()->bounds.upperMeters.coordinateX == left + 1,
@@ -104,8 +59,8 @@ void checkStanding() {
                                                    cell.offsetX < (left + 1) * voxelGrid::VoxelsPerMeter;
                                         }),
                 "native display faces survived at the wrong end of a move");
-        for (const double location : {0.75, 2.75}) {
-            const auto ray = frame->nativeFrame->collision->castRay({location, 0.5, 1.5}, {location, 0.5, 0.1});
+        for (const double location : {1.25, 3.25}) {
+            const auto ray = frame->nativeFrame->collision->castRay({location, 1, 1.875}, {location, 1, 0.625});
             const bool occupied = (location < 2) == (revision % 2 == 1);
             require(ray.status ==
                         (occupied ? voxelCollision::CollisionStatus::hit : voxelCollision::CollisionStatus::clear),
@@ -113,14 +68,9 @@ void checkStanding() {
         }
         accept(stream.request(snapshot, view));
         require(stream.read().frame == frame && !stream.read().pending, "paused observation scheduled new work");
-        const auto movedView = project(snapshot, 0.125);
-        accept(stream.request(snapshot, movedView));
-        const auto moved = settled(stream);
-        require(moved.error.empty() && moved.frame && moved.frame->snapshot == snapshot &&
-                    moved.frame->view == movedView && moved.frame->surface,
-                "camera-only movement failed to publish the requested view");
-        require(moved.frame->coverage == frame->coverage && moved.frame->nativeFrame == frame->nativeFrame &&
-                    moved.frame->surface->tiles == frame->surface->tiles && builds.load() == revision,
+        const auto moved = receive(stream, snapshot, project(snapshot, 0.125));
+        require(moved->surface && moved->coverage == frame->coverage && moved->nativeFrame == frame->nativeFrame &&
+                    moved->surface->tiles == frame->surface->tiles && builds.load() == revision,
                 "camera-only movement rebuilt an unchanged terrain window");
     }
 }
@@ -130,17 +80,15 @@ void checkReplacement() {
     std::promise<void> release;
     auto ready = release.get_future();
     std::atomic<bool> cancelled = false;
-    TerrainStream stream(
-        [&](const Source& source, const Coverage* previous, std::stop_token stop) {
-            if (source.revision.runIdentity == 517 && source.revision.revision == 2) {
-                blocked.set_value();
-                ready.wait_for(10s);
-                cancelled.store(stop.stop_requested());
-            }
-            require(source.revision.runIdentity == 517 || !previous, "new run inherited previous coverage");
-            return terrainDetail::buildCoverage(source, previous);
-        },
-        nearWindow);
+    TerrainStream stream([&](const Source& source, const Coverage* previous, std::stop_token stop) {
+        if (source.revision.runIdentity == 517 && source.revision.revision == 2) {
+            blocked.set_value();
+            ready.wait_for(10s);
+            cancelled.store(stop.stop_requested());
+        }
+        require(source.revision.runIdentity == 517 || !previous, "new run inherited previous coverage");
+        return terrainDetail::buildCoverage(source, previous);
+    });
     const auto first = sample(1);
     const auto second = sample(2);
     const auto restored = sample(1, 518);
@@ -170,18 +118,16 @@ void checkContinuous() {
     std::promise<void> release;
     auto ready = release.get_future();
     std::atomic<unsigned> builds = 0;
-    TerrainStream stream(
-        [&](const Source& source, const Coverage* previous, std::stop_token) {
-            ++builds;
-            if (!previous) {
-                blocked.set_value();
-                ready.wait_for(10s);
-            } else {
-                require(previous->source.revision.revision == 1, "continuous input starved the admitted frame");
-            }
-            return terrainDetail::buildCoverage(source, previous);
-        },
-        nearWindow);
+    TerrainStream stream([&](const Source& source, const Coverage* previous, std::stop_token) {
+        ++builds;
+        if (!previous) {
+            blocked.set_value();
+            ready.wait_for(10s);
+        } else {
+            require(previous->source.revision.revision == 1, "continuous input starved the admitted frame");
+        }
+        return terrainDetail::buildCoverage(source, previous);
+    });
     const auto first = sample(1);
     accept(stream.request(first, project(first)));
     require(blocked.get_future().wait_for(10s) == std::future_status::ready, "worker did not begin initial frame");
@@ -222,17 +168,15 @@ void checkDeparture() {
 }
 
 void checkRejection() {
-    TerrainStream stream(
-        [](const Source& source, const Coverage* previous, std::stop_token) {
-            Coverage result = checked(terrainDetail::buildCoverage(source, previous));
-            if (source.revision.revision == 2) {
-                result.storageBytes = terrainStream::maximumCoverageBytes + 1;
-            } else if (source.revision.revision == 3) {
-                result.source = previous->source;
-            }
-            return result;
-        },
-        nearWindow);
+    TerrainStream stream([](const Source& source, const Coverage* previous, std::stop_token) {
+        Coverage result = checked(terrainDetail::buildCoverage(source, previous));
+        if (source.revision.revision == 2) {
+            result.storageBytes = terrainStream::maximumCoverageBytes + 1;
+        } else if (source.revision.revision == 3) {
+            result.source = previous->source;
+        }
+        return result;
+    });
     const auto first = sample(1);
     accept(stream.request(first, project(first)));
     const auto initial = settled(stream);

@@ -1,4 +1,4 @@
-#include "terrain-stream/CheckSurfaceStream.hpp"
+#include "terrain-stream/StreamControls.hpp"
 #include "terrain-stream/SurfaceTransferCoverage.hpp"
 #include "terrain-stream/constant/SurfaceBudget.hpp"
 #include "terrain-stream/fn/SurfaceReuse.hpp"

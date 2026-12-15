@@ -6,7 +6,7 @@
 #include "surface-height/fn/SurfaceHeight.hpp"
 #include "terrain-detail/TerrainControls.hpp"
 #include "terrain-stream/CheckFlightLight.hpp"
-#include "terrain-stream/WaitUntil.hpp"
+#include "terrain-stream/StreamControls.hpp"
 #include <atomic>
 #include <chrono>
 #include <format>
@@ -24,14 +24,10 @@ LocalTerrainControl::Snapshot controlSnapshot(std::uint64_t revision) {
     engine::test::terrainChecks::addBox(points, {-1, 1, 6370999}, {1, 2, 6371002});
     engine::test::terrainChecks::addBox(points, {-1, 512, 6370999}, {1, 514, 6371002});
     const auto source = engine::test::terrainChecks::makeSource(std::move(points), revision);
-    using Sample = engine::seededPlanet::Store::Sample;
-    auto sample = std::make_shared<const Sample>(Sample{source.matter, source.revision.time, {}});
     auto gravity = checked(simulation::gravity::assembleGravityField(source.matter->fields)
                                .and_then(simulation::gravity::gravityMechanics));
-    return std::make_shared<const engine::planetRun::Snapshot>(
-        516, sample, engine::planetRun::MaterialColumn::States(source.material->begin(), source.material->end()),
-        std::move(gravity), std::vector<std::size_t>(source.material->size()),
-        checked(world::measureSurfaceReference(source.matter)));
+    return engine::test::streamSnapshot(source, 516, std::move(gravity),
+                                        checked(world::measureSurfaceReference(source.matter)));
 }
 
 enum class StepChange { paused, departure, returnToOrigin };

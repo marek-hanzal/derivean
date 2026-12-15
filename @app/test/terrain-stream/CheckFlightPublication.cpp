@@ -7,7 +7,7 @@
 #include "terrain-stream/CheckFlightLight.hpp"
 #include "terrain-stream/CheckFlightRecovery.hpp"
 #include "terrain-stream/CheckFlightReturn.hpp"
-#include "terrain-stream/WaitUntil.hpp"
+#include "terrain-stream/StreamControls.hpp"
 #include "voxel-control/IronMatter.hpp"
 #include "voxel-render/fn/VoxelFaceStorage.hpp"
 #include "voxel-render/schema/FlightTerrain.hpp"
@@ -28,13 +28,7 @@ LocalTerrainControl::Snapshot sample(std::uint64_t revision = 1, double temperat
         engine::test::terrainChecks::addBox(points, {512, 0, 0}, {520, 8, 8});
     }
     const auto source = engine::test::terrainChecks::makeSource(std::move(points), revision, temperatureKelvin);
-    using Sample = engine::seededPlanet::Store::Sample;
-    auto committed = std::make_shared<const Sample>(Sample{source.matter, source.revision.time, {}});
-    return std::make_shared<const engine::planetRun::Snapshot>(
-        runIdentity, std::move(committed),
-        engine::planetRun::MaterialColumn::States(source.material->begin(), source.material->end()),
-        simulation::gravity::GravityMechanics{}, std::vector<std::size_t>(source.material->size()),
-        world::SurfaceReference{});
+    return engine::test::streamSnapshot(source, runIdentity);
 }
 
 LocalTerrainControl::Frame settle(LocalTerrainControl& terrain, const LocalTerrainControl::Snapshot& snapshot,
