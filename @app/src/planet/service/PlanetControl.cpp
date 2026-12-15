@@ -1,4 +1,6 @@
 #include "planet/service/PlanetControl.hpp"
+#include "camera/fn/FlightProjection.hpp"
+#include "planet-run/fn/DescribeRevision.hpp"
 #include "voxel-view/fn/VoxelView.hpp"
 
 namespace derivean::application {
@@ -88,6 +90,7 @@ engine::planetRun::Status PlanetControl::read() const {
 
 void PlanetControl::resetView(std::uint64_t runIdentity) {
     viewRunIdentity_ = runIdentity;
+    flight_.reset();
     localTerrain_.reset();
     if (mapActive()) {
         inspectorVisible_ = map_.inactiveInspectorVisible;
@@ -160,6 +163,17 @@ PlanetControl::Result PlanetControl::pickPixel(double horizontal, double vertica
     const auto row = vertical - viewport.y;
     if (frame->localTerrain) {
         const auto& local = frame->localTerrain;
+        if (local->flight) {
+            const auto& flight = *local->flight;
+            if (!frame->status.snapshot ||
+                flight.revision != engine::planetRun::describeRevision(*frame->status.snapshot) ||
+                !(column >= 0 && column < flight.viewport.widthPixels && row >= 0 &&
+                  row < flight.viewport.heightPixels)) {
+                return std::unexpected("The pixel is outside the displayed flight view.");
+            }
+            return pickLocalTerrainRay(local, engine::camera::pixelRay(flight, static_cast<std::uint32_t>(column),
+                                                                       static_cast<std::uint32_t>(row)));
+        }
         if (!local->projection) {
             return std::unexpected("Local terrain is unavailable.");
         }

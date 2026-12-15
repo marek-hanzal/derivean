@@ -1,15 +1,16 @@
-#include "voxel-render/service/VoxelTerrainResources.hpp"
+#include "voxel-render/service/VoxelBuffers.hpp"
 
 #include "device/fn/UploadDeviceResources.hpp"
 #include "voxel-render/constant/VoxelTextureLayout.hpp"
+#include "voxel-render/fn/VoxelFaceStorage.hpp"
 #include "voxel-render/schema/VoxelTerrain.hpp"
 
 namespace derivean::render {
-VoxelTerrainResources::~VoxelTerrainResources() {
+VoxelBuffers::~VoxelBuffers() {
     clear();
 }
 
-void VoxelTerrainResources::clear() noexcept {
+void VoxelBuffers::clear() noexcept {
     if (owner) {
         if (faceBuffer) {
             SDL_ReleaseGPUBuffer(owner, faceBuffer);
@@ -28,23 +29,23 @@ void VoxelTerrainResources::clear() noexcept {
     cached.reset();
 }
 
-bool VoxelTerrainResources::update(SDL_GPUDevice* device, const std::shared_ptr<const VoxelTerrain>& terrain) {
-    if (device == owner && terrain && cached.lock() == terrain) {
+bool VoxelBuffers::update(SDL_GPUDevice* device, const std::shared_ptr<const VoxelTerrain>& terrain) {
+    if (retains(device, terrain)) {
         return true;
     }
     clear();
-    if (!terrain || terrain->faces.empty()) {
+    if (!terrain || !faceCount(*terrain)) {
         return true;
     }
-    if (!device || !terrain->materialTextureHeight || terrain->materialTextureHeight > VoxelTextureMaximumHeight) {
+    if (!device || !completeVoxelStorage(*terrain)) {
         return SDL_SetError("Native voxel terrain requires a GPU device and a complete material atlas");
     }
 
     owner = device;
-    faceBuffer = device::uploadVertexBuffer(device, std::as_bytes(std::span(terrain->faces)));
+    faceBuffer = device::uploadVertexBuffer(device, faceStorage(*terrain));
     if (faceBuffer) {
-        materialTexture = device::uploadFourChannelFloatTexture(device, terrain->materialTexels, VoxelTextureWidth,
-                                                                terrain->materialTextureHeight);
+        materialTexture = device::uploadFourChannelFloatTexture(
+            device, terrain->materialTexels, terrain->materialTextureWidth, terrain->materialTextureHeight);
     }
     if (materialTexture) {
         SDL_GPUSamplerCreateInfo sampler{};

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "input/flight/schema/FlightInput.hpp"
+#include "input/flight/service/FlightMouse.hpp"
 #include "planet-storage/schema/Operation.hpp"
 #include "ui/planet/fn/PlanetViewport.hpp"
 #include "ui/schema/SaveBeforeQuit.hpp"
@@ -13,6 +15,10 @@
 #include <SDL3/SDL.h>
 #include <optional>
 #include <utility>
+
+namespace derivean::engine::camera {
+struct FlightMotion;
+}
 
 namespace derivean::application {
 class PlanetControl;
@@ -47,6 +53,8 @@ class DiagnosticHud final : public Rml::EventListener {
     void pollQuitAfterSave();
     [[nodiscard]] bool quitFailureNeedsPresentation() const;
     void handleEvent(const SDL_Event& event);
+    void resetFlightInput() noexcept;
+    [[nodiscard]] bool advanceFlight(std::uint64_t nowNanoseconds);
     void ProcessEvent(Rml::Event& event) override;
 
     [[nodiscard]] bool running() const noexcept {
@@ -92,12 +100,18 @@ class DiagnosticHud final : public Rml::EventListener {
     void updateStorage(const PlanetFrame& frame, bool runChanged);
     void updateStorageButtons(bool pending);
     void handleKeyboard(const SDL_KeyboardEvent& event);
+    [[nodiscard]] bool acceptsFlightInput() const;
+    [[nodiscard]] bool handleFlightEvent(const SDL_Event& event);
+    void applyFlightMotion(const engine::camera::FlightMotion& motion);
     void handlePointer(const SDL_Event& event);
     void rotate(double horizontalRadians, double verticalRadians);
     void panLocalTerrain(double horizontalPixels, double verticalPixels);
     void zoom(double factor);
     void selectPlace(float horizontal, float vertical);
 
+    input::FlightInput flightInput_;
+    input::FlightMouse flightMouse_;
+    bool flightFocused_ = true;
     bool interactive_ = false;
     bool setupVisible_ = false;
     bool helpVisible_ = false;

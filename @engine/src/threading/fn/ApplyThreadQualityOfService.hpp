@@ -4,8 +4,8 @@
 
 namespace derivean::engine::threading {
 
-// Hints the native operating system scheduler to place the calling thread on Performance cores (P-cores)
-// or Efficiency cores (E-cores) on Apple Silicon macOS and hybrid x64 Windows processors.
+// Scheduler hints for the calling thread. Utility keeps progressive visible work below interactive
+// work on macOS and uses the existing below-normal class on Windows.
 void applyCurrentThreadQualityOfService(ThreadQualityOfService qualityOfService) noexcept;
 
 } // namespace derivean::engine::threading

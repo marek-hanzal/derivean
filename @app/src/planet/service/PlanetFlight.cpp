@@ -1,0 +1,60 @@
+#include "camera/fn/FlightMotion.hpp"
+#include "planet/service/PlanetControl.hpp"
+#include "voxel-view/fn/VoxelView.hpp"
+
+namespace derivean::application {
+bool PlanetControl::flightActive() const {
+    return flight_.has_value() && localTerrainActive();
+}
+
+PlanetControl::Result PlanetControl::enterFlight() {
+    if (flightActive()) {
+        return {};
+    }
+    if (localTerrain_.camera()) {
+        return std::unexpected("Return to the globe or cut before starting a flight.");
+    }
+    const auto status = read();
+    if (!status.snapshot || !view_.selection) {
+        return std::unexpected("Select a location on the planet before starting a flight.");
+    }
+    const auto site = engine::voxelView::makeView(planetSource(*status.snapshot), *view_.selection);
+    if (!site) {
+        return std::unexpected(site.error());
+    }
+    const auto initial = engine::camera::beginFlight(*site, status.snapshot->reference.centerOfMassMeters);
+    if (!initial) {
+        return std::unexpected(initial.error());
+    }
+    if (auto entered = localTerrain_.enter(*site, viewport(), view_.daylight); !entered) {
+        return entered;
+    }
+    map_ = {};
+    flight_ = *initial;
+    prepared_.reset();
+    submitted_.reset();
+    updateLocalTerrain(status.snapshot);
+    return {};
+}
+
+PlanetControl::Result PlanetControl::moveFlight(const engine::camera::FlightMotion& motion) {
+    if (!flightActive()) {
+        return std::unexpected("Enter flight first.");
+    }
+    const auto status = read();
+    if (!status.snapshot || status.runIdentity != viewRunIdentity_) {
+        return std::unexpected("The flight's planet is unavailable.");
+    }
+    // The requested pose remains independent of the last complete image while coverage catches up.
+    const auto moved = engine::camera::moveFlight(*flight_, status.snapshot->reference.centerOfMassMeters, motion);
+    if (!moved) {
+        return std::unexpected(moved.error());
+    }
+    if (*moved != *flight_) {
+        flight_ = *moved;
+        prepared_.reset();
+        updateLocalTerrain(status.snapshot);
+    }
+    return {};
+}
+} // namespace derivean::application

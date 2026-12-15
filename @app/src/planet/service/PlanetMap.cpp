@@ -1,3 +1,6 @@
+#include "camera/fn/FlightMotion.hpp"
+#include "camera/fn/FlightProjection.hpp"
+#include "planet-run/fn/DescribeRevision.hpp"
 #include "planet/service/PlanetControl.hpp"
 #include "voxel-view/fn/VoxelView.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
@@ -18,6 +21,21 @@ engine::planetView::View initialMap(const PlanetFrame& frame, world::Vector3Doub
     }
     return view;
 }
+
+std::optional<MapState::Camera> submittedCamera(const PlanetFrame* frame, std::uint64_t runIdentity) {
+    if (!frame || !frame->status.snapshot || frame->status.runIdentity != runIdentity || !frame->localTerrain) {
+        return std::nullopt;
+    }
+    const auto& local = *frame->localTerrain;
+    if (local.flight && local.snapshot == frame->status.snapshot &&
+        local.flight->revision == engine::planetRun::describeRevision(*local.snapshot)) {
+        return engine::camera::flightState(*local.flight);
+    }
+    if (frame->localCamera && local.projection) {
+        return MapCamera{*frame->localCamera, local.projection};
+    }
+    return std::nullopt;
+}
 } // namespace
 
 bool PlanetControl::mapActive() const {
@@ -29,28 +47,30 @@ PlanetControl::Result PlanetControl::toggleMap() {
         map_.observer.reset();
     } else {
         const auto* frame = presented();
-        if (!localTerrainActive() ||
-            (!map_.returningCamera &&
-             (!frame || !frame->status.snapshot || !frame->localCamera || !frame->localTerrain ||
-              !frame->localTerrain->projection || frame->status.runIdentity != viewRunIdentity_))) {
+        const auto camera = map_.returningCamera ? map_.returningCamera : submittedCamera(frame, viewRunIdentity_);
+        if (!localTerrainActive() || !camera || (!frame && !map_.inactiveView)) {
             return std::unexpected("Wait for the local camera to appear.");
         }
-        const auto camera = map_.returningCamera ? *map_.returningCamera
-                                                 : MapCamera{*frame->localCamera, frame->localTerrain->projection};
-        const auto ray = engine::voxelView::cameraRay(*camera.projection, 0.5, 0.5);
-        if (!ray) {
-            return std::unexpected(ray.error());
-        }
-        // A drag and Tab can share a batch. Resume the submitted camera, including its pan and zoom.
-        const auto current = localTerrain_.frame();
-        if (!current || current->projection != camera.projection) {
-            if (auto restored = localTerrain_.changeCamera(camera.view, viewport()); !restored) {
-                return restored;
+        // A move and Tab can share a batch. Resume the submitted camera, including heading at either pitch limit.
+        if (const auto* submitted = std::get_if<engine::camera::FlightState>(&*camera)) {
+            flight_ = *submitted;
+            map_.observer = engine::planetView::Ray{flight_->eyeMeters, engine::camera::flightForward(*flight_)};
+        } else {
+            const auto& local = std::get<MapCamera>(*camera);
+            const auto ray = engine::voxelView::cameraRay(*local.projection, 0.5, 0.5);
+            if (!ray) {
+                return std::unexpected(ray.error());
             }
+            const auto current = localTerrain_.frame();
+            if (!current || current->projection != local.projection) {
+                if (auto restored = localTerrain_.changeCamera(local.view, viewport()); !restored) {
+                    return restored;
+                }
+            }
+            map_.observer = engine::planetView::Ray{ray->originMeters, ray->direction};
         }
-        map_.observer = engine::planetView::Ray{ray->originMeters, ray->direction};
         if (!map_.inactiveView) {
-            map_.inactiveView = initialMap(*frame, ray->originMeters);
+            map_.inactiveView = initialMap(*frame, map_.observer->originMeters);
             map_.inactiveInspectorVisible = inspectorVisible_;
         }
     }
@@ -62,7 +82,9 @@ PlanetControl::Result PlanetControl::toggleMap() {
         // A keyboard pan may precede the next draw. Use the restored scale without publishing an image.
         pumpLocalTerrain();
         map_.returningCamera.reset();
-        if (const auto local = localTerrain_.frame(); local && local->projection) {
+        if (flight_) {
+            map_.returningCamera = *flight_;
+        } else if (const auto local = localTerrain_.frame(); local && local->projection) {
             map_.returningCamera = MapCamera{*localTerrain_.camera(), local->projection};
         }
     }

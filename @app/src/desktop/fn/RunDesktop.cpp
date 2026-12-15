@@ -78,6 +78,9 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
     const auto synchronizeRun = [&](std::uint64_t runIdentity) {
         if (sceneRunIdentity != runIdentity) {
             sceneRunIdentity = runIdentity;
+            if (desktop) {
+                desktop->resetFlightInput();
+            }
             scene.prepared.reset();
             scene.surface.reset();
             scene.cache = {};
@@ -132,6 +135,9 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
         }
         // Consume queued input against the current display before installing a completed load.
         synchronizeRun(scene.planet.pumpStorage());
+        if (window) {
+            redraw = desktop->advanceFlight(SDL_GetTicksNS()) || redraw;
+        }
         scene.planet.pumpLocalTerrain();
         invalidateLocalPresentation();
         if (window) {
