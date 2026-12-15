@@ -13,9 +13,14 @@ constexpr render::VoxelLighting night{0, {0, -1, 0}, 10000};
 constexpr render::VoxelLighting grazing{160000, {0, -1, -1}, 10000};
 constexpr render::VoxelLighting overhead{160000, {0, 0, 1}, 10000};
 
-Coverage corner(double shelfKelvin, unsigned revision, bool screen = false, double wallKelvin = 1200) {
+Coverage corner(double shelfKelvin, unsigned revision, bool screen = false, double wallKelvin = 1200,
+                unsigned blockers = 0) {
     ControlPoints wall, shelf;
     addBox(wall, {-0.25, 0, 0}, {0.25, 0.125, 0.5});
+    for (unsigned layer = 0; layer < blockers; ++layer) {
+        const double depth = -2. - layer * 0.25;
+        addBox(wall, {-0.5, depth, -0.5}, {0.5, depth + 0.125, 0.625});
+    }
     if (screen) {
         addBox(wall, {-0.25, -0.25, 0.03125}, {0.25, 0, 0.0625});
     }
@@ -211,6 +216,17 @@ void checkCorner(GraphicsDevice& graphics) {
                          "stale thermal reflection on stationary receiver");
     }
     measureTerrainLighting(graphics, hotStep);
+    // The first cold plate covers the entire beam. Identical plates behind it cannot affect this corner.
+    constexpr render::VoxelLighting beam{160000, {0, -1, 0}, 10000};
+    for (unsigned count : {1u, 16u}) {
+        const auto covered = corner(2700, 7, false, 1200, count);
+        const auto exterior = sampleCorner(graphics, covered, beam);
+        const auto native = sampleCorner(graphics, covered, beam, true);
+        std::printf("[terrain-lighting] %u plates | thermal red %d exterior %d native %d\n", count, neighbor[0],
+                    exterior[0], native[0]);
+        requireSameColor(exterior, neighbor, 1, "hidden stellar blockers displaced thermal reflection");
+        requireSameColor(native, neighbor, 1, "native lost thermal reflection behind a stellar blocker");
+    }
 }
 } // namespace
 } // namespace flightTerrain
