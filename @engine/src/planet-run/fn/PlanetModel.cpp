@@ -1,13 +1,12 @@
 #include "planet-run/schema/PlanetModel.hpp"
-#include "motion-graph/fn/MotionBoundary.hpp"
+#include "calculation-execution/fn/ExecuteSample.hpp"
+#include "interval/fn/Intervals.hpp"
 #include "planet-interval/fn/RecordCommittedInterval.hpp"
-#include "planet-motion/fn/EvaluateMotion.hpp"
 #include "planet-run/fn/CheckConfiguration.hpp"
-#include "planet-run/fn/PlanetDerivation.hpp"
 #include "planet-run/schema/PlanetBindings.hpp"
 #include "planet-run/schema/PlanetQueue.hpp"
-#include "refinement-execution/fn/BeginRefinementSample.hpp"
 #include "seeded-planet/fn/InitializePlanet.hpp"
+#include "seeded-planet/fn/VerifyGravity.hpp"
 #include "surface-height/fn/SurfaceHeight.hpp"
 #include <cmath>
 #include <format>
@@ -16,15 +15,12 @@
 namespace derivean::engine::planetRun {
 namespace {
 PlanetModel::Result describe(Snapshot state, const Snapshot* previous = nullptr,
-                             const execution::ExecutionCounts& counts = {},
-                             std::optional<double> remapAllowanceJoules = std::nullopt,
-                             const world::MaterialFields* motionStart = nullptr) {
+                             const execution::ExecutionCounts& counts = {}) {
     const auto& matter = state.sample->matter;
     const auto count = matter->fields->extents.size();
     if (!state.material.belongsTo(matter->fields) || state.material.size() != count ||
         state.layerByPoint.size() != count || state.mechanics.volumes.size() != count || !state.mechanics.field ||
-        state.mechanics.field->fields != matter->fields || !state.hasBoundMotion() ||
-        state.motion->acceleration.size() != count) {
+        state.mechanics.field->fields != matter->fields) {
         return std::unexpected("Incomplete or unrelated planet columns");
     }
     auto reference = world::measureSurfaceReference(matter);
@@ -34,7 +30,7 @@ PlanetModel::Result describe(Snapshot state, const Snapshot* previous = nullptr,
     state.reference = std::move(*reference);
     auto snapshot = std::make_shared<Snapshot>(std::move(state));
     if (previous) {
-        planetInterval::recordCommittedInterval(*previous, *snapshot, counts, remapAllowanceJoules, motionStart);
+        planetInterval::recordCommittedInterval(*previous, *snapshot, counts, std::nullopt);
     }
     return snapshot;
 }
@@ -42,39 +38,32 @@ PlanetModel::Result describe(Snapshot state, const Snapshot* previous = nullptr,
 std::string describeFailure(const execution::ExecutionFailure& failure,
                             const simulation::time::PhysicalInterval& root) {
     const auto& occurrence = failure.occurrence;
-    const auto range = simulation::time::physicalInterval(root, occurrence.interval).value_or(root);
     const auto& nodes = PlanetGraph::plan.nodes;
     const auto name = occurrence.node < nodes.size() ? nodes[occurrence.node].name : "sample";
-    const auto offset = range.beginSeconds - root.beginSeconds;
-    return std::format("{} at {} s, duration {} s, area {} (root {} s + {} s). {}", name,
-                       motion::motionDuration(range.beginSeconds), motion::motionDuration(range.durationSeconds),
-                       occurrence.area, root.beginSeconds.str(), offset.str(), failure.reason);
+    return std::format("{} at {} s (duration {} s). {}", name, root.beginSeconds.str(), root.durationSeconds.str(),
+                       failure.reason);
 }
 
-PlanetModel::Result publishMotion(const Snapshot& base, seededPlanet::Store::View sample, PlanetBindings& bindings,
-                                  const execution::ExecutionCounts& counts) {
-    // S03 copies the final private fields verbatim and advances only their revision. Bind the exact
-    // published sources without recomputing the accepted forces or evolving the last interval twice.
-    const auto& result = *bindings.stage;
+PlanetModel::Result publishStep(const Snapshot& base, seededPlanet::Store::View sample, PlanetBindings& bindings,
+                                const execution::ExecutionCounts& counts) {
     auto field = simulation::gravity::assembleGravityField(sample->matter->fields);
     if (!field) {
         return std::unexpected(std::move(field.error()));
     }
-    if (auto same = seededPlanet::verifyGravitySources(*result.gravity.mechanics.field, **field); !same) {
+    if (auto same = seededPlanet::verifyGravitySources(*bindings.mechanics->field, **field); !same) {
         return std::unexpected(std::move(same.error()));
     }
-    auto mechanics = result.gravity.mechanics;
+    auto mechanics = *bindings.mechanics;
     mechanics.field = std::move(*field);
     return describe({base.runIdentity,
                      std::move(sample),
-                     result.material.states,
+                     *bindings.material,
                      std::move(mechanics),
-                     std::move(bindings.layerByPoint),
+                     base.layerByPoint,
                      {},
                      base.version,
-                     base.initialPointCount,
-                     std::make_shared<const motion::MotionReport>(std::move(bindings.history.report))},
-                    &base, counts, bindings.remapAllowanceJoules, bindings.motionStart());
+                     base.initialPointCount},
+                    &base, counts);
 }
 } // namespace
 
@@ -102,29 +91,13 @@ PlanetModel::Result PlanetModel::initialize(Configuration configuration, std::ui
     if (matter->fields->extents.size() != initialPointCounts[refinements]) {
         return std::unexpected("S08 published an unexpected initial planet count");
     }
-
-    // S08 has joined its final batch. S05 can borrow the same queue for the initial forces.
-    const auto gravityBatch = [&workers](std::size_t count, const auto& evaluate) {
-        workers.runBatch(count, evaluate);
-    };
-    auto instant = motion::evaluateMotion(matter, motion::recoverMotionMaterial, cancellation, gravityBatch);
-    if (!instant) {
-        const auto& error = instant.error();
-        const auto location = error.point ? std::format("point {}", *error.point) : "whole body";
-        return std::unexpected(std::format("Motion at 0 s, {}. {}", location, error.reason));
-    }
-    if (instant->matter != matter) {
-        return std::unexpected("Motion evaluation changed the initial S08 boundary");
-    }
     return describe({runIdentity,
                      std::move(initial->sample),
-                     std::move(instant->material),
-                     std::move(instant->mechanics),
+                     std::move(initial->material),
+                     std::move(initial->mechanics),
                      std::move(initial->layerByPoint),
                      {},
-                     initial->version,
-                     std::nullopt,
-                     std::make_shared<const motion::MotionReport>(std::move(instant->report))});
+                     initial->version});
 } catch (const std::exception& failure) {
     return std::unexpected(failure.what());
 }
@@ -134,40 +107,30 @@ PlanetModel::Result PlanetModel::advance(const Snapshot& base, const simulation:
     if (!base.sample || !base.sample->matter || !base.sample->matter->fields) {
         return std::unexpected("Planet step requires a committed sample");
     }
-    if (base.motion && !base.hasBoundMotion()) {
-        return std::unexpected("Unrelated motion at the previous boundary");
-    }
     const auto& fields = base.sample->matter->fields;
-    if (!base.material.belongsTo(fields) || base.material.size() != fields->extents.size() || !base.initialPointCount ||
-        base.initialPointCount > fields->extents.size()) {
-        return std::unexpected("S04 material column or initial point count does not match the planet");
+    const auto count = fields->extents.size();
+    if (!base.material.belongsTo(fields) || base.material.size() != count || !base.mechanics.field ||
+        base.mechanics.field->fields != fields || base.mechanics.volumes.size() != count ||
+        base.layerByPoint.size() != count || !base.initialPointCount || base.initialPointCount > count) {
+        return std::unexpected("S04 material, S05 gravity or initial point count does not match the planet");
     }
 
-    // Only the private lease sees accepted children before the whole interval and its balances pass.
     seededPlanet::Store store{*base.sample};
     const auto root = simulation::interval::rootInterval(fields->revision);
-    const auto limits = planetRefinementLimits(base.initialPointCount);
-    auto derivation = planetDerivation(base, cancellation);
-    auto inputs = planetRefinementInputs(derivation, limits.matter.maximumResultPoints);
-    execution::ExecutionLimits executionLimits;
-    executionLimits.maximumSubdivisions = derivation.motionLimits.maximumSubsteps - 1;
-    auto attempt = refinement::beginRefinementSample<PlanetGraph, PlanetBindings>(
-        store, store.read(), prepared, root, std::move(inputs), limits, executionLimits, std::move(derivation));
+    std::vector<execution::Activation> activations{{1, "", 0, root}};
+    auto attempt = execution::beginSample<PlanetGraph>(store, store.read(), prepared, PlanetBindings{cancellation},
+                                                       std::move(activations));
     static_assert(decltype(attempt)::preservesSpatialFields);
     PlanetQueue workers{queue, cancellation};
     const auto outcome = execution::executeSample(attempt, workers);
     if (!outcome) {
-        auto reason = describeFailure(outcome.error(), prepared.physical);
-        if (const auto* earlier = attempt.bindings.unresolvedMaterialTrial()) {
-            reason += ". Earlier unresolved S04 trial. " + describeFailure(*earlier, prepared.physical);
-        }
-        return std::unexpected(std::move(reason));
+        return std::unexpected(describeFailure(outcome.error(), prepared.physical));
     }
     if (*outcome != execution::ExecutionStatus::committed || !attempt.published || attempt.published != store.read() ||
-        !attempt.bindings.stage) {
+        !attempt.bindings.material || !attempt.bindings.mechanics) {
         return std::unexpected("Missing S03 publication for planet step");
     }
-    return publishMotion(base, std::move(attempt.published), attempt.bindings, attempt.counts);
+    return publishStep(base, std::move(attempt.published), attempt.bindings, attempt.counts);
 } catch (const std::exception& failure) {
     return std::unexpected(failure.what());
 }

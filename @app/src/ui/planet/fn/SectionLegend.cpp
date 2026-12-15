@@ -23,12 +23,6 @@ std::string sectionTitle(Layer layer) {
         return "Liquid by mass";
     case Layer::gravity:
         return "Volume mean gravity · magnitude";
-    case Layer::pressureAcceleration:
-        return "Pressure acceleration";
-    case Layer::gravityAcceleration:
-        return "Gravitational acceleration";
-    case Layer::resultantAcceleration:
-        return "Net acceleration";
     case Layer::speed:
         return "Magnitude of mean velocity";
     }

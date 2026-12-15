@@ -21,18 +21,6 @@ std::string layerVector(engine::planetView::Layer layer, const engine::planetVie
     if (layer == Layer::speed && reading.material) {
         return coordinates(reading.material->velocityMetersPerSecond);
     }
-    if (!reading.acceleration) {
-        return {};
-    }
-    if (layer == Layer::pressureAcceleration) {
-        return coordinates(reading.acceleration->pressureMetersPerSecondSquared);
-    }
-    if (layer == Layer::gravityAcceleration) {
-        return coordinates(reading.acceleration->gravityMetersPerSecondSquared);
-    }
-    if (layer == Layer::resultantAcceleration && reading.resultantMetersPerSecondSquared) {
-        return coordinates(*reading.resultantMetersPerSecondSquared);
-    }
     return {};
 }
 
@@ -40,13 +28,7 @@ std::string motionReport(const engine::planetView::Reading& reading) {
     if (!reading.material) {
         return {};
     }
-    std::string values;
-    if (reading.acceleration && reading.resultantMetersPerSecondSquared) {
-        values += vectorRows("Pressure", reading.acceleration->pressureMetersPerSecondSquared, "m/s²");
-        values += vectorRows("Gravity", reading.acceleration->gravityMetersPerSecondSquared, "m/s²");
-        values += vectorRows("Net acceleration", *reading.resultantMetersPerSecondSquared, "m/s²");
-    }
-    values += vectorRows("Mean velocity", reading.material->velocityMetersPerSecond, "m/s");
+    auto values = vectorRows("Mean velocity", reading.material->velocityMetersPerSecond, "m/s");
     auto report = group(std::format("Volume {} · planet axes", reading.material->point), values);
     if (reading.velocityMetersPerSecond) {
         report += vectorRows("Velocity at site", *reading.velocityMetersPerSecond, "m/s");

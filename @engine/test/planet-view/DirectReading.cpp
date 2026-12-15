@@ -85,13 +85,6 @@ planetView::Reading directReading(const planetRun::Snapshot& snapshot, const pla
         const auto kilograms = result.material->massKilograms;
         result.velocityMetersPerSecond =
             checked(world::sampleMaterialField(*fields, point, position)).velocityMetersPerSecond;
-        if (snapshot.motion) {
-            result.acceleration = snapshot.motion->acceleration.at(point);
-            const auto& [pressure, gravity] = *result.acceleration;
-            result.resultantMetersPerSecondSquared = world::Vector3Double{pressure.coordinateX + gravity.coordinateX,
-                                                                          pressure.coordinateY + gravity.coordinateY,
-                                                                          pressure.coordinateZ + gravity.coordinateZ};
-        }
         result.state = snapshot.material.at(point);
         compare(result.state->densityKilogramsPerCubicMeter, result.material->densityKilogramsPerCubicMeter,
                 "S04 and S01 density kg/m^3");

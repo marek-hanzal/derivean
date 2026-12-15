@@ -35,18 +35,12 @@ std::string coordinates(world::Vector3Double value) {
 }
 
 std::string motion(const planetView::Reading& reading) {
-    const auto& acceleration = reading.acceleration;
-    const auto& resultant = reading.resultantMetersPerSecondSquared;
     const auto& velocity = reading.velocityMetersPerSecond;
     const auto& volume = reading.material;
     return std::format(
-        R"("pressureAccelerationMetersPerSecondSquared":{},"gravityAccelerationMetersPerSecondSquared":{},)"
-        R"("resultantAccelerationMetersPerSecondSquared":{},"velocityMetersPerSecond":{},)"
-        R"("meanVelocityMetersPerSecond":{},"linearMomentumKilogramMetersPerSecond":{})",
-        acceleration ? coordinates(acceleration->pressureMetersPerSecondSquared) : "null",
-        acceleration ? coordinates(acceleration->gravityMetersPerSecondSquared) : "null",
-        resultant ? coordinates(*resultant) : "null", velocity ? coordinates(*velocity) : "null",
-        volume ? coordinates(volume->velocityMetersPerSecond) : "null",
+        R"("velocityMetersPerSecond":{},"meanVelocityMetersPerSecond":{},)"
+        R"("linearMomentumKilogramMetersPerSecond":{})",
+        velocity ? coordinates(*velocity) : "null", volume ? coordinates(volume->velocityMetersPerSecond) : "null",
         volume ? coordinates(reading.reference.fields->momentumKilogramMetersPerSecond.at(volume->point)) : "null");
 }
 

@@ -9,7 +9,8 @@ namespace derivean::engine::test::planetRestart {
 [[nodiscard]] inline std::shared_ptr<const planetRun::Snapshot> copyBoundary(const planetRun::Snapshot& source,
                                                                              const simulation::time::SampleTime& time,
                                                                              std::uint64_t revision) {
-    require(source.hasBoundMotion(), "a test boundary requires a complete motion snapshot");
+    require(source.sample && source.sample->matter && source.sample->matter->fields,
+            "a test boundary requires a complete planet snapshot");
     auto fields = std::make_shared<world::MaterialFields>(*source.sample->matter->fields);
     fields->revision = revision;
     auto matter = std::make_shared<world::MatterSnapshot>(*source.sample->matter);
@@ -20,20 +21,17 @@ namespace derivean::engine::test::planetRestart {
     mechanics.field = planetChecks::checked(simulation::gravity::assembleGravityField(fields));
     auto reference = source.reference;
     reference.fields = fields;
-    auto report = std::make_shared<simulation::motion::MotionReport>();
-    report->acceleration = source.motion->acceleration;
     return std::make_shared<const planetRun::Snapshot>(
         source.runIdentity, std::move(sample),
         planetRun::MaterialColumn::States(source.material.begin(), source.material.end()), std::move(mechanics),
-        source.layerByPoint, std::move(reference), source.version, source.initialPointCount, std::move(report));
+        source.layerByPoint, std::move(reference), source.version, source.initialPointCount);
 }
 
 namespace detail {
 [[nodiscard]] inline planetRun::Status boundaryControl(planetRun::Status status, std::uint64_t sourceStep,
                                                        std::uint64_t remainingSteps) {
     const auto stepCount = status.configuration.stepCount;
-    require(status.phase == planetRun::Phase::paused && status.snapshot && status.snapshot->hasBoundMotion() &&
-                stepCount > sourceStep + remainingSteps &&
+    require(status.phase == planetRun::Phase::paused && status.snapshot && stepCount > sourceStep + remainingSteps &&
                 status.snapshot->sample->time == simulation::time::deepTimeBoundary(sourceStep, stepCount).value(),
             std::format("expected step {} for the mode transition control", sourceStep));
     const auto time = simulation::time::deepTimeBoundary(stepCount - remainingSteps, stepCount).value();

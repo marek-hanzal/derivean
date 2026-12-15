@@ -1,15 +1,9 @@
 #include "CheckInitialBalance.hpp"
-#include "RelaxationLimit.hpp"
 #include "calculation-acceptance/Expect.hpp"
-#include "gravity/constant/NewtonianGravitationalConstant.hpp"
-#include "hydrostatic-balance/fn/PressureForces.hpp"
+#include "hydrostatic-balance/fn/Balance.hpp"
+#include "hydrostatic-geometry/fn/BoundingLayout.hpp"
 #include "initial-planet/ControlInputs.hpp"
 #include "initial-planet/fn/InitializePlanet.hpp"
-#include "initial-planet/fn/VerifyCorners.hpp"
-#include "planet-motion-force/fn/MotionForces.hpp"
-#include "planet-motion-mesh/fn/ConnectMotion.hpp"
-#include "planet-motion/fn/EvaluateMotionGravity.hpp"
-#include "planet-motion/fn/MotionLayout.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
 #include <cstdio>
 #include <limits>
@@ -19,7 +13,6 @@ namespace {
 namespace controls = simulation::test::initialControls;
 
 void checkInitialForces(WorkQueue& workers) {
-    namespace motion = simulation::motion;
     hydrostatic::Store store;
     const auto run = [&](double limit) {
         return initialPlanet::initializePlanet(store, store.read(), workers, 1, {}, 2, 0, 0., limit);
@@ -31,7 +24,6 @@ void checkInitialForces(WorkQueue& workers) {
     }
     const auto& planet = initial->planet;
     const auto input = controls::prepareControl(initial->parameters, 2);
-    const auto target = checkRelaxation(*initial, input);
     auto profile = planet.radial;
     const auto center = std::nextafter(simulation::thermodynamics::forsteriteLaw().maximumPressurePascals,
                                        std::numeric_limits<double>::infinity());
@@ -43,83 +35,34 @@ void checkInitialForces(WorkQueue& workers) {
     require(!simulation::initialPlanet::verifyProfileCoverage(input, profile),
             "S07 accepted an altered half-mass temperature");
     require(initial->occupied.size() == 2, "S07 lost its occupied shell totals");
-    const auto rebuilt = motion::motionLayout(planet.sample->matter->fields->extents);
+    const auto rebuilt = simulation::hydrostatic::boundingSpatialLayout(planet.sample->matter->fields->extents);
     const auto& layout = planet.sample->matter->layout;
     require(rebuilt && layout.coverage.lowerMeters == rebuilt->coverage.lowerMeters &&
                 layout.coverage.upperMeters == rebuilt->coverage.upperMeters &&
                 layout.cellWidthMeters == rebuilt->cellWidthMeters &&
                 layout.maximumReferences == rebuilt->maximumReferences,
-            "S07 changed the zero-margin motion index");
+            "S07 changed the zero-margin spatial index layout");
     const auto& balance = planet.balance;
     const auto& fields = planet.sample->matter->fields;
     const auto count = fields->extents.size();
-    require(count == 80 && balance.corners && balance.pressureForcesNewtons.size() == count &&
+    require(count == 80 && balance.pressureForcesNewtons.size() == count &&
                 balance.gravityForcesNewtons.size() == count,
-            "S07 missing initial acceleration or force columns");
+            "S07 missing initial hydrostatic force columns");
 
-    const auto mesh = motion::connectMotion(*fields);
-    const auto gravity = motion::evaluateMotionGravity(fields);
-    require(mesh && gravity, "S07 could not reconstruct motion on retained matter");
-    const auto shells = simulation::hydrostatic::balance::measureShells(*gravity->mechanics.field, planet.layerByPoint);
-    const auto forces = motion::motionForces(*mesh, {planet.material, {}}, *gravity);
-    require(shells && shells->size() == 2 && forces, "S07 missing shell scale or motion solve");
-    const auto& surface = shells->back();
-    const double surfaceGravity =
-        simulation::gravity::newtonianGravitationalConstantCubicMetersPerKilogramSecondSquared *
-        surface.enclosedMassKilograms / surface.outerRadiusMeters / surface.outerRadiusMeters;
-    double maximumPoint = 0, maximumCorner = 0, maximumAcceleration = 0;
-    double minimumPointGravity = std::numeric_limits<double>::infinity();
-    double minimumCornerGravity = minimumPointGravity;
+    double maximumPoint = 0;
     for (std::size_t point = 0; point < count; ++point) {
-        const double mass = gravity->mechanics.field->massesKilograms.at(point);
         const auto pressure = balance.pressureForcesNewtons[point];
         const auto weight = balance.gravityForcesNewtons[point];
-        const auto& mean = forces->averages.at(point);
-        require(pressure == scaleVector(mean.pressureMetersPerSecondSquared, mass) &&
-                    weight == scaleVector(mean.gravityMetersPerSecondSquared, mass),
-                std::format("S07 point {} projected force pair differs from S10 in newtons", point));
-        minimumPointGravity = std::min(minimumPointGravity, computeVectorLength(weight) / mass);
         maximumPoint =
             std::max(maximumPoint, computeVectorLength(addVectors(weight, pressure)) / computeVectorLength(weight));
-        for (std::size_t corner = 0; corner < 4; ++corner) {
-            const double acceleration =
-                computeVectorLength(forces->accelerationMetersPerSecondSquared.at(point)[corner]);
-            const bool center = mesh->nodes.at(point)[corner] == mesh->nodes.front().front();
-            const auto scale =
-                center ? surfaceGravity : computeVectorLength(forces->gravityMetersPerSecondSquared.at(point)[corner]);
-            minimumCornerGravity = std::min(minimumCornerGravity, scale);
-            maximumCorner = std::max(maximumCorner, acceleration / scale);
-            maximumAcceleration = std::max(maximumAcceleration, acceleration);
-        }
     }
-    require(minimumPointGravity > 0 && minimumCornerGravity > 0, "S07 undefined gravity scale");
-    compare(maximumPoint, 0, "S07 relaxed relative point force", target / minimumPointGravity);
-    compare(maximumCorner, 0, "S07 relaxed relative corner acceleration", target / minimumCornerGravity);
-    compare(maximumAcceleration, 0, "S07 reconstructed peak m/s²", target);
     compare(balance.diagnostics.maximumRelativeForceResidual, maximumPoint, "S07 relative point force");
-    compare(balance.corners->maximumRelativeResidual, maximumCorner, "S07 relative corner acceleration");
-    compare(balance.corners->maximumAccelerationMetersPerSecondSquared, maximumAcceleration, "S07 maximum corner m/s²");
-    const auto& acceleration = forces->accelerationMetersPerSecondSquared;
-    const auto& weight = forces->gravityMetersPerSecondSquared;
-    const auto exact = simulation::initialPlanet::verifyCorners(acceleration, weight, *shells, maximumCorner);
-    const auto lower =
-        simulation::initialPlanet::verifyCorners(acceleration, weight, *shells, std::nextafter(maximumCorner, 0.));
-    require(exact && !lower && lower.error().contains("corner residual"), "S07 corner threshold was not inclusive");
-
-    auto zeroGravity = weight;
-    for (std::size_t point = 0; point < shells->at(1).firstPoint; ++point) {
-        zeroGravity[point][0] = {};
-    }
-    require(simulation::initialPlanet::verifyCorners(acceleration, zeroGravity, *shells, limit).has_value(),
-            "S07 rejected a zero gravity center");
-    zeroGravity.front()[1] = {};
-    require(!simulation::initialPlanet::verifyCorners(acceleration, zeroGravity, *shells, limit),
-            "S07 accepted an unresolved noncentral weight");
-    const auto rejected = run(std::nextafter(std::max(maximumCorner, maximumPoint), 0.));
+    require(maximumPoint <= limit, "S07 relative point force exceeded hydrostatic limit");
+    const auto rejected = run(std::nextafter(maximumPoint, 0.));
     require(!rejected && rejected.error().reason.contains("residual") && store.read() == planet.sample,
             "S07 accepted an excessive force residual or replaced the sample");
-    std::printf("S07 %zu points | relative force %.12g, corner %.12g, maximum %.12g m/s², rollback | %s\n", count,
-                maximumPoint, maximumCorner, maximumAcceleration, rejected.error().reason.c_str());
+    std::printf("S07 %zu points | relative force %.12g, rollback | %s\n", count, maximumPoint,
+                rejected.error().reason.c_str());
 }
 
 bool rejectsUnsupported(hydrostatic::Store& store, WorkQueue& workers, simulation::initialPlanet::Parameters parameters,

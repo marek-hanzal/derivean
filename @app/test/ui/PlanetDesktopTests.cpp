@@ -127,20 +127,17 @@ void checkSection(const Player& player) {
     player.key(SDLK_R);
     verify("resetting zoom");
     const auto& sample = player.update();
-    require(sample.selection && sample.selection->acceleration && sample.selection->velocityMetersPerSecond &&
-                sample.selection->trackedMaterial,
-            "cut site is missing S10 readings");
-    for (const auto* layer : {"pressureAcceleration", "gravityAcceleration", "resultantAcceleration", "speed"}) {
-        player.press(layer);
-        const auto& motion = player.update();
-        const auto components = ui::element(player.document, "layerVector").GetInnerRML();
-        const auto report = ui::element(player.document, "readings").GetInnerRML();
-        require(motion.projection && motion.projection->scale.layer == motion.view.layer &&
-                    ui::element(player.document, layer).IsClassSet("chosen") && components.contains("X ") &&
-                    components.contains("Y ") && components.contains("Z ") && report.contains("Net acceleration") &&
-                    report.contains("Mean velocity") && report.contains("Velocity at site"),
-                std::format("{} lacks a magnitude or direction", layer));
-    }
+    require(sample.selection && sample.selection->velocityMetersPerSecond && sample.selection->trackedMaterial,
+            "cut site is missing velocity or tracked material readings");
+    player.press("speed");
+    const auto& motion = player.update();
+    const auto components = ui::element(player.document, "layerVector").GetInnerRML();
+    const auto report = ui::element(player.document, "readings").GetInnerRML();
+    require(motion.projection && motion.projection->scale.layer == motion.view.layer &&
+                ui::element(player.document, "speed").IsClassSet("chosen") && components.contains("X ") &&
+                components.contains("Y ") && components.contains("Z ") && report.contains("Mean velocity") &&
+                report.contains("Velocity at site"),
+            "speed lacks a magnitude or direction");
     player.press("iron");
     player.update();
     player.press("top");

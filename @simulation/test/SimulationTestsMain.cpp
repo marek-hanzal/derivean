@@ -65,9 +65,6 @@ int runMixingExchangeIntegrationTests();
 int runMixingMaterialTests();
 int runMixingRegionsTests();
 int runMixtureTests();
-int runMotionBalanceTests();
-int runMotionGravityTests();
-int runMotionMaterialTests();
 int runPhysicalTransferTests();
 int runPlanetChronologyTests();
 int runSampleTimeTests();
@@ -143,9 +140,6 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "mixingMaterial", .integration = runMixingMaterialTests},
     {.name = "mixingRegions", .core = runMixingRegionsTests},
     {.name = "mixture", .core = runMixtureTests},
-    {.name = "motionBalance", .core = runMotionBalanceTests},
-    {.name = "motionGravity", .core = runMotionGravityTests},
-    {.name = "motionMaterial", .core = runMotionMaterialTests},
     {.name = "physicalTransfer", .core = runPhysicalTransferTests},
     {.name = "planetChronology", .core = runPlanetChronologyTests},
     {.name = "sampleTime", .core = runSampleTimeTests},

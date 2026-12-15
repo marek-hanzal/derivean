@@ -33,10 +33,10 @@ void advance(Status& status, WorkQueue& workers, const std::optional<ExactSecond
     planetRun::PlanetModel model;
     const auto next = checked(planetRun::computeBoundary(model, workers, status, {}, duration, entering));
     if (status.snapshot && !entering) {
-        const auto& report = next->motion;
-        require(report && report->substeps > 0 && report->work.size() == next->sample->matter->fields->extents.size(),
-                "a physical interval needs committed motion and work");
-        compare(report->elapsedSeconds, duration ? duration->convert_to<double>() : 10.0, "motion interval [s]");
+        const auto& interval = next->lastInterval;
+        require(interval.has_value(), "a physical interval needs committed interval metadata");
+        const auto elapsed = interval->after.time.elapsedSeconds - interval->before.time.elapsedSeconds;
+        compare(elapsed.convert_to<double>(), duration ? duration->convert_to<double>() : 10.0, "step interval [s]");
     }
     status.snapshot = next;
     status.phase = planetRun::Phase::paused;

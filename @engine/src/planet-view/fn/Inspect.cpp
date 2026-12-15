@@ -73,15 +73,6 @@ std::expected<Reading, std::string> inspect(const Source& source, const Selectio
     }
     if (result.material) {
         const auto point = result.material->point;
-        if (source.motion()) {
-            result.acceleration = source.motion()->acceleration[point];
-            result.resultantMetersPerSecondSquared = resultantAcceleration(*result.acceleration);
-            if (!world::finitePosition(result.acceleration->pressureMetersPerSecondSquared) ||
-                !world::finitePosition(result.acceleration->gravityMetersPerSecondSquared) ||
-                !world::finitePosition(*result.resultantMetersPerSecondSquared)) {
-                return std::unexpected("unrepresentable acceleration at selected volume");
-            }
-        }
         result.ironMassPercent = pointValue(source, point, Layer::iron);
         result.meanGravityMetersPerSecondSquared = pointValue(source, point, Layer::gravity);
         if (!source.material.empty()) {

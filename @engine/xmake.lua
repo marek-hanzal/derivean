@@ -106,8 +106,7 @@ target("derivean-engine-tests")
     set_languages("cxx23")
     add_files("test/**.cpp")
     remove_files("test/planet-restart/**.cpp", "test/planet-file-writer/**.cpp", "test/spatial-accuracy/**.cpp",
-        "test/planet-reference/**.cpp", "test/spatial-interaction/**.cpp", "test/planet-diagnostics-replay/**.cpp",
-        "test/motion-replay/**.cpp", "test/motion-reference/**.cpp")
+        "test/spatial-interaction/**.cpp")
     if is_plat("macosx") then
         add_deps("derivean-planet-file-writer", {inherit = false})
     end
@@ -135,28 +134,6 @@ target("derivean-spatial-accuracy-tests")
     add_deps("derivean-engine", "derivean-simulation", "derivean-world")
     set_targetdir("../.out/engine")
 
-target("derivean-planet-reference-tests")
-    set_kind("binary")
-    set_default(false)
-    set_warnings("all", "extra")
-    set_languages("cxx23")
-    add_files("test/planet-reference/**.cpp", "../@simulation/test/initial-reference/Isentrope.cpp",
-        "../@simulation/test/initial-reference/Profile.cpp")
-    add_includedirs("test", "../@simulation/test")
-    add_deps("derivean-engine", "derivean-simulation", "derivean-world")
-    set_targetdir("../.out/engine")
-
-target("derivean-motion-reference-tests")
-    set_kind("binary")
-    set_default(false)
-    set_warnings("all", "extra")
-    set_languages("cxx23")
-    add_files("test/motion-reference/**.cpp", "../@simulation/test/initial-reference/Isentrope.cpp",
-        "../@simulation/test/initial-reference/Profile.cpp")
-    add_includedirs("test", "../@simulation/test")
-    add_deps("derivean-engine", "derivean-simulation", "derivean-world")
-    set_targetdir("../.out/engine")
-
 target("derivean-spatial-interaction-tests")
     set_kind("binary")
     set_default(false)
@@ -166,26 +143,3 @@ target("derivean-spatial-interaction-tests")
     add_includedirs("test", "../@simulation/test")
     add_deps("derivean-engine", "derivean-simulation", "derivean-world")
     set_targetdir("../.out/engine")
-
-for _, name in ipairs({"planet-diagnostics", "motion-replay"}) do
-    target("derivean-" .. name .. "-tests")
-        set_kind("binary")
-        set_default(false)
-        set_warnings("all", "extra")
-        set_languages("cxx23")
-        add_files("test/planet-diagnostics-replay/**.cpp", "test/motion-replay/Replay.cpp",
-            "test/motion-replay/Routes.cpp", "test/motion-replay/CheckReportedBalance.cpp",
-            "test/planet-restart/FieldEvidence.cpp", "test/planet-restart/PlanetEvidence.cpp")
-        if name == "motion-replay" then
-            remove_files("test/planet-diagnostics-replay/PlanetDiagnosticsReplayMain.cpp")
-            add_files("test/motion-replay/MotionReplayMain.cpp", "test/motion-replay/DayTime.cpp",
-                "test/motion-replay/Rollback.cpp", "test/motion-replay/PressureLimit.cpp",
-                "test/motion-replay/Scheduling.cpp",
-                "test/planet-run/CheckPlanetDerivation.cpp",
-                "test/planet-run/CheckPlanetRefinement.cpp")
-        end
-        add_includedirs("test", "../@simulation/test")
-        add_deps("derivean-engine", "derivean-simulation", "derivean-world")
-        set_targetdir("../.out/engine")
-    target_end()
-end

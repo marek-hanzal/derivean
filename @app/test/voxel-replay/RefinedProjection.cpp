@@ -1,8 +1,8 @@
 #include "AdaptiveProjection.hpp"
+#include "hydrostatic-material/fn/Material.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "matter-query/fn/ReadMatter.hpp"
 #include "matter-refinement/fn/RefineMatter.hpp"
-#include "planet-motion/fn/RecoverMotionMaterial.hpp"
 #include "planet-run/RunExpectations.hpp"
 #include "voxel-grid/fn/VoxelGrid.hpp"
 #include "voxel-material/fn/ProjectVoxelMaterial.hpp"
@@ -106,9 +106,9 @@ void checkStationarySubdivision(const planetRun::Snapshot& original, world::Vect
             "the selected surface owner was not split");
     const auto& children = split.changes.front().childPoints;
     const auto& next = split.matter;
-    auto recovered = simulation::motion::recoverMotionMaterial(*next->fields);
-    require(recovered.has_value(), recovered ? "" : recovered.error().reason);
-    const planetRun::MaterialColumn refined{next->fields, std::move(recovered->states)};
+    auto recovered = simulation::hydrostatic::recoverMaterialStates(*next->fields);
+    require(recovered.has_value(), recovered ? "" : recovered.error().materialError.reason);
+    const planetRun::MaterialColumn refined{next->fields, std::move(*recovered)};
     const auto after = checked(buildGeometry(next, crop));
     checkStableSurface(*before, original.material, *after, refined);
 

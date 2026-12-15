@@ -7,10 +7,10 @@
 
 namespace derivean::application::test {
 void verifyDesktopZeroAmplitude(const Player& player) {
-    require(ui::field(player.document, "stepCount").GetValue() == "14415511680000000" &&
-                ui::element(player.document, "stepDuration").GetInnerRML() == "10 s per step" &&
+    require(ui::field(player.document, "stepCount").GetValue() == "4568" &&
+                ui::element(player.document, "stepDuration").GetInnerRML() == "1 000 000 yr per step" &&
                 ui::readForm(player.document) == engine::planetRun::Configuration{},
-            "desktop did not start with the 10 s default");
+            "desktop did not start with the 1 000 000 yr default");
     player.press("coarse");
     player.edit("mixingAmplitude", "-0.0");
     player.press("start");
@@ -23,11 +23,10 @@ void verifyDesktopZeroAmplitude(const Player& player) {
     const auto& initial = player.update();
     const auto readings = ui::element(player.document, "readings").GetInnerRML();
     require(initial.selection && initial.selection->velocityMetersPerSecond == world::Vector3Double{} &&
-                initial.selection->acceleration && initial.view.selection->materialOrigin &&
-                readings.contains("Following volume") && readings.contains("Velocity at site") &&
-                !readings.contains("displacement") && !readings.contains("Volume change") &&
-                !readings.contains("Temperature change"),
-            "step zero lost instantaneous motion or displayed changes without an earlier observation");
+                initial.view.selection->materialOrigin && readings.contains("Following volume") &&
+                readings.contains("Velocity at site") && !readings.contains("displacement") &&
+                !readings.contains("Volume change") && !readings.contains("Temperature change"),
+            "step zero lost velocity reading or displayed changes without an earlier observation");
     player.press("newPlanet");
     player.update();
     require(ui::field(player.document, "mixingAmplitude").GetValue() == "0", "form reopened with a signed zero");
@@ -78,8 +77,7 @@ void createDesktopPlanet(const Player& player) {
     require(frame.status.runIdentity == 1 &&
                 frame.status.configuration == engine::planetRun::Configuration{0, 0, 14'415'511'680'000'000, 2} &&
                 snapshot.initialPointCount == 200 && activePoints >= snapshot.initialPointCount &&
-                snapshot.sample->time.elapsedSeconds == 20 && snapshot.motion && snapshot.motion->substeps > 0 &&
-                snapshot.motion->acceleration.size() == activePoints,
+                snapshot.sample->time.elapsedSeconds == 20 && snapshot.lastInterval.has_value(),
             std::format("wrong seeded planet at step 2: {} initial volumes, {} active volumes, mixing amplitude {}",
                         snapshot.initialPointCount, activePoints, frame.status.configuration.mixingAmplitude));
 }

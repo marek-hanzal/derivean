@@ -5,26 +5,9 @@
 
 namespace derivean::application::ui {
 using engine::planetView::Layer;
-inline constexpr std::array layers{Layer::iron,
-                                   Layer::temperature,
-                                   Layer::pressure,
-                                   Layer::density,
-                                   Layer::liquid,
-                                   Layer::gravity,
-                                   Layer::pressureAcceleration,
-                                   Layer::gravityAcceleration,
-                                   Layer::resultantAcceleration,
-                                   Layer::speed};
-inline constexpr std::array layerControls{"iron",
-                                          "temperature",
-                                          "pressure",
-                                          "density",
-                                          "liquid",
-                                          "gravity",
-                                          "pressureAcceleration",
-                                          "gravityAcceleration",
-                                          "resultantAcceleration",
-                                          "speed"};
+inline constexpr std::array layers{Layer::iron,   Layer::temperature, Layer::pressure, Layer::density,
+                                   Layer::liquid, Layer::gravity,     Layer::speed};
+inline constexpr std::array layerControls{"iron", "temperature", "pressure", "density", "liquid", "gravity", "speed"};
 static_assert(layers.size() == layerControls.size());
 
 void displayInspector(Rml::ElementDocument& document, const PlanetFrame& frame, bool interactive);

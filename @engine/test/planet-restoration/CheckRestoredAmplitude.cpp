@@ -90,12 +90,6 @@ void checkPointSources(planetRun::Status status, std::span<const double> pressur
                 "expected %.17g Pa within %.17g Pa\n",
                 material.size(), maximumErrorPascals, largestPoint, material.at(largestPoint).pressurePascals,
                 pressurePascalsByPoint[largestPoint], tolerancePascals);
-    auto unbound = std::make_shared<planetRun::Snapshot>(*snapshot);
-    unbound->motion = std::make_shared<const simulation::motion::MotionReport>(*snapshot->motion);
-    status.snapshot = std::move(unbound);
-    const auto mismatched = planetRestoration::encode(status);
-    require(!mismatched && mismatched.error().contains("incomplete or unrelated S04, S05"),
-            "production capture accepted a replacement motion report with identical values");
     const auto other = std::make_shared<const world::MaterialFields>(*fields);
     snapshot->mechanics.field = checked(simulation::gravity::assembleGravityField(other));
     status.snapshot = std::move(snapshot);

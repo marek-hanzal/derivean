@@ -2,7 +2,7 @@
 #include "matter-query/fn/ReadMatter.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "matter/fn/MaterialTotals.hpp"
-#include "mcp/fn/DescribePlanetMotion.hpp"
+#include "mcp/fn/DescribePlanetDiagnostics.hpp"
 #include "surface-height/fn/SurfaceHeight.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
@@ -125,14 +125,6 @@ nlohmann::json describeReading(const engine::planetView::Reading& reading) {
         data["meanVelocityMetersPerSecond"] = coordinates(volume.velocityMetersPerSecond);
         data["velocityMetersPerSecond"] =
             reading.velocityMetersPerSecond ? coordinates(*reading.velocityMetersPerSecond) : json(nullptr);
-        const auto& acceleration = reading.acceleration;
-        data["pressureAccelerationMetersPerSecondSquared"] =
-            acceleration ? coordinates(acceleration->pressureMetersPerSecondSquared) : json(nullptr);
-        data["gravityAccelerationMetersPerSecondSquared"] =
-            acceleration ? coordinates(acceleration->gravityMetersPerSecondSquared) : json(nullptr);
-        data["resultantAccelerationMetersPerSecondSquared"] =
-            reading.resultantMetersPerSecondSquared ? coordinates(*reading.resultantMetersPerSecondSquared)
-                                                    : json(nullptr);
         data["components"] = composition(reading);
         data["ironMassPercent"] = reading.ironMassPercent;
         data["liquidMassPercent"] = reading.liquidMassPercent;

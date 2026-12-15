@@ -6,7 +6,6 @@
 #include "initial-planet/fn/VerifyCoverage.hpp"
 #include "initial-planet/fn/VerifyEquilibrium.hpp"
 #include "initial-planet/schema/Initialization.hpp"
-#include "planet-motion/fn/EvaluateMotionGravity.hpp"
 
 namespace derivean::engine::initialPlanet {
 // S06 supplies an independent pressure coverage check. Only the S07 isentrope creates occupied points.
@@ -24,13 +23,6 @@ template <class Queue> struct InitializationBindings {
     mutable simulation::initialEquilibrium::Solution equilibrium{};
     mutable hydrostatic::Initialization result{};
     mutable Balance balance{};
-
-    // The graph applies the converged output after joining its node batch. No queue call is nested.
-    simulation::motion::GravityBatch gravityBatch() const {
-        return [this](std::size_t count, const auto& evaluate) {
-            queue.runBatch(count, evaluate);
-        };
-    }
 
     auto read(std::type_identity<hydrostatic::binding::Initial>, const State&, const execution::Occurrence&) const {
         return hydrostatic::binding::initialize(input);
@@ -55,7 +47,7 @@ template <class Queue> struct InitializationBindings {
             return std::unexpected("S07 initialization cancelled");
         }
         auto projected = simulation::initialEquilibrium::solve(parameters, radial.shells.size(), surfaceRefinements,
-                                                               emptyMarginMeters, cancellation, gravityBatch());
+                                                               emptyMarginMeters, cancellation);
         if (!projected) {
             return std::unexpected(std::move(projected.error()));
         }
@@ -85,10 +77,8 @@ template <class Queue> struct InitializationBindings {
         if (!recovered) {
             return std::unexpected("Before exchange. " + recovered.error());
         }
-        // Only recovered states enter the instantaneous loads. There is no acoustic step at initialization.
-        simulation::motion::MotionMaterial material{std::move(*recovered), {}};
-        auto checked = simulation::initialPlanet::verifyEquilibrium(
-            fields, input, equilibrium, material, maximumRelativeForceResidual, cancellation, gravityBatch());
+        auto checked = simulation::initialPlanet::verifyEquilibrium(fields, input, equilibrium, *recovered,
+                                                                    maximumRelativeForceResidual, cancellation);
         if (!checked) {
             return std::unexpected(std::move(checked.error()));
         }
@@ -99,7 +89,7 @@ template <class Queue> struct InitializationBindings {
         }
         balance = *totals;
         result.balance = std::move(*checked);
-        result.material = std::move(material.states);
+        result.material = std::move(*recovered);
         result.radial = std::move(equilibrium.radial);
         result.layerByPoint = std::move(equilibrium.geometry.layerByPoint);
         return {};

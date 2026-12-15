@@ -1,11 +1,11 @@
 #include "Evolution.hpp"
 #include "SameMaterial.hpp"
 #include "calculation-acceptance/Expect.hpp"
+#include "gravity/fn/Gravity.hpp"
 #include "hydrostatic-graph/HeatGraph.hpp"
 #include "hydrostatic-material/fn/Material.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "matter-query/fn/ReadMatter.hpp"
-#include "planet-motion/fn/EvaluateMotionGravity.hpp"
 #include <cstdio>
 
 namespace derivean::engine::test::seededReplay {
@@ -120,7 +120,11 @@ void compareThermodynamics(const world::MaterialFields& first, const world::Mate
 
 void compareGravity(const world::MatterView& first, const world::MatterView& second) {
     const auto recover = [](const auto& matter) {
-        auto gravity = simulation::motion::evaluateMotionGravity(matter->fields);
+        auto field = simulation::gravity::assembleGravityField(matter->fields);
+        if (!field) {
+            throw std::runtime_error(field.error());
+        }
+        auto gravity = simulation::gravity::gravityMechanicsWithDiagnostics(*field);
         if (!gravity) {
             throw std::runtime_error(gravity.error().reason);
         }
@@ -135,10 +139,9 @@ void compareGravity(const world::MatterView& first, const world::MatterView& sec
                left.torqueAboutCentroidNewtonMeters == right.torqueAboutCentroidNewtonMeters &&
                left.selfEnergyJoules == right.selfEnergyJoules;
     };
-    compare(replay.mechanics.potentialEnergyJoules, reference.mechanics.potentialEnergyJoules, "S08 replay gravity J");
-    require(reference.mechanics.field->massesKilograms == replay.mechanics.field->massesKilograms &&
-                reference.cornerForcesNewtons == replay.cornerForcesNewtons &&
-                std::ranges::equal(reference.mechanics.volumes, replay.mechanics.volumes, sameVolume),
+    compare(replay.potentialEnergyJoules, reference.potentialEnergyJoules, "S08 replay gravity J");
+    require(reference.field->massesKilograms == replay.field->massesKilograms &&
+                std::ranges::equal(reference.volumes, replay.volumes, sameVolume),
             "S08 replay changed gravity at fixed geometry and masses");
 }
 } // namespace

@@ -175,7 +175,7 @@ void checkWrongMatter(const planetArchive::Archive& archive) {
     *fields = *archive.matter;
     fields->internalEnergyJoules[100] += 1e35;
     fields->internalEnergyJoules[199] -= 1e35;
-    rejects(faulty, "Restored motion point 100");
+    rejects(faulty, "Restored material point 100");
     *fields = *archive.matter;
     fields->extents.back().cornersMeters[0].coordinateX += 0.125;
     rejects(faulty, "Incomplete S09e motion edge");
@@ -216,9 +216,7 @@ void checkRestoredPlanet() {
             "load must preserve current and initial counts independently and index the full moving inventory");
     require(snapshot.material.belongsTo(restored->fields) && snapshot.material.size() == count &&
                 snapshot.mechanics.field->fields == restored->fields && snapshot.mechanics.volumes.size() == count &&
-                snapshot.reference.fields == restored->fields && snapshot.motion &&
-                snapshot.motion->acceleration.size() == count && snapshot.motion->work.empty() &&
-                snapshot.motion->substeps == 0 && !snapshot.lastInterval,
+                snapshot.reference.fields == restored->fields && !snapshot.lastInterval,
             "the restored columns must share the restored S01 fields without replaying the previous interval");
     archive.metadata.originRunIdentity = status.runIdentity;
     require(checked(planetRestoration::encode(status)) == checked(planetArchive::encodeArchive(archive)),

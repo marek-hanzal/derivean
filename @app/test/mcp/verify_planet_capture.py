@@ -1,20 +1,22 @@
-"""Check the submitted inspector across selections and committed motion."""
+"""Check the submitted inspector across selections and committed steps."""
 
 from pathlib import Path
 
 from mcp_client import connected, discover, game_process
 from verify_local_terrain import verify_local_frame
-from verify_motion import LAYERS, verify_initial_motion, verify_interval, verify_motion_layers, verify_vacuum_motion
 from verify_neighborhoods import vacuum_position, verify_inspector_neighborhoods
 from verify_planet_control import IDENTITY, MAXIMUM, START, boundary, paused, start_planet
 from verify_section import verify_orientation, verify_section
 from verify_surface_flight import verify_surface_flight
 
 
+LAYERS = {"iron", "temperature", "pressure", "density", "liquid", "gravity", "speed"}
+
+
 def verify_captures(binary):
     with game_process(binary) as (_, endpoint), connected(endpoint) as client:
         schemas = discover(client)
-        assert LAYERS.keys() <= set(schemas["game_set_view"]["properties"]["layer"]["enum"])
+        assert LAYERS == set(schemas["game_set_view"]["properties"]["layer"]["enum"])
         start = start_planet(client, {**START, "seed": MAXIMUM})
         run = start["runIdentity"]
         state = paused(client, run, 0)
@@ -29,13 +31,15 @@ def verify_captures(binary):
         assert all(image[key] == state[key] for key in IDENTITY)
         assert image["initializationVersion"] == state["initializationVersion"]
         verify_inspector_neighborhoods(client, image)
-        initial_report = verify_initial_motion(client, state)
+        initial_report = client.call("game_get_planet_diagnostics")
+        assert initial_report["worldAvailable"] and initial_report["lastInterval"]["availability"] == "unavailable"
         outside = vacuum_position(image["reading"])
         client.call("game_set_view", {"positionMeters": outside, "section": False})
         client.call("game_advance", {**boundary(state), "steps": 1})
         advanced = paused(client, run, 1)
         assert advanced["elapsedSeconds"] == "10" and advanced["view"] != image["view"], advanced
-        verify_vacuum_motion(client.call("game_query"))
+        vacuum = client.call("game_query")["reading"]
+        assert not vacuum["occupied"] and vacuum["depthMeters"] is None
         presented = client.call("game_get_state")["presented"]
         assert all(image[key] == value for key, value in presented.items())
         assert presented["reading"] == image["reading"] and presented["step"] == "0"
@@ -47,8 +51,9 @@ def verify_captures(binary):
         assert new_image["reading"]["positionMeters"] == outside and not new_image["reading"]["occupied"]
         verify_inspector_neighborhoods(client, new_image)
         assert all(reading["occupiedCubicMeters"] == 0 for reading in new_image["neighborhoods"])
-        report = verify_interval(client, state, advanced, initial_report)
-        verify_motion_layers(client, advanced, report)
+        report = client.call("game_get_planet_diagnostics", {"previous": initial_report["cursor"]})
+        assert report["continuity"] == {"status": "adjacent"}, report
+        assert report["lastInterval"]["availability"] == "available", report
         # Check the unsigned jump cap on acceptance, then cancel the unfinished run.
         capped = client.call("game_advance", {**boundary(advanced), "steps": MAXIMUM})
         assert capped["targetStep"] == advanced["stepCount"] and capped["phase"] == "running", capped
@@ -59,4 +64,4 @@ def verify_captures(binary):
         verify_orientation(client)
         verify_local_frame(client)
         verify_surface_flight(client)
-    print("Captured sample survives new queries, selection and motion until another submission")
+    print("Captured sample survives new queries, selection and steps until another submission")

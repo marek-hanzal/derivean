@@ -1,6 +1,5 @@
 #include "mcp/fn/DescribePlanetDiagnostics.hpp"
 #include "mcp/fn/DescribePlanetBoundary.hpp"
-#include "mcp/fn/DescribePlanetMotion.hpp"
 #include "mcp/fn/DescribeReading.hpp"
 #include "planet-archive/constant/ProductionGraphSchema.hpp"
 #include "planet-diagnostics/fn/ReadPlanetInventory.hpp"
@@ -125,7 +124,6 @@ json describeInventory(const engine::planetRun::Snapshot& snapshot) {
     const auto& potential = inventory.gravitationalPotentialEnergyJoules;
     return {{"material", inventory.material ? describeMaterial(*inventory.material)
                                             : unavailableDiagnostic(inventory.material.error())},
-            {"motion", describeInstantMotion(snapshot)},
             {"resolvedMotion", inventory.resolvedMotion
                                    ? describeMotion(*inventory.resolvedMotion, "wholePlanetMaterial")
                                    : unavailableDiagnostic(inventory.resolvedMotion.error())},
@@ -183,7 +181,7 @@ json describePotentialChange(const CommittedInterval& interval) {
             {"remapAllowanceJoules", allowance ? json(*allowance) : json(nullptr)}};
 }
 
-json describeInterval(const CommittedInterval& interval, const engine::planetRun::Snapshot& snapshot) {
+json describeInterval(const CommittedInterval& interval) {
     return {{"availability", "available"},
             {"start", describeBoundary(interval.before)},
             {"end", describeBoundary(interval.after)},
@@ -192,7 +190,6 @@ json describeInterval(const CommittedInterval& interval, const engine::planetRun
             {"execution", describeExecution(interval.counts)},
             {"endpointBalance", interval.endpointBalance ? describeEndpointBalance(*interval.endpointBalance)
                                                          : unavailableDiagnostic("materialEndpointReductionFailed")},
-            {"motion", describeIntervalMotion(snapshot)},
             {"contactTransfers", unavailableDiagnostic("evidenceNotRetained")},
             {"externalWork", unavailableDiagnostic("mechanismInactive")},
             {"gravitationalPotentialEnergyChange", describePotentialChange(interval)},
@@ -233,7 +230,7 @@ nlohmann::json describePlanetDiagnostics(const engine::planetRun::Status& status
               {"elapsedSeconds", boundary.time.elapsedSeconds.str()},
               {"inventory", describeInventory(snapshot)}}},
             {"continuity", describeContinuity(previous, current, interval)},
-            {"lastInterval", interval ? describeInterval(*interval, snapshot)
-                                      : unavailableDiagnostic(missingIntervalReason(status, boundary))}};
+            {"lastInterval",
+             interval ? describeInterval(*interval) : unavailableDiagnostic(missingIntervalReason(status, boundary))}};
 }
 } // namespace derivean::application

@@ -1,6 +1,7 @@
 #include "planet-restoration/fn/PlanetRestoration.hpp"
+#include "gravity/fn/Gravity.hpp"
+#include "hydrostatic-material/fn/Material.hpp"
 #include "planet-archive/fn/PlanetArchive.hpp"
-#include "planet-motion/fn/EvaluateMotion.hpp"
 #include "planet-restoration/fn/ArchivedLayout.hpp"
 #include "planet-restoration/fn/ProductionMatter.hpp"
 #include "planet-restoration/fn/RestoreInventory.hpp"
@@ -8,6 +9,7 @@
 #include "planet-run/fn/CheckConfiguration.hpp"
 #include "planet-run/fn/RestoredRunIdentity.hpp"
 #include "surface-height/fn/SurfaceHeight.hpp"
+#include "work-queue/service/WorkQueue.hpp"
 #include <algorithm>
 #include <exception>
 #include <format>
@@ -16,7 +18,6 @@
 namespace derivean::engine::planetRestoration {
 namespace {
 namespace time = simulation::time;
-namespace motion = simulation::motion;
 using ProductionContinuation = decltype(seededPlanet::Store::Sample::continuation);
 // A new production continuation requires a codec and compatible graph schema.
 static_assert(std::is_same_v<ProductionContinuation, std::monostate>);
@@ -96,9 +97,8 @@ std::expected<std::vector<std::byte>, std::string> encode(const planetRun::Statu
     if (!snapshot.material.belongsTo(fields) || snapshot.material.size() != fields->extents.size() ||
         !snapshot.mechanics.field || snapshot.mechanics.field->fields != fields ||
         snapshot.mechanics.field->massesKilograms.size() != fields->extents.size() ||
-        snapshot.mechanics.volumes.size() != fields->extents.size() || snapshot.reference.fields != fields ||
-        !snapshot.hasBoundMotion() || snapshot.motion->acceleration.size() != fields->extents.size()) {
-        return std::unexpected("Selected planet run has incomplete or unrelated S04, S05, motion or surface columns");
+        snapshot.mechanics.volumes.size() != fields->extents.size() || snapshot.reference.fields != fields) {
+        return std::unexpected("Selected planet run has incomplete or unrelated S04, S05 or surface columns");
     }
     return bytes;
 } catch (const std::exception& failure) {
@@ -149,33 +149,52 @@ std::expected<planetRun::Status, std::string> decode(std::span<const std::byte> 
         return std::unexpected("Invalid restored S01 inventory. " + matter.error());
     }
     fields.reset();
-    // Both independent reads retain the same checked S01 view. Neither replays an interval.
-    std::expected<motion::MotionResult, motion::MotionError> endpoint;
+    // Independent reads retain the same checked S01 view. None replays an interval.
+    const auto& source = (*matter)->fields;
+    std::expected<std::vector<simulation::thermodynamics::ThermodynamicState>,
+                  simulation::hydrostatic::MaterialRecoveryError>
+        materialStates;
+    std::expected<simulation::gravity::GravityMechanics, std::string> mechanics;
     std::expected<world::SurfaceReference, std::string> reference;
-    WorkQueue workers{std::min<std::size_t>(workerCount, 2)};
-    workers.runBatch(2, [&](std::size_t task) {
+    WorkQueue workers{std::min<std::size_t>(workerCount, 3)};
+    workers.runBatch(3, [&](std::size_t task) {
         if (task == 0) {
-            endpoint = motion::evaluateMotion(*matter);
+            materialStates = simulation::hydrostatic::recoverMaterialStates(*source);
+        } else if (task == 1) {
+            auto field = simulation::gravity::assembleGravityField(source);
+            if (!field) {
+                mechanics = std::unexpected(std::move(field.error()));
+                return;
+            }
+            auto integrated = simulation::gravity::gravityMechanicsWithDiagnostics(*field);
+            if (!integrated) {
+                mechanics = std::unexpected(std::move(integrated.error().reason));
+                return;
+            }
+            mechanics = std::move(*integrated);
         } else {
             reference = world::measureSurfaceReference(*matter);
         }
     });
-    if (!endpoint) {
-        const auto& failure = endpoint.error();
+    if (!materialStates) {
+        const auto& failure = materialStates.error();
         if (failure.point) {
-            const auto domain = failure.materialLimit ? " Outside the S04 material domain." : "";
+            const auto domain =
+                failure.materialError.failure == simulation::thermodynamics::ThermodynamicFailure::unsupportedState
+                    ? " Outside the S04 material domain."
+                    : "";
             return std::unexpected(
-                std::format("Restored motion point {}. {}{}", *failure.point, failure.reason, domain));
+                std::format("Restored material point {}. {}{}", *failure.point, failure.materialError.reason, domain));
         }
-        return std::unexpected(std::move(endpoint.error().reason));
+        return std::unexpected(failure.materialError.reason);
     }
-    const auto& source = (*matter)->fields;
+    if (!mechanics) {
+        return std::unexpected(std::move(mechanics.error()));
+    }
     const auto count = source->extents.size();
-    if (endpoint->matter != *matter || endpoint->material.size() != count || !endpoint->mechanics.field ||
-        endpoint->mechanics.field->fields != source || endpoint->mechanics.volumes.size() != count ||
-        endpoint->report.acceleration.size() != count || endpoint->report.substeps != 0 ||
-        endpoint->report.elapsedSeconds != 0) {
-        return std::unexpected("Incomplete or unrelated instantaneous motion at the restored boundary");
+    if (materialStates->size() != count || !mechanics->field || mechanics->field->fields != source ||
+        mechanics->volumes.size() != count) {
+        return std::unexpected("Incomplete or unrelated S04 or S05 columns at the restored boundary");
     }
     if (!reference) {
         return std::unexpected(std::move(reference.error()));
@@ -183,9 +202,8 @@ std::expected<planetRun::Status, std::string> decode(std::span<const std::byte> 
     auto sample = std::make_shared<const seededPlanet::Store::Sample>(
         seededPlanet::Store::Sample{std::move(*matter), clock, ProductionContinuation{}});
     auto snapshot = std::make_shared<const planetRun::Snapshot>(
-        *runIdentity, std::move(sample), std::move(endpoint->material), std::move(endpoint->mechanics),
-        std::move(layers), std::move(*reference), metadata.initializationVersion, initialPointCount,
-        std::make_shared<const motion::MotionReport>(std::move(endpoint->report)));
+        *runIdentity, std::move(sample), std::move(*materialStates), std::move(*mechanics), std::move(layers),
+        std::move(*reference), metadata.initializationVersion, initialPointCount);
     return planetRun::Status{*runIdentity,
                              configuration,
                              configuration.targetStep,
