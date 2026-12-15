@@ -46,10 +46,10 @@ R estimates how much the displacement used in W can differ from its stored proje
 
 For positive p* apply these conditions to each tetrahedron.
 
-- If W = 0, compare max(|D|, |S|) with R. Use the largest |gᵢₖ| across the start, predictor and end in each Rᵢₖ for this test alone.
-  S still uses the predictor. Rounding the determinant sum before division by six can give the next binary64 number above R. At that
-  adjacent value require identical velocities v at all four corners at both ends and exact agreement of every stored endpoint with the
-  rounded translation x + h v. Retry any other excess. The turn estimate still applies.
+- If W = 0, require max(|D|, |S|) ≤ R or a directly verified translation. Use the largest |gᵢₖ| across the start, predictor and end
+  in each Rᵢₖ for this test alone. S still uses the predictor. For a translation all initial and final velocities must equal v, and
+  adding the same rounded h v to each initial corner must reproduce every stored coordinate exactly. This verifies the actual rounding
+  at its source, independent of how D, S and R accumulate rounding errors. Retry any other excess. The turn estimate still applies.
 - For W ≠ 0, reject D = 0 or a sign of W opposite to that of −D, even below one spacing. When |D| ≤ R **or** |W| ≤ p* R,
   also require |W + p* S| ≤ η |p* D| with relative limit η. A full rounding allowance here could hide nearly the entire exchange.
 - On a conflict with W ≠ 0, retry if |D| exceeds R, |W| exceeds p* R or the first stroke is resolvable as defined below.
@@ -69,9 +69,10 @@ have opposite signs, linearly interpolating the rate gives the first triangular 
     E₀ = h |r₀|² / (2 |r₁ − r₀|)
     E  = h min(|r₀|, |r₁|)² / (2 |r₁ − r₀|).
 
-Use zero for both without a turn. For E₀ > 0 consider active coordinates whose velocity changes sign from u to w. The first stroke
-is resolvable if adding h u² / [2 (u − w)] changes any such starting coordinate in binary64. When opposing monotone motions reverse the
-volume rate without an axis reversal, the stroke is resolvable if E₀ exceeds the smallest active Rᵢₖ.
+Take both as zero without a turn. Exclude axes with uniform motion across all corners. If an active coordinate reverses from speed u to w,
+the first stroke resolves when adding h u² / [2 (u − w)] changes any such starting coordinate in binary64. Otherwise a volume reversal can
+come from opposing monotone displacements. At the zero of the interpolated volume rate, t = h |r₀| / |r₁ − r₀|, test the displacement
+t [u + (w − u) t / (2h)] instead. A common shift of all corners along another axis cannot make this reversal resolvable.
 At the endpoint with smaller absolute rate, estimate both fractional volume excursion E/V and fractional pressure excursion (ρ c²/p) E/V.
 Here ρ is density in kg/m³ and c the [isentropic sound speed](motion-state.md#acoustic-restriction) in m/s. The latter follows from
 (∂p/∂ρ)ₛ = c² and dρ/ρ = −dV/V. Use only E/V at zero endpoint pressure. Include this estimate even when W vanishes.
@@ -167,38 +168,37 @@ selection. The 1 s trial isolates arithmetic. Repeat at `867dea71` and `2484e620
 
 ### Active coordinate controls
 
-Repeat the following cases at `0d685d99` and `fb3a8044` on macOS arm64. The first uses the full motion call with
-[reference gas](../@simulation/test/motion-reference/ReferenceGas.cpp). The others prescribe accelerations as above.
+For the [translation checks](../@simulation/test/motion-reference-layers/PressureTranslation.cpp) use [reference gas](../@simulation/test/motion-reference/ReferenceGas.cpp)
+at (s,s,s), (r,s,s), (s,r,s), (s,s,r) in m, mass 2⁻³⁰ kg, U = 2⁻¹⁰⁰ J and velocity (u,u,u) m/s with u = −s unless specified.
+A separate unit simplex at (1024,1024,1024) m with 2⁻¹⁰ kg and 2⁻³⁴ J expands from rest for a resolved energy exchange.
+Each formerly rejected 1 s trial passes in one step with W = 0. Results on macOS arm64 follow.
 
-- Set s = 2 − 2⁻⁵² and r = 1 − 3 × 2⁻⁵³ in m. Use (s,s,s), (r,s,s), (s,r,s), (s,s,r), mass 2⁻³⁰ kg, U = 2⁻¹⁰⁰ J and uniform velocity
-  (−s,−s,−s) m/s. A separate unit simplex at (1024,1024,1024) m with 2⁻¹⁰ kg and 2⁻³⁴ J expands from rest to provide a resolved energy
-  exchange for the balance. These inputs are arithmetic controls. In one 1 s trial all four velocities of the translating element stay equal.
-  Subtracting rounded displacements gave D = −2⁻⁵³ m³ and a retry. Keeping their residuals gives D = −2⁻⁵⁴ m³ within R and the trial passes
-  with W = 0 and total energy residual −2.57 × 10⁻²⁷ J.
-- In the 0.3 m/s translation add 2⁻⁵⁴ m/s in X at vertex 1 for 2⁻²⁰ s. The old error estimate was zero although W = −2.40399 × 10⁻¹³ J
-  and −p* D = −2.01661 × 10⁻⁷ J. The new test reports a coordinate limit at D = 7.40149 × 10⁻¹⁸ m³ and R = 1.85037 × 10⁻¹⁷ m³.
-  Both signs of an injected 10⁻⁸ J are rejected in the uniform translation. With the extra 2⁻⁵⁴ m/s and a full 1 s arithmetic trial,
-  W = −2.52076 × 10⁻⁷ J agrees with the geometric work and passes.
+| Failing revision | s (m) | r (m) | Observed rounding | Energy residual after correction (J) |
+| --- | ---: | ---: | --- | ---: |
+| `0d685d99` | 2 − 2⁻⁵² | 1 − 3 × 2⁻⁵³ | TwoSum changes D from −2⁻⁵³ to −2⁻⁵⁴ m³ | −2.57 × 10⁻²⁷ |
+| `184ea7ea` | 1 + 5 × 2⁻⁵² | −1 − 2 × 2⁻⁵² | Endpoint faces raise R from 4.440892098500632 to 4.440892098500634 × 10⁻¹⁶ m³ | −2.61 × 10⁻²⁷ |
+| `69a0230e` | 1.25 + 7 × 2⁻⁵² | −1.25 | D = 6.938893903907239 × 10⁻¹⁶ m³, one spacing above R = S | −2.60 × 10⁻²⁷ |
+| `dcbe8ccf` | 1.5 + 2 × 2⁻⁵² | −3.5 − 6 × 2⁻⁵¹ | u = 1 + 2⁻⁵² m/s, D = 5.5511151231257914 × 10⁻¹⁵ m³, two spacings above R | −2.67 × 10⁻²⁷ |
+
+In the third row move vertex 1's X velocity one spacing toward −∞ at both ends, keeping W = 0 and the same coordinates.
+The estimate requests subdivision. Applying the same perturbation to all four vertices also fails because the stored positions disagree.
+In the last row R = 5.5511151231257898 × 10⁻¹⁵ m³. All twelve coordinates match the common translation exactly.
+
+Repeat with the prescribed liquid element controls above.
+
+- In the 0.3 m/s translation add 2⁻⁵⁴ m/s in X at vertex 1 for 2⁻²⁰ s. At `0d685d99` the estimate was zero although W = −2.40399 × 10⁻¹³ J
+  and −p* D = −2.01661 × 10⁻⁷ J. At `fb3a8044` the coordinate limit reports D = 7.40149 × 10⁻¹⁸ m³ and R = 1.85037 × 10⁻¹⁷ m³.
+  Both signs of an injected 10⁻⁸ J are rejected in the uniform translation. With the extra speed over 1 s, W = −2.52076 × 10⁻⁷ J passes.
 - At offset 10⁶ m use initial X speed −0.001 m/s and acceleration +2000.1 m/s² at vertex 1 only. Repeat using vertex 0 only.
-  Over 10⁻⁶ s the endpoint rounds in place. E = 4.16646 × 10⁻¹¹ m³ was below the earlier total 5.82077 × 10⁻¹¹ m³. It exceeds the
-  active projection 9.70128 × 10⁻¹² m³. The terminal failure becomes a retry. The half interval moves the corner by two spacings and
-  resolves W = +1.13519 J for vertex 1 or −1.13519 J for vertex 0.
-
-At `184ea7ea` and `1a5ebc42` vary the turn and gas controls.
-
-- Use −0.00036 m/s and +615 m/s². At 10⁻⁶ s the endpoint rounds in place. E = 8.81098 × 10⁻¹² m³ lies below the active half spacing
-  9.70128 × 10⁻¹² m³ while E₀ = 1.75610 × 10⁻¹¹ m³ exceeds it. The original terminal error becomes a retry. The half interval moves
-  the corner one spacing with W = +0.468291 J for vertex 1 or −0.468291 J for vertex 0.
-- Use s = 1 + 5 × 2⁻⁵² and r = −1 − 2 × 2⁻⁵² in m. The rounded predictor gave R = 4.440892098500632 × 10⁻¹⁶ m³, just below
-  |D| = 4.440892098500634 × 10⁻¹⁶ m³. Including endpoint areas gives R = |D|. The 1 s trial passes with W = 0 and residual −2.61 × 10⁻²⁷ J.
-
-Two further controls reproduce failures at `69a0230e` on macOS arm64.
-
-- Set s = 1.25 + 7 × 2⁻⁵² and r = −1.25 in m. D = 6.938893903907239 × 10⁻¹⁶ m³ is adjacent to R = S = 6.938893903907238 × 10⁻¹⁶ m³.
-  Verifying the translation admits 1 s with W = 0 and residual −2.60 × 10⁻²⁷ J. Moving vertex 1's X velocity one spacing toward −∞ at
-  both ends, keeping W = 0 and the same coordinates, still requests a retry.
+  Over 10⁻⁶ s the endpoint rounds in place. E = 4.16646 × 10⁻¹¹ m³ lies below the old total 5.82077 × 10⁻¹¹ m³ but above the active
+  projection 9.70128 × 10⁻¹² m³. At `fb3a8044` a half interval moves the corner two spacings with W = ±1.13519 J, positive for vertex 1.
+- Use −0.00036 m/s and +615 m/s². E = 8.81098 × 10⁻¹² m³ lies below the active half spacing while E₀ = 1.75610 × 10⁻¹¹ m³ exceeds it.
+  The terminal error at `184ea7ea` becomes a retry at `1a5ebc42`. The half interval moves one spacing with W = ±0.468291 J.
 - Repeat the −10⁻¹⁶ m/s turn at (10⁶,0,0) m. Set vertex 0 Y speed to 10⁻¹⁸ m/s. Its 10⁻²⁴ m displacement formerly induced 27 halvings
-  in the isolated estimate, exceeding the 24 retry budget. The X turn reaches just −5 × 10⁻³¹ m. The coordinate limit now returns at 10⁻⁶ s.
+  at `69a0230e`, exceeding the 24 retry budget. The X turn reaches just −5 × 10⁻³¹ m. The coordinate limit now returns at 10⁻⁶ s.
+- At (10⁶,10⁶,0) m use −10⁻¹⁶ m/s at vertex 1 along X, +0.01 m/s² at vertex 2 along Y and +10⁻¹⁸ m/s along Z at all corners.
+  At `dcbe8ccf` the isolated estimate required 27 halvings. At t = 10⁻¹⁴ s neither X nor Y resolves, so the first trial now returns the
+  coordinate limit. Repeat with −0.001 m/s and +2000.1 m/s². The full trial requests subdivision and the half passes with W = +1.13519 J.
 
 ### Short planetary intervals at `fb3a8044`
 
