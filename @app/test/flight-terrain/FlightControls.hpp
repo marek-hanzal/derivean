@@ -54,6 +54,8 @@ void comparePacking(GraphicsDevice& graphics, const Coverage& coverage, const en
 void checkFlightRecovery(GraphicsDevice& graphics);
 void checkFlightSources(GraphicsDevice& graphics);
 std::vector<std::uint8_t> readCoverage(GraphicsDevice& graphics, const FlightView& view);
+double wallErrorPixels(const FlightView& view, const engine::voxelView::Ray& ray, double distanceMeters,
+                       double Vector3Double::* axis, double planeMeters);
 void measureDepth(GraphicsDevice& graphics, const FlightView& view, unsigned column, unsigned row);
 void checkOptics(GraphicsDevice& graphics);
 engine::voxelStream::Frame nativeFrame(const engine::voxelStream::Source& source, engine::voxelGrid::VoxelBox box);
@@ -72,6 +74,7 @@ void checkInsideSlope(GraphicsDevice& graphics);
 void checkGrazing(GraphicsDevice& graphics);
 void checkDiagonal(GraphicsDevice& graphics);
 void checkForeground(GraphicsDevice& graphics);
+void checkCoverageHistory(GraphicsDevice& graphics);
 void checkPageVisibility(GraphicsDevice& graphics);
 void checkPageCorner(GraphicsDevice& graphics);
 void checkSurfaceTiles(GraphicsDevice& graphics);

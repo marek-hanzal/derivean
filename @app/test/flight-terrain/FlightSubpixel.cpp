@@ -81,9 +81,6 @@ double difference(const Strip& first, const Strip& second) {
 } // namespace
 
 void checkSubpixel(GraphicsDevice& graphics) {
-    // Move the 0.6 px cube within tile 304, then repeat across its boundary.
-    checkSpeedHistory(64);
-    checkSpeedHistory(192);
     checkPageAdmission([&](const Source& source, const FlightView& view, const render::FlightTerrain& before,
                            const render::FlightTerrain& after) {
         render::FlightCoverageBudget interrupted{};

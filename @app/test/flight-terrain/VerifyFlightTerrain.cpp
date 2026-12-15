@@ -195,7 +195,7 @@ bool verifyFlightTerrain(render::device::GraphicsDevice& graphics) {
           flightTerrain::checkCandidates,   flightTerrain::checkDelayedEntry,   flightTerrain::checkOptics,
           flightTerrain::checkTransfers,    flightTerrain::checkMotion,         flightTerrain::checkPlanet,
           flightTerrain::checkSubpixel,     flightTerrain::checkFlightRecovery, flightTerrain::checkFlightFocus,
-          flightTerrain::checkFlightResize, flightTerrain::checkPageVisibility}) {
+          flightTerrain::checkFlightResize, flightTerrain::checkPageVisibility, flightTerrain::checkCoverageHistory}) {
         try {
             check(graphics);
         } catch (const std::exception& failure) {
