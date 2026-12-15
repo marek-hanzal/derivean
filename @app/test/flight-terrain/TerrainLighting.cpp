@@ -1,5 +1,6 @@
 #include "GpuContractTests.hpp"
 #include "flight-terrain/FlightWalls.hpp"
+#include "voxel-render/fn/PrepareVoxelTerrain.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -66,17 +67,24 @@ render::VoxelMaterialTexture texture(const Coverage& coverage, std::uint32_t poi
     return checked(render::selectVoxelMaterial({&exposed, 1}, *coverage.source.material)).value().texture;
 }
 
-Color expectedCorner(const Coverage& coverage, double factor, double overheadWattsPerSquareMeter = 0) {
+Color expectedCorner(const Coverage& coverage, double factor, const render::VoxelLighting& lighting = night) {
     const auto wall = texture(coverage, 0);
     const auto shelf = texture(coverage, static_cast<std::uint32_t>(coverage.source.material->size() - 1));
+    const auto direction = world::normalizeVector(lighting.towardLight);
+    const double irradiance = lighting.irradianceWattsPerSquareMeter;
+    const double cosine = std::max(0., -direction.coordinateY);
+    // Normal view of the open -Y wall. Mirror alignment equals the incidence cosine.
+    const double exponent = 1 + 127 * std::pow(1. - wall.reflectanceAndRoughness[3], 2);
+    const double highlight = wall.emissionAndGloss[3] * (exponent + 2) * std::pow(cosine, exponent) / 2;
     std::array<double, 3> radiance{};
     for (unsigned channel = 0; channel < 3; ++channel) {
         const auto diffuse = [channel](const auto& material) {
             return (1. - material.emissionAndGloss[3]) * material.reflectanceAndRoughness[channel];
         };
-        const double incident =
-            shelf.emissionAndGloss[channel] + diffuse(shelf) * overheadWattsPerSquareMeter / std::numbers::pi;
-        radiance[channel] = std::max(0., wall.emissionAndGloss[channel] + diffuse(wall) * incident * factor);
+        const double direct = (diffuse(wall) + highlight) * cosine * irradiance / std::numbers::pi;
+        const double incident = shelf.emissionAndGloss[channel] +
+                                diffuse(shelf) * std::max(0., direction.coordinateZ) * irradiance / std::numbers::pi;
+        radiance[channel] = std::max(0., wall.emissionAndGloss[channel] + direct + diffuse(wall) * incident * factor);
     }
     Color expected{};
     for (unsigned channel = 0; channel < 3; ++channel) {
@@ -183,12 +191,12 @@ void checkCorner(GraphicsDevice& graphics) {
     requireSameColor(glowing, expectedCorner(hot, 0), 1, "hot face in darkness");
     requireSameColor(sampleCorner(graphics, blockedHot, grazing), glowing, 1, "shadow attenuated self emission");
     requireSameColor(shadow, cold, 1, "shelf failed to shadow the center ray");
+    requireSameColor(lit, expectedCorner(open, 0, grazing), 1, "direct reflection on an open wall");
     require(lit[0] > shadow[0] + 30, "missing open stellar beam");
     // The projected shelf occupies 0.24854 of the cosine-weighted hemisphere. 4/16 differs by <0.0015.
     // For these materials this is under one code, plus one for display quantization.
     requireSameColor(neighbor, expectedCorner(hotStep, factor), 2, "thermal transfer to unlit wall");
-    requireSameColor(bounce, expectedCorner(coldStep, factor, overhead.irradianceWattsPerSquareMeter), 2,
-                     "single diffuse stellar bounce");
+    requireSameColor(bounce, expectedCorner(coldStep, factor, overhead), 2, "single diffuse stellar bounce");
     require(neighbor[0] > cold[0] + 10 && bounce[0] > cold[0] + 10, "indirect controls too dark");
     auto boosted = night;
     boosted.reflectionExposure = 256;
@@ -198,9 +206,25 @@ void checkCorner(GraphicsDevice& graphics) {
     requireSameColor(hidden, cold, 1, "hot shelf leaked through an opaque 31.25 mm layer");
     requireSameColor(sampleCorner(graphics, hotStep, night, false, true), neighbor, 0,
                      "cropping out the emitter or rebasing changed incident light");
-    requireSameColor(sampleCorner(graphics, hotStep, night, true), neighbor, 1, "native heat transfer");
+    requireSameColor(sampleCorner(graphics, hotStep, night, true), neighbor, 1, "native thermal reflection");
     requireSameColor(sampleCorner(graphics, coldStep, grazing, true), shadow, 1, "native shadow");
     requireSameColor(sampleCorner(graphics, open, grazing), lit, 0, "old shadow survived removal");
+    const auto projection = controlProjection({0, 0, 0.125}, 0.5);
+    const auto geometry = checked(grid::buildGeometry(hotStep.source.matter, {{-3, -3, -2}, {3, 2, 5}}));
+    const auto local = checked(render::prepareVoxelTerrain(std::array{geometry}, *hotStep.source.material));
+    requireSameColor(pixelAt(draw(graphics, local, projection, night), projection, {0, 0, 0.125}), neighbor, 1,
+                     "orthographic thermal reflection");
+    auto previous = prepare(coldStep);
+    auto previousCoverage = coldStep;
+    for (bool heated : {true, false}) {
+        const auto source = heated ? hotStep.source : corner(1200, 5).source;
+        previousCoverage = checked(buildCoverage(source, &previousCoverage));
+        previous = prepare(previousCoverage, nullptr, previous.get());
+        const auto view = checked(
+            engine::camera::projectFlight({{0, -0.5, 0.125}, {1, 0, 0}, {0, 0, 1}}, source.revision, {0, 0, 257, 257}));
+        requireSameColor(pixel(renderImage(graphics, view, *previous, night), 128, 128), heated ? neighbor : cold, 1,
+                         "stale thermal reflection on stationary receiver");
+    }
     measureTerrainLighting(graphics, hotStep);
 }
 } // namespace
