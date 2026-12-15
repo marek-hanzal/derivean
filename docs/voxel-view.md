@@ -111,6 +111,47 @@ most 2⁻²² m. This is less than 1/256 of a pixel at 0.125 m depth and
 2,160 rows. These bounds describe navigation. They do not constrain the
 underlying matter.
 
+### Local horizon in player flight
+
+On a large planar face the radius can differ visibly from the surface
+normal. Looking around with radial up then tilts the visible edge in
+opposite directions half a turn apart. [Player entry](../@engine/src/camera/fn/FlightHorizon.cpp)
+uses the unique outward normal of the selected S01 face. Play turns
+60° right before the first frame. Manual Fly keeps the entry heading.
+
+The following are viewing limits. At the face centroid the normal must
+be within 5° of radial up to exclude steep faces. At the eye the limit
+is 45° so the normal is at least as radial as it is lateral. The site
+must be at least 10 km from every edge. At that distance a 1.5 m eye
+height subtends about 0.27 pixels at the center of a 2,160-row image
+with a 62° vertical field. Small faces, ridges, ambiguous crossings
+and walls retain radial up. Native voxel steps never set the horizon.
+
+Let R be one quarter of the smaller of the edge clearance and the site
+radius. Keep the face normal up to R/16 from the site. Between R/16
+and R normalize the blend of that normal and radial up, with radial
+weight t²(3 − 2t) for fractional progress t across the interval. This
+returns to radial up well before an edge, with zero blend slope at both
+ends. The reference stays fixed through turns, map inspection and sample
+updates. Terrain can move relative to it.
+
+The shortest rotation from radial up to the resulting vertical carries
+the stored right axis into the displayed frame. W and D use displayed
+forward and right. Space and Ctrl use the same local vertical as pitch,
+so W and Space cancel at nadir. Resolve the combined motion into radial
+and tangent travel at the start of each collision-checked arc.
+Crosshair and map arrivals from a flight with a local reference check
+the destination face afresh and preserve the selected ray. At vertical
+pitch the previous right axis supplies the missing heading.
+
+To check the visible horizon, [the selection test](../@app/test/flight-selection/FlightSelectionTests.cpp)
+starts on the +X side of seed 42 at refinement 0. For a full turn in
+45° increments, rays at the left, center and right of the expected
+horizon row must all be tangent to the physical plane. [The motion
+test](../@engine/test/flight-camera/CheckFlightHorizon.cpp) checks
+small and sloped faces, vertical cancellation and the transition
+back to radial flight.
+
 ### Projection and picking
 
 [FlightView](../@engine/src/camera/schema/FlightView.hpp) binds the
