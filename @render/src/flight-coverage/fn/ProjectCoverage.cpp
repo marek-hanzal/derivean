@@ -81,24 +81,14 @@ void extend(Viewport& area, Viewport crop) {
 
 namespace {
 using Projected = std::array<world::Vector3Double, 3>;
+using Axis = std::array<double, 3>;
 
-void selectProjected(const Projected& corners, FlightCoveragePlan& plan, Tiles& tiles, std::size_t limit) {
+void selectStrip(const Axis& horizontal, const Axis& vertical, bool small, FlightCoveragePlan& plan, Tiles& tiles,
+                 std::size_t limit) {
     constexpr auto edge = FlightCoverageBudget::tileEdgePixels;
     const auto [left, top, width, height] = plan.view.viewport;
-    std::array<double, 3> horizontal{}, vertical{};
-    for (unsigned corner = 0; corner < 3; ++corner) {
-        horizontal[corner] = (1 + corners[corner].coordinateX) * (width * .5);
-        vertical[corner] = (1 - corners[corner].coordinateY) * (height * .5);
-    }
     const auto [first, last] = std::ranges::minmax(horizontal);
     const auto [upper, lower] = std::ranges::minmax(vertical);
-    const auto span = std::max(last - first, lower - upper);
-    const auto twiceArea = std::abs((horizontal[1] - horizontal[0]) * (vertical[2] - vertical[0]) -
-                                    (horizontal[2] - horizontal[0]) * (vertical[1] - vertical[0]));
-    // Area divided by span is the mean width. A tapered strip can lose its entire tip between centres.
-    if (!(twiceArea > 0) || (span > 4 && twiceArea > 2 * span)) {
-        return;
-    }
     const auto pixel = [](double value, unsigned extent) {
         return static_cast<unsigned>(std::clamp(value, 0., double(extent)));
     };
@@ -150,8 +140,54 @@ void selectProjected(const Projected& corners, FlightCoveragePlan& plan, Tiles& 
             extend(tile.current, {across, down, std::min((column + 1) * edge, end) - across,
                                   std::min((row + 1) * edge, bottom) - down});
             tile.crop = tile.current;
-            tile.small |= span <= 4;
+            tile.small |= small;
         }
+    }
+}
+
+void selectProjected(const Projected& corners, FlightCoveragePlan& plan, Tiles& tiles, std::size_t limit) {
+    const auto [left, top, width, height] = plan.view.viewport;
+    Axis horizontal{}, vertical{};
+    for (unsigned corner = 0; corner < 3; ++corner) {
+        horizontal[corner] = (1 + corners[corner].coordinateX) * (width * .5);
+        vertical[corner] = (1 - corners[corner].coordinateY) * (height * .5);
+    }
+    const auto [first, last] = std::ranges::minmax(horizontal);
+    const auto [upper, lower] = std::ranges::minmax(vertical);
+    const auto span = std::max(last - first, lower - upper);
+    const auto twiceArea = std::abs((horizontal[1] - horizontal[0]) * (vertical[2] - vertical[0]) -
+                                    (horizontal[2] - horizontal[0]) * (vertical[1] - vertical[0]));
+    if (!(twiceArea > 0)) {
+        return;
+    }
+    constexpr double smallSpanPixels = 4;
+    if (span <= smallSpanPixels || twiceArea <= 2 * span) {
+        return selectStrip(horizontal, vertical, span <= smallSpanPixels, plan, tiles, limit);
+    }
+
+    // Across the long axis the width grows linearly from zero at either end
+    // to twiceArea / span at the middle vertex. Keep at most one cell length
+    // of each subpixel tip and leave the broad interior at base resolution.
+    if (span * span <= smallSpanPixels * twiceArea) {
+        return;
+    }
+    const auto& axis = last - first >= lower - upper ? horizontal : vertical;
+    for (unsigned tip = 0; tip < 3; ++tip) {
+        const auto next = (tip + 1) % 3, previous = (tip + 2) % 3;
+        const double toNext = axis[next] - axis[tip], toPrevious = axis[previous] - axis[tip];
+        if (toNext * toPrevious <= 0) {
+            continue;
+        }
+        const double run = std::min(std::abs(toNext), std::abs(toPrevious));
+        const double length = std::min<double>(FlightCoverageBudget::tileEdgePixels, run * span / twiceArea);
+        if (length <= smallSpanPixels) {
+            continue;
+        }
+        const auto cap = [&](const Axis& values) {
+            return Axis{values[tip], std::lerp(values[tip], values[next], length / std::abs(toNext)),
+                        std::lerp(values[tip], values[previous], length / std::abs(toPrevious))};
+        };
+        selectStrip(cap(horizontal), cap(vertical), false, plan, tiles, limit);
     }
 }
 } // namespace
