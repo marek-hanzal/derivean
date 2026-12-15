@@ -249,18 +249,17 @@ of a thin sheet or an entry into another volume when the eye starts inside
 matter. A repeated fragment of the first triangle still has the same
 orientation, even if its interpolated depth rounds differently.
 
-The same pass also bounds how far behind the first plane a native step
-can lie. When the near plane clips the first voxel wall, an entirely
-different face of the same tetrahedron may have a step facing the eye.
-For a unit outward normal **n**, the perpendicular distance from the eye
-to the plane is `p = |n · (surface − eye)|`. Moving along the same ray
-until the perpendicular offset reaches one voxel diagonal
-`D = √3 × 0.125 m` scales forward distance by `(p + D) / p`. For reversed
-depth `z = slope + intercept / forward`, write
-`max(0, slope + (z − slope) × p / (p + D))` for fragments with the
-first orientation. At tangency this contributes zero. In a closed exterior,
-later crossings of the same orientation lie beyond the first opposite
-crossing. Their shifted limits cannot tighten the result.
+In the same depth pass, [FlightVoxelBoundary](../@render/shader/voxel-render/FlightVoxelBoundary.frag.slang)
+also draws the opposite **native** crossings of the first physical
+layer into the same D32 attachment. Both native draws use
+[one membership test](../@render/shader/voxel-render/FlightVoxelInterface.slang)
+for the selected voxel and the visible physical source. An unrelated
+side wall therefore cannot block the next eligible entry. In contrast,
+when the ray starts in a filled voxel and first crosses its exit, a
+later entry on the back of that same volume cannot represent a clipped
+entrance. This applies symmetrically to first physical exits. It costs a
+second traversal of the same native buffers, with no additional geometry
+upload, render target or pass.
 
 The larger of the two reversed depths is the strict limit for the
 native pass. A tie keeps the exterior. A missing crossing contributes
@@ -294,7 +293,16 @@ in the normal direction moves a hit by 0.252 m along the ray in the
 The same control checks a +Z step with two rays through one tetrahedron.
 The first ray enters its sloped face. The other enters the opposite face
 and encounters the same step 2.759375 m beyond that plane. Only the first
-ray may display or select the step. Pixels without a qualifying native
+ray may display or select the step. The [crossing checks](../@app/test/flight-terrain/FlightCrossing.cpp)
+include a ray entering a box through its front at 8.2 m from the eye.
+After quantization the first native hit is through the top at 8.477889 m.
+A bound along the first plane normal would incorrectly discard this
+step. A shallow tetrahedron entrance has the converse failure. Measured
+from near, the true entry at 0.0078125 m is followed by a native exit at
+1.0765625 m and a reentry at 1.1078125 m. The exit blocks that reentry
+even though both faces share one source.
+
+Pixels without a qualifying native
 fragment retain their true exterior, including subvoxel details. The renderer never
 extends an edge, caps a hole or advances a time sample.
 
