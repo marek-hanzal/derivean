@@ -11,6 +11,39 @@ namespace {
 constexpr world::MaterialVolume lower{{{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, -1}}}};
 constexpr world::MaterialVolume upper{{{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}}}};
 
+constexpr world::MaterialVolume partial{{{{0, 0, 0}, {0.5, 0, 0}, {0, 0.5, 0}, {0, 0, 1}}}};
+constexpr world::MaterialVolume vertex{{{{0, 0, 0}, {1, 0, 0.25}, {0, 1, 0.25}, {0, 0, 1}}}};
+
+// Unit masses. The vertical component of M^-1 F at a corner is 20 F_i - 4 sum(F_j).
+double freeGravity(const std::array<Vector3Double, 4>& loads, std::size_t corner) {
+    double total = 0;
+    for (const auto& force : loads) {
+        total += force.coordinateZ;
+    }
+    return 20 * loads[corner].coordinateZ - 4 * total;
+}
+
+void checkRestingLoad(const world::MatterView& start, bool partialFace) {
+    const auto initial = checked(motion::advanceMotion(start, 474, 0, recoverReferenceGas), "derive resting gas load");
+    const auto gravity = checked(motion::evaluateMotionGravity(start->fields), "initial resting gravity");
+    const auto& bottom = gravity.cornerForcesNewtons.at(0);
+    const auto& top = gravity.cornerForcesNewtons.at(1);
+    const double tip = freeGravity(bottom, 0) - freeGravity(top, 0);
+    double force = 5.0 / 6 + tip / 32;
+    if (partialFace) {
+        // The inverse of the three-site mobility matrix has column sums (1/40, 1/20, 1/20) kg.
+        force = 4.0 / 3 + tip / 40;
+        for (std::size_t corner : {1, 2}) {
+            const double lowerSite = (freeGravity(bottom, 0) + freeGravity(bottom, corner)) / 2;
+            force += (lowerSite - freeGravity(top, corner)) / 20;
+        }
+    }
+    compare(initial.report.acceleration.at(0).pressureMetersPerSecondSquared.coordinateZ, -force, rounding * 4,
+            "lower gas reaction at rest (N)");
+    compare(initial.report.acceleration.at(1).pressureMetersPerSecondSquared.coordinateZ, force, rounding * 4,
+            "upper gas reaction at rest (N)");
+}
+
 void checkMirrorLoad(const world::MatterView& start, motion::MaterialProvider material, double mass) {
     const auto initial = checked(motion::advanceMotion(start, 474, 0, material), "derive initial sliding acceleration");
     const auto gravity = checked(motion::evaluateMotionGravity(start->fields), "initial apex gravity");
@@ -43,6 +76,8 @@ void pressurizedContact(const world::MaterialVolume& top, double tangent, double
     const auto start = checked(world::makeMatterView(pair, 474, {bounds, 1, 100}), "store pressurized contact");
     if (top.cornersMeters == upper.cornersMeters) {
         checkMirrorLoad(start, material, mass);
+    } else {
+        checkRestingLoad(start, top.cornersMeters == partial.cornersMeters);
     }
     const auto step = checked(motion::advanceMotion(start, 475, seconds, material),
                               std::format("{} at opposing tangential speeds {} m/s for {} s", name, tangent, seconds));
@@ -92,8 +127,6 @@ void checkSlidingContact() {
     pressurizedContact(upper, 2, mass, mass * mixture->internalEnergyJoules, 1.e-6, motion::recoverMotionMaterial,
                        "translated S04 face", translationMeters);
     // Zero initial relative speed. The unconstrained pressure accelerations close the contact.
-    constexpr world::MaterialVolume partial{{{{0, 0, 0}, {0.5, 0, 0}, {0, 0.5, 0}, {0, 0, 1}}}};
-    constexpr world::MaterialVolume vertex{{{{0, 0, 0}, {1, 0, 0.25}, {0, 1, 0.25}, {0, 0, 1}}}};
     pressurizedContact(partial, 0, 1, 1, seconds, recoverReferenceGas, "partial face at rest");
     pressurizedContact(vertex, 0, 1, 1, seconds, recoverReferenceGas, "vertex at rest");
 }

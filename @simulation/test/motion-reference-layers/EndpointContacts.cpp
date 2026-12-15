@@ -51,20 +51,16 @@ std::array<double, 2> independentPairs(double first, double second) {
     return rates;
 }
 
-bool sharedCorner(bool reverse) {
+void sharedCorner(bool reverse) {
     std::array points{corner(1.5, 1, 1), corner(1.5, -1, 1), corner(1.5, 1, -1)};
     if (reverse) {
         std::ranges::reverse(points);
     }
     const auto start = initial(points);
-    const auto step = motion::advanceMotion(start, 475, seconds, recoverReferenceGas);
-    if (!step) {
-        require(step.error().reason.find("contact") != std::string::npos && start->fields->revision == 474,
-                std::format("unexpected simultaneous contact rejection: {}", step.error().reason));
-        return false;
-    }
-    checkContactBalance(start, *step, seconds);
-    const auto& fields = *step->matter->fields;
+    const auto step = checked(motion::advanceMotion(start, 475, seconds, recoverReferenceGas),
+                              reverse ? "resolve reversed three-body impact" : "resolve three-body impact");
+    checkContactBalance(start, step, seconds);
+    const auto& fields = *step.matter->fields;
     const auto velocity = checked(motion::motionVelocities(fields), "read shared corner");
     const std::size_t middle = reverse ? 2 : 0;
     const auto site = fields.extents[middle].cornersMeters[0];
@@ -95,7 +91,6 @@ bool sharedCorner(bool reverse) {
     checkOpening(middle, 1, {1, 0, 0});
     checkOpening(middle, 2 - middle, {0, 0, 1});
     checkOpening(1, 2 - middle, world::normalizeVector({-1, 0, 1}));
-    return true;
 }
 } // namespace
 
@@ -105,7 +100,7 @@ void checkEndpointContacts() {
     for (std::size_t pair : {0, 1}) {
         compare(direct[pair], reversed[1 - pair], rounding * 8, "order-independent opening rate (m/s)");
     }
-    const bool accepted = sharedCorner(false);
-    require(sharedCorner(true) == accepted, "shared contact acceptance depends on input order");
+    sharedCorner(false);
+    sharedCorner(true);
 }
 } // namespace derivean::simulation::test::motionReference::layers
