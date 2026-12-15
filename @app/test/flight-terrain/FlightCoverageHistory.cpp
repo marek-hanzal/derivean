@@ -46,8 +46,10 @@ void checkReturnColor(const FlightView& view, const Coverage& coverage, const re
     const auto center = planeSample(view, coverage, terrain, column + 0.5, row + 0.5);
     Channels integral{};
     for (unsigned sample = 0; sample < 16; ++sample) {
+        const auto sampleColumn = sample % 4;
+        const auto sampleRow = sample / 4;
         const auto color =
-            planeSample(view, coverage, terrain, column + (sample % 4 + 0.5) / 4, row + (sample / 4 + 0.5) / 4);
+            planeSample(view, coverage, terrain, column + (sampleColumn + 0.5) / 4, row + (sampleRow + 0.5) / 4);
         for (std::size_t channel = 0; channel < integral.size(); ++channel) {
             integral[channel] += color[channel] / 16;
         }

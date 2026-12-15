@@ -446,7 +446,20 @@ target and reads the RGB24 result after submission.
 * The moving controls provide successive committed inputs outside the game.
   Replay all 33 samples at the original resolution before drawing the
   reference at twice the viewport dimensions with the same physical
-  geometry. This keeps reference resizes out of the measured sequence. A separate analytic edge projection checks the front
+  geometry. This keeps reference resizes out of the measured sequence.
+  Replay the returned geometry with the same preceding displacement, and
+  separately restore a stationary view. Each matching footprint requires
+  exact RGB equality. Between different histories a departed crop can
+  replace one center sample with a 4 × 4 mean. For each changed channel the
+  [return check](../@app/test/flight-terrain/FlightCoverageHistory.cpp)
+  requires full area coverage and independently evaluates the incident
+  light and emission at the center and each of the 16 S01 intersections.
+  In the fixture's linear [0.5, 1] range, adjacent binary16 values differ
+  by 2⁻¹¹. Directed rounding can shift the mean by at most that amount.
+  Encode both ends of this interval before applying the RGB8 quantizer.
+  At (217, 167), for example, the center maps to 229.51684 and the area
+  reference maps to 229.51353. A Metal mean of 0.78720093 maps to
+  229.47276, on the other side of the nearest-code boundary. A separate analytic edge projection checks the front
   location, direction and displacement per committed sample. Readback time
   includes target allocation, submission, synchronization and download.
   CPU recording time is the interval spent inside the production draw.
