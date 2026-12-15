@@ -85,30 +85,36 @@ void checkFlightRecovery(GraphicsDevice& graphics) {
     const auto previous = capture.download();
     const auto published = capture.identity()->planet;
     const auto number = capture.identity()->frameNumber;
+    // A small motion can reuse every immutable region and bypass the builder.
+    // Two explicit commits give the rejected and accepted images distinct physical identities.
+    const auto advance = [&](std::uint64_t step) {
+        const auto boundary = engine::planetRun::describeRevision(*planet.read().snapshot);
+        planet.advance(1, boundary.runIdentity, boundary.revision).value();
+        await([&] {
+            const auto status = planet.read();
+            require(status.phase != engine::planetRun::Phase::failed, status.error);
+            planet.pumpLocalTerrain();
+            const auto local = planet.localTerrain();
+            return status.phase == engine::planetRun::Phase::paused && status.snapshot &&
+                   status.snapshot->sample->time.step == step && local && local->phase == LocalTerrainPhase::ready &&
+                   local->snapshot == status.snapshot && local->flightTerrain;
+        });
+    };
     repeatedRegion = true;
-    planet.moveFlight({.outward = 1, .elapsedSeconds = 0.125}).value();
-    await([&] {
-        planet.pumpLocalTerrain();
-        const auto local = planet.localTerrain();
-        return local && local->phase == LocalTerrainPhase::ready && local->flightTerrain &&
-               local->flightTerrain != recovered->flightTerrain;
-    });
+    advance(1);
     require(drawDesktop(graphics, desktop, &capture, &scene) == DesktopFrameResult::Retry && capture.identity() &&
                 capture.identity()->planet == published && capture.identity()->frameNumber == number &&
                 planet.presented() == published.get(),
             "invalid publication replaced the submitted image or its pick");
     requireSameImage(previous, capture.download());
     repeatedRegion = false;
-    planet.moveFlight({.outward = 1, .elapsedSeconds = 0.125}).value();
-    await([&] {
-        planet.pumpLocalTerrain();
-        const auto local = planet.localTerrain();
-        return local && local->phase == LocalTerrainPhase::ready && local->flightTerrain &&
-               local->flightTerrain != scene.prepared->localTerrain->flightTerrain;
-    });
+    advance(2);
     draw();
-    require(capture.identity()->planet != published, "recovery did not publish the new frame");
-    std::printf("[flight-terrain] initial failure | %u attempts, failed HUD after 50 pumps, next request ready\n",
+    require(capture.identity()->planet != published &&
+                capture.identity()->planet->status.snapshot == planet.read().snapshot,
+            "recovery did not publish the new frame");
+    std::printf("[flight-terrain] initial failure | %u attempts, failed HUD after 50 pumps, next request ready, step 1 "
+                "rejected intact, step 2 submitted\n",
                 retries);
 }
 } // namespace derivean::application::test::flightTerrain
