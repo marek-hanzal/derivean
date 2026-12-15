@@ -40,6 +40,9 @@ PlanetControl::Result PlanetControl::requestSurfaceFlight() {
     // Even an unsuccessful replacement must revoke the previous prepared result.
     rejectSurfaceFlight("Replaced by another surface request.");
     surfaceFlight_.reset();
+    if (helpVisible_) {
+        return std::unexpected("Close the guide before flying to a surface.");
+    }
     const auto* displayed = presented();
     const auto current = read();
     if (!displayed || !current.snapshot || displayed->status.snapshot != current.snapshot ||
@@ -54,6 +57,13 @@ PlanetControl::Result PlanetControl::requestSurfaceFlight() {
             return std::unexpected(mapped.error());
         }
         const auto& pick = mapped->pickRay;
+        const auto& selection = view_.selection;
+        if (view_.section || !selection || !selection->surfaceRay ||
+            selection->positionMeters != mapped->positionMeters || selection->anchorMeters != mapped->positionMeters ||
+            selection->surfaceRay->originMeters != pick.originMeters ||
+            selection->surfaceRay->direction != pick.direction) {
+            return std::unexpected("Wait for the current map selection to appear.");
+        }
         ray = {pick.originMeters, {}, pick.direction, displayed->projection->camera.depthMeters};
         if (flight_) {
             previous = *flight_;
