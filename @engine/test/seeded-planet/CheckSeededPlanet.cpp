@@ -1,6 +1,7 @@
 #include "CheckSeededPlanet.hpp"
 #include "ObservedQueue.hpp"
 #include "Study.hpp"
+#include "hydrostatic-balance/fn/Balance.hpp"
 #include "initial-planet/CheckColumn.hpp"
 #include "initial-planet/fn/InitializePlanet.hpp"
 #include "planet-run/schema/Configuration.hpp"
@@ -21,9 +22,8 @@ struct Grid {
     std::size_t shells;
     unsigned refinements;
 
-    // Same S06 resolution budget as the S07 manual graph (docs/hydrostatic-balance.md).
     double forceLimit() const {
-        return std::ldexp(1. / 3, -static_cast<int>(refinements));
+        return simulation::hydrostatic::coarseForceResidualLimit(refinements);
     }
 };
 

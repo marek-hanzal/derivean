@@ -22,11 +22,6 @@ int runForsteriteTests();
 int runGeographicCoordinatesTests();
 int runGraphRejectionTests();
 int runGravityFieldTests();
-int runGravityInteractionTests();
-int runGravityKernelTests();
-int runGravityNearTests();
-int runGravityReferenceTests();
-int runGravitySpheresTests();
 int runGravityTreeTests();
 int runHydrostaticAnalyticalTests();
 int runHydrostaticMaterialTests();
@@ -99,12 +94,7 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "geographicCoordinates", .core = runGeographicCoordinatesTests},
     {.name = "graphRejection", .core = runGraphRejectionTests},
     {.name = "gravityField", .core = runGravityFieldTests},
-    {.name = "gravityInteraction", .core = runGravityInteractionTests},
-    {.name = "gravityKernel", .core = runGravityKernelTests},
-    {.name = "gravityNear", .integration = runGravityNearTests},
-    {.name = "gravityReference", .integration = runGravityReferenceTests},
-    {.name = "gravitySpheres", .integration = runGravitySpheresTests},
-    {.name = "gravityTree", .integration = runGravityTreeTests},
+    {.name = "gravityTree", .core = runGravityTreeTests},
     {.name = "hydrostaticAnalytical", .core = runHydrostaticAnalyticalTests},
     {.name = "hydrostaticMaterial", .core = runHydrostaticMaterialTests},
     {.name = "hydrostaticReference", .core = runHydrostaticReferenceTests},

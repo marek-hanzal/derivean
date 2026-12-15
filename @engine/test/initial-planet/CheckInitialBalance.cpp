@@ -17,7 +17,7 @@ void checkInitialForces(WorkQueue& workers) {
     const auto run = [&](double limit) {
         return initialPlanet::initializePlanet(store, store.read(), workers, 1, {}, 2, 0, 0., limit);
     };
-    constexpr double limit = 1. / 3;
+    const double limit = simulation::hydrostatic::coarseForceResidualLimit(0);
     auto initial = run(limit);
     if (!initial) {
         throw std::runtime_error(initial.error().reason);

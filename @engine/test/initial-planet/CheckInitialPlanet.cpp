@@ -2,6 +2,7 @@
 #include "CheckColumn.hpp"
 #include "InspectPoints.hpp"
 #include "calculation-acceptance/Expect.hpp"
+#include "hydrostatic-balance/fn/Balance.hpp"
 #include "hydrostatic/fn/Radial.hpp"
 #include "initial-planet/ControlInputs.hpp"
 #include "initial-planet/fn/InitializePlanet.hpp"
@@ -151,7 +152,7 @@ bool checkInitialPlanet(std::span<char*> arguments) try {
     const auto shells = readNumber<std::size_t>(arguments[1]);
     const auto refinements = readNumber<unsigned>(arguments[2]);
     require(shells >= 2 && refinements < 16, "Multiple shell study needs a resolvable S01 mesh");
-    const auto limit = std::ldexp(1. / 3, -static_cast<int>(refinements));
+    const auto limit = simulation::hydrostatic::coarseForceResidualLimit(refinements);
     Parameters reference;
     if (arguments.size() == 4) {
         reference = controls::original;

@@ -46,10 +46,12 @@ void observePlanet(FieldEvidence& evidence, const planetRun::Snapshot& snapshot)
     const auto& [centerOfMass, radius, surfaceSource] = snapshot.reference;
     require(snapshot.material.belongsTo(matter->fields) && gravityField && surfaceSource == matter->fields,
             "restored S04, S05 or surface sources do not own this S01 revision");
-    const auto& [gravitySource, masses] = *gravityField;
+    const auto& [gravitySource, masses, centroids, equivalentRadii, accelerationTree] = *gravityField;
+    (void)accelerationTree;
     const auto count = matter->fields->extents.size();
     require(gravitySource == matter->fields && snapshot.material.size() == count &&
-                snapshot.layerByPoint.size() == count && gravityByPoint.size() == count && masses.size() == count,
+                snapshot.layerByPoint.size() == count && gravityByPoint.size() == count && masses.size() == count &&
+                centroids.size() == count && equivalentRadii.size() == count,
             "incomplete, unrelated or misaligned physical columns");
     evidence.field("initialPointCount", "regions", snapshot.initialPointCount);
     evidence.field("initializationVersion", "version", snapshot.version);

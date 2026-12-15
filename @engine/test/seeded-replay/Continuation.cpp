@@ -1,6 +1,7 @@
 #include "Continuation.hpp"
 #include "Evolution.hpp"
 #include "calculation-acceptance/Expect.hpp"
+#include "hydrostatic-balance/fn/Balance.hpp"
 #include "hydrostatic-material/fn/Material.hpp"
 #include "initial-equilibrium/fn/Solve.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
@@ -22,7 +23,8 @@ using simulation::initialMixing::Settings;
 auto initialize(Store& store, WorkQueue& workers, std::size_t shellCount, Settings settings) {
     const auto base = store.read();
     seededStudy::ObservedQueue observed{{workers, CompletionOrder::unrestricted}, store, base};
-    auto result = seededPlanet::initializePlanet(store, base, observed, 1, {}, shellCount, 0, 0, 1. / 3, settings);
+    auto result = seededPlanet::initializePlanet(store, base, observed, 1, {}, shellCount, 0, 0,
+                                                 simulation::hydrostatic::coarseForceResidualLimit(0), settings);
     if (!result && !result.error().reason.contains("After exchange.")) {
         throw std::runtime_error(result.error().reason);
     }

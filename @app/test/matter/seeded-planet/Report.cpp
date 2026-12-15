@@ -5,6 +5,7 @@
 #include "Panel.hpp"
 #include "Scale.hpp"
 #include "calculation-acceptance/Expect.hpp"
+#include "hydrostatic-balance/fn/Balance.hpp"
 #include "initial-planet/ControlInputs.hpp"
 #include "initial-planet/fn/InitializePlanet.hpp"
 #include "section/fn/ProjectThermalSurface.hpp"
@@ -22,7 +23,7 @@ using Clock = std::chrono::steady_clock;
 Panel initialize(unsigned refinements, std::size_t index, double& seconds) {
     using simulation::test::initialControls::shellCount;
     const simulation::initialPlanet::Parameters parameters{};
-    const double limit = refinements == 1 ? 1.0 / 6 : 1.0 / 12;
+    const double limit = simulation::hydrostatic::coarseForceResidualLimit(refinements);
     engine::initialPlanet::Store store;
     engine::WorkQueue queue{1};
     const auto start = Clock::now();

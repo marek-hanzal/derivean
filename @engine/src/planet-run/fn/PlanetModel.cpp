@@ -1,5 +1,6 @@
 #include "planet-run/schema/PlanetModel.hpp"
 #include "calculation-execution/fn/ExecuteSample.hpp"
+#include "hydrostatic-balance/fn/Balance.hpp"
 #include "interval/fn/Intervals.hpp"
 #include "planet-interval/fn/RecordCommittedInterval.hpp"
 #include "planet-run/fn/CheckConfiguration.hpp"
@@ -72,10 +73,9 @@ PlanetModel::Result PlanetModel::initialize(Configuration configuration, std::ui
     if (auto valid = checkConfiguration(configuration); !valid) {
         return std::unexpected(std::move(valid.error()));
     }
-    // Same four-shell partition and S06 angular force budget as S08 (docs/seeded-graph.md).
     constexpr std::size_t shellCount = 4;
     const auto refinements = configuration.surfaceRefinements;
-    const auto maximumRelativeForceResidual = std::ldexp(1. / 3, -static_cast<int>(refinements));
+    const auto maximumRelativeForceResidual = simulation::hydrostatic::coarseForceResidualLimit(refinements);
     seededPlanet::Store store;
     PlanetQueue workers{queue, cancellation};
     auto initial = seededPlanet::initializePlanet(store, {}, workers, configuration.stepCount, {}, shellCount,

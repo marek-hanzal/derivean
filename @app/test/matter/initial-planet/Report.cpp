@@ -5,6 +5,7 @@
 #include "Layout.hpp"
 #include "Panel.hpp"
 #include "calculation-acceptance/Expect.hpp"
+#include "hydrostatic-balance/fn/Balance.hpp"
 #include "hydrostatic-geometry/constant/LayerVolumeTolerance.hpp"
 #include "initial-planet/ControlInputs.hpp"
 #include "initial-planet/fn/InitializePlanet.hpp"
@@ -25,7 +26,7 @@ std::array<engine::initialPlanet::Initialization, 2> initializePair(unsigned sur
                                                                     std::optional<double> originalMassFactor) {
     require(surfaceRefinements == 1 || surfaceRefinements == 2, "S07 expected one or two refinements");
     using simulation::test::initialControls::shellCount;
-    const double limit = surfaceRefinements == 1 ? 1.0 / 6 : 1.0 / 12;
+    const double limit = simulation::hydrostatic::coarseForceResidualLimit(surfaceRefinements);
     simulation::initialPlanet::Parameters baseline{};
     if (originalMassFactor) {
         baseline.massKilograms = simulation::test::initialControls::original.massKilograms * *originalMassFactor;

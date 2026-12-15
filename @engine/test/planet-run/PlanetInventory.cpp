@@ -1,5 +1,6 @@
 #include "PlanetInventory.hpp"
 #include "RunExpectations.hpp"
+#include "hydrostatic-balance/fn/Balance.hpp"
 #include "hydrostatic-material/fn/Material.hpp"
 #include "planet-diagnostics/fn/ReadResolvedMotion.hpp"
 #include "planet-run/schema/PlanetModel.hpp"
@@ -42,7 +43,7 @@ planetRun::Snapshot seededReference(Configuration configuration) {
     WorkQueue queue{1};
     const auto refinement = configuration.surfaceRefinements;
     auto initial = seededPlanet::initializePlanet(store, {}, queue, configuration.stepCount, {}, 4, refinement, 0,
-                                                  std::ldexp(1. / 3, -static_cast<int>(refinement)),
+                                                  simulation::hydrostatic::coarseForceResidualLimit(refinement),
                                                   {configuration.seed, configuration.mixingAmplitude});
     if (!initial) {
         throw std::runtime_error(initial.error().reason);
