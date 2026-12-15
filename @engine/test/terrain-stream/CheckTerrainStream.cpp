@@ -109,37 +109,40 @@ void checkReplacement() {
     require(!stream.read().frame && !stream.read().pending, "reset kept a publication");
 }
 
-void checkContinuous() {
+void checkContinuous(bool advancePhysics) {
     WorkerGate gate;
     std::atomic<unsigned> builds = 0;
-    TerrainStream stream([&](const Source& source, const Coverage* previous, std::stop_token) {
+    TerrainStream stream([&](const Source& source, const Coverage* previous, std::stop_token stop) {
         ++builds;
         if (!previous) {
             gate.hold();
+            require(!stop.stop_requested(), "camera motion cancelled the admitted physical source");
         } else {
             require(previous->source.revision.revision == 1, "continuous input starved the admitted frame");
         }
-        return terrainDetail::buildCoverage(source, previous);
+        return terrainDetail::buildCoverage(source, previous, stop);
     });
     auto release = gate.releaseOnExit();
     const auto first = sample(1);
-    accept(stream.request(first, project(first)));
+    accept(stream.request(first, project(first, 1024)));
     require(gate.started.wait_for(10s) == std::future_status::ready, "worker did not begin initial frame");
-    for (std::uint64_t revision = 2; revision < 8; ++revision) {
-        const auto snapshot = sample(revision);
-        accept(stream.request(snapshot, project(snapshot)));
+    auto last = first;
+    for (std::uint64_t step = 2; step <= 8; ++step) {
+        if (advancePhysics) {
+            last = sample(step);
+        }
+        accept(stream.request(last, project(last, 64.0 * (8 - step))));
     }
-    const auto last = sample(8);
-    const auto lastView = project(last);
-    accept(stream.request(last, lastView));
     release.set_value();
     const auto result = settled(stream);
     const auto& frame = result.frame;
     const auto source = voxelStream::sourceFrom(last).value();
-    require(result.error.empty() && frame && frame->snapshot == last && frame->view == lastView && frame->coverage &&
-                frame->coverage->source == source && frame->nativeFrame && frame->nativeFrame->source == source &&
-                builds.load() == 2,
-            "worker queued history instead of the newest confirmed snapshot");
+    require(result.error.empty() && frame && frame->snapshot == last && frame->view == project(last) &&
+                frame->coverage && frame->coverage->source == source && frame->nativeFrame &&
+                frame->nativeFrame->source == source && builds.load() == (advancePhysics ? 2U : 1U),
+            "worker queued history instead of the newest confirmed snapshot and camera");
+    require(!advancePhysics || (!stream.request(first, project(first)) && stream.read().frame == frame),
+            "an older physical request displaced the newer publication");
 }
 
 void checkDeparture() {
@@ -184,7 +187,8 @@ void checkTerrainStream() {
     checkReplacement();
     checkRejection();
     checkDeparture();
-    checkContinuous();
+    checkContinuous(false);
+    checkContinuous(true);
     checkDistantSequence();
     checkSurfaceStream();
     checkFlightContinuation();
