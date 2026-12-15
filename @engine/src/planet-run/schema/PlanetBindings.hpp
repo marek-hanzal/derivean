@@ -36,6 +36,7 @@ struct PlanetBindings {
     std::shared_ptr<const simulation::radialMechanics::RadialMechanicsLedger> radialLedger{};
     std::shared_ptr<const simulation::crustalTectonics::TectonicsLedger> tectonicsLedger{};
     std::shared_ptr<const simulation::crustalTectonics::TectonicSurfaceState> tectonicSurface{};
+    std::shared_ptr<const simulation::crustalTectonics::PlanetaryMorphologyMemory> morphologyMemory{};
     std::shared_ptr<const simulation::surfaceFlow::SurfaceFlowLedger> surfaceFlowLedger{};
     std::shared_ptr<const simulation::gravity::GravityMechanics> mechanics{};
 
@@ -57,6 +58,13 @@ struct PlanetBindings {
             return std::unexpected("Planet step requires committed thermodynamic states");
         }
         return CommittedMaterial{initialMaterial};
+    }
+
+    template <class Continuation>
+    std::expected<CommittedMorphologyMemory, std::string> read(std::type_identity<CommittedMorphologyMemory>,
+                                                               const execution::WorkingState<Continuation>& state,
+                                                               const execution::Occurrence&) const {
+        return CommittedMorphologyMemory{state.continuation.morphologyMemory};
     }
 
     template <class Continuation>
@@ -151,6 +159,12 @@ struct PlanetBindings {
                 return std::unexpected("Missing tectonic surface diagnostics state");
             }
             tectonicSurface = output.value;
+        } else if constexpr (std::same_as<Output, ComputedMorphologyMemory>) {
+            if (!output.value) {
+                return std::unexpected("Missing persistent planetary morphology memory");
+            }
+            morphologyMemory = output.value;
+            candidate.continuation.morphologyMemory = output.value;
         } else if constexpr (std::same_as<Output, ComputedSurfaceFlowLedger>) {
             if (!output.value) {
                 return std::unexpected("Missing surface-flow ledger");

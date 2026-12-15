@@ -3,6 +3,7 @@
 #include "calculation-quantities/schema/CalculationContext.hpp"
 #include "calculation-quantities/schema/CalculationDecision.hpp"
 #include "crustal-tectonics/fn/EvolveConvectionAndTectonics.hpp"
+#include "crustal-tectonics/schema/PlanetaryMorphologyMemory.hpp"
 #include "crustal-tectonics/schema/TectonicSurfaceState.hpp"
 #include "crustal-tectonics/schema/TectonicsLedger.hpp"
 #include "gravity/fn/Gravity.hpp"
@@ -95,28 +96,32 @@ evolvePlanetRadialMechanics(const FirstHalfThermalFields& fields, const FirstHal
 }
 
 [[nodiscard]] inline std::tuple<ConvectionFields, ConvectionMaterial, ComputedTectonicsLedger,
-                                ComputedTectonicSurfaceState, ConvectionTectonicsDecision>
+                                ComputedTectonicSurfaceState, ComputedMorphologyMemory, ConvectionTectonicsDecision>
 evolvePlanetConvectionAndTectonics(const RadialFields& fields, const RadialMaterial& radialMaterial,
-                                   const StepContext& context, const StepCancellation& cancellation) {
+                                   const CommittedMorphologyMemory& priorMorphology, const StepContext& context,
+                                   const StepCancellation& cancellation) {
     if (cancellation.value.stop_requested()) {
-        return {{}, {}, {}, {}, {rejectPlanetStep("Planet calculation cancelled")}};
+        return {{}, {}, {}, {}, {}, {rejectPlanetStep("Planet calculation cancelled")}};
     }
     if (!fields.value || !radialMaterial.value) {
-        return {{}, {}, {}, {}, {rejectPlanetStep("Missing radial material fields or thermodynamic states")}};
+        return {{}, {}, {}, {}, {}, {rejectPlanetStep("Missing radial material fields or thermodynamic states")}};
     }
     auto evolved = simulation::crustalTectonics::evolveConvectionAndTectonics(
         *fields.value, *radialMaterial.value, context.value.physicalInterval, cancellation.value,
-        context.value.workQueue);
+        context.value.workQueue, priorMorphology.value.get());
     if (!evolved) {
-        return {{}, {}, {}, {}, {rejectPlanetStep(std::move(evolved.error()))}};
+        return {{}, {}, {}, {}, {}, {rejectPlanetStep(std::move(evolved.error()))}};
     }
     evolved->surfaceState.revision = fields.value->revision + 1U;
+    evolved->morphologyMemory.revision = fields.value->revision + 1U;
     return {
         {std::make_shared<const world::MaterialFields>(std::move(evolved->fields))},
         {std::make_shared<const std::vector<simulation::thermodynamics::ThermodynamicState>>(
             std::move(evolved->states))},
         {std::make_shared<const simulation::crustalTectonics::TectonicsLedger>(evolved->ledger)},
         {std::make_shared<const simulation::crustalTectonics::TectonicSurfaceState>(std::move(evolved->surfaceState))},
+        {std::make_shared<const simulation::crustalTectonics::PlanetaryMorphologyMemory>(
+            std::move(evolved->morphologyMemory))},
         {{simulation::graph::CalculationAction::accept}},
     };
 }
@@ -180,7 +185,8 @@ evolvePlanetThermalStateSecondHalf(const SurfaceFlowFields& fields, const Surfac
 
 using PlanetGraph = simulation::graph::Graph<
     simulation::graph::Source<CommittedFields>, simulation::graph::Source<CommittedMaterial>,
-    simulation::graph::Source<StepContext>, simulation::graph::Source<StepCancellation>,
+    simulation::graph::Source<CommittedMorphologyMemory>, simulation::graph::Source<StepContext>,
+    simulation::graph::Source<StepCancellation>,
     simulation::graph::Node<"evolvePlanetThermalStateFirstHalf", "planet", evolvePlanetThermalStateFirstHalf>,
     simulation::graph::Node<"evolvePlanetRadialMechanics", "planet", evolvePlanetRadialMechanics>,
     simulation::graph::Node<"evolvePlanetConvectionAndTectonics", "planet", evolvePlanetConvectionAndTectonics>,

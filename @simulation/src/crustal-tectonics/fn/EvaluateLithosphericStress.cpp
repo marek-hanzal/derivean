@@ -69,7 +69,7 @@ std::expected<LithosphericStressField, std::string> evaluateLithosphericStress(
     std::span<const double> upperMantleEdgeVelocitiesMetersPerSecond,
     std::span<const double> cellCreepingViscositiesPascalSeconds,
     std::span<const double> columnConvectiveHeatFluxWattsPerSquareMeter,
-    const CrustalTectonicsConfiguration& configuration) {
+    const CrustalTectonicsConfiguration& configuration, const PlanetaryMorphologyMemory* priorMorphologyMemory) {
     const auto& grid = *fields.grid;
     const std::uint32_t columnCount = grid.totalCellCount;
     const std::uint32_t radialLayerCount = fields.radialLayerCount;
@@ -185,8 +185,18 @@ std::expected<LithosphericStressField, std::string> evaluateLithosphericStress(
                                              defaultBrittleCrustReferenceDepthMeters;
         const double confiningPressure =
             std::min(std::max(0.0, states[surfaceCell].pressurePascals), seismogenicOverburden);
-        const double yieldStress =
+        const double intactYieldStress =
             brittleResult->cohesionPascals + brittleResult->frictionCoefficient * confiningPressure;
+        // Accumulated brittle plastic strain weakens mature fault sutures up to ~40% (Lavier et al. 2000; Tackley
+        // 2000).
+        const double accumulatedStrain =
+            (priorMorphologyMemory != nullptr && columnIndex < priorMorphologyMemory->columns.size() &&
+             !brittleResult->isMolten)
+                ? std::max(0.0, priorMorphologyMemory->columns[columnIndex].accumulatedPlasticStrain)
+                : 0.0;
+        const double weakeningFraction = defaultMaximumPlasticWeakeningFraction *
+                                         (1.0 - std::exp(-accumulatedStrain / defaultPlasticStrainWeakeningReference));
+        const double yieldStress = intactYieldStress * (1.0 - weakeningFraction);
         const double cappedDeviatoricStress =
             yieldStress > 0.0 ? std::min(unconstrainedStress, yieldStress) : unconstrainedStress;
 
@@ -222,6 +232,7 @@ std::expected<LithosphericStressField, std::string> evaluateLithosphericStress(
         };
     }
 
+    result.basalVelocitiesMetersPerSecond = std::move(basalVelocities);
     return result;
 }
 

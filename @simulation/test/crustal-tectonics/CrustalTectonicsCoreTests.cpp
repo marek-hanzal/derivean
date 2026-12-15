@@ -6,6 +6,7 @@
 #include "crustal-tectonics/fn/ClassifyAndersonFault.hpp"
 #include "crustal-tectonics/fn/EvaluateLithosphericStress.hpp"
 #include "crustal-tectonics/fn/EvolveConvectionAndTectonics.hpp"
+#include "crustal-tectonics/fn/UpdateMorphologyMemory.hpp"
 #include "matter/fn/ColumnGeometry.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "planet-initialization/fn/InitializePlanet.hpp"
@@ -257,6 +258,123 @@ void checkVolcanicMeltAscentAndZeroMeltControl(int& failures) {
     }
 }
 
+void checkStrainWeakeningAndMorphologyMemoryPersistence(int& failures) {
+    planetInitialization::PlanetInitializationConfiguration initializationConfiguration{};
+    initializationConfiguration.seed = 23U;
+    initializationConfiguration.subdivisionLevel = 2U;
+    initializationConfiguration.radialLayerCount = 4U;
+    initializationConfiguration.mixingAmplitude = 0.0;
+    auto initialized = planetInitialization::initializePlanet(initializationConfiguration);
+    requireSimulationCondition(failures, initialized.has_value(), "Morphology memory fixture initializes");
+    if (!initialized) {
+        return;
+    }
+
+    world::MaterialFields fields = *initialized->matter->fields;
+    const auto& grid = *fields.grid;
+    const std::uint32_t columnCount = grid.totalCellCount;
+    const std::uint32_t layerCount = fields.radialLayerCount;
+    for (std::uint32_t column = 0U; column < columnCount; ++column) {
+        fields.internalEnergyJoules[world::surfaceCellIndex(column, layerCount)] *= 0.25;
+    }
+    const auto laws = thermodynamics::defaultComponentLaws();
+    auto states = thermodynamics::recoverMaterialStates(fields, laws);
+    requireSimulationCondition(failures, states.has_value(), "Morphology memory fixture recovers states");
+    if (!states) {
+        return;
+    }
+
+    std::vector<double> edgeVelocities(grid.edges.size(), 0.0);
+    for (std::size_t edgeIndex = 0U; edgeIndex < grid.edges.size(); ++edgeIndex) {
+        const auto& edge = grid.edges[edgeIndex];
+        const double deltaY = grid.cellDirections[edge.secondCellIndex].coordinateY -
+                              grid.cellDirections[edge.firstCellIndex].coordinateY;
+        edgeVelocities[edgeIndex] = (deltaY >= 0.0 ? 1.0 : -1.0) * 3.0e-9;
+    }
+    std::vector<double> cellViscosities(world::cellCount(fields), 2.0e21);
+    for (std::uint32_t column = 0U; column < columnCount; ++column) {
+        cellViscosities[world::surfaceCellIndex(column, layerCount)] = 4.0e23;
+    }
+    std::vector<double> zeroHeatFlux(columnCount, 0.0);
+    auto configuration = crustalTectonics::makeDefaultCrustalTectonicsConfiguration();
+
+    auto intactStress = crustalTectonics::evaluateLithosphericStress(fields, *states, laws, edgeVelocities,
+                                                                     cellViscosities, zeroHeatFlux, configuration);
+    requireSimulationCondition(failures, intactStress.has_value(), "Intact lithospheric stress evaluates");
+    if (!intactStress) {
+        return;
+    }
+
+    auto memory = crustalTectonics::initializeWorkingMorphologyMemory(grid, nullptr, 1U);
+    const double tenMegayearsSeconds = 10.0e6 * chronology::secondsPerJulianYear;
+    auto deformed =
+        crustalTectonics::applyCrustalDeformation(fields, *states, edgeVelocities, cellViscosities, *intactStress,
+                                                  tenMegayearsSeconds, configuration, {}, &memory);
+    requireSimulationCondition(failures, deformed.has_value(), "Crustal deformation updates morphology memory");
+
+    std::uint32_t thrustEdgeCount = 0U;
+    std::uint32_t riftEdgeCount = 0U;
+    std::uint32_t damagedColumnIndex = columnCount;
+    double maximumPlasticStrain = 0.0;
+    for (std::uint32_t column = 0U; column < columnCount; ++column) {
+        if (memory.columns[column].accumulatedPlasticStrain > maximumPlasticStrain) {
+            maximumPlasticStrain = memory.columns[column].accumulatedPlasticStrain;
+            damagedColumnIndex = column;
+        }
+    }
+    for (const auto& edgeMemory : memory.edges) {
+        if (edgeMemory.cumulativeThrustShorteningMeters > 100.0) {
+            ++thrustEdgeCount;
+        }
+        if (edgeMemory.cumulativeRiftExtensionMeters > 100.0) {
+            ++riftEdgeCount;
+        }
+    }
+    requireSimulationCondition(failures, thrustEdgeCount > 0U && riftEdgeCount > 0U,
+                               "Convergent and divergent Voronoi edges record persistent shortening and extension");
+    requireSimulationCondition(failures, damagedColumnIndex < columnCount && maximumPlasticStrain > 0.01,
+                               "Yielded fault sutures accumulate persistent brittle plastic strain");
+
+    auto postDeformationIntactStress = crustalTectonics::evaluateLithosphericStress(
+        fields, *states, laws, edgeVelocities, cellViscosities, zeroHeatFlux, configuration, nullptr);
+    auto weakenedStress = crustalTectonics::evaluateLithosphericStress(
+        fields, *states, laws, edgeVelocities, cellViscosities, zeroHeatFlux, configuration, &memory);
+    requireSimulationCondition(failures, postDeformationIntactStress.has_value() && weakenedStress.has_value(),
+                               "Strain-weakened lithospheric stress evaluates");
+    if (postDeformationIntactStress && weakenedStress && damagedColumnIndex < columnCount) {
+        const double intactYield = postDeformationIntactStress->columns[damagedColumnIndex].yieldStressPascals;
+        const double weakenedYield = weakenedStress->columns[damagedColumnIndex].yieldStressPascals;
+        const double expectedFactor =
+            1.0 -
+            crustalTectonics::defaultMaximumPlasticWeakeningFraction *
+                (1.0 - std::exp(-maximumPlasticStrain / crustalTectonics::defaultPlasticStrainWeakeningReference));
+        requireSimulationNear(failures, "Strain-weakened fault suture Byerlee yield stress", weakenedYield,
+                              intactYield * expectedFactor, 1.0e-12 * intactYield, "Pa");
+    }
+
+    // Verify volcanic vent locking, cumulative volume persistence, and exponential conductive cooling when dormant.
+    crustalTectonics::ColumnMorphologyState ventState{};
+    const core::Vector3Double lockedDirection{0.0, 1.0, 0.0};
+    const core::Vector3Double alternateDirection{1.0, 0.0, 0.0};
+    const double oneMegayearSeconds = 1.0e6 * chronology::secondsPerJulianYear;
+    crustalTectonics::updateVolcanicColumnMorphology(ventState, lockedDirection, 1.0e11, 280.0, 0.0, 2.5e13, 1650.0,
+                                                     oneMegayearSeconds);
+    crustalTectonics::updateVolcanicColumnMorphology(ventState, alternateDirection, 1.0e11, 280.0, 0.0, 1.5e13, 1600.0,
+                                                     oneMegayearSeconds);
+    requireSimulationCondition(failures,
+                               ventState.volcanicVentDirectionUnit == lockedDirection &&
+                                   std::abs(ventState.cumulativeVolcanicVolumeCubicMeters - 4.0e13) < 1.0e4 &&
+                                   ventState.volcanicVentTemperatureKelvin >= 1599.0,
+                               "Volcanic vent locks world direction on first eruption and accumulates volume");
+    crustalTectonics::updateVolcanicColumnMorphology(ventState, alternateDirection, 1.0e11, 280.0, 0.0, 0.0, 0.0,
+                                                     oneMegayearSeconds);
+    requireSimulationCondition(failures,
+                               ventState.volcanicVentDirectionUnit == lockedDirection &&
+                                   std::abs(ventState.cumulativeVolcanicVolumeCubicMeters - 4.0e13) < 1.0e4 &&
+                                   ventState.volcanicVentTemperatureKelvin < 300.0,
+                               "Dormant volcano cools physically toward ambient while retaining full edifice volume");
+}
+
 } // namespace
 
 int runCrustalTectonicsCoreTests() {
@@ -264,6 +382,7 @@ int runCrustalTectonicsCoreTests() {
     checkAndersonMohrCoulombFaultDips(failures);
     checkCrustalThickeningAndRiftThinning(failures);
     checkVolcanicMeltAscentAndZeroMeltControl(failures);
+    checkStrainWeakeningAndMorphologyMemoryPersistence(failures);
     return failures;
 }
 

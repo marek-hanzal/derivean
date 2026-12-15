@@ -45,6 +45,15 @@ inline constexpr double defaultMaximumVolcanicSurfaceExchangeFraction = 0.45;
 inline constexpr double defaultMaximumVolcanicSourceMeltExtractionFraction = 0.50;
 inline constexpr double defaultVolcanicShieldRetentionFraction = 0.002;
 
+// Persistent lithospheric brittle plastic strain weakening and long-timescale thermal/isostatic memory constants
+// (Lavier et al. 2000; Tackley 2000; Bercovici & Ricard 2014; Turcotte & Schubert 2014 Ch. 4 & Ch. 6).
+inline constexpr double defaultPlasticStrainWeakeningReference = 0.05;
+inline constexpr double defaultMaximumPlasticWeakeningFraction = 0.40;
+inline constexpr double defaultMaximumAccumulatedPlasticStrain = 10.0;
+inline constexpr double defaultPlasticStrainHealingTimescaleYears = 500.0e6;
+inline constexpr double defaultMorphologyIsostaticRelaxationTimescaleYears = 1'500.0e6;
+inline constexpr double defaultVolcanicVentCoolingTimescaleYears = 50.0e3;
+
 // Strict conservation tolerances matching planetary simulation contracts.
 inline constexpr double defaultTectonicsSpeciesMassRelativeTolerance = 1.0e-13;
 inline constexpr double defaultTectonicsEnergyBalanceRelativeTolerance = 1.0e-10;

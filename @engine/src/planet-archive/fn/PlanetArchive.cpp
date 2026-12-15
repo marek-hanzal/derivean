@@ -73,7 +73,7 @@ constexpr std::size_t clockHeaderBytes = sizeof(std::uint8_t) + sizeof(std::uint
 } // namespace
 
 std::expected<std::vector<std::byte>, std::string> encodeArchive(const Archive& archive, GraphSchema graph) try {
-    if (!validGraph(graph) || (graph == productionGraphSchema && !archive.continuation.empty())) {
+    if (!validGraph(graph)) {
         return std::unexpected("Incompatible planet graph or continuation data");
     }
     if (!archive.matter) {
@@ -173,9 +173,6 @@ std::expected<Archive, std::string> decodeArchive(std::span<const std::byte> byt
         return std::unexpected("Trailing or truncated continuation payload");
     }
     std::vector<std::byte> continuation(cursor.begin(), cursor.end());
-    if (expectedGraph == productionGraphSchema && !continuation.empty()) {
-        return std::unexpected("Unexpected continuation bytes for production graph");
-    }
     return Archive{metadata, std::move(*matter), clock, std::move(continuation)};
 } catch (const std::exception& failure) {
     return std::unexpected(failure.what());

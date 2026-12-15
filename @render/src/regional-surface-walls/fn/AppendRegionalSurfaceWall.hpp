@@ -13,7 +13,7 @@ namespace derivean::render::world {
 void appendRegionalSurfaceWall(std::vector<glm::vec4>& destination, glm::vec4 chunk, glm::ivec2 start, glm::ivec2 end,
                                double lowerElevationMeters, double upperElevationMeters,
                                float surfaceTemperatureKelvin = 0.0f,
-                               glm::vec3 matteAlbedoRgb = {0.14f, 0.125f, 0.105f});
+                               glm::vec3 matteAlbedoRgb = {0.14f, 0.125f, 0.105f}, float cavityOcclusion = 0.0f);
 
 void appendExposedSurfaceWalls(std::vector<glm::vec4>& destination, glm::vec4 chunk, glm::ivec2 start, glm::ivec2 end,
                                const SampledSurfaceCell& inside, const SampledSurfaceCell& outside);

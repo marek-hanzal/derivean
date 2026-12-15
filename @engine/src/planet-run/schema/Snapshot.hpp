@@ -1,6 +1,7 @@
 #pragma once
 
 #include "calculation-execution/service/SampleStore.hpp"
+#include "crustal-tectonics/schema/PlanetaryMorphologyMemory.hpp"
 #include "crustal-tectonics/schema/TectonicSurfaceState.hpp"
 #include "gravity/schema/GravityMechanics.hpp"
 #include "matter/schema/SurfaceReference.hpp"
@@ -17,7 +18,17 @@
 namespace derivean::engine::planetRun {
 
 struct ProductionContinuation {
-    bool operator==(const ProductionContinuation&) const noexcept = default;
+    std::shared_ptr<const simulation::crustalTectonics::PlanetaryMorphologyMemory> morphologyMemory;
+
+    bool operator==(const ProductionContinuation& other) const {
+        if (morphologyMemory == other.morphologyMemory) {
+            return true;
+        }
+        if (!morphologyMemory || !other.morphologyMemory) {
+            return false;
+        }
+        return *morphologyMemory == *other.morphologyMemory;
+    }
 };
 
 using PlanetSampleStore = execution::SampleStore<simulation::time::SampleTime, ProductionContinuation>;

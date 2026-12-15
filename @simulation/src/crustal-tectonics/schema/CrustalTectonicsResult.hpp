@@ -1,5 +1,6 @@
 #pragma once
 
+#include "crustal-tectonics/schema/PlanetaryMorphologyMemory.hpp"
 #include "crustal-tectonics/schema/TectonicSurfaceState.hpp"
 #include "crustal-tectonics/schema/TectonicsLedger.hpp"
 #include "matter/schema/MaterialFields.hpp"
@@ -13,6 +14,7 @@ struct CrustalTectonicsResult {
     world::MaterialFields fields;
     std::vector<thermodynamics::ThermodynamicState> states;
     TectonicSurfaceState surfaceState;
+    PlanetaryMorphologyMemory morphologyMemory;
     TectonicsLedger ledger{};
 };
 

@@ -285,15 +285,23 @@ bool checkZeroVisualToPhysicsContamination() {
     const auto& grid = *matter.grid;
     const std::uint32_t columns = grid.totalCellCount;
     std::vector<double> elevations(columns, 0.0);
-    std::vector<double> temperatures(columns, 1400.0);
     std::vector<double> irons(columns, 0.1);
     std::vector<double> liquids(columns, 0.0);
-    // Construct two distinct visual relief hashes (0x91D3 vs 0x91D4) over the same authoritative snapshot.
+    // Construct two distinct visual tectonic reliefs (none vs hot volcanic morphology memory) over the same snapshot.
+    simulation::crustalTectonics::PlanetaryMorphologyMemory hotVolcanoMemory{};
+    hotVolcanoMemory.revision = 1U;
+    hotVolcanoMemory.columns.resize(columns);
+    hotVolcanoMemory.edges.resize(grid.edges.size());
+    hotVolcanoMemory.columns[0U].cumulativeVolcanicVolumeCubicMeters = 1.0e16;
+    hotVolcanoMemory.columns[0U].cumulativeVolcanicDepositMeters = 20'000.0;
+    hotVolcanoMemory.columns[0U].volcanicVentDirectionUnit = grid.cellDirections[0U];
+    hotVolcanoMemory.columns[0U].volcanicVentTemperatureKelvin = 1'650.0;
     const auto visualReliefA = tectonicRelief::buildPlanetaryTectonicRelief(
-        grid, matter.reference.meanSurfaceRadiusMeters, elevations, temperatures, irons, liquids, nullptr, 0x91D3ULL);
+        grid, matter.reference.meanSurfaceRadiusMeters, elevations, irons, liquids, nullptr, nullptr);
     const auto visualReliefB = tectonicRelief::buildPlanetaryTectonicRelief(
-        grid, matter.reference.meanSurfaceRadiusMeters, elevations, temperatures, irons, liquids, nullptr, 0x91D4ULL);
-    if (!visualReliefA || !visualReliefB || visualReliefA->detailSeed == visualReliefB->detailSeed) {
+        grid, matter.reference.meanSurfaceRadiusMeters, elevations, irons, liquids, &hotVolcanoMemory, nullptr);
+    if (!visualReliefA || !visualReliefB || visualReliefA->hasActiveRelief || !visualReliefB->hasActiveRelief ||
+        !visualReliefB->hasHotVolcanicVents) {
         return false;
     }
 

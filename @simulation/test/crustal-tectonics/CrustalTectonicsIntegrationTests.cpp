@@ -42,6 +42,8 @@ struct StepSizeConvergenceOutcome {
     std::uint32_t finalFaults = 0U;
     std::uint32_t finalVolcanoes = 0U;
     time::ExactSeconds elapsed{0};
+    crustalTectonics::PlanetaryMorphologyMemory morphologyMemory{};
+    bool hasMorphologyMemory = false;
 
     for (std::uint32_t step = 0U; step < stepCountForTwoMegayears; ++step) {
         const time::PhysicalInterval firstHalf{elapsed, firstHalfDuration};
@@ -60,11 +62,14 @@ struct StepSizeConvergenceOutcome {
             return {};
         }
         auto tectonics =
-            crustalTectonics::evolveConvectionAndTectonics(radial->fields, radial->states, fullStep, {}, &workQueue);
+            crustalTectonics::evolveConvectionAndTectonics(radial->fields, radial->states, fullStep, {}, &workQueue,
+                                                           hasMorphologyMemory ? &morphologyMemory : nullptr);
         requireSimulationCondition(failures, tectonics.has_value(), "Strang dt-convergence tectonics step");
         if (!tectonics) {
             return {};
         }
+        morphologyMemory = std::move(tectonics->morphologyMemory);
+        hasMorphologyMemory = true;
         auto surface =
             surfaceFlow::evolvePlanetSurfaceFlow(tectonics->fields, tectonics->states, fullStep, {}, &workQueue);
         requireSimulationCondition(failures, surface.has_value(), "Strang dt-convergence surface flow step");
@@ -162,8 +167,9 @@ int runCrustalTectonicsIntegrationTests() {
         failures,
         singleTectonics->fields.components == fourTectonics->fields.components &&
             singleTectonics->fields.internalEnergyJoules == fourTectonics->fields.internalEnergyJoules &&
-            singleTectonics->fields.surfaceRadiusMeters == fourTectonics->fields.surfaceRadiusMeters,
-        "Convection and tectonics step is 100% bitwise identical across 1T and 4T");
+            singleTectonics->fields.surfaceRadiusMeters == fourTectonics->fields.surfaceRadiusMeters &&
+            singleTectonics->morphologyMemory == fourTectonics->morphologyMemory,
+        "Convection, tectonics, and morphology memory are 100% bitwise identical across 1T and 4T");
     requireSimulationCondition(failures, fourTectonics->ledger.totalSpeciesMassRelativeError < 1.0e-13,
                                "Convection and tectonics conserves all species masses to < 1e-13");
     requireSimulationCondition(failures, fourTectonics->ledger.maximumDivergenceRelativeResidual < 1.0e-8,
@@ -193,8 +199,8 @@ int runCrustalTectonicsIntegrationTests() {
         std::fprintf(stderr, "  step 2 radial error: %s\n", radialTwo.error().c_str());
         return failures;
     }
-    auto tectonicsTwo = crustalTectonics::evolveConvectionAndTectonics(radialTwo->fields, radialTwo->states,
-                                                                       stepTwoTime.physical, {}, &fourQueue);
+    auto tectonicsTwo = crustalTectonics::evolveConvectionAndTectonics(
+        radialTwo->fields, radialTwo->states, stepTwoTime.physical, {}, &fourQueue, &fourTectonics->morphologyMemory);
     requireSimulationCondition(failures, tectonicsTwo.has_value(), "Step 2 convection and tectonics succeeds");
     if (!tectonicsTwo) {
         std::fprintf(stderr, "  step 2 tectonics error: %s\n", tectonicsTwo.error().c_str());

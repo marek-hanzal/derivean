@@ -3,6 +3,7 @@
 #include "crustal-tectonics/schema/FaultRegime.hpp"
 #include "planet-run/schema/Snapshot.hpp"
 #include "surface-relief/fn/ReadSurfaceColumnProperties.hpp"
+#include "vector/fn/Vector3DoubleOperations.hpp"
 #include "vector/schema/Vector3Double.hpp"
 
 #include <algorithm>
@@ -26,11 +27,18 @@ struct ColumnSurfaceSample {
     double yieldStressPascals = 0.0;
     double volcanicEruptionRateMetersPerSecond = 0.0;
     double convectiveHeatFluxWattsPerSquareMeter = 0.0;
+    double cumulativeVolcanicVolumeCubicMeters = 0.0;
+    double volcanicVentTemperatureKelvin = 0.0;
+    core::Vector3Double volcanicVentDirectionUnit{};
+    double cumulativeThrustUpliftMeters = 0.0;
+    double cumulativeRiftSubsidenceMeters = 0.0;
+    double accumulatedPlasticStrain = 0.0;
 };
 
 struct ColumnSurfaceStatistics {
     std::vector<ColumnSurfaceSample> samples;
     bool hasTectonics = false;
+    bool hasMorphologyMemory = false;
     double meanElevationMeters = 0.0;
     double elevationStandardDeviationMeters = 0.0;
     double elevationSpanMeters = 0.0;
@@ -57,6 +65,8 @@ struct ColumnSurfaceStatistics {
     const std::uint32_t columnCount = grid.totalCellCount;
     statistics.samples.resize(columnCount);
     statistics.hasTectonics = snapshot.tectonicSurface && snapshot.tectonicSurface->columns.size() == columnCount;
+    const auto* morphology = snapshot.sample->continuation.morphologyMemory.get();
+    statistics.hasMorphologyMemory = morphology != nullptr && morphology->columns.size() == columnCount;
 
     double elevationSum = 0.0;
     double temperatureSum = 0.0;
@@ -86,6 +96,19 @@ struct ColumnSurfaceStatistics {
             sample.yieldStressPascals = diagnostic.yieldStressPascals;
             sample.volcanicEruptionRateMetersPerSecond = diagnostic.volcanicEruptionRateMetersPerSecond;
             sample.convectiveHeatFluxWattsPerSquareMeter = diagnostic.convectiveHeatFluxWattsPerSquareMeter;
+        }
+        if (statistics.hasMorphologyMemory && morphology != nullptr) {
+            const auto& memory = morphology->columns[column];
+            sample.cumulativeVolcanicVolumeCubicMeters = memory.cumulativeVolcanicVolumeCubicMeters;
+            sample.volcanicVentTemperatureKelvin = memory.volcanicVentTemperatureKelvin;
+            sample.volcanicVentDirectionUnit = core::computeVectorLength(memory.volcanicVentDirectionUnit) > 0.5
+                                                   ? memory.volcanicVentDirectionUnit
+                                                   : sample.unitDirection;
+            sample.cumulativeThrustUpliftMeters = memory.cumulativeThrustUpliftMeters;
+            sample.cumulativeRiftSubsidenceMeters = memory.cumulativeRiftSubsidenceMeters;
+            sample.accumulatedPlasticStrain = memory.accumulatedPlasticStrain;
+        } else {
+            sample.volcanicVentDirectionUnit = sample.unitDirection;
         }
         elevationSum += sample.elevationMeters;
         temperatureSum += sample.temperatureKelvin;

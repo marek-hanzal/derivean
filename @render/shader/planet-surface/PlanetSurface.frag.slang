@@ -39,10 +39,14 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
         evaluateSurfaceMaterialMicroGrain(voxelCoordinates, faceCoordinates, uniforms.surfaceGrid.xy, input.materialFaceAxis);
 
     // Strictly Lambertian diffuse illumination; upwardFacing contrast keeps 0.125 m voxel risers readable.
+    // Surfaces inside rock overhang cavities receive physical sky/sun roof occlusion while keeping flashlight lighting.
+    const float roofOcclusion = saturate(input.matteAlbedoAndOcclusion.w);
+    sunlight *= (1.0 - 0.86 * roofOcclusion);
     const bool daylightEnabled = uniforms.solarIrradianceAndLightingOptions.y > 0.5;
     const float upwardFacing = 0.5 + 0.5 * dot(surfaceNormal, radialUp);
     const float verticalFaceContrast = lerp(0.70, 1.0, smoothstep(0.45, 0.95, upwardFacing));
-    const float ambientIrradiance = (0.020 + 0.016 * upwardFacing) * verticalFaceContrast;
+    const float ambientIrradiance =
+        (0.020 + 0.016 * upwardFacing) * verticalFaceContrast * (1.0 - 0.35 * roofOcclusion);
     const float reflectedIrradiance = daylightEnabled
         ? (ambientIrradiance + 1.15 * sunlight * uniforms.solarIrradianceAndLightingOptions.x)
         : ambientIrradiance;
@@ -54,7 +58,7 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
         uniforms.flashlightConeAndReferenceDistance
     );
 
-    const float3 matteAlbedo = max(input.matteAlbedoRgb, float3(0.0)) * microGrain.albedoScale;
+    const float3 matteAlbedo = max(input.matteAlbedoAndOcclusion.xyz, float3(0.0)) * microGrain.albedoScale;
     const float3 reflectedRadiance = matteAlbedo * (float3(reflectedIrradiance) + flashlightIrradiance);
     const float thermalStepRelief = lerp(0.72, 1.0, smoothstep(0.45, 0.95, upwardFacing));
     const float baseTemperatureKelvin = max(input.emissionRadianceAndTemperature.w, 600.0);

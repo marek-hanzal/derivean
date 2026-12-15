@@ -93,12 +93,8 @@ inline constexpr std::uint32_t invalidDelaunayTriangleHint = std::numeric_limits
     tectonicRelief::TectonicReliefSample tectonicSample{};
     if (relief.tectonicDetail && relief.tectonicDetail->hasActiveRelief) {
         tectonicSample = tectonicRelief::evaluateTectonicReliefDetail(
-            *relief.tectonicDetail, surfaceDirection, location.vertexCellIndices, location.barycentricWeights);
+            *relief.tectonicDetail, surfaceDirection, location.triangleIndex, location.vertexCellIndices);
         elevationMeters += tectonicSample.elevationOffsetMeters;
-        if (tectonicSample.temperatureOffsetKelvin > 0.0f || tectonicSample.minimumCalderaTemperatureKelvin > 0.0f) {
-            surfaceTemperatureKelvin = std::max(surfaceTemperatureKelvin + tectonicSample.temperatureOffsetKelvin,
-                                                tectonicSample.minimumCalderaTemperatureKelvin);
-        }
         matteAlbedoRgb =
             glm::clamp(matteAlbedoRgb * tectonicSample.matteAlbedoScale, glm::vec3{0.025f}, glm::vec3{0.35f});
     }
@@ -108,6 +104,7 @@ inline constexpr std::uint32_t invalidDelaunayTriangleHint = std::numeric_limits
     }
     sample.column = makeSurfaceVoxelColumn(elevationMeters);
     sample.surfaceTemperatureKelvin = surfaceTemperatureKelvin;
+    sample.volcanicVentTemperatureKelvin = tectonicSample.volcanicVentTemperatureKelvin;
     sample.matteAlbedoRgb = matteAlbedoRgb;
 
     if (tectonicSample.hasOverhang) {

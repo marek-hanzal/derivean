@@ -2,6 +2,7 @@
 
 #include "crustal-tectonics/schema/CrustalTectonicsConfiguration.hpp"
 #include "crustal-tectonics/schema/CrustalTectonicsResult.hpp"
+#include "crustal-tectonics/schema/PlanetaryMorphologyMemory.hpp"
 #include "matter/schema/MaterialFields.hpp"
 #include "sample-time/schema/PhysicalInterval.hpp"
 #include "thermodynamics/schema/ComponentLaw.hpp"
@@ -29,11 +30,12 @@ namespace derivean::simulation::crustalTectonics {
     const world::MaterialFields& fields, std::span<const thermodynamics::ThermodynamicState> initialStates,
     const time::PhysicalInterval& interval, std::span<const thermodynamics::ComponentLaw> laws,
     const CrustalTectonicsConfiguration& configuration, std::stop_token cancellation = {},
-    core::WorkQueue* workQueue = nullptr);
+    core::WorkQueue* workQueue = nullptr, const PlanetaryMorphologyMemory* priorMorphologyMemory = nullptr);
 
 // Convenience overload using the default planetary equations of state and orbit configuration.
 [[nodiscard]] std::expected<CrustalTectonicsResult, std::string> evolveConvectionAndTectonics(
     const world::MaterialFields& fields, std::span<const thermodynamics::ThermodynamicState> initialStates,
-    const time::PhysicalInterval& interval, std::stop_token cancellation = {}, core::WorkQueue* workQueue = nullptr);
+    const time::PhysicalInterval& interval, std::stop_token cancellation = {}, core::WorkQueue* workQueue = nullptr,
+    const PlanetaryMorphologyMemory* priorMorphologyMemory = nullptr);
 
 } // namespace derivean::simulation::crustalTectonics

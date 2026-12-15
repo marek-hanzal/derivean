@@ -38,7 +38,10 @@ PlanetPointOfInterestCatalog extractPlanetPointsOfInterest(const planetRun::Snap
     std::vector<LandmarkNamingMetadata> namingMetadata;
     const auto addEntry = [&](PointOfInterestCategory category, std::uint32_t column, std::string detailSummary,
                               double primaryMetric, double prominenceScore, LandmarkNamingMetadata hint) {
-        const auto& direction = samples[column].unitDirection;
+        const auto& direction =
+            (category == PointOfInterestCategory::Volcano && samples[column].cumulativeVolcanicVolumeCubicMeters > 0.0)
+                ? samples[column].volcanicVentDirectionUnit
+                : samples[column].unitDirection;
         const auto geographic = simulation::sphere::computeGeographicCoordinatesDegrees(
             {direction.coordinateX, direction.coordinateY, direction.coordinateZ});
         catalog.pointsOfInterest.push_back(PlanetPointOfInterest{
@@ -57,29 +60,52 @@ PlanetPointOfInterestCatalog extractPlanetPointsOfInterest(const planetRun::Snap
         namingMetadata.push_back(hint);
     };
 
-    // 1. Volcanoes & Hotspots (erupting vents first, then molten hotspots > 1400 K).
+    // 1. Volcanoes & Hotspots (actively erupting vents, then persistent dormant/extinct edifices, then hotspots).
+    constexpr double minimumVolcanicPointOfInterestVolumeCubicMeters = 5.0e10;
     std::vector<ScoredColumnCandidate> eruptingCandidates;
+    std::vector<ScoredColumnCandidate> dormantVolcanoCandidates;
     std::vector<ScoredColumnCandidate> hotspotCandidates;
     for (std::uint32_t column = 0U; column < columnCount; ++column) {
         if (samples[column].volcanicEruptionRateMetersPerSecond > 0.0) {
             eruptingCandidates.push_back({column, samples[column].volcanicEruptionRateMetersPerSecond});
+        } else if (samples[column].cumulativeVolcanicVolumeCubicMeters >=
+                   minimumVolcanicPointOfInterestVolumeCubicMeters) {
+            dormantVolcanoCandidates.push_back({column, samples[column].cumulativeVolcanicVolumeCubicMeters});
         } else if (samples[column].temperatureKelvin > 1400.0 && statistics.temperatureSpanKelvin > 5.0 &&
                    isLocalColumnExtremum(grid, samples, column, &ColumnSurfaceSample::temperatureKelvin, true)) {
             hotspotCandidates.push_back({column, samples[column].temperatureKelvin});
         }
     }
-    const auto eruptingColumns = selectSeparatedColumns(std::move(eruptingCandidates), samples, 10U, separationCosine);
-    for (const std::uint32_t column : eruptingColumns) {
+    auto selectedVolcanoColumns = selectSeparatedColumns(std::move(eruptingCandidates), samples, 10U, separationCosine);
+    for (const std::uint32_t column : selectedVolcanoColumns) {
         const auto& sample = samples[column];
+        const double ventTemperatureKelvin = std::max(sample.temperatureKelvin, sample.volcanicVentTemperatureKelvin);
         addEntry(PointOfInterestCategory::Volcano, column,
-                 std::format("{} K · {:.0f}% melt · {:.2e} m/s", formatGroupedInteger(sample.temperatureKelvin),
-                             sample.liquidFraction * 100.0, sample.volcanicEruptionRateMetersPerSecond),
+                 std::format("Active · {} K · {:.2e} m/s", formatGroupedInteger(ventTemperatureKelvin),
+                             sample.volcanicEruptionRateMetersPerSecond),
                  sample.volcanicEruptionRateMetersPerSecond, 2.2, LandmarkNamingMetadata{.isActiveVolcanicVent = true});
     }
-    if (eruptingColumns.size() < 10U) {
+    if (selectedVolcanoColumns.size() < 10U) {
         for (const std::uint32_t column :
-             selectSeparatedColumns(std::move(hotspotCandidates), samples, 10U - eruptingColumns.size(),
-                                    separationCosine, eruptingColumns)) {
+             selectSeparatedColumns(std::move(dormantVolcanoCandidates), samples, 10U - selectedVolcanoColumns.size(),
+                                    separationCosine, selectedVolcanoColumns)) {
+            const auto& sample = samples[column];
+            const bool isCoolingDormant = sample.volcanicVentTemperatureKelvin > 700.0;
+            const double displayTemperatureKelvin =
+                std::max(sample.temperatureKelvin, sample.volcanicVentTemperatureKelvin);
+            addEntry(PointOfInterestCategory::Volcano, column,
+                     std::format("{} · {} K · {:.0f} km³", isCoolingDormant ? "Dormant" : "Extinct",
+                                 formatGroupedInteger(displayTemperatureKelvin),
+                                 sample.cumulativeVolcanicVolumeCubicMeters * 1.0e-9),
+                     sample.cumulativeVolcanicVolumeCubicMeters, isCoolingDormant ? 1.75 : 1.45,
+                     LandmarkNamingMetadata{.isActiveVolcanicVent = false});
+            selectedVolcanoColumns.push_back(column);
+        }
+    }
+    if (selectedVolcanoColumns.size() < 10U) {
+        for (const std::uint32_t column :
+             selectSeparatedColumns(std::move(hotspotCandidates), samples, 10U - selectedVolcanoColumns.size(),
+                                    separationCosine, selectedVolcanoColumns)) {
             const auto& sample = samples[column];
             const double prominence = statistics.temperatureStandardDeviationKelvin > 1.0
                                           ? ((sample.temperatureKelvin - statistics.meanTemperatureKelvin) /
@@ -93,16 +119,22 @@ PlanetPointOfInterestCatalog extractPlanetPointsOfInterest(const planetRun::Snap
         }
     }
 
-    // 2. Tectonic Faults (Anderson thrust, normal, and strike-slip zones ranked by deviatoric stress).
-    if (statistics.hasTectonics) {
-        std::vector<ScoredColumnCandidate> faultCandidates;
+    // 2. Tectonic Faults (active Anderson faults first, then mature persistent fault sutures from morphology memory).
+    if (statistics.hasTectonics || statistics.hasMorphologyMemory) {
+        std::vector<ScoredColumnCandidate> activeFaultCandidates;
+        std::vector<ScoredColumnCandidate> matureFaultCandidates;
         for (std::uint32_t column = 0U; column < columnCount; ++column) {
             if (samples[column].faultRegime != FaultRegime::none && samples[column].deviatoricStressPascals > 0.0) {
-                faultCandidates.push_back({column, samples[column].deviatoricStressPascals});
+                activeFaultCandidates.push_back({column, samples[column].deviatoricStressPascals});
+            } else if (samples[column].accumulatedPlasticStrain > 0.01 &&
+                       std::max(samples[column].cumulativeThrustUpliftMeters,
+                                samples[column].cumulativeRiftSubsidenceMeters) > 50.0) {
+                matureFaultCandidates.push_back({column, samples[column].accumulatedPlasticStrain});
             }
         }
-        for (const std::uint32_t column :
-             selectSeparatedColumns(std::move(faultCandidates), samples, 10U, separationCosine)) {
+        const auto activeFaultColumns =
+            selectSeparatedColumns(std::move(activeFaultCandidates), samples, 10U, separationCosine);
+        for (const std::uint32_t column : activeFaultColumns) {
             const auto& sample = samples[column];
             const double dipDegrees = sample.faultDipRadians * (180.0 / std::numbers::pi);
             const double stressMegapascals = sample.deviatoricStressPascals * 1.0e-6;
@@ -112,6 +144,21 @@ PlanetPointOfInterestCatalog extractPlanetPointsOfInterest(const planetRun::Snap
                      std::format("{} {:.1f}° · {:.0f} MPa", faultRegimeLabel(sample.faultRegime), dipDegrees,
                                  stressMegapascals),
                      stressMegapascals, 1.15 + std::min(1.2, yieldRatio), LandmarkNamingMetadata{});
+        }
+        if (activeFaultColumns.size() < 10U) {
+            for (const std::uint32_t column :
+                 selectSeparatedColumns(std::move(matureFaultCandidates), samples, 10U - activeFaultColumns.size(),
+                                        separationCosine, activeFaultColumns)) {
+                const auto& sample = samples[column];
+                const bool thrustDominant =
+                    sample.cumulativeThrustUpliftMeters >= sample.cumulativeRiftSubsidenceMeters;
+                const double cumulativeOffsetMeters =
+                    thrustDominant ? sample.cumulativeThrustUpliftMeters : sample.cumulativeRiftSubsidenceMeters;
+                addEntry(
+                    PointOfInterestCategory::Fault, column,
+                    std::format("Mature {} · {:.0f} m", thrustDominant ? "thrust" : "rift", cumulativeOffsetMeters),
+                    cumulativeOffsetMeters, 1.05, LandmarkNamingMetadata{});
+            }
         }
     }
 
@@ -150,12 +197,9 @@ PlanetPointOfInterestCatalog extractPlanetPointsOfInterest(const planetRun::Snap
                      ? ((statistics.meanElevationMeters - elevation) / statistics.elevationStandardDeviationMeters)
                      : 0.0) +
                 (isRift ? 0.5 : 0.0);
-            std::string detail = formatSignedElevation(elevation);
-            if (isRift) {
-                detail += " · Normal rift";
-            }
-            addEntry(PointOfInterestCategory::Basin, column, std::move(detail), elevation, prominence,
-                     LandmarkNamingMetadata{.isRiftBasin = isRift});
+            addEntry(PointOfInterestCategory::Basin, column,
+                     isRift ? (formatSignedElevation(elevation) + " · Normal rift") : formatSignedElevation(elevation),
+                     elevation, prominence, LandmarkNamingMetadata{.isRiftBasin = isRift});
         }
     }
 
@@ -186,11 +230,8 @@ PlanetPointOfInterestCatalog extractPlanetPointsOfInterest(const planetRun::Snap
                  LandmarkNamingMetadata{.isPolarExtreme = isPolar});
     }
     if (statistics.maximumHeatFluxWattsPerSquareMeter > 1.0e-3) {
-        const std::string fluxText =
-            statistics.maximumHeatFluxWattsPerSquareMeter >= 1.0
-                ? std::format("{:.2f} W/m²", statistics.maximumHeatFluxWattsPerSquareMeter)
-                : std::format("{:.1f} mW/m²", statistics.maximumHeatFluxWattsPerSquareMeter * 1.0e3);
-        addEntry(PointOfInterestCategory::Anomaly, statistics.highestHeatFluxColumn, fluxText + " heat flux",
+        addEntry(PointOfInterestCategory::Anomaly, statistics.highestHeatFluxColumn,
+                 formatHeatFluxSummary(statistics.maximumHeatFluxWattsPerSquareMeter),
                  statistics.maximumHeatFluxWattsPerSquareMeter, 1.2, LandmarkNamingMetadata{});
     }
     if (statistics.maximumGravityMetersPerSecondSquared > 0.0 && gravitySpan > minimumGravityAnomalySpan &&

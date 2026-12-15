@@ -429,13 +429,21 @@ bool checkPlanetEngine() {
         ok &= checkFailure(!planetRestoration::decode(legacyVersion, 99U).has_value(),
                            "Archive v3 rejects legacy v2 tetrahedral format cleanly");
 
+        auto legacySchema = *encoded;
+        legacySchema[20] = std::byte{10}; // productionGraphSchema version 10 (pre-morphology memory)
+        ok &= checkFailure(!planetRestoration::decode(legacySchema, 99U).has_value(),
+                           "Archive rejects legacy productionGraphSchema v10 cleanly");
+
         const auto restored = planetRestoration::decode(*encoded, 99U);
-        ok &= checkFailure(restored.has_value() && restored->snapshot != nullptr &&
-                               restored->snapshot->sample->time == stepOne.snapshot->sample->time &&
-                               restored->snapshot->sample->matter->fields->revision == 2U &&
-                               restored->snapshot->sample->matter->fields->internalEnergyJoules ==
-                                   stepOne.snapshot->sample->matter->fields->internalEnergyJoules,
-                           "PlanetRestoration::decode round-trips cooled Voronoi snapshot bitwise");
+        ok &=
+            checkFailure(restored.has_value() && restored->snapshot != nullptr &&
+                             restored->snapshot->sample->time == stepOne.snapshot->sample->time &&
+                             restored->snapshot->sample->matter->fields->revision == 2U &&
+                             restored->snapshot->sample->matter->fields->internalEnergyJoules ==
+                                 stepOne.snapshot->sample->matter->fields->internalEnergyJoules &&
+                             restored->snapshot->sample->continuation.morphologyMemory != nullptr &&
+                             restored->snapshot->sample->continuation == stepOne.snapshot->sample->continuation,
+                         "PlanetRestoration::decode round-trips cooled Voronoi snapshot and morphology memory bitwise");
     }
 
     // 4. Test bidirectional Deep Time <-> Day Time at intermediate step 1, archive roundtrip, and final step.

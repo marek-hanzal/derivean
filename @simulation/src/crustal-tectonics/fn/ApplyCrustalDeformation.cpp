@@ -1,6 +1,7 @@
 #include "crustal-tectonics/fn/ApplyCrustalDeformation.hpp"
 
 #include "crustal-tectonics/fn/BuildCrustalEdgeTransport.hpp"
+#include "crustal-tectonics/fn/UpdateMorphologyMemory.hpp"
 #include "matter/fn/ColumnGeometry.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "matter/fn/MaterialTotals.hpp"
@@ -49,22 +50,27 @@ std::expected<CrustalDeformationSummary, std::string> applyCrustalDeformation(
     world::MaterialFields& fields, std::span<const thermodynamics::ThermodynamicState> states,
     std::span<const double> upperMantleEdgeVelocitiesMetersPerSecond,
     std::span<const double> cellCreepingViscositiesPascalSeconds, const LithosphericStressField& stressField,
-    double durationSeconds, const CrustalTectonicsConfiguration& configuration, std::stop_token cancellation) {
+    double durationSeconds, const CrustalTectonicsConfiguration& configuration, std::stop_token cancellation,
+    PlanetaryMorphologyMemory* morphologyMemory) {
     if (!(durationSeconds > 0.0) || !std::isfinite(durationSeconds)) {
         return CrustalDeformationSummary{};
     }
 
+    const auto& grid = *fields.grid;
     const auto network = buildCrustalTransportNetwork(fields, states, upperMantleEdgeVelocitiesMetersPerSecond,
                                                       cellCreepingViscositiesPascalSeconds, stressField, configuration);
     if (!network.hasAnyDrivingFlux) {
+        if (morphologyMemory != nullptr) {
+            updateCrustalMorphologyMemory(*morphologyMemory, grid, stressField, {}, durationSeconds, configuration);
+        }
         return CrustalDeformationSummary{};
     }
 
-    const auto& grid = *fields.grid;
     const std::uint32_t columnCount = grid.totalCellCount;
     const std::uint32_t radialLayerCount = fields.radialLayerCount;
 
-    std::vector<double> workingRadii = fields.surfaceRadiusMeters;
+    const std::vector<double> initialRadii = fields.surfaceRadiusMeters;
+    std::vector<double> workingRadii = initialRadii;
     std::vector<double> surfaceAreas(columnCount, 0.0);
     std::vector<double> workingVolumes(columnCount, 0.0);
     std::vector<double> initialSurfaceEnergies(columnCount, 0.0);
@@ -213,6 +219,17 @@ std::expected<CrustalDeformationSummary, std::string> applyCrustalDeformation(
                 std::format("Crustal deformation produced invalid internal energy at column {}", column));
         }
         world::accumulate(energyDeltaSum, finalEnergy - initialSurfaceEnergies[column]);
+    }
+
+    if (morphologyMemory != nullptr) {
+        std::vector<double> columnHeightChanges(columnCount, 0.0);
+        if (anyTransfer) {
+            for (std::uint32_t column = 0U; column < columnCount; ++column) {
+                columnHeightChanges[column] = workingRadii[column] - initialRadii[column];
+            }
+        }
+        updateCrustalMorphologyMemory(*morphologyMemory, grid, stressField, columnHeightChanges, durationSeconds,
+                                      configuration);
     }
 
     return CrustalDeformationSummary{

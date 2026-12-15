@@ -22,7 +22,7 @@ constexpr int cellsPerSide = static_cast<int>(cellsPerSurfaceChunkSide);
 
 void appendRegionalSurfaceWall(std::vector<glm::vec4>& destination, glm::vec4 chunk, glm::ivec2 start, glm::ivec2 end,
                                double lowerElevationMeters, double upperElevationMeters, float surfaceTemperatureKelvin,
-                               glm::vec3 matteAlbedoRgb) {
+                               glm::vec3 matteAlbedoRgb, float cavityOcclusion) {
     const auto coarseEdges = static_cast<unsigned>(chunk.w);
     const float spacingMeters = chunk.z / static_cast<float>(cellsPerSide);
     const auto startMeters = glm::vec2(chunk.x, chunk.y) + glm::vec2(start) * spacingMeters;
@@ -32,7 +32,7 @@ void appendRegionalSurfaceWall(std::vector<glm::vec4>& destination, glm::vec4 ch
                              readStitchOffset(coarseEdges, end, spacingMeters));
     destination.emplace_back(static_cast<float>(lowerElevationMeters), static_cast<float>(upperElevationMeters),
                              surfaceTemperatureKelvin, 0.0f);
-    destination.emplace_back(matteAlbedoRgb, 0.0f);
+    destination.emplace_back(matteAlbedoRgb, cavityOcclusion);
 }
 
 void appendExposedSurfaceWalls(std::vector<glm::vec4>& destination, glm::vec4 chunk, glm::ivec2 start, glm::ivec2 end,
@@ -43,9 +43,12 @@ void appendExposedSurfaceWalls(std::vector<glm::vec4>& destination, glm::vec4 ch
     const auto appendSide = [&](const SampledSurfaceCell& rock, const SampledSurfaceCell& neighbor, glm::ivec2 first,
                                 glm::ivec2 second) {
         forEachExposedSurfaceWall(rock.column, neighbor.column, [&](std::int32_t bottomLayer, std::int32_t topLayer) {
+            const bool insideOverhangCavity = hasSurfaceGap(neighbor.column) &&
+                                              bottomLayer >= neighbor.column.floorLayer &&
+                                              topLayer <= neighbor.column.ceilingLayer;
             appendRegionalSurfaceWall(destination, chunk, first, second, bottomLayer * surfaceVoxelHeightMeters,
                                       topLayer * surfaceVoxelHeightMeters, rock.surfaceTemperatureKelvin,
-                                      rock.matteAlbedoRgb);
+                                      rock.matteAlbedoRgb, insideOverhangCavity ? 1.0f : 0.0f);
         });
     };
     appendSide(inside, outside, start, end);

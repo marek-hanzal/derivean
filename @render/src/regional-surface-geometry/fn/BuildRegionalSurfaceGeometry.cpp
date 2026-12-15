@@ -1,4 +1,4 @@
-// Cohesive regional surface chunk geometry builder (~309 lines): owns convex-triangle uniform chunk proving,
+// Cohesive regional surface chunk geometry builder (~326 lines): owns convex-triangle uniform chunk proving,
 // per-cell Voronoi + dynamic surface-flow relief sampling, roof/gap/wall GPU record packing, and WorkQueue assembly.
 #include "regional-surface-geometry/fn/BuildRegionalSurfaceGeometry.hpp"
 
@@ -31,6 +31,10 @@ constexpr int cellsPerSide = static_cast<int>(cellsPerSurfaceChunkSide);
     return glm::normalize(surfaceDirectionToWorld(explorer, {slope.x, 1.0, slope.y}));
 }
 
+[[nodiscard]] float resolveRenderedSurfaceTemperatureKelvin(const SurfaceMaterialSample& sample) noexcept {
+    return std::max(sample.surfaceTemperatureKelvin, sample.volcanicVentTemperatureKelvin);
+}
+
 void appendUniformRoof(RegionalSurfaceGeometry& geometry, glm::vec4 chunk, const SampledSurfaceCell& cell) {
     const bool joinsFinerRoof = (static_cast<unsigned>(chunk.w) >> 4U) != 0U;
     auto& roofWords = joinsFinerRoof ? geometry.transitionRoofScratch : geometry.drawWords;
@@ -49,7 +53,7 @@ void appendGap(RegionalSurfaceGeometry& geometry, glm::vec4 chunk, std::size_t i
     geometry.gapScratch.emplace_back(static_cast<float>(cell.column.floorLayer * surfaceVoxelHeightMeters),
                                      static_cast<float>(cell.column.ceilingLayer * surfaceVoxelHeightMeters),
                                      cell.surfaceTemperatureKelvin, static_cast<float>(index));
-    geometry.gapScratch.emplace_back(cell.matteAlbedoRgb, 0.0f);
+    geometry.gapScratch.emplace_back(cell.matteAlbedoRgb, 1.0f);
 }
 
 void appendUniformChunk(RegionalSurfaceGeometry& geometry, glm::vec4 chunk, const SampledSurfaceCell& cell) {
@@ -152,12 +156,13 @@ SurfaceChunkSampling planChunk(glm::vec4 chunk, const SurfaceRelief& relief, con
 
     double minimumElevation = firstElevation;
     double maximumElevation = firstElevation;
-    float minimumTemperature = firstSample.surfaceTemperatureKelvin;
-    float maximumTemperature = firstSample.surfaceTemperatureKelvin;
+    const float firstTemperature = resolveRenderedSurfaceTemperatureKelvin(firstSample);
+    float minimumTemperature = firstTemperature;
+    float maximumTemperature = firstTemperature;
     glm::vec3 minimumAlbedo = firstSample.matteAlbedoRgb;
     glm::vec3 maximumAlbedo = firstSample.matteAlbedoRgb;
     glm::vec3 albedoSum = firstSample.matteAlbedoRgb;
-    float temperatureSum = firstSample.surfaceTemperatureKelvin;
+    float temperatureSum = firstTemperature;
     bool sameTriangleAndColumn = true;
 
     for (std::size_t cornerIndex = 1U; cornerIndex < corners.size(); ++cornerIndex) {
@@ -167,14 +172,15 @@ SurfaceChunkSampling planChunk(glm::vec4 chunk, const SurfaceRelief& relief, con
             sameTriangleAndColumn = false;
             break;
         }
+        const float sampleTemperature = resolveRenderedSurfaceTemperatureKelvin(sample);
         minimumElevation = std::min(minimumElevation, cornerElevation);
         maximumElevation = std::max(maximumElevation, cornerElevation);
-        minimumTemperature = std::min(minimumTemperature, sample.surfaceTemperatureKelvin);
-        maximumTemperature = std::max(maximumTemperature, sample.surfaceTemperatureKelvin);
+        minimumTemperature = std::min(minimumTemperature, sampleTemperature);
+        maximumTemperature = std::max(maximumTemperature, sampleTemperature);
         minimumAlbedo = glm::min(minimumAlbedo, sample.matteAlbedoRgb);
         maximumAlbedo = glm::max(maximumAlbedo, sample.matteAlbedoRgb);
         albedoSum += sample.matteAlbedoRgb;
-        temperatureSum += sample.surfaceTemperatureKelvin;
+        temperatureSum += sampleTemperature;
     }
 
     if (sameTriangleAndColumn) {
@@ -218,7 +224,8 @@ void appendPlanetaryChunk(RegionalSurfaceGeometry& geometry, const SurfaceChunkS
                                              : samplePlanetarySurfaceWithHint(planetary, direction, hintTriangleIndex);
         return SampledSurfaceCell{
             .column = sample.column,
-            .surfaceTemperatureKelvin = sample.surfaceTemperatureKelvin,
+            .surfaceTemperatureKelvin =
+                touchesLocalFlow ? sample.surfaceTemperatureKelvin : resolveRenderedSurfaceTemperatureKelvin(sample),
             .matteAlbedoRgb = sample.matteAlbedoRgb,
         };
     };
@@ -235,7 +242,7 @@ void appendPlanetaryChunk(RegionalSurfaceGeometry& geometry, const SurfaceChunkS
         }
     }
     appendRoof(geometry, chunk, cells);
-    auto& wallDestination = chunk.z <= 64.0f ? geometry.wallScratch : geometry.farWallScratch;
+    auto& wallDestination = chunk.z <= 4.0f ? geometry.wallScratch : geometry.farWallScratch;
     appendInteriorSurfaceWalls(wallDestination, chunk, cells);
     appendBorderWalls(wallDestination, chunk, cells, readSurfaceCell);
 }
@@ -244,7 +251,8 @@ void appendPlanetaryChunk(RegionalSurfaceGeometry& geometry, const SurfaceChunkS
 
 void populateRegionalSurfaceGeometry(RegionalSurfaceGeometry& geometry, std::span<const glm::vec4> chunks,
                                      const SurfaceExplorer& explorer, double radiusMeters, const SurfaceRelief* relief,
-                                     core::WorkQueue* workQueue, std::vector<RegionalSurfaceGeometry>* scratchBatches) {
+                                     core::WorkQueue* workQueue, std::vector<RegionalSurfaceGeometry>* scratchBatches,
+                                     std::vector<StaticSurfaceChunkSlice>* chunkSlicesOut) {
     clearRegionalSurfaceBatch(geometry);
     geometry.drawWords.reserve(chunks.size() * surfaceChunkDrawWords);
 
@@ -266,8 +274,18 @@ void populateRegionalSurfaceGeometry(RegionalSurfaceGeometry& geometry, std::spa
             .matteAlbedoRgb =
                 planetary != nullptr ? readPlanetaryCellMatteAlbedoRgb(*planetary, 0U) : defaultMatteSurfaceAlbedoRgb,
         };
+        if (chunkSlicesOut != nullptr) {
+            chunkSlicesOut->clear();
+            chunkSlicesOut->reserve(chunks.size());
+        }
         for (const auto chunk : chunks) {
-            appendUniformChunk(geometry, chunk, cell);
+            const SurfaceChunkSampling uniformSampling{chunk, invalidDelaunayTriangleHint, cell};
+            appendChunkRecordingSlice(
+                geometry, uniformSampling,
+                [&](RegionalSurfaceGeometry& target, const SurfaceChunkSampling& sampling) {
+                    appendUniformChunk(target, sampling.chunk, *sampling.uniformCell);
+                },
+                chunkSlicesOut);
         }
         return;
     }
@@ -282,7 +300,7 @@ void populateRegionalSurfaceGeometry(RegionalSurfaceGeometry& geometry, std::spa
         [&](RegionalSurfaceGeometry& batch, const SurfaceChunkSampling& sampling) {
             appendPlanetaryChunk(batch, sampling, *relief, *planetary, explorer, radiusMeters);
         },
-        workQueue, scratch);
+        workQueue, scratch, chunkSlicesOut);
 }
 
 void finalizeRegionalSurfaceGeometry(RegionalSurfaceGeometry& geometry, PlanetSurfaceUniforms& uniforms) {

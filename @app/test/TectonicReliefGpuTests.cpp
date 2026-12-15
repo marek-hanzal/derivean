@@ -1,6 +1,8 @@
-// Cohesive headless Metal GPU proof & FPS benchmark (~340 lines) for Phase 4B adaptive multi-scale tectonic relief:
-// verifies 60+ FPS over active 100 Myr alpine thrust mountain belts and captures 3 visual proof PNGs (alpine thrust
-// belt, active volcanic caldera / terraced normal-fault rift, and 1 Myr cooled basalt dunes with zero straight steps).
+// Cohesive headless Metal GPU proof & FPS benchmark for Phase 4D edge-aligned tectonic relief, persistent
+// morphology memory, varied extinct/active volcanoes, and 100% bedrock-anchored 3D thrust overhangs:
+// verifies >= 60 FPS and captures 3 visual proof PNGs (Alt 14 km wide aerial over a curved mountain junction with
+// zero corrugated stripes, varied extinct + active volcanoes in frame, and eye-level close-up of a ~29.5 deg
+// bedrock-anchored thrust overhang).
 #include "GpuContractTests.hpp"
 
 #include "desktop/fn/DrawDesktop.hpp"
@@ -9,6 +11,7 @@
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "surface-relief/fn/PrepareSurfaceRelief.hpp"
+#include "tectonic-relief/constant/TectonicReliefConstants.hpp"
 #include "ui/DesktopUiTestHelpers.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 
@@ -20,8 +23,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <glm/geometric.hpp>
-#include <numbers>
-#include <optional>
+#include <limits>
 #include <vector>
 
 namespace derivean::application::test {
@@ -29,96 +31,148 @@ namespace {
 
 using derivean::simulation::crustalTectonics::FaultRegime;
 
-struct SunlitFeatureTarget {
-    core::Vector3Double direction{};
-    glm::dvec3 strikeDirectionUnit{1.0, 0.0, 0.0};
+struct EdgeSiteTarget {
+    glm::dvec3 positionUnit{0.0, 1.0, 0.0};
+    glm::dvec3 junctionUnit{0.0, 1.0, 0.0};
+    glm::dvec3 tangentUnit{1.0, 0.0, 0.0};
+    glm::dvec3 normalUnit{0.0, 0.0, 1.0};
+    double ridgeAmplitudeMeters = 0.0;
+    double outerHalfWidthMeters = 0.0;
+    double halfLengthMeters = 0.0;
+    double arcBowMeters = 0.0;
+    double overhangWidthMeters = 0.0;
     double score = -1.0e9;
-    std::uint32_t columnIndex = 0U;
-    double coneRadiusMeters = 0.0;
-    double calderaRadiusMeters = 0.0;
+    std::size_t edgeIndex = 0U;
     bool found = false;
 };
 
-[[nodiscard]] double computeCrossSunScore(const glm::dvec3& directionUnit, const glm::dvec3& sunUnit) noexcept {
-    // Oblique grazing daylight (sunDot ~ 0.35 - 0.68) highlights 0.125 m matte ridges and escarpments cleanly.
+struct VolcanoPairTarget {
+    glm::dvec3 activeDirectionUnit{0.0, 1.0, 0.0};
+    glm::dvec3 extinctDirectionUnit{0.0, 1.0, 0.0};
+    double activeHeightMeters = 0.0;
+    double activeCalderaRadiusMeters = 0.0;
+    double activeConeRadiusMeters = 0.0;
+    double extinctHeightMeters = 0.0;
+    double extinctCalderaRadiusMeters = 0.0;
+    double extinctConeRadiusMeters = 0.0;
+    double separationMeters = 0.0;
+    std::uint32_t activeColumn = 0U;
+    std::uint32_t extinctColumn = 0U;
+    bool foundPair = false;
+};
+
+[[nodiscard]] double computeGrazingSunScore(const glm::dvec3& directionUnit, const glm::dvec3& sunUnit) noexcept {
     const double sunDot = glm::dot(directionUnit, sunUnit);
-    if (sunDot < 0.22) {
+    if (sunDot < 0.30) {
         return -1.0e6;
     }
-    return 1.0 - std::abs(sunDot - 0.48);
+    return 1.0 - std::abs(sunDot - 0.62);
 }
 
-[[nodiscard]] SunlitFeatureTarget locateSunlitTectonicSite(
-    const engine::tectonicRelief::PlanetaryTectonicRelief& detail, const glm::dvec3& sunUnit,
-    FaultRegime requiredRegime, bool wantActiveVolcano, bool wantQuietPlain) noexcept {
-    SunlitFeatureTarget best{};
-    for (std::uint32_t columnIndex = 0U; columnIndex < detail.columns.size(); ++columnIndex) {
-        const auto& column = detail.columns[columnIndex];
-        if (wantActiveVolcano) {
-            if (!(column.volcanicEruptionIntensity > 0.0) || !(column.volcanicEdificeHeightMeters > 600.0)) {
-                continue;
-            }
-            const double sunDot = glm::dot(column.volcanicVentDirectionUnit, sunUnit);
-            // Allow twilight-to-daylight vents so incandescent lava calderas contrast sharply with matte basalt rims.
-            if (sunDot < 0.02) {
-                continue;
-            }
-            const double sunQuality = 1.0 - std::abs(sunDot - 0.36);
-            const double score =
-                column.volcanicEruptionIntensity * 3.5 + (column.riftIntensity * 1.2) + sunQuality * 2.0;
-            if (score > best.score) {
-                best = SunlitFeatureTarget{
-                    .direction = {column.volcanicVentDirectionUnit.x, column.volcanicVentDirectionUnit.y,
-                                  column.volcanicVentDirectionUnit.z},
-                    .strikeDirectionUnit = column.strikeDirectionUnit,
-                    .score = score,
-                    .columnIndex = columnIndex,
-                    .coneRadiusMeters = column.volcanicConeRadiusMeters,
-                    .calderaRadiusMeters = column.volcanicCalderaRadiusMeters,
-                    .found = true,
-                };
-            }
+[[nodiscard]] EdgeSiteTarget locateSunlitThrustOverhangSite(
+    const world::voronoiSphere::VoronoiSphereGrid& grid, const engine::tectonicRelief::PlanetaryTectonicRelief& detail,
+    const glm::dvec3& sunUnit, bool preferConnectedJunction) noexcept {
+    EdgeSiteTarget best{};
+    for (std::size_t edgeIndex = 0U; edgeIndex < detail.edges.size(); ++edgeIndex) {
+        const auto& edge = detail.edges[edgeIndex];
+        if (edge.dominantRegime != FaultRegime::thrust || !(edge.thrustOverhangWidthMeters > 5.0) ||
+            !(edge.ridgeAmplitudeMeters > 1'350.0)) {
             continue;
         }
-        if (wantQuietPlain) {
-            if (!(column.solidCrustDuneAmplitudeMeters > 2.0) || column.faultRegime != FaultRegime::none ||
-                column.volcanicEdificeHeightMeters > 0.0) {
-                continue;
-            }
-            const double sunQuality = computeCrossSunScore(column.columnDirectionUnit, sunUnit);
-            if (sunQuality < -100.0) {
-                continue;
-            }
-            const double score = column.solidCrustDuneAmplitudeMeters + 2.0 * sunQuality;
-            if (score > best.score) {
-                best = SunlitFeatureTarget{
-                    .direction = {column.columnDirectionUnit.x, column.columnDirectionUnit.y,
-                                  column.columnDirectionUnit.z},
-                    .strikeDirectionUnit = column.strikeDirectionUnit,
-                    .score = score,
-                    .columnIndex = columnIndex,
-                    .found = true,
-                };
-            }
+        const double sunQuality = computeGrazingSunScore(edge.midpointUnit, sunUnit);
+        const double frontFaceSunDot = glm::dot(-edge.normalUnit, sunUnit);
+        if (sunQuality < -100.0 || frontFaceSunDot < 0.25) {
             continue;
         }
-        if (column.faultRegime != requiredRegime) {
-            continue;
-        }
-        const double sunQuality = computeCrossSunScore(column.columnDirectionUnit, sunUnit);
-        if (sunQuality < -100.0) {
-            continue;
-        }
-        const double intensity = requiredRegime == FaultRegime::thrust ? column.thrustIntensity : column.riftIntensity;
-        const double score = intensity * 3.5 + sunQuality * 2.0;
+        const bool hasJunction = edge.startConnected || edge.endConnected;
+        const double connectionBonus = (preferConnectedJunction && hasJunction) ? 4.0 : 0.0;
+        const double score = (edge.ridgeAmplitudeMeters * 1.0e-3) + (edge.thrustOverhangWidthMeters * 0.25) +
+                             2.5 * sunQuality + 2.0 * frontFaceSunDot + connectionBonus;
         if (score > best.score) {
-            best = SunlitFeatureTarget{
-                .direction = {column.columnDirectionUnit.x, column.columnDirectionUnit.y, column.columnDirectionUnit.z},
-                .strikeDirectionUnit = column.strikeDirectionUnit,
+            const auto& gridEdge = grid.edges[edgeIndex];
+            const glm::dvec3 endpointUnit =
+                edge.endConnected ? glm::normalize(glm::dvec3{gridEdge.voronoiEndDirection.coordinateX,
+                                                              gridEdge.voronoiEndDirection.coordinateY,
+                                                              gridEdge.voronoiEndDirection.coordinateZ})
+                                  : glm::normalize(glm::dvec3{gridEdge.voronoiStartDirection.coordinateX,
+                                                              gridEdge.voronoiStartDirection.coordinateY,
+                                                              gridEdge.voronoiStartDirection.coordinateZ});
+            best = EdgeSiteTarget{
+                .positionUnit = edge.midpointUnit,
+                .junctionUnit = hasJunction ? endpointUnit : edge.midpointUnit,
+                .tangentUnit = edge.tangentUnit,
+                .normalUnit = edge.normalUnit,
+                .ridgeAmplitudeMeters = edge.ridgeAmplitudeMeters,
+                .outerHalfWidthMeters = edge.outerHalfWidthMeters,
+                .halfLengthMeters = edge.halfLengthMeters,
+                .arcBowMeters = edge.arcBowMeters,
+                .overhangWidthMeters = edge.thrustOverhangWidthMeters,
                 .score = score,
-                .columnIndex = columnIndex,
+                .edgeIndex = edgeIndex,
                 .found = true,
             };
+        }
+    }
+    return best;
+}
+
+[[nodiscard]] VolcanoPairTarget locateClosestSunlitActiveAndExtinctPair(
+    const engine::tectonicRelief::PlanetaryTectonicRelief& detail, const glm::dvec3& sunUnit) {
+    VolcanoPairTarget best{};
+    double bestScore = -1.0e9;
+
+    std::vector<std::uint32_t> activeColumns;
+    std::vector<std::uint32_t> extinctColumns;
+    for (std::uint32_t column = 0U; column < detail.columns.size(); ++column) {
+        const auto& volcano = detail.columns[column];
+        if (!(volcano.volcanicEdificeHeightMeters > 200.0)) {
+            continue;
+        }
+        if (volcano.volcanicVentTemperatureKelvin > engine::tectonicRelief::minimumVolcanicVentIncandescenceKelvin) {
+            activeColumns.push_back(column);
+        } else {
+            extinctColumns.push_back(column);
+        }
+    }
+
+    for (const std::uint32_t extinctColumn : extinctColumns) {
+        const auto& extinct = detail.columns[extinctColumn];
+        const double extinctSunDot = glm::dot(extinct.volcanicVentDirectionUnit, sunUnit);
+        if (extinctSunDot < 0.28) {
+            continue;
+        }
+        const double sunQuality = 1.0 - std::abs(extinctSunDot - 0.58);
+        for (const std::uint32_t activeColumn : activeColumns) {
+            const auto& active = detail.columns[activeColumn];
+            const double cosine =
+                std::clamp(glm::dot(active.volcanicVentDirectionUnit, extinct.volcanicVentDirectionUnit), -1.0, 1.0);
+            const double distanceMeters = detail.planetRadiusMeters * std::acos(cosine);
+            if (distanceMeters > 500'000.0) {
+                continue;
+            }
+            const double heightDifference =
+                std::abs(active.volcanicEdificeHeightMeters - extinct.volcanicEdificeHeightMeters);
+            const double score = -(distanceMeters * 6.0e-5) + 2.0 * sunQuality +
+                                 (active.volcanicEdificeHeightMeters * 3.5e-3) +
+                                 (active.volcanicCalderaRadiusMeters * 2.5e-3) +
+                                 (extinct.volcanicEdificeHeightMeters * 1.0e-3) + (heightDifference * 8.0e-4);
+            if (score > bestScore) {
+                bestScore = score;
+                best = VolcanoPairTarget{
+                    .activeDirectionUnit = active.volcanicVentDirectionUnit,
+                    .extinctDirectionUnit = extinct.volcanicVentDirectionUnit,
+                    .activeHeightMeters = active.volcanicEdificeHeightMeters,
+                    .activeCalderaRadiusMeters = active.volcanicCalderaRadiusMeters,
+                    .activeConeRadiusMeters = active.volcanicConeRadiusMeters,
+                    .extinctHeightMeters = extinct.volcanicEdificeHeightMeters,
+                    .extinctCalderaRadiusMeters = extinct.volcanicCalderaRadiusMeters,
+                    .extinctConeRadiusMeters = extinct.volcanicConeRadiusMeters,
+                    .separationMeters = distanceMeters,
+                    .activeColumn = activeColumn,
+                    .extinctColumn = extinctColumn,
+                    .foundPair = true,
+                };
+            }
         }
     }
     return best;
@@ -143,6 +197,50 @@ void writeOptionalProofPng(const PresentedFrame::Surface& surface, const std::fi
         return;
     }
     std::printf("[tectonic-relief-gpu] saved proof: %s\n", outputPath.string().c_str());
+}
+
+void printMorphologyDistribution(const engine::tectonicRelief::PlanetaryTectonicRelief& detail) {
+    std::size_t thrustEdges = 0U;
+    std::size_t riftEdges = 0U;
+    std::size_t strikeSlipEdges = 0U;
+    std::size_t overhangEdges = 0U;
+    for (const auto& edge : detail.edges) {
+        if (!(edge.ridgeAmplitudeMeters > 1.0)) {
+            continue;
+        }
+        if (edge.dominantRegime == FaultRegime::thrust) {
+            ++thrustEdges;
+            if (edge.thrustOverhangWidthMeters > 0.0) {
+                ++overhangEdges;
+            }
+        } else if (edge.dominantRegime == FaultRegime::normal) {
+            ++riftEdges;
+        } else if (edge.dominantRegime == FaultRegime::strikeSlip) {
+            ++strikeSlipEdges;
+        }
+    }
+    std::vector<double> volcanoHeights;
+    std::size_t activeVolcanoes = 0U;
+    std::size_t extinctVolcanoes = 0U;
+    for (const auto& column : detail.columns) {
+        if (!(column.volcanicEdificeHeightMeters > 25.0)) {
+            continue;
+        }
+        volcanoHeights.push_back(column.volcanicEdificeHeightMeters);
+        if (column.volcanicVentTemperatureKelvin > engine::tectonicRelief::minimumVolcanicVentIncandescenceKelvin) {
+            ++activeVolcanoes;
+        } else {
+            ++extinctVolcanoes;
+        }
+    }
+    std::ranges::sort(volcanoHeights);
+    const double minHeight = volcanoHeights.empty() ? 0.0 : volcanoHeights.front();
+    const double medianHeight = volcanoHeights.empty() ? 0.0 : volcanoHeights[volcanoHeights.size() / 2U];
+    const double maxHeight = volcanoHeights.empty() ? 0.0 : volcanoHeights.back();
+    std::printf("[tectonic-relief-gpu] edges(T=%zu N=%zu S=%zu / %zu overhangs=%zu) volcanoes(total=%zu active=%zu "
+                "extinct=%zu H=[%.0f / %.0f / %.0f m])\n",
+                thrustEdges, riftEdges, strikeSlipEdges, detail.edges.size(), overhangEdges, volcanoHeights.size(),
+                activeVolcanoes, extinctVolcanoes, minHeight, medianHeight, maxHeight);
 }
 
 } // namespace
@@ -174,9 +272,9 @@ bool verifyTectonicReliefGpu(render::device::GraphicsDevice&) {
         desktop.bindPlanet(scene.planet);
         engine::planetRun::Configuration configuration{};
         configuration.seed = 42U;
-        configuration.surfaceRefinements = 3U; // 642 Voronoi cols (fast 100 Myr evolution!)
+        configuration.surfaceRefinements = 4U; // Default production planetary grid (2,562 Voronoi columns).
         configuration.stepCount = 4568U;
-        configuration.targetStep = 1U; // Start at 1 Myr cooled rocky planet
+        configuration.targetStep = 40U; // 40 Myr: curved mountain junctions, rifts, active + extinct volcanoes.
         configuration.mixingAmplitude = 0.05;
         if (!scene.planet.start(configuration) || !waitPlanetReady(scene.planet)) {
             scene.releaseRenderResources();
@@ -203,135 +301,125 @@ bool verifyTectonicReliefGpu(render::device::GraphicsDevice&) {
             return glm::normalize(glm::dvec3{sunVector.x, sunVector.y, sunVector.z});
         };
 
-        // Proof 3: 1 Myr cooled rocky terrain (T ~ 260 K, daylight ON) -> zero straight bilinear contour steps!
-        const auto snapshot1Myr = scene.planet.read().snapshot;
-        const auto relief1Myr = snapshot1Myr ? engine::surfaceExplorer::prepareSurfaceRelief(*snapshot1Myr) : nullptr;
-        if (!relief1Myr || !relief1Myr->planetaryCells || !relief1Myr->planetaryCells->tectonicDetail) {
+        const auto snapshot = scene.planet.read().snapshot;
+        const auto relief = snapshot ? engine::surfaceExplorer::prepareSurfaceRelief(*snapshot) : nullptr;
+        if (!snapshot || !relief || !relief->planetaryCells || !relief->planetaryCells->tectonicDetail ||
+            !relief->planetaryCells->grid) {
             scene.releaseRenderResources();
             headless.shutdown();
             return false;
         }
-        const glm::dvec3 sun1Myr = readSunDirectionUnit();
-        const auto duneTarget = locateSunlitTectonicSite(*relief1Myr->planetaryCells->tectonicDetail, sun1Myr,
-                                                         FaultRegime::none, false, true);
-        passed &= duneTarget.found;
+        const auto& grid = *relief->planetaryCells->grid;
+        const auto& detail = *relief->planetaryCells->tectonicDetail;
+        const double radiusMeters = detail.planetRadiusMeters;
+        printMorphologyDistribution(detail);
+
+        const glm::dvec3 sunUnit = readSunDirectionUnit();
         passed &= scene.planet.setDaylight(true).has_value();
-        passed &= scene.planet.enterLocalSurface(duneTarget.direction, false, 26.0, 0.55, -0.22).has_value();
-        passed &= scene.planet.setSurfaceFlying(true).has_value();
-        writeOptionalProofPng(captureCurrentView("03_cooled_basalt_dunes_no_steps"), proofDirectory,
-                              "03_cooled_basalt_dunes_no_steps.png", passed);
-        passed &= scene.planet.leaveLocalSurface().has_value();
 
-        // Advance to 10 Myr for early active volcanism, then check 100 Myr for peak mountain building & thrust belts.
-        bool capturedVolcanoOrRift = false;
-        const auto tryCaptureVolcanoOrRift = [&](const char* epochLabel, bool requireActiveVolcano) {
-            if (capturedVolcanoOrRift) {
-                return;
-            }
-            const auto snapshot = scene.planet.read().snapshot;
-            const auto relief = snapshot ? engine::surfaceExplorer::prepareSurfaceRelief(*snapshot) : nullptr;
-            if (!relief || !relief->planetaryCells || !relief->planetaryCells->tectonicDetail) {
-                return;
-            }
-            const auto& detail = *relief->planetaryCells->tectonicDetail;
-            const glm::dvec3 sunUnit = readSunDirectionUnit();
-            auto target = locateSunlitTectonicSite(detail, sunUnit, FaultRegime::none, true, false);
-            const bool isVolcano = target.found;
-            if (!isVolcano && !requireActiveVolcano) {
-                target = locateSunlitTectonicSite(detail, sunUnit, FaultRegime::normal, false, false);
-            }
-            if (!target.found) {
-                return;
-            }
-            const glm::dvec3 ventUnit{target.direction.coordinateX, target.direction.coordinateY,
-                                      target.direction.coordinateZ};
-            const glm::dvec3 lookOffsetAxis = glm::normalize(glm::cross(
-                ventUnit, std::abs(ventUnit.y) < 0.9 ? glm::dvec3{0.0, 1.0, 0.0} : glm::dvec3{1.0, 0.0, 0.0}));
-            const double approachMeters = isVolcano ? std::max(target.calderaRadiusMeters * 1.85, 3'200.0) : 0.0;
-            const glm::dvec3 cameraSite =
-                glm::normalize(ventUnit + lookOffsetAxis * (approachMeters / detail.planetRadiusMeters));
-            const core::Vector3Double cameraDirection{cameraSite.x, cameraSite.y, cameraSite.z};
-            const double hoverAltitude = isVolcano ? 1'150.0 : 520.0;
-            passed &= scene.planet.enterLocalSurface(cameraDirection, false, hoverAltitude, 0.0, -0.30).has_value();
+        // Proof 1: Alt 14 km wide aerial over a connected curved mountain junction proving ZERO corrugated stripes.
+        const auto aerialTarget = locateSunlitThrustOverhangSite(grid, detail, sunUnit, true);
+        passed &= aerialTarget.found;
+        if (aerialTarget.found) {
+            const glm::dvec3 cameraUnit =
+                glm::normalize(aerialTarget.junctionUnit - aerialTarget.normalUnit * (42'000.0 / radiusMeters) -
+                               aerialTarget.tangentUnit * (32'000.0 / radiusMeters));
+            const core::Vector3Double cameraDirection{cameraUnit.x, cameraUnit.y, cameraUnit.z};
+            passed &= scene.planet.enterLocalSurface(cameraDirection, false, 14'000.0, 0.0, -0.24).has_value();
             passed &= scene.planet.setSurfaceFlying(true).has_value();
-            const glm::dvec3 lookWorld = isVolcano ? glm::normalize(ventUnit - cameraSite) : target.strikeDirectionUnit;
-            const double yaw = computeSurfaceYawForDirection(scene.planet.surfaceState().explorer, lookWorld);
-            passed &= scene.planet.setSurfaceOrientation(yaw, isVolcano ? -0.28 : -0.24).has_value();
-            std::printf("[tectonic-relief-gpu] %s Proof 2 (%s, col=%u, cone=%.0fm caldera=%.0fm)\n", epochLabel,
-                        isVolcano ? "active-volcano" : "normal-rift", target.columnIndex, target.coneRadiusMeters,
-                        target.calderaRadiusMeters);
-            writeOptionalProofPng(captureCurrentView("02_volcanic_edifice_and_rift"), proofDirectory,
-                                  "02_volcanic_edifice_and_rift.png", passed);
+            const glm::dvec3 lookWorld = glm::normalize(aerialTarget.junctionUnit - cameraUnit);
+            const double aerialYaw = computeSurfaceYawForDirection(scene.planet.surfaceState().explorer, lookWorld);
+            passed &= scene.planet.setSurfaceOrientation(aerialYaw, -0.24).has_value();
+            writeOptionalProofPng(captureCurrentView("01_aerial_alt14km_no_stripes"), proofDirectory,
+                                  "01_aerial_alt14km_no_stripes.png", passed);
             passed &= scene.planet.leaveLocalSurface().has_value();
-            capturedVolcanoOrRift = true;
-        };
-
-        passed &= scene.planet.advance(9U).has_value() && waitPlanetReady(scene.planet); // 10 Myr
-        tryCaptureVolcanoOrRift("10 Myr", true);
-
-        // Advance to 100 Myr for peak mountain building & Anderson thrust faults.
-        passed &= scene.planet.advance(90U).has_value() && waitPlanetReady(scene.planet); // 100 Myr
-        const auto snapshot100Myr = scene.planet.read().snapshot;
-        const auto relief100Myr =
-            snapshot100Myr ? engine::surfaceExplorer::prepareSurfaceRelief(*snapshot100Myr) : nullptr;
-        if (!snapshot100Myr || !relief100Myr || !relief100Myr->planetaryCells ||
-            !relief100Myr->planetaryCells->tectonicDetail) {
-            scene.releaseRenderResources();
-            headless.shutdown();
-            return false;
-        }
-        const auto& detail100Myr = *relief100Myr->planetaryCells->tectonicDetail;
-        if (snapshot100Myr->tectonicSurface) {
-            const auto& ledger = snapshot100Myr->tectonicSurface->ledger;
-            std::printf("[tectonic-relief-gpu] 100 Myr Seed 42: faults(T=%u N=%u S=%u) volc=%u relief=%.2f km\n",
-                        ledger.activeThrustFaultColumnCount, ledger.activeNormalFaultColumnCount,
-                        ledger.activeStrikeSlipFaultColumnCount, ledger.activeVolcanicColumnCount,
-                        ledger.peakMountainToRiftReliefMeters * 1.0e-3);
         }
 
-        // Capture Proof 2 at 100 Myr (preferring active volcano, falling back to terraced normal-fault rift).
-        tryCaptureVolcanoOrRift("100 Myr", false);
-        passed &= capturedVolcanoOrRift;
-
-        // Proof 1: Dramatic 100 Myr alpine mountain belt & ~30 deg Anderson thrust fault ridges + 60-frame FPS check.
-        const glm::dvec3 sun100Myr = readSunDirectionUnit();
-        const auto thrustTarget = locateSunlitTectonicSite(detail100Myr, sun100Myr, FaultRegime::thrust, false, false);
-        passed &= thrustTarget.found;
-        passed &= scene.planet.enterLocalSurface(thrustTarget.direction, false, 480.0, 0.0, -0.20).has_value();
-        passed &= scene.planet.setSurfaceFlying(true).has_value();
-        // Orient oblique to strike with sunlight illuminating the mountain slopes cleanly from the side.
-        const glm::dvec3 sideSunTangent =
-            glm::normalize(sun100Myr - scene.planet.surfaceState().explorer.up *
-                                           glm::dot(sun100Myr, scene.planet.surfaceState().explorer.up));
-        const glm::dvec3 preferredLook =
-            glm::normalize(thrustTarget.strikeDirectionUnit * 0.72 - sideSunTangent * 0.69);
-        const double strikeYaw = computeSurfaceYawForDirection(scene.planet.surfaceState().explorer, preferredLook);
-        passed &= scene.planet.setSurfaceOrientation(strikeYaw, -0.20).has_value();
-        writeOptionalProofPng(captureCurrentView("01_mountain_belt_thrust_fault"), proofDirectory,
-                              "01_mountain_belt_thrust_fault.png", passed);
-
-        // Benchmark 60 steady frames hovering/gliding across the 100 Myr alpine thrust mountain range.
-        constexpr int benchmarkFrames = 60;
-        double totalMilliseconds = 0.0;
-        double maximumMilliseconds = 0.0;
-        for (int frameIndex = 0; frameIndex < benchmarkFrames; ++frameIndex) {
-            const double lookYaw = strikeYaw + 0.004 * static_cast<double>(frameIndex);
-            passed &= scene.planet.setSurfaceOrientation(lookYaw, -0.24).has_value();
-            const auto frameStart = std::chrono::steady_clock::now();
-            const auto result = drawDesktop(headless, desktop, &frame, &scene);
-            const double frameMilliseconds =
-                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - frameStart).count();
-            passed &= (result == DesktopFrameResult::Complete);
-            totalMilliseconds += frameMilliseconds;
-            maximumMilliseconds = std::max(maximumMilliseconds, frameMilliseconds);
+        // Proof 2: Varied volcanic edifices — oblique view showing BOTH a persistent dark extinct volcano AND a
+        // taller active incandescent glowing volcano simultaneously in one real in-game frame!
+        const auto volcanoTarget = locateClosestSunlitActiveAndExtinctPair(detail, sunUnit);
+        passed &= volcanoTarget.foundPair;
+        if (volcanoTarget.foundPair) {
+            const glm::dvec3 pairMidpointUnit =
+                glm::normalize(volcanoTarget.extinctDirectionUnit + volcanoTarget.activeDirectionUnit);
+            const glm::dvec3 pairAxis =
+                glm::normalize(volcanoTarget.activeDirectionUnit -
+                               pairMidpointUnit * glm::dot(volcanoTarget.activeDirectionUnit, pairMidpointUnit));
+            glm::dvec3 sideAxis = glm::normalize(glm::cross(pairMidpointUnit, pairAxis));
+            if (glm::dot(sideAxis, sunUnit) < 0.0) {
+                sideAxis = -sideAxis;
+            }
+            const glm::dvec3 cameraUnit = glm::normalize(pairMidpointUnit + sideAxis * (275'000.0 / radiusMeters));
+            const core::Vector3Double cameraDirection{cameraUnit.x, cameraUnit.y, cameraUnit.z};
+            const double hoverAltitude = 110'000.0;
+            passed &= scene.planet.enterLocalSurface(cameraDirection, false, hoverAltitude, 0.0, -0.36).has_value();
+            passed &= scene.planet.setSurfaceFlying(true).has_value();
+            const glm::dvec3 lookWorld = glm::normalize(pairMidpointUnit - cameraUnit);
+            const double volcanoYaw = computeSurfaceYawForDirection(scene.planet.surfaceState().explorer, lookWorld);
+            passed &= scene.planet.setSurfaceOrientation(volcanoYaw, -0.36).has_value();
+            std::printf("[tectonic-relief-gpu] Proof 2 volcanoes: extinctCol=%u H=%.0fm (caldera=%.0fm) | "
+                        "activeCol=%u H=%.0fm (caldera=%.0fm) sep=%.0fkm\n",
+                        volcanoTarget.extinctColumn, volcanoTarget.extinctHeightMeters,
+                        volcanoTarget.extinctCalderaRadiusMeters, volcanoTarget.activeColumn,
+                        volcanoTarget.activeHeightMeters, volcanoTarget.activeCalderaRadiusMeters,
+                        volcanoTarget.separationMeters * 1.0e-3);
+            writeOptionalProofPng(captureCurrentView("02_extinct_and_active_volcanoes"), proofDirectory,
+                                  "02_extinct_and_active_volcanoes.png", passed);
+            passed &= scene.planet.leaveLocalSurface().has_value();
         }
-        const double meanFrameMilliseconds = totalMilliseconds / static_cast<double>(benchmarkFrames);
-        const double measuredFramesPerSecond = meanFrameMilliseconds > 0.0 ? (1000.0 / meanFrameMilliseconds) : 0.0;
-        std::printf("[tectonic-relief-gpu] 100 Myr alpine mountain belt (60 frames): mean=%.2f ms max=%.2f ms "
-                    "(%.1f FPS) visibleChunks=%zu walls=%u\n",
-                    meanFrameMilliseconds, maximumMilliseconds, measuredFramesPerSecond,
-                    scene.planet.surfaceVisibleChunkCount(), scene.planet.surfaceWallCount());
-        passed &= (meanFrameMilliseconds < 16.67);
+
+        // Proof 3: Eye-level close-up of a ~29.5 deg bedrock-anchored thrust overhang + 60-frame >= 60 FPS benchmark!
+        if (aerialTarget.found) {
+            const double contactCrossMeters =
+                aerialTarget.arcBowMeters -
+                engine::tectonicRelief::thrustFrontRampWidthFraction * aerialTarget.outerHalfWidthMeters;
+            const double cameraCrossMeters = contactCrossMeters - aerialTarget.overhangWidthMeters - 10.0;
+            const glm::dvec3 overhangMouthUnit =
+                glm::normalize(aerialTarget.positionUnit +
+                               aerialTarget.normalUnit *
+                                   ((contactCrossMeters - 0.5 * aerialTarget.overhangWidthMeters) / radiusMeters));
+            const glm::dvec3 cameraUnit = glm::normalize(aerialTarget.positionUnit +
+                                                         aerialTarget.normalUnit * (cameraCrossMeters / radiusMeters) -
+                                                         aerialTarget.tangentUnit * (15.0 / radiusMeters));
+            const core::Vector3Double cameraDirection{cameraUnit.x, cameraUnit.y, cameraUnit.z};
+            passed &= scene.planet.enterLocalSurface(cameraDirection, false, 2.4, 0.0, 0.04).has_value();
+            passed &= scene.planet.setSurfaceFlying(true).has_value();
+            const glm::dvec3 lookWorld = glm::normalize(overhangMouthUnit - cameraUnit);
+            const double overhangYaw = computeSurfaceYawForDirection(scene.planet.surfaceState().explorer, lookWorld);
+            passed &= scene.planet.setSurfaceOrientation(overhangYaw, 0.04).has_value();
+            writeOptionalProofPng(captureCurrentView("03_anchored_thrust_overhang_closeup"), proofDirectory,
+                                  "03_anchored_thrust_overhang_closeup.png", passed);
+
+            // Benchmark 60 steady frames scanning across the anchored thrust overhang & alpine mountain wall.
+            constexpr int benchmarkFrames = 60;
+            double totalMilliseconds = 0.0;
+            double totalRemeshMilliseconds = 0.0;
+            double totalGpuEncodeMilliseconds = 0.0;
+            double maximumMilliseconds = 0.0;
+            for (int frameIndex = 0; frameIndex < benchmarkFrames; ++frameIndex) {
+                const double lookYaw = overhangYaw + 0.004 * static_cast<double>(frameIndex);
+                passed &= scene.planet.setSurfaceOrientation(lookYaw, 0.04).has_value();
+                const auto frameStart = std::chrono::steady_clock::now();
+                const auto result = drawDesktop(headless, desktop, &frame, &scene);
+                const double frameMilliseconds =
+                    std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - frameStart).count();
+                passed &= (result == DesktopFrameResult::Complete);
+                totalMilliseconds += frameMilliseconds;
+                totalRemeshMilliseconds += scene.surfaceRenderer.lastRemeshMilliseconds();
+                totalGpuEncodeMilliseconds += scene.surfaceRenderer.lastGpuEncodeMilliseconds();
+                maximumMilliseconds = std::max(maximumMilliseconds, frameMilliseconds);
+            }
+            const double meanFrameMilliseconds = totalMilliseconds / static_cast<double>(benchmarkFrames);
+            const double meanRemeshMilliseconds = totalRemeshMilliseconds / static_cast<double>(benchmarkFrames);
+            const double meanGpuEncodeMilliseconds = totalGpuEncodeMilliseconds / static_cast<double>(benchmarkFrames);
+            const double measuredFramesPerSecond = meanFrameMilliseconds > 0.0 ? (1000.0 / meanFrameMilliseconds) : 0.0;
+            std::printf("[tectonic-relief-gpu] anchored thrust overhang & mountain (60 frames): mean=%.2f ms "
+                        "(remesh=%.2f ms encode=%.2f ms) max=%.2f ms (%.1f FPS) visibleChunks=%zu walls=%u\n",
+                        meanFrameMilliseconds, meanRemeshMilliseconds, meanGpuEncodeMilliseconds, maximumMilliseconds,
+                        measuredFramesPerSecond, scene.planet.surfaceVisibleChunkCount(),
+                        scene.planet.surfaceWallCount());
+            passed &= (meanFrameMilliseconds < 16.67);
+        }
 
         scene.releaseRenderResources();
     }

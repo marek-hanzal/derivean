@@ -1,6 +1,7 @@
 #pragma once
 
 #include "regional-surface-geometry/schema/RegionalSurfaceGeometry.hpp"
+#include "regional-surface-geometry/schema/StaticSurfaceChunkSlice.hpp"
 #include "regional-surface-geometry/schema/SurfaceChunkSampling.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
@@ -42,16 +43,68 @@ inline void appendRegionalSurfaceBatch(RegionalSurfaceGeometry& geometry, const 
     geometry.mixedChunkCount += batch.mixedChunkCount;
 }
 
+inline void offsetChunkSlice(StaticSurfaceChunkSlice& slice, const RegionalSurfaceGeometry& base) noexcept {
+    slice.uniformRoofOffset += static_cast<std::uint32_t>(base.drawWords.size());
+    slice.transitionRoofOffset += static_cast<std::uint32_t>(base.transitionRoofScratch.size());
+    slice.mixedRoofOffset += static_cast<std::uint32_t>(base.mixedRoofScratch.size());
+    slice.gapOffset += static_cast<std::uint32_t>(base.gapScratch.size());
+    slice.nearWallOffset += static_cast<std::uint32_t>(base.wallScratch.size());
+    slice.farWallOffset += static_cast<std::uint32_t>(base.farWallScratch.size());
+}
+
+template <typename AppendChunk>
+void appendChunkRecordingSlice(RegionalSurfaceGeometry& target, const SurfaceChunkSampling& sampling,
+                               const AppendChunk& appendChunk, std::vector<StaticSurfaceChunkSlice>* chunkSlicesOut) {
+    if (chunkSlicesOut == nullptr) {
+        appendChunk(target, sampling);
+        return;
+    }
+    const std::uint32_t uniformStart = static_cast<std::uint32_t>(target.drawWords.size());
+    const std::uint32_t transitionStart = static_cast<std::uint32_t>(target.transitionRoofScratch.size());
+    const std::uint32_t mixedStart = static_cast<std::uint32_t>(target.mixedRoofScratch.size());
+    const std::uint32_t gapStart = static_cast<std::uint32_t>(target.gapScratch.size());
+    const std::uint32_t nearWallStart = static_cast<std::uint32_t>(target.wallScratch.size());
+    const std::uint32_t farWallStart = static_cast<std::uint32_t>(target.farWallScratch.size());
+    const std::uint32_t uniformCountStart = target.chunkCount;
+    const std::uint32_t transitionCountStart = target.transitionChunkCount;
+    const std::uint32_t mixedCountStart = target.mixedChunkCount;
+    appendChunk(target, sampling);
+    chunkSlicesOut->push_back(StaticSurfaceChunkSlice{
+        .chunk = sampling.chunk,
+        .uniformRoofOffset = uniformStart,
+        .uniformRoofWordCount = static_cast<std::uint32_t>(target.drawWords.size()) - uniformStart,
+        .transitionRoofOffset = transitionStart,
+        .transitionRoofWordCount = static_cast<std::uint32_t>(target.transitionRoofScratch.size()) - transitionStart,
+        .mixedRoofOffset = mixedStart,
+        .mixedRoofWordCount = static_cast<std::uint32_t>(target.mixedRoofScratch.size()) - mixedStart,
+        .gapOffset = gapStart,
+        .gapWordCount = static_cast<std::uint32_t>(target.gapScratch.size()) - gapStart,
+        .nearWallOffset = nearWallStart,
+        .nearWallWordCount = static_cast<std::uint32_t>(target.wallScratch.size()) - nearWallStart,
+        .farWallOffset = farWallStart,
+        .farWallWordCount = static_cast<std::uint32_t>(target.farWallScratch.size()) - farWallStart,
+        .uniformChunkCount = target.chunkCount - uniformCountStart,
+        .transitionChunkCount = target.transitionChunkCount - transitionCountStart,
+        .mixedChunkCount = target.mixedChunkCount - mixedCountStart,
+    });
+}
+
 template <typename PlanChunk, typename AppendChunk>
 void appendRegionalSurfaceBatches(RegionalSurfaceGeometry& geometry, std::span<const glm::vec4> chunks,
                                   const PlanChunk& planChunk, const AppendChunk& appendChunk,
-                                  core::WorkQueue* workQueue, std::vector<RegionalSurfaceGeometry>& scratchBatches) {
+                                  core::WorkQueue* workQueue, std::vector<RegionalSurfaceGeometry>& scratchBatches,
+                                  std::vector<StaticSurfaceChunkSlice>* chunkSlicesOut = nullptr) {
     constexpr std::size_t minimumParallelDetailedChunks = 16U;
     constexpr std::size_t maximumParallelBatches = 32U;
 
+    if (chunkSlicesOut != nullptr) {
+        chunkSlicesOut->clear();
+        chunkSlicesOut->reserve(chunks.size());
+    }
+
     if (workQueue == nullptr || chunks.size() < minimumParallelDetailedChunks) {
         for (const auto chunk : chunks) {
-            appendChunk(geometry, planChunk(chunk));
+            appendChunkRecordingSlice(geometry, planChunk(chunk), appendChunk, chunkSlicesOut);
         }
         return;
     }
@@ -66,7 +119,7 @@ void appendRegionalSurfaceBatches(RegionalSurfaceGeometry& geometry, std::span<c
 
     if (detailedCount < minimumParallelDetailedChunks) {
         for (const auto& sampling : plan) {
-            appendChunk(geometry, sampling);
+            appendChunkRecordingSlice(geometry, sampling, appendChunk, chunkSlicesOut);
         }
         return;
     }
@@ -99,18 +152,32 @@ void appendRegionalSurfaceBatches(RegionalSurfaceGeometry& geometry, std::span<c
     if (scratchBatches.size() < slices.size()) {
         scratchBatches.resize(slices.size());
     }
+    std::vector<std::vector<StaticSurfaceChunkSlice>> batchSlices;
+    if (chunkSlicesOut != nullptr) {
+        batchSlices.resize(slices.size());
+    }
     for (std::size_t sliceIndex = 0U; sliceIndex < slices.size(); ++sliceIndex) {
         clearRegionalSurfaceBatch(scratchBatches[sliceIndex]);
+        if (chunkSlicesOut != nullptr) {
+            batchSlices[sliceIndex].reserve(slices[sliceIndex].size());
+        }
     }
 
     workQueue->runBatch(slices.size(), [&](std::size_t sliceIndex) {
         auto& target = scratchBatches[sliceIndex];
+        auto* localSlices = chunkSlicesOut != nullptr ? &batchSlices[sliceIndex] : nullptr;
         for (const auto& sampling : slices[sliceIndex]) {
-            appendChunk(target, sampling);
+            appendChunkRecordingSlice(target, sampling, appendChunk, localSlices);
         }
     });
 
     for (std::size_t sliceIndex = 0U; sliceIndex < slices.size(); ++sliceIndex) {
+        if (chunkSlicesOut != nullptr) {
+            for (auto slice : batchSlices[sliceIndex]) {
+                offsetChunkSlice(slice, geometry);
+                chunkSlicesOut->push_back(slice);
+            }
+        }
         appendRegionalSurfaceBatch(geometry, scratchBatches[sliceIndex]);
     }
 }

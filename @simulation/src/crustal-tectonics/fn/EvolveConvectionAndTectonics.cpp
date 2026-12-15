@@ -4,6 +4,7 @@
 #include "crustal-tectonics/fn/ApplyCrustalDeformation.hpp"
 #include "crustal-tectonics/fn/ApplyVolcanicAscent.hpp"
 #include "crustal-tectonics/fn/EvaluateLithosphericStress.hpp"
+#include "crustal-tectonics/fn/UpdateMorphologyMemory.hpp"
 #include "crustal-tectonics/fn/VerifyTectonicsConservation.hpp"
 #include "mantle-convection/fn/EvolveMantleConvection.hpp"
 #include "matter/fn/MaterialFields.hpp"
@@ -41,7 +42,8 @@ CrustalTectonicsConfiguration makeDefaultCrustalTectonicsConfiguration() noexcep
 std::expected<CrustalTectonicsResult, std::string> evolveConvectionAndTectonics(
     const world::MaterialFields& fields, std::span<const thermodynamics::ThermodynamicState> initialStates,
     const time::PhysicalInterval& interval, std::span<const thermodynamics::ComponentLaw> laws,
-    const CrustalTectonicsConfiguration& configuration, std::stop_token cancellation, core::WorkQueue* workQueue) {
+    const CrustalTectonicsConfiguration& configuration, std::stop_token cancellation, core::WorkQueue* workQueue,
+    const PlanetaryMorphologyMemory* priorMorphologyMemory) {
     if (cancellation.stop_requested()) {
         return std::unexpected("Convection and crustal tectonics cancelled");
     }
@@ -83,9 +85,14 @@ std::expected<CrustalTectonicsResult, std::string> evolveConvectionAndTectonics(
         convectionLedger = convected->ledger;
     }
 
-    // 2. Basal convection traction -> 2D lithospheric strain-rate tensor -> Byerlee yield & Anderson (1905) faults.
+    PlanetaryMorphologyMemory workingMorphology =
+        initializeWorkingMorphologyMemory(grid, priorMorphologyMemory, workingFields.revision);
+
+    // 2. Basal convection traction -> 2D lithospheric strain-rate tensor -> strain-weakened Byerlee yield & Anderson
+    // faults.
     auto stressResult = evaluateLithosphericStress(workingFields, initialStates, laws, upperMantleEdgeVelocities,
-                                                   cellCreepingViscosities, columnConvectiveHeatFluxes, configuration);
+                                                   cellCreepingViscosities, columnConvectiveHeatFluxes, configuration,
+                                                   &workingMorphology);
     if (!stressResult) {
         return std::unexpected(std::move(stressResult.error()));
     }
@@ -96,7 +103,7 @@ std::expected<CrustalTectonicsResult, std::string> evolveConvectionAndTectonics(
     if (configuration.enableCrustalDeformation) {
         auto deformed =
             applyCrustalDeformation(workingFields, initialStates, upperMantleEdgeVelocities, cellCreepingViscosities,
-                                    stressField, durationSeconds, configuration, cancellation);
+                                    stressField, durationSeconds, configuration, cancellation, &workingMorphology);
         if (!deformed) {
             return std::unexpected(std::move(deformed.error()));
         }
@@ -107,7 +114,7 @@ std::expected<CrustalTectonicsResult, std::string> evolveConvectionAndTectonics(
     VolcanicAscentSummary volcanicSummary{};
     if (configuration.enableVolcanism) {
         auto erupted = applyVolcanicAscent(workingFields, initialStates, laws, upperMantleRadialVelocities, stressField,
-                                           durationSeconds, configuration, cancellation);
+                                           durationSeconds, configuration, cancellation, &workingMorphology);
         if (!erupted) {
             return std::unexpected(std::move(erupted.error()));
         }
@@ -208,15 +215,18 @@ std::expected<CrustalTectonicsResult, std::string> evolveConvectionAndTectonics(
         .fields = std::move(workingFields),
         .states = std::move(finalStates),
         .surfaceState = std::move(surfaceState),
+        .morphologyMemory = std::move(workingMorphology),
         .ledger = ledger,
     };
 }
 
 std::expected<CrustalTectonicsResult, std::string> evolveConvectionAndTectonics(
     const world::MaterialFields& fields, std::span<const thermodynamics::ThermodynamicState> initialStates,
-    const time::PhysicalInterval& interval, std::stop_token cancellation, core::WorkQueue* workQueue) {
+    const time::PhysicalInterval& interval, std::stop_token cancellation, core::WorkQueue* workQueue,
+    const PlanetaryMorphologyMemory* priorMorphologyMemory) {
     return evolveConvectionAndTectonics(fields, initialStates, interval, thermodynamics::defaultComponentLaws(),
-                                        makeDefaultCrustalTectonicsConfiguration(), std::move(cancellation), workQueue);
+                                        makeDefaultCrustalTectonicsConfiguration(), std::move(cancellation), workQueue,
+                                        priorMorphologyMemory);
 }
 
 } // namespace derivean::simulation::crustalTectonics

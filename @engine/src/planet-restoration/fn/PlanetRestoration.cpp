@@ -2,6 +2,7 @@
 
 #include "gravity/fn/Gravity.hpp"
 #include "matter/fn/MaterialFields.hpp"
+#include "planet-archive/fn/ArchiveMorphologyMemory.hpp"
 #include "planet-archive/fn/PlanetArchive.hpp"
 #include "planet-run/fn/CheckConfiguration.hpp"
 #include "planet-run/fn/RestoredRunIdentity.hpp"
@@ -30,8 +31,17 @@ std::expected<std::vector<std::byte>, std::string> encode(const planetRun::Statu
         .ironMassFraction = status.configuration.ironMassFraction,
         .potentialTemperatureKelvin = status.configuration.potentialTemperatureKelvin,
     };
-    return planetArchive::encodeArchive({metadata, snapshot.sample->matter->fields, snapshot.sample->time, {}},
-                                        planetArchive::productionGraphSchema);
+    std::vector<std::byte> continuationBytes;
+    if (snapshot.sample->continuation.morphologyMemory) {
+        auto encodedMorphology = planetArchive::encodeMorphologyMemory(*snapshot.sample->continuation.morphologyMemory);
+        if (!encodedMorphology) {
+            return std::unexpected(std::move(encodedMorphology.error()));
+        }
+        continuationBytes = std::move(*encodedMorphology);
+    }
+    return planetArchive::encodeArchive(
+        {metadata, snapshot.sample->matter->fields, snapshot.sample->time, std::move(continuationBytes)},
+        planetArchive::productionGraphSchema);
 }
 
 std::expected<planetRun::Status, std::string> decode(std::span<const std::byte> bytes,
@@ -97,9 +107,22 @@ std::expected<planetRun::Status, std::string> decode(std::span<const std::byte> 
         return std::unexpected(std::move(mechanics.error()));
     }
 
+    planetRun::ProductionContinuation restoredContinuation{};
+    if (!decoded->continuation.empty()) {
+        auto decodedMorphology =
+            planetArchive::decodeMorphologyMemory(decoded->continuation, fields->grid->totalCellCount,
+                                                  static_cast<std::uint32_t>(fields->grid->edges.size()));
+        if (!decodedMorphology) {
+            return std::unexpected("Restored morphology continuation failed: " + decodedMorphology.error());
+        }
+        restoredContinuation.morphologyMemory =
+            std::make_shared<const simulation::crustalTectonics::PlanetaryMorphologyMemory>(
+                std::move(*decodedMorphology));
+    }
+
     const auto reference = (*matter)->reference;
     auto sample = std::make_shared<const planetRun::PlanetSampleStore::Sample>(
-        planetRun::PlanetSampleStore::Sample{std::move(*matter), clock, planetRun::ProductionContinuation{}});
+        planetRun::PlanetSampleStore::Sample{std::move(*matter), clock, std::move(restoredContinuation)});
     auto snapshot =
         std::make_shared<const planetRun::Snapshot>(*runIdentity, std::move(sample), std::move(*materialStates),
                                                     std::move(*mechanics), reference, metadata.initializationVersion);

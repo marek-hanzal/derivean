@@ -28,6 +28,7 @@ struct VolcanicColumnContext {
 struct VolcanicColumnOutcome {
     double eruptedMassKilograms = 0.0;
     double eruptedVolumeCubicMeters = 0.0;
+    double eruptedMagmaTemperatureKelvin = 0.0;
     double energyResidualJoules = 0.0;
     bool massTransferred = false;
 };

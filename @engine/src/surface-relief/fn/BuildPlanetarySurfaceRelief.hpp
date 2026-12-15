@@ -92,7 +92,7 @@ inline void refreshPlanetarySurfaceReliefBounds(PlanetarySurfaceRelief& relief) 
             std::clamp(static_cast<std::int64_t>(relief.maximumTopLayer) + upliftLayers, minimumInt32, maximumInt32));
         relief.isUniformElevation = false;
         relief.isUniformAlbedo = false;
-        if (relief.tectonicDetail->hasActiveVolcanoes) {
+        if (relief.tectonicDetail->hasHotVolcanicVents) {
             relief.isUniformTemperature = false;
         }
     }

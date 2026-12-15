@@ -95,7 +95,7 @@ PlanetSurfaceVertexOutput drawRegionalWall(uint vertexIdentifier, uint instanceI
     const float wallSharpness = smoothstep(0.00045, 0.0022, wallHeightMeters / eyeDistanceMeters);
     output.radialNormal = normalize(lerp(outward, geometricWallNormal, wallSharpness));
     output.materialCoordinatesMeters = float3(occupiedCell.x, elevation, occupiedCell.y);
-    output.matteAlbedoRgb = wallMaterial.xyz;
+    output.matteAlbedoAndOcclusion = float4(wallMaterial.xyz, wallMaterial.w);
     output.materialFaceAxis = eastFacing ? 0u : 2u;
     output.emissionRadianceAndTemperature = float4(resolveSurfaceEmissionRadiance(wallMetadata.z), wallMetadata.z);
     return output;
@@ -103,7 +103,7 @@ PlanetSurfaceVertexOutput drawRegionalWall(uint vertexIdentifier, uint instanceI
 
 PlanetSurfaceVertexOutput drawHorizontalSurface(float2 grid, float2 coarseChordOffset, int cellsPerChunkSide,
     float4 chunk, float elevation, float surfaceTemperatureKelvin, float3 matteAlbedoRgb, float radius,
-    float verticalSign) {
+    float verticalSign, float roofOcclusion) {
     const uint coarseEdges = uint(chunk.w);
     const int2 gridCorner = int2(grid);
     const bool regularCorner = all(float2(gridCorner) == grid);
@@ -123,7 +123,7 @@ PlanetSurfaceVertexOutput drawHorizontalSurface(float2 grid, float2 coarseChordO
     output.planetCenteredPosition = point / radius + float3(0.0, 1.0, 0.0);
     output.materialCoordinatesMeters = float3(chart.x,
         elevation - verticalSign * 0.5 / float(uniforms.surfaceGrid.z), chart.y);
-    output.matteAlbedoRgb = matteAlbedoRgb;
+    output.matteAlbedoAndOcclusion = float4(matteAlbedoRgb, roofOcclusion);
     output.materialFaceAxis = 1u;
     output.emissionRadianceAndTemperature =
         float4(resolveSurfaceEmissionRadiance(surfaceTemperatureKelvin), surfaceTemperatureKelvin);
@@ -142,7 +142,7 @@ PlanetSurfaceVertexOutput drawRegionalGap(uint vertexIdentifier, uint instanceId
     const uint faceVertex = ceiling ? 23u - vertexIdentifier : vertexIdentifier;
     const SurfaceRoofVertex vertex = readSurfaceCellVertex(faceVertex, cell, cellsPerChunkSide, uint(chunk.w) >> 4u);
     return drawHorizontalSurface(vertex.grid, vertex.coarseChordOffset, cellsPerChunkSide, chunk,
-        ceiling ? gap.y : gap.x, gap.z, material.xyz, radius, ceiling ? -1.0 : 1.0);
+        ceiling ? gap.y : gap.x, gap.z, material.xyz, radius, ceiling ? -1.0 : 1.0, material.w);
 }
 
 [shader("vertex")]
@@ -172,11 +172,11 @@ PlanetSurfaceVertexOutput vertexMain(uint vertexIdentifier : SV_VertexID, uint i
         const float packedAlbedo = mixedRoof ?
             loadSurfaceGeometryWord(record + 1u + 2u * cellValueWords + cellIndex / 4u)[cellIndex % 4u] : uniformWord.z;
         return drawHorizontalSurface(vertex.grid, vertex.coarseChordOffset, cellsPerChunkSide, chunk, elevation,
-            surfaceTemperatureKelvin, unpackSurfaceMatteAlbedo(packedAlbedo), radius, 1.0);
+            surfaceTemperatureKelvin, unpackSurfaceMatteAlbedo(packedAlbedo), radius, 1.0, 0.0);
     }
     const int2 grid = int2(vertexIdentifier % (cellsPerChunkSide + 1), vertexIdentifier / (cellsPerChunkSide + 1));
     const float4 uniformWord = loadSurfaceGeometryWord(2u * instanceIdentifier + 1u);
     return drawHorizontalSurface(float2(grid), float2(0.0), cellsPerChunkSide,
         loadSurfaceGeometryWord(2u * instanceIdentifier), uniformWord.x, uniformWord.y,
-        unpackSurfaceMatteAlbedo(uniformWord.z), radius, 1.0);
+        unpackSurfaceMatteAlbedo(uniformWord.z), radius, 1.0, 0.0);
 }

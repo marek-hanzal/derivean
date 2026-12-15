@@ -1,193 +1,235 @@
 #pragma once
 
 #include "tectonic-relief/constant/TectonicReliefConstants.hpp"
-#include "tectonic-relief/fn/SphericalNoiseField.hpp"
-#include "tectonic-relief/schema/TectonicColumnDescriptor.hpp"
+#include "tectonic-relief/fn/SmoothInterpolation.hpp"
+#include "tectonic-relief/schema/TectonicEdgeDescriptor.hpp"
 
 #include <algorithm>
 #include <cmath>
-#include <cstdint>
-#include <glm/geometric.hpp>
-#include <glm/vec3.hpp>
 
 namespace derivean::engine::tectonicRelief {
 
-struct LandformEvaluation {
+struct EdgeLandformEvaluation {
     double elevationOffsetMeters = 0.0;
     double albedoContrastFactor = 0.0;
+    double activityWeight = 0.0;
     bool hasOverhang = false;
     double overhangFloorOffsetMeters = 0.0;
     double overhangCeilingOffsetMeters = 0.0;
 };
 
-[[nodiscard]] inline double wrapUnitPhase(double coordinateMeters, double wavelengthMeters) noexcept {
-    const double scaled = coordinateMeters / wavelengthMeters;
-    return scaled - std::floor(scaled);
-}
-
-// Smooth C^1 asymmetric thrust-fold profile with exact analytical mean = 0.0 over [0, 1).
-[[nodiscard]] inline double evaluateAsymmetricThrustWave(double phaseFraction, double frontFaceFraction) noexcept {
-    if (phaseFraction < frontFaceFraction) {
-        return -1.0 + 2.0 * evaluateSmoothstepUnit(phaseFraction / frontFaceFraction);
+// Smooth C^1 compact bell (1 - s^2)^2 on s in [-1, 1] with exact integral 16/15.
+[[nodiscard]] inline double evaluateQuarticBell(double normalizedOffset) noexcept {
+    if (std::abs(normalizedOffset) >= 1.0) {
+        return 0.0;
     }
-    return 1.0 - 2.0 * evaluateSmoothstepUnit((phaseFraction - frontFaceFraction) / (1.0 - frontFaceFraction));
+    const double oneMinusSquared = 1.0 - normalizedOffset * normalizedOffset;
+    return oneMinusSquared * oneMinusSquared;
 }
 
-// Exact zero-mean symmetric terraced graben-and-horst profile (---\ /---) on t in [0, 1].
-[[nodiscard]] inline double evaluateTerracedGrabenWave(double foldedPhase, double scarpHalfWidth) noexcept {
-    const double lowerTerrace =
-        0.55 * evaluateSmoothstepUnit((foldedPhase - (0.33 - scarpHalfWidth)) / (2.0 * scarpHalfWidth));
-    const double upperTerrace =
-        0.45 * evaluateSmoothstepUnit((foldedPhase - (0.57 - scarpHalfWidth)) / (2.0 * scarpHalfWidth));
-    return 2.0 * ((lowerTerrace + upperTerrace) - terracedRiftStepMeanValue);
+// Single-boundary asymmetric Anderson (~29.5 deg) thrust mountain ridge (---/ /---) with exact zero-mean
+// foreland and back-arc flexural basins. Strictly non-periodic (zero corrugated stripes).
+[[nodiscard]] inline double evaluateSingleThrustProfile(double normalizedCrossCoordinate) noexcept {
+    if (normalizedCrossCoordinate <= -1.0 || normalizedCrossCoordinate >= 1.0) {
+        return 0.0;
+    }
+    if (normalizedCrossCoordinate < -thrustFrontRampWidthFraction) {
+        const double moatHalfWidth = 0.5 * (1.0 - thrustFrontRampWidthFraction);
+        const double moatCenter = -thrustFrontRampWidthFraction - moatHalfWidth;
+        return -thrustForelandMoatDepthRatio *
+               evaluateQuarticBell((normalizedCrossCoordinate - moatCenter) / moatHalfWidth);
+    }
+    if (normalizedCrossCoordinate < 0.0) {
+        return evaluateSmoothstepUnit((normalizedCrossCoordinate + thrustFrontRampWidthFraction) /
+                                      thrustFrontRampWidthFraction);
+    }
+    if (normalizedCrossCoordinate < thrustBackSlopeWidthFraction) {
+        return evaluateSmoothstepUnit((thrustBackSlopeWidthFraction - normalizedCrossCoordinate) /
+                                      thrustBackSlopeWidthFraction);
+    }
+    const double backBasinHalfWidth = 0.5 * (1.0 - thrustBackSlopeWidthFraction);
+    const double backBasinCenter = thrustBackSlopeWidthFraction + backBasinHalfWidth;
+    return -thrustBackBasinDepthRatio *
+           evaluateQuarticBell((normalizedCrossCoordinate - backBasinCenter) / backBasinHalfWidth);
 }
 
-// Evaluates Anderson (~29.5 deg) convergent thrust mountain belt, sculpted alpine spurs, and cantilevered 3D overhangs.
-[[nodiscard]] inline LandformEvaluation evaluateThrustBeltLandform(const TectonicColumnDescriptor& descriptor,
-                                                                   double crossStrikeWarpedMeters,
-                                                                   double alongStrikeMeters, double strikeEnvelope,
-                                                                   double regionalMassifRidge, double alpineCragNoise,
-                                                                   double dominantVertexWeight,
-                                                                   bool allowOverhang) noexcept {
-    LandformEvaluation result{};
-    const double intensity = descriptor.thrustIntensity;
-    if (!(intensity > 1.0e-4)) {
+// Single-boundary terraced Anderson (~60.5 deg) normal-fault rift valley (---\ /---) with exact zero-mean
+// flanking flexural horst shoulders (Weissel & Karner 1989). Strictly zero overhangs and zero periodicity.
+[[nodiscard]] inline double evaluateSingleRiftProfile(double normalizedAbsoluteCrossCoordinate) noexcept {
+    if (normalizedAbsoluteCrossCoordinate >= 1.0) {
+        return 0.0;
+    }
+    if (normalizedAbsoluteCrossCoordinate <= 0.14) {
+        return -1.0;
+    }
+    if (normalizedAbsoluteCrossCoordinate < 0.22) {
+        return -1.0 + 0.55 * evaluateSmoothstepUnit((normalizedAbsoluteCrossCoordinate - 0.14) / 0.08);
+    }
+    if (normalizedAbsoluteCrossCoordinate <= 0.30) {
+        return -0.45;
+    }
+    if (normalizedAbsoluteCrossCoordinate < 0.40) {
+        return -0.45 + 0.45 * evaluateSmoothstepUnit((normalizedAbsoluteCrossCoordinate - 0.30) / 0.10);
+    }
+    return riftHorstCompensationRatio * evaluateQuarticBell((normalizedAbsoluteCrossCoordinate - 0.70) / 0.30);
+}
+
+// Single-boundary vertical (90 deg) strike-slip shear corridor (---| |---) with exact zero-mean pressure ridges.
+[[nodiscard]] inline double evaluateSingleStrikeSlipProfile(double normalizedAbsoluteCrossCoordinate) noexcept {
+    if (normalizedAbsoluteCrossCoordinate >= 0.80) {
+        return 0.0;
+    }
+    if (normalizedAbsoluteCrossCoordinate < 0.20) {
+        return -evaluateQuarticBell(normalizedAbsoluteCrossCoordinate / 0.20);
+    }
+    return strikeSlipPressureRidgeCompensationRatio *
+           evaluateQuarticBell((normalizedAbsoluteCrossCoordinate - 0.50) / 0.30);
+}
+
+[[nodiscard]] inline double evaluateEdgeArcBowOffsetMeters(const TectonicEdgeDescriptor& descriptor,
+                                                           double alongMeters) noexcept {
+    const double normalizedAlong = alongMeters / std::max(descriptor.halfLengthMeters, 1.0);
+    return descriptor.arcBowMeters * evaluateQuarticBell(normalizedAlong);
+}
+
+// Evaluates a single curved edge-aligned tectonic landform along a finite Voronoi boundary arc.
+// Overhangs are applied in a second pass once multi-edge junction clearance is known, guaranteeing 100% anchoring.
+[[nodiscard]] inline EdgeLandformEvaluation evaluateSingleEdgeLandform(const TectonicEdgeDescriptor& descriptor,
+                                                                       double alongMeters,
+                                                                       double signedCrossMeters) noexcept {
+    EdgeLandformEvaluation result{};
+    if (!(descriptor.ridgeAmplitudeMeters > 1.0) || !(descriptor.outerHalfWidthMeters > 1.0) ||
+        !(descriptor.halfLengthMeters > 1.0)) {
         return result;
     }
 
-    // Lower Anderson thrust dip produces stronger front-to-back fold asymmetry.
-    const double frontFaceFraction = std::clamp(0.20 + 0.09 * descriptor.faultDipTangent, 0.22, 0.36);
+    const double curvedCrossMeters = signedCrossMeters - evaluateEdgeArcBowOffsetMeters(descriptor, alongMeters);
+    const double absoluteCrossMeters = std::abs(curvedCrossMeters);
+    if (absoluteCrossMeters >= descriptor.outerHalfWidthMeters) {
+        return result;
+    }
 
-    const double macroPhase = wrapUnitPhase(crossStrikeWarpedMeters, macroThrustBeltWavelengthMeters);
-    const double macroWave = evaluateAsymmetricThrustWave(macroPhase, frontFaceFraction);
-    const double macroElevation =
-        intensity * maximumThrustMacroAmplitudeMeters * macroWave * (0.68 + 0.32 * strikeEnvelope);
+    const double excessStartMeters = std::max(0.0, -descriptor.halfLengthMeters - alongMeters);
+    const double excessEndMeters = std::max(0.0, alongMeters - descriptor.halfLengthMeters);
+    const double endFalloffSpanMeters = connectedJunctionEndFalloffRatio * descriptor.outerHalfWidthMeters;
 
-    const double secondaryPhase =
-        wrapUnitPhase(crossStrikeWarpedMeters + 1'420.0, secondaryThrustRidgeWavelengthMeters);
-    const double secondaryWave = evaluateAsymmetricThrustWave(secondaryPhase, frontFaceFraction);
-    const double secondaryElevation =
-        intensity * maximumThrustSecondaryAmplitudeMeters * secondaryWave * (0.72 + 0.28 * strikeEnvelope);
-
-    // 3D transverse alpine arêtes and pyramidal peak spurs eliminate repetitive 1D ribbon banding.
-    const double massifSpurElevation =
-        intensity * 350.0 * regionalMassifRidge * (0.60 + 0.40 * std::max(0.0, macroWave));
-
-    const double scarpPhase = wrapUnitPhase(crossStrikeWarpedMeters, mesoThrustScarpWavelengthMeters);
-    const double scarpAmplitude = intensity * maximumThrustScarpAmplitudeMeters;
-    const double scarpWave = evaluateAsymmetricThrustWave(scarpPhase, frontFaceFraction);
-    double scarpElevation = scarpAmplitude * scarpWave;
-
-    const double cragElevation = intensity * 46.0 * alpineCragNoise * (0.60 + 0.40 * std::abs(macroWave));
-
-    // Cantilevered 3D Anderson thrust-sheet overhang (---/ /---) along the footwall contact of steep thrust scarps.
-    if (allowOverhang && intensity >= minimumThrustOverhangIntensity &&
-        dominantVertexWeight > minimumThrustOverhangDominantWeight) {
-        const double weightFade = evaluateSmoothstepUnit((dominantVertexWeight - minimumThrustOverhangDominantWeight) /
-                                                         (1.0 - minimumThrustOverhangDominantWeight));
-        const double alongPhase = wrapUnitPhase(alongStrikeMeters, alongStrikeOverhangWavelengthMeters);
-        // Fast zero-trig triangle-based lobe envelope for natural finite-width rock ledges along strike.
-        const double ledgeRaw = 1.0 - 2.0 * std::abs(2.0 * alongPhase - 1.0);
-        const double ledgeEnvelope = evaluateSmoothstepUnit((ledgeRaw - 0.12) / 0.88);
-        const double effectiveOverhangWidth = maximumThrustOverhangWidthMeters * intensity * weightFade * ledgeEnvelope;
-
-        constexpr double overhangContactPhase = 0.095;
-        const double distanceIntoFootwallMeters = (overhangContactPhase - scarpPhase) * mesoThrustScarpWavelengthMeters;
-
-        if (effectiveOverhangWidth > 4.5 && distanceIntoFootwallMeters > 0.0 &&
-            distanceIntoFootwallMeters < effectiveOverhangWidth) {
-            const double contactWave = evaluateAsymmetricThrustWave(overhangContactPhase, frontFaceFraction);
-            const double baseHeightWithoutScarp =
-                macroElevation + secondaryElevation + massifSpurElevation + cragElevation;
-            const double footwallElevation = baseHeightWithoutScarp + scarpElevation;
-            const double hangingWallContactElevation = baseHeightWithoutScarp + scarpAmplitude * contactWave;
-
-            const double ceilingHeightAboveFloor = distanceIntoFootwallMeters * descriptor.faultDipTangent;
-            const double minimumRoofHeight =
-                effectiveOverhangWidth * descriptor.faultDipTangent + minimumOverhangRoofThicknessMeters + 0.75;
-            const double maximumRoofHeight =
-                std::max(hangingWallContactElevation - footwallElevation, minimumRoofHeight + 2.5);
-            const double noseFraction = distanceIntoFootwallMeters / effectiveOverhangWidth;
-            const double cantileveredRoofAboveFloor =
-                interpolateLinear(maximumRoofHeight, minimumRoofHeight, evaluateSmoothstepUnit(noseFraction));
-
-            if (ceilingHeightAboveFloor >= minimumOverhangOpeningMeters &&
-                cantileveredRoofAboveFloor >= ceilingHeightAboveFloor + minimumOverhangRoofThicknessMeters) {
-                scarpElevation = (footwallElevation + cantileveredRoofAboveFloor) - baseHeightWithoutScarp;
-                result.hasOverhang = true;
-                result.overhangFloorOffsetMeters = footwallElevation;
-                result.overhangCeilingOffsetMeters = footwallElevation + ceilingHeightAboveFloor;
-            }
+    double alongMask = 1.0;
+    double localAmplitudeMeters = descriptor.ridgeAmplitudeMeters;
+    if (excessStartMeters > 0.0) {
+        if (!descriptor.startConnected || excessStartMeters >= endFalloffSpanMeters) {
+            return result;
+        }
+        alongMask = 1.0 - evaluateSmoothstepUnit(excessStartMeters / endFalloffSpanMeters);
+        localAmplitudeMeters = descriptor.startVertexAmplitudeMeters;
+    } else if (excessEndMeters > 0.0) {
+        if (!descriptor.endConnected || excessEndMeters >= endFalloffSpanMeters) {
+            return result;
+        }
+        alongMask = 1.0 - evaluateSmoothstepUnit(excessEndMeters / endFalloffSpanMeters);
+        localAmplitudeMeters = descriptor.endVertexAmplitudeMeters;
+    } else {
+        const double freeEndTaperMeters =
+            std::min(0.45 * descriptor.halfLengthMeters, 1.25 * descriptor.outerHalfWidthMeters);
+        if (!descriptor.startConnected) {
+            alongMask *= evaluateSmoothstepUnit((alongMeters + descriptor.halfLengthMeters) / freeEndTaperMeters);
+        }
+        if (!descriptor.endConnected) {
+            alongMask *= evaluateSmoothstepUnit((descriptor.halfLengthMeters - alongMeters) / freeEndTaperMeters);
+        }
+        const double normalizedAlong = alongMeters / descriptor.halfLengthMeters;
+        if (normalizedAlong < 0.0 && descriptor.startConnected) {
+            localAmplitudeMeters =
+                interpolateLinear(descriptor.ridgeAmplitudeMeters, descriptor.startVertexAmplitudeMeters,
+                                  evaluateSmoothstepUnit(-normalizedAlong));
+        } else if (normalizedAlong > 0.0 && descriptor.endConnected) {
+            localAmplitudeMeters =
+                interpolateLinear(descriptor.ridgeAmplitudeMeters, descriptor.endVertexAmplitudeMeters,
+                                  evaluateSmoothstepUnit(normalizedAlong));
         }
     }
-
-    result.elevationOffsetMeters =
-        macroElevation + secondaryElevation + massifSpurElevation + scarpElevation + cragElevation;
-    result.albedoContrastFactor =
-        std::clamp(0.50 * macroWave + 0.35 * regionalMassifRidge + 0.25 * secondaryWave, -1.0, 1.0);
-    return result;
-}
-
-// Evaluates Anderson (~60.5 deg) extensional normal-fault rift valley (---\ /---) with rugged conjugate scarps.
-[[nodiscard]] inline LandformEvaluation evaluateRiftValleyLandform(const TectonicColumnDescriptor& descriptor,
-                                                                   double crossStrikeWarpedMeters,
-                                                                   double strikeEnvelope, double regionalMassifRidge,
-                                                                   double alpineCragNoise) noexcept {
-    LandformEvaluation result{};
-    const double intensity = descriptor.riftIntensity;
-    if (!(intensity > 1.0e-4)) {
+    if (!(alongMask > 1.0e-6)) {
         return result;
     }
 
-    // Steeper Anderson normal dip (~60.5 deg) produces dramatic stepped conjugate graben escarpments.
-    const double scarpHalfWidth = std::clamp(0.068 / std::max(descriptor.faultDipTangent, 0.7), 0.026, 0.052);
-    const double enEchelonOffsetMeters = 240.0 * regionalMassifRidge;
+    const double normalizedCross = curvedCrossMeters / descriptor.outerHalfWidthMeters;
+    const double normalizedAbsoluteCross = absoluteCrossMeters / descriptor.outerHalfWidthMeters;
 
-    const double macroPhase =
-        wrapUnitPhase(crossStrikeWarpedMeters + enEchelonOffsetMeters, macroRiftGrabenWavelengthMeters);
-    const double macroFolded = std::abs(2.0 * macroPhase - 1.0);
-    const double macroGraben = evaluateTerracedGrabenWave(macroFolded, scarpHalfWidth);
-    const double macroElevation =
-        intensity * maximumRiftMacroAmplitudeMeters * macroGraben * (0.72 + 0.28 * strikeEnvelope);
+    double normalizedProfile = 0.0;
+    using simulation::crustalTectonics::FaultRegime;
+    if (descriptor.dominantRegime == FaultRegime::thrust) {
+        normalizedProfile = evaluateSingleThrustProfile(normalizedCross);
+    } else if (descriptor.dominantRegime == FaultRegime::normal) {
+        normalizedProfile = evaluateSingleRiftProfile(normalizedAbsoluteCross);
+    } else if (descriptor.dominantRegime == FaultRegime::strikeSlip) {
+        normalizedProfile = evaluateSingleStrikeSlipProfile(normalizedAbsoluteCross);
+    }
 
-    const double mesoPhase =
-        wrapUnitPhase(crossStrikeWarpedMeters + 340.0 + 180.0 * alpineCragNoise, mesoRiftScarpWavelengthMeters);
-    const double mesoFolded = std::abs(2.0 * mesoPhase - 1.0);
-    const double mesoTerrace = evaluateTerracedGrabenWave(mesoFolded, scarpHalfWidth * 1.35);
-    const double mesoElevation = intensity * maximumRiftScarpAmplitudeMeters * mesoTerrace;
-
-    // Cross-cutting canyon spurs & rugged horst headlands break up linear fault benches naturally.
-    const double canyonSpurElevation = intensity * 195.0 * regionalMassifRidge + intensity * 56.0 * alpineCragNoise;
-
-    result.elevationOffsetMeters = macroElevation + mesoElevation + canyonSpurElevation;
-    result.albedoContrastFactor =
-        std::clamp(0.55 * macroGraben + 0.30 * regionalMassifRidge + 0.20 * mesoTerrace, -1.0, 1.0);
+    const double crossActivity = 1.0 - evaluateSmoothstepUnit(normalizedAbsoluteCross);
+    result.activityWeight = alongMask * crossActivity;
+    result.elevationOffsetMeters = localAmplitudeMeters * alongMask * normalizedProfile;
+    result.albedoContrastFactor = std::clamp(alongMask * normalizedProfile, -1.0, 1.0);
     return result;
 }
 
-// Evaluates vertical (90 deg) strike-slip shear corridor (---| |---) with sag trench and paired pressure ridges.
-[[nodiscard]] inline LandformEvaluation evaluateStrikeSlipLandform(const TectonicColumnDescriptor& descriptor,
-                                                                   double crossStrikeWarpedMeters,
-                                                                   double strikeEnvelope, double regionalMassifRidge,
-                                                                   double alpineCragNoise) noexcept {
-    LandformEvaluation result{};
-    const double intensity = descriptor.strikeSlipIntensity;
-    if (!(intensity > 1.0e-4)) {
-        return result;
+// Applies a 100% bedrock-anchored 3D cantilevered Anderson thrust overhang outcrop at the active front thrust scarp.
+// Across the ENTIRE overhang footprint [0, effectiveOverhangWidth), the top roof elevation is ALWAYS raised
+// continuously from solid bedrock (including the root zone 0 < d < d_min where no cavity is carved), mathematically
+// preventing detached floating roof voxels at any grid orientation.
+inline void applyAnchoredThrustOverhang(const TectonicEdgeDescriptor& descriptor, double alongMeters,
+                                        double signedCrossMeters, double junctionClearanceFactor,
+                                        double& totalElevationOffsetMeters, bool& hasOverhang,
+                                        double& overhangFloorOffsetMeters,
+                                        double& overhangCeilingOffsetMeters) noexcept {
+    if (descriptor.dominantRegime != simulation::crustalTectonics::FaultRegime::thrust ||
+        !(descriptor.thrustOverhangWidthMeters > 0.0) || !(junctionClearanceFactor > 0.0)) {
+        return;
     }
 
-    const double corridorPhase = wrapUnitPhase(crossStrikeWarpedMeters, macroStrikeSlipCorridorWavelengthMeters);
-    const double folded = std::abs(2.0 * corridorPhase - 1.0);
-    const double sagTrough = -1.35 * (1.0 - evaluateSmoothstepUnit(folded / 0.16));
-    const double pressureRidge = 1.15 * std::exp(-((folded - 0.34) * (folded - 0.34)) / (2.0 * 0.10 * 0.10));
-    constexpr double profileAnalyticalMean = 0.1805;
-    const double shearWave = (sagTrough + pressureRidge) - profileAnalyticalMean;
+    const double alongArch = evaluateQuarticBell(alongMeters / thrustOverhangOutcropHalfLengthMeters);
+    if (!(alongArch > 1.0e-4)) {
+        return;
+    }
+    const double effectiveOverhangWidth = descriptor.thrustOverhangWidthMeters * alongArch * junctionClearanceFactor;
+    const double lobeScale = evaluateSmoothstepUnit(effectiveOverhangWidth / overhangLobeRampWidthMeters);
+    if (!(effectiveOverhangWidth > 0.0) || !(lobeScale > 1.0e-4)) {
+        return;
+    }
 
-    result.elevationOffsetMeters =
-        intensity * maximumStrikeSlipAmplitudeMeters * shearWave * (0.70 + 0.30 * strikeEnvelope) +
-        intensity * 110.0 * regionalMassifRidge + intensity * 36.0 * alpineCragNoise;
-    result.albedoContrastFactor = std::clamp(0.70 * shearWave + 0.30 * regionalMassifRidge, -1.0, 1.0);
-    return result;
+    const double curvedCrossMeters = signedCrossMeters - evaluateEdgeArcBowOffsetMeters(descriptor, alongMeters);
+    const double contactCrossMeters = -thrustFrontRampWidthFraction * descriptor.outerHalfWidthMeters;
+    const double distanceIntoFootwallMeters = contactCrossMeters - curvedCrossMeters;
+    if (distanceIntoFootwallMeters <= -overhangBackMergeWidthMeters ||
+        distanceIntoFootwallMeters >= effectiveOverhangWidth) {
+        return;
+    }
+
+    const double mouthCeilingMeters = effectiveOverhangWidth * descriptor.faultDipTangent;
+    const double noseHeightAboveFootwall = mouthCeilingMeters + overhangNoseRoofThicknessMeters * lobeScale;
+    const double rootHeightAboveFootwall = noseHeightAboveFootwall + overhangRootExtraHeightMeters * lobeScale;
+
+    if (distanceIntoFootwallMeters <= 0.0) {
+        // Solid bedrock cliff shoulder behind the overhang root merging smoothly into the rising thrust ramp.
+        const double backFraction = (-distanceIntoFootwallMeters) / overhangBackMergeWidthMeters;
+        totalElevationOffsetMeters += rootHeightAboveFootwall * (1.0 - evaluateSmoothstepUnit(backFraction));
+        return;
+    }
+
+    const double footwallElevation = totalElevationOffsetMeters;
+    const double noseFraction = distanceIntoFootwallMeters / effectiveOverhangWidth;
+    const double cantileveredRoofAboveFloor =
+        interpolateLinear(rootHeightAboveFootwall, noseHeightAboveFootwall, evaluateSmoothstepUnit(noseFraction));
+
+    // ALWAYS raise the cantilevered rock top across the entire [0, effectiveOverhangWidth) footprint so the
+    // root zone (0 < d < minimumOpening / tan(dip)) stays 100% solid rock welding the roof into the cliff.
+    totalElevationOffsetMeters = footwallElevation + cantileveredRoofAboveFloor;
+
+    const double ceilingHeightAboveFloor = distanceIntoFootwallMeters * descriptor.faultDipTangent;
+    if (ceilingHeightAboveFloor >= minimumOverhangOpeningMeters &&
+        cantileveredRoofAboveFloor >= ceilingHeightAboveFloor + minimumOverhangRoofThicknessMeters) {
+        hasOverhang = true;
+        overhangFloorOffsetMeters = footwallElevation;
+        overhangCeilingOffsetMeters = footwallElevation + ceilingHeightAboveFloor;
+    }
 }
 
 } // namespace derivean::engine::tectonicRelief

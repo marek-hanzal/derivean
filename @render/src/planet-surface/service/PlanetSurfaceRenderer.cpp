@@ -1,5 +1,6 @@
-// Cohesive PlanetSurfaceRenderer GPU service (~374 lines): owns SDL_GPU surface/sky pipelines, index/storage buffer
-// lifecycle, static/dynamic WorkQueue chunk geometry caching, and reversed-Z 5-pass surface + space-sky rendering.
+// Cohesive PlanetSurfaceRenderer GPU service (~391 lines): owns SDL_GPU surface/sky pipelines, index/storage buffer
+// lifecycle, incremental per-chunk static/dynamic WorkQueue geometry caching, and reversed-Z 5-pass surface + sky
+// rendering.
 #include "planet-surface/service/PlanetSurfaceRenderer.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
@@ -12,6 +13,7 @@
 #include "planet-surface/schema/PlanetSurfaceUniforms.hpp"
 #include "regional-surface-geometry/fn/AppendRegionalSurfaceBatches.hpp"
 #include "regional-surface-geometry/fn/BuildRegionalSurfaceGeometry.hpp"
+#include "regional-surface-geometry/fn/UpdateStaticSurfaceChunkCache.hpp"
 #include "space-sky/schema/SpaceSkyLayout.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
@@ -80,11 +82,13 @@ void PlanetSurfaceRenderer::release() noexcept {
     surfacePipeline_ = nullptr;
     skyPipeline_ = nullptr;
     chunkCapacityBytes_ = 0U;
-    cachedStaticChunks_.clear();
-    cachedStaticBaseRevision_ = 0U;
+    lastUploadedStaticChunks_.clear();
+    lastUploadedBaseRevision_ = 0U;
+    hasUploadedStaticGeometry_ = false;
+    clearStaticSurfaceChunkCache(staticChunkCache_);
 }
 
-void PlanetSurfaceRenderer::assembleCachedRegionalGeometry(PlanetSurfaceUniforms& uniforms,
+bool PlanetSurfaceRenderer::assembleCachedRegionalGeometry(PlanetSurfaceUniforms& uniforms,
                                                            const SurfaceExplorer& explorer, double radiusMeters,
                                                            const SurfaceRelief* relief) {
     const auto remeshStarted = std::chrono::steady_clock::now();
@@ -116,32 +120,45 @@ void PlanetSurfaceRenderer::assembleCachedRegionalGeometry(PlanetSurfaceUniforms
 
     const std::uint64_t baseRevision = relief != nullptr ? relief->baseRevision : 0U;
     const bool hasRelief = relief != nullptr;
-    const bool staticCacheValid = cachedStaticHadRelief_ == hasRelief && cachedStaticBaseRevision_ == baseRevision &&
-                                  cachedStaticExplorerUp_ == explorer.up &&
-                                  cachedStaticExplorerEast_ == explorer.east &&
-                                  cachedStaticRadiusMeters_ == radiusMeters && cachedStaticChunks_ == staticChunks_;
-
-    if (!staticCacheValid) {
-        populateRegionalSurfaceGeometry(cachedStaticGeometry_, staticChunks_, explorer, radiusMeters, relief,
-                                        workQueue_.get(), &scratchBatches_);
-        cachedStaticChunks_ = staticChunks_;
-        cachedStaticBaseRevision_ = baseRevision;
-        cachedStaticExplorerUp_ = explorer.up;
-        cachedStaticExplorerEast_ = explorer.east;
-        cachedStaticRadiusMeters_ = radiusMeters;
-        cachedStaticHadRelief_ = hasRelief;
+    const bool reuseUploadedGeometry =
+        hasUploadedStaticGeometry_ && dynamicChunks_.empty() && lastUploadedHadRelief_ == hasRelief &&
+        lastUploadedBaseRevision_ == baseRevision && lastUploadedExplorerUp_ == explorer.up &&
+        lastUploadedExplorerEast_ == explorer.east && lastUploadedRadiusMeters_ == radiusMeters &&
+        lastUploadedStaticChunks_ == staticChunks_;
+    if (reuseUploadedGeometry) {
+        uniforms.regionalGeometry.x = lastUploadedRegionalOffsets_.x;
+        uniforms.regionalGeometry.z = lastUploadedRegionalOffsets_.z;
+        uniforms.regionalGeometry.w = lastUploadedRegionalOffsets_.w;
+        uniforms.gapOffset = lastUploadedGapOffset_;
+        lastRemeshMilliseconds_ =
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - remeshStarted).count();
+        return false;
     }
 
-    clearRegionalSurfaceBatch(regionalGeometry_);
-    appendRegionalSurfaceBatch(regionalGeometry_, cachedStaticGeometry_);
+    assembleCachedStaticSurfaceChunks(staticChunkCache_, regionalGeometry_, dynamicGeometry_, staticChunks_, explorer,
+                                      radiusMeters, relief, workQueue_.get(), scratchBatches_);
     if (!dynamicChunks_.empty()) {
         populateRegionalSurfaceGeometry(dynamicGeometry_, dynamicChunks_, explorer, radiusMeters, relief,
                                         workQueue_.get(), &scratchBatches_);
         appendRegionalSurfaceBatch(regionalGeometry_, dynamicGeometry_);
     }
     finalizeRegionalSurfaceGeometry(regionalGeometry_, uniforms);
+    if (dynamicChunks_.empty()) {
+        lastUploadedStaticChunks_ = staticChunks_;
+        lastUploadedBaseRevision_ = baseRevision;
+        lastUploadedExplorerUp_ = explorer.up;
+        lastUploadedExplorerEast_ = explorer.east;
+        lastUploadedRadiusMeters_ = radiusMeters;
+        lastUploadedHadRelief_ = hasRelief;
+        lastUploadedRegionalOffsets_ = uniforms.regionalGeometry;
+        lastUploadedGapOffset_ = uniforms.gapOffset;
+        hasUploadedStaticGeometry_ = true;
+    } else {
+        hasUploadedStaticGeometry_ = false;
+    }
     lastRemeshMilliseconds_ =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - remeshStarted).count();
+    return true;
 }
 
 bool PlanetSurfaceRenderer::initialize(const device::GraphicsDevice& graphicsDevice) {
@@ -273,9 +290,9 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
         0.0f,
     };
 
-    assembleCachedRegionalGeometry(surface, explorer, radiusMeters, relief);
+    const bool needsGeometryUpload = assembleCachedRegionalGeometry(surface, explorer, radiusMeters, relief);
     const auto gpuEncodeStarted = std::chrono::steady_clock::now();
-    if (!uploadSurfaceGeometry(commands)) {
+    if (needsGeometryUpload && !uploadSurfaceGeometry(commands)) {
         return false;
     }
 

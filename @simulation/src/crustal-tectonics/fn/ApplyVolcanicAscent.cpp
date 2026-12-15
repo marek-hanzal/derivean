@@ -1,6 +1,7 @@
 #include "crustal-tectonics/fn/ApplyVolcanicAscent.hpp"
 
 #include "crustal-tectonics/fn/AdvanceVolcanicColumn.hpp"
+#include "crustal-tectonics/fn/UpdateMorphologyMemory.hpp"
 #include "matter/fn/ColumnGeometry.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "matter/fn/MaterialTotals.hpp"
@@ -15,7 +16,8 @@ std::expected<VolcanicAscentSummary, std::string> applyVolcanicAscent(
     world::MaterialFields& fields, std::span<const thermodynamics::ThermodynamicState> states,
     std::span<const thermodynamics::ComponentLaw> laws,
     std::span<const double> upperMantleRadialVelocitiesMetersPerSecond, LithosphericStressField& stressField,
-    double durationSeconds, const CrustalTectonicsConfiguration& configuration, std::stop_token cancellation) {
+    double durationSeconds, const CrustalTectonicsConfiguration& configuration, std::stop_token cancellation,
+    PlanetaryMorphologyMemory* morphologyMemory) {
     const std::uint32_t radialLayerCount = fields.radialLayerCount;
     if (radialLayerCount < 2U || !(durationSeconds > 0.0) || !std::isfinite(durationSeconds)) {
         return VolcanicAscentSummary{};
@@ -60,38 +62,46 @@ std::expected<VolcanicAscentSummary, std::string> applyVolcanicAscent(
     std::uint32_t activeVolcanicColumns = 0U;
     bool anyMassTransferred = false;
 
+    const bool trackMorphology = morphologyMemory != nullptr && morphologyMemory->columns.size() == columnCount;
     for (std::uint32_t column = 0U; column < columnCount; ++column) {
         if (cancellation.stop_requested()) {
             return std::unexpected("Volcanic magma ascent cancelled");
         }
         const std::uint32_t surfaceCell = world::surfaceCellIndex(column, radialLayerCount);
+        const double surfaceArea = world::radialFaceAreaSquareMeters(grid.cellSolidAnglesSteradians[column],
+                                                                     fields.surfaceRadiusMeters[column]);
+        const double surfaceFluidMobility = stressField.surfaceFluidMobilityFactors[column];
         // Level of neutral buoyancy and isostatic edifice bounds prevent runaway volcanic towers or source depletion.
-        if (stressField.surfaceFluidMobilityFactors[column] >= 0.5 ||
-            fields.volumeCubicMeters[surfaceCell] < 0.45 * meanSurfaceVolume ||
-            fields.volumeCubicMeters[surfaceCell] > 1.35 * meanSurfaceVolume) {
-            continue;
+        VolcanicColumnOutcome outcome{};
+        if (surfaceFluidMobility < 0.5 && fields.volumeCubicMeters[surfaceCell] >= 0.45 * meanSurfaceVolume &&
+            fields.volumeCubicMeters[surfaceCell] <= 1.35 * meanSurfaceVolume) {
+            const VolcanicColumnContext columnContext{
+                .columnIndex = column,
+                .surfaceCellIndex = surfaceCell,
+                .primarySourceCellIndex = world::columnCellIndex(column, upperMantleLayer, radialLayerCount),
+                .radialUpwellingSpeedMetersPerSecond = upperMantleRadialVelocitiesMetersPerSecond[column],
+                .meanUpperMantleTemperatureKelvin = meanUpperMantleTemperature,
+                .standardDeviationTemperatureKelvin = standardDeviationTemperature,
+                .cohesionPascals = std::max(stressField.surfaceCohesionPascals[column], 1.0e5),
+                .meanSurfaceVolumeCubicMeters = meanSurfaceVolume,
+                .meanUpperMantleVolumeCubicMeters = meanUpperMantleVolume,
+                .totalPlanetMassKilograms = totalPlanetMass,
+                .durationSeconds = durationSeconds,
+            };
+            outcome =
+                advanceVolcanicColumn(fields, states, laws, stressField.columns[column], columnContext, configuration);
         }
-        const VolcanicColumnContext columnContext{
-            .columnIndex = column,
-            .surfaceCellIndex = surfaceCell,
-            .primarySourceCellIndex = world::columnCellIndex(column, upperMantleLayer, radialLayerCount),
-            .radialUpwellingSpeedMetersPerSecond = upperMantleRadialVelocitiesMetersPerSecond[column],
-            .meanUpperMantleTemperatureKelvin = meanUpperMantleTemperature,
-            .standardDeviationTemperatureKelvin = standardDeviationTemperature,
-            .cohesionPascals = std::max(stressField.surfaceCohesionPascals[column], 1.0e5),
-            .meanSurfaceVolumeCubicMeters = meanSurfaceVolume,
-            .meanUpperMantleVolumeCubicMeters = meanUpperMantleVolume,
-            .totalPlanetMassKilograms = totalPlanetMass,
-            .durationSeconds = durationSeconds,
-        };
-        const VolcanicColumnOutcome outcome =
-            advanceVolcanicColumn(fields, states, laws, stressField.columns[column], columnContext, configuration);
+
+        if (trackMorphology) {
+            updateVolcanicColumnMorphology(morphologyMemory->columns[column], grid.cellDirections[column], surfaceArea,
+                                           states[surfaceCell].temperatureKelvin, surfaceFluidMobility,
+                                           outcome.massTransferred ? outcome.eruptedVolumeCubicMeters : 0.0,
+                                           outcome.eruptedMagmaTemperatureKelvin, durationSeconds);
+        }
         if (!outcome.massTransferred) {
             continue;
         }
 
-        const double surfaceArea = world::radialFaceAreaSquareMeters(grid.cellSolidAnglesSteradians[column],
-                                                                     fields.surfaceRadiusMeters[column]);
         world::accumulate(energyResidualSum, outcome.energyResidualJoules);
         world::accumulate(totalEruptedMassSum, outcome.eruptedMassKilograms);
         stressField.columns[column].volcanicEruptionRateMetersPerSecond =

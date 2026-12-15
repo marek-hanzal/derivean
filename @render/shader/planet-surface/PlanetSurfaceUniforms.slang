@@ -26,7 +26,7 @@ struct PlanetSurfaceVertexOutput {
     float4 clipPosition : SV_Position;
     float3 radialNormal : TEXCOORD0;
     float3 materialCoordinatesMeters : TEXCOORD1;
-    nointerpolation float3 matteAlbedoRgb : TEXCOORD2;
+    nointerpolation float4 matteAlbedoAndOcclusion : TEXCOORD2;
     nointerpolation uint materialFaceAxis : TEXCOORD4;
     nointerpolation float4 emissionRadianceAndTemperature : TEXCOORD5;
     float3 surfaceOffsetFromEyeMeters : TEXCOORD6;

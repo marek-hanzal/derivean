@@ -2,6 +2,7 @@
 
 #include "crustal-tectonics/fn/EvaluateLithosphericStress.hpp"
 #include "crustal-tectonics/schema/CrustalTectonicsConfiguration.hpp"
+#include "crustal-tectonics/schema/PlanetaryMorphologyMemory.hpp"
 #include "matter/schema/MaterialFields.hpp"
 #include "thermodynamics/schema/ThermodynamicState.hpp"
 
@@ -25,6 +26,7 @@ struct CrustalDeformationSummary {
     world::MaterialFields& fields, std::span<const thermodynamics::ThermodynamicState> states,
     std::span<const double> upperMantleEdgeVelocitiesMetersPerSecond,
     std::span<const double> cellCreepingViscositiesPascalSeconds, const LithosphericStressField& stressField,
-    double durationSeconds, const CrustalTectonicsConfiguration& configuration, std::stop_token cancellation = {});
+    double durationSeconds, const CrustalTectonicsConfiguration& configuration, std::stop_token cancellation = {},
+    PlanetaryMorphologyMemory* morphologyMemory = nullptr);
 
 } // namespace derivean::simulation::crustalTectonics

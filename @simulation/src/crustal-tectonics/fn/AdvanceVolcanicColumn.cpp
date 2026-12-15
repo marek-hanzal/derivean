@@ -149,6 +149,7 @@ VolcanicColumnOutcome advanceVolcanicColumn(world::MaterialFields& fields,
     const double basalCrustSpecificEnergy =
         preEruptionSurfaceMass > 0.0 ? (fields.internalEnergyJoules[surfaceCell] / preEruptionSurfaceMass) : 0.0;
 
+    double weightedMagmaTemperatureSum = 0.0;
     for (std::uint32_t substep = 0U; substep < substepCount; ++substep) {
         if (fields.volumeCubicMeters[surfaceCell] > 1.35 * context.meanSurfaceVolumeCubicMeters ||
             fields.volumeCubicMeters[sourceCell] < 0.60 * context.meanUpperMantleVolumeCubicMeters) {
@@ -219,9 +220,13 @@ VolcanicColumnOutcome advanceVolcanicColumn(world::MaterialFields& fields,
                                         (fields.internalEnergyJoules[surfaceCell] - surfaceBeforeEnergy);
         outcome.eruptedMassKilograms += eruptedMass;
         outcome.eruptedVolumeCubicMeters += substepEruptVolume;
+        weightedMagmaTemperatureSum += substepEruptVolume * sample.meltProbe.sourceTemperatureKelvin;
         outcome.massTransferred = true;
     }
 
+    if (outcome.eruptedVolumeCubicMeters > 0.0) {
+        outcome.eruptedMagmaTemperatureKelvin = weightedMagmaTemperatureSum / outcome.eruptedVolumeCubicMeters;
+    }
     return outcome;
 }
 

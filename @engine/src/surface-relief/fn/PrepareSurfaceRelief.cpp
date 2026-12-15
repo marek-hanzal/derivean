@@ -18,10 +18,13 @@ std::shared_ptr<const SurfaceRelief> prepareSurfaceRelief(const planetRun::Snaps
     const auto& fields = *matter.fields;
     const std::uint32_t columnCount = matter.grid->totalCellCount;
     const std::uint64_t snapshotTectonicRevision = snapshot.tectonicSurface ? snapshot.tectonicSurface->revision : 0U;
+    const auto* morphologyMemory = snapshot.sample->continuation.morphologyMemory.get();
+    const std::uint64_t snapshotMorphologyRevision = morphologyMemory != nullptr ? morphologyMemory->revision : 0U;
 
     const bool tectonicDetailMatches =
         previous && previous->planetaryCells && previous->planetaryCells->tectonicDetail &&
-        previous->planetaryCells->tectonicDetail->sourceTectonicRevision == snapshotTectonicRevision;
+        previous->planetaryCells->tectonicDetail->sourceTectonicRevision == snapshotTectonicRevision &&
+        previous->planetaryCells->tectonicDetail->sourceMorphologyRevision == snapshotMorphologyRevision;
     if (previous && previous->sourceRunIdentity == snapshot.runIdentity &&
         previous->sourceMatterRevision == fields.revision && tectonicDetailMatches &&
         previous->planetaryCells->grid == matter.grid && hasValidPlanetarySurfaceRelief(*previous->planetaryCells)) {
@@ -44,8 +47,8 @@ std::shared_ptr<const SurfaceRelief> prepareSurfaceRelief(const planetRun::Snaps
     }
 
     auto tectonicDetail = tectonicRelief::buildPlanetaryTectonicRelief(
-        *matter.grid, matter.reference.meanSurfaceRadiusMeters, elevationsMeters, temperaturesKelvin, ironFractions,
-        liquidFractions, snapshot.tectonicSurface.get());
+        *matter.grid, matter.reference.meanSurfaceRadiusMeters, elevationsMeters, ironFractions, liquidFractions,
+        morphologyMemory, snapshot.tectonicSurface.get());
 
     auto planetary = std::make_shared<const PlanetarySurfaceRelief>(
         buildPlanetarySurfaceRelief(matter.grid, matter.reference.meanSurfaceRadiusMeters, elevationsMeters,

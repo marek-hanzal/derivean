@@ -45,6 +45,13 @@ struct ScoredColumnCandidate {
     return std::format("{}{:.0f} m", sign, magnitude);
 }
 
+[[nodiscard]] inline std::string formatHeatFluxSummary(double wattsPerSquareMeter) {
+    if (wattsPerSquareMeter >= 1.0) {
+        return std::format("{:.2f} W/m² heat flux", wattsPerSquareMeter);
+    }
+    return std::format("{:.1f} mW/m² heat flux", wattsPerSquareMeter * 1.0e3);
+}
+
 [[nodiscard]] inline const char* faultRegimeLabel(simulation::crustalTectonics::FaultRegime regime) noexcept {
     switch (regime) {
     case simulation::crustalTectonics::FaultRegime::thrust:

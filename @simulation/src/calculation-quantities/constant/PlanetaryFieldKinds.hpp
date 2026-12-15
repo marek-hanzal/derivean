@@ -29,6 +29,7 @@ enum class Quantity : std::uint8_t {
     radialLedger,
     tectonicsLedger,
     tectonicSurfaceState,
+    planetaryMorphologyMemory,
     surfaceFlowLedger,
     cancellation
 };
@@ -57,6 +58,7 @@ enum class Shape : std::uint8_t {
     radialLedger,
     tectonicsLedger,
     tectonicSurfaceState,
+    planetaryMorphologyMemory,
     surfaceFlowLedger,
     cancellation
 };

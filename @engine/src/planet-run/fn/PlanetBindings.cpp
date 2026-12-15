@@ -68,7 +68,8 @@ std::expected<void, std::string> PlanetBindings::validatePlanetStep(const world:
         return std::unexpected("Planet step lost its material inventory");
     }
     if (!material || !mechanics || !mechanics->field || !firstHalfThermalLedger || !secondHalfThermalLedger ||
-        !thermalLedger || !radialLedger || !tectonicsLedger || !tectonicSurface || !surfaceFlowLedger) {
+        !thermalLedger || !radialLedger || !tectonicsLedger || !tectonicSurface || !morphologyMemory ||
+        !surfaceFlowLedger) {
         return std::unexpected(
             "Planet step did not populate thermal, radial, tectonics, surface-flow, thermodynamic, and gravity state");
     }
