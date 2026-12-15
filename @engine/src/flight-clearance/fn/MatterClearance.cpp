@@ -62,11 +62,11 @@ double separation(const world::MaterialVolume& volume, Vector3Double start, Vect
 } // namespace
 
 CollisionStatus matterClearance(const world::MatterSnapshot& matter, Vector3Double start, Vector3Double end,
-                                double halfWidthMeters) {
+                                double halfWidthMeters, double nativeReserveMeters) {
     // At the camera coordinate limit (2^30 m) this reserves 128 binary64 spacings for subtraction,
     // projections, radius comparison and the sampled camera endpoints. See docs/voxel-collision.md.
     halfWidthMeters += 0x1p-15;
-    const double limit = halfWidthMeters + voxelGrid::VoxelEdgeMeters;
+    const double limit = halfWidthMeters + voxelGrid::VoxelEdgeMeters + nativeReserveMeters;
     world::SpaceBox bounds;
     for (const auto component : world::coordinateAxes) {
         bounds.lowerMeters.*component = std::min(start.*component, end.*component) - limit;

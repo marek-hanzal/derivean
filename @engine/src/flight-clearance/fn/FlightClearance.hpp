@@ -19,6 +19,10 @@ namespace derivean::engine::flightClearance {
 inline constexpr double eyeRadiusMeters = voxelGrid::VoxelEdgeMeters / 4;
 // Discovery allowance for local float coordinates and the Jolt mesh codec (voxel-collision.md).
 inline constexpr double nativeEyeRadiusMeters = eyeRadiusMeters + 1. / 1024;
+inline constexpr double maximumStopTravelMeters = voxelGrid::VoxelEdgeMeters / 8;
+inline constexpr double maximumStopChordErrorMeters = 1. / 1024;
+// Keep room for the first interval that moveFlight can reject without further subdivision.
+inline constexpr double windowReserveMeters = maximumStopTravelMeters + maximumStopChordErrorMeters;
 
 [[nodiscard]] const voxelStream::Frame* matchingFrame(const planetRun::Snapshot& snapshot,
                                                       const terrainStream::TerrainFrame* terrain);
