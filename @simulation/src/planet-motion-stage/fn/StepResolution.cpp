@@ -231,6 +231,11 @@ std::expected<LocatedValue, MotionError> motionError(const MotionStage& start, c
             worst = {relative, point};
         }
     }
+    if (worst.first <= maximumRelativeError) {
+        if (const auto point = unresolvedPressureChange(start, middle, end, durationSeconds, maximumRelativeError)) {
+            return LocatedValue{std::numeric_limits<double>::infinity(), *point};
+        }
+    }
     // Every owner shares the step. Resolve a retryable discrepancy before reporting the
     // first coordinate limit on an otherwise accurate trajectory.
     if (coordinateLimit && worst.first <= maximumRelativeError) {
