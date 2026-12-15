@@ -182,7 +182,7 @@ void checkLongIntervals() {
             peakPressure = std::max(peakPressure, state.pressurePascals);
         }
         std::puts(
-            std::format("S10 | seed 42, {} owners, step {} at {} s | {} substeps, {} cuts, {}–{} s | peak {} Pa | "
+            std::format("S10 | seed 42, {} owners, step {} at {} s | {} substeps, {} rejected, {}–{} s | peak {} Pa | "
                         "residual {} J vs {} J",
                         current->material.size(), step, current->sample->time.elapsedSeconds.str(), report.substeps,
                         report.rejectedSubsteps, report.shortestSubstepSeconds, report.longestSubstepSeconds,

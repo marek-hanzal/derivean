@@ -121,13 +121,19 @@ lease and working state and reread the original fields. Retry from the same stor
 and compare against the clean one-worker solve. Compare default continuation with step 6.
 
 [ClockRounding](../@simulation/test/motion-reference-layers/ClockRounding.cpp) independently
-prescribes intervals for a 1 kg, 1 J gas tetrahedron over 2⁻¹⁰ s. With a 3/8 ceiling the old caller
-chose thirds. The shared policy encounters two local error cuts at 3/8. Three available steps
-exhaust the budget after 3/8. Five cover four parts of 3/16 and the last 1/4. The prescribed
-sequence matched every corner position, velocity and the final internal energy exactly. Relative
-to the old thirds the maxima changed by 7.89 × 10⁻¹² m and 2.64 × 10⁻⁸ m/s, and energy by
-+5.21 × 10⁻¹¹ J. The respective root residuals were +7.60 × 10⁻¹⁷ J and −3.52 × 10⁻¹⁸ J
-within 2.55 × 10⁻⁸ J. For independent rounding checks, two thirds rounded up leave a third
+prescribes intervals for a 1 kg, 1 J gas tetrahedron over 2⁻¹⁰ s. The direct caller at `00beb612`
+chose thirds for a 3/8 ceiling. At `651b9f25` it retained each 3/8 boundary when the
+local error halved the attempt. This gave four rejections and five accepted parts.
+At `439238f6` a shorter proposal replaces an unconfirmed cut. The remaining root exceeds 3/8 at
+0, 3/16, 6/16 and 9/16. At each start one attempt exceeds the ceiling and the next exceeds
+the local error limit. Eight rejections give four internal boundaries. Three slots exhaust the
+budget after 3/16 since the remaining 13/16 exceeds the capacity of two slots at 3/8.
+Five cover four parts of 3/16 and the last 1/4. Sum each prescribed partition in integer
+units of 2⁻⁶⁶ s for exact coverage. The prescribed sequence matched every corner position,
+velocity and the final internal energy exactly. Relative to the old thirds the maxima changed
+by 7.89 × 10⁻¹² m and 2.64 × 10⁻⁸ m/s, and energy by +5.21 × 10⁻¹¹ J. The root residuals were
++7.60 × 10⁻¹⁷ J for thirds and −3.52 × 10⁻¹⁸ J for five parts, within 2.55 × 10⁻⁸ J.
+For independent rounding checks, two thirds rounded up leave a third
 two units of 2⁻⁶⁴ s shorter. Nine binary64 tenths leave a tenth four units of 2⁻⁶⁶ s shorter.
 Nine slots must fail before any progress. These checks cover one root per case.
 
@@ -180,7 +186,8 @@ children to the binary64 offset returned by a single trial. Require no credited 
 then finish the root, check opposite pressure impulses and compare with isolated integration.
 The two placements translate both owners equally along X and Y. Each has its own rounded inputs.
 At `00beb612` the isolated calculation accepted 39 and rejected 143 attempts in each placement.
-S03 accepted 33 and rejected 32. After unification both paths used the S03 counts.
+S03 accepted 33 and rejected 32. At `651b9f25` both paths used the S03 counts. At `439238f6`
+both accepted 39 and rejected 143. Each rejection charges work, including replaced proposals.
 
 The five-point angular integral must agree exactly with
 `c × P + mean((r − c) × (Q(r) − P))`, since both deviations average to zero.
@@ -190,6 +197,8 @@ The 32ε allowance is an arithmetic margin for these well-scaled fixtures. For s
 [Ogita, Rump and Oishi, equation 2.4](credits.md#exact-geometry-of-repeated-gravity-pairs)
 give a summation bound of γ₆₃ for 64 terms, below 32ε. This comparison alone supplies
 no general forward error bound for arbitrary geometry.
+
+The following angular measurements use the two S03 placements at `651b9f25`.
 
 | X and Y origin (m) | First offset (s) | Net momentum residual (kg·m/s) | Reported ΔLz (kg·m²/s) | Exact integral ΔLz (kg·m²/s) | Absolute difference (kg·m²/s) |
 | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -203,6 +212,24 @@ kg·m²/s. After translation it gives 17,309.85 in place of 138,352.62 kg·m²/s
 bias in a private receipt. Both production balances passed unchanged. The discrepancy between
 the receipt and the integral has no path back into the inventory. These single impacts do not
 measure long-term accumulation of state errors.
+
+### Common motion across a contact boundary
+
+Use the [S04 frame control](motion-boost.md#two-impacts-under-a-change-of-frame) at the origin
+for two consecutive Day Time roots. The duration of each is the exact value of binary64 `1.e-6` s,
+matching the input to the direct caller. Add (128, 128, 0) m/s to both owners. On each root
+check S03 balances and exact agreement with the direct result. The impact can fall on either
+side of their shared boundary. Across both roots compare the change in owner 0 X momentum
+from the committed fields, including gravity. The frame control's 512ε × 512 m/s times owner
+mass allows 4.21 × 10⁻⁸ kg·m/s, including cancellation of the common momentum.
+
+At `00beb612`, only the [isolated pressure impulses](motion-run.md#isolated-controls) agreed
+across the two frames. S03 gave 0.3010848122593 and −0.7240498103784 N·s. At `651b9f25` both
+paths matched S03 bitwise within each frame. Both balances passed. The committed X momentum changes
+were +0.3010848122421 and −0.7240498104075 kg·m/s. Their difference of 1.02513 kg·m/s changes
+the owner's mean velocity by 0.00142 m/s in 2 µs. At `439238f6` the two changes were
++0.3010839838753 and +0.3010839838098 kg·m/s, differing by 6.55 × 10⁻¹¹ kg·m/s.
+Longer-term accumulation remains unmeasured.
 
 ## Scope of the controls
 
@@ -242,6 +269,11 @@ energy from the rejected trial and check the same isobaric constraint as at zero
 At `e1e14f72` the first control failed at 0.25 s with a volume deficit of 8.44323 × 10¹⁴ m³.
 The second accepted four substeps to 0.125 s, then failed on a 1/32 s interval with a deficit of
 9.18815 × 10¹³ m³. Both tolerances were below 4,450 m³.
+
+At `439238f6`, five successive halvings accept the first 1/32 s. Three more halve the entire
+remaining 31/32 s. The same eight-request budget stops on a trial of 31/256 s at 1/32 s.
+Separate single attempts on these fields identified the same failure at 626205468622684032 m³
+and 3.0545747936227064 × 10²⁸ J. The isobaric deficit was 6.60558 × 10¹³ m³ against 4,449.46 m³.
 
 On the first retry the [repair control](../@engine/test/motion-replay/Scheduling.cpp) requests
 a bisection of the compressed owner before motion. Discard its old stage and associated failure.
@@ -287,6 +319,12 @@ The shared host and single samples preclude a speedup estimate.
 | Pressure and contact | 4.61 | 6,291,456 | 2.14 | 6,455,296 |
 
 The independent S09j diagnostic route passed at `0a2ba801` in 31.95 s with 13,860,864 peak bytes.
+
+With the frame control added, `limit` reached the failed momentum check at `651b9f25` in 5.33 s
+(6,602,752 peak bytes). At `439238f6` it passed in 23.74 s (6,684,672 peak bytes).
+At the origin the 2⁻¹⁹ s control went from 65 to 182 attempts per path. The two 1 µs roots
+together went from 68 to 188 attempts per frame and path. The run includes repeated contact
+searches. Its cost cannot be extrapolated to a planet without measuring the contact workload.
 
 ### Earlier initialization
 
