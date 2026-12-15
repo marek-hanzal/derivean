@@ -22,7 +22,16 @@ bool SDLCALL acquireDrawable(SDL_GPUCommandBuffer*, SDL_Window*, SDL_GPUTexture*
     return true;
 }
 
-void startDesktop(GraphicsDevice& graphics, ui::DiagnosticHud& desktop, PlanetControl& planet, std::uint64_t steps) {
+void submit(GraphicsDevice& graphics, ui::DiagnosticHud& desktop, DesktopScene& scene, PresentedFrame& frame) {
+    require(drawDesktop(graphics, desktop, &frame, &scene) == DesktopFrameResult::Complete && frame.identity() &&
+                frame.identity()->planet == scene.prepared && scene.prepared &&
+                scene.prepared.get() == scene.planet.presented(),
+            "the submitted image and planet disagree");
+}
+
+void startDesktop(GraphicsDevice& graphics, ui::DiagnosticHud& desktop, DesktopScene& scene, PresentedFrame& frame,
+                  std::uint64_t steps) {
+    auto& planet = scene.planet;
     require(desktop.initialize(graphics, 1440, 900, 1, false, true), "offscreen flight interface");
     desktop.bindPlanet(planet);
     planet.start({42, 0, steps, 0}).value();
@@ -31,6 +40,8 @@ void startDesktop(GraphicsDevice& graphics, ui::DiagnosticHud& desktop, PlanetCo
         require(status.phase != engine::planetRun::Phase::failed, status.error);
         return status.phase == engine::planetRun::Phase::paused && status.snapshot;
     });
+    submit(graphics, desktop, scene, frame);
+    planet.pick(0.5, 0.5).value();
 }
 } // namespace
 
@@ -39,15 +50,10 @@ void checkFlightPresentation(GraphicsDevice&) {
     GraphicsDevice graphics;
     require(graphics.initialize(nullptr), "offscreen flight presentation device");
     DesktopScene scene;
-    auto& planet = scene.planet;
     ui::DiagnosticHud desktop;
-    startDesktop(graphics, desktop, planet, 16);
     PresentedFrame initial;
-    const auto draw = [&](PresentedFrame& frame) {
-        return drawDesktop(graphics, desktop, &frame, &scene);
-    };
-    require(draw(initial) == DesktopFrameResult::Complete, "missing initial globe");
-    planet.pick(0.5, 0.5).value();
+    auto& planet = scene.planet;
+    startDesktop(graphics, desktop, scene, initial, 16);
     planet.enterFlight().value();
     const auto settle = [&](unsigned width) {
         waitUntil("missing complete native flight after resize", [&] {
@@ -58,14 +64,17 @@ void checkFlightPresentation(GraphicsDevice&) {
         });
     };
     settle(1440);
-    require(draw(initial) == DesktopFrameResult::Complete && initial.identity(), "missing initial native image");
+    submit(graphics, desktop, scene, initial);
     const auto original = initial.identity()->planet;
     const auto number = planet.presentedFrameNumber();
     PresentedFrame capture(acquireDrawable);
-    require(draw(capture) == DesktopFrameResult::Retry && planet.presented() == original.get() &&
+    const auto draw = [&] {
+        return drawDesktop(graphics, desktop, &capture, &scene);
+    };
+    require(draw() == DesktopFrameResult::Retry && planet.presented() == original.get() &&
                 planet.presentedFrameNumber() == number && planet.pickPixel(720.5, 426.5),
             "an unavailable drawable invalidated the last complete projection");
-    require(draw(initial) == DesktopFrameResult::Complete && initial.identity(), "missing image after a valid pick");
+    submit(graphics, desktop, scene, initial);
     const auto reference = initial.download();
     const auto published = initial.identity()->planet;
     const auto& view = *published->localTerrain->flight;
@@ -77,7 +86,7 @@ void checkFlightPresentation(GraphicsDevice&) {
     const auto acquire = [&] {
         drawableTexture = destination.prepare(graphics.deviceHandle(), graphics.swapchainFormat(), 2880, 1800);
         require(drawableTexture, "resized drawable allocation failed");
-        return draw(capture);
+        return draw();
     };
     require(acquire() == DesktopFrameResult::Retry && !drawableTexture, "resize race did not retry");
     destination.publish({});
@@ -117,18 +126,17 @@ void checkFlightRecovery(GraphicsDevice& graphics) {
         return result;
     };
     DesktopScene scene{.planet = PlanetControl(prepareFrame)};
-    auto& planet = scene.planet;
     ui::DiagnosticHud desktop;
-    startDesktop(graphics, desktop, planet, 14'415'511'680'000'000);
     PresentedFrame capture;
+    auto& planet = scene.planet;
+    startDesktop(graphics, desktop, scene, capture, 14'415'511'680'000'000);
+    require(capture.download() != nullptr, "missing initial globe");
     const auto draw = [&] {
-        require(drawDesktop(graphics, desktop, &capture, &scene) == DesktopFrameResult::Complete &&
-                    capture.identity() && capture.identity()->planet == scene.prepared &&
-                    scene.prepared.get() == planet.presented() && capture.download(),
-                "a terminal flight status failed to reach the submitted desktop");
+        submit(graphics, desktop, scene, capture);
+        auto image = capture.download();
+        require(image != nullptr, "missing submitted flight image");
+        return image;
     };
-    draw();
-    planet.pick(0.5, 0.5).value();
     planet.enterFlight().value();
     // Isolate an exterior-only request. No native page arrives later to trigger a fresh attempt.
     planet.moveFlight({.speedDoublings = 14, .outward = 1, .elapsedSeconds = 1}).value();
@@ -166,8 +174,7 @@ void checkFlightRecovery(GraphicsDevice& graphics) {
         return local && local->phase == LocalTerrainPhase::ready && local->flight && local->flightTerrain &&
                local->flight->eyeMeters != recovered->flight->eyeMeters && local->snapshot == recovered->snapshot;
     });
-    draw();
-    const auto previous = capture.download();
+    const auto previous = draw();
     const auto published = capture.identity()->planet;
     const auto number = capture.identity()->frameNumber;
     // A small motion can reuse every immutable region and bypass the builder.
