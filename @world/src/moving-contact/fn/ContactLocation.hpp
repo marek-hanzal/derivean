@@ -97,33 +97,40 @@ inline bool excludesSeparation(const AxisProjection& axis, const Cubic& crossing
     return !active;
 }
 
-inline bool lastSeparator(std::span<const AxisProjection> prefix, std::size_t selected, int direction, bool strict) {
-    // At every possible loss of this separator, prove opposing signs on all competing axes.
-    bool found = false;
-    for (const auto& [edge, crossing] : prefix[selected].distances) {
-        if (std::ranges::none_of(crossing, [&](const Integer& value) {
+inline bool certifiedCrossing(std::span<const AxisProjection> prefix, std::size_t selected, int direction, bool strict,
+                              Edge witness) {
+    const auto& distances = prefix[selected].distances;
+    const auto found = std::ranges::find_if(distances, [&](const auto& entry) {
+        return entry.first == witness;
+    });
+    if (found == distances.end() || found->second.back().sign() != -direction || signChanges(found->second) != 1) {
+        return false;
+    }
+    const auto& crossing = found->second;
+    // At every other loss of this separator the witness must have crossed already or simultaneously.
+    for (const auto& [edge, other] : distances) {
+        if (edge == witness || std::ranges::none_of(other, [&](const Integer& value) {
                 return value.sign() == -direction;
             })) {
             continue;
         }
-        if (crossing.back().sign() != -direction || signChanges(crossing) != 1) {
+        if (other.back().sign() != -direction || signChanges(other) != 1 || !keepsSignAfterRoot(other, crossing)) {
             return false;
         }
-        found = true;
-        for (const auto& axis : prefix) {
-            if (&axis != &prefix[selected] && !excludesSeparation(axis, crossing, strict)) {
-                return false;
-            }
+    }
+    for (const auto& axis : prefix) {
+        if (&axis != &prefix[selected] && !excludesSeparation(axis, crossing, strict)) {
+            return false;
         }
     }
-    return found;
+    return true;
 }
 } // namespace contactGeometry
 
-// The axis separates at the lower end of the bracket. Its tight features locate the first touch.
-[[nodiscard]] std::optional<ContactInstant> contactLocation(const CornerPaths& paths, const AxisProjection& projection,
-                                                            int direction, double lower,
-                                                            const boost::multiprecision::cpp_rational& upper);
+// Return the proposed site and the generating corner pair so the sweep can prove their priority together.
+[[nodiscard]] std::optional<std::pair<ContactInstant, Edge>> contactLocation(
+    const CornerPaths& paths, const AxisProjection& projection, int direction, double lower,
+    const boost::multiprecision::cpp_rational& upper);
 
 // Pairs of surface sites along the event normal at sampleFraction. These are geometric candidates only.
 // The impulse solver must check closure and spatial resolution separately for each pair.

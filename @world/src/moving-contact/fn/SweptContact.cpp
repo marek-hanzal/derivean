@@ -81,7 +81,7 @@ SearchResult locate(const CornerPaths& paths, const Projections& projections, do
         const int direction = separation(projection, Portion::start, false);
         if (direction != 0) {
             if (auto hit = contactLocation(paths, projection, direction, time, rationalCoordinate(time))) {
-                return hit;
+                return std::move(hit->first);
             }
         }
     }
@@ -107,20 +107,24 @@ SearchResult bracketedContact(const CornerPaths& paths, const Projections& proje
         if (direction == 0) {
             continue;
         }
-        auto hit = contactLocation(paths, axis, direction, lower, finish);
-        if (hit) {
-            const bool exact = hit->secondOffsetMeters == ExactPosition{};
-            // Exact coincidence rules out a strict separator. A secant may still miss a competing axis.
-            if (!separatedAtEnd && (exact ? strict : projections.size() == 1)) {
-                return hit;
+        auto candidate = contactLocation(paths, axis, direction, lower, finish);
+        // Restrict once to an unproved estimate. An exact endpoint can be factored out of a cubic.
+        for (bool refined = false; candidate; refined = true) {
+            const auto& [hit, witness] = *candidate;
+            auto prefix = restrictTo(projections, (hit.sampleFraction - start) / (finish - start));
+            if (hit.secondOffsetMeters == ExactPosition{}) {
+                if (separation(prefix[index], Portion::throughout, false) != 0 &&
+                    (strict || !separated(prefix, Portion::afterEnd, false))) {
+                    return std::move(candidate->first);
+                }
+            } else if (!separatedAtEnd && !separated(prefix, Portion::afterEnd, strict) &&
+                       contactGeometry::certifiedCrossing(prefix, index, direction, strict, witness)) {
+                return std::move(candidate->first);
             }
-            const auto prefix = restrictTo(projections, (hit->sampleFraction - start) / (finish - start));
-            // A projected sample may already overshoot the loss of another separator.
-            if (!separated(prefix, Portion::afterEnd, strict) &&
-                (exact ? !strict && separation(prefix[index], Portion::throughout, false) != 0
-                       : !separatedAtEnd && contactGeometry::lastSeparator(prefix, index, direction, strict))) {
-                return hit;
+            if (refined || hit.sampleFraction == finish) {
+                break;
             }
+            candidate = contactLocation(paths, prefix[index], direction, lower, hit.sampleFraction);
         }
         if (!separatedAtEnd) {
             continue;
@@ -148,8 +152,8 @@ SearchResult bracketedContact(const CornerPaths& paths, const Projections& proje
                 }
             } else if (!separated(prefix, Portion::end, true)) {
                 auto event = contactLocation(paths, prefix[index], direction, lower, start + (finish - start) * *local);
-                if (event && event->secondOffsetMeters == ExactPosition{}) {
-                    return event;
+                if (event && event->first.secondOffsetMeters == ExactPosition{}) {
+                    return std::move(event->first);
                 }
             }
         }
@@ -158,8 +162,7 @@ SearchResult bracketedContact(const CornerPaths& paths, const Projections& proje
 }
 
 SearchResult search(const CornerPaths& paths, Projections root, bool strict) {
-    // A positive gap can close before 2^-128 of the drift. Visit earlier intervals first until
-    // adjacent binary64 bounds, keeping the call stack independent of the exponent (docs/motion-boost.md).
+    // Visit earlier intervals first without nesting calls across binary64 exponents (docs/motion-boost.md).
     std::vector<std::tuple<double, double, Projections>> pending;
     pending.emplace_back(0, 1, std::move(root));
     while (!pending.empty()) {
@@ -174,13 +177,10 @@ SearchResult search(const CornerPaths& paths, Projections root, bool strict) {
         const double middle = std::midpoint(lower, upper);
         if (middle == lower || middle == upper) {
             auto result = bracketedContact(paths, projections, lower, upper, strict);
-            if (!result) {
-                return result;
-            }
-            if (!*result) {
+            if (result && !*result) {
                 continue;
             }
-            if ((*result)->timeFraction == 0 && (*result)->sampleFraction > 0) {
+            if (result && (*result)->timeFraction == 0 && (*result)->sampleFraction > 0) {
                 return std::unexpected("positive contact fraction below binary64 range");
             }
             return result;
