@@ -47,6 +47,8 @@ PlanetControl::Result PlanetControl::enterLocalTerrain(std::optional<world::Vect
     if (auto entered = localTerrain_.enter(*camera, viewport(), view_.daylight); !entered) {
         return entered;
     }
+    flightError_.clear();
+    heldFlight_.reset();
     surfaceFlight_.reset();
     flight_.reset();
     map_ = {};
@@ -59,6 +61,7 @@ PlanetControl::Result PlanetControl::enterLocalTerrain(std::optional<world::Vect
 void PlanetControl::leaveLocalTerrain() {
     if (localTerrainActive()) {
         surfaceFlight_.reset();
+        heldFlight_.reset();
         flight_.reset();
         map_ = {};
         localTerrain_.leave();
@@ -124,9 +127,9 @@ PlanetControl::Result PlanetControl::setLocalTerrainDaylight(bool daylight) {
 }
 
 PlanetControl::Result PlanetControl::pickLocalTerrain(double horizontal, double vertical) {
-    const auto frame = surfaceFlight_ && surfaceFlight_->source ? surfaceFlight_->departure
-                       : mapActive()                            ? nullptr
-                                                                : completedFrame(localTerrain_, prepared_);
+    const auto frame = (surfaceFlight_ && surfaceFlight_->source) || heldFlight_ ? localTerrain()
+                       : mapActive() ? nullptr
+                                     : completedFrame(localTerrain_, prepared_);
     auto picked = pickLocalTerrainFrame(frame, horizontal, vertical);
     // A headless selection updates the CPU frame even if it matches the last screenshot.
     // There may never be another submission to retire a desktop inspector update.
@@ -177,7 +180,12 @@ void PlanetControl::updateLocalTerrain(const std::shared_ptr<const engine::plane
         return;
     }
     if (snapshot && localTerrainActive()) {
+        const auto previous = localTerrain_.frame();
         localTerrain_.update(snapshot, viewport(), flight_);
+        if (flight_ &&
+            (previous != localTerrain_.frame() || localTerrain_.frame()->requestedRevision != clearedFlightRevision_)) {
+            checkFlightRevision(snapshot);
+        }
     } else {
         localTerrain_.finishAppearance();
     }
@@ -186,6 +194,9 @@ void PlanetControl::updateLocalTerrain(const std::shared_ptr<const engine::plane
 std::shared_ptr<const LocalTerrainFrame> PlanetControl::localTerrain() const {
     if (surfaceFlight_ && surfaceFlight_->source) {
         return surfaceFlight_->departure;
+    }
+    if (heldFlight_ && flightActive()) {
+        return heldFlight_;
     }
     auto local = mapActive() ? nullptr : completedFrame(localTerrain_, prepared_);
     const auto& picked = localTerrain_.pendingFlightPick();

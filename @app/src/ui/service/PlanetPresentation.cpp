@@ -1,4 +1,4 @@
-// 267 lines. Keep timeline, viewport and inspector updates together so a view change uses one submitted frame.
+// 270 lines. Keep timeline, viewport and inspector updates together so a view change uses one submitted frame.
 #include "planet/service/PlanetControl.hpp"
 #include "ui/map/fn/MapPresentation.hpp"
 #include "ui/map/fn/ReleasePointer.hpp"
@@ -173,6 +173,9 @@ void DiagnosticHud::showHelp(bool visible) {
 
 void DiagnosticHud::updateFeedback() {
     std::string message = feedback_;
+    if (planet_ && !planet_->flightError().empty()) {
+        message = planet_->flightError();
+    }
     if (planet_ && message.empty() && planet_->surfaceFlight()) {
         const auto& flight = *planet_->surfaceFlight();
         message = flight.source && !flight.arrival ? "Preparing destination…" : flight.error;

@@ -477,6 +477,19 @@ camera. An unavailable or stretched frame retries with fresh authorization.
 The desktop keeps consuming held-key time while waiting, so it cannot add
 the wait to the first movement at the destination.
 
+A new physical revision checks the current eye even if no key is held or
+the observer just returned from the map. A confirmed collision restores the
+underlying globe or section and explains the interruption in the HUD and
+`game_get_state.flightError`. Select a new surface to fly again. Missing
+native coverage alone keeps the flight active and clearance is checked again
+as the stream catches up. The [revision check](../@app/test/flight-selection/CheckFlightRevision.cpp)
+starts 0.5 m above seed 43 and verifies an exit ray from inside matter at
+50 s, both in flight and across a visit to the map. Conversely, when the
+surface recedes (seed 42), a new eye can be clear in the current physical
+sample but inside the old image. Hold the submitted view until that conflict
+ends. Without a matching viewport, omit the obsolete geometry. Motion still
+uses the current sample throughout.
+
 The [socket check](../@app/test/mcp/verify_surface_flight.py) uses seed 42,
 200 initial volumes and step zero. It climbs 8,388,608 m, captures the
 downward view, queues a turn skyward without submitting it, then requests

@@ -62,6 +62,10 @@ class PlanetControl final {
     [[nodiscard]] bool flightActive() const;
     [[nodiscard]] Result requestSurfaceFlight();
 
+    [[nodiscard]] const std::string& flightError() const {
+        return flightError_;
+    }
+
     [[nodiscard]] const std::optional<SurfaceFlight>& surfaceFlight() const {
         return surfaceFlight_;
     }
@@ -122,6 +126,7 @@ class PlanetControl final {
     [[nodiscard]] bool prepareSurfaceFlight(const LocalTerrainControl::Snapshot& snapshot);
     void rejectSurfaceFlight(std::string error);
     void finishSurfaceFlight();
+    void checkFlightRevision(const LocalTerrainControl::Snapshot& snapshot);
     [[nodiscard]] Result requestStorage(engine::planetStorage::OperationKind kind,
                                         std::optional<std::string_view> slot);
     void resetView(std::uint64_t runIdentity);
@@ -135,6 +140,9 @@ class PlanetControl final {
     engine::planetStorage::PlanetStorage storage_;
     LocalTerrainControl localTerrain_;
     std::optional<engine::camera::FlightState> flight_;
+    LocalTerrainControl::Frame heldFlight_;
+    std::uint64_t clearedFlightRevision_ = 0;
+    std::string flightError_;
     std::optional<SurfaceFlight> surfaceFlight_;
     std::uint64_t nextSurfaceFlight_ = 0;
     MapState map_;
