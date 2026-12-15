@@ -20,6 +20,8 @@ namespace derivean::simulation::test::motionReference::layers {
 using world::Vector3Double;
 
 inline constexpr Vector3Double centerMeters{0.5, 0.5, 0.5};
+// Independent check on energy exchange in the layer and contact fixtures (docs/motion-layers.md).
+inline constexpr double relativeEnergyTolerance = 0.001;
 inline constexpr double rounding = 512 * std::numeric_limits<double>::epsilon();
 
 inline void require(bool condition, std::string_view message) {

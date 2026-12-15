@@ -12,9 +12,10 @@ namespace {
 using planetDiagnostics::PlanetWork;
 using world::Vector3Double;
 
-// The independent limits follow docs/motion-balance.md and docs/spatial-accuracy.md.
+// The independent limits follow docs/motion-balance.md, docs/motion-law.md and docs/spatial-accuracy.md.
 constexpr double relativeBalance = 1e-10;
 constexpr double relativeWork = 0.001;
+constexpr double relativeIntegrationError = 0.001;
 constexpr double epsilon = std::numeric_limits<double>::epsilon();
 
 double magnitude(Vector3Double vector) {
@@ -174,8 +175,9 @@ void checkTransport(const Snapshot& before, const Snapshot& after, const PlanetW
 void checkReportedBalance(const Snapshot& before, const Snapshot& after, Vector3Double centerVelocity,
                           const std::string& label) {
     const auto& report = *after.motion;
-    require(report.maximumRelativeError >= 0 && report.maximumRelativeError <= relativeWork,
-            std::format("{}relative motion error {} exceeds {}", label, report.maximumRelativeError, relativeWork));
+    require(report.maximumRelativeError >= 0 && report.maximumRelativeError <= relativeIntegrationError,
+            std::format("{}relative motion error {} exceeds {}", label, report.maximumRelativeError,
+                        relativeIntegrationError));
     const auto work = planetDiagnosticsReplay::sumWork(after);
     const auto opening = measureScales(before);
     const double remap = after.lastInterval->counts.refinedParents == 0 ? 0 : relativeBalance;

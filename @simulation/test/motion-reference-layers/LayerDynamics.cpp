@@ -138,8 +138,7 @@ motion::MotionResult balancedStep(const world::MatterView& start, double seconds
     compare(balance.potentialEnergyChangeJoules, potential, arithmeticJoules, "reported gravity change (J)");
     compare(balance.energyResidualJoules, residual, arithmeticJoules, "reported total residual (J)");
     const double exchange = std::max({std::abs(kinetic), std::abs(internal), std::abs(potential)});
-    compare(residual, 0, arithmeticJoules + motion::MotionLimits{}.maximumRelativeError * exchange,
-            "isolated energy residual (J)");
+    compare(residual, 0, arithmeticJoules + relativeEnergyTolerance * exchange, "isolated energy residual (J)");
     require(after[0].firstMomentKilogramMeters.coordinateZ < 0 && after[1].firstMomentKilogramMeters.coordinateZ > 0,
             "the two material layers crossed");
     const auto distance = clearance(result.matter);

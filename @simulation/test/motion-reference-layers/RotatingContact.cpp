@@ -78,8 +78,7 @@ void checkChord(const world::MatterView& start, const motion::MotionResult& step
         }
     }
     const auto& balance = step.report.balance;
-    require(std::abs(balance.energyResidualJoules) <=
-                motion::MotionLimits{}.maximumRelativeError * balance.energyExchangeJoules,
+    require(std::abs(balance.energyResidualJoules) <= relativeEnergyTolerance * balance.energyExchangeJoules,
             std::format("{} total energy residual {} J over exchange {} J", trial, balance.energyResidualJoules,
                         balance.energyExchangeJoules));
 }

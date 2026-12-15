@@ -65,8 +65,9 @@ std::optional<std::size_t> unresolvedPressureChange(const MotionStage& start, co
             largest[component] = {difference, point};
         }
     }
-    // Two S04 recoveries each allow 0.05 Pa. Resolve the increment to ten times the
-    // relative work tolerance, comparing directly in Pa even around a pressure reversal.
+    // Estimate the effect of halving this time step. The pressure increment gets one fewer
+    // significant digit than the pressure work integral (docs/motion-reference.md).
+    // Two independent S04 pressure recoveries each allow 0.05 Pa.
     constexpr double resolutionPascals = 2 * 0.05;
     for (std::size_t component = 0; component < largest.size(); ++component) {
         if (largest[component].first > (10 * maximumRelativeError) * maximumChange[component] + resolutionPascals) {

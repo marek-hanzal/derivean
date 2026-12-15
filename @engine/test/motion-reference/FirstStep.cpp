@@ -22,7 +22,7 @@ void checkWorkResolution(const Prediction& prediction, const simulation::motion:
         const double ratio = seconds / accepted.elapsedSeconds;
         const double minimum = std::abs(std::remainder(combined(total) * ratio * ratio, spacing));
         const double exchange = combined(absolute) * ratio * ratio;
-        const double allowance = motion::MotionLimits{}.maximumRelativeError * exchange;
+        const double allowance = 0.001 * exchange;
         std::println("rest-work seconds={} spacing-J={:.13g} minimum-residual-J={:.13g} allowance-J={:.13g}", seconds,
                      spacing, minimum, allowance);
         if (minimum <= allowance + 128 * std::numeric_limits<double>::epsilon() * exchange) {
