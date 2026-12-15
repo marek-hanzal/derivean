@@ -38,7 +38,8 @@ bool coversMotion(const engine::terrainStream::TerrainFrame& frame, const engine
 }
 } // namespace
 
-LocalTerrainControl::Result LocalTerrainControl::restoreFlight(const Frame& submitted) {
+LocalTerrainControl::Result LocalTerrainControl::restoreFlight(const Frame& image) {
+    const auto& submitted = image && image->fullFlight ? image->fullFlight : image;
     if (!submitted || !submitted->flight || !submitted->flightTerrain || !submitted->flightSource || !flight_ ||
         submitted->selectionIdentity != selectionIdentity_ ||
         submitted->flight->revision.runIdentity != flight_->revision.runIdentity) {
