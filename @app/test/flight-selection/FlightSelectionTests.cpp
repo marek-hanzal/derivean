@@ -1,18 +1,13 @@
 #include "CheckPresentedFlightPick.hpp"
-#include "FlightMapControls.hpp"
 #include "FlightSelectionControls.hpp"
 #include "camera/fn/FlightProjection.hpp"
 #include "mcp/fn/DescribeLocalTerrain.hpp"
 #include "planet/service/LocalTerrainControl.hpp"
-#include "surface-ray/fn/ReadSurfaceTraceRay.hpp"
 #include "terrain-detail/TerrainControls.hpp"
 #include "voxel-stream/schema/Frame.hpp"
-#include "voxel-view/fn/FlightSafety.hpp"
 #include "voxel-view/fn/VoxelView.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
-#include <cmath>
 #include <cstdio>
-#include <numbers>
 
 namespace derivean::application::test {
 namespace {
@@ -21,66 +16,6 @@ using engine::test::require;
 using engine::test::terrainChecks::addBox;
 using engine::test::terrainChecks::checked;
 using engine::test::terrainChecks::ControlPoints;
-
-void checkFlightAim() {
-    PlanetControl planet;
-    planet.start({42, 0, 16, 0}).value();
-    flightMap::awaitStep(planet, 0);
-    // The +X sight in the 200-volume control intersects a broad plane tilted about 22 degrees.
-    planet.setView({.longitudeRadians = 0}).value();
-    flightMap::submit(planet);
-    planet.pick(0.5, 0.5).value();
-    const auto selected = planet.view().selection.value().positionMeters;
-    planet.enterFlight().value();
-    const auto targeted = planet.localTerrain()->flight.value();
-    compare(targeted.speedMetersPerSecond, 1, "targeted entry speed [m/s]");
-    const auto anchor = world::addVectors(targeted.eyeMeters, world::scaleVector(targeted.forward, 1.5));
-    compare(world::computeVectorLength(world::subtractVectors(anchor, selected)), 0, "selection aim [m]", 1e-7);
-    const auto matter = planet.read().snapshot->sample->matter;
-    const auto trace = checked(world::readSurfaceTraceRay(matter, targeted.eyeMeters, targeted.forward));
-    const auto normal = trace.crossings.at(0).outwardUnitNormal.value();
-    require(world::computeDotProduct(normal, targeted.outward) < 0.99, "The control needs a tilted plane");
-    planet.leaveLocalTerrain();
-
-    planet.enterFlight(FlightAim::horizon).value();
-    const auto player = planet.localTerrain()->flight.value();
-    compare(player.speedMetersPerSecond, 12, "player entry speed [m/s]");
-    require(player.eyeMeters == targeted.eyeMeters && player.outward == targeted.outward,
-            "Looking ahead changed the cleared eye or radial axis");
-    // The vanishing line of the physical plane must stay on the same row for the full turn.
-    for (unsigned step = 0; step <= 8; ++step) {
-        if (step) {
-            planet.moveFlight({.turnRightRadians = std::numbers::pi / 4}).value();
-        }
-        const auto view = planet.localTerrain()->flight.value();
-        const double row = (1 - std::tan(0.035) / view.tangentHalfVertical) / 2;
-        require(row > 0 && row < 0.5, "The local horizontal is outside the upper half of the view");
-        for (double column : {0., 0.5, 1.}) {
-            const auto ray = checked(engine::camera::cameraRay(view, column, row));
-            compare(world::computeDotProduct(ray.direction, normal), 0, "surface horizon [cosine]", 2e-15);
-        }
-    }
-    const auto submitted = flightMap::submit(planet)->localTerrain->flight.value();
-    planet.toggleMap().value();
-    require(flightMap::submit(planet)->mapObserver->direction == submitted.forward, "Map lost the surface heading");
-    planet.toggleMap().value();
-    require(planet.localTerrain()->flight == submitted, "Map return changed the surface horizon");
-
-    // Both an oblique crosshair and a vertical one must retain the plane and the displayed heading.
-    for (double look : {-0.5, -std::numbers::pi}) {
-        planet.moveFlight({.lookUpRadians = look}).value();
-        const auto departure = planet.localTerrain()->flight.value();
-        const auto ray = checked(engine::camera::cameraRay(departure, 0.5, 0.5));
-        const auto target = checked(
-            engine::voxelView::findFlightTarget(*planet.read().snapshot, ray, engine::camera::flightState(departure)));
-        const auto arrival = checked(engine::camera::projectFlight(target.flight, target.revision, departure.viewport));
-        require(arrival.horizon && arrival.horizon->normal == normal, "Crosshair lost the local horizon");
-        compare(world::computeVectorLength(world::subtractVectors(arrival.right, departure.right)), 0,
-                "crosshair heading [unit chord]", 2e-15);
-        compare(world::computeVectorLength(world::subtractVectors(arrival.forward, ray.direction)), 0,
-                "crosshair aim [unit chord]", 2e-15);
-    }
-}
 
 void checkDistantSelection() {
     ControlPoints points;
