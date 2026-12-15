@@ -113,6 +113,16 @@ void checkInvalidReports(const Snapshot& before, const Snapshot& after) {
     require(local && total && local->gravityLoadImpulseKilogramMetersPerSecond == expected &&
                 total->total.gravityLoadImpulseKilogramMetersPerSecond == expected,
             "S05 volume load impulse lost (1, -2, 3) kg m/s during reduction");
+
+    // Even when every input is finite, the exact sum may lie beyond the binary64 range.
+    constexpr double lowest = std::numeric_limits<double>::lowest();
+    report->work.at(0).gravityLoadImpulseKilogramMetersPerSecond.coordinateY = lowest;
+    rejectValue(load.coordinateY, lowest, "nonfinite total work");
+    load.coordinateY = lowest;
+    const auto overflow = planetDiagnostics::readPlanetWork(copy);
+    require(!overflow && overflow.error() == "nonfiniteTotalWork" && planetDiagnostics::readOwnerWork(copy, owner) &&
+                planetDiagnostics::readOwnerWork(copy, 0),
+            "overflow hid a finite owner or published an invalid total");
 }
 
 void reference(const path& directory) {
