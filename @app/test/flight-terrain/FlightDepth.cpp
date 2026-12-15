@@ -124,7 +124,8 @@ std::vector<std::uint8_t> readCoverage(GraphicsDevice& graphics, const FlightVie
                     const auto y = rectangle.atlas.topPixels + row * scale + vertical;
                     for (unsigned horizontal = 0; horizontal < scale; ++horizontal) {
                         const auto x = rectangle.atlas.leftPixels + column * scale + horizontal;
-                        const auto alpha = words.at(2 * (y * budget.atlasWidthPixels + x) + 1) >> 16U;
+                        // Magnitude measures S01 coverage. The sign only controls composition with a native winner.
+                        const auto alpha = (words.at(2 * (y * budget.atlasWidthPixels + x) + 1) >> 16U) & 0x7fffU;
                         require(alpha == 0 || alpha == 0x3c00, "non-binary RGBA16F coverage sample");
                         count += alpha != 0;
                     }

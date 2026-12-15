@@ -49,13 +49,18 @@ bool resolveFlightCoverage(device::GraphicsDevice& graphics, SDL_GPUCommandBuffe
                            const FlightCoverageAtlas& atlas) {
     auto* pass =
         beginOverlay(graphics, commands, image,
-                     {"shader/voxel-render/ResolveFlightCoverage.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 0, 1});
+                     {"shader/voxel-render/ResolveFlightCoverage.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 0, 2});
     if (!pass) {
         return false;
     }
+    auto* native = graphics.voxelTerrainResources().flight().nativeColor();
     const SDL_GPUTextureSamplerBinding bindings[]{{atlas.samples.get(), atlas.sampler.get()},
-                                                  {atlas.background.get(), atlas.sampler.get()}};
-    SDL_BindGPUFragmentSamplers(pass, 0, bindings, 2);
+                                                  {atlas.background.get(), atlas.sampler.get()},
+                                                  {native ? native : atlas.background.get(), atlas.sampler.get()}};
+    SDL_BindGPUFragmentSamplers(pass, 0, bindings, 3);
+    const std::array inverseSize{native ? 1.f / graphics.depthWidthPixels() : 0.f,
+                                 native ? 1.f / graphics.depthHeightPixels() : 0.f, 0.f, 0.f};
+    SDL_PushGPUFragmentUniformData(commands, 1, inverseSize.data(), sizeof(inverseSize));
     constexpr FlightCoverageBudget budget{};
     static_assert(FlightCoverageBudget::samplesPerAxis == 4);
     for (const auto& rectangle : atlas.plan.rectangles) {

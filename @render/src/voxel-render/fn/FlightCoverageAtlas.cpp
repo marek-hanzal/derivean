@@ -34,6 +34,7 @@ bool selectFlightCoverageAtlas(FlightCoverageAtlas& atlas, const FlightCoverageA
             atlas.depth = previous->depth;
             atlas.background = previous->background;
             atlas.sampler = previous->sampler;
+            atlas.nearer = previous->nearer;
             atlas.format = previous->format;
             transfer.retainedBytes += bytes;
         }

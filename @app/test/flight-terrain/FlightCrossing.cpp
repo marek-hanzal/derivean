@@ -1,6 +1,8 @@
 #include "flight-terrain/FlightControls.hpp"
 #include "planet/fn/LocalTerrainInterface.hpp"
 #include "surface-height/fn/SurfaceHeight.hpp"
+#include "terrain-detail/fn/SelectDetail.hpp"
+#include "terrain-surface/fn/BuildSurfaceTile.hpp"
 #include "voxel-collision/service/CollisionSnapshot.hpp"
 #include "voxel-stream/schema/Frame.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
@@ -97,10 +99,81 @@ void checkReentry(GraphicsDevice& graphics) {
     require(native == 0 && combined == exterior, "reentry on a rear step replaced the first crossing");
     checkSelection(frame, view, coverage, false);
 }
+
+// A 0.6 px strip crosses the sky and a wall at 8 m. Its centre falls
+// between pixel centres at phase zero, leaving only the 4x4 samples.
+void checkStrip(GraphicsDevice& graphics, double distance, unsigned phase) {
+    namespace detail = engine::terrainDetail;
+    const bool foreground = distance < 8;
+    const double scale = distance / 256;
+    const double height = 2 + phase * 0.25 * scale;
+    ControlPoints strip, wall;
+    addBox(strip, {2 - 16 * scale, distance, height - 0.3 * scale},
+           {2 + 16 * scale, distance + scale, height + 0.3 * scale});
+    addBox(wall, {2, 8, 1.5}, {3, 8.25, 2.5});
+    if (!foreground) {
+        // The true plane lies just ahead of its own voxel face. Side light
+        // distinguishes those two representations even under the same crop.
+        for (auto& point : wall) {
+            for (auto& corner : point.extent.cornersMeters) {
+                corner.coordinateY -= (corner.coordinateX - 2) / 16;
+            }
+        }
+    }
+    engine::test::voxelControl::assignIron(strip, 2700);
+    engine::test::voxelControl::assignIron(wall, 1800);
+    wall.append_range(strip);
+    const auto revision = phase + 1;
+    const auto matter = checked(world::makeMatterView(wall, revision, {{{-16, 0, -16}, {16, 16, 16}}, 1024, 4096}));
+    const auto coverage =
+        checked(buildCoverage({{517, revision, simulation::time::deepTimeBoundary(revision, 128).value()},
+                               matter,
+                               engine::test::voxelControl::ironColumn(matter)}));
+    auto view = side(coverage, {2, 0, 2});
+    view.tangentHalfVertical = drawable.heightPixels / 512.;
+    const auto frame = nativeFrame(coverage.source, {{12, 60, 10}, {26, 70, 24}});
+    const auto selection = checked(detail::selectDetail(coverage, view));
+    const std::array tiles{
+        std::make_shared<const detail::SurfaceTile>(checked(detail::buildSurfaceTile(coverage, {0, 64, 0})))};
+    const auto packed =
+        checked(render::prepareFlightTerrain(coverage, selection.visibleRegions, nullptr, nullptr, tiles));
+    require(packed->pages.size() == 1 && !packed->pages[0].appearance->pageFaces.empty(), "missing compact wall");
+    const render::VoxelLighting illumination{foreground ? 0. : 240000., {-1, 0, 0}, 10000};
+    const auto exterior = renderImage(graphics, view, *prepare(coverage), illumination);
+    const auto native =
+        renderImage(graphics, view, *checked(render::prepareFlightTerrain(coverage, {}, &frame)), illumination);
+    const auto image = renderImage(graphics, view, *packed, illumination);
+    requireSameImage(image, renderImage(graphics, view, *prepare(coverage, &frame), illumination));
+    constexpr int center = drawable.leftPixels + drawable.widthPixels / 2;
+    constexpr int row = drawable.topPixels + drawable.heightPixels / 2;
+    int distinct = 0;
+    for (int column = center - 15; column < center + 15; ++column) {
+        for (int line = row - 2; line <= row + 1; ++line) {
+            const auto refined = pixel(exterior, column, line);
+            const auto voxel = pixel(native, column, line);
+            const auto color = pixel(image, column, line);
+            if (column < center || foreground) {
+                // A stored native background is rounded to UNORM before linear averaging.
+                requireSameColor(color, refined, 1, "strip interrupted at a native wall");
+            } else {
+                requireSameColor(color, voxel, 0, "strip or smooth surface replaced the wall");
+            }
+            if (column >= center && line == row - 1) {
+                distinct += refined != voxel;
+            }
+        }
+    }
+    require(distinct > 0, "strip control did not distinguish native detail");
+    std::printf("[flight-terrain] strip at %.1f m phase %u | %d distinct columns | compact and full match\n", distance,
+                phase, distinct);
+}
 } // namespace
 
 void checkCrossings(GraphicsDevice& graphics) {
     checkCorner(graphics);
     checkReentry(graphics);
+    checkStrip(graphics, 4, 0);
+    checkStrip(graphics, 4, 1);
+    checkStrip(graphics, 12, 2);
 }
 } // namespace derivean::application::test::flightTerrain

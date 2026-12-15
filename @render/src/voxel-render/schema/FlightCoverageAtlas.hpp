@@ -10,6 +10,7 @@ struct FlightCoverageAtlas {
     std::shared_ptr<SDL_GPUTexture> depth;
     std::shared_ptr<SDL_GPUTexture> background;
     std::shared_ptr<SDL_GPUSampler> sampler;
+    std::shared_ptr<SDL_GPUSampler> nearer;
     SDL_GPUTextureFormat format = SDL_GPU_TEXTUREFORMAT_INVALID;
 };
 } // namespace derivean::render
