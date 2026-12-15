@@ -35,9 +35,22 @@ std::expected<FlightView, std::string> projectFlight(const FlightState& state, c
     if (!world::finitePosition(world::subtractVectors(eye, origin)) || !std::isfinite(farMeters)) {
         return std::unexpected("Flight projection exceeds coordinate range.");
     }
-    return FlightView{revision,           eye,           origin,     forward,   right,    up,
-                      state.outward,      tangent,       nearMeters, farMeters, viewport, state.speedMetersPerSecond,
-                      state.pitchRadians, state.horizon, state.right};
+    return FlightView{revision,
+                      eye,
+                      origin,
+                      forward,
+                      right,
+                      up,
+                      state.outward,
+                      tangent,
+                      nearMeters,
+                      farMeters,
+                      viewport,
+                      state.speedMetersPerSecond,
+                      state.pitchRadians,
+                      state.horizon,
+                      state.right,
+                      state.preferLocalHorizon};
 }
 
 FlightState flightState(const FlightView& view) {
@@ -46,7 +59,8 @@ FlightState flightState(const FlightView& view) {
             view.outward,
             view.pitchRadians,
             view.speedMetersPerSecond,
-            view.horizon};
+            view.horizon,
+            view.preferLocalHorizon};
 }
 
 std::optional<world::Vector3Double> clipPosition(const FlightView& view, world::Vector3Double positionMeters) {

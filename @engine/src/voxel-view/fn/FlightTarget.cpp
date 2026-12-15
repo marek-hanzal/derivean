@@ -38,7 +38,8 @@ camera::FlightState aim(const camera::FlightState& previous, Vector3Double cente
             outward,
             std::atan2(world::computeDotProduct(forward, vertical), horizontal),
             previous.speedMetersPerSecond,
-            horizon};
+            horizon,
+            previous.preferLocalHorizon};
 }
 } // namespace
 
@@ -67,7 +68,7 @@ std::expected<FlightTarget, std::string> findFlightTarget(const planetRun::Snaps
                          : world::subtractVectors(first.positionMeters, world::scaleVector(direction, standOffMeters));
     const auto center = snapshot.reference.centerOfMassMeters;
     auto flight = aim(previous, center, eye, direction);
-    if (previous.horizon) {
+    if (previous.preferLocalHorizon) {
         const auto horizon = camera::entryHorizon(snapshot.sample->matter, center, first.positionMeters, flight);
         if (!horizon) {
             return std::unexpected(horizon.error());

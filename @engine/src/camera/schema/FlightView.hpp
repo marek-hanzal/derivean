@@ -24,6 +24,7 @@ struct FlightView {
     // Restore the exact transported heading on map return without inverting the displayed rotation.
     std::optional<FlightHorizon> horizon{};
     world::Vector3Double radialRight{};
+    bool preferLocalHorizon = false;
 
     bool operator==(const FlightView&) const = default;
 };
