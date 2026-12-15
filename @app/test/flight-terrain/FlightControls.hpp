@@ -51,6 +51,7 @@ inline Image renderImage(GraphicsDevice& graphics, const FlightView& view, const
 
 void comparePacking(GraphicsDevice& graphics, const Coverage& coverage, const engine::voxelStream::Frame& frame,
                     const render::FlightTile& tile, const FlightView& view, const render::VoxelLighting& lighting);
+void checkFlightPresentation(GraphicsDevice& graphics);
 void checkFlightRecovery(GraphicsDevice& graphics);
 void checkFlightSources(GraphicsDevice& graphics);
 std::vector<std::uint8_t> readCoverage(GraphicsDevice& graphics, const FlightView& view);

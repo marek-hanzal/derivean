@@ -87,23 +87,6 @@ bool clearTarget(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* screen) {
     return true;
 }
 
-DesktopFrameResult presentWindow(SDL_Window* window, SDL_GPUCommandBuffer* commands, const PresentedFrame& frame,
-                                 std::uint32_t width, std::uint32_t height) {
-    SDL_GPUTexture* swapchain = nullptr;
-    std::uint32_t acquiredWidth = 0;
-    std::uint32_t acquiredHeight = 0;
-    if (!SDL_WaitAndAcquireGPUSwapchainTexture(commands, window, &swapchain, &acquiredWidth, &acquiredHeight)) {
-        return DesktopFrameResult::Failed;
-    }
-    if (!swapchain) {
-        return DesktopFrameResult::Retry;
-    }
-    // An acquired image must be submitted. Cover it even if the window changed size during recording.
-    frame.present(commands, swapchain, acquiredWidth, acquiredHeight);
-    return width == acquiredWidth && height == acquiredHeight ? DesktopFrameResult::Complete
-                                                              : DesktopFrameResult::Retry;
-}
-
 } // namespace
 
 DesktopFrameResult drawDesktop(render::device::GraphicsDevice& graphicsDevice, ui::DiagnosticHud& desktop,
@@ -163,39 +146,41 @@ DesktopFrameResult drawDesktop(render::device::GraphicsDevice& graphicsDevice, u
     }
     const bool planetDrawn = !visible || !scene || drawPlanet(graphicsDevice, commands, screen, width, height, *scene);
     const bool drawn = planetDrawn && desktop.renderOverlay(commands, screen);
-    auto outcome = drawn ? DesktopFrameResult::Complete : DesktopFrameResult::Retry;
-    if (drawn && window) {
-        outcome = presentWindow(window, commands, frame, width, height);
-    }
+    using Presentation = PresentedFrame::Presentation;
+    const auto presentation = drawn ? frame.present(commands, window) : Presentation::unavailable;
     // A command buffer with a swapchain attachment must be submitted even on a resize race.
     const bool submitted = SDL_SubmitGPUCommandBuffer(commands);
     const auto frameSubmitted = std::chrono::steady_clock::now();
     desktop.finishFrameSubmission(submitted);
-    if (!submitted) {
+    if (!submitted || presentation == Presentation::failed) {
         return DesktopFrameResult::Failed;
     }
-    if (outcome == DesktopFrameResult::Complete) {
-        FrameIdentity identity{desktop.inspectorVisible()};
-        if (scene) {
-            identity.frameNumber = scene->planet.publish(scene->prepared, visible);
-            if (visible && identity.frameNumber) {
-                identity.planet = scene->prepared;
-                if (scene->prepared->localTerrain) {
-                    identity.viewport = scene->prepared->viewport;
-                    identity.frameMilliseconds =
-                        std::chrono::duration<double, std::milli>(frameSubmitted - frameStarted).count();
-                } else if (scene->surface) {
-                    identity.viewport = scene->surface->viewport;
-                }
+    if (presentation != Presentation::complete) {
+        // Only a submitted blit can replace the last usable image with a different pixel mapping.
+        if (scene && presentation == Presentation::stretched) {
+            scene->planet.invalidatePresentation();
+        }
+        return DesktopFrameResult::Retry;
+    }
+    FrameIdentity identity{desktop.inspectorVisible()};
+    if (scene) {
+        identity.frameNumber = scene->planet.publish(scene->prepared, visible);
+        if (visible && identity.frameNumber) {
+            identity.planet = scene->prepared;
+            if (scene->prepared->localTerrain) {
+                identity.viewport = scene->prepared->viewport;
+                identity.frameMilliseconds =
+                    std::chrono::duration<double, std::milli>(frameSubmitted - frameStarted).count();
+            } else if (scene->surface) {
+                identity.viewport = scene->surface->viewport;
             }
         }
-        const bool flightVisible = identity.planet && identity.planet->localTerrain &&
-                                   identity.planet->localTerrain->flight &&
-                                   identity.planet->localTerrain->flightTerrain;
-        frame.publish(std::move(identity));
-        graphicsDevice.voxelTerrainResources().flight().publishCoverage(flightVisible);
     }
-    return outcome;
+    const bool flightVisible = identity.planet && identity.planet->localTerrain &&
+                               identity.planet->localTerrain->flight && identity.planet->localTerrain->flightTerrain;
+    frame.publish(std::move(identity));
+    graphicsDevice.voxelTerrainResources().flight().publishCoverage(flightVisible);
+    return DesktopFrameResult::Complete;
 }
 
 } // namespace derivean::application
