@@ -20,8 +20,17 @@ bool checkOrthographicShadow(GraphicsDevice& graphics) {
         const auto geometry = checked(grid::buildGeometry(source.matter, {{-3, -3, -2}, {3, 2, 5}}));
         const auto terrain = checked(render::prepareVoxelTerrain(std::array{geometry}, *source.material));
         render::VoxelLighting illumination{160000, {0, -1, 0}, 10000};
-        illumination.occluded = checked(directLightOccluded(source.matter, projection, illumination.towardLight));
+        illumination = checked(withDirectShadow(source.matter, projection, illumination, terrain.get()));
         require(illumination.occluded == blocked, "orthographic S01 control beam missed the remote blocker");
+        if (shelf && !blocked) {
+            const auto grazing =
+                checked(withDirectShadow(source.matter, projection, {160000, {0, -1, -1}, 10000}, terrain.get()));
+            require(grazing.occluded, "the local shelf missed the grazing centre ray");
+            const auto image = draw(graphics, terrain, projection, grazing);
+            const auto lower = pixelAt(image, projection, center);
+            const auto upper = pixelAt(image, projection, {center.coordinateX, 0, 0.3125});
+            require(lower[0] <= 1 && upper[0] > 30, "the local shadow must cover only the lower wall");
+        }
         return pixelAt(draw(graphics, terrain, projection, illumination), projection, center);
     };
     const auto open = sample(false, false);

@@ -129,8 +129,8 @@ bool drawVoxelTerrain(device::GraphicsDevice& graphics, SDL_GPUCommandBuffer* co
     }
 
     const auto camera = makeCamera(projection, terrain->origin);
-    auto light = makeVoxelLighting(lighting, projection.towardCamera, terrain->materialTextureHeight,
-                                   terrain->lightSurfaces.empty() ? LightReceiver::local : LightReceiver::exterior);
+    auto light =
+        makeVoxelLighting(lighting, projection.towardCamera, terrain->materialTextureHeight, LightReceiver::local);
     if (!camera || !light) {
         return SDL_SetError("Native voxel drawing requires a finite projection and valid lighting");
     }

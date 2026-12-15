@@ -153,12 +153,14 @@ against the receiver bounds. Exterior draws use the region's triangle
 bounds. Native groups and pages accumulate bounds of cells contributing
 at least one wall while packing the existing instances. Empty parts of a
 page cannot displace a blocker. A crop, camera or origin change alone
-does not affect selection. Sweep the bounds toward the star with a 1 m
-margin for indirect hits. Give potential blockers priority by
-decreasing area projected across the beam. A distant sheet can block a
-whole patch even when small local triangles are nearer. Fill remaining
-slots by increasing squared box gap up to 1 m, breaking ties in source
-order. At zero irradiance only the local test applies. With more than 32
+does not affect selection. Sweep the actual bounds toward the star.
+Give potential direct blockers priority by decreasing area projected
+across the beam. A distant sheet can block a whole patch even when
+small local triangles are nearer. Next take neighbours by increasing
+squared box gap up to 1 m. Only then consider blockers of a secondary
+ray in a sweep expanded by 1 m along each axis, also by decreasing
+projected area. Break ties in source order. At zero irradiance only the
+local test applies. With more than 32
 relevant triangles this per-draw approximation can miss a shadow, lose
 a source or admit a contribution from behind an omitted blocker.
 Receiver groups can choose different subsets if their bounds differ, for
@@ -183,8 +185,12 @@ a 2700 K neighbour, a 31.25 mm cold screen, grazing direct light, a
 vertical beam reaching only the shelf, cropping and origin changes,
 a 1 km cast shadow over a fixed 64 km² receiver, a 7.875 m blocker
 behind eight nearby boxes outside the central beam and a smaller blocker
-at that distance beside a stack of 16 larger plates. Compare the same
-shadow across exterior, native and packed page draws. Check thermal
+at that distance beside stacks of 16 larger plates. A diagonal stack
+has two 0.875 m transverse gaps. Their combined distance exceeds 1 m.
+Compare the same shadow across exterior, native and packed page draws.
+In the [orthographic control](../@app/test/flight-terrain/OrthographicShadow.cpp)
+adding a local shelf must preserve the distant shadow. With the distant
+block removed, the shelf shades only the lower wall at grazing incidence. Check thermal
 radiance at 0° and 60° from 10,000 km. The [paired timing](../@app/test/flight-terrain/MeasureTerrainLighting.cpp)
 keeps the target and geometry fixed and compares the same draw with
 and without secondary surfaces. CPU recording excludes submission.
@@ -237,9 +243,13 @@ takes ray slopes from the same flight basis and vertical tangent. Its
 horizontal tangent is the vertical tangent times the viewport aspect
 ratio. Draw the disc first, preserving its color in the terrain pass.
 The prepared exterior can supply the horizon without collision data.
-The local centre ray remains a single sample for the inspector. In
-orthographic drawing it supplies the patch visibility when there is no
-local interacting boundary. In flight the production light carries
+The local centre ray remains a single sample for the inspector.
+The [orthographic light](../@app/src/planet/fn/LocalTerrainLighting.cpp)
+checks its S01 crossing point identifiers against the displayed local
+exterior. If all blockers are represented locally, let fragments resolve
+the shadow. Otherwise a blocked centre beam suppresses stellar paths
+throughout this patch. This cannot represent a distant shadow boundary
+crossing the patch. In flight the production light carries
 unattenuated irradiance. The same [surface visibility](#surface-visibility-and-one-diffuse-bounce)
 applies to native walls, pages, exterior triangles and coverage samples.
 

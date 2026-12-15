@@ -11,40 +11,60 @@ namespace derivean::render {
 namespace {
 using world::Vector3Double;
 
-// A stellar blocker can matter at any distance. Screen with the box swept toward the
-// star, including a one-metre margin for neighbours that could reflect light to the receiver.
-// Rank possible beam crossings by projected area, then local-only sources by squared box gap.
-double selectionKey(const engine::terrainDetail::Triangle& triangle, world::SpaceBox receivers,
-                    Vector3Double towardStar) {
+enum class Role { directBlocker, neighbour, indirectBlocker, irrelevant };
+using Key = std::pair<Role, double>;
+
+bool crossesBeam(world::SpaceBox difference, Vector3Double towardStar, double margin) {
+    double nearMeters = 0;
+    double farMeters = std::numeric_limits<double>::infinity();
+    for (auto axis : world::coordinateAxes) {
+        const double lower = difference.lowerMeters.*axis - margin;
+        const double upper = difference.upperMeters.*axis + margin;
+        if (towardStar.*axis != 0) {
+            const double enter = lower / (towardStar.*axis);
+            const double leave = upper / (towardStar.*axis);
+            nearMeters = std::max(nearMeters, std::min(enter, leave));
+            farMeters = std::min(farMeters, std::max(enter, leave));
+        } else if (lower > 0 || upper < 0) {
+            return false;
+        }
+    }
+    return nearMeters <= farMeters;
+}
+
+// Only secondary stellar rays can start beyond the actual receivers. Never spend the
+// direct shadow budget on a triangle that crosses only the expanded bounds.
+Key selectionKey(const engine::terrainDetail::Triangle& triangle, world::SpaceBox receivers, Vector3Double towardStar) {
     constexpr double reachMeters = 1;
     const auto& [first, second, third] = triangle.cornersMeters;
     const auto normal = triangle.outward;
     Vector3Double positive{};
-    double nearMeters = 0;
-    double farMeters = world::computeDotProduct(normal, towardStar) < 0 ? std::numeric_limits<double>::infinity() : -1;
+    world::SpaceBox difference{};
     double squared = 0;
     for (auto axis : world::coordinateAxes) {
         positive.*axis = (normal.*axis >= 0 ? receivers.upperMeters : receivers.lowerMeters).*axis;
-        const double lower = std::min({first.*axis, second.*axis, third.*axis}) - receivers.upperMeters.*axis;
-        const double upper = std::max({first.*axis, second.*axis, third.*axis}) - receivers.lowerMeters.*axis;
-        const double gap = std::max({0., lower, -upper});
+        difference.lowerMeters.*axis = std::min({first.*axis, second.*axis, third.*axis}) - receivers.upperMeters.*axis;
+        difference.upperMeters.*axis = std::max({first.*axis, second.*axis, third.*axis}) - receivers.lowerMeters.*axis;
+        const double gap = std::max({0., difference.lowerMeters.*axis, -(difference.upperMeters.*axis)});
         squared += gap * gap;
-        if (towardStar.*axis != 0) {
-            const double enter = (lower - reachMeters) / (towardStar.*axis);
-            const double leave = (upper + reachMeters) / (towardStar.*axis);
-            nearMeters = std::max(nearMeters, std::min(enter, leave));
-            farMeters = std::min(farMeters, std::max(enter, leave));
-        } else if (gap > reachMeters) {
-            farMeters = -1;
-        }
     }
     const double separation = world::computeDotProduct(normal, world::subtractVectors(positive, first));
-    if (nearMeters <= farMeters && separation > -reachMeters) {
+    const bool entering = world::computeDotProduct(normal, towardStar) < 0;
+    const auto blocker = [&](Role role) {
         const auto area =
             world::computeCrossProduct(world::subtractVectors(second, first), world::subtractVectors(third, first));
-        return -std::abs(world::computeDotProduct(area, towardStar));
+        return Key{role, -std::abs(world::computeDotProduct(area, towardStar))};
+    };
+    if (entering && separation > 0 && crossesBeam(difference, towardStar, 0)) {
+        return blocker(Role::directBlocker);
     }
-    return squared <= reachMeters * reachMeters && separation > 0 ? squared : std::numeric_limits<double>::infinity();
+    if (squared <= reachMeters * reachMeters && separation > 0) {
+        return {Role::neighbour, squared};
+    }
+    if (entering && separation > -reachMeters && crossesBeam(difference, towardStar, reachMeters)) {
+        return blocker(Role::indirectBlocker);
+    }
+    return {Role::irrelevant, 0};
 }
 } // namespace
 
@@ -56,13 +76,13 @@ void selectLightTriangles(VoxelPassLighting& lighting, std::span<const LightSurf
     }
     const auto& beam = lighting.directionAndIrradiance;
     const Vector3Double towardStar = beam[3] > 0 ? Vector3Double{beam[0], beam[1], beam[2]} : Vector3Double{};
-    using Candidate = std::pair<double, std::size_t>;
+    using Candidate = std::pair<Key, std::size_t>;
     std::array<Candidate, maximumLightTriangles> selected;
     std::size_t count = 0;
     for (std::size_t index = 0; index < surfaces.size(); ++index) {
-        const double key =
-            surfaces.size() <= selected.size() ? 0 : selectionKey(surfaces[index].triangle, receivers, towardStar);
-        if (!std::isfinite(key)) {
+        const auto key =
+            surfaces.size() <= selected.size() ? Key{} : selectionKey(surfaces[index].triangle, receivers, towardStar);
+        if (key.first == Role::irrelevant) {
             continue;
         }
         const Candidate candidate{key, index};
