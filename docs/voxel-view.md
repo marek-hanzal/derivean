@@ -211,7 +211,10 @@ no selection or voxel readback for the screen pick. The full physical ray
 still reports the first surface and its reading.
 
 On macOS, `python3 @app/test/planet/verify_flight.py` runs the production
-socket checks in isolated profiles. Add `--render` for image checks or
+socket checks in isolated profiles. Add `--poles` to cross both polar
+axes at 1 m/s with native terrain, checking the position, heading,
+first S01 surface and voxel pick at three stops per pole before the
+physical continuation check. Add `--render` for image checks or
 `--window` for the desktop. With Accessibility permission, `--fullscreen`
 also expands and restores the private game window on macOS. The [window
 checks](../@app/test/planet/flight_window.py) read submitted images during
