@@ -1,4 +1,5 @@
 #include "motion-contact/fn/ConstrainMotionAcceleration.hpp"
+#include "material-geometry/fn/BoxBounds.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "motion-contact/fn/ClosedContacts.hpp"
 #include "motion-contact/fn/ConstrainMotionDrift.hpp"
@@ -10,6 +11,35 @@
 namespace derivean::simulation::motion {
 namespace {
 using Rates = std::vector<CornerVectors>;
+
+double correctedRate(const MotionContact& contact, const ContactConstraint& row, const Rates& acceleration,
+                     const Rates& response, double change) {
+    constexpr MotionContact localPair{0, 0, 1, {}, {}};
+    const std::array owners{contact.firstPoint, contact.secondPoint};
+    ContactConstraint candidate;
+    for (std::size_t side = 0; side < owners.size(); ++side) {
+        const auto owner = owners[side];
+        for (std::size_t corner = 0; corner < 4; ++corner) {
+            candidate[side][corner] =
+                addVectors(acceleration[owner][corner], scaleVector(response[owner][corner], change));
+        }
+    }
+    return normalRate(localPair, row, candidate);
+}
+
+// Project one storage spacing per incident acceleration component onto this normal row.
+double accelerationSpacing(const CornerVectors& values, const CornerVectors& loads) {
+    double spacing = 0;
+    for (std::size_t corner = 0; corner < 4; ++corner) {
+        for (auto axis : world::coordinateAxes) {
+            const double magnitude = std::abs(values[corner].*axis);
+            const double next = std::nextafter(magnitude, std::numeric_limits<double>::infinity());
+            const double interval = std::isfinite(next) ? next - magnitude : magnitude - std::nextafter(magnitude, 0.);
+            spacing += std::abs(loads[corner].*axis) * interval;
+        }
+    }
+    return spacing;
+}
 
 std::expected<bool, MotionError> correctReaction(const ContactPatch& patch, const ContactConstraint& row,
                                                  const MotionMesh& mesh, std::span<const double> masses,
@@ -33,13 +63,35 @@ std::expected<bool, MotionError> correctReaction(const ContactPatch& patch, cons
     // Baraff (1994), Eqs. 1–4. Solve one normal row with the other reactions fixed.
     // The total reaction must stay compressive. Test opening roundoff against the
     // mass solve residual, but never accept an inward rate via that tolerance.
-    if (rate >= 0 && rate <= 512 * std::numeric_limits<double>::epsilon() * inverseMass * reaction) {
+    const double residual = 512 * std::numeric_limits<double>::epsilon() * inverseMass * reaction;
+    if (rate >= 0 && rate <= residual) {
         return false;
     }
     double change = std::max(-reaction, -rate / inverseMass);
-    if (rate < 0 && reaction > 0) {
+    if (rate < 0) {
         const double higher = std::nextafter(reaction, std::numeric_limits<double>::infinity());
         change = std::max(change, higher - reaction);
+        // A representable force increment can still round away at every corner.
+        if (!finiteDrift && correctedRate(contact, row, acceleration, *response, change) <= rate) {
+            const double spacing = accelerationSpacing(acceleration[contact.firstPoint], row[0]) +
+                                   accelerationSpacing(acceleration[contact.secondPoint], row[1]);
+            change = std::max(change, spacing / inverseMass);
+            if (!(correctedRate(contact, row, acceleration, *response, change) > rate)) {
+                return std::unexpected(
+                    MotionError{"unresolved resting contact acceleration", contact.firstPoint, 0, {}, false, true});
+            }
+        }
+    } else {
+        // Never unload through zero normal acceleration. Keep the last nonclosing
+        // state if even a half correction cannot reduce the stored opening.
+        double reduced = correctedRate(contact, row, acceleration, *response, change);
+        if (reduced < 0) {
+            change *= 0.5;
+            reduced = correctedRate(contact, row, acceleration, *response, change);
+        }
+        if (reduced < 0 || reduced > rate || (reduced == rate && change != -reaction)) {
+            return false;
+        }
     }
     if (finiteDrift) {
         const auto magnitude = [&](std::size_t owner, const CornerVectors& loads) {
@@ -52,6 +104,9 @@ std::expected<bool, MotionError> correctReaction(const ContactPatch& patch, cons
         const double scale = std::max(magnitude(contact.firstPoint, row[0]), magnitude(contact.secondPoint, row[1]));
         change =
             std::max(change, (std::nextafter(scale, std::numeric_limits<double>::infinity()) - scale) / inverseMass);
+    }
+    if (!std::isfinite(reaction + change)) {
+        return std::unexpected(MotionError{"unrepresentable contact reaction", contact.firstPoint});
     }
     reaction += change;
     for (std::size_t owner = 0; owner < acceleration.size(); ++owner) {
