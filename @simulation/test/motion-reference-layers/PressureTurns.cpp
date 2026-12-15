@@ -1,5 +1,6 @@
 #include "PressureTurns.hpp"
 #include "LayerChecks.hpp"
+#include "planet-motion-stage/fn/EvaluateStage.hpp"
 #include "planet-motion/schema/MotionLimits.hpp"
 #include <algorithm>
 #include <array>
@@ -56,6 +57,27 @@ void checkOpposingAxes() {
     start.mesh.velocities[0][1].coordinateX = -1.e-3;
     start.forces.accelerationMetersPerSecondSquared[0][2].coordinateY = 2000.1;
     checkFirstStroke(start, true);
+}
+
+void checkEarlyRelativeTurn() {
+    auto start = prescribedStage({1.e6, 1.e6, 1.e6});
+    start.mesh.velocities[0][1].coordinateX = -1.e-3;
+    start.mesh.velocities[0][2].coordinateY = -1.e-8;
+    start.forces.accelerationMetersPerSecondSquared[0][2].coordinateY = 2000.1;
+    auto end = start;
+    std::array<motion::MotionWork, 1> work{};
+    const auto full = checked(estimateDrift(start, end, 1.e-6, work), "volume reversal after an early Y turn");
+    require(std::isinf(full.first), "early Y turn hid the resolved volume reversal");
+    const auto first = checked(estimateDrift(start, end, 5.e-7, work), "compression before volume reversal");
+    require(first.first <= motion::MotionLimits{}.maximumRelativeError && work[0].pressureWorkJoules > 0,
+            "lost compression after an early Y turn");
+    auto middle =
+        checked(motion::evaluateStage(end.matter, motion::recoverMotionMaterial, {}), "restart after compression");
+    middle.forces.accelerationMetersPerSecondSquared = start.forces.accelerationMetersPerSecondSquared;
+    end = middle;
+    const auto last = checked(estimateDrift(middle, end, 5.e-7, work), "expansion after volume reversal");
+    require(last.first <= motion::MotionLimits{}.maximumRelativeError && work[0].pressureWorkJoules < 0,
+            "lost expansion after an early Y turn");
 }
 
 void checkCombinedTurns(const std::array<std::size_t, 3>& order, bool shifted, double acceleration) {
@@ -156,6 +178,7 @@ void checkPressureTurns() {
     checkUnresolvedTurn(1.e6, 0);
     checkUnresolvedTurn(0, 1.e-18);
     checkOpposingAxes();
+    checkEarlyRelativeTurn();
     checkPermutations();
     checkTranslationOfTurn();
 }
