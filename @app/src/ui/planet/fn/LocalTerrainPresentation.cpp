@@ -23,17 +23,20 @@ void displayLocalTerrain(Rml::ElementDocument& document, const PlanetFrame& fram
     const bool localTerrain = frame.localTerrain != nullptr;
     element(document, "localTerrain").SetClass("inactive", !localTerrain && !frame.view.selection);
     element(document, "localTerrain").SetClass("chosen", localTerrain);
+    if (!localTerrain) {
+        label(document, "localTerrain", "Local terrain [V]");
+        return;
+    }
+    const auto& terrain = *frame.localTerrain;
     label(document, "localTerrain",
-          !localTerrain        ? "Local terrain [V]"
-          : frame.view.section ? "Back to section [Esc]"
-                               : "Back to globe [Esc]");
-    if (localTerrain && frame.localTerrain->flight) {
+          std::format("Back to {} [{}]", frame.view.section ? "section" : "globe", terrain.flight ? "V" : "Esc"));
+    if (terrain.flight) {
         label(document, "localTerrainStatus",
-              std::format("{} · {:.7g} m/s · Wheel for speed · Esc to return", localTerrainStatus(*frame.localTerrain),
-                          frame.localTerrain->flight->speedMetersPerSecond));
-    } else if (localTerrain) {
+              std::format("{} · {:.7g} m/s · Esc to close panel", localTerrainStatus(terrain),
+                          terrain.flight->speedMetersPerSecond));
+    } else {
         label(document, "localTerrainStatus",
-              std::format("{} · {:g} m voxels · Esc to return", localTerrainStatus(*frame.localTerrain),
+              std::format("{} · {:g} m voxels · Esc to return", localTerrainStatus(terrain),
                           engine::voxelGrid::VoxelEdgeMeters));
     }
 }

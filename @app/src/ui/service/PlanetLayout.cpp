@@ -51,6 +51,7 @@ void DiagnosticHud::updateLayout() {
         noticeOwner.InsertBefore(notice.GetParentNode()->RemoveChild(&notice), &next);
     }
     show(document, "launch", launching);
+    show(document, "launchTip", launching);
     show(document, "header", !flying && !launching);
     show(document, "home", home);
     show(document, "form", customSetup_);

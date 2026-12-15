@@ -85,8 +85,8 @@ void displayTimeline(Rml::ElementDocument& document, const PlanetFrame& frame) {
 }
 } // namespace
 
-bool DiagnosticHud::expireFlightFeedback() {
-    if (!flightFeedbackDeadline_ || SDL_GetTicks() < flightFeedbackDeadline_) {
+bool DiagnosticHud::expireFlightFeedback(std::uint64_t nowMilliseconds) {
+    if (!flightFeedbackDeadline_ || nowMilliseconds < flightFeedbackDeadline_) {
         return false;
     }
     flightFeedbackDeadline_ = 0;

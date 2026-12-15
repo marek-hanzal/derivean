@@ -96,6 +96,9 @@ bool DiagnosticHud::initialize(const render::device::GraphicsDevice& graphicsDev
     updateStorageButtons(false);
     show(*document_, "storageNotice", false);
     document_->Show();
+    if (interactive_) {
+        element(*document_, "play").Focus(true);
+    }
     return true;
 }
 

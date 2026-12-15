@@ -242,5 +242,6 @@ scrollbarvertical sliderbar:hover { background-color: #8addca; }
 .compact #title { font-size: 42dp; margin-bottom: 8dp; letter-spacing: -1dp; }
 #launch { position: absolute; top: 44%; width: 100%; text-align: center; }
 #launchStatus { font-size: 28dp; margin-top: 12dp; }
+#launchTip { margin-top: 16dp; padding: 0 16dp; }
 #stage #storageNotice { display: none; }
 #stage #storageNotice.error { display: block; position: absolute; left: 4%; top: 12dp; max-width: 92%; }

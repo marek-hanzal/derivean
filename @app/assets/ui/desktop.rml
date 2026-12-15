@@ -186,6 +186,7 @@
     <div id="launch">
         <div class="eyebrow">DeRivean</div>
         <div id="launchStatus">Building planet…</div>
+        <div id="launchTip" class="note">Mouse to look · WASD to fly · Space / Ctrl to rise and descend</div>
     </div>
     <div id="shade"></div>
     <div id="guide" class="panel">
