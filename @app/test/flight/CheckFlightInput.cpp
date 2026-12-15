@@ -1,7 +1,6 @@
 #include "flight/CheckFlightInput.hpp"
 #include "input/flight/fn/FlightControls.hpp"
-#include <cmath>
-#include <numbers>
+#include <limits>
 #include <stdexcept>
 
 namespace derivean::application::test {
@@ -63,16 +62,19 @@ void checkFlightInput() {
     motion.xrel = 600;
     motion.yrel = 300;
     const auto normal = input::flightLook(motion);
-    if (std::abs(normal.turnRightRadians - std::numbers::pi / 2) > 1e-15 ||
-        std::abs(normal.lookUpRadians + std::numbers::pi / 4) > 1e-15) {
+    if (normal.turnRightRadians != 1.5 || normal.lookUpRadians != -0.75) {
         throw std::runtime_error("Flight pointer direction or sensitivity changed");
     }
     SDL_MouseWheelEvent wheel{};
     wheel.y = 0.25f;
     const double forward = input::flightSpeed(wheel).speedDoublings;
     wheel.direction = SDL_MOUSEWHEEL_FLIPPED;
-    if (forward != 0.25 || input::flightSpeed(wheel).speedDoublings != -forward) {
+    if (forward != 0.125 || input::flightSpeed(wheel).speedDoublings != -forward) {
         throw std::runtime_error("Lost fractional or flipped speed change");
+    }
+    wheel.y = std::numeric_limits<float>::infinity();
+    if (input::flightSpeed(wheel).speedDoublings != 0) {
+        throw std::runtime_error("A nonfinite wheel input changed the cruise speed");
     }
 }
 } // namespace derivean::application::test
