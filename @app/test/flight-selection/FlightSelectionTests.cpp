@@ -7,6 +7,7 @@
 #include "surface-ray/fn/ReadSurfaceTraceRay.hpp"
 #include "terrain-detail/TerrainControls.hpp"
 #include "voxel-stream/schema/Frame.hpp"
+#include "voxel-view/fn/FlightSafety.hpp"
 #include "voxel-view/fn/VoxelView.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include <cmath>
@@ -63,6 +64,21 @@ void checkFlightAim() {
     require(flightMap::submit(planet)->mapObserver->direction == submitted.forward, "Map lost the surface heading");
     planet.toggleMap().value();
     require(planet.localTerrain()->flight == submitted, "Map return changed the surface horizon");
+
+    // Both an oblique crosshair and a vertical one must retain the plane and the displayed heading.
+    for (double look : {-0.5, -std::numbers::pi}) {
+        planet.moveFlight({.lookUpRadians = look}).value();
+        const auto departure = planet.localTerrain()->flight.value();
+        const auto ray = checked(engine::camera::cameraRay(departure, 0.5, 0.5));
+        const auto target = checked(
+            engine::voxelView::findFlightTarget(*planet.read().snapshot, ray, engine::camera::flightState(departure)));
+        const auto arrival = checked(engine::camera::projectFlight(target.flight, target.revision, departure.viewport));
+        require(arrival.horizon && arrival.horizon->normal == normal, "Crosshair lost the local horizon");
+        compare(world::computeVectorLength(world::subtractVectors(arrival.right, departure.right)), 0,
+                "crosshair heading [unit chord]", 2e-15);
+        compare(world::computeVectorLength(world::subtractVectors(arrival.forward, ray.direction)), 0,
+                "crosshair aim [unit chord]", 2e-15);
+    }
 }
 
 void checkDistantSelection() {
