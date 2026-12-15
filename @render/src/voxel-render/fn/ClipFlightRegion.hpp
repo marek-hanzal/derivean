@@ -3,8 +3,15 @@
 #include "voxel-render/schema/FlightRegion.hpp"
 
 namespace derivean::render {
-// Maximum fan for a triangle clipped against six planes.
-inline constexpr std::size_t maximumClippedTriangles = 7;
+// A clipped corner can produce two crossings in place of itself. Rounded signs
+// can alternate, so the largest increase is half the input, even on one plane.
+inline constexpr std::size_t maximumClippedTriangles = [] {
+    std::size_t corners = 3;
+    for (unsigned plane = 0; plane < 6; ++plane) {
+        corners += corners / 2;
+    }
+    return corners - 2;
+}();
 
 [[nodiscard]] bool requiresEyeCoordinates(const engine::camera::FlightView& view,
                                           const engine::terrainDetail::Region& region);

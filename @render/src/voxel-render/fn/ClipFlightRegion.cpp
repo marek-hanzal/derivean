@@ -2,12 +2,12 @@
 #include "material-geometry/fn/BoxBounds.hpp"
 #include "terrain-detail/schema/Region.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
+#include <algorithm>
 #include <limits>
 
 namespace derivean::render {
 namespace {
 using world::Vector3Double;
-// Clipping a convex triangle with six planes adds at most six corners.
 using Polygon = std::array<Vector3Double, maximumClippedTriangles + 2>;
 
 Vector3Double intersection(Vector3Double first, Vector3Double second, double firstDistance, double secondDistance) {
@@ -26,11 +26,10 @@ Vector3Double intersection(Vector3Double first, Vector3Double second, double fir
 
 // Sutherland and Hodgman, Fig. 2 and Fig. 4 (docs/credits.md). Keep a narrow guard band so
 // the GPU still applies its own exact clip boundaries after narrowing the final coordinates.
-void clip(Polygon& polygon, std::size_t& count, Vector3Double normal, double offset) {
+void clip(Polygon& polygon, Polygon& next, std::size_t& count, Vector3Double normal, double offset) {
     if (!count) {
         return;
     }
-    Polygon next;
     std::size_t size = 0;
     auto previous = polygon[count - 1];
     double prior = world::computeDotProduct(previous, normal) + offset;
@@ -46,7 +45,7 @@ void clip(Polygon& polygon, std::size_t& count, Vector3Double normal, double off
         previous = current;
         prior = distance;
     }
-    polygon = next;
+    std::copy_n(next.begin(), size, polygon.begin());
     count = size;
 }
 
@@ -80,21 +79,22 @@ std::vector<FlightTriangle> clipFlightRegion(const engine::camera::FlightView& v
     const double horizontal = vertical * view.viewport.widthPixels / view.viewport.heightPixels;
     const auto guard = 1 + 16 * std::numeric_limits<float>::epsilon();
     std::vector<FlightTriangle> clipped;
+    Polygon polygon;
+    Polygon next;
     for (std::size_t index = 0; index < region.source->triangles.size(); ++index) {
-        Polygon polygon;
         auto& source = region.source->triangles[index];
         std::size_t count = 3;
         for (std::size_t corner = 0; corner < 3; ++corner) {
             polygon[corner] = world::subtractVectors(source.cornersMeters[corner], view.eyeMeters);
         }
-        clip(polygon, count, view.forward, -view.nearMeters / guard);
-        clip(polygon, count, world::scaleVector(view.forward, -1), view.farMeters * guard);
+        clip(polygon, next, count, view.forward, -view.nearMeters / guard);
+        clip(polygon, next, count, world::scaleVector(view.forward, -1), view.farMeters * guard);
         for (double sign : {-1., 1.}) {
-            clip(polygon, count,
+            clip(polygon, next, count,
                  world::addVectors(world::scaleVector(view.forward, horizontal * guard),
                                    world::scaleVector(view.right, sign)),
                  0);
-            clip(polygon, count,
+            clip(polygon, next, count,
                  world::addVectors(world::scaleVector(view.forward, vertical * guard),
                                    world::scaleVector(view.up, sign)),
                  0);
