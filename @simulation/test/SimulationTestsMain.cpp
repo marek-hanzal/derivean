@@ -27,6 +27,9 @@ int runMaterialPropertiesTests();
 int runPhysicalTransferTests();
 int runPlanetChronologyTests();
 int runPlanetInitializationTests();
+int runRadialMechanicsCoreTests();
+int runRadialMechanicsHistoryBenchmark();
+int runRadialMechanicsIntegrationTests();
 int runSampleTimeTests();
 int runSignedClockOffsetContinuityTests();
 int runSimulationClockRolloverContinuityTests();
@@ -70,6 +73,8 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "physicalTransfer", .core = runPhysicalTransferTests},
     {.name = "planetChronology", .core = runPlanetChronologyTests},
     {.name = "planetInitialization", .core = runPlanetInitializationTests},
+    {.name = "radialMechanics", .core = runRadialMechanicsCoreTests, .integration = runRadialMechanicsIntegrationTests},
+    {.name = "radialMechanicsHistory", .integration = runRadialMechanicsHistoryBenchmark, .explicitOnly = true},
     {.name = "sampleTime", .core = runSampleTimeTests},
     {.name = "signedClockOffsetContinuity", .core = runSignedClockOffsetContinuityTests},
     {.name = "simulationClockRolloverContinuity", .core = runSimulationClockRolloverContinuityTests},

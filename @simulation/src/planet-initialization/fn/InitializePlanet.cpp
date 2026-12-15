@@ -234,7 +234,8 @@ std::expected<void, std::string> validateInitializationConfiguration(
 }
 
 std::expected<InitializedPlanet, std::string> initializePlanet(const PlanetInitializationConfiguration& configuration,
-                                                               std::stop_token cancellation) {
+                                                               std::stop_token cancellation,
+                                                               core::WorkQueue* workQueue) {
     if (auto valid = validateInitializationConfiguration(configuration); !valid) {
         return std::unexpected(std::move(valid.error()));
     }
@@ -423,7 +424,7 @@ std::expected<InitializedPlanet, std::string> initializePlanet(const PlanetIniti
     if (!gravityField) {
         return std::unexpected("Failed to assemble planet gravity field: " + gravityField.error());
     }
-    auto mechanics = gravity::gravityMechanicsWithDiagnostics(*gravityField, cancellation);
+    auto mechanics = gravity::gravityMechanicsWithDiagnostics(*gravityField, cancellation, workQueue);
     if (!mechanics) {
         return std::unexpected("Failed to integrate planet gravity: " + mechanics.error().reason);
     }

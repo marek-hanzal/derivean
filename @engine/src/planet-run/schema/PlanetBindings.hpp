@@ -17,6 +17,10 @@
 #include <type_traits>
 #include <vector>
 
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
+
 namespace derivean::engine::planetRun {
 struct PlanetBindings {
     using SpatialFieldProjection = execution::SpatialFieldProjectionFor<PlanetGraph, PlanetBindings>;
@@ -24,8 +28,10 @@ struct PlanetBindings {
     std::stop_token cancellation{};
     simulation::time::PhysicalInterval physicalInterval{};
     std::shared_ptr<const std::vector<simulation::thermodynamics::ThermodynamicState>> initialMaterial{};
+    core::WorkQueue* workQueue = nullptr;
     std::shared_ptr<const std::vector<simulation::thermodynamics::ThermodynamicState>> material{};
     std::shared_ptr<const simulation::thermalEvolution::ThermalEnergyLedger> thermalLedger{};
+    std::shared_ptr<const simulation::radialMechanics::RadialMechanicsLedger> radialLedger{};
     std::shared_ptr<const simulation::gravity::GravityMechanics> mechanics{};
 
     template <class Continuation>
@@ -53,7 +59,7 @@ struct PlanetBindings {
                                                  const execution::WorkingState<Continuation>&,
                                                  const execution::Occurrence& occurrence) const {
         return StepContext{{occurrence.area, occurrence.interval, physicalInterval,
-                            simulation::thermalEvolution::defaultNewtonRelativeTolerance}};
+                            simulation::thermalEvolution::defaultNewtonRelativeTolerance, workQueue}};
     }
 
     template <class Continuation>
@@ -116,6 +122,11 @@ struct PlanetBindings {
                 return std::unexpected("Missing thermal evolution energy ledger");
             }
             thermalLedger = output.value;
+        } else if constexpr (std::same_as<Output, ComputedRadialLedger>) {
+            if (!output.value) {
+                return std::unexpected("Missing radial mechanics ledger");
+            }
+            radialLedger = output.value;
         } else if constexpr (std::same_as<Output, ComputedGravityMechanics>) {
             if (!output.value) {
                 return std::unexpected("Missing gravitational mechanics");

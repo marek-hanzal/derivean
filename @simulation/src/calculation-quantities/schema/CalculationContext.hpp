@@ -5,6 +5,10 @@
 
 #include <cstdint>
 
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
+
 namespace derivean::simulation::graph {
 
 struct CalculationContext {
@@ -12,6 +16,7 @@ struct CalculationContext {
     interval::Interval interval;
     time::PhysicalInterval physicalInterval;
     double requestedAccuracy;
+    core::WorkQueue* workQueue = nullptr;
 };
 
 } // namespace derivean::simulation::graph

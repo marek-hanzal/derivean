@@ -26,6 +26,7 @@ enum class Quantity : std::uint8_t {
     gravityField,
     gravityMechanics,
     thermalLedger,
+    radialLedger,
     cancellation
 };
 
@@ -50,6 +51,7 @@ enum class Shape : std::uint8_t {
     gravityField,
     gravityMechanics,
     thermalLedger,
+    radialLedger,
     cancellation
 };
 

@@ -54,15 +54,16 @@ PlanetModel::Result publishStep(const Snapshot& base, PlanetSampleStore::View sa
         }
         mechanics.field = std::move(*field);
     }
-    return describe({base.runIdentity, std::move(sample), *bindings.material, std::move(mechanics),
-                     base.sample->matter->reference, base.version, base.initialPointCount},
+    const auto reference = sample->matter->reference;
+    return describe({base.runIdentity, std::move(sample), *bindings.material, std::move(mechanics), reference,
+                     base.version, base.initialPointCount},
                     &base, counts);
 }
 
 } // namespace
 
 PlanetModel::Result PlanetModel::initialize(Configuration configuration, std::uint64_t runIdentity,
-                                            std::stop_token cancellation, core::WorkQueue&) try {
+                                            std::stop_token cancellation, core::WorkQueue& queue) try {
     if (auto valid = checkConfiguration(configuration); !valid) {
         return std::unexpected(std::move(valid.error()));
     }
@@ -80,7 +81,7 @@ PlanetModel::Result PlanetModel::initialize(Configuration configuration, std::ui
         .potentialTemperatureKelvin = configuration.potentialTemperatureKelvin,
         .mixingAmplitude = configuration.mixingAmplitude,
     };
-    auto initialized = simulation::planetInitialization::initializePlanet(initConfiguration, cancellation);
+    auto initialized = simulation::planetInitialization::initializePlanet(initConfiguration, cancellation, &queue);
     if (!initialized) {
         return std::unexpected(std::move(initialized.error()));
     }
@@ -103,7 +104,7 @@ PlanetModel::Result PlanetModel::advance(const Snapshot& base, const simulation:
         return std::unexpected("Planet step requires matching committed thermodynamic states");
     }
     PlanetSampleStore store(*base.sample);
-    PlanetBindings bindings{cancellation, prepared.physical, base.material.values};
+    PlanetBindings bindings{cancellation, prepared.physical, base.material.values, &queue};
     PlanetQueue workers{queue, cancellation};
     const auto root = simulation::interval::rootInterval(base.sample->matter->fields->revision);
     const std::vector<execution::Activation> activations{

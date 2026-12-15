@@ -54,7 +54,16 @@ bool isValidMaterialEquationOfState(const MaterialEquationOfState& equation) {
         std::isfinite(equation.surfaceBondAlbedo) && equation.surfaceBondAlbedo >= 0.0 &&
         equation.surfaceBondAlbedo <= 1.0 && std::isfinite(equation.radiogenicReferenceAgeSeconds) &&
         equation.radiogenicReferenceAgeSeconds >= 0.0;
-    if (!thermalValid) {
+    const bool mobilityValid =
+        std::isfinite(equation.liquidViscosityPascalSeconds) && equation.liquidViscosityPascalSeconds >= 0.0 &&
+        std::isfinite(equation.solidReferenceViscosityPascalSeconds) &&
+        equation.solidReferenceViscosityPascalSeconds >= 0.0 &&
+        (!(equation.liquidViscosityPascalSeconds > 0.0 && equation.solidReferenceViscosityPascalSeconds > 0.0) ||
+         equation.solidReferenceViscosityPascalSeconds >= equation.liquidViscosityPascalSeconds) &&
+        std::isfinite(equation.meltPercolationThreshold) && equation.meltPercolationThreshold >= 0.0 &&
+        equation.meltPercolationThreshold <= 1.0 && std::isfinite(equation.characteristicDropletDiameterMeters) &&
+        equation.characteristicDropletDiameterMeters >= 0.0;
+    if (!thermalValid || !mobilityValid) {
         return false;
     }
     for (const auto& isotope : equation.radiogenicIsotopes) {

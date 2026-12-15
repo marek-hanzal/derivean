@@ -3,7 +3,12 @@
 #include "gravity/fn/Gravity.hpp"
 #include "gravity/fn/SphereKernel.hpp"
 #include "matter/fn/MaterialTotals.hpp"
+#include "work-queue/service/WorkQueue.hpp"
+#include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <vector>
 
@@ -93,40 +98,97 @@ std::expected<GravityMechanics, GravityMechanicsError> computeDirectMechanics(
     return GravityMechanics{field, std::move(volumes), totalPotentialEnergyJoules};
 }
 
-std::expected<GravityMechanics, GravityMechanicsError> computeBarnesHutMechanics(
-    const GravityView& field, std::span<const double> selfEnergiesJoules, std::stop_token cancellation) {
-    const std::size_t count = field->massesKilograms.size();
-    std::vector<VolumeGravity> volumes;
-    volumes.reserve(count);
-    world::CompensatedSum potentialEnergy;
+std::expected<void, GravityMechanicsError> evaluateBarnesHutPoint(const GravityField& field,
+                                                                  std::span<const double> selfEnergiesJoules,
+                                                                  std::size_t point, VolumeGravity& volumeOut,
+                                                                  double& halfMutualEnergyOut) {
+    const auto sample =
+        evaluateTreeSample(field, field.centroidsMeters[point], field.equivalentRadiiMeters[point], point);
+    if (!sample) {
+        return std::unexpected(GravityMechanicsError{sample.error(), point});
+    }
+    const double massKilograms = field.massesKilograms[point];
+    const core::Vector3Double meanAccelerationMetersPerSecondSquared = sample->accelerationMetersPerSecondSquared;
+    const core::Vector3Double forceNewtons = core::scaleVector(meanAccelerationMetersPerSecondSquared, massKilograms);
+    const double halfMutualEnergyJoules = 0.5 * (massKilograms * sample->potentialJoulesPerKilogram);
+    if (!core::finitePosition(forceNewtons) || !core::finitePosition(meanAccelerationMetersPerSecondSquared) ||
+        !std::isfinite(halfMutualEnergyJoules) || !(halfMutualEnergyJoules < 0.0)) {
+        return std::unexpected(GravityMechanicsError{"Unrepresentable total gravitational energy", point});
+    }
+    halfMutualEnergyOut = halfMutualEnergyJoules;
+    volumeOut = VolumeGravity{field.centroidsMeters[point],
+                              meanAccelerationMetersPerSecondSquared,
+                              forceNewtons,
+                              {0.0, 0.0, 0.0},
+                              selfEnergiesJoules[point]};
+    return {};
+}
 
-    for (std::size_t point = 0; point < count; ++point) {
-        if (cancellation.stop_requested()) {
+std::expected<GravityMechanics, GravityMechanicsError> computeBarnesHutMechanics(
+    const GravityView& field, std::span<const double> selfEnergiesJoules, std::stop_token cancellation,
+    core::WorkQueue* workQueue) {
+    const std::size_t count = field->massesKilograms.size();
+    std::vector<VolumeGravity> volumes(count);
+    std::vector<double> halfMutualEnergiesJoules(count, 0.0);
+
+    if (workQueue != nullptr && count > directSummationVolumeLimit) {
+        constexpr std::size_t chunkSize = 64U;
+        const std::size_t chunkCount = (count + chunkSize - 1U) / chunkSize;
+        std::atomic<std::size_t> firstFailurePoint{count};
+        std::atomic<bool> cancelled{false};
+        std::mutex failureMutex;
+        std::optional<GravityMechanicsError> firstFailure;
+
+        workQueue->runBatch(chunkCount, [&](std::size_t chunkIndex) {
+            const std::size_t beginPoint = chunkIndex * chunkSize;
+            const std::size_t endPoint = std::min(beginPoint + chunkSize, count);
+            for (std::size_t point = beginPoint; point < endPoint; ++point) {
+                if (cancelled.load(std::memory_order_relaxed) ||
+                    point >= firstFailurePoint.load(std::memory_order_relaxed)) {
+                    return;
+                }
+                if (cancellation.stop_requested()) {
+                    cancelled.store(true, std::memory_order_relaxed);
+                    return;
+                }
+                auto evaluated = evaluateBarnesHutPoint(*field, selfEnergiesJoules, point, volumes[point],
+                                                        halfMutualEnergiesJoules[point]);
+                if (!evaluated) {
+                    const std::lock_guard lock{failureMutex};
+                    if (point < firstFailurePoint.load(std::memory_order_relaxed)) {
+                        firstFailurePoint.store(point, std::memory_order_relaxed);
+                        firstFailure = std::move(evaluated.error());
+                    }
+                    return;
+                }
+            }
+        });
+
+        if (cancelled.load(std::memory_order_relaxed) || cancellation.stop_requested()) {
             return std::unexpected(GravityMechanicsError{"Gravity integration cancelled"});
         }
-        const auto sample =
-            evaluateTreeSample(*field, field->centroidsMeters[point], field->equivalentRadiiMeters[point], point);
-        if (!sample) {
-            return std::unexpected(GravityMechanicsError{sample.error(), point});
+        if (firstFailure) {
+            return std::unexpected(std::move(*firstFailure));
         }
-        const double massKilograms = field->massesKilograms[point];
-        const core::Vector3Double meanAccelerationMetersPerSecondSquared = sample->accelerationMetersPerSecondSquared;
-        const core::Vector3Double forceNewtons =
-            core::scaleVector(meanAccelerationMetersPerSecondSquared, massKilograms);
-        const double halfMutualEnergyJoules = 0.5 * (massKilograms * sample->potentialJoulesPerKilogram);
-        if (!core::finitePosition(forceNewtons) || !core::finitePosition(meanAccelerationMetersPerSecondSquared) ||
-            !std::isfinite(halfMutualEnergyJoules) || !(halfMutualEnergyJoules < 0.0)) {
-            return std::unexpected(GravityMechanicsError{"Unrepresentable total gravitational energy", point});
+    } else {
+        for (std::size_t point = 0U; point < count; ++point) {
+            if (cancellation.stop_requested()) {
+                return std::unexpected(GravityMechanicsError{"Gravity integration cancelled"});
+            }
+            auto evaluated = evaluateBarnesHutPoint(*field, selfEnergiesJoules, point, volumes[point],
+                                                    halfMutualEnergiesJoules[point]);
+            if (!evaluated) {
+                return std::unexpected(std::move(evaluated.error()));
+            }
         }
-        world::accumulate(potentialEnergy, selfEnergiesJoules[point]);
-        world::accumulate(potentialEnergy, halfMutualEnergyJoules);
-        volumes.push_back(VolumeGravity{field->centroidsMeters[point],
-                                        meanAccelerationMetersPerSecondSquared,
-                                        forceNewtons,
-                                        {0.0, 0.0, 0.0},
-                                        selfEnergiesJoules[point]});
     }
 
+    // Strict index-ordered compensated summation ensures bitwise identity across any worker thread count.
+    world::CompensatedSum potentialEnergy;
+    for (std::size_t point = 0U; point < count; ++point) {
+        world::accumulate(potentialEnergy, selfEnergiesJoules[point]);
+        world::accumulate(potentialEnergy, halfMutualEnergiesJoules[point]);
+    }
     const double totalPotentialEnergyJoules = world::combined(potentialEnergy);
     if (!std::isfinite(totalPotentialEnergyJoules) || !(totalPotentialEnergyJoules < 0.0)) {
         return std::unexpected(GravityMechanicsError{"Unrepresentable total gravitational energy"});
@@ -135,8 +197,9 @@ std::expected<GravityMechanics, GravityMechanicsError> computeBarnesHutMechanics
 }
 } // namespace
 
-std::expected<GravityMechanics, GravityMechanicsError> gravityMechanicsWithDiagnostics(
-    const GravityView& field, std::stop_token cancellation) try {
+std::expected<GravityMechanics, GravityMechanicsError> gravityMechanicsWithDiagnostics(const GravityView& field,
+                                                                                       std::stop_token cancellation,
+                                                                                       core::WorkQueue* workQueue) try {
     if (!field) {
         return std::unexpected(GravityMechanicsError{"missing gravity field"});
     }
@@ -159,7 +222,7 @@ std::expected<GravityMechanics, GravityMechanicsError> gravityMechanicsWithDiagn
     if (count <= directSummationVolumeLimit) {
         return computeDirectMechanics(field, selfEnergiesJoules, std::move(cancellation));
     }
-    return computeBarnesHutMechanics(field, selfEnergiesJoules, std::move(cancellation));
+    return computeBarnesHutMechanics(field, selfEnergiesJoules, std::move(cancellation), workQueue);
 } catch (const std::bad_alloc&) {
     return std::unexpected(GravityMechanicsError{"gravity interaction allocation failed"});
 } catch (const std::length_error&) {

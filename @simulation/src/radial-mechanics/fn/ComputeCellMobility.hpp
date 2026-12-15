@@ -1,0 +1,30 @@
+#pragma once
+
+#include "radial-mechanics/schema/CellMechanicalMobility.hpp"
+#include "thermodynamics/schema/ComponentLaw.hpp"
+#include "thermodynamics/schema/MaterialEquationOfState.hpp"
+#include "thermodynamics/schema/ThermodynamicState.hpp"
+
+#include <expected>
+#include <span>
+#include <string>
+#include <vector>
+
+namespace derivean::simulation::radialMechanics {
+
+// Smooth Costa et al. (2009) error-function rheological transition in [0, 1] across melt fraction.
+[[nodiscard]] double computeSmoothFluidMobilityFactor(double liquidVolumeFraction,
+                                                      double percolationThreshold) noexcept;
+
+// Computes data-driven effective viscosity and tidal yield factor for one cell from its species masses
+// and thermodynamic state (pressure, temperature) without allocating per-cell phase tables.
+[[nodiscard]] CellMechanicalMobility evaluateCellMobilityFromSpecies(
+    std::span<const double> speciesMassesKilograms,
+    std::span<const thermodynamics::MaterialEquationOfState* const> speciesEquations, double pressurePascals,
+    double temperatureKelvin) noexcept;
+
+// Computes data-driven effective viscosity and tidal yield factor for every cell from recovered states.
+[[nodiscard]] std::expected<std::vector<CellMechanicalMobility>, std::string> computeCellMobilities(
+    std::span<const thermodynamics::ThermodynamicState> states, std::span<const thermodynamics::ComponentLaw> laws);
+
+} // namespace derivean::simulation::radialMechanics

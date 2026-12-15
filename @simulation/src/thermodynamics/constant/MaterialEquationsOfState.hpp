@@ -15,6 +15,12 @@ namespace derivean::simulation::thermodynamics {
 // - Forsterite IR emissivity & Bond albedo: Christensen et al. (2000), Vasavada et al. (2012).
 // - Bulk Silicate Earth (BSE) radiogenic isotopes (238U, 235U, 232Th, 40K): Turcotte & Schubert (2014) Table 4.2,
 //   McDonough & Sun (1995). Total present-day BSE specific heat production ~7.39e-12 W/kg; 0 W/kg in iron.
+// Mechanical phase-mobility parameters are documented in docs/credits.md#radial-differentiation-and-isostasy-v6:
+// - Liquid iron viscosity (~1e-2 Pa*s): de Wijs et al. (1998); solid metallic creep reference ~1e18 Pa*s.
+// - Liquid ultramafic silicate viscosity (~1.0 Pa*s): Liebske et al. (2005), Rubie et al. (2003);
+//   solid mantle creep reference (~1e21 Pa*s): Turcotte & Schubert (2014).
+// - Rheological solid-liquid transition melt fraction (~0.40): Costa et al. (2009), Rubie et al. (2003).
+// - Characteristic dispersed droplet length scale (~0.01 m): Stevenson (1990), Rubie et al. (2003).
 inline constexpr MaterialEquationOfState ironEquationOfState{
     .component = ironComponent,
     .solidus = {.referenceTemperatureKelvin = 1811.0, .pressureScalePascals = 25.0e9, .exponent = 0.42},
@@ -35,6 +41,10 @@ inline constexpr MaterialEquationOfState ironEquationOfState{
     .surfaceBondAlbedo = 0.20,
     .radiogenicReferenceAgeSeconds = chronology::planetGenerationEnd.epochSeconds,
     .radiogenicIsotopes = {},
+    .liquidViscosityPascalSeconds = 1.0e-2,
+    .solidReferenceViscosityPascalSeconds = 1.0e18,
+    .meltPercolationThreshold = 0.40,
+    .characteristicDropletDiameterMeters = 0.01,
 };
 
 inline constexpr MaterialEquationOfState forsteriteEquationOfState{
@@ -71,6 +81,10 @@ inline constexpr MaterialEquationOfState forsteriteEquationOfState{
         {.presentHeatProductionWattsPerKilogram = 2.92e-5 * 36.9e-9,
          .halfLifeSeconds = 1.25e9 * chronology::secondsPerJulianYear},
     }},
+    .liquidViscosityPascalSeconds = 1.0,
+    .solidReferenceViscosityPascalSeconds = 1.0e21,
+    .meltPercolationThreshold = 0.40,
+    .characteristicDropletDiameterMeters = 0.01,
 };
 
 inline constexpr std::array defaultMaterialEquationsOfState{ironEquationOfState, forsteriteEquationOfState};

@@ -92,13 +92,18 @@ bool checkPlanetEngine() {
                        "Committed interval records endpoint balance");
     if (stepOne.snapshot->lastInterval && stepOne.snapshot->lastInterval->endpointBalance) {
         const auto& balance = *stepOne.snapshot->lastInterval->endpointBalance;
+        const double totalPlanetaryMass = inventory.material ? inventory.material->massKilograms : 1.0;
         for (const auto& massDelta : balance.components) {
-            ok &= checkFailure(massDelta.kilograms == 0.0, "Thermal cooling step conserves component mass exactly");
+            ok &= checkFailure(std::abs(massDelta.kilograms) / totalPlanetaryMass < 1.0e-13,
+                               "Coupled thermal + radial step conserves every species mass to < 1e-13");
         }
-        // Over a 1.142 Gyr Hadean conductive step, interior radiogenic decay (~3.6e30 J) exceeds the
-        // surface lid quench (~-3e29 J), producing a large nonzero net energy change.
+        // Over a Hadean Deep Time step, core differentiation, radiogenic decay, and surface quench
+        // exchange >1e29 J of internal energy while rebuilding SurfaceReference and surfaceBvh.
         ok &= checkFailure(std::abs(balance.internalEnergyJoules) > 1.0e28,
-                           "Deep Time thermal step changes planetary internal energy materially");
+                           "Deep Time step changes planetary internal energy materially");
+        const auto& reference = stepOne.snapshot->sample->matter->reference;
+        ok &= checkFailure(reference.maximumSurfaceRadiusMeters - reference.minimumSurfaceRadiusMeters > 1.0e3,
+                           "Deep Time radial mechanics produces multi-kilometer isostatic relief");
     }
 
     // Verify Voronoi orbital + flat-map picking and depth inspection on the cooled solidified planet.
@@ -217,20 +222,49 @@ bool checkPlanetEngine() {
             const auto t3 = std::chrono::steady_clock::now();
             ok &= checkFailure(stepped.has_value(), "benchmark step succeeds");
             if (stepped && (*stepped)->lastInterval && (*stepped)->lastInterval->endpointBalance) {
-                ok &= checkFailure((*stepped)->lastInterval->endpointBalance->internalEnergyJoules < -1.0e29,
-                                   "1 Myr magma-ocean step radiates >1e29 J net internal energy to space");
+                ok &= checkFailure(std::abs((*stepped)->lastInterval->endpointBalance->internalEnergyJoules) > 1.0e29,
+                                   "1 Myr magma-ocean step exchanges >1e29 J coupled thermal and gravitational energy");
+                const auto& reference = (*stepped)->sample->matter->reference;
+                ok &= checkFailure(reference.maximumSurfaceRadiusMeters - reference.minimumSurfaceRadiusMeters > 1.0e3,
+                                   "1 Myr step produces multi-kilometer isostatic relief");
             }
             if (level == 3U && stepped) {
                 auto replayed = planetRun::PlanetModel::advance(**init, prepared, benchmarkQueue);
-                ok &= checkFailure(replayed.has_value() && (*replayed)->sample->matter->fields->internalEnergyJoules ==
-                                                               (*stepped)->sample->matter->fields->internalEnergyJoules,
+                ok &= checkFailure(replayed.has_value() &&
+                                       (*replayed)->sample->matter->fields->internalEnergyJoules ==
+                                           (*stepped)->sample->matter->fields->internalEnergyJoules &&
+                                       (*replayed)->sample->matter->fields->surfaceRadiusMeters ==
+                                           (*stepped)->sample->matter->fields->surfaceRadiusMeters &&
+                                       (*replayed)->sample->matter->fields->components ==
+                                           (*stepped)->sample->matter->fields->components,
                                    "PlanetModel::advance is bitwise deterministic on replay");
+                core::WorkQueue singleThreadQueue{1U};
+                auto singleThreaded = planetRun::PlanetModel::advance(**init, prepared, singleThreadQueue);
+                ok &= checkFailure(singleThreaded.has_value() &&
+                                       (*singleThreaded)->sample->matter->fields->internalEnergyJoules ==
+                                           (*stepped)->sample->matter->fields->internalEnergyJoules &&
+                                       (*singleThreaded)->sample->matter->fields->surfaceRadiusMeters ==
+                                           (*stepped)->sample->matter->fields->surfaceRadiusMeters &&
+                                       (*singleThreaded)->sample->matter->fields->components ==
+                                           (*stepped)->sample->matter->fields->components,
+                                   "PlanetModel::advance is 100% bitwise identical across 1 vs 4 threads");
+            }
+            double stepTwoMs = 0.0;
+            if (stepped) {
+                const auto preparedTwo = simulation::time::prepareDeepTimeSample((*stepped)->sample->time);
+                if (preparedTwo) {
+                    const auto t4 = std::chrono::steady_clock::now();
+                    auto steppedTwo = planetRun::PlanetModel::advance(**stepped, *preparedTwo, benchmarkQueue);
+                    const auto t5 = std::chrono::steady_clock::now();
+                    ok &= checkFailure(steppedTwo.has_value(), "benchmark steady step 2 succeeds");
+                    stepTwoMs = std::chrono::duration<double, std::milli>(t5 - t4).count();
+                }
             }
             const double initMs = std::chrono::duration<double, std::milli>(t1 - t0).count();
             const double stepMs = std::chrono::duration<double, std::milli>(t3 - t2).count();
-            std::printf("  [Voronoi level %u | %u cols | %zu cells] init: %.2f ms | step: %.2f ms\n", level,
-                        (*init)->sample->matter->grid->totalCellCount,
-                        world::cellCount(*(*init)->sample->matter->fields), initMs, stepMs);
+            std::printf("  [Voronoi level %u | %u cols | %zu cells] init: %.2f ms | step1: %.2f ms | step2: %.2f ms\n",
+                        level, (*init)->sample->matter->grid->totalCellCount,
+                        world::cellCount(*(*init)->sample->matter->fields), initMs, stepMs, stepTwoMs);
         }
     }
 

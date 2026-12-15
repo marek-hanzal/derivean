@@ -2,12 +2,14 @@
 
 #include "matter/fn/MaterialFields.hpp"
 #include "matter/fn/MaterialTotals.hpp"
+#include "radial-mechanics/constant/RadialMechanicsConstants.hpp"
 #include "thermal-evolution/constant/ThermalEvolutionConstants.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <format>
 #include <limits>
+#include <map>
 #include <utility>
 
 namespace derivean::engine::planetRun {
@@ -41,8 +43,8 @@ std::expected<void, std::string> PlanetBindings::validatePlanetStep(const world:
     if (!beforeMatter || !beforeMatter->fields || !afterMatter || !afterMatter->fields) {
         return std::unexpected("Planet step lost its material inventory");
     }
-    if (!material || !mechanics || !mechanics->field || !thermalLedger) {
-        return std::unexpected("Planet step did not populate thermal, thermodynamic, and gravitational state");
+    if (!material || !mechanics || !mechanics->field || !thermalLedger || !radialLedger) {
+        return std::unexpected("Planet step did not populate thermal, radial, thermodynamic, and gravitational state");
     }
     const auto& beforeFields = *beforeMatter->fields;
     const auto& afterFields = *afterMatter->fields;
@@ -55,44 +57,62 @@ std::expected<void, std::string> PlanetBindings::validatePlanetStep(const world:
         return std::unexpected("Planet step did not advance material revision by exactly one");
     }
 
-    // Exact mass conservation (zero drift across every conserved component entry).
-    if (beforeFields.componentOffsets != afterFields.componentOffsets ||
-        beforeFields.components.size() != afterFields.components.size()) {
-        return std::unexpected("Planet thermal step altered conserved component structure");
+    // Global per-species mass conservation across all conserved constituents (|Delta m_c| / m_c < 1e-13).
+    std::map<std::uint32_t, world::CompensatedSum> beforeSpeciesMasses;
+    std::map<std::uint32_t, world::CompensatedSum> afterSpeciesMasses;
+    for (const auto& entry : beforeFields.components) {
+        world::accumulate(beforeSpeciesMasses[entry.component], entry.kilograms);
     }
-    for (std::size_t entryIndex = 0U; entryIndex < beforeFields.components.size(); ++entryIndex) {
-        const auto& beforeComponent = beforeFields.components[entryIndex];
-        const auto& afterComponent = afterFields.components[entryIndex];
-        if (beforeComponent.component != afterComponent.component ||
-            beforeComponent.kilograms != afterComponent.kilograms) {
-            return std::unexpected("Planet thermal step violated exact component mass conservation");
+    for (const auto& entry : afterFields.components) {
+        world::accumulate(afterSpeciesMasses[entry.component], entry.kilograms);
+    }
+    if (beforeSpeciesMasses.size() != afterSpeciesMasses.size()) {
+        return std::unexpected("Planet step altered conserved species set");
+    }
+    for (const auto& [componentKey, beforeSum] : beforeSpeciesMasses) {
+        const auto found = afterSpeciesMasses.find(componentKey);
+        if (found == afterSpeciesMasses.end()) {
+            return std::unexpected(std::format("Planet step lost conserved species {}", componentKey));
+        }
+        const double beforeMass = world::combined(beforeSum);
+        const double afterMass = world::combined(found->second);
+        const double massScale = std::max({std::abs(beforeMass), std::abs(afterMass), 1.0});
+        const double relativeError = std::abs(afterMass - beforeMass) / massScale;
+        if (!std::isfinite(relativeError) ||
+            relativeError > simulation::radialMechanics::defaultSpeciesMassConservationRelativeTolerance) {
+            return std::unexpected(std::format("Planet step violated species {} mass conservation (relError {:.3e})",
+                                               componentKey, relativeError));
         }
     }
 
     // Exact linear momentum conservation (zero drift across every cell).
     if (beforeFields.momentumKilogramMetersPerSecond != afterFields.momentumKilogramMetersPerSecond) {
-        return std::unexpected("Planet thermal step violated exact momentum conservation");
+        return std::unexpected("Planet step violated exact momentum conservation");
     }
 
-    // Thermal energy conservation: |Delta U - (Q_solar + Q_radiogenic - Q_emitted)| <= justified tolerance.
+    // Coupled internal energy conservation:
+    // Delta U == (Q_solar + Q_radiogenic - Q_emitted) + (Q_settling + W_pressure_volume).
     world::CompensatedSum actualNetChangeSum{};
     world::CompensatedSum energyMagnitudeSum{};
     for (std::size_t cellIndex = 0U; cellIndex < cellCountValue; ++cellIndex) {
         const double beforeEnergy = beforeFields.internalEnergyJoules[cellIndex];
         const double afterEnergy = afterFields.internalEnergyJoules[cellIndex];
         if (!std::isfinite(afterEnergy) || !(afterEnergy > 0.0)) {
-            return std::unexpected("Planet thermal step produced invalid internal energy");
+            return std::unexpected("Planet step produced invalid internal energy");
         }
         world::accumulate(actualNetChangeSum, afterEnergy - beforeEnergy);
         world::accumulate(energyMagnitudeSum, std::max(std::abs(beforeEnergy), std::abs(afterEnergy)));
     }
     const double actualNetChange = world::combined(actualNetChangeSum);
-    const double expectedNetChange = thermalLedger->solarEnergyInputJoules +
-                                     thermalLedger->radiogenicEnergyInputJoules -
-                                     thermalLedger->radiatedEnergyOutputJoules;
-    const double fluxMagnitude = std::abs(thermalLedger->solarEnergyInputJoules) +
-                                 std::abs(thermalLedger->radiogenicEnergyInputJoules) +
-                                 std::abs(thermalLedger->radiatedEnergyOutputJoules);
+    const double thermalExpected = thermalLedger->solarEnergyInputJoules + thermalLedger->radiogenicEnergyInputJoules -
+                                   thermalLedger->radiatedEnergyOutputJoules;
+    const double radialExpected =
+        radialLedger->gravitationalSettlingHeatingJoules + radialLedger->pressureVolumeWorkJoules;
+    const double expectedNetChange = thermalExpected + radialExpected;
+    const double fluxMagnitude =
+        std::abs(thermalLedger->solarEnergyInputJoules) + std::abs(thermalLedger->radiogenicEnergyInputJoules) +
+        std::abs(thermalLedger->radiatedEnergyOutputJoules) +
+        std::abs(radialLedger->gravitationalSettlingHeatingJoules) + std::abs(radialLedger->pressureVolumeWorkJoules);
     const double energyScale = std::max({std::abs(actualNetChange), std::abs(expectedNetChange), fluxMagnitude, 1.0});
     const double storageRoundingBound =
         64.0 * std::numeric_limits<double>::epsilon() * world::combined(energyMagnitudeSum);
@@ -100,9 +120,10 @@ std::expected<void, std::string> PlanetBindings::validatePlanetStep(const world:
         simulation::thermalEvolution::defaultEnergyBalanceRelativeTolerance * energyScale + storageRoundingBound;
     const double discrepancy = std::abs(actualNetChange - expectedNetChange);
     if (!std::isfinite(discrepancy) || discrepancy > tolerance ||
-        std::abs(thermalLedger->balanceResidualJoules) > tolerance) {
+        std::abs(thermalLedger->balanceResidualJoules) > tolerance ||
+        std::abs(radialLedger->balanceResidualJoules) > tolerance) {
         return std::unexpected(
-            std::format("Planet thermal step failed energy balance check (residual {:.3e} J > tolerance {:.3e} J)",
+            std::format("Planet step failed coupled energy balance check (residual {:.3e} J > tolerance {:.3e} J)",
                         discrepancy, tolerance));
     }
     return {};
@@ -116,14 +137,16 @@ std::expected<world::MatterView, std::string> PlanetBindings::preparePublication
     if (!base || !base->fields || !candidate || !candidate->fields) {
         return std::unexpected("Planet publication requires valid material endpoints");
     }
-    if (candidate->fields != base->fields && candidate->fields->revision == base->fields->revision + 1U) {
+    const bool geometryChanged = candidate->fields->coreInnerRadiusMeters != base->fields->coreInnerRadiusMeters ||
+                                 candidate->fields->surfaceRadiusMeters != base->fields->surfaceRadiusMeters;
+    if (!geometryChanged && candidate->fields != base->fields &&
+        candidate->fields->revision == base->fields->revision + 1U) {
         return candidate;
     }
-    auto fields = std::make_shared<world::MaterialFields>(*candidate->fields);
-    fields->revision = base->fields->revision + 1U;
-    counts.copiedFieldBytes += world::cellCount(*fields) * sizeof(double) * 6U;
-    return std::make_shared<const world::MatterSnapshot>(
-        world::MatterSnapshot{std::move(fields), candidate->grid, candidate->surfaceBvh, candidate->reference});
+    world::MaterialFields fields = *candidate->fields;
+    fields.revision = base->fields->revision + 1U;
+    counts.copiedFieldBytes += world::cellCount(fields) * sizeof(double) * 6U;
+    return world::makeMatterView(std::move(fields));
 }
 
 } // namespace derivean::engine::planetRun
