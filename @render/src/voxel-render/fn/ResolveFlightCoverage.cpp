@@ -5,27 +5,54 @@
 #include <array>
 
 namespace derivean::render {
-bool resolveFlightCoverage(device::GraphicsDevice& graphics, SDL_GPUCommandBuffer* commands, SDL_GPUTexture* image,
-                           const FlightCoverageAtlas& atlas) {
+namespace {
+SDL_GPURenderPass* beginOverlay(device::GraphicsDevice& graphics, SDL_GPUCommandBuffer* commands, SDL_GPUTexture* image,
+                                const device::ShaderLoadSpecification& fragment) {
     auto* pipeline =
-        graphics.acquireCachedGraphicsPipeline("flight/resolve", graphics.swapchainFormat(), [&](SDL_GPUDevice*) {
+        graphics.acquireCachedGraphicsPipeline(fragment.resourcePath, graphics.swapchainFormat(), [&](SDL_GPUDevice*) {
             return createOpaquePipeline(
                 graphics, {"shader/voxel-render/ResolveFlightCoverage.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0, 0},
-                {"shader/voxel-render/ResolveFlightCoverage.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 0, 1}, {},
-                DepthOrder::nearAtOne, OpaqueOutput::colorOnly);
+                fragment, {}, DepthOrder::nearAtOne, OpaqueOutput::colorOnly);
         });
     if (!pipeline) {
-        return false;
+        return nullptr;
     }
     SDL_GPUColorTargetInfo target{};
     target.texture = image;
     target.load_op = SDL_GPU_LOADOP_LOAD;
     target.store_op = SDL_GPU_STOREOP_STORE;
     auto* pass = SDL_BeginGPURenderPass(commands, &target, 1, nullptr);
+    if (pass) {
+        SDL_BindGPUGraphicsPipeline(pass, pipeline);
+    }
+    return pass;
+}
+} // namespace
+
+bool resolveFlightVoxels(device::GraphicsDevice& graphics, SDL_GPUCommandBuffer* commands, SDL_GPUTexture* image,
+                         SDL_Rect viewport, SDL_GPUTextureSamplerBinding color,
+                         const std::array<float, 4>& inverseSize) {
+    auto* pass = beginOverlay(graphics, commands, image,
+                              {"shader/voxel-render/FlightResolve.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 0, 1});
     if (!pass) {
         return false;
     }
-    SDL_BindGPUGraphicsPipeline(pass, pipeline);
+    setOpaqueViewport(pass, viewport);
+    SDL_BindGPUFragmentSamplers(pass, 0, &color, 1);
+    SDL_PushGPUFragmentUniformData(commands, 0, inverseSize.data(), sizeof(inverseSize));
+    SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+    SDL_EndGPURenderPass(pass);
+    return true;
+}
+
+bool resolveFlightCoverage(device::GraphicsDevice& graphics, SDL_GPUCommandBuffer* commands, SDL_GPUTexture* image,
+                           const FlightCoverageAtlas& atlas) {
+    auto* pass =
+        beginOverlay(graphics, commands, image,
+                     {"shader/voxel-render/ResolveFlightCoverage.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 0, 1});
+    if (!pass) {
+        return false;
+    }
     const SDL_GPUTextureSamplerBinding bindings[]{{atlas.samples.get(), atlas.sampler.get()},
                                                   {atlas.background.get(), atlas.sampler.get()}};
     SDL_BindGPUFragmentSamplers(pass, 0, bindings, 2);

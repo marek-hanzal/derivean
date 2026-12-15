@@ -1,8 +1,8 @@
 #include "voxel-render/service/FlightResources.hpp"
 #include "device/fn/UploadDeviceResources.hpp"
 #include "device/service/GraphicsDevice.hpp"
+#include "flight-coverage/schema/FlightCoverageBudget.hpp"
 #include "voxel-render/constant/FlightBudget.hpp"
-#include "voxel-render/fn/FlightCoverageAtlas.hpp"
 #include "voxel-render/fn/VoxelFaceStorage.hpp"
 #include "voxel-render/schema/FlightTerrain.hpp"
 #include "voxel-render/service/VoxelBuffers.hpp"
@@ -10,15 +10,15 @@
 
 namespace derivean::render {
 namespace {
-std::shared_ptr<SDL_GPUTexture> allocateAttachment(SDL_GPUDevice* device, unsigned width, unsigned height, bool sampled,
-                                                   bool owner, decltype(&SDL_CreateGPUTexture) createTexture) {
+std::shared_ptr<SDL_GPUTexture> allocateAttachment(SDL_GPUDevice* device, unsigned width, unsigned height,
+                                                   SDL_GPUTextureFormat format,
+                                                   decltype(&SDL_CreateGPUTexture) createTexture,
+                                                   SDL_GPUTextureUsageFlags usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET |
+                                                                                    SDL_GPU_TEXTUREUSAGE_SAMPLER) {
     SDL_GPUTextureCreateInfo description{};
     description.type = SDL_GPU_TEXTURETYPE_2D;
-    description.format = owner ? SDL_GPU_TEXTUREFORMAT_R32_FLOAT : SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
-    description.usage = owner ? SDL_GPU_TEXTUREUSAGE_COLOR_TARGET : SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
-    if (sampled) {
-        description.usage |= SDL_GPU_TEXTUREUSAGE_SAMPLER;
-    }
+    description.format = format;
+    description.usage = format == SDL_GPU_TEXTUREFORMAT_D32_FLOAT ? SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET : usage;
     description.width = width;
     description.height = height;
     description.layer_count_or_depth = 1;
@@ -31,12 +31,10 @@ std::shared_ptr<SDL_GPUTexture> allocateAttachment(SDL_GPUDevice* device, unsign
             }};
 }
 
-std::shared_ptr<SDL_GPUSampler> makeSampler(SDL_GPUDevice* device, SDL_GPUCompareOp operation) {
+std::shared_ptr<SDL_GPUSampler> makeSampler(SDL_GPUDevice* device) {
     SDL_GPUSamplerCreateInfo sampler{};
-    sampler.enable_compare = operation != SDL_GPU_COMPAREOP_INVALID;
-    sampler.compare_op = operation;
     sampler.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
-    sampler.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    sampler.address_mode_v = sampler.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
     return {SDL_CreateGPUSampler(device, &sampler), [device](SDL_GPUSampler* handle) {
                 if (handle) {
                     SDL_ReleaseGPUSampler(device, handle);
@@ -61,10 +59,9 @@ void FlightResources::clear() noexcept {
     nativeBuffers.clear();
     previousView.reset();
     depth.reset();
-    boundary.reset();
+    color.reset();
     interfaceTexture.reset();
     nearest.reset();
-    strictComparison.reset();
     depthWidth = depthHeight = 0;
     lastTransfer = {};
     atlas.reset();
@@ -74,28 +71,37 @@ bool FlightResources::allocate(SDL_GPUDevice* device, const ClippedRegions& clip
                                decltype(&SDL_CreateGPUTexture) createTexture) {
     const bool native = !nativeBuffers.empty();
     if (native && !depth) {
-        depth = allocateAttachment(device, depthWidth, depthHeight, false, false, createTexture);
-        if (!depth) {
-            return false;
-        }
-        boundary = allocateAttachment(device, depthWidth, depthHeight, true, false, createTexture);
-        if (!boundary) {
-            return false;
-        }
-        interfaceTexture = allocateAttachment(device, depthWidth, depthHeight, true, true, createTexture);
-        if (!interfaceTexture) {
+        const auto target = [&](SDL_GPUTextureFormat storage) {
+            return allocateAttachment(device, depthWidth, depthHeight, storage, createTexture);
+        };
+        depth = target(SDL_GPU_TEXTUREFORMAT_D32_FLOAT);
+        color = target(SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM);
+        interfaceTexture = target(SDL_GPU_TEXTUREFORMAT_R32_FLOAT);
+        if (!depth || !color || !interfaceTexture) {
             return false;
         }
     }
-    if (native && (!strictComparison || !nearest)) {
-        nearest = makeSampler(device, SDL_GPU_COMPAREOP_INVALID);
-        strictComparison = makeSampler(device, SDL_GPU_COMPAREOP_GREATER);
-        if (!strictComparison || !nearest) {
+    if ((native || !atlas->plan.rectangles.empty()) && !nearest) {
+        nearest = atlas->sampler ? atlas->sampler : makeSampler(device);
+        if (!nearest) {
             return false;
         }
     }
-    if (!allocateFlightCoverageAtlas(*atlas, device, format)) {
-        return false;
+    if (!atlas->plan.rectangles.empty() && !atlas->samples) {
+        constexpr FlightCoverageBudget budget{};
+        constexpr auto width = budget.atlasWidthPixels;
+        constexpr auto height = budget.atlasHeightPixels;
+        constexpr auto scale = FlightCoverageBudget::samplesPerAxis;
+        atlas->samples =
+            allocateAttachment(device, width, height, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, createTexture);
+        atlas->depth = allocateAttachment(device, width, height, SDL_GPU_TEXTUREFORMAT_D32_FLOAT, createTexture);
+        atlas->background = allocateAttachment(device, width / scale, height / scale, format, createTexture,
+                                               SDL_GPU_TEXTUREUSAGE_SAMPLER);
+        atlas->sampler = nearest;
+        atlas->format = format;
+        if (!atlas->samples || !atlas->depth || !atlas->background) {
+            return false;
+        }
     }
     for (auto& [appearance, buffer] : nativeBuffers) {
         if (!buffer) {

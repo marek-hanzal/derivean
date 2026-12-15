@@ -48,12 +48,11 @@ bool FlightResources::select(const FlightResources& previous, const FlightTerrai
         transfer.residentBytes += bytes;
         depthWidth = width;
         depthHeight = height;
-        strictComparison = previous.strictComparison;
         nearest = previous.nearest;
         if (previous.depth && previous.depthWidth == width && previous.depthHeight == height) {
             depth = previous.depth;
             interfaceTexture = previous.interfaceTexture;
-            boundary = previous.boundary;
+            color = previous.color;
             transfer.retainedBytes += bytes;
         }
     }

@@ -9,24 +9,6 @@ constexpr FlightCoverageBudget budget{};
 constexpr auto scale = FlightCoverageBudget::samplesPerAxis;
 constexpr auto samples = budget.atlasWidthPixels * budget.atlasHeightPixels;
 constexpr auto bytes = samples * (8U + 4U) + samples / (scale * scale) * 4U;
-
-std::shared_ptr<SDL_GPUTexture> attachment(SDL_GPUDevice* device, SDL_GPUTextureFormat format,
-                                           SDL_GPUTextureUsageFlags usage, unsigned divisor = 1) {
-    SDL_GPUTextureCreateInfo description{};
-    description.type = SDL_GPU_TEXTURETYPE_2D;
-    description.format = format;
-    description.usage = usage;
-    description.width = budget.atlasWidthPixels / divisor;
-    description.height = budget.atlasHeightPixels / divisor;
-    description.layer_count_or_depth = 1;
-    description.num_levels = 1;
-    description.sample_count = SDL_GPU_SAMPLECOUNT_1;
-    return {SDL_CreateGPUTexture(device, &description), [device](SDL_GPUTexture* texture) {
-                if (texture) {
-                    SDL_ReleaseGPUTexture(device, texture);
-                }
-            }};
-}
 } // namespace
 
 bool selectFlightCoverageAtlas(FlightCoverageAtlas& atlas, const FlightCoverageAtlas* previous,
@@ -58,25 +40,6 @@ bool selectFlightCoverageAtlas(FlightCoverageAtlas& atlas, const FlightCoverageA
     }
     atlas.plan = std::move(*plan);
     return true;
-}
-
-bool allocateFlightCoverageAtlas(FlightCoverageAtlas& atlas, SDL_GPUDevice* device, SDL_GPUTextureFormat format) {
-    if (atlas.plan.rectangles.empty() || atlas.samples) {
-        return true;
-    }
-    atlas.samples = attachment(device, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT,
-                               SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER);
-    atlas.depth = attachment(device, SDL_GPU_TEXTUREFORMAT_D32_FLOAT, SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET);
-    atlas.background = attachment(device, format, SDL_GPU_TEXTUREUSAGE_SAMPLER, scale);
-    SDL_GPUSamplerCreateInfo sample{};
-    sample.address_mode_u = sample.address_mode_v = sample.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
-    atlas.sampler = {SDL_CreateGPUSampler(device, &sample), [device](SDL_GPUSampler* sampler) {
-                         if (sampler) {
-                             SDL_ReleaseGPUSampler(device, sampler);
-                         }
-                     }};
-    atlas.format = format;
-    return atlas.samples && atlas.depth && atlas.background && atlas.sampler;
 }
 
 bool captureFlightBackground(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* image, const FlightCoverageAtlas& atlas) {

@@ -29,16 +29,11 @@ SDL_GPUGraphicsPipeline* createVoxelPipeline(const device::GraphicsDevice& graph
         {"shader/voxel-render/VoxelTerrain.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 0, 1}, faces);
 }
 
-SDL_GPUGraphicsPipeline* createFlightVoxelPipeline(const device::GraphicsDevice& graphics, FlightVoxelPass stage,
-                                                   bool packed) {
-    constexpr device::ShaderLoadSpecification boundary{"shader/voxel-render/FlightVoxelBoundary.frag",
-                                                       SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 0, 2};
-    constexpr device::ShaderLoadSpecification composite{"shader/voxel-render/CompositeFlightVoxel.frag",
-                                                        SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 0, 2};
-    // Both representations and passes use the two-sided boundary traversed by picking.
-    const bool depthOnly = stage == FlightVoxelPass::boundary;
-    return createOpaquePipeline(graphics, packed ? pageVertex : flightVertex, depthOnly ? boundary : composite,
-                                packed ? pageFaces : faces, DepthOrder::nearAtOne,
-                                depthOnly ? OpaqueOutput::depthOnly : OpaqueOutput::colorAndDepth);
+SDL_GPUGraphicsPipeline* createFlightVoxelPipeline(const device::GraphicsDevice& graphics, bool packed) {
+    // The nearest opposite physical crossing is already in D32. A tie leaves it intact.
+    return createOpaquePipeline(
+        graphics, packed ? pageVertex : flightVertex,
+        {"shader/voxel-render/CompositeFlightVoxel.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 0, 2},
+        packed ? pageFaces : faces, DepthOrder::strictNearAtOne, OpaqueOutput::nativeColor);
 }
 } // namespace derivean::render

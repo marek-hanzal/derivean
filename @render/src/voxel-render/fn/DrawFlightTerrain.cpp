@@ -7,13 +7,13 @@
 #include "voxel-render/fn/FlightPass.hpp"
 #include "voxel-render/fn/MakeVoxelLighting.hpp"
 #include "voxel-render/fn/ResolveFlightCoverage.hpp"
-#include "voxel-render/fn/VoxelPipeline.hpp"
 #include "voxel-render/schema/FlightTerrain.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
 
 namespace derivean::render {
 namespace {
-SDL_GPUGraphicsPipeline* createPipeline(const device::GraphicsDevice& graphics, OpaqueOutput output) {
+SDL_GPUGraphicsPipeline* createPipeline(const device::GraphicsDevice& graphics,
+                                        const device::ShaderLoadSpecification& fragment, OpaqueOutput output) {
     const SDL_GPUVertexBufferDescription layout{0, sizeof(FlightTriangle), SDL_GPU_VERTEXINPUTRATE_INSTANCE, 0};
     constexpr unsigned cornerBytes = sizeof(std::array<float, 3>);
     const SDL_GPUVertexAttribute attributes[]{
@@ -25,18 +25,9 @@ SDL_GPUGraphicsPipeline* createPipeline(const device::GraphicsDevice& graphics, 
         {5, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4,
          offsetof(FlightTriangle, material) + offsetof(VoxelMaterialTexture, emissionAndGloss)},
         {6, 0, SDL_GPU_VERTEXELEMENTFORMAT_UINT, offsetof(FlightTriangle, sourcePair)}};
-    if (output == OpaqueOutput::depthOnly) {
-        return createOpaquePipeline(graphics,
-                                    {"shader/voxel-render/FlightSurface.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0, 1},
-                                    {"shader/voxel-render/FlightBoundary.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 0, 1},
-                                    {&layout, 1, attributes, 7}, DepthOrder::nearAtOne, output);
-    }
-    const auto* fragment = output == OpaqueOutput::colorWithOwner   ? "shader/voxel-render/FlightInterface.frag"
-                           : output == OpaqueOutput::linearCoverage ? "shader/voxel-render/FlightCoverage.frag"
-                                                                    : "shader/voxel-render/FlightSurface.frag";
-    return createOpaquePipeline(
-        graphics, {"shader/voxel-render/FlightSurface.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0, 1},
-        {fragment, SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0, 1}, {&layout, 1, attributes, 7}, DepthOrder::nearAtOne, output);
+    return createOpaquePipeline(graphics,
+                                {"shader/voxel-render/FlightSurface.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0, 1},
+                                fragment, {&layout, 1, attributes, 7}, DepthOrder::nearAtOne, output);
 }
 
 bool drawRegion(SDL_GPUCommandBuffer* commands, SDL_GPURenderPass* pass, const engine::camera::FlightView& view,
@@ -93,7 +84,9 @@ bool drawCoverage(device::GraphicsDevice& graphics, SDL_GPUCommandBuffer* comman
     }
     auto* pipeline = graphics.acquireCachedGraphicsPipeline(
         "flight/coverage", SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, [&](SDL_GPUDevice*) {
-            return createPipeline(graphics, OpaqueOutput::linearCoverage);
+            return createPipeline(graphics,
+                                  {"shader/voxel-render/FlightCoverage.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0, 1},
+                                  OpaqueOutput::linearCoverage);
         });
     if (!pipeline) {
         return false;
@@ -165,12 +158,19 @@ bool recordFlightDraw(device::GraphicsDevice& graphics, SDL_GPUCommandBuffer* co
         !captureFlightBackground(commands, image, resources.flight().coverage())) {
         return false;
     }
-    const auto first = resources.flight().firstInterface();
-    auto* pipeline = graphics.acquireCachedGraphicsPipeline(
-        first.texture ? "flight/interface" : "flight/exterior", graphics.swapchainFormat(), [&](SDL_GPUDevice*) {
-            return createPipeline(graphics, first.texture ? OpaqueOutput::colorWithOwner : OpaqueOutput::colorAndDepth);
-        });
-    if (!pipeline) {
+    const auto& flight = resources.flight();
+    const auto first = flight.firstInterface();
+    const auto pipeline = [&](const device::ShaderLoadSpecification& shader, OpaqueOutput output) {
+        return graphics.acquireCachedGraphicsPipeline(shader.resourcePath, graphics.swapchainFormat(),
+                                                      [&](SDL_GPUDevice*) {
+                                                          return createPipeline(graphics, shader, output);
+                                                      });
+    };
+    auto* exterior =
+        pipeline({first.texture ? "shader/voxel-render/FlightInterface.frag" : "shader/voxel-render/FlightSurface.frag",
+                  SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0, 1},
+                 first.texture ? OpaqueOutput::colorWithOwner : OpaqueOutput::colorAndDepth);
+    if (!exterior) {
         return false;
     }
     auto* pass = beginOpaquePass(commands, image, depthTarget, DepthOrder::nearAtOne, first.texture);
@@ -178,49 +178,39 @@ bool recordFlightDraw(device::GraphicsDevice& graphics, SDL_GPUCommandBuffer* co
         return false;
     }
     setOpaqueViewport(pass, *viewport);
-    SDL_BindGPUGraphicsPipeline(pass, pipeline);
+    SDL_BindGPUGraphicsPipeline(pass, exterior);
     SDL_PushGPUFragmentUniformData(commands, 0, &*light, sizeof(*light));
-    if (!drawRegions(commands, pass, view, terrain, resources.flight())) {
-        SDL_EndGPURenderPass(pass);
+    const bool shaded = drawRegions(commands, pass, view, terrain, flight);
+    SDL_EndGPURenderPass(pass);
+    if (!shaded || !drawCoverage(graphics, commands, image, terrain, *light)) {
         return false;
     }
-    SDL_EndGPURenderPass(pass);
-    if (auto* boundary = resources.flight().nextBoundary()) {
-        auto* peel =
-            graphics.acquireCachedGraphicsPipeline("flight/boundary", graphics.swapchainFormat(), [&](SDL_GPUDevice*) {
-                return createPipeline(graphics, OpaqueOutput::depthOnly);
-            });
-        if (!peel) {
-            return false;
-        }
-        auto* depthPass = beginOpaquePass(commands, nullptr, boundary, DepthOrder::nearAtOne);
-        if (!depthPass) {
-            return false;
-        }
-        setOpaqueViewport(depthPass, *viewport);
-        SDL_BindGPUGraphicsPipeline(depthPass, peel);
-        SDL_BindGPUFragmentSamplers(depthPass, 0, &first, 1);
-        const std::array dimensions{1.f / widthPixels, 1.f / heightPixels, 0.f, 0.f};
-        SDL_PushGPUFragmentUniformData(commands, 0, dimensions.data(), sizeof(dimensions));
-        const bool recorded = drawRegions(commands, depthPass, view, terrain, resources.flight()) &&
-                              recordFlightVoxels(graphics, commands, depthPass, FlightVoxelPass::boundary, widthPixels,
-                                                 heightPixels, view, terrain, lighting);
-        SDL_EndGPURenderPass(depthPass);
-        if (!recorded) {
-            return false;
-        }
-        auto* nativePass = beginOpaquePass(commands, image, resources.flight().nativeDepth(), DepthOrder::nearAtOne);
-        if (!nativePass) {
-            return false;
-        }
-        setOpaqueViewport(nativePass, *viewport);
-        const bool composited = recordFlightVoxels(graphics, commands, nativePass, FlightVoxelPass::composite,
-                                                   widthPixels, heightPixels, view, terrain, lighting);
-        SDL_EndGPURenderPass(nativePass);
-        if (!composited) {
-            return false;
-        }
+    if (!first.texture) {
+        return true;
     }
-    return drawCoverage(graphics, commands, image, terrain, *light);
+
+    // One depth competition. Start at the second physical crossing, then let
+    // the nearest wall of the first layer decide whether native color wins.
+    auto* boundary = pipeline({"shader/voxel-render/FlightBoundary.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 0, 1},
+                              OpaqueOutput::nativeColor);
+    if (!boundary) {
+        return false;
+    }
+    pass = beginOpaquePass(commands, flight.nativeColor(), flight.nativeDepth(), DepthOrder::nearAtOne, nullptr,
+                           SDL_GPU_LOADOP_CLEAR);
+    if (!pass) {
+        return false;
+    }
+    const std::array dimensions{1.f / widthPixels, 1.f / heightPixels, 0.f, 0.f};
+    setOpaqueViewport(pass, *viewport);
+    SDL_BindGPUGraphicsPipeline(pass, boundary);
+    SDL_BindGPUFragmentSamplers(pass, 0, &first, 1);
+    SDL_PushGPUFragmentUniformData(commands, 0, dimensions.data(), sizeof(dimensions));
+    const bool combined =
+        drawRegions(commands, pass, view, terrain, flight) &&
+        recordFlightVoxels(graphics, commands, pass, widthPixels, heightPixels, view, terrain, lighting);
+    SDL_EndGPURenderPass(pass);
+    return combined &&
+           resolveFlightVoxels(graphics, commands, image, *viewport, {flight.nativeColor(), first.sampler}, dimensions);
 }
 } // namespace derivean::render

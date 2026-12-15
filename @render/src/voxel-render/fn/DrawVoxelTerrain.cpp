@@ -159,24 +159,14 @@ bool drawFlightVoxels(device::GraphicsDevice& graphics, SDL_GPUCommandBuffer* co
 }
 
 bool recordFlightVoxels(device::GraphicsDevice& graphics, SDL_GPUCommandBuffer* commands, SDL_GPURenderPass* pass,
-                        FlightVoxelPass stage, unsigned widthPixels, unsigned heightPixels,
-                        const engine::camera::FlightView& view, const FlightTerrain& terrain,
-                        const VoxelLighting& lighting) {
+                        unsigned widthPixels, unsigned heightPixels, const engine::camera::FlightView& view,
+                        const FlightTerrain& terrain, const VoxelLighting& lighting) {
     auto& resources = graphics.voxelTerrainResources().flight();
-    const bool boundary = stage == FlightVoxelPass::boundary;
-    const auto acquire = [&](bool packed) {
-        const auto* name = packed ? (boundary ? "voxel/page-boundary" : "voxel/page")
-                                  : (boundary ? "voxel/boundary" : "voxel/composite");
-        return graphics.acquireCachedGraphicsPipeline(name, graphics.swapchainFormat(), [&](SDL_GPUDevice*) {
-            return createFlightVoxelPipeline(graphics, stage, packed);
-        });
-    };
     SDL_GPUGraphicsPipeline* full = nullptr;
     SDL_GPUGraphicsPipeline* compact = nullptr;
     SDL_GPUGraphicsPipeline* active = nullptr;
     const std::array inverseTargetSize{1.f / widthPixels, 1.f / heightPixels, 0.f, 0.f};
-    const SDL_GPUTextureSamplerBinding limit{resources.nextBoundary(), resources.strictComparisonSampler()};
-    const std::array comparisons{resources.firstInterface(), limit};
+    const auto first = resources.firstInterface();
     SDL_PushGPUFragmentUniformData(commands, 1, inverseTargetSize.data(), sizeof(inverseTargetSize));
     const auto record = [&](const std::shared_ptr<const VoxelTerrain>& geometry) {
         if (!geometry || !faceCount(*geometry)) {
@@ -185,14 +175,17 @@ bool recordFlightVoxels(device::GraphicsDevice& graphics, SDL_GPUCommandBuffer* 
         const bool packed = !geometry->pageFaces.empty();
         auto*& pipeline = packed ? compact : full;
         if (!pipeline) {
-            pipeline = acquire(packed);
+            pipeline = graphics.acquireCachedGraphicsPipeline(packed ? "voxel/page" : "voxel/composite",
+                                                              graphics.swapchainFormat(), [&](SDL_GPUDevice*) {
+                                                                  return createFlightVoxelPipeline(graphics, packed);
+                                                              });
             if (!pipeline) {
                 return false;
             }
         }
         if (active != pipeline) {
             SDL_BindGPUGraphicsPipeline(pass, pipeline);
-            SDL_BindGPUFragmentSamplers(pass, 1, comparisons.data(), boundary ? 1 : 2);
+            SDL_BindGPUFragmentSamplers(pass, 1, &first, 1);
             active = pipeline;
         }
         const auto local = voxelCamera(view, geometry->origin);

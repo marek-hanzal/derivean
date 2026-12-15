@@ -52,9 +52,9 @@ std::vector<std::uint32_t> downloadTargets(GraphicsDevice& graphics, std::span<S
 }
 
 unsigned readDepth(GraphicsDevice& graphics, const FlightView& view, unsigned column, unsigned row) {
-    // Copy complete D32 subresources with the same aligned pitch as the desktop readback.
+    // Copy complete 32-bit subresources with the same aligned pitch as the desktop readback.
     const auto& flight = graphics.voxelTerrainResources().flight();
-    const std::array targets{graphics.depthTexture(), flight.nextBoundary(), flight.nativeDepth(),
+    const std::array targets{graphics.depthTexture(), flight.nativeDepth(), flight.nativeColor(),
                              flight.firstInterface().texture};
     const auto width = graphics.depthWidthPixels();
     const auto height = graphics.depthHeightPixels();
@@ -64,12 +64,11 @@ unsigned readDepth(GraphicsDevice& graphics, const FlightView& view, unsigned co
     require(column < view.viewport.widthPixels && row < view.viewport.heightPixels, "depth sample outside viewport");
     const auto offset = (row + view.viewport.topPixels) * stride + column + view.viewport.leftPixels;
     const auto first = std::bit_cast<float>(values[offset]);
-    const auto limit = std::bit_cast<float>(values[plane + offset]);
-    const auto native = std::bit_cast<float>(values[2 * plane + offset]);
+    const auto nearest = std::bit_cast<float>(values[plane + offset]);
+    const unsigned alpha = values[2 * plane + offset] >> 24U;
     const auto sources = values[3 * plane + offset];
-    std::printf("[flight-terrain] D32 %u,%u | first %.10g %08x limit %.10g %08x native %.10g %08x R32 %08x\n", column,
-                row, first, std::bit_cast<unsigned>(first), limit, std::bit_cast<unsigned>(limit), native,
-                std::bit_cast<unsigned>(native), sources);
+    std::printf("[flight-terrain] D32 %u,%u | first %.10g %08x nearest %.10g %08x native alpha %u R32 %08x\n", column,
+                row, first, std::bit_cast<unsigned>(first), nearest, std::bit_cast<unsigned>(nearest), alpha, sources);
     return sources;
 }
 
@@ -144,14 +143,19 @@ std::vector<float> nativeDepths(GraphicsDevice& graphics, const FlightView& view
     const auto targetHeight = graphics.depthHeightPixels();
     require(left + width <= targetWidth && top + height <= targetHeight, "depth viewport outside target");
     const unsigned stride = ((targetWidth + 63) / 64) * 64;
-    const auto values = downloadTargets(graphics, std::array{graphics.voxelTerrainResources().flight().nativeDepth()},
-                                        targetWidth, targetHeight, 1);
+    const auto& flight = graphics.voxelTerrainResources().flight();
+    const auto values =
+        downloadTargets(graphics, std::array{flight.nativeDepth(), flight.nativeColor()}, targetWidth, targetHeight, 1);
+    // D32 can also contain the second physical crossing or a blocking voxel exit.
+    const auto plane = values.size() / 2;
     std::vector<float> depths(width * height);
     for (unsigned row = 0; row < height; ++row) {
-        const auto line = std::span(values).subspan((row + top) * stride + left, width);
-        std::ranges::transform(line, depths.begin() + row * width, [](auto word) {
-            return std::bit_cast<float>(word);
-        });
+        for (unsigned column = 0; column < width; ++column) {
+            const auto offset = (row + top) * stride + left + column;
+            if (values[plane + offset] >> 24U) {
+                depths[row * width + column] = std::bit_cast<float>(values[offset]);
+            }
+        }
     }
     return depths;
 }

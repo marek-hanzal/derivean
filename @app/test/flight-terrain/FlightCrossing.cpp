@@ -100,15 +100,7 @@ void checkReentry(GraphicsDevice& graphics) {
 } // namespace
 
 void checkCrossings(GraphicsDevice& graphics) {
-    bool passed = true;
-    for (auto check : {checkCorner, checkReentry}) {
-        try {
-            check(graphics);
-        } catch (const std::exception& failure) {
-            std::fprintf(stderr, "[flight-terrain] crossing | %s\n", failure.what());
-            passed = false;
-        }
-    }
-    require(passed, "native crossing order");
+    checkCorner(graphics);
+    checkReentry(graphics);
 }
 } // namespace derivean::application::test::flightTerrain

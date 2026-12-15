@@ -64,7 +64,7 @@ void measure(GraphicsDevice& graphics, TerrainStream& stream, const TerrainStrea
             costs.worstRecording = std::max(costs.worstRecording, recording);
             costs.uploaded += resources.transfer().uploadedBytes;
             const bool native = resources.transfer().uploadedPages || resources.transfer().reusedPages;
-            require(native == (resources.nativeDepth() != nullptr) && native == (resources.nextBoundary() != nullptr) &&
+            require(native == (resources.nativeDepth() != nullptr) && native == (resources.nativeColor() != nullptr) &&
                         native == (resources.firstInterface().texture != nullptr),
                     "both flight depth attachments must follow native payload lifetime");
             if (native) {
@@ -142,7 +142,7 @@ void route(GraphicsDevice& graphics, const TerrainStream::Snapshot& snapshot, co
     visit(16'000'000, -std::numbers::pi / 2, 0, 1);
     const auto& resources = graphics.voxelTerrainResources().flight();
     const auto& released = resources.transfer();
-    require(!released.reusedPages && !resources.nativeDepth() && !resources.nextBoundary() &&
+    require(!released.reusedPages && !resources.nativeDepth() && !resources.nativeColor() &&
                 !resources.firstInterface().texture,
             "orbit retained native device storage");
 }

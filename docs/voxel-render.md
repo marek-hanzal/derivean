@@ -182,8 +182,9 @@ bindings and optical inputs. Clipped buffers also depend on eye, basis,
 frustum and viewport. A change to light alone only affects uniforms.
 The resident payload limit is 256 MiB and the exterior has at most 16384
 region buffers. The native payload and all three optional attachments
-count against this limit. The native depth limit and native draw each use
-D32. The first crossing also writes its signed source index to R32_FLOAT.
+count against this limit. D32 orders the second physical crossing and
+the native walls. RGBA8 stores the winning wall color and R32_FLOAT
+holds the signed source index of the first physical crossing.
 The three attachments together consume 12 bytes per drawable pixel
 (15,552,000 bytes at 1440 × 900, 89,911,296 bytes at 3456 × 2168).
 Release all three when no native faces remain.
@@ -249,26 +250,23 @@ of a thin sheet or an entry into another volume when the eye starts inside
 matter. A repeated fragment of the first triangle still has the same
 orientation, even if its interpolated depth rounds differently.
 
-In the same depth pass, [FlightVoxelBoundary](../@render/shader/voxel-render/FlightVoxelBoundary.frag.slang)
-also draws the opposite **native** crossings of the first physical
-layer into the same D32 attachment. Both native draws use
-[one membership test](../@render/shader/voxel-render/FlightVoxelInterface.slang)
-for the selected voxel and the visible physical source. An unrelated
-side wall therefore cannot block the next eligible entry. In contrast,
-when the ray starts in a filled voxel and first crosses its exit, a
-later entry on the back of that same volume cannot represent a clipped
-entrance. This applies symmetrically to first physical exits. It costs a
-second traversal of the same native buffers, with no additional geometry
-upload, render target or pass.
+[CompositeFlightVoxel](../@render/shader/voxel-render/CompositeFlightVoxel.frag.slang)
+rasterizes each native wall once in this same pass. With reversed D32,
+strict `GREATER` keeps a tie with the second physical crossing on the
+exterior. Among native fragments at identical D32 the first drawn wins,
+including at a grazing raster edge. With no S01 crossing, the nearest
+native wall wins for either direction of travel.
 
-The larger of the two reversed depths is the strict limit for the
-native pass. A tie keeps the exterior. A missing crossing contributes
-zero. This limit only rejects candidates. The exterior and native
-surfaces each keep their own actual depth in separate D32 attachments.
-Point-sample the first source and the limit at the same physical pixel
-using the fragment's drawable position and reciprocal target dimensions.
-Where there is an S01 hit, the native hit must have the same entry or
-exit sense. A native silhouette can remain visible where S01 misses.
+With an S01 crossing, discard unrelated sources before they can write
+depth. The nearest wall of the first layer writes opaque RGBA8 if its
+entry or exit sense matches. An opposite crossing writes zero alpha
+and its actual depth. This blocks a later reentry through a rear step
+of the same source, even when the ray starts inside a voxel.
+[FlightResolve](../@render/shader/voxel-render/FlightResolve.frag.slang)
+copies only opaque winners over the current exterior after spatial
+sampling. All remaining pixels keep their same-frame color. The depth
+readback uses the same alpha condition.
+
 For each hit, require the selected optical point and the first S01
 point (or its one proven neighbouring point) to belong to the same
 local layer. In a multi-point cell all positive volumes must be connected by

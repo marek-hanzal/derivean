@@ -49,7 +49,7 @@ void checkFlightResize(GraphicsDevice& graphics) {
                     render::fitFlightTerrain(fitted, oversized, width, height) == fitted,
                 "fallback changed the exterior or retained a native pick");
         require(resources.update(graphics.deviceHandle(), *fitted, oversized, width, height) &&
-                    !resources.nativeDepth() && !resources.firstInterface().texture && !resources.nextBoundary(),
+                    !resources.nativeDepth() && !resources.firstInterface().texture && !resources.nativeColor(),
                 "oversized exterior could not be uploaded");
         std::printf("[flight-terrain] drawable %ux%u | native attachments %zu exceed %zu, exterior %zu bytes\n", width,
                     height, width * height * render::flightAttachmentBytesPerPixel, render::flightBudgetBytes,
@@ -82,7 +82,7 @@ void checkFlightResize(GraphicsDevice& graphics) {
     require(!resources.transfer().waitedForRetirement, "turn at constant size drained the queue");
     require(!render::prepareFlightDraw(graphics, 1440, 900, view, *terrain, denyProvenance) &&
                 std::string_view(SDL_GetError()) == "controlled R32 allocation failure" && !graphics.depthTexture() &&
-                !resources.nativeDepth() && !resources.firstInterface().texture && !resources.nextBoundary(),
+                !resources.nativeDepth() && !resources.firstInterface().texture && !resources.nativeColor(),
             "a failed replacement kept a partial depth set");
     SDL_ClearError();
     requireSameImage(original, renderImage(graphics, view, *terrain));
