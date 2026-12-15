@@ -47,6 +47,18 @@ std::pair<double, double> strip(const ProjectedTriangle& triangle, double top, d
     return {left - triangle.paddingPixels, right + triangle.paddingPixels};
 }
 
+void includeFootprint(engine::camera::FlightViewport& footprint, engine::camera::FlightViewport crop) {
+    if (!footprint.widthPixels) {
+        footprint = crop;
+        return;
+    }
+    const auto left = std::min(footprint.leftPixels, crop.leftPixels);
+    const auto top = std::min(footprint.topPixels, crop.topPixels);
+    const auto right = std::max(footprint.leftPixels + footprint.widthPixels, crop.leftPixels + crop.widthPixels);
+    const auto bottom = std::max(footprint.topPixels + footprint.heightPixels, crop.topPixels + crop.heightPixels);
+    footprint = {left, top, right - left, bottom - top};
+}
+
 template <typename Range, typename Visitor>
 void visit(CoverageGrid& grid, double top, double bottom, Range range, bool insert, Visitor visitor) {
     const auto viewport = grid.plan.view.viewport;
@@ -83,9 +95,13 @@ void visit(CoverageGrid& grid, double top, double bottom, Range range, bool inse
                 if (firstColumn >= lastColumn || firstRow >= lastLine) {
                     continue;
                 }
-                auto& tile = grid.tiles[index];
-                includeFootprint(tile.current, {firstColumn, firstRow, lastColumn - firstColumn, lastLine - firstRow});
-                visitor(tile);
+                auto tile = grid.tiles.lower_bound(index);
+                if (tile == grid.tiles.end() || tile->first != index) {
+                    tile = grid.tiles.emplace_hint(tile, index, CoverageTile{});
+                }
+                includeFootprint(tile->second.footprint,
+                                 {firstColumn, firstRow, lastColumn - firstColumn, lastLine - firstRow});
+                visitor(tile->second);
             }
         } else {
             for (auto tile = grid.tiles.lower_bound(first);
@@ -109,18 +125,6 @@ void visitTriangle(CoverageGrid& grid, const ProjectedTriangle& triangle, bool i
 }
 
 } // namespace
-
-void includeFootprint(engine::camera::FlightViewport& footprint, engine::camera::FlightViewport crop) {
-    if (!footprint.widthPixels) {
-        footprint = crop;
-        return;
-    }
-    const auto left = std::min(footprint.leftPixels, crop.leftPixels);
-    const auto top = std::min(footprint.topPixels, crop.topPixels);
-    const auto right = std::max(footprint.leftPixels + footprint.widthPixels, crop.leftPixels + crop.widthPixels);
-    const auto bottom = std::max(footprint.topPixels + footprint.heightPixels, crop.topPixels + crop.heightPixels);
-    footprint = {left, top, right - left, bottom - top};
-}
 
 void selectTiles(CoverageGrid& grid, std::span<const ProjectedTriangle> triangles) {
     for (const auto& triangle : triangles) {

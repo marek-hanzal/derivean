@@ -1,3 +1,4 @@
+// 291 lines keep the S01 sampling and display comparisons for the same subpixel controls together.
 #include "flight-terrain/FlightSubpixel.hpp"
 #include "surface-height/fn/SurfaceHeight.hpp"
 #include <algorithm>
@@ -71,6 +72,40 @@ Signal measure(const Strip& values) {
     return signal;
 }
 
+// Both poses lie in tile 304. Only the gap between their crops intersects the native page.
+template <typename Observe> void checkSeparatedCrops(const Observe& observe) {
+    namespace detail = engine::terrainDetail;
+    render::FlightCoveragePlan previous{};
+    for (unsigned revision : {1U, 2U}) {
+        ControlPoints points, cube;
+        addBox(points, {1.5, 16, 1.5}, {6.5, 32, 6.5});
+        engine::test::voxelControl::assignIron(points, 1800);
+        const double shift = (revision - 1) * 80.;
+        addBox(cube, {21.6 + shift, 2048, 105.6 - shift}, {26.4 + shift, 2049.2, 110.4 - shift});
+        engine::test::voxelControl::assignIron(cube, 2700);
+        points.append_range(cube);
+        const auto coverage = checked(buildCoverage(controlSource(points, revision)));
+        auto view = side(coverage, {});
+        view.tangentHalfVertical = drawable.heightPixels / 512.;
+        const auto selection = checked(detail::selectDetail(coverage, view));
+        const engine::voxelGrid::VoxelIndex lower{0, 224, 0};
+        require(std::ranges::contains(selection.surfaceTiles, lower), "missing native page between crops");
+        const std::array tiles{
+            std::make_shared<const detail::SurfaceTile>(checked(detail::buildSurfaceTile(coverage, lower)))};
+        const auto terrain =
+            checked(render::prepareFlightTerrain(coverage, selection.visibleRegions, nullptr, nullptr, tiles));
+        require(terrain->pages.size() == 1 && !terrain->pages.front().appearance->pageFaces.empty(),
+                "empty wall between crops");
+        previous = checked(render::planFlightCoverage(view, *terrain, {}, &previous));
+        require(previous == checked(render::planFlightCoverage(view, *terrain, {}, &previous)),
+                "paused split crops changed");
+        const unsigned offset = (revision - 1) * 10;
+        require(covers(previous, 271 + offset, 165 + offset) && covers(previous, 272 + offset, 165 + offset),
+                "native wall between disjoint crops suppressed the current cube");
+        observe(view, *terrain, fullPixel(coverage.source.material->back()), offset);
+    }
+}
+
 double difference(const Strip& first, const Strip& second) {
     double sum = 0;
     for (std::size_t column = 0; column < first.size(); ++column) {
@@ -100,6 +135,14 @@ void checkSubpixel(GraphicsDevice& graphics) {
                     (initial[1] + initial[2]) / hot, area, expected.area);
         requireNear(area, expected.area, 0.125, "page admission cube coverage");
         require(initial == admitted, "stationary distant light changed on off-axis page admission");
+    });
+    checkSeparatedCrops([&](const FlightView& view, const render::FlightTerrain& terrain, double hot, unsigned offset) {
+        const auto image = renderImage(graphics, view, terrain, emissionOnly);
+        // The 0.6 px face straddles a column boundary and spans two of four sample rows.
+        for (int column : {271, 272}) {
+            const auto color = pixel(image, column + offset, 165 + offset);
+            requireNear(decodedLuminance(color) / hot, 2. / 16, 0.01, "split crop hot area after display quantization");
+        }
     });
     for (double slope : {0., 0.125}) {
         checkNarrowFront(slope, [&](const FlightView& view, const render::FlightTerrain& terrain,
