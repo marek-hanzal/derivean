@@ -12,6 +12,8 @@
 #include <string_view>
 
 namespace derivean::application {
+enum class FlightAim { selection, horizon };
+
 // Window input and local control share the same owner on the desktop thread, even without a graphics device.
 class PlanetControl final {
   public:
@@ -57,7 +59,7 @@ class PlanetControl final {
     [[nodiscard]] Result pick(double horizontal, double vertical);
     [[nodiscard]] Result pickPixel(double horizontal, double vertical);
     [[nodiscard]] Result enterLocalTerrain(std::optional<world::Vector3Double> positionMeters = std::nullopt);
-    [[nodiscard]] Result enterFlight();
+    [[nodiscard]] Result enterFlight(FlightAim aim = FlightAim::selection);
     [[nodiscard]] Result moveFlight(const engine::camera::FlightMotion& motion);
     [[nodiscard]] bool flightActive() const;
     [[nodiscard]] Result requestSurfaceFlight();

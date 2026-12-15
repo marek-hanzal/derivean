@@ -1,4 +1,5 @@
 #include "CheckPresentedFlightPick.hpp"
+#include "FlightMapControls.hpp"
 #include "FlightSelectionControls.hpp"
 #include "camera/fn/FlightProjection.hpp"
 #include "mcp/fn/DescribeLocalTerrain.hpp"
@@ -6,6 +7,8 @@
 #include "terrain-detail/TerrainControls.hpp"
 #include "voxel-stream/schema/Frame.hpp"
 #include "voxel-view/fn/VoxelView.hpp"
+#include "world-vector/fn/Vector3DoubleOperations.hpp"
+#include <cmath>
 #include <cstdio>
 
 namespace derivean::application::test {
@@ -15,6 +18,37 @@ using engine::test::require;
 using engine::test::terrainChecks::addBox;
 using engine::test::terrainChecks::checked;
 using engine::test::terrainChecks::ControlPoints;
+
+void checkFlightAim() {
+    PlanetControl planet;
+    planet.start({}).value();
+    flightMap::awaitStep(planet, 0);
+    flightMap::submit(planet);
+    planet.pick(0.5, 0.5).value();
+    const auto selected = planet.view().selection.value().positionMeters;
+    planet.enterFlight().value();
+    const auto targeted = planet.localTerrain()->flight.value();
+    const auto anchor = world::addVectors(targeted.eyeMeters, world::scaleVector(targeted.forward, 1.5));
+    compare(world::computeVectorLength(world::subtractVectors(anchor, selected)), 0, "selection aim [m]", 1e-7);
+    planet.leaveLocalTerrain();
+
+    planet.enterFlight(FlightAim::horizon).value();
+    const auto player = planet.localTerrain()->flight.value();
+    require(player.eyeMeters == targeted.eyeMeters && player.right == targeted.right &&
+                player.outward == targeted.outward && player.speedMetersPerSecond == targeted.speedMetersPerSecond,
+            "Looking ahead changed the cleared eye, heading or speed");
+    // Rays across the local horizontal must share a row just above the crosshair, including after yaw.
+    for (double turn : {0., 1.25, 2.5}) {
+        planet.moveFlight({.turnRightRadians = turn}).value();
+        const auto view = planet.localTerrain()->flight.value();
+        const double row = (1 - std::tan(0.035) / view.tangentHalfVertical) / 2;
+        require(row > 0 && row < 0.5, "The local horizontal is outside the upper half of the view");
+        for (double column : {0., 0.5, 1.}) {
+            const auto ray = checked(engine::camera::cameraRay(view, column, row));
+            compare(world::computeDotProduct(ray.direction, player.outward), 0, "horizontal ray [cosine]", 2e-15);
+        }
+    }
+}
 
 void checkDistantSelection() {
     ControlPoints points;
@@ -147,6 +181,7 @@ void checkUnambiguousDetail(bool silhouette) {
 int main() {
     using namespace derivean::application::test;
     try {
+        checkFlightAim();
         checkFlightPages();
         checkFlightRevision();
         checkPresentedFlightPick();

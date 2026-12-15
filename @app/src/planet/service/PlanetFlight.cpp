@@ -8,7 +8,7 @@ bool PlanetControl::flightActive() const {
     return flight_.has_value() && localTerrainActive();
 }
 
-PlanetControl::Result PlanetControl::enterFlight() {
+PlanetControl::Result PlanetControl::enterFlight(FlightAim aim) {
     if (flightActive()) {
         return {};
     }
@@ -23,9 +23,13 @@ PlanetControl::Result PlanetControl::enterFlight() {
     if (!site) {
         return std::unexpected(site.error());
     }
-    const auto initial = engine::camera::beginFlight(*site, status.snapshot->reference.centerOfMassMeters);
+    auto initial = engine::camera::beginFlight(*site, status.snapshot->reference.centerOfMassMeters);
     if (!initial) {
         return std::unexpected(initial.error());
+    }
+    if (aim == FlightAim::horizon) {
+        // Keep the V4 player's slight downward gaze without moving the eye toward the surface.
+        initial->pitchRadians = -0.035;
     }
     const auto start = engine::voxelView::moveFlight(*initial, *status.snapshot, {}, nullptr);
     if (!start || start->status != engine::voxelCollision::CollisionStatus::clear) {
