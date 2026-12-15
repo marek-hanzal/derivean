@@ -48,6 +48,7 @@ struct Player {
         desktop.updatePlanet(**prepared);
         require(document.GetContext()->Update(), "layout failed");
         require(planet.publish(*prepared, !desktop.setupVisible()).has_value(), "desktop rejected its prepared frame");
+        desktop.synchronizeFlightInput();
         return *prepared;
     }
 

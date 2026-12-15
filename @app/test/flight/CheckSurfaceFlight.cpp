@@ -57,6 +57,8 @@ void checkSurfaceFlight(const Player& player) {
     const auto initial = flightMap::departure(planet);
     player.refocus();
     checkSight(player, player.update().viewport);
+    require(SDL_GetWindowRelativeMouseMode(SDL_GetWindowFromID(player.window)),
+            "A flight published after setup did not capture before the next input batch");
     player.key(SDLK_I);
     shift(player, true);
     require(player.update().inspectorVisible && !planet.surfaceFlight(), "Shift + inspector escaped into flight");

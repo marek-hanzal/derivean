@@ -36,10 +36,14 @@ void DiagnosticHud::handleKeyboard(const SDL_KeyboardEvent& event) {
             requestQuit();
         }
     } else if (key == SDLK_TAB) {
+        if (event.mod & (SDL_KMOD_GUI | SDL_KMOD_ALT)) {
+            return;
+        }
         if (helpVisible_) {
             element(*document_, "closeHelp").Focus(true);
-        } else if (!inField && !setupVisible_ && planet_ && (planet_->localTerrainActive() || planet_->mapActive()) &&
-                   !(event.mod & (SDL_KMOD_SHIFT | SDL_KMOD_CTRL | SDL_KMOD_GUI | SDL_KMOD_ALT))) {
+        } else if (!inField && !setupVisible_ && planet_ &&
+                   (planet_->flightActive() || planet_->mapActive() ||
+                    (planet_->localTerrainActive() && !(event.mod & (SDL_KMOD_SHIFT | SDL_KMOD_CTRL))))) {
             switchView("toggleMap");
         } else {
             context_->ProcessKeyDown(Rml::Input::KI_TAB, input::modifiers(event.mod));

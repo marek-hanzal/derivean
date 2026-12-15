@@ -151,10 +151,12 @@ void checkFlightMap(const Player& player) {
     require(visible.speedMetersPerSecond == 8 && visible.pitchRadians == -std::numbers::pi / 2,
             "The map check requires a pitched-down flight and a non-default speed");
     require(looking(player), "Flight did not recapture after refocus");
+    player.key(SDLK_TAB, false, SDL_KMOD_ALT);
+    require(planet.flightActive() && looking(player), "Alt+Tab opened the map");
     forward(player, 2'000'000'000);
     relativeLook(player);
     planet.moveFlight({.speedDoublings = -1, .outward = 1, .elapsedSeconds = 2}).value();
-    player.key(SDLK_TAB);
+    player.key(SDLK_TAB, false, SDL_KMOD_RCTRL);
     const auto& map = player.update();
     require(map.mapObserver && !map.localTerrain && !planet.flightActive() &&
                 map.mapObserver->originMeters == visible.eyeMeters && map.mapObserver->direction == visible.forward,
@@ -164,7 +166,7 @@ void checkFlightMap(const Player& player) {
             "The map retained flight input or accepted a hidden camera edit");
     planet.pick(0.52, 0.5).value();
     require(player.update().selection.has_value(), "The map lost its own surface inspection");
-    player.key(SDLK_TAB);
+    player.key(SDLK_TAB, false, SDL_KMOD_LSHIFT);
     SDL_Event wheel{};
     wheel.type = SDL_EVENT_MOUSE_WHEEL;
     wheel.wheel.mouse_x = (visible.viewport.leftPixels + visible.viewport.widthPixels / 2.f) / player.density;
