@@ -55,6 +55,14 @@ void checkPassage(const planetRun::Snapshot& snapshot, const terrainStream::Terr
     // The projected wall protrudes to Y=0.125. The S01 side starts at 0.171875 m.
     require(fly(0.109375, 1, &terrain).status == CollisionStatus::hit,
             "the eye clipped a native lip despite a clear physical center ray");
+    // A 5 mm step approaches the middle of a native edge. The sphere reaches neither adjacent face interior.
+    const camera::FlightState nearLip{{site - 0.030, 0.109375, 0.0625}, {0, 1, 0}, {1, 0, 0}};
+    const camera::FlightMotion creep{.outward = 1, .elapsedSeconds = 0.005};
+    const auto slow = checked(voxelView::moveFlight(nearLip, snapshot, creep, &terrain));
+    const auto edgeDistance =
+        std::hypot(slow.flight.eyeMeters.coordinateX - site, 0.125 - slow.flight.eyeMeters.coordinateY);
+    require(slow.status == CollisionStatus::hit && edgeDistance >= 0.03125,
+            std::format("after 5 mm step toward native edge, clearance {} m, required 0.03125 m", edgeDistance));
 }
 
 void checkTargets(const terrainStream::TerrainStream::Snapshot& snapshot) {
