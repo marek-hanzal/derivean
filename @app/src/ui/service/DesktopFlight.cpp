@@ -1,12 +1,17 @@
+#include "camera/fn/FlightMotion.hpp"
 #include "input/flight/fn/FlightControls.hpp"
 #include "input/keyboard/fn/DesktopKeys.hpp"
 #include "planet/service/PlanetControl.hpp"
+#include "ui/map/fn/ReleasePointer.hpp"
 #include "ui/service/DiagnosticHud.hpp"
+#include <algorithm>
+#include <cstdio>
 
 namespace derivean::application::ui {
 void DiagnosticHud::resetFlightInput() noexcept {
     flightMouse_.release();
     flightInput_ = {};
+    captureFailed_ = false;
 }
 
 void DiagnosticHud::resumeFlight(std::uint64_t submittedNanoseconds) noexcept {
@@ -15,14 +20,50 @@ void DiagnosticHud::resumeFlight(std::uint64_t submittedNanoseconds) noexcept {
 }
 
 bool DiagnosticHud::acceptsFlightInput() const {
-    return flightFocused_ && planet_ && planet_->flightActive() && !setupVisible_ && !helpVisible_ &&
-           !input::editing(*context_);
+    return flightWindow_ && flightFocused_ && planet_ && planet_->flightActive() && !planet_->inspectorVisible() &&
+           !setupVisible_ && !helpVisible_ && !input::editing(*context_);
 }
 
-void DiagnosticHud::applyFlightMotion(const engine::camera::FlightMotion& motion) {
-    // Consume held-key time at the old eye. A held key can continue from the first submitted destination.
-    if (motion.elapsedSeconds > 0 && planet_->surfaceFlight() && planet_->surfaceFlight()->source) {
+void DiagnosticHud::synchronizeFlightInput() {
+    if (!acceptsFlightInput()) {
+        resetFlightInput();
         return;
+    }
+    if (flightMouse_.looking()) {
+        return;
+    }
+    if (flightMouse_.captured()) {
+        // Retry a failed release before accepting another relative interval.
+        flightMouse_.release();
+        if (flightMouse_.captured()) {
+            return;
+        }
+    }
+    if (!flightMouse_.capture(flightWindow_)) {
+        if (!captureFailed_) {
+            std::fprintf(stderr, "[desktop] Could not capture the flight pointer: %s\n", SDL_GetError());
+            captureFailed_ = true;
+        }
+        return;
+    }
+    captureFailed_ = false;
+    captureNanoseconds_ = SDL_GetTicksNS();
+}
+
+void DiagnosticHud::applyFlightMotion(engine::camera::FlightMotion motion) {
+    // Consume held-key time at the old eye. A held key can continue from the first submitted destination.
+    if (motion.elapsedSeconds > 0) {
+        if (planet_->surfaceFlight() && planet_->surfaceFlight()->source) {
+            return;
+        }
+        if (shiftHeld_) {
+            // Scale only the swept travel interval. Preserve the cruise setting, including at the speed limit.
+            constexpr double speedMultiplier = 75.0 / 12.0;
+            if (const auto local = planet_->localTerrain(); local && local->flight) {
+                motion.elapsedSeconds *= std::min(speedMultiplier, engine::camera::maximumFlightSpeedMetersPerSecond /
+                                                                       local->flight->speedMetersPerSecond);
+            }
+        }
     }
     const auto result = planet_->moveFlight(motion);
     if (!result) {
@@ -33,12 +74,9 @@ void DiagnosticHud::applyFlightMotion(const engine::camera::FlightMotion& motion
 }
 
 bool DiagnosticHud::advanceFlight(std::uint64_t nowNanoseconds) {
+    synchronizeFlightInput();
     if (!acceptsFlightInput()) {
-        resetFlightInput();
         return false;
-    }
-    if (flightMouse_.captured() && !flightMouse_.looking()) {
-        flightMouse_.release();
     }
     const auto motion = input::flightMovement(flightInput_, nowNanoseconds);
     if (motion.elapsedSeconds == 0) {
@@ -53,103 +91,69 @@ bool DiagnosticHud::handleFlightEvent(const SDL_Event& event) {
         event.type == SDL_EVENT_WINDOW_HIDDEN) {
         flightFocused_ = false;
         shiftHeld_ = false;
-        resetFlightInput();
         return false;
     }
     if (event.type == SDL_EVENT_WINDOW_FOCUS_GAINED) {
-        flightFocused_ = true;
+        flightFocused_ = event.window.windowID == flightWindow_;
     }
     if (event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP) {
         // SDL_GetModState already reflects the end of the queued batch, including any later Shift release.
-        shiftHeld_ = flightFocused_ && (event.key.mod & SDL_KMOD_SHIFT);
+        const bool shift = flightFocused_ && (event.key.mod & SDL_KMOD_SHIFT);
+        auto next = flightInput_;
+        const bool movement = acceptsFlightInput() && input::flightKey(next, event.key);
+        if (movement || (shift != shiftHeld_ && acceptsFlightInput() &&
+                         (event.key.scancode == SDL_SCANCODE_LSHIFT || event.key.scancode == SDL_SCANCODE_RSHIFT))) {
+            // Settle at the old speed before changing axes or Shift. Tab preserves the last submitted pose.
+            const auto motion = input::flightMovement(flightInput_, event.key.timestamp);
+            next.lastNanoseconds = flightInput_.lastNanoseconds;
+            flightInput_ = next;
+            if (motion.elapsedSeconds > 0) {
+                applyFlightMotion(motion);
+            }
+        }
+        shiftHeld_ = shift;
+        if (movement) {
+            return true;
+        }
     }
     if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_F && !event.key.repeat &&
         !(event.key.mod & (SDL_KMOD_GUI | SDL_KMOD_CTRL | SDL_KMOD_ALT)) && flightFocused_ && planet_ &&
         globeAvailable_ && !planet_->mapActive() && !planet_->localTerrainActive() && !setupVisible_ && !helpVisible_ &&
         !input::editing(*context_)) {
-        const auto result = planet_->enterFlight();
-        feedback_ = result ? "" : result.error();
-        dragOrigin_.reset();
-        document_->Focus();
-        updateFeedback();
+        releasePointer(*context_);
+        activate("enterFlight");
+        synchronizeFlightInput();
         return true;
     }
     if (!acceptsFlightInput()) {
         return false;
     }
-    if (event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP) {
-        auto next = flightInput_;
-        if (!input::flightKey(next, event.key)) {
-            return false;
-        }
-        // Only movement events settle a held interval. A map or modal opens against the last drawn pose.
-        const auto movement = input::flightMovement(flightInput_, event.key.timestamp);
-        next.lastNanoseconds = flightInput_.lastNanoseconds;
-        flightInput_ = next;
-        if (movement.elapsedSeconds > 0) {
-            applyFlightMotion(movement);
-        }
-        return true;
-    }
-    if (event.type == SDL_EVENT_MOUSE_BUTTON_UP && event.button.button == SDL_BUTTON_RIGHT) {
-        flightMouse_.release();
-        return true;
-    }
-    if (event.type == SDL_EVENT_MOUSE_MOTION && flightMouse_.captured()) {
-        (void)advanceFlight(event.motion.timestamp);
-        if (flightMouse_.looking()) {
-            applyFlightMotion(input::flightLook(event.motion, shiftHeld_));
+    if (event.type == SDL_EVENT_MOUSE_MOTION) {
+        // An absolute motion queued before focus or the return from a panel is not a camera delta.
+        if (flightMouse_.looking() && event.motion.windowID == flightWindow_ &&
+            event.motion.timestamp >= captureNanoseconds_ && (event.motion.xrel != 0 || event.motion.yrel != 0)) {
+            (void)advanceFlight(event.motion.timestamp);
+            if (flightMouse_.looking()) {
+                applyFlightMotion(input::flightLook(event.motion));
+            }
         }
         return true;
     }
     const bool wheel = event.type == SDL_EVENT_MOUSE_WHEEL;
-    const bool button = event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_UP;
-    const bool target =
-        event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.button == SDL_BUTTON_LEFT && shiftHeld_;
-    if (flightMouse_.captured() && button && !(target && flightMouse_.looking())) {
-        return true;
-    }
-    if (!wheel && !button) {
+    if (!wheel && event.type != SDL_EVENT_MOUSE_BUTTON_DOWN && event.type != SDL_EVENT_MOUSE_BUTTON_UP) {
         return false;
     }
     const auto* displayed = planet_->presented();
-    if (!displayed) {
-        // The last stage under the pointer can still be the map or globe.
-        return false;
-    }
-    if (!flightMouse_.captured()) {
-        movePointer(wheel ? event.wheel.mouse_x : event.button.x, wheel ? event.wheel.mouse_y : event.button.y);
-        const auto* hover = context_->GetHoverElement();
-        if (!hover || hover->GetId() != "stage") {
-            return false;
-        }
-        // The layout can already have expanded over the previously submitted inspector.
-        if (target) {
-            const auto& area = displayed->viewport;
-            const auto column = event.button.x * displayed->pixelDensity - area.x;
-            const auto row = event.button.y * displayed->pixelDensity - area.y;
-            if (!(column >= 0 && row >= 0 && column < area.w && row < area.h)) {
-                return true;
-            }
-        }
+    if (!displayed || displayed->inspectorVisible || !displayed->localTerrain || !displayed->localTerrain->flight) {
+        return true;
     }
     if (wheel) {
         (void)advanceFlight(event.wheel.timestamp);
         applyFlightMotion(input::flightSpeed(event.wheel));
-        return true;
+    } else if (flightMouse_.looking() && event.type == SDL_EVENT_MOUSE_BUTTON_DOWN &&
+               event.button.button == SDL_BUTTON_LEFT && shiftHeld_) {
+        activate("flyToCrosshair");
     }
-    if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
-        document_->Focus();
-        if (target) {
-            activate("flyToCrosshair");
-        } else if (event.button.button == SDL_BUTTON_RIGHT && !flightMouse_.capture(event.button.windowID)) {
-            feedback_ = SDL_GetError();
-            updateFeedback();
-        } else if (event.button.button == SDL_BUTTON_LEFT) {
-            selectPlace(event.button.x, event.button.y);
-        }
-        return true;
-    }
-    return false;
+    return true;
 }
 } // namespace derivean::application::ui

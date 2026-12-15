@@ -30,7 +30,9 @@ void DiagnosticHud::handlePointer(const SDL_Event& event) {
         movePointer(event.wheel.mouse_x, event.wheel.mouse_y);
         const float amount = event.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -event.wheel.y : event.wheel.y;
         if (overPlanet()) {
-            zoom(std::pow(1.16, amount));
+            if (!planet_->flightActive()) {
+                zoom(std::pow(1.16, amount));
+            }
         } else {
             context_->ProcessMouseWheel(-amount, 0);
         }
@@ -60,6 +62,12 @@ void DiagnosticHud::handlePointer(const SDL_Event& event) {
         if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
             if (overPlanet()) {
                 document_->Focus();
+                if (planet_->flightActive()) {
+                    if (planet_->inspectorVisible() && planet_->presented()->inspectorVisible) {
+                        selectPlace(point.x, point.y);
+                    }
+                    return;
+                }
                 dragOrigin_ = lastPosition_ = point;
                 dragging_ = false;
                 panning_ = planet_ && planet_->localTerrainActive() && (SDL_GetModState() & SDL_KMOD_SHIFT);
@@ -104,21 +112,29 @@ void DiagnosticHud::handleEvent(const SDL_Event& event) {
     case SDL_EVENT_MOUSE_WHEEL:
         handlePointer(event);
         break;
+    case SDL_EVENT_WINDOW_RESIZED:
+    case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
+    case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
+        // SDL can deliver a press and release after this event but before the next drawable is prepared.
+        dragOrigin_.reset();
+        releasePointer(*context_);
+        if (planet_) {
+            planet_->invalidatePresentation();
+        }
+        break;
     case SDL_EVENT_WINDOW_MOUSE_LEAVE:
         context_->ProcessMouseLeave();
         break;
     case SDL_EVENT_WINDOW_FOCUS_LOST:
+    case SDL_EVENT_WINDOW_MINIMIZED:
+    case SDL_EVENT_WINDOW_HIDDEN:
         dragOrigin_.reset();
-        context_->ProcessMouseMove(-1, -1, 0);
-        context_->ProcessMouseButtonUp(0, 0);
-        context_->ProcessMouseLeave();
+        releasePointer(*context_);
         document_->Focus();
         break;
     default:
         break;
     }
-    if (!acceptsFlightInput()) {
-        resetFlightInput();
-    }
+    synchronizeFlightInput();
 }
 } // namespace derivean::application::ui
