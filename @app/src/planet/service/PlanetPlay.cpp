@@ -1,14 +1,13 @@
 #include "planet/service/PlanetControl.hpp"
 #include <cmath>
-#include <numbers>
 
 namespace derivean::application {
 PlanetControl::Result PlanetControl::play() {
     auto started = start({});
     if (started) {
-        // Center the default globe on the sunlit face in direction (1, -1, -1).
-        view_.longitudeRadians = -std::numbers::pi / 4;
-        view_.latitudeRadians = -std::atan(1 / std::numbers::sqrt2);
+        // The opening shot looks across the lit surface from the globe center in direction (1, 2, -4).
+        view_.longitudeRadians = std::atan2(2.0, 1.0);
+        view_.latitudeRadians = std::atan2(-4.0, std::sqrt(5.0));
         playPending_ = true;
     }
     return started;
