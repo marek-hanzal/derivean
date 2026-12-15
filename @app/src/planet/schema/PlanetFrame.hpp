@@ -14,6 +14,7 @@ struct PlanetFrame {
     std::optional<engine::planetView::Projection> projection;
     std::optional<engine::planetView::Reading> selection;
     SDL_Rect viewport{};
+    float pixelDensity = 1;
     double aspectRatio = 1.6;
     bool inspectorVisible = false;
     std::optional<engine::planetStorage::Operation> storageOperation;

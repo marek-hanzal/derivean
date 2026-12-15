@@ -3,6 +3,7 @@
 #include "flight/CheckFlightInput.hpp"
 #include "flight/CheckFlightMouse.hpp"
 #include "planet-run/fn/DescribeRevision.hpp"
+#include "planet/fn/LocalTerrainRay.hpp"
 #include "ui/Player.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include <numbers>
@@ -76,6 +77,44 @@ void relativeLook(const Player& player) {
 
 double yawDegrees(const engine::camera::FlightView& first, const engine::camera::FlightView& last) {
     return std::acos(world::computeDotProduct(first.right, last.right)) * 180 / std::numbers::pi;
+}
+
+void checkFlightDensity(Player player, const engine::camera::FlightView& initial) {
+    player.size(1440, 900, 1);
+    const auto single = flightView(player);
+    auto& planet = player.planet;
+    const auto submitted = planet.presentedFrameNumber();
+    const auto click = [&](float horizontal, float vertical, unsigned column, unsigned row) {
+        const auto& view = *planet.presented()->localTerrain->flight;
+        const auto ray = engine::camera::pixelRay(view, column, row).value();
+        const auto expected = readLocalTerrainRay(*planet.presented()->localTerrain, ray);
+        require(expected.selection.contact && expected.matter && !expected.matter->crossings.empty(),
+                std::format("The density check needs a visible native surface at ({}, {})", column, row));
+        player.click(horizontal * player.density, vertical * player.density);
+        const auto picked = planet.localTerrain();
+        require(
+            picked && picked->selection && picked->reading &&
+                picked->selection->voxel == expected.selection.contact->voxel &&
+                picked->reading->positionMeters == expected.matter->crossings.front().positionMeters,
+            std::format("The logical mouse point missed submitted pixel ({}, {}) at {}x", column, row, player.density));
+    };
+
+    // The resized layout is ready but the renderer cannot submit the next image.
+    player.desktop.resizeViewport(2880, 1800, 2);
+    planet.resizeViewport(2880, 1800, 2);
+    const auto pending = planet.prepare().value();
+    player.desktop.updatePlanet(*pending);
+    require(player.document.GetContext()->Update() && pending->viewport.w == 2 * planet.presented()->viewport.w &&
+                planet.presentedFrameNumber() == submitted && planet.presented()->localTerrain->flight == single,
+            "Preparing a density change replaced the submitted image");
+    click(360.25f, 213.25f, 360, 149);
+    click(720.25f, 426.25f, 720, 362);
+    player.density = 2;
+    require(flightView(player) == initial && planet.presentedFrameNumber() != submitted,
+            "Density retry never reached the screen");
+    click(360.25f, 213.25f, 720, 298);
+    click(720.25f, 426.25f, 1440, 724);
+    require(player.update().selection.has_value(), "The high-density flight pixel did not reach the inspector");
 }
 
 void checkQueuedShift(const Player& player, const engine::camera::FlightView& view) {
@@ -154,11 +193,7 @@ void checkFlightDesktop(const Player& player) {
     const auto initial = flightView(player);
     require(ui::element(player.document, "localTerrainStatus").GetInnerRML().contains("1 m/s"),
             "The selected flight speed was not shown");
-    player.click(initial.viewport.leftPixels + initial.viewport.widthPixels / 2.f,
-                 initial.viewport.topPixels + initial.viewport.heightPixels / 2.f);
-    const auto& picked = player.update();
-    require(picked.localTerrain && picked.localTerrain->selection && picked.selection,
-            "The high-density flight pixel did not reach the inspector");
+    checkFlightDensity(player, initial);
     forward(player, 1'000'000'000);
     require(player.desktop.advanceFlight(1'050'000'000), "A held key did not move the paused view");
     const auto moved = flightView(player);

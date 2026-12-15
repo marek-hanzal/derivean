@@ -57,11 +57,12 @@ void DiagnosticHud::panLocalTerrain(double horizontalPixels, double verticalPixe
 }
 
 void DiagnosticHud::selectPlace(float horizontal, float vertical) {
-    if (!planet_ || !globeAvailable_) {
+    const auto* frame = planet_ ? planet_->presented() : nullptr;
+    if (!frame || !globeAvailable_) {
         return;
     }
-    // A queued inspector toggle can change the next projection before this click reaches us.
-    const double density = displayDensityScale_;
+    // A resize can change the pending layout before its image reaches the screen.
+    const double density = frame->pixelDensity;
     const auto result = planet_->pickPixel(horizontal * density, vertical * density);
     feedback_ = result ? "" : result.error();
     updateFeedback();
