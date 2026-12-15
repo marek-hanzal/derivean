@@ -79,7 +79,11 @@ Differentiate the actual tetrahedral determinants with the three edge-velocity d
 
 ## Resolution and acceptance scales
 
-For b = 1, 0.9 and 1.1 use the same observation times 0, 150, …, 4,200 s. The clock of the test drives equal observation intervals that straddle both predicted turns. The mechanical law chooses its own substeps in each interval. Repeat with a cap at the smaller of 30 s and half the longest accepted substep of the first run. The separate spatial comparison below also synchronizes every accepted subdivision across meshes. For each b repeat the original run with **V** = (128, −96, 64) m/s. All input masses and internal energies remain fixed. After 4,200 s the imposed center displacement is (537.6, −403.2, 268.8) km. The [mechanical step](../@simulation/src/planet-motion-step/fn/DisplaceMatter.cpp) rebuilds its own [index](../@simulation/src/planet-motion-field/fn/MotionLayout.cpp) on the actual moving supports. Compare all corner positions and velocities after removing the measured center and bulk velocity, and all material pressures without a correction.
+For b = 1, 0.9 and 1.1 use the same observation times 0, 150, …, 4,200 s. The clock of the test drives equal observation intervals that straddle both predicted turns. The mechanical law chooses its own substeps in each interval.
+
+For every 150 s interval of the repeated run, cap the substep at the smaller of 30 s and half the shortest accepted substep of the corresponding original interval. Continue from the repeated run’s own state at each boundary. The [production report](../@simulation/src/planet-motion/fn/AdvanceMotion.cpp) records both extrema after a trial succeeds. Compare actual extrema at each matching observation after time zero. Require 0 < shortest ≤ longest in both runs and longest in the repeat ≤ half the original shortest. This also guarantees at least a factor of two in the maximum over the full history. The output lists both accepted extrema and the local cap in seconds. The separate spatial comparison below also synchronizes every accepted subdivision across meshes.
+
+For each b repeat the original run with **V** = (128, −96, 64) m/s. All input masses and internal energies remain fixed. After 4,200 s the imposed center displacement is (537.6, −403.2, 268.8) km. The [mechanical step](../@simulation/src/planet-motion-step/fn/DisplaceMatter.cpp) rebuilds its own [index](../@simulation/src/planet-motion-field/fn/MotionLayout.cpp) on the actual moving supports. Compare all corner positions and velocities after removing the measured center and bulk velocity, and all material pressures without a correction.
 
 At every observation independently evaluate each tetrahedron centroid and its cell indices in both snapshots. The [S01 index](../@world/src/spatial-index/fn/SpatialIndex.cpp) uses floor(x/h) on each axis with the current cell width h. Coverage limits clip queries and the origin stays at world zero. Look up the resulting three indices together with the actual owner in the sorted entries. This uses a point inside the volume, avoiding cell ambiguity at vertices. Require a translated crossing of each of the three coordinate planes, which remain actual cell boundaries for every h. Count a switch of the cell index between a negative and a nonnegative value when the original and translated owner began the observation interval on the same side and the original stayed on that side. The count excludes motion across the other planes whose positions can shift with h.
 
@@ -103,7 +107,7 @@ The [spatial comparison](../@simulation/test/motion-reference/SphereTrajectory.c
 
 In the first interval the three meshes start directly from their projections of the same initial conditions. The comparison isolates the initial force imbalance and its early effect on motion. A spatial comparison in interval 28 would also need matched steps in intervals 1–27. Running one isolated last interval from different histories would confound the effects. The synchronized spatial comparison therefore covers interval 1 only. The nine 80-cell histories check interval 28, including the return after each turn, for time resolution and translation. The separate angular study below tests the effect of spatial refinement through one turn. It does not establish a spatial error bound at 4,200 s.
 
-The mesh and 4,200 s measurements use production `7cbc7ee5` and the synchronized test in `4324b005` on macOS arm64, Apple M3 Max, release. All rows for each b use the same substeps, including the 80-cell rows. Equilibrium took 20 × 7.5 s. Contraction took 3 × 30 s, then 3 × 15 s, then 2 × 7.5 s. Expansion took 5 × 30 s. The inner trace column reports the highest occupied pressure on a free face initially. The smooth surface and the vacuum exterior have 0 Pa. Acceleration errors use cell averages. The last two columns give absolute errors of the equal-volume radius and the largest velocity vector error over all corners.
+The mesh and 4,200 s measurements use production `8dbff962` and the test in `9be751fa` on macOS arm64, Apple M3 Max, release. All rows for each b use the same substeps, including the 80-cell rows. Equilibrium took 20 × 7.5 s. Contraction took 3 × 30 s, then 3 × 15 s, then 2 × 7.5 s. Expansion took 5 × 30 s. The inner trace column reports the highest occupied pressure on a free face initially. The smooth surface and the vacuum exterior have 0 Pa. Acceleration errors use cell averages. The last two columns give absolute errors of the equal-volume radius and the largest velocity vector error over all corners.
 
 | b | F × L | Cells | Initial acceleration error (m/s²) | Initial raw surface error (m) | Initial inner trace (MPa) | Radius error at 150 s (m) | Velocity error at 150 s (m/s) |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -125,7 +129,7 @@ In the separate projection diagnostic at `a40a3c81`, the alternative projection 
 
 ### Spatial sensitivity at a turn
 
-A separate comparison at `1615189f` uses b = 1.1, the larger of the two timing errors at 30 s in that revision. It isolates angular refinement. Keep L = 2 and take exactly five 30 s substeps in each of 25 observation intervals through 3,750 s, including the first reversal and subsequent return. For reproduction, call `followSphere({1, 2, 1.1, {}}, 30, 25)` and pass the result and the same inventory to `checkSphere` in a temporary test driver. Compare the first 25 intervals of the existing time-refined 80-cell run. On that revision verify that every interval has five accepted substeps, a longest substep of 30 s and no rejections. An interval lasting 150 s then fixes all five durations. Both measured turns fall between 3,450 and 3,600 s and use the same zero interpolation.
+A separate comparison at `1615189f` uses b = 1.1, the larger of the two timing errors at 30 s in that revision. It isolates angular refinement. Keep L = 2 and take exactly five 30 s substeps in each of 25 observation intervals through 3,750 s, including the first reversal and subsequent return. For reproduction at that revision, call `followSphere({1, 2, 1.1, {}}, 30, 25)` and pass the result and the same inventory to `checkSphere` in a temporary test driver. Compare the first 25 intervals of the existing time-refined 80-cell run. On that revision verify that every interval has five accepted substeps, a longest substep of 30 s and no rejections. An interval lasting 150 s then fixes all five durations. Both measured turns fall between 3,450 and 3,600 s and use the same zero interpolation.
 
 | F × L | Cells | Turn time (s) | Time error (s) | Turn radius (m) | Radius error (m) | Peak corner velocity error (m/s) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -151,11 +155,19 @@ Both perturbed runs reverse and move back before the last observation. In equili
 | b | Longest step (s) | Accepted steps | Turn bracket (s) | Turn time (s) | Turn radius (m) |
 | --- | ---: | ---: | --- | ---: | ---: |
 | 0.9 | 56.25 | 113 | 2550–2700 | 2614.32 | 694162 |
-| 0.9 | 25 | 168 | 2550–2700 | 2614.56 | 694180 |
+| 0.9 | 25 | 294 | 2550–2700 | 2614.69 | 694190 |
 | 1.1 | 75 | 89 | 3450–3600 | 3524.14 | 1039031 |
-| 1.1 | 30 | 140 | 3450–3600 | 3523.49 | 1039083 |
+| 1.1 | 30 | 245 | 3450–3600 | 3523.59 | 1039090 |
 
-The initial and time-refined equilibrium runs took 119 and 170 steps. In contraction a 28.125 s cap produced 25 s steps. Refining time moved the contraction turn by +0.24 s and the expansion turn by −0.65 s. On this 80-cell mesh both turns stayed 39–45 s later than the smooth values. Time refinement alone does not remove this bias. Peak differences between time partitions were 48.65, 75.07 and 87.09 m at the corners, 0.277, 0.361 and 0.191 m/s in velocity and 0.565, 1.042 and 0.346 MPa in pressure for b = 1, 0.9 and 1.1 respectively.
+For each observation interval compute the ratio of the longest accepted refined step to the shortest accepted original step. Extrema in the second and third columns below cover each whole 4,200 s history. The last column pairs the steps locally in all 28 intervals for each b.
+
+| b | Original range (s) | Refined range (s) | Local ratio range |
+| --- | ---: | ---: | ---: |
+| 1 | 2.270508–75 | 0.563910–30 | 0.4000–0.5000 |
+| 0.9 | 10.416667–56.25 | 5.172414–25 | 0.4741–0.5000 |
+| 1.1 | 16.406250–75 | 7.894737–30 | 0.4000–0.5000 |
+
+The initial and time-refined equilibrium runs took 119 and 592 accepted steps. During the contraction turn the original shortest substep was 10.41667 s. The repeat took 29 steps with a maximum of 5.172414 s over 2,550–2,700 s. Over 3,450–3,600 s in expansion the corresponding extrema were 37.5 and 18.75 s. Refining time moved the contraction turn by +0.37 s and the expansion turn by −0.55 s. On this 80-cell mesh both turns stayed 39–45 s later than the smooth values. Time refinement alone does not remove this bias. Peak differences between time partitions were 60.16, 79.69 and 93.84 m at the corners, 0.324, 0.421 and 0.211 m/s in velocity and 0.639, 1.275 and 0.362 MPa in pressure for b = 1, 0.9 and 1.1 respectively.
 
 In the 80-cell runs from rest, point 0 follows an interior tetrahedron centroid and point 3 the exposed face centroid in its sector. The values in each pair are at 1,500 s and 4,200 s. Negative speeds are inward. Pressures refer to the material side. The output also follows points 8 and 11 in a different direction. In the contraction run at 1,500 s the latter face had radial speed −83.95 m/s and pressure 567.17 MPa.
 
@@ -172,6 +184,12 @@ Across the nine complete runs the [independent balance](../@simulation/test/moti
 
 ## Sensitivity of the checks
 
+At `8dbff962` compare the 80-cell equilibrium case at a 150 s cap with its repeat at a 30 s cap. Inspect the two substep extrema in each observation’s `state.report`. The longest step in 4,200 s fell from 75 to 30 s, yet in 16 of 28 intervals the repeated run still took at least one step as long as the original shortest. Over 0–150 s the original minimum was 18.45703125 s and the repeated maximum was 30 s. Over 1,650–1,800 s they were 2.2705078125 and 29.3266669922 s.
+
+At `9be751fa` the repeated maxima for these intervals were 8.8235294118 and 1.1324799602 s. The last interval also improved from 30 to 13.6363636364 s against an original minimum of 28.125 s. Applying half the overall minimum to every interval would instead require at least 28 × 133 = 3,724 accepted steps. Local caps leave quiet intervals free to take longer steps.
+
+To reproduce the rejection at `9be751fa`, call `followSphere` on this equilibrium inventory for the first interval with `std::array{150.0}` and `std::array{30.0}`. Passing those two histories to `compareTrajectories` with `translated = false` rejects 30 s against 9.228515625 s. Repeating with the latter cap passes.
+
 Across the nine long and nine synchronized sphere runs the largest signed face error by magnitude was −7.743%. At 150 s it was −0.7326%. The peak absolute error in the volume-mean pressure ratio at 150 s was 0.000973.
 
 To reproduce the five mutations repeated at `4324b005`, take a copy of the first 150 s equilibrium result on 80 cells at a 30 s cap. Keep the recovered material means and readings fixed. Independently multiply the stored internal energy of outer owners 7, 11, …, 79 by −1, 0 or 0.1 before resampling the traces. Owner 3 stays unchanged. In a fourth copy add 1,000 m to the observed radius. In the corresponding translated run clear the active index entries at 150 s before comparing trajectories. The profile and translation checks at `1615189f` accepted all five corruptions. At both `8b051a08` and `4324b005` the first two fail positivity on owner 7, the third gives a signed face error of −0.90031, the fourth exceeds the 264.09 m bound, and the last fails the lookup of owner 0. These mutations are local to the diagnostic and never enter a mechanical step.
@@ -180,14 +198,14 @@ For the sixth mutation, use the 80-cell expansion from rest with a 150 s cap. At
 
 ## Cost and reproducibility
 
-On the machine above the sphere alone took 553.94 s wall time, 439.74 s user CPU and 1.94 s system CPU. Maximum resident set size was 24,264,704 bytes. This includes constructing the initial fields and retaining complete observations. It excludes compilation, layers and the separate diagnostics. To isolate the sphere after the build above, copy the driver to `.out/`, omit the call to `checkMotionLayers()` and link to the same sphere objects and simulation and world libraries. The timed run preceded moving the initial mass assertion into the common initializer in `4324b005`. That assertion passed separately over all 12 initial configurations.
+On the machine above the sphere alone took 517.73 s wall time, 506.41 s user CPU and 1.25 s system CPU. Maximum resident set size was 25,018,368 bytes. This includes constructing the initial fields and retaining complete observations. It excludes compilation, layers and the separate diagnostics. To isolate the sphere after the build above, copy the driver to `.out/`, omit the call to `checkMotionLayers()` and link to the same sphere objects and simulation and world libraries.
 
 | b | From rest (s) | Refined time (s) | Translated (s) | All three meshes in sync (s) | Shared steps | Rejected proposals |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 | 42.05 | 41.72 | 86.45 | 141.18 | 20 | 20 |
-| 0.9 | 41.63 | 41.77 | 28.28 | 38.79 | 8 | 4 |
-| 1.1 | 24.35 | 24.48 | 26.72 | 16.04 | 5 | 0 |
+| 1 | 36.96 | 104.98 | 35.91 | 97.97 | 20 | 20 |
+| 0.9 | 28.04 | 46.53 | 28.07 | 35.89 | 8 | 4 |
+| 1.1 | 24.11 | 39.73 | 23.91 | 15.30 | 5 | 0 |
 
-The nine complete runs accepted 1,120 substeps and rejected 490. The last two columns count proposals once per mesh group. The spatial histories together retained 99 substeps on the three meshes. A rejected proposal stops at the first rejection and discards any earlier trials in that group.
+The nine complete runs accepted 1,773 substeps and rejected 448. The last two columns count proposals once per mesh group. The spatial histories together retained 99 substeps on the three meshes. A rejected proposal stops at the first rejection and discards any earlier trials in that group.
 
-For comparison, the full target at `8b051a08` including layers took 239.80 s wall time, 187.98 s user CPU and 0.90 s system CPU, with 21,889,024 bytes maximum resident memory. It covered nine long and six short histories in 826 accepted steps without retries. The pressure work check, synchronized mesh trials, inclusion of layers and concurrent machine load differ between measurements. These single runs cannot isolate the cost of one change or predict a planetary history.
+The earlier sphere-only run over production `7cbc7ee5` used a single time refinement cap per run. It took 553.94 s wall time, 439.74 s user CPU and 1.94 s system CPU with 24,264,704 bytes maximum resident memory. The same nine long histories accepted 1,120 steps and rejected 490. The mesh trial protocol is unchanged. The production revisions and concurrent machine load differ. These single runs cannot isolate the cost of one change or predict a planetary history.
