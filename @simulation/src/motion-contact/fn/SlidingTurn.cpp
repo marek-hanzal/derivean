@@ -8,18 +8,54 @@
 namespace derivean::simulation::motion {
 namespace {
 using world::Vector3Double;
+
+// Bound the change of tangential velocity across unmatched face vertices
+// from the two reconstructed traces. Normal acceleration cannot turn a
+// transverse slip into motion along an unrelated edge.
+double slidingVariation(const MotionStage& stage, const SlidingSurface& surface) {
+    double variation = 0;
+    for (std::size_t side = 0; side < 2; ++side) {
+        const auto owner = surface.owners[side];
+        const auto& volume = stage.matter->fields->extents[owner];
+        const auto& other = stage.matter->fields->extents[surface.owners[1 - side]];
+        const auto planes = volumePlanes(volume);
+        const auto& rates = stage.mesh.velocities[owner];
+        double maximum = 0;
+        for (std::size_t index = 0; index < 4; ++index) {
+            if (index == surface.oppositeCorners[side]) {
+                continue;
+            }
+            double distance = std::numeric_limits<double>::infinity();
+            Vector3Double offset{};
+            for (std::size_t tip = 0; tip < 4; ++tip) {
+                if (tip == surface.oppositeCorners[1 - side]) {
+                    continue;
+                }
+                const auto edge = subtractVectors(volume.cornersMeters[index], other.cornersMeters[tip]);
+                if (computeVectorLength(edge) < distance) {
+                    distance = computeVectorLength(edge);
+                    offset = edge;
+                }
+            }
+            Vector3Double change{};
+            for (std::size_t corner = 1; corner < 4; ++corner) {
+                const auto weight =
+                    computeDotProduct(planes[corner].inward, offset) / (6 * materialVolumeCubicMeters(volume));
+                change = addVectors(change, scaleVector(subtractVectors(rates[corner], rates[0]), weight));
+            }
+            maximum = std::max(maximum, computeVectorLength(projectOntoTangentPlane(change, surface.normal)));
+        }
+        variation += maximum;
+    }
+
+    return variation;
 }
+} // namespace
 
 bool setSlidingTurn(const MotionStage& stage, SlidingSurface& surface, Vector3Double slip, double uncertainty,
                     double durationSeconds) {
-    // Limit a continuation to rate differences the current acceleration can
-    // produce over this chord. This is not a gap or penetration tolerance.
-    double variation = 0;
-    for (auto owner : surface.owners) {
-        for (auto acceleration : stage.forces.accelerationMetersPerSecondSquared[owner]) {
-            variation = std::max(variation, durationSeconds * computeVectorLength(acceleration));
-        }
-    }
+
+    const auto variation = slidingVariation(stage, surface);
     if (auto spin = spinningTurn(stage, surface, slip, uncertainty, durationSeconds)) {
         surface.turn = *spin;
         return true;
@@ -121,9 +157,6 @@ void constrainTurningPredictor(const MotionStage& stage, const SlidingSurface& s
         }
     }
     const auto& masses = stage.gravity.mechanics.field->massesKilograms;
-    if (!(closing > 0)) {
-        return;
-    }
     const auto rate = (seconds * closing + uncertainty) / (masses[first] + masses[second]);
     for (std::size_t side = 0; side < 2; side++) {
         const auto offset = scaleVector(normal, (side == 0 ? -1 : 1) * rate * masses[surface.owners[1 - side]]);
