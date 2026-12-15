@@ -60,6 +60,20 @@ void checkDescent(const planetRun::Snapshot& snapshot, const terrainStream::Terr
             "an unobstructed line through the centre became a legal flight");
     require(!voxelView::moveFlight(start, snapshot, {.outward = -1, .elapsedSeconds = 2048}, &terrain),
             "a wall excused travel outside the flight coordinate range");
+
+    auto nadir = start;
+    nadir.pitchRadians = -std::numbers::pi / 2;
+    camera::FlightMotion aligned{.forward = 1, .outward = -1, .elapsedSeconds = 2048};
+    require(!voxelView::moveFlight(nadir, snapshot, aligned, &terrain),
+            "aligned descent at 1048576 m/s for 2048 s accepted 2147483648 m despite the 1073741824 m limit");
+    aligned.elapsedSeconds = 8;
+    const auto legal = checked(voxelView::moveFlight(nadir, snapshot, aligned, &terrain));
+    require(legal.status == CollisionStatus::hit && legal.flight.eyeMeters == stopped->flight.eyeMeters,
+            "aligned controls changed the stop on a supported 8 s descent");
+    require(!camera::moveFlight(start, {}, {.forward = 1, .right = 1, .elapsedSeconds = 1280}),
+            "a diagonal arc of 1342177280 m exceeded the 1073741824 m limit");
+    require(camera::moveFlight(start, {}, {.outward = 0.25, .elapsedSeconds = 2048}).has_value(),
+            "a quarter-speed climb of 536870912 m was within the 1073741824 m limit");
 }
 
 void checkPassage(const planetRun::Snapshot& snapshot, const terrainStream::TerrainFrame& terrain) {
