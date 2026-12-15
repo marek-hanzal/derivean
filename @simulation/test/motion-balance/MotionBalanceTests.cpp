@@ -9,6 +9,7 @@ int runMotionIntegralChecks();
 int runMotionDomainChecks();
 int runBoostedMotionChecks();
 int runAsymmetricMotionChecks();
+void checkGravityReceipts(int& failures);
 
 namespace {
 using namespace motionFixtures;
@@ -193,7 +194,8 @@ void checkWork(int& failures) {
         const double direction = point == 0 ? 1 : -1;
         bodies[point].momentumKilogramMetersPerSecond.coordinateX = 40 * direction;
         bodies[point].internalEnergyJoules -= 12;
-        work[point] = {-12, 8, {24 * direction, 0, 0}, {16 * direction, 0, 0}};
+        const Vector3Double load{16 * direction, 0, 0};
+        work[point] = {-12, 8, {24 * direction, 0, 0}, load, load};
     }
     const auto end = endpoint(bodies, -116);
     const auto valid = checkMotionBalance(start, end, 1, work);
@@ -234,6 +236,7 @@ int runMotionBalanceTests() {
     failures += runMotionDomainChecks();
     failures += runBoostedMotionChecks();
     failures += runAsymmetricMotionChecks();
+    checkGravityReceipts(failures);
     checkDrift(failures);
     checkCoordinateResolution(failures);
     checkLocalChanges(failures);

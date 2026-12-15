@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <utility>
 
 namespace derivean::simulation::motion {
 std::expected<void, std::string> recordMotion(MotionHistory& history, const time::PhysicalInterval& root,
@@ -21,22 +22,25 @@ std::expected<void, std::string> recordMotion(MotionHistory& history, const time
     const auto& acceleration = accepted.end.forces.averages;
     const auto count = trial.source->matter->fields->extents.size();
     const auto seconds = motionDuration(interval.durationSeconds);
-    auto& report = history.report;
     if (accepted.work.size() != count || acceleration.size() != count || !(seconds > 0) || !std::isfinite(seconds)) {
         return std::unexpected("Missing work, acceleration or time coverage for an accepted motion trial");
     }
+    // Until the last drift only the work and compensation rows are populated. Stage
+    // these receipts without copying any material fields or earlier motion stages.
+    auto candidate = history;
+    auto& report = candidate.report;
     if (report.substeps == 0) {
         report.work.resize(count);
-        history.roundoff.resize(count);
+        candidate.roundoff.resize(count);
         report.shortestSubstepSeconds = seconds;
     }
-    if (report.work.size() != count || history.roundoff.size() != count) {
+    if (report.work.size() != count || candidate.roundoff.size() != count) {
         return std::unexpected("Motion trial changed support before closing the work integral");
     }
-    history.coveredSeconds += interval.durationSeconds;
-    const bool last = history.coveredSeconds == root.durationSeconds;
+    candidate.coveredSeconds += interval.durationSeconds;
+    const bool last = candidate.coveredSeconds == root.durationSeconds;
     for (std::size_t point = 0; point < count; ++point) {
-        if (!detail::accumulateMotionWork(report.work[point], history.roundoff[point], accepted.work[point], last)) {
+        if (!detail::accumulateMotionWork(report.work[point], candidate.roundoff[point], accepted.work[point], last)) {
             return std::unexpected(std::format("Unrepresentable motion work or impulse at point {}", point));
         }
     }
@@ -46,7 +50,6 @@ std::expected<void, std::string> recordMotion(MotionHistory& history, const time
     ++report.substeps;
     if (last) {
         report.elapsedSeconds = motionDuration(root.durationSeconds);
-        report.acceleration = acceleration;
         const auto balance =
             checkMotionBalance(start, accepted.end.gravity.mechanics, report.elapsedSeconds, report.work);
         if (!balance) {
@@ -56,7 +59,9 @@ std::expected<void, std::string> recordMotion(MotionHistory& history, const time
                                                root.durationSeconds.str(), error.reason));
         }
         report.balance = *balance;
+        report.acceleration = acceleration;
     }
+    history = std::move(candidate);
     return {};
 }
 } // namespace derivean::simulation::motion

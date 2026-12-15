@@ -133,9 +133,17 @@ std::expected<MotionBalance, MotionError> checkMotionBalance(const gravity::Grav
     if (!world::finitePosition(translation)) {
         return failure("unrepresentable center velocity in m/s");
     }
-    for (const auto& owner : work) {
+    for (std::size_t point = 0; point < work.size(); ++point) {
+        const auto& owner = work[point];
         const auto carried = world::computeDotProduct(translation, owner.gravityLoadImpulseKilogramMetersPerSecond);
-        world::accumulate(energy.absoluteRelativeGravityWork, std::abs(owner.gravityWorkJoules - carried));
+        if (!std::isfinite(carried)) {
+            return residual("unrepresentable translational gravity work in J", point);
+        }
+        const double relative = owner.gravityWorkJoules - carried;
+        if (!std::isfinite(relative)) {
+            return residual("unrepresentable relative gravity work in J", point);
+        }
+        world::accumulate(energy.absoluteRelativeGravityWork, std::abs(relative));
     }
     if (auto scalar = detail::checkEnergy(result, energy, motion.kineticEnergy, start.potentialEnergyJoules,
                                           end.potentialEnergyJoules);
