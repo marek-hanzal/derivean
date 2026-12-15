@@ -47,6 +47,7 @@ PlanetControl::Result PlanetControl::enterLocalTerrain(std::optional<world::Vect
     if (auto entered = localTerrain_.enter(*camera, viewport(), view_.daylight); !entered) {
         return entered;
     }
+    flightError_.clear();
     surfaceFlight_.reset();
     flight_.reset();
     map_ = {};
@@ -178,6 +179,9 @@ void PlanetControl::updateLocalTerrain(const std::shared_ptr<const engine::plane
     }
     if (snapshot && localTerrainActive()) {
         localTerrain_.update(snapshot, viewport(), flight_);
+        if (flight_ && localTerrain_.frame()->requestedRevision != clearedFlightRevision_) {
+            checkFlightRevision(snapshot);
+        }
     } else {
         localTerrain_.finishAppearance();
     }

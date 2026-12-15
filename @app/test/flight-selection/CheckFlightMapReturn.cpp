@@ -20,14 +20,7 @@ void checkFlightMapArrival() {
     const auto map = flightMap::submit(planet);
     const auto target = requestMapSurfaceTarget(*map, planet.read()).value();
     const auto prepare = [&] {
-        planet.requestSurfaceFlight().value();
-        PlanetControl::Frame candidate;
-        flightMap::until("No complete map destination", [&] {
-            candidate = planet.prepare().value();
-            const auto& request = *planet.surfaceFlight();
-            require(request.error.empty(), request.error);
-            return request.arrival != nullptr;
-        });
+        const auto candidate = flightMap::prepareArrival(planet);
         require(planet.mapActive() && planet.presented() == map.get() && !planet.localTerrain() &&
                     planet.surfaceFlight()->target.crossing.positionMeters == target.positionMeters,
                 "Preparation installed an unsubmitted map target");
@@ -38,6 +31,10 @@ void checkFlightMapArrival() {
     require(planet.mapActive() && planet.view().section && !planet.surfaceFlight()->source &&
                 !planet.publish(interrupted),
             "Opening a section left the old globe destination active");
+    require(!planet.requestSurfaceFlight(), "The displayed globe revived a target after opening a section");
+    planet.setView(map->view).value();
+    planet.pick(0.48, 0.5).value();
+    require(!planet.requestSurfaceFlight(), "A queued map pick still admitted the previous marker");
     planet.setView(map->view).value();
 
     const auto replaced = prepare();

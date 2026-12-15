@@ -36,10 +36,24 @@ PlanetControl::Result PlanetControl::enterFlight() {
     }
     map_ = {};
     flight_ = *initial;
+    clearedFlightRevision_ = status.snapshot->sample->matter->fields->revision;
+    flightError_.clear();
     prepared_.reset();
     submitted_.reset();
     updateLocalTerrain(status.snapshot);
     return {};
+}
+
+void PlanetControl::checkFlightRevision(const LocalTerrainControl::Snapshot& snapshot) {
+    // A stationary eye can lose clearance while matter evolves, including during a map visit.
+    const auto local = localTerrain_.frame();
+    const auto stationary = engine::voxelView::moveFlight(*flight_, *snapshot, {}, local->flightSource.get());
+    if (stationary && stationary->status == engine::voxelCollision::CollisionStatus::clear) {
+        clearedFlightRevision_ = local->requestedRevision;
+    } else if (stationary && stationary->status == engine::voxelCollision::CollisionStatus::hit) {
+        leaveLocalTerrain();
+        flightError_ = "Moving matter reached the camera. Select a new surface to resume flight.";
+    }
 }
 
 PlanetControl::Result PlanetControl::moveFlight(const engine::camera::FlightMotion& motion) {

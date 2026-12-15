@@ -90,6 +90,7 @@ engine::planetRun::Status PlanetControl::read() const {
 
 void PlanetControl::resetView(std::uint64_t runIdentity) {
     viewRunIdentity_ = runIdentity;
+    flightError_.clear();
     surfaceFlight_.reset();
     flight_.reset();
     localTerrain_.reset();
@@ -132,6 +133,7 @@ PlanetControl::Result PlanetControl::setSection(double angleRadians) {
     if (!section) {
         return std::unexpected(section.error());
     }
+    flightError_.clear();
     rejectSurfaceFlight("The map changed to a section.");
     // A drag can deliver many valid angles before one draw. Project and measure only the final angle.
     view_.section = *section;

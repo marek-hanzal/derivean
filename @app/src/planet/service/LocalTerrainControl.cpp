@@ -1,10 +1,12 @@
 #include "planet/service/LocalTerrainControl.hpp"
 
+#include "camera/fn/FlightProjection.hpp"
 #include "planet-run/fn/DescribeRevision.hpp"
 #include "planet/fn/LocalTerrainLighting.hpp"
 #include "planetary-light/fn/Evaluate.hpp"
 #include "sky/constant/ReflectionExposure.hpp"
 #include "voxel-stream/fn/Source.hpp"
+#include "voxel-view/fn/FlightSafety.hpp"
 #include "voxel-view/fn/VoxelView.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include <algorithm>
@@ -159,13 +161,24 @@ void LocalTerrainControl::update(const Snapshot& snapshot, SDL_Rect viewport,
 }
 
 void LocalTerrainControl::publish(const Snapshot& snapshot, std::string projectionError) {
+    auto flightSource = completeFlightSource_;
+    // Current motion can enter space that the preceding revision still filled. Treat that
+    // image as unavailable while keeping the requested eye, revision and any stream error.
+    if (flight_ && flightSource && completeSnapshot_ != snapshot) {
+        const auto eye = engine::voxelView::moveFlight(engine::camera::flightState(*flight_), *completeSnapshot_, {},
+                                                       flightSource.get());
+        if (eye && eye->status == engine::voxelCollision::CollisionStatus::hit) {
+            flightSource.reset();
+        }
+    }
+    const auto flightTerrain = flightSource ? completeFlightTerrain_ : nullptr;
     const bool withinWindow =
-        flight_ ? completeFlightSource_ && !flightPending_ : complete_ && covers(completeRegions_, visibleRegions_);
-    const bool covered = flight_ ? completeFlightSource_ != nullptr : projectionError.empty() && withinWindow;
+        flight_ ? flightSource && !flightPending_ : complete_ && covers(completeRegions_, visibleRegions_);
+    const bool covered = flight_ ? flightSource != nullptr : projectionError.empty() && withinWindow;
     auto flight = flight_;
-    if (flight && completeFlightSource_) {
+    if (flight && flightSource) {
         // Only the sample comes from the displayed terrain. Eye, basis and drawable always follow input.
-        flight->revision = completeFlightSource_->view.revision;
+        flight->revision = flightSource->view.revision;
     }
     const auto terrain = covered ? complete_ : nullptr;
     const auto boundary = covered ? completeSnapshot_ : snapshot;
@@ -180,7 +193,7 @@ void LocalTerrainControl::publish(const Snapshot& snapshot, std::string projecti
     } else if (covered) {
         phase = withinWindow && boundary == snapshot ? LocalTerrainPhase::ready : LocalTerrainPhase::stale;
     }
-    if (frame_ && frame_->flightSource == completeFlightSource_ && frame_->flightTerrain == completeFlightTerrain_ &&
+    if (frame_ && frame_->flightSource == flightSource && frame_->flightTerrain == flightTerrain &&
         frame_->phase == phase && frame_->requestedRevision == revision && frame_->snapshot == boundary &&
         frame_->terrain == terrain && frame_->flight == flight && frame_->projection == projection &&
         frame_->daylight == daylight_ && frame_->error == projectionError && !selectionChanged_) {
@@ -193,9 +206,9 @@ void LocalTerrainControl::publish(const Snapshot& snapshot, std::string projecti
     frame->requestedRevision = revision;
     frame->snapshot = boundary;
     frame->flight = flight;
-    frame->flightTerrain = completeFlightTerrain_;
-    frame->flightSource = completeFlightSource_;
-    frame->flightSurface = completeFlightSource_ ? completeFlightSource_->surface : nullptr;
+    frame->flightTerrain = flightTerrain;
+    frame->flightSource = flightSource;
+    frame->flightSurface = flightSource ? flightSource->surface : nullptr;
     frame->focusMeters =
         flight ? flight->eyeMeters : world::addVectors(camera_->surfaceMeters, camera_->focusOffsetMeters);
     frame->spanMeters = camera_->spanMeters;

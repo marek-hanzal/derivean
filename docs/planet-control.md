@@ -440,7 +440,9 @@ An ordinary click still inspects the drawable pixel under the pointer.
 **Tab** opens the [observer map](observer-map.md). Select a visible surface
 on the globe and choose **Fly here** to confirm that map ray. **Tab** or
 **Esc** without confirmation resumes the previous view. A section or a
-selection below the surface cannot provide a destination. Both confirmations
+selection below the surface cannot provide a destination. A queued cut or
+new pick revokes the previous marker immediately. Close the guide before
+requesting a destination from either input path. Both confirmations
 keep the original run, revision, sample time, submitted frame number and ray.
 The [first physical crossing](surface-height.md#ray-and-contact-ownership)
 must still be the visible entry from the new eye. The [camera clearance
@@ -474,8 +476,24 @@ handle and checks the physical snapshot once, just before acquiring the
 before this check invalidates the target. A later commit belongs to the
 next frame. Only successful submission at the intended size installs the
 camera. An unavailable or stretched frame retries with fresh authorization.
-The desktop keeps consuming held-key time while waiting, so it cannot add
-the wait to the first movement at the destination.
+The desktop consumes held-key time while waiting and starts the next
+movement interval at successful submission. A key release queued during
+the wait still clears its axis without adding travel. Shift follows the
+keyboard event queue across map visits until release or focus loss.
+
+A new physical revision checks the current eye even if no key is held or
+the observer just returned from the map. A confirmed collision restores the
+underlying globe or section and explains the interruption in the HUD and
+`game_get_state.flightError`. Select a new surface to fly again. Missing
+native coverage alone keeps the flight active and clearance is checked again
+as the stream catches up. The [revision check](../@app/test/flight-selection/CheckFlightRevision.cpp)
+starts 0.5 m above seed 43 and verifies an exit ray from inside matter at
+50 s, both in flight and across a visit to the map. Conversely, when the
+surface recedes (seed 42), a new eye can be clear in the current physical
+sample but inside the old image. Omit only the conflicting geometry and
+retain the current camera. The local view reports the requested revision,
+`pending` or `failed` and any error until coverage recovers. Compatible
+older geometry remains visible as `stale`.
 
 The [socket check](../@app/test/mcp/verify_surface_flight.py) uses seed 42,
 200 initial volumes and step zero. It climbs 8,388,608 m, captures the
