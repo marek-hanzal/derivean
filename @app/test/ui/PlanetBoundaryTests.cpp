@@ -171,9 +171,11 @@ void verifyPlanetBoundaries(const Player& player) {
                 ui::element(player.document, "launch").IsVisible(true) &&
                 ui::element(player.document, "launchTip").IsVisible(true) &&
                 !ui::element(player.document, "header").IsVisible(true) &&
+                !ui::element(player.document, "enterFlight").IsVisible(true) &&
                 !ui::element(player.document, "timeline").IsVisible(true),
             "Enter did not start the default planet with its flight tip");
-    for (const auto key : {SDLK_V, SDLK_L}) {
+    player.refocus();
+    for (const auto key : {SDLK_F, SDLK_V, SDLK_L}) {
         player.key(key);
         auto& feedback = ui::element(player.document, "feedback");
         require(player.document.GetContext()->Update() && planet.playPending() && !feedback.IsVisible(true),
