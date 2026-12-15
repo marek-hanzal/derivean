@@ -104,7 +104,15 @@ std::optional<SlidingTurn> spinningTurn(const MotionStage& stage, const SlidingS
     }
     const auto direction = normalizeVector(axis);
     SlidingTurn turn{direction, normalizeVector(computeCrossProduct(normal, direction))};
-    const auto spacing = 4 * (std::nextafter(maximum, std::numeric_limits<double>::infinity()) - maximum);
+    // Keep the placement within the local rounding budget (motion-layers.md).
+    // Half a storage spacing resolves the two-unit midpoint shift. In these
+    // units the endpoint needs 6 + 1/2 for rounding + 1 for storage. The
+    // midpoint rate needs 2(2 + 1/2 + 1). Coarser storage cannot enlarge
+    // the local shift. Both stored chords still require exact support.
+    const auto local = 4 * (std::nextafter(width, std::numeric_limits<double>::infinity()) - width);
+    const auto storage = 0.5 * (std::nextafter(maximum, std::numeric_limits<double>::infinity()) - maximum);
+    const auto budget = 512 * std::numeric_limits<double>::epsilon() * width;
+    const auto spacing = 7.5 * storage <= budget ? std::max(local, storage) : local;
     turn.spin = SpinningSection{longitudinal,
                                 transverse,
                                 vertical,

@@ -132,10 +132,10 @@ checks](motion-balance.md) are independent acceptance conditions, including the 
 [Continuous contact](motion-contact.md) checks both chords. If the predictor opens an initial touch but the drift closes immediately, halve the step.
 [RefineContactTime](../@simulation/src/planet-motion-event/fn/RefineContactTime.cpp) sweeps each proposed predictor before loading its midpoint at h/2.
 With the resulting drift frozen, use the longer chord for early hits only when a sweep bounds the rounded gap and lever arm. Otherwise bracket the hit.
-Double a positive lower bound while the interval spans more than a factor of two. Propose the upper of adjacent binary64 times. After four probes
-strict endpoint overlap ([Eberly §4, Listing 2](credits.md#geometry-and-numerical-methods)) proves a hit. Disjoint endpoints still need a sweep.
-For gap d and constant acceleration a from rest the frozen speed a h / 2 gives t = 2d/(a h). Try √(ht) for a late estimate. If the linear cut misses
-or underflows for positive fraction s, try the swept duration times √s. Require a representable midpoint. Interpolate opposite residuals t − h.
+Probe early crossings directly. Keep extrapolations in the upper half. After four probes, bisect the unsigned binary64 encodings of nonnegative times.
+Within 63 cuts propose the upper adjacent time. During bisection [strict endpoint overlap](credits.md#geometry-and-numerical-methods) proves a hit (Eberly §4, Listing 2). Sweep disjoint endpoints.
+For gap d and constant acceleration a from rest the frozen speed a h / 2 gives t = 2d/(a h). Try √(ht) if the first t exceeds h or falls below h/2.
+If the linear cut misses or lacks a representable midpoint for positive fraction s, try the swept duration times √s. Interpolate opposite residuals t − h.
 Request a shorter trial after 80 probes or 12 unsuccessful updates. A material failure keeps its owner and midpoint time.
 
 [EndpointContact](../@simulation/src/planet-motion-event/fn/EndpointContact.cpp) rechecks the preceding duration with its own loads. Require clear

@@ -176,6 +176,7 @@ void checkMotionLayers() {
     layers::checkClockRounding();
     layers::checkContactCrossings();
     layers::checkBoostContact();
+    layers::checkRefinedImpact();
     layers::checkPressureWork();
     layers::checkRotatingContact();
     layers::checkEndpointContacts();

@@ -118,7 +118,7 @@ std::expected<std::optional<Vector3Double>, MotionError> slidingImpulse(
         }
     }
     if (first == end->end()) {
-        return std::nullopt;
+        return Vector3Double{};
     }
     // On a thin overlap the responses can be nearly parallel. Start with the
     // fastest closing site to avoid slowly transferring load off an opening one.

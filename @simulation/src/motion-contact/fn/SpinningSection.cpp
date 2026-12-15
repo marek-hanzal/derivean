@@ -11,6 +11,7 @@ void place(const MotionStage& start, const SlidingSurface& surface, double secon
     const auto along = section.longitudinal, across = section.transverse, vertical = section.vertical;
     const auto& volumes = start.matter->fields->extents;
     const auto& masses = start.gravity.mechanics.field->massesKilograms;
+    const auto origin = volumes[surface.owners.front()].cornersMeters[(surface.oppositeCorners.front() + 1) % 4];
     const auto slope = section.transverseSlope + seconds * section.tiltPerSecond;
     double pivot = 0, weight = 0;
     for (std::size_t side = 0; side < 2; ++side) {
@@ -19,16 +20,22 @@ void place(const MotionStage& start, const SlidingSurface& surface, double secon
             if (corner == surface.oppositeCorners[side]) {
                 continue;
             }
-            const auto point =
-                addVectors(volumes[owner].cornersMeters[corner], scaleVector(rates[side][corner], seconds));
+            const auto position = subtractVectors(volumes[owner].cornersMeters[corner], origin);
+            const auto point = addVectors(position, scaleVector(rates[side][corner], seconds));
             pivot += masses[owner] *
                      (point.*vertical - slope * (point.*across) - section.longitudinalSlope * (point.*along));
             weight += masses[owner];
         }
     }
     const auto spacing = section.spacingMeters;
-    const auto step = spacing * std::abs(slope);
-    pivot = std::nearbyint((pivot / weight) / step) * step;
+    // A turn through horizontal still has an elevation increment from the
+    // initial tilt. Use that increment at the crossing. Remainder avoids
+    // forming a potentially unrepresentable quotient for a shallow tilt.
+    const auto step = spacing * std::abs(slope == 0 ? section.transverseSlope : slope);
+    pivot /= weight;
+    if (step > 0) {
+        pivot -= std::remainder(pivot, step);
+    }
     const auto orientation = std::copysign(1., section.tiltPerSecond * (surface.normal.*vertical));
     for (std::size_t side = 0; side < 2; ++side) {
         const auto owner = surface.owners[side];
@@ -38,15 +45,17 @@ void place(const MotionStage& start, const SlidingSurface& surface, double secon
                 continue;
             }
             const auto current = rates[side][corner];
-            const auto position = volumes[owner].cornersMeters[corner];
+            const auto absolute = volumes[owner].cornersMeters[corner];
+            const auto position = subtractVectors(absolute, origin);
             const auto direction = (side == 0 ? -1 : 1) * orientation;
             const auto coordinate = position.*across + seconds * (current.*across) +
                                     2 * seconds * seconds * section.shearPerSecond * (current.*along);
             const auto transverse = spacing * (std::nearbyint(coordinate / spacing) + direction * (half ? 2 : 6));
-            const auto longitudinal = position.*along + seconds * (current.*along);
-            const auto elevation = pivot + slope * transverse + section.longitudinalSlope * longitudinal;
             auto& target = rates[side][corner];
             target.*across = (transverse - position.*across) / seconds;
+            // Form the plane on the coordinates actually seen by slidingImpulse.
+            const auto stored = subtractVectors(addVectors(absolute, scaleVector(target, seconds)), origin);
+            const auto elevation = pivot + slope * (stored.*across) + section.longitudinalSlope * (stored.*along);
             target.*vertical = (elevation - position.*vertical) / seconds;
             rates[side][opposite] = addVectors(rates[side][opposite], subtractVectors(current, target));
         }

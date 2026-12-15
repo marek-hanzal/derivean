@@ -1,5 +1,6 @@
 #include "LayerChecks.hpp"
 #include "motion-reference/ReferenceGas.hpp"
+#include "moving-contact/fn/SweptContact.hpp"
 #include "planet-motion-field/fn/StoreMotion.hpp"
 #include "planet-motion-step/fn/PredictMiddle.hpp"
 #include "planet-motion-step/fn/PressureKick.hpp"
@@ -22,11 +23,18 @@ Vector3Double axialRotation(Vector3Double position, double direction) {
 }
 
 world::MatterView rotatingPair(double massKilograms, std::array<double, 2> internalJoules, double offsetMeters,
-                               Velocity velocity) {
+                               Velocity velocity, double translationMeters = 0) {
     std::array volumes{world::MaterialVolume{{{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, -1}}}},
                        world::MaterialVolume{{{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}}}}};
     for (auto& site : volumes[1].cornersMeters) {
         site.coordinateX += offsetMeters;
+    }
+    std::array<motion::CornerVectors, 2> velocities{};
+    for (std::size_t owner : {0, 1}) {
+        for (std::size_t corner = 0; corner < 4; ++corner) {
+            velocities[owner][corner] = velocity(volumes[owner].cornersMeters[corner], owner == 0 ? -1 : 1);
+            volumes[owner].cornersMeters[corner].coordinateX += translationMeters;
+        }
     }
     const std::vector<world::ComponentMass> composition{{thermodynamics::ironComponent, 0.3 * massKilograms},
                                                         {thermodynamics::forsteriteComponent, 0.7 * massKilograms}};
@@ -34,12 +42,6 @@ world::MatterView rotatingPair(double massKilograms, std::array<double, 2> inter
                             world::MaterialPointInput{volumes[1], composition, internalJoules[1], {}}};
     const auto layout = checked(motion::motionLayout(volumes), "rotating contact layout");
     const auto base = checked(world::makeMatterView(points, 474, layout), "rotating contact material");
-    std::array<motion::CornerVectors, 2> velocities{};
-    for (std::size_t owner : {0, 1}) {
-        for (std::size_t corner = 0; corner < 4; ++corner) {
-            velocities[owner][corner] = velocity(volumes[owner].cornersMeters[corner], owner == 0 ? -1 : 1);
-        }
-    }
     const auto start = checked(motion::storeMotion(*base->fields, 474, volumes, velocities, {}, layout),
                                "store common rotation and opposite slip");
     const auto stored = checked(motion::motionVelocities(*start->fields), "recover rotation and slip");
@@ -168,10 +170,11 @@ void checkMaterial(double massKilograms, double internalJoules, motion::Material
     });
     const auto middle = advance(combined, shortSeconds, "combined X and Z rotation");
     advance(middle, shortSeconds, "combined X and Z rotation");
-    const auto diagonal = rotatingPair(massKilograms, energies, 0, [](Vector3Double position, double direction) {
+    const auto diagonalVelocity = [](Vector3Double position, double direction) {
         return Vector3Double{2 * direction + position.coordinateZ, 2 * direction - position.coordinateZ,
                              position.coordinateY - position.coordinateX};
-    });
+    };
+    const auto diagonal = rotatingPair(massKilograms, energies, 0, diagonalVelocity);
     for (double seconds : {shortSeconds, shortSeconds / 2}) {
         const auto next = advance(diagonal, seconds, "diagonal slip");
         if (material == recoverReferenceGas) {
@@ -182,6 +185,13 @@ void checkMaterial(double massKilograms, double internalJoules, motion::Material
         checkGasResolution(diagonal, acceleration);
     } else {
         advance(diagonal, shortSeconds / 4, "diagonal slip");
+        const auto translated = rotatingPair(massKilograms, energies, 0, diagonalVelocity, 10);
+        const auto result = advance(translated, shortSeconds, "diagonal slip translated 10 m along X");
+        const auto& volumes = result->fields->extents;
+        const auto support = world::moving::touchingFeature(volumes[0], volumes[1]);
+        const auto sites = support ? support->polygonMeters.size() : 0;
+        require(sites == 3, std::format("S04 diagonal slip at X = 10 m over {} s stored {} support sites, expected 3",
+                                        shortSeconds, sites));
     }
 }
 
