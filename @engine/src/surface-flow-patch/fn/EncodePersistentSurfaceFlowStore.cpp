@@ -1,5 +1,5 @@
-// Cohesive DRVSFLOW v2 binary encoder (~320 lines): serializes hot/cold tiles, seam discharges/histories,
-// planet-state SHA-256 binding, unified byte-budget pruning, and trailing SHA-256 payload digest.
+// Cohesive DRVSFLOW v3 binary encoder (~335 lines): serializes hot/cold tiles (including authoritative EOS
+// albedos), seam discharges/histories, planet-state SHA-256 binding, byte-budget pruning, and SHA-256 digest.
 #include "surface-flow-patch/fn/ArchivePersistentSurfaceFlowStore.hpp"
 
 #include "planet-archive/fn/ComputePlanetStateDigest.hpp"
@@ -23,13 +23,15 @@ constexpr std::size_t trailingSha256DigestBytes = 32U;
 
 [[nodiscard]] std::size_t computeArchivedTileEncodedBytes(const ArchivedSurfaceFlowTileState& tile) noexcept {
     constexpr std::size_t fixedFieldsBytes =
-        1U + tileKeyEncodedBytes + 4U + 8U + 8U + 16U + 1U + 1U + 8U + ledgerEncodedBytes + 9U * sizeof(std::uint32_t);
+        1U + tileKeyEncodedBytes + 4U + 8U + 8U + 16U + 1U + 1U + 8U + ledgerEncodedBytes + 11U * sizeof(std::uint32_t);
     const std::size_t doubleVectorElements =
         tile.cellBedElevationsMeters.size() + tile.cellMobileDepthsMeters.size() +
         tile.cellAccretedBedThicknessesMeters.size() + tile.cellTemperaturesKelvin.size() +
         tile.cellSkinTemperaturesKelvin.size() + tile.cellDensitiesKilogramsPerCubicMeter.size() +
         tile.cellLiquidMassFractions.size() + tile.edgeUnitDischargesSquareMetersPerSecond.size();
-    return fixedFieldsBytes + doubleVectorElements * sizeof(double) + tile.cellIronFractions.size() * sizeof(float);
+    const std::size_t floatVectorElements = tile.cellIronFractions.size() + tile.cellBaseMatteAlbedosRgb.size() * 3U +
+                                            tile.cellInitialSkinTemperaturesKelvin.size();
+    return fixedFieldsBytes + doubleVectorElements * sizeof(double) + floatVectorElements * sizeof(float);
 }
 
 [[nodiscard]] std::size_t computeSeamHistoryEncodedBytes(
@@ -95,6 +97,15 @@ struct BinaryByteWriter {
         }
     }
 
+    void writeVector3FloatVector(const std::vector<glm::vec3>& values) {
+        writeUnsigned32(static_cast<std::uint32_t>(values.size()));
+        for (const glm::vec3& value : values) {
+            writeFloat(value.r);
+            writeFloat(value.g);
+            writeFloat(value.b);
+        }
+    }
+
     void writeTileKey(const WorldSurfaceFlowTileKey& key) {
         writeUnsigned64(key.sourceRunIdentity);
         writeUnsigned64(key.sourceMatterRevision);
@@ -152,6 +163,8 @@ struct BinaryByteWriter {
         writeDoubleVector(tile.cellDensitiesKilogramsPerCubicMeter);
         writeDoubleVector(tile.cellLiquidMassFractions);
         writeFloatVector(tile.cellIronFractions);
+        writeVector3FloatVector(tile.cellBaseMatteAlbedosRgb);
+        writeFloatVector(tile.cellInitialSkinTemperaturesKelvin);
         writeDoubleVector(tile.edgeUnitDischargesSquareMetersPerSecond);
     }
 };

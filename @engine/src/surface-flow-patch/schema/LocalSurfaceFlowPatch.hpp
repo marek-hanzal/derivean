@@ -61,6 +61,8 @@ struct LocalSurfaceFlowPatch {
     std::vector<glm::dvec3> cellDirectionsUnit;
     std::vector<glm::dvec3> cellInitialGlobalTangentVelocitiesMetersPerSecond;
     std::vector<float> cellIronFractions;
+    std::vector<glm::vec3> cellBaseMatteAlbedosRgb;
+    std::vector<float> cellInitialSkinTemperaturesKelvin;
     std::vector<std::uint8_t> cellOpenBoundaryMask;
 
     std::shared_ptr<const simulation::surfaceFlow::SurfaceFlowGraph> sharedGraph{};

@@ -8,6 +8,7 @@
 #include "surface-flow-patch/fn/ArchiveSurfaceFlowTileState.hpp"
 #include "surface-flow-patch/fn/AsynchronousSurfaceFlowTileCatchUp.hpp"
 #include "surface-flow-patch/fn/EvaluateLocalFlowAttachmentPolicy.hpp"
+#include "surface-flow-patch/fn/EvaluateProactiveSurfaceFlowPrefetch.hpp"
 #include "surface-flow-patch/fn/PersistentSurfaceFlowStore.hpp"
 #include "surface-flow-patch/fn/PublishLocalSurfaceFlowSnapshot.hpp"
 #include "surface-flow-patch/fn/SolveTwoLayerThermalCell.hpp"
@@ -579,8 +580,31 @@ bool checkYearZeroAmbientOceanCoherenceAndSkinCalibration(const planetRun::Snaps
            ambientOnlySkipsWaveOverlay && (static_cast<double>(evaluatedHorizon) < finalAmbientKelvin + 25.0);
 }
 
-bool checkNonStarvingAsynchronousWalkingTileHandoff(const std::shared_ptr<const planetRun::Snapshot>& world,
-                                                    core::WorkQueue& workQueue) {
+struct WalkingHandoffTelemetry {
+    const char* label = "";
+    std::size_t visitedTileCount = 0U;
+    std::size_t visitedDomainCount = 0U;
+    std::size_t asyncCommitCount = 0U;
+    std::size_t staleDiscardCount = 0U;
+    std::size_t uncoveredFrameCount = 0U;
+    double requestTimeSeconds = -1.0;
+    double readyTimeSeconds = -1.0;
+    double adoptionTimeSeconds = -1.0;
+    double maximumPlayerDistanceFromActiveCenterMeters = 0.0;
+    double handoffElevationJumpMeters = 0.0;
+    double handoffTemperatureJumpKelvin = 0.0;
+    double handoffAlbedoJumpMagnitude = 0.0;
+    WorldSurfaceFlowTileKey initialDomainKey{};
+    WorldSurfaceFlowTileKey targetDomainKey{};
+    bool hasHandoffSample = false;
+};
+
+[[nodiscard]] bool runAsynchronousWalkingTileHandoffScenario(const std::shared_ptr<const planetRun::Snapshot>& world,
+                                                             core::WorkQueue& workQueue, const char* label,
+                                                             int workerPaceMillisecondsPerTick,
+                                                             int requestDispatchDelayTicks,
+                                                             WalkingHandoffTelemetry& telemetryOut) {
+    telemetryOut = WalkingHandoffTelemetry{.label = label};
     const double radiusMeters = world->reference.meanSurfaceRadiusMeters;
     const std::uint64_t matterRevision = world->sample->matter->fields->revision;
     const auto initialClock = world->sample->time.elapsedSeconds.toSimulationClock();
@@ -597,90 +621,236 @@ bool checkNonStarvingAsynchronousWalkingTileHandoff(const std::shared_ptr<const 
 
     SurfaceFlowTileCatchUpWorker worker{};
     std::set<WorldSurfaceFlowTileKey> visitedTiles{*store.activeTileKey};
-    std::set<WorldSurfaceFlowTileKey> visitedDomains{canonicalDomainIdentityKey(*store.activeTileKey, radiusMeters)};
-    std::size_t asyncCommits = 0U;
-    std::size_t starvationRejections = 0U;
-    double maximumPlayerDistanceFromActiveCenterMeters = 0.0;
+    const WorldSurfaceFlowTileKey startDomainKey = canonicalDomainIdentityKey(*store.activeTileKey, radiusMeters);
+    telemetryOut.initialDomainKey = startDomainKey;
+    std::set<WorldSurfaceFlowTileKey> visitedDomains{startDomainKey};
+
+    struct DelayedPrefetchRequest {
+        int releaseTick = 0;
+        WorldSurfaceFlowTileKey tileKey{};
+        WorldSurfaceFlowTileKey domainKey{};
+    };
+
+    std::optional<DelayedPrefetchRequest> pendingDelayedRequest;
+    std::optional<WorldSurfaceFlowTileKey> trackedTargetDomainKey;
+
+    const auto extractOptionalBundle = [&](const WorldSurfaceFlowTileKey& targetKey) {
+        auto bundle = extractArchivedSurfaceFlowDomainBundle(store, targetKey, radiusMeters);
+        return bundle.archivedTiles.empty() ? std::nullopt
+                                            : std::optional<ArchivedSurfaceFlowDomainBundle>{std::move(bundle)};
+    };
+
+    const auto commitAndMeasureHandoff = [&](PreparedSurfaceFlowDomain&& preparedDomain,
+                                             const glm::dvec3& playerDirection) -> bool {
+        const auto* previousActive = activePersistentSurfaceFlowTile(store);
+        const std::shared_ptr<const LocalSurfaceFlowSnapshot> previousSnapshot =
+            previousActive != nullptr ? previousActive->snapshot : nullptr;
+        auto committed =
+            commitPreparedPersistentSurfaceFlowDomain(store, std::move(preparedDomain), &workQueue, world.get());
+        if (!committed || !(*committed)->snapshot) {
+            return false;
+        }
+        ++telemetryOut.asyncCommitCount;
+        if (telemetryOut.adoptionTimeSeconds < 0.0) {
+            telemetryOut.adoptionTimeSeconds = store.sessionElapsedSeconds;
+        }
+        if (previousSnapshot) {
+            double beforeElevation = 0.0;
+            float beforeTemperature = 0.0f;
+            glm::vec3 beforeAlbedo{0.0f};
+            double afterElevation = 0.0;
+            float afterTemperature = 0.0f;
+            glm::vec3 afterAlbedo{0.0f};
+            if (sampleLocalSurfaceFlowOverlay(*previousSnapshot, playerDirection, 0.0, 0.0f, glm::vec3{0.0f},
+                                              beforeElevation, beforeTemperature, beforeAlbedo) &&
+                sampleLocalSurfaceFlowOverlay(*(*committed)->snapshot, playerDirection, 0.0, 0.0f, glm::vec3{0.0f},
+                                              afterElevation, afterTemperature, afterAlbedo)) {
+                telemetryOut.handoffElevationJumpMeters =
+                    std::max(telemetryOut.handoffElevationJumpMeters, std::abs(afterElevation - beforeElevation));
+                telemetryOut.handoffTemperatureJumpKelvin =
+                    std::max(telemetryOut.handoffTemperatureJumpKelvin,
+                             std::abs(static_cast<double>(afterTemperature) - static_cast<double>(beforeTemperature)));
+                const glm::vec3 albedoDelta = afterAlbedo - beforeAlbedo;
+                const double maximumAlbedoDelta = std::max({static_cast<double>(std::abs(albedoDelta.r)),
+                                                            static_cast<double>(std::abs(albedoDelta.g)),
+                                                            static_cast<double>(std::abs(albedoDelta.b))});
+                telemetryOut.handoffAlbedoJumpMagnitude =
+                    std::max(telemetryOut.handoffAlbedoJumpMagnitude, maximumAlbedoDelta);
+                telemetryOut.hasHandoffSample = true;
+            }
+        }
+        return true;
+    };
 
     constexpr double walkingSpeedMetersPerSecond = 12.0;
-    constexpr int totalTicks = 1200; // 60 s * 20 Hz = 720 m across 5+ tiles and 2+ 3x3 domains
+    constexpr int totalTicks = 1200; // 60 s * 20 Hz = 720 m across 7 tiles and 2 canonical 3x3 domains
     for (int tick = 1; tick <= totalTicks; ++tick) {
         const auto tickStart = std::chrono::steady_clock::now();
         const double walkedMeters = static_cast<double>(tick) * 0.05 * walkingSpeedMetersPerSecond;
         const glm::dvec3 playerDirection = glm::normalize(startDirection + eastAxis * (walkedMeters / radiusMeters));
+        const glm::dvec3 movementTangent =
+            glm::normalize(eastAxis - glm::dot(eastAxis, playerDirection) * playerDirection);
         const auto clock = simulation::time::advanceSimulationClock(initialClock, store.sessionElapsedSeconds);
         if (!stepActivePersistentSurfaceFlowTile(store, clock, 0.05, &workQueue)) {
             return false;
         }
         worker.updateLatestSessionElapsedSeconds(store.sessionElapsedSeconds);
 
+        if (pendingDelayedRequest && tick >= pendingDelayedRequest->releaseTick) {
+            auto optionalBundle = extractOptionalBundle(pendingDelayedRequest->tileKey);
+            worker.requestCatchUp(world, pendingDelayedRequest->tileKey, std::move(optionalBundle),
+                                  store.sessionElapsedSeconds, true);
+            pendingDelayedRequest.reset();
+        }
+        if (trackedTargetDomainKey && telemetryOut.readyTimeSeconds < 0.0 &&
+            worker.hasReadyDomain(*trackedTargetDomainKey)) {
+            telemetryOut.readyTimeSeconds = store.sessionElapsedSeconds;
+        }
+
         if (auto completed = worker.takeCompletedCatchUp(); completed) {
             if (preparedSurfaceFlowDomainExceedsSyncTopUpBudget(completed->domain, completed->tileKey,
                                                                 store.sessionElapsedSeconds)) {
-                ++starvationRejections;
+                ++telemetryOut.staleDiscardCount;
                 auto bundle = archivePreparedSurfaceFlowDomainIntoStore(store, completed->domain);
-                worker.requestCatchUp(world, completed->tileKey, std::move(bundle), store.sessionElapsedSeconds);
-            } else {
-                auto committed =
-                    commitPreparedPersistentSurfaceFlowDomain(store, std::move(completed->domain), &workQueue);
-                if (!committed) {
-                    return false;
-                }
-                ++asyncCommits;
+                worker.requestCatchUp(world, completed->tileKey, std::move(bundle), store.sessionElapsedSeconds, false);
+            } else if (!commitAndMeasureHandoff(std::move(completed->domain), playerDirection)) {
+                return false;
             }
         }
 
         if (shouldSwitchPersistentSurfaceFlowTile(store, playerDirection, radiusMeters, false)) {
             const WorldSurfaceFlowTileKey targetKey =
                 quantizeWorldSurfaceFlowTileKey(world->runIdentity, matterRevision, playerDirection, radiusMeters);
-            const auto hotIterator = store.tiles.find(targetKey);
-            const bool hotAndUpToDate =
-                hotIterator != store.tiles.end() &&
-                (!hotIterator->second.patch.hasActiveMobileFlow ||
-                 std::abs(store.sessionElapsedSeconds - hotIterator->second.patch.localElapsedSeconds) <=
-                     synchronousCatchUpThresholdSeconds);
+            const WorldSurfaceFlowTileKey targetDomainKey = canonicalDomainIdentityKey(targetKey, radiusMeters);
+            const bool hotAndUpToDate = isTileHotAndUpToDateInStore(store, targetKey, store.sessionElapsedSeconds);
             if (hotAndUpToDate || store.sessionElapsedSeconds <= synchronousCatchUpThresholdSeconds) {
-                worker.cancel();
+                worker.cancelIfDomainMatches(targetDomainKey);
                 if (!selectOrAcquirePersistentSurfaceFlowTile(store, *world, playerDirection,
                                                               store.sessionElapsedSeconds, false, &workQueue)) {
                     return false;
                 }
             } else {
-                auto bundle = extractArchivedSurfaceFlowDomainBundle(store, targetKey, radiusMeters);
-                std::optional<ArchivedSurfaceFlowDomainBundle> optionalBundle =
-                    bundle.archivedTiles.empty() ? std::nullopt
-                                                 : std::optional<ArchivedSurfaceFlowDomainBundle>{std::move(bundle)};
-                worker.requestCatchUp(world, targetKey, std::move(optionalBundle), store.sessionElapsedSeconds);
+                pendingDelayedRequest.reset();
+                if (!trackedTargetDomainKey || *trackedTargetDomainKey != targetDomainKey) {
+                    trackedTargetDomainKey = targetDomainKey;
+                    telemetryOut.targetDomainKey = targetDomainKey;
+                    if (telemetryOut.requestTimeSeconds < 0.0) {
+                        telemetryOut.requestTimeSeconds = store.sessionElapsedSeconds;
+                    }
+                }
+                if (auto readyDomain = worker.takeCompletedCatchUpForDomain(targetDomainKey, targetKey); readyDomain) {
+                    if (telemetryOut.readyTimeSeconds < 0.0) {
+                        telemetryOut.readyTimeSeconds = store.sessionElapsedSeconds;
+                    }
+                    if (preparedSurfaceFlowDomainExceedsSyncTopUpBudget(readyDomain->domain, targetKey,
+                                                                        store.sessionElapsedSeconds)) {
+                        ++telemetryOut.staleDiscardCount;
+                        auto bundle = archivePreparedSurfaceFlowDomainIntoStore(store, readyDomain->domain);
+                        worker.requestCatchUp(world, targetKey, std::move(bundle), store.sessionElapsedSeconds, false);
+                    } else if (!commitAndMeasureHandoff(std::move(readyDomain->domain), playerDirection)) {
+                        return false;
+                    }
+                } else {
+                    auto optionalBundle = extractOptionalBundle(targetKey);
+                    worker.requestCatchUp(world, targetKey, std::move(optionalBundle), store.sessionElapsedSeconds,
+                                          false);
+                }
             }
         }
 
-        // Pace at real-time 1x (50 ms wall clock per 0.05 s game tick) ONLY while an async domain job is in flight;
-        // when idle, run at full CPU speed so the entire 60 s / 720 m walk completes in a few seconds.
-        if (worker.hasPendingWork()) {
-            const auto targetEnd = tickStart + std::chrono::milliseconds(50);
+        const auto prefetchDecision = evaluateProactiveSurfaceFlowPrefetch(store, playerDirection, movementTangent,
+                                                                           walkingSpeedMetersPerSecond, radiusMeters);
+        if (prefetchDecision.shouldRequestPrefetch) {
+            if (!trackedTargetDomainKey || *trackedTargetDomainKey != prefetchDecision.targetDomainIdentityKey) {
+                trackedTargetDomainKey = prefetchDecision.targetDomainIdentityKey;
+                telemetryOut.targetDomainKey = prefetchDecision.targetDomainIdentityKey;
+                if (telemetryOut.requestTimeSeconds < 0.0) {
+                    telemetryOut.requestTimeSeconds = store.sessionElapsedSeconds;
+                }
+                if (requestDispatchDelayTicks > 0) {
+                    pendingDelayedRequest = DelayedPrefetchRequest{
+                        .releaseTick = tick + requestDispatchDelayTicks,
+                        .tileKey = prefetchDecision.targetTileKey,
+                        .domainKey = prefetchDecision.targetDomainIdentityKey,
+                    };
+                } else {
+                    auto optionalBundle = extractOptionalBundle(prefetchDecision.targetTileKey);
+                    worker.requestCatchUp(world, prefetchDecision.targetTileKey, std::move(optionalBundle),
+                                          store.sessionElapsedSeconds, true);
+                }
+            } else if (!pendingDelayedRequest && !worker.hasReadyDomain(prefetchDecision.targetDomainIdentityKey)) {
+                auto optionalBundle = extractOptionalBundle(prefetchDecision.targetTileKey);
+                worker.requestCatchUp(world, prefetchDecision.targetTileKey, std::move(optionalBundle),
+                                      store.sessionElapsedSeconds, true);
+            }
+        }
+
+        // Pace at simulated wall-clock rate ONLY while the worker is actively executing (initial catch-up,
+        // brief keep-warm bursts, or active promotion) so the 60 s / 720 m walk stays faithful to real-time pacing
+        // while fast-forwarding idle ticks at full CPU speed.
+        if ((worker.hasInFlightWork() || worker.hasPendingWork()) && workerPaceMillisecondsPerTick > 0) {
+            const auto targetEnd = tickStart + std::chrono::milliseconds(workerPaceMillisecondsPerTick);
             if (const auto now = std::chrono::steady_clock::now(); now < targetEnd) {
                 std::this_thread::sleep_until(targetEnd);
             }
         }
 
         const auto* active = activePersistentSurfaceFlowTile(store);
-        if (active == nullptr) {
+        if (active == nullptr || !active->snapshot) {
             return false;
         }
         visitedTiles.insert(active->tileKey);
         visitedDomains.insert(canonicalDomainIdentityKey(active->tileKey, radiusMeters));
         const double distanceFromCenter =
             computeSphericalChordArcMeters(active->centerDirectionUnit, playerDirection, radiusMeters);
-        maximumPlayerDistanceFromActiveCenterMeters =
-            std::max(maximumPlayerDistanceFromActiveCenterMeters, distanceFromCenter);
+        telemetryOut.maximumPlayerDistanceFromActiveCenterMeters =
+            std::max(telemetryOut.maximumPlayerDistanceFromActiveCenterMeters, distanceFromCenter);
+
+        double coveredElevation = 0.0;
+        float coveredTemperature = 0.0f;
+        glm::vec3 coveredAlbedo{0.0f};
+        if (!sampleLocalSurfaceFlowOverlay(*active->snapshot, playerDirection, 0.0, 0.0f, glm::vec3{0.0f},
+                                           coveredElevation, coveredTemperature, coveredAlbedo)) {
+            ++telemetryOut.uncoveredFrameCount;
+        }
     }
 
+    telemetryOut.visitedTileCount = visitedTiles.size();
+    telemetryOut.visitedDomainCount = visitedDomains.size();
     std::printf(
-        "  [4G3c-walk-720m] tiles=%zu domains=%zu asyncCommits=%zu starvationRejects=%zu maxDistFromCenter=%.1f m\n",
-        visitedTiles.size(), visitedDomains.size(), asyncCommits, starvationRejections,
-        maximumPlayerDistanceFromActiveCenterMeters);
-    return visitedTiles.size() >= 5U && visitedDomains.size() >= 2U && asyncCommits >= 1U &&
-           starvationRejections == 0U && maximumPlayerDistanceFromActiveCenterMeters < 128.0;
+        "  [4G3d3-walk-720m %-16s] group=(f%u:%lld,%lld)->(f%u:%lld,%lld) t_req=%.2fs t_rdy=%.2fs t_adopt=%.2fs "
+        "tiles=%zu domains=%zu commits=%zu stale=%zu uncovered=%zu maxDist=%.1f m "
+        "handoff(dH=%.4f m dT=%.2f K dAlb=%.2e)\n",
+        telemetryOut.label, static_cast<unsigned int>(telemetryOut.initialDomainKey.cubeFaceIndex),
+        static_cast<long long>(telemetryOut.initialDomainKey.tileHorizontalIndex),
+        static_cast<long long>(telemetryOut.initialDomainKey.tileVerticalIndex),
+        static_cast<unsigned int>(telemetryOut.targetDomainKey.cubeFaceIndex),
+        static_cast<long long>(telemetryOut.targetDomainKey.tileHorizontalIndex),
+        static_cast<long long>(telemetryOut.targetDomainKey.tileVerticalIndex), telemetryOut.requestTimeSeconds,
+        telemetryOut.readyTimeSeconds, telemetryOut.adoptionTimeSeconds, telemetryOut.visitedTileCount,
+        telemetryOut.visitedDomainCount, telemetryOut.asyncCommitCount, telemetryOut.staleDiscardCount,
+        telemetryOut.uncoveredFrameCount, telemetryOut.maximumPlayerDistanceFromActiveCenterMeters,
+        telemetryOut.handoffElevationJumpMeters, telemetryOut.handoffTemperatureJumpKelvin,
+        telemetryOut.handoffAlbedoJumpMagnitude);
+
+    return telemetryOut.visitedTileCount >= 5U && telemetryOut.visitedDomainCount >= 2U &&
+           telemetryOut.asyncCommitCount >= 1U && telemetryOut.staleDiscardCount == 0U &&
+           telemetryOut.uncoveredFrameCount == 0U && telemetryOut.maximumPlayerDistanceFromActiveCenterMeters < 100.0 &&
+           telemetryOut.requestTimeSeconds >= 0.0 && telemetryOut.readyTimeSeconds >= telemetryOut.requestTimeSeconds &&
+           telemetryOut.adoptionTimeSeconds >= telemetryOut.readyTimeSeconds && telemetryOut.hasHandoffSample &&
+           telemetryOut.handoffElevationJumpMeters < 0.15 && telemetryOut.handoffTemperatureJumpKelvin < 5.0 &&
+           telemetryOut.handoffAlbedoJumpMagnitude < 1.0e-4;
+}
+
+bool checkNonStarvingAsynchronousWalkingTileHandoff(const std::shared_ptr<const planetRun::Snapshot>& world,
+                                                    core::WorkQueue& workQueue) {
+    WalkingHandoffTelemetry freeRunningTelemetry{};
+    WalkingHandoffTelemetry controlledDelayTelemetry{};
+    const bool freeRunningPassed =
+        runAsynchronousWalkingTileHandoffScenario(world, workQueue, "free-running", 50, 0, freeRunningTelemetry);
+    const bool controlledDelayPassed = runAsynchronousWalkingTileHandoffScenario(world, workQueue, "controlled-delay",
+                                                                                 12, 30, controlledDelayTelemetry);
+    return freeRunningPassed && controlledDelayPassed;
 }
 
 bool checkHighFrameRateVerticalFlightAndWalkingZeroStrobe(const planetRun::Snapshot& world,
@@ -774,19 +944,23 @@ bool checkHighFrameRateVerticalFlightAndWalkingZeroStrobe(const planetRun::Snaps
 
 } // namespace
 
-bool checkSurfaceFlowCoherenceAndInterGroupTransmission() {
+bool checkSurfaceFlowCoherenceAndInterGroupTransmission(std::shared_ptr<const planetRun::Snapshot> sharedWorld) {
     core::WorkQueue workQueue(4U);
-    const auto worldResult =
-        planetRun::PlanetModel::initialize(planetRun::Configuration{}, 1U, std::stop_token{}, workQueue);
-    if (!worldResult || !*worldResult) {
-        std::fprintf(stderr, "[4g3c-tests] PlanetModel::initialize failed.\n");
-        return false;
+    if (!sharedWorld) {
+        const auto worldResult =
+            planetRun::PlanetModel::initialize(planetRun::Configuration{}, 1U, std::stop_token{}, workQueue);
+        if (!worldResult || !*worldResult) {
+            std::fprintf(stderr, "[4g3c-tests] PlanetModel::initialize failed.\n");
+            return false;
+        }
+        sharedWorld = *worldResult;
     }
-    const bool ambientPassed = checkYearZeroAmbientOceanCoherenceAndSkinCalibration(**worldResult, workQueue);
-    const bool walkingPassed = checkNonStarvingAsynchronousWalkingTileHandoff(*worldResult, workQueue);
-    const bool seamPassed = checkInterGroupSeamWaveTransmissionConservationAndOverlayParity(**worldResult, workQueue);
-    const bool strobePassed = checkHighFrameRateVerticalFlightAndWalkingZeroStrobe(**worldResult, workQueue);
-    return ambientPassed && walkingPassed && seamPassed && strobePassed;
+    const bool albedoParityPassed = checkAuthoritativeEquationOfStateAlbedoParity(*sharedWorld, workQueue);
+    const bool ambientPassed = checkYearZeroAmbientOceanCoherenceAndSkinCalibration(*sharedWorld, workQueue);
+    const bool walkingPassed = checkNonStarvingAsynchronousWalkingTileHandoff(sharedWorld, workQueue);
+    const bool seamPassed = checkInterGroupSeamWaveTransmissionConservationAndOverlayParity(*sharedWorld, workQueue);
+    const bool strobePassed = checkHighFrameRateVerticalFlightAndWalkingZeroStrobe(*sharedWorld, workQueue);
+    return albedoParityPassed && ambientPassed && walkingPassed && seamPassed && strobePassed;
 }
 
 } // namespace derivean::engine::test

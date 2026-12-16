@@ -5,6 +5,7 @@
 #include "time/schema/SimulationClock.hpp"
 
 #include <cstdint>
+#include <glm/vec3.hpp>
 #include <vector>
 
 namespace derivean::engine::surfaceFlowPatch {
@@ -30,6 +31,8 @@ struct ArchivedSurfaceFlowTileState {
     std::vector<double> cellDensitiesKilogramsPerCubicMeter;
     std::vector<double> cellLiquidMassFractions;
     std::vector<float> cellIronFractions;
+    std::vector<glm::vec3> cellBaseMatteAlbedosRgb;
+    std::vector<float> cellInitialSkinTemperaturesKelvin;
     std::vector<double> edgeUnitDischargesSquareMetersPerSecond;
 };
 

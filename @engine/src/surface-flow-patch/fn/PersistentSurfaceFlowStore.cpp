@@ -161,21 +161,21 @@ std::expected<LocalSurfaceFlowPatch*, std::string> selectOrAcquirePersistentSurf
         return *selectedPatch;
     }
     const auto domainKeys = resolveCanonicalDomainTileKeys(selectedKey, radiusMeters);
+    auto domainEntries = acquireOrRestoreSurfaceFlowDomainEntries(store, planetSnapshot, domainKeys, selectedKey,
+                                                                  baseClock, radiusMeters, workQueue, newlyInserted);
+    if (!domainEntries) {
+        return std::unexpected(std::move(domainEntries.error()));
+    }
     std::vector<LocalSurfaceFlowPatch*> activeDomainTiles;
-    activeDomainTiles.reserve(domainKeys.size());
-    for (const auto& memberKey : domainKeys) {
-        auto memberPatch = acquireOrRestoreSurfaceFlowTileEntry(store, planetSnapshot, memberKey, baseClock,
-                                                                radiusMeters, workQueue, newlyInserted);
-        if (!memberPatch) {
-            return std::unexpected(std::move(memberPatch.error()));
-        }
-        store.tiles.at(memberKey).lastAccessSequence = accessStamp;
-        if ((*memberPatch)->hasActiveMobileFlow) {
-            activeDomainTiles.push_back(*memberPatch);
+    activeDomainTiles.reserve(domainEntries->size());
+    for (LocalSurfaceFlowPatch* memberPatch : *domainEntries) {
+        store.tiles.at(memberPatch->tileKey).lastAccessSequence = accessStamp;
+        if (memberPatch->hasActiveMobileFlow) {
+            activeDomainTiles.push_back(memberPatch);
         } else {
-            (*memberPatch)->completedCanonicalSubsteps = targetSubsteps;
-            (*memberPatch)->localElapsedSeconds = effectiveSessionSeconds;
-            (*memberPatch)->lastSimulationClock =
+            memberPatch->completedCanonicalSubsteps = targetSubsteps;
+            memberPatch->localElapsedSeconds = effectiveSessionSeconds;
+            memberPatch->lastSimulationClock =
                 simulation::time::advanceSimulationClock(baseClock, effectiveSessionSeconds);
         }
     }

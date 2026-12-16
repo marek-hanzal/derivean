@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <glm/common.hpp>
 #include <glm/geometric.hpp>
 #include <span>
 
@@ -133,9 +134,20 @@ AuthoritativeFlowColumnData readAuthoritativeFlowColumnData(const planetRun::Sna
     }
 
     double ironMassKilograms = 0.0;
+    double albedoMassKilograms = 0.0;
+    glm::vec3 weightedMatteAlbedoRgb{0.0f, 0.0f, 0.0f};
     for (const auto& phase : topState.components) {
+        const double speciesMassKilograms = phase.solidMassKilograms + phase.liquidMassKilograms;
         if (phase.component == simulation::thermodynamics::ironComponent) {
-            ironMassKilograms += phase.solidMassKilograms + phase.liquidMassKilograms;
+            ironMassKilograms += speciesMassKilograms;
+        }
+        if (const auto* equation = simulation::thermodynamics::findMaterialEquationOfState(laws, phase.component);
+            equation != nullptr && speciesMassKilograms > 0.0) {
+            weightedMatteAlbedoRgb +=
+                static_cast<float>(speciesMassKilograms) * glm::vec3{static_cast<float>(equation->matteAlbedoRed),
+                                                                     static_cast<float>(equation->matteAlbedoGreen),
+                                                                     static_cast<float>(equation->matteAlbedoBlue)};
+            albedoMassKilograms += speciesMassKilograms;
         }
     }
 
@@ -211,6 +223,13 @@ AuthoritativeFlowColumnData readAuthoritativeFlowColumnData(const planetRun::Sna
             : 0.0;
     columnData.globalTangentVelocityMetersPerSecond =
         extractGlobalColumnTangentVelocity(fields, grid, columnIndex, topCellIndex, totalMassKilograms);
+    if (albedoMassKilograms > 0.0) {
+        const glm::vec3 mineralMatteAlbedoRgb = weightedMatteAlbedoRgb / static_cast<float>(albedoMassKilograms);
+        const float meltDarkening =
+            static_cast<float>(std::clamp((columnData.surfaceSkinTemperatureKelvin - 900.0) / 700.0, 0.0, 1.0) *
+                               std::clamp(columnData.liquidMassFraction, 0.0, 1.0));
+        columnData.matteAlbedoRgb = glm::mix(mineralMatteAlbedoRgb, glm::vec3{0.052f, 0.042f, 0.038f}, meltDarkening);
+    }
     columnData.mixture = *mixture;
     columnData.valid = true;
     return columnData;

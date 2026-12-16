@@ -28,6 +28,7 @@ AuthoritativeFlowColumnData interpolateAuthoritativeFlowColumnData(
     double surfaceAlbedo = 0.0;
     double weightedLogLiquidViscosity = 0.0;
     double weightedLogSolidViscosity = 0.0;
+    glm::vec3 interpolatedMatteAlbedoRgb{0.0f, 0.0f, 0.0f};
 
     for (std::size_t index = 0U; index < 3U; ++index) {
         const auto& vertex = *vertices[index];
@@ -46,6 +47,7 @@ AuthoritativeFlowColumnData interpolateAuthoritativeFlowColumnData(
             weight * vertex.substrateConductanceWattsPerSquareMeterKelvin;
         result.thermalExpansivityPerKelvin += weight * vertex.thermalExpansivityPerKelvin;
         result.globalTangentVelocityMetersPerSecond += weight * vertex.globalTangentVelocityMetersPerSecond;
+        interpolatedMatteAlbedoRgb += static_cast<float>(weight) * vertex.matteAlbedoRgb;
 
         density += weight * vertex.mixture.densityKilogramsPerCubicMeter;
         specificHeatCapacity += weight * vertex.mixture.specificHeatCapacityJoulesPerKilogramKelvin;
@@ -125,6 +127,10 @@ AuthoritativeFlowColumnData interpolateAuthoritativeFlowColumnData(
                      vertices[0]->mixture.solidReferenceViscosityPascalSeconds,
                      vertices[1]->mixture.solidReferenceViscosityPascalSeconds,
                      vertices[2]->mixture.solidReferenceViscosityPascalSeconds);
+    result.matteAlbedoRgb = (vertices[0]->matteAlbedoRgb == vertices[1]->matteAlbedoRgb &&
+                             vertices[1]->matteAlbedoRgb == vertices[2]->matteAlbedoRgb)
+                                ? vertices[0]->matteAlbedoRgb
+                                : interpolatedMatteAlbedoRgb;
     result.valid = true;
     return result;
 }

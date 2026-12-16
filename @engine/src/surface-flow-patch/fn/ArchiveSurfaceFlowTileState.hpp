@@ -12,11 +12,17 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <span>
 #include <string>
+#include <vector>
 
 namespace derivean::core {
 class WorkQueue;
 } // namespace derivean::core
+
+namespace derivean::engine::surfaceExplorer {
+struct UnifiedAuthoritativeElevationSampler;
+} // namespace derivean::engine::surfaceExplorer
 
 namespace derivean::engine::surfaceFlowPatch {
 
@@ -27,16 +33,25 @@ namespace derivean::engine::surfaceFlowPatch {
 
 // Reconstructs a hot LocalSurfaceFlowPatch from planetSnapshot and overlays the archived dynamic physical
 // state bit-for-bit without losing any substeps, fluxes, temperatures, or ledger history.
-[[nodiscard]] bool restoreArchivedSurfaceFlowTile(LocalSurfaceFlowPatch& patch,
-                                                  const ArchivedSurfaceFlowTileState& archivedState,
-                                                  const planetRun::Snapshot& planetSnapshot,
-                                                  core::WorkQueue* workQueue = nullptr);
+[[nodiscard]] bool restoreArchivedSurfaceFlowTile(
+    LocalSurfaceFlowPatch& patch, const ArchivedSurfaceFlowTileState& archivedState,
+    const planetRun::Snapshot& planetSnapshot, core::WorkQueue* workQueue = nullptr, bool populateBaseOverlay = true,
+    const surfaceExplorer::UnifiedAuthoritativeElevationSampler* sharedElevationSampler = nullptr);
 
 // Acquires tileKey in store.tiles, restoring from store.archivedTiles if archived or initializing fresh at baseClock.
 [[nodiscard]] std::expected<LocalSurfaceFlowPatch*, std::string> acquireOrRestoreSurfaceFlowTileEntry(
     PersistentSurfaceFlowStore& store, const planetRun::Snapshot& planetSnapshot,
     const WorldSurfaceFlowTileKey& tileKey, const simulation::time::SimulationClock& baseClock,
-    double planetRadiusMeters, core::WorkQueue* workQueue, bool& newlyInsertedInOut);
+    double planetRadiusMeters, core::WorkQueue* workQueue, bool& newlyInsertedInOut, bool populateBaseOverlay = true,
+    const surfaceExplorer::UnifiedAuthoritativeElevationSampler* sharedElevationSampler = nullptr);
+
+// Acquires or restores all tiles in domainKeys into store.tiles using one shared authoritative elevation sampler
+// (initializing missing tiles in parallel on workQueue when available while inserting in deterministic key order).
+[[nodiscard]] std::expected<std::vector<LocalSurfaceFlowPatch*>, std::string> acquireOrRestoreSurfaceFlowDomainEntries(
+    PersistentSurfaceFlowStore& store, const planetRun::Snapshot& planetSnapshot,
+    std::span<const WorldSurfaceFlowTileKey> domainKeys, const WorldSurfaceFlowTileKey& primaryTileKey,
+    const simulation::time::SimulationClock& baseClock, double planetRadiusMeters, core::WorkQueue* workQueue,
+    bool& newlyInsertedInOut);
 
 // Archives a prepared domain's active tiles, seam discharges, and histories into store and returns a matching bundle.
 [[nodiscard]] ArchivedSurfaceFlowDomainBundle archivePreparedSurfaceFlowDomainIntoStore(

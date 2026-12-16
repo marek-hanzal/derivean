@@ -736,7 +736,7 @@ bool checkCoupledFluidDomainsAndPersistence() {
            checkDeferredSeamFluxHistoryExactOppositeSignReplay(world, workQueue) &&
            checkBinaryPersistenceCodecRoundTripAndColdArchiveBudget(world, workQueue) &&
            checkLargeSidecarDiskRoundTripAndCrossSeedRejection(world, workQueue) &&
-           checkSurfaceFlowCoherenceAndInterGroupTransmission();
+           checkSurfaceFlowCoherenceAndInterGroupTransmission(*worldResult);
 }
 
 } // namespace derivean::engine::test

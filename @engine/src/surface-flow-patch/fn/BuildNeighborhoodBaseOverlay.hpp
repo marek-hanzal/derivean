@@ -7,11 +7,17 @@
 #include <cstdint>
 #include <map>
 
+namespace derivean::engine::surfaceExplorer {
+struct UnifiedAuthoritativeElevationSampler;
+} // namespace derivean::engine::surfaceExplorer
+
 namespace derivean::engine::surfaceFlowPatch {
 
 // Populates patch.neighborhoodBaseOverlay with authoritative planetary surface samples across the
-// 128 x 128 neighborhood snapshot window around patch, reusing columnCache to avoid redundant reads.
-bool populateNeighborhoodBaseOverlay(LocalSurfaceFlowPatch& patch, const planetRun::Snapshot& planetSnapshot,
-                                     std::map<std::uint32_t, AuthoritativeFlowColumnData>& columnCache);
+// 128 x 128 neighborhood snapshot window around patch, reusing columnCache and sharedElevationSampler when provided.
+bool populateNeighborhoodBaseOverlay(
+    LocalSurfaceFlowPatch& patch, const planetRun::Snapshot& planetSnapshot,
+    std::map<std::uint32_t, AuthoritativeFlowColumnData>& columnCache,
+    const surfaceExplorer::UnifiedAuthoritativeElevationSampler* sharedElevationSampler = nullptr);
 
 } // namespace derivean::engine::surfaceFlowPatch

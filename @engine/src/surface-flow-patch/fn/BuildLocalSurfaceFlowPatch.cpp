@@ -1,5 +1,5 @@
-// Cohesive single-tile LocalSurfaceFlowPatch initializer (~260 lines): binds authoritative mantle column properties,
-// unified L_surface elevation and radiating skin temperature, open-boundary geometry, and initial tidal discharges.
+// Cohesive single-tile LocalSurfaceFlowPatch initializer (~276 lines): binds authoritative mantle column properties,
+// unified L_surface elevation, skin temperature, EOS albedo, open-boundary geometry, and initial tidal discharges.
 #include "surface-flow-patch/fn/BuildLocalSurfaceFlowPatch.hpp"
 
 #include "matter/fn/MaterialTotals.hpp"
@@ -49,6 +49,8 @@ void resetPatchToInactive(LocalSurfaceFlowPatch& patch) noexcept {
     patch.cellDirectionsUnit.clear();
     patch.cellInitialGlobalTangentVelocitiesMetersPerSecond.clear();
     patch.cellIronFractions.clear();
+    patch.cellBaseMatteAlbedosRgb.clear();
+    patch.cellInitialSkinTemperaturesKelvin.clear();
     patch.cellOpenBoundaryMask.clear();
     patch.state = {};
     patch.cumulativeLedger = {};
@@ -60,11 +62,12 @@ void resetPatchToInactive(LocalSurfaceFlowPatch& patch) noexcept {
 
 } // namespace
 
-void initializeLocalSurfaceFlowPatch(LocalSurfaceFlowPatch& patch, const planetRun::Snapshot& planetSnapshot,
-                                     glm::dvec3 centerDirectionUnit,
-                                     const simulation::time::SimulationClock& initialClock,
-                                     std::shared_ptr<const simulation::surfaceFlow::SurfaceFlowGraph> sharedGraph,
-                                     std::uint64_t explicitPatchRevision, bool publishInitialSnapshot) {
+void initializeLocalSurfaceFlowPatch(
+    LocalSurfaceFlowPatch& patch, const planetRun::Snapshot& planetSnapshot, glm::dvec3 centerDirectionUnit,
+    const simulation::time::SimulationClock& initialClock,
+    std::shared_ptr<const simulation::surfaceFlow::SurfaceFlowGraph> sharedGraph, std::uint64_t explicitPatchRevision,
+    bool publishInitialSnapshot, bool populateBaseOverlay,
+    const surfaceExplorer::UnifiedAuthoritativeElevationSampler* sharedElevationSampler) {
     resetPatchToInactive(patch);
     if (!planetSnapshot.sample || !planetSnapshot.sample->matter || !planetSnapshot.sample->matter->fields ||
         !planetSnapshot.sample->matter->grid) {
@@ -152,11 +155,17 @@ void initializeLocalSurfaceFlowPatch(LocalSurfaceFlowPatch& patch, const planetR
     patch.cellDirectionsUnit.resize(cellCount);
     patch.cellInitialGlobalTangentVelocitiesMetersPerSecond.resize(cellCount);
     patch.cellIronFractions.resize(cellCount);
+    patch.cellBaseMatteAlbedosRgb.resize(cellCount);
+    patch.cellInitialSkinTemperaturesKelvin.resize(cellCount);
     patch.cellOpenBoundaryMask.assign(cellCount, 0U);
     patch.state.cells.resize(cellCount);
     patch.state.edgeUnitDischargesSquareMetersPerSecond.assign(patch.sharedGraph->edges.size(), 0.0);
 
-    const auto authoritativeElevation = surfaceExplorer::UnifiedAuthoritativeElevationSampler::create(planetSnapshot);
+    surfaceExplorer::UnifiedAuthoritativeElevationSampler ownedElevationSampler{};
+    const auto& authoritativeElevation =
+        sharedElevationSampler != nullptr
+            ? *sharedElevationSampler
+            : (ownedElevationSampler = surfaceExplorer::UnifiedAuthoritativeElevationSampler::create(planetSnapshot));
     std::uint32_t hint = std::numeric_limits<std::uint32_t>::max();
     std::uint32_t authoritativeElevationHint = std::numeric_limits<std::uint32_t>::max();
     double maximumMobileDepth = 0.0;
@@ -184,11 +193,13 @@ void initializeLocalSurfaceFlowPatch(LocalSurfaceFlowPatch& patch, const planetR
             }
             if (authoritativeElevation.active) {
                 double authoritativeSkinKelvin = 0.0;
+                glm::vec3 authoritativeAlbedoRgb{};
                 interpolated.elevationMeters = authoritativeElevation.sampleElevationMeters(
-                    direction, authoritativeElevationHint, &authoritativeSkinKelvin);
+                    direction, authoritativeElevationHint, &authoritativeSkinKelvin, &authoritativeAlbedoRgb);
                 if (std::isfinite(authoritativeSkinKelvin) && authoritativeSkinKelvin > 0.0) {
                     interpolated.surfaceSkinTemperatureKelvin = authoritativeSkinKelvin;
                 }
+                interpolated.matteAlbedoRgb = authoritativeAlbedoRgb;
             }
             const InitialMobileLayerSample mobileLayer = evaluateInitialMobileLayerSample(interpolated);
             const double bedElevation = interpolated.elevationMeters - mobileLayer.mobileDepthMeters;
@@ -206,6 +217,8 @@ void initializeLocalSurfaceFlowPatch(LocalSurfaceFlowPatch& patch, const planetR
             patch.cellInitialGlobalTangentVelocitiesMetersPerSecond[index] =
                 interpolated.globalTangentVelocityMetersPerSecond;
             patch.cellIronFractions[index] = static_cast<float>(interpolated.ironFraction);
+            patch.cellBaseMatteAlbedosRgb[index] = interpolated.matteAlbedoRgb;
+            patch.cellInitialSkinTemperaturesKelvin[index] = static_cast<float>(initialSkinTemperatureKelvin);
 
             const std::uint32_t rimDistance = std::min({row, side - 1U - row, column, side - 1U - column});
             const bool isOpenBoundary =
@@ -252,8 +265,8 @@ void initializeLocalSurfaceFlowPatch(LocalSurfaceFlowPatch& patch, const planetR
     patch.hasActiveMobileFlow = true;
     patch.quiescentAmbientReference = buildQuiescentAmbientOceanReference(patch);
     markCommittedTileStateDigest(patch);
-    if (isCanonicalWorldTile) {
-        static_cast<void>(populateNeighborhoodBaseOverlay(patch, planetSnapshot, columnCache));
+    if (isCanonicalWorldTile && populateBaseOverlay) {
+        static_cast<void>(populateNeighborhoodBaseOverlay(patch, planetSnapshot, columnCache, &authoritativeElevation));
     }
     if (publishInitialSnapshot) {
         patch.snapshot = publishLocalSurfaceFlowSnapshot(patch, explicitPatchRevision);

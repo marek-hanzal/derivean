@@ -28,10 +28,18 @@ namespace derivean::engine::surfaceFlowPatch {
     std::stop_token cancellation, core::WorkQueue* workQueue = nullptr,
     const std::atomic<double>* latestTargetSessionElapsedSeconds = nullptr);
 
+// Advances an already-built PreparedSurfaceFlowDomain forward in small cancellation-checked canonical batches
+// without rebuilding tiles, keeping a proactively prefetched domain synchronized with live session time.
+[[nodiscard]] std::expected<void, std::string> advancePreparedSurfaceFlowDomainPrivately(
+    PreparedSurfaceFlowDomain& preparedDomain, double targetSessionElapsedSeconds, std::stop_token cancellation,
+    core::WorkQueue* workQueue = nullptr, const std::atomic<double>* latestTargetSessionElapsedSeconds = nullptr,
+    PersistentSurfaceFlowStore* reusableScratchStore = nullptr);
+
 // Commits a privately prepared and caught-up canonical coupled domain into store on the owning thread, finishes
 // any residual session-time gap jointly, publishes activeTileKey's seamless neighborhood snapshot, and enforces
 // both hot cache and bounded cold archive limits.
 [[nodiscard]] std::expected<LocalSurfaceFlowPatch*, std::string> commitPreparedPersistentSurfaceFlowDomain(
-    PersistentSurfaceFlowStore& store, PreparedSurfaceFlowDomain preparedDomain, core::WorkQueue* workQueue = nullptr);
+    PersistentSurfaceFlowStore& store, PreparedSurfaceFlowDomain preparedDomain, core::WorkQueue* workQueue = nullptr,
+    const planetRun::Snapshot* planetSnapshot = nullptr);
 
 } // namespace derivean::engine::surfaceFlowPatch

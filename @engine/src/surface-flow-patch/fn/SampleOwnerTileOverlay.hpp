@@ -1,8 +1,9 @@
 #pragma once
 
+#include "surface-flow-patch/fn/EvaluateLocalFlowMatteAlbedo.hpp"
 #include "surface-flow-patch/schema/ArchivedSurfaceFlowTileState.hpp"
 #include "surface-flow-patch/schema/LocalSurfaceFlowPatch.hpp"
-#include "surface-relief/fn/ComputeMatteSurfaceAlbedo.hpp"
+#include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -25,16 +26,18 @@ struct SampledCellOverlay {
     glm::vec3 matteAlbedoRgb{0.0f};
 };
 
-[[nodiscard]] inline SampledCellOverlay buildCellOverlay(double elevation, double skinTemperature,
-                                                         double liquidFraction, double mobileDepth,
-                                                         double accretedThickness, double ironFraction) noexcept {
+[[nodiscard]] inline SampledCellOverlay buildCellOverlay(double elevation, double initialSkinTemperature,
+                                                         double currentSkinTemperature, double liquidFraction,
+                                                         double mobileDepth, double accretedThickness,
+                                                         glm::vec3 baseMatteAlbedoRgb) noexcept {
     return SampledCellOverlay{
         .surfaceElevationMeters = elevation,
-        .temperatureKelvin = static_cast<float>(skinTemperature),
+        .temperatureKelvin = static_cast<float>(currentSkinTemperature),
         .liquidMassFraction = static_cast<float>(liquidFraction),
         .mobileDepthMeters = static_cast<float>(mobileDepth),
         .accretedBedThicknessMeters = static_cast<float>(accretedThickness),
-        .matteAlbedoRgb = surfaceExplorer::computeMatteSurfaceAlbedoRgb(ironFraction, liquidFraction, skinTemperature),
+        .matteAlbedoRgb = evaluateLocalFlowCellMatteAlbedoRgb(baseMatteAlbedoRgb, initialSkinTemperature,
+                                                              currentSkinTemperature, mobileDepth, accretedThickness),
     };
 }
 
@@ -45,21 +48,31 @@ struct SampledCellOverlay {
         const double skin = cellIndex < view.hotPatch->cellSkinTemperaturesKelvin.size()
                                 ? view.hotPatch->cellSkinTemperaturesKelvin[cellIndex]
                                 : cell.temperatureKelvin;
-        return buildCellOverlay(cell.bedElevationMeters + cell.mobileDepthMeters, skin, cell.liquidMassFraction,
-                                cell.mobileDepthMeters, cell.accretedBedThicknessMeters,
-                                static_cast<double>(view.hotPatch->cellIronFractions[cellIndex]));
+        const double initialSkin =
+            cellIndex < view.hotPatch->cellInitialSkinTemperaturesKelvin.size()
+                ? static_cast<double>(view.hotPatch->cellInitialSkinTemperaturesKelvin[cellIndex])
+                : skin;
+        const glm::vec3 baseAlbedo = cellIndex < view.hotPatch->cellBaseMatteAlbedosRgb.size()
+                                         ? view.hotPatch->cellBaseMatteAlbedosRgb[cellIndex]
+                                         : surfaceExplorer::defaultMatteSurfaceAlbedoRgb;
+        return buildCellOverlay(cell.bedElevationMeters + cell.mobileDepthMeters, initialSkin, skin,
+                                cell.liquidMassFraction, cell.mobileDepthMeters, cell.accretedBedThicknessMeters,
+                                baseAlbedo);
     }
     const auto& archived = *view.archivedState;
     const double skin = cellIndex < archived.cellSkinTemperaturesKelvin.size()
                             ? archived.cellSkinTemperaturesKelvin[cellIndex]
                             : archived.cellTemperaturesKelvin[cellIndex];
-    const double iron = cellIndex < archived.cellIronFractions.size()
-                            ? static_cast<double>(archived.cellIronFractions[cellIndex])
-                            : 0.0;
+    const double initialSkin = cellIndex < archived.cellInitialSkinTemperaturesKelvin.size()
+                                   ? static_cast<double>(archived.cellInitialSkinTemperaturesKelvin[cellIndex])
+                                   : skin;
+    const glm::vec3 baseAlbedo = cellIndex < archived.cellBaseMatteAlbedosRgb.size()
+                                     ? archived.cellBaseMatteAlbedosRgb[cellIndex]
+                                     : surfaceExplorer::defaultMatteSurfaceAlbedoRgb;
     return buildCellOverlay(archived.cellBedElevationsMeters[cellIndex] + archived.cellMobileDepthsMeters[cellIndex],
-                            skin, archived.cellLiquidMassFractions[cellIndex],
+                            initialSkin, skin, archived.cellLiquidMassFractions[cellIndex],
                             archived.cellMobileDepthsMeters[cellIndex],
-                            archived.cellAccretedBedThicknessesMeters[cellIndex], iron);
+                            archived.cellAccretedBedThicknessesMeters[cellIndex], baseAlbedo);
 }
 
 [[nodiscard]] inline SampledCellOverlay sampleOwnerTileBilinear(const OwnerTileReadView& view,

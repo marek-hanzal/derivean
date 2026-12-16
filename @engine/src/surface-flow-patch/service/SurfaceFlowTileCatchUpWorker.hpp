@@ -19,11 +19,13 @@ namespace derivean::engine::surfaceFlowPatch {
 struct CompletedSurfaceFlowDomainCatchUp {
     std::uint64_t requestGeneration = 0U;
     WorldSurfaceFlowTileKey tileKey{};
+    WorldSurfaceFlowTileKey domainIdentityKey{};
     PreparedSurfaceFlowDomain domain{};
+    bool speculativePrefetch = false;
 };
 
-// Owns a dedicated background thread that builds and catches up newly entered canonical coupled surface-flow
-// domains privately without ever blocking the main UI thread or sharing mutable state with
+// Owns a dedicated background thread that builds, catches up, and keeps proactively prefetched canonical coupled
+// surface-flow domains warm privately without ever blocking the main UI thread or sharing mutable state with
 // PersistentSurfaceFlowStore.
 class SurfaceFlowTileCatchUpWorker final {
   public:
@@ -33,24 +35,42 @@ class SurfaceFlowTileCatchUpWorker final {
     SurfaceFlowTileCatchUpWorker(const SurfaceFlowTileCatchUpWorker&) = delete;
     SurfaceFlowTileCatchUpWorker& operator=(const SurfaceFlowTileCatchUpWorker&) = delete;
 
-    // Non-blocking (< 0.05 ms): cancels any obsolete in-flight job and queues domain catch-up for tileKey.
-    // Preserves an identical in-flight job already catching up the same canonical domain.
+    // Non-blocking (< 0.05 ms): queues domain catch-up for tileKey (or promotes an existing speculative prefetch of
+    // the same canonical domain in-place without cancelling work). A speculative prefetch never cancels an active
+    // non-speculative catch-up.
     void requestCatchUp(std::shared_ptr<const planetRun::Snapshot> snapshot, const WorldSurfaceFlowTileKey& tileKey,
                         std::optional<ArchivedSurfaceFlowDomainBundle> archivedDomain,
-                        double targetSessionElapsedSeconds);
+                        double targetSessionElapsedSeconds, bool speculativePrefetch = false);
 
-    // Non-blocking lock-free update of the live session clock so an in-flight worker seamlessly chases
-    // elapsed frames before returning instead of starving when the player walks straight at live speed.
+    // Non-blocking lock-free update of the live session clock so an in-flight worker chases elapsed frames and any
+    // ready speculative prefetch automatically keeps warm in small background increments.
     void updateLatestSessionElapsedSeconds(double sessionElapsedSeconds) noexcept;
 
-    // Non-blocking lock-free fast path: moves out the latest completed domain if ready.
+    // Non-blocking lock-free fast path: moves out the latest completed active (non-speculative) domain if ready.
     [[nodiscard]] std::optional<CompletedSurfaceFlowDomainCatchUp> takeCompletedCatchUp();
 
-    // Non-blocking: invalidates any pending or in-flight catch-up work and requests immediate cooperative stop.
+    // Non-blocking: promotes and moves out a completed domain (active or speculative) if it matches domainIdentityKey,
+    // binding its active tile to desiredActiveTileKey.
+    [[nodiscard]] std::optional<CompletedSurfaceFlowDomainCatchUp> takeCompletedCatchUpForDomain(
+        const WorldSurfaceFlowTileKey& domainIdentityKey, const WorldSurfaceFlowTileKey& desiredActiveTileKey);
+
+    // Non-blocking: returns true iff a completed domain matching domainIdentityKey is currently ready for adoption.
+    [[nodiscard]] bool hasReadyDomain(const WorldSurfaceFlowTileKey& domainIdentityKey) const noexcept;
+
+    // Non-blocking: cancels any pending, in-flight, or completed work only if it belongs to domainIdentityKey.
+    void cancelIfDomainMatches(const WorldSurfaceFlowTileKey& domainIdentityKey) noexcept;
+
+    // Non-blocking: invalidates any pending, in-flight, or completed work and requests immediate cooperative stop.
     void cancel() noexcept;
 
+    // Returns true iff an active (non-speculative) catch-up request is queued, running, or waiting for adoption.
     [[nodiscard]] bool hasPendingWork() const noexcept {
-        return pendingWork_.load(std::memory_order_acquire) || hasCompletedResult_.load(std::memory_order_acquire);
+        return hasActiveNonSpeculativeWork_.load(std::memory_order_acquire);
+    }
+
+    // Returns true iff the worker currently has any queued or executing work (active or speculative prefetch).
+    [[nodiscard]] bool hasInFlightWork() const noexcept {
+        return hasInFlightWork_.load(std::memory_order_acquire);
     }
 
   private:
@@ -61,8 +81,10 @@ class SurfaceFlowTileCatchUpWorker final {
         WorldSurfaceFlowTileKey domainIdentityKey{};
         std::optional<ArchivedSurfaceFlowDomainBundle> archivedDomain;
         double targetSessionElapsedSeconds = 0.0;
+        bool speculativePrefetch = false;
     };
 
+    void refreshAtomicsLocked() noexcept;
     void runWorkerLoop(std::stop_token threadStopToken);
 
     mutable std::mutex mutex_;
@@ -71,12 +93,16 @@ class SurfaceFlowTileCatchUpWorker final {
     std::optional<PendingCatchUpRequest> pendingRequest_;
     std::optional<WorldSurfaceFlowTileKey> activeDomainIdentityKey_;
     std::optional<WorldSurfaceFlowTileKey> activeDesiredTileKey_;
+    bool activeSpeculativePrefetch_ = false;
     std::optional<CompletedSurfaceFlowDomainCatchUp> completedResult_;
     std::stop_source activeJobStopSource_{};
     std::atomic<std::uint64_t> activeGeneration_{0U};
     std::atomic<double> latestRequestedSessionSeconds_{0.0};
-    std::atomic<bool> pendingWork_{false};
+    std::atomic<bool> hasActiveNonSpeculativeWork_{false};
+    std::atomic<bool> hasInFlightWork_{false};
     std::atomic<bool> hasCompletedResult_{false};
+    std::atomic<bool> completedResultIsSpeculative_{false};
+    std::atomic<double> completedDomainElapsedSeconds_{0.0};
     std::jthread workerThread_;
 };
 

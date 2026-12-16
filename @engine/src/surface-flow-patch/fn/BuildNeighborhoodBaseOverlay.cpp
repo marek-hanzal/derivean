@@ -2,7 +2,6 @@
 
 #include "surface-flow-patch/constant/SurfaceFlowPatchSettings.hpp"
 #include "surface-flow-patch/fn/InterpolateAuthoritativeFlowColumn.hpp"
-#include "surface-relief/fn/ComputeMatteSurfaceAlbedo.hpp"
 #include "surface-relief/fn/SampleAuthoritativeSurfaceElevation.hpp"
 
 #include <algorithm>
@@ -13,8 +12,10 @@
 
 namespace derivean::engine::surfaceFlowPatch {
 
-bool populateNeighborhoodBaseOverlay(LocalSurfaceFlowPatch& patch, const planetRun::Snapshot& planetSnapshot,
-                                     std::map<std::uint32_t, AuthoritativeFlowColumnData>& columnCache) {
+bool populateNeighborhoodBaseOverlay(
+    LocalSurfaceFlowPatch& patch, const planetRun::Snapshot& planetSnapshot,
+    std::map<std::uint32_t, AuthoritativeFlowColumnData>& columnCache,
+    const surfaceExplorer::UnifiedAuthoritativeElevationSampler* sharedElevationSampler) {
     if (!planetSnapshot.sample || !planetSnapshot.sample->matter || !planetSnapshot.sample->matter->grid ||
         !(patch.planetRadiusMeters > 0.0)) {
         return false;
@@ -34,7 +35,11 @@ bool populateNeighborhoodBaseOverlay(LocalSurfaceFlowPatch& patch, const planetR
     overlay.mobileDepthMeters.resize(cellCount);
     overlay.matteAlbedoRgb.resize(cellCount);
 
-    const auto authoritativeElevation = surfaceExplorer::UnifiedAuthoritativeElevationSampler::create(planetSnapshot);
+    surfaceExplorer::UnifiedAuthoritativeElevationSampler ownedElevationSampler{};
+    const auto& authoritativeElevation =
+        sharedElevationSampler != nullptr
+            ? *sharedElevationSampler
+            : (ownedElevationSampler = surfaceExplorer::UnifiedAuthoritativeElevationSampler::create(planetSnapshot));
     std::uint32_t hint = std::numeric_limits<std::uint32_t>::max();
     std::uint32_t authoritativeElevationHint = std::numeric_limits<std::uint32_t>::max();
     for (std::uint32_t row = 0U; row < snapshotSide; ++row) {
@@ -54,11 +59,13 @@ bool populateNeighborhoodBaseOverlay(LocalSurfaceFlowPatch& patch, const planetR
             }
             if (authoritativeElevation.active) {
                 double authoritativeSkinKelvin = 0.0;
+                glm::vec3 authoritativeAlbedoRgb{};
                 interpolated.elevationMeters = authoritativeElevation.sampleElevationMeters(
-                    direction, authoritativeElevationHint, &authoritativeSkinKelvin);
+                    direction, authoritativeElevationHint, &authoritativeSkinKelvin, &authoritativeAlbedoRgb);
                 if (std::isfinite(authoritativeSkinKelvin) && authoritativeSkinKelvin > 0.0) {
                     interpolated.surfaceSkinTemperatureKelvin = authoritativeSkinKelvin;
                 }
+                interpolated.matteAlbedoRgb = authoritativeAlbedoRgb;
             }
             const InitialMobileLayerSample mobileLayer = evaluateInitialMobileLayerSample(interpolated);
             const double initialSkinTemperatureKelvin =
@@ -71,8 +78,7 @@ bool populateNeighborhoodBaseOverlay(LocalSurfaceFlowPatch& patch, const planetR
             overlay.temperatureKelvin[index] = static_cast<float>(initialSkinTemperatureKelvin);
             overlay.liquidMassFraction[index] = static_cast<float>(mobileLayer.liquidMassFraction);
             overlay.mobileDepthMeters[index] = static_cast<float>(mobileLayer.mobileDepthMeters);
-            overlay.matteAlbedoRgb[index] = surfaceExplorer::computeMatteSurfaceAlbedoRgb(
-                interpolated.ironFraction, mobileLayer.liquidMassFraction, initialSkinTemperatureKelvin);
+            overlay.matteAlbedoRgb[index] = interpolated.matteAlbedoRgb;
         }
     }
     return true;

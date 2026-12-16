@@ -1,8 +1,11 @@
+// Cohesive asynchronous domain catch-up owner (~325 lines): builds, advances, and atomically commits privately
+// caught-up canonical coupled fluid domains on the canonical 0.05 s fixed-substep axis.
 #include "surface-flow-patch/fn/AsynchronousSurfaceFlowTileCatchUp.hpp"
 
 #include "surface-flow-patch/constant/SurfaceFlowPatchSettings.hpp"
 #include "surface-flow-patch/fn/ArchiveSurfaceFlowTileState.hpp"
 #include "surface-flow-patch/fn/BuildLocalSurfaceFlowPatch.hpp"
+#include "surface-flow-patch/fn/BuildNeighborhoodBaseOverlay.hpp"
 #include "surface-flow-patch/fn/PublishLocalSurfaceFlowSnapshot.hpp"
 #include "surface-flow-patch/fn/StepCoupledSurfaceFlowTiles.hpp"
 #include "surface-flow-patch/fn/WorldSurfaceFlowDomain.hpp"
@@ -11,6 +14,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -22,6 +26,63 @@ namespace {
 constexpr std::uint64_t cancellableCatchUpBatchSubsteps = 4U;
 // Maximum live session-clock chase beyond the initial request target so slow machines never loop indefinitely.
 constexpr double maximumWorkerLiveChaseSeconds = 15.0;
+
+[[nodiscard]] std::expected<void, std::string> advancePrivateDomainTilesToTarget(
+    PersistentSurfaceFlowStore& privateStore, std::span<LocalSurfaceFlowPatch* const> activeDomainTiles,
+    double safeTargetSeconds, std::stop_token cancellation, core::WorkQueue* workQueue,
+    const std::atomic<double>* latestTargetSessionElapsedSeconds) {
+    if (activeDomainTiles.empty()) {
+        return {};
+    }
+    const std::uint64_t targetSubsteps = computeCanonicalSurfaceFlowSubstepCount(safeTargetSeconds);
+    const std::uint64_t maximumChaseSubsteps =
+        targetSubsteps + computeCanonicalSurfaceFlowSubstepCount(maximumWorkerLiveChaseSeconds);
+    const auto resolveDynamicTargetSubsteps = [&]() noexcept {
+        double latestSeconds = safeTargetSeconds;
+        if (latestTargetSessionElapsedSeconds != nullptr) {
+            const double liveSeconds = latestTargetSessionElapsedSeconds->load(std::memory_order_acquire);
+            if (std::isfinite(liveSeconds) && liveSeconds > latestSeconds) {
+                latestSeconds = liveSeconds;
+            }
+        }
+        return std::min(computeCanonicalSurfaceFlowSubstepCount(latestSeconds), maximumChaseSubsteps);
+    };
+
+    while (true) {
+        const std::uint64_t dynamicTargetSubsteps = resolveDynamicTargetSubsteps();
+        const std::uint64_t currentSubsteps = activeDomainTiles.front()->completedCanonicalSubsteps;
+        if (currentSubsteps >= dynamicTargetSubsteps) {
+            break;
+        }
+        if (cancellation.stop_requested()) {
+            return std::unexpected("Surface-flow domain catch-up cancelled");
+        }
+        const std::uint64_t remainingSubsteps = dynamicTargetSubsteps - currentSubsteps;
+        const std::uint64_t batchSubsteps = std::min(remainingSubsteps, cancellableCatchUpBatchSubsteps);
+        const double batchSeconds = static_cast<double>(batchSubsteps) * defaultLocalFlowMaximumSubstepSeconds;
+        auto stepped = stepCoupledSurfaceFlowTiles(
+            privateStore, activeDomainTiles, activeDomainTiles.front()->lastSimulationClock, batchSeconds, workQueue);
+        if (!stepped) {
+            return std::unexpected(std::move(stepped.error()));
+        }
+        if (!(activeDomainTiles.front()->completedCanonicalSubsteps > currentSubsteps)) {
+            break;
+        }
+    }
+
+    const std::uint64_t finalSubsteps = activeDomainTiles.front()->completedCanonicalSubsteps;
+    const double finalElapsedSeconds = activeDomainTiles.front()->localElapsedSeconds;
+    const auto finalClock = activeDomainTiles.front()->lastSimulationClock;
+    for (auto& [memberKey, entry] : privateStore.tiles) {
+        static_cast<void>(memberKey);
+        if (!entry.patch.hasActiveMobileFlow) {
+            entry.patch.completedCanonicalSubsteps = finalSubsteps;
+            entry.patch.localElapsedSeconds = finalElapsedSeconds;
+            entry.patch.lastSimulationClock = finalClock;
+        }
+    }
+    return {};
+}
 
 } // namespace
 
@@ -71,18 +132,17 @@ std::expected<PreparedSurfaceFlowDomain, std::string> buildAndCatchUpSurfaceFlow
     }
 
     const auto domainKeys = resolveCanonicalDomainTileKeys(tileKey, radiusMeters);
+    if (cancellation.stop_requested()) {
+        return std::unexpected("Surface-flow domain catch-up cancelled");
+    }
+    auto domainEntries = acquireOrRestoreSurfaceFlowDomainEntries(privateStore, planetSnapshot, domainKeys, tileKey,
+                                                                  baseClock, radiusMeters, workQueue, unusedInserted);
+    if (!domainEntries) {
+        return std::unexpected(std::move(domainEntries.error()));
+    }
     std::vector<LocalSurfaceFlowPatch*> activeDomainTiles;
-    activeDomainTiles.reserve(domainKeys.size());
-    for (const auto& memberKey : domainKeys) {
-        if (cancellation.stop_requested()) {
-            return std::unexpected("Surface-flow domain catch-up cancelled");
-        }
-        auto loaded = acquireOrRestoreSurfaceFlowTileEntry(privateStore, planetSnapshot, memberKey, baseClock,
-                                                           radiusMeters, workQueue, unusedInserted);
-        if (!loaded) {
-            return std::unexpected(std::move(loaded.error()));
-        }
-        LocalSurfaceFlowPatch* memberPatch = *loaded;
+    activeDomainTiles.reserve(domainEntries->size());
+    for (LocalSurfaceFlowPatch* memberPatch : *domainEntries) {
         if (memberPatch->hasActiveMobileFlow) {
             activeDomainTiles.push_back(memberPatch);
         } else {
@@ -92,53 +152,10 @@ std::expected<PreparedSurfaceFlowDomain, std::string> buildAndCatchUpSurfaceFlow
         }
     }
 
-    const std::uint64_t maximumChaseSubsteps =
-        targetSubsteps + computeCanonicalSurfaceFlowSubstepCount(maximumWorkerLiveChaseSeconds);
-    const auto resolveDynamicTargetSubsteps = [&]() noexcept {
-        double latestSeconds = safeTargetSeconds;
-        if (latestTargetSessionElapsedSeconds != nullptr) {
-            const double liveSeconds = latestTargetSessionElapsedSeconds->load(std::memory_order_acquire);
-            if (std::isfinite(liveSeconds) && liveSeconds > latestSeconds) {
-                latestSeconds = liveSeconds;
-            }
-        }
-        return std::min(computeCanonicalSurfaceFlowSubstepCount(latestSeconds), maximumChaseSubsteps);
-    };
-
-    while (!activeDomainTiles.empty()) {
-        const std::uint64_t dynamicTargetSubsteps = resolveDynamicTargetSubsteps();
-        const std::uint64_t currentSubsteps = activeDomainTiles.front()->completedCanonicalSubsteps;
-        if (currentSubsteps >= dynamicTargetSubsteps) {
-            break;
-        }
-        if (cancellation.stop_requested()) {
-            return std::unexpected("Surface-flow domain catch-up cancelled");
-        }
-        const std::uint64_t remainingSubsteps = dynamicTargetSubsteps - currentSubsteps;
-        const std::uint64_t batchSubsteps = std::min(remainingSubsteps, cancellableCatchUpBatchSubsteps);
-        const double batchSeconds = static_cast<double>(batchSubsteps) * defaultLocalFlowMaximumSubstepSeconds;
-        auto stepped = stepCoupledSurfaceFlowTiles(
-            privateStore, activeDomainTiles, activeDomainTiles.front()->lastSimulationClock, batchSeconds, workQueue);
-        if (!stepped) {
-            return std::unexpected(std::move(stepped.error()));
-        }
-        if (!(activeDomainTiles.front()->completedCanonicalSubsteps > currentSubsteps)) {
-            break;
-        }
-    }
-
-    if (!activeDomainTiles.empty()) {
-        const std::uint64_t finalSubsteps = activeDomainTiles.front()->completedCanonicalSubsteps;
-        const double finalElapsedSeconds = activeDomainTiles.front()->localElapsedSeconds;
-        const auto finalClock = activeDomainTiles.front()->lastSimulationClock;
-        for (auto& [memberKey, entry] : privateStore.tiles) {
-            static_cast<void>(memberKey);
-            if (!entry.patch.hasActiveMobileFlow) {
-                entry.patch.completedCanonicalSubsteps = finalSubsteps;
-                entry.patch.localElapsedSeconds = finalElapsedSeconds;
-                entry.patch.lastSimulationClock = finalClock;
-            }
-        }
+    if (auto advanced = advancePrivateDomainTilesToTarget(privateStore, activeDomainTiles, safeTargetSeconds,
+                                                          cancellation, workQueue, latestTargetSessionElapsedSeconds);
+        !advanced) {
+        return std::unexpected(std::move(advanced.error()));
     }
 
     PreparedSurfaceFlowDomain prepared{};
@@ -153,8 +170,65 @@ std::expected<PreparedSurfaceFlowDomain, std::string> buildAndCatchUpSurfaceFlow
     return prepared;
 }
 
+std::expected<void, std::string> advancePreparedSurfaceFlowDomainPrivately(
+    PreparedSurfaceFlowDomain& preparedDomain, double targetSessionElapsedSeconds, std::stop_token cancellation,
+    core::WorkQueue* workQueue, const std::atomic<double>* latestTargetSessionElapsedSeconds,
+    PersistentSurfaceFlowStore* reusableScratchStore) {
+    if (cancellation.stop_requested()) {
+        return std::unexpected("Surface-flow domain catch-up cancelled");
+    }
+    if (preparedDomain.tiles.empty()) {
+        return {};
+    }
+    const double safeTargetSeconds =
+        std::max(0.0, std::isfinite(targetSessionElapsedSeconds) ? targetSessionElapsedSeconds : 0.0);
+
+    PersistentSurfaceFlowStore localPrivateStore{};
+    PersistentSurfaceFlowStore& privateStore =
+        reusableScratchStore != nullptr ? *reusableScratchStore : localPrivateStore;
+    privateStore.sourceRunIdentity = preparedDomain.activeTileKey.sourceRunIdentity;
+    privateStore.sourceMatterRevision = preparedDomain.activeTileKey.sourceMatterRevision;
+    privateStore.coupledStateBufferResident = false;
+    privateStore.tiles.clear();
+    privateStore.archivedTiles.clear();
+    privateStore.deferredOuterSeamKeys.clear();
+    privateStore.seamEdgeDischargesSquareMetersPerSecond =
+        std::move(preparedDomain.seamEdgeDischargesSquareMetersPerSecond);
+    privateStore.seamFluxHistories = std::move(preparedDomain.seamFluxHistories);
+
+    std::vector<LocalSurfaceFlowPatch*> activeDomainTiles;
+    activeDomainTiles.reserve(preparedDomain.tiles.size());
+    for (auto& tile : preparedDomain.tiles) {
+        const WorldSurfaceFlowTileKey memberKey = tile.tileKey;
+        auto [iterator, inserted] = privateStore.tiles.insert_or_assign(memberKey, PersistentSurfaceFlowTileEntry{});
+        static_cast<void>(inserted);
+        iterator->second.patch = std::move(tile);
+        if (iterator->second.patch.hasActiveMobileFlow) {
+            activeDomainTiles.push_back(&iterator->second.patch);
+        }
+    }
+    preparedDomain.tiles.clear();
+    std::ranges::sort(activeDomainTiles,
+                      [](const LocalSurfaceFlowPatch* first, const LocalSurfaceFlowPatch* second) noexcept {
+                          return first->tileKey < second->tileKey;
+                      });
+
+    auto advanced = advancePrivateDomainTilesToTarget(privateStore, activeDomainTiles, safeTargetSeconds, cancellation,
+                                                      workQueue, latestTargetSessionElapsedSeconds);
+    preparedDomain.tiles.reserve(privateStore.tiles.size());
+    for (auto& [memberKey, entry] : privateStore.tiles) {
+        static_cast<void>(memberKey);
+        preparedDomain.tiles.push_back(std::move(entry.patch));
+    }
+    preparedDomain.seamEdgeDischargesSquareMetersPerSecond =
+        std::move(privateStore.seamEdgeDischargesSquareMetersPerSecond);
+    preparedDomain.seamFluxHistories = std::move(privateStore.seamFluxHistories);
+    return advanced;
+}
+
 std::expected<LocalSurfaceFlowPatch*, std::string> commitPreparedPersistentSurfaceFlowDomain(
-    PersistentSurfaceFlowStore& store, PreparedSurfaceFlowDomain preparedDomain, core::WorkQueue* workQueue) {
+    PersistentSurfaceFlowStore& store, PreparedSurfaceFlowDomain preparedDomain, core::WorkQueue* workQueue,
+    const planetRun::Snapshot* planetSnapshot) {
     const WorldSurfaceFlowTileKey activeKey = preparedDomain.activeTileKey;
     if (store.sourceRunIdentity != activeKey.sourceRunIdentity ||
         store.sourceMatterRevision != activeKey.sourceMatterRevision) {
@@ -226,6 +300,11 @@ std::expected<LocalSurfaceFlowPatch*, std::string> commitPreparedPersistentSurfa
         store.completedCanonicalSubsteps = activePatch.completedCanonicalSubsteps;
         if (activePatch.quiescentAmbientReference.valid) {
             store.lastAmbientOceanReference = activePatch.quiescentAmbientReference;
+        }
+        if (planetSnapshot != nullptr && activePatch.usesCubeFaceLattice &&
+            activePatch.neighborhoodBaseOverlay.surfaceElevationMeters.empty()) {
+            std::map<std::uint32_t, AuthoritativeFlowColumnData> columnCache;
+            static_cast<void>(populateNeighborhoodBaseOverlay(activePatch, *planetSnapshot, columnCache));
         }
         static_cast<void>(
             publishPersistentSurfaceFlowNeighborhoodSnapshot(store, activePatch, ++store.nextPatchRevision, workQueue));

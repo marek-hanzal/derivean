@@ -19,7 +19,7 @@ namespace derivean::engine::surfaceFlowPatch {
 
 inline constexpr std::array<std::uint8_t, 8U> persistentSurfaceFlowCodecMagicBytes{'D', 'R', 'V', 'S',
                                                                                    'F', 'L', 'O', 'W'};
-inline constexpr std::uint32_t persistentSurfaceFlowCodecFormatVersion = 2U;
+inline constexpr std::uint32_t persistentSurfaceFlowCodecFormatVersion = 3U;
 // Single unified read/write byte budget shared by encoder, decoder, and .sflow disk persistence.
 inline constexpr std::size_t persistentSurfaceFlowMaximumArchiveBytes = 128U * 1024U * 1024U;
 inline constexpr std::size_t persistentSurfaceFlowMaximumEncodedTileRecords = 4096U;

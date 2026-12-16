@@ -1,13 +1,19 @@
+// Cohesive cold-archive pack/restore and parallel domain tile acquisition (~300 lines): losslessly archives and
+// restores evolved tiles (including authoritative EOS albedos) and builds missing domain tiles in parallel.
 #include "surface-flow-patch/fn/ArchiveSurfaceFlowTileState.hpp"
 
 #include "surface-flow-patch/fn/BuildLocalSurfaceFlowPatch.hpp"
+#include "surface-flow-patch/fn/BuildNeighborhoodBaseOverlay.hpp"
 #include "surface-flow-patch/fn/EvaluateLocalSurfaceTides.hpp"
 #include "surface-flow-patch/fn/InterDomainSeamFluxExchange.hpp"
 #include "surface-flow-patch/fn/WorldSurfaceFlowDomain.hpp"
 #include "surface-flow-patch/fn/WorldSurfaceFlowTileFrame.hpp"
+#include "surface-relief/fn/SampleAuthoritativeSurfaceElevation.hpp"
+#include "work-queue/service/WorkQueue.hpp"
 
 #include <cstddef>
 #include <utility>
+#include <vector>
 
 namespace derivean::engine::surfaceFlowPatch {
 
@@ -33,6 +39,8 @@ ArchivedSurfaceFlowTileState archiveLocalSurfaceFlowPatch(const LocalSurfaceFlow
     archived.cellDensitiesKilogramsPerCubicMeter.resize(cellCount);
     archived.cellLiquidMassFractions.resize(cellCount);
     archived.cellIronFractions = patch.cellIronFractions;
+    archived.cellBaseMatteAlbedosRgb = patch.cellBaseMatteAlbedosRgb;
+    archived.cellInitialSkinTemperaturesKelvin = patch.cellInitialSkinTemperaturesKelvin;
     archived.edgeUnitDischargesSquareMetersPerSecond = patch.state.edgeUnitDischargesSquareMetersPerSecond;
 
     const bool hasSkinTemperatures = patch.cellSkinTemperaturesKelvin.size() == cellCount;
@@ -50,8 +58,10 @@ ArchivedSurfaceFlowTileState archiveLocalSurfaceFlowPatch(const LocalSurfaceFlow
     return archived;
 }
 
-bool restoreArchivedSurfaceFlowTile(LocalSurfaceFlowPatch& patch, const ArchivedSurfaceFlowTileState& archivedState,
-                                    const planetRun::Snapshot& planetSnapshot, core::WorkQueue* workQueue) {
+bool restoreArchivedSurfaceFlowTile(
+    LocalSurfaceFlowPatch& patch, const ArchivedSurfaceFlowTileState& archivedState,
+    const planetRun::Snapshot& planetSnapshot, core::WorkQueue* workQueue, bool populateBaseOverlay,
+    const surfaceExplorer::UnifiedAuthoritativeElevationSampler* sharedElevationSampler) {
     if (!planetSnapshot.sample || !planetSnapshot.sample->matter) {
         return false;
     }
@@ -62,7 +72,8 @@ bool restoreArchivedSurfaceFlowTile(LocalSurfaceFlowPatch& patch, const Archived
     patch = {};
     patch.tileKey = archivedState.tileKey;
     patch.enableAstronomicalForcing = archivedState.enableAstronomicalForcing;
-    initializeLocalSurfaceFlowPatch(patch, planetSnapshot, canonicalCenter, baseClock, nullptr, 0U, false);
+    initializeLocalSurfaceFlowPatch(patch, planetSnapshot, canonicalCenter, baseClock, nullptr, 0U, false,
+                                    populateBaseOverlay, sharedElevationSampler);
 
     const std::size_t expectedCells = patch.state.cells.size();
     const std::size_t expectedEdges = patch.state.edgeUnitDischargesSquareMetersPerSecond.size();
@@ -79,6 +90,12 @@ bool restoreArchivedSurfaceFlowTile(LocalSurfaceFlowPatch& patch, const Archived
     }
 
     patch.impermeableBorderMask = archivedState.impermeableBorderMask;
+    if (archivedState.cellBaseMatteAlbedosRgb.size() == expectedCells) {
+        patch.cellBaseMatteAlbedosRgb = archivedState.cellBaseMatteAlbedosRgb;
+    }
+    if (archivedState.cellInitialSkinTemperaturesKelvin.size() == expectedCells) {
+        patch.cellInitialSkinTemperaturesKelvin = archivedState.cellInitialSkinTemperaturesKelvin;
+    }
     patch.cellSkinTemperaturesKelvin.resize(expectedCells);
     for (std::size_t cellIndex = 0U; cellIndex < expectedCells; ++cellIndex) {
         auto& cell = patch.state.cells[cellIndex];
@@ -103,27 +120,123 @@ bool restoreArchivedSurfaceFlowTile(LocalSurfaceFlowPatch& patch, const Archived
 std::expected<LocalSurfaceFlowPatch*, std::string> acquireOrRestoreSurfaceFlowTileEntry(
     PersistentSurfaceFlowStore& store, const planetRun::Snapshot& planetSnapshot,
     const WorldSurfaceFlowTileKey& tileKey, const simulation::time::SimulationClock& baseClock,
-    double planetRadiusMeters, core::WorkQueue* workQueue, bool& newlyInsertedInOut) {
+    double planetRadiusMeters, core::WorkQueue* workQueue, bool& newlyInsertedInOut, bool populateBaseOverlay,
+    const surfaceExplorer::UnifiedAuthoritativeElevationSampler* sharedElevationSampler) {
     if (const auto existingIterator = store.tiles.find(tileKey); existingIterator != store.tiles.end()) {
-        return &existingIterator->second.patch;
+        auto& existingPatch = existingIterator->second.patch;
+        if (populateBaseOverlay && existingPatch.hasActiveMobileFlow && existingPatch.usesCubeFaceLattice &&
+            existingPatch.neighborhoodBaseOverlay.surfaceElevationMeters.empty()) {
+            std::map<std::uint32_t, AuthoritativeFlowColumnData> columnCache;
+            static_cast<void>(
+                populateNeighborhoodBaseOverlay(existingPatch, planetSnapshot, columnCache, sharedElevationSampler));
+        }
+        return &existingPatch;
     }
     PersistentSurfaceFlowTileEntry newEntry{};
     newEntry.patch.tileKey = tileKey;
     if (const auto archivedIterator = store.archivedTiles.find(tileKey);
         archivedIterator != store.archivedTiles.end()) {
-        if (!restoreArchivedSurfaceFlowTile(newEntry.patch, archivedIterator->second, planetSnapshot, workQueue)) {
+        if (!restoreArchivedSurfaceFlowTile(newEntry.patch, archivedIterator->second, planetSnapshot, workQueue,
+                                            populateBaseOverlay, sharedElevationSampler)) {
             return std::unexpected("Failed to restore archived local surface-flow tile state");
         }
         store.archivedTiles.erase(archivedIterator);
     } else {
         const glm::dvec3 canonicalCenter = computeWorldSurfaceFlowTileCenterDirection(tileKey, planetRadiusMeters);
-        initializeLocalSurfaceFlowPatch(newEntry.patch, planetSnapshot, canonicalCenter, baseClock, nullptr, 0U, false);
+        initializeLocalSurfaceFlowPatch(newEntry.patch, planetSnapshot, canonicalCenter, baseClock, nullptr, 0U, false,
+                                        populateBaseOverlay, sharedElevationSampler);
         newEntry.patch.localElapsedSeconds = 0.0;
         newEntry.patch.completedCanonicalSubsteps = 0U;
     }
     const auto insertedIterator = store.tiles.emplace(tileKey, std::move(newEntry)).first;
     newlyInsertedInOut = true;
     return &insertedIterator->second.patch;
+}
+
+std::expected<std::vector<LocalSurfaceFlowPatch*>, std::string> acquireOrRestoreSurfaceFlowDomainEntries(
+    PersistentSurfaceFlowStore& store, const planetRun::Snapshot& planetSnapshot,
+    std::span<const WorldSurfaceFlowTileKey> domainKeys, const WorldSurfaceFlowTileKey& primaryTileKey,
+    const simulation::time::SimulationClock& baseClock, double planetRadiusMeters, core::WorkQueue* workQueue,
+    bool& newlyInsertedInOut) {
+    struct PendingBuildTask {
+        WorldSurfaceFlowTileKey tileKey{};
+        const ArchivedSurfaceFlowTileState* archivedState = nullptr;
+        bool populateBaseOverlay = false;
+        PersistentSurfaceFlowTileEntry builtEntry{};
+        bool succeeded = true;
+    };
+
+    std::vector<PendingBuildTask> pendingTasks;
+    pendingTasks.reserve(domainKeys.size());
+    bool primaryNeedsOverlay = false;
+    for (const WorldSurfaceFlowTileKey& memberKey : domainKeys) {
+        const auto existingIterator = store.tiles.find(memberKey);
+        if (existingIterator != store.tiles.end()) {
+            if (memberKey == primaryTileKey && existingIterator->second.patch.hasActiveMobileFlow &&
+                existingIterator->second.patch.usesCubeFaceLattice &&
+                existingIterator->second.patch.neighborhoodBaseOverlay.surfaceElevationMeters.empty()) {
+                primaryNeedsOverlay = true;
+            }
+            continue;
+        }
+        const auto archivedIterator = store.archivedTiles.find(memberKey);
+        pendingTasks.push_back(PendingBuildTask{
+            .tileKey = memberKey,
+            .archivedState = archivedIterator != store.archivedTiles.end() ? &archivedIterator->second : nullptr,
+            .populateBaseOverlay = (memberKey == primaryTileKey),
+        });
+    }
+
+    if (!pendingTasks.empty() || primaryNeedsOverlay) {
+        const auto sharedElevationSampler =
+            surfaceExplorer::UnifiedAuthoritativeElevationSampler::create(planetSnapshot);
+        if (primaryNeedsOverlay) {
+            auto& primaryPatch = store.tiles.at(primaryTileKey).patch;
+            std::map<std::uint32_t, AuthoritativeFlowColumnData> columnCache;
+            static_cast<void>(
+                populateNeighborhoodBaseOverlay(primaryPatch, planetSnapshot, columnCache, &sharedElevationSampler));
+        }
+        const auto buildTask = [&](std::size_t taskIndex) {
+            PendingBuildTask& task = pendingTasks[taskIndex];
+            task.builtEntry.patch.tileKey = task.tileKey;
+            if (task.archivedState != nullptr) {
+                task.succeeded =
+                    restoreArchivedSurfaceFlowTile(task.builtEntry.patch, *task.archivedState, planetSnapshot, nullptr,
+                                                   task.populateBaseOverlay, &sharedElevationSampler);
+            } else {
+                const glm::dvec3 canonicalCenter =
+                    computeWorldSurfaceFlowTileCenterDirection(task.tileKey, planetRadiusMeters);
+                initializeLocalSurfaceFlowPatch(task.builtEntry.patch, planetSnapshot, canonicalCenter, baseClock,
+                                                nullptr, 0U, false, task.populateBaseOverlay, &sharedElevationSampler);
+                task.builtEntry.patch.localElapsedSeconds = 0.0;
+                task.builtEntry.patch.completedCanonicalSubsteps = 0U;
+            }
+        };
+        if (workQueue == nullptr || pendingTasks.size() <= 1U) {
+            for (std::size_t taskIndex = 0U; taskIndex < pendingTasks.size(); ++taskIndex) {
+                buildTask(taskIndex);
+            }
+        } else {
+            workQueue->runBatch(pendingTasks.size(), buildTask);
+        }
+        for (PendingBuildTask& task : pendingTasks) {
+            if (!task.succeeded) {
+                return std::unexpected("Failed to restore archived local surface-flow tile state");
+            }
+            if (task.archivedState != nullptr) {
+                store.archivedTiles.erase(task.tileKey);
+            }
+            store.tiles.emplace(task.tileKey, std::move(task.builtEntry));
+            newlyInsertedInOut = true;
+        }
+    }
+
+    std::vector<LocalSurfaceFlowPatch*> entries;
+    entries.reserve(domainKeys.size());
+    for (const WorldSurfaceFlowTileKey& memberKey : domainKeys) {
+        entries.push_back(&store.tiles.at(memberKey).patch);
+    }
+    return entries;
 }
 
 ArchivedSurfaceFlowDomainBundle archivePreparedSurfaceFlowDomainIntoStore(

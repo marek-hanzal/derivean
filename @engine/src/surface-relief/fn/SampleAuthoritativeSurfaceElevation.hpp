@@ -1,3 +1,4 @@
+// Cohesive zero-drift single-point authoritative elevation, skin temperature, and EOS albedo sampler (~259 lines).
 #pragma once
 
 #include "crustal-impacts/fn/BuildImpactCraterSpatialIndex.hpp"
@@ -32,6 +33,7 @@ namespace derivean::engine::surfaceExplorer {
 struct UnifiedAuthoritativeElevationSampler {
     const planetRun::Snapshot* snapshot = nullptr;
     const simulation::crustalSurface::CrustalSurfaceState* crustalSurface = nullptr;
+    std::shared_ptr<const AuthoritativeCrustalReliefData> cachedRelief;
     std::shared_ptr<const world::voronoiSphere::VoronoiSphereGrid> surfaceGrid;
     std::shared_ptr<const simulation::sphericalMultigrid::MantleToSurfaceGridMapping> mantleMapping;
     std::shared_ptr<const simulation::crustalImpacts::ImpactCraterSpatialIndex> impactSpatialIndex;
@@ -76,9 +78,11 @@ struct UnifiedAuthoritativeElevationSampler {
         sampler.sourceRunIdentity = planetSnapshot.runIdentity;
         sampler.sourceMatterRevision = matter.fields ? matter.fields->revision : 0U;
 
-        if (const auto cachedRelief = acquireAuthoritativeCrustalReliefData(planetSnapshot);
-            cachedRelief && cachedRelief->usesCrustalSurfaceGrid && cachedRelief->surfaceGrid == sampler.surfaceGrid) {
-            sampler.impactSpatialIndex = cachedRelief->impactSpatialIndex;
+        if (const auto acquiredRelief = acquireAuthoritativeCrustalReliefData(planetSnapshot);
+            acquiredRelief && acquiredRelief->usesCrustalSurfaceGrid &&
+            acquiredRelief->surfaceGrid == sampler.surfaceGrid) {
+            sampler.cachedRelief = acquiredRelief;
+            sampler.impactSpatialIndex = acquiredRelief->impactSpatialIndex;
         } else {
             auto builtIndex = std::make_shared<const simulation::crustalImpacts::ImpactCraterSpatialIndex>(
                 simulation::crustalImpacts::buildImpactCraterSpatialIndex(
@@ -113,10 +117,14 @@ struct UnifiedAuthoritativeElevationSampler {
     }
 
     [[nodiscard]] double sampleElevationMeters(glm::dvec3 unitDirection, std::uint32_t& triangleHintInOut,
-                                               double* surfaceSkinTemperatureKelvinOut = nullptr) const noexcept {
+                                               double* surfaceSkinTemperatureKelvinOut = nullptr,
+                                               glm::vec3* matteAlbedoRgbOut = nullptr) const noexcept {
         if (!active) {
             if (surfaceSkinTemperatureKelvinOut != nullptr) {
                 *surfaceSkinTemperatureKelvinOut = 0.0;
+            }
+            if (matteAlbedoRgbOut != nullptr) {
+                *matteAlbedoRgbOut = defaultMatteSurfaceAlbedoRgb;
             }
             return 0.0;
         }
@@ -124,19 +132,57 @@ struct UnifiedAuthoritativeElevationSampler {
         const auto location =
             world::voronoiSphere::locateDelaunayBarycentricWithHint(*surfaceGrid, direction, triangleHintInOut);
 
-        const auto interpolateSurfaceSkinKelvin = [&]() noexcept {
-            double skinKelvin = 0.0;
+        struct TriangleVertexSamples {
+            std::array<double, 3U> elevations{};
+            std::array<double, 3U> damages{};
+            std::array<double, 3U> horizons{};
+            std::array<double, 3U> slopes{};
+            std::array<CellStratigraphySummary, 3U> stratigraphy{};
+            float surfaceTemperatureKelvin = 0.0f;
+            glm::vec3 fallbackAlbedo{};
+        };
+
+        const auto loadTriangleVertices = [&]() noexcept -> TriangleVertexSamples {
+            TriangleVertexSamples vertices{};
+            const std::size_t cellCount = surfaceGrid->totalCellCount;
+            const bool useCachedArrays = cachedRelief != nullptr &&
+                                         cachedRelief->cellElevationsMeters.size() == cellCount &&
+                                         cachedRelief->cellHorizonElevationsMeters.size() == cellCount &&
+                                         cachedRelief->cellPlasticDamages.size() == cellCount &&
+                                         cachedRelief->cellSlopeMagnitudes.size() == cellCount &&
+                                         cachedRelief->cellSurfaceTemperaturesKelvin.size() == cellCount &&
+                                         cachedRelief->cellStratigraphy.size() == cellCount &&
+                                         cachedRelief->cellTopMatteAlbedosRgb.size() == cellCount;
+            double interpolatedTemperature = 0.0;
+            glm::vec3 interpolatedAlbedo{0.0f, 0.0f, 0.0f};
             for (std::size_t corner = 0U; corner < 3U; ++corner) {
                 const std::uint32_t cellIndex = location.vertexCellIndices[corner];
-                const double cellSkin =
-                    (cellIndex < crustalSurface->surfaceSkinTemperatureKelvin.size() &&
-                     std::isfinite(crustalSurface->surfaceSkinTemperatureKelvin[cellIndex]) &&
-                     crustalSurface->surfaceSkinTemperatureKelvin[cellIndex] > 0.0f)
-                        ? static_cast<double>(crustalSurface->surfaceSkinTemperatureKelvin[cellIndex])
-                        : 0.0;
-                skinKelvin += location.barycentricWeights[corner] * cellSkin;
+                const double weight = location.barycentricWeights[corner];
+                const auto summary =
+                    useCachedArrays
+                        ? SingleCrustalCellReliefSummary{
+                              .elevationMeters = cachedRelief->cellElevationsMeters[cellIndex],
+                              .horizonElevationMeters = cachedRelief->cellHorizonElevationsMeters[cellIndex],
+                              .skinTemperatureKelvin = cachedRelief->cellSurfaceTemperaturesKelvin[cellIndex],
+                              .plasticDamage = cachedRelief->cellPlasticDamages[cellIndex],
+                              .slopeMagnitude = cachedRelief->cellSlopeMagnitudes[cellIndex],
+                              .stratigraphy = cachedRelief->cellStratigraphy[cellIndex],
+                              .topMatteAlbedoRgb = cachedRelief->cellTopMatteAlbedosRgb[cellIndex],
+                          }
+                        : extractSingleCrustalCellReliefSummary(*crustalSurface, *surfaceGrid, speciesLookup,
+                                                                opticalLookup, meanSurfaceRadiusMeters, cellIndex);
+                vertices.elevations[corner] = summary.elevationMeters;
+                vertices.damages[corner] = static_cast<double>(summary.plasticDamage);
+                vertices.horizons[corner] = summary.horizonElevationMeters;
+                vertices.slopes[corner] = static_cast<double>(summary.slopeMagnitude);
+                vertices.stratigraphy[corner] = summary.stratigraphy;
+                interpolatedTemperature +=
+                    weight * static_cast<double>(static_cast<float>(summary.skinTemperatureKelvin));
+                interpolatedAlbedo += static_cast<float>(weight) * summary.topMatteAlbedoRgb;
             }
-            return skinKelvin;
+            vertices.surfaceTemperatureKelvin = static_cast<float>(interpolatedTemperature);
+            vertices.fallbackAlbedo = interpolatedAlbedo;
+            return vertices;
         };
 
         if (!isUniformElevation && regionalCascadeCache != nullptr) {
@@ -160,42 +206,50 @@ struct UnifiedAuthoritativeElevationSampler {
                 *regionalCascadeCache, sourceView, direction,
                 regionalCrustCascade::RegionalCrustTileStage::StageBMicro);
             if (cascadeSample.valid && !cascadeSample.isTriviallyFlat) {
-                if (surfaceSkinTemperatureKelvinOut != nullptr) {
-                    *surfaceSkinTemperatureKelvinOut =
-                        std::max(interpolateSurfaceSkinKelvin(),
-                                 static_cast<double>(cascadeSample.radiantTemperatureOverrideKelvin));
+                if (matteAlbedoRgbOut == nullptr) {
+                    if (surfaceSkinTemperatureKelvinOut != nullptr) {
+                        double skinKelvin = 0.0;
+                        for (std::size_t corner = 0U; corner < 3U; ++corner) {
+                            const std::uint32_t cellIndex = location.vertexCellIndices[corner];
+                            const float rawSkin = cellIndex < crustalSurface->surfaceSkinTemperatureKelvin.size()
+                                                      ? crustalSurface->surfaceSkinTemperatureKelvin[cellIndex]
+                                                      : 0.0f;
+                            skinKelvin +=
+                                location.barycentricWeights[corner] *
+                                ((std::isfinite(rawSkin) && rawSkin > 0.0f) ? static_cast<double>(rawSkin) : 0.0);
+                        }
+                        *surfaceSkinTemperatureKelvinOut =
+                            std::max(skinKelvin, static_cast<double>(cascadeSample.radiantTemperatureOverrideKelvin));
+                    }
+                    return cascadeSample.elevationMeters;
                 }
-                return cascadeSample.elevationMeters;
+                const TriangleVertexSamples vertices = loadTriangleVertices();
+                const double linearBaseElevation = location.barycentricWeights[0] * vertices.elevations[0] +
+                                                   location.barycentricWeights[1] * vertices.elevations[1] +
+                                                   location.barycentricWeights[2] * vertices.elevations[2];
+                const auto evaluated = evaluateUnifiedCrustalSurfacePointFromCascade(
+                    cascadeSample, linearBaseElevation, vertices.horizons, vertices.stratigraphy,
+                    location.barycentricWeights, true, vertices.surfaceTemperatureKelvin, vertices.fallbackAlbedo);
+                if (surfaceSkinTemperatureKelvinOut != nullptr) {
+                    *surfaceSkinTemperatureKelvinOut = static_cast<double>(evaluated.effectiveTemperatureKelvin);
+                }
+                *matteAlbedoRgbOut = evaluated.matteAlbedoRgb;
+                return evaluated.elevationMeters;
             }
         }
 
-        std::array<double, 3U> vertexElevations{};
-        std::array<double, 3U> vertexDamages{};
-        std::array<double, 3U> vertexHorizons{};
-        std::array<double, 3U> vertexSlopes{};
-        std::array<CellStratigraphySummary, 3U> vertexStratigraphy{};
-        double interpolatedTemperatureKelvin = 0.0;
-
-        for (std::size_t corner = 0U; corner < 3U; ++corner) {
-            const std::uint32_t cellIndex = location.vertexCellIndices[corner];
-            const auto cellSummary = extractSingleCrustalCellReliefSummary(
-                *crustalSurface, *surfaceGrid, speciesLookup, opticalLookup, meanSurfaceRadiusMeters, cellIndex);
-            vertexElevations[corner] = cellSummary.elevationMeters;
-            vertexDamages[corner] = static_cast<double>(cellSummary.plasticDamage);
-            vertexHorizons[corner] = cellSummary.horizonElevationMeters;
-            vertexSlopes[corner] = static_cast<double>(cellSummary.slopeMagnitude);
-            vertexStratigraphy[corner] = cellSummary.stratigraphy;
-            interpolatedTemperatureKelvin += location.barycentricWeights[corner] * cellSummary.skinTemperatureKelvin;
-        }
-
+        const TriangleVertexSamples vertices = loadTriangleVertices();
         const auto evaluated = evaluateUnifiedCrustalSurfacePoint(
-            *surfaceGrid, direction, location.nearestCellIndex, vertexElevations, vertexDamages, vertexHorizons,
-            vertexSlopes, vertexStratigraphy, location.barycentricWeights, characteristicCellSpacingMeters,
-            hasPlasticDamage, true, static_cast<float>(interpolatedTemperatureKelvin),
-            opticalLookup.fallbackMatteAlbedoRgb, impactSpatialIndex ? &crustalSurface->impactCatalog : nullptr,
+            *surfaceGrid, direction, location.nearestCellIndex, vertices.elevations, vertices.damages,
+            vertices.horizons, vertices.slopes, vertices.stratigraphy, location.barycentricWeights,
+            characteristicCellSpacingMeters, hasPlasticDamage, true, vertices.surfaceTemperatureKelvin,
+            vertices.fallbackAlbedo, impactSpatialIndex ? &crustalSurface->impactCatalog : nullptr,
             impactSpatialIndex.get());
         if (surfaceSkinTemperatureKelvinOut != nullptr) {
             *surfaceSkinTemperatureKelvinOut = static_cast<double>(evaluated.effectiveTemperatureKelvin);
+        }
+        if (matteAlbedoRgbOut != nullptr) {
+            *matteAlbedoRgbOut = evaluated.matteAlbedoRgb;
         }
         return evaluated.elevationMeters;
     }

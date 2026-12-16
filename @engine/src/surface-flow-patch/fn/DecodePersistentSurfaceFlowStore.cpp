@@ -1,11 +1,13 @@
-// Cohesive DRVSFLOW v2 binary decoder (~295 lines): validates byte budget, trailing SHA-256 integrity,
-// cryptographic planet-state fingerprint, seed, subdivision level, revision, and restores tiles/seams losslessly.
+// Cohesive DRVSFLOW v3 binary decoder (~340 lines): validates byte budget, trailing SHA-256 integrity,
+// cryptographic planet-state fingerprint, seed, subdivision level, revision, and restores tiles/albedos/seams.
 #include "surface-flow-patch/fn/ArchivePersistentSurfaceFlowStore.hpp"
 
 #include "planet-archive/fn/ComputePlanetStateDigest.hpp"
 #include "planet-archive/fn/ComputeSha256Digest.hpp"
 #include "surface-flow-patch/fn/ArchiveSurfaceFlowTileState.hpp"
 #include "surface-flow-patch/fn/PublishLocalSurfaceFlowSnapshot.hpp"
+#include "surface-relief/fn/SampleAuthoritativeSurfaceElevation.hpp"
+#include "work-queue/service/WorkQueue.hpp"
 
 #include <bit>
 #include <cstddef>
@@ -64,6 +66,22 @@ struct BinaryByteReader {
         return true;
     }
 
+    [[nodiscard]] bool readVector3FloatVector(std::vector<glm::vec3>& out) {
+        std::uint32_t count = 0U;
+        constexpr std::size_t elementBytes = 3U * sizeof(float);
+        if (!readScalar(count) || count > persistentSurfaceFlowMaximumEncodedVectorElements ||
+            (bytes.size() - cursor) / elementBytes < count) {
+            return false;
+        }
+        out.resize(count);
+        for (std::uint32_t index = 0U; index < count; ++index) {
+            if (!readScalar(out[index].r) || !readScalar(out[index].g) || !readScalar(out[index].b)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     [[nodiscard]] bool readTileKey(WorldSurfaceFlowTileKey& key) noexcept {
         return readScalar(key.sourceRunIdentity) && readScalar(key.sourceMatterRevision) &&
                readScalar(key.cubeFaceIndex) && readScalar(key.tileHorizontalIndex) &&
@@ -105,6 +123,8 @@ struct BinaryByteReader {
             !readNumericVector(tile.cellTemperaturesKelvin) || !readNumericVector(tile.cellSkinTemperaturesKelvin) ||
             !readNumericVector(tile.cellDensitiesKilogramsPerCubicMeter) ||
             !readNumericVector(tile.cellLiquidMassFractions) || !readNumericVector(tile.cellIronFractions) ||
+            !readVector3FloatVector(tile.cellBaseMatteAlbedosRgb) ||
+            !readNumericVector(tile.cellInitialSkinTemperaturesKelvin) ||
             !readNumericVector(tile.edgeUnitDischargesSquareMetersPerSecond)) {
             return false;
         }
@@ -217,6 +237,14 @@ std::expected<PersistentSurfaceFlowStore, std::string> decodePersistentSurfaceFl
     if (!reader.readScalar(tileCount) || tileCount > persistentSurfaceFlowMaximumEncodedTileRecords) {
         return std::unexpected("Invalid tile record count in persistent surface-flow archive");
     }
+
+    struct PendingHotRestore {
+        ArchivedSurfaceFlowTileState archivedTile{};
+        PersistentSurfaceFlowTileEntry entry{};
+        bool succeeded = false;
+    };
+
+    std::vector<PendingHotRestore> pendingHotRestores;
     for (std::uint32_t index = 0U; index < tileCount; ++index) {
         ArchivedSurfaceFlowTileState archivedTile{};
         bool wasHotTile = false;
@@ -225,14 +253,36 @@ std::expected<PersistentSurfaceFlowStore, std::string> decodePersistentSurfaceFl
         }
         rebindTileKey(archivedTile.tileKey);
         if (wasHotTile) {
-            PersistentSurfaceFlowTileEntry entry{};
-            entry.lastAccessSequence = archivedTile.lastAccessSequence;
-            if (!restoreArchivedSurfaceFlowTile(entry.patch, archivedTile, planetSnapshot, workQueue)) {
-                return std::unexpected("Failed to restore hot tile from persistent surface-flow archive");
-            }
-            store.tiles.emplace(archivedTile.tileKey, std::move(entry));
+            PendingHotRestore restore{};
+            restore.entry.lastAccessSequence = archivedTile.lastAccessSequence;
+            restore.archivedTile = std::move(archivedTile);
+            pendingHotRestores.push_back(std::move(restore));
         } else {
             store.archivedTiles.emplace(archivedTile.tileKey, std::move(archivedTile));
+        }
+    }
+    if (!pendingHotRestores.empty()) {
+        const auto sharedElevationSampler =
+            surfaceExplorer::UnifiedAuthoritativeElevationSampler::create(planetSnapshot);
+        const auto restoreTask = [&](std::size_t restoreIndex) {
+            auto& restore = pendingHotRestores[restoreIndex];
+            const bool isActiveTile = store.activeTileKey && restore.archivedTile.tileKey == *store.activeTileKey;
+            restore.succeeded =
+                restoreArchivedSurfaceFlowTile(restore.entry.patch, restore.archivedTile, planetSnapshot, nullptr,
+                                               isActiveTile, &sharedElevationSampler);
+        };
+        if (workQueue == nullptr || pendingHotRestores.size() <= 1U) {
+            for (std::size_t restoreIndex = 0U; restoreIndex < pendingHotRestores.size(); ++restoreIndex) {
+                restoreTask(restoreIndex);
+            }
+        } else {
+            workQueue->runBatch(pendingHotRestores.size(), restoreTask);
+        }
+        for (auto& restore : pendingHotRestores) {
+            if (!restore.succeeded) {
+                return std::unexpected("Failed to restore hot tile from persistent surface-flow archive");
+            }
+            store.tiles.emplace(restore.archivedTile.tileKey, std::move(restore.entry));
         }
     }
 

@@ -1,7 +1,8 @@
 #include "surface-flow-patch/fn/PublishLocalSurfaceFlowSnapshot.hpp"
 
+#include "surface-flow-patch/fn/EvaluateLocalFlowMatteAlbedo.hpp"
 #include "surface-flow-patch/fn/SolveTwoLayerThermalCell.hpp"
-#include "surface-relief/fn/ComputeMatteSurfaceAlbedo.hpp"
+#include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -203,6 +204,8 @@ std::shared_ptr<const surfaceExplorer::LocalSurfaceFlowSnapshot> publishLocalSur
     const std::size_t cellCount = static_cast<std::size_t>(side) * static_cast<std::size_t>(side);
     auto snapshot = allocateLocalSurfaceFlowSnapshotBuffer(patch, side, explicitPatchRevision);
     const bool hasSkinTemperatures = patch.cellSkinTemperaturesKelvin.size() == cellCount;
+    const bool hasBaseAlbedos = patch.cellBaseMatteAlbedosRgb.size() == cellCount;
+    const bool hasInitialSkinTemperatures = patch.cellInitialSkinTemperaturesKelvin.size() == cellCount;
 
     double minimumElevation = std::numeric_limits<double>::max();
     double maximumElevation = std::numeric_limits<double>::lowest();
@@ -212,13 +215,19 @@ std::shared_ptr<const surfaceExplorer::LocalSurfaceFlowSnapshot> publishLocalSur
         const double elevation = cell.bedElevationMeters + cell.mobileDepthMeters;
         const double radiatingSkinTemperature =
             hasSkinTemperatures ? patch.cellSkinTemperaturesKelvin[index] : cell.temperatureKelvin;
+        const double initialSkinTemperature = hasInitialSkinTemperatures
+                                                  ? static_cast<double>(patch.cellInitialSkinTemperaturesKelvin[index])
+                                                  : radiatingSkinTemperature;
+        const glm::vec3 baseMatteAlbedoRgb =
+            hasBaseAlbedos ? patch.cellBaseMatteAlbedosRgb[index] : surfaceExplorer::defaultMatteSurfaceAlbedoRgb;
         snapshot->surfaceElevationMeters[index] = elevation;
         snapshot->temperatureKelvin[index] = static_cast<float>(radiatingSkinTemperature);
         snapshot->liquidMassFraction[index] = static_cast<float>(cell.liquidMassFraction);
         snapshot->mobileDepthMeters[index] = static_cast<float>(cell.mobileDepthMeters);
         snapshot->accretedBedThicknessMeters[index] = static_cast<float>(cell.accretedBedThicknessMeters);
-        snapshot->matteAlbedoRgb[index] = surfaceExplorer::computeMatteSurfaceAlbedoRgb(
-            static_cast<double>(patch.cellIronFractions[index]), cell.liquidMassFraction, radiatingSkinTemperature);
+        snapshot->matteAlbedoRgb[index] =
+            evaluateLocalFlowCellMatteAlbedoRgb(baseMatteAlbedoRgb, initialSkinTemperature, radiatingSkinTemperature,
+                                                cell.mobileDepthMeters, cell.accretedBedThicknessMeters);
 
         minimumElevation = std::min(minimumElevation, elevation);
         maximumElevation = std::max(maximumElevation, elevation);

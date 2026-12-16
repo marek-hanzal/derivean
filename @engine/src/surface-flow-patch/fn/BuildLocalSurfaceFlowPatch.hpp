@@ -9,6 +9,10 @@
 #include <glm/vec3.hpp>
 #include <memory>
 
+namespace derivean::engine::surfaceExplorer {
+struct UnifiedAuthoritativeElevationSampler;
+} // namespace derivean::engine::surfaceExplorer
+
 namespace derivean::engine::surfaceFlowPatch {
 
 // Initializes a world-anchored local surface-flow tile STRICTLY from the authoritative planetSnapshot
@@ -18,6 +22,7 @@ void initializeLocalSurfaceFlowPatch(
     LocalSurfaceFlowPatch& patch, const planetRun::Snapshot& planetSnapshot, glm::dvec3 centerDirectionUnit,
     const simulation::time::SimulationClock& initialClock,
     std::shared_ptr<const simulation::surfaceFlow::SurfaceFlowGraph> sharedGraph = nullptr,
-    std::uint64_t explicitPatchRevision = 0U, bool publishInitialSnapshot = true);
+    std::uint64_t explicitPatchRevision = 0U, bool publishInitialSnapshot = true, bool populateBaseOverlay = true,
+    const surfaceExplorer::UnifiedAuthoritativeElevationSampler* sharedElevationSampler = nullptr);
 
 } // namespace derivean::engine::surfaceFlowPatch
