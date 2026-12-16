@@ -98,6 +98,21 @@ bool checkPlanetPointsOfInterest() {
     const auto yearZeroRepeated = extractPlanetPointsOfInterest(*yearZeroStatus.snapshot, 42U);
     const auto differentSeedCatalog = extractPlanetPointsOfInterest(*yearZeroStatus.snapshot, 999U);
     passed &= verifyCatalogIntegrity(yearZeroCatalog, "Seed 42 Year 0");
+    std::size_t yearZeroVolcanoCount = 0U;
+    std::size_t yearZeroThermalAnomalyCount = 0U;
+    for (const auto& point : yearZeroCatalog.pointsOfInterest) {
+        if (point.category == PointOfInterestCategory::Volcano) {
+            ++yearZeroVolcanoCount;
+        }
+        if (point.category == PointOfInterestCategory::Anomaly &&
+            point.detailSummary.find("Thermal Anomaly") != std::string::npos) {
+            ++yearZeroThermalAnomalyCount;
+        }
+    }
+    passed &=
+        verifyCondition(yearZeroVolcanoCount == 0U, "P1 #6: Year 0 (age == 0, 0 eruptions) emits exact 0 Volcano POIs");
+    passed &= verifyCondition(yearZeroThermalAnomalyCount >= 1U,
+                              "P1 #6: Year 0 super-solidus hotspots emit strictly under Anomaly as Thermal Anomaly");
     passed &=
         verifyCondition(yearZeroCatalog.pointsOfInterest.size() >= 6U, "Seed 42 Year 0 extracts multiple real POIs");
     passed &= verifyCondition(yearZeroCatalog.pointsOfInterest.size() == yearZeroRepeated.pointsOfInterest.size(),

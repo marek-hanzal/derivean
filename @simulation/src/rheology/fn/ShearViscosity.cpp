@@ -65,6 +65,57 @@ double computeArrheniusScaledViscosityPascalSeconds(double referenceViscosityPas
     return std::min(scaled, maximumShearViscosityPascalSeconds);
 }
 
+double computePressureTemperatureCreepViscosityPascalSeconds(double referenceViscosityPascalSeconds,
+                                                             double pressurePascals, double temperatureKelvin,
+                                                             double activationEnergyJoulesPerMole,
+                                                             double activationVolumeCubicMetersPerMole,
+                                                             double referenceTemperatureKelvin,
+                                                             double referencePressurePascals) noexcept {
+    if (!std::isfinite(referenceViscosityPascalSeconds) || !(referenceViscosityPascalSeconds > 0.0)) {
+        return 0.0;
+    }
+    if (!std::isfinite(pressurePascals) || !std::isfinite(temperatureKelvin) ||
+        !std::isfinite(activationEnergyJoulesPerMole) || !std::isfinite(activationVolumeCubicMetersPerMole) ||
+        !std::isfinite(referenceTemperatureKelvin) || !(referenceTemperatureKelvin > 0.0) ||
+        !std::isfinite(referencePressurePascals)) {
+        return std::min(referenceViscosityPascalSeconds, maximumShearViscosityPascalSeconds);
+    }
+    const double safePressure = std::max(0.0, pressurePascals);
+    const double safeReferencePressure = std::max(0.0, referencePressurePascals);
+    const double safeTemperature = std::max(temperatureKelvin, minimumArrheniusTemperatureKelvin);
+    const double enthalpyTerm = activationEnergyJoulesPerMole + safePressure * activationVolumeCubicMetersPerMole;
+    const double referenceEnthalpyTerm =
+        activationEnergyJoulesPerMole + safeReferencePressure * activationVolumeCubicMetersPerMole;
+    const double rawExponent =
+        (enthalpyTerm / (molarGasConstantJoulesPerMoleKelvin * safeTemperature)) -
+        (referenceEnthalpyTerm / (molarGasConstantJoulesPerMoleKelvin * referenceTemperatureKelvin));
+    const double clampedExponent =
+        std::clamp(rawExponent, minimumSolidArrheniusExponent, maximumSolidArrheniusExponent);
+    const double scaled = referenceViscosityPascalSeconds * std::exp(clampedExponent);
+    if (!std::isfinite(scaled)) {
+        return maximumShearViscosityPascalSeconds;
+    }
+    return std::min(scaled, maximumShearViscosityPascalSeconds);
+}
+
+double computeSolidCreepViscosityFromEquationOfState(const thermodynamics::MaterialEquationOfState& equation,
+                                                     double pressurePascals, double temperatureKelvin) noexcept {
+    const double clampedPressure = std::max(0.0, pressurePascals);
+    const double solidusTemperature = thermodynamics::solidusTemperatureKelvin(equation, clampedPressure);
+    if (equation.solidActivationEnergyJoulesPerMole > 0.0) {
+        const double referenceTemperature = equation.solidReferenceTemperatureKelvin > 0.0
+                                                ? equation.solidReferenceTemperatureKelvin
+                                                : solidusTemperature;
+        return computePressureTemperatureCreepViscosityPascalSeconds(
+            equation.solidReferenceViscosityPascalSeconds, clampedPressure, temperatureKelvin,
+            equation.solidActivationEnergyJoulesPerMole, equation.activationVolumeCubicMetersPerMole,
+            referenceTemperature, equation.solidReferencePressurePascals);
+    }
+    return computeArrheniusScaledViscosityPascalSeconds(
+        equation.solidReferenceViscosityPascalSeconds, temperatureKelvin, solidusTemperature,
+        defaultSolidArrheniusActivationRatio, minimumSolidArrheniusExponent, maximumSolidArrheniusExponent);
+}
+
 double computeEffectiveShearViscosityPascalSeconds(const ShearViscosityInputs& inputs) noexcept {
     if (!std::isfinite(inputs.liquidViscosityPascalSeconds) || !(inputs.liquidViscosityPascalSeconds > 0.0) ||
         !std::isfinite(inputs.solidReferenceViscosityPascalSeconds) ||
@@ -75,16 +126,24 @@ double computeEffectiveShearViscosityPascalSeconds(const ShearViscosityInputs& i
     const double liquidReferenceTemperature =
         inputs.liquidusTemperatureKelvin > 0.0 ? inputs.liquidusTemperatureKelvin : inputs.solidusTemperatureKelvin;
     const double solidReferenceTemperature =
-        inputs.solidusTemperatureKelvin > 0.0 ? inputs.solidusTemperatureKelvin : inputs.liquidusTemperatureKelvin;
+        inputs.solidReferenceTemperatureKelvin > 0.0
+            ? inputs.solidReferenceTemperatureKelvin
+            : (inputs.solidusTemperatureKelvin > 0.0 ? inputs.solidusTemperatureKelvin
+                                                     : inputs.liquidusTemperatureKelvin);
 
     const double liquidViscosity = computeArrheniusScaledViscosityPascalSeconds(
         inputs.liquidViscosityPascalSeconds, inputs.temperatureKelvin, liquidReferenceTemperature,
         defaultLiquidArrheniusActivationRatio, minimumLiquidArrheniusExponent, maximumLiquidArrheniusExponent);
-    const double solidViscosity =
-        std::max(liquidViscosity, computeArrheniusScaledViscosityPascalSeconds(
-                                      inputs.solidReferenceViscosityPascalSeconds, inputs.temperatureKelvin,
-                                      solidReferenceTemperature, defaultSolidArrheniusActivationRatio,
-                                      minimumSolidArrheniusExponent, maximumSolidArrheniusExponent));
+    const double rawSolidViscosity =
+        inputs.solidActivationEnergyJoulesPerMole > 0.0
+            ? computePressureTemperatureCreepViscosityPascalSeconds(
+                  inputs.solidReferenceViscosityPascalSeconds, inputs.pressurePascals, inputs.temperatureKelvin,
+                  inputs.solidActivationEnergyJoulesPerMole, inputs.activationVolumeCubicMetersPerMole,
+                  solidReferenceTemperature, inputs.solidReferencePressurePascals)
+            : computeArrheniusScaledViscosityPascalSeconds(
+                  inputs.solidReferenceViscosityPascalSeconds, inputs.temperatureKelvin, solidReferenceTemperature,
+                  defaultSolidArrheniusActivationRatio, minimumSolidArrheniusExponent, maximumSolidArrheniusExponent);
+    const double solidViscosity = std::max(liquidViscosity, rawSolidViscosity);
 
     const double fluidMobility =
         computeSmoothFluidMobilityFactor(inputs.liquidFraction, inputs.meltPercolationThreshold);
@@ -109,6 +168,11 @@ double computeEffectiveShearViscosityFromEquationOfState(const thermodynamics::M
         .liquidViscosityPascalSeconds = equation.liquidViscosityPascalSeconds,
         .solidReferenceViscosityPascalSeconds = equation.solidReferenceViscosityPascalSeconds,
         .meltPercolationThreshold = equation.meltPercolationThreshold,
+        .pressurePascals = clampedPressure,
+        .solidActivationEnergyJoulesPerMole = equation.solidActivationEnergyJoulesPerMole,
+        .activationVolumeCubicMetersPerMole = equation.activationVolumeCubicMetersPerMole,
+        .solidReferenceTemperatureKelvin = equation.solidReferenceTemperatureKelvin,
+        .solidReferencePressurePascals = equation.solidReferencePressurePascals,
     });
 }
 

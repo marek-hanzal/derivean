@@ -6,7 +6,6 @@
 #include "matter/fn/MaterialFields.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 
-#include <algorithm>
 #include <cmath>
 #include <cstddef>
 
@@ -28,37 +27,9 @@ std::expected<VolcanicAscentSummary, std::string> applyVolcanicAscent(
     const std::uint32_t upperMantleLayer = radialLayerCount - 2U;
     const double totalPlanetMass = world::componentMassKilograms(fields.components);
 
-    world::CompensatedSum temperatureSum{};
-    world::CompensatedSum volumeSum{};
-    world::CompensatedSum surfaceVolumeSum{};
-    for (std::uint32_t column = 0U; column < columnCount; ++column) {
-        const std::uint32_t mantleCell = world::columnCellIndex(column, upperMantleLayer, radialLayerCount);
-        const double cellVolume = fields.volumeCubicMeters[mantleCell];
-        world::accumulate(temperatureSum, cellVolume * states[mantleCell].temperatureKelvin);
-        world::accumulate(volumeSum, cellVolume);
-        world::accumulate(surfaceVolumeSum,
-                          fields.volumeCubicMeters[world::surfaceCellIndex(column, radialLayerCount)]);
-    }
-    const double meanSurfaceVolume =
-        columnCount > 0U ? (world::combined(surfaceVolumeSum) / static_cast<double>(columnCount)) : 0.0;
-    const double totalUpperMantleVolume = world::combined(volumeSum);
-    const double meanUpperMantleVolume =
-        columnCount > 0U ? (totalUpperMantleVolume / static_cast<double>(columnCount)) : 0.0;
-    const double meanUpperMantleTemperature =
-        totalUpperMantleVolume > 0.0 ? (world::combined(temperatureSum) / totalUpperMantleVolume) : 0.0;
-
-    world::CompensatedSum varianceSum{};
-    for (std::uint32_t column = 0U; column < columnCount; ++column) {
-        const std::uint32_t mantleCell = world::columnCellIndex(column, upperMantleLayer, radialLayerCount);
-        const double difference = states[mantleCell].temperatureKelvin - meanUpperMantleTemperature;
-        world::accumulate(varianceSum, fields.volumeCubicMeters[mantleCell] * difference * difference);
-    }
-    const double standardDeviationTemperature =
-        totalUpperMantleVolume > 0.0 ? std::sqrt(std::max(0.0, world::combined(varianceSum) / totalUpperMantleVolume))
-                                     : 0.0;
-
     world::CompensatedSum totalEruptedMassSum{};
     world::CompensatedSum energyResidualSum{};
+    world::CompensatedSum clippedVolumeSum{};
     std::uint32_t activeVolcanicColumns = 0U;
     bool anyMassTransferred = false;
 
@@ -71,20 +42,42 @@ std::expected<VolcanicAscentSummary, std::string> applyVolcanicAscent(
         const double surfaceArea = world::radialFaceAreaSquareMeters(grid.cellSolidAnglesSteradians[column],
                                                                      fields.surfaceRadiusMeters[column]);
         const double surfaceFluidMobility = stressField.surfaceFluidMobilityFactors[column];
-        // Level of neutral buoyancy and isostatic edifice bounds prevent runaway volcanic towers or source depletion.
+        const double drivingStress = column < stressField.unconstrainedViscousStressPascals.size()
+                                         ? stressField.unconstrainedViscousStressPascals[column]
+                                         : stressField.columns[column].deviatoricStressPascals;
+        const double sourceViscosity = column < stressField.upperMantleViscositiesPascalSeconds.size()
+                                           ? stressField.upperMantleViscositiesPascalSeconds[column]
+                                           : 0.0;
+        const double accumulatedStrain =
+            column < stressField.accumulatedPlasticStrains.size() ? stressField.accumulatedPlasticStrains[column] : 0.0;
+        const double ambientSurfaceSkinTemperature = (column < stressField.surfaceSkinTemperaturesKelvin.size() &&
+                                                      stressField.surfaceSkinTemperaturesKelvin[column] > 0.0)
+                                                         ? stressField.surfaceSkinTemperaturesKelvin[column]
+                                                         : states[surfaceCell].temperatureKelvin;
+
+        const double conductiveCrustThickness = column < stressField.conductiveCrustThicknessesMeters.size()
+                                                    ? stressField.conductiveCrustThicknessesMeters[column]
+                                                    : 0.0;
+        const double peakStrength = (column < stressField.peakLithosphericStrengthsPascals.size() &&
+                                     stressField.peakLithosphericStrengthsPascals[column] > 0.0)
+                                        ? stressField.peakLithosphericStrengthsPascals[column]
+                                        : stressField.columns[column].yieldStressPascals;
+
+        // 100% local physical conduit eruption: zero global temperature statistics, zero global mean-volume fences.
         VolcanicColumnOutcome outcome{};
-        if (surfaceFluidMobility < 0.5 && fields.volumeCubicMeters[surfaceCell] >= 0.45 * meanSurfaceVolume &&
-            fields.volumeCubicMeters[surfaceCell] <= 1.35 * meanSurfaceVolume) {
+        if (surfaceFluidMobility < 0.5) {
             const VolcanicColumnContext columnContext{
                 .columnIndex = column,
                 .surfaceCellIndex = surfaceCell,
                 .primarySourceCellIndex = world::columnCellIndex(column, upperMantleLayer, radialLayerCount),
                 .radialUpwellingSpeedMetersPerSecond = upperMantleRadialVelocitiesMetersPerSecond[column],
-                .meanUpperMantleTemperatureKelvin = meanUpperMantleTemperature,
-                .standardDeviationTemperatureKelvin = standardDeviationTemperature,
+                .sourceViscosityPascalSeconds = sourceViscosity,
+                .drivingStressPascals = drivingStress,
+                .conductiveCrustThicknessMeters = conductiveCrustThickness,
+                .surfaceSolidFraction = std::clamp(1.0 - surfaceFluidMobility, 0.0, 1.0),
+                .peakLithosphericStrengthPascals = peakStrength,
                 .cohesionPascals = std::max(stressField.surfaceCohesionPascals[column], 1.0e5),
-                .meanSurfaceVolumeCubicMeters = meanSurfaceVolume,
-                .meanUpperMantleVolumeCubicMeters = meanUpperMantleVolume,
+                .accumulatedPlasticStrain = accumulatedStrain,
                 .totalPlanetMassKilograms = totalPlanetMass,
                 .durationSeconds = durationSeconds,
             };
@@ -94,10 +87,12 @@ std::expected<VolcanicAscentSummary, std::string> applyVolcanicAscent(
 
         if (trackMorphology) {
             updateVolcanicColumnMorphology(morphologyMemory->columns[column], grid.cellDirections[column], surfaceArea,
-                                           states[surfaceCell].temperatureKelvin, surfaceFluidMobility,
+                                           ambientSurfaceSkinTemperature, surfaceFluidMobility,
                                            outcome.massTransferred ? outcome.eruptedVolumeCubicMeters : 0.0,
-                                           outcome.eruptedMagmaTemperatureKelvin, durationSeconds);
+                                           outcome.eruptedMagmaTemperatureKelvin, durationSeconds,
+                                           outcome.remainingCoolingDurationSeconds);
         }
+        world::accumulate(clippedVolumeSum, outcome.clippedVolumeCubicMeters);
         if (!outcome.massTransferred) {
             continue;
         }
@@ -113,6 +108,7 @@ std::expected<VolcanicAscentSummary, std::string> applyVolcanicAscent(
     return VolcanicAscentSummary{
         .eruptedVolcanicMassKilograms = world::combined(totalEruptedMassSum),
         .advectionEnergyResidualJoules = world::combined(energyResidualSum),
+        .clippedVolcanicVolumeCubicMeters = world::combined(clippedVolumeSum),
         .activeVolcanicColumnCount = activeVolcanicColumns,
         .massTransferred = anyMassTransferred,
     };

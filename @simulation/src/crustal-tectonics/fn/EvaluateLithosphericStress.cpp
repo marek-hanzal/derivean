@@ -1,67 +1,18 @@
 #include "crustal-tectonics/fn/EvaluateLithosphericStress.hpp"
 
 #include "crustal-tectonics/constant/CrustalTectonicsConstants.hpp"
+#include "crustal-tectonics/fn/EvaluateLithosphericStrength.hpp"
 #include "gravity/constant/NewtonianGravitationalConstant.hpp"
 #include "matter/fn/ColumnGeometry.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "matter/fn/MaterialTotals.hpp"
-#include "rheology/fn/ShearViscosity.hpp"
-#include "thermodynamics/fn/ComponentLaws.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 
 #include <algorithm>
 #include <cmath>
-#include <format>
 #include <vector>
 
 namespace derivean::simulation::crustalTectonics {
-namespace {
-
-struct SurfaceBrittleProperties {
-    double frictionCoefficient = 0.0;
-    double cohesionPascals = 0.0;
-    double fluidMobilityFactor = 0.0;
-    bool isMolten = false;
-};
-
-[[nodiscard]] std::expected<SurfaceBrittleProperties, std::string> evaluateSurfaceBrittleProperties(
-    const thermodynamics::ThermodynamicState& state, std::span<const thermodynamics::ComponentLaw> laws,
-    std::uint32_t cellIndex) {
-    double totalVolume = 0.0;
-    double liquidVolume = 0.0;
-    double weightedFriction = 0.0;
-    double weightedCohesion = 0.0;
-    double weightedPercolation = 0.0;
-    for (const auto& phase : state.components) {
-        const auto* equation = thermodynamics::findMaterialEquationOfState(laws, phase.component);
-        if (equation == nullptr) {
-            return std::unexpected(std::format(
-                "Crustal tectonics missing equation of state for component {} at cell {}", phase.component, cellIndex));
-        }
-        const double speciesVolume = phase.solidVolumeCubicMeters + phase.liquidVolumeCubicMeters;
-        if (!(speciesVolume > 0.0)) {
-            continue;
-        }
-        totalVolume += speciesVolume;
-        liquidVolume += phase.liquidVolumeCubicMeters;
-        weightedFriction += speciesVolume * equation->internalFrictionCoefficient;
-        weightedCohesion += speciesVolume * equation->cohesionPascals;
-        weightedPercolation += speciesVolume * equation->meltPercolationThreshold;
-    }
-    if (!(totalVolume > 0.0)) {
-        return SurfaceBrittleProperties{};
-    }
-    const double liquidFraction = std::clamp(liquidVolume / totalVolume, 0.0, 1.0);
-    const double percolationThreshold = std::clamp(weightedPercolation / totalVolume, 0.0, 1.0);
-    return SurfaceBrittleProperties{
-        .frictionCoefficient = weightedFriction / totalVolume,
-        .cohesionPascals = weightedCohesion / totalVolume,
-        .fluidMobilityFactor = rheology::computeSmoothFluidMobilityFactor(liquidFraction, percolationThreshold),
-        .isMolten = liquidFraction >= percolationThreshold,
-    };
-}
-
-} // namespace
 
 std::expected<LithosphericStressField, std::string> evaluateLithosphericStress(
     const world::MaterialFields& fields, std::span<const thermodynamics::ThermodynamicState> states,
@@ -113,7 +64,8 @@ std::expected<LithosphericStressField, std::string> evaluateLithosphericStress(
         }
     }
 
-    // 2. Compute discrete Gauss 2D strain-rate tensor, deviatoric stress, Byerlee yield, and Anderson faults.
+    // 2. Compute discrete Gauss 2D strain-rate tensor, England & McKenzie (1982) series basal-lithosphere stress,
+    // dry Kohlstedt-Byerlee brittle-ductile yield strength, and post-computation Anderson fault classification.
     const double totalPlanetMass = world::componentMassKilograms(fields.components);
     constexpr double gravitationalConstant = gravity::newtonianGravitationalConstantCubicMetersPerKilogramSecondSquared;
     LithosphericStressField result{};
@@ -121,6 +73,11 @@ std::expected<LithosphericStressField, std::string> evaluateLithosphericStress(
     result.unconstrainedViscousStressPascals.assign(columnCount, 0.0);
     result.surfaceFluidMobilityFactors.assign(columnCount, 0.0);
     result.surfaceCohesionPascals.assign(columnCount, 0.0);
+    result.conductiveCrustThicknessesMeters.assign(columnCount, 0.0);
+    result.peakLithosphericStrengthsPascals.assign(columnCount, 0.0);
+    result.surfaceSkinTemperaturesKelvin.assign(columnCount, 0.0);
+    result.upperMantleViscositiesPascalSeconds.assign(columnCount, 0.0);
+    result.accumulatedPlasticStrains.assign(columnCount, 0.0);
 
     for (std::uint32_t columnIndex = 0U; columnIndex < columnCount; ++columnIndex) {
         const double solidAngle = grid.cellSolidAnglesSteradians[columnIndex];
@@ -168,42 +125,66 @@ std::expected<LithosphericStressField, std::string> evaluateLithosphericStress(
             std::sqrt(3.0 * meanStrainRate * meanStrainRate + shearStrainRate * shearStrainRate);
 
         const std::uint32_t surfaceCell = world::surfaceCellIndex(columnIndex, radialLayerCount);
-        auto brittleResult = evaluateSurfaceBrittleProperties(states[surfaceCell], laws, surfaceCell);
-        if (!brittleResult) {
-            return std::unexpected(std::move(brittleResult.error()));
-        }
-
-        // Viscous lithospheric stress driven by basal convective strain rate, capped by depth-averaged effective
-        // Byerlee brittle yield across the seismogenic layer [0, z_brittle]
-        // (Byerlee 1978; Brace & Kohlstedt 1980; Tackley 2000; Turcotte & Schubert 2014 Ch. 8).
-        const double lithosphereViscosity = cellCreepingViscositiesPascalSeconds[surfaceCell];
-        const double unconstrainedStress = 2.0 * lithosphereViscosity * secondStrainRateInvariant;
+        const std::uint32_t mantleCell = world::columnCellIndex(columnIndex, upperMantleLayer, radialLayerCount);
         const double surfaceRadius = std::max(fields.surfaceRadiusMeters[columnIndex], 1.0);
         const double surfaceGravity = gravitationalConstant * totalPlanetMass / (surfaceRadius * surfaceRadius);
-        const double seismogenicOverburden = 0.5 * defaultEffectiveOverburdenStressFactor *
-                                             states[surfaceCell].densityKilogramsPerCubicMeter * surfaceGravity *
-                                             defaultBrittleCrustReferenceDepthMeters;
-        const double confiningPressure =
-            std::min(std::max(0.0, states[surfaceCell].pressurePascals), seismogenicOverburden);
-        const double intactYieldStress =
-            brittleResult->cohesionPascals + brittleResult->frictionCoefficient * confiningPressure;
+
+        auto strengthResult = evaluateLithosphericStrengthProfile(
+            fields, states, laws, columnIndex, surfaceCell, mantleCell, surfaceGravity, secondStrainRateInvariant);
+        if (!strengthResult) {
+            return std::unexpected(std::move(strengthResult.error()));
+        }
+
+        // Series basal-to-lithosphere traction coupling (England & McKenzie 1982) using the convective half-wavelength
+        // L_half = 0.5 * D, single-sided thermal boundary-layer shear thickness delta_BL = D * (Ra_crit / Ra)^(1/3)
+        // (Turcotte & Schubert 2014 Ch. 6), and depth-integrated conductive lid viscosity so a chilled solid crust
+        // carries basal traction instead of short-circuiting through hot sub-crustal bulk cell temperature.
+        const double lithosphereViscosity = strengthResult->isMolten
+                                                ? cellCreepingViscositiesPascalSeconds[surfaceCell]
+                                                : std::max(cellCreepingViscositiesPascalSeconds[surfaceCell],
+                                                           strengthResult->depthAveragedCreepViscosityPascalSeconds);
+        const double mantleViscosity = cellCreepingViscositiesPascalSeconds[mantleCell];
+        const double mantleDepthMeters = std::max(surfaceRadius - fields.coreInnerRadiusMeters, 1.0);
+        const double convectiveHalfWavelengthMeters = 0.5 * mantleDepthMeters;
+        const double lithosphereThicknessMeters =
+            std::max(fields.outerRadiusMeters[surfaceCell] - fields.innerRadiusMeters[surfaceCell], 1.0);
+        const double mantleLayerThicknessMeters =
+            std::max(fields.outerRadiusMeters[mantleCell] - fields.innerRadiusMeters[mantleCell], 1.0);
+        constexpr double freeSlipCriticalRayleighNumber = 657.5113644795163; // 27 * pi^4 / 4 (Rayleigh 1916)
+        const double asthenosphereRayleigh =
+            (states[mantleCell].densityKilogramsPerCubicMeter * surfaceGravity * 3.0e-5 * 1000.0 * mantleDepthMeters *
+             mantleDepthMeters * mantleDepthMeters) /
+            std::max(1.0e-6 * mantleViscosity, 1.0);
+        const double basalShearThicknessMeters =
+            asthenosphereRayleigh > freeSlipCriticalRayleighNumber
+                ? std::clamp(mantleDepthMeters * std::cbrt(freeSlipCriticalRayleighNumber / asthenosphereRayleigh),
+                             1.0e3, mantleLayerThicknessMeters)
+                : mantleLayerThicknessMeters;
+        const double basalTransferViscosity =
+            mantleViscosity * ((convectiveHalfWavelengthMeters * convectiveHalfWavelengthMeters) /
+                               (lithosphereThicknessMeters * basalShearThicknessMeters));
+        const double effectiveTransferViscosity =
+            (lithosphereViscosity > 0.0 && basalTransferViscosity > 0.0)
+                ? ((lithosphereViscosity * basalTransferViscosity) / (lithosphereViscosity + basalTransferViscosity))
+                : 0.0;
+        const double unconstrainedStress = 2.0 * effectiveTransferViscosity * secondStrainRateInvariant;
+
         // Accumulated brittle plastic strain weakens mature fault sutures up to ~40% (Lavier et al. 2000; Tackley
         // 2000).
         const double accumulatedStrain =
             (priorMorphologyMemory != nullptr && columnIndex < priorMorphologyMemory->columns.size() &&
-             !brittleResult->isMolten)
+             !strengthResult->isMolten)
                 ? std::max(0.0, priorMorphologyMemory->columns[columnIndex].accumulatedPlasticStrain)
                 : 0.0;
         const double weakeningFraction = defaultMaximumPlasticWeakeningFraction *
                                          (1.0 - std::exp(-accumulatedStrain / defaultPlasticStrainWeakeningReference));
-        const double yieldStress = intactYieldStress * (1.0 - weakeningFraction);
-        const double cappedDeviatoricStress =
-            yieldStress > 0.0 ? std::min(unconstrainedStress, yieldStress) : unconstrainedStress;
+        const double yieldStress = strengthResult->intactYieldStressPascals * (1.0 - weakeningFraction);
+        const double peakStrength = strengthResult->peakLithosphericStrengthPascals * (1.0 - weakeningFraction);
 
         const AndersonFaultClassification fault = classifyAndersonFault(
-            divergence, shearStrainRate, principalExtensionAngle, east, north, brittleResult->frictionCoefficient,
-            unconstrainedStress, yieldStress, brittleResult->isMolten, configuration.minimumTectonicStrainRatePerSecond,
-            configuration.andersonDivergenceToShearRatio);
+            divergence, shearStrainRate, principalExtensionAngle, east, north, strengthResult->frictionCoefficient,
+            unconstrainedStress, yieldStress, strengthResult->isMolten,
+            configuration.minimumTectonicStrainRatePerSecond, configuration.andersonDivergenceToShearRatio);
 
         if (fault.faultRegime != FaultRegime::none) {
             ++result.activeFaultColumnCount;
@@ -217,16 +198,22 @@ std::expected<LithosphericStressField, std::string> evaluateLithosphericStress(
         }
 
         result.unconstrainedViscousStressPascals[columnIndex] = unconstrainedStress;
-        result.surfaceFluidMobilityFactors[columnIndex] = brittleResult->fluidMobilityFactor;
-        result.surfaceCohesionPascals[columnIndex] = brittleResult->cohesionPascals;
+        result.surfaceFluidMobilityFactors[columnIndex] = strengthResult->fluidMobilityFactor;
+        result.surfaceCohesionPascals[columnIndex] = strengthResult->cohesionPascals;
+        result.conductiveCrustThicknessesMeters[columnIndex] = strengthResult->conductiveCrustThicknessMeters;
+        result.peakLithosphericStrengthsPascals[columnIndex] = peakStrength;
+        result.surfaceSkinTemperaturesKelvin[columnIndex] = strengthResult->estimatedSurfaceSkinTemperatureKelvin;
+        result.upperMantleViscositiesPascalSeconds[columnIndex] = mantleViscosity;
+        result.accumulatedPlasticStrains[columnIndex] = accumulatedStrain;
         result.columns[columnIndex] = TectonicColumnDiagnostics{
             .faultRegime = fault.faultRegime,
             .faultDipRadians = fault.faultDipRadians,
             .faultStrikeDirectionUnit = fault.faultStrikeDirectionUnit,
             .horizontalDivergencePerSecond = divergence,
             .shearStrainRatePerSecond = shearStrainRate,
-            .deviatoricStressPascals = cappedDeviatoricStress,
+            .deviatoricStressPascals = unconstrainedStress,
             .yieldStressPascals = yieldStress,
+            .brittleDuctileTransitionDepthMeters = strengthResult->brittleDuctileTransitionDepthMeters,
             .volcanicEruptionRateMetersPerSecond = 0.0,
             .convectiveHeatFluxWattsPerSquareMeter = columnConvectiveHeatFluxWattsPerSquareMeter[columnIndex],
         };

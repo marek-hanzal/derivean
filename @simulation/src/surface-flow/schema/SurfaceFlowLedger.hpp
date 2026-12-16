@@ -23,6 +23,7 @@ struct SurfaceFlowLedger {
     double absorbedSolarEnergyJoules = 0.0;
     double substrateConductionEnergyJoules = 0.0;
     double maximumUnitDischargeSquareMetersPerSecond = 0.0;
+    double clippedTransferVolumeCubicMeters = 0.0;
     std::uint32_t substepCount = 0U;
     std::uint32_t linearSolverIterations = 0U;
 };

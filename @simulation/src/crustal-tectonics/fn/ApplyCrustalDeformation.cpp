@@ -1,5 +1,6 @@
 #include "crustal-tectonics/fn/ApplyCrustalDeformation.hpp"
 
+#include "crustal-tectonics/constant/CrustalTectonicsConstants.hpp"
 #include "crustal-tectonics/fn/BuildCrustalEdgeTransport.hpp"
 #include "crustal-tectonics/fn/UpdateMorphologyMemory.hpp"
 #include "matter/fn/ColumnGeometry.hpp"
@@ -14,37 +15,6 @@
 #include <vector>
 
 namespace derivean::simulation::crustalTectonics {
-namespace {
-
-void transferSurfaceSpeciesPair(world::MaterialFields& workingFields, std::span<const double> snapshotMasses,
-                                std::uint32_t donorCell, std::uint32_t receiverCell, double donorFraction,
-                                double& donorTotalMassOut, double& transferredMassOut) noexcept {
-    const std::size_t donorBegin = workingFields.componentOffsets[donorCell];
-    const std::size_t donorEnd = workingFields.componentOffsets[donorCell + 1U];
-    const std::size_t receiverBegin = workingFields.componentOffsets[receiverCell];
-    const std::size_t receiverEnd = workingFields.componentOffsets[receiverCell + 1U];
-    donorTotalMassOut = 0.0;
-    transferredMassOut = 0.0;
-    for (std::size_t donorSlot = donorBegin; donorSlot < donorEnd; ++donorSlot) {
-        const double sourceMass = snapshotMasses[donorSlot];
-        donorTotalMassOut += sourceMass;
-        const double deltaMass = donorFraction * sourceMass;
-        if (!(deltaMass > 0.0)) {
-            continue;
-        }
-        const std::uint32_t componentKey = workingFields.components[donorSlot].component;
-        for (std::size_t receiverSlot = receiverBegin; receiverSlot < receiverEnd; ++receiverSlot) {
-            if (workingFields.components[receiverSlot].component == componentKey) {
-                workingFields.components[donorSlot].kilograms -= deltaMass;
-                workingFields.components[receiverSlot].kilograms += deltaMass;
-                transferredMassOut += deltaMass;
-                break;
-            }
-        }
-    }
-}
-
-} // namespace
 
 std::expected<CrustalDeformationSummary, std::string> applyCrustalDeformation(
     world::MaterialFields& fields, std::span<const thermodynamics::ThermodynamicState> states,
@@ -72,25 +42,28 @@ std::expected<CrustalDeformationSummary, std::string> applyCrustalDeformation(
     const std::vector<double> initialRadii = fields.surfaceRadiusMeters;
     std::vector<double> workingRadii = initialRadii;
     std::vector<double> surfaceAreas(columnCount, 0.0);
+    std::vector<double> minimumLocalVolumes(columnCount, 0.0);
     std::vector<double> workingVolumes(columnCount, 0.0);
     std::vector<double> initialSurfaceEnergies(columnCount, 0.0);
-    world::CompensatedSum surfaceVolumeSum{};
+    constexpr double minimumPhysicalCrustThicknessMeters = 1000.0;
     for (std::uint32_t column = 0U; column < columnCount; ++column) {
         const std::uint32_t surfaceCell = world::surfaceCellIndex(column, radialLayerCount);
-        surfaceAreas[column] =
-            world::radialFaceAreaSquareMeters(grid.cellSolidAnglesSteradians[column], workingRadii[column]);
-        workingVolumes[column] = fields.volumeCubicMeters[surfaceCell];
-        world::accumulate(surfaceVolumeSum, workingVolumes[column]);
+        const double innerRadius = fields.innerRadiusMeters[surfaceCell];
+        const double solidAngle = grid.cellSolidAnglesSteradians[column];
+        surfaceAreas[column] = world::radialFaceAreaSquareMeters(solidAngle, workingRadii[column]);
+        const double initialVolume = fields.volumeCubicMeters[surfaceCell];
+        workingVolumes[column] = initialVolume;
+        const double physicalFloor = world::columnCellVolumeCubicMeters(
+            solidAngle, innerRadius, innerRadius + minimumPhysicalCrustThicknessMeters);
+        minimumLocalVolumes[column] = std::min(
+            initialVolume, std::max(physicalFloor, defaultMinimumLocalCellVolumeRetentionFraction * initialVolume));
         initialSurfaceEnergies[column] = fields.internalEnergyJoules[surfaceCell];
     }
-    const double minimumColumnVolume =
-        columnCount > 0U ? (0.45 * world::combined(surfaceVolumeSum) / static_cast<double>(columnCount)) : 0.0;
 
     std::vector<double> initialOutflowRates(columnCount, 0.0);
     for (const auto& edge : network.edges) {
-        const double flexuralFlux = edge.flexuralConductanceSquareMetersPerSecond *
-                                    (workingRadii[edge.firstColumn] - workingRadii[edge.secondColumn]);
-        const double combinedFlux = edge.basalAdvectionFluxCubicMetersPerSecond + flexuralFlux;
+        const double combinedFlux = computeNetCrustalEdgeFluxCubicMetersPerSecond(
+            edge, workingRadii[edge.firstColumn] - workingRadii[edge.secondColumn]);
         if (combinedFlux > 0.0) {
             initialOutflowRates[edge.firstColumn] += combinedFlux;
         } else if (combinedFlux < 0.0) {
@@ -112,9 +85,11 @@ std::expected<CrustalDeformationSummary, std::string> applyCrustalDeformation(
     std::vector<double> plannedEdgeVolumes(network.edges.size(), 0.0);
     std::vector<double> columnPlannedOutflow(columnCount, 0.0);
     std::vector<double> donorScale(columnCount, 1.0);
+    std::vector<double> snapshotVolumes(columnCount, 0.0);
     std::vector<double> snapshotComponentMasses(fields.components.size(), 0.0);
     std::vector<double> snapshotSurfaceEnergies(columnCount, 0.0);
     world::CompensatedSum transferredMassSum{};
+    world::CompensatedSum clippedVolumeSum{};
     bool anyTransfer = false;
 
     for (std::uint32_t substep = 0U; substep < substepCount; ++substep) {
@@ -125,13 +100,8 @@ std::expected<CrustalDeformationSummary, std::string> applyCrustalDeformation(
         for (std::size_t edgeIndex = 0U; edgeIndex < network.edges.size(); ++edgeIndex) {
             const auto& edge = network.edges[edgeIndex];
             const double radiusDifference = workingRadii[edge.firstColumn] - workingRadii[edge.secondColumn];
-            const double rawFlexuralVolume =
-                edge.flexuralConductanceSquareMetersPerSecond * radiusDifference * substepDurationSeconds;
-            const double minimumSurfaceArea = std::min(surfaceAreas[edge.firstColumn], surfaceAreas[edge.secondColumn]);
-            const double monotoneCap =
-                defaultFlexuralEdgeRelaxationCap * minimumSurfaceArea * std::abs(radiusDifference);
-            const double edgeVolume = edge.basalAdvectionFluxCubicMetersPerSecond * substepDurationSeconds +
-                                      std::clamp(rawFlexuralVolume, -monotoneCap, monotoneCap);
+            const double edgeVolume =
+                computeNetCrustalEdgeFluxCubicMetersPerSecond(edge, radiusDifference) * substepDurationSeconds;
             plannedEdgeVolumes[edgeIndex] = edgeVolume;
             if (edgeVolume > 0.0) {
                 columnPlannedOutflow[edge.firstColumn] += edgeVolume;
@@ -142,8 +112,10 @@ std::expected<CrustalDeformationSummary, std::string> applyCrustalDeformation(
 
         const double courantCap = configuration.maximumCrustalCourantNumber;
         for (std::uint32_t column = 0U; column < columnCount; ++column) {
-            const double availableAboveFloor = std::max(0.0, workingVolumes[column] - minimumColumnVolume);
-            const double limit = std::min(courantCap * workingVolumes[column], availableAboveFloor);
+            // Purely local non-negative residual cell guard (zero global mean-volume fences).
+            snapshotVolumes[column] = workingVolumes[column];
+            const double availableAboveFloor = std::max(0.0, snapshotVolumes[column] - minimumLocalVolumes[column]);
+            const double limit = std::min(courantCap * snapshotVolumes[column], availableAboveFloor);
             donorScale[column] = (columnPlannedOutflow[column] > limit && columnPlannedOutflow[column] > 0.0)
                                      ? (limit / columnPlannedOutflow[column])
                                      : 1.0;
@@ -162,12 +134,21 @@ std::expected<CrustalDeformationSummary, std::string> applyCrustalDeformation(
             const auto& edge = network.edges[edgeIndex];
             const std::uint32_t donorColumn = plannedVolume > 0.0 ? edge.firstColumn : edge.secondColumn;
             const std::uint32_t receiverColumn = plannedVolume > 0.0 ? edge.secondColumn : edge.firstColumn;
-            const double realizedVolume = donorScale[donorColumn] * std::abs(plannedVolume);
-            const double donorVolume = workingVolumes[donorColumn];
+            const double requestedVolume = std::abs(plannedVolume);
+            const double realizedVolume = donorScale[donorColumn] * requestedVolume;
+            // Divide by start-of-substep snapshotVolumes so multi-edge outflow fractions stay strictly <= courantCap.
+            const double donorVolume = snapshotVolumes[donorColumn];
             if (!(donorVolume > 0.0)) {
                 continue;
             }
-            const double donorFraction = std::clamp(realizedVolume / donorVolume, 0.0, courantCap);
+            const double rawDonorFraction = realizedVolume / donorVolume;
+            const double donorFraction = std::clamp(rawDonorFraction, 0.0, courantCap);
+            if (donorScale[donorColumn] < 1.0 || rawDonorFraction > courantCap) {
+                const double appliedVolume = donorFraction * donorVolume;
+                if (requestedVolume > appliedVolume) {
+                    world::accumulate(clippedVolumeSum, requestedVolume - appliedVolume);
+                }
+            }
             if (!(donorFraction > 0.0)) {
                 continue;
             }
@@ -184,16 +165,15 @@ std::expected<CrustalDeformationSummary, std::string> applyCrustalDeformation(
                 const double movedEnergy = energyFraction * snapshotSurfaceEnergies[donorColumn];
                 fields.internalEnergyJoules[donorCell] -= movedEnergy;
                 fields.internalEnergyJoules[receiverCell] += movedEnergy;
-                workingVolumes[donorColumn] -= realizedVolume;
-                workingVolumes[receiverColumn] += realizedVolume;
-                workingRadii[donorColumn] -= realizedVolume / std::max(surfaceAreas[donorColumn], 1.0);
-                workingRadii[receiverColumn] += realizedVolume / std::max(surfaceAreas[receiverColumn], 1.0);
+                const double appliedVolume = donorFraction * donorVolume;
+                workingVolumes[donorColumn] -= appliedVolume;
+                workingVolumes[receiverColumn] += appliedVolume;
+                workingRadii[donorColumn] -= appliedVolume / std::max(surfaceAreas[donorColumn], 1.0);
+                workingRadii[receiverColumn] += appliedVolume / std::max(surfaceAreas[receiverColumn], 1.0);
             }
         }
     }
 
-    // Update surface shell volumes and outer radii to match transported crustal volume before hydrostatic relaxation
-    // so adiabatic P dV work reflects true overburden compression rather than mass-transfer volume mismatch.
     if (anyTransfer) {
         for (std::uint32_t column = 0U; column < columnCount; ++column) {
             const std::uint32_t surfaceCell = world::surfaceCellIndex(column, radialLayerCount);
@@ -235,6 +215,8 @@ std::expected<CrustalDeformationSummary, std::string> applyCrustalDeformation(
     return CrustalDeformationSummary{
         .totalTransferredCrustalMassKilograms = world::combined(transferredMassSum),
         .advectionEnergyResidualJoules = world::combined(energyDeltaSum),
+        .clippedVolumeCubicMeters = world::combined(clippedVolumeSum),
+        .substepCount = substepCount,
         .massTransferred = anyTransfer,
     };
 }

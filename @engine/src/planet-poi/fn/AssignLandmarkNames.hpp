@@ -11,6 +11,7 @@ struct LandmarkNamingMetadata {
     bool isRiftBasin = false;
     bool isActiveVolcanicVent = false;
     bool isPolarExtreme = false;
+    bool isThermalAnomaly = false;
     bool isHighestSummit = false;
 };
 

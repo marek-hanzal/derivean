@@ -22,10 +22,9 @@ struct AdiabaticCellSolution {
                                                              double targetPressurePascals);
 
 // Computes safeguarded trapezoidal reversible pressure-volume internal energy for a realized cell volume.
-[[nodiscard]] double computeRealizedAdiabaticInternalEnergy(double previousVolumeCubicMeters,
-                                                            double previousPressurePascals,
-                                                            double previousInternalEnergyJoules,
-                                                            double targetPressurePascals,
-                                                            double realizedVolumeCubicMeters) noexcept;
+// When energyFloorApplied is provided, records whether the numerical non-negativity floor truncated raw work.
+[[nodiscard]] double computeRealizedAdiabaticInternalEnergy(
+    double previousVolumeCubicMeters, double previousPressurePascals, double previousInternalEnergyJoules,
+    double targetPressurePascals, double realizedVolumeCubicMeters, bool* energyFloorApplied = nullptr) noexcept;
 
 } // namespace derivean::simulation::radialMechanics

@@ -65,8 +65,8 @@ void checkAndersonMohrCoulombFaultDips(int& failures) {
 void checkCrustalThickeningAndRiftThinning(int& failures) {
     planetInitialization::PlanetInitializationConfiguration initializationConfiguration{};
     initializationConfiguration.seed = 11U;
-    initializationConfiguration.subdivisionLevel = 2U; // 162 columns x 4 layers
-    initializationConfiguration.radialLayerCount = 4U;
+    initializationConfiguration.subdivisionLevel = 2U; // 162 columns x 8 layers (~95 km lithospheric shell)
+    initializationConfiguration.radialLayerCount = 8U;
     initializationConfiguration.mixingAmplitude = 0.0;
     auto initialized = planetInitialization::initializePlanet(initializationConfiguration);
     requireSimulationCondition(failures, initialized.has_value(), "Crustal thickening fixture initializes");
@@ -74,14 +74,14 @@ void checkCrustalThickeningAndRiftThinning(int& failures) {
         return;
     }
 
-    // Cool surface crust to solid (~300 K) so brittle lithospheric mechanics apply.
+    // Cool surface lithosphere to mature solid rock (~850 K bulk) so brittle-ductile mechanics apply.
     world::MaterialFields fields = *initialized->matter->fields;
     const auto& grid = *fields.grid;
     const std::uint32_t columnCount = grid.totalCellCount;
     const std::uint32_t layerCount = fields.radialLayerCount;
     for (std::uint32_t column = 0U; column < columnCount; ++column) {
         const std::uint32_t surfaceCell = world::surfaceCellIndex(column, layerCount);
-        fields.internalEnergyJoules[surfaceCell] *= 0.25;
+        fields.internalEnergyJoules[surfaceCell] *= 0.35;
     }
     const auto laws = thermodynamics::defaultComponentLaws();
     auto states = thermodynamics::recoverMaterialStates(fields, laws);
@@ -182,11 +182,16 @@ void checkVolcanicMeltAscentAndZeroMeltControl(int& failures) {
 
     crustalTectonics::LithosphericStressField riftStress{};
     riftStress.columns.resize(columnCount);
-    riftStress.unconstrainedViscousStressPascals.assign(columnCount, 5.0e8);
+    riftStress.unconstrainedViscousStressPascals.assign(columnCount, 0.0);
     riftStress.surfaceFluidMobilityFactors.assign(columnCount, 0.0);
     riftStress.surfaceCohesionPascals.assign(columnCount, 20.0e6);
+    for (std::uint32_t column = 0U; column < columnCount; ++column) {
+        riftStress.columns[column].yieldStressPascals = 2.0e9; // Intact cold craton barrier
+    }
+    riftStress.unconstrainedViscousStressPascals[0] = 5.0e8;
     riftStress.columns[0].faultRegime = crustalTectonics::FaultRegime::normal;
     riftStress.columns[0].horizontalDivergencePerSecond = 2.0e-15;
+    riftStress.columns[0].deviatoricStressPascals = 5.0e8;
     riftStress.columns[0].yieldStressPascals = 2.0e8;
 
     std::vector<double> zeroRadial(columnCount, 0.0);
@@ -262,7 +267,7 @@ void checkStrainWeakeningAndMorphologyMemoryPersistence(int& failures) {
     planetInitialization::PlanetInitializationConfiguration initializationConfiguration{};
     initializationConfiguration.seed = 23U;
     initializationConfiguration.subdivisionLevel = 2U;
-    initializationConfiguration.radialLayerCount = 4U;
+    initializationConfiguration.radialLayerCount = 8U;
     initializationConfiguration.mixingAmplitude = 0.0;
     auto initialized = planetInitialization::initializePlanet(initializationConfiguration);
     requireSimulationCondition(failures, initialized.has_value(), "Morphology memory fixture initializes");
@@ -275,7 +280,7 @@ void checkStrainWeakeningAndMorphologyMemoryPersistence(int& failures) {
     const std::uint32_t columnCount = grid.totalCellCount;
     const std::uint32_t layerCount = fields.radialLayerCount;
     for (std::uint32_t column = 0U; column < columnCount; ++column) {
-        fields.internalEnergyJoules[world::surfaceCellIndex(column, layerCount)] *= 0.25;
+        fields.internalEnergyJoules[world::surfaceCellIndex(column, layerCount)] *= 0.35;
     }
     const auto laws = thermodynamics::defaultComponentLaws();
     auto states = thermodynamics::recoverMaterialStates(fields, laws);
@@ -373,6 +378,230 @@ void checkStrainWeakeningAndMorphologyMemoryPersistence(int& failures) {
                                    std::abs(ventState.cumulativeVolcanicVolumeCubicMeters - 4.0e13) < 1.0e4 &&
                                    ventState.volcanicVentTemperatureKelvin < 300.0,
                                "Dormant volcano cools physically toward ambient while retaining full edifice volume");
+
+    // Addendum Section 4 & #4: negligible eruption flux produces smooth near-ambient temperature without vent locking,
+    // and early-terminated eruption inside a long step physically cools over the remaining quiet duration.
+    crustalTectonics::ColumnMorphologyState negligibleVent{};
+    const double tinyFluxVolume = 1.0e-24 * 1.0e11 * oneMegayearSeconds;
+    crustalTectonics::updateVolcanicColumnMorphology(negligibleVent, lockedDirection, 1.0e11, 270.0, 0.0,
+                                                     tinyFluxVolume, 2688.0, oneMegayearSeconds);
+    requireSimulationCondition(failures,
+                               negligibleVent.volcanicVentTemperatureKelvin < 270.001 &&
+                                   core::computeVectorLength(negligibleVent.volcanicVentDirectionUnit) < 0.5,
+                               "Negligible 1e-24 m/s volcanic flux triggers zero discontinuous vent glow or locking");
+
+    crustalTectonics::ColumnMorphologyState briefBurstVent{};
+    crustalTectonics::updateVolcanicColumnMorphology(briefBurstVent, lockedDirection, 1.0e11, 270.0, 0.0, 5.0e12,
+                                                     2688.0, oneMegayearSeconds, 0.95 * oneMegayearSeconds);
+    requireSimulationCondition(failures, briefBurstVent.volcanicVentTemperatureKelvin < 271.0,
+                               "Early-substep volcanic burst cools toward ambient over remaining 950 kyr of step");
+}
+
+void checkLocalVolcanismIndependenceAndFaultRegimeInvariance(int& failures) {
+    planetInitialization::PlanetInitializationConfiguration initializationConfiguration{};
+    initializationConfiguration.seed = 29U;
+    initializationConfiguration.subdivisionLevel = 2U;
+    initializationConfiguration.radialLayerCount = 8U;
+    initializationConfiguration.mixingAmplitude = 0.0;
+    auto initialized = planetInitialization::initializePlanet(initializationConfiguration);
+    requireSimulationCondition(failures, initialized.has_value(), "Locality/invariance fixture initializes");
+    if (!initialized) {
+        return;
+    }
+
+    world::MaterialFields baseFields = *initialized->matter->fields;
+    const auto& grid = *baseFields.grid;
+    const std::uint32_t columnCount = grid.totalCellCount;
+    const std::uint32_t layerCount = baseFields.radialLayerCount;
+    const auto laws = thermodynamics::defaultComponentLaws();
+
+    // Cool surface crust to mature solid rock and heat upper mantle beneath local near-hemisphere column.
+    std::uint32_t targetColumn = 0U;
+    for (std::uint32_t column = 0U; column < columnCount; ++column) {
+        baseFields.internalEnergyJoules[world::surfaceCellIndex(column, layerCount)] *= 0.30;
+        if (grid.cellDirections[column].coordinateZ > grid.cellDirections[targetColumn].coordinateZ) {
+            targetColumn = column;
+        }
+    }
+    const std::uint32_t targetSourceCell = world::columnCellIndex(targetColumn, layerCount - 2U, layerCount);
+    const std::uint32_t targetSurfaceCell = world::surfaceCellIndex(targetColumn, layerCount);
+    baseFields.internalEnergyJoules[targetSourceCell] *= 1.35;
+
+    // 1. P0 #4: Perturb temperatures (+60% energy ~ +1000 K) on far hemisphere (z < -0.25) and verify exact 0.0
+    // bitwise-identical effect on local volcanic eruption at targetColumn (+Z hemisphere).
+    world::MaterialFields perturbedFields = baseFields;
+    for (std::uint32_t column = 0U; column < columnCount; ++column) {
+        if (grid.cellDirections[column].coordinateZ < -0.25) {
+            perturbedFields.internalEnergyJoules[world::columnCellIndex(column, layerCount - 2U, layerCount)] *= 1.60;
+        }
+    }
+    auto baseStates = thermodynamics::recoverMaterialStates(baseFields, laws);
+    auto perturbedStates = thermodynamics::recoverMaterialStates(perturbedFields, laws);
+    requireSimulationCondition(failures, baseStates.has_value() && perturbedStates.has_value(),
+                               "Locality control fixtures recover EOS states");
+    if (!baseStates || !perturbedStates) {
+        return;
+    }
+
+    std::vector<double> edgeVelocities(grid.edges.size(), 0.0);
+    for (std::size_t edgeIndex = 0U; edgeIndex < grid.edges.size(); ++edgeIndex) {
+        const auto& edge = grid.edges[edgeIndex];
+        const double deltaZ = grid.cellDirections[edge.secondCellIndex].coordinateZ -
+                              grid.cellDirections[edge.firstCellIndex].coordinateZ;
+        edgeVelocities[edgeIndex] = (deltaZ >= 0.0 ? -1.0 : 1.0) * 3.0e-9; // Diverging from +Z targetColumn
+    }
+    std::vector<double> cellViscosities(world::cellCount(baseFields), 2.0e21);
+    for (std::uint32_t column = 0U; column < columnCount; ++column) {
+        cellViscosities[world::surfaceCellIndex(column, layerCount)] = 4.0e23;
+    }
+    std::vector<double> zeroHeatFlux(columnCount, 0.0);
+    std::vector<double> zeroRadial(columnCount, 0.0);
+    auto configuration = crustalTectonics::makeDefaultCrustalTectonicsConfiguration();
+    const double oneMegayearSeconds = 1.0e6 * chronology::secondsPerJulianYear;
+
+    auto baseStress = crustalTectonics::evaluateLithosphericStress(baseFields, *baseStates, laws, edgeVelocities,
+                                                                   cellViscosities, zeroHeatFlux, configuration);
+    auto perturbedStress = crustalTectonics::evaluateLithosphericStress(
+        perturbedFields, *perturbedStates, laws, edgeVelocities, cellViscosities, zeroHeatFlux, configuration);
+    requireSimulationCondition(failures, baseStress.has_value() && perturbedStress.has_value(),
+                               "Locality stress evaluations succeed");
+    if (!baseStress || !perturbedStress) {
+        return;
+    }
+
+    world::MaterialFields baseEruptFields = baseFields;
+    world::MaterialFields perturbedEruptFields = perturbedFields;
+    auto baseVolcStress = *baseStress;
+    auto perturbedVolcStress = *perturbedStress;
+    auto baseEruption = crustalTectonics::applyVolcanicAscent(baseEruptFields, *baseStates, laws, zeroRadial,
+                                                              baseVolcStress, oneMegayearSeconds, configuration);
+    auto perturbedEruption =
+        crustalTectonics::applyVolcanicAscent(perturbedEruptFields, *perturbedStates, laws, zeroRadial,
+                                              perturbedVolcStress, oneMegayearSeconds, configuration);
+    requireSimulationCondition(
+        failures,
+        baseEruption.has_value() && perturbedEruption.has_value() &&
+            baseVolcStress.columns[targetColumn].volcanicEruptionRateMetersPerSecond > 0.0 &&
+            baseVolcStress.columns[targetColumn].volcanicEruptionRateMetersPerSecond ==
+                perturbedVolcStress.columns[targetColumn].volcanicEruptionRateMetersPerSecond &&
+            baseEruptFields.internalEnergyJoules[targetSurfaceCell] ==
+                perturbedEruptFields.internalEnergyJoules[targetSurfaceCell] &&
+            baseEruptFields.surfaceRadiusMeters[targetColumn] == perturbedEruptFields.surfaceRadiusMeters[targetColumn],
+        "Far-hemisphere temperature perturbation has exact 0.0 bitwise effect on local volcanic eruption");
+
+    // 2. Addendum #1 P0 + Section 5: Replacing/clearing FaultRegime diagnostic labels must leave crustal deformation,
+    // plastic strain accumulation, and volcanic magma ascent 100% bitwise identical.
+    world::MaterialFields labeledFields = baseFields;
+    world::MaterialFields clearedFields = baseFields;
+    auto labeledStress = *baseStress;
+    auto clearedStress = *baseStress;
+    for (auto& column : clearedStress.columns) {
+        column.faultRegime = crustalTectonics::FaultRegime::none;
+    }
+    auto labeledMemory = crustalTectonics::initializeWorkingMorphologyMemory(grid, nullptr, 1U);
+    auto clearedMemory = crustalTectonics::initializeWorkingMorphologyMemory(grid, nullptr, 1U);
+
+    auto labeledDeform =
+        crustalTectonics::applyCrustalDeformation(labeledFields, *baseStates, edgeVelocities, cellViscosities,
+                                                  labeledStress, oneMegayearSeconds, configuration, {}, &labeledMemory);
+    auto clearedDeform =
+        crustalTectonics::applyCrustalDeformation(clearedFields, *baseStates, edgeVelocities, cellViscosities,
+                                                  clearedStress, oneMegayearSeconds, configuration, {}, &clearedMemory);
+    auto labeledVolc =
+        crustalTectonics::applyVolcanicAscent(labeledFields, *baseStates, laws, zeroRadial, labeledStress,
+                                              oneMegayearSeconds, configuration, {}, &labeledMemory);
+    auto clearedVolc =
+        crustalTectonics::applyVolcanicAscent(clearedFields, *baseStates, laws, zeroRadial, clearedStress,
+                                              oneMegayearSeconds, configuration, {}, &clearedMemory);
+
+    bool bitwiseIdenticalWithoutLabels =
+        labeledDeform.has_value() && clearedDeform.has_value() && labeledVolc.has_value() && clearedVolc.has_value() &&
+        labeledDeform->totalTransferredCrustalMassKilograms > 0.0 && labeledVolc->eruptedVolcanicMassKilograms > 0.0 &&
+        labeledDeform->totalTransferredCrustalMassKilograms == clearedDeform->totalTransferredCrustalMassKilograms &&
+        labeledVolc->eruptedVolcanicMassKilograms == clearedVolc->eruptedVolcanicMassKilograms &&
+        labeledFields.surfaceRadiusMeters == clearedFields.surfaceRadiusMeters &&
+        labeledFields.internalEnergyJoules == clearedFields.internalEnergyJoules;
+    for (std::size_t index = 0U; index < labeledFields.components.size() && bitwiseIdenticalWithoutLabels; ++index) {
+        bitwiseIdenticalWithoutLabels &=
+            labeledFields.components[index].kilograms == clearedFields.components[index].kilograms;
+    }
+    for (std::size_t index = 0U; index < labeledMemory.columns.size() && bitwiseIdenticalWithoutLabels; ++index) {
+        bitwiseIdenticalWithoutLabels &= labeledMemory.columns[index].accumulatedPlasticStrain ==
+                                             clearedMemory.columns[index].accumulatedPlasticStrain &&
+                                         labeledMemory.columns[index].cumulativeVolcanicVolumeCubicMeters ==
+                                             clearedMemory.columns[index].cumulativeVolcanicVolumeCubicMeters;
+    }
+    requireSimulationCondition(failures, bitwiseIdenticalWithoutLabels,
+                               "Clearing FaultRegime labels leaves crustal deformation, plastic strain, volcanism, and "
+                               "radii bitwise identical");
+}
+
+void checkDryBrittleDuctileDepthContrastAndUnclippedStress(int& failures) {
+    planetInitialization::PlanetInitializationConfiguration initializationConfiguration{};
+    initializationConfiguration.seed = 31U;
+    initializationConfiguration.subdivisionLevel = 2U;
+    initializationConfiguration.radialLayerCount = 8U;
+    initializationConfiguration.mixingAmplitude = 0.0;
+    auto initialized = planetInitialization::initializePlanet(initializationConfiguration);
+    requireSimulationCondition(failures, initialized.has_value(), "Dry BDT contrast fixture initializes");
+    if (!initialized) {
+        return;
+    }
+
+    world::MaterialFields fields = *initialized->matter->fields;
+    const auto& grid = *fields.grid;
+    const std::uint32_t columnCount = grid.totalCellCount;
+    const std::uint32_t layerCount = fields.radialLayerCount;
+    // Column 0: hot thin rift (~1,580 K bulk, chill crust ~6 km); Column 1: mature cold craton (~1,050 K bulk).
+    for (std::uint32_t column = 0U; column < columnCount; ++column) {
+        const std::uint32_t surfaceCell = world::surfaceCellIndex(column, layerCount);
+        fields.internalEnergyJoules[surfaceCell] *= (column == 0U ? 0.72 : 0.48);
+    }
+    const auto laws = thermodynamics::defaultComponentLaws();
+    auto states = thermodynamics::recoverMaterialStates(fields, laws);
+    requireSimulationCondition(failures, states.has_value(), "Dry BDT contrast fixture recovers states");
+    if (!states) {
+        return;
+    }
+
+    std::vector<double> edgeVelocities(grid.edges.size(), 0.0);
+    for (std::size_t edgeIndex = 0U; edgeIndex < grid.edges.size(); ++edgeIndex) {
+        const auto& edge = grid.edges[edgeIndex];
+        const double deltaY = grid.cellDirections[edge.secondCellIndex].coordinateY -
+                              grid.cellDirections[edge.firstCellIndex].coordinateY;
+        edgeVelocities[edgeIndex] = (deltaY >= 0.0 ? 1.0 : -1.0) * 5.0e-9;
+    }
+    std::vector<double> cellViscosities(world::cellCount(fields), 2.0e21);
+    std::vector<double> zeroHeatFlux(columnCount, 0.0);
+    auto configuration = crustalTectonics::makeDefaultCrustalTectonicsConfiguration();
+
+    auto stress = crustalTectonics::evaluateLithosphericStress(fields, *states, laws, edgeVelocities, cellViscosities,
+                                                               zeroHeatFlux, configuration);
+    requireSimulationCondition(failures, stress.has_value(), "Dry BDT stress evaluation succeeds");
+    if (!stress) {
+        return;
+    }
+
+    const double hotRiftTransitionMeters = stress->columns[0].brittleDuctileTransitionDepthMeters;
+    const double coldCratonTransitionMeters = stress->columns[1].brittleDuctileTransitionDepthMeters;
+    double maximumStressRatio = 0.0;
+    for (const auto& column : stress->columns) {
+        if (column.yieldStressPascals > 0.0) {
+            maximumStressRatio =
+                std::max(maximumStressRatio, column.deviatoricStressPascals / column.yieldStressPascals);
+        }
+    }
+    if (currentTest.verbose) {
+        std::printf("[crustalTectonics] dry z_BDT: hotRift=%.2f km | coldCraton=%.2f km | maxStressRatio=%.2f\n",
+                    hotRiftTransitionMeters * 1.0e-3, coldCratonTransitionMeters * 1.0e-3, maximumStressRatio);
+    }
+    requireSimulationCondition(
+        failures,
+        hotRiftTransitionMeters >= 1.5e3 && hotRiftTransitionMeters <= 15.0e3 && coldCratonTransitionMeters >= 25.0e3 &&
+            coldCratonTransitionMeters <= 70.0e3 && coldCratonTransitionMeters > 3.0 * hotRiftTransitionMeters,
+        "Dry Byerlee + Karato & Wu envelope yields thin hot rift (1.5-15 km) vs thick cold craton (25-70 km)");
+    requireSimulationCondition(failures, maximumStressRatio > 1.5,
+                               "Diagnostics preserve true unconstrained deviatoricStress / yieldStress > 1.0");
 }
 
 } // namespace
@@ -383,6 +612,8 @@ int runCrustalTectonicsCoreTests() {
     checkCrustalThickeningAndRiftThinning(failures);
     checkVolcanicMeltAscentAndZeroMeltControl(failures);
     checkStrainWeakeningAndMorphologyMemoryPersistence(failures);
+    checkLocalVolcanismIndependenceAndFaultRegimeInvariance(failures);
+    checkDryBrittleDuctileDepthContrastAndUnclippedStress(failures);
     return failures;
 }
 

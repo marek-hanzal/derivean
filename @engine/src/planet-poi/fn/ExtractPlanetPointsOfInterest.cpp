@@ -60,20 +60,23 @@ PlanetPointOfInterestCatalog extractPlanetPointsOfInterest(const planetRun::Snap
         namingMetadata.push_back(hint);
     };
 
-    // 1. Volcanoes & Hotspots (actively erupting vents, then persistent dormant/extinct edifices, then hotspots).
+    // 1. Volcanoes (strictly actively erupting vents and persistent dormant/extinct edifices from morphology memory;
+    // hot spots without real eruptions belong under Anomaly as Thermal Anomaly, guaranteeing 0 Volcano POIs at Year 0).
     constexpr double minimumVolcanicPointOfInterestVolumeCubicMeters = 5.0e10;
     std::vector<ScoredColumnCandidate> eruptingCandidates;
     std::vector<ScoredColumnCandidate> dormantVolcanoCandidates;
-    std::vector<ScoredColumnCandidate> hotspotCandidates;
+    std::vector<ScoredColumnCandidate> thermalAnomalyCandidates;
     for (std::uint32_t column = 0U; column < columnCount; ++column) {
         if (samples[column].volcanicEruptionRateMetersPerSecond > 0.0) {
             eruptingCandidates.push_back({column, samples[column].volcanicEruptionRateMetersPerSecond});
         } else if (samples[column].cumulativeVolcanicVolumeCubicMeters >=
                    minimumVolcanicPointOfInterestVolumeCubicMeters) {
             dormantVolcanoCandidates.push_back({column, samples[column].cumulativeVolcanicVolumeCubicMeters});
-        } else if (samples[column].temperatureKelvin > 1400.0 && statistics.temperatureSpanKelvin > 5.0 &&
+        } else if (samples[column].surfaceSolidusTemperatureKelvin > 0.0 &&
+                   samples[column].temperatureKelvin > samples[column].surfaceSolidusTemperatureKelvin &&
+                   statistics.temperatureSpanKelvin > 5.0 &&
                    isLocalColumnExtremum(grid, samples, column, &ColumnSurfaceSample::temperatureKelvin, true)) {
-            hotspotCandidates.push_back({column, samples[column].temperatureKelvin});
+            thermalAnomalyCandidates.push_back({column, samples[column].temperatureKelvin});
         }
     }
     auto selectedVolcanoColumns = selectSeparatedColumns(std::move(eruptingCandidates), samples, 10U, separationCosine);
@@ -100,22 +103,6 @@ PlanetPointOfInterestCatalog extractPlanetPointsOfInterest(const planetRun::Snap
                      sample.cumulativeVolcanicVolumeCubicMeters, isCoolingDormant ? 1.75 : 1.45,
                      LandmarkNamingMetadata{.isActiveVolcanicVent = false});
             selectedVolcanoColumns.push_back(column);
-        }
-    }
-    if (selectedVolcanoColumns.size() < 10U) {
-        for (const std::uint32_t column :
-             selectSeparatedColumns(std::move(hotspotCandidates), samples, 10U - selectedVolcanoColumns.size(),
-                                    separationCosine, selectedVolcanoColumns)) {
-            const auto& sample = samples[column];
-            const double prominence = statistics.temperatureStandardDeviationKelvin > 1.0
-                                          ? ((sample.temperatureKelvin - statistics.meanTemperatureKelvin) /
-                                                 statistics.temperatureStandardDeviationKelvin +
-                                             (sample.liquidFraction >= 0.25 ? 0.35 : 0.0))
-                                          : 0.0;
-            addEntry(PointOfInterestCategory::Volcano, column,
-                     std::format("{} K · {:.0f}% melt", formatGroupedInteger(sample.temperatureKelvin),
-                                 sample.liquidFraction * 100.0),
-                     sample.temperatureKelvin, prominence, LandmarkNamingMetadata{});
         }
     }
 
@@ -203,7 +190,21 @@ PlanetPointOfInterestCatalog extractPlanetPointsOfInterest(const planetRun::Snap
         }
     }
 
-    // 4. Planetary Anomalies (gravity extremes, iron concentration, coldest pole/spot, heat-flux plume).
+    // 4. Planetary Anomalies (super-solidus thermal anomalies, gravity extremes, iron concentration, cold low, heat
+    // flux).
+    for (const std::uint32_t column : selectSeparatedColumns(std::move(thermalAnomalyCandidates), samples, 4U,
+                                                             separationCosine, selectedVolcanoColumns)) {
+        const auto& sample = samples[column];
+        const double prominence = statistics.temperatureStandardDeviationKelvin > 1.0
+                                      ? ((sample.temperatureKelvin - statistics.meanTemperatureKelvin) /
+                                             statistics.temperatureStandardDeviationKelvin +
+                                         (sample.liquidFraction >= 0.25 ? 0.35 : 0.0))
+                                      : 0.0;
+        addEntry(PointOfInterestCategory::Anomaly, column,
+                 std::format("Thermal Anomaly · {} K · {:.0f}% melt", formatGroupedInteger(sample.temperatureKelvin),
+                             sample.liquidFraction * 100.0),
+                 sample.temperatureKelvin, prominence, LandmarkNamingMetadata{.isThermalAnomaly = true});
+    }
     const double gravitySpan =
         statistics.maximumGravityMetersPerSecondSquared - statistics.minimumGravityMetersPerSecondSquared;
     const double minimumGravityAnomalySpan = std::max(0.05, 0.01 * statistics.maximumGravityMetersPerSecondSquared);

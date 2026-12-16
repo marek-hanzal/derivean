@@ -141,6 +141,28 @@ std::expected<std::uint32_t, std::string> solveSurfaceFlowLinearSystem(
         if (cancellation.stop_requested()) {
             return std::unexpected("Surface-flow linear solver cancelled");
         }
+        if (iteration > 0U && (iteration % 128U) == 0U) {
+            // Periodic exact residual refresh and restart eliminate binary64 drift on stiff heterogeneous graphs.
+            multiplySystemMatrix(graph, diagonalEntriesSquareMeters, edgeMatrixWeightsSquareMeters,
+                                 workspace.deltaDepthMeters, workspace.matrixProduct, activeWorkQueue);
+            dispatchSurfaceFlowChunks(cellCount, parallelCellChunkSize, activeWorkQueue, [&](std::size_t chunkIndex) {
+                const std::size_t begin = chunkIndex * parallelCellChunkSize;
+                const std::size_t end = std::min(begin + parallelCellChunkSize, cellCount);
+                for (std::size_t row = begin; row < end; ++row) {
+                    workspace.residual[row] = rightHandSideCubicMeters[row] - workspace.matrixProduct[row];
+                    workspace.preconditionedResidual[row] = workspace.inverseDiagonal[row] * workspace.residual[row];
+                    workspace.searchDirection[row] = workspace.preconditionedResidual[row];
+                }
+            });
+            residualPreconditionedDot = deterministicDotProduct(workspace.residual, workspace.preconditionedResidual,
+                                                                workspace.chunkPartialSums, activeWorkQueue);
+            if (!std::isfinite(residualPreconditionedDot) || residualPreconditionedDot < 0.0) {
+                return std::unexpected("Surface-flow linear solver encountered invalid refreshed residual");
+            }
+            if (residualPreconditionedDot <= targetResidualMagnitudeSquared) {
+                return iteration;
+            }
+        }
         multiplySystemMatrix(graph, diagonalEntriesSquareMeters, edgeMatrixWeightsSquareMeters,
                              workspace.searchDirection, workspace.matrixProduct, activeWorkQueue);
         const double curvature = deterministicDotProduct(workspace.searchDirection, workspace.matrixProduct,

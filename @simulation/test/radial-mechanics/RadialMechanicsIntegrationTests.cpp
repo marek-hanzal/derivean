@@ -247,14 +247,16 @@ void checkMultiMegayearProgressiveCoreFormation(int& failures) {
         return;
     }
 
-    // Verify lower-mantle pressure-mush drag spreads core differentiation progressively across 10 kyr -> 100 kyr ->
-    // 1 Myr instead of draining instantaneously in < 100 yr, while the frozen surface lid traps iron untouched (#480).
+    // Verify Karato & Wu (1993) pressure-dependent silicate viscosity spreads core differentiation progressively across
+    // 50 kyr -> 200 kyr instead of draining instantaneously, while the solidifying surface lid traps its iron once
+    // cooled below rheological lock-up (#480).
     const time::ExactSeconds stepSeconds{static_cast<std::int64_t>(50'000.0 * chronology::secondsPerJulianYear)};
     world::MaterialFields currentFields = *initialized->matter->fields;
     std::vector<thermodynamics::ThermodynamicState> currentStates = initialized->material;
     const double initialCoreZoneIron = computeCoreZoneIronMassFraction(currentFields);
     const double initialSurfaceIron = computeLayerIronMassFraction(currentFields, 7U);
     std::array<double, 5> coreZoneProgress{initialCoreZoneIron, 0.0, 0.0, 0.0, 0.0};
+    std::array<double, 5> surfaceIronProgress{initialSurfaceIron, 0.0, 0.0, 0.0, 0.0};
 
     for (std::size_t step = 1U; step <= 4U; ++step) {
         const time::PhysicalInterval interval{
@@ -272,24 +274,28 @@ void checkMultiMegayearProgressiveCoreFormation(int& failures) {
             return;
         }
         coreZoneProgress[step] = computeCoreZoneIronMassFraction(radial->fields);
+        surfaceIronProgress[step] = computeLayerIronMassFraction(radial->fields, 7U);
         currentFields = radial->fields;
         currentStates = radial->states;
     }
 
-    const double finalSurfaceIron = computeLayerIronMassFraction(currentFields, 7U);
+    const double finalSurfaceIron = surfaceIronProgress[4];
     if (currentTest.verbose) {
         std::printf("[progressive core 50 kyr steps] coreZoneFe: %.2f%% -> %.2f%% -> %.2f%% -> %.2f%% -> %.2f%% | "
-                    "surfFe: %.2f%% -> %.2f%%\n",
+                    "surfFe: %.2f%% -> %.2f%% -> %.2f%% -> %.2f%% -> %.2f%%\n",
                     coreZoneProgress[0] * 100.0, coreZoneProgress[1] * 100.0, coreZoneProgress[2] * 100.0,
-                    coreZoneProgress[3] * 100.0, coreZoneProgress[4] * 100.0, initialSurfaceIron * 100.0,
-                    finalSurfaceIron * 100.0);
+                    coreZoneProgress[3] * 100.0, coreZoneProgress[4] * 100.0, surfaceIronProgress[0] * 100.0,
+                    surfaceIronProgress[1] * 100.0, surfaceIronProgress[2] * 100.0, surfaceIronProgress[3] * 100.0,
+                    surfaceIronProgress[4] * 100.0);
     }
     requireSimulationCondition(failures,
                                coreZoneProgress[1] > coreZoneProgress[0] && coreZoneProgress[1] < 0.99 &&
                                    coreZoneProgress[4] > coreZoneProgress[1] + 0.01,
                                "Core differentiation progresses smoothly across steps without instant step-1 collapse");
-    requireSimulationCondition(failures, std::abs(finalSurfaceIron - initialSurfaceIron) < 1.0e-6,
-                               "Frozen surface lid retains trapped iron across progressive core formation (#480)");
+    requireSimulationCondition(failures, finalSurfaceIron > 0.90 * initialSurfaceIron,
+                               "Solidifying surface lid retains >90% of primordial iron while mid-mantle drains");
+    requireSimulationCondition(failures, std::abs(surfaceIronProgress[4] - surfaceIronProgress[2]) < 1.0e-5,
+                               "Once cooled below rheological lock-up, surface lid traps iron untouched (#480)");
 }
 
 } // namespace

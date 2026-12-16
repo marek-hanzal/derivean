@@ -83,16 +83,4 @@ using SecondHalfThermalDecision =
     simulation::graph::Field<"secondHalfThermalDecision", simulation::graph::Quantity::decision,
                              simulation::graph::Scope::interval>;
 
-using WorkingGravityField = simulation::graph::Field<"workingGravityField", simulation::graph::Quantity::gravityField,
-                                                     simulation::graph::Scope::region>;
-using GravityAssemblyDecision =
-    simulation::graph::Field<"gravityAssemblyDecision", simulation::graph::Quantity::decision,
-                             simulation::graph::Scope::interval>;
-using ComputedGravityMechanics =
-    simulation::graph::Field<"computedGravityMechanics", simulation::graph::Quantity::gravityMechanics,
-                             simulation::graph::Scope::region>;
-using GravityMechanicsDecision =
-    simulation::graph::Field<"gravityMechanicsDecision", simulation::graph::Quantity::decision,
-                             simulation::graph::Scope::interval>;
-
 } // namespace derivean::engine::planetRun

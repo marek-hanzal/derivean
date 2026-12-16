@@ -124,21 +124,45 @@ void checkSingleMegayearStepAndReplayDeterminism(int& failures) {
                                std::abs(firstRun->ledger.internalConductionResidualJoules) < 1.0e-12 * energyScale,
                                "1 Myr step internal conduction sums to 0 J within 1e-12");
 
-    // Physical observables: surface cools & solidifies, equator warmer than poles, core stays hot.
+    // Physical observables: surface radiates through a growing Stefan conductive lid instead of flash-freezing
+    // the entire 95.6 km outer shell to 260 K in 90 kyr. At 1 Myr, radiating skin cools to ~250 K with >30 K
+    // equator-to-pole contrast while the 95.6 km bulk lithosphere stays warm below rheological lock-up (~1500-1700 K).
     const auto afterSummary = summarizePlanetThermalState(firstRun->fields, firstRun->states);
-    requireSimulationCondition(
-        failures,
-        initialSummary.areaWeightedMeanTemperatureKelvin > 1200.0 &&
-            afterSummary.areaWeightedMeanTemperatureKelvin > 180.0 &&
-            afterSummary.areaWeightedMeanTemperatureKelvin < 320.0,
-        "1 Myr surface cools from magma-ocean temperatures to radiative equilibrium (~230-260 K)");
-    requireSimulationCondition(failures, afterSummary.massWeightedMeltFraction < 1.0e-6,
-                               "1 Myr surface completely solidifies (melt fraction ~ 0)");
-    requireSimulationCondition(
-        failures, afterSummary.equatorMeanTemperatureKelvin > afterSummary.poleMeanTemperatureKelvin + 30.0,
-        "Equator surface temperature exceeds polar surface temperature by >30 K");
+    requireSimulationCondition(failures,
+                               initialSummary.areaWeightedMeanTemperatureKelvin > 1800.0 &&
+                                   afterSummary.areaWeightedMeanTemperatureKelvin <
+                                       initialSummary.areaWeightedMeanTemperatureKelvin - 250.0 &&
+                                   afterSummary.areaWeightedMeanTemperatureKelvin > 1200.0,
+                               "1 Myr bulk 95.6 km lithosphere cools below lock-up without flash-freezing to 260 K");
+    requireSimulationCondition(failures,
+                               firstRun->ledger.meanSurfaceSkinTemperatureKelvin > 180.0 &&
+                                   firstRun->ledger.meanSurfaceSkinTemperatureKelvin < 320.0,
+                               "1 Myr radiating outer surface skin cools to radiative equilibrium (~230-260 K)");
+    requireSimulationCondition(failures, afterSummary.massWeightedMeltFraction < 0.35,
+                               "1 Myr outer shell freezes below rheological crystal lock-up (< 0.35)");
+    requireSimulationCondition(failures,
+                               firstRun->ledger.equatorSurfaceSkinTemperatureKelvin >
+                                   firstRun->ledger.poleSurfaceSkinTemperatureKelvin + 30.0,
+                               "Equator surface skin temperature exceeds polar surface skin temperature by >30 K");
+    requireSimulationCondition(failures,
+                               firstRun->ledger.meanSurfaceConductiveHeatFluxWattsPerSquareMeter > 0.1 &&
+                                   firstRun->ledger.meanSurfaceConductiveHeatFluxWattsPerSquareMeter < 2.5,
+                               "1 Myr conductive geothermal heat flux matches half-space cooling scale (~0.5-1 W/m^2)");
     requireSimulationCondition(failures, afterSummary.coreTemperatureKelvin > 5000.0,
                                "Deep core remains hot (>5000 K) after 1 Myr");
+
+    // Verify 90 kyr step does NOT flash-freeze the 95.6 km outer shell to 260 K (A7 regression check).
+    const time::PhysicalInterval ninetyKiloyears{
+        time::ExactSeconds{0},
+        time::ExactSeconds{static_cast<std::int64_t>(90'000.0 * chronology::secondsPerJulianYear)}};
+    const auto ninetyKiloyearRun =
+        evolveThermalState(*initialized->matter->fields, initialized->material, ninetyKiloyears);
+    requireSimulationCondition(failures, ninetyKiloyearRun.has_value(), "90 kyr magma-ocean cooling step succeeds");
+    if (ninetyKiloyearRun) {
+        const auto ninetySummary = summarizePlanetThermalState(ninetyKiloyearRun->fields, ninetyKiloyearRun->states);
+        requireSimulationCondition(failures, ninetySummary.areaWeightedMeanTemperatureKelvin > 1400.0,
+                                   "90 kyr magma-ocean outer shell does NOT flash-freeze to 260 K (A7 fixed)");
+    }
 }
 
 void checkFullHistoryEvolutionToPresent(int& failures) {
@@ -160,7 +184,11 @@ void checkFullHistoryEvolutionToPresent(int& failures) {
     std::vector<thermodynamics::ThermodynamicState> currentStates = initialized->material;
 
     const double initialCoreTemp = currentStates[0].temperatureKelvin;
-    double surfaceAtStepOne = 0.0;
+    double skinTemperatureAtStepOne = 0.0;
+    double finalSkinTemperature = 0.0;
+    double finalEquatorSkinTemperature = 0.0;
+    double finalPoleSkinTemperature = 0.0;
+    double finalSurfaceHeatFlux = 0.0;
     double cumulativeRadiated = 0.0;
     double cumulativeSolar = 0.0;
     double cumulativeRadiogenic = 0.0;
@@ -175,23 +203,27 @@ void checkFullHistoryEvolutionToPresent(int& failures) {
         cumulativeRadiated += evolved->ledger.radiatedEnergyOutputJoules;
         cumulativeSolar += evolved->ledger.solarEnergyInputJoules;
         cumulativeRadiogenic += evolved->ledger.radiogenicEnergyInputJoules;
+        if (step == 0U) {
+            skinTemperatureAtStepOne = evolved->ledger.meanSurfaceSkinTemperatureKelvin;
+        }
+        finalSkinTemperature = evolved->ledger.meanSurfaceSkinTemperatureKelvin;
+        finalEquatorSkinTemperature = evolved->ledger.equatorSurfaceSkinTemperatureKelvin;
+        finalPoleSkinTemperature = evolved->ledger.poleSurfaceSkinTemperatureKelvin;
+        finalSurfaceHeatFlux = evolved->ledger.meanSurfaceConductiveHeatFluxWattsPerSquareMeter;
         currentFields = std::move(evolved->fields);
         currentStates = std::move(evolved->states);
         currentTime = prepared.after;
-        if (step == 0U) {
-            surfaceAtStepOne =
-                summarizePlanetThermalState(currentFields, currentStates).areaWeightedMeanTemperatureKelvin;
-        }
     }
 
     const auto finalSummary = summarizePlanetThermalState(currentFields, currentStates);
     requireSimulationCondition(failures, finalSummary.massWeightedMeltFraction < 1.0e-6,
                                "Surface remains solid at 4.568 Gyr");
-    requireSimulationCondition(failures, finalSummary.areaWeightedMeanTemperatureKelvin > surfaceAtStepOne + 10.0,
-                               "Surface warms over 4.568 Gyr as Faint Young Sun brightens (Gough 1981)");
-    requireSimulationCondition(
-        failures, finalSummary.equatorMeanTemperatureKelvin > finalSummary.poleMeanTemperatureKelvin + 35.0,
-        "Present-day equator remains >35 K warmer than poles");
+    requireSimulationCondition(failures, finalSkinTemperature > skinTemperatureAtStepOne + 10.0,
+                               "Surface skin warms over 4.568 Gyr as Faint Young Sun brightens (Gough 1981)");
+    requireSimulationCondition(failures, finalEquatorSkinTemperature > finalPoleSkinTemperature + 35.0,
+                               "Present-day equator skin remains >35 K warmer than poles");
+    requireSimulationCondition(failures, finalSurfaceHeatFlux > 0.01 && finalSurfaceHeatFlux < 0.25,
+                               "Mature 4.568 Gyr surface conductive heat flux lies in realistic Earth range");
     requireSimulationCondition(
         failures, finalSummary.coreTemperatureKelvin < initialCoreTemp && finalSummary.coreTemperatureKelvin > 3000.0,
         "Core cools secularly yet remains >3000 K at 4.568 Gyr");
@@ -200,11 +232,11 @@ void checkFullHistoryEvolutionToPresent(int& failures) {
         "Cumulative energy fluxes reflect secular cooling plus solar & radiogenic power");
 
     if (currentTest.verbose) {
-        std::printf("[thermal 642-col 64-step 4.568 Gyr] T_surf(step1)=%.2f K -> T_surf(4.568 Gyr)=%.2f K "
-                    "(eq=%.2f K, pole=%.2f K) | T_core: %.1f K -> %.1f K\n",
-                    surfaceAtStepOne, finalSummary.areaWeightedMeanTemperatureKelvin,
-                    finalSummary.equatorMeanTemperatureKelvin, finalSummary.poleMeanTemperatureKelvin, initialCoreTemp,
-                    finalSummary.coreTemperatureKelvin);
+        std::printf("[thermal 642-col 64-step 4.568 Gyr] T_skin(step1)=%.2f K -> T_skin(4.568 Gyr)=%.2f K "
+                    "(eq=%.2f K, pole=%.2f K) | T_lith=%.1f K | q_surf=%.4f W/m^2 | T_core: %.1f K -> %.1f K\n",
+                    skinTemperatureAtStepOne, finalSkinTemperature, finalEquatorSkinTemperature,
+                    finalPoleSkinTemperature, finalSummary.areaWeightedMeanTemperatureKelvin, finalSurfaceHeatFlux,
+                    initialCoreTemp, finalSummary.coreTemperatureKelvin);
     }
 }
 

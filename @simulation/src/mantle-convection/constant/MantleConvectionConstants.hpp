@@ -13,11 +13,17 @@ inline constexpr double defaultStokesConvectionDragCoefficient = 18.0;
 // planetary radial span (meanSurfaceRadius - coreInnerRadius), matching ~550-600 km Earth mantle scale.
 inline constexpr double defaultConvectiveLengthFraction = 0.10;
 
-// Quasi-static creeping shear viscosity bounds [Pa*s] in the Tackley (2000) mobile-lid regime separating
-// Earth-like convecting asthenosphere (~1e21 Pa*s, ~1-10 cm/yr; Turcotte & Schubert 2014 Ch. 6) from
-// subductable mobile lithosphere (~5e22 Pa*s, viscosity contrast 50x).
-inline constexpr double defaultMinimumCreepingViscosityPascalSeconds = 1.0e21;
-inline constexpr double defaultMaximumCreepingViscosityPascalSeconds = 5.0e22;
+// Critical Rayleigh number for rigid-boundary Rayleigh-Benard thermal convection (Chandrasekhar 1961;
+// Turcotte & Schubert 2014 Ch. 6 Eq. 6.271) governing convective thermal boundary-layer plume width
+// d_plume = min(convectiveLengthFraction * D, 2 * D * (Ra_crit / Ra_local)^(1/3)).
+inline constexpr double criticalRayleighNumberRigidBoundaries = 1707.762;
+inline constexpr double defaultBoundaryLayerReferenceTemperatureContrastKelvin = 1000.0;
+
+// Numerical conditioning bounds [Pa*s] for the solid-state Stokes pressure projection (8 orders of magnitude).
+// Physical cell viscosities are evaluated from data-driven Karato & Wu (1993) pressure-temperature creep;
+// cells hitting either bound are counted explicitly in MantleConvectionLedger.
+inline constexpr double defaultMinimumCreepingViscosityPascalSeconds = 1.0e18;
+inline constexpr double defaultMaximumCreepingViscosityPascalSeconds = 1.0e26;
 
 // Reference thermal temperature contrast [K] defining the dimensionless chemical buoyancy stability ratio
 // B_f = Delta_rho_chemical / (rho * alpha * Delta_T_ref) across stratified chemical interfaces (Tackley 2000).
@@ -25,9 +31,10 @@ inline constexpr double defaultChemicalStratificationReferenceContrastKelvin = 1
 inline constexpr double defaultCriticalChemicalBuoyancyRatio = 1.0;
 
 // CFL-safe conservative advection limits preserving strict positivity and monotonicity.
+// High runaway-safety substep ceiling avoids silent global velocity throttling; any clipping is logged in the ledger.
 inline constexpr double defaultTargetAdvectionCourantNumber = 0.40;
 inline constexpr double defaultMaximumAdvectionCourantNumber = 0.45;
-inline constexpr std::uint32_t defaultMaximumAdvectionSubsteps = 8U;
+inline constexpr std::uint32_t defaultMaximumAdvectionSubsteps = 512U;
 
 // Strictly diagonally dominant SPD pressure-projection block-Jacobi PCG solver tolerances.
 inline constexpr double defaultPressureGaugeRegularization = 1.0e-11;

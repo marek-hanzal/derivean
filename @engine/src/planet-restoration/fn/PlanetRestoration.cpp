@@ -3,6 +3,8 @@
 #include "gravity/fn/Gravity.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "planet-archive/fn/ArchiveMorphologyMemory.hpp"
+#include "planet-archive/fn/ArchiveNumbers.hpp"
+#include "planet-archive/fn/ArchiveTectonicSurface.hpp"
 #include "planet-archive/fn/PlanetArchive.hpp"
 #include "planet-run/fn/CheckConfiguration.hpp"
 #include "planet-run/fn/RestoredRunIdentity.hpp"
@@ -32,12 +34,29 @@ std::expected<std::vector<std::byte>, std::string> encode(const planetRun::Statu
         .potentialTemperatureKelvin = status.configuration.potentialTemperatureKelvin,
     };
     std::vector<std::byte> continuationBytes;
-    if (snapshot.sample->continuation.morphologyMemory) {
-        auto encodedMorphology = planetArchive::encodeMorphologyMemory(*snapshot.sample->continuation.morphologyMemory);
-        if (!encodedMorphology) {
-            return std::unexpected(std::move(encodedMorphology.error()));
+    if (snapshot.sample->continuation.morphologyMemory || snapshot.tectonicSurface) {
+        std::vector<std::byte> morphologyBytes;
+        if (snapshot.sample->continuation.morphologyMemory) {
+            auto encodedMorphology =
+                planetArchive::encodeMorphologyMemory(*snapshot.sample->continuation.morphologyMemory);
+            if (!encodedMorphology) {
+                return std::unexpected(std::move(encodedMorphology.error()));
+            }
+            morphologyBytes = std::move(*encodedMorphology);
         }
-        continuationBytes = std::move(*encodedMorphology);
+        std::vector<std::byte> tectonicSurfaceBytes;
+        if (snapshot.tectonicSurface) {
+            auto encodedTectonicSurface = planetArchive::encodeTectonicSurfaceState(*snapshot.tectonicSurface);
+            if (!encodedTectonicSurface) {
+                return std::unexpected(std::move(encodedTectonicSurface.error()));
+            }
+            tectonicSurfaceBytes = std::move(*encodedTectonicSurface);
+        }
+        continuationBytes.reserve(sizeof(std::uint32_t) * 2U + morphologyBytes.size() + tectonicSurfaceBytes.size());
+        planetArchive::number::append(continuationBytes, static_cast<std::uint32_t>(morphologyBytes.size()));
+        continuationBytes.insert(continuationBytes.end(), morphologyBytes.begin(), morphologyBytes.end());
+        planetArchive::number::append(continuationBytes, static_cast<std::uint32_t>(tectonicSurfaceBytes.size()));
+        continuationBytes.insert(continuationBytes.end(), tectonicSurfaceBytes.begin(), tectonicSurfaceBytes.end());
     }
     return planetArchive::encodeArchive(
         {metadata, snapshot.sample->matter->fields, snapshot.sample->time, std::move(continuationBytes)},
@@ -108,24 +127,52 @@ std::expected<planetRun::Status, std::string> decode(std::span<const std::byte> 
     }
 
     planetRun::ProductionContinuation restoredContinuation{};
+    std::shared_ptr<const simulation::crustalTectonics::TectonicSurfaceState> restoredTectonicSurface;
     if (!decoded->continuation.empty()) {
-        auto decodedMorphology =
-            planetArchive::decodeMorphologyMemory(decoded->continuation, fields->grid->totalCellCount,
-                                                  static_cast<std::uint32_t>(fields->grid->edges.size()));
-        if (!decodedMorphology) {
-            return std::unexpected("Restored morphology continuation failed: " + decodedMorphology.error());
+        std::span<const std::byte> cursor = decoded->continuation;
+        if (cursor.size() < sizeof(std::uint32_t)) {
+            return std::unexpected("Truncated planetary continuation morphology header");
         }
-        restoredContinuation.morphologyMemory =
-            std::make_shared<const simulation::crustalTectonics::PlanetaryMorphologyMemory>(
-                std::move(*decodedMorphology));
+        const std::uint32_t morphologyByteCount = planetArchive::number::take<std::uint32_t>(cursor);
+        if (cursor.size() < morphologyByteCount + sizeof(std::uint32_t)) {
+            return std::unexpected("Truncated planetary continuation payload");
+        }
+        const auto morphologySpan = cursor.first(morphologyByteCount);
+        cursor = cursor.subspan(morphologyByteCount);
+        const std::uint32_t tectonicSurfaceByteCount = planetArchive::number::take<std::uint32_t>(cursor);
+        if (cursor.size() != tectonicSurfaceByteCount) {
+            return std::unexpected("Trailing or truncated tectonic surface continuation payload");
+        }
+        const auto tectonicSurfaceSpan = cursor.first(tectonicSurfaceByteCount);
+
+        if (!morphologySpan.empty()) {
+            auto decodedMorphology = planetArchive::decodeMorphologyMemory(
+                morphologySpan, fields->grid->totalCellCount, static_cast<std::uint32_t>(fields->grid->edges.size()));
+            if (!decodedMorphology) {
+                return std::unexpected("Restored morphology continuation failed: " + decodedMorphology.error());
+            }
+            restoredContinuation.morphologyMemory =
+                std::make_shared<const simulation::crustalTectonics::PlanetaryMorphologyMemory>(
+                    std::move(*decodedMorphology));
+        }
+        if (!tectonicSurfaceSpan.empty()) {
+            auto decodedTectonicSurface =
+                planetArchive::decodeTectonicSurfaceState(tectonicSurfaceSpan, fields->grid->totalCellCount);
+            if (!decodedTectonicSurface) {
+                return std::unexpected("Restored tectonic surface continuation failed: " +
+                                       decodedTectonicSurface.error());
+            }
+            restoredTectonicSurface = std::make_shared<const simulation::crustalTectonics::TectonicSurfaceState>(
+                std::move(*decodedTectonicSurface));
+        }
     }
 
     const auto reference = (*matter)->reference;
     auto sample = std::make_shared<const planetRun::PlanetSampleStore::Sample>(
         planetRun::PlanetSampleStore::Sample{std::move(*matter), clock, std::move(restoredContinuation)});
-    auto snapshot =
-        std::make_shared<const planetRun::Snapshot>(*runIdentity, std::move(sample), std::move(*materialStates),
-                                                    std::move(*mechanics), reference, metadata.initializationVersion);
+    auto snapshot = std::make_shared<const planetRun::Snapshot>(
+        *runIdentity, std::move(sample), std::move(*materialStates), std::move(*mechanics), reference,
+        metadata.initializationVersion, std::nullopt, std::move(restoredTectonicSurface));
     return planetRun::Status{
         *runIdentity,
         configuration,

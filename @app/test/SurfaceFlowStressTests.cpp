@@ -256,7 +256,7 @@ bool verifySurfaceFlowStress(render::device::GraphicsDevice&) {
         engine::planetRun::Configuration configuration{};
         configuration.seed = 42U;
         configuration.surfaceRefinements = 4U; // Default 2,562 Voronoi columns
-        configuration.stepCount = 4568U;
+        configuration.stepCount = 4U;
         configuration.targetStep = 0U;
         configuration.mixingAmplitude = 0.05;
         if (!scene.planet.start(configuration) || !waitPlanetReady(scene.planet)) {
@@ -652,10 +652,11 @@ bool verifySurfaceFlowStress(render::device::GraphicsDevice&) {
         checkStep(aerialSurface != nullptr, "render 02_aerial_alt250m_seamless");
         saveProofSurface(aerialSurface, "02_aerial_alt250m_seamless.png");
 
-        // 6. Advance default Seed 42 magma ocean to Step 1 (1 Myr) — confirm strictly ZERO fake waves on frozen rock
-        // and verify auto-exposure leaves cold ~255-300 K sunlit rocky terrain + starry sky completely unharmed!
-        checkStep(scene.planet.leaveLocalSurface().has_value(), "leaveLocalSurface before 1 Myr step");
-        checkStep(scene.planet.advance(1U).has_value() && waitPlanetReady(scene.planet), "advance 1 Myr to cold rock");
+        // 6. Advance default Seed 42 magma ocean 1.142 Gyr to solidified rock — confirm strictly ZERO fake waves
+        // and verify auto-exposure leaves cooled sunlit rocky terrain + starry sky completely unharmed!
+        checkStep(scene.planet.leaveLocalSurface().has_value(), "leaveLocalSurface before solidified step");
+        checkStep(scene.planet.advance(1U).has_value() && waitPlanetReady(scene.planet),
+                  "advance 1.142 Gyr to cold rock");
         const auto coldSnapshot = scene.planet.read().snapshot;
         const auto preparedColdOrbital = scene.planet.prepare();
         core::Vector3Double coldRockSite = moltenSite;
@@ -668,9 +669,9 @@ bool verifySurfaceFlowStress(render::device::GraphicsDevice&) {
         checkStep(scene.planet.enterLocalSurface(coldRockSite, false, 18.0, 0.4, -0.14).has_value(),
                   "enterLocalSurface on frozen rock");
         checkStep(scene.planet.setSurfaceFlying(true).has_value(), "hover above cold rock");
-        checkStep(!scene.planet.surfaceState().hasActiveSurfaceFlow, "zero active flow on 1 Myr frozen rock");
+        checkStep(!scene.planet.surfaceState().hasActiveSurfaceFlow, "zero active flow on solidified rock");
         checkStep(scene.planet.surfaceState().relief && !scene.planet.surfaceState().relief->localFlow,
-                  "null localFlow snapshot on 1 Myr frozen rock");
+                  "null localFlow snapshot on solidified rock");
         const auto coldRockSurface = renderAndDownload("03_cold_rock_daylight_unharmed");
         checkStep(coldRockSurface != nullptr, "render 03_cold_rock_daylight_unharmed");
         const float coldRockExposureScale = scene.surfaceRenderer.lastCameraExposureScale();

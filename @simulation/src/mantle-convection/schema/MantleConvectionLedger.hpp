@@ -14,6 +14,11 @@ struct MantleConvectionLedger {
     double meanUpperMantleVelocityMetersPerSecond = 0.0;
     double maximumDivergenceRelativeResidual = 0.0;
     double maximumSpeciesMassRelativeError = 0.0;
+    double realizedVelocityScaleFactor = 1.0;
+    double clippedMassTransferKilograms = 0.0;
+    std::uint64_t viscosityBelowFloorCellCount = 0U;
+    std::uint64_t viscosityInteriorCellCount = 0U;
+    std::uint64_t viscosityAboveCeilingCellCount = 0U;
     std::uint32_t advectionSubstepCount = 0U;
     std::uint32_t pressureSolverIterations = 0U;
     bool massTransferred = false;

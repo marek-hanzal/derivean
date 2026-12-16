@@ -13,7 +13,7 @@ inline constexpr std::uint32_t defaultRadialLayerCount = 8U;
 }
 
 [[nodiscard]] constexpr std::uint32_t maximumSubdivisionLevel() noexcept {
-    return world::voronoiSphere::highDetailPlanetarySubdivisionLevel;
+    return world::voronoiSphere::maximumPlanetarySubdivisionLevel;
 }
 
 } // namespace derivean::engine::planetRun

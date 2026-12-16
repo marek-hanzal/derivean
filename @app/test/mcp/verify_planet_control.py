@@ -56,7 +56,7 @@ def invalid_restarts(client, expected):
         {"surfaceRefinements": 0},
         {"surfaceRefinements": -1},
         {"surfaceRefinements": "1"},
-        {"surfaceRefinements": 6},
+        {"surfaceRefinements": 8},
         {"unknown": 1},
     ):
         client.call("game_start_planet", {**START, **change}, expect_error=True)

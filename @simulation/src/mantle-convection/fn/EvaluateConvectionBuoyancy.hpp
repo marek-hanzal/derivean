@@ -10,7 +10,14 @@
 #include <span>
 #include <string>
 
+#include <vector>
+
 namespace derivean::simulation::mantleConvection {
+
+struct CellThermalTransportProfiles {
+    std::vector<double> thermalExpansionsPerKelvin;
+    std::vector<double> thermalDiffusivitiesSquareMetersPerSecond;
+};
 
 // Populates enclosed-mass gravity, volume-weighted shell-mean density and temperature,
 // thermal-compositional radial buoyancy forces (Anelastic Liquid Approximation), and
@@ -19,5 +26,17 @@ namespace derivean::simulation::mantleConvection {
     const world::MaterialFields& fields, std::span<const thermodynamics::ThermodynamicState> states,
     std::span<const thermodynamics::ComponentLaw> laws, const MantleConvectionConfiguration& configuration,
     ConvectionNetwork& network);
+
+// Computes per-cell volume-weighted thermal expansion and diffusivity from data-driven equations of state.
+[[nodiscard]] CellThermalTransportProfiles computeCellThermalTransportProfiles(
+    std::span<const thermodynamics::ThermodynamicState> states, std::span<const thermodynamics::ComponentLaw> laws);
+
+// Evaluates local Rayleigh-Benard thermal boundary-layer plume permeability scale d_plume^2 / stokesDrag.
+[[nodiscard]] double computeFacePermeabilityScaleSquareMeters(double maximumPlumeDiameterMeters,
+                                                              double radialSpanMeters, double referenceDensity,
+                                                              double localGravity, double thermalExpansionPerKelvin,
+                                                              double thermalDiffusivitySquareMetersPerSecond,
+                                                              double faceViscosityPascalSeconds,
+                                                              double stokesDragCoefficient) noexcept;
 
 } // namespace derivean::simulation::mantleConvection

@@ -14,31 +14,44 @@
 
 namespace derivean::simulation::crustalTectonics {
 
+CellSpeciesSnapshot loadCellSpeciesSnapshot(const world::MaterialFields& fields,
+                                            std::span<const thermodynamics::ComponentLaw> laws, std::uint32_t cellIndex,
+                                            double pressurePascals) {
+    CellSpeciesSnapshot snapshot{};
+    const auto entries = world::componentsAt(fields, cellIndex);
+    if (entries.empty()) {
+        return snapshot;
+    }
+    snapshot.massesKilograms.resize(entries.size(), 0.0);
+    snapshot.equations.resize(entries.size(), nullptr);
+    for (std::size_t index = 0U; index < entries.size(); ++index) {
+        snapshot.massesKilograms[index] = entries[index].kilograms;
+        snapshot.totalMassKilograms += entries[index].kilograms;
+        snapshot.equations[index] = thermodynamics::findMaterialEquationOfState(laws, entries[index].component);
+    }
+    if (snapshot.totalMassKilograms > 0.0) {
+        snapshot.temperatureKelvin = radialMechanics::solveCellTemperatureFromSpeciesEnergy(
+            snapshot.massesKilograms, snapshot.equations, std::max(0.0, pressurePascals),
+            fields.internalEnergyJoules[cellIndex]);
+    }
+    return snapshot;
+}
+
 UpperMantleMeltProbe probeUpperMantlePartialMelt(const world::MaterialFields& fields,
                                                  std::span<const thermodynamics::ComponentLaw> laws,
                                                  std::uint32_t cellIndex, double pressurePascals) {
     UpperMantleMeltProbe probe{};
     probe.sourceCellIndex = cellIndex;
     const auto entries = world::componentsAt(fields, cellIndex);
-    if (entries.empty()) {
+    const auto snapshot = loadCellSpeciesSnapshot(fields, laws, cellIndex, pressurePascals);
+    if (!(snapshot.totalMassKilograms > 0.0)) {
         return probe;
     }
-
-    std::vector<double> masses(entries.size(), 0.0);
-    std::vector<const thermodynamics::MaterialEquationOfState*> equations(entries.size(), nullptr);
-    double totalMass = 0.0;
-    for (std::size_t index = 0U; index < entries.size(); ++index) {
-        masses[index] = entries[index].kilograms;
-        totalMass += entries[index].kilograms;
-        equations[index] = thermodynamics::findMaterialEquationOfState(laws, entries[index].component);
-    }
-    if (!(totalMass > 0.0)) {
-        return probe;
-    }
-
+    const auto& masses = snapshot.massesKilograms;
+    const auto& equations = snapshot.equations;
+    const double totalMass = snapshot.totalMassKilograms;
     const double clampedPressure = std::max(0.0, pressurePascals);
-    probe.sourceTemperatureKelvin = radialMechanics::solveCellTemperatureFromSpeciesEnergy(
-        masses, equations, clampedPressure, fields.internalEnergyJoules[cellIndex]);
+    probe.sourceTemperatureKelvin = snapshot.temperatureKelvin;
 
     double totalVolume = 0.0;
     double weightedPercolation = 0.0;
@@ -46,6 +59,7 @@ UpperMantleMeltProbe probeUpperMantlePartialMelt(const world::MaterialFields& fi
     double liquidViscosityVolume = 0.0;
     double weightedDroplet = 0.0;
     double weightedMeltBuoyancyContrast = 0.0;
+    double weightedMeltingBandWidth = 0.0;
 
     probe.componentKeys.reserve(entries.size());
     probe.speciesLiquidMassesKilograms.reserve(entries.size());
@@ -63,12 +77,19 @@ UpperMantleMeltProbe probeUpperMantlePartialMelt(const world::MaterialFields& fi
         const double speciesSolidVolume = speciesMass * phase.solidVolumeCubicMetersPerKilogram;
         const double speciesLiquidVolume = speciesMass * phase.liquidVolumeCubicMetersPerKilogram;
         const double speciesVolume = speciesSolidVolume + speciesLiquidVolume;
+        const double solidusKelvin = thermodynamics::solidusTemperatureKelvin(*equation, clampedPressure);
+        const double liquidusKelvin = thermodynamics::liquidusTemperatureKelvin(*equation, clampedPressure);
 
+        const double speciesExtractionThreshold = equation->porousMeltExtractionThreshold > 0.0
+                                                      ? equation->porousMeltExtractionThreshold
+                                                      : equation->meltPercolationThreshold;
         totalVolume += speciesVolume;
         probe.liquidMassKilograms += speciesLiquidMass;
         probe.liquidVolumeCubicMeters += speciesLiquidVolume;
-        weightedPercolation += speciesVolume * equation->meltPercolationThreshold;
+        weightedPercolation += speciesVolume * speciesExtractionThreshold;
         weightedDroplet += speciesVolume * equation->characteristicDropletDiameterMeters;
+        weightedMeltingBandWidth +=
+            speciesVolume * std::max(liquidusKelvin - solidusKelvin, equation->meltingBandKelvin);
         if (speciesLiquidVolume > 0.0) {
             // Compute each species' own continuous solid-to-liquid melting density contrast from its EOS
             // so heavy immiscible liquid phases never cancel lighter melt buoyancy at partial crystallization.
@@ -95,6 +116,8 @@ UpperMantleMeltProbe probeUpperMantlePartialMelt(const world::MaterialFields& fi
     if (totalVolume > 0.0) {
         probe.percolationThreshold = std::clamp(weightedPercolation / totalVolume, 0.0, 1.0);
         probe.meanDropletDiameterMeters = std::max(weightedDroplet / totalVolume, 1.0e-4);
+        probe.sourceBulkDensityKilogramsPerCubicMeter = totalMass / totalVolume;
+        probe.meltingBandWidthKelvin = weightedMeltingBandWidth / totalVolume;
         if (probe.liquidVolumeCubicMeters > 0.0) {
             probe.meltDensityContrastKilogramsPerCubicMeter =
                 weightedMeltBuoyancyContrast / probe.liquidVolumeCubicMeters;

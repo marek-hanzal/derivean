@@ -58,6 +58,12 @@ bool isValidMaterialEquationOfState(const MaterialEquationOfState& equation) {
         std::isfinite(equation.liquidViscosityPascalSeconds) && equation.liquidViscosityPascalSeconds >= 0.0 &&
         std::isfinite(equation.solidReferenceViscosityPascalSeconds) &&
         equation.solidReferenceViscosityPascalSeconds >= 0.0 &&
+        std::isfinite(equation.solidActivationEnergyJoulesPerMole) &&
+        equation.solidActivationEnergyJoulesPerMole >= 0.0 &&
+        std::isfinite(equation.activationVolumeCubicMetersPerMole) &&
+        equation.activationVolumeCubicMetersPerMole >= 0.0 && std::isfinite(equation.solidReferenceTemperatureKelvin) &&
+        equation.solidReferenceTemperatureKelvin >= 0.0 && std::isfinite(equation.solidReferencePressurePascals) &&
+        equation.solidReferencePressurePascals >= 0.0 &&
         (!(equation.liquidViscosityPascalSeconds > 0.0 && equation.solidReferenceViscosityPascalSeconds > 0.0) ||
          equation.solidReferenceViscosityPascalSeconds >= equation.liquidViscosityPascalSeconds) &&
         std::isfinite(equation.meltPercolationThreshold) && equation.meltPercolationThreshold >= 0.0 &&

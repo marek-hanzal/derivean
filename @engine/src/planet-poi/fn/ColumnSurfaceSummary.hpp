@@ -1,8 +1,11 @@
 #pragma once
 
 #include "crustal-tectonics/schema/FaultRegime.hpp"
+#include "matter/fn/ColumnGeometry.hpp"
 #include "planet-run/schema/Snapshot.hpp"
 #include "surface-relief/fn/ReadSurfaceColumnProperties.hpp"
+#include "thermodynamics/fn/ComponentLaws.hpp"
+#include "thermodynamics/fn/MaterialEvaluation.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 #include "vector/schema/Vector3Double.hpp"
 
@@ -18,6 +21,7 @@ struct ColumnSurfaceSample {
     core::Vector3Double unitDirection{};
     double elevationMeters = 0.0;
     double temperatureKelvin = 0.0;
+    double surfaceSolidusTemperatureKelvin = 0.0;
     double ironFraction = 0.0;
     double liquidFraction = 0.0;
     double gravityMetersPerSecondSquared = 0.0;
@@ -79,12 +83,35 @@ struct ColumnSurfaceStatistics {
     double minimumIron = std::numeric_limits<double>::infinity();
     double maximumIron = -std::numeric_limits<double>::infinity();
 
+    const auto componentLaws = simulation::thermodynamics::defaultComponentLaws();
+    const std::uint32_t radialLayerCount = matter.fields->radialLayerCount;
     for (std::uint32_t column = 0U; column < columnCount; ++column) {
         const auto properties = surfaceExplorer::readSurfaceColumnProperties(snapshot, column);
         auto& sample = statistics.samples[column];
         sample.unitDirection = grid.cellDirections[column];
         sample.elevationMeters = properties.elevationMeters;
         sample.temperatureKelvin = properties.temperatureKelvin;
+        if (radialLayerCount > 0U) {
+            const std::uint32_t surfaceCell = world::surfaceCellIndex(column, radialLayerCount);
+            if (surfaceCell < snapshot.material.size()) {
+                const auto& surfaceState = snapshot.material.at(surfaceCell);
+                double weightedSolidus = 0.0;
+                double totalMass = 0.0;
+                for (const auto& phase : surfaceState.components) {
+                    const auto* equation =
+                        simulation::thermodynamics::findMaterialEquationOfState(componentLaws, phase.component);
+                    const double speciesMass = phase.solidMassKilograms + phase.liquidMassKilograms;
+                    if (equation != nullptr && speciesMass > 0.0) {
+                        weightedSolidus += speciesMass * simulation::thermodynamics::solidusTemperatureKelvin(
+                                                             *equation, surfaceState.pressurePascals);
+                        totalMass += speciesMass;
+                    }
+                }
+                if (totalMass > 0.0) {
+                    sample.surfaceSolidusTemperatureKelvin = weightedSolidus / totalMass;
+                }
+            }
+        }
         sample.ironFraction = properties.ironFraction;
         sample.liquidFraction = properties.liquidFraction;
         sample.gravityMetersPerSecondSquared = properties.gravityMetersPerSecondSquared;

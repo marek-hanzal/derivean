@@ -83,12 +83,22 @@ std::expected<ConvectionAdvectionSummary, std::string> advectConvectionField(
     const double maximumSubstepCourant = maximumCellOutflowRate * substepDurationSeconds;
     const double globalCourantScale = (maximumSubstepCourant > courantCap) ? (courantCap / maximumSubstepCourant) : 1.0;
 
+    // Over coarse outer steps exceeding one convective overturn (totalCourant >> 1), a frozen t=0 buoyancy field
+    // would otherwise pump perpetual-motion viscous heating across hundreds of overturns; weight per-substep
+    // dissipation by the exact exponential overturn-decay factor (1 - exp(-2 * C_total)) / (2 * C_total), which
+    // reduces identically to 1.0 for normal resolved steps (C_total << 1).
+    const double totalOverturnCourant = maximumCellOutflowRate * durationSeconds;
+    const double viscousOverturnDecayFactor =
+        totalOverturnCourant > 1.0e-6 ? (-std::expm1(-2.0 * totalOverturnCourant) / (2.0 * totalOverturnCourant)) : 1.0;
+
     std::vector<double> workingEnergiesJoules = fields.internalEnergyJoules;
+    std::vector<world::CompensatedSum> cellEnergyDeltas(totalCells);
     std::vector<double> previousSpeciesMasses(inventory.cellSpeciesMassesKilograms.size(), 0.0);
     std::vector<double> previousEnergies(totalCells, 0.0);
     std::vector<double> previousCellMasses(totalCells, 0.0);
 
     world::CompensatedSum totalViscousDissipationSum{};
+    world::CompensatedSum clippedMassTransferSum{};
     std::vector<world::CompensatedSum> columnUpwardHeatEnergySums(columnCount);
     std::vector<std::uint32_t> columnRadialFaceCounts(columnCount, 0U);
     bool anyMassTransferred = false;
@@ -123,8 +133,16 @@ std::expected<ConvectionAdvectionSummary, std::string> advectConvectionField(
                 continue;
             }
 
-            const double realizedMass = globalCourantScale * std::abs(massFlux) * substepDurationSeconds;
-            const double donorFraction = std::clamp(realizedMass / donorMass, 0.0, courantCap);
+            const double requestedMass = std::abs(massFlux) * substepDurationSeconds;
+            const double realizedMass = globalCourantScale * requestedMass;
+            const double rawDonorFraction = realizedMass / donorMass;
+            const double donorFraction = std::clamp(rawDonorFraction, 0.0, courantCap);
+            if (globalCourantScale < 1.0 || rawDonorFraction > courantCap) {
+                const double appliedMass = donorFraction * donorMass;
+                if (requestedMass > appliedMass) {
+                    world::accumulate(clippedMassTransferSum, requestedMass - appliedMass);
+                }
+            }
             if (!(donorFraction > 0.0)) {
                 continue;
             }
@@ -143,8 +161,8 @@ std::expected<ConvectionAdvectionSummary, std::string> advectConvectionField(
             }
 
             const double deltaEnergy = donorFraction * previousEnergies[donorCell];
-            workingEnergiesJoules[donorCell] -= deltaEnergy;
-            workingEnergiesJoules[receiverCell] += deltaEnergy;
+            world::accumulate(cellEnergyDeltas[donorCell], -deltaEnergy);
+            world::accumulate(cellEnergyDeltas[receiverCell], deltaEnergy);
 
             if (face.isRadialFace && face.firstCellIndex > 0U && movedMassKilograms > 0.0 &&
                 previousCellMasses[donorCell] > 0.0) {
@@ -170,14 +188,18 @@ std::expected<ConvectionAdvectionSummary, std::string> advectConvectionField(
                 const double realizedVelocity = (realizedMass / substepDurationSeconds) / massAreaFactor;
                 const double strainRate = realizedVelocity / face.centerDistanceMeters;
                 const double dualFaceVolume = (1.0 / 3.0) * face.faceAreaSquareMeters * face.centerDistanceMeters;
-                const double viscousEnergy =
-                    face.faceViscosityPascalSeconds * strainRate * strainRate * dualFaceVolume * substepDurationSeconds;
+                const double viscousEnergy = viscousOverturnDecayFactor * face.faceViscosityPascalSeconds * strainRate *
+                                             strainRate * dualFaceVolume * substepDurationSeconds;
                 if (std::isfinite(viscousEnergy) && viscousEnergy > 0.0) {
-                    workingEnergiesJoules[face.firstCellIndex] += 0.5 * viscousEnergy;
-                    workingEnergiesJoules[face.secondCellIndex] += 0.5 * viscousEnergy;
+                    world::accumulate(cellEnergyDeltas[face.firstCellIndex], 0.5 * viscousEnergy);
+                    world::accumulate(cellEnergyDeltas[face.secondCellIndex], 0.5 * viscousEnergy);
                     world::accumulate(totalViscousDissipationSum, viscousEnergy);
                 }
             }
+        }
+        for (std::size_t cellIndex = 0U; cellIndex < totalCells; ++cellIndex) {
+            workingEnergiesJoules[cellIndex] =
+                fields.internalEnergyJoules[cellIndex] + world::combined(cellEnergyDeltas[cellIndex]);
         }
     }
 
@@ -187,8 +209,7 @@ std::expected<ConvectionAdvectionSummary, std::string> advectConvectionField(
             return std::unexpected(
                 std::format("Mantle convection produced invalid internal energy at cell {}", cellIndex));
         }
-        world::accumulate(netEnergyChangeSum,
-                          workingEnergiesJoules[cellIndex] - fields.internalEnergyJoules[cellIndex]);
+        world::accumulate(netEnergyChangeSum, world::combined(cellEnergyDeltas[cellIndex]));
     }
 
     if (auto repacked = repackConvectionSpeciesInventory(inventory, totalCells, fields); !repacked) {
@@ -213,6 +234,8 @@ std::expected<ConvectionAdvectionSummary, std::string> advectConvectionField(
         .viscousDissipationEnergyJoules = viscousJoules,
         .advectionEnergyResidualJoules = world::combined(netEnergyChangeSum) - viscousJoules,
         .convectiveHeatTransportWatts = world::combined(totalConvectivePowerSum),
+        .realizedVelocityScaleFactor = globalCourantScale,
+        .clippedMassTransferKilograms = world::combined(clippedMassTransferSum),
         .columnConvectiveHeatFluxWattsPerSquareMeter = std::move(columnHeatFluxes),
         .substepCount = substepCount,
         .massTransferred = anyMassTransferred,

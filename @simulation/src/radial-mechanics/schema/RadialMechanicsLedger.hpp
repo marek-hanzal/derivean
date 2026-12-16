@@ -18,6 +18,9 @@ struct RadialMechanicsLedger {
     double maximumSurfaceDisplacementMeters = 0.0;
     std::uint32_t settlingSubstepCount = 0U;
     std::uint32_t hydrostaticIterations = 0U;
+    std::uint64_t pressureCeilingClampCount = 0U;
+    std::uint64_t gravityFloorClampCount = 0U;
+    std::uint64_t adiabaticEnergyFloorClampCount = 0U;
 };
 
 } // namespace derivean::simulation::radialMechanics

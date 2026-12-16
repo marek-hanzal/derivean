@@ -1,6 +1,7 @@
 #include "planet-run/schema/PlanetModel.hpp"
 
 #include "calculation-execution/fn/ExecuteSample.hpp"
+#include "gravity/fn/Gravity.hpp"
 #include "interval/fn/Intervals.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "planet-initialization/fn/InitializePlanet.hpp"
@@ -45,17 +46,19 @@ std::string describeFailure(const execution::ExecutionFailure& failure,
 }
 
 PlanetModel::Result publishStep(const Snapshot& base, PlanetSampleStore::View sample, PlanetBindings& bindings,
-                                const execution::ExecutionCounts& counts) {
-    auto mechanics = *bindings.mechanics;
-    if (!mechanics.field || mechanics.field->fields != sample->matter->fields) {
-        auto field = simulation::gravity::assembleGravityField(sample->matter->fields);
-        if (!field) {
-            return std::unexpected(std::move(field.error()));
-        }
-        mechanics.field = std::move(*field);
+                                const execution::ExecutionCounts& counts, std::stop_token cancellation,
+                                core::WorkQueue& queue) {
+    // Build the 3D Barnes-Hut octree and evaluate gravity mechanics exactly once on the finalized published fields.
+    auto field = simulation::gravity::assembleGravityField(sample->matter->fields);
+    if (!field) {
+        return std::unexpected(std::move(field.error()));
+    }
+    auto mechanics = simulation::gravity::gravityMechanicsWithDiagnostics(*field, cancellation, &queue);
+    if (!mechanics) {
+        return std::unexpected(std::move(mechanics.error().reason));
     }
     const auto reference = sample->matter->reference;
-    return describe({base.runIdentity, std::move(sample), *bindings.material, std::move(mechanics), reference,
+    return describe({base.runIdentity, std::move(sample), *bindings.material, std::move(*mechanics), reference,
                      base.version, base.initialPointCount, bindings.tectonicSurface},
                     &base, counts);
 }
@@ -119,7 +122,7 @@ PlanetModel::Result PlanetModel::advance(const Snapshot& base, const simulation:
     if (!committed || committed->matter->fields->revision != base.sample->matter->fields->revision + 1U) {
         return std::unexpected("Planet step did not publish a new revision");
     }
-    return publishStep(base, std::move(committed), attempt.bindings, attempt.counts);
+    return publishStep(base, std::move(committed), attempt.bindings, attempt.counts, cancellation, queue);
 } catch (const std::exception& failure) {
     return std::unexpected(failure.what());
 }

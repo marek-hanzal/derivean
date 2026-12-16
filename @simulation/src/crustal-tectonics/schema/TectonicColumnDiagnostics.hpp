@@ -14,8 +14,11 @@ struct TectonicColumnDiagnostics {
     double shearStrainRatePerSecond = 0.0;
     double deviatoricStressPascals = 0.0;
     double yieldStressPascals = 0.0;
+    double brittleDuctileTransitionDepthMeters = 0.0;
     double volcanicEruptionRateMetersPerSecond = 0.0;
     double convectiveHeatFluxWattsPerSquareMeter = 0.0;
+
+    bool operator==(const TectonicColumnDiagnostics&) const = default;
 };
 
 } // namespace derivean::simulation::crustalTectonics

@@ -135,12 +135,62 @@ void checkFrozenPlanetZeroFlow(int& failures) {
                                "Frozen planet produces zero spurious lateral surface flow");
 }
 
+void checkSubPercolationMushZeroFlow(int& failures) {
+    planetInitialization::PlanetInitializationConfiguration initialConfiguration{};
+    initialConfiguration.seed = 42U;
+    initialConfiguration.subdivisionLevel = 1U;
+    initialConfiguration.radialLayerCount = 8U;
+    // Choose potential temperature placing the surface shell inside partial melt below percolation (0.05 < phi < 0.35).
+    initialConfiguration.potentialTemperatureKelvin = 1900.0;
+    initialConfiguration.mixingAmplitude = 0.02;
+
+    auto planet = planetInitialization::initializePlanet(initialConfiguration);
+    requireSimulationCondition(failures, planet.has_value(), "Sub-percolation mush test planet initializes cleanly");
+    if (!planet) {
+        return;
+    }
+
+    const auto& fields = *planet->matter->fields;
+    double maximumSurfaceLiquidFraction = 0.0;
+    double minimumSurfaceLiquidFraction = 1.0;
+    for (std::uint32_t column = 0U; column < fields.grid->totalCellCount; ++column) {
+        const std::uint32_t topCell = world::surfaceCellIndex(column, fields.radialLayerCount);
+        double totalMass = 0.0;
+        double liquidMass = 0.0;
+        for (const auto& phase : planet->material[topCell].components) {
+            totalMass += phase.solidMassKilograms + phase.liquidMassKilograms;
+            liquidMass += phase.liquidMassKilograms;
+        }
+        const double fraction = totalMass > 0.0 ? (liquidMass / totalMass) : 0.0;
+        maximumSurfaceLiquidFraction = std::max(maximumSurfaceLiquidFraction, fraction);
+        minimumSurfaceLiquidFraction = std::min(minimumSurfaceLiquidFraction, fraction);
+    }
+    requireSimulationCondition(failures, minimumSurfaceLiquidFraction > 0.01 && maximumSurfaceLiquidFraction < 0.40,
+                               "Sub-percolation mush fixture has nonzero melt strictly below 0.40 percolation lock");
+
+    const time::PhysicalInterval oneMegayear{
+        time::ExactSeconds{0},
+        time::ExactSeconds{static_cast<std::int64_t>(1'000'000.0 * chronology::secondsPerJulianYear)},
+    };
+    const auto result = evolvePlanetSurfaceFlow(fields, planet->material, oneMegayear);
+    requireSimulationCondition(failures, result.has_value(), "Sub-percolation mush surface flow succeeds");
+    if (!result) {
+        return;
+    }
+    requireSimulationCondition(failures,
+                               result->fields.surfaceRadiusMeters == fields.surfaceRadiusMeters &&
+                                   result->ledger.linearSolverIterations == 0U &&
+                                   result->ledger.viscousDissipationEnergyJoules == 0.0,
+                               "Locked crystalline mush below meltPercolationThreshold has zero global surface flow");
+}
+
 } // namespace
 
 int runSurfaceFlowIntegrationTests() {
     int failures = 0;
     checkGlobalMoltenPlanetSurfaceFlow(failures);
     checkFrozenPlanetZeroFlow(failures);
+    checkSubPercolationMushZeroFlow(failures);
     return failures;
 }
 

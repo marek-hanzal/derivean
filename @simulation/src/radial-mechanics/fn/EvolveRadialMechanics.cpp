@@ -200,6 +200,9 @@ std::expected<RadialMechanicsResult, std::string> evolveRadialMechanics(
         .maximumSurfaceDisplacementMeters = hydrostaticSummary.maximumSurfaceDisplacementMeters,
         .settlingSubstepCount = settlingSummary.substepCount,
         .hydrostaticIterations = hydrostaticSummary.iterationCount,
+        .pressureCeilingClampCount = hydrostaticSummary.pressureCeilingClampCount,
+        .gravityFloorClampCount = hydrostaticSummary.gravityFloorClampCount,
+        .adiabaticEnergyFloorClampCount = hydrostaticSummary.adiabaticEnergyFloorClampCount,
     };
 
     return RadialMechanicsResult{std::move(workingFields), std::move(finalStates), ledger};

@@ -113,6 +113,9 @@ std::expected<MantleConvectionResult, std::string> evolveMantleConvection(
             .ledger =
                 MantleConvectionLedger{
                     .maximumDivergenceRelativeResidual = projectionResult->relativeDivergenceResidual,
+                    .viscosityBelowFloorCellCount = network.viscosityBelowFloorCellCount,
+                    .viscosityInteriorCellCount = network.viscosityInteriorCellCount,
+                    .viscosityAboveCeilingCellCount = network.viscosityAboveCeilingCellCount,
                     .pressureSolverIterations = projectionResult->solverIterations,
                 },
         };
@@ -149,6 +152,11 @@ std::expected<MantleConvectionResult, std::string> evolveMantleConvection(
                 .meanUpperMantleVelocityMetersPerSecond = projectionResult->meanUpperMantleVelocityMetersPerSecond,
                 .maximumDivergenceRelativeResidual = projectionResult->relativeDivergenceResidual,
                 .maximumSpeciesMassRelativeError = balanceAudit->maximumSpeciesMassRelativeError,
+                .realizedVelocityScaleFactor = advectionResult->realizedVelocityScaleFactor,
+                .clippedMassTransferKilograms = advectionResult->clippedMassTransferKilograms,
+                .viscosityBelowFloorCellCount = network.viscosityBelowFloorCellCount,
+                .viscosityInteriorCellCount = network.viscosityInteriorCellCount,
+                .viscosityAboveCeilingCellCount = network.viscosityAboveCeilingCellCount,
                 .advectionSubstepCount = advectionResult->substepCount,
                 .pressureSolverIterations = projectionResult->solverIterations,
                 .massTransferred = advectionResult->massTransferred,

@@ -16,13 +16,20 @@ constexpr double fallbackThrustDipRadians = 29.5 * std::numbers::pi / 180.0;
 constexpr double fallbackNormalDipRadians = 60.5 * std::numbers::pi / 180.0;
 constexpr double strikeSlipDipRadians = 0.5 * std::numbers::pi;
 
-[[nodiscard]] double selectFaultDipRadians(const TectonicColumnDiagnostics& firstColumn,
-                                           const TectonicColumnDiagnostics& secondColumn, FaultRegime targetRegime,
-                                           double fallbackRadians) noexcept {
-    if (firstColumn.faultRegime == targetRegime && firstColumn.faultDipRadians > 0.05) {
+[[nodiscard]] double selectPhysicalFaultDipRadians(const TectonicColumnDiagnostics& firstColumn,
+                                                   const TectonicColumnDiagnostics& secondColumn,
+                                                   bool expectCompression, double fallbackRadians) noexcept {
+    const auto matchesDirection = [&](const TectonicColumnDiagnostics& column) {
+        if (!(column.faultDipRadians > 0.05) || !(column.deviatoricStressPascals > column.yieldStressPascals)) {
+            return false;
+        }
+        return expectCompression ? (column.horizontalDivergencePerSecond < 0.0)
+                                 : (column.horizontalDivergencePerSecond > 0.0);
+    };
+    if (matchesDirection(firstColumn)) {
         return firstColumn.faultDipRadians;
     }
-    if (secondColumn.faultRegime == targetRegime && secondColumn.faultDipRadians > 0.05) {
+    if (matchesDirection(secondColumn)) {
         return secondColumn.faultDipRadians;
     }
     return fallbackRadians;
@@ -35,10 +42,10 @@ void refreshDominantEdgeDip(EdgeMorphologyState& edgeMemory, const TectonicColum
     const double strikeSlip = edgeMemory.cumulativeStrikeSlipOffsetMeters;
     if (thrust >= rift && thrust >= strikeSlip && thrust > 0.0) {
         edgeMemory.dominantFaultDipRadians =
-            selectFaultDipRadians(firstColumn, secondColumn, FaultRegime::thrust, fallbackThrustDipRadians);
+            selectPhysicalFaultDipRadians(firstColumn, secondColumn, true, fallbackThrustDipRadians);
     } else if (rift >= thrust && rift >= strikeSlip && rift > 0.0) {
         edgeMemory.dominantFaultDipRadians =
-            selectFaultDipRadians(firstColumn, secondColumn, FaultRegime::normal, fallbackNormalDipRadians);
+            selectPhysicalFaultDipRadians(firstColumn, secondColumn, false, fallbackNormalDipRadians);
     } else if (strikeSlip > 0.0) {
         edgeMemory.dominantFaultDipRadians = strikeSlipDipRadians;
     } else {
@@ -98,13 +105,15 @@ void updateCrustalMorphologyMemory(PlanetaryMorphologyMemory& morphologyMemory,
         columnMemory.cumulativeRiftSubsidenceMeters *= isostaticRelaxationFactor;
 
         const auto& diagnostic = stressField.columns[columnIndex];
-        if (diagnostic.faultRegime != FaultRegime::none) {
+        const double drivingStress = stressField.unconstrainedViscousStressPascals[columnIndex];
+        if (drivingStress > diagnostic.yieldStressPascals && drivingStress > 0.0) {
+            const double plasticYieldFactor = 1.0 - diagnostic.yieldStressPascals / drivingStress;
             const double meanStrainRate = 0.5 * diagnostic.horizontalDivergencePerSecond;
             const double strainRateInvariant =
                 std::sqrt(3.0 * meanStrainRate * meanStrainRate +
                           diagnostic.shearStrainRatePerSecond * diagnostic.shearStrainRatePerSecond);
             const double plasticStrainIncrement =
-                configuration.basalCrustalCouplingEfficiency * solidFactor * strainRateInvariant * durationSeconds;
+                solidFactor * plasticYieldFactor * strainRateInvariant * durationSeconds;
             if (std::isfinite(plasticStrainIncrement) && plasticStrainIncrement > 0.0) {
                 columnMemory.accumulatedPlasticStrain =
                     std::clamp(columnMemory.accumulatedPlasticStrain + plasticStrainIncrement, 0.0,
@@ -145,8 +154,10 @@ void updateCrustalMorphologyMemory(PlanetaryMorphologyMemory& morphologyMemory,
 
         const auto& firstDiagnostic = stressField.columns[firstColumn];
         const auto& secondDiagnostic = stressField.columns[secondColumn];
-        if (!hasBasalVelocities ||
-            (firstDiagnostic.faultRegime == FaultRegime::none && secondDiagnostic.faultRegime == FaultRegime::none)) {
+        const double meanUnconstrainedStress = 0.5 * (stressField.unconstrainedViscousStressPascals[firstColumn] +
+                                                      stressField.unconstrainedViscousStressPascals[secondColumn]);
+        const double meanYieldStress = 0.5 * (firstDiagnostic.yieldStressPascals + secondDiagnostic.yieldStressPascals);
+        if (!hasBasalVelocities || !(meanUnconstrainedStress > meanYieldStress) || !(meanUnconstrainedStress > 0.0)) {
             continue;
         }
 
@@ -168,14 +179,8 @@ void updateCrustalMorphologyMemory(PlanetaryMorphologyMemory& morphologyMemory,
 
         const double normalRelativeSpeed = core::computeDotProduct(relativeVelocity, edgeNormalUnit);
         const double shearRelativeSpeed = std::abs(core::computeDotProduct(relativeVelocity, edgeStrikeUnit));
-        const double meanUnconstrainedStress = 0.5 * (stressField.unconstrainedViscousStressPascals[firstColumn] +
-                                                      stressField.unconstrainedViscousStressPascals[secondColumn]);
-        const double meanYieldStress = 0.5 * (firstDiagnostic.yieldStressPascals + secondDiagnostic.yieldStressPascals);
-        const double yieldCoupling = (meanUnconstrainedStress + meanYieldStress > 0.0)
-                                         ? (meanUnconstrainedStress / (meanUnconstrainedStress + meanYieldStress))
-                                         : 0.0;
-        const double displacementScale =
-            configuration.basalCrustalCouplingEfficiency * solidFactor * yieldCoupling * durationSeconds;
+        const double plasticYieldFactor = 1.0 - meanYieldStress / meanUnconstrainedStress;
+        const double displacementScale = solidFactor * plasticYieldFactor * durationSeconds;
 
         const double absoluteNormalSpeed = std::abs(normalRelativeSpeed);
         if (absoluteNormalSpeed >= configuration.andersonDivergenceToShearRatio * shearRelativeSpeed &&
@@ -189,43 +194,6 @@ void updateCrustalMorphologyMemory(PlanetaryMorphologyMemory& morphologyMemory,
             edgeMemory.cumulativeStrikeSlipOffsetMeters += displacementScale * shearRelativeSpeed;
         }
         refreshDominantEdgeDip(edgeMemory, firstDiagnostic, secondDiagnostic);
-    }
-}
-
-void updateVolcanicColumnMorphology(ColumnMorphologyState& columnMemory, const core::Vector3Double& columnDirectionUnit,
-                                    double surfaceAreaSquareMeters, double ambientSurfaceTemperatureKelvin,
-                                    double surfaceFluidMobilityFactor, double eruptedVolumeCubicMeters,
-                                    double eruptedMagmaTemperatureKelvin, double durationSeconds) noexcept {
-    if (surfaceFluidMobilityFactor >= 0.5) {
-        columnMemory.cumulativeVolcanicVolumeCubicMeters = 0.0;
-        columnMemory.cumulativeVolcanicDepositMeters = 0.0;
-        columnMemory.volcanicVentDirectionUnit = {};
-        columnMemory.volcanicVentTemperatureKelvin = 0.0;
-        return;
-    }
-
-    if (eruptedVolumeCubicMeters > 0.0 && std::isfinite(eruptedVolumeCubicMeters)) {
-        if (core::computeVectorLength(columnMemory.volcanicVentDirectionUnit) < 0.5) {
-            columnMemory.volcanicVentDirectionUnit = core::normalizeVector(columnDirectionUnit);
-        }
-        columnMemory.cumulativeVolcanicVolumeCubicMeters += eruptedVolumeCubicMeters;
-        if (surfaceAreaSquareMeters > 0.0) {
-            columnMemory.cumulativeVolcanicDepositMeters =
-                columnMemory.cumulativeVolcanicVolumeCubicMeters / surfaceAreaSquareMeters;
-        }
-        columnMemory.volcanicVentTemperatureKelvin =
-            std::max(ambientSurfaceTemperatureKelvin, eruptedMagmaTemperatureKelvin);
-        return;
-    }
-
-    if (columnMemory.cumulativeVolcanicVolumeCubicMeters > 0.0 && durationSeconds > 0.0 &&
-        std::isfinite(durationSeconds)) {
-        const double coolingTimescaleSeconds =
-            defaultVolcanicVentCoolingTimescaleYears * chronology::secondsPerJulianYear;
-        const double coolingDecay = std::exp(-durationSeconds / coolingTimescaleSeconds);
-        columnMemory.volcanicVentTemperatureKelvin =
-            ambientSurfaceTemperatureKelvin +
-            (columnMemory.volcanicVentTemperatureKelvin - ambientSurfaceTemperatureKelvin) * coolingDecay;
     }
 }
 

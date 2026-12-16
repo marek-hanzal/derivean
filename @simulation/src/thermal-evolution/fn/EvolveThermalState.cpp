@@ -72,7 +72,8 @@ std::expected<ThermalStepResult, std::string> evolveThermalState(
     }
 
     // Build radiative-conductive surface boundary-layer conductance parameters for every surface cell.
-    const SurfaceLidModel surfaceLidModel = buildSurfaceLidModel(fields, *cellProperties, configuration);
+    const SurfaceLidModel surfaceLidModel =
+        buildSurfaceLidModel(fields, initialStates, laws, *cellProperties, configuration);
 
     std::vector<double> solarPowersWatts(totalCells, 0.0);
     if (configuration.enableSolarInsolation) {
@@ -191,6 +192,13 @@ std::expected<ThermalStepResult, std::string> evolveThermalState(
     if (!ledger) {
         return std::unexpected(std::move(ledger.error()));
     }
+    const auto surfaceObservables = summarizeSurfaceLidObservables(updatedFields, *finalStates, surfaceLidModel,
+                                                                   solarPowersWatts, spaceTemperatureFourth);
+    ledger->meanSurfaceSkinTemperatureKelvin = surfaceObservables.meanSkinTemperatureKelvin;
+    ledger->equatorSurfaceSkinTemperatureKelvin = surfaceObservables.equatorSkinTemperatureKelvin;
+    ledger->poleSurfaceSkinTemperatureKelvin = surfaceObservables.poleSkinTemperatureKelvin;
+    ledger->meanSurfaceConductiveHeatFluxWattsPerSquareMeter =
+        surfaceObservables.meanConductiveHeatFluxWattsPerSquareMeter;
     return ThermalStepResult{std::move(updatedFields), std::move(*finalStates), *ledger};
 }
 

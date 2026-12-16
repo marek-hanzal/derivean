@@ -513,7 +513,7 @@ void checkThinTroughThermalContinuityAndShoreFreezing(int& failures) {
 
     double maximumShoreStepDeltaKelvin = 0.0;
     double maximumShoreVolumeError = 0.0;
-    for (int step = 0; step < 1200; ++step) {
+    for (int step = 0; step < 3600; ++step) {
         std::vector<double> previousTemperatures(cellCount, 0.0);
         std::vector<bool> wasWet(cellCount, false);
         for (std::uint32_t index = 0U; index < cellCount; ++index) {

@@ -11,9 +11,6 @@ struct SurfaceFlowConfiguration {
     double wettingThresholdMeters = defaultWettingThresholdMeters;
     double minimumSurfaceThermalSkinMeters = defaultSurfaceThermalSkinMeters;
     double turbulentDragCoefficient = defaultTurbulentDragCoefficient;
-    double solidificationLockLiquidFraction = defaultSolidificationLockLiquidFraction;
-    double remeltingUnlockLiquidFraction = defaultRemeltingUnlockLiquidFraction;
-    double solidificationRatePerSecond = defaultSolidificationRatePerSecond;
     double spaceTemperatureKelvin = defaultSpaceSinkTemperatureKelvin;
     double conjugateGradientRelativeTolerance = defaultConjugateGradientRelativeTolerance;
     std::uint32_t maximumConjugateGradientIterations = defaultMaximumConjugateGradientIterations;

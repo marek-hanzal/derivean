@@ -27,9 +27,7 @@ std::expected<void, std::string> validateThermalStepConfiguration(const ThermalS
         !(configuration.energyBalanceRelativeTolerance > 0.0)) {
         return std::unexpected("Thermal evolution requires positive finite solver and balance tolerances");
     }
-    if (!std::isfinite(configuration.moltenConvectiveSkinMeters) || !(configuration.moltenConvectiveSkinMeters > 0.0) ||
-        !std::isfinite(configuration.maximumSolidConductiveSkinMeters) ||
-        !(configuration.maximumSolidConductiveSkinMeters > 0.0)) {
+    if (!std::isfinite(configuration.moltenConvectiveSkinMeters) || !(configuration.moltenConvectiveSkinMeters > 0.0)) {
         return std::unexpected("Thermal evolution requires positive finite surface boundary-layer skin scales");
     }
     return {};

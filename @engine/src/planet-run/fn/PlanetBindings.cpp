@@ -67,17 +67,15 @@ std::expected<void, std::string> PlanetBindings::validatePlanetStep(const world:
     if (!beforeMatter || !beforeMatter->fields || !afterMatter || !afterMatter->fields) {
         return std::unexpected("Planet step lost its material inventory");
     }
-    if (!material || !mechanics || !mechanics->field || !firstHalfThermalLedger || !secondHalfThermalLedger ||
-        !thermalLedger || !radialLedger || !tectonicsLedger || !tectonicSurface || !morphologyMemory ||
-        !surfaceFlowLedger) {
+    if (!material || !firstHalfThermalLedger || !secondHalfThermalLedger || !thermalLedger || !radialLedger ||
+        !tectonicsLedger || !tectonicSurface || !morphologyMemory || !surfaceFlowLedger) {
         return std::unexpected(
-            "Planet step did not populate thermal, radial, tectonics, surface-flow, thermodynamic, and gravity state");
+            "Planet step did not populate thermal, radial, tectonics, surface-flow, and thermodynamic state");
     }
     const auto& beforeFields = *beforeMatter->fields;
     const auto& afterFields = *afterMatter->fields;
     const std::size_t cellCountValue = world::cellCount(afterFields);
-    if (cellCountValue != world::cellCount(beforeFields) || material->size() != cellCountValue ||
-        mechanics->volumes.size() != cellCountValue || mechanics->field->fields != afterMatter->fields) {
+    if (cellCountValue != world::cellCount(beforeFields) || material->size() != cellCountValue) {
         return std::unexpected("Planet step columns do not match the candidate material fields");
     }
     if (afterFields.revision != beforeFields.revision + 1U) {

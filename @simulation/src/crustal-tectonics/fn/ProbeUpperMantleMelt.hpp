@@ -17,12 +17,26 @@ struct UpperMantleMeltProbe {
     double liquidMassKilograms = 0.0;
     double liquidVolumeCubicMeters = 0.0;
     double meltDensityContrastKilogramsPerCubicMeter = 0.0;
+    double sourceBulkDensityKilogramsPerCubicMeter = 0.0;
+    double meltingBandWidthKelvin = 0.0;
     double meanLiquidViscosityPascalSeconds = 1.0;
     double meanDropletDiameterMeters = 0.01;
     std::vector<std::uint32_t> componentKeys;
     std::vector<double> speciesLiquidMassesKilograms;
     std::vector<double> speciesLiquidSpecificEnergiesJoulesPerKilogram;
 };
+
+struct CellSpeciesSnapshot {
+    std::vector<double> massesKilograms;
+    std::vector<const thermodynamics::MaterialEquationOfState*> equations;
+    double totalMassKilograms = 0.0;
+    double temperatureKelvin = 0.0;
+};
+
+// Extracts species masses, equations of state, and solved cell temperature from fields internal energy.
+[[nodiscard]] CellSpeciesSnapshot loadCellSpeciesSnapshot(const world::MaterialFields& fields,
+                                                          std::span<const thermodynamics::ComponentLaw> laws,
+                                                          std::uint32_t cellIndex, double pressurePascals);
 
 // Probes current post-convection partial melt state directly from fields internal energy and
 // component masses at the cell's hydrostatic pressure using data-driven MaterialEquationOfState laws.

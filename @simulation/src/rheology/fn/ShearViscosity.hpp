@@ -19,7 +19,18 @@ namespace derivean::simulation::rheology {
                                                                   double activationRatio, double minimumExponent,
                                                                   double maximumExponent) noexcept;
 
-// Evaluates data-driven effective shear viscosity [Pa*s] combining smooth Arrhenius temperature dependence
+// Pressure- and temperature-dependent Karato & Wu (1993) solid-state diffusion/dislocation creep viscosity:
+//   eta_solid(T, P) = eta_0 * exp((E* + P * V*) / (R * T) - (E* + P_ref * V*) / (R * T_ref)).
+[[nodiscard]] double computePressureTemperatureCreepViscosityPascalSeconds(
+    double referenceViscosityPascalSeconds, double pressurePascals, double temperatureKelvin,
+    double activationEnergyJoulesPerMole, double activationVolumeCubicMetersPerMole, double referenceTemperatureKelvin,
+    double referencePressurePascals) noexcept;
+
+// Evaluates pure solid-state creep viscosity [Pa*s] directly from MaterialEquationOfState at (pressure, temperature).
+[[nodiscard]] double computeSolidCreepViscosityFromEquationOfState(
+    const thermodynamics::MaterialEquationOfState& equation, double pressurePascals, double temperatureKelvin) noexcept;
+
+// Evaluates data-driven effective shear viscosity [Pa*s] combining Karato & Wu (1993) pressure-temperature solid creep
 // with the Costa et al. (2009) log-space crystal-fraction transition between solid creep and liquid melt.
 [[nodiscard]] double computeEffectiveShearViscosityPascalSeconds(const ShearViscosityInputs& inputs) noexcept;
 

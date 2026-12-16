@@ -512,22 +512,27 @@ void checkDataDrivenCustomMaterialAndRejections(int& failures) {
 
 void checkSurfaceConductiveLidBalance(int& failures) {
     constexpr double surfaceArea = 1.0e12;
+    constexpr double halfCellThicknessMeters = 47'800.0;
     constexpr double radiationCoefficient = forsteriteEquationOfState.surfaceThermalEmissivity *
                                             material::stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth *
                                             surfaceArea;
-    constexpr double solidConductance =
-        (surfaceArea * forsteriteEquationOfState.thermalConductivityWattsPerMeterKelvin) /
-        defaultMaximumSolidConductiveSkinMeters;
-    constexpr double moltenConductance =
-        (surfaceArea * forsteriteEquationOfState.thermalConductivityWattsPerMeterKelvin) /
-        defaultMoltenConvectiveSkinMeters;
+    constexpr double areaConductivity = surfaceArea * forsteriteEquationOfState.thermalConductivityWattsPerMeterKelvin;
+    constexpr double lockupTemperature = forsteriteEquationOfState.solidus.referenceTemperatureKelvin +
+                                         forsteriteEquationOfState.meltPercolationThreshold *
+                                             (forsteriteEquationOfState.liquidus->referenceTemperatureKelvin -
+                                              forsteriteEquationOfState.solidus.referenceTemperatureKelvin);
     constexpr double spaceFourth = fourthPower(cosmicMicrowaveBackgroundTemperatureKelvin);
     constexpr double solarPowerWatts = 240.0 * surfaceArea;
 
     SurfaceLidModel model{};
     model.radiationCoefficientsWattsPerKelvinFourth = {radiationCoefficient};
-    model.solidLidConductancesWattsPerKelvin = {solidConductance};
-    model.moltenLidConductancesWattsPerKelvin = {moltenConductance};
+    model.areaConductivitiesWattsMetersPerKelvin = {areaConductivity};
+    model.halfCellThicknessMeters = {halfCellThicknessMeters};
+    model.moltenSkinThicknessMeters = {defaultMoltenConvectiveSkinMeters};
+    model.lockupTemperaturesKelvin = {lockupTemperature};
+    model.specificHeatCapacitiesJoulesPerKilogramKelvin = {
+        forsteriteEquationOfState.specificHeatCapacityJoulesPerKilogramKelvin};
+    model.latentHeatsOfFusionJoulesPerKilogram = {forsteriteEquationOfState.latentHeatOfFusionJoulesPerKilogram};
     model.meltPercolationThresholds = {forsteriteEquationOfState.meltPercolationThreshold};
 
     const auto evaluateAtTemperature = [&](double temperatureKelvin) {
@@ -543,7 +548,7 @@ void checkSurfaceConductiveLidBalance(int& failures) {
                                          spaceFourth);
     };
 
-    for (const double probeTemperature : {260.0, 900.0, 1640.0, 2040.0}) {
+    for (const double probeTemperature : {260.0, 900.0, 1250.0, 1550.0, 1620.0, 1750.0, 2040.0}) {
         const auto balance = evaluateAtTemperature(probeTemperature);
         const double conductiveHeatPower =
             balance.effectiveLidConductanceWattsPerKelvin * (probeTemperature - balance.skinTemperatureKelvin);
@@ -553,20 +558,32 @@ void checkSurfaceConductiveLidBalance(int& failures) {
                                    "Surface lid skin balance satisfies exact conductive-radiative energy identity");
 
         const double deltaKelvin = 1.0e-4;
-        const double finiteDifferenceSlope = (evaluateAtTemperature(probeTemperature + deltaKelvin).emittedPowerWatts -
-                                              evaluateAtTemperature(probeTemperature - deltaKelvin).emittedPowerWatts) /
-                                             (2.0 * deltaKelvin);
+        const auto plusBalance = evaluateAtTemperature(probeTemperature + deltaKelvin);
+        const auto minusBalance = evaluateAtTemperature(probeTemperature - deltaKelvin);
+        const double plusConductive = plusBalance.effectiveLidConductanceWattsPerKelvin *
+                                      ((probeTemperature + deltaKelvin) - plusBalance.skinTemperatureKelvin);
+        const double minusConductive = minusBalance.effectiveLidConductanceWattsPerKelvin *
+                                       ((probeTemperature - deltaKelvin) - minusBalance.skinTemperatureKelvin);
+        const double finiteDifferenceSlope = (plusConductive - minusConductive) / (2.0 * deltaKelvin);
         const double derivativeError = std::abs(balance.emittedPowerDerivativeWattsPerKelvin - finiteDifferenceSlope);
         requireSimulationCondition(failures, derivativeError <= 1.0e-6 * std::max(std::abs(finiteDifferenceSlope), 1.0),
                                    "Surface lid analytic derivative matches centered finite difference");
     }
 
-    const auto solidState = evaluateAtTemperature(260.0);
+    const auto matureSolidState = evaluateAtTemperature(900.0);
     const auto moltenState = evaluateAtTemperature(2040.0);
     requireSimulationCondition(failures,
+                               matureSolidState.conductiveLidThicknessMeters > 10'000.0 &&
+                                   matureSolidState.conductiveLidThicknessMeters <= halfCellThicknessMeters + 1.0e-6,
+                               "Mature solid crust conductive lid thickens toward half-cell scale (no 30 m cap)");
+    const double matureHeatFlux = matureSolidState.effectiveLidConductanceWattsPerKelvin *
+                                  (900.0 - matureSolidState.skinTemperatureKelvin) / surfaceArea;
+    requireSimulationCondition(failures, matureHeatFlux > 0.03 && matureHeatFlux < 0.25,
+                               "Mature cool crust geothermal heat flux lies in realistic rocky-planet range");
+    requireSimulationCondition(failures,
                                moltenState.effectiveLidConductanceWattsPerKelvin >
-                                   100.0 * solidState.effectiveLidConductanceWattsPerKelvin,
-                               "Molten convective lid conductance greatly exceeds solid conductive crust conductance");
+                                   10'000.0 * matureSolidState.effectiveLidConductanceWattsPerKelvin,
+                               "Molten convective lid conductance greatly exceeds mature solid crust conductance");
 
     const double equilibriumTemperature = std::pow(solarPowerWatts / radiationCoefficient + spaceFourth, 0.25);
     const auto equilibriumBalance = evaluateAtTemperature(equilibriumTemperature);

@@ -7,15 +7,19 @@ namespace derivean::simulation::rheology {
 // See docs/credits.md#radial-differentiation-and-isostasy-v6.
 inline constexpr double defaultRheologicalTransitionWidth = 0.08;
 
-// Dimensionless Arrhenius thermal-activation ratios E_a / (R * T_reference) controlling smooth
-// temperature sensitivity of liquid melt viscosity above liquidus and solid creep viscosity below solidus.
-// Bounded exponents prevent floating-point overflow across the full [0, 20,000 K] EOS range.
+// Exact SI molar gas constant R [J / (mol * K)] (2019 SI / CODATA definition).
+inline constexpr double molarGasConstantJoulesPerMoleKelvin = 8.314462618;
+
+// Dimensionless Arrhenius thermal-activation ratios E_a / (R * T_reference) for liquid melt viscosity
+// and fallback solid creep when a synthetic material omits explicit Karato & Wu (1993) activation energy.
+// Solid Arrhenius exponent limits [-12, +28] permit cold rock to stiffen all the way to the physical
+// binary64 guard (1e30 Pa*s) and hot young mantle to soften smoothly without artificial saturation.
 inline constexpr double defaultLiquidArrheniusActivationRatio = 3.5;
-inline constexpr double defaultSolidArrheniusActivationRatio = 6.0;
+inline constexpr double defaultSolidArrheniusActivationRatio = 18.0;
 inline constexpr double minimumLiquidArrheniusExponent = -2.0;
 inline constexpr double maximumLiquidArrheniusExponent = 6.0;
-inline constexpr double minimumSolidArrheniusExponent = -4.0;
-inline constexpr double maximumSolidArrheniusExponent = 6.0;
+inline constexpr double minimumSolidArrheniusExponent = -12.0;
+inline constexpr double maximumSolidArrheniusExponent = 28.0;
 
 // Safety floor on temperature [K] inside Arrhenius reciprocal temperature ratios.
 inline constexpr double minimumArrheniusTemperatureKelvin = 50.0;

@@ -3,21 +3,57 @@
 #include "material/constant/ThermodynamicConstants.hpp"
 #include "matter/fn/ColumnGeometry.hpp"
 #include "matter/fn/MaterialFields.hpp"
+#include "matter/fn/MaterialTotals.hpp"
 #include "rheology/fn/ShearViscosity.hpp"
+#include "thermodynamics/fn/ComponentLaws.hpp"
+#include "thermodynamics/fn/MaterialEvaluation.hpp"
 
 #include <algorithm>
 #include <cmath>
 
 namespace derivean::simulation::thermalEvolution {
+namespace {
+
+[[nodiscard]] double computeCellLockupTemperatureKelvin(const world::MaterialFields& fields, std::size_t cellIndex,
+                                                        double pressurePascals,
+                                                        std::span<const thermodynamics::ComponentLaw> laws,
+                                                        double percolationThreshold) noexcept {
+    const double clampedPressure = std::max(0.0, pressurePascals);
+    double totalMass = 0.0;
+    double weightedLockup = 0.0;
+    for (const auto& entry : world::componentsAt(fields, cellIndex)) {
+        if (!(entry.kilograms > 0.0)) {
+            continue;
+        }
+        const auto* equation = thermodynamics::findMaterialEquationOfState(laws, entry.component);
+        if (equation == nullptr) {
+            continue;
+        }
+        const double solidus = thermodynamics::solidusTemperatureKelvin(*equation, clampedPressure);
+        const double liquidus = thermodynamics::liquidusTemperatureKelvin(*equation, clampedPressure);
+        const double lockup = solidus + std::clamp(percolationThreshold, 0.0, 1.0) * std::max(0.0, liquidus - solidus);
+        totalMass += entry.kilograms;
+        weightedLockup += entry.kilograms * lockup;
+    }
+    return totalMass > 0.0 ? (weightedLockup / totalMass) : 0.0;
+}
+
+} // namespace
 
 SurfaceLidModel buildSurfaceLidModel(const world::MaterialFields& fields,
+                                     std::span<const thermodynamics::ThermodynamicState> states,
+                                     std::span<const thermodynamics::ComponentLaw> laws,
                                      std::span<const CellThermalProperties> cellProperties,
                                      const ThermalStepConfiguration& configuration) {
     const std::size_t totalCells = world::cellCount(fields);
     SurfaceLidModel model{};
     model.radiationCoefficientsWattsPerKelvinFourth.assign(totalCells, 0.0);
-    model.solidLidConductancesWattsPerKelvin.assign(totalCells, 0.0);
-    model.moltenLidConductancesWattsPerKelvin.assign(totalCells, 0.0);
+    model.areaConductivitiesWattsMetersPerKelvin.assign(totalCells, 0.0);
+    model.halfCellThicknessMeters.assign(totalCells, 0.0);
+    model.moltenSkinThicknessMeters.assign(totalCells, 0.0);
+    model.lockupTemperaturesKelvin.assign(totalCells, 0.0);
+    model.specificHeatCapacitiesJoulesPerKilogramKelvin.assign(totalCells, 0.0);
+    model.latentHeatsOfFusionJoulesPerKilogram.assign(totalCells, 0.0);
     model.meltPercolationThresholds.assign(totalCells, 0.40);
 
     if (!configuration.enableSurfaceRadiation || !fields.grid || fields.radialLayerCount == 0U) {
@@ -37,6 +73,9 @@ SurfaceLidModel buildSurfaceLidModel(const world::MaterialFields& fields,
             cellProperty.surfaceThermalEmissivity * material::stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth *
             surfaceArea;
         model.meltPercolationThresholds[surfaceCell] = cellProperty.meltPercolationThreshold;
+        model.specificHeatCapacitiesJoulesPerKilogramKelvin[surfaceCell] =
+            cellProperty.specificHeatCapacityJoulesPerKilogramKelvin;
+        model.latentHeatsOfFusionJoulesPerKilogram[surfaceCell] = cellProperty.latentHeatOfFusionJoulesPerKilogram;
 
         if (!useConductiveLid || !(cellProperty.thermalConductivityWattsPerMeterKelvin > 0.0)) {
             continue;
@@ -44,13 +83,14 @@ SurfaceLidModel buildSurfaceLidModel(const world::MaterialFields& fields,
         const double centroidRadius =
             world::columnCellCentroidRadiusMeters(fields.innerRadiusMeters[surfaceCell], outerRadius);
         const double halfCellThickness = std::max(outerRadius - centroidRadius, 1.0e-3);
-        const double solidSkinThickness = std::min(halfCellThickness, configuration.maximumSolidConductiveSkinMeters);
-        const double moltenSkinThickness = std::min(solidSkinThickness, configuration.moltenConvectiveSkinMeters);
-        if (solidSkinThickness > 0.0 && moltenSkinThickness > 0.0) {
-            const double areaConductivity = surfaceArea * cellProperty.thermalConductivityWattsPerMeterKelvin;
-            model.solidLidConductancesWattsPerKelvin[surfaceCell] = areaConductivity / solidSkinThickness;
-            model.moltenLidConductancesWattsPerKelvin[surfaceCell] = areaConductivity / moltenSkinThickness;
-        }
+        const double moltenSkinThickness = std::min(halfCellThickness, configuration.moltenConvectiveSkinMeters);
+        const double pressurePascals = surfaceCell < states.size() ? states[surfaceCell].pressurePascals : 0.0;
+        model.areaConductivitiesWattsMetersPerKelvin[surfaceCell] =
+            surfaceArea * cellProperty.thermalConductivityWattsPerMeterKelvin;
+        model.halfCellThicknessMeters[surfaceCell] = halfCellThickness;
+        model.moltenSkinThicknessMeters[surfaceCell] = moltenSkinThickness;
+        model.lockupTemperaturesKelvin[surfaceCell] = computeCellLockupTemperatureKelvin(
+            fields, surfaceCell, pressurePascals, laws, cellProperty.meltPercolationThreshold);
     }
     return model;
 }
@@ -61,16 +101,13 @@ SurfaceLidBalance evaluateSurfaceLidBalance(const SurfaceLidModel& model, std::s
                                             double spaceTemperatureFourth) noexcept {
     const double radiationCoefficient = model.radiationCoefficientsWattsPerKelvinFourth[cellIndex];
     if (!(radiationCoefficient > 0.0)) {
-        return SurfaceLidBalance{
-            .skinTemperatureKelvin = cellTemperatureKelvin,
-            .emittedPowerWatts = 0.0,
-            .emittedPowerDerivativeWattsPerKelvin = 0.0,
-            .effectiveLidConductanceWattsPerKelvin = 0.0,
-        };
+        return SurfaceLidBalance{.skinTemperatureKelvin = cellTemperatureKelvin};
     }
 
-    const double solidConductance = model.solidLidConductancesWattsPerKelvin[cellIndex];
-    if (!(solidConductance > 0.0)) {
+    const double areaConductivity = model.areaConductivitiesWattsMetersPerKelvin[cellIndex];
+    const double halfThickness = model.halfCellThicknessMeters[cellIndex];
+    const double moltenSkin = std::min(halfThickness, model.moltenSkinThicknessMeters[cellIndex]);
+    if (!(areaConductivity > 0.0) || !(halfThickness > 0.0) || !(moltenSkin > 0.0)) {
         const double temperatureSquared = cellTemperatureKelvin * cellTemperatureKelvin;
         const double temperatureCubed = temperatureSquared * cellTemperatureKelvin;
         return SurfaceLidBalance{
@@ -78,26 +115,54 @@ SurfaceLidBalance evaluateSurfaceLidBalance(const SurfaceLidModel& model, std::s
             .emittedPowerWatts =
                 radiationCoefficient * (temperatureSquared * temperatureSquared - spaceTemperatureFourth),
             .emittedPowerDerivativeWattsPerKelvin = 4.0 * radiationCoefficient * temperatureCubed,
-            .effectiveLidConductanceWattsPerKelvin = 0.0,
         };
     }
 
-    const double moltenConductance = std::max(solidConductance, model.moltenLidConductancesWattsPerKelvin[cellIndex]);
     const double percolationThreshold = model.meltPercolationThresholds[cellIndex];
+    const double specificHeat = model.specificHeatCapacitiesJoulesPerKilogramKelvin[cellIndex];
+    const double latentHeat = model.latentHeatsOfFusionJoulesPerKilogram[cellIndex];
+    const double lockupTemperature = model.lockupTemperaturesKelvin[cellIndex];
+    const double equilibriumTemperature =
+        std::pow(std::max(0.0, solarPowerWatts / radiationCoefficient + spaceTemperatureFourth), 0.25);
+
+    // Stefan enthalpy-deficit conductive lid thickness (Turcotte & Schubert 2014 Ch. 4):
+    // grows continuously from molten convective skin thickness up to exact half-cell conduction distance
+    // (r_outer - r_centroid) as solidifying crust removes sensible + latent enthalpy below lock-up.
+    double solidSkinThickness = halfThickness;
+    double solidSkinDerivative = 0.0;
+    if (lockupTemperature > equilibriumTemperature && specificHeat > 0.0) {
+        const double chillCrustBaseThickness = std::min(halfThickness, std::sqrt(moltenSkin * halfThickness));
+        const double stefanEnthalpyScale =
+            0.5 * specificHeat * std::max(lockupTemperature - equilibriumTemperature, 1.0) +
+            latentHeat * percolationThreshold;
+        const double lockupEnthalpy = specificHeat * lockupTemperature + latentHeat * percolationThreshold;
+        const double cellEnthalpy = specificHeat * cellTemperatureKelvin + latentHeat * liquidMassFraction;
+        const double enthalpyDeficit = std::max(0.0, lockupEnthalpy - cellEnthalpy);
+        const double crustFraction = std::clamp(enthalpyDeficit / stefanEnthalpyScale, 0.0, 1.0);
+        const double stefanThickness = halfThickness * crustFraction;
+        const double uncappedSolidSkin = std::hypot(chillCrustBaseThickness, stefanThickness);
+        solidSkinThickness = std::min(halfThickness, uncappedSolidSkin);
+        if (enthalpyDeficit > 0.0 && enthalpyDeficit < stefanEnthalpyScale && uncappedSolidSkin < halfThickness &&
+            solidSkinThickness > 0.0) {
+            const double enthalpyDerivative = specificHeat + latentHeat * liquidMassFractionDerivativePerKelvin;
+            const double stefanDerivative = -(halfThickness / stefanEnthalpyScale) * enthalpyDerivative;
+            solidSkinDerivative = (stefanThickness / solidSkinThickness) * stefanDerivative;
+        }
+    }
+
+    const double solidConductance = areaConductivity / solidSkinThickness;
+    const double moltenConductance = areaConductivity / moltenSkin;
+    const double solidConductanceDerivative = -(solidConductance / solidSkinThickness) * solidSkinDerivative;
+
     const double fluidMobility = rheology::computeSmoothFluidMobilityFactor(liquidMassFraction, percolationThreshold);
     const double fluidMobilityDerivative =
         rheology::computeSmoothFluidMobilityDerivative(liquidMassFraction, percolationThreshold);
-
-    // Log-space boundary-layer conductance transition following Solomatov (2000) and Costa et al. (2009):
-    // thermal boundary-layer thickness scales with viscosity^(1/3), which is log-linear across crystal lock-up.
-    const double logConductanceRatio = std::log(moltenConductance / solidConductance);
+    const double logConductanceRatio = std::log(std::max(1.0, moltenConductance / solidConductance));
     const double effectiveConductance = solidConductance * std::exp(fluidMobility * logConductanceRatio);
     const double conductanceDerivative =
-        effectiveConductance * logConductanceRatio * fluidMobilityDerivative * liquidMassFractionDerivativePerKelvin;
+        effectiveConductance * (((1.0 - fluidMobility) / solidConductance) * solidConductanceDerivative +
+                                logConductanceRatio * fluidMobilityDerivative * liquidMassFractionDerivativePerKelvin);
 
-    // Solve R * T_skin^4 + G_lid * T_skin = G_lid * T_cell + P_solar + R * T_space^4.
-    // Because g(x) = R * x^4 + G_lid * x - B is strictly increasing and strictly convex on [0, inf) with g(0) < 0,
-    // Newton's method from the strict upper bound min((B / R)^(1/4), B / G_lid) converges monotonically from above.
     const double rightHandSideWatts =
         effectiveConductance * cellTemperatureKelvin + solarPowerWatts + radiationCoefficient * spaceTemperatureFourth;
     if (!(rightHandSideWatts > 0.0)) {
@@ -106,25 +171,24 @@ SurfaceLidBalance evaluateSurfaceLidBalance(const SurfaceLidModel& model, std::s
             .emittedPowerWatts = -radiationCoefficient * spaceTemperatureFourth,
             .emittedPowerDerivativeWattsPerKelvin = 0.0,
             .effectiveLidConductanceWattsPerKelvin = effectiveConductance,
+            .conductiveLidThicknessMeters = areaConductivity / effectiveConductance,
         };
     }
 
-    const double radiativeUpperBound = std::pow(rightHandSideWatts / radiationCoefficient, 0.25);
-    const double conductiveUpperBound = rightHandSideWatts / effectiveConductance;
-    double skinTemperature = std::min(radiativeUpperBound, conductiveUpperBound);
-
+    double skinTemperature =
+        std::min(std::pow(rightHandSideWatts / radiationCoefficient, 0.25), rightHandSideWatts / effectiveConductance);
     for (int iteration = 0; iteration < 24; ++iteration) {
         const double skinSquared = skinTemperature * skinTemperature;
         const double skinCubed = skinSquared * skinTemperature;
         const double residual = radiationCoefficient * (skinSquared * skinSquared) +
                                 effectiveConductance * skinTemperature - rightHandSideWatts;
-        if (std::abs(residual) <= 1.0e-14 * rightHandSideWatts) {
+        if (std::abs(residual) <= 1.0e-15 * rightHandSideWatts) {
             break;
         }
         const double slope = 4.0 * radiationCoefficient * skinCubed + effectiveConductance;
         const double step = residual / slope;
         skinTemperature = std::max(0.0, skinTemperature - step);
-        if (std::abs(step) <= 1.0e-14 * std::max(skinTemperature, 1.0)) {
+        if (std::abs(step) <= 1.0e-15 * std::max(skinTemperature, 1.0)) {
             break;
         }
     }
@@ -142,6 +206,7 @@ SurfaceLidBalance evaluateSurfaceLidBalance(const SurfaceLidModel& model, std::s
         .emittedPowerWatts = emittedPowerWatts,
         .emittedPowerDerivativeWattsPerKelvin = emittedPowerDerivative,
         .effectiveLidConductanceWattsPerKelvin = effectiveConductance,
+        .conductiveLidThicknessMeters = areaConductivity / effectiveConductance,
     };
 }
 

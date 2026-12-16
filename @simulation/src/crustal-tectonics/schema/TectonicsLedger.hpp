@@ -16,13 +16,24 @@ struct TectonicsLedger {
     double peakMountainToRiftReliefMeters = 0.0;
     double maximumConvectiveVelocityMetersPerSecond = 0.0;
     double maximumDivergenceRelativeResidual = 0.0;
+    double clippedConvectionMassKilograms = 0.0;
+    double clippedCrustalVolumeCubicMeters = 0.0;
+    double clippedVolcanicVolumeCubicMeters = 0.0;
+    std::uint64_t viscosityBelowFloorCellCount = 0U;
+    std::uint64_t viscosityInteriorCellCount = 0U;
+    std::uint64_t viscosityAboveCeilingCellCount = 0U;
+    std::uint64_t hydrostaticPressureClampCount = 0U;
+    std::uint64_t hydrostaticGravityClampCount = 0U;
     std::uint32_t activeFaultColumnCount = 0U;
     std::uint32_t activeThrustFaultColumnCount = 0U;
     std::uint32_t activeNormalFaultColumnCount = 0U;
     std::uint32_t activeStrikeSlipFaultColumnCount = 0U;
     std::uint32_t activeVolcanicColumnCount = 0U;
     std::uint32_t convectionSubstepCount = 0U;
+    std::uint32_t crustalDeformationSubstepCount = 0U;
     std::uint32_t pressureSolverIterations = 0U;
+
+    bool operator==(const TectonicsLedger&) const = default;
 };
 
 } // namespace derivean::simulation::crustalTectonics

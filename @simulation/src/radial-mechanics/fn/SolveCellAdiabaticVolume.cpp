@@ -130,11 +130,15 @@ struct PrecomputedPressureComponent {
 
 double computeRealizedAdiabaticInternalEnergy(double previousVolumeCubicMeters, double previousPressurePascals,
                                               double previousInternalEnergyJoules, double targetPressurePascals,
-                                              double realizedVolumeCubicMeters) noexcept {
+                                              double realizedVolumeCubicMeters, bool* energyFloorApplied) noexcept {
     const double meanPressure = 0.5 * (std::max(0.0, previousPressurePascals) + std::max(0.0, targetPressurePascals));
     const double minimumEnergy = minimumProtectedInternalEnergyJoules(previousInternalEnergyJoules);
-    return std::max(minimumEnergy, previousInternalEnergyJoules -
-                                       meanPressure * (realizedVolumeCubicMeters - previousVolumeCubicMeters));
+    const double rawEnergy =
+        previousInternalEnergyJoules - meanPressure * (realizedVolumeCubicMeters - previousVolumeCubicMeters);
+    if (energyFloorApplied != nullptr) {
+        *energyFloorApplied = rawEnergy < minimumEnergy;
+    }
+    return std::max(minimumEnergy, rawEnergy);
 }
 
 AdiabaticCellSolution solveCellAdiabaticVolume(const thermodynamics::BoundComposition& composition,

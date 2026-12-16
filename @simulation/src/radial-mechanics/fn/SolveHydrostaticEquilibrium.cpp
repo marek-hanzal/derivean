@@ -5,6 +5,7 @@
 #include "matter/fn/MaterialFields.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "radial-mechanics/fn/ColumnWorkDispatch.hpp"
+#include "radial-mechanics/fn/FinalizeHydrostaticFields.hpp"
 #include "radial-mechanics/fn/SolveCellAdiabaticVolume.hpp"
 #include "thermodynamics/fn/MixtureComposition.hpp"
 
@@ -15,21 +16,6 @@
 #include <vector>
 
 namespace derivean::simulation::radialMechanics {
-namespace {
-
-[[nodiscard]] double computeSolidAngleWeightedMeanRadius(std::span<const double> surfaceRadiiMeters,
-                                                         std::span<const double> solidAnglesSteradians) noexcept {
-    world::CompensatedSum weightedSum{};
-    world::CompensatedSum solidAngleSum{};
-    for (std::size_t index = 0U; index < surfaceRadiiMeters.size(); ++index) {
-        world::accumulate(weightedSum, surfaceRadiiMeters[index] * solidAnglesSteradians[index]);
-        world::accumulate(solidAngleSum, solidAnglesSteradians[index]);
-    }
-    const double totalSolidAngle = world::combined(solidAngleSum);
-    return totalSolidAngle > 0.0 ? (world::combined(weightedSum) / totalSolidAngle) : 0.0;
-}
-
-} // namespace
 
 std::expected<HydrostaticRelaxationSummary, std::string> solveHydrostaticEquilibrium(
     world::MaterialFields& fields, std::span<const thermodynamics::ThermodynamicState> initialStates,
@@ -98,6 +84,9 @@ std::expected<HydrostaticRelaxationSummary, std::string> solveHydrostaticEquilib
     std::vector<double> workingTargetPressures = previousPressures;
     std::vector<double> columnBottomPressures(columnCount, 0.0);
     std::vector<double> columnMaximumRelativeChanges(columnCount, 0.0);
+    std::vector<std::uint64_t> columnPressureClampCounts(columnCount, 0U);
+    std::vector<std::uint64_t> columnGravityClampCounts(columnCount, 0U);
+    std::uint64_t centralPressureClampCount = 0U;
     double workingCentralRadius = fields.coreInnerRadiusMeters;
 
     constexpr double gravitationalConstant = gravity::newtonianGravitationalConstantCubicMetersPerKilogramSecondSquared;
@@ -113,6 +102,8 @@ std::expected<HydrostaticRelaxationSummary, std::string> solveHydrostaticEquilib
         dispatchColumnWork(columnCount, workQueue, [&](std::uint32_t columnIndex) {
             const double tidalCoefficient = columnTidalCoefficientsPerSecondSquared[columnIndex];
             double overburdenPressure = 0.0;
+            std::uint64_t pressureClamps = 0U;
+            std::uint64_t gravityClamps = 0U;
             for (std::uint32_t reverseStep = 0U; reverseStep < radialLayerCount; ++reverseStep) {
                 const std::uint32_t layerIndex = radialLayerCount - 1U - reverseStep;
                 const std::size_t cellIndex = world::columnCellIndex(columnIndex, layerIndex, radialLayerCount);
@@ -126,11 +117,18 @@ std::expected<HydrostaticRelaxationSummary, std::string> solveHydrostaticEquilib
                         : 0.0;
                 const double tidalOutwardAcceleration =
                     mobilities[cellIndex].tidalYieldFactor * tidalCoefficient * midpointRadius;
-                const double effectiveGravity = std::max(0.1 * selfGravity, selfGravity - tidalOutwardAcceleration);
+                const double rawGravity = selfGravity - tidalOutwardAcceleration;
+                const double effectiveGravity = std::max(0.1 * selfGravity, rawGravity);
+                if (rawGravity < 0.1 * selfGravity) {
+                    ++gravityClamps;
+                }
                 const double density = cellMasses[cellIndex] / workingVolumes[cellIndex];
                 const double deltaPressure = density * effectiveGravity * (outerRadius - innerRadius);
-                const double cellPressure =
-                    std::min(overburdenPressure + 0.5 * deltaPressure, compositions[cellIndex].maximumPressurePascals);
+                const double rawCellPressure = overburdenPressure + 0.5 * deltaPressure;
+                const double cellPressure = std::min(rawCellPressure, compositions[cellIndex].maximumPressurePascals);
+                if (rawCellPressure > compositions[cellIndex].maximumPressurePascals) {
+                    ++pressureClamps;
+                }
                 overburdenPressure += deltaPressure;
 
                 workingTargetPressures[cellIndex] = cellPressure;
@@ -140,6 +138,8 @@ std::expected<HydrostaticRelaxationSummary, std::string> solveHydrostaticEquilib
                 nextVolumes[cellIndex] = solution.volumeCubicMeters;
             }
             columnBottomPressures[columnIndex] = overburdenPressure;
+            columnPressureClampCounts[columnIndex] = pressureClamps;
+            columnGravityClampCounts[columnIndex] = gravityClamps;
         });
 
         // 2. Deterministic solid-angle-weighted central boundary pressure reduction + central ball solve.
@@ -153,8 +153,9 @@ std::expected<HydrostaticRelaxationSummary, std::string> solveHydrostaticEquilib
         const double centralRadiusSquared = workingCentralRadius * workingCentralRadius;
         const double centralSelfPressure = (3.0 * gravitationalConstant * cellMasses[0] * cellMasses[0]) /
                                            (8.0 * std::numbers::pi * centralRadiusSquared * centralRadiusSquared);
-        const double centralPressure =
-            std::min(meanCentralBoundaryPressure + 0.6 * centralSelfPressure, compositions[0].maximumPressurePascals);
+        const double rawCentralPressure = meanCentralBoundaryPressure + 0.6 * centralSelfPressure;
+        const double centralPressure = std::min(rawCentralPressure, compositions[0].maximumPressurePascals);
+        centralPressureClampCount = rawCentralPressure > compositions[0].maximumPressurePascals ? 1U : 0U;
         workingTargetPressures[0] = centralPressure;
         const auto centralSolution = solveCellAdiabaticVolume(compositions[0], previousVolumes[0], previousPressures[0],
                                                               previousEnergies[0], centralPressure);
@@ -200,46 +201,17 @@ std::expected<HydrostaticRelaxationSummary, std::string> solveHydrostaticEquilib
     fields.innerRadiusMeters = std::move(workingInnerRadii);
     fields.outerRadiusMeters = std::move(workingOuterRadii);
     fields.volumeCubicMeters = std::move(workingVolumes);
-    fields.centroidMeters[0] = {0.0, 0.0, 0.0};
 
-    double maximumSurfaceDisplacement = 0.0;
+    std::uint64_t pressureCeilingClampCount = centralPressureClampCount;
+    std::uint64_t gravityFloorClampCount = 0U;
     for (std::uint32_t columnIndex = 0U; columnIndex < columnCount; ++columnIndex) {
-        const auto& direction = grid.cellDirections[columnIndex];
-        for (std::uint32_t layerIndex = 0U; layerIndex < radialLayerCount; ++layerIndex) {
-            const std::size_t cellIndex = world::columnCellIndex(columnIndex, layerIndex, radialLayerCount);
-            const double centroidRadius = world::columnCellCentroidRadiusMeters(fields.innerRadiusMeters[cellIndex],
-                                                                                fields.outerRadiusMeters[cellIndex]);
-            fields.centroidMeters[cellIndex] = core::scaleVector(direction, centroidRadius);
-        }
-        const std::size_t surfaceCell = world::surfaceCellIndex(columnIndex, radialLayerCount);
-        const double newSurfaceRadius = fields.outerRadiusMeters[surfaceCell];
-        fields.surfaceRadiusMeters[columnIndex] = newSurfaceRadius;
-        maximumSurfaceDisplacement =
-            std::max(maximumSurfaceDisplacement, std::abs(newSurfaceRadius - previousSurfaceRadii[columnIndex]));
+        pressureCeilingClampCount += columnPressureClampCounts[columnIndex];
+        gravityFloorClampCount += columnGravityClampCounts[columnIndex];
     }
 
-    // Apply exact realized reversible trapezoidal pressure-volume work across all cells.
-    world::CompensatedSum pressureVolumeWorkSum{};
-    for (std::size_t cellIndex = 0U; cellIndex < totalCells; ++cellIndex) {
-        const double finalEnergy = computeRealizedAdiabaticInternalEnergy(
-            previousVolumes[cellIndex], previousPressures[cellIndex], previousEnergies[cellIndex],
-            workingTargetPressures[cellIndex], fields.volumeCubicMeters[cellIndex]);
-        if (!std::isfinite(finalEnergy) || !(finalEnergy > 0.0)) {
-            return std::unexpected(
-                std::format("Hydrostatic relaxation produced invalid internal energy at cell {}", cellIndex));
-        }
-        fields.internalEnergyJoules[cellIndex] = finalEnergy;
-        world::accumulate(pressureVolumeWorkSum, finalEnergy - previousEnergies[cellIndex]);
-    }
-
-    return HydrostaticRelaxationSummary{
-        .pressureVolumeWorkJoules = world::combined(pressureVolumeWorkSum),
-        .meanSurfaceRadiusBeforeMeters = meanSurfaceRadiusBefore,
-        .meanSurfaceRadiusAfterMeters =
-            computeSolidAngleWeightedMeanRadius(fields.surfaceRadiusMeters, grid.cellSolidAnglesSteradians),
-        .maximumSurfaceDisplacementMeters = maximumSurfaceDisplacement,
-        .iterationCount = iterationCount,
-    };
+    return finalizeHydrostaticFields(fields, previousVolumes, previousPressures, previousEnergies, previousSurfaceRadii,
+                                     workingTargetPressures, meanSurfaceRadiusBefore, iterationCount,
+                                     pressureCeilingClampCount, gravityFloorClampCount);
 }
 
 } // namespace derivean::simulation::radialMechanics

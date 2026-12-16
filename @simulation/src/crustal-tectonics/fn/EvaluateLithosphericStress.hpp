@@ -23,6 +23,11 @@ struct LithosphericStressField {
     std::vector<double> unconstrainedViscousStressPascals;
     std::vector<double> surfaceFluidMobilityFactors;
     std::vector<double> surfaceCohesionPascals;
+    std::vector<double> conductiveCrustThicknessesMeters;
+    std::vector<double> peakLithosphericStrengthsPascals;
+    std::vector<double> surfaceSkinTemperaturesKelvin;
+    std::vector<double> upperMantleViscositiesPascalSeconds;
+    std::vector<double> accumulatedPlasticStrains;
     std::uint32_t activeFaultColumnCount = 0U;
     std::uint32_t activeThrustFaultColumnCount = 0U;
     std::uint32_t activeNormalFaultColumnCount = 0U;

@@ -74,6 +74,9 @@ namespace {
         if (hint.isPolarExtreme) {
             return std::format("{} Pole", rootName);
         }
+        if (hint.isThermalAnomaly) {
+            return std::format("{} Thermal Anomaly", rootName);
+        }
         // Reserve index 3 ("Pole") for genuine polar extremes; use Shield / Craton / High elsewhere.
         const std::string_view suffix = anomalyGenericSuffixes[suffixHash % 3U];
         return std::format("{} {}", rootName, suffix);

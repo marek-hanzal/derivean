@@ -6,7 +6,6 @@
 #include "crustal-tectonics/schema/PlanetaryMorphologyMemory.hpp"
 #include "crustal-tectonics/schema/TectonicSurfaceState.hpp"
 #include "crustal-tectonics/schema/TectonicsLedger.hpp"
-#include "gravity/fn/Gravity.hpp"
 #include "planet-run/schema/PlanetGraphFields.hpp"
 #include "radial-mechanics/fn/EvolveRadialMechanics.hpp"
 #include "radial-mechanics/schema/RadialMechanicsLedger.hpp"
@@ -154,35 +153,8 @@ evolvePlanetThermalStateSecondHalf(const SurfaceFlowFields& fields, const Surfac
         });
 }
 
-[[nodiscard]] inline std::tuple<WorkingGravityField, GravityAssemblyDecision> assemblePlanetGravity(
-    const EvolvedFields& fields) {
-    if (!fields.value) {
-        return {{}, {rejectPlanetStep("Missing evolved material fields")}};
-    }
-    auto assembled = simulation::gravity::assembleGravityField(fields.value);
-    if (!assembled) {
-        return {{}, {rejectPlanetStep(std::move(assembled.error()))}};
-    }
-    return {{std::move(*assembled)}, {{simulation::graph::CalculationAction::accept}}};
-}
-
-[[nodiscard]] inline std::tuple<ComputedGravityMechanics, GravityMechanicsDecision> integratePlanetGravity(
-    const WorkingGravityField& field, const StepContext& context, const StepCancellation& cancellation) {
-    if (cancellation.value.stop_requested()) {
-        return {{}, {rejectPlanetStep("Planet calculation cancelled")}};
-    }
-    if (!field.value) {
-        return {{}, {rejectPlanetStep("Missing working gravity field")}};
-    }
-    auto mechanics =
-        simulation::gravity::gravityMechanicsWithDiagnostics(field.value, cancellation.value, context.value.workQueue);
-    if (!mechanics) {
-        return {{}, {rejectPlanetStep(std::move(mechanics.error().reason))}};
-    }
-    return {{std::make_shared<const simulation::gravity::GravityMechanics>(std::move(*mechanics))},
-            {{simulation::graph::CalculationAction::accept}}};
-}
-
+// 3D Barnes-Hut gravity assembly and mechanics integration are computed once on finalized published fields
+// in PlanetModel::publishStep (inner physics stages use local spherical enclosed-mass gravity directly).
 using PlanetGraph = simulation::graph::Graph<
     simulation::graph::Source<CommittedFields>, simulation::graph::Source<CommittedMaterial>,
     simulation::graph::Source<CommittedMorphologyMemory>, simulation::graph::Source<StepContext>,
@@ -191,8 +163,6 @@ using PlanetGraph = simulation::graph::Graph<
     simulation::graph::Node<"evolvePlanetRadialMechanics", "planet", evolvePlanetRadialMechanics>,
     simulation::graph::Node<"evolvePlanetConvectionAndTectonics", "planet", evolvePlanetConvectionAndTectonics>,
     simulation::graph::Node<"evolvePlanetSurfaceFlow", "planet", evolvePlanetSurfaceFlow>,
-    simulation::graph::Node<"evolvePlanetThermalStateSecondHalf", "planet", evolvePlanetThermalStateSecondHalf>,
-    simulation::graph::Node<"assemblePlanetGravity", "planet", assemblePlanetGravity>,
-    simulation::graph::Node<"integratePlanetGravity", "planet", integratePlanetGravity>>;
+    simulation::graph::Node<"evolvePlanetThermalStateSecondHalf", "planet", evolvePlanetThermalStateSecondHalf>>;
 
 } // namespace derivean::engine::planetRun

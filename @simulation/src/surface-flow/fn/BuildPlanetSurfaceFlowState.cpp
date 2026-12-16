@@ -32,8 +32,15 @@ namespace {
         mixture->totalVolumeCubicMeters > 0.0
             ? std::clamp(mixture->liquidVolumeCubicMeters / mixture->totalVolumeCubicMeters, 0.0, 1.0)
             : 0.0;
+    // Locked crystalline mush below the component meltPercolationThreshold behaves as solid rock (0 m mobile depth),
+    // preventing shallow-water flow from leveling a solidifying crustal shell (Costa et al. 2009).
+    const double percolationThreshold = std::clamp(mixture->meltPercolationThreshold, 0.0, 0.999);
+    const double mobileMeltFraction =
+        liquidFraction > percolationThreshold
+            ? std::clamp((liquidFraction - percolationThreshold) / (1.0 - percolationThreshold), 0.0, 1.0)
+            : 0.0;
     const double effectiveShellDepth = columnAreaSquareMeters > 0.0 ? (cellVolume / columnAreaSquareMeters) : 0.0;
-    const double mobileDepth = std::min(liquidFraction * effectiveShellDepth,
+    const double mobileDepth = std::min(mobileMeltFraction * effectiveShellDepth,
                                         std::clamp(maximumTransferFraction, 0.05, 0.90) * effectiveShellDepth);
     const double surfaceGravity = gravity::newtonianGravitationalConstantCubicMetersPerKilogramSecondSquared *
                                   totalPlanetaryMassKilograms / std::max(outerRadius * outerRadius, 1.0);

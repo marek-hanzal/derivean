@@ -136,32 +136,28 @@ std::expected<PlanetSurfaceFlowResult, std::string> evolvePlanetSurfaceFlow(
     world::MaterialFields workingFields = fields;
     std::vector<double> nextSurfaceVolumes(columnCount, 0.0);
     std::vector<double> columnOutflowVolumes(columnCount, 0.0);
-    world::CompensatedSum surfaceVolumeSum{};
     for (std::uint32_t column = 0U; column < columnCount; ++column) {
-        const double cellVolume = fields.volumeCubicMeters[world::surfaceCellIndex(column, fields.radialLayerCount)];
-        nextSurfaceVolumes[column] = cellVolume;
-        world::accumulate(surfaceVolumeSum, cellVolume);
+        nextSurfaceVolumes[column] = fields.volumeCubicMeters[world::surfaceCellIndex(column, fields.radialLayerCount)];
     }
-    const double minimumBedrockVolume =
-        columnCount > 0U ? (0.35 * world::combined(surfaceVolumeSum) / static_cast<double>(columnCount)) : 0.0;
     for (std::size_t edgeIndex = 0U; edgeIndex < assembly->graph.edges.size(); ++edgeIndex) {
         if (const double flux = stepSummary->edgeVolumeFluxesCubicMeters[edgeIndex]; flux != 0.0) {
             const auto& edge = assembly->graph.edges[edgeIndex];
             columnOutflowVolumes[flux > 0.0 ? edge.firstCellIndex : edge.secondCellIndex] += std::abs(flux);
         }
     }
-    const double maximumTransferFraction = std::clamp(configuration.maximumCellTransferFraction, 0.05, 0.90);
+    // Purely local non-negative residual cell guard (zero global mean-volume fences); any safety-clipped transfer
+    // volume is accounted explicitly in ledger.clippedTransferVolumeCubicMeters.
+    const double maximumTransferFraction = std::clamp(configuration.maximumCellTransferFraction, 0.05, 0.95);
     std::vector<double> donorScaleByColumn(columnCount, 1.0);
     for (std::uint32_t column = 0U; column < columnCount; ++column) {
-        const double availableAboveFloor = std::max(0.0, nextSurfaceVolumes[column] - minimumBedrockVolume);
-        const double allowedOutflow =
-            std::min(maximumTransferFraction * nextSurfaceVolumes[column], availableAboveFloor);
+        const double allowedOutflow = maximumTransferFraction * nextSurfaceVolumes[column];
         if (columnOutflowVolumes[column] > allowedOutflow && columnOutflowVolumes[column] > 0.0) {
             donorScaleByColumn[column] = allowedOutflow / columnOutflowVolumes[column];
         }
     }
 
     world::CompensatedSum realizedViscousHeatingSum{};
+    world::CompensatedSum clippedTransferVolumeSum{};
     for (std::size_t edgeIndex = 0U; edgeIndex < assembly->graph.edges.size(); ++edgeIndex) {
         const auto& edge = assembly->graph.edges[edgeIndex];
         const std::uint32_t firstCell = world::surfaceCellIndex(edge.firstCellIndex, fields.radialLayerCount);
@@ -174,7 +170,11 @@ std::expected<PlanetSurfaceFlowResult, std::string> evolvePlanetSurfaceFlow(
             const std::uint32_t donorCell = volumeFlux > 0.0 ? firstCell : secondCell;
             const std::uint32_t receiverCell = volumeFlux > 0.0 ? secondCell : firstCell;
             edgeScale = donorScaleByColumn[donorColumn];
-            const double movedVolume = edgeScale * std::abs(volumeFlux);
+            const double requestedVolume = std::abs(volumeFlux);
+            const double movedVolume = edgeScale * requestedVolume;
+            if (edgeScale < 1.0) {
+                world::accumulate(clippedTransferVolumeSum, requestedVolume - movedVolume);
+            }
             const double donorFraction = movedVolume / fields.volumeCubicMeters[donorCell];
 
             transferSurfaceFlowSpeciesMassPair(workingFields, fields, donorCell, receiverCell, donorFraction);
@@ -192,6 +192,7 @@ std::expected<PlanetSurfaceFlowResult, std::string> evolvePlanetSurfaceFlow(
         }
     }
     stepSummary->ledger.viscousDissipationEnergyJoules = world::combined(realizedViscousHeatingSum);
+    stepSummary->ledger.clippedTransferVolumeCubicMeters = world::combined(clippedTransferVolumeSum);
 
     for (std::uint32_t column = 0U; column < columnCount; ++column) {
         const std::uint32_t surfaceCell = world::surfaceCellIndex(column, fields.radialLayerCount);

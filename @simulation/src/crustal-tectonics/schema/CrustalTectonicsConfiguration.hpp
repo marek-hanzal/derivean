@@ -18,7 +18,6 @@ struct CrustalTectonicsConfiguration {
     astronomy::PlanetaryOrbitConfiguration orbitConfiguration{};
     double minimumTectonicStrainRatePerSecond = defaultMinimumTectonicStrainRatePerSecond;
     double andersonDivergenceToShearRatio = defaultAndersonDivergenceToShearRatio;
-    double basalCrustalCouplingEfficiency = defaultBasalCrustalCouplingEfficiency;
     double flexuralSpreadingLubricationFactor = defaultFlexuralSpreadingLubricationFactor;
     double maximumCrustalCourantNumber = defaultMaximumCrustalCourantNumber;
     std::uint32_t maximumCrustalSubsteps = defaultMaximumCrustalSubsteps;
@@ -26,7 +25,6 @@ struct CrustalTectonicsConfiguration {
     double lithosphericDikeResistanceFactor = defaultLithosphericDikeResistanceFactor;
     double maximumVolcanicSurfaceExchangeFraction = defaultMaximumVolcanicSurfaceExchangeFraction;
     double maximumVolcanicSourceMeltExtractionFraction = defaultMaximumVolcanicSourceMeltExtractionFraction;
-    double volcanicShieldRetentionFraction = defaultVolcanicShieldRetentionFraction;
     double speciesMassConservationRelativeTolerance = defaultTectonicsSpeciesMassRelativeTolerance;
     double energyBalanceRelativeTolerance = defaultTectonicsEnergyBalanceRelativeTolerance;
 };

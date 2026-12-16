@@ -278,7 +278,6 @@ bool verifyTectonicReliefGpu(render::device::GraphicsDevice&) {
         configuration.mixingAmplitude = 0.05;
         if (!scene.planet.start(configuration) || !waitPlanetReady(scene.planet)) {
             scene.releaseRenderResources();
-            headless.shutdown();
             return false;
         }
 
@@ -306,7 +305,6 @@ bool verifyTectonicReliefGpu(render::device::GraphicsDevice&) {
         if (!snapshot || !relief || !relief->planetaryCells || !relief->planetaryCells->tectonicDetail ||
             !relief->planetaryCells->grid) {
             scene.releaseRenderResources();
-            headless.shutdown();
             return false;
         }
         const auto& grid = *relief->planetaryCells->grid;

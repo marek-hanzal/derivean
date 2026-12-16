@@ -139,37 +139,46 @@ double solveImplicitCellTemperatureKelvin(const SurfaceFlowCellState& cell, doub
     return std::max(candidate, 1.0);
 }
 
-void applyConservativePhaseTransfer(SurfaceFlowCellState& cell, double areaSquareMeters, double stepDurationSeconds,
+void applyConservativePhaseTransfer(SurfaceFlowCellState& cell, double areaSquareMeters, double /*stepDurationSeconds*/,
                                     const SurfaceFlowConfiguration& configuration,
                                     double& netSolidifiedVolumeOut) noexcept {
     netSolidifiedVolumeOut = 0.0;
-    const double rate = std::max(0.0, configuration.solidificationRatePerSecond);
-    if (cell.mobileDepthMeters > 0.0 && cell.liquidMassFraction < configuration.solidificationLockLiquidFraction) {
-        const double lockThreshold = std::max(configuration.solidificationLockLiquidFraction, 1.0e-6);
-        const double lockProgress = std::clamp((lockThreshold - cell.liquidMassFraction) / lockThreshold, 0.0, 1.0);
-        const double exponent = stepDurationSeconds * rate * lockProgress;
-        const double freezeFraction = exponent >= 20.0 ? 1.0 : (1.0 - std::exp(-exponent));
-        double freezeThickness = cell.mobileDepthMeters * freezeFraction;
+    // Drive crystal-lock solidification and remelting strictly from the component's Costa et al. (2009)
+    // meltPercolationThreshold so locked crystalline mush solidifies onto the bed without arbitrary rate tuning.
+    const double percolationThreshold = std::clamp(cell.meltPercolationThreshold, 1.0e-6, 0.999);
+    const double totalLayerThickness = cell.mobileDepthMeters + cell.accretedBedThicknessMeters;
+    if (!(totalLayerThickness > 0.0)) {
+        return;
+    }
+
+    if (cell.mobileDepthMeters > 0.0 && cell.liquidMassFraction < percolationThreshold) {
+        const double lockFraction =
+            std::clamp((percolationThreshold - cell.liquidMassFraction) / percolationThreshold, 0.0, 1.0);
+        const double targetAccretedThickness =
+            std::max(cell.accretedBedThicknessMeters, lockFraction * totalLayerThickness);
+        double freezeThickness =
+            std::min(cell.mobileDepthMeters, targetAccretedThickness - cell.accretedBedThicknessMeters);
         if (cell.mobileDepthMeters - freezeThickness < configuration.wettingThresholdMeters) {
             freezeThickness = cell.mobileDepthMeters;
         }
-        cell.bedElevationMeters += freezeThickness;
-        cell.accretedBedThicknessMeters += freezeThickness;
-        cell.mobileDepthMeters = std::max(0.0, cell.mobileDepthMeters - freezeThickness);
-        netSolidifiedVolumeOut = freezeThickness * areaSquareMeters;
-    } else if (cell.accretedBedThicknessMeters > 0.0 &&
-               cell.liquidMassFraction > configuration.remeltingUnlockLiquidFraction) {
-        const double unlockSpan = std::max(1.0 - configuration.remeltingUnlockLiquidFraction, 1.0e-6);
-        const double meltProgress =
-            std::clamp((cell.liquidMassFraction - configuration.remeltingUnlockLiquidFraction) / unlockSpan, 0.0, 1.0);
-        const double exponent = stepDurationSeconds * rate * meltProgress;
-        const double remeltFraction = exponent >= 20.0 ? 1.0 : (1.0 - std::exp(-exponent));
+        if (freezeThickness > 0.0) {
+            cell.bedElevationMeters += freezeThickness;
+            cell.accretedBedThicknessMeters += freezeThickness;
+            cell.mobileDepthMeters = std::max(0.0, cell.mobileDepthMeters - freezeThickness);
+            netSolidifiedVolumeOut = freezeThickness * areaSquareMeters;
+        }
+    } else if (cell.accretedBedThicknessMeters > 0.0 && cell.liquidMassFraction > percolationThreshold) {
+        const double unlockFraction =
+            std::clamp((cell.liquidMassFraction - percolationThreshold) / (1.0 - percolationThreshold), 0.0, 1.0);
+        const double targetMobileThickness = std::max(cell.mobileDepthMeters, unlockFraction * totalLayerThickness);
         const double remeltThickness =
-            std::min(cell.accretedBedThicknessMeters, cell.accretedBedThicknessMeters * remeltFraction);
-        cell.bedElevationMeters -= remeltThickness;
-        cell.accretedBedThicknessMeters = std::max(0.0, cell.accretedBedThicknessMeters - remeltThickness);
-        cell.mobileDepthMeters += remeltThickness;
-        netSolidifiedVolumeOut = -remeltThickness * areaSquareMeters;
+            std::min(cell.accretedBedThicknessMeters, targetMobileThickness - cell.mobileDepthMeters);
+        if (remeltThickness > 0.0) {
+            cell.bedElevationMeters -= remeltThickness;
+            cell.accretedBedThicknessMeters = std::max(0.0, cell.accretedBedThicknessMeters - remeltThickness);
+            cell.mobileDepthMeters += remeltThickness;
+            netSolidifiedVolumeOut = -remeltThickness * areaSquareMeters;
+        }
     }
 }
 

@@ -15,10 +15,13 @@ namespace derivean::simulation::thermodynamics {
 // - Forsterite IR emissivity & Bond albedo: Christensen et al. (2000), Vasavada et al. (2012).
 // - Bulk Silicate Earth (BSE) radiogenic isotopes (238U, 235U, 232Th, 40K): Turcotte & Schubert (2014) Table 4.2,
 //   McDonough & Sun (1995). Total present-day BSE specific heat production ~7.39e-12 W/kg; 0 W/kg in iron.
-// Mechanical phase-mobility parameters are documented in docs/credits.md#radial-differentiation-and-isostasy-v6:
-// - Liquid iron viscosity (~1e-2 Pa*s): de Wijs et al. (1998); solid metallic creep reference ~1e18 Pa*s.
+// Mechanical phase-mobility and pressure-dependent creep parameters are documented in
+// docs/credits.md#radial-differentiation-and-isostasy-v6 and #mantle-convection-and-crustal-tectonics-v6:
+// - Liquid iron viscosity (~1e-2 Pa*s): de Wijs et al. (1998); solid iron diffusion creep
+//   (E* = 251 kJ/mol, V* = 3.0e-6 m^3/mol, reference 1e18 Pa*s at 1600 K, 0 Pa): Frost & Ashby (1982).
 // - Liquid ultramafic silicate viscosity (~1.0 Pa*s): Liebske et al. (2005), Rubie et al. (2003);
-//   solid mantle creep reference (~1e21 Pa*s): Turcotte & Schubert (2014).
+//   solid mantle creep (E* = 300 kJ/mol, effective mantle V* = 4.0e-6 m^3/mol bridging upper-mantle olivine
+//   and lower-mantle perovskite, reference 1e21 Pa*s at 1600 K, 0 Pa): Karato & Wu (1993), Yamazaki & Karato (2001).
 // - Rheological solid-liquid transition melt fraction (~0.40): Costa et al. (2009), Rubie et al. (2003).
 // - Characteristic dispersed droplet length scale (~0.01 m): Stevenson (1990), Rubie et al. (2003).
 // Brittle failure parameters are documented in docs/credits.md#mantle-convection-and-crustal-tectonics-v6:
@@ -47,7 +50,12 @@ inline constexpr MaterialEquationOfState ironEquationOfState{
     .radiogenicIsotopes = {},
     .liquidViscosityPascalSeconds = 1.0e-2,
     .solidReferenceViscosityPascalSeconds = 1.0e18,
+    .solidActivationEnergyJoulesPerMole = 2.51e5,
+    .activationVolumeCubicMetersPerMole = 3.0e-6,
+    .solidReferenceTemperatureKelvin = 1600.0,
+    .solidReferencePressurePascals = 0.0,
     .meltPercolationThreshold = 0.40,
+    .porousMeltExtractionThreshold = 0.05,
     .characteristicDropletDiameterMeters = 0.01,
     .internalFrictionCoefficient = 0.30,
     .cohesionPascals = 50.0e6,
@@ -89,7 +97,12 @@ inline constexpr MaterialEquationOfState forsteriteEquationOfState{
     }},
     .liquidViscosityPascalSeconds = 1.0,
     .solidReferenceViscosityPascalSeconds = 1.0e21,
+    .solidActivationEnergyJoulesPerMole = 3.0e5,
+    .activationVolumeCubicMetersPerMole = 4.0e-6,
+    .solidReferenceTemperatureKelvin = 1600.0,
+    .solidReferencePressurePascals = 0.0,
     .meltPercolationThreshold = 0.40,
+    .porousMeltExtractionThreshold = 0.02,
     .characteristicDropletDiameterMeters = 0.01,
     .internalFrictionCoefficient = 0.60,
     .cohesionPascals = 20.0e6,

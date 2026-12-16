@@ -25,6 +25,9 @@ struct ConvectionNetwork {
     std::vector<double> cellCreepingViscositiesPascalSeconds;
     std::vector<double> shellMeanDensitiesKilogramsPerCubicMeter;
     std::vector<double> shellMeanTemperaturesKelvin;
+    std::uint64_t viscosityBelowFloorCellCount = 0U;
+    std::uint64_t viscosityInteriorCellCount = 0U;
+    std::uint64_t viscosityAboveCeilingCellCount = 0U;
 
     // O(1) lookup tables for upper-mantle (layer K-2) flow feeding basal lithospheric traction.
     std::vector<std::uint32_t> upperMantleLateralFaceByVoronoiEdge;

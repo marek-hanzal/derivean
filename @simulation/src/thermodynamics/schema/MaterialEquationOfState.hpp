@@ -33,7 +33,12 @@ struct MaterialEquationOfState {
     std::array<RadiogenicIsotope, 4> radiogenicIsotopes{};
     double liquidViscosityPascalSeconds = 0.0;
     double solidReferenceViscosityPascalSeconds = 0.0;
+    double solidActivationEnergyJoulesPerMole = 0.0;
+    double activationVolumeCubicMetersPerMole = 0.0;
+    double solidReferenceTemperatureKelvin = 0.0;
+    double solidReferencePressurePascals = 0.0;
     double meltPercolationThreshold = 0.0;
+    double porousMeltExtractionThreshold = 0.02;
     double characteristicDropletDiameterMeters = 0.0;
     double internalFrictionCoefficient = 0.0;
     double cohesionPascals = 0.0;

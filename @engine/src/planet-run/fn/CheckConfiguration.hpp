@@ -15,7 +15,7 @@ using CommandResult = std::expected<void, std::string>;
     }
     if (configuration.surfaceRefinements < minimumSubdivisionLevel() ||
         configuration.surfaceRefinements > maximumSubdivisionLevel()) {
-        return std::unexpected("Unsupported subdivision level. Choose between 1 and 5");
+        return std::unexpected("Unsupported subdivision level. Choose between 1 and 7");
     }
     if (!(configuration.mixingAmplitude >= 0.0 && configuration.mixingAmplitude <= 1.0)) {
         return std::unexpected("Mixing amplitude must be in [0, 1]");

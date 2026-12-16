@@ -16,6 +16,8 @@ namespace derivean::simulation::crustalTectonics {
 struct CrustalDeformationSummary {
     double totalTransferredCrustalMassKilograms = 0.0;
     double advectionEnergyResidualJoules = 0.0;
+    double clippedVolumeCubicMeters = 0.0;
+    std::uint32_t substepCount = 0U;
     bool massTransferred = false;
 };
 

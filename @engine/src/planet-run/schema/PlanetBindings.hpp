@@ -38,7 +38,6 @@ struct PlanetBindings {
     std::shared_ptr<const simulation::crustalTectonics::TectonicSurfaceState> tectonicSurface{};
     std::shared_ptr<const simulation::crustalTectonics::PlanetaryMorphologyMemory> morphologyMemory{};
     std::shared_ptr<const simulation::surfaceFlow::SurfaceFlowLedger> surfaceFlowLedger{};
-    std::shared_ptr<const simulation::gravity::GravityMechanics> mechanics{};
 
     template <class Continuation>
     std::expected<CommittedFields, std::string> read(std::type_identity<CommittedFields>,
@@ -170,11 +169,6 @@ struct PlanetBindings {
                 return std::unexpected("Missing surface-flow ledger");
             }
             surfaceFlowLedger = output.value;
-        } else if constexpr (std::same_as<Output, ComputedGravityMechanics>) {
-            if (!output.value) {
-                return std::unexpected("Missing gravitational mechanics");
-            }
-            mechanics = output.value;
         }
         return {};
     }

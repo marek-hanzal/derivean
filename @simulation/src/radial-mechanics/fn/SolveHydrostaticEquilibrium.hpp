@@ -24,6 +24,9 @@ struct HydrostaticRelaxationSummary {
     double meanSurfaceRadiusAfterMeters = 0.0;
     double maximumSurfaceDisplacementMeters = 0.0;
     std::uint32_t iterationCount = 0U;
+    std::uint64_t pressureCeilingClampCount = 0U;
+    std::uint64_t gravityFloorClampCount = 0U;
+    std::uint64_t adiabaticEnergyFloorClampCount = 0U;
 };
 
 // Relaxes radial shell boundaries and surface radii into compressible multi-material hydrostatic

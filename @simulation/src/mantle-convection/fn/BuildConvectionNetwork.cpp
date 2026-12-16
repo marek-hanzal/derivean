@@ -1,11 +1,13 @@
 #include "mantle-convection/fn/BuildConvectionNetwork.hpp"
 
+#include "mantle-convection/constant/MantleConvectionConstants.hpp"
 #include "mantle-convection/fn/ColumnPressurePreconditioner.hpp"
 #include "mantle-convection/fn/EvaluateConvectionBuoyancy.hpp"
 #include "mantle-convection/fn/EvaluateStratificationDamping.hpp"
 #include "matter/fn/ColumnGeometry.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "matter/fn/MaterialTotals.hpp"
+#include "thermodynamics/fn/ComponentLaws.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 
 #include <algorithm>
@@ -56,8 +58,10 @@ std::expected<ConvectionNetwork, std::string> buildConvectionNetwork(
                                          : grid.planetRadiusMeters;
     const double radialSpanMeters = std::max(meanSurfaceRadius - fields.coreInnerRadiusMeters, 1.0);
     network.characteristicLengthMeters = configuration.convectiveLengthFraction * radialSpanMeters;
-    const double permeabilityScaleSquareMeters =
-        (network.characteristicLengthMeters * network.characteristicLengthMeters) / configuration.stokesDragCoefficient;
+
+    const auto thermalProfiles = computeCellThermalTransportProfiles(states, laws);
+    const auto& cellThermalExpansions = thermalProfiles.thermalExpansionsPerKelvin;
+    const auto& cellThermalDiffusivities = thermalProfiles.thermalDiffusivitiesSquareMetersPerSecond;
 
     std::vector<double> centroidRadiiMeters(totalCells, 0.0);
     for (std::size_t cellIndex = 1U; cellIndex < totalCells; ++cellIndex) {
@@ -95,7 +99,15 @@ std::expected<ConvectionNetwork, std::string> buildConvectionNetwork(
         }
         const double stratificationDamping =
             computeRadialStratificationDampingFactor(fields, states, laws, lowerCell, upperCell, configuration);
-        const double mobility = stratificationDamping * (permeabilityScaleSquareMeters / faceViscosity);
+        const double faceGravity = 0.5 * (network.cellGravityMetersPerSecondSquared[lowerCell] +
+                                          network.cellGravityMetersPerSecondSquared[upperCell]);
+        const double faceExpansion = 0.5 * (cellThermalExpansions[lowerCell] + cellThermalExpansions[upperCell]);
+        const double faceDiffusivity =
+            0.5 * (cellThermalDiffusivities[lowerCell] + cellThermalDiffusivities[upperCell]);
+        const double permeabilityScale = computeFacePermeabilityScaleSquareMeters(
+            network.characteristicLengthMeters, radialSpanMeters, referenceDensity, faceGravity, faceExpansion,
+            faceDiffusivity, faceViscosity, configuration.stokesDragCoefficient);
+        const double mobility = stratificationDamping * (permeabilityScale / faceViscosity);
         const double faceBuoyancy = 0.5 * (network.cellRadialBuoyancyNewtonsPerCubicMeter[lowerCell] +
                                            network.cellRadialBuoyancyNewtonsPerCubicMeter[upperCell]);
         const double conductance = referenceDensity * faceArea * (mobility / centerDistance);
@@ -173,7 +185,15 @@ std::expected<ConvectionNetwork, std::string> buildConvectionNetwork(
             if (!(centerDistance > 0.0) || !(faceViscosity > 0.0) || !(referenceDensity > 0.0)) {
                 continue;
             }
-            const double mobility = permeabilityScaleSquareMeters / faceViscosity;
+            const double faceGravity = 0.5 * (network.cellGravityMetersPerSecondSquared[firstCell] +
+                                              network.cellGravityMetersPerSecondSquared[secondCell]);
+            const double faceExpansion = 0.5 * (cellThermalExpansions[firstCell] + cellThermalExpansions[secondCell]);
+            const double faceDiffusivity =
+                0.5 * (cellThermalDiffusivities[firstCell] + cellThermalDiffusivities[secondCell]);
+            const double permeabilityScale = computeFacePermeabilityScaleSquareMeters(
+                network.characteristicLengthMeters, radialSpanMeters, referenceDensity, faceGravity, faceExpansion,
+                faceDiffusivity, faceViscosity, configuration.stokesDragCoefficient);
+            const double mobility = permeabilityScale / faceViscosity;
             const double conductance = referenceDensity * faceArea * (mobility / centerDistance);
             const std::uint32_t faceIndex = static_cast<std::uint32_t>(network.faces.size());
             network.faces.push_back(ConvectionFace{

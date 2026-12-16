@@ -16,6 +16,8 @@ struct ConvectionAdvectionSummary {
     double viscousDissipationEnergyJoules = 0.0;
     double advectionEnergyResidualJoules = 0.0;
     double convectiveHeatTransportWatts = 0.0;
+    double realizedVelocityScaleFactor = 1.0;
+    double clippedMassTransferKilograms = 0.0;
     std::vector<double> columnConvectiveHeatFluxWattsPerSquareMeter;
     std::uint32_t substepCount = 0U;
     bool massTransferred = false;

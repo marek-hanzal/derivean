@@ -10,7 +10,10 @@
 
 namespace derivean::simulation::astronomy {
 namespace {
-// IMCCE La2004, one row per Julian millennium, four guard rows on either side.
+// IMCCE La2004 orbital solution sampled at 1 kyr intervals over [-40 Myr, +20 Myr] from J2000 (with 4 guard rows
+// on each side). Beyond this chaotic inner-Solar-System predictability horizon (Laskar et al. 2004, Table 8 and
+// Figs. 20-22), epochs clamp to the nearest tabulated boundary endpoint and explicitly tag the output provenance
+// with SolarOrbitElements::Source::Boundary so downstream diagnostics never confuse clamped epochs with La2004 data.
 // See docs/credits.md and @simulation/tools/import_earth_orbit.py.
 constexpr int earliestMillennium = -40'000;
 constexpr int latestMillennium = 20'000;

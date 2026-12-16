@@ -163,12 +163,55 @@ void checkThreeDimensionalPlumeAndObliqueDownwelling(int& failures) {
                                "3D div v = 0 projection drives oblique lateral-radial mass flow");
 
     if (currentTest.verbose) {
-        std::printf(
-            "[mantleConvection] plume v_max=%.3e m/s | divRes=%.3e | Q_conv=%.3e W | Q_visc=%.3e J | iters=%u\n",
-            evolved->ledger.maximumConvectiveVelocityMetersPerSecond, evolved->ledger.maximumDivergenceRelativeResidual,
-            evolved->ledger.convectiveHeatTransportWatts, evolved->ledger.viscousDissipationEnergyJoules,
-            evolved->ledger.pressureSolverIterations);
+        std::printf("[mantleConvection] plume v_max=%.3e m/s | divRes=%.3e | Q_conv=%.3e W | Q_visc=%.3e J | "
+                    "substeps=%u scale=%.3f | visc[below=%llu interior=%llu above=%llu] | iters=%u\n",
+                    evolved->ledger.maximumConvectiveVelocityMetersPerSecond,
+                    evolved->ledger.maximumDivergenceRelativeResidual, evolved->ledger.convectiveHeatTransportWatts,
+                    evolved->ledger.viscousDissipationEnergyJoules, evolved->ledger.advectionSubstepCount,
+                    evolved->ledger.realizedVelocityScaleFactor,
+                    static_cast<unsigned long long>(evolved->ledger.viscosityBelowFloorCellCount),
+                    static_cast<unsigned long long>(evolved->ledger.viscosityInteriorCellCount),
+                    static_cast<unsigned long long>(evolved->ledger.viscosityAboveCeilingCellCount),
+                    evolved->ledger.pressureSolverIterations);
     }
+    requireSimulationCondition(
+        failures, evolved->ledger.viscosityInteriorCellCount > (fields.volumeCubicMeters.size() / 2U),
+        "Majority of planetary cells live strictly inside unsaturated Karato & Wu viscosity range");
+    requireSimulationCondition(failures,
+                               evolved->ledger.realizedVelocityScaleFactor == 1.0 &&
+                                   evolved->ledger.clippedMassTransferKilograms == 0.0,
+                               "Mantle convection advection completes with zero silent velocity truncation");
+
+    // Verify Karato & Wu (1993) thermal plume weakening, cold slab stiffening, AND pressure stiffening with depth.
+    std::uint32_t hotPlumeCell = 0U;
+    std::uint32_t ambientDeepCell = 0U;
+    std::uint32_t coldSlabCell = 0U;
+    std::uint32_t ambientUpperCell = 0U;
+    for (std::uint32_t column = 0U; column < columnCount; ++column) {
+        const double poleAlignment = grid.cellDirections[column].coordinateY;
+        if (poleAlignment > 0.85 && hotPlumeCell == 0U) {
+            hotPlumeCell = world::columnCellIndex(column, 2U, layerCount);
+        } else if (poleAlignment < -0.85 && coldSlabCell == 0U) {
+            coldSlabCell = world::columnCellIndex(column, layerCount - 2U, layerCount);
+        } else if (std::abs(poleAlignment) < 0.2 && ambientDeepCell == 0U) {
+            ambientDeepCell = world::columnCellIndex(column, 2U, layerCount);
+            ambientUpperCell = world::columnCellIndex(column, layerCount - 2U, layerCount);
+        }
+    }
+    requireSimulationCondition(
+        failures,
+        hotPlumeCell > 0U && ambientDeepCell > 0U && coldSlabCell > 0U && ambientUpperCell > 0U &&
+            evolved->cellCreepingViscositiesPascalSeconds[hotPlumeCell] <
+                0.25 * evolved->cellCreepingViscositiesPascalSeconds[ambientDeepCell],
+        "Hot deep mantle plume exhibits real Karato & Wu viscosity drop (>4x softer than ambient)");
+    requireSimulationCondition(failures,
+                               evolved->cellCreepingViscositiesPascalSeconds[coldSlabCell] >
+                                   5.0 * evolved->cellCreepingViscositiesPascalSeconds[ambientUpperCell],
+                               "Cold downwelling slab exhibits real Karato & Wu thermal stiffening (>5x stiffer)");
+    requireSimulationCondition(failures,
+                               evolved->cellCreepingViscositiesPascalSeconds[ambientDeepCell] >
+                                   3.0 * evolved->cellCreepingViscositiesPascalSeconds[ambientUpperCell],
+                               "Deep lower mantle stiffens via Karato & Wu activation volume V* (>3x upper mantle)");
 
     // Verify exact bitwise multi-thread determinism (1T == 4T).
     core::WorkQueue singleQueue{1U};

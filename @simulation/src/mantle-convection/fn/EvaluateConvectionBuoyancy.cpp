@@ -118,9 +118,12 @@ std::expected<void, std::string> populateCellBuoyancyAndRheology(
         }
     }
 
-    // 2. Data-driven creeping viscosity via @simulation/src/rheology/ clamped into quasi-static creeping bounds.
+    // 2. Data-driven Karato & Wu (1993) pressure-temperature solid creep viscosity with explicit bound accounting.
     const double minimumViscosity = configuration.minimumCreepingViscosityPascalSeconds;
     const double maximumViscosity = configuration.maximumCreepingViscosityPascalSeconds;
+    network.viscosityBelowFloorCellCount = 0U;
+    network.viscosityInteriorCellCount = 0U;
+    network.viscosityAboveCeilingCellCount = 0U;
     for (std::size_t cellIndex = 0U; cellIndex < totalCells; ++cellIndex) {
         const auto& state = states[cellIndex];
         double viscosityVolumeSum = 0.0;
@@ -136,9 +139,8 @@ std::expected<void, std::string> populateCellBuoyancyAndRheology(
             if (!(speciesVolume > 0.0)) {
                 continue;
             }
-            const double liquidFraction = std::clamp(phase.liquidVolumeCubicMeters / speciesVolume, 0.0, 1.0);
-            const double rawViscosity = rheology::computeEffectiveShearViscosityFromEquationOfState(
-                *equation, state.pressurePascals, state.temperatureKelvin, liquidFraction);
+            const double rawViscosity = rheology::computeSolidCreepViscosityFromEquationOfState(
+                *equation, state.pressurePascals, state.temperatureKelvin);
             if (rawViscosity > 0.0 && std::isfinite(rawViscosity)) {
                 viscosityVolumeSum += speciesVolume;
                 weightedLogViscositySum += speciesVolume * std::log(rawViscosity);
@@ -146,11 +148,78 @@ std::expected<void, std::string> populateCellBuoyancyAndRheology(
         }
         const double rawCellViscosity =
             viscosityVolumeSum > 0.0 ? std::exp(weightedLogViscositySum / viscosityVolumeSum) : maximumViscosity;
-        network.cellCreepingViscositiesPascalSeconds[cellIndex] =
-            std::clamp(rawCellViscosity, minimumViscosity, maximumViscosity);
+        if (rawCellViscosity < minimumViscosity) {
+            ++network.viscosityBelowFloorCellCount;
+            network.cellCreepingViscositiesPascalSeconds[cellIndex] = minimumViscosity;
+        } else if (rawCellViscosity > maximumViscosity) {
+            ++network.viscosityAboveCeilingCellCount;
+            network.cellCreepingViscositiesPascalSeconds[cellIndex] = maximumViscosity;
+        } else {
+            ++network.viscosityInteriorCellCount;
+            network.cellCreepingViscositiesPascalSeconds[cellIndex] = rawCellViscosity;
+        }
     }
 
     return {};
+}
+
+CellThermalTransportProfiles computeCellThermalTransportProfiles(
+    std::span<const thermodynamics::ThermodynamicState> states, std::span<const thermodynamics::ComponentLaw> laws) {
+    const std::size_t totalCells = states.size();
+    CellThermalTransportProfiles profiles{
+        .thermalExpansionsPerKelvin = std::vector<double>(totalCells, 3.0e-5),
+        .thermalDiffusivitiesSquareMetersPerSecond = std::vector<double>(totalCells, 1.0e-6),
+    };
+    for (std::size_t cellIndex = 0U; cellIndex < totalCells; ++cellIndex) {
+        double volumeSum = 0.0;
+        double expansionSum = 0.0;
+        double conductivitySum = 0.0;
+        double volumetricHeatCapacitySum = 0.0;
+        for (const auto& phase : states[cellIndex].components) {
+            const auto* equation = thermodynamics::findMaterialEquationOfState(laws, phase.component);
+            const double speciesVolume = phase.solidVolumeCubicMeters + phase.liquidVolumeCubicMeters;
+            if (equation == nullptr || !(speciesVolume > 0.0)) {
+                continue;
+            }
+            const double speciesMass = phase.solidMassKilograms + phase.liquidMassKilograms;
+            volumeSum += speciesVolume;
+            expansionSum += speciesVolume * equation->thermalExpansionCoefficientPerKelvin;
+            conductivitySum += speciesVolume * equation->thermalConductivityWattsPerMeterKelvin;
+            volumetricHeatCapacitySum += speciesMass * equation->specificHeatCapacityJoulesPerKilogramKelvin;
+        }
+        if (volumeSum > 0.0) {
+            if (expansionSum > 0.0) {
+                profiles.thermalExpansionsPerKelvin[cellIndex] = expansionSum / volumeSum;
+            }
+            if (conductivitySum > 0.0 && volumetricHeatCapacitySum > 0.0) {
+                profiles.thermalDiffusivitiesSquareMetersPerSecond[cellIndex] =
+                    conductivitySum / volumetricHeatCapacitySum;
+            }
+        }
+    }
+    return profiles;
+}
+
+double computeFacePermeabilityScaleSquareMeters(double maximumPlumeDiameterMeters, double radialSpanMeters,
+                                                double referenceDensity, double localGravity,
+                                                double thermalExpansionPerKelvin,
+                                                double thermalDiffusivitySquareMetersPerSecond,
+                                                double faceViscosityPascalSeconds,
+                                                double stokesDragCoefficient) noexcept {
+    double plumeDiameter = maximumPlumeDiameterMeters;
+    if (referenceDensity > 0.0 && localGravity > 0.0 && thermalExpansionPerKelvin > 0.0 &&
+        thermalDiffusivitySquareMetersPerSecond > 0.0 && faceViscosityPascalSeconds > 0.0 && radialSpanMeters > 0.0) {
+        const double localRayleighNumber = (referenceDensity * localGravity * thermalExpansionPerKelvin *
+                                            defaultBoundaryLayerReferenceTemperatureContrastKelvin * radialSpanMeters *
+                                            radialSpanMeters * radialSpanMeters) /
+                                           (thermalDiffusivitySquareMetersPerSecond * faceViscosityPascalSeconds);
+        if (localRayleighNumber > criticalRayleighNumberRigidBoundaries) {
+            const double boundaryLayerDiameter =
+                2.0 * radialSpanMeters * std::cbrt(criticalRayleighNumberRigidBoundaries / localRayleighNumber);
+            plumeDiameter = std::min(maximumPlumeDiameterMeters, boundaryLayerDiameter);
+        }
+    }
+    return (plumeDiameter * plumeDiameter) / stokesDragCoefficient;
 }
 
 } // namespace derivean::simulation::mantleConvection

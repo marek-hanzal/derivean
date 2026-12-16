@@ -71,7 +71,7 @@ bool verifyOrbitalGlobe(render::device::GraphicsDevice&) {
         engine::planetRun::Configuration configuration{};
         configuration.seed = 42U;
         configuration.surfaceRefinements = 2U;
-        configuration.stepCount = 4568U;
+        configuration.stepCount = 4U;
         configuration.targetStep = 0U;
         configuration.mixingAmplitude = 0.05;
         if (!scene.planet.start(configuration) || !waitPlanetReady(scene.planet)) {
@@ -100,8 +100,8 @@ bool verifyOrbitalGlobe(render::device::GraphicsDevice&) {
             passed &= (centerLuminance > 25.0) && (centerLuminance > spaceLuminance * 2.0);
         }
 
-        // 2. Advance 1 Myr to cooled solid rock so solar matte reflectance (dayside vs nightside) is tested
-        // without Year-0 2,040 K magma-ocean incandescence swamping reflected sunlight.
+        // 2. Advance 1.142 Gyr (1 coarse Deep Time step) to cooled solid rock so solar matte reflectance (dayside vs
+        // nightside) is tested without magma-ocean incandescence swamping reflected sunlight.
         passed &= scene.planet.advance(1U).has_value() && waitPlanetReady(scene.planet);
         auto view = scene.planet.view();
         const auto preparedBeforeFlat = scene.planet.prepare();

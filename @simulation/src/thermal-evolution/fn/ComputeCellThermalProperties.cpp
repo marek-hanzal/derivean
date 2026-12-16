@@ -28,10 +28,13 @@ std::expected<std::vector<CellThermalProperties>, std::string> computeCellTherma
     for (std::size_t cellIndex = 0U; cellIndex < totalCells; ++cellIndex) {
         const auto components = world::componentsAt(fields, cellIndex);
         world::CompensatedSum totalReferenceVolume{};
+        world::CompensatedSum totalMass{};
         world::CompensatedSum weightedConductivity{};
         world::CompensatedSum weightedEmissivity{};
         world::CompensatedSum weightedBondAlbedo{};
         world::CompensatedSum weightedPercolationThreshold{};
+        world::CompensatedSum weightedSpecificHeat{};
+        world::CompensatedSum weightedLatentHeat{};
 
         for (const auto& entry : components) {
             if (!std::isfinite(entry.kilograms) || entry.kilograms < 0.0) {
@@ -48,16 +51,21 @@ std::expected<std::vector<CellThermalProperties>, std::string> computeCellTherma
             // bounded between pure-component values, and constant within a fixed-composition step.
             const double componentReferenceVolume = entry.kilograms / equation->referenceDensityKilogramsPerCubicMeter;
             world::accumulate(totalReferenceVolume, componentReferenceVolume);
+            world::accumulate(totalMass, entry.kilograms);
             world::accumulate(weightedConductivity,
                               componentReferenceVolume * equation->thermalConductivityWattsPerMeterKelvin);
             world::accumulate(weightedEmissivity, componentReferenceVolume * equation->surfaceThermalEmissivity);
             world::accumulate(weightedBondAlbedo, componentReferenceVolume * equation->surfaceBondAlbedo);
             world::accumulate(weightedPercolationThreshold,
                               componentReferenceVolume * equation->meltPercolationThreshold);
+            world::accumulate(weightedSpecificHeat,
+                              entry.kilograms * equation->specificHeatCapacityJoulesPerKilogramKelvin);
+            world::accumulate(weightedLatentHeat, entry.kilograms * equation->latentHeatOfFusionJoulesPerKilogram);
         }
 
         const double referenceVolume = world::combined(totalReferenceVolume);
-        if (!(referenceVolume > 0.0) || !std::isfinite(referenceVolume)) {
+        const double cellMass = world::combined(totalMass);
+        if (!(referenceVolume > 0.0) || !std::isfinite(referenceVolume) || !(cellMass > 0.0)) {
             return std::unexpected(std::format("Cell {} has zero positive material volume", cellIndex));
         }
         properties.push_back(CellThermalProperties{
@@ -65,6 +73,8 @@ std::expected<std::vector<CellThermalProperties>, std::string> computeCellTherma
             .surfaceThermalEmissivity = world::combined(weightedEmissivity) / referenceVolume,
             .surfaceBondAlbedo = world::combined(weightedBondAlbedo) / referenceVolume,
             .meltPercolationThreshold = world::combined(weightedPercolationThreshold) / referenceVolume,
+            .specificHeatCapacityJoulesPerKilogramKelvin = world::combined(weightedSpecificHeat) / cellMass,
+            .latentHeatOfFusionJoulesPerKilogram = world::combined(weightedLatentHeat) / cellMass,
         });
     }
     return properties;

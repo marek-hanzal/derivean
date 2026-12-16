@@ -18,7 +18,6 @@ struct ThermalStepConfiguration {
     std::uint32_t maximumConjugateGradientIterations = defaultMaximumConjugateGradientIterations;
     double energyBalanceRelativeTolerance = defaultEnergyBalanceRelativeTolerance;
     double moltenConvectiveSkinMeters = defaultMoltenConvectiveSkinMeters;
-    double maximumSolidConductiveSkinMeters = defaultMaximumSolidConductiveSkinMeters;
     bool enableSolarInsolation = true;
     bool enableSurfaceRadiation = true;
     bool enableSurfaceConductiveLid = true;

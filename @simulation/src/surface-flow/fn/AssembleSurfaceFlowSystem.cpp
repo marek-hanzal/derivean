@@ -121,10 +121,10 @@ void assembleSurfaceFlowSystem(const SurfaceFlowGraph& graph, const SurfaceFlowS
             double matrixWeight =
                 stepDurationSeconds * (edge.edgeLengthMeters / edge.centerDistanceMeters) * conductivity;
 
-            // Preserve binary64 diagonal dominance on geological Deep-Time steps while relaxing to <1e-7 flatness.
+            // Preserve binary64 diagonal dominance on geological Deep-Time steps while relaxing to <1 mm flatness.
             const double minimumArea = std::min(graph.cellAreasSquareMeters[edge.firstCellIndex],
                                                 graph.cellAreasSquareMeters[edge.secondCellIndex]);
-            const double maximumMatrixWeight = 1.0e9 * minimumArea;
+            const double maximumMatrixWeight = 1.0e8 * minimumArea;
             if (matrixWeight > maximumMatrixWeight) {
                 conductivity *= (maximumMatrixWeight / matrixWeight);
                 matrixWeight = maximumMatrixWeight;

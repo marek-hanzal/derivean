@@ -211,8 +211,8 @@ void normalizeZeroMeanAndUnitPeak(std::vector<double>& samples, std::span<const 
 std::expected<void, std::string> validateInitializationConfiguration(
     const PlanetInitializationConfiguration& configuration) {
     if (configuration.subdivisionLevel < world::voronoiSphere::minimumPlanetarySubdivisionLevel ||
-        configuration.subdivisionLevel > world::voronoiSphere::highDetailPlanetarySubdivisionLevel) {
-        return std::unexpected("Voronoi subdivision level must be between 1 and 5");
+        configuration.subdivisionLevel > world::voronoiSphere::maximumPlanetarySubdivisionLevel) {
+        return std::unexpected("Voronoi subdivision level must be between 1 and 7");
     }
     if (configuration.radialLayerCount < 2U || configuration.radialLayerCount > 32U) {
         return std::unexpected("Radial layer count must be between 2 and 32");

@@ -4,18 +4,6 @@
 
 namespace derivean::simulation::crustalTectonics {
 
-// Brittle-ductile transition reference depth [m] and effective pore/magmatic pressure reduction factor (1 - lambda_p)
-// for depth-averaged Byerlee brittle yield across the seismogenic layer [0, z_brittle]:
-//   sigma_n_eff = (1 - lambda_p) * 0.5 * rho * g * z_brittle
-// (Byerlee 1978; Brace & Kohlstedt 1980; Moresi & Solomatov 1998; Tackley 2000 ~40-60 MPa mobile-lid yield stress;
-// Turcotte & Schubert 2014 Ch. 8).
-inline constexpr double defaultBrittleCrustReferenceDepthMeters = 15.0e3;
-inline constexpr double defaultEffectiveOverburdenStressFactor = 0.25;
-
-// Reference deformable crustal thickness [m] (~50 km continental/orogenic crust; Turcotte & Schubert 2014 Ch. 3)
-// so lateral tectonic shortening and Poiseuille flexural spreading balance at realistic Earth-scale mountain belts.
-inline constexpr double defaultDeformableCrustThicknessMeters = 50.0e3;
-
 // Minimum horizontal strain-rate threshold [1/s] below which tectonic fault classification remains quiescent.
 inline constexpr double defaultMinimumTectonicStrainRatePerSecond = 1.0e-18;
 
@@ -23,27 +11,29 @@ inline constexpr double defaultMinimumTectonicStrainRatePerSecond = 1.0e-18;
 // Pure uniaxial shortening/extension has ratio 2.0; pure shear has ratio 0.0 (Anderson 1905).
 inline constexpr double defaultAndersonDivergenceToShearRatio = 0.5;
 
-// Fraction of asthenospheric lateral speed coupled into solid lithospheric shortening/extension across yielded margins.
-inline constexpr double defaultBasalCrustalCouplingEfficiency = 0.15;
-
-// Viscous channel lubrication factor (12 for Poiseuille sheet flow) governing gravitational flexural spreading
-// of crustal thickness contrasts (Turcotte & Schubert 2014 Ch. 3 & Ch. 6).
+// Viscous channel lubrication factor (12 for Poiseuille sheet flow) governing Bingham critical-taper
+// gravitational spreading of over-steepened topography above lithospheric yield (Rey et al. 2001).
 inline constexpr double defaultFlexuralSpreadingLubricationFactor = 12.0;
 
-// Conservative discrete maximum principle cap per edge for flexural topographic diffusion on degree-6 Voronoi meshes.
-inline constexpr double defaultFlexuralEdgeRelaxationCap = 1.0 / 12.0;
+// CFL-safe crustal transport substep limits; high runaway-safety ceiling eliminates silent velocity throttling.
 inline constexpr double defaultMaximumCrustalCourantNumber = 0.40;
-inline constexpr std::uint32_t defaultMaximumCrustalSubsteps = 8U;
+inline constexpr std::uint32_t defaultMaximumCrustalSubsteps = 512U;
 
-// McKenzie (1984) Kozeny-Carman porous permeability geometric factor and effective dike-to-column area resistance.
+// McKenzie (1984) Kozeny-Carman porous permeability geometric factor and effective dike-to-column area resistance
+// accounting for 1-3 mm mantle olivine grain scale vs. magma-ocean droplet diameter and localized conduit area.
 // See docs/credits.md#mantle-convection-and-crustal-tectonics-v6.
 inline constexpr double defaultKozenyCarmanPermeabilityDenominator = 1000.0;
-inline constexpr double defaultLithosphericDikeResistanceFactor = 1.0e4;
+inline constexpr double defaultLithosphericDikeResistanceFactor = 1.0e5;
 
-// Upper bounds on per-step conservative volcanic melt ascent and volcanic shield edifice mass retention.
+// Per-substep stability bounds on conservative volcanic melt ascent; basal return derives from local Airy isostasy.
 inline constexpr double defaultMaximumVolcanicSurfaceExchangeFraction = 0.45;
 inline constexpr double defaultMaximumVolcanicSourceMeltExtractionFraction = 0.50;
-inline constexpr double defaultVolcanicShieldRetentionFraction = 0.002;
+
+// Minimum local cell volume retention fraction preserving strictly positive mass/volume for EOS recovery.
+inline constexpr double defaultMinimumLocalCellVolumeRetentionFraction = 0.05;
+
+// Characteristic basalt flow thickness [m] for smooth thermal vent heating onset without zero-flux jumps.
+inline constexpr double defaultMinimumThermalVentDepositMeters = 0.05;
 
 // Persistent lithospheric brittle plastic strain weakening and long-timescale thermal/isostatic memory constants
 // (Lavier et al. 2000; Tackley 2000; Bercovici & Ricard 2014; Turcotte & Schubert 2014 Ch. 4 & Ch. 6).

@@ -14,14 +14,6 @@ inline constexpr double defaultWettingThresholdMeters = 1.0e-6;
 // Dimensionless quadratic bottom drag coefficient for low-viscosity turbulent gravity waves.
 inline constexpr double defaultTurbulentDragCoefficient = 2.5e-3;
 
-// Crystal-lock liquid mass fraction threshold below which mobile flow solidifies onto bedElevationMeters,
-// and remelting unlock threshold above which accreted bed thickness remobilizes into mobileDepthMeters.
-inline constexpr double defaultSolidificationLockLiquidFraction = 0.15;
-inline constexpr double defaultRemeltingUnlockLiquidFraction = 0.35;
-
-// Characteristic phase-lock transfer rate [s^-1] once liquidMassFraction drops below solidificationLockLiquidFraction.
-inline constexpr double defaultSolidificationRatePerSecond = 0.35;
-
 // Conductive surface thermal boundary-layer skin thickness [m] coupling thin mobile films and exposed
 // solidified beds to the upper rock skin (delta = 2 * sqrt(kappa * t) for silicate rock over ~155 s;
 // Turcotte & Schubert 2014, Chapter 4). Prevents unphysical single-step thermal collapse as h -> 0.
@@ -34,7 +26,7 @@ inline constexpr double defaultSolidBedThermalSkinMeters = defaultSurfaceThermal
 inline constexpr double defaultSpaceSinkTemperatureKelvin = 2.72548;
 
 inline constexpr double defaultConjugateGradientRelativeTolerance = 1.0e-12;
-inline constexpr std::uint32_t defaultMaximumConjugateGradientIterations = 1024U;
+inline constexpr std::uint32_t defaultMaximumConjugateGradientIterations = 4096U;
 inline constexpr double defaultVolumeConservationRelativeTolerance = 1.0e-12;
 inline constexpr double defaultSpeciesMassConservationRelativeTolerance = 1.0e-13;
 inline constexpr double defaultPlanetEnergyBalanceRelativeTolerance = 1.0e-10;

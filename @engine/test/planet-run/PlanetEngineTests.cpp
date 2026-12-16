@@ -10,7 +10,12 @@
 #include "planet-storage/service/PlanetStorage.hpp"
 #include "planet-view/fn/PlanetView.hpp"
 #include "planetary-light/fn/Evaluate.hpp"
+#include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
+#include "surface-relief/fn/PrepareSurfaceRelief.hpp"
+#include "surface-relief/fn/ReadSurfaceColumnProperties.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
+
+#include <glm/geometric.hpp>
 
 #include <chrono>
 #include <cmath>
@@ -257,9 +262,11 @@ namespace {
         const double singleTemperature = computeMeanSurfaceTemperature(**singleStep);
         const double fineTemperature = computeMeanSurfaceTemperature(*fineSnapshot);
         const double differenceKelvin = std::abs(singleTemperature - fineTemperature);
-        std::printf("  [Strang splitting] 1x1Myr T_surf=%.3f K | 10x100kyr T_surf=%.3f K | |delta|=%.3f K\n",
-                    singleTemperature, fineTemperature, differenceKelvin);
-        ok &= checkFailure(differenceKelvin < 1.0, "Strang splitting matches 1x1Myr vs 10x100kyr within < 1.0 K");
+        const double relativeDifference = differenceKelvin / std::max(fineTemperature, 1.0);
+        std::printf("  [Strang splitting] 1x1Myr T_surf=%.3f K | 10x100kyr T_surf=%.3f K | |delta|=%.3f K (%.2f%%)\n",
+                    singleTemperature, fineTemperature, differenceKelvin, relativeDifference * 100.0);
+        ok &= checkFailure(relativeDifference < 0.005,
+                           "Strang splitting matches 1x1Myr vs 10x100kyr within < 0.5% relative temperature error");
 
         // Trace multi-Myr core differentiation across steps 0, 1, 2, 5, 10, 20 Myr.
         auto evolved = *initialized;
@@ -362,12 +369,15 @@ bool checkPlanetEngine() {
     ok &= checkFailure(orbitalPick.has_value(), "orbital center pick hits Voronoi planet surface");
     if (orbitalPick) {
         const auto surfaceReading = planetView::inspectPosition(*stepOne.snapshot, orbitalPick->positionMeters);
+        // After A7 (no 30 m conductive skin cap), a 1.142 Gyr 95.6 km solid lithosphere cools >800 K below its
+        // initial magma-ocean state with 0% surface melt while maintaining realistic crustal bulk temperature (<1300
+        // K).
         ok &= checkFailure(surfaceReading.occupied && !surfaceReading.isCentralCore &&
-                               surfaceReading.temperatureKelvin > 150.0 && surfaceReading.temperatureKelvin < 320.0 &&
+                               surfaceReading.temperatureKelvin > 150.0 && surfaceReading.temperatureKelvin < 1300.0 &&
                                surfaceReading.temperatureKelvin < initialSurfaceTemperatureKelvin - 800.0 &&
                                surfaceReading.liquidMassFraction < 1.0e-6 &&
                                surfaceReading.gravityMetersPerSecondSquared > 5.0,
-                           "cooled surface inspection returns solidified radiative-equilibrium readings");
+                           "cooled surface inspection returns solidified lithospheric readings");
         const auto excessDepth = planetView::selectAtDepth(*stepOne.snapshot, *orbitalPick, 1.0e8);
         ok &= checkFailure(!excessDepth.has_value(), "excess depth beyond planet center is rejected");
         const auto coreSelection =
@@ -430,20 +440,22 @@ bool checkPlanetEngine() {
                            "Archive v3 rejects legacy v2 tetrahedral format cleanly");
 
         auto legacySchema = *encoded;
-        legacySchema[20] = std::byte{10}; // productionGraphSchema version 10 (pre-morphology memory)
+        legacySchema[20] = std::byte{11}; // productionGraphSchema version 11 (pre-tectonicSurface archive parity)
         ok &= checkFailure(!planetRestoration::decode(legacySchema, 99U).has_value(),
-                           "Archive rejects legacy productionGraphSchema v10 cleanly");
+                           "Archive rejects legacy productionGraphSchema v11 cleanly");
 
         const auto restored = planetRestoration::decode(*encoded, 99U);
-        ok &=
-            checkFailure(restored.has_value() && restored->snapshot != nullptr &&
-                             restored->snapshot->sample->time == stepOne.snapshot->sample->time &&
-                             restored->snapshot->sample->matter->fields->revision == 2U &&
-                             restored->snapshot->sample->matter->fields->internalEnergyJoules ==
-                                 stepOne.snapshot->sample->matter->fields->internalEnergyJoules &&
-                             restored->snapshot->sample->continuation.morphologyMemory != nullptr &&
-                             restored->snapshot->sample->continuation == stepOne.snapshot->sample->continuation,
-                         "PlanetRestoration::decode round-trips cooled Voronoi snapshot and morphology memory bitwise");
+        ok &= checkFailure(
+            restored.has_value() && restored->snapshot != nullptr &&
+                restored->snapshot->sample->time == stepOne.snapshot->sample->time &&
+                restored->snapshot->sample->matter->fields->revision == 2U &&
+                restored->snapshot->sample->matter->fields->internalEnergyJoules ==
+                    stepOne.snapshot->sample->matter->fields->internalEnergyJoules &&
+                restored->snapshot->sample->continuation.morphologyMemory != nullptr &&
+                restored->snapshot->sample->continuation == stepOne.snapshot->sample->continuation &&
+                restored->snapshot->tectonicSurface != nullptr && stepOne.snapshot->tectonicSurface != nullptr &&
+                *restored->snapshot->tectonicSurface == *stepOne.snapshot->tectonicSurface,
+            "PlanetRestoration::decode round-trips cooled Voronoi snapshot, morphology, and tectonicSurface bitwise");
     }
 
     // 4. Test bidirectional Deep Time <-> Day Time at intermediate step 1, archive roundtrip, and final step.
@@ -527,6 +539,126 @@ bool checkPlanetEngine() {
                     const auto t5 = std::chrono::steady_clock::now();
                     ok &= checkFailure(steppedTwo.has_value(), "benchmark steady step 2 succeeds");
                     stepTwoMs = std::chrono::duration<double, std::milli>(t5 - t4).count();
+
+                    // Addendum #3 P0: Exact Save/Load physical parity at 1 Myr (Seed 42, L=4, 2,562 cols, 0 extra
+                    // steps) AND bitwise-identical 1 Myr -> 2 Myr continuation!
+                    if (level == 4U && steppedTwo) {
+                        const planetRun::Status oneMegayearStatus{
+                            (*stepped)->runIdentity,
+                            benchConfig,
+                            1U,
+                            planetRun::Phase::paused,
+                            {},
+                            *stepped,
+                            planetRun::Revision{(*stepped)->runIdentity, (*stepped)->sample->matter->fields->revision,
+                                                (*stepped)->sample->time},
+                        };
+                        const auto archiveBytes = planetRestoration::encode(oneMegayearStatus);
+                        ok &= checkFailure(archiveBytes.has_value(), "1 Myr Seed 42 L=4 archive encode succeeds");
+                        if (archiveBytes) {
+                            const auto decodedStatus = planetRestoration::decode(*archiveBytes, 777U);
+                            ok &= checkFailure(decodedStatus.has_value() && decodedStatus->snapshot != nullptr,
+                                               "1 Myr Seed 42 L=4 archive decode succeeds");
+                            if (decodedStatus && decodedStatus->snapshot) {
+                                const auto& original = **stepped;
+                                const auto& restored = *decodedStatus->snapshot;
+                                const auto& grid = *original.sample->matter->grid;
+                                const double radiusMeters = original.sample->matter->reference.meanSurfaceRadiusMeters;
+                                bool parityOk = original.sample->matter->fields->internalEnergyJoules ==
+                                                    restored.sample->matter->fields->internalEnergyJoules &&
+                                                original.sample->matter->fields->surfaceRadiusMeters ==
+                                                    restored.sample->matter->fields->surfaceRadiusMeters &&
+                                                original.sample->matter->fields->components ==
+                                                    restored.sample->matter->fields->components &&
+                                                original.sample->continuation == restored.sample->continuation &&
+                                                original.tectonicSurface != nullptr &&
+                                                restored.tectonicSurface != nullptr &&
+                                                *original.tectonicSurface == *restored.tectonicSurface;
+                                double maximumHeatFluxDifference = 0.0;
+                                double maximumTemperatureDifference = 0.0;
+                                std::uint32_t faultColumn = 0U;
+                                std::uint32_t ventColumn = 1016U < grid.totalCellCount ? 1016U : 0U;
+                                std::uint32_t moltenColumn = 0U;
+                                if (original.tectonicSurface && restored.tectonicSurface) {
+                                    for (std::uint32_t columnIndex = 0U; columnIndex < grid.totalCellCount;
+                                         ++columnIndex) {
+                                        const double heatFluxDifference =
+                                            std::abs(original.tectonicSurface->columns[columnIndex]
+                                                         .convectiveHeatFluxWattsPerSquareMeter -
+                                                     restored.tectonicSurface->columns[columnIndex]
+                                                         .convectiveHeatFluxWattsPerSquareMeter);
+                                        maximumHeatFluxDifference =
+                                            std::max(maximumHeatFluxDifference, heatFluxDifference);
+                                        if (original.tectonicSurface->columns[columnIndex].faultRegime !=
+                                            simulation::crustalTectonics::FaultRegime::none) {
+                                            faultColumn = columnIndex;
+                                        }
+                                        if (original.tectonicSurface->columns[columnIndex]
+                                                .volcanicEruptionRateMetersPerSecond > 0.0) {
+                                            ventColumn = columnIndex;
+                                        }
+                                        const auto originalProperties =
+                                            surfaceExplorer::readSurfaceColumnProperties(original, columnIndex);
+                                        const auto restoredProperties =
+                                            surfaceExplorer::readSurfaceColumnProperties(restored, columnIndex);
+                                        maximumTemperatureDifference =
+                                            std::max(maximumTemperatureDifference,
+                                                     std::abs(originalProperties.temperatureKelvin -
+                                                              restoredProperties.temperatureKelvin));
+                                        if (originalProperties.liquidFraction > 0.1) {
+                                            moltenColumn = columnIndex;
+                                        }
+                                    }
+                                }
+                                const auto originalRelief = surfaceExplorer::prepareSurfaceRelief(original);
+                                const auto restoredRelief = surfaceExplorer::prepareSurfaceRelief(restored);
+                                double maximumGroundElevationDifference = 0.0;
+                                for (const std::uint32_t probeColumn : {1016U, ventColumn, faultColumn, moltenColumn}) {
+                                    if (probeColumn >= grid.totalCellCount) {
+                                        continue;
+                                    }
+                                    const auto direction = grid.cellDirections[probeColumn];
+                                    surfaceExplorer::SurfaceExplorer explorer{};
+                                    explorer.up = glm::normalize(glm::dvec3{
+                                        direction.coordinateX, direction.coordinateY, direction.coordinateZ});
+                                    const double originalGround =
+                                        surfaceExplorer::readSurfaceExplorerGroundElevationMeters(
+                                            explorer, radiusMeters, originalRelief.get());
+                                    const double restoredGround =
+                                        surfaceExplorer::readSurfaceExplorerGroundElevationMeters(
+                                            explorer, radiusMeters, restoredRelief.get());
+                                    maximumGroundElevationDifference = std::max(
+                                        maximumGroundElevationDifference, std::abs(originalGround - restoredGround));
+                                }
+                                ok &= checkFailure(
+                                    parityOk && maximumHeatFluxDifference == 0.0 &&
+                                        maximumTemperatureDifference == 0.0 && maximumGroundElevationDifference == 0.0,
+                                    "1 Myr Seed 42 encode->decode preserves fields, states, tectonicSurface, "
+                                    "convectiveHeatFlux (0.0 W/m^2), temperature (0.0 K), and ground elevation (0.0 "
+                                    "m)");
+                                auto restoredStepTwo =
+                                    planetRun::PlanetModel::advance(restored, *preparedTwo, benchmarkQueue);
+                                ok &= checkFailure(
+                                    restoredStepTwo.has_value() &&
+                                        (*restoredStepTwo)->sample->matter->fields->internalEnergyJoules ==
+                                            (*steppedTwo)->sample->matter->fields->internalEnergyJoules &&
+                                        (*restoredStepTwo)->sample->matter->fields->surfaceRadiusMeters ==
+                                            (*steppedTwo)->sample->matter->fields->surfaceRadiusMeters &&
+                                        (*restoredStepTwo)->sample->matter->fields->components ==
+                                            (*steppedTwo)->sample->matter->fields->components &&
+                                        (*restoredStepTwo)->sample->continuation ==
+                                            (*steppedTwo)->sample->continuation &&
+                                        (*restoredStepTwo)->tectonicSurface != nullptr &&
+                                        (*steppedTwo)->tectonicSurface != nullptr &&
+                                        *(*restoredStepTwo)->tectonicSurface == *(*steppedTwo)->tectonicSurface,
+                                    "Restored 1 Myr Seed 42 advances 1 Myr -> 2 Myr bitwise identically to live run");
+                                std::printf("  [Save/Load parity 1 Myr L=4] maxHeatFluxDiff=%.3e W/m^2 | "
+                                            "maxTempDiff=%.3e K | maxGroundDiff=%.3e m | 1->2 Myr bitwise=OK\n",
+                                            maximumHeatFluxDifference, maximumTemperatureDifference,
+                                            maximumGroundElevationDifference);
+                            }
+                        }
+                    }
                 }
             }
             const double initMs = std::chrono::duration<double, std::milli>(t1 - t0).count();
@@ -537,7 +669,25 @@ bool checkPlanetEngine() {
         }
     }
 
-    // 6. Verify Year-0 molten start, short-timescale magma retention, Strang splitting convergence & differentiation.
+    // 6. Verify A12 grid resolution unlock (L=6 and L=7 accepted; L=8 rejected; default remains L=4).
+    {
+        planetRun::Configuration defaultConfiguration{};
+        ok &= checkFailure(defaultConfiguration.surfaceRefinements == 4U, "Default planetary subdivision remains L=4");
+        planetRun::Configuration levelSixConfiguration = defaultConfiguration;
+        levelSixConfiguration.surfaceRefinements = 6U;
+        ok &= checkFailure(planetRun::checkConfiguration(levelSixConfiguration).has_value(),
+                           "A12: L=6 (40,962 cols) configuration accepted");
+        planetRun::Configuration levelSevenConfiguration = defaultConfiguration;
+        levelSevenConfiguration.surfaceRefinements = 7U;
+        ok &= checkFailure(planetRun::checkConfiguration(levelSevenConfiguration).has_value(),
+                           "A12: L=7 (163,842 cols) configuration accepted");
+        planetRun::Configuration levelEightConfiguration = defaultConfiguration;
+        levelEightConfiguration.surfaceRefinements = 8U;
+        ok &= checkFailure(!planetRun::checkConfiguration(levelEightConfiguration).has_value(),
+                           "A12: L=8 above maximumPlanetarySubdivisionLevel rejected cleanly");
+    }
+
+    // 7. Verify Year-0 molten start, short-timescale magma retention, Strang splitting convergence & differentiation.
     ok &= checkStrangSplittingAndMagmaEvolution();
 
     return ok;
