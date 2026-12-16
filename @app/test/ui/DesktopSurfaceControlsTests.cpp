@@ -1,10 +1,16 @@
+// Cohesive 3D surface controls and in-game map test (~290 lines): double-click landing, compact HUD altitude
+// and planet-center radial distance telemetry, flight/look controls, 2:1 map teleport, and Home/Help overlays.
 #include "camera/fn/OrbitalGlobeConstants.hpp"
 #include "planet-surface/schema/SurfaceFlashlightMode.hpp"
+#include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "ui/DesktopUiTestHelpers.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <format>
 #include <numbers>
+#include <string>
 
 namespace derivean::application::test {
 
@@ -59,12 +65,25 @@ bool verifySurfaceControlsAndMapInteractions(render::device::GraphicsDevice& gra
 
     // 3. Compact 1st-person HUD: full-window viewport, no header/toolbar/timeline, crosshair + telemetry + grid ON.
     const auto surfaceViewport = desktop.planetViewport();
+    auto computeRadialDistanceFromCenterMeters = [&]() {
+        const auto status = scene.planet.read();
+        const auto& surface = scene.planet.surfaceState();
+        const double feetElevationMeters = engine::surfaceExplorer::hasActiveAbsoluteFlightElevation(surface.explorer)
+                                               ? surface.explorer.absoluteFlightElevationMeters
+                                               : (surface.groundElevationMeters + surface.explorer.altitudeMeters);
+        return std::max(0.0, status.snapshot->reference.meanSurfaceRadiusMeters + feetElevationMeters);
+    };
+    const double groundedRadialDistanceMeters = computeRadialDistanceFromCenterMeters();
+    const std::string expectedGroundedRadialToken = std::format("· R {:.3f} km", groundedRadialDistanceMeters * 1.0e-3);
+    const std::string groundedTerrainStatus = desktop.document()->GetElementById("localTerrainStatus")->GetInnerRML();
     if (surfaceViewport.y != 0 || surfaceViewport.h != 360 || surfaceViewport.w != 640 ||
         desktop.document()->GetElementById("header")->IsVisible(true) ||
         desktop.document()->GetElementById("timeline")->IsVisible(true) ||
         desktop.document()->GetElementById("navigation")->IsVisible(true) ||
         !desktop.document()->GetElementById("crosshair")->IsVisible(true) ||
         !desktop.document()->GetElementById("localTerrainStatus")->IsVisible(true) ||
+        groundedTerrainStatus.find("Alt ") == std::string::npos ||
+        groundedTerrainStatus.find(expectedGroundedRadialToken) == std::string::npos ||
         !scene.planet.surfaceState().showVoxelGrid) {
         return fail("Compact 1st-person 3D HUD or default voxelGrid=true contract violated.");
     }
@@ -132,6 +151,17 @@ bool verifySurfaceControlsAndMapInteractions(render::device::GraphicsDevice& gra
         return fail("Holding 2nd Space did not immediately ascend in flight mode.");
     }
     sendKeyUp(desktop, SDLK_SPACE, SDL_SCANCODE_SPACE, 1'400'000'000U);
+    if (!drawTestFrame(graphics, desktop, scene)) {
+        return fail("Failed to redraw HUD after ascending in flight mode.");
+    }
+    const double flyingRadialDistanceMeters = computeRadialDistanceFromCenterMeters();
+    const std::string expectedFlyingRadialToken = std::format("· R {:.3f} km", flyingRadialDistanceMeters * 1.0e-3);
+    const std::string flyingTerrainStatus = desktop.document()->GetElementById("localTerrainStatus")->GetInnerRML();
+    if (flyingRadialDistanceMeters <= groundedRadialDistanceMeters + 1.0 ||
+        flyingTerrainStatus.find("Alt ") == std::string::npos ||
+        flyingTerrainStatus.find(expectedFlyingRadialToken) == std::string::npos) {
+        return fail("Flying HUD status bar missing updated altitude or planet-center radial distance.");
+    }
 
     // 6. Ctrl descends; Q/E/C are removed; wheel does not change speed; [/] change speed; right-drag removed.
     sendKeyDown(desktop, SDLK_LCTRL, SDL_KMOD_LCTRL, SDL_SCANCODE_LCTRL);

@@ -161,7 +161,21 @@ inline void replaceFieldText(ui::DiagnosticHud& desktop, const std::string& iden
 [[nodiscard]] inline bool drawTestFrame(render::device::GraphicsDevice& graphics, ui::DiagnosticHud& desktop,
                                         DesktopScene& scene) {
     PresentedFrame frame;
-    return drawDesktop(graphics, desktop, &frame, &scene) == DesktopFrameResult::Complete;
+    if (drawDesktop(graphics, desktop, &frame, &scene) != DesktopFrameResult::Complete) {
+        return false;
+    }
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+    while ((scene.planet.hasMapPreparationInFlight() || scene.planet.hasCompletedMapPreparation()) &&
+           std::chrono::steady_clock::now() < deadline) {
+        if (scene.planet.hasCompletedMapPreparation()) {
+            if (drawDesktop(graphics, desktop, &frame, &scene) != DesktopFrameResult::Complete) {
+                return false;
+            }
+        } else {
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+    }
+    return !scene.planet.hasMapPreparationInFlight() && !scene.planet.hasCompletedMapPreparation();
 }
 
 [[nodiscard]] bool verifyDisabledStatesAndNotices(render::device::GraphicsDevice& graphicsDevice);

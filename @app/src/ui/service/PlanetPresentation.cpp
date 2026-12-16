@@ -2,12 +2,14 @@
 #include "planet-surface/fn/SurfaceFlashlightSettings.hpp"
 #include "planet/service/PlanetControl.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
+#include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "ui/constant/NoticeTimings.hpp"
 #include "ui/planet/fn/Elements.hpp"
 #include "ui/planet/fn/Inspector.hpp"
 #include "ui/planet/fn/PlanetForm.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <format>
 #include <string>
@@ -20,6 +22,10 @@ std::string formatDistance(double meters) {
         return std::format("{:.2f} km", meters * 1.0e-3);
     }
     return std::format("{:.1f} m", meters);
+}
+
+std::string formatRadialDistanceKilometers(double meters) {
+    return std::format("{:.3f} km", meters * 1.0e-3);
 }
 
 std::string formatLatitude(double degrees) {
@@ -67,9 +73,15 @@ void DiagnosticHud::updateSurfaceStatus(const PlanetFrame& frame) {
                                                : std::string{"LIVE"})
                                         : std::string{"PAUSED"};
 
+    const double feetElevationMeters = engine::surfaceExplorer::hasActiveAbsoluteFlightElevation(explorer)
+                                           ? explorer.absoluteFlightElevationMeters
+                                           : (frame.surface.groundElevationMeters + explorer.altitudeMeters);
+    const double radialDistanceFromCenterMeters = std::max(0.0, radiusMeters + feetElevationMeters);
+
     label(document, "localTerrainStatus",
-          std::format("{}  |  {}  |  Alt {}  |  {} m/s  |  {} {}  |  {}{}  |  {}", liveSegment, flying ? "FLY" : "WALK",
-                      formatDistance(explorer.altitudeMeters),
+          std::format("{}  |  {}  |  Alt {} · R {}  |  {} m/s  |  {} {}  |  {}{}  |  {}", liveSegment,
+                      flying ? "FLY" : "WALK", formatDistance(explorer.altitudeMeters),
+                      formatRadialDistanceKilometers(radialDistanceFromCenterMeters),
                       static_cast<int>(std::lround(frame.surface.cruiseMetersPerSecond)),
                       formatLatitude(geographic.latitudeDegrees), formatLongitude(geographic.longitudeDegrees),
                       materialSummary, flashlightSegment, chunkText));

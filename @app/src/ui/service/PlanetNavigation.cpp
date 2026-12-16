@@ -1,7 +1,17 @@
 #include "planet/service/PlanetControl.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 
+#include <string>
+#include <string_view>
+
 namespace derivean::application::ui {
+namespace {
+
+bool isEmptySpacePickMiss(std::string_view message) noexcept {
+    return message.starts_with("No planet surface");
+}
+
+} // namespace
 
 void DiagnosticHud::rotate(double horizontalRadians, double verticalRadians) {
     if (!planet_) {
@@ -29,7 +39,7 @@ void DiagnosticHud::selectPlace(float horizontal, float vertical) {
     const double scaledX = static_cast<double>(horizontal) * static_cast<double>(displayDensityScale_);
     const double scaledY = static_cast<double>(vertical) * static_cast<double>(displayDensityScale_);
     auto outcome = planet_->pickPixel(scaledX, scaledY);
-    setFeedback(outcome ? std::string{} : outcome.error());
+    setFeedback((outcome || isEmptySpacePickMiss(outcome.error())) ? std::string{} : outcome.error());
 }
 
 void DiagnosticHud::landOrTeleportAtPlace(float horizontal, float vertical) {
@@ -50,7 +60,7 @@ void DiagnosticHud::landOrTeleportAtPlace(float horizontal, float vertical) {
         homeMenuVisible_ = false;
         updateLayout();
     }
-    setFeedback(outcome ? std::string{} : outcome.error());
+    setFeedback((outcome || isEmptySpacePickMiss(outcome.error())) ? std::string{} : outcome.error());
 }
 
 } // namespace derivean::application::ui

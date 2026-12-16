@@ -1,3 +1,5 @@
+// Cohesive UI validation and notice lifecycle test (~275 lines): disabled button states, storage notices,
+// silent empty-space clicks, horizontal #feedback banner geometry, and click/timeout dismissal.
 #include "ui/DesktopUiTestHelpers.hpp"
 
 #include <RmlUi/Core/Elements/ElementFormControlInput.h>
@@ -196,20 +198,45 @@ bool verifyDisabledStatesAndNotices(render::device::GraphicsDevice& graphics) {
         return false;
     }
 
-    // Trigger #feedback by clicking empty space corner in the planet viewport, then verify click & timeout dismiss.
+    // Clicking or double-clicking empty space around the globe must silently ignore the click (no #feedback spam).
     const auto viewport = desktop.planetViewport();
     const float density = desktop.displayDensityScale();
     const float emptyX = (static_cast<float>(viewport.x) + 8.0f) / density;
     const float emptyY = (static_cast<float>(viewport.y) + static_cast<float>(viewport.h) - 8.0f) / density;
-    sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, emptyX, emptyY);
-    sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, emptyX, emptyY);
     auto* feedbackBanner = desktop.document()->GetElementById("feedback");
+    sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, emptyX, emptyY, 1U, 100'000'000U);
+    sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, emptyX, emptyY, 1U, 120'000'000U);
+    sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, emptyX, emptyY, 2U, 200'000'000U);
+    sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, emptyX, emptyY, 2U, 220'000'000U);
+    if (feedbackBanner->IsVisible(true) || scene.planet.surfaceActive()) {
+        std::fprintf(stderr, "[ui-test] Clicking or double-clicking empty space unexpectedly showed #feedback.\n");
+        scene.releaseRenderResources();
+        return false;
+    }
+
+    // Trigger a real #feedback error via out-of-range target step submit, verify horizontal width >= 300dp & dismisses.
+    auto triggerFeedbackError = [&]() {
+        replaceFieldText(desktop, "destination", "99");
+        sendKeyDown(desktop, SDLK_RETURN);
+        desktop.document()->Focus();
+    };
+    triggerFeedbackError();
     if (!feedbackBanner->IsVisible(true)) {
-        std::fprintf(stderr, "[ui-test] Expected #feedback banner after clicking empty space.\n");
+        std::fprintf(stderr, "[ui-test] Expected #feedback banner for invalid target step submission.\n");
         scene.releaseRenderResources();
         return false;
     }
     const auto feedbackBounds = readElementBoundsLogical(desktop, "feedback");
+    const auto feedbackTextBounds = readElementBoundsLogical(desktop, "feedbackText");
+    if (feedbackBounds.width < 300.0f || feedbackBounds.height > feedbackBounds.width ||
+        feedbackTextBounds.width < 200.0f) {
+        std::fprintf(stderr,
+                     "[ui-test] #feedback banner collapsed instead of rendering horizontally (banner=%.1fx%.1f "
+                     "text=%.1fx%.1f).\n",
+                     feedbackBounds.width, feedbackBounds.height, feedbackTextBounds.width, feedbackTextBounds.height);
+        scene.releaseRenderResources();
+        return false;
+    }
     sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, feedbackBounds.left + 8.0f,
                     feedbackBounds.top + feedbackBounds.height * 0.5f);
     sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, feedbackBounds.left + 8.0f,
@@ -220,8 +247,7 @@ bool verifyDisabledStatesAndNotices(render::device::GraphicsDevice& graphics) {
         return false;
     }
     // Re-trigger #feedback, verify clicking its × button dismisses it, then verify 8 s auto-dismiss.
-    sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, emptyX, emptyY);
-    sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, emptyX, emptyY);
+    triggerFeedbackError();
     const auto dismissBounds = readElementBoundsLogical(desktop, "dismissFeedback");
     sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT,
                     dismissBounds.left + dismissBounds.width * 0.5f, dismissBounds.top + dismissBounds.height * 0.5f);
@@ -232,8 +258,7 @@ bool verifyDisabledStatesAndNotices(render::device::GraphicsDevice& graphics) {
         scene.releaseRenderResources();
         return false;
     }
-    sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, emptyX, emptyY);
-    sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, emptyX, emptyY);
+    triggerFeedbackError();
     const std::uint64_t feedbackBaseNanoseconds = SDL_GetTicksNS();
     if (!feedbackBanner->IsVisible(true) || !desktop.pollNotices(feedbackBaseNanoseconds + 9'000'000'000U) ||
         feedbackBanner->IsVisible(true)) {
