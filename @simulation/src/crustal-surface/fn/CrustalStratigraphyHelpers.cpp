@@ -6,6 +6,20 @@
 #include <cmath>
 
 namespace derivean::simulation::crustalSurface {
+namespace {
+
+[[nodiscard]] const thermodynamics::MaterialEquationOfState* resolveSpeciesEquation(const SpeciesPropertyLookup& lookup,
+                                                                                    std::uint8_t speciesKey) noexcept {
+    if (speciesKey < maximumIndexedSpeciesKey && lookup.equations[speciesKey] != nullptr) {
+        return lookup.equations[speciesKey];
+    }
+    if (lookup.defaultMantleSpeciesKey < maximumIndexedSpeciesKey) {
+        return lookup.equations[lookup.defaultMantleSpeciesKey];
+    }
+    return nullptr;
+}
+
+} // namespace
 
 std::uint32_t computeCrustalSurfaceSubdivisionLevel(std::uint32_t mantleSubdivisionLevel) noexcept {
     const std::uint32_t targetLevel = mantleSubdivisionLevel + 2U;
@@ -59,21 +73,63 @@ double computeLayerDensityKilogramsPerCubicMeter(const CrustalSurfaceState& stat
     return (1.0 - secondaryFraction) * primaryDensity + secondaryFraction * secondaryDensity;
 }
 
-void mixLayerComposition(CrustalSurfaceState& state, std::uint32_t layerIndex, std::uint32_t cellIndex,
-                         double existingThicknessMeters, double incomingThicknessMeters,
-                         std::uint8_t incomingPrimaryKey, std::uint8_t incomingSecondaryKey,
-                         double incomingSecondaryFraction) noexcept {
+SurfaceLayerThermalProperties computeLayerThermalProperties(const CrustalSurfaceState& state,
+                                                            const SpeciesPropertyLookup& lookup,
+                                                            std::uint32_t layerIndex,
+                                                            std::uint32_t cellIndex) noexcept {
+    SurfaceLayerThermalProperties properties{};
+    const std::uint8_t primaryKey = state.layerPrimarySpeciesKeys[layerIndex][cellIndex];
+    const auto* primaryEquation = resolveSpeciesEquation(lookup, primaryKey);
+    if (primaryEquation == nullptr) {
+        return properties;
+    }
+
+    const double primaryEmissivity = std::clamp(primaryEquation->surfaceThermalEmissivity, 0.05, 1.0);
+    const double primaryVolumetricHeatCapacity =
+        std::max(primaryEquation->referenceDensityKilogramsPerCubicMeter, 1.0) *
+        std::max(primaryEquation->specificHeatCapacityJoulesPerKilogramKelvin, 1.0);
+
+    const std::uint8_t secondaryKey = state.layerSecondarySpeciesKeys[layerIndex][cellIndex];
+    const double secondaryFraction =
+        static_cast<double>(state.layerSecondaryFractionBytes[layerIndex][cellIndex]) / 255.0;
+    const auto* secondaryEquation =
+        (secondaryKey != 0U && secondaryFraction > 0.0) ? resolveSpeciesEquation(lookup, secondaryKey) : nullptr;
+    if (secondaryEquation == nullptr) {
+        properties.thermalEmissivity = primaryEmissivity;
+        properties.volumetricHeatCapacityJoulesPerCubicMeterKelvin = primaryVolumetricHeatCapacity;
+        return properties;
+    }
+
+    const double secondaryEmissivity = std::clamp(secondaryEquation->surfaceThermalEmissivity, 0.05, 1.0);
+    const double secondaryVolumetricHeatCapacity =
+        std::max(secondaryEquation->referenceDensityKilogramsPerCubicMeter, 1.0) *
+        std::max(secondaryEquation->specificHeatCapacityJoulesPerKilogramKelvin, 1.0);
+    const double primaryFraction = 1.0 - secondaryFraction;
+    properties.thermalEmissivity = primaryFraction * primaryEmissivity + secondaryFraction * secondaryEmissivity;
+    properties.volumetricHeatCapacityJoulesPerCubicMeterKelvin =
+        primaryFraction * primaryVolumetricHeatCapacity + secondaryFraction * secondaryVolumetricHeatCapacity;
+    return properties;
+}
+
+void mixLayerMultiSpeciesComposition(CrustalSurfaceState& state, std::uint32_t layerIndex, std::uint32_t cellIndex,
+                                     double existingThicknessMeters,
+                                     std::span<const SpeciesThicknessContribution> incomingContributions) noexcept {
     const double safeExisting = std::max(existingThicknessMeters, 0.0);
-    const double safeIncoming = std::max(incomingThicknessMeters, 0.0);
-    const double totalThickness = safeExisting + safeIncoming;
+    double safeIncomingTotal = 0.0;
+    for (const auto& entry : incomingContributions) {
+        if (entry.thicknessMeters > 0.0) {
+            safeIncomingTotal += entry.thicknessMeters;
+        }
+    }
+    const double totalThickness = safeExisting + safeIncomingTotal;
     if (!(totalThickness > 0.0)) {
         state.layerThicknessMeters[layerIndex][cellIndex] = 0.0F;
         state.layerSecondaryFractionBytes[layerIndex][cellIndex] = 0U;
         return;
     }
 
-    std::array<std::uint8_t, 4> keys{};
-    std::array<double, 4> thicknesses{};
+    std::array<std::uint8_t, maximumIndexedSpeciesKey> keys{};
+    std::array<double, maximumIndexedSpeciesKey> thicknesses{};
     std::uint32_t entryCount = 0U;
 
     const auto accumulateSpecies = [&](std::uint8_t key, double thickness) noexcept {
@@ -86,7 +142,7 @@ void mixLayerComposition(CrustalSurfaceState& state, std::uint32_t layerIndex, s
                 return;
             }
         }
-        if (entryCount < 4U) {
+        if (entryCount < maximumIndexedSpeciesKey) {
             keys[entryCount] = key;
             thicknesses[entryCount] = thickness;
             ++entryCount;
@@ -101,10 +157,8 @@ void mixLayerComposition(CrustalSurfaceState& state, std::uint32_t layerIndex, s
         accumulateSpecies(existingPrimary, safeExisting * (1.0 - existingSecondaryFraction));
         accumulateSpecies(existingSecondary, safeExisting * existingSecondaryFraction);
     }
-    if (safeIncoming > 0.0) {
-        const double clampedSecondary = std::clamp(incomingSecondaryFraction, 0.0, 1.0);
-        accumulateSpecies(incomingPrimaryKey, safeIncoming * (1.0 - clampedSecondary));
-        accumulateSpecies(incomingSecondaryKey, safeIncoming * clampedSecondary);
+    for (const auto& entry : incomingContributions) {
+        accumulateSpecies(entry.speciesKey, entry.thicknessMeters);
     }
 
     std::uint32_t bestPrimary = 0U;
@@ -136,13 +190,27 @@ void mixLayerComposition(CrustalSurfaceState& state, std::uint32_t layerIndex, s
         const double combinedTopTwo = thicknesses[bestPrimary] + thicknesses[bestSecondary];
         const double secondaryFraction =
             combinedTopTwo > 0.0 ? std::clamp(thicknesses[bestSecondary] / combinedTopTwo, 0.0, 0.5) : 0.0;
-        const std::uint8_t quantized = static_cast<std::uint8_t>(std::lround(secondaryFraction * 255.0));
+        const std::uint8_t quantized =
+            static_cast<std::uint8_t>(std::clamp<long>(std::lround(secondaryFraction * 255.0), 0L, 127L));
         state.layerSecondarySpeciesKeys[layerIndex][cellIndex] = quantized > 0U ? keys[bestSecondary] : 0U;
         state.layerSecondaryFractionBytes[layerIndex][cellIndex] = quantized;
     } else {
         state.layerSecondarySpeciesKeys[layerIndex][cellIndex] = 0U;
         state.layerSecondaryFractionBytes[layerIndex][cellIndex] = 0U;
     }
+}
+
+void mixLayerComposition(CrustalSurfaceState& state, std::uint32_t layerIndex, std::uint32_t cellIndex,
+                         double existingThicknessMeters, double incomingThicknessMeters,
+                         std::uint8_t incomingPrimaryKey, std::uint8_t incomingSecondaryKey,
+                         double incomingSecondaryFraction) noexcept {
+    const double safeIncoming = std::max(incomingThicknessMeters, 0.0);
+    const double clampedSecondary = std::clamp(incomingSecondaryFraction, 0.0, 1.0);
+    const std::array<SpeciesThicknessContribution, 2> incomingContributions{{
+        {.speciesKey = incomingPrimaryKey, .thicknessMeters = safeIncoming * (1.0 - clampedSecondary)},
+        {.speciesKey = incomingSecondaryKey, .thicknessMeters = safeIncoming * clampedSecondary},
+    }};
+    mixLayerMultiSpeciesComposition(state, layerIndex, cellIndex, existingThicknessMeters, incomingContributions);
 }
 
 double computeCellAiryElevationMeters(const CrustalSurfaceState& state, const SpeciesPropertyLookup& lookup,

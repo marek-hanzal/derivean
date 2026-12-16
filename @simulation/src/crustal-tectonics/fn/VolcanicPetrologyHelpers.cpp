@@ -5,6 +5,7 @@
 #include "thermodynamics/fn/MaterialEvaluation.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace derivean::simulation::crustalTectonics {
@@ -59,14 +60,24 @@ void populateSurfaceFluidSourceRecord(crustalSurface::SurfaceFluidSourceRecord& 
     record.netRadialVolumeDeltaCubicMeters = netRadialVolumeDeltaCubicMeters;
     record.basalReturnFraction = basalReturnFraction;
     record.sourceFluidTemperatureKelvin = sourceFluidTemperatureKelvin;
-    record.remainingCoolingDurationSeconds = remainingCoolingDurationSeconds;
+    record.remainingCoolingDurationSeconds = std::max(remainingCoolingDurationSeconds, 0.0);
+    record.dominantFluidComponent = 0U;
+    record.refractorySpeciesCount = 0U;
+    record.refractorySpecies = {};
+
+    struct RefractorySpeciesVolumeEntry {
+        std::uint8_t speciesKey = 0U;
+        double volumeCubicMeters = 0.0;
+    };
+
+    std::array<RefractorySpeciesVolumeEntry, 32> refractoryEntries{};
+    std::uint32_t refractoryEntryCount = 0U;
 
     double refractoryMassSum = 0.0;
-    double dominantRefractoryMass = 0.0;
+    double refractoryVolumeSum = 0.0;
     double weightedLogViscosity = 0.0;
     double weightedSolidus = 0.0;
     double weightedLiquidus = 0.0;
-    double weightedDensity = 0.0;
     double weightedSpecificHeat = 0.0;
     double weightedLatentHeat = 0.0;
     double weightedEmissivity = 0.0;
@@ -76,10 +87,10 @@ void populateSurfaceFluidSourceRecord(crustalSurface::SurfaceFluidSourceRecord& 
         if (equation == nullptr || !(massKilograms > 0.0)) {
             continue;
         }
+        const double referenceDensity = std::max(equation->referenceDensityKilogramsPerCubicMeter, 1.0);
         if (equation->volatileCondensationTemperatureKelvin > 0.0 &&
             equation->volcanicExsolutionPartitionFactor > 0.0) {
-            const double volatileVolume =
-                massKilograms / std::max(equation->referenceDensityKilogramsPerCubicMeter, 1.0);
+            const double volatileVolume = massKilograms / referenceDensity;
             if (volatileVolume > record.exsolvedVolatileVolumeCubicMeters) {
                 record.condensableVolatileComponent = componentKey;
                 record.exsolvedVolatileVolumeCubicMeters = volatileVolume;
@@ -87,29 +98,65 @@ void populateSurfaceFluidSourceRecord(crustalSurface::SurfaceFluidSourceRecord& 
             }
             continue;
         }
+        const double speciesVolume = massKilograms / referenceDensity;
         refractoryMassSum += massKilograms;
-        if (massKilograms > dominantRefractoryMass) {
-            dominantRefractoryMass = massKilograms;
-            record.dominantFluidComponent = componentKey;
+        refractoryVolumeSum += speciesVolume;
+        const std::uint8_t boundedKey = static_cast<std::uint8_t>(std::min<std::uint32_t>(componentKey, 255U));
+        if (boundedKey != 0U && speciesVolume > 0.0 && refractoryEntryCount < refractoryEntries.size()) {
+            refractoryEntries[refractoryEntryCount++] = RefractorySpeciesVolumeEntry{
+                .speciesKey = boundedKey,
+                .volumeCubicMeters = speciesVolume,
+            };
         }
         const double liquidViscosity = std::max(equation->liquidViscosityPascalSeconds, 1.0e-3);
         weightedLogViscosity += massKilograms * std::log(liquidViscosity);
         weightedSolidus += massKilograms * thermodynamics::solidusTemperatureKelvin(*equation, 0.0);
         weightedLiquidus += massKilograms * thermodynamics::liquidusTemperatureKelvin(*equation, 0.0);
-        weightedDensity += massKilograms * equation->referenceDensityKilogramsPerCubicMeter;
         weightedSpecificHeat += massKilograms * equation->specificHeatCapacityJoulesPerKilogramKelvin;
         weightedLatentHeat += massKilograms * equation->latentHeatOfFusionJoulesPerKilogram;
         weightedEmissivity += massKilograms * equation->surfaceThermalEmissivity;
     }
 
-    if (refractoryMassSum > 0.0) {
+    if (refractoryMassSum > 0.0 && refractoryVolumeSum > 0.0) {
         record.liquidViscosityPascalSeconds = std::exp(weightedLogViscosity / refractoryMassSum);
         record.solidusTemperatureKelvin = weightedSolidus / refractoryMassSum;
         record.liquidusTemperatureKelvin = weightedLiquidus / refractoryMassSum;
-        record.fluidDensityKilogramsPerCubicMeter = weightedDensity / refractoryMassSum;
+        record.fluidDensityKilogramsPerCubicMeter = refractoryMassSum / refractoryVolumeSum;
         record.specificHeatCapacityJoulesPerKilogramKelvin = weightedSpecificHeat / refractoryMassSum;
         record.latentHeatOfFusionJoulesPerKilogram = weightedLatentHeat / refractoryMassSum;
         record.thermalEmissivity = weightedEmissivity / refractoryMassSum;
+
+        // Sort descending by volume (tie-break ascending speciesKey) to pick dominant display key and keep
+        // up to maximumSurfaceFluidSpeciesCount species without truncating any active planetary species.
+        std::sort(refractoryEntries.begin(), refractoryEntries.begin() + refractoryEntryCount,
+                  [](const RefractorySpeciesVolumeEntry& left, const RefractorySpeciesVolumeEntry& right) noexcept {
+                      if (left.volumeCubicMeters != right.volumeCubicMeters) {
+                          return left.volumeCubicMeters > right.volumeCubicMeters;
+                      }
+                      return left.speciesKey < right.speciesKey;
+                  });
+        const std::uint32_t keptCount =
+            std::min<std::uint32_t>(refractoryEntryCount, crustalSurface::maximumSurfaceFluidSpeciesCount);
+        record.dominantFluidComponent = keptCount > 0U ? refractoryEntries[0].speciesKey : 0U;
+
+        double keptVolumeSum = 0.0;
+        for (std::uint32_t index = 0U; index < keptCount; ++index) {
+            keptVolumeSum += refractoryEntries[index].volumeCubicMeters;
+        }
+        if (keptVolumeSum > 0.0) {
+            // Canonicalize stored species array in ascending speciesKey order for strict permutation invariance.
+            std::sort(refractoryEntries.begin(), refractoryEntries.begin() + keptCount,
+                      [](const RefractorySpeciesVolumeEntry& left, const RefractorySpeciesVolumeEntry& right) noexcept {
+                          return left.speciesKey < right.speciesKey;
+                      });
+            record.refractorySpeciesCount = keptCount;
+            for (std::uint32_t index = 0U; index < keptCount; ++index) {
+                record.refractorySpecies[index] = crustalSurface::SurfaceFluidSpeciesComponent{
+                    .speciesKey = refractoryEntries[index].speciesKey,
+                    .volumeFraction = refractoryEntries[index].volumeCubicMeters / keptVolumeSum,
+                };
+            }
+        }
     }
 }
 

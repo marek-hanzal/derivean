@@ -104,6 +104,15 @@ std::expected<CrustalSurfaceResult, std::string> evolveCrustalSurface(
         result.totalLinearSolverIterations = plateResult->totalLinearSolverIterations;
     }
 
+    // Decay prior-step residual surface fluid heat flux using actual EOS surface-cap thermal properties and refresh
+    // surfaceSkinTemperatureKelvin BEFORE stratigraphic metamorphism reads it so stale prior flux cannot perturb rock
+    // metamorphism or crustal anatexis.
+    if (durationSeconds > 0.0) {
+        decayResidualSurfaceFluidHeatFlux(lookup, durationSeconds, workingState);
+    }
+    (void)refreshSurfaceSkinTemperaturesAndAggregateColumns(mantleInputs.columnRadiatingSurfaceTemperaturesKelvin,
+                                                            workingState, &lookup);
+
     if (configuration.enableStratigraphyAdvection) {
         const StratigraphyEvolutionInputs stratigraphyInputs{
             .surfaceGravityMetersPerSecondSquared = thinShellInputs.surfaceGravityMetersPerSecondSquared,
@@ -112,13 +121,14 @@ std::expected<CrustalSurfaceResult, std::string> evolveCrustalSurface(
             .upperMantleTemperatureKelvin = upperMantleTemperatures,
             .upperMantleDensityKilogramsPerCubicMeter = upperMantleDensities,
             .dynamicTopographyMeters = dynamicTopography,
-            .columnNewLowerCrustThicknessMeters = mantleInputs.columnNewLowerCrustThicknessMeters,
-            .columnNewLowerCrustSpeciesKeys = mantleInputs.columnNewLowerCrustSpeciesKeys,
-            .columnNewUpperCrustThicknessMeters = mantleInputs.columnNewUpperCrustThicknessMeters,
-            .columnNewUpperCrustSpeciesKeys = mantleInputs.columnNewUpperCrustSpeciesKeys,
+            .columnDifferentiatedCrustIncrements = mantleInputs.columnDifferentiatedCrustIncrements,
         };
-        evolveCrustalStratigraphy(surfaceGrid, *mapping, lookup, stratigraphyInputs, durationSeconds, configuration,
-                                  workingState, workQueue);
+        const StratigraphicPetrologySummary petrologySummary = evolveCrustalStratigraphy(
+            surfaceGrid, *mapping, lookup, stratigraphyInputs, durationSeconds, configuration, workingState, workQueue);
+        result.delaminatedCrustVolumeCubicMeters = petrologySummary.delaminatedCrustVolumeCubicMeters;
+        result.delaminatedCrustMassKilograms = petrologySummary.delaminatedCrustMassKilograms;
+        result.thermallyAblatedCrustVolumeCubicMeters = petrologySummary.thermallyAblatedCrustVolumeCubicMeters;
+        result.thermallyAblatedCrustMassKilograms = petrologySummary.thermallyAblatedCrustMassKilograms;
     }
 
     std::vector<float> stepDepositedFluidThicknessMeters(workingState.cellCount, 0.0F);
@@ -126,23 +136,29 @@ std::expected<CrustalSurfaceResult, std::string> evolveCrustalSurface(
         const std::vector<float> priorEmplacedThicknessMeters = workingState.emplacedSurfaceFluidThicknessMeters;
         const auto fluidSummary = evolveSurfaceFluidTransport(
             surfaceGrid, *mapping, lookup, mantleInputs.surfaceFluidSources,
-            thinShellInputs.surfaceGravityMetersPerSecondSquared, durationSeconds, configuration, workingState);
+            thinShellInputs.surfaceGravityMetersPerSecondSquared, durationSeconds, configuration, workingState, false);
         result.totalEmplacedSurfaceFluidVolumeCubicMeters = fluidSummary.totalEmplacedFluidVolumeCubicMeters;
         result.surfaceFluidVolumeConservationRelativeError = fluidSummary.relativeVolumeConservationError;
+        result.totalRequestedVolatileVolumeCubicMeters = fluidSummary.totalRequestedVolatileVolumeCubicMeters;
         result.totalCondensedVolatileVolumeCubicMeters = fluidSummary.totalCondensedVolatileVolumeCubicMeters;
+        result.totalUncondensedVolatileVolumeCubicMeters = fluidSummary.totalUncondensedVolatileVolumeCubicMeters;
         for (std::uint32_t cellIndex = 0U; cellIndex < workingState.cellCount; ++cellIndex) {
             const float deltaMeters =
                 workingState.emplacedSurfaceFluidThicknessMeters[cellIndex] - priorEmplacedThicknessMeters[cellIndex];
             stepDepositedFluidThicknessMeters[cellIndex] = std::max(deltaMeters, 0.0F);
         }
-        if (fluidSummary.wettedCellCount > 0U || fluidSummary.totalCondensedVolatileVolumeCubicMeters > 0.0) {
+        if (fluidSummary.wettedCellCount > 0U || fluidSummary.totalCondensedVolatileVolumeCubicMeters > 0.0 ||
+            fluidSummary.anySurfaceCapCompacted) {
             refreshCrustalAiryElevations(surfaceGrid, lookup, upperMantleDensities, dynamicTopography, workingState,
                                          workQueue);
         }
+    } else if (compactSurfaceCapStratigraphy(lookup, workingState)) {
+        refreshCrustalAiryElevations(surfaceGrid, lookup, upperMantleDensities, dynamicTopography, workingState,
+                                     workQueue);
     }
 
     (void)refreshSurfaceSkinTemperaturesAndAggregateColumns(mantleInputs.columnRadiatingSurfaceTemperaturesKelvin,
-                                                            workingState);
+                                                            workingState, &lookup);
 
     if (configuration.enableImpactBombardment && durationSeconds > 0.0) {
         if (workingState.impactCatalog.bombardmentSeed == 0U) {

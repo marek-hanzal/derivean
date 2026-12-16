@@ -42,6 +42,16 @@ struct TectonicsLedger {
     std::uint32_t convectionSubstepCount = 0U;
     std::uint32_t crustalDeformationSubstepCount = 0U;
     std::uint32_t pressureSolverIterations = 0U;
+    // Explicit separate spatial-grid relief diagnostics (never mixed via std::max across incompatible grids).
+    double coarseSurfaceReliefMeters = 0.0;
+    double crustalSurfaceReliefMeters = 0.0;
+    // Explicit volatile balance remainder in 2D L_surface projection (exsolved = condensed + uncondensed).
+    double uncondensedVolatileVolumeCubicMeters = 0.0;
+    // Explicit 2D crustal stratigraphy root volume/mass returned to the 3D mantle reservoir.
+    double delaminatedCrustVolumeCubicMeters = 0.0;
+    double delaminatedCrustMassKilograms = 0.0;
+    double thermallyAblatedCrustVolumeCubicMeters = 0.0;
+    double thermallyAblatedCrustMassKilograms = 0.0;
 
     bool operator==(const TectonicsLedger&) const = default;
 };

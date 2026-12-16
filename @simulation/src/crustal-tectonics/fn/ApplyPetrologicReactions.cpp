@@ -1,8 +1,8 @@
 #include "crustal-tectonics/fn/ApplyPetrologicReactions.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
+#include "crustal-surface/schema/CrustalSurfaceState.hpp"
 #include "crustal-tectonics/fn/CompilePetrologicRules.hpp"
-#include "matter/fn/ColumnGeometry.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "matter/fn/SpeciesInventoryOperations.hpp"
@@ -49,10 +49,6 @@ std::expected<PetrologicReactionSummary, std::string> applyPetrologicReactions(
 
     const std::uint32_t columnCount = fields.grid ? fields.grid->totalCellCount : 0U;
     const std::uint32_t surfaceLayerIndex = fields.radialLayerCount > 0U ? (fields.radialLayerCount - 1U) : 0U;
-    std::vector<double> columnNewLowerThickness(columnCount, 0.0);
-    std::vector<std::uint8_t> columnNewLowerSpecies(columnCount, 0U);
-    std::vector<double> columnNewUpperThickness(columnCount, 0.0);
-    std::vector<std::uint8_t> columnNewUpperSpecies(columnCount, 0U);
     double referenceMantleDensity = 3300.0;
     for (const auto& law : laws) {
         if (law.equationOfState.partialMeltProductComponent != 0U &&
@@ -69,6 +65,7 @@ std::expected<PetrologicReactionSummary, std::string> applyPetrologicReactions(
     std::vector<double> chunkDifferentiatedMass(chunkCount, 0.0);
     std::vector<double> chunkMetamorphosedMass(chunkCount, 0.0);
     std::vector<std::uint8_t> chunkModifiedFlag(chunkCount, 0U);
+    std::vector<std::vector<crustalSurface::ColumnCrustDifferentiationIncrement>> chunkCrustIncrements(chunkCount);
 
     const auto processChunk = [&](std::size_t chunkIndex) {
         const std::size_t beginCell = 1U + chunkIndex * petrologyChunkSize;
@@ -77,6 +74,7 @@ std::expected<PetrologicReactionSummary, std::string> applyPetrologicReactions(
         world::CompensatedSum localMetamorphosed{};
         bool localChanged = false;
         std::vector<double> cellDeltas(speciesCount, 0.0);
+        auto& localIncrements = chunkCrustIncrements[chunkIndex];
 
         for (std::size_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
             const double pressurePascals = std::max(0.0, states[cellIndex].pressurePascals);
@@ -116,25 +114,26 @@ std::expected<PetrologicReactionSummary, std::string> applyPetrologicReactions(
                             rule.meltProductEquation != nullptr) {
                             const std::uint32_t columnIndex = fields.columnIndexByCell[cellIndex];
                             if (columnIndex < columnCount) {
-                                const double surfaceArea = world::radialFaceAreaSquareMeters(
-                                    fields.grid->cellSolidAnglesSteradians[columnIndex],
-                                    fields.surfaceRadiusMeters[columnIndex]);
                                 const double productDensity =
                                     std::max(rule.meltProductEquation->referenceDensityKilogramsPerCubicMeter, 1.0);
-                                const double deltaThickness =
-                                    surfaceArea > 0.0 ? (deltaMass / (productDensity * surfaceArea)) : 0.0;
+                                const double productVolumeCubicMeters = deltaMass / productDensity;
                                 const bool isBuoyantEndmember =
                                     productDensity < referenceMantleDensity &&
                                     rule.meltProductEquation->partialMeltProductComponent == 0U &&
                                     rule.meltProductEquation->metamorphicProductComponent == 0U;
                                 const std::uint8_t productKey = static_cast<std::uint8_t>(
                                     std::min<std::uint32_t>(rule.meltProductEquation->component, 255U));
-                                if (isBuoyantEndmember) {
-                                    columnNewUpperThickness[columnIndex] += deltaThickness;
-                                    columnNewUpperSpecies[columnIndex] = productKey;
-                                } else {
-                                    columnNewLowerThickness[columnIndex] += deltaThickness;
-                                    columnNewLowerSpecies[columnIndex] = productKey;
+                                const std::uint32_t targetLayerIndex = isBuoyantEndmember
+                                                                           ? crustalSurface::upperCrustLayerIndex
+                                                                           : crustalSurface::lowerCrustLayerIndex;
+                                if (productVolumeCubicMeters > 0.0 && productKey != 0U) {
+                                    localIncrements.push_back(crustalSurface::ColumnCrustDifferentiationIncrement{
+                                        .mantleColumnIndex = columnIndex,
+                                        .targetLayerIndex = targetLayerIndex,
+                                        .productSpeciesKey = productKey,
+                                        .productVolumeCubicMeters = productVolumeCubicMeters,
+                                        .productReferenceDensityKilogramsPerCubicMeter = productDensity,
+                                    });
                                 }
                             }
                         }
@@ -192,10 +191,41 @@ std::expected<PetrologicReactionSummary, std::string> applyPetrologicReactions(
     world::CompensatedSum differentiatedMassSum{};
     world::CompensatedSum metamorphosedMassSum{};
     bool compositionChanged = false;
+    std::size_t totalIncrementCount = 0U;
     for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {
         world::accumulate(differentiatedMassSum, chunkDifferentiatedMass[chunkIndex]);
         world::accumulate(metamorphosedMassSum, chunkMetamorphosedMass[chunkIndex]);
         compositionChanged = compositionChanged || (chunkModifiedFlag[chunkIndex] != 0U);
+        totalIncrementCount += chunkCrustIncrements[chunkIndex].size();
+    }
+
+    std::vector<crustalSurface::ColumnCrustDifferentiationIncrement> mergedIncrements;
+    mergedIncrements.reserve(totalIncrementCount);
+    for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {
+        mergedIncrements.insert(mergedIncrements.end(), chunkCrustIncrements[chunkIndex].begin(),
+                                chunkCrustIncrements[chunkIndex].end());
+    }
+    std::ranges::sort(mergedIncrements, [](const crustalSurface::ColumnCrustDifferentiationIncrement& left,
+                                           const crustalSurface::ColumnCrustDifferentiationIncrement& right) noexcept {
+        if (left.mantleColumnIndex != right.mantleColumnIndex) {
+            return left.mantleColumnIndex < right.mantleColumnIndex;
+        }
+        if (left.targetLayerIndex != right.targetLayerIndex) {
+            return left.targetLayerIndex < right.targetLayerIndex;
+        }
+        return left.productSpeciesKey < right.productSpeciesKey;
+    });
+
+    std::vector<crustalSurface::ColumnCrustDifferentiationIncrement> compactedIncrements;
+    compactedIncrements.reserve(mergedIncrements.size());
+    for (const auto& entry : mergedIncrements) {
+        if (!compactedIncrements.empty() && compactedIncrements.back().mantleColumnIndex == entry.mantleColumnIndex &&
+            compactedIncrements.back().targetLayerIndex == entry.targetLayerIndex &&
+            compactedIncrements.back().productSpeciesKey == entry.productSpeciesKey) {
+            compactedIncrements.back().productVolumeCubicMeters += entry.productVolumeCubicMeters;
+        } else {
+            compactedIncrements.push_back(entry);
+        }
     }
 
     if (compositionChanged) {
@@ -208,10 +238,7 @@ std::expected<PetrologicReactionSummary, std::string> applyPetrologicReactions(
         .differentiatedMassKilograms = world::combined(differentiatedMassSum),
         .metamorphosedMassKilograms = world::combined(metamorphosedMassSum),
         .compositionChanged = compositionChanged,
-        .columnNewLowerCrustThicknessMeters = std::move(columnNewLowerThickness),
-        .columnNewLowerCrustSpeciesKeys = std::move(columnNewLowerSpecies),
-        .columnNewUpperCrustThicknessMeters = std::move(columnNewUpperThickness),
-        .columnNewUpperCrustSpeciesKeys = std::move(columnNewUpperSpecies),
+        .columnDifferentiatedCrustIncrements = std::move(compactedIncrements),
     };
 }
 

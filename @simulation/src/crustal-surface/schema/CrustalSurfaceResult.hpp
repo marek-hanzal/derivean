@@ -13,7 +13,13 @@ struct CrustalSurfaceResult {
     double maximumPlateSpeedMetersPerSecond = 0.0;
     double totalEmplacedSurfaceFluidVolumeCubicMeters = 0.0;
     double surfaceFluidVolumeConservationRelativeError = 0.0;
+    double totalRequestedVolatileVolumeCubicMeters = 0.0;
     double totalCondensedVolatileVolumeCubicMeters = 0.0;
+    double totalUncondensedVolatileVolumeCubicMeters = 0.0;
+    double delaminatedCrustVolumeCubicMeters = 0.0;
+    double delaminatedCrustMassKilograms = 0.0;
+    double thermallyAblatedCrustVolumeCubicMeters = 0.0;
+    double thermallyAblatedCrustMassKilograms = 0.0;
     double peakSurfaceReliefMeters = 0.0;
     double meanImpactFluencePerSquareKilometer = 0.0;
     std::uint32_t survivingMacroCraterCount = 0U;

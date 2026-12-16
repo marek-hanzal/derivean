@@ -7,6 +7,7 @@
 #include "spherical-multigrid/schema/SphericalGridHierarchy.hpp"
 #include "voronoi-sphere/schema/VoronoiSphereGrid.hpp"
 
+#include <array>
 #include <cstdint>
 #include <span>
 
@@ -16,22 +17,34 @@ struct SurfaceFluidTransportSummary {
     double totalRequestedFluidVolumeCubicMeters = 0.0;
     double totalEmplacedFluidVolumeCubicMeters = 0.0;
     double relativeVolumeConservationError = 0.0;
+    double totalRequestedVolatileVolumeCubicMeters = 0.0;
     double totalCondensedVolatileVolumeCubicMeters = 0.0;
+    double totalUncondensedVolatileVolumeCubicMeters = 0.0;
+    std::array<double, maximumIndexedSpeciesKey> emplacedVolumeBySpeciesCubicMeters{};
     std::uint32_t wettedCellCount = 0U;
+    bool anySurfaceCapCompacted = false;
 };
 
-// Material-agnostic L_surface mobile fluid transport and radiative energy balance solver:
+// Decays prior-step residual surface fluid radiative heat flux over stepDurationSeconds using each cell's
+// actual EOS surface-cap thermal emissivity and volumetric heat capacity (rho * c_p).
+void decayResidualSurfaceFluidHeatFlux(const SpeciesPropertyLookup& lookup, double stepDurationSeconds,
+                                       CrustalSurfaceState& stateInOut) noexcept;
+
+// Material-agnostic L_surface multi-species mobile fluid transport and radiative energy balance solver:
 // 1. Distributes ascending/surface-fed mobile fluids strictly by continuous local hydraulic permeability
 //    k_i(damage, strainRate) with zero feature-specific orientation stencils or binary switches.
-// 2. Transports mobile fluids downhill under hydraulic head grad(z_bed + h) conserving volume to < 1e-12.
-// 3. Computes cell radiating thermal flux strictly from conserved deposited enthalpy over cell area and step
-//    duration (bounded by blackbody Stefan-Boltzmann power), preventing negligible films from overheating cells.
-// 4. Conservatively condenses exsolved volatile species onto cool surface cells strictly continuously.
+// 2. Evaluates all simultaneous exsolved volatile condensations from the same pre-commit snapshot and commits
+//    them canonically so concurrent A->B and B->A are bitwise identical with full volatile accounting.
+// 3. Solves all simultaneous mobile fluid sources in one coupled multi-species gravity-current pass on the shared
+//    pre-commit topographic elevation snapshot, conserving every species volume individually to < 1e-12.
+// 4. Computes cell radiating thermal flux strictly from conserved deposited enthalpy over cell area and step
+//    duration (bounded by blackbody Stefan-Boltzmann power), and uniformly compacts Surface Cap stratigraphy.
 [[nodiscard]] SurfaceFluidTransportSummary evolveSurfaceFluidTransport(
     const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid,
     const sphericalMultigrid::MantleToSurfaceGridMapping& mapping, const SpeciesPropertyLookup& lookup,
     std::span<const SurfaceFluidSourceRecord> fluidSources,
     std::span<const double> surfaceGravityMetersPerSecondSquared, double stepDurationSeconds,
-    const CrustalSurfaceConfiguration& configuration, CrustalSurfaceState& stateInOut);
+    const CrustalSurfaceConfiguration& configuration, CrustalSurfaceState& stateInOut,
+    bool decayPriorResidualHeatFlux = true);
 
 } // namespace derivean::simulation::crustalSurface

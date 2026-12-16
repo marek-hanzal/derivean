@@ -1,5 +1,6 @@
 #pragma once
 
+#include "crustal-surface/fn/CrustalStratigraphyHelpers.hpp"
 #include "crustal-surface/schema/CrustalSurfaceState.hpp"
 #include "crustal-surface/schema/SurfaceFluidSourceRecord.hpp"
 #include "voronoi-sphere/schema/VoronoiSphereGrid.hpp"
@@ -13,6 +14,13 @@ namespace derivean::simulation::crustalSurface {
 struct SurfaceFluidPermeabilityDistribution {
     std::vector<std::uint32_t> sourceCells;
     std::vector<double> sourceWeights;
+};
+
+struct PendingVolatileCondensationDeposit {
+    std::uint32_t cellIndex = 0U;
+    std::uint8_t volatileSpeciesKey = 0U;
+    std::uint32_t sourceColumnIndex = 0U;
+    double volumeCubicMeters = 0.0;
 };
 
 [[nodiscard]] double computeFourthPowerValue(double value) noexcept;
@@ -35,13 +43,19 @@ struct SurfaceFluidPermeabilityDistribution {
     const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid, std::span<const std::uint32_t> childCells,
     const CrustalSurfaceState& state);
 
-// Conservatively condenses exsolved volatile phases onto cool (temperature < condensation temperature)
-// surface cells in Surface Cap strictly continuously in exsolvedVolatileVolumeCubicMeters.
-// Returns the total condensed volatile volume [m^3] recorded on L_surface.
-[[nodiscard]] double condenseExsolvedVolatilePhase(const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid,
-                                                   double radiusSquaredSquareMeters,
-                                                   const SurfaceFluidPermeabilityDistribution& distribution,
-                                                   const SurfaceFluidSourceRecord& record,
-                                                   CrustalSurfaceState& stateInOut);
+// Read-only evaluation of exsolved volatile condensation against the shared pre-commit L_surface snapshot,
+// appending per-cell volume deposits for joint order-independent commit.
+void accumulateExsolvedVolatileCondensation(const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid,
+                                            const SpeciesPropertyLookup& lookup, double radiusSquaredSquareMeters,
+                                            const SurfaceFluidPermeabilityDistribution& distribution,
+                                            const SurfaceFluidSourceRecord& record,
+                                            const CrustalSurfaceState& preCommitState,
+                                            std::vector<PendingVolatileCondensationDeposit>& pendingDepositsOut);
+
+// Canonically sorts and jointly commits all accumulated volatile condensation deposits into Surface Cap,
+// guaranteeing bitwise order independence (A->B == B->A) and returning exact total condensed volume [m^3].
+[[nodiscard]] double commitAccumulatedVolatileCondensation(
+    const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid, double radiusSquaredSquareMeters,
+    std::vector<PendingVolatileCondensationDeposit>& pendingDepositsInOut, CrustalSurfaceState& stateInOut);
 
 } // namespace derivean::simulation::crustalSurface

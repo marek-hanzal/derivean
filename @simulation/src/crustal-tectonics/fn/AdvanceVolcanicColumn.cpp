@@ -75,10 +75,10 @@ VolcanicColumnOutcome advanceVolcanicColumn(world::MaterialFields& fields,
 
     std::map<std::uint32_t, double> depositedMassBySpecies;
     double weightedMagmaTemperatureSum = 0.0;
+    double weightedRemainingCoolingDurationSum = 0.0;
     double netRadialVolumeDeltaCubicMeters = 0.0;
     double returnedBasalVolumeCubicMeters = 0.0;
     double basalCrustRetentionFactor = 1.0;
-    double lastTransferEndSeconds = 0.0;
     for (std::uint32_t substep = 0U; substep < substepCount; ++substep) {
         const auto sample = (substep == 0U)
                                 ? initialSample
@@ -200,7 +200,11 @@ VolcanicColumnOutcome advanceVolcanicColumn(world::MaterialFields& fields,
         netRadialVolumeDeltaCubicMeters += netSubstepRadialVolumeDelta;
         basalCrustRetentionFactor *= std::clamp(1.0 - returnFraction, 0.0, 1.0);
         weightedMagmaTemperatureSum += substepEruptVolume * sample.meltProbe.sourceTemperatureKelvin;
-        lastTransferEndSeconds = static_cast<double>(substep + 1U) * substepDurationSeconds;
+        const double substepRemainingCoolingSeconds =
+            (substep + 1U >= substepCount)
+                ? 0.0
+                : std::max(0.0, context.durationSeconds - static_cast<double>(substep + 1U) * substepDurationSeconds);
+        weightedRemainingCoolingDurationSum += substepEruptVolume * substepRemainingCoolingSeconds;
         outcome.massTransferred = true;
     }
 
@@ -208,7 +212,8 @@ VolcanicColumnOutcome advanceVolcanicColumn(world::MaterialFields& fields,
     outcome.netRadialVolumeDeltaCubicMeters = netRadialVolumeDeltaCubicMeters;
     if (outcome.eruptedVolumeCubicMeters > 0.0) {
         outcome.eruptedMagmaTemperatureKelvin = weightedMagmaTemperatureSum / outcome.eruptedVolumeCubicMeters;
-        outcome.remainingCoolingDurationSeconds = std::max(0.0, context.durationSeconds - lastTransferEndSeconds);
+        outcome.remainingCoolingDurationSeconds =
+            weightedRemainingCoolingDurationSum / outcome.eruptedVolumeCubicMeters;
         // Separate true physical buoyant fluid emergence volume, basal isostatic return fraction, exact net radial
         // volume growth, and exsolved volatile volume so 1-ULP rounding on radial compensation can never gate or jump
         // surface fluid emplacement, radiative heating, or volatile condensation.

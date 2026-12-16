@@ -1,5 +1,6 @@
 #include "crustal-surface/fn/ThinShellLinearAlgebra.hpp"
 
+#include "crustal-surface/fn/CrustalStratigraphyHelpers.hpp"
 #include "crustal-surface/fn/DistributeBuoyantFluidByPermeability.hpp"
 #include "crustal-surface/fn/EvolveCrustalSurface.hpp"
 #include "matter/fn/MaterialTotals.hpp"
@@ -144,7 +145,8 @@ void computePlatenessMetrics(const world::voronoiSphere::VoronoiSphereGrid& surf
 }
 
 std::vector<double> refreshSurfaceSkinTemperaturesAndAggregateColumns(
-    std::span<const double> columnStefanSkinTemperaturesKelvin, CrustalSurfaceState& stateInOut) {
+    std::span<const double> columnStefanSkinTemperaturesKelvin, CrustalSurfaceState& stateInOut,
+    const SpeciesPropertyLookup* lookup) {
     std::vector<double> aggregatedColumnTemperatures(columnStefanSkinTemperaturesKelvin.begin(),
                                                      columnStefanSkinTemperaturesKelvin.end());
     if (stateInOut.cellCount == 0U || stateInOut.subdivisionLevel == 0U) {
@@ -159,7 +161,7 @@ std::vector<double> refreshSurfaceSkinTemperaturesAndAggregateColumns(
     }
 
     constexpr double stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth = 5.670374419e-8;
-    constexpr double referenceThermalEmissivity = 0.92;
+    constexpr double fallbackThermalEmissivity = 0.92;
     const auto& surfaceGrid = *hierarchy->gridsByLevel.back();
     const std::uint32_t cellCount = stateInOut.cellCount;
     for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
@@ -172,11 +174,15 @@ std::vector<double> refreshSurfaceSkinTemperaturesAndAggregateColumns(
         const double baselineSkin = std::max(stefanSkin, 1.0);
         const double surfaceFluidFlux =
             std::max(static_cast<double>(stateInOut.surfaceFluidHeatFluxWattsPerSquareMeter[cellIndex]), 0.0);
+        const double thermalEmissivity =
+            (surfaceFluidFlux > 0.0 && lookup != nullptr)
+                ? computeLayerThermalProperties(stateInOut, *lookup, surfaceCapLayerIndex, cellIndex).thermalEmissivity
+                : fallbackThermalEmissivity;
         const double effectiveSkin =
             surfaceFluidFlux > 0.0
                 ? std::pow(computeFourthPowerValue(baselineSkin) +
-                               surfaceFluidFlux / (referenceThermalEmissivity *
-                                                   stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth),
+                               surfaceFluidFlux /
+                                   (thermalEmissivity * stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth),
                            0.25)
                 : baselineSkin;
         stateInOut.surfaceSkinTemperatureKelvin[cellIndex] = static_cast<float>(effectiveSkin);

@@ -300,6 +300,8 @@ void checkColdMountainRetentionAcrossResolutions(core::WorkQueue& workQueue, int
 
 } // namespace
 
+void runCrustalTectonicsSeed42L5L7VolumeConservationTest(core::WorkQueue& workQueue, int& failures);
+
 int runCrustalTectonicsIntegrationTests() {
     int failures = 0;
     planetInitialization::PlanetInitializationConfiguration initializationConfiguration{};
@@ -775,6 +777,8 @@ int runCrustalTectonicsIntegrationTests() {
 
     // A1: Cold 4 km mountain ridge retains > 95% elevation over 100 Myr at BOTH L=4 (2,562 cols) and L=5 (10,242 cols).
     checkColdMountainRetentionAcrossResolutions(fourQueue, failures);
+    // Phase 4G-3d Fix #1: Seed 42 L=5/L=7 differentiated crust volume conservation across 0-1 Myr & 1-2 Myr.
+    runCrustalTectonicsSeed42L5L7VolumeConservationTest(fourQueue, failures);
     return failures;
 }
 

@@ -1,11 +1,13 @@
 #include "crustal-surface/fn/ApplyStratigraphicPetrology.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
+#include "matter/fn/MaterialTotals.hpp"
 #include "thermodynamics/fn/MaterialEvaluation.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <vector>
 
 namespace derivean::simulation::crustalSurface {
 namespace {
@@ -15,17 +17,37 @@ constexpr double rayleighTaylorDelaminationGeometricFactor = 12.0;
 
 } // namespace
 
-void applyStratigraphicMetamorphismAndAnatexis(const SpeciesPropertyLookup& lookup,
-                                               const StratigraphyEvolutionInputs& inputs, double durationSeconds,
-                                               CrustalSurfaceState& stateInOut, core::WorkQueue* workQueue) {
+StratigraphicPetrologySummary applyStratigraphicMetamorphismAndAnatexis(
+    const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid, const SpeciesPropertyLookup& lookup,
+    const StratigraphyEvolutionInputs& inputs, double durationSeconds, CrustalSurfaceState& stateInOut,
+    core::WorkQueue* workQueue) {
+    StratigraphicPetrologySummary summary{};
     if (!(durationSeconds > 0.0)) {
-        return;
+        return summary;
     }
     const double anatexisStepFactor = -std::expm1(-std::min(durationSeconds / crustalAnatexisTimescaleSeconds, 60.0));
     const std::uint32_t cellCount = stateInOut.cellCount;
+    const double planetRadiusMeters = std::max(stateInOut.planetRadiusMeters, 1.0);
+    const double radiusSquaredSquareMeters = planetRadiusMeters * planetRadiusMeters;
 
-    const auto processRange = [&](std::uint32_t beginCell, std::uint32_t endCell) noexcept {
+    constexpr std::uint32_t chunkSize = 2048U;
+    const std::size_t chunkCount =
+        std::max<std::size_t>(1U, (static_cast<std::size_t>(cellCount) + chunkSize - 1U) / chunkSize);
+    std::vector<StratigraphicPetrologySummary> chunkSummaries(chunkCount);
+
+    const auto processChunk = [&](std::size_t chunkIndex) noexcept {
+        const std::uint32_t beginCell = static_cast<std::uint32_t>(chunkIndex * chunkSize);
+        const std::uint32_t endCell =
+            static_cast<std::uint32_t>(std::min<std::size_t>(beginCell + chunkSize, cellCount));
+        world::CompensatedSum localDelaminatedVolume{};
+        world::CompensatedSum localDelaminatedMass{};
+        world::CompensatedSum localAblatedVolume{};
+        world::CompensatedSum localAblatedMass{};
+
         for (std::uint32_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
+            const double cellArea = cellIndex < surfaceGrid.cellSolidAnglesSteradians.size()
+                                        ? (radiusSquaredSquareMeters * surfaceGrid.cellSolidAnglesSteradians[cellIndex])
+                                        : 0.0;
             const double gravity = std::max(inputs.surfaceGravityMetersPerSecondSquared[cellIndex], 0.0);
             const double lithosphereThickness = std::max(inputs.lithosphereThicknessMeters[cellIndex], 1000.0);
             const double asthenosphereViscosity =
@@ -137,7 +159,7 @@ void applyStratigraphicMetamorphismAndAnatexis(const SpeciesPropertyLookup& look
                 // 3. Houseman & Molnar (1997) Rayleigh-Taylor delamination of negatively buoyant dense lower-crustal
                 // roots (e.g. eclogitized basalt denser than ambient mantle), plus thermal asthenospheric ablation of
                 // any crustal root pushed below the thermal lithosphere base into asthenosphere hotter than its
-                // solidus.
+                // solidus. All removed root volume/mass is explicitly recorded as returned to the 3D mantle reservoir.
                 if (layerIndex == lowerCrustLayerIndex || layerIndex == upperCrustLayerIndex) {
                     const double updatedThickness =
                         std::max(static_cast<double>(stateInOut.layerThicknessMeters[layerIndex][cellIndex]), 0.0);
@@ -151,7 +173,14 @@ void applyStratigraphicMetamorphismAndAnatexis(const SpeciesPropertyLookup& look
                             (negativeBuoyancy * gravity * nextLayerThickness) /
                             (rayleighTaylorDelaminationGeometricFactor * asthenosphereViscosity);
                         const double retainedFactor = std::exp(-std::min(dripRatePerSecond * durationSeconds, 60.0));
-                        nextLayerThickness *= retainedFactor;
+                        const double afterDelamination = nextLayerThickness * retainedFactor;
+                        const double delaminatedThickness = std::max(0.0, nextLayerThickness - afterDelamination);
+                        if (delaminatedThickness > 0.0 && cellArea > 0.0) {
+                            const double delaminatedVolume = delaminatedThickness * cellArea;
+                            world::accumulate(localDelaminatedVolume, delaminatedVolume);
+                            world::accumulate(localDelaminatedMass, delaminatedVolume * updatedDensity);
+                        }
+                        nextLayerThickness = afterDelamination;
                     }
                     const double depthAtLayerBase = overburdenDepth;
                     const double lithosphereBasePressure = mantleDensity * gravity * lithosphereThickness;
@@ -163,65 +192,50 @@ void applyStratigraphicMetamorphismAndAnatexis(const SpeciesPropertyLookup& look
                         const double thermalAblationTimescale = 1.0e6 * chronology::secondsPerJulianYear;
                         const double ablated =
                             submergedRoot * (-std::expm1(-std::min(durationSeconds / thermalAblationTimescale, 60.0)));
-                        nextLayerThickness = std::max(0.0, nextLayerThickness - ablated);
+                        const double afterAblation = std::max(0.0, nextLayerThickness - ablated);
+                        const double actualAblatedThickness = std::max(0.0, nextLayerThickness - afterAblation);
+                        if (actualAblatedThickness > 0.0 && cellArea > 0.0) {
+                            const double ablatedVolume = actualAblatedThickness * cellArea;
+                            world::accumulate(localAblatedVolume, ablatedVolume);
+                            world::accumulate(localAblatedMass, ablatedVolume * updatedDensity);
+                        }
+                        nextLayerThickness = afterAblation;
                     }
                     stateInOut.layerThicknessMeters[layerIndex][cellIndex] = static_cast<float>(nextLayerThickness);
                 }
             }
         }
+        chunkSummaries[chunkIndex] = StratigraphicPetrologySummary{
+            .delaminatedCrustVolumeCubicMeters = world::combined(localDelaminatedVolume),
+            .delaminatedCrustMassKilograms = world::combined(localDelaminatedMass),
+            .thermallyAblatedCrustVolumeCubicMeters = world::combined(localAblatedVolume),
+            .thermallyAblatedCrustMassKilograms = world::combined(localAblatedMass),
+        };
     };
 
-    constexpr std::uint32_t chunkSize = 2048U;
-    if (workQueue != nullptr && cellCount >= 2U * chunkSize) {
-        const std::size_t chunkCount = (static_cast<std::size_t>(cellCount) + chunkSize - 1U) / chunkSize;
-        workQueue->runBatch(chunkCount, [&](std::size_t chunkIndex) noexcept {
-            const std::uint32_t begin = static_cast<std::uint32_t>(chunkIndex * chunkSize);
-            const std::uint32_t end = static_cast<std::uint32_t>(std::min<std::size_t>(begin + chunkSize, cellCount));
-            processRange(begin, end);
-        });
+    if (workQueue != nullptr && chunkCount >= 2U) {
+        workQueue->runBatch(chunkCount, processChunk);
     } else {
-        processRange(0U, cellCount);
-    }
-}
-
-void depositNewlyDifferentiatedColumnCrust(const sphericalMultigrid::MantleToSurfaceGridMapping& mapping,
-                                           const StratigraphyEvolutionInputs& inputs,
-                                           CrustalSurfaceState& stateInOut) noexcept {
-    const std::uint32_t mantleColumnCount = mapping.mantleColumnCount;
-    const bool hasLower = inputs.columnNewLowerCrustThicknessMeters.size() == mantleColumnCount &&
-                          inputs.columnNewLowerCrustSpeciesKeys.size() == mantleColumnCount;
-    const bool hasUpper = inputs.columnNewUpperCrustThicknessMeters.size() == mantleColumnCount &&
-                          inputs.columnNewUpperCrustSpeciesKeys.size() == mantleColumnCount;
-    if (!hasLower && !hasUpper) {
-        return;
-    }
-
-    for (std::uint32_t columnIndex = 0U; columnIndex < mantleColumnCount; ++columnIndex) {
-        const double deltaLower = hasLower ? inputs.columnNewLowerCrustThicknessMeters[columnIndex] : 0.0;
-        const std::uint8_t lowerKey = hasLower ? inputs.columnNewLowerCrustSpeciesKeys[columnIndex] : 0U;
-        const double deltaUpper = hasUpper ? inputs.columnNewUpperCrustThicknessMeters[columnIndex] : 0.0;
-        const std::uint8_t upperKey = hasUpper ? inputs.columnNewUpperCrustSpeciesKeys[columnIndex] : 0U;
-        if (!(deltaLower > 0.0) && !(deltaUpper > 0.0)) {
-            continue;
-        }
-        const std::uint32_t childBegin = mapping.surfaceChildrenOffsetsByMantleColumn[columnIndex];
-        const std::uint32_t childEnd = mapping.surfaceChildrenOffsetsByMantleColumn[columnIndex + 1U];
-        for (std::uint32_t childSlot = childBegin; childSlot < childEnd; ++childSlot) {
-            const std::uint32_t childCell = mapping.surfaceChildrenByMantleColumn[childSlot];
-            if (deltaLower > 0.0 && lowerKey != 0U) {
-                const double existing = std::max(
-                    static_cast<double>(stateInOut.layerThicknessMeters[lowerCrustLayerIndex][childCell]), 0.0);
-                mixLayerComposition(stateInOut, lowerCrustLayerIndex, childCell, existing, deltaLower, lowerKey, 0U,
-                                    0.0);
-            }
-            if (deltaUpper > 0.0 && upperKey != 0U) {
-                const double existing = std::max(
-                    static_cast<double>(stateInOut.layerThicknessMeters[upperCrustLayerIndex][childCell]), 0.0);
-                mixLayerComposition(stateInOut, upperCrustLayerIndex, childCell, existing, deltaUpper, upperKey, 0U,
-                                    0.0);
-            }
+        for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {
+            processChunk(chunkIndex);
         }
     }
+
+    world::CompensatedSum totalDelaminatedVolume{};
+    world::CompensatedSum totalDelaminatedMass{};
+    world::CompensatedSum totalAblatedVolume{};
+    world::CompensatedSum totalAblatedMass{};
+    for (const auto& chunkSummary : chunkSummaries) {
+        world::accumulate(totalDelaminatedVolume, chunkSummary.delaminatedCrustVolumeCubicMeters);
+        world::accumulate(totalDelaminatedMass, chunkSummary.delaminatedCrustMassKilograms);
+        world::accumulate(totalAblatedVolume, chunkSummary.thermallyAblatedCrustVolumeCubicMeters);
+        world::accumulate(totalAblatedMass, chunkSummary.thermallyAblatedCrustMassKilograms);
+    }
+    summary.delaminatedCrustVolumeCubicMeters = world::combined(totalDelaminatedVolume);
+    summary.delaminatedCrustMassKilograms = world::combined(totalDelaminatedMass);
+    summary.thermallyAblatedCrustVolumeCubicMeters = world::combined(totalAblatedVolume);
+    summary.thermallyAblatedCrustMassKilograms = world::combined(totalAblatedMass);
+    return summary;
 }
 
 } // namespace derivean::simulation::crustalSurface

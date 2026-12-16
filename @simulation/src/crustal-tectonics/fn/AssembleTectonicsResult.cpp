@@ -46,10 +46,7 @@ std::expected<CrustalTectonicsResult, std::string> finalizeTectonicsStepAndCrust
             .surfaceFluidMobilityFactors = stressField.surfaceFluidMobilityFactors,
             .columnRadiatingSurfaceTemperaturesKelvin = columnSkinTemperatures,
             .surfaceFluidSources = volcanicSummary.surfaceFluidSources,
-            .columnNewLowerCrustThicknessMeters = petrologicSummary.columnNewLowerCrustThicknessMeters,
-            .columnNewLowerCrustSpeciesKeys = petrologicSummary.columnNewLowerCrustSpeciesKeys,
-            .columnNewUpperCrustThicknessMeters = petrologicSummary.columnNewUpperCrustThicknessMeters,
-            .columnNewUpperCrustSpeciesKeys = petrologicSummary.columnNewUpperCrustSpeciesKeys,
+            .columnDifferentiatedCrustIncrements = petrologicSummary.columnDifferentiatedCrustIncrements,
         };
         auto surfaceEvolved = crustalSurface::evolveCrustalSurface(
             workingFields, finalStates, laws, mantleInputs, durationSeconds, configuration.crustalSurfaceConfiguration,
@@ -59,6 +56,12 @@ std::expected<CrustalTectonicsResult, std::string> finalizeTectonicsStepAndCrust
         }
         crustalSurfaceResult = std::move(*surfaceEvolved);
     }
+
+    const double coarseSurfaceReliefMeters = computeSurfaceReliefMeters(workingFields.surfaceRadiusMeters);
+    const double crustalSurfaceReliefMeters =
+        configuration.enableCrustalSurface ? crustalSurfaceResult.peakSurfaceReliefMeters : 0.0;
+    const double authoritativePeakReliefMeters =
+        configuration.enableCrustalSurface ? crustalSurfaceReliefMeters : coarseSurfaceReliefMeters;
 
     const TectonicsLedger ledger{
         .totalSpeciesMassRelativeError = conservation.maximumSpeciesMassRelativeError,
@@ -81,8 +84,7 @@ std::expected<CrustalTectonicsResult, std::string> finalizeTectonicsStepAndCrust
         .petrologicMetamorphosedMassKilograms = petrologicSummary.metamorphosedMassKilograms,
         .crustalPlatenessMetric = crustalSurfaceResult.platenessMetric,
         .crustalRigidInteriorAreaFraction = crustalSurfaceResult.rigidInteriorAreaFraction,
-        .peakMountainToRiftReliefMeters = std::max(computeSurfaceReliefMeters(workingFields.surfaceRadiusMeters),
-                                                   crustalSurfaceResult.peakSurfaceReliefMeters),
+        .peakMountainToRiftReliefMeters = authoritativePeakReliefMeters,
         .maximumConvectiveVelocityMetersPerSecond = convectionLedger.maximumConvectiveVelocityMetersPerSecond,
         .maximumDivergenceRelativeResidual = convectionLedger.maximumDivergenceRelativeResidual,
         .clippedConvectionMassKilograms = convectionLedger.clippedMassTransferKilograms,
@@ -101,6 +103,15 @@ std::expected<CrustalTectonicsResult, std::string> finalizeTectonicsStepAndCrust
         .convectionSubstepCount = convectionLedger.advectionSubstepCount,
         .crustalDeformationSubstepCount = crustalSummary.substepCount,
         .pressureSolverIterations = convectionLedger.pressureSolverIterations,
+        .coarseSurfaceReliefMeters = coarseSurfaceReliefMeters,
+        .crustalSurfaceReliefMeters = crustalSurfaceReliefMeters,
+        .uncondensedVolatileVolumeCubicMeters = configuration.enableCrustalSurface
+                                                    ? crustalSurfaceResult.totalUncondensedVolatileVolumeCubicMeters
+                                                    : volcanicSummary.exsolvedVolatileVolumeCubicMeters,
+        .delaminatedCrustVolumeCubicMeters = crustalSurfaceResult.delaminatedCrustVolumeCubicMeters,
+        .delaminatedCrustMassKilograms = crustalSurfaceResult.delaminatedCrustMassKilograms,
+        .thermallyAblatedCrustVolumeCubicMeters = crustalSurfaceResult.thermallyAblatedCrustVolumeCubicMeters,
+        .thermallyAblatedCrustMassKilograms = crustalSurfaceResult.thermallyAblatedCrustMassKilograms,
     };
 
     TectonicSurfaceState surfaceState{

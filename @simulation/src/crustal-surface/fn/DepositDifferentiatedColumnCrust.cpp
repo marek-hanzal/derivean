@@ -1,0 +1,200 @@
+#include "crustal-surface/fn/ApplyStratigraphicPetrology.hpp"
+
+#include "matter/fn/MaterialTotals.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <numeric>
+#include <vector>
+
+namespace derivean::simulation::crustalSurface {
+
+DifferentiatedCrustDepositSummary depositNewlyDifferentiatedColumnCrust(
+    const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid,
+    const sphericalMultigrid::MantleToSurfaceGridMapping& mapping, const StratigraphyEvolutionInputs& inputs,
+    CrustalSurfaceState& stateInOut) {
+    DifferentiatedCrustDepositSummary summary{};
+    const auto increments = inputs.columnDifferentiatedCrustIncrements;
+    if (increments.empty()) {
+        return summary;
+    }
+
+    const double planetRadiusMeters = std::max(stateInOut.planetRadiusMeters, 1.0);
+    const double radiusSquaredSquareMeters = planetRadiusMeters * planetRadiusMeters;
+
+    // Sort indices canonically by (mantleColumnIndex, targetLayerIndex, productSpeciesKey) so any caller
+    // ordering produces bitwise identical multi-species mixing and exact volume conservation.
+    std::vector<std::size_t> orderedIndices(increments.size());
+    std::iota(orderedIndices.begin(), orderedIndices.end(), 0U);
+    std::ranges::sort(orderedIndices, [&](std::size_t leftIndex, std::size_t rightIndex) noexcept {
+        const auto& left = increments[leftIndex];
+        const auto& right = increments[rightIndex];
+        if (left.mantleColumnIndex != right.mantleColumnIndex) {
+            return left.mantleColumnIndex < right.mantleColumnIndex;
+        }
+        if (left.targetLayerIndex != right.targetLayerIndex) {
+            return left.targetLayerIndex < right.targetLayerIndex;
+        }
+        return left.productSpeciesKey < right.productSpeciesKey;
+    });
+
+    world::CompensatedSum totalRequestedVolume{};
+    world::CompensatedSum totalPreFloatVolume{};
+    world::CompensatedSum totalPostFloatVolume{};
+
+    std::size_t cursor = 0U;
+    while (cursor < orderedIndices.size()) {
+        const auto& groupHead = increments[orderedIndices[cursor]];
+        const std::uint32_t columnIndex = groupHead.mantleColumnIndex;
+        const std::uint32_t targetLayerIndex = groupHead.targetLayerIndex;
+        std::size_t groupEnd = cursor + 1U;
+        while (groupEnd < orderedIndices.size() &&
+               increments[orderedIndices[groupEnd]].mantleColumnIndex == columnIndex &&
+               increments[orderedIndices[groupEnd]].targetLayerIndex == targetLayerIndex) {
+            ++groupEnd;
+        }
+
+        if (columnIndex >= mapping.mantleColumnCount || targetLayerIndex >= crustalStratigraphyLayerCount) {
+            cursor = groupEnd;
+            continue;
+        }
+
+        const std::uint32_t childBegin = mapping.surfaceChildrenOffsetsByMantleColumn[columnIndex];
+        const std::uint32_t childEnd = mapping.surfaceChildrenOffsetsByMantleColumn[columnIndex + 1U];
+        world::CompensatedSum childAreaSum{};
+        for (std::uint32_t childSlot = childBegin; childSlot < childEnd; ++childSlot) {
+            const std::uint32_t childCell = mapping.surfaceChildrenByMantleColumn[childSlot];
+            const double childArea = radiusSquaredSquareMeters * surfaceGrid.cellSolidAnglesSteradians[childCell];
+            if (childArea > 0.0) {
+                world::accumulate(childAreaSum, childArea);
+            }
+        }
+        const double totalChildAreaSquareMeters = world::combined(childAreaSum);
+        if (!(totalChildAreaSquareMeters > 0.0)) {
+            cursor = groupEnd;
+            continue;
+        }
+
+        // Accumulate all distinct product species volumes targeting this (columnIndex, targetLayerIndex) jointly.
+        std::array<std::uint8_t, maximumIndexedSpeciesKey> speciesKeys{};
+        std::array<double, maximumIndexedSpeciesKey> speciesVolumes{};
+        std::uint32_t speciesEntryCount = 0U;
+        world::CompensatedSum sourceGroupRequestedVolume{};
+        for (std::size_t slot = cursor; slot < groupEnd; ++slot) {
+            const auto& entry = increments[orderedIndices[slot]];
+            if (entry.productSpeciesKey == 0U || !(entry.productVolumeCubicMeters > 0.0) ||
+                !std::isfinite(entry.productVolumeCubicMeters)) {
+                continue;
+            }
+            world::accumulate(sourceGroupRequestedVolume, entry.productVolumeCubicMeters);
+            bool merged = false;
+            for (std::uint32_t existing = 0U; existing < speciesEntryCount; ++existing) {
+                if (speciesKeys[existing] == entry.productSpeciesKey) {
+                    speciesVolumes[existing] += entry.productVolumeCubicMeters;
+                    merged = true;
+                    break;
+                }
+            }
+            if (!merged && speciesEntryCount < maximumIndexedSpeciesKey) {
+                speciesKeys[speciesEntryCount] = entry.productSpeciesKey;
+                speciesVolumes[speciesEntryCount] = entry.productVolumeCubicMeters;
+                ++speciesEntryCount;
+            }
+        }
+
+        const double groupRequestedVolume = world::combined(sourceGroupRequestedVolume);
+        if (!(groupRequestedVolume > 0.0) || speciesEntryCount == 0U) {
+            cursor = groupEnd;
+            continue;
+        }
+        world::accumulate(totalRequestedVolume, groupRequestedVolume);
+
+        // Normalized child-area weights w_i = A_i / sum(A_j) satisfy sum(w_i) == 1 identically,
+        // giving uniform thickness h_s = (V_s * w_i) / A_i = V_s / sum(A_j) and exact sum(h_s * A_i) == V_s.
+        std::array<SpeciesThicknessContribution, maximumIndexedSpeciesKey> incomingContributions{};
+        double groupTotalDeltaThickness = 0.0;
+        for (std::uint32_t entryIndex = 0U; entryIndex < speciesEntryCount; ++entryIndex) {
+            const double speciesDeltaThickness = speciesVolumes[entryIndex] / totalChildAreaSquareMeters;
+            incomingContributions[entryIndex] = SpeciesThicknessContribution{
+                .speciesKey = speciesKeys[entryIndex],
+                .thicknessMeters = speciesDeltaThickness,
+            };
+            groupTotalDeltaThickness += speciesDeltaThickness;
+        }
+        const std::span<const SpeciesThicknessContribution> incomingSpan(incomingContributions.data(),
+                                                                         speciesEntryCount);
+
+        world::CompensatedSum groupPreFloatVolume{};
+        world::CompensatedSum groupPostFloatVolume{};
+        for (std::uint32_t childSlot = childBegin; childSlot < childEnd; ++childSlot) {
+            const std::uint32_t childCell = mapping.surfaceChildrenByMantleColumn[childSlot];
+            const double childArea = radiusSquaredSquareMeters * surfaceGrid.cellSolidAnglesSteradians[childCell];
+            if (!(childArea > 0.0)) {
+                continue;
+            }
+            const double beforeThickness =
+                std::max(static_cast<double>(stateInOut.layerThicknessMeters[targetLayerIndex][childCell]), 0.0);
+            mixLayerMultiSpeciesComposition(stateInOut, targetLayerIndex, childCell, beforeThickness, incomingSpan);
+            const double afterThickness =
+                std::max(static_cast<double>(stateInOut.layerThicknessMeters[targetLayerIndex][childCell]), 0.0);
+            world::accumulate(groupPreFloatVolume, groupTotalDeltaThickness * childArea);
+            world::accumulate(groupPostFloatVolume, (afterThickness - beforeThickness) * childArea);
+        }
+
+        const double groupDepositedPreFloat = world::combined(groupPreFloatVolume);
+        const double groupDepositedPostFloat = world::combined(groupPostFloatVolume);
+        world::accumulate(totalPreFloatVolume, groupDepositedPreFloat);
+        world::accumulate(totalPostFloatVolume, groupDepositedPostFloat);
+        summary.maximumSourceRelativeErrorBeforeFloat =
+            std::max(summary.maximumSourceRelativeErrorBeforeFloat,
+                     std::abs(groupDepositedPreFloat - groupRequestedVolume) / groupRequestedVolume);
+        summary.maximumSourceRelativeErrorAfterFloat =
+            std::max(summary.maximumSourceRelativeErrorAfterFloat,
+                     std::abs(groupDepositedPostFloat - groupRequestedVolume) / groupRequestedVolume);
+
+        cursor = groupEnd;
+    }
+
+    summary.requestedVolumeCubicMeters = world::combined(totalRequestedVolume);
+    summary.depositedVolumeBeforeFloatStorageCubicMeters = world::combined(totalPreFloatVolume);
+    summary.depositedVolumeAfterFloatStorageCubicMeters = world::combined(totalPostFloatVolume);
+    return summary;
+}
+
+bool compactSurfaceCapStratigraphy(const SpeciesPropertyLookup& lookup, CrustalSurfaceState& stateInOut) noexcept {
+    bool anyCellCompacted = false;
+    const std::uint32_t cellCount = stateInOut.cellCount;
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const double existingCap =
+            std::max(static_cast<double>(stateInOut.layerThicknessMeters[surfaceCapLayerIndex][cellIndex]), 0.0);
+        if (!(existingCap > surfaceCapBurialTransferThresholdMeters)) {
+            continue;
+        }
+        const double buriedThickness = existingCap - surfaceCapBurialTransferThresholdMeters;
+        const std::uint8_t capPrimaryKey = stateInOut.layerPrimarySpeciesKeys[surfaceCapLayerIndex][cellIndex];
+        std::uint32_t burialLayer = lowerCrustLayerIndex;
+        if (capPrimaryKey < maximumIndexedSpeciesKey && lookup.equations[capPrimaryKey] != nullptr) {
+            const auto& equation = *lookup.equations[capPrimaryKey];
+            const bool isBuoyantEndmember =
+                equation.referenceDensityKilogramsPerCubicMeter < lookup.defaultMantleDensityKilogramsPerCubicMeter &&
+                equation.partialMeltProductComponent == 0U && equation.metamorphicProductComponent == 0U;
+            if (isBuoyantEndmember) {
+                burialLayer = upperCrustLayerIndex;
+            }
+        }
+        const double existingTarget =
+            std::max(static_cast<double>(stateInOut.layerThicknessMeters[burialLayer][cellIndex]), 0.0);
+        mixLayerComposition(
+            stateInOut, burialLayer, cellIndex, existingTarget, buriedThickness, capPrimaryKey,
+            stateInOut.layerSecondarySpeciesKeys[surfaceCapLayerIndex][cellIndex],
+            static_cast<double>(stateInOut.layerSecondaryFractionBytes[surfaceCapLayerIndex][cellIndex]) / 255.0);
+        stateInOut.layerThicknessMeters[surfaceCapLayerIndex][cellIndex] =
+            static_cast<float>(surfaceCapBurialTransferThresholdMeters);
+        anyCellCompacted = true;
+    }
+    return anyCellCompacted;
+}
+
+} // namespace derivean::simulation::crustalSurface

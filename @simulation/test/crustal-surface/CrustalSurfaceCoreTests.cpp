@@ -428,7 +428,7 @@ void checkViscousLavaFissuresAndSkinTemperature(int& failures) {
         .netRadialVolumeDeltaCubicMeters = 0.0,
         .basalReturnFraction = 0.0,
         .sourceFluidTemperatureKelvin = 1600.0,
-        .remainingCoolingDurationSeconds = 0.0,
+        .remainingCoolingDurationSeconds = std::nullopt,
         .dominantFluidComponent = thermodynamics::basaltComponent,
         .liquidViscosityPascalSeconds = basalt->liquidViscosityPascalSeconds,
         .solidusTemperatureKelvin = basalt->solidus.referenceTemperatureKelvin,
@@ -642,11 +642,14 @@ void checkViscousLavaFissuresAndSkinTemperature(int& failures) {
 
 } // namespace
 
+void runCrustalSurfacePhysicsAuditTests(int& failures);
+
 int runCrustalSurfaceCoreTests() {
     int failures = 0;
     checkSixSpeciesEquationsAndAiryIsostasy(failures);
     checkRigidRotationNullspaceAndPlateness(failures);
     checkViscousLavaFissuresAndSkinTemperature(failures);
+    runCrustalSurfacePhysicsAuditTests(failures);
     return failures;
 }
 

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "crustal-surface/schema/ColumnCrustDifferentiationIncrement.hpp"
 #include "matter/schema/MaterialFields.hpp"
 #include "thermodynamics/schema/ComponentLaw.hpp"
 #include "thermodynamics/schema/ThermodynamicState.hpp"
@@ -20,10 +21,9 @@ struct PetrologicReactionSummary {
     double differentiatedMassKilograms = 0.0;
     double metamorphosedMassKilograms = 0.0;
     bool compositionChanged = false;
-    std::vector<double> columnNewLowerCrustThicknessMeters;
-    std::vector<std::uint8_t> columnNewLowerCrustSpeciesKeys;
-    std::vector<double> columnNewUpperCrustThicknessMeters;
-    std::vector<std::uint8_t> columnNewUpperCrustSpeciesKeys;
+    // Per-column, per-layer, per-product-species differentiated volumes [m^3] at product reference density,
+    // canonically sorted by (mantleColumnIndex, targetLayerIndex, productSpeciesKey) for conservative L_surface remap.
+    std::vector<crustalSurface::ColumnCrustDifferentiationIncrement> columnDifferentiatedCrustIncrements;
 };
 
 // Applies 100% data-driven igneous partial-melt differentiation (parent partial melt -> partialMeltProductComponent)

@@ -10,6 +10,7 @@
 namespace derivean::simulation::crustalSurface {
 
 inline constexpr std::uint32_t maximumIndexedSpeciesKey = 32U;
+inline constexpr double surfaceCapBurialTransferThresholdMeters = 2000.0;
 
 // Compact dense lookup table indexed by species component key (< 32) for zero-branch inner loops.
 struct SpeciesPropertyLookup {
@@ -17,6 +18,16 @@ struct SpeciesPropertyLookup {
     std::array<double, maximumIndexedSpeciesKey> referenceDensitiesKilogramsPerCubicMeter{};
     std::uint8_t defaultMantleSpeciesKey = 0U;
     double defaultMantleDensityKilogramsPerCubicMeter = 3300.0;
+};
+
+struct SpeciesThicknessContribution {
+    std::uint8_t speciesKey = 0U;
+    double thicknessMeters = 0.0;
+};
+
+struct SurfaceLayerThermalProperties {
+    double thermalEmissivity = 0.92;
+    double volumetricHeatCapacityJoulesPerCubicMeterKelvin = 3.3e6;
 };
 
 [[nodiscard]] std::uint32_t computeCrustalSurfaceSubdivisionLevel(std::uint32_t mantleSubdivisionLevel) noexcept;
@@ -31,12 +42,31 @@ struct SpeciesPropertyLookup {
                                                                std::uint32_t layerIndex,
                                                                std::uint32_t cellIndex) noexcept;
 
+// Resolves composition-weighted EOS thermal emissivity and volumetric heat capacity [J/(m^3*K)] for a layer cell.
+[[nodiscard]] SurfaceLayerThermalProperties computeLayerThermalProperties(const CrustalSurfaceState& state,
+                                                                          const SpeciesPropertyLookup& lookup,
+                                                                          std::uint32_t layerIndex,
+                                                                          std::uint32_t cellIndex) noexcept;
+
+// Mixes an arbitrary list of incoming species thicknesses into a cell's stratigraphic layer in one order-independent
+// double-precision pass, preserving exact total thickness and retaining the two highest-volume species
+// deterministically.
+void mixLayerMultiSpeciesComposition(CrustalSurfaceState& state, std::uint32_t layerIndex, std::uint32_t cellIndex,
+                                     double existingThicknessMeters,
+                                     std::span<const SpeciesThicknessContribution> incomingContributions) noexcept;
+
 // Mixes an incoming volume of (incomingPrimary, incomingSecondary, incomingSecondaryFraction) into a cell's
 // stratigraphic layer, preserving total thickness and retaining the two highest-volume species deterministically.
 void mixLayerComposition(CrustalSurfaceState& state, std::uint32_t layerIndex, std::uint32_t cellIndex,
                          double existingThicknessMeters, double incomingThicknessMeters,
                          std::uint8_t incomingPrimaryKey, std::uint8_t incomingSecondaryKey,
                          double incomingSecondaryFraction) noexcept;
+
+// Uniformly compacts surfaceCap > surfaceCapBurialTransferThresholdMeters into the buoyancy-appropriate crustal layer
+// across all cells regardless of fluid deposit presence, preserving total thickness, composition, and Airy buoyancy.
+// Returns true if any cell was compacted.
+[[nodiscard]] bool compactSurfaceCapStratigraphy(const SpeciesPropertyLookup& lookup,
+                                                 CrustalSurfaceState& stateInOut) noexcept;
 
 // Computes Airy isostatic elevation for a single cell from its 3 crustal layers above mantle basement.
 [[nodiscard]] double computeCellAiryElevationMeters(const CrustalSurfaceState& state,

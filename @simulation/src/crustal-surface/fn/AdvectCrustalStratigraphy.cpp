@@ -142,12 +142,14 @@ void advectLayerUpwindGather(const world::voronoiSphere::VoronoiSphereGrid& surf
 
 } // namespace
 
-void evolveCrustalStratigraphy(const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid,
-                               const sphericalMultigrid::MantleToSurfaceGridMapping& mapping,
-                               const SpeciesPropertyLookup& lookup, const StratigraphyEvolutionInputs& inputs,
-                               double durationSeconds, const CrustalSurfaceConfiguration& configuration,
-                               CrustalSurfaceState& stateInOut, core::WorkQueue* workQueue) {
-    depositNewlyDifferentiatedColumnCrust(mapping, inputs, stateInOut);
+StratigraphicPetrologySummary evolveCrustalStratigraphy(const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid,
+                                                        const sphericalMultigrid::MantleToSurfaceGridMapping& mapping,
+                                                        const SpeciesPropertyLookup& lookup,
+                                                        const StratigraphyEvolutionInputs& inputs,
+                                                        double durationSeconds,
+                                                        const CrustalSurfaceConfiguration& configuration,
+                                                        CrustalSurfaceState& stateInOut, core::WorkQueue* workQueue) {
+    (void)depositNewlyDifferentiatedColumnCrust(surfaceGrid, mapping, inputs, stateInOut);
 
     const std::uint32_t cellCount = surfaceGrid.totalCellCount;
     const std::size_t edgeCount = surfaceGrid.edges.size();
@@ -226,9 +228,11 @@ void evolveCrustalStratigraphy(const world::voronoiSphere::VoronoiSphereGrid& su
         }
     }
 
-    applyStratigraphicMetamorphismAndAnatexis(lookup, inputs, durationSeconds, stateInOut, workQueue);
+    const StratigraphicPetrologySummary petrologySummary =
+        applyStratigraphicMetamorphismAndAnatexis(surfaceGrid, lookup, inputs, durationSeconds, stateInOut, workQueue);
     refreshCrustalAiryElevations(surfaceGrid, lookup, inputs.upperMantleDensityKilogramsPerCubicMeter,
                                  inputs.dynamicTopographyMeters, stateInOut, workQueue);
+    return petrologySummary;
 }
 
 } // namespace derivean::simulation::crustalSurface

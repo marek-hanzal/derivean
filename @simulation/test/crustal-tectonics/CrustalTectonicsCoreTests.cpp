@@ -723,6 +723,8 @@ void checkExactIsostaticCompensationAndClampedTransition(int& failures) {
 
 } // namespace
 
+void runCrustalTectonicsPhysicsAuditCoreTests(int& failures);
+
 int runCrustalTectonicsCoreTests() {
     int failures = 0;
     checkAndersonMohrCoulombFaultDips(failures);
@@ -732,6 +734,7 @@ int runCrustalTectonicsCoreTests() {
     checkLocalVolcanismIndependenceAndFaultRegimeInvariance(failures);
     checkDryBrittleDuctileDepthContrastAndUnclippedStress(failures);
     checkExactIsostaticCompensationAndClampedTransition(failures);
+    runCrustalTectonicsPhysicsAuditCoreTests(failures);
     return failures;
 }
 
