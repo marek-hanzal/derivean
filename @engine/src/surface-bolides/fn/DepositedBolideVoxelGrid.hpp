@@ -1,0 +1,163 @@
+#pragma once
+
+#include "surface-bolides/constant/SurfaceBolideConstants.hpp"
+#include "surface-bolides/schema/ActiveSurfaceBolideState.hpp"
+#include "surface-bolides/schema/LiveBolideCraterLedger.hpp"
+#include "surface-chart/fn/TerrainChart.hpp"
+#include "surface-destination/fn/SurfaceDestination.hpp"
+#include "surface-explorer/schema/SurfaceExplorer.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <glm/geometric.hpp>
+#include <glm/gtc/quaternion.hpp>
+#include <glm/mat3x3.hpp>
+#include <glm/vec2.hpp>
+#include <glm/vec3.hpp>
+
+namespace derivean::engine::surfaceBolides {
+
+inline constexpr double depositedVoxelCellsPerMeter = 4.0;
+inline constexpr double depositedVoxelCellSizeMeters = 0.25;
+
+[[nodiscard]] inline surfaceExplorer::SurfaceExplorer resolvePlanetFixedVoxelGridAnchor(
+    const glm::dvec3& unitDirection, double planetRadiusMeters) noexcept {
+    surfaceExplorer::SurfaceExplorer anchor = surfaceExplorer::placeSurfaceExplorer(unitDirection);
+    surfaceExplorer::alignTerrainChart(anchor, std::max(planetRadiusMeters, 10'000.0));
+    return anchor;
+}
+
+[[nodiscard]] inline glm::quat computeVoxelGridWorldOrientation(const glm::dvec3& eastUnit, const glm::dvec3& upUnit,
+                                                                const glm::dvec3& southUnit) noexcept {
+    const glm::mat3 basisMatrix{glm::vec3(eastUnit), glm::vec3(upUnit), glm::vec3(southUnit)};
+    return glm::normalize(glm::quat_cast(basisMatrix));
+}
+
+[[nodiscard]] inline glm::dvec2 computeDepositedVoxelFootprintCenterMeters(std::int32_t baseCellX,
+                                                                           std::int32_t baseCellY,
+                                                                           std::uint8_t spanCells) noexcept {
+    const double halfSpan = 0.5 * static_cast<double>(std::max<std::uint8_t>(spanCells, 1U));
+    return {
+        (static_cast<double>(baseCellX) + halfSpan) * depositedVoxelCellSizeMeters,
+        (static_cast<double>(baseCellY) + halfSpan) * depositedVoxelCellSizeMeters,
+    };
+}
+
+[[nodiscard]] inline glm::dvec3 computeChartPointUnitDirection(const glm::dvec3& chartEastUnit,
+                                                               const glm::dvec3& chartUpUnit,
+                                                               const glm::dvec3& chartSouthUnit, glm::dvec2 chartMeters,
+                                                               double planetRadiusMeters) noexcept {
+    const double safeRadius = std::max(planetRadiusMeters, 10'000.0);
+    const glm::dvec2 scaled = chartMeters / safeRadius;
+    return glm::normalize(chartUpUnit + chartEastUnit * scaled.x + chartSouthUnit * scaled.y);
+}
+
+[[nodiscard]] inline bool projectDirectionToPatchChartMeters(
+    const glm::dvec3& chartEastUnit, const glm::dvec3& chartUpUnit, const glm::dvec3& chartSouthUnit,
+    const glm::dvec3& surfaceDirection, double planetRadiusMeters, glm::dvec2& chartMetersOut) noexcept {
+    const double upDot = glm::dot(surfaceDirection, chartUpUnit);
+    if (upDot <= 0.2) {
+        return false;
+    }
+    const double scale = std::max(planetRadiusMeters, 10'000.0) / upDot;
+    chartMetersOut = {
+        glm::dot(surfaceDirection, chartEastUnit) * scale,
+        glm::dot(surfaceDirection, chartSouthUnit) * scale,
+    };
+    return true;
+}
+
+[[nodiscard]] inline std::uint64_t packDepositedVoxelCoordinateKey(std::int32_t coordinateX,
+                                                                   std::int32_t coordinateY) noexcept {
+    return (static_cast<std::uint64_t>(static_cast<std::uint32_t>(coordinateX)) << 32U) |
+           static_cast<std::uint64_t>(static_cast<std::uint32_t>(coordinateY));
+}
+
+[[nodiscard]] inline std::int32_t unpackDepositedVoxelCoordinateX(std::uint64_t packedKey) noexcept {
+    return static_cast<std::int32_t>(static_cast<std::uint32_t>(packedKey >> 32U));
+}
+
+[[nodiscard]] inline std::int32_t unpackDepositedVoxelCoordinateY(std::uint64_t packedKey) noexcept {
+    return static_cast<std::int32_t>(static_cast<std::uint32_t>(packedKey & 0xFFFFFFFFULL));
+}
+
+[[nodiscard]] inline std::int32_t computeDepositedVoxelBlockIndex(std::int32_t cellCoordinate) noexcept {
+    if (cellCoordinate >= 0) {
+        return cellCoordinate / depositedVoxelBlockCellsPerSide;
+    }
+    return (cellCoordinate - depositedVoxelBlockCellsPerSide + 1) / depositedVoxelBlockCellsPerSide;
+}
+
+[[nodiscard]] inline std::uint64_t hashDepositedVoxelCoordinateKey(std::uint64_t packedKey) noexcept {
+    std::uint64_t mixed = packedKey + 0x9E3779B97F4A7C15ULL;
+    mixed = (mixed ^ (mixed >> 30U)) * 0xBF58476D1CE4E5B9ULL;
+    mixed = (mixed ^ (mixed >> 27U)) * 0x94D049BB133111EBULL;
+    return mixed ^ (mixed >> 31U);
+}
+
+[[nodiscard]] inline double evaluateRadiativelyCooledTemperatureKelvin(double initialTemperatureKelvin,
+                                                                       double ambientTemperatureKelvin,
+                                                                       double radiativeCoolingRateCoefficient,
+                                                                       double elapsedSeconds) noexcept {
+    const double safeAmbient = std::max(ambientTemperatureKelvin, 0.0);
+    const double safeInitial = std::max(initialTemperatureKelvin, safeAmbient);
+    const double initialExcess = safeInitial - safeAmbient;
+    if (!(initialExcess > 1.0e-3)) {
+        return safeAmbient;
+    }
+    if (!(elapsedSeconds > 0.0) || !(radiativeCoolingRateCoefficient > 0.0)) {
+        return safeInitial;
+    }
+    const double initialInverseCube = 1.0 / (initialExcess * initialExcess * initialExcess);
+    const double cooledExcess =
+        std::cbrt(1.0 / (initialInverseCube + radiativeCoolingRateCoefficient * elapsedSeconds));
+    return safeAmbient + std::clamp(cooledExcess, 0.0, initialExcess);
+}
+
+[[nodiscard]] inline double evaluateDepositedVoxelTemperatureKelvin(
+    const DepositedBolideVoxelColumn& column, const ExactBolideTimestamp& currentTimestamp) noexcept {
+    const double elapsedSeconds =
+        std::max(0.0, bolideTimestampDifferenceSeconds(currentTimestamp, column.depositionTimestamp));
+    return evaluateRadiativelyCooledTemperatureKelvin(static_cast<double>(column.depositionTemperatureKelvin),
+                                                      static_cast<double>(column.ambientTemperatureKelvin),
+                                                      column.radiativeCoolingRateCoefficient, elapsedSeconds);
+}
+
+[[nodiscard]] inline const DepositedBolideVoxelColumn* findDepositedVoxelColumn(
+    const DepositedBolideVoxelChartPatch& patch, std::int32_t cellX, std::int32_t cellY) noexcept {
+    const std::size_t slotCount = patch.cellHashSlots.size();
+    if (slotCount == 0U || (slotCount & (slotCount - 1U)) != 0U) {
+        return nullptr;
+    }
+    const std::size_t slotMask = slotCount - 1U;
+    std::size_t slotIndex =
+        static_cast<std::size_t>(hashDepositedVoxelCoordinateKey(packDepositedVoxelCoordinateKey(cellX, cellY))) &
+        slotMask;
+    for (std::size_t probe = 0U; probe < slotCount; ++probe) {
+        const std::uint32_t columnIndex = patch.cellHashSlots[slotIndex];
+        if (columnIndex == invalidDepositedVoxelColumnIndex) {
+            return nullptr;
+        }
+        const auto& column = patch.columns[columnIndex];
+        if (column.cellX == cellX && column.cellY == cellY) {
+            return &column;
+        }
+        slotIndex = (slotIndex + 1U) & slotMask;
+    }
+    return nullptr;
+}
+
+[[nodiscard]] inline std::size_t countTotalDepositedBolideVoxelColumns(const LiveBolideCraterLedger& ledger) noexcept {
+    std::size_t total = 0U;
+    for (const auto& patch : ledger.depositedVoxelPatches) {
+        total += patch.columns.size();
+    }
+    return total;
+}
+
+void commitLandedBallisticEjectaIntoLedger(LiveBolideCraterLedger& ledger, const ActiveBallisticEjectaVoxel& ejecta,
+                                           double planetRadiusMeters);
+
+} // namespace derivean::engine::surfaceBolides

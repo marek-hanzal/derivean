@@ -1,12 +1,15 @@
-// Cohesive Day-Time bolide flight & ballistic ejecta integrator (~402 lines): manages deterministic activation,
-// exact gravitational approach trajectories, T = 0 crater ledger commits, Stefan-Boltzmann cooling, and settling.
+// Cohesive Day-Time bolide flight & closed-form ballistic ejecta integrator (~300 lines): enforces strict 250 km
+// observer horizon gating, zero-rotation local voxel grid alignment, T = 0 crater ledger commits, zero-query
+// closed-form gravity parabolas, Stefan-Boltzmann cooling, and permanent 0.25 m grid-aligned voxel deposition.
 #include "surface-bolides/fn/AdvanceLiveSurfaceBolides.hpp"
 
 #include "crustal-impacts/fn/EvaluateFreshCraterShape.hpp"
 #include "crustal-impacts/fn/EvaluateObliqueCraterGeometry.hpp"
 #include "crustal-impacts/fn/ImpactCraterScaling.hpp"
+#include "regional-crust-cascade/schema/RegionalCrustTileKey.hpp"
 #include "surface-bolides/constant/SurfaceBolideConstants.hpp"
 #include "surface-bolides/fn/BuildDynamicBolideVoxels.hpp"
+#include "surface-bolides/fn/DepositedBolideVoxelGrid.hpp"
 #include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
 #include "surface-bolides/fn/ForecastUpcomingBolideImpacts.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
@@ -33,39 +36,48 @@ using namespace simulation::crustalImpacts;
     });
 }
 
-[[nodiscard]] double evaluateApproachHeatingTemperatureKelvin(double leadTimeSeconds, double impactSpeedMetersPerSecond,
-                                                              double atmosphericPressureScale) noexcept {
-    const double approachProgress =
-        1.0 - evaluateCubicSmoothstep(0.0, localBolideApproachVisibilitySeconds, std::max(leadTimeSeconds, 0.0));
-    const double speedScale = std::clamp(impactSpeedMetersPerSecond / 18'000.0, 0.6, 1.6);
-    const double vacuumBaseKelvin = 920.0 + 520.0 * approachProgress * speedScale;
-    const double atmosphericEntryBoostKelvin =
-        atmosphericPressureScale > 0.0
-            ? (950.0 * std::min(atmosphericPressureScale, 2.0) * approachProgress * approachProgress * speedScale)
-            : 0.0;
-    return std::clamp(vacuumBaseKelvin + atmosphericEntryBoostKelvin, 850.0, 2'600.0);
+[[nodiscard]] double computeSurfaceDistanceMeters(const glm::dvec3& firstDirectionUnit,
+                                                  const core::Vector3Double& secondDirectionUnit,
+                                                  double planetRadiusMeters) noexcept {
+    const double firstLength = glm::length(firstDirectionUnit);
+    if (!(firstLength > 1.0e-6)) {
+        return std::numeric_limits<double>::infinity();
+    }
+    const glm::dvec3 normalizedFirst = firstDirectionUnit / firstLength;
+    const glm::dvec3 second{secondDirectionUnit.coordinateX, secondDirectionUnit.coordinateY,
+                            secondDirectionUnit.coordinateZ};
+    const double secondLength = glm::length(second);
+    if (!(secondLength > 1.0e-6)) {
+        return std::numeric_limits<double>::infinity();
+    }
+    const double dotProduct = std::clamp(glm::dot(normalizedFirst, second / secondLength), -1.0, 1.0);
+    return std::max(planetRadiusMeters, 10'000.0) * std::acos(dotProduct);
 }
 
-void advanceRadiativeEjectaCooling(ActiveBallisticEjectaVoxel& voxel, double deltaSeconds) noexcept {
-    const double ambientKelvin = static_cast<double>(voxel.ambientTemperatureKelvin);
-    const double currentKelvin = static_cast<double>(voxel.temperatureKelvin);
-    const double excessKelvin = currentKelvin - ambientKelvin;
-    if (!(excessKelvin > 1.0e-2) || !(deltaSeconds > 0.0)) {
-        return;
-    }
-    // Radiative quench-crust thermal boundary thickness (~0.35 mm incandescent surface skin scaled by voxel size)
-    // so glowing yellow-orange fragments (~1,800-2,200 K) cool visibly to cherry red and dark basalt across 5-35 s.
-    const double effectiveSkinMeters =
-        0.00035 *
-        std::sqrt(std::max(static_cast<double>(voxel.voxelEdgeMeters) / localBolideVoxelMinimumEdgeMeters, 1.0));
-    const double coolingCoefficient =
-        (3.0 * static_cast<double>(voxel.radiativeEmissivity) *
-         stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth) /
-        (std::max(static_cast<double>(voxel.densityKilogramsPerCubicMeter), 1000.0) *
-         std::max(static_cast<double>(voxel.specificHeatJoulesPerKilogramKelvin), 300.0) * effectiveSkinMeters);
-    const double initialInverseCube = 1.0 / (excessKelvin * excessKelvin * excessKelvin);
-    const double nextExcessKelvin = std::cbrt(1.0 / (initialInverseCube + coolingCoefficient * deltaSeconds));
-    voxel.temperatureKelvin = static_cast<float>(ambientKelvin + std::clamp(nextExcessKelvin, 0.0, excessKelvin));
+[[nodiscard]] regionalCrustCascade::RegionalCascadeSamplingOptions makeNonBlockingHorizonSamplingOptions(
+    double surfaceDistanceMeters) noexcept {
+    return regionalCrustCascade::RegionalCascadeSamplingOptions{
+        .anchorDistanceMeters = std::max(surfaceDistanceMeters, activeBolideAuthoritativeDetailRangeMeters),
+        .forceAuthoritativeStageB = false,
+        .allowNonBlockingVisualFallback = true,
+        .allowStageCVisualDetail = false,
+    };
+}
+
+[[nodiscard]] double evaluateApproachHeatingTemperatureKelvin(double leadTimeSeconds, double impactSpeedMetersPerSecond,
+                                                              double atmosphericPressureScale) noexcept {
+    // High-visibility thermal ramp across the 30-90 s space approach (1,350-2,400 K feeding HDR bloom).
+    const double approachProgress =
+        1.0 - evaluateCubicSmoothstep(0.0, localBolideApproachVisibilitySeconds, std::max(leadTimeSeconds, 0.0));
+    const double finalApproachProgress =
+        1.0 - evaluateCubicSmoothstep(0.0, localBolideWatchLeadTimeSeconds, std::max(leadTimeSeconds, 0.0));
+    const double speedScale = std::clamp(impactSpeedMetersPerSecond / 18'000.0, 0.75, 1.5);
+    const double vacuumBaseKelvin = 1'350.0 + 350.0 * approachProgress + 650.0 * finalApproachProgress * speedScale;
+    const double atmosphericEntryBoostKelvin = atmosphericPressureScale > 0.0
+                                                   ? (650.0 * std::min(atmosphericPressureScale, 2.0) *
+                                                      finalApproachProgress * finalApproachProgress * speedScale)
+                                                   : 0.0;
+    return std::clamp(vacuumBaseKelvin + atmosphericEntryBoostKelvin, 1'350.0, 2'600.0);
 }
 
 } // namespace
@@ -95,9 +107,10 @@ void synchronizeLiveSurfaceBolideSystem(LiveSurfaceBolideSystem& system, std::ui
         system.incomingBolides.clear();
         system.ejectaVoxels.clear();
         if (!sameRun) {
+            system.forcedWatchEventIdentifier = 0U;
             system.processedImpactEventIdentifiers.clear();
             system.craterLedger.reset();
-        } else if (system.craterLedger && !system.craterLedger->craters.empty()) {
+        } else if (system.craterLedger && hasActiveLiveBolideCraters(system.craterLedger.get())) {
             auto updatedLedger = std::make_shared<LiveBolideCraterLedger>(*system.craterLedger);
             updatedLedger->currentTimestamp = system.currentTimestamp;
             system.craterLedger = std::move(updatedLedger);
@@ -112,6 +125,7 @@ void synchronizeLiveSurfaceBolideSystem(LiveSurfaceBolideSystem& system, std::ui
     system.escapeVelocityMetersPerSecond = std::max(escapeVelocityMetersPerSecond, 100.0);
     if (clockJumped) {
         system.currentTimestamp = safeTimestamp;
+        system.forcedWatchEventIdentifier = 0U;
         system.incomingBolides.clear();
         system.ejectaVoxels.clear();
         if (system.craterLedger) {
@@ -137,7 +151,8 @@ glm::dvec3 evaluateIncomingBolideWorldPositionMeters(const ActiveIncomingBolide&
 }
 
 void activateIncomingBolideForForecast(LiveSurfaceBolideSystem& system, const UpcomingBolideForecast& forecast,
-                                       const surfaceExplorer::SurfaceRelief& relief, double atmosphericPressureScale) {
+                                       const surfaceExplorer::SurfaceRelief& relief, double atmosphericPressureScale,
+                                       bool allowNonBlockingReliefFallback) {
     if (hasProcessedEvent(system, forecast.eventIdentifier) ||
         hasActiveIncomingEvent(system, forecast.eventIdentifier)) {
         return;
@@ -145,10 +160,13 @@ void activateIncomingBolideForForecast(LiveSurfaceBolideSystem& system, const Up
     const glm::dvec3 normalUnit =
         glm::normalize(glm::dvec3{forecast.impactDirectionUnit.coordinateX, forecast.impactDirectionUnit.coordinateY,
                                   forecast.impactDirectionUnit.coordinateZ});
+    const auto nonBlockingOptions = makeNonBlockingHorizonSamplingOptions(activeBolideSimulationRangeMeters);
+    const regionalCrustCascade::RegionalCascadeSamplingOptions* samplingOptions =
+        allowNonBlockingReliefFallback ? &nonBlockingOptions : nullptr;
     std::uint32_t triangleHint = surfaceExplorer::invalidDelaunayTriangleHint;
     double continuousElevationMeters = 0.0;
-    const auto surfaceSample =
-        surfaceExplorer::sampleSurfaceReliefWithHint(relief, normalUnit, triangleHint, &continuousElevationMeters);
+    const auto surfaceSample = surfaceExplorer::sampleSurfaceReliefWithHint(
+        relief, normalUnit, triangleHint, &continuousElevationMeters, samplingOptions);
     const double groundElevationMeters = surfaceExplorer::surfaceVoxelColumnElevationMeters(surfaceSample.column);
     const glm::dvec3 impactGroundWorldPositionMeters = normalUnit * (system.planetRadiusMeters + groundElevationMeters);
 
@@ -160,13 +178,9 @@ void activateIncomingBolideForForecast(LiveSurfaceBolideSystem& system, const Up
     const glm::dvec3 velocityDirection = glm::normalize(downrangeUnit * std::cos(forecast.impactAngleRadians) -
                                                         normalUnit * std::sin(forecast.impactAngleRadians));
 
-    std::uint64_t hashState = advanceDeterministicImpactHash(system.planetSeed ^ forecast.eventIdentifier);
-    const glm::dvec3 spinAxis = glm::normalize(glm::dvec3{
-        hashToUnitOpenClosedDouble(hashState) * 2.0 - 1.0,
-        hashToUnitOpenClosedDouble(advanceDeterministicImpactHash(hashState)) * 2.0 - 1.0,
-        hashToUnitOpenClosedDouble(advanceDeterministicImpactHash(hashState + 13U)) * 2.0 - 1.0,
-    });
-    const double spinRate = 0.8 + 2.4 * hashToUnitOpenClosedDouble(advanceDeterministicImpactHash(hashState + 29U));
+    const auto chartAnchor = resolvePlanetFixedVoxelGridAnchor(normalUnit, system.planetRadiusMeters);
+    const glm::quat gridWorldOrientation =
+        computeVoxelGridWorldOrientation(chartAnchor.east, chartAnchor.up, chartAnchor.south);
     const double leadTimeSeconds =
         std::max(0.0, bolideTimestampDifferenceSeconds(forecast.impactTimestamp, system.currentTimestamp));
 
@@ -175,15 +189,17 @@ void activateIncomingBolideForForecast(LiveSurfaceBolideSystem& system, const Up
         .impactGroundWorldPositionMeters = impactGroundWorldPositionMeters,
         .impactVelocityWorldMetersPerSecond = velocityDirection * forecast.impactSpeedMetersPerSecond,
         .currentWorldPositionMeters = impactGroundWorldPositionMeters,
-        .spinAxisUnit = glm::length(spinAxis) > 0.1 ? spinAxis : glm::dvec3{0.0, 1.0, 0.0},
-        .spinRateRadiansPerSecond = spinRate,
+        .spinAxisUnit = {0.0, 1.0, 0.0},
+        .spinRateRadiansPerSecond = 0.0,
+        .voxelGridOrientation = gridWorldOrientation,
         .groundElevationMeters = groundElevationMeters,
         .surfaceTemperatureKelvin = evaluateApproachHeatingTemperatureKelvin(
             leadTimeSeconds, forecast.impactSpeedMetersPerSecond, atmosphericPressureScale),
         .voxelMatteAlbedoRgb =
-            forecast.isMetallicIron ? glm::vec3{0.165f, 0.170f, 0.180f} : glm::vec3{0.135f, 0.125f, 0.115f},
+            forecast.isMetallicIron ? glm::vec3{0.31f, 0.32f, 0.34f} : glm::vec3{0.26f, 0.24f, 0.22f},
         .clusterVoxels =
             buildBolideClusterVoxels(system.planetSeed ^ forecast.eventIdentifier, forecast.projectileDiameterMeters),
+        .usesAuthoritativeRelief = !allowNonBlockingReliefFallback,
         .impacted = false,
     };
     entry.currentWorldPositionMeters = evaluateIncomingBolideWorldPositionMeters(
@@ -192,19 +208,24 @@ void activateIncomingBolideForForecast(LiveSurfaceBolideSystem& system, const Up
     ++system.visualRevision;
 }
 
-LiveSurfaceBolideStepOutcome advanceLiveSurfaceBolideSystem(LiveSurfaceBolideSystem& system,
-                                                            const ExactBolideTimestamp& targetTimestamp,
-                                                            const surfaceExplorer::SurfaceRelief& relief,
-                                                            const LocalImpactTargetProperties& defaultTarget,
-                                                            const BolideSpeciesCatalog& speciesCatalog,
-                                                            double atmosphericPressureScale) {
+LiveSurfaceBolideStepOutcome advanceLiveSurfaceBolideSystem(
+    LiveSurfaceBolideSystem& system, const ExactBolideTimestamp& targetTimestamp,
+    const surfaceExplorer::SurfaceRelief& relief, const LocalImpactTargetProperties& defaultTarget,
+    const BolideSpeciesCatalog& speciesCatalog, const glm::dvec3& observerDirectionUnit,
+    double atmosphericPressureScale, std::uint64_t forcedWatchEventIdentifier) {
     LiveSurfaceBolideStepOutcome outcome{};
     const double totalDeltaSeconds = bolideTimestampDifferenceSeconds(targetTimestamp, system.currentTimestamp);
     if (!system.initialized || !(totalDeltaSeconds > 0.0)) {
         return outcome;
     }
 
-    // Activate any bolide arriving within [currentTimestamp, targetTimestamp + visibilityWindow].
+    const std::uint64_t effectiveWatchIdentifier =
+        forcedWatchEventIdentifier != 0U ? forcedWatchEventIdentifier : system.forcedWatchEventIdentifier;
+    const double observerLength = glm::length(observerDirectionUnit);
+    const glm::dvec3 normalizedObserver =
+        observerLength > 1.0e-6 ? (observerDirectionUnit / observerLength) : glm::dvec3{0.0, 1.0, 0.0};
+
+    // Strict observer spatial horizon gate: only forecast and activate bolides within <= 250 km (or watched).
     const BolideForecastQuery scanQuery{
         .planetSeed = system.planetSeed,
         .startTimestamp = system.currentTimestamp,
@@ -215,23 +236,36 @@ LiveSurfaceBolideStepOutcome advanceLiveSurfaceBolideSystem(LiveSurfaceBolideSys
         .escapeVelocityMetersPerSecond = system.escapeVelocityMetersPerSecond,
         .speciesCatalog = speciesCatalog,
         .defaultTargetProperties = defaultTarget,
+        .filterByObserverRange = true,
+        .observerDirectionUnit = {normalizedObserver.x, normalizedObserver.y, normalizedObserver.z},
+        .maximumObserverSurfaceRangeMeters = activeBolideSimulationRangeMeters,
+        .forcedWatchEventIdentifier = effectiveWatchIdentifier,
     };
     const auto upcomingEvents = forecastUpcomingBolideImpacts(scanQuery);
     const ExactBolideTimestamp activationHorizon =
         advanceBolideTimestamp(targetTimestamp, localBolideApproachVisibilitySeconds);
     for (const auto& forecast : upcomingEvents) {
-        if (forecast.impactTimestamp <= activationHorizon) {
-            activateIncomingBolideForForecast(system, forecast, relief, atmosphericPressureScale);
+        if (!(forecast.impactTimestamp <= activationHorizon)) {
+            continue;
         }
+        const bool isWatched = effectiveWatchIdentifier != 0U && forecast.eventIdentifier == effectiveWatchIdentifier;
+        const double surfaceDistanceMeters =
+            computeSurfaceDistanceMeters(normalizedObserver, forecast.impactDirectionUnit, system.planetRadiusMeters);
+        if (!isWatched && surfaceDistanceMeters > activeBolideSimulationRangeMeters) {
+            continue;
+        }
+        const bool useNonBlockingFallback =
+            !isWatched && surfaceDistanceMeters > activeBolideAuthoritativeDetailRangeMeters;
+        activateIncomingBolideForForecast(system, forecast, relief, atmosphericPressureScale, useNonBlockingFallback);
     }
 
-    const int substepCount = std::max(1, static_cast<int>(std::ceil(totalDeltaSeconds / 0.05)));
-    const double substepSeconds = totalDeltaSeconds / static_cast<double>(substepCount);
     const std::int64_t previousThermalBucket =
         system.currentTimestamp.wholeSeconds / static_cast<std::int64_t>(craterFloorThermalCoolingBucketSeconds);
+    system.currentTimestamp = targetTimestamp;
 
     std::shared_ptr<LiveBolideCraterLedger> mutableLedger;
     surfaceExplorer::SurfaceRelief effectiveRelief = relief;
+    bool ledgerGeometryModified = false;
     const auto ensureMutableLedger = [&]() -> LiveBolideCraterLedger& {
         if (!mutableLedger) {
             mutableLedger = system.craterLedger ? std::make_shared<LiveBolideCraterLedger>(*system.craterLedger)
@@ -240,103 +274,84 @@ LiveSurfaceBolideStepOutcome advanceLiveSurfaceBolideSystem(LiveSurfaceBolideSys
         return *mutableLedger;
     };
 
-    for (int stepIndex = 0; stepIndex < substepCount; ++stepIndex) {
-        system.currentTimestamp = (stepIndex + 1 == substepCount)
-                                      ? targetTimestamp
-                                      : advanceBolideTimestamp(system.currentTimestamp, substepSeconds);
-
-        for (auto& bolide : system.incomingBolides) {
-            if (bolide.impacted) {
-                continue;
-            }
-            const double remainingSeconds =
-                bolideTimestampDifferenceSeconds(bolide.forecast.impactTimestamp, system.currentTimestamp);
-            bolide.currentWorldPositionMeters = evaluateIncomingBolideWorldPositionMeters(
-                bolide, system.currentTimestamp, system.surfaceGravityMetersPerSecondSquared);
-            bolide.surfaceTemperatureKelvin = evaluateApproachHeatingTemperatureKelvin(
-                remainingSeconds, bolide.forecast.impactSpeedMetersPerSecond, atmosphericPressureScale);
-
-            if (remainingSeconds <= 0.0) {
-                bolide.impacted = true;
-                bolide.currentWorldPositionMeters = bolide.impactGroundWorldPositionMeters;
-                system.processedImpactEventIdentifiers.push_back(bolide.forecast.eventIdentifier);
-
-                const glm::dvec3 impactDirection{bolide.forecast.impactDirectionUnit.coordinateX,
-                                                 bolide.forecast.impactDirectionUnit.coordinateY,
-                                                 bolide.forecast.impactDirectionUnit.coordinateZ};
-                std::uint32_t sampleHint = surfaceExplorer::invalidDelaunayTriangleHint;
-                const auto surfaceSample =
-                    surfaceExplorer::sampleSurfaceReliefWithHint(effectiveRelief, impactDirection, sampleHint);
-                const double ambientKelvin = surfaceSample.surfaceTemperatureKelvin > 0.0f
-                                                 ? static_cast<double>(surfaceSample.surfaceTemperatureKelvin)
-                                                 : defaultTarget.surfaceSkinTemperatureKelvin;
-
-                if (bolide.forecast.hitsSolidCrust && bolide.forecast.predictedCrater.rimRadiusMeters > 0.0f) {
-                    PersistentBolideCraterEdit craterEdit =
-                        buildPersistentBolideCraterEdit(bolide.forecast, system.planetRadiusMeters, ambientKelvin,
-                                                        surfaceSample.matteAlbedoRgb, speciesCatalog);
-                    auto& ledger = ensureMutableLedger();
-                    if (ledger.craters.size() >= maximumPersistentLiveBolideCraters) {
-                        ledger.craters.erase(ledger.craters.begin());
-                    }
-                    ledger.craters.push_back(craterEdit);
-                    ++ledger.ledgerRevision;
-                    ledger.currentTimestamp = system.currentTimestamp;
-                    effectiveRelief.liveBolideCraters = mutableLedger;
-                    outcome.craterLedgerChanged = true;
-                    outcome.newlyImpactedCraters.push_back(std::move(craterEdit));
-                }
-
-                spawnBallisticEjectaVoxels(system.planetSeed, bolide.forecast, bolide.impactGroundWorldPositionMeters,
-                                           system.surfaceGravityMetersPerSecondSquared, ambientKelvin,
-                                           surfaceSample.matteAlbedoRgb, speciesCatalog, system.ejectaVoxels);
-            }
+    for (auto& bolide : system.incomingBolides) {
+        if (bolide.impacted) {
+            continue;
         }
+        const double remainingSeconds =
+            bolideTimestampDifferenceSeconds(bolide.forecast.impactTimestamp, system.currentTimestamp);
+        bolide.currentWorldPositionMeters = evaluateIncomingBolideWorldPositionMeters(
+            bolide, system.currentTimestamp, system.surfaceGravityMetersPerSecondSquared);
+        bolide.surfaceTemperatureKelvin = evaluateApproachHeatingTemperatureKelvin(
+            remainingSeconds, bolide.forecast.impactSpeedMetersPerSecond, atmosphericPressureScale);
 
-        std::uint32_t terrainHint = surfaceExplorer::invalidDelaunayTriangleHint;
-        for (auto& ejecta : system.ejectaVoxels) {
-            ejecta.ageSeconds += substepSeconds;
-            advanceRadiativeEjectaCooling(ejecta, substepSeconds);
-            if (ejecta.settled) {
-                continue;
+        if (remainingSeconds <= 0.0) {
+            bolide.impacted = true;
+            bolide.currentWorldPositionMeters = bolide.impactGroundWorldPositionMeters;
+            system.processedImpactEventIdentifiers.push_back(bolide.forecast.eventIdentifier);
+            if (system.forcedWatchEventIdentifier == bolide.forecast.eventIdentifier) {
+                system.forcedWatchEventIdentifier = 0U;
             }
-            const double radiusNow = glm::length(ejecta.worldPositionMeters);
-            const glm::dvec3 unitNormal =
-                radiusNow > 1.0 ? (ejecta.worldPositionMeters / radiusNow) : glm::dvec3{0.0, 1.0, 0.0};
-            ejecta.worldVelocityMetersPerSecond -=
-                unitNormal * (system.surfaceGravityMetersPerSecondSquared * substepSeconds);
-            ejecta.worldPositionMeters += ejecta.worldVelocityMetersPerSecond * substepSeconds;
-            ejecta.spinAngleRadians = static_cast<float>(
-                std::remainder(static_cast<double>(ejecta.spinAngleRadians) +
-                                   static_cast<double>(ejecta.spinRateRadiansPerSecond) * substepSeconds,
-                               2.0 * std::numbers::pi));
 
-            if (ejecta.ageSeconds > 0.12) {
-                const double nextRadius = glm::length(ejecta.worldPositionMeters);
-                const glm::dvec3 nextUnit = nextRadius > 1.0 ? (ejecta.worldPositionMeters / nextRadius) : unitNormal;
-                const auto groundSample =
-                    surfaceExplorer::sampleSurfaceReliefWithHint(effectiveRelief, nextUnit, terrainHint);
-                const double groundElevationMeters =
-                    surfaceExplorer::surfaceVoxelColumnElevationMeters(groundSample.column);
-                const double floorRadiusMeters = system.planetRadiusMeters + groundElevationMeters +
-                                                 0.5 * static_cast<double>(ejecta.voxelEdgeMeters);
-                if (nextRadius <= floorRadiusMeters) {
-                    ejecta.worldPositionMeters = nextUnit * floorRadiusMeters;
-                    const double radialSpeed = glm::dot(ejecta.worldVelocityMetersPerSecond, nextUnit);
-                    if (ejecta.bounceCount >= 1U || std::abs(radialSpeed) < 4.5) {
-                        ejecta.worldVelocityMetersPerSecond = {0.0, 0.0, 0.0};
-                        ejecta.spinRateRadiansPerSecond = 0.0f;
-                        ejecta.settled = true;
-                    } else {
-                        const glm::dvec3 tangentialVelocity =
-                            ejecta.worldVelocityMetersPerSecond - nextUnit * radialSpeed;
-                        ejecta.worldVelocityMetersPerSecond =
-                            tangentialVelocity * 0.42 + nextUnit * (-0.18 * radialSpeed);
-                        ejecta.spinRateRadiansPerSecond *= 0.45f;
-                        ++ejecta.bounceCount;
-                    }
+            const double surfaceDistanceMeters = computeSurfaceDistanceMeters(
+                normalizedObserver, bolide.forecast.impactDirectionUnit, system.planetRadiusMeters);
+            const auto nonBlockingOptions = makeNonBlockingHorizonSamplingOptions(surfaceDistanceMeters);
+            const regionalCrustCascade::RegionalCascadeSamplingOptions* samplingOptions =
+                bolide.usesAuthoritativeRelief ? nullptr : &nonBlockingOptions;
+            const glm::dvec3 impactDirection{bolide.forecast.impactDirectionUnit.coordinateX,
+                                             bolide.forecast.impactDirectionUnit.coordinateY,
+                                             bolide.forecast.impactDirectionUnit.coordinateZ};
+            std::uint32_t sampleHint = surfaceExplorer::invalidDelaunayTriangleHint;
+            const auto surfaceSample = surfaceExplorer::sampleSurfaceReliefWithHint(
+                effectiveRelief, impactDirection, sampleHint, nullptr, samplingOptions);
+            const double ambientKelvin = surfaceSample.surfaceTemperatureKelvin > 0.0f
+                                             ? static_cast<double>(surfaceSample.surfaceTemperatureKelvin)
+                                             : defaultTarget.surfaceSkinTemperatureKelvin;
+
+            if (bolide.forecast.hitsSolidCrust && bolide.forecast.predictedCrater.rimRadiusMeters > 0.0f) {
+                PersistentBolideCraterEdit craterEdit =
+                    buildPersistentBolideCraterEdit(bolide.forecast, system.planetRadiusMeters, ambientKelvin,
+                                                    surfaceSample.matteAlbedoRgb, speciesCatalog);
+                auto& ledger = ensureMutableLedger();
+                if (ledger.craters.size() >= maximumPersistentLiveBolideCraters) {
+                    ledger.craters.erase(ledger.craters.begin());
                 }
+                ledger.craters.push_back(craterEdit);
+                ledger.currentTimestamp = system.currentTimestamp;
+                effectiveRelief.liveBolideCraters = mutableLedger;
+                ledgerGeometryModified = true;
+                outcome.newlyImpactedCraters.push_back(std::move(craterEdit));
             }
+
+            spawnBallisticEjectaVoxels(system.planetSeed, bolide.forecast, bolide.forecast.impactTimestamp,
+                                       bolide.impactGroundWorldPositionMeters, system.planetRadiusMeters,
+                                       system.surfaceGravityMetersPerSecondSquared, ambientKelvin,
+                                       surfaceSample.matteAlbedoRgb, speciesCatalog, effectiveRelief,
+                                       system.ejectaVoxels, samplingOptions);
+        }
+    }
+
+    // Closed-form ballistic flight integration: ZERO per-frame terrain queries, ZERO substep snowball,
+    // ZERO rotated cubes, and exact 0.000000 m landing commit directly into LiveBolideCraterLedger!
+    for (auto& ejecta : system.ejectaVoxels) {
+        ejecta.ageSeconds =
+            std::max(0.0, bolideTimestampDifferenceSeconds(system.currentTimestamp, ejecta.launchTimestamp));
+        const double clampedFlightSeconds = std::min(ejecta.ageSeconds, ejecta.flightDurationSeconds);
+        ejecta.worldPositionMeters =
+            ejecta.launchWorldPositionMeters + ejecta.launchVelocityWorldMetersPerSecond * clampedFlightSeconds +
+            0.5 * ejecta.gravityAccelerationWorldMetersPerSecondSquared * (clampedFlightSeconds * clampedFlightSeconds);
+        ejecta.worldVelocityMetersPerSecond =
+            ejecta.launchVelocityWorldMetersPerSecond +
+            ejecta.gravityAccelerationWorldMetersPerSecondSquared * clampedFlightSeconds;
+        ejecta.temperatureKelvin = static_cast<float>(evaluateRadiativelyCooledTemperatureKelvin(
+            static_cast<double>(ejecta.initialTemperatureKelvin), static_cast<double>(ejecta.ambientTemperatureKelvin),
+            ejecta.radiativeCoolingRateCoefficient, clampedFlightSeconds));
+
+        if (ejecta.ageSeconds >= ejecta.flightDurationSeconds) {
+            auto& ledger = ensureMutableLedger();
+            commitLandedBallisticEjectaIntoLedger(ledger, ejecta, system.planetRadiusMeters);
+            ejecta.settled = true;
+            ledgerGeometryModified = true;
         }
     }
 
@@ -344,8 +359,15 @@ LiveSurfaceBolideStepOutcome advanceLiveSurfaceBolideSystem(LiveSurfaceBolideSys
         return entry.impacted;
     });
     std::erase_if(system.ejectaVoxels, [](const ActiveBallisticEjectaVoxel& entry) noexcept {
-        return entry.ageSeconds >= entry.maximumLifetimeSeconds;
+        return entry.settled;
     });
+
+    if (ledgerGeometryModified) {
+        auto& ledger = ensureMutableLedger();
+        ++ledger.ledgerRevision;
+        ledger.currentTimestamp = system.currentTimestamp;
+        outcome.craterLedgerChanged = true;
+    }
 
     const std::int64_t nextThermalBucket =
         system.currentTimestamp.wholeSeconds / static_cast<std::int64_t>(craterFloorThermalCoolingBucketSeconds);
@@ -380,11 +402,8 @@ std::optional<ActiveInboundBolideWarning> findNearbyInboundBolideWarning(
         if (remainingSeconds <= 0.0 || remainingSeconds > localBolideHudWarningSeconds) {
             continue;
         }
-        const glm::dvec3 impactUnit{bolide.forecast.impactDirectionUnit.coordinateX,
-                                    bolide.forecast.impactDirectionUnit.coordinateY,
-                                    bolide.forecast.impactDirectionUnit.coordinateZ};
-        const double dotProduct = std::clamp(glm::dot(observerDirectionUnit, impactUnit), -1.0, 1.0);
-        const double surfaceDistanceMeters = system.planetRadiusMeters * std::acos(dotProduct);
+        const double surfaceDistanceMeters = computeSurfaceDistanceMeters(
+            observerDirectionUnit, bolide.forecast.impactDirectionUnit, system.planetRadiusMeters);
         if (surfaceDistanceMeters > localBolideHudWarningRangeMeters) {
             continue;
         }

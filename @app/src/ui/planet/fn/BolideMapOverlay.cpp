@@ -1,5 +1,6 @@
 #include "ui/planet/fn/BolideMapOverlay.hpp"
 
+#include "surface-bolides/constant/SurfaceBolideConstants.hpp"
 #include "ui/planet/fn/Elements.hpp"
 
 #include <RmlUi/Core/StringUtilities.h>
@@ -140,8 +141,9 @@ void renderIncomingBolidePopover(Rml::ElementDocument& document, const UpcomingB
     const char* craterGeometryTag = grazing ? " · Elliptical" : "";
     const std::string coordinatesText = formatCompactCoordinates(forecast->latitudeDegrees, forecast->longitudeDegrees);
     const std::string countdownText = formatBolideCountdownLabel(leadTimeSeconds, leadTimeSeconds < 60.0);
-    const std::string watchButtonLabel =
-        leadTimeSeconds > 25.0 ? "Watch Impact (T-25s)" : std::format("Watch Impact ({})", countdownText);
+    const std::string watchButtonLabel = leadTimeSeconds > localBolideWatchLeadTimeSeconds
+                                             ? "Watch Impact (T-30s)"
+                                             : std::format("Watch Impact ({})", countdownText);
 
     const std::string bodyMarkup =
         std::format("<div class='bolideTelemetryRow'><div class='caption'>Target</div>"

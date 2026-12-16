@@ -1,10 +1,12 @@
 #pragma once
 
 #include "crustal-impacts/schema/PhysicalBolideImpactEvent.hpp"
+#include "regional-crust-cascade/schema/RegionalCrustTileKey.hpp"
 #include "surface-bolides/schema/ActiveSurfaceBolideState.hpp"
 #include "surface-bolides/schema/DynamicSurfaceVoxelInstance.hpp"
 #include "surface-bolides/schema/LiveBolideCraterLedger.hpp"
 #include "surface-bolides/schema/UpcomingBolideForecast.hpp"
+#include "surface-relief/schema/SurfaceRelief.hpp"
 
 #include <cstdint>
 #include <glm/vec3.hpp>
@@ -22,16 +24,19 @@ namespace derivean::engine::surfaceBolides {
     const glm::vec3& targetMatteAlbedoRgb,
     const simulation::crustalImpacts::BolideSpeciesCatalog& speciesCatalog) noexcept;
 
-// Spawns 200-900 deterministic 3D ballistic ejecta voxels following Maxwell (1977) / Housen & Holsapple (2011)
-// velocity scaling and oblique azimuthal modulation matching EvaluateObliqueCraterGeometry.
-void spawnBallisticEjectaVoxels(std::uint64_t planetSeed, const UpcomingBolideForecast& forecast,
-                                const glm::dvec3& impactGroundWorldPositionMeters,
-                                double surfaceGravityMetersPerSecondSquared, double ambientSurfaceTemperatureKelvin,
-                                const glm::vec3& targetMatteAlbedoRgb,
-                                const simulation::crustalImpacts::BolideSpeciesCatalog& speciesCatalog,
-                                std::vector<ActiveBallisticEjectaVoxel>& ejectaVoxelsInOut);
+// Spawns deterministic non-rotating 3D ballistic ejecta voxels following Maxwell (1977) / Housen & Holsapple (2011)
+// oblique scaling with exact pre-targeted 0.25 m grid-aligned landing trajectories and dry granular angle-of-repose
+// talus scheduling (0.000000 m landing snap and zero per-frame terrain queries during flight).
+void spawnBallisticEjectaVoxels(
+    std::uint64_t planetSeed, const UpcomingBolideForecast& forecast, const ExactBolideTimestamp& launchTimestamp,
+    const glm::dvec3& impactGroundWorldPositionMeters, double planetRadiusMeters,
+    double surfaceGravityMetersPerSecondSquared, double ambientSurfaceTemperatureKelvin,
+    const glm::vec3& targetMatteAlbedoRgb, const simulation::crustalImpacts::BolideSpeciesCatalog& speciesCatalog,
+    const surfaceExplorer::SurfaceRelief& relief, std::vector<ActiveBallisticEjectaVoxel>& ejectaVoxelsInOut,
+    const regionalCrustCascade::RegionalCascadeSamplingOptions* reliefSamplingOptions = nullptr);
 
-// Collects all active incoming 3D bolide cluster voxels and flying/settled ballistic ejecta voxels into GPU instances.
+// Collects active non-rotating grid-aligned incoming 3D bolide cluster voxels and flying ballistic ejecta voxels into
+// GPU instances with far-plane sky projection and far-approach angular visibility convergence.
 void collectDynamicSurfaceVoxelInstances(const LiveSurfaceBolideSystem& system,
                                          const glm::dvec3& observerWorldPositionMeters,
                                          std::vector<DynamicSurfaceVoxelInstance>& instancesOut);

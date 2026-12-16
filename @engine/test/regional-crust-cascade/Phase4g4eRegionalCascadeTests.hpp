@@ -1586,6 +1586,113 @@ namespace derivean::engine::test {
         }
     }
 
+    double stageBActiveConduitStep5Milliseconds = 0.0;
+    double stageBActiveConduitStep15Milliseconds = 0.0;
+    std::uint32_t step5ActiveConduitCellCount = 0U;
+    std::uint32_t step15ActiveConduitCellCount = 0U;
+    bool step5HasLocalizedConduit = false;
+    bool step15HasLocalizedConduit = false;
+    {
+        core::WorkQueue benchmarkQueue(4U);
+        const auto measureActiveConduitStageB = [&](const planetRun::Snapshot& snapshot,
+                                                    std::uint32_t& activeCellCountOut,
+                                                    bool& hasLocalizedConduitOut) -> double {
+            activeCellCountOut = 0U;
+            hasLocalizedConduitOut = false;
+            if (!snapshot.crustalSurface || !snapshot.sample || !snapshot.sample->matter) {
+                return 0.0;
+            }
+            const auto relief = prepareSurfaceRelief(snapshot);
+            if (!relief || !relief->planetaryCells || !relief->planetaryCells->grid) {
+                return 0.0;
+            }
+            const auto& crustal = *snapshot.crustalSurface;
+            const auto& gridRef = *relief->planetaryCells->grid;
+            std::uint32_t chosenCell = 0U;
+            float bestLocalizedScore = -1.0f;
+            for (std::uint32_t cell = 0U; cell < crustal.surfaceFluidHeatFluxWattsPerSquareMeter.size(); ++cell) {
+                const float flux = crustal.surfaceFluidHeatFluxWattsPerSquareMeter[cell];
+                const float skinKelvin = cell < crustal.surfaceSkinTemperatureKelvin.size()
+                                             ? crustal.surfaceSkinTemperatureKelvin[cell]
+                                             : 1'500.0f;
+                if (std::isfinite(flux) && flux > 0.01f) {
+                    ++activeCellCountOut;
+                    // Prefer cooled crust cells (skin < 1,200 K) with strong active localized fluid conduit flux.
+                    const float score = (skinKelvin < 1'200.0f ? 10'000.0f : 0.0f) + std::min(flux, 500.0f);
+                    if (score > bestLocalizedScore) {
+                        bestLocalizedScore = score;
+                        chosenCell = cell;
+                    }
+                }
+            }
+            if (activeCellCountOut == 0U) {
+                return 0.0;
+            }
+            const auto source = makeRegionalCrustSourceView(*relief->planetaryCells);
+            const std::uint32_t stageAResolution = computeStageAGridResolution(source.planetRadiusMeters);
+            const std::uint32_t stageBResolution = computeStageBGridResolution(source.planetRadiusMeters);
+            const auto& direction = gridRef.cellDirections[chosenCell];
+            const auto faceA =
+                simulation::crustalImpacts::projectUnitDirectionToCubeSphereTile(direction, stageAResolution);
+            const auto faceB =
+                simulation::crustalImpacts::projectUnitDirectionToCubeSphereTile(direction, stageBResolution);
+            const RegionalCrustTileKey keyA{source.sourceRunIdentity,
+                                            source.sourceMatterRevision,
+                                            source.sourceCrustalSurfaceRevision,
+                                            faceA.faceIndex,
+                                            RegionalCrustTileStage::StageAMacro,
+                                            faceA.tileX,
+                                            faceA.tileY};
+            const RegionalCrustTileKey keyB{source.sourceRunIdentity,
+                                            source.sourceMatterRevision,
+                                            source.sourceCrustalSurfaceRevision,
+                                            faceB.faceIndex,
+                                            RegionalCrustTileStage::StageBMicro,
+                                            faceB.tileX,
+                                            faceB.tileY};
+            const auto tileA = solveStageAMacroTile(source, keyA, stageAResolution, &benchmarkQueue);
+            const auto startB = std::chrono::steady_clock::now();
+            const auto tileB = solveStageBMicroTile(source, tileA, keyB, stageBResolution, &benchmarkQueue);
+            const double elapsedMilliseconds =
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - startB).count();
+            hasLocalizedConduitOut = tileB.hasActiveFluidConduit;
+            return elapsedMilliseconds;
+        };
+
+        planetRun::PlanetRun step5Run{};
+        planetRun::Configuration step5Configuration{};
+        step5Configuration.seed = 42U;
+        step5Configuration.surfaceRefinements = 4U;
+        step5Configuration.stepCount = 4568U;
+        step5Configuration.targetStep = 5U;
+        step5Configuration.mixingAmplitude = 0.05;
+        std::shared_ptr<const planetRun::Snapshot> step5Snapshot;
+        if (step5Run.start(step5Configuration)) {
+            for (int iteration = 0; iteration < 6000; ++iteration) {
+                const auto status = step5Run.read();
+                if (status.phase == planetRun::Phase::paused && status.snapshot && status.snapshot->sample) {
+                    step5Snapshot = status.snapshot;
+                    break;
+                }
+                if (status.phase == planetRun::Phase::failed) {
+                    break;
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+        }
+        if (step5Snapshot) {
+            stageBActiveConduitStep5Milliseconds =
+                measureActiveConduitStageB(*step5Snapshot, step5ActiveConduitCellCount, step5HasLocalizedConduit);
+        }
+        stageBActiveConduitStep15Milliseconds =
+            measureActiveConduitStageB(cooledSnapshot, step15ActiveConduitCellCount, step15HasLocalizedConduit);
+        std::printf("  [4G-4f] active-conduit-stageB step5=%.2f ms (activeCells=%u conduit=%d) | step15=%.2f ms "
+                    "(activeCells=%u conduit=%d)\n",
+                    stageBActiveConduitStep5Milliseconds, step5ActiveConduitCellCount, step5HasLocalizedConduit ? 1 : 0,
+                    stageBActiveConduitStep15Milliseconds, step15ActiveConduitCellCount,
+                    step15HasLocalizedConduit ? 1 : 0);
+    }
+
     std::printf("  [4G-4f] melt-lake wetCells=%zu depression(wet=%.2f m < dry=%.2f m) anisotropy=%.2fx "
                 "reliefVarCrushed=%.1f%% volErr=%.2e m acctErr=%.2e m shoreQuench=%.2f | liveFlow=%d "
                 "shoreline(in=%.0f K out=%.1f K crisp=%d) stageCSeam(z=%.6f m T=%.4f K 1T==4T=%d)\n",
@@ -1599,7 +1706,8 @@ namespace derivean::engine::test {
            shorelineAnisotropyRatio >= 1.25 && interiorPoolIndices.size() >= 8U && varianceReductionFraction > 0.90 &&
            meanVolumeErrorPerPoolAreaMeters < 1.0e-5 && maximumAccountingErrorMeters < 1.0e-4 &&
            peakShoreQuenchedCrust > 0.2f && liveFlowActivatedFromConduit && crispStageCDryShoreline &&
-           stageCElevationSeamMeters < 0.0005 && stageCThermalSeamKelvin < 0.5 && stageCBitwiseDeterministic;
+           stageCElevationSeamMeters < 0.0005 && stageCThermalSeamKelvin < 0.5 && stageCBitwiseDeterministic &&
+           stageBActiveConduitStep5Milliseconds <= 40.0 && stageBActiveConduitStep15Milliseconds <= 40.0;
 }
 
 } // namespace derivean::engine::test

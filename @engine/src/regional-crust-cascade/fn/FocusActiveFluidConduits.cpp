@@ -74,11 +74,10 @@ struct DirectTerrainPointEvaluation {
 }
 
 [[nodiscard]] DirectTerrainPointEvaluation evaluateWorldFixedTerrainPoint(
-    const RegionalCrustSourceView& sourceView, RegionalCrustTileStage tileStage,
-    std::span<const VoronoiBrittleFieldSample> localSamples, const RegionalCrustTile* parentStageATile,
-    const core::Vector3Double& pointDirection, double radiusMeters, double cellSpacingMeters,
-    double macroConduitWidthMeters, double inverseBlendRadiusSquared, double minimumDotProduct, double coordinateU,
-    double coordinateV, std::uint32_t& voronoiHintInOut) noexcept {
+    const RegionalCrustSourceView& sourceView, std::span<const VoronoiBrittleFieldSample> localSamples,
+    const RegionalCrustTile* parentStageATile, const core::Vector3Double& pointDirection, double radiusMeters,
+    double cellSpacingMeters, double macroConduitWidthMeters, double inverseBlendRadiusSquared,
+    double minimumDotProduct, double coordinateU, double coordinateV, std::uint32_t& voronoiHintInOut) noexcept {
     DirectTerrainPointEvaluation result =
         evaluateSmoothVoronoiTerrainSample(localSamples, pointDirection, radiusMeters, cellSpacingMeters,
                                            macroConduitWidthMeters, inverseBlendRadiusSquared, minimumDotProduct);
@@ -95,28 +94,18 @@ struct DirectTerrainPointEvaluation {
         const double parentAffinity =
             sampleParentStageAValleyAndDamageAffinity(parentStageATile, coordinateU, coordinateV);
         result.geologyAffinity = 1.0 - (1.0 - result.geologyAffinity) * (1.0 - parentAffinity);
+        return result;
     }
 
+    // Outside a Stage A parent tile, include ONLY fast explicit macro craters from the spatial index — never
+    // per-point mesoscale SplitMix64 band scans inside the off-tile conduit quadrature loop.
     if (sourceView.surfaceGrid != nullptr && sourceView.impactCatalog != nullptr &&
-        sourceView.impactSpatialIndex != nullptr && sourceView.impactSpatialIndex->hasAnyActiveCraters) {
+        sourceView.impactSpatialIndex != nullptr && sourceView.impactSpatialIndex->hasAnyActiveCraters &&
+        !sourceView.impactCatalog->macroCraters.empty()) {
         voronoiHintInOut = simulation::crustalImpacts::locateNearestVoronoiCellFromHint(
             *sourceView.surfaceGrid, pointDirection, voronoiHintInOut);
-        simulation::crustalImpacts::ImpactCraterSample craterSample{};
-        if (hasParentInterior && tileStage == RegionalCrustTileStage::StageBMicro) {
-            double ejectaDepthNumerator = 0.0;
-            simulation::crustalImpacts::accumulateMesoscaleImpactBandsAtDirection(
-                *sourceView.surfaceGrid, *sourceView.impactCatalog, *sourceView.impactSpatialIndex, pointDirection,
-                voronoiHintInOut, 1U, simulation::crustalImpacts::mesoscaleBandCount, craterSample,
-                ejectaDepthNumerator);
-        } else if (tileStage == RegionalCrustTileStage::StageAMacro) {
-            craterSample = simulation::crustalImpacts::evaluateMacroAndBandZeroImpactCratersAtDirection(
-                *sourceView.surfaceGrid, *sourceView.impactCatalog, *sourceView.impactSpatialIndex, pointDirection,
-                voronoiHintInOut);
-        } else {
-            craterSample = simulation::crustalImpacts::evaluateImpactCraterCatalogAtDirection(
-                *sourceView.surfaceGrid, *sourceView.impactCatalog, *sourceView.impactSpatialIndex, pointDirection,
-                voronoiHintInOut);
-        }
+        const auto craterSample = simulation::crustalImpacts::evaluateMacroImpactCratersAtDirection(
+            *sourceView.impactCatalog, *sourceView.impactSpatialIndex, pointDirection, voronoiHintInOut);
         result.elevationMeters += craterSample.elevationDeltaMeters;
         result.rockDamage =
             std::clamp(result.rockDamage + (1.0 - result.rockDamage) * craterSample.brecciaDamageBoost, 0.0, 1.0);
@@ -427,9 +416,13 @@ void applyActiveFluidConduitLocalization(const RegionalCrustSourceView& sourceVi
         const std::int64_t maximumSpan =
             std::max(maximumGlobalColumn - minimumGlobalColumn + 1, maximumGlobalRow - minimumGlobalRow + 1);
         std::int64_t globalStride = 1;
-        while ((maximumSpan / globalStride) > 128) {
+        while ((maximumSpan / globalStride) > 48) {
             globalStride *= 2;
         }
+        const bool windowFullyInsideTile =
+            minimumGlobalColumn >= tileGlobalOriginColumn && maximumGlobalColumn <= tileGlobalEndColumn &&
+            minimumGlobalRow >= tileGlobalOriginRow && maximumGlobalRow <= tileGlobalEndRow;
+        const bool useTileInteriorForQuadrature = windowFullyInsideTile || parentStageATile == nullptr;
         const std::int64_t alignedMinimumColumn = alignCoordinateDownToStride(minimumGlobalColumn, globalStride);
         const std::int64_t alignedMinimumRow = alignCoordinateDownToStride(minimumGlobalRow, globalStride);
         const std::size_t sampleColumnCount =
@@ -487,7 +480,7 @@ void applyActiveFluidConduitLocalization(const RegionalCrustSourceView& sourceVi
                 const double radialFraction = std::sqrt(distanceSquared) * inverseWindowRadius;
                 double elevationMeters = 0.0;
                 double fractureAffinity = 0.0;
-                if (insideTile) {
+                if (insideTile && useTileInteriorForQuadrature) {
                     elevationMeters = static_cast<double>(tileInOut.elevationMeters[cellIndex]);
                     const double geologyAffinity = sampleTileGeologyAffinity(static_cast<std::uint32_t>(localColumn),
                                                                              static_cast<std::uint32_t>(localRow));
@@ -497,9 +490,9 @@ void applyActiveFluidConduitLocalization(const RegionalCrustSourceView& sourceVi
                     fractureAffinity = 1.0 - (1.0 - geologyAffinity) * (1.0 - 0.55 * localDamage);
                 } else {
                     const auto direct = evaluateWorldFixedTerrainPoint(
-                        sourceView, tileInOut.key.stage, localConduitSamples, parentStageATile, pointDirection,
-                        radiusMeters, cellSpacingMeters, macroConduitWidthMeters, inverseBlendRadiusSquared,
-                        minimumDotProduct, axisCoordinateU[columnSlot], coordinateV, voronoiHint);
+                        sourceView, localConduitSamples, parentStageATile, pointDirection, radiusMeters,
+                        cellSpacingMeters, macroConduitWidthMeters, inverseBlendRadiusSquared, minimumDotProduct,
+                        axisCoordinateU[columnSlot], coordinateV, voronoiHint);
                     elevationMeters = direct.elevationMeters;
                     fractureAffinity = 1.0 - (1.0 - direct.geologyAffinity) * (1.0 - 0.55 * direct.rockDamage);
                 }
@@ -539,20 +532,68 @@ void applyActiveFluidConduitLocalization(const RegionalCrustSourceView& sourceVi
         const double conduitMeltFactor = evaluateConduitSmoothstep(coreTemperatureKelvin, conduit.solidusKelvin,
                                                                    conduit.solidusKelvin + 0.55 * meltBandKelvin);
 
+        const auto forEachInTileConduitCell = [&](auto&& visitor) noexcept {
+            const std::uint32_t beginRow =
+                static_cast<std::uint32_t>(std::max<std::int64_t>(0, minimumGlobalRow - tileGlobalOriginRow));
+            const std::uint32_t endRow = static_cast<std::uint32_t>(std::min<std::int64_t>(
+                static_cast<std::int64_t>(sideCells) - 1, maximumGlobalRow - tileGlobalOriginRow));
+            const std::uint32_t beginColumn =
+                static_cast<std::uint32_t>(std::max<std::int64_t>(0, minimumGlobalColumn - tileGlobalOriginColumn));
+            const std::uint32_t endColumn = static_cast<std::uint32_t>(std::min<std::int64_t>(
+                static_cast<std::int64_t>(sideCells) - 1, maximumGlobalColumn - tileGlobalOriginColumn));
+            for (std::uint32_t localRow = beginRow; localRow <= endRow; ++localRow) {
+                const std::size_t rowOffset = static_cast<std::size_t>(localRow) * sideCells;
+                for (std::uint32_t localColumn = beginColumn; localColumn <= endColumn; ++localColumn) {
+                    const std::size_t cellIndex = rowOffset + localColumn;
+                    const core::Vector3Double chordMeters = core::scaleVector(
+                        core::subtractVectors(cellUnitDirections[cellIndex], conduitCenter), radiusMeters);
+                    const double distanceSquared = core::computeDotProduct(chordMeters, chordMeters);
+                    if (!(distanceSquared < windowRadiusSquared)) {
+                        continue;
+                    }
+                    const double geologyAffinity = sampleTileGeologyAffinity(localColumn, localRow);
+                    const double localDamage =
+                        hasDamageGrid ? std::clamp(static_cast<double>(tileInOut.rockDamage[cellIndex]), 0.0, 1.0)
+                                      : 0.0;
+                    const double fractureAffinity = 1.0 - (1.0 - geologyAffinity) * (1.0 - 0.55 * localDamage);
+                    const double score = evaluateConduitBasinAffinityScore(
+                        basinStatistics, static_cast<double>(tileInOut.elevationMeters[cellIndex]), fractureAffinity,
+                        std::sqrt(distanceSquared) * inverseWindowRadius);
+                    visitor(cellIndex, score);
+                }
+            }
+        };
+
         // Compute the exact area-and-weight-weighted hydrostatic pool surface elevation z_pool across the active basin
         // so relaxing interior terrain toward z_pool preserves net volume (Delta V == 0) while submerging interior
         // dry micro-craters flat beneath the horizontal liquid surface.
         double weightedElevationSum = 0.0;
         double weightedAreaSum = 0.0;
         if (conduitMeltFactor > 1.0e-6) {
-            for (const auto& sample : windowSamples) {
-                const double plateauWeight =
-                    evaluateChilledMarginPlateauWeight(sample.affinityScore, plateau.threshold, maximumAffinityScore);
-                const double levelingWeight = conduitMeltFactor * evaluateHydrostaticLevelingWeight(plateauWeight);
-                if (levelingWeight > 0.0) {
-                    const double weightedArea = sample.cellAreaSquareMeters * levelingWeight;
-                    weightedElevationSum += weightedArea * sample.elevationMeters;
-                    weightedAreaSum += weightedArea;
+            if (windowFullyInsideTile && globalStride > 1) {
+                forEachInTileConduitCell([&](std::size_t cellIndex, double score) noexcept {
+                    const double plateauWeight =
+                        evaluateChilledMarginPlateauWeight(score, plateau.threshold, maximumAffinityScore);
+                    const double levelingWeight = conduitMeltFactor * evaluateHydrostaticLevelingWeight(plateauWeight);
+                    if (levelingWeight > 0.0) {
+                        const double cellArea = static_cast<double>(cellSpacingMetersU[cellIndex]) *
+                                                static_cast<double>(cellSpacingMetersV[cellIndex]);
+                        const double weightedArea = cellArea * levelingWeight;
+                        weightedElevationSum +=
+                            weightedArea * static_cast<double>(tileInOut.elevationMeters[cellIndex]);
+                        weightedAreaSum += weightedArea;
+                    }
+                });
+            } else {
+                for (const auto& sample : windowSamples) {
+                    const double plateauWeight = evaluateChilledMarginPlateauWeight(
+                        sample.affinityScore, plateau.threshold, maximumAffinityScore);
+                    const double levelingWeight = conduitMeltFactor * evaluateHydrostaticLevelingWeight(plateauWeight);
+                    if (levelingWeight > 0.0) {
+                        const double weightedArea = sample.cellAreaSquareMeters * levelingWeight;
+                        weightedElevationSum += weightedArea * sample.elevationMeters;
+                        weightedAreaSum += weightedArea;
+                    }
                 }
             }
         }
@@ -620,7 +661,7 @@ void applyActiveFluidConduitLocalization(const RegionalCrustSourceView& sourceVi
             anyMobilePoolApplied = true;
         };
 
-        if (globalStride == 1) {
+        if (globalStride == 1 && useTileInteriorForQuadrature) {
             for (const auto& sample : windowSamples) {
                 if (sample.localColumn >= 0 && sample.localRow >= 0) {
                     splatTileCell(static_cast<std::size_t>(sample.localRow) * sideCells +
@@ -629,35 +670,7 @@ void applyActiveFluidConduitLocalization(const RegionalCrustSourceView& sourceVi
                 }
             }
         } else {
-            const std::uint32_t beginRow =
-                static_cast<std::uint32_t>(std::max<std::int64_t>(0, minimumGlobalRow - tileGlobalOriginRow));
-            const std::uint32_t endRow = static_cast<std::uint32_t>(std::min<std::int64_t>(
-                static_cast<std::int64_t>(sideCells) - 1, maximumGlobalRow - tileGlobalOriginRow));
-            const std::uint32_t beginColumn =
-                static_cast<std::uint32_t>(std::max<std::int64_t>(0, minimumGlobalColumn - tileGlobalOriginColumn));
-            const std::uint32_t endColumn = static_cast<std::uint32_t>(std::min<std::int64_t>(
-                static_cast<std::int64_t>(sideCells) - 1, maximumGlobalColumn - tileGlobalOriginColumn));
-            for (std::uint32_t localRow = beginRow; localRow <= endRow; ++localRow) {
-                const std::size_t rowOffset = static_cast<std::size_t>(localRow) * sideCells;
-                for (std::uint32_t localColumn = beginColumn; localColumn <= endColumn; ++localColumn) {
-                    const std::size_t cellIndex = rowOffset + localColumn;
-                    const core::Vector3Double chordMeters = core::scaleVector(
-                        core::subtractVectors(cellUnitDirections[cellIndex], conduitCenter), radiusMeters);
-                    const double distanceSquared = core::computeDotProduct(chordMeters, chordMeters);
-                    if (!(distanceSquared < windowRadiusSquared)) {
-                        continue;
-                    }
-                    const double geologyAffinity = sampleTileGeologyAffinity(localColumn, localRow);
-                    const double localDamage =
-                        hasDamageGrid ? std::clamp(static_cast<double>(tileInOut.rockDamage[cellIndex]), 0.0, 1.0)
-                                      : 0.0;
-                    const double fractureAffinity = 1.0 - (1.0 - geologyAffinity) * (1.0 - 0.55 * localDamage);
-                    const double score = evaluateConduitBasinAffinityScore(
-                        basinStatistics, static_cast<double>(tileInOut.elevationMeters[cellIndex]), fractureAffinity,
-                        std::sqrt(distanceSquared) * inverseWindowRadius);
-                    splatTileCell(cellIndex, score);
-                }
-            }
+            forEachInTileConduitCell(splatTileCell);
         }
     }
 

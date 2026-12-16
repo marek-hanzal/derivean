@@ -1,8 +1,12 @@
+// Cohesive live bolide crater & deposited 0.25 m voxel ledger evaluator (~297 lines): evaluates Stefan-Boltzmann
+// radiative cooling, O(1)-early-out chart overlap and vertical culling bounds, oblique crater excavation, and
+// permanently landed 0.25 m grid-aligned ejecta column overlays for SurfaceRelief, chunks, and Jolt collision.
 #pragma once
 
 #include "crustal-impacts/fn/AccumulateImpactCraterSample.hpp"
 #include "crustal-impacts/fn/EvaluateFreshCraterShape.hpp"
 #include "surface-bolides/constant/SurfaceBolideConstants.hpp"
+#include "surface-bolides/fn/DepositedBolideVoxelGrid.hpp"
 #include "surface-bolides/schema/LiveBolideCraterLedger.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 
@@ -16,7 +20,7 @@
 namespace derivean::engine::surfaceBolides {
 
 [[nodiscard]] inline bool hasActiveLiveBolideCraters(const LiveBolideCraterLedger* ledger) noexcept {
-    return ledger != nullptr && !ledger->craters.empty();
+    return ledger != nullptr && (!ledger->craters.empty() || !ledger->depositedVoxelPatches.empty());
 }
 
 // Analytical Stefan-Boltzmann radiative-conductive cooling of the fresh shock-heated crater floor:
@@ -24,21 +28,11 @@ namespace derivean::engine::surfaceBolides {
 // ambientFloorTemperatureKelvin, dt-invariant and exact in closed form at any planetary age.
 [[nodiscard]] inline double evaluateBolideCraterFloorTemperatureKelvin(
     const PersistentBolideCraterEdit& craterEdit, const ExactBolideTimestamp& currentTimestamp) noexcept {
-    const double ambientKelvin = std::max(craterEdit.ambientFloorTemperatureKelvin, 0.0);
-    const double peakKelvin = std::max(craterEdit.peakShockFloorTemperatureKelvin, ambientKelvin);
-    const double initialExcessKelvin = peakKelvin - ambientKelvin;
-    if (!(initialExcessKelvin > 1.0e-3)) {
-        return ambientKelvin;
-    }
     const double elapsedSeconds =
         std::max(0.0, bolideTimestampDifferenceSeconds(currentTimestamp, craterEdit.impactTimestamp));
-    if (!(elapsedSeconds > 0.0) || !(craterEdit.radiativeCoolingRateCoefficient > 0.0)) {
-        return peakKelvin;
-    }
-    const double initialInverseCube = 1.0 / (initialExcessKelvin * initialExcessKelvin * initialExcessKelvin);
-    const double cooledExcessKelvin =
-        std::cbrt(1.0 / (initialInverseCube + craterEdit.radiativeCoolingRateCoefficient * elapsedSeconds));
-    return ambientKelvin + std::clamp(cooledExcessKelvin, 0.0, initialExcessKelvin);
+    return evaluateRadiativelyCooledTemperatureKelvin(craterEdit.peakShockFloorTemperatureKelvin,
+                                                      craterEdit.ambientFloorTemperatureKelvin,
+                                                      craterEdit.radiativeCoolingRateCoefficient, elapsedSeconds);
 }
 
 [[nodiscard]] inline bool anyLiveBolideCraterVisiblyIncandescent(
@@ -52,90 +46,166 @@ namespace derivean::engine::surfaceBolides {
             return true;
         }
     }
+    for (const auto& patch : ledger->depositedVoxelPatches) {
+        for (const auto& column : patch.columns) {
+            if (evaluateDepositedVoxelTemperatureKelvin(column, currentTimestamp) >=
+                craterFloorVisibleIncandescenceThresholdKelvin) {
+                return true;
+            }
+        }
+    }
     return false;
 }
 
-// Conservative O(N_craters) 2D circle-vs-AABB overlap test in the explorer's tangent chart coordinates.
-[[nodiscard]] inline bool chartBoundsOverlapLiveBolideCraters(const LiveBolideCraterLedger& ledger,
-                                                              const surfaceExplorer::SurfaceExplorer& explorer,
-                                                              double radiusMeters, glm::dvec2 minimumChartMeters,
-                                                              glm::dvec2 maximumChartMeters,
-                                                              bool incandescentOnly = false) noexcept {
-    for (const auto& craterEdit : ledger.craters) {
-        if (!(craterEdit.outerBoundingRadiusMeters > 0.0)) {
-            continue;
+[[nodiscard]] inline bool chartBoundsOverlapSphericalCap(const surfaceExplorer::SurfaceExplorer& explorer,
+                                                         double radiusMeters,
+                                                         const core::Vector3Double& centerDirection,
+                                                         double boundingRadiusMeters, glm::dvec2 minimumChartMeters,
+                                                         glm::dvec2 maximumChartMeters) noexcept {
+    if (!(boundingRadiusMeters > 0.0)) {
+        return false;
+    }
+    const glm::dvec3 centerUnit{centerDirection.coordinateX, centerDirection.coordinateY, centerDirection.coordinateZ};
+    const double centerUpDot = glm::dot(centerUnit, explorer.up);
+    if (centerUpDot <= 0.2) {
+        return false;
+    }
+    const double scale = radiusMeters / centerUpDot;
+    const glm::dvec2 centerChart{
+        glm::dot(centerUnit, explorer.east) * scale,
+        glm::dot(centerUnit, explorer.south) * scale,
+    };
+    const double closestEast = std::clamp(centerChart.x, minimumChartMeters.x, maximumChartMeters.x);
+    const double closestSouth = std::clamp(centerChart.y, minimumChartMeters.y, maximumChartMeters.y);
+    const double deltaEast = centerChart.x - closestEast;
+    const double deltaSouth = centerChart.y - closestSouth;
+    const double paddedRadius = boundingRadiusMeters * 1.08 + 2.0;
+    return (deltaEast * deltaEast + deltaSouth * deltaSouth) <= (paddedRadius * paddedRadius);
+}
+
+[[nodiscard]] inline bool chartBoundsOverlapDepositedPatch(const DepositedBolideVoxelChartPatch& patch,
+                                                           const ExactBolideTimestamp& currentTimestamp,
+                                                           const surfaceExplorer::SurfaceExplorer& explorer,
+                                                           double radiusMeters, glm::dvec2 minimumChartMeters,
+                                                           glm::dvec2 maximumChartMeters,
+                                                           bool incandescentOnly) noexcept {
+    if (patch.columns.empty() ||
+        !chartBoundsOverlapSphericalCap(explorer, radiusMeters, patch.boundingCenterDirection,
+                                        patch.boundingRadiusMeters, minimumChartMeters, maximumChartMeters)) {
+        return false;
+    }
+
+    const bool sameChartFrame = glm::dot(patch.chartUpUnit, explorer.up) > 0.999999999 &&
+                                glm::dot(patch.chartEastUnit, explorer.east) > 0.999999999;
+    if (sameChartFrame) {
+        const std::int32_t queryMinimumCellX =
+            static_cast<std::int32_t>(std::floor(minimumChartMeters.x * depositedVoxelCellsPerMeter)) - 1;
+        const std::int32_t queryMaximumCellX =
+            static_cast<std::int32_t>(std::floor(maximumChartMeters.x * depositedVoxelCellsPerMeter)) + 1;
+        const std::int32_t queryMinimumCellY =
+            static_cast<std::int32_t>(std::floor(minimumChartMeters.y * depositedVoxelCellsPerMeter)) - 1;
+        const std::int32_t queryMaximumCellY =
+            static_cast<std::int32_t>(std::floor(maximumChartMeters.y * depositedVoxelCellsPerMeter)) + 1;
+        if (queryMaximumCellX < patch.minimumCellX || queryMinimumCellX > patch.maximumCellX ||
+            queryMaximumCellY < patch.minimumCellY || queryMinimumCellY > patch.maximumCellY) {
+            return false;
         }
-        if (incandescentOnly && evaluateBolideCraterFloorTemperatureKelvin(craterEdit, ledger.currentTimestamp) <
-                                    craterFloorVisibleIncandescenceThresholdKelvin) {
-            continue;
+        if (!incandescentOnly) {
+            for (const std::uint64_t blockKey : patch.occupiedBlockKeys) {
+                const std::int32_t blockMinimumX =
+                    unpackDepositedVoxelCoordinateX(blockKey) * depositedVoxelBlockCellsPerSide;
+                const std::int32_t blockMaximumX = blockMinimumX + depositedVoxelBlockCellsPerSide - 1;
+                const std::int32_t blockMinimumY =
+                    unpackDepositedVoxelCoordinateY(blockKey) * depositedVoxelBlockCellsPerSide;
+                const std::int32_t blockMaximumY = blockMinimumY + depositedVoxelBlockCellsPerSide - 1;
+                if (blockMaximumX >= queryMinimumCellX && blockMinimumX <= queryMaximumCellX &&
+                    blockMaximumY >= queryMinimumCellY && blockMinimumY <= queryMaximumCellY) {
+                    return true;
+                }
+            }
+            return false;
         }
-        const glm::dvec3 centerUnit{craterEdit.preparedGeometry.centerDirection.coordinateX,
-                                    craterEdit.preparedGeometry.centerDirection.coordinateY,
-                                    craterEdit.preparedGeometry.centerDirection.coordinateZ};
-        const double centerUpDot = glm::dot(centerUnit, explorer.up);
-        if (centerUpDot <= 0.2) {
-            continue;
+        for (const auto& column : patch.columns) {
+            if (column.cellX >= queryMinimumCellX && column.cellX <= queryMaximumCellX &&
+                column.cellY >= queryMinimumCellY && column.cellY <= queryMaximumCellY &&
+                evaluateDepositedVoxelTemperatureKelvin(column, currentTimestamp) >=
+                    craterFloorVisibleIncandescenceThresholdKelvin) {
+                return true;
+            }
         }
-        const double scale = radiusMeters / centerUpDot;
-        const glm::dvec2 craterCenterChart{
-            glm::dot(centerUnit, explorer.east) * scale,
-            glm::dot(centerUnit, explorer.south) * scale,
-        };
-        const double closestEast = std::clamp(craterCenterChart.x, minimumChartMeters.x, maximumChartMeters.x);
-        const double closestSouth = std::clamp(craterCenterChart.y, minimumChartMeters.y, maximumChartMeters.y);
-        const double deltaEast = craterCenterChart.x - closestEast;
-        const double deltaSouth = craterCenterChart.y - closestSouth;
-        const double boundingRadiusMeters = craterEdit.outerBoundingRadiusMeters * 1.08 + 2.0;
-        if ((deltaEast * deltaEast + deltaSouth * deltaSouth) <= (boundingRadiusMeters * boundingRadiusMeters)) {
+        return false;
+    }
+
+    if (!incandescentOnly) {
+        return true;
+    }
+    for (const auto& column : patch.columns) {
+        if (evaluateDepositedVoxelTemperatureKelvin(column, currentTimestamp) >=
+            craterFloorVisibleIncandescenceThresholdKelvin) {
             return true;
         }
     }
     return false;
 }
 
-// Returns conservative vertical elevation expansion [m] required for culling bounds when live bolide craters overlap.
+// Conservative O(N_craters + N_patches) 2D overlap test in the explorer's tangent chart coordinates.
+[[nodiscard]] inline bool chartBoundsOverlapLiveBolideCraters(const LiveBolideCraterLedger& ledger,
+                                                              const surfaceExplorer::SurfaceExplorer& explorer,
+                                                              double radiusMeters, glm::dvec2 minimumChartMeters,
+                                                              glm::dvec2 maximumChartMeters,
+                                                              bool incandescentOnly = false) noexcept {
+    for (const auto& craterEdit : ledger.craters) {
+        if (incandescentOnly && evaluateBolideCraterFloorTemperatureKelvin(craterEdit, ledger.currentTimestamp) <
+                                    craterFloorVisibleIncandescenceThresholdKelvin) {
+            continue;
+        }
+        if (chartBoundsOverlapSphericalCap(explorer, radiusMeters, craterEdit.preparedGeometry.centerDirection,
+                                           craterEdit.outerBoundingRadiusMeters, minimumChartMeters,
+                                           maximumChartMeters)) {
+            return true;
+        }
+    }
+    for (const auto& patch : ledger.depositedVoxelPatches) {
+        if (chartBoundsOverlapDepositedPatch(patch, ledger.currentTimestamp, explorer, radiusMeters, minimumChartMeters,
+                                             maximumChartMeters, incandescentOnly)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Returns conservative vertical elevation expansion [m] required for culling bounds when live bolide edits overlap.
 [[nodiscard]] inline double computeLiveBolideCraterVerticalExpansionMeters(
     const LiveBolideCraterLedger& ledger, const surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
     glm::dvec2 minimumChartMeters, glm::dvec2 maximumChartMeters) noexcept {
     double maximumExpansionMeters = 0.0;
     for (const auto& craterEdit : ledger.craters) {
-        if (!(craterEdit.outerBoundingRadiusMeters > 0.0)) {
-            continue;
-        }
-        const glm::dvec3 centerUnit{craterEdit.preparedGeometry.centerDirection.coordinateX,
-                                    craterEdit.preparedGeometry.centerDirection.coordinateY,
-                                    craterEdit.preparedGeometry.centerDirection.coordinateZ};
-        const double centerUpDot = glm::dot(centerUnit, explorer.up);
-        if (centerUpDot <= 0.2) {
-            continue;
-        }
-        const double scale = radiusMeters / centerUpDot;
-        const glm::dvec2 craterCenterChart{
-            glm::dot(centerUnit, explorer.east) * scale,
-            glm::dot(centerUnit, explorer.south) * scale,
-        };
-        const double closestEast = std::clamp(craterCenterChart.x, minimumChartMeters.x, maximumChartMeters.x);
-        const double closestSouth = std::clamp(craterCenterChart.y, minimumChartMeters.y, maximumChartMeters.y);
-        const double deltaEast = craterCenterChart.x - closestEast;
-        const double deltaSouth = craterCenterChart.y - closestSouth;
-        const double boundingRadiusMeters = craterEdit.outerBoundingRadiusMeters * 1.08 + 2.0;
-        if ((deltaEast * deltaEast + deltaSouth * deltaSouth) <= (boundingRadiusMeters * boundingRadiusMeters)) {
+        if (chartBoundsOverlapSphericalCap(explorer, radiusMeters, craterEdit.preparedGeometry.centerDirection,
+                                           craterEdit.outerBoundingRadiusMeters, minimumChartMeters,
+                                           maximumChartMeters)) {
             const double reliefExtent = std::max(static_cast<double>(craterEdit.crater.excavationDepthMeters),
                                                  static_cast<double>(craterEdit.crater.rimHeightMeters)) +
                                         2.0;
             maximumExpansionMeters = std::max(maximumExpansionMeters, reliefExtent);
         }
     }
+    for (const auto& patch : ledger.depositedVoxelPatches) {
+        if (chartBoundsOverlapDepositedPatch(patch, ledger.currentTimestamp, explorer, radiusMeters, minimumChartMeters,
+                                             maximumChartMeters, false)) {
+            maximumExpansionMeters =
+                std::max(maximumExpansionMeters, static_cast<double>(patch.maximumAddedHeightMeters) + 1.0);
+        }
+    }
     return maximumExpansionMeters;
 }
 
-// Applies permanent Day-Time bolide crater excavation, oblique elliptical geometry, matte rock/iron albedo,
-// and radiatively cooling incandescent floor temperature onto any sampled surface point.
+// Applies permanent Day-Time bolide crater excavation, oblique elliptical geometry, radiatively cooling floor
+// temperature, and permanently landed 0.25 m grid-aligned ejecta columns onto any sampled surface point.
 [[nodiscard]] inline bool applyLiveBolideCraterLedgerOverlay(const LiveBolideCraterLedger& ledger,
                                                              glm::dvec3 surfaceDirection, double& elevationMetersInOut,
                                                              float& surfaceTemperatureKelvinInOut,
                                                              glm::vec3& matteAlbedoRgbInOut) noexcept {
-    if (ledger.craters.empty()) {
+    if (ledger.craters.empty() && ledger.depositedVoxelPatches.empty()) {
         return false;
     }
     const core::Vector3Double queryDirection{surfaceDirection.x, surfaceDirection.y, surfaceDirection.z};
@@ -158,7 +228,6 @@ namespace derivean::engine::surfaceBolides {
         elevationMetersInOut += profile.elevationDeltaMeters;
         modified = true;
 
-        // Compute elliptical normalized radius matching EvaluateImpactCraterProfile.hpp for floor glow & albedo.
         double ellipticalNormalizedRadius = radialDistanceMeters / std::max(geometry.rimRadiusMeters, 1.0e-6);
         if (geometry.isOblique) {
             const double rawAlong = core::computeDotProduct(queryDirection, geometry.downrangeAxis);
@@ -174,7 +243,6 @@ namespace derivean::engine::surfaceBolides {
             }
         }
 
-        // Fresh shock-heated incandescent melt floor cooling smoothly over minutes via Stefan-Boltzmann radiation.
         if (ellipticalNormalizedRadius < 1.15) {
             const double centerFloorKelvin =
                 evaluateBolideCraterFloorTemperatureKelvin(craterEdit, ledger.currentTimestamp);
@@ -188,7 +256,6 @@ namespace derivean::engine::surfaceBolides {
                 std::max(surfaceTemperatureKelvinInOut, static_cast<float>(localTemperatureKelvin));
         }
 
-        // Strictly matte shock-quenched dark floor rock transitioning to freshly excavated ejecta/breccia.
         if (ellipticalNormalizedRadius < 0.96) {
             const float floorWeight = static_cast<float>(
                 1.0 - simulation::crustalImpacts::evaluateCubicSmoothstep(0.62, 0.96, ellipticalNormalizedRadius));
@@ -198,6 +265,31 @@ namespace derivean::engine::surfaceBolides {
             const float ejectaOpacity =
                 static_cast<float>(-std::expm1(-std::min(profile.ejectaThicknessMeters / 0.85, 24.0)));
             matteAlbedoRgbInOut = glm::mix(matteAlbedoRgbInOut, craterEdit.ejectaMatteAlbedoRgb, 0.78f * ejectaOpacity);
+        }
+    }
+
+    for (const auto& patch : ledger.depositedVoxelPatches) {
+        if (patch.columns.empty() ||
+            core::computeDotProduct(queryDirection, patch.boundingCenterDirection) < patch.minimumNormalDot) {
+            continue;
+        }
+        glm::dvec2 chartMeters{0.0, 0.0};
+        if (!projectDirectionToPatchChartMeters(patch.chartEastUnit, patch.chartUpUnit, patch.chartSouthUnit,
+                                                surfaceDirection, patch.planetRadiusMeters, chartMeters)) {
+            continue;
+        }
+        const std::int32_t cellX = static_cast<std::int32_t>(std::floor(chartMeters.x * depositedVoxelCellsPerMeter));
+        const std::int32_t cellY = static_cast<std::int32_t>(std::floor(chartMeters.y * depositedVoxelCellsPerMeter));
+        if (cellX < patch.minimumCellX || cellX > patch.maximumCellX || cellY < patch.minimumCellY ||
+            cellY > patch.maximumCellY) {
+            continue;
+        }
+        if (const auto* deposited = findDepositedVoxelColumn(patch, cellX, cellY); deposited != nullptr) {
+            elevationMetersInOut += static_cast<double>(deposited->addedHeightMeters);
+            matteAlbedoRgbInOut = deposited->matteAlbedoRgb;
+            const double cooledKelvin = evaluateDepositedVoxelTemperatureKelvin(*deposited, ledger.currentTimestamp);
+            surfaceTemperatureKelvinInOut = std::max(surfaceTemperatureKelvinInOut, static_cast<float>(cooledKelvin));
+            modified = true;
         }
     }
 

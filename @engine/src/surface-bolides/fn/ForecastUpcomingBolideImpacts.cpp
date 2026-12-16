@@ -399,6 +399,27 @@ std::vector<UpcomingBolideForecast> forecastUpcomingBolideImpacts(const BolideFo
     const std::uint64_t firstBucketIndex =
         static_cast<std::uint64_t>(clampedBegin.wholeSeconds) / localBucketWidthWholeSeconds;
 
+    const core::Vector3Double normalizedObserver =
+        query.filterByObserverRange ? core::normalizeVector(query.observerDirectionUnit) : core::Vector3Double{};
+    const double minimumObserverDot =
+        query.filterByObserverRange
+            ? std::cos(std::clamp(query.maximumObserverSurfaceRangeMeters / std::max(query.planetRadiusMeters, 1.0),
+                                  0.0, std::numbers::pi))
+            : -2.0;
+    const auto passesObserverSpatialFilter = [&](const ExactBolideTimestamp& eventTimestamp,
+                                                 const PhysicalBolideImpactEvent& event,
+                                                 bool isMacroStreamEvent) noexcept -> bool {
+        if (!query.filterByObserverRange) {
+            return true;
+        }
+        if (core::computeDotProduct(normalizedObserver, event.impactDirectionUnit) >= minimumObserverDot) {
+            return true;
+        }
+        return query.forcedWatchEventIdentifier != 0U &&
+               computeBolideEventIdentifier(query.planetSeed, eventTimestamp, event, isMacroStreamEvent) ==
+                   query.forcedWatchEventIdentifier;
+    };
+
     std::vector<LocalBolideArrivalEvent> localEvents;
     localEvents.reserve(query.maximumForecastCount * 2U);
     ExactBolideTimestamp effectiveMacroSearchEnd = clampedEnd;
@@ -409,8 +430,21 @@ std::vector<UpcomingBolideForecast> forecastUpcomingBolideImpacts(const BolideFo
         if (!(bucketStartTimestamp < clampedEnd)) {
             break;
         }
+        const std::size_t previousCount = localEvents.size();
         generateLocalBolideBucket(effectiveSeed, bucketIndex, clampedBegin, clampedEnd, query.planetRadiusMeters,
                                   escapeSpeedSquared, query.speciesCatalog, localEvents);
+        if (query.filterByObserverRange && localEvents.size() > previousCount) {
+            auto writeCursor = localEvents.begin() + static_cast<std::ptrdiff_t>(previousCount);
+            for (auto readCursor = writeCursor; readCursor != localEvents.end(); ++readCursor) {
+                if (passesObserverSpatialFilter(readCursor->impactTimestamp, readCursor->impactEvent, false)) {
+                    if (writeCursor != readCursor) {
+                        *writeCursor = std::move(*readCursor);
+                    }
+                    ++writeCursor;
+                }
+            }
+            localEvents.erase(writeCursor, localEvents.end());
+        }
         if (localEvents.size() >= query.maximumForecastCount) {
             const ExactBolideTimestamp bucketEndTimestamp{
                 static_cast<std::int64_t>((bucketIndex + 1ULL) * localBucketWidthWholeSeconds), 0.0};
@@ -434,6 +468,9 @@ std::vector<UpcomingBolideForecast> forecastUpcomingBolideImpacts(const BolideFo
     for (const auto& event : macroEvents) {
         const double offsetFromBegin = std::max(0.0, event.impactTimeSeconds - macroBeginApproximate);
         const ExactBolideTimestamp macroTimestamp = advanceBolideTimestamp(clampedBegin, offsetFromBegin);
+        if (!passesObserverSpatialFilter(macroTimestamp, event, true)) {
+            continue;
+        }
         forecasts.push_back(buildForecastFromEvent(query, macroTimestamp, event, true));
     }
 

@@ -33,20 +33,23 @@ void synchronizeLiveSurfaceBolideSystem(LiveSurfaceBolideSystem& system, std::ui
     const ActiveIncomingBolide& bolide, const ExactBolideTimestamp& timestamp,
     double surfaceGravityMetersPerSecondSquared) noexcept;
 
-// Ensures a specific forecasted bolide is tracked as an active approaching 3D cluster when within the 60 s window.
+// Ensures a specific forecasted bolide is tracked as an active non-rotating grid-aligned approaching 3D cluster.
 void activateIncomingBolideForForecast(LiveSurfaceBolideSystem& system, const UpcomingBolideForecast& forecast,
                                        const surfaceExplorer::SurfaceRelief& relief,
-                                       double atmosphericPressureScale = 0.0);
+                                       double atmosphericPressureScale = 0.0,
+                                       bool allowNonBlockingReliefFallback = false);
 
-// Advances incoming 3D bolides, commits permanent 0.25 m crater excavations at T = 0, spawns ballistic 3D ejecta,
-// integrates ejecta gravity/cooling/settling, and updates the immutable cooling crater ledger.
+// Advances incoming 3D bolides strictly within the observer's 250 km horizon (or forcedWatchEventIdentifier), commits
+// permanent 0.25 m crater excavations at T = 0, spawns pre-targeted grid-aligned ballistic ejecta, advances flight in
+// closed form with ZERO per-frame terrain queries, and permanently commits landed voxels into LiveBolideCraterLedger.
 [[nodiscard]] LiveSurfaceBolideStepOutcome advanceLiveSurfaceBolideSystem(
     LiveSurfaceBolideSystem& system, const ExactBolideTimestamp& targetTimestamp,
     const surfaceExplorer::SurfaceRelief& relief,
     const simulation::crustalImpacts::LocalImpactTargetProperties& defaultTarget,
-    const simulation::crustalImpacts::BolideSpeciesCatalog& speciesCatalog, double atmosphericPressureScale = 0.0);
+    const simulation::crustalImpacts::BolideSpeciesCatalog& speciesCatalog, const glm::dvec3& observerDirectionUnit,
+    double atmosphericPressureScale = 0.0, std::uint64_t forcedWatchEventIdentifier = 0U);
 
-// Finds the closest active inbound bolide within 60 s of impact and 50 km of the observer for the 3D HUD pill.
+// Finds the closest active inbound bolide within the warning window and 50 km of the observer for the 3D HUD pill.
 [[nodiscard]] std::optional<ActiveInboundBolideWarning> findNearbyInboundBolideWarning(
     const LiveSurfaceBolideSystem& system, const glm::dvec3& observerDirectionUnit) noexcept;
 

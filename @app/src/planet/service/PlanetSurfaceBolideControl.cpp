@@ -1,10 +1,11 @@
-// Cohesive PlanetControl live bolide controller (~346 lines): owns deterministic upcoming bolide forecast caching,
-// live 3D bolide/ejecta stepping, crater ledger synchronization, and T-25s Watch Impact Day-Time lookout landing.
+// Cohesive PlanetControl live bolide controller (~355 lines): owns deterministic upcoming bolide forecast caching,
+// observer-horizon-gated 3D bolide/ejecta stepping, crater ledger synchronization, and T-30s Watch Impact landing.
 #include "planet/service/PlanetControl.hpp"
 
 #include "crustal-impacts/fn/GenerateBolideImpactStream.hpp"
 #include "gravity/fn/Gravity.hpp"
 #include "planet/fn/SampleSurfaceExplorerSkinTemperature.hpp"
+#include "surface-bolides/constant/SurfaceBolideConstants.hpp"
 #include "surface-bolides/fn/AdvanceLiveSurfaceBolides.hpp"
 #include "surface-bolides/fn/BuildDynamicBolideVoxels.hpp"
 #include "surface-bolides/fn/ForecastUpcomingBolideImpacts.hpp"
@@ -93,10 +94,16 @@ void PlanetControl::refreshUpcomingBolideForecast(const engine::planetRun::Snaps
     }
     const std::uint64_t matterRevision = snapshot.sample->matter->fields->revision;
     const ExactBolideTimestamp currentTimestamp = computeEffectiveBolideTimestamp(snapshot);
+    const bool trackingWatchedImpact =
+        cachedUpcomingBolide_.has_value() && liveBolideSystem_ != nullptr &&
+        liveBolideSystem_->forcedWatchEventIdentifier != 0U &&
+        liveBolideSystem_->forcedWatchEventIdentifier == cachedUpcomingBolide_->eventIdentifier;
+    const double minimumRetainedLeadSeconds = trackingWatchedImpact ? 0.0 : localBolideMinimumMapForecastLeadSeconds;
     if (cachedBolideForecastRunIdentity_ == snapshot.runIdentity &&
         cachedBolideForecastMatterRevision_ == matterRevision && cachedUpcomingBolide_.has_value() &&
         currentTimestamp >= cachedBolideForecastTimestamp_ &&
-        bolideTimestampDifferenceSeconds(cachedUpcomingBolide_->impactTimestamp, currentTimestamp) > 0.0) {
+        bolideTimestampDifferenceSeconds(cachedUpcomingBolide_->impactTimestamp, currentTimestamp) >
+            minimumRetainedLeadSeconds) {
         return;
     }
 
@@ -106,9 +113,10 @@ void PlanetControl::refreshUpcomingBolideForecast(const engine::planetRun::Snaps
     const double escapeVelocityMetersPerSecond =
         computePlanetEscapeVelocityMetersPerSecond(gravityMetersPerSecondSquared, radiusMeters);
 
+    // Guarantee >= 30 s map warning and watch lead time even at Hadean Step 5 where global impacts arrive every ~6.5 s.
     BolideForecastQuery query{};
     query.planetSeed = planetSeed;
-    query.startTimestamp = currentTimestamp;
+    query.startTimestamp = advanceBolideTimestamp(currentTimestamp, localBolideWatchLeadTimeSeconds);
     query.lookaheadDurationSeconds = localBolideDefaultForecastHorizonSeconds;
     query.maximumForecastCount = 1U;
     query.planetRadiusMeters = radiusMeters;
@@ -164,9 +172,12 @@ void PlanetControl::advanceLiveBolideStateForStep(const engine::planetRun::Snaps
     const ExactBolideTimestamp targetTimestamp = computeEffectiveBolideTimestamp(snapshot);
     const double atmosphericPressureScale =
         cachedSurfaceMap_ ? cachedSurfaceMap_->surfaceAtmosphericPressureScale : 0.0;
-    const auto outcome = advanceLiveSurfaceBolideSystem(*liveBolideSystem_, targetTimestamp, *surface_.relief,
-                                                        simulation::crustalImpacts::LocalImpactTargetProperties{},
-                                                        sharedBolideSpeciesCatalog(), atmosphericPressureScale);
+    const glm::dvec3 observerDirectionUnit =
+        surfaceGroundDirection(surface_.explorer, snapshot.reference.meanSurfaceRadiusMeters);
+    const auto outcome = advanceLiveSurfaceBolideSystem(
+        *liveBolideSystem_, targetTimestamp, *surface_.relief,
+        simulation::crustalImpacts::LocalImpactTargetProperties{}, sharedBolideSpeciesCatalog(), observerDirectionUnit,
+        atmosphericPressureScale, liveBolideSystem_->forcedWatchEventIdentifier);
 
     if (outcome.craterLedgerChanged || outcome.thermalCoolingBucketChanged) {
         const auto previousRelief = surface_.relief;
@@ -268,8 +279,9 @@ PlanetControl::Result PlanetControl::watchUpcomingBolideImpact(const UpcomingBol
     }
 
     double targetSubSecondRemainder = surface_.active ? surface_.localElapsedSeconds : 0.0;
-    if (leadTimeSeconds > 25.0) {
-        const ExactBolideTimestamp targetTimestamp = advanceBolideTimestamp(forecast.impactTimestamp, -25.0);
+    if (leadTimeSeconds > localBolideWatchLeadTimeSeconds) {
+        const ExactBolideTimestamp targetTimestamp =
+            advanceBolideTimestamp(forecast.impactTimestamp, -localBolideWatchLeadTimeSeconds);
         const double jumpFromSnapshotSeconds = bolideTimestampDifferenceSeconds(targetTimestamp, snapshotTimestamp);
         const auto wholeJumpSeconds = static_cast<std::int64_t>(std::floor(jumpFromSnapshotSeconds));
         targetSubSecondRemainder =
@@ -293,7 +305,7 @@ PlanetControl::Result PlanetControl::watchUpcomingBolideImpact(const UpcomingBol
                 std::this_thread::sleep_for(std::chrono::milliseconds(1));
             } while (std::chrono::steady_clock::now() < deadline);
             if (!status.snapshot || status.phase == engine::planetRun::Phase::running) {
-                return std::unexpected("Timed out advancing Day Time to T-25s.");
+                return std::unexpected("Timed out advancing Day Time to T-30s.");
             }
         }
     }
@@ -330,6 +342,7 @@ PlanetControl::Result PlanetControl::watchUpcomingBolideImpact(const UpcomingBol
     if (status.snapshot && surface_.relief) {
         synchronizeLiveBolideState(*status.snapshot);
         if (liveBolideSystem_) {
+            liveBolideSystem_->forcedWatchEventIdentifier = forecast.eventIdentifier;
             const double atmosphericPressureScale =
                 cachedSurfaceMap_ ? cachedSurfaceMap_->surfaceAtmosphericPressureScale : 0.0;
             activateIncomingBolideForForecast(*liveBolideSystem_, forecast, *surface_.relief, atmosphericPressureScale);

@@ -25,6 +25,10 @@ struct BolideForecastQuery {
     simulation::crustalImpacts::LocalImpactTargetProperties defaultTargetProperties{};
     std::function<simulation::crustalImpacts::LocalImpactTargetProperties(const core::Vector3Double&)>
         sampleTargetAtDirection{};
+    bool filterByObserverRange = false;
+    core::Vector3Double observerDirectionUnit{0.0, 1.0, 0.0};
+    double maximumObserverSurfaceRangeMeters = 0.0;
+    std::uint64_t forcedWatchEventIdentifier = 0U;
 };
 
 struct LocalBolideArrivalEvent {
