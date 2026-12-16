@@ -2,6 +2,7 @@
 #include "surface-destination/fn/SurfaceDestination.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
+#include "surface-explorer/fn/SurfaceExplorerSmoothing.hpp"
 #include "surface-flow-patch/fn/PersistentSurfaceFlowStore.hpp"
 #include "surface-player-collision/service/SurfacePlayerCollision.hpp"
 #include "surface-relief/fn/PrepareSurfaceRelief.hpp"
@@ -11,6 +12,7 @@
 #include <chrono>
 #include <cmath>
 #include <thread>
+#include <utility>
 
 namespace derivean::application {
 namespace {
@@ -98,6 +100,8 @@ PlanetControl::Result PlanetControl::stepSurfaceLiveTime(double deltaSeconds) {
 
     lastSurfaceFlowMilliseconds_ = 0.0;
     lastSurfaceCollisionMilliseconds_ = 0.0;
+    const bool motionSteppedAlready = std::exchange(surfaceMotionSteppedSinceLiveStep_, false);
+    bool needsStationaryAdvance = false;
     if (surfaceFlowStore_) {
         if (!surfaceFlowWorkQueue_) {
             const std::size_t threads = std::clamp<std::size_t>(std::thread::hardware_concurrency() / 2U, 1U, 4U);
@@ -119,21 +123,25 @@ PlanetControl::Result PlanetControl::stepSurfaceLiveTime(double deltaSeconds) {
             surface_.hasActiveSurfaceFlow = true;
             if (!surface_.explorer.flying && previousRelief && surface_.relief) {
                 reconcileSurfaceSupport(surface_.explorer, radiusMeters, *previousRelief, *surface_.relief);
-                if (!surfaceCollision_) {
-                    surfaceCollision_ = std::make_unique<SurfacePlayerCollision>();
-                }
-                const auto collisionStart = std::chrono::steady_clock::now();
-                SurfaceMotion stationary{};
-                advanceSurfaceExplorer(*surfaceCollision_, surface_.explorer, stationary, radiusMeters,
-                                       surface_.localGravityMetersPerSecondSquared, maximumSurfaceAltitudeMeters,
-                                       std::min(deltaSeconds, 0.05), surface_.relief.get());
-                lastSurfaceCollisionMilliseconds_ =
-                    std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - collisionStart)
-                        .count();
+                needsStationaryAdvance = true;
             }
         }
     } else {
         surface_.localElapsedSeconds += deltaSeconds;
+    }
+
+    if (!motionSteppedAlready && !surface_.explorer.flying &&
+        (needsStationaryAdvance || hasActiveSurfaceExplorerTransition(surface_.explorer))) {
+        if (!surfaceCollision_) {
+            surfaceCollision_ = std::make_unique<SurfacePlayerCollision>();
+        }
+        const auto collisionStart = std::chrono::steady_clock::now();
+        SurfaceMotion stationary{};
+        advanceSurfaceExplorer(*surfaceCollision_, surface_.explorer, stationary, radiusMeters,
+                               surface_.localGravityMetersPerSecondSquared, maximumSurfaceAltitudeMeters,
+                               std::min(deltaSeconds, 0.05), surface_.relief.get());
+        lastSurfaceCollisionMilliseconds_ =
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - collisionStart).count();
     }
 
     surface_.groundElevationMeters =

@@ -221,6 +221,7 @@ class PlanetControl final {
     std::uint32_t lastWallCount_ = 0U;
     double lastSurfaceFlowMilliseconds_ = 0.0;
     double lastSurfaceCollisionMilliseconds_ = 0.0;
+    bool surfaceMotionSteppedSinceLiveStep_ = false;
 
     Frame prepared_;
     Frame submitted_;

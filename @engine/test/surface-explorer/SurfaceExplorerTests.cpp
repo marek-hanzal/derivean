@@ -1,4 +1,5 @@
 #include "surface-explorer/SurfaceExplorerTests.hpp"
+#include "surface-explorer/SurfaceExplorerWalkFeelTests.hpp"
 
 #include "planet-initialization/fn/InitializePlanet.hpp"
 #include "planet-run/schema/Configuration.hpp"
@@ -222,7 +223,8 @@ bool checkJoltWalkingAndLanding() {
 } // namespace
 
 bool checkSurfaceExplorer() {
-    return checkVoronoiReliefSampling() && checkLongDistanceChartRecentering() && checkJoltWalkingAndLanding();
+    return checkVoronoiReliefSampling() && checkLongDistanceChartRecentering() && checkJoltWalkingAndLanding() &&
+           checkSurfaceExplorerWalkFeel();
 }
 
 } // namespace derivean::engine::test

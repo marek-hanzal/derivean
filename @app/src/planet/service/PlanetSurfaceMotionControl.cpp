@@ -149,6 +149,9 @@ PlanetControl::Result PlanetControl::stepSurfaceMotion(const SurfaceMotion& moti
     advanceSurfaceExplorer(*surfaceCollision_, surface_.explorer, effectiveMotion,
                            snapshot.reference.meanSurfaceRadiusMeters, surface_.localGravityMetersPerSecondSquared,
                            maximumSurfaceAltitudeMeters, deltaSeconds, surface_.relief.get());
+    if (deltaSeconds > 0.0) {
+        surfaceMotionSteppedSinceLiveStep_ = true;
+    }
     lastSurfaceCollisionMilliseconds_ =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - collisionStart).count();
     ++surfaceRevision_;

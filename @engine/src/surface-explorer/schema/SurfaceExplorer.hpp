@@ -16,7 +16,13 @@ struct SurfaceExplorer {
     double pitchRadians = -0.035;
     double altitudeMeters = 0.0;
     double radialVelocityMetersPerSecond = 0.0;
+    glm::dvec2 horizontalVelocityMetersPerSecond{0.0, 0.0};
+    // Visual-only vertical eye offsets along local radial up; never alter physical feet or collision.
+    double stepSmoothingOffsetMeters = 0.0;
+    double landingDipOffsetMeters = 0.0;
+    double landingDipVelocityMetersPerSecond = 0.0;
     bool flying = false;
+    bool grounded = false;
     // Altitude is relative to the floor of this column's opening or, on a fresh landing, its top.
     bool insideSurfaceGap = false;
     // Planet-fixed chart yaw offset preserves exact continuous steering direction across chart boundaries.

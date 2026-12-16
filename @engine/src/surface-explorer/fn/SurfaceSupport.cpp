@@ -2,7 +2,9 @@
 
 #include "surface-chart/fn/EquiangularChartAnchor.hpp"
 #include "surface-chart/fn/TerrainChart.hpp"
+#include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
+#include "surface-explorer/fn/SurfaceExplorerSmoothing.hpp"
 #include "surface-player-collision/constant/SurfacePlayerCollisionSettings.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "surface-relief/fn/SurfaceVoxelColumn.hpp"
@@ -148,13 +150,19 @@ void settleSurfaceLanding(SurfaceExplorer& explorer, double radiusMeters, const 
         landing = std::max(landing, surfaceVoxelColumnElevationMeters(neighbor));
     });
     explorer.radialVelocityMetersPerSecond = 0.0;
+    resetSurfaceExplorerMotionState(explorer);
+    explorer.grounded = true;
     setFeet(explorer, column, landing);
 }
 
 void reconcileSurfaceSupport(SurfaceExplorer& explorer, double radiusMeters, const SurfaceRelief& previous,
                              const SurfaceRelief& next) noexcept {
+    const auto previousExplorer = explorer;
     const auto before = sampleSurfaceVoxelColumn(previous, surfaceGroundDirection(explorer, radiusMeters));
     const bool chartChanged = hasPlanetarySurfaceRelief(&next) && alignTerrainChart(explorer, radiusMeters);
+    if (chartChanged) {
+        rotateSurfaceExplorerHorizontalVelocity(previousExplorer, explorer);
+    }
     const auto after = sampleSurfaceVoxelColumn(next, surfaceGroundDirection(explorer, radiusMeters));
     const double feet = supportMeters(before, explorer.insideSurfaceGap) + explorer.altitudeMeters;
     const bool grounded =
@@ -170,7 +178,43 @@ void reconcileSurfaceSupport(SurfaceExplorer& explorer, double radiusMeters, con
                                         requested == feet && !chartChanged ? &previous : nullptr);
     if (fitted != feet || before != after || (explorer.insideSurfaceGap && !hasSurfaceGap(after))) {
         placeFeet(explorer, after, feet, fitted);
+        if (!grounded || std::abs(fitted - feet) > maximumStepSmoothingTriggerMeters) {
+            explorer.stepSmoothingOffsetMeters = 0.0;
+        }
     }
+    clampSurfaceExplorerVisualOffsets(explorer, radiusMeters, &next);
+}
+
+SurfaceEyeVerticalBounds computeSurfaceEyeVerticalBounds(const SurfaceExplorer& explorer, double radiusMeters,
+                                                         const SurfaceRelief* relief) noexcept {
+    const double feetElevationMeters =
+        readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, relief) + explorer.altitudeMeters;
+    const double normalEyeElevationMeters = feetElevationMeters + eyeHeightMeters;
+    double minimumEyeElevationMeters = feetElevationMeters + minimumEyeClearanceAboveFloorMeters;
+    double maximumEyeElevationMeters = std::numeric_limits<double>::infinity();
+    if (relief != nullptr) {
+        visitFootprint(explorer, radiusMeters, *relief, [&](glm::dvec3, const SurfaceVoxelColumn& column) {
+            double floorMeters = surfaceVoxelColumnElevationMeters(column);
+            if (hasSurfaceGap(column)) {
+                const double ceilingMeters = column.ceilingLayer * surfaceVoxelHeightMeters;
+                if (feetElevationMeters < ceilingMeters) {
+                    maximumEyeElevationMeters =
+                        std::min(maximumEyeElevationMeters, ceilingMeters - eyeCeilingClearanceMeters);
+                    floorMeters = column.floorLayer * surfaceVoxelHeightMeters;
+                }
+            }
+            if (floorMeters <= feetElevationMeters + surfacePlayerSkinMeters) {
+                minimumEyeElevationMeters =
+                    std::max(minimumEyeElevationMeters, floorMeters + minimumEyeClearanceAboveFloorMeters);
+            }
+        });
+    }
+    const double maximumOffsetMeters =
+        std::min(maximumStepSmoothingOffsetMeters, maximumEyeElevationMeters - normalEyeElevationMeters);
+    const double minimumOffsetMeters =
+        std::min(maximumOffsetMeters,
+                 std::max(-maximumTotalVisualEyeDropMeters, minimumEyeElevationMeters - normalEyeElevationMeters));
+    return {minimumOffsetMeters, maximumOffsetMeters};
 }
 
 double fitSurfaceFootprintMeters(const SurfaceExplorer& explorer, double radiusMeters, const SurfaceRelief& relief,
