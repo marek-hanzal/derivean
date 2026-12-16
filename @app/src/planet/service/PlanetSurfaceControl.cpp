@@ -4,6 +4,7 @@
 #include "gravity/fn/Gravity.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "planet/fn/BuildSurfacePlayerMarker.hpp"
+#include "planet/fn/SampleSurfaceExplorerSkinTemperature.hpp"
 #include "planet/service/PlanetControl.hpp"
 #include "surface-chart/fn/TerrainChart.hpp"
 #include "surface-chunk-stream/fn/UpdateSurfaceChunkStream.hpp"
@@ -79,8 +80,7 @@ void PlanetControl::synchronizeSurfaceWithSnapshot(const engine::planetRun::Snap
         }
     }
     refreshLocalSurfaceFlowPatch(snapshot, baseChanged);
-    surface_.groundElevationMeters =
-        readSurfaceExplorerGroundElevationMeters(surface_.explorer, radiusMeters, surface_.relief.get());
+    refreshSurfaceGroundReadings(surface_, radiusMeters);
     updateSurfaceChunkStream(surface_.chunkStream, surface_.explorer.chartMeters, surface_.explorer.altitudeMeters);
     surface_.playerMarker = buildSurfacePlayerMarker(surface_.explorer, radiusMeters);
     const auto direction = surfaceExplorerDirection(surface_.explorer, radiusMeters);
@@ -98,8 +98,9 @@ void PlanetControl::refreshSurfaceSelection(const engine::planetRun::Snapshot& s
     const auto direction = surfaceExplorerDirection(surface_.explorer, radiusMeters);
     const core::Vector3Double unitDirection{direction.x, direction.y, direction.z};
     const auto query = world::querySurfaceAtDirection(*snapshot.sample->matter, unitDirection);
-    // Offset 0.5 m inward from the exact outer radius so IEEE-754 rounding never classifies the surface as vacuum.
-    const double sampleRadius = std::max(0.0, query.surfaceRadiusMeters - 0.5);
+    // Match PlanetView::surfaceContactPosition (1e-12 * radius inward) so IEEE-754 rounding never classifies
+    // the surface as vacuum while keeping depthBelowSurfaceMeters <= 1e-3 meters for outer skin queries.
+    const double sampleRadius = std::max(0.0, query.surfaceRadiusMeters * (1.0 - 1.0e-12));
     view_.selection = engine::planetView::Selection{
         .positionMeters = core::scaleVector(query.unitDirection, sampleRadius),
         .surfaceDirectionUnit = query.unitDirection,

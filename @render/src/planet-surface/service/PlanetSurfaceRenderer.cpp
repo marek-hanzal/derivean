@@ -8,7 +8,6 @@
 #include "planet-surface/fn/EvaluatePlanetSurfaceExposure.hpp"
 #include "planet-surface/fn/SelectVisibleSurfaceChunks.hpp"
 #include "planet-surface/fn/SurfaceGeometryBufferOperations.hpp"
-#include "space-sky/schema/SpaceSkyLayout.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-relief/fn/SampleLocalSurfaceFlow.hpp"
@@ -31,6 +30,7 @@ PlanetSurfaceRenderer::~PlanetSurfaceRenderer() {
 }
 
 void PlanetSurfaceRenderer::release() noexcept {
+    surfaceClipmap_.release();
     releaseSurfaceGeometryGpuBuffer(device_, dynamicBuffer_);
     releaseSurfaceGeometryGpuBuffer(device_, staticBuffer_);
     if (device_ != nullptr && indices_ != nullptr) {
@@ -123,7 +123,8 @@ bool PlanetSurfaceRenderer::initialize(const device::GraphicsDevice& graphicsDev
     skyPipeline_ = acquirePlanetSurfacePipeline(graphicsDevice, true);
     constexpr auto indices = buildSurfaceIndexGrid();
     indices_ = device::uploadGpuBuffer(device_, SDL_GPU_BUFFERUSAGE_INDEX, std::as_bytes(std::span{indices}));
-    if (surfacePipeline_ == nullptr || skyPipeline_ == nullptr || indices_ == nullptr) {
+    if (surfacePipeline_ == nullptr || skyPipeline_ == nullptr || indices_ == nullptr ||
+        !surfaceClipmap_.initialize(graphicsDevice)) {
         release();
         return false;
     }
@@ -163,9 +164,17 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
     lastCameraExposureScale_ = resolveAdaptedPlanetSurfaceCameraExposure(
         exposureAdaptationState_, explorer, view, viewUp, radiusMeters, tangentHalfAngle, aspectRatio, skyLayout,
         relief, options, exposureDeltaSeconds, lastTargetCameraExposureScale_);
-    const PlanetSurfaceUniforms surface =
+    PlanetSurfaceUniforms surface =
         buildPlanetSurfaceUniforms(explorer, view, viewUp, radiusMeters, aspectRatio, verticalFieldOfView, skyLayout,
                                    options, lastCameraExposureScale_);
+    const glm::vec4 clipmapSun{glm::vec3(surface.localSunAndCellsPerSide),
+                               options.daylightEnabled ? surface.solarIrradianceAndLightingOptions.x : 0.0f};
+    const glm::vec4 clipmapMoon{glm::vec3(surface.localMoonDirectionAndIrradianceScale),
+                                options.daylightEnabled ? surface.localMoonDirectionAndIrradianceScale.w : 0.0f};
+    if (!surfaceClipmap_.update(commands, explorer, radiusMeters, relief, clipmapSun, clipmapMoon, workQueue_.get())) {
+        return false;
+    }
+    surface.surfaceClipmap = surfaceClipmap_.uniforms();
 
     bool staticUploadRequired = false;
     bool dynamicUploadRequired = false;
@@ -197,19 +206,12 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
     const PlanetSurfaceSkyUniforms sky =
         buildPlanetSurfaceSkyUniforms(explorer, view, viewUp, radiusMeters, tangentHalfAngle, aspectRatio, skyLayout,
                                       options, lastCameraExposureScale_);
-    const SDL_GPUColorTargetInfo color{
-        .texture = colorTarget,
-        .clear_color = {0.010f, 0.012f, 0.018f, 1.0f},
-        .load_op = SDL_GPU_LOADOP_CLEAR,
-        .store_op = SDL_GPU_STOREOP_STORE,
-    };
-    const SDL_GPUDepthStencilTargetInfo depth{
-        .texture = depthTarget,
-        .load_op = SDL_GPU_LOADOP_CLEAR,
-        .store_op = SDL_GPU_STOREOP_DONT_CARE,
-        .stencil_load_op = SDL_GPU_LOADOP_DONT_CARE,
-        .stencil_store_op = SDL_GPU_STOREOP_DONT_CARE,
-    };
+    SDL_GPUColorTargetInfo color{.texture = colorTarget,
+                                 .clear_color = {0.010f, 0.012f, 0.018f, 1.0f},
+                                 .load_op = SDL_GPU_LOADOP_CLEAR,
+                                 .store_op = SDL_GPU_STOREOP_STORE};
+    SDL_GPUDepthStencilTargetInfo depth{
+        .texture = depthTarget, .load_op = SDL_GPU_LOADOP_CLEAR, .store_op = SDL_GPU_STOREOP_DONT_CARE};
     auto* pass = SDL_BeginGPURenderPass(commands, &color, 1U, &depth);
     if (pass == nullptr) {
         return false;
@@ -227,6 +229,7 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
 
     if (staticBuffer_.drawCounts.totalWordCount != 0U || dynamicBuffer_.drawCounts.totalWordCount != 0U) {
         SDL_BindGPUGraphicsPipeline(pass, surfacePipeline_);
+        surfaceClipmap_.bind(pass);
         const SDL_GPUBufferBinding indexBinding{indices_, 0U};
         SDL_BindGPUIndexBuffer(pass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_16BIT);
         drawSurfaceGeometryGpuBuffer(pass, commands, withAmbientMoltenSkinUniforms(surface, relief), staticBuffer_);

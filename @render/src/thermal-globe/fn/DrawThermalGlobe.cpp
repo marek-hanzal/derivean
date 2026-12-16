@@ -92,9 +92,14 @@ bool drawThermalGlobe(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* color
 
     const auto inverseViewProjection = glm::inverse(viewProjection);
     const bool diagnosticOverlayActive = hasPlanet && selectPlanetSurfaceMapLayer(*regionalMap, mapMode) != nullptr;
-    const float cameraExposureScale = evaluateOrbitalGlobeCameraExposure(
+    const float targetExposureScale = evaluateOrbitalGlobeCameraExposure(
         hasPlanet ? regionalMap : nullptr, clampedCamera, inverseViewProjection, observer, globeRadius, mapScale,
         emissivity, spaceSky, diagnosticOverlayActive);
+    const std::uint64_t mapIdentity = hasPlanet ? reinterpret_cast<std::uintptr_t>(regionalMap->grid.get()) : 0U;
+    const std::uint64_t visualRevision = hasPlanet ? regionalMap->visualRevision : 0U;
+    const float cameraExposureScale = storageBuffers.resolveAdaptedOrbitalExposure(
+        targetExposureScale, mapIdentity, visualRevision, clampedCamera.orbitalFlatMapEnabled,
+        clampedCamera.orbitalDaylightEnabled, diagnosticOverlayActive);
 
     ThermalGlobeUniforms uniforms{
         .inverseViewProjection = inverseViewProjection,

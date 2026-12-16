@@ -6,9 +6,11 @@
 #include "thermal-globe/schema/GlobeCellVisualRecord.hpp"
 #include "thermal-globe/schema/GlobeEdgeOverlayRecord.hpp"
 #include "thermal-globe/schema/ResizableStorageBuffer.hpp"
+#include "world/schema/CameraExposureAdaptationState.hpp"
 
 #include <SDL3/SDL_gpu.h>
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <glm/vec4.hpp>
 #include <memory>
@@ -36,6 +38,9 @@ class ThermalGlobeStorageBuffers {
 
     void finishSubmission(bool wasSubmitted) noexcept;
     void bind(SDL_GPURenderPass* renderPass) const noexcept;
+    [[nodiscard]] float resolveAdaptedOrbitalExposure(float targetExposureScale, std::uint64_t mapIdentity,
+                                                      std::uint64_t visualRevision, bool flatMapEnabled,
+                                                      bool daylightEnabled, bool diagnosticOverlayActive) noexcept;
 
     [[nodiscard]] const std::array<glm::uvec4, 5U>& rootHierarchyNodeIndices() const noexcept {
         return hasPendingTopologyUpload_ ? pendingRootHierarchyNodeIndices_ : rootHierarchyNodeIndices_;
@@ -70,6 +75,12 @@ class ThermalGlobeStorageBuffers {
 
     std::vector<GlobeCellVisualRecord> scratchCellVisuals_;
     std::vector<GlobeEdgeOverlayRecord> scratchEdgeOverlays_;
+
+    CameraExposureAdaptationState exposureAdaptationState_{};
+    std::chrono::steady_clock::time_point lastExposureFrameTimestamp_{};
+    bool hasExposureTimestamp_ = false;
+    bool lastExposureFlatMapEnabled_ = false;
+    bool lastExposureDiagnosticOverlayActive_ = false;
 };
 
 } // namespace derivean::render::world

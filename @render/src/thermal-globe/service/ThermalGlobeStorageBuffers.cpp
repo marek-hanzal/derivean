@@ -6,6 +6,7 @@
 #include "thermal-globe/schema/GlobeDelaunayTriangleRecord.hpp"
 #include "thermal-globe/schema/GlobeHierarchyNodeRecord.hpp"
 #include "thermal-globe/schema/GlobeVoronoiCellRecord.hpp"
+#include "world/fn/PhysicalCameraExposure.hpp"
 
 #include <utility>
 
@@ -31,6 +32,8 @@ void ThermalGlobeStorageBuffers::release() noexcept {
     hasUploadedVisuals_ = false;
     hasPendingTopologyUpload_ = false;
     hasPendingUpload_ = false;
+    exposureAdaptationState_ = {};
+    hasExposureTimestamp_ = false;
 }
 
 bool ThermalGlobeStorageBuffers::initialize(const device::GraphicsDevice& graphicsDevice) {
@@ -206,6 +209,25 @@ void ThermalGlobeStorageBuffers::bind(SDL_GPURenderPass* renderPass) const noexc
         cellVisuals_.buffer,  edgeOverlays_.buffer,
     };
     SDL_BindGPUFragmentStorageBuffers(renderPass, 0U, buffers, 5U);
+}
+
+float ThermalGlobeStorageBuffers::resolveAdaptedOrbitalExposure(float targetExposureScale, std::uint64_t mapIdentity,
+                                                                std::uint64_t visualRevision, bool flatMapEnabled,
+                                                                bool daylightEnabled,
+                                                                bool diagnosticOverlayActive) noexcept {
+    constexpr double orbitalExposureTimeConstantSeconds = 0.28;
+    const auto now = std::chrono::steady_clock::now();
+    const bool modeSwitched = !hasExposureTimestamp_ || lastExposureFlatMapEnabled_ != flatMapEnabled ||
+                              lastExposureDiagnosticOverlayActive_ != diagnosticOverlayActive;
+    const double frameDeltaSeconds =
+        modeSwitched ? 0.0 : std::chrono::duration<double>(now - lastExposureFrameTimestamp_).count();
+    lastExposureFrameTimestamp_ = now;
+    hasExposureTimestamp_ = true;
+    lastExposureFlatMapEnabled_ = flatMapEnabled;
+    lastExposureDiagnosticOverlayActive_ = diagnosticOverlayActive;
+    return advanceAdaptedCameraExposureScale(exposureAdaptationState_, targetExposureScale, frameDeltaSeconds,
+                                             mapIdentity, visualRevision, glm::dvec3{0.0}, daylightEnabled,
+                                             orbitalExposureTimeConstantSeconds);
 }
 
 } // namespace derivean::render::world

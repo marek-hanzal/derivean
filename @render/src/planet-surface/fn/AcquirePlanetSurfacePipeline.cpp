@@ -25,7 +25,7 @@ SDL_GPUGraphicsPipeline* acquirePlanetSurfacePipeline(const device::GraphicsDevi
                     .resourcePath = sky ? "shader/planet-surface/PlanetSurfaceSky.frag"
                                         : "shader/planet-surface/PlanetSurface.frag",
                     .shaderStage = SDL_GPU_SHADERSTAGE_FRAGMENT,
-                    .samplerCount = sky ? 3U : 0U,
+                    .samplerCount = 3U,
                     .uniformBufferCount = 1U,
                 }),
                 release);

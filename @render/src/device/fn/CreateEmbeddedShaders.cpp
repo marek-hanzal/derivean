@@ -57,6 +57,7 @@ SDL_GPUComputePipeline* createEmbeddedGpuComputePipeline(SDL_GPUDevice* gpuDevic
     pipelineInformation.format = embeddedGpuShaderFormat;
     pipelineInformation.num_readonly_storage_buffers = specification.readOnlyStorageBufferCount;
     pipelineInformation.num_readwrite_storage_buffers = specification.readWriteStorageBufferCount;
+    pipelineInformation.num_readwrite_storage_textures = specification.readWriteStorageTextureCount;
     pipelineInformation.num_uniform_buffers = specification.uniformBufferCount;
     pipelineInformation.num_samplers = specification.samplerCount;
     pipelineInformation.threadcount_x = specification.threadCountX;

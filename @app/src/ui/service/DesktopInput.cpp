@@ -1,6 +1,8 @@
 // Cohesive DiagnosticHud pointer & SDL event dispatcher (~255 lines): owns RmlUi button click tracking,
 // natural grab-and-drag orbital/2:1-map pan/zoom, double-click landing/teleport, and scancode state tracking.
+#include "camera/fn/OrbitalGlobeConstants.hpp"
 #include "input/keyboard/fn/DesktopKeys.hpp"
+#include "planet-view/fn/PlanetView.hpp"
 #include "planet/service/PlanetControl.hpp"
 #include "ui/fn/HitTesting.hpp"
 #include "ui/fn/ReleasePointer.hpp"
@@ -127,8 +129,14 @@ void DiagnosticHud::handlePointer(const SDL_Event& event) {
                     }
                 } else {
                     const auto viewport = planetViewport();
-                    const double radiansPerPixel =
+                    double radiansPerPixel =
                         std::numbers::pi / static_cast<double>(std::max(1, std::min(viewport.w, viewport.h)));
+                    if (planet_) {
+                        const auto cameraState = engine::planetView::toCameraState(planet_->view());
+                        radiansPerPixel = engine::camera::computeOrbitalGlobeDragRadiansPerPixel(
+                            cameraState.orbitalDistanceUnits, cameraState.verticalFieldOfViewRadians, viewport.w,
+                            viewport.h);
+                    }
                     rotate(deltaHorizontalPixels * radiansPerPixel, deltaVerticalPixels * radiansPerPixel);
                 }
                 lastPosition_ = point;

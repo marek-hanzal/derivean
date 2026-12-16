@@ -85,7 +85,17 @@ void advanceCoupledDomainRadiativeSkinAndLedgers(
     const std::size_t tileCount = coupledTiles.size();
     const std::uint32_t side = layout.gridSideCells;
     if (useCoupledRadiativeSkin) {
-        advectSkinEnergyAnomaliesConservatively(coupledGraph, workspace, preStepSnapshot);
+        std::vector<double> tileAmbientSkinRatios(tileCount, 0.0);
+        for (std::size_t tileIndex = 0U; tileIndex < tileCount; ++tileIndex) {
+            const std::size_t cellOffset = tileIndex * layout.cellsPerTile;
+            const std::span<const SurfaceFlowCellState> tileCells(coupledState.cells.data() + cellOffset,
+                                                                  layout.cellsPerTile);
+            const std::span<const double> tileSkinTemperatures(coupledSkinTemperaturesKelvin.data() + cellOffset,
+                                                               layout.cellsPerTile);
+            tileAmbientSkinRatios[tileIndex] = computeMeanWetTileSkinTemperatureRatio(tileCells, tileSkinTemperatures);
+        }
+        advectSkinEnergyAnomaliesConservatively(coupledGraph, workspace, preStepSnapshot, coupledState.cells,
+                                                tileAmbientSkinRatios, layout.cellsPerTile);
     }
 
     std::vector<world::CompensatedSum> tileSeamBoundaryFluxes(tileCount);

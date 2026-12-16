@@ -1,11 +1,16 @@
 #include "GpuContractTests.hpp"
 
+#include "camera/fn/OrbitalGlobeConstants.hpp"
 #include "desktop/fn/DrawDesktop.hpp"
 #include "desktop/schema/DesktopScene.hpp"
 #include "frame-capture/service/PresentedFrame.hpp"
 #include "geography/fn/GeographicCoordinates.hpp"
+#include "planet-surface-map/fn/BuildCoarseOrbitalExposureGrid.hpp"
+#include "thermal-globe/fn/EvaluateOrbitalGlobeExposure.hpp"
 #include "ui/service/DiagnosticHud.hpp"
+#include "voronoi-sphere/fn/BuildVoronoiSphereGrid.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -128,16 +133,88 @@ bool verifyOrbitalGlobe(render::device::GraphicsDevice&) {
             const auto viewport = desktop.planetViewport();
             const double subsolarDaylightLuminance = sampleMeanLuminance(
                 *flatDaylightSurface, viewport.x + viewport.w / 2 - 40, viewport.y + viewport.h / 2 - 30, 80, 60);
-            const double subsolarNightToggleLuminance = sampleMeanLuminance(
+            const double subsolarFlatInspectionLuminance = sampleMeanLuminance(
                 *flatNightSurface, viewport.x + viewport.w / 2 - 40, viewport.y + viewport.h / 2 - 30, 80, 60);
-            const double edgeNightsideLuminance =
+            const double edgeSunNightsideLuminance =
                 sampleMeanLuminance(*flatDaylightSurface, viewport.x + 8, viewport.y + viewport.h / 2 - 30, 40, 60);
-            std::printf("[orbital-globe-test] flat map subsolarDay=%.2f subsolarNoDay=%.2f edgeNight=%.2f\n",
-                        subsolarDaylightLuminance, subsolarNightToggleLuminance, edgeNightsideLuminance);
-            passed &= (subsolarDaylightLuminance > subsolarNightToggleLuminance + 8.0) &&
-                      (subsolarDaylightLuminance > edgeNightsideLuminance + 8.0);
+            const double edgeFlatInspectionLuminance =
+                sampleMeanLuminance(*flatNightSurface, viewport.x + 8, viewport.y + viewport.h / 2 - 30, 40, 60);
+            std::printf("[orbital-globe-test] flat map subsolarSun=%.2f edgeSunNight=%.2f subsolarFlat=%.2f "
+                        "edgeFlat=%.2f\n",
+                        subsolarDaylightLuminance, edgeSunNightsideLuminance, subsolarFlatInspectionLuminance,
+                        edgeFlatInspectionLuminance);
+            passed &= (subsolarDaylightLuminance > edgeSunNightsideLuminance + 8.0) &&
+                      (edgeFlatInspectionLuminance > edgeSunNightsideLuminance + 20.0) &&
+                      (subsolarFlatInspectionLuminance > 35.0);
         } else {
             passed = false;
+        }
+
+        // Verify pre-filtered equal-solid-angle orbital exposure stays completely strobe-free (max |deltaEV| <= 0.05
+        // per 0.5-degree pan/rotate step) when sweeping straight across an isolated 1-cell 2000 K volcano.
+        {
+            using namespace render::world;
+            PlanetSurfaceMap hotspotMap{};
+            hotspotMap.grid =
+                derivean::world::voronoiSphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(5U, 6.371e6);
+            const std::uint32_t cellCount = hotspotMap.grid->totalCellCount;
+            hotspotMap.naturalAlbedoAndTemperature.assign(cellCount, glm::vec4{0.18f, 0.17f, 0.16f, 250.0f});
+            // Place one isolated 2000 K volcano right at longitude = 0, latitude = 0 (+X axis).
+            std::uint32_t volcanoCell = 0U;
+            double bestAxisDot = -2.0;
+            for (std::uint32_t index = 0U; index < cellCount; ++index) {
+                if (hotspotMap.grid->cellDirections[index].coordinateX > bestAxisDot) {
+                    bestAxisDot = hotspotMap.grid->cellDirections[index].coordinateX;
+                    volcanoCell = index;
+                }
+            }
+            hotspotMap.naturalAlbedoAndTemperature[volcanoCell] = glm::vec4{0.08f, 0.06f, 0.05f, 2000.0f};
+            hotspotMap.coarseExposureLongitudeBins = orbitalExposureGridLongitudeBins;
+            hotspotMap.coarseExposureSineLatitudeBins = orbitalExposureGridSineLatitudeBins;
+            hotspotMap.coarseExposureLuminanceGrid =
+                buildCoarseOrbitalExposureGrid(*hotspotMap.grid, hotspotMap.naturalAlbedoAndTemperature);
+
+            SpaceSkyLayout sky{};
+            sky.sunDirectionAndIrradianceScale = glm::vec4{1.0f, 0.0f, 0.0f, 1.0f};
+            engine::camera::CameraState sweepCamera{};
+            sweepCamera.orbitalDaylightEnabled = false;
+            sweepCamera.orbitalFlatMapEnabled = true;
+            sweepCamera.orbitalFlatZoom = 2.0f;
+            const glm::vec2 flatScale =
+                engine::camera::computeOrbitalFlatMapScale(16.0f / 9.0f, sweepCamera.orbitalFlatZoom);
+            double maximumFlatStepStops = 0.0;
+            float previousFlatExposure = 0.0f;
+            for (int stepIndex = -24; stepIndex <= 24; ++stepIndex) {
+                sweepCamera.orbitalFlatCenterLongitudeRadians =
+                    static_cast<float>(static_cast<double>(stepIndex) * 0.5 * std::numbers::pi / 180.0);
+                const float exposure =
+                    evaluateOrbitalGlobeCameraExposure(&hotspotMap, sweepCamera, glm::mat4{1.0f},
+                                                       glm::vec3{0.0f, 0.0f, 3.0f}, 1.0f, flatScale, 1.0f, sky, false);
+                if (previousFlatExposure > 0.0f && exposure > 0.0f) {
+                    maximumFlatStepStops = std::max(
+                        maximumFlatStepStops,
+                        std::abs(std::log2(static_cast<double>(exposure) / static_cast<double>(previousFlatExposure))));
+                }
+                previousFlatExposure = exposure;
+            }
+            std::printf("[orbital-globe-test] volcano-pan-anti-strobe maxDeltaEV=%.5f (limit 0.05)\n",
+                        maximumFlatStepStops);
+            passed &= (maximumFlatStepStops <= 0.05);
+
+            // Verify zoom-scaled orbital globe drag rotation tracks closer altitudes with proportionally finer
+            // precision.
+            const double farDragRate = engine::camera::computeOrbitalGlobeDragRadiansPerPixel(
+                engine::camera::defaultOrbitalDistanceUnits, engine::camera::defaultOrbitalVerticalFieldOfViewRadians,
+                1280, 720);
+            const double mediumDragRate = engine::camera::computeOrbitalGlobeDragRadiansPerPixel(
+                engine::camera::orbitalGlobeRenderRadius * 2.5f,
+                engine::camera::defaultOrbitalVerticalFieldOfViewRadians, 1280, 720);
+            const double closeDragRate = engine::camera::computeOrbitalGlobeDragRadiansPerPixel(
+                engine::camera::orbitalGlobeRenderRadius * 1.25f,
+                engine::camera::defaultOrbitalVerticalFieldOfViewRadians, 1280, 720);
+            std::printf("[orbital-globe-test] zoom-scaled-drag far=%.6f medium=%.6f close=%.6f rad/px\n", farDragRate,
+                        mediumDragRate, closeDragRate);
+            passed &= (farDragRate > mediumDragRate * 2.5) && (mediumDragRate > closeDragRate * 4.0);
         }
 
         // 3. 2:1 cover flat map fills 100% edge-to-edge (zero out-of-map void borders on all 4 edges & exposed

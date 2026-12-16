@@ -1,6 +1,7 @@
 #pragma once
 
 #include "eclipse-light/schema/EclipseGeometry.hpp"
+#include "surface-clipmap/schema/SurfaceClipmapUniforms.hpp"
 
 #include <cstdint>
 #include <glm/mat4x4.hpp>
@@ -24,10 +25,13 @@ struct alignas(16) PlanetSurfaceUniforms {
     std::uint32_t gapOffset = 0U;
     std::uint32_t heightfieldOffset = 0U;
     float cameraExposureScale = 0.94f;
-    // x: reference bulk temperature (K), y: quiescent ambient skin temperature (K), z: solidus (K), w: liquidus (K).
+    // x: reference bulk temperature (kelvin), y: quiescent ambient skin temperature (kelvin), z: solidus, w: liquidus.
     glm::vec4 ambientMoltenSkinParameters{};
+    // xyz: local Moon unit direction (east, up, south), w: dark-adapted lunar irradiance scale.
+    glm::vec4 localMoonDirectionAndIrradianceScale{};
+    SurfaceClipmapUniforms surfaceClipmap{};
 };
 
-static_assert(sizeof(PlanetSurfaceUniforms) == 272U);
+static_assert(sizeof(PlanetSurfaceUniforms) == 416U);
 
 } // namespace derivean::render::world

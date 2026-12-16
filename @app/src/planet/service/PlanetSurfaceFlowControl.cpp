@@ -1,3 +1,4 @@
+#include "planet/fn/SampleSurfaceExplorerSkinTemperature.hpp"
 #include "planet/service/PlanetControl.hpp"
 
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
@@ -99,8 +100,7 @@ bool PlanetControl::pollAsynchronousSurfaceFlowCatchUp() {
     }
     attachActiveFlowState(surface_, *surfaceFlowStore_, *committed);
     if (const auto status = read(); status.snapshot) {
-        surface_.groundElevationMeters = readSurfaceExplorerGroundElevationMeters(
-            surface_.explorer, status.snapshot->reference.meanSurfaceRadiusMeters, surface_.relief.get());
+        refreshSurfaceGroundReadings(surface_, status.snapshot->reference.meanSurfaceRadiusMeters);
     }
     surface_.surfaceRevision = ++surfaceRevision_;
     prepared_.reset();
@@ -240,8 +240,7 @@ PlanetControl::Result PlanetControl::stepSurfaceLiveTime(double deltaSeconds) {
         lastSurfaceCollisionMilliseconds_ =
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - collisionStart).count();
     }
-    surface_.groundElevationMeters =
-        readSurfaceExplorerGroundElevationMeters(surface_.explorer, radiusMeters, surface_.relief.get());
+    refreshSurfaceGroundReadings(surface_, radiusMeters);
     surface_.surfaceRevision = ++surfaceRevision_;
     prepared_.reset();
     return {};

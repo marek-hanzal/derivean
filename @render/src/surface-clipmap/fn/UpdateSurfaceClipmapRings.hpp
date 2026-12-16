@@ -1,0 +1,42 @@
+#pragma once
+
+#include "surface-chunk-cache/schema/DynamicFlowAnchorIdentity.hpp"
+#include "surface-chunk-cache/schema/SurfaceChunkCacheIdentity.hpp"
+#include "surface-clipmap/constant/SurfaceClipmapSettings.hpp"
+#include "surface-clipmap/schema/SurfaceClipmapRingState.hpp"
+#include "surface-clipmap/schema/SurfaceClipmapUniforms.hpp"
+#include "surface-explorer/schema/SurfaceExplorer.hpp"
+#include "surface-relief/schema/SurfaceRelief.hpp"
+#include "work-queue/service/WorkQueue.hpp"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+namespace derivean::render::world {
+
+struct SurfaceClipmapTrackingState {
+    SurfaceChunkCacheIdentity baseIdentity{};
+    bool hasBaseIdentity = false;
+    DynamicFlowAnchorIdentity flowAnchorIdentity{};
+    bool hasFlowAnchorIdentity = false;
+    bool hadActiveFlow = false;
+    std::uint64_t lastFlowPatchRevision = 0U;
+    double lastBakedAmbientSkinTemperatureKelvin = 0.0;
+};
+
+struct SurfaceClipmapUpdateResult {
+    SurfaceClipmapUniforms uniforms{};
+    std::vector<SurfaceClipmapDirtyRectangle> dirtyRectangles;
+    std::size_t updatedTexelCount = 0U;
+};
+
+// Incrementally updates the concentric four-ring authoritative heightfield and thermal emission clipmap
+// using toroidal strip updates (Losasso & Hoppe 2004) and WorkQueue row parallelism.
+[[nodiscard]] SurfaceClipmapUpdateResult updateSurfaceClipmapRings(
+    std::array<SurfaceClipmapRingState, surfaceClipmapRingCount>& rings, SurfaceClipmapTrackingState& tracking,
+    const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
+    const engine::surfaceExplorer::SurfaceRelief* relief, core::WorkQueue* workQueue);
+
+} // namespace derivean::render::world

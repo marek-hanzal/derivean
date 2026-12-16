@@ -1,0 +1,89 @@
+#pragma once
+
+#include "planet-surface/PlanetSurfaceUniforms.slang"
+
+static const float surfaceClipmapPi = 3.14159265359;
+
+// Branchless bounds test avoiding nested scalar branches in compiled Metal and DXIL shaders.
+bool chartPointInsideBounds(float2 chartMeters, float4 boundsMeters) {
+    const float2 clearanceLow = chartMeters - boundsMeters.xy;
+    const float2 clearanceHigh = boundsMeters.zw - chartMeters;
+    const float2 clearance = min(clearanceLow, clearanceHigh);
+    return min(clearance.x, clearance.y) >= 0.0;
+}
+
+int resolveBaseClipmapRing(SurfaceClipmapUniforms clipmap, float2 chartMeters) {
+    if (clipmap.ringMetrics[0].w > 0.5 && chartPointInsideBounds(chartMeters, clipmap.ringValidBoundsMeters[0])) {
+        return 0;
+    }
+    if (clipmap.ringMetrics[1].w > 0.5 && chartPointInsideBounds(chartMeters, clipmap.ringValidBoundsMeters[1])) {
+        return 1;
+    }
+    if (clipmap.ringMetrics[2].w > 0.5 && chartPointInsideBounds(chartMeters, clipmap.ringValidBoundsMeters[2])) {
+        return 2;
+    }
+    if (clipmap.ringMetrics[3].w > 0.5 && chartPointInsideBounds(chartMeters, clipmap.ringValidBoundsMeters[3])) {
+        return 3;
+    }
+    return 4;
+}
+
+// Selects the finest active clipmap ring covering chartMeters at or above minimumRingIndex without dynamic indexing.
+bool selectSurfaceClipmapRing(SurfaceClipmapUniforms clipmap, float2 chartMeters, int minimumRingIndex,
+                              out float selectedLayerOut, out float4 selectedMetricsOut) {
+    if (minimumRingIndex <= 0 && clipmap.ringMetrics[0].w > 0.5 &&
+        chartPointInsideBounds(chartMeters, clipmap.ringValidBoundsMeters[0])) {
+        selectedLayerOut = 0.0;
+        selectedMetricsOut = clipmap.ringMetrics[0];
+        return true;
+    }
+    if (minimumRingIndex <= 1 && clipmap.ringMetrics[1].w > 0.5 &&
+        chartPointInsideBounds(chartMeters, clipmap.ringValidBoundsMeters[1])) {
+        selectedLayerOut = 1.0;
+        selectedMetricsOut = clipmap.ringMetrics[1];
+        return true;
+    }
+    if (minimumRingIndex <= 2 && clipmap.ringMetrics[2].w > 0.5 &&
+        chartPointInsideBounds(chartMeters, clipmap.ringValidBoundsMeters[2])) {
+        selectedLayerOut = 2.0;
+        selectedMetricsOut = clipmap.ringMetrics[2];
+        return true;
+    }
+    if (clipmap.ringMetrics[3].w > 0.5 && chartPointInsideBounds(chartMeters, clipmap.ringValidBoundsMeters[3])) {
+        selectedLayerOut = 3.0;
+        selectedMetricsOut = clipmap.ringMetrics[3];
+        return true;
+    }
+    selectedLayerOut = -1.0;
+    selectedMetricsOut = float4(0.0);
+    return false;
+}
+
+float4 sampleHeightAndEmissionClipmap(Sampler2DArray heightEmissionClipmap, SurfaceClipmapUniforms clipmap,
+                                      float2 chartMeters, int minimumRingIndex, out bool validOut,
+                                      out float spacingMetersOut) {
+    float selectedLayer = -1.0;
+    float4 selectedMetrics = float4(0.0);
+    if (!selectSurfaceClipmapRing(clipmap, chartMeters, minimumRingIndex, selectedLayer, selectedMetrics)) {
+        validOut = false;
+        spacingMetersOut = 0.0;
+        return float4(0.0);
+    }
+    const float2 textureCoordinates = chartMeters * selectedMetrics.x;
+    const float4 texel = heightEmissionClipmap.SampleLevel(float3(textureCoordinates, selectedLayer), 0.0);
+    validOut = true;
+    spacingMetersOut = selectedMetrics.y;
+    return float4(texel.r + selectedMetrics.z, max(texel.gba, float3(0.0)));
+}
+
+// Smoothly fades clipmap lighting over the outer 12 percent of ring 3 so orbital altitudes show zero square seam.
+float computeClipmapOuterFadeWeight(SurfaceClipmapUniforms clipmap, float2 chartMeters) {
+    if (clipmap.ringMetrics[3].w < 0.5) {
+        return 0.0;
+    }
+    const float4 outerBounds = clipmap.ringValidBoundsMeters[3];
+    const float2 clearance = min(chartMeters - outerBounds.xy, outerBounds.zw - chartMeters);
+    const float edgeClearance = min(clearance.x, clearance.y);
+    const float fadeMarginMeters = max(0.12 * (outerBounds.z - outerBounds.x), 1.0);
+    return smoothstep(0.0, fadeMarginMeters, edgeClearance);
+}

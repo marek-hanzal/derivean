@@ -143,7 +143,10 @@ void advancePatchRadiativeSurfaceSkin(LocalSurfaceFlowPatch& patch, PreStepTherm
         }
     }
 
-    advectSkinEnergyAnomaliesConservatively(graph, workspace, preStepSnapshot);
+    const double ambientSkinRatio =
+        computeMeanWetTileSkinTemperatureRatio(patch.state.cells, patch.cellSkinTemperaturesKelvin);
+    advectSkinEnergyAnomaliesConservatively(graph, workspace, preStepSnapshot, patch.state.cells,
+                                            std::span<const double>(&ambientSkinRatio, 1U), cellCount);
 
     const std::size_t chunkCount = (cellCount + parallelCellChunkSize - 1U) / parallelCellChunkSize;
     std::vector<ChunkThermalSkinAccumulators> chunkResults(chunkCount);

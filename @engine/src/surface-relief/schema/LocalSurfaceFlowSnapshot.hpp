@@ -57,16 +57,24 @@ struct LocalSurfaceFlowSnapshot {
         !(static_cast<double>(bulkTemperatureKelvin) > snapshot.ambientSkinSolidusKelvin)) {
         return bulkTemperatureKelvin;
     }
-    const double normalized =
-        std::clamp((static_cast<double>(bulkTemperatureKelvin) - snapshot.ambientSkinSolidusKelvin) /
-                       (snapshot.ambientSkinLiquidusKelvin - snapshot.ambientSkinSolidusKelvin),
-                   0.0, 1.0);
-    const double meltWeight = normalized * normalized * (3.0 - 2.0 * normalized);
+    // Match the fluid percolation threshold (melt fraction >= 40%) across [0.30, 0.40] so every mobile molten
+    // ocean (including partially molten 48%-melt oceans) cools 100% seamlessly to the horizon while solid rock
+    // remains untouched. Mirrors resolveSurfaceEmissionRadiance in PlanetSurface.vert.slang verbatim.
+    const double meltBandWidthKelvin = snapshot.ambientSkinLiquidusKelvin - snapshot.ambientSkinSolidusKelvin;
+    const double meltGateStartKelvin = snapshot.ambientSkinSolidusKelvin + 0.30 * meltBandWidthKelvin;
+    const double meltGateEndKelvin = snapshot.ambientSkinSolidusKelvin + 0.40 * meltBandWidthKelvin;
     const double surfaceTemperature = static_cast<double>(bulkTemperatureKelvin);
-    const double cooledTargetKelvin =
-        (surfaceTemperature > snapshot.ambientSkinReferenceBulkKelvin)
-            ? (surfaceTemperature * (snapshot.ambientSkinTemperatureKelvin / snapshot.ambientSkinReferenceBulkKelvin))
-            : std::min(surfaceTemperature, snapshot.ambientSkinTemperatureKelvin);
+    if (!(surfaceTemperature > meltGateStartKelvin)) {
+        return bulkTemperatureKelvin;
+    }
+    const double normalized = std::clamp(
+        (surfaceTemperature - meltGateStartKelvin) / std::max(1.0, meltGateEndKelvin - meltGateStartKelvin), 0.0, 1.0);
+    const double meltWeight = normalized * normalized * (3.0 - 2.0 * normalized);
+    const double skinScale =
+        std::min(1.0, snapshot.ambientSkinTemperatureKelvin / snapshot.ambientSkinReferenceBulkKelvin);
+    const double cooledTargetKelvin = (surfaceTemperature > snapshot.ambientSkinReferenceBulkKelvin)
+                                          ? (surfaceTemperature * skinScale)
+                                          : std::min(surfaceTemperature, snapshot.ambientSkinTemperatureKelvin);
     return static_cast<float>(surfaceTemperature + meltWeight * (cooledTargetKelvin - surfaceTemperature));
 }
 

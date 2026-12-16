@@ -36,11 +36,17 @@ float3 evaluateHillshadedSurfaceNormal(float3 geometricNormal, ThermalGlobeRegio
 }
 
 // Evaluates physical Lambertian solar irradiance + analytic lunar eclipse shadow when daylight is enabled,
-// or pure nightside ambient (emission-only night view) when daylight is toggled off.
+// or full-planet flat inspection daylight (illuminating both day and night hemispheres with subtle oblique
+// relief hillshading) when the player toggles daylight off with [D].
 float evaluateSolarReflectedIrradiance(float3 geometricNormal, float3 shadingNormal) {
     const float nightAmbient = 0.018;
     if (uniforms.mapScaleAndVisibility.w <= 0.5) {
-        return nightAmbient;
+        const float3 referenceAxis = abs(geometricNormal.y) < 0.92 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
+        const float3 tangentEast = normalize(cross(referenceAxis, geometricNormal));
+        const float3 tangentNorth = cross(geometricNormal, tangentEast);
+        const float3 inspectionLightDirection =
+            normalize(geometricNormal * 0.86 - tangentEast * 0.36 + tangentNorth * 0.36);
+        return 0.14 + 0.88 * saturate(dot(shadingNormal, inspectionLightDirection));
     }
     const float3 sunDirection = uniforms.spaceSky.eclipseGeometry.sunCenterAndRadius.w > 0.0 ?
         normalize(uniforms.spaceSky.eclipseGeometry.sunCenterAndRadius.xyz - geometricNormal) :

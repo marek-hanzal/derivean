@@ -7,6 +7,7 @@
 #include "surface-chunk-cache/schema/SurfaceChunkCullingCache.hpp"
 #include "surface-chunk-cache/service/SurfaceChunkGeometryCache.hpp"
 #include "surface-chunk-stream/schema/SurfaceChunkStream.hpp"
+#include "surface-clipmap/service/SurfaceLightingClipmap.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
 #include "work-queue/service/WorkQueue.hpp"
@@ -107,6 +108,14 @@ class PlanetSurfaceRenderer {
         return lastGpuEncodeMilliseconds_;
     }
 
+    [[nodiscard]] double lastClipmapUpdateMilliseconds() const noexcept {
+        return surfaceClipmap_.lastUpdateMilliseconds();
+    }
+
+    [[nodiscard]] std::size_t lastClipmapUpdatedTexelCount() const noexcept {
+        return surfaceClipmap_.lastUpdatedTexelCount();
+    }
+
     [[nodiscard]] float lastCameraExposureScale() const noexcept {
         return lastCameraExposureScale_;
     }
@@ -129,6 +138,7 @@ class PlanetSurfaceRenderer {
     std::unique_ptr<core::WorkQueue> workQueue_;
     SurfaceChunkCullingCache cullingCache_{};
     SurfaceChunkGeometryCache chunkCache_{};
+    SurfaceLightingClipmap surfaceClipmap_{};
     std::vector<glm::vec4> visibleChunks_;
     std::vector<glm::vec4> staticChunks_;
     std::vector<glm::vec4> dynamicCandidates_;

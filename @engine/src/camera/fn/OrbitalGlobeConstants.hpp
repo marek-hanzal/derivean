@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cmath>
 #include <glm/vec2.hpp>
 #include <numbers>
 
@@ -38,6 +39,24 @@ inline constexpr float maximumOrbitalDistanceUnits = 200.0f;
     const float maximumCenterLatitudeRadians =
         poleLatitudeRadians * std::max(0.0f, 1.0f - 1.0f / std::max(verticalProjectionScale, 1.0f));
     return std::clamp(centerLatitudeRadians, -maximumCenterLatitudeRadians, maximumCenterLatitudeRadians);
+}
+
+// Scales orbital globe drag rotation geometrically by orbital altitude above the surface so dragging
+// tracks the visible terrain 1:1 at every zoom level while capping at pi / min(width, height) when zoomed out.
+[[nodiscard]] inline double computeOrbitalGlobeDragRadiansPerPixel(float orbitalDistanceUnits,
+                                                                   float verticalFieldOfViewRadians,
+                                                                   int viewportWidthPixels,
+                                                                   int viewportHeightPixels) noexcept {
+    constexpr double minimumRadiansPerPixel = 1.0e-5;
+    const double safeWidth = static_cast<double>(std::max(1, viewportWidthPixels));
+    const double safeHeight = static_cast<double>(std::max(1, viewportHeightPixels));
+    const double maximumRadiansPerPixel = std::numbers::pi / std::min(safeWidth, safeHeight);
+    const double altitudeRatio =
+        std::max(0.01, (static_cast<double>(orbitalDistanceUnits) - static_cast<double>(orbitalGlobeRenderRadius)) /
+                           static_cast<double>(orbitalGlobeRenderRadius));
+    const double geometricRadiansPerPixel =
+        (2.0 * std::tan(0.5 * static_cast<double>(verticalFieldOfViewRadians)) * altitudeRatio) / safeHeight;
+    return std::clamp(geometricRadiansPerPixel, minimumRadiansPerPixel, maximumRadiansPerPixel);
 }
 
 } // namespace derivean::engine::camera

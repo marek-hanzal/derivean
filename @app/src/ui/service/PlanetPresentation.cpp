@@ -48,8 +48,11 @@ void DiagnosticHud::updateSurfaceStatus(const PlanetFrame& frame) {
 
     std::string materialSummary = "Vacuum";
     if (frame.selection && frame.selection->occupied) {
+        const double displayedSkinTemperatureKelvin = frame.surface.surfaceSkinTemperatureKelvin > 0.0
+                                                          ? frame.surface.surfaceSkinTemperatureKelvin
+                                                          : frame.selection->temperatureKelvin;
         materialSummary =
-            std::format("{:.0f} K · {:.0f}% Fe · {:.0f}% melt", frame.selection->temperatureKelvin,
+            std::format("{:.0f} K · {:.0f}% Fe · {:.0f}% melt", displayedSkinTemperatureKelvin,
                         frame.selection->ironMassFraction * 100.0, frame.selection->liquidMassFraction * 100.0);
     }
     const std::string flashlightSegment =

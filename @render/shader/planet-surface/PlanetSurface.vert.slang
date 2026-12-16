@@ -37,11 +37,18 @@ float3 resolveSurfaceEmissionRadiance(float surfaceTemperatureKelvin) {
     if (uniforms.ambientMoltenSkinParameters.x > 0.0 && uniforms.ambientMoltenSkinParameters.y > 0.0 &&
         uniforms.ambientMoltenSkinParameters.w > uniforms.ambientMoltenSkinParameters.z &&
         effectiveTemperatureKelvin > uniforms.ambientMoltenSkinParameters.z) {
-        const float meltWeight = smoothstep(uniforms.ambientMoltenSkinParameters.z,
-                                            uniforms.ambientMoltenSkinParameters.w, effectiveTemperatureKelvin);
-        const float skinScale = min(1.0, uniforms.ambientMoltenSkinParameters.y / uniforms.ambientMoltenSkinParameters.x);
-        effectiveTemperatureKelvin =
-            lerp(effectiveTemperatureKelvin, effectiveTemperatureKelvin * skinScale, meltWeight);
+        const float meltBandWidthKelvin = uniforms.ambientMoltenSkinParameters.w - uniforms.ambientMoltenSkinParameters.z;
+        const float meltGateStartKelvin = uniforms.ambientMoltenSkinParameters.z + 0.30 * meltBandWidthKelvin;
+        const float meltGateEndKelvin = uniforms.ambientMoltenSkinParameters.z + 0.40 * meltBandWidthKelvin;
+        if (effectiveTemperatureKelvin > meltGateStartKelvin) {
+            const float meltWeight = smoothstep(meltGateStartKelvin, max(meltGateEndKelvin, meltGateStartKelvin + 1.0),
+                                                effectiveTemperatureKelvin);
+            const float skinScale = min(1.0, uniforms.ambientMoltenSkinParameters.y / uniforms.ambientMoltenSkinParameters.x);
+            const float cooledTargetKelvin = effectiveTemperatureKelvin > uniforms.ambientMoltenSkinParameters.x
+                ? (effectiveTemperatureKelvin * skinScale)
+                : min(effectiveTemperatureKelvin, uniforms.ambientMoltenSkinParameters.y);
+            effectiveTemperatureKelvin = lerp(effectiveTemperatureKelvin, cooledTargetKelvin, meltWeight);
+        }
     }
     return effectiveTemperatureKelvin > 0.0 ? computePhysicalBlackbodyLinearColor(effectiveTemperatureKelvin) :
         float3(0.0);

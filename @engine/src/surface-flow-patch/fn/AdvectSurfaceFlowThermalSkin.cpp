@@ -44,8 +44,32 @@ void capturePreStepThermalSkinSnapshot(const LocalSurfaceFlowPatch& patch, PreSt
     }
 }
 
+double computeMeanWetTileSkinTemperatureRatio(std::span<const SurfaceFlowCellState> cells,
+                                              std::span<const double> skinTemperaturesKelvin) noexcept {
+    if (cells.empty() || skinTemperaturesKelvin.size() != cells.size()) {
+        return 0.0;
+    }
+    double bulkSumKelvin = 0.0;
+    double skinSumKelvin = 0.0;
+    for (std::size_t cellIndex = 0U; cellIndex < cells.size(); ++cellIndex) {
+        const auto& cell = cells[cellIndex];
+        if (cell.mobileDepthMeters <= 0.05 || cell.liquidMassFraction <= 0.1) {
+            continue;
+        }
+        bulkSumKelvin += cell.temperatureKelvin;
+        skinSumKelvin += skinTemperaturesKelvin[cellIndex];
+    }
+    if (!(bulkSumKelvin > 0.0) || !(skinSumKelvin > 0.0)) {
+        return 0.0;
+    }
+    return std::clamp(skinSumKelvin / bulkSumKelvin, 0.0, 1.0);
+}
+
 void advectSkinEnergyAnomaliesConservatively(const SurfaceFlowGraph& graph, const SurfaceFlowWorkspace& workspace,
-                                             PreStepThermalSkinSnapshot& snapshot) {
+                                             PreStepThermalSkinSnapshot& snapshot,
+                                             std::span<const SurfaceFlowCellState> cells,
+                                             std::span<const double> perTileAmbientSkinRatios,
+                                             std::size_t cellsPerTile) {
     const std::size_t cellCount = graph.cellAreasSquareMeters.size();
     const std::size_t edgeCount = graph.edges.size();
     snapshot.cellOutflowVolumesCubicMeters.assign(cellCount, 0.0);
@@ -103,10 +127,30 @@ void advectSkinEnergyAnomaliesConservatively(const SurfaceFlowGraph& graph, cons
             snapshot.advectedSkinAnomaliesJoules[cellIndex] -=
                 outflowFraction * snapshot.skinEnergyAnomaliesJoules[cellIndex];
         } else {
-            // Zero normal skin-temperature gradient across open ocean inflow boundaries.
+            // Incoming ocean across open outer boundaries arrives already cooled to the planet's co-evolved
+            // quiescent radiative skin temperature rather than unchilled bulk magma temperature.
             const double inflowFraction = std::min(1.0, boundaryVolume / preVolume);
-            snapshot.advectedSkinAnomaliesJoules[cellIndex] +=
-                inflowFraction * snapshot.skinEnergyAnomaliesJoules[cellIndex];
+            double incomingAnomalyJoules = snapshot.skinEnergyAnomaliesJoules[cellIndex];
+            if (cellsPerTile > 0U && cellIndex < cells.size()) {
+                const std::size_t tileIndex = cellIndex / cellsPerTile;
+                if (tileIndex < perTileAmbientSkinRatios.size() && perTileAmbientSkinRatios[tileIndex] > 0.0 &&
+                    perTileAmbientSkinRatios[tileIndex] < 1.0) {
+                    const auto& cell = cells[cellIndex];
+                    if (cell.mobileDepthMeters > 0.0) {
+                        const double incomingSkinTemperature = std::clamp(
+                            cell.temperatureKelvin * perTileAmbientSkinRatios[tileIndex], 1.0, cell.temperatureKelvin);
+                        const double skinThickness = computeRadiativeSkinThicknessMeters(cell.mobileDepthMeters);
+                        const double skinMass =
+                            cell.densityKilogramsPerCubicMeter * skinThickness * graph.cellAreasSquareMeters[cellIndex];
+                        const double bulkSpecificEnergy =
+                            computeCellSpecificInternalEnergyJoulesPerKilogram(cell, cell.temperatureKelvin);
+                        const double incomingSkinSpecificEnergy =
+                            computeCellSpecificInternalEnergyJoulesPerKilogram(cell, incomingSkinTemperature);
+                        incomingAnomalyJoules = skinMass * (incomingSkinSpecificEnergy - bulkSpecificEnergy);
+                    }
+                }
+            }
+            snapshot.advectedSkinAnomaliesJoules[cellIndex] += inflowFraction * incomingAnomalyJoules;
         }
     }
 }

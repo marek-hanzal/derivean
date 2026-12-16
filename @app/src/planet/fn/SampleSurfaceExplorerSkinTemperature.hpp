@@ -1,0 +1,30 @@
+#pragma once
+
+#include "planet/schema/PlanetSurfaceFrame.hpp"
+#include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
+#include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
+
+#include <cmath>
+#include <cstdint>
+
+namespace derivean::application {
+
+// Refreshes the authoritative ground elevation and outer radiating skin temperature
+// (L_surface plus active local flow) directly beneath the 3D surface explorer.
+inline void refreshSurfaceGroundReadings(PlanetSurfaceFrame& surface, double radiusMeters) noexcept {
+    surface.groundElevationMeters = engine::surfaceExplorer::readSurfaceExplorerGroundElevationMeters(
+        surface.explorer, radiusMeters, surface.relief.get());
+    if (!surface.relief) {
+        surface.surfaceSkinTemperatureKelvin = 0.0;
+        return;
+    }
+    std::uint32_t triangleHint = engine::surfaceExplorer::invalidDelaunayTriangleHint;
+    const auto surfaceSample = engine::surfaceExplorer::sampleSurfaceReliefWithHint(
+        *surface.relief, engine::surfaceExplorer::surfaceGroundDirection(surface.explorer, radiusMeters), triangleHint);
+    surface.surfaceSkinTemperatureKelvin =
+        (std::isfinite(surfaceSample.surfaceTemperatureKelvin) && surfaceSample.surfaceTemperatureKelvin > 0.0f)
+            ? static_cast<double>(surfaceSample.surfaceTemperatureKelvin)
+            : 0.0;
+}
+
+} // namespace derivean::application

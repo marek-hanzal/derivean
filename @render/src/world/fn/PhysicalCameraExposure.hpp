@@ -35,6 +35,10 @@ inline constexpr double maximumContinuousExposureDeltaSeconds = 1.5;
 [[nodiscard]] bool intersectOriginCenteredSphere(const glm::dvec3& rayOrigin, const glm::dvec3& rayDirectionUnit,
                                                  double sphereRadius, double& hitDistanceOut) noexcept;
 
+// Evaluates CIE Rec. 709 linear red-green-blue emission matching PhysicalBlackbodyCommon.slang (Planck 1901;
+// Wyman, Sloan & Shirley 2013 16-bin CIE 1931 quadrature normalized to 1.78 at 1,800 kelvin).
+[[nodiscard]] glm::vec3 computePhysicalBlackbodyLinearColor(double temperatureKelvin) noexcept;
+
 // Evaluates CIE Rec. 709 linear luminance matching PhysicalBlackbodyCommon.slang (Planck 1901;
 // Wyman, Sloan & Shirley 2013 16-bin CIE 1931 quadrature normalized to 1.78 at 1,800 kelvin).
 [[nodiscard]] double computePhysicalBlackbodyLinearLuminance(double temperatureKelvin) noexcept;

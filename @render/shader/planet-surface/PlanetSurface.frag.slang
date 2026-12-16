@@ -1,6 +1,7 @@
 #include "planet-surface/PlanetSurfaceUniforms.slang"
 #include "planet-surface/SurfaceFaceCoordinates.slang"
 #include "planet-surface/SurfaceFlashlight.slang"
+#include "planet-surface/SurfaceLightingClipmap.slang"
 #include "planet-surface/SurfaceMaterialGrain.slang"
 #include "planet-surface/SurfaceVoxelGrid.slang"
 #include "world/CameraDisplayTransform.slang"
@@ -12,14 +13,27 @@ ConstantBuffer<PlanetSurfaceUniforms> uniforms : register(b0, space3);
 ConstantBuffer<PlanetSurfaceUniforms> uniforms;
 #endif
 
-// Strictly matte Lambertian diffuse reflectance (ZERO plastic specular / Fresnel / Phong glare)
-// driven by committed Voronoi material albedo + passive matte micro-grain + strictly authoritative
-// 16-bin Planck blackbody thermal emission + matte handheld flashlight + optional atmospheric shell
-// + 16.5 EV AgX display transform.
+static const float3 directLunarLightTint = float3(0.90, 0.94, 1.00);
+
+// Strictly matte Lambertian diffuse reflectance (zero specular glare) driven by authoritative Voronoi albedo,
+// passive matte micro-grain, multi-ring heightfield horizon shadows (Max 1988), direct physical Moonlight
+// (Russell 1916; Kieffer & Stone 2005), world-space horizon ambient occlusion (Jimenez et al. 2016), unified
+// 1-bounce colored global illumination (sunlit rock + moonlit rock + incandescent lava), Planck blackbody
+// emission, matte handheld flashlight, optional atmospheric shell, and 16.5 exposure-value AgX tone mapping.
 [shader("fragment")]
 float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
     const float3 radialUp = normalize(input.planetCenteredPosition);
     const float3 surfaceNormal = normalize(input.radialNormal);
+    const float planetRadiusMeters = uniforms.eyeMetersAndRadius.w;
+    const float2 chartPositionMeters = input.materialCoordinatesMeters.xz;
+    const float horizontalHalfCellMeters = 0.5 / float(uniforms.surfaceGrid.z);
+    const float horizontalSign = dot(surfaceNormal, radialUp) >= 0.0 ? 1.0 : -1.0;
+    const float surfaceElevationMeters = input.materialCoordinatesMeters.y +
+        (input.materialFaceAxis == 1u ? (horizontalSign * horizontalHalfCellMeters) : 0.0);
+    const float clipmapOuterFadeWeight = computeClipmapOuterFadeWeight(uniforms.surfaceClipmap, chartPositionMeters);
+    const int baseClipmapRingIndex =
+        clipmapOuterFadeWeight > 0.0 ? resolveBaseClipmapRing(uniforms.surfaceClipmap, chartPositionMeters) : 4;
+
     const bool hasSolarDisc = uniforms.localEclipseGeometry.sunCenterAndRadius.w > 0.0;
     const float3 toSun = uniforms.localEclipseGeometry.sunCenterAndRadius.xyz - input.planetCenteredPosition;
     const float3 sunDirection = hasSolarDisc ? normalize(toSun) : uniforms.localSunAndCellsPerSide.xyz;
@@ -38,18 +52,75 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
     const float matteAlbedoGrainScale =
         evaluateSurfaceMatteAlbedoGrain(voxelCoordinates, faceCoordinates, uniforms.surfaceGrid.xy, input.materialFaceAxis);
 
-    // Strictly Lambertian diffuse illumination; upwardFacing contrast keeps 0.125 m voxel risers readable.
-    // Surfaces inside rock overhang cavities receive physical sky/sun roof occlusion while keeping flashlight lighting.
+    // Strictly Lambertian diffuse illumination; upwardFacing contrast keeps 0.125 meter voxel risers readable.
+    // Surfaces inside rock overhang cavities receive physical sky and sun roof occlusion while keeping flashlight lighting.
     const float roofOcclusion = saturate(input.matteAlbedoAndOcclusion.w);
     sunlight *= (1.0 - 0.86 * roofOcclusion);
     const bool daylightEnabled = uniforms.solarIrradianceAndLightingOptions.y > 0.5;
+    if (daylightEnabled && sunlight > 0.0) {
+        sunlight *= evaluateSurfaceHorizonShadow(
+            uniforms.surfaceClipmap,
+            chartPositionMeters,
+            surfaceElevationMeters,
+            radialUp,
+            sunDirection,
+            planetRadiusMeters,
+            uniforms.localObserverAndSolarRadiusRadians.w,
+            clipmapOuterFadeWeight,
+            baseClipmapRingIndex
+        );
+    }
+
+    // Physical direct Moonlight (strictly matte Lambertian, scaled by phase & inverse-square orbital distance).
+    float3 directMoonIrradiance = float3(0.0, 0.0, 0.0);
+    const float lunarIrradianceScale = uniforms.localMoonDirectionAndIrradianceScale.w;
+    if (daylightEnabled && lunarIrradianceScale > 1.0e-5) {
+        const float3 moonDirection = normalize(uniforms.localMoonDirectionAndIrradianceScale.xyz);
+        const float moonHorizon = smoothstep(-0.02, 0.04, dot(radialUp, moonDirection));
+        float moonlight = moonHorizon * saturate(dot(surfaceNormal, moonDirection)) * (1.0 - 0.86 * roofOcclusion);
+        if (moonlight > 0.0 && sunlight < 0.05) {
+            moonlight *= evaluateSurfaceHorizonShadow(
+                uniforms.surfaceClipmap,
+                chartPositionMeters,
+                surfaceElevationMeters,
+                radialUp,
+                moonDirection,
+                planetRadiusMeters,
+                0.0085,
+                clipmapOuterFadeWeight,
+                baseClipmapRingIndex
+            );
+        }
+        directMoonIrradiance = directLunarLightTint * (moonlight * lunarIrradianceScale);
+    }
+
+    float terrainSkyVisibility = 1.0;
+    float3 unifiedBounceIrradiance = float3(0.0, 0.0, 0.0);
+    samplePreintegratedTerrainOcclusionAndBounce(
+        uniforms.surfaceClipmap,
+        chartPositionMeters,
+        radialUp,
+        surfaceNormal,
+        clipmapOuterFadeWeight,
+        baseClipmapRingIndex,
+        terrainSkyVisibility,
+        unifiedBounceIrradiance
+    );
+
     const float upwardFacing = 0.5 + 0.5 * dot(surfaceNormal, radialUp);
     const float verticalFaceContrast = lerp(0.70, 1.0, smoothstep(0.45, 0.95, upwardFacing));
-    const float ambientIrradiance =
-        (0.020 + 0.016 * upwardFacing) * verticalFaceContrast * (1.0 - 0.35 * roofOcclusion);
-    const float reflectedIrradiance = daylightEnabled
-        ? (ambientIrradiance + 1.15 * sunlight * uniforms.solarIrradianceAndLightingOptions.x)
-        : ambientIrradiance;
+    const float effectiveAmbientOcclusion = lerp(0.18, 1.0, terrainSkyVisibility);
+    const float baseAmbientIrradiance =
+        (0.020 + 0.016 * upwardFacing) * verticalFaceContrast * effectiveAmbientOcclusion * (1.0 - 0.35 * roofOcclusion);
+    const float daylightSkyDomeIrradiance = daylightEnabled
+        ? (0.020 * horizonFraction * uniforms.solarIrradianceAndLightingOptions.x * effectiveAmbientOcclusion *
+           (1.0 - 0.50 * roofOcclusion))
+        : 0.0;
+    const float3 directAndSkyIrradiance = daylightEnabled
+        ? (float3(baseAmbientIrradiance + daylightSkyDomeIrradiance +
+                  1.15 * sunlight * uniforms.solarIrradianceAndLightingOptions.x) +
+           directMoonIrradiance)
+        : float3(baseAmbientIrradiance);
     const float3 flashlightIrradiance = evaluateSurfaceFlashlightIrradiance(
         input.surfaceOffsetFromEyeMeters,
         surfaceNormal,
@@ -59,7 +130,8 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
     );
 
     const float3 matteAlbedo = max(input.matteAlbedoAndOcclusion.xyz, float3(0.0)) * matteAlbedoGrainScale;
-    const float3 reflectedRadiance = matteAlbedo * (float3(reflectedIrradiance) + flashlightIrradiance);
+    const float3 reflectedRadiance =
+        matteAlbedo * (directAndSkyIrradiance + unifiedBounceIrradiance + flashlightIrradiance);
     // Authoritative Planck blackbody emission directly from committed physical temperature (zero fabricated jitter);
     // grazing vertical riser contrast reflects silicate dielectric directional Fresnel emissivity drop.
     const float thermalStepRelief = lerp(0.68, 1.0, smoothstep(0.45, 0.95, upwardFacing));
@@ -69,7 +141,6 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
     // Physical atmospheric aerial perspective (strictly 0.0 on airless Year-0 world).
     const float atmospherePressureScale = uniforms.solarIrradianceAndLightingOptions.z;
     if (atmospherePressureScale > 0.0 && daylightEnabled) {
-        const float planetRadiusMeters = uniforms.eyeMetersAndRadius.w;
         const float3 surfacePointMeters = input.planetCenteredPosition * planetRadiusMeters;
         const float3 viewOffsetMeters = surfacePointMeters - uniforms.localObserverAndSolarRadiusRadians.xyz;
         const float viewDistanceMeters = length(viewOffsetMeters);

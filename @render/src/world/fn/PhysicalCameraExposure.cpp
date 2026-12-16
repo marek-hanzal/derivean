@@ -128,9 +128,9 @@ bool intersectOriginCenteredSphere(const glm::dvec3& rayOrigin, const glm::dvec3
     return true;
 }
 
-double computePhysicalBlackbodyLinearLuminance(double temperatureKelvin) noexcept {
+glm::vec3 computePhysicalBlackbodyLinearColor(double temperatureKelvin) noexcept {
     if (!std::isfinite(temperatureKelvin) || temperatureKelvin <= blackbodyVisibilityStartKelvin) {
-        return 0.0;
+        return glm::vec3{0.0f, 0.0f, 0.0f};
     }
     const double normalizedVisibility = std::clamp((temperatureKelvin - blackbodyVisibilityStartKelvin) /
                                                        (blackbodyVisibilityFullKelvin - blackbodyVisibilityStartKelvin),
@@ -154,10 +154,17 @@ double computePhysicalBlackbodyLinearLuminance(double temperatureKelvin) noexcep
     const double linearRed = std::max(3.2406 * tristimulusX - 1.5372 * tristimulusY - 0.4986 * tristimulusZ, 0.0);
     const double linearGreen = std::max(-0.9689 * tristimulusX + 1.8758 * tristimulusY + 0.0415 * tristimulusZ, 0.0);
     const double linearBlue = std::max(0.0557 * tristimulusX - 0.2040 * tristimulusY + 1.0570 * tristimulusZ, 0.0);
-    const double linearLuminance = 0.2126 * linearRed + 0.7152 * linearGreen + 0.0722 * linearBlue;
     const double exposureFactor =
         (blackbodyExposureLuminanceAtReference / blackbodyReferenceLinearLuminanceAt1800Kelvin) * visibilityTaper;
-    return linearLuminance * exposureFactor;
+    return glm::vec3{
+        static_cast<float>(linearRed * exposureFactor),
+        static_cast<float>(linearGreen * exposureFactor),
+        static_cast<float>(linearBlue * exposureFactor),
+    };
+}
+
+double computePhysicalBlackbodyLinearLuminance(double temperatureKelvin) noexcept {
+    return computeRec709LinearLuminance(computePhysicalBlackbodyLinearColor(temperatureKelvin));
 }
 
 float computePhysicalAutoExposureScale(double meteredLinearLuminance) noexcept {

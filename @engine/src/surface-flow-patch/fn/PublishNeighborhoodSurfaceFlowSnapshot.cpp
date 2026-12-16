@@ -89,10 +89,11 @@ std::shared_ptr<const surfaceExplorer::LocalSurfaceFlowSnapshot> publishPersiste
     populateActiveSurfaceFlowSnapshotTelemetry(activePatch, *snapshot);
     double minimumElevation = std::numeric_limits<double>::max();
     double maximumElevation = std::numeric_limits<double>::lowest();
-    const double innerRingSquared = std::pow(std::max(0.0, halfExtent - snapshot->edgeBlendMarginMeters), 2.0);
+    const double innerRingRadius = std::max(0.0, halfExtent - snapshot->edgeBlendMarginMeters);
+    const double innerRingSquared = innerRingRadius * innerRingRadius;
     const double outerRingSquared = halfExtent * halfExtent;
-    double outerRingMinimumSkinKelvin = std::numeric_limits<double>::max();
-    double outerRingMaximumSkinKelvin = 0.0;
+    double outerRingSkinSumKelvin = 0.0;
+    std::size_t outerRingWetCount = 0U;
     std::vector<std::uint32_t> deferredBaseOverlayCells;
 
     for (std::uint32_t row = 0U; row < snapshotSide; ++row) {
@@ -125,9 +126,8 @@ std::shared_ptr<const surfaceExplorer::LocalSurfaceFlowSnapshot> publishPersiste
                 const double radiusSquared = localEast * localEast + localSouth * localSouth;
                 if (radiusSquared >= innerRingSquared && radiusSquared <= outerRingSquared &&
                     sampled.mobileDepthMeters > 0.05f && sampled.liquidMassFraction > 0.1f) {
-                    const double skin = static_cast<double>(sampled.temperatureKelvin);
-                    outerRingMinimumSkinKelvin = std::min(outerRingMinimumSkinKelvin, skin);
-                    outerRingMaximumSkinKelvin = std::max(outerRingMaximumSkinKelvin, skin);
+                    outerRingSkinSumKelvin += static_cast<double>(sampled.temperatureKelvin);
+                    ++outerRingWetCount;
                 }
             } else if (hasBaseOverlay) {
                 deferredBaseOverlayCells.push_back(static_cast<std::uint32_t>(index));
@@ -140,9 +140,11 @@ std::shared_ptr<const surfaceExplorer::LocalSurfaceFlowSnapshot> publishPersiste
         }
     }
 
-    if (outerRingMaximumSkinKelvin >= outerRingMinimumSkinKelvin && snapshot->ambientSkinReferenceBulkKelvin > 0.0) {
+    // Use the area-weighted wet perimeter mean rather than the midpoint of extremes so localized wave-crest
+    // spikes cannot elevate the distant cooled ocean horizon while keeping the perimeter transition smooth.
+    if (outerRingWetCount > 0U && snapshot->ambientSkinReferenceBulkKelvin > 0.0) {
         snapshot->ambientSkinTemperatureKelvin =
-            std::clamp(0.5 * (outerRingMinimumSkinKelvin + outerRingMaximumSkinKelvin), 1.0,
+            std::clamp(outerRingSkinSumKelvin / static_cast<double>(outerRingWetCount), 1.0,
                        snapshot->ambientSkinReferenceBulkKelvin);
     }
     if (hasBaseOverlay && !deferredBaseOverlayCells.empty()) {

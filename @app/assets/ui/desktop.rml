@@ -248,7 +248,7 @@
             <div class="split"><div>Toggle landmark names on map</div><span>A</span></div>
             <div class="split"><div>In-game map ↔ 3D play</div><span>Tab</span></div>
             <div class="split"><div>Toggle Voronoi grid</div><span>G</span></div>
-            <div class="split"><div>Toggle daylight</div><span>D</span></div>
+            <div class="split"><div>Toggle Sun / Flat daylight</div><span>D</span></div>
             <div class="split"><div>Reset upright framing</div><span>R</span></div>
             <div class="split"><div>Inspector</div><span>I</span></div>
         </div>

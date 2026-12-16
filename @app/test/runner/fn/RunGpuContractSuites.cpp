@@ -26,6 +26,7 @@ constexpr GpuContractSuite suites[]{
     {"desktop", "desktop", runDeviceContract<verifyDesktop>},
     {"orbital-globe", "orbitalGlobe", runDeviceContract<verifyOrbitalGlobe>},
     {"planet-surface", "planetSurface", runDeviceContract<verifyPlanetSurface>},
+    {"surface-lighting", "surfaceLighting", runDeviceContract<verifySurfaceLighting>},
     {"surface-flow-stress", "surfaceFlowStress", runDeviceContract<verifySurfaceFlowStress>},
     {"flight-2000ms", "flight2000MetersPerSecond", runDeviceContract<verifyHighSpeedFlight2000MetersPerSecond>},
     {"unified-terrain", "unifiedTerrain", runDeviceContract<verifyUnifiedSixRockTerrainGpu>},

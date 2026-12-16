@@ -2,6 +2,13 @@
 
 #include "space-sky/SpaceSkyLayout.slang"
 
+struct SurfaceClipmapUniforms {
+    // Per ring: (minimumValidEastMeters, minimumValidSouthMeters, maximumValidEastMeters, maximumValidSouthMeters).
+    float4 ringValidBoundsMeters[4];
+    // Per ring: (inverseRingExtentPerMeter, texelSpacingMeters, baseElevationMeters, ringActiveFlag).
+    float4 ringMetrics[4];
+};
+
 struct PlanetSurfaceUniforms {
     float4x4 viewProjection;
     float4 eyeMetersAndRadius;
@@ -22,6 +29,9 @@ struct PlanetSurfaceUniforms {
     float cameraExposureScale;
     // x: reference bulk temperature (K), y: quiescent ambient skin temperature (K), z: solidus (K), w: liquidus (K).
     float4 ambientMoltenSkinParameters;
+    // xyz: local Moon unit direction (east, up, south), w: physical dark-adapted lunar irradiance scale.
+    float4 localMoonDirectionAndIrradianceScale;
+    SurfaceClipmapUniforms surfaceClipmap;
 };
 
 struct PlanetSurfaceVertexOutput {

@@ -5,6 +5,7 @@
 #include "voronoi-sphere/schema/VoronoiSphereGrid.hpp"
 
 #include <cstdint>
+#include <glm/vec2.hpp>
 #include <glm/vec4.hpp>
 #include <memory>
 #include <vector>
@@ -23,6 +24,11 @@ struct PlanetSurfaceMap {
     std::vector<glm::vec4> naturalAlbedoAndTemperature;
     // Authoritative topographic relief per column: xyz = tangent elevation gradient, w = surfaceElevationMeters.
     std::vector<glm::vec4> surfaceReliefGradientsAndElevations;
+    // Equal-solid-angle (longitude x sin(latitude)) coarse area-averaged (albedoLuminance, emissionLuminance) grid
+    // for alias-free orbital globe and flat-map exposure metering.
+    std::uint32_t coarseExposureLongitudeBins = 0U;
+    std::uint32_t coarseExposureSineLatitudeBins = 0U;
+    std::vector<glm::vec2> coarseExposureLuminanceGrid;
 
     PlanetSurfaceMapLayer temperatureLayer;
     PlanetSurfaceMapLayer ironFractionLayer;

@@ -1,5 +1,6 @@
 #include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
 
+#include "planet-surface-map/fn/BuildCoarseOrbitalExposureGrid.hpp"
 #include "planet-surface-map/fn/ComputeGlobeReliefGradients.hpp"
 #include "surface-relief/fn/BuildAuthoritativeCrustalReliefData.hpp"
 #include "surface-relief/fn/ReadSurfaceColumnProperties.hpp"
@@ -167,6 +168,10 @@ std::shared_ptr<const PlanetSurfaceMap> buildPlanetSurfaceMap(const engine::plan
 
     surfaceMap->surfaceReliefGradientsAndElevations =
         computeGlobeReliefGradients(surfaceGrid, surfaceMap->meanSurfaceRadiusMeters, extracted.cellElevationsMeters);
+    surfaceMap->coarseExposureLongitudeBins = orbitalExposureGridLongitudeBins;
+    surfaceMap->coarseExposureSineLatitudeBins = orbitalExposureGridSineLatitudeBins;
+    surfaceMap->coarseExposureLuminanceGrid =
+        buildCoarseOrbitalExposureGrid(surfaceGrid, surfaceMap->naturalAlbedoAndTemperature);
 
     surfaceMap->meanSurfaceTemperatureKelvin = solidAngleSum > 0.0 ? (weightedTemperatureSum / solidAngleSum) : 1350.0;
     surfaceMap->temperatureLayer = buildDiagnosticLayer("Temperature", "K", temperatures, thermalPalette);

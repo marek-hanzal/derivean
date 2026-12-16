@@ -199,35 +199,36 @@ void drawSurfaceGeometryGpuBuffer(SDL_GPURenderPass* renderPass, SDL_GPUCommandB
         SDL_PushGPUVertexUniformData(commands, 0U, &uniforms, sizeof(uniforms));
         SDL_PushGPUFragmentUniformData(commands, 0U, &uniforms, sizeof(uniforms));
     };
-    if (counts.uniformChunkCount != 0U) {
-        uniforms.surfaceGrid.w = 0U;
-        pushUniforms();
-        SDL_DrawGPUIndexedPrimitives(renderPass, surfaceIndicesCount, counts.uniformChunkCount, 0U, 0, 0U);
-    }
-    if (counts.transitionChunkCount != 0U) {
-        uniforms.surfaceGrid.w = 4U;
-        pushUniforms();
-        SDL_DrawGPUPrimitives(renderPass, transitionVertexCount, counts.transitionChunkCount, 0U, 0U);
-    }
+    // Draw near high-detail geometry before distant terrain so hardware early-Z rejects hidden horizon overdraw.
     if (counts.mixedChunkCount != 0U) {
         uniforms.surfaceGrid.w = 3U;
         pushUniforms();
         SDL_DrawGPUPrimitives(renderPass, transitionVertexCount, counts.mixedChunkCount, 0U, 0U);
     }
-    if (counts.heightfieldChunkCount != 0U) {
-        uniforms.surfaceGrid.w = 5U;
+    if (counts.wallCount != 0U) {
+        uniforms.surfaceGrid.w = 2U;
         pushUniforms();
-        SDL_DrawGPUPrimitives(renderPass, transitionVertexCount, counts.heightfieldChunkCount, 0U, 0U);
+        SDL_DrawGPUPrimitives(renderPass, 6U, counts.wallCount, 0U, 0U);
     }
     if (counts.gapCount != 0U) {
         uniforms.surfaceGrid.w = 1U;
         pushUniforms();
         SDL_DrawGPUPrimitives(renderPass, 24U, counts.gapCount, 0U, 0U);
     }
-    if (counts.wallCount != 0U) {
-        uniforms.surfaceGrid.w = 2U;
+    if (counts.transitionChunkCount != 0U) {
+        uniforms.surfaceGrid.w = 4U;
         pushUniforms();
-        SDL_DrawGPUPrimitives(renderPass, 6U, counts.wallCount, 0U, 0U);
+        SDL_DrawGPUPrimitives(renderPass, transitionVertexCount, counts.transitionChunkCount, 0U, 0U);
+    }
+    if (counts.uniformChunkCount != 0U) {
+        uniforms.surfaceGrid.w = 0U;
+        pushUniforms();
+        SDL_DrawGPUIndexedPrimitives(renderPass, surfaceIndicesCount, counts.uniformChunkCount, 0U, 0, 0U);
+    }
+    if (counts.heightfieldChunkCount != 0U) {
+        uniforms.surfaceGrid.w = 5U;
+        pushUniforms();
+        SDL_DrawGPUPrimitives(renderPass, transitionVertexCount, counts.heightfieldChunkCount, 0U, 0U);
     }
 }
 

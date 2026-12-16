@@ -15,28 +15,87 @@
 namespace derivean::render::world {
 namespace {
 
+constexpr double flatInspectionDaylightMeanIrradiance = 0.90;
+
+[[nodiscard]] bool sampleCoarseOrbitalExposureLuminance(const PlanetSurfaceMap& regionalMap,
+                                                        const glm::dvec3& sphereDirection, double& albedoLuminanceOut,
+                                                        double& emissionLuminanceOut) noexcept {
+    const std::uint32_t longitudeBins = regionalMap.coarseExposureLongitudeBins;
+    const std::uint32_t latitudeBins = regionalMap.coarseExposureSineLatitudeBins;
+    const std::size_t expectedSize = static_cast<std::size_t>(longitudeBins) * latitudeBins;
+    if (longitudeBins < 2U || latitudeBins < 2U || regionalMap.coarseExposureLuminanceGrid.size() != expectedSize) {
+        return false;
+    }
+
+    const double longitudeRadians = std::atan2(-sphereDirection.z, sphereDirection.x);
+    const double wrappedLongitude =
+        longitudeRadians < 0.0 ? (longitudeRadians + 2.0 * std::numbers::pi) : longitudeRadians;
+    const double continuousLongitude =
+        (wrappedLongitude / (2.0 * std::numbers::pi)) * static_cast<double>(longitudeBins) - 0.5;
+    const double flooredLongitude = std::floor(continuousLongitude);
+    const double weightEast = continuousLongitude - flooredLongitude;
+    const auto wrappedBin = [longitudeBins](std::int64_t index) noexcept {
+        const std::int64_t modulo = index % static_cast<std::int64_t>(longitudeBins);
+        return static_cast<std::size_t>(modulo < 0 ? (modulo + static_cast<std::int64_t>(longitudeBins)) : modulo);
+    };
+    const std::size_t firstLongitude = wrappedBin(static_cast<std::int64_t>(flooredLongitude));
+    const std::size_t secondLongitude = wrappedBin(static_cast<std::int64_t>(flooredLongitude) + 1);
+
+    const double sineLatitudeUnit = std::clamp(0.5 * (sphereDirection.y + 1.0), 0.0, 1.0);
+    const double continuousLatitude = std::clamp(sineLatitudeUnit * static_cast<double>(latitudeBins) - 0.5, 0.0,
+                                                 static_cast<double>(latitudeBins - 1U));
+    const auto firstLatitude = static_cast<std::size_t>(std::floor(continuousLatitude));
+    const std::size_t secondLatitude = std::min<std::size_t>(firstLatitude + 1U, latitudeBins - 1U);
+    const double weightNorth = continuousLatitude - static_cast<double>(firstLatitude);
+
+    const auto readBin = [&](std::size_t latitudeIndex, std::size_t longitudeIndex) noexcept {
+        return regionalMap.coarseExposureLuminanceGrid[latitudeIndex * longitudeBins + longitudeIndex];
+    };
+    const glm::vec2 southWest = readBin(firstLatitude, firstLongitude);
+    const glm::vec2 southEast = readBin(firstLatitude, secondLongitude);
+    const glm::vec2 northWest = readBin(secondLatitude, firstLongitude);
+    const glm::vec2 northEast = readBin(secondLatitude, secondLongitude);
+
+    const double weightSouthWest = (1.0 - weightEast) * (1.0 - weightNorth);
+    const double weightSouthEast = weightEast * (1.0 - weightNorth);
+    const double weightNorthWest = (1.0 - weightEast) * weightNorth;
+    const double weightNorthEast = weightEast * weightNorth;
+    albedoLuminanceOut = weightSouthWest * southWest.x + weightSouthEast * southEast.x + weightNorthWest * northWest.x +
+                         weightNorthEast * northEast.x;
+    emissionLuminanceOut = weightSouthWest * southWest.y + weightSouthEast * southEast.y +
+                           weightNorthWest * northWest.y + weightNorthEast * northEast.y;
+    return true;
+}
+
 [[nodiscard]] double evaluateGlobeDirectionSampleLuminance(
     const PlanetSurfaceMap& regionalMap, const glm::dvec3& sphereDirection, const glm::dvec3& sunDirectionUnit,
     double solarIrradianceScale, bool daylightEnabled, double emissivity, std::uint32_t& triangleHintInOut) noexcept {
-    const core::Vector3Double queryDirection{sphereDirection.x, sphereDirection.y, sphereDirection.z};
-    const auto location = derivean::world::voronoiSphere::locateDelaunayBarycentricWithHint(
-        *regionalMap.grid, queryDirection, triangleHintInOut);
-    glm::vec3 matteAlbedo{0.0f};
-    double temperatureKelvin = 0.0;
-    for (std::size_t vertexSlot = 0U; vertexSlot < 3U; ++vertexSlot) {
-        const std::uint32_t cellIndex = location.vertexCellIndices[vertexSlot];
-        const double weight = location.barycentricWeights[vertexSlot];
-        if (cellIndex < regionalMap.naturalAlbedoAndTemperature.size()) {
-            const glm::vec4 record = regionalMap.naturalAlbedoAndTemperature[cellIndex];
-            matteAlbedo += static_cast<float>(weight) * glm::vec3{record.x, record.y, record.z};
-            temperatureKelvin += weight * static_cast<double>(record.w);
+    double albedoLuminance = 0.0;
+    double rawEmissionLuminance = 0.0;
+    if (!sampleCoarseOrbitalExposureLuminance(regionalMap, sphereDirection, albedoLuminance, rawEmissionLuminance)) {
+        const core::Vector3Double queryDirection{sphereDirection.x, sphereDirection.y, sphereDirection.z};
+        const auto location = derivean::world::voronoiSphere::locateDelaunayBarycentricWithHint(
+            *regionalMap.grid, queryDirection, triangleHintInOut);
+        glm::vec3 matteAlbedo{0.0f};
+        double temperatureKelvin = 0.0;
+        for (std::size_t vertexSlot = 0U; vertexSlot < 3U; ++vertexSlot) {
+            const std::uint32_t cellIndex = location.vertexCellIndices[vertexSlot];
+            const double weight = location.barycentricWeights[vertexSlot];
+            if (cellIndex < regionalMap.naturalAlbedoAndTemperature.size()) {
+                const glm::vec4 record = regionalMap.naturalAlbedoAndTemperature[cellIndex];
+                matteAlbedo += static_cast<float>(weight) * glm::vec3{record.x, record.y, record.z};
+                temperatureKelvin += weight * static_cast<double>(record.w);
+            }
         }
+        albedoLuminance = computeRec709LinearLuminance(matteAlbedo);
+        rawEmissionLuminance = computePhysicalBlackbodyLinearLuminance(temperatureKelvin);
     }
+
     const double sunCosine = std::max(0.0, glm::dot(sphereDirection, sunDirectionUnit));
-    const double reflectedIrradiance = daylightEnabled ? (0.018 + 1.15 * sunCosine * solarIrradianceScale) : 0.018;
-    const double reflectedLuminance = computeRec709LinearLuminance(matteAlbedo) * reflectedIrradiance;
-    const double emissionLuminance =
-        computePhysicalBlackbodyLinearLuminance(temperatureKelvin) * std::max(emissivity, 0.0);
+    const double reflectedIrradiance =
+        daylightEnabled ? (0.018 + 1.15 * sunCosine * solarIrradianceScale) : flatInspectionDaylightMeanIrradiance;
+    const double reflectedLuminance = albedoLuminance * reflectedIrradiance;
+    const double emissionLuminance = rawEmissionLuminance * std::max(emissivity, 0.0);
     return reflectedLuminance + emissionLuminance;
 }
 

@@ -24,6 +24,7 @@ struct PlanetSurfaceFrame {
     render::world::SurfaceFlashlightMode flashlightMode = render::world::SurfaceFlashlightMode::Off;
     double cruiseMetersPerSecond = engine::surfaceExplorer::flightMetersPerSecond;
     double groundElevationMeters = 0.0;
+    double surfaceSkinTemperatureKelvin = 0.0;
     double localGravityMetersPerSecondSquared = 9.81;
     std::uint64_t surfaceRevision = 0U;
     engine::surfaceExplorer::SurfaceExplorer explorer{};

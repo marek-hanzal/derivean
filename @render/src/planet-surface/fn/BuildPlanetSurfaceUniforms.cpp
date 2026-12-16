@@ -1,6 +1,7 @@
 #include "planet-surface/fn/BuildPlanetSurfaceUniforms.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
+#include "planet-surface/fn/EvaluateLunarIllumination.hpp"
 #include "planet-surface/fn/SurfaceFlashlightSettings.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
@@ -65,6 +66,7 @@ PlanetSurfaceUniforms buildPlanetSurfaceUniforms(const engine::surfaceExplorer::
         0.0f,
     };
     surface.cameraExposureScale = cameraExposureScale;
+    surface.localMoonDirectionAndIrradianceScale = evaluateLocalLunarDirectionAndIrradiance(skyLayout, explorer);
     return surface;
 }
 
