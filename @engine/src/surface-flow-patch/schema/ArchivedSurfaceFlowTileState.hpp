@@ -1,0 +1,32 @@
+#pragma once
+
+#include "surface-flow-patch/schema/WorldSurfaceFlowTileKey.hpp"
+#include "surface-flow/schema/SurfaceFlowLedger.hpp"
+#include "time/schema/SimulationClock.hpp"
+
+#include <cstdint>
+#include <vector>
+
+namespace derivean::engine::surfaceFlowPatch {
+
+// Compact lossless cold-storage archive of an evolved canonical world surface-flow tile evicted from the
+// hot solver cache. Preserves every bit of dynamic fluid, crust, thermal, flux, clock, and ledger state.
+struct ArchivedSurfaceFlowTileState {
+    WorldSurfaceFlowTileKey tileKey{};
+    std::uint32_t gridSideCells = 0U;
+    double localElapsedSeconds = 0.0;
+    simulation::time::SimulationClock lastSimulationClock{};
+    bool enableAstronomicalForcing = true;
+    simulation::surfaceFlow::SurfaceFlowLedger cumulativeLedger{};
+
+    std::vector<double> cellBedElevationsMeters;
+    std::vector<double> cellMobileDepthsMeters;
+    std::vector<double> cellAccretedBedThicknessesMeters;
+    std::vector<double> cellTemperaturesKelvin;
+    std::vector<double> cellDensitiesKilogramsPerCubicMeter;
+    std::vector<double> cellLiquidMassFractions;
+    std::vector<float> cellIronFractions;
+    std::vector<double> edgeUnitDischargesSquareMetersPerSecond;
+};
+
+} // namespace derivean::engine::surfaceFlowPatch

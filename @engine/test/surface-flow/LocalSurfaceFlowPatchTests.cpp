@@ -6,15 +6,18 @@
 #include "planet-run/schema/Snapshot.hpp"
 #include "surface-flow-patch/fn/BuildLocalSurfaceFlowPatch.hpp"
 #include "surface-flow-patch/fn/PersistentSurfaceFlowStore.hpp"
+#include "surface-flow-patch/fn/SamplePersistentSurfaceFlow.hpp"
 #include "surface-flow-patch/fn/StepLocalSurfaceFlowPatch.hpp"
 #include "surface-flow-patch/fn/WorldSurfaceFlowTileFrame.hpp"
 #include "surface-relief/fn/PrepareSurfaceRelief.hpp"
+#include "surface-relief/fn/SampleLocalSurfaceFlow.hpp"
 #include "tectonic-relief/fn/BuildTectonicReliefDescriptors.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
 #include "thermodynamics/fn/Mixture.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 #include "voronoi-sphere/fn/BuildVoronoiSphereGrid.hpp"
+#include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
 #include <array>
@@ -65,10 +68,13 @@ std::unique_ptr<TestPlanetFixture> buildPlanetFixture(std::uint64_t seed, std::u
 }
 
 double computeTotalMobileVolume(const LocalSurfaceFlowPatch& patch) noexcept {
-    const double cellArea = patch.cellSpacingMeters * patch.cellSpacingMeters;
+    const double defaultArea = patch.cellSpacingMeters * patch.cellSpacingMeters;
+    const bool hasGraphAreas =
+        patch.sharedGraph && patch.sharedGraph->cellAreasSquareMeters.size() == patch.state.cells.size();
     double sum = 0.0;
-    for (const auto& cell : patch.state.cells) {
-        sum += cell.mobileDepthMeters * cellArea;
+    for (std::size_t index = 0U; index < patch.state.cells.size(); ++index) {
+        const double cellArea = hasGraphAreas ? patch.sharedGraph->cellAreasSquareMeters[index] : defaultArea;
+        sum += patch.state.cells[index].mobileDepthMeters * cellArea;
     }
     return sum;
 }
@@ -76,6 +82,7 @@ double computeTotalMobileVolume(const LocalSurfaceFlowPatch& patch) noexcept {
 struct PatchComparison {
     double surfaceRootMeanSquareMeters = 0.0;
     double maximumSurfaceDifferenceMeters = 0.0;
+    double maximumTemperatureDifferenceKelvin = 0.0;
     double mobileVolumeDifferenceCubicMeters = 0.0;
     bool bitwiseIdentical = true;
 };
@@ -88,6 +95,7 @@ PatchComparison comparePatches(const LocalSurfaceFlowPatch& first, const LocalSu
         metrics.bitwiseIdentical = false;
         metrics.surfaceRootMeanSquareMeters = 1.0e9;
         metrics.maximumSurfaceDifferenceMeters = 1.0e9;
+        metrics.maximumTemperatureDifferenceKelvin = 1.0e9;
         return metrics;
     }
     double squaredSum = 0.0;
@@ -97,8 +105,11 @@ PatchComparison comparePatches(const LocalSurfaceFlowPatch& first, const LocalSu
         const double firstSurfaceElevation = firstCell.bedElevationMeters + firstCell.mobileDepthMeters;
         const double secondSurfaceElevation = secondCell.bedElevationMeters + secondCell.mobileDepthMeters;
         const double difference = std::abs(firstSurfaceElevation - secondSurfaceElevation);
+        const double temperatureDifference = std::abs(firstCell.temperatureKelvin - secondCell.temperatureKelvin);
         squaredSum += difference * difference;
         metrics.maximumSurfaceDifferenceMeters = std::max(metrics.maximumSurfaceDifferenceMeters, difference);
+        metrics.maximumTemperatureDifferenceKelvin =
+            std::max(metrics.maximumTemperatureDifferenceKelvin, temperatureDifference);
         if (std::bit_cast<std::uint64_t>(firstCell.bedElevationMeters) !=
                 std::bit_cast<std::uint64_t>(secondCell.bedElevationMeters) ||
             std::bit_cast<std::uint64_t>(firstCell.mobileDepthMeters) !=
@@ -121,6 +132,20 @@ PatchComparison comparePatches(const LocalSurfaceFlowPatch& first, const LocalSu
         first.state.cells.empty() ? 0.0 : std::sqrt(squaredSum / static_cast<double>(first.state.cells.size()));
     metrics.mobileVolumeDifferenceCubicMeters = computeTotalMobileVolume(second) - computeTotalMobileVolume(first);
     return metrics;
+}
+
+bool stepStoreFixedSubsteps(PersistentSurfaceFlowStore& store, simulation::time::SimulationClock& clockInOut,
+                            int stepCount, double substepSeconds, core::WorkQueue* workQueue = nullptr) {
+    for (int step = 0; step < stepCount; ++step) {
+        auto ledger = stepActivePersistentSurfaceFlowTile(store, clockInOut, substepSeconds, workQueue);
+        if (!ledger) {
+            std::fprintf(stderr, "[local-flow-test] stepActivePersistentSurfaceFlowTile failed at step %d: %s\n", step,
+                         ledger.error().c_str());
+            return false;
+        }
+        clockInOut = simulation::time::advanceSimulationClock(clockInOut, substepSeconds);
+    }
+    return true;
 }
 
 bool checkZeroForcingQuiescentPatch() {
@@ -616,11 +641,376 @@ bool checkCameraIndependentPersistentWorldTiles() {
         boundedStore, snapshot.runIdentity, snapshot.sample->matter->fields->revision);
     const bool newRevisionReset = synchronizePersistentSurfaceFlowStoreSession(
         boundedStore, snapshot.runIdentity, snapshot.sample->matter->fields->revision + 1U);
-    if (unchangedSession || !newRevisionReset || !boundedStore.tiles.empty()) {
+    if (unchangedSession || !newRevisionReset || !boundedStore.tiles.empty() || !boundedStore.archivedTiles.empty()) {
         std::fprintf(stderr, "[local-flow-test] Store session synchronization failed on revision change.\n");
         return false;
     }
     return true;
+}
+
+struct OverlayProbeReading {
+    bool valid = false;
+    double elevationMeters = 0.0;
+    float temperatureKelvin = 0.0f;
+};
+
+OverlayProbeReading sampleOverlayAtDirection(const surfaceExplorer::LocalSurfaceFlowSnapshot& snapshot,
+                                             glm::dvec3 direction) noexcept {
+    OverlayProbeReading reading{};
+    glm::vec3 albedo{0.0f};
+    reading.valid = surfaceExplorer::sampleLocalSurfaceFlowOverlay(
+        snapshot, direction, 0.0, 0.0f, glm::vec3{0.0f}, reading.elevationMeters, reading.temperatureKelvin, albedo);
+    return reading;
+}
+
+bool checkAuditSingleOwnerSeamAndNoTimeSkip(const planetRun::Snapshot& snapshot, core::WorkQueue& workQueue) {
+    const double radiusMeters = snapshot.reference.meanSurfaceRadiusMeters;
+    const auto baseClock = snapshot.sample->time.elapsedSeconds.toSimulationClock();
+    const glm::dvec3 siteA{1.0, 0.0, 0.0};
+    glm::dvec3 eastAxis{};
+    glm::dvec3 southAxis{};
+    buildCanonicalLocalTangentFrame(siteA, eastAxis, southAxis);
+    const auto offsetEast = [&](double meters) {
+        return glm::normalize(siteA + eastAxis * (meters / radiusMeters));
+    };
+
+    // 1. Exact audit sequence: evolve A=(1,0,0) for 10 s, pause (deltaTime = 0), sample x = 48 m, visit B(96 m) and
+    // B2(128 m), return to x = 48 m, verify exact 0.000000 m / 0.000000 K / 0.000000 m^2/s equality & full catch-up.
+    PersistentSurfaceFlowStore store{};
+    auto tileA = selectOrAcquirePersistentSurfaceFlowTile(store, snapshot, siteA, 0.0, false, &workQueue);
+    if (!tileA || !(*tileA)->hasActiveMobileFlow) {
+        return false;
+    }
+    auto clock = baseClock;
+    if (!stepStoreFixedSubsteps(store, clock, 200, 0.05, &workQueue)) {
+        return false;
+    }
+
+    const glm::dvec3 probeAtFortyEightMeters = offsetEast(48.0);
+    auto selectedFromA = selectOrAcquirePersistentSurfaceFlowTile(store, snapshot, probeAtFortyEightMeters,
+                                                                  store.sessionElapsedSeconds, false, &workQueue);
+    if (!selectedFromA || !(*selectedFromA)->snapshot) {
+        return false;
+    }
+    const OverlayProbeReading overlayFromA =
+        sampleOverlayAtDirection(*(*selectedFromA)->snapshot, probeAtFortyEightMeters);
+    const PersistentSurfaceFlowPointSample pointFromA =
+        samplePersistentSurfaceFlowAtDirection(store, probeAtFortyEightMeters, radiusMeters);
+
+    auto tileAtNinetySixMeters = selectOrAcquirePersistentSurfaceFlowTile(
+        store, snapshot, offsetEast(96.0), store.sessionElapsedSeconds, false, &workQueue);
+    if (!tileAtNinetySixMeters || !(*tileAtNinetySixMeters)->hasActiveMobileFlow ||
+        (*tileAtNinetySixMeters)->tileKey == (*selectedFromA)->tileKey ||
+        (*tileAtNinetySixMeters)->cumulativeLedger.substepCount != 200U ||
+        !((*tileAtNinetySixMeters)->cumulativeLedger.radiatedEnergyJoules > 0.0)) {
+        std::fprintf(stderr,
+                     "[local-flow-test] Audit P1 #1: B(96m) skipped catch-up or failed to select distinct tile.\n");
+        return false;
+    }
+    const auto snapshotB = (*tileAtNinetySixMeters)->snapshot;
+    auto tileAtStride =
+        selectOrAcquirePersistentSurfaceFlowTile(store, snapshot, offsetEast(defaultLocalFlowWorldTileStrideMeters),
+                                                 store.sessionElapsedSeconds, false, &workQueue);
+    if (!tileAtStride || (*tileAtStride)->tileKey != (*tileAtNinetySixMeters)->tileKey ||
+        (*tileAtStride)->cumulativeLedger.substepCount != 200U) {
+        return false;
+    }
+
+    auto selectedFromB = selectOrAcquirePersistentSurfaceFlowTile(store, snapshot, probeAtFortyEightMeters,
+                                                                  store.sessionElapsedSeconds, false, &workQueue);
+    if (!selectedFromB || !(*selectedFromB)->snapshot) {
+        return false;
+    }
+    const auto snapshotA = (*selectedFromB)->snapshot;
+    const OverlayProbeReading overlayFromB =
+        sampleOverlayAtDirection(*(*selectedFromB)->snapshot, probeAtFortyEightMeters);
+    const PersistentSurfaceFlowPointSample pointFromB =
+        samplePersistentSurfaceFlowAtDirection(store, probeAtFortyEightMeters, radiusMeters);
+
+    const double elevationDifferenceAtFortyEight =
+        std::abs(overlayFromA.elevationMeters - overlayFromB.elevationMeters);
+    const double temperatureDifferenceAtFortyEight =
+        std::abs(static_cast<double>(overlayFromA.temperatureKelvin - overlayFromB.temperatureKelvin));
+    const double fluxDifferenceAtFortyEight = glm::length(pointFromA.unitDischargeEastSouthSquareMetersPerSecond -
+                                                          pointFromB.unitDischargeEastSouthSquareMetersPerSecond);
+    std::printf("  [audit-P1-1 x=48m] fromA=(%.5f m, %.5f K) fromB=(%.5f m, %.5f K) dH=%.6f m dT=%.6f K dQ=%.6f "
+                "m^2/s B_substeps=%u\n",
+                overlayFromA.elevationMeters, overlayFromA.temperatureKelvin, overlayFromB.elevationMeters,
+                overlayFromB.temperatureKelvin, elevationDifferenceAtFortyEight, temperatureDifferenceAtFortyEight,
+                fluxDifferenceAtFortyEight, (*tileAtNinetySixMeters)->cumulativeLedger.substepCount);
+    if (!overlayFromA.valid || !overlayFromB.valid ||
+        std::bit_cast<std::uint64_t>(overlayFromA.elevationMeters) !=
+            std::bit_cast<std::uint64_t>(overlayFromB.elevationMeters) ||
+        std::bit_cast<std::uint32_t>(overlayFromA.temperatureKelvin) !=
+            std::bit_cast<std::uint32_t>(overlayFromB.temperatureKelvin) ||
+        !pointFromA.valid || !pointFromB.valid || fluxDifferenceAtFortyEight != 0.0) {
+        std::fprintf(stderr, "[local-flow-test] Audit P1 #1 failed exact equality at x=48 m!\n");
+        return false;
+    }
+
+    // 2. Right on and across the canonical tile seam (x = 64 m): approach from A vs B during pause, plus
+    // cross-snapshot.
+    double maximumSeamApproachElevationDifference = 0.0;
+    double maximumSeamApproachTemperatureDifference = 0.0;
+    double maximumSeamApproachFluxDifference = 0.0;
+    double maximumCrossSnapshotElevationDifference = 0.0;
+    double maximumCrossSnapshotTemperatureDifference = 0.0;
+    const auto selectAndSampleFromOrigin = [&](glm::dvec3 originDirection, glm::dvec3 probeDirection,
+                                               OverlayProbeReading& overlayOut,
+                                               PersistentSurfaceFlowPointSample& pointOut) -> bool {
+        if (!selectOrAcquirePersistentSurfaceFlowTile(store, snapshot, originDirection, store.sessionElapsedSeconds,
+                                                      false, &workQueue)) {
+            return false;
+        }
+        auto atProbe = selectOrAcquirePersistentSurfaceFlowTile(store, snapshot, probeDirection,
+                                                                store.sessionElapsedSeconds, false, &workQueue);
+        if (!atProbe || !(*atProbe)->snapshot) {
+            return false;
+        }
+        overlayOut = sampleOverlayAtDirection(*(*atProbe)->snapshot, probeDirection);
+        pointOut = samplePersistentSurfaceFlowAtDirection(store, probeDirection, radiusMeters);
+        return overlayOut.valid && pointOut.valid;
+    };
+
+    const glm::dvec3 siteStrideB = offsetEast(defaultLocalFlowWorldTileStrideMeters);
+    for (const double meters : {48.0, 63.0, 63.9, 64.0, 64.1, 65.0, 80.0}) {
+        const glm::dvec3 probe = offsetEast(meters);
+        OverlayProbeReading firstOverlay{};
+        PersistentSurfaceFlowPointSample firstPoint{};
+        OverlayProbeReading secondOverlay{};
+        PersistentSurfaceFlowPointSample secondPoint{};
+        if (!selectAndSampleFromOrigin(siteA, probe, firstOverlay, firstPoint) ||
+            !selectAndSampleFromOrigin(siteStrideB, probe, secondOverlay, secondPoint)) {
+            return false;
+        }
+        maximumSeamApproachElevationDifference =
+            std::max(maximumSeamApproachElevationDifference,
+                     std::abs(firstOverlay.elevationMeters - secondOverlay.elevationMeters));
+        maximumSeamApproachTemperatureDifference =
+            std::max(maximumSeamApproachTemperatureDifference,
+                     std::abs(static_cast<double>(firstOverlay.temperatureKelvin - secondOverlay.temperatureKelvin)));
+        maximumSeamApproachFluxDifference = std::max(
+            maximumSeamApproachFluxDifference, glm::length(firstPoint.unitDischargeEastSouthSquareMetersPerSecond -
+                                                           secondPoint.unitDischargeEastSouthSquareMetersPerSecond));
+
+        const OverlayProbeReading snapshotReadingA = sampleOverlayAtDirection(*snapshotA, probe);
+        const OverlayProbeReading snapshotReadingB = sampleOverlayAtDirection(*snapshotB, probe);
+        if (!snapshotReadingA.valid || !snapshotReadingB.valid) {
+            return false;
+        }
+        maximumCrossSnapshotElevationDifference =
+            std::max(maximumCrossSnapshotElevationDifference,
+                     std::abs(snapshotReadingA.elevationMeters - snapshotReadingB.elevationMeters));
+        maximumCrossSnapshotTemperatureDifference = std::max(
+            maximumCrossSnapshotTemperatureDifference,
+            std::abs(static_cast<double>(snapshotReadingA.temperatureKelvin - snapshotReadingB.temperatureKelvin)));
+    }
+    std::printf("  [audit-P1-1 seam] approachDiff=(%.6f m, %.6f K, %.6f m^2/s) crossSnapDiff=(%.3e m, %.3e K)\n",
+                maximumSeamApproachElevationDifference, maximumSeamApproachTemperatureDifference,
+                maximumSeamApproachFluxDifference, maximumCrossSnapshotElevationDifference,
+                maximumCrossSnapshotTemperatureDifference);
+    if (maximumSeamApproachElevationDifference != 0.0 || maximumSeamApproachTemperatureDifference != 0.0 ||
+        maximumSeamApproachFluxDifference != 0.0 || !(maximumCrossSnapshotElevationDifference < 1.0e-7) ||
+        !(maximumCrossSnapshotTemperatureDifference < 1.0e-3)) {
+        std::fprintf(stderr, "[local-flow-test] Audit P1 #1 seam bidirectional consistency failed!\n");
+        return false;
+    }
+
+    // 3. Coupled cross-seam evolution: co-present adjacent tiles share conservative seam fluxes identically
+    // regardless of whether the camera stands in tile A or tile B.
+    PersistentSurfaceFlowStore coupledFromA{};
+    PersistentSurfaceFlowStore coupledFromB{};
+    if (!selectOrAcquirePersistentSurfaceFlowTile(coupledFromA, snapshot, offsetEast(128.0), 0.0, false, &workQueue) ||
+        !selectOrAcquirePersistentSurfaceFlowTile(coupledFromA, snapshot, siteA, 0.0, false, &workQueue) ||
+        !selectOrAcquirePersistentSurfaceFlowTile(coupledFromB, snapshot, siteA, 0.0, false, &workQueue) ||
+        !selectOrAcquirePersistentSurfaceFlowTile(coupledFromB, snapshot, offsetEast(128.0), 0.0, false, &workQueue)) {
+        return false;
+    }
+    auto coupledClockA = baseClock;
+    auto coupledClockB = baseClock;
+    if (!stepStoreFixedSubsteps(coupledFromA, coupledClockA, 40, 0.05, &workQueue) ||
+        !stepStoreFixedSubsteps(coupledFromB, coupledClockB, 40, 0.05, &workQueue)) {
+        return false;
+    }
+    double maximumSeamDischarge = 0.0;
+    for (const auto& [seamKey, discharges] : coupledFromA.seamEdgeDischargesSquareMetersPerSecond) {
+        static_cast<void>(seamKey);
+        for (const double value : discharges) {
+            maximumSeamDischarge = std::max(maximumSeamDischarge, std::abs(value));
+        }
+    }
+    const auto* coupledTileAFromA = activePersistentSurfaceFlowTile(coupledFromA);
+    auto coupledTileAFromB = selectOrAcquirePersistentSurfaceFlowTile(
+        coupledFromB, snapshot, siteA, coupledFromB.sessionElapsedSeconds, false, &workQueue);
+    if (coupledTileAFromA == nullptr || !coupledTileAFromB) {
+        return false;
+    }
+    const PatchComparison coupledComparison = comparePatches(*coupledTileAFromA, **coupledTileAFromB);
+    std::printf("  [audit-P1-1 coupled-seam] maxSeamQ=%.4e m^2/s orderDiff=%.6f m bitwise=%d\n", maximumSeamDischarge,
+                coupledComparison.maximumSurfaceDifferenceMeters, coupledComparison.bitwiseIdentical ? 1 : 0);
+    return maximumSeamDischarge > 0.0 && coupledComparison.bitwiseIdentical &&
+           coupledComparison.maximumSurfaceDifferenceMeters == 0.0;
+}
+
+bool checkAuditHotCacheEvictionPreservesState(const planetRun::Snapshot& snapshot, core::WorkQueue& workQueue) {
+    const double radiusMeters = snapshot.reference.meanSurfaceRadiusMeters;
+    const auto baseClock = snapshot.sample->time.elapsedSeconds.toSimulationClock();
+    const glm::dvec3 siteA{1.0, 0.0, 0.0};
+    glm::dvec3 eastAxis{};
+    glm::dvec3 southAxis{};
+    buildCanonicalLocalTangentFrame(siteA, eastAxis, southAxis);
+    const auto offsetEast = [&](double meters) {
+        return glm::normalize(siteA + eastAxis * (meters / radiusMeters));
+    };
+
+    PersistentSurfaceFlowStore store{};
+    auto tileA = selectOrAcquirePersistentSurfaceFlowTile(store, snapshot, siteA, 0.0, false, &workQueue);
+    if (!tileA || !(*tileA)->hasActiveMobileFlow) {
+        return false;
+    }
+    auto clock = baseClock;
+    if (!stepStoreFixedSubsteps(store, clock, 200, 0.05, &workQueue)) {
+        return false;
+    }
+
+    const LocalSurfaceFlowPatch savedA = **tileA;
+    const double savedMobileVolume = computeTotalMobileVolume(savedA);
+    const std::uint32_t savedSubsteps = savedA.cumulativeLedger.substepCount;
+    const double savedRadiatedJoules = savedA.cumulativeLedger.radiatedEnergyJoules;
+    const double savedBoundaryFlux = savedA.cumulativeLedger.boundaryVolumeFluxCubicMeters;
+
+    // Visit 20 distinct active tiles at x = 300 * i (exceeding the 16-tile hot cache cap) during pause (dt = 0).
+    for (int visitIndex = 1; visitIndex <= 20; ++visitIndex) {
+        auto visited = selectOrAcquirePersistentSurfaceFlowTile(store, snapshot,
+                                                                offsetEast(300.0 * static_cast<double>(visitIndex)),
+                                                                store.sessionElapsedSeconds, false, &workQueue);
+        if (!visited || !(*visited)->hasActiveMobileFlow) {
+            return false;
+        }
+    }
+    const bool archivedBeforeReturn = store.archivedTiles.contains(savedA.tileKey);
+    const std::size_t hotCountBeforeReturn = store.tiles.size();
+    const std::size_t coldCountBeforeReturn = store.archivedTiles.size();
+
+    auto restoredA = selectOrAcquirePersistentSurfaceFlowTile(store, snapshot, siteA, store.sessionElapsedSeconds,
+                                                              false, &workQueue);
+    if (!restoredA || !(*restoredA)->hasActiveMobileFlow) {
+        return false;
+    }
+    const PatchComparison comparison = comparePatches(savedA, **restoredA);
+    const double restoredMobileVolume = computeTotalMobileVolume(**restoredA);
+    const bool ledgerBitwise =
+        (*restoredA)->cumulativeLedger.substepCount == savedSubsteps &&
+        std::bit_cast<std::uint64_t>((*restoredA)->cumulativeLedger.radiatedEnergyJoules) ==
+            std::bit_cast<std::uint64_t>(savedRadiatedJoules) &&
+        std::bit_cast<std::uint64_t>((*restoredA)->cumulativeLedger.boundaryVolumeFluxCubicMeters) ==
+            std::bit_cast<std::uint64_t>(savedBoundaryFlux);
+
+    std::printf("  [audit-P1-2 20-tile-evict] hot=%zu cold=%zu evicted=%llu archivedA=%d dH=%.6f m dT=%.6f K "
+                "dVol=%.6f m^3 substeps=%u Q_rad=%.3e J boundaryFlux=%.3f m^3 bitwise=%d\n",
+                hotCountBeforeReturn, coldCountBeforeReturn,
+                static_cast<unsigned long long>(store.evictedActiveTileCount), archivedBeforeReturn ? 1 : 0,
+                comparison.maximumSurfaceDifferenceMeters, comparison.maximumTemperatureDifferenceKelvin,
+                restoredMobileVolume - savedMobileVolume, (*restoredA)->cumulativeLedger.substepCount,
+                (*restoredA)->cumulativeLedger.radiatedEnergyJoules,
+                (*restoredA)->cumulativeLedger.boundaryVolumeFluxCubicMeters,
+                (comparison.bitwiseIdentical && ledgerBitwise) ? 1 : 0);
+
+    if (hotCountBeforeReturn != defaultLocalFlowMaximumCachedActiveTiles || !archivedBeforeReturn ||
+        store.evictedActiveTileCount < 5U || savedSubsteps != 200U || !comparison.bitwiseIdentical ||
+        comparison.maximumSurfaceDifferenceMeters != 0.0 || comparison.maximumTemperatureDifferenceKelvin != 0.0 ||
+        !ledgerBitwise) {
+        std::fprintf(stderr, "[local-flow-test] Audit P1 #2 lost physical state across 16-tile hot cache eviction!\n");
+        return false;
+    }
+    return true;
+}
+
+bool checkAuditMultiBatchCatchUpPastThirtySeconds(const planetRun::Snapshot& snapshot, core::WorkQueue& workQueue) {
+    const double radiusMeters = snapshot.reference.meanSurfaceRadiusMeters;
+    const auto baseClock = snapshot.sample->time.elapsedSeconds.toSimulationClock();
+    const glm::dvec3 siteA{1.0, 0.0, 0.0};
+    glm::dvec3 eastAxis{};
+    glm::dvec3 southAxis{};
+    buildCanonicalLocalTangentFrame(siteA, eastAxis, southAxis);
+    const glm::dvec3 siteB = glm::normalize(siteA + eastAxis * (400.0 / radiusMeters));
+
+    constexpr std::array<int, 4> targetDurationsSeconds{29, 30, 32, 60};
+    std::array<LocalSurfaceFlowPatch, 4> continuousReferences{};
+
+    PersistentSurfaceFlowStore continuousStore{};
+    if (!selectOrAcquirePersistentSurfaceFlowTile(continuousStore, snapshot, siteA, 0.0, false, &workQueue)) {
+        return false;
+    }
+    auto continuousClock = baseClock;
+    int elapsedSeconds = 0;
+    for (std::size_t caseIndex = 0U; caseIndex < targetDurationsSeconds.size(); ++caseIndex) {
+        const int targetSeconds = targetDurationsSeconds[caseIndex];
+        const int deltaSteps = (targetSeconds - elapsedSeconds) * 20;
+        if (!stepStoreFixedSubsteps(continuousStore, continuousClock, deltaSteps, 0.05, &workQueue)) {
+            return false;
+        }
+        elapsedSeconds = targetSeconds;
+        continuousReferences[caseIndex] = *activePersistentSurfaceFlowTile(continuousStore);
+    }
+
+    for (std::size_t caseIndex = 0U; caseIndex < targetDurationsSeconds.size(); ++caseIndex) {
+        const int targetSeconds = targetDurationsSeconds[caseIndex];
+        const int expectedSubsteps = targetSeconds * 20;
+        PersistentSurfaceFlowStore visitingStore{};
+        if (!selectOrAcquirePersistentSurfaceFlowTile(visitingStore, snapshot, siteA, 0.0, false, &workQueue) ||
+            !selectOrAcquirePersistentSurfaceFlowTile(visitingStore, snapshot, siteB, 0.0, false, &workQueue)) {
+            return false;
+        }
+        auto visitingClock = baseClock;
+        if (!stepStoreFixedSubsteps(visitingStore, visitingClock, expectedSubsteps, 0.05, &workQueue)) {
+            return false;
+        }
+        auto returnedA = selectOrAcquirePersistentSurfaceFlowTile(
+            visitingStore, snapshot, siteA, visitingStore.sessionElapsedSeconds, false, &workQueue);
+        if (!returnedA) {
+            return false;
+        }
+        const auto& reference = continuousReferences[caseIndex];
+        const PatchComparison comparison = comparePatches(reference, **returnedA);
+        const bool ledgerMatch =
+            (*returnedA)->cumulativeLedger.substepCount == static_cast<std::uint32_t>(expectedSubsteps) &&
+            (*returnedA)->cumulativeLedger.substepCount == reference.cumulativeLedger.substepCount &&
+            std::bit_cast<std::uint64_t>((*returnedA)->cumulativeLedger.radiatedEnergyJoules) ==
+                std::bit_cast<std::uint64_t>(reference.cumulativeLedger.radiatedEnergyJoules);
+
+        // Verify re-selecting A immediately at dt = 0 performs zero extra substeps and stays bitwise identical.
+        auto reselectedA = selectOrAcquirePersistentSurfaceFlowTile(
+            visitingStore, snapshot, siteA, visitingStore.sessionElapsedSeconds, false, &workQueue);
+        if (!reselectedA) {
+            return false;
+        }
+        const PatchComparison reselectComparison = comparePatches(reference, **reselectedA);
+
+        std::printf("  [audit-P1-3 catch-up %2ds] substeps=%u/%u dH=%.6f m dT=%.6f K Q_rad=%.3e J bitwise=%d\n",
+                    targetSeconds, (*returnedA)->cumulativeLedger.substepCount, reference.cumulativeLedger.substepCount,
+                    comparison.maximumSurfaceDifferenceMeters, comparison.maximumTemperatureDifferenceKelvin,
+                    (*returnedA)->cumulativeLedger.radiatedEnergyJoules,
+                    (comparison.bitwiseIdentical && reselectComparison.bitwiseIdentical && ledgerMatch) ? 1 : 0);
+
+        if (!comparison.bitwiseIdentical || !reselectComparison.bitwiseIdentical || !ledgerMatch ||
+            comparison.maximumSurfaceDifferenceMeters != 0.0 || comparison.maximumTemperatureDifferenceKelvin != 0.0) {
+            std::fprintf(stderr, "[local-flow-test] Audit P1 #3 catch-up mismatch at t=%ds!\n", targetSeconds);
+            return false;
+        }
+    }
+    return true;
+}
+
+bool checkAllPhase4E1AuditReproductions() {
+    auto auditFixture = buildPlanetFixture(42U, 4U, 8U, 2400.0, 0.05, 420U);
+    if (!auditFixture || !auditFixture->snapshot) {
+        return false;
+    }
+    core::WorkQueue workQueue(4U);
+    return checkAuditSingleOwnerSeamAndNoTimeSkip(*auditFixture->snapshot, workQueue) &&
+           checkAuditHotCacheEvictionPreservesState(*auditFixture->snapshot, workQueue) &&
+           checkAuditMultiBatchCatchUpPastThirtySeconds(*auditFixture->snapshot, workQueue);
 }
 
 } // namespace
@@ -628,7 +1018,7 @@ bool checkCameraIndependentPersistentWorldTiles() {
 bool checkLocalSurfaceFlowPatch() {
     return checkZeroForcingQuiescentPatch() && checkTidalDrivingSubstrateAndMultiSubstepLedger() &&
            checkZeroVisualToPhysicsContamination() && checkSmallHotSpotDetectionAndInvalidGravityRejection() &&
-           checkCameraIndependentPersistentWorldTiles();
+           checkCameraIndependentPersistentWorldTiles() && checkAllPhase4E1AuditReproductions();
 }
 
 } // namespace derivean::engine::test

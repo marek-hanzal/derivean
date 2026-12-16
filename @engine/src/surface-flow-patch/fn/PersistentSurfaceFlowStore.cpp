@@ -1,10 +1,11 @@
 #include "surface-flow-patch/fn/PersistentSurfaceFlowStore.hpp"
 
+#include "surface-flow-patch/fn/ArchiveSurfaceFlowTileState.hpp"
 #include "surface-flow-patch/fn/BuildLocalSurfaceFlowPatch.hpp"
 #include "surface-flow-patch/fn/PublishLocalSurfaceFlowSnapshot.hpp"
+#include "surface-flow-patch/fn/StepCoupledSurfaceFlowTiles.hpp"
 #include "surface-flow-patch/fn/StepLocalSurfaceFlowPatch.hpp"
 #include "surface-flow-patch/fn/WorldSurfaceFlowTileFrame.hpp"
-#include "surface-flow/fn/SurfaceFlowGraph.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 
 #include <algorithm>
@@ -14,53 +15,6 @@
 
 namespace derivean::engine::surfaceFlowPatch {
 namespace {
-
-void ensureSharedTileGraph(PersistentSurfaceFlowStore& store) {
-    const std::size_t expectedCells = static_cast<std::size_t>(defaultLocalFlowGridSideCells) *
-                                      static_cast<std::size_t>(defaultLocalFlowGridSideCells);
-    if (store.sharedGraph && store.sharedGraph->cellAreasSquareMeters.size() == expectedCells) {
-        return;
-    }
-    auto builtGraph = simulation::surfaceFlow::buildRegularGridSurfaceFlowGraph(
-        defaultLocalFlowGridSideCells, defaultLocalFlowGridSideCells, defaultLocalFlowCellSpacingMeters);
-    if (builtGraph) {
-        store.sharedGraph = std::make_shared<const simulation::surfaceFlow::SurfaceFlowGraph>(std::move(*builtGraph));
-    }
-}
-
-void evictOldestTilesAboveLimit(PersistentSurfaceFlowStore& store, bool targetActiveState, std::size_t limit,
-                                const WorldSurfaceFlowTileKey& protectedKey) noexcept {
-    while (true) {
-        std::size_t matchingCount = 0U;
-        auto oldestIterator = store.tiles.end();
-        for (auto iterator = store.tiles.begin(); iterator != store.tiles.end(); ++iterator) {
-            if (iterator->second.patch.hasActiveMobileFlow != targetActiveState) {
-                continue;
-            }
-            ++matchingCount;
-            if (iterator->first == protectedKey) {
-                continue;
-            }
-            if (oldestIterator == store.tiles.end() ||
-                iterator->second.lastAccessSequence < oldestIterator->second.lastAccessSequence) {
-                oldestIterator = iterator;
-            }
-        }
-        if (matchingCount <= limit || oldestIterator == store.tiles.end()) {
-            return;
-        }
-        if (targetActiveState) {
-            ++store.evictedActiveTileCount;
-        }
-        store.tiles.erase(oldestIterator);
-    }
-}
-
-[[nodiscard]] bool withinTileSwitchRadius(const LocalSurfaceFlowPatch& patch, glm::dvec3 normalizedDirection,
-                                          double planetRadiusMeters) noexcept {
-    const double cosineAngle = std::clamp(glm::dot(patch.centerDirectionUnit, normalizedDirection), -1.0, 1.0);
-    return planetRadiusMeters * std::acos(cosineAngle) <= defaultLocalFlowTileSwitchDistanceMeters;
-}
 
 void releaseDormantSnapshotIfDifferent(PersistentSurfaceFlowStore& store,
                                        const WorldSurfaceFlowTileKey& nextKey) noexcept {
@@ -72,6 +26,47 @@ void releaseDormantSnapshotIfDifferent(PersistentSurfaceFlowStore& store,
     }
 }
 
+[[nodiscard]] double computeCatchUpBatchBudgetSeconds(const PersistentSurfaceFlowStore& store) noexcept {
+    const double configuredBatch = (std::isfinite(store.maximumCatchUpSeconds) && store.maximumCatchUpSeconds > 1.0e-9)
+                                       ? store.maximumCatchUpSeconds
+                                       : defaultLocalFlowMaximumCatchUpSeconds;
+    if (configuredBatch < defaultLocalFlowMaximumSubstepSeconds) {
+        return configuredBatch;
+    }
+    const double wholeSubsteps = std::max(1.0, std::floor(configuredBatch / defaultLocalFlowMaximumSubstepSeconds));
+    return wholeSubsteps * defaultLocalFlowMaximumSubstepSeconds;
+}
+
+[[nodiscard]] std::expected<void, std::string> catchUpPatchToSessionTime(
+    PersistentSurfaceFlowStore& store, LocalSurfaceFlowPatch& patch, const simulation::time::SimulationClock& baseClock,
+    double targetSessionSeconds, core::WorkQueue* workQueue) {
+    if (!patch.hasActiveMobileFlow) {
+        patch.localElapsedSeconds = targetSessionSeconds;
+        patch.lastSimulationClock = simulation::time::advanceSimulationClock(baseClock, targetSessionSeconds);
+        return {};
+    }
+
+    const double batchBudgetSeconds = computeCatchUpBatchBudgetSeconds(store);
+    while (true) {
+        const double remainingSeconds = targetSessionSeconds - patch.localElapsedSeconds;
+        if (!(remainingSeconds > 1.0e-9)) {
+            break;
+        }
+        const double batchSeconds =
+            (remainingSeconds <= batchBudgetSeconds + 1.0e-7) ? remainingSeconds : batchBudgetSeconds;
+        const double previousElapsedSeconds = patch.localElapsedSeconds;
+        auto stepped = stepLocalSurfaceFlowPatch(patch, patch.lastSimulationClock, batchSeconds, &store.sharedWorkspace,
+                                                 workQueue, &store.sharedRollbackState, 0U, false);
+        if (!stepped) {
+            return std::unexpected(std::move(stepped.error()));
+        }
+        if (!(patch.localElapsedSeconds > previousElapsedSeconds)) {
+            break;
+        }
+    }
+    return {};
+}
+
 } // namespace
 
 void clearPersistentSurfaceFlowStore(PersistentSurfaceFlowStore& store) noexcept {
@@ -80,6 +75,8 @@ void clearPersistentSurfaceFlowStore(PersistentSurfaceFlowStore& store) noexcept
     store.sessionElapsedSeconds = 0.0;
     store.activeTileKey.reset();
     store.tiles.clear();
+    store.archivedTiles.clear();
+    store.seamEdgeDischargesSquareMetersPerSecond.clear();
 }
 
 bool synchronizePersistentSurfaceFlowStoreSession(PersistentSurfaceFlowStore& store, std::uint64_t sourceRunIdentity,
@@ -88,6 +85,8 @@ bool synchronizePersistentSurfaceFlowStoreSession(PersistentSurfaceFlowStore& st
         return false;
     }
     store.tiles.clear();
+    store.archivedTiles.clear();
+    store.seamEdgeDischargesSquareMetersPerSecond.clear();
     store.activeTileKey.reset();
     store.sourceRunIdentity = sourceRunIdentity;
     store.sourceMatterRevision = sourceMatterRevision;
@@ -96,7 +95,7 @@ bool synchronizePersistentSurfaceFlowStoreSession(PersistentSurfaceFlowStore& st
 }
 
 bool shouldSwitchPersistentSurfaceFlowTile(const PersistentSurfaceFlowStore& store, glm::dvec3 currentDirectionUnit,
-                                           double planetRadiusMeters, bool forceCanonicalSelection) noexcept {
+                                           double planetRadiusMeters, bool /*forceCanonicalSelection*/) noexcept {
     const LocalSurfaceFlowPatch* activePatch = activePersistentSurfaceFlowTile(store);
     if (activePatch == nullptr || !(planetRadiusMeters > 0.0)) {
         return true;
@@ -106,9 +105,6 @@ bool shouldSwitchPersistentSurfaceFlowTile(const PersistentSurfaceFlowStore& sto
         return false;
     }
     const glm::dvec3 normalized = currentDirectionUnit / directionLength;
-    if (!forceCanonicalSelection && withinTileSwitchRadius(*activePatch, normalized, planetRadiusMeters)) {
-        return false;
-    }
     const WorldSurfaceFlowTileKey canonicalKey = quantizeWorldSurfaceFlowTileKey(
         store.sourceRunIdentity, store.sourceMatterRevision, normalized, planetRadiusMeters);
     return !store.activeTileKey || *store.activeTileKey != canonicalKey;
@@ -116,7 +112,7 @@ bool shouldSwitchPersistentSurfaceFlowTile(const PersistentSurfaceFlowStore& sto
 
 std::expected<LocalSurfaceFlowPatch*, std::string> selectOrAcquirePersistentSurfaceFlowTile(
     PersistentSurfaceFlowStore& store, const planetRun::Snapshot& planetSnapshot, glm::dvec3 targetDirectionUnit,
-    double currentSessionElapsedSeconds, bool forceCanonicalSelection, core::WorkQueue* workQueue) {
+    double currentSessionElapsedSeconds, bool /*forceCanonicalSelection*/, core::WorkQueue* workQueue) {
     if (!planetSnapshot.sample || !planetSnapshot.sample->matter || !planetSnapshot.sample->matter->fields ||
         !planetSnapshot.sample->matter->grid) {
         return std::unexpected("Cannot select local surface-flow tile without a valid planet snapshot");
@@ -132,72 +128,61 @@ std::expected<LocalSurfaceFlowPatch*, std::string> selectOrAcquirePersistentSurf
                      : std::max(0.0, std::isfinite(currentSessionElapsedSeconds) ? currentSessionElapsedSeconds : 0.0);
     store.sessionElapsedSeconds = effectiveSessionSeconds;
 
-    ensureSharedTileGraph(store);
-
     const double directionLength = glm::length(targetDirectionUnit);
     if (!std::isfinite(directionLength) || !(directionLength > 0.0)) {
         return std::unexpected("Target direction for local surface-flow tile must be finite and nonzero");
     }
     const glm::dvec3 normalizedTarget = targetDirectionUnit / directionLength;
 
-    WorldSurfaceFlowTileKey selectedKey =
+    // Zero switch hysteresis: every world coordinate resolves deterministically to its single canonical owner.
+    const WorldSurfaceFlowTileKey selectedKey =
         quantizeWorldSurfaceFlowTileKey(planetSnapshot.runIdentity, matterRevision, normalizedTarget, radiusMeters);
-    if (!forceCanonicalSelection) {
-        if (const LocalSurfaceFlowPatch* activePatch = activePersistentSurfaceFlowTile(store);
-            activePatch != nullptr && withinTileSwitchRadius(*activePatch, normalizedTarget, radiusMeters)) {
-            selectedKey = *store.activeTileKey;
-        }
-    }
-
     const auto baseClock = planetSnapshot.sample->time.elapsedSeconds.toSimulationClock();
     releaseDormantSnapshotIfDifferent(store, selectedKey);
 
-    if (const auto cachedIterator = store.tiles.find(selectedKey); cachedIterator != store.tiles.end()) {
-        auto& entry = cachedIterator->second;
-        entry.lastAccessSequence = ++store.nextAccessSequence;
-        store.activeTileKey = selectedKey;
-        const double catchUpSeconds = effectiveSessionSeconds - entry.patch.localElapsedSeconds;
-        bool republished = false;
-        if (entry.patch.hasActiveMobileFlow && catchUpSeconds > 1.0e-9) {
-            const double boundedCatchUp = std::min(catchUpSeconds, std::max(0.0, store.maximumCatchUpSeconds));
-            if (boundedCatchUp > 1.0e-9) {
-                auto stepped = stepLocalSurfaceFlowPatch(entry.patch, entry.patch.lastSimulationClock, boundedCatchUp,
-                                                         &store.sharedWorkspace, workQueue, &store.sharedRollbackState,
-                                                         ++store.nextPatchRevision);
-                if (!stepped) {
-                    return std::unexpected(std::move(stepped.error()));
-                }
-                republished = true;
+    auto tileIterator = store.tiles.find(selectedKey);
+    bool newlyInserted = false;
+    if (tileIterator == store.tiles.end()) {
+        PersistentSurfaceFlowTileEntry newEntry{};
+        newEntry.patch.tileKey = selectedKey;
+        if (const auto archivedIterator = store.archivedTiles.find(selectedKey);
+            archivedIterator != store.archivedTiles.end()) {
+            if (!restoreArchivedSurfaceFlowTile(newEntry.patch, archivedIterator->second, planetSnapshot, workQueue)) {
+                return std::unexpected("Failed to restore archived local surface-flow tile state");
             }
+            store.archivedTiles.erase(archivedIterator);
+        } else {
+            // Always initialize new tiles at t = 0 (baseClock) and catch up deterministically to session time.
+            const glm::dvec3 canonicalCenter = computeWorldSurfaceFlowTileCenterDirection(selectedKey, radiusMeters);
+            initializeLocalSurfaceFlowPatch(newEntry.patch, planetSnapshot, canonicalCenter, baseClock, nullptr, 0U,
+                                            false);
+            newEntry.patch.localElapsedSeconds = 0.0;
         }
-        entry.patch.localElapsedSeconds = effectiveSessionSeconds;
-        if (!entry.patch.hasActiveMobileFlow || catchUpSeconds > store.maximumCatchUpSeconds) {
-            entry.patch.lastSimulationClock =
-                simulation::time::advanceSimulationClock(baseClock, effectiveSessionSeconds);
-        }
-        if (entry.patch.hasActiveMobileFlow && !republished) {
-            static_cast<void>(publishLocalSurfaceFlowSnapshot(entry.patch, ++store.nextPatchRevision));
-        }
-        return &entry.patch;
+        tileIterator = store.tiles.emplace(selectedKey, std::move(newEntry)).first;
+        newlyInserted = true;
     }
 
-    const glm::dvec3 canonicalCenter = computeWorldSurfaceFlowTileCenterDirection(selectedKey, radiusMeters);
-    PersistentSurfaceFlowTileEntry newEntry{};
-    newEntry.patch.tileKey = selectedKey;
-    newEntry.lastAccessSequence = ++store.nextAccessSequence;
-
-    const auto liveClock = simulation::time::advanceSimulationClock(baseClock, effectiveSessionSeconds);
-    initializeLocalSurfaceFlowPatch(newEntry.patch, planetSnapshot, canonicalCenter, liveClock, store.sharedGraph,
-                                    ++store.nextPatchRevision);
-    newEntry.patch.localElapsedSeconds = effectiveSessionSeconds;
-
-    auto [insertedIterator, _] = store.tiles.emplace(selectedKey, std::move(newEntry));
+    auto& entry = tileIterator->second;
+    entry.lastAccessSequence = ++store.nextAccessSequence;
     store.activeTileKey = selectedKey;
-    const bool isActive = insertedIterator->second.patch.hasActiveMobileFlow;
-    const std::size_t limit = isActive ? std::max<std::size_t>(1U, store.maximumCachedActiveTiles)
-                                       : std::max<std::size_t>(1U, store.maximumCachedInactiveTiles);
-    evictOldestTilesAboveLimit(store, isActive, limit, selectedKey);
-    return &insertedIterator->second.patch;
+
+    if (auto caughtUp = catchUpPatchToSessionTime(store, entry.patch, baseClock, effectiveSessionSeconds, workQueue);
+        !caughtUp) {
+        return std::unexpected(std::move(caughtUp.error()));
+    }
+
+    if (entry.patch.hasActiveMobileFlow) {
+        static_cast<void>(
+            publishPersistentSurfaceFlowNeighborhoodSnapshot(store, entry.patch, ++store.nextPatchRevision));
+    }
+
+    if (newlyInserted) {
+        const bool isActive = entry.patch.hasActiveMobileFlow;
+        const std::size_t limit = isActive ? std::max<std::size_t>(1U, store.maximumCachedActiveTiles)
+                                           : std::max<std::size_t>(1U, store.maximumCachedInactiveTiles);
+        evictAndArchiveOldestTilesAboveLimit(store, isActive, limit, selectedKey);
+    }
+    return &entry.patch;
 }
 
 std::expected<simulation::surfaceFlow::SurfaceFlowLedger, std::string> stepActivePersistentSurfaceFlowTile(
@@ -211,6 +196,7 @@ std::expected<simulation::surfaceFlow::SurfaceFlowLedger, std::string> stepActiv
         store.sessionElapsedSeconds += deltaSeconds;
         if (activePatch != nullptr) {
             activePatch->localElapsedSeconds = store.sessionElapsedSeconds;
+            activePatch->lastSimulationClock = simulation::time::advanceSimulationClock(startClock, deltaSeconds);
             return simulation::surfaceFlow::SurfaceFlowLedger{
                 .availableLiquidDepthMeters = activePatch->meanAvailableLiquidDepthMeters,
             };
@@ -218,13 +204,23 @@ std::expected<simulation::surfaceFlow::SurfaceFlowLedger, std::string> stepActiv
         return simulation::surfaceFlow::SurfaceFlowLedger{};
     }
 
-    auto ledger = stepLocalSurfaceFlowPatch(*activePatch, startClock, deltaSeconds, &store.sharedWorkspace, workQueue,
-                                            &store.sharedRollbackState, ++store.nextPatchRevision);
+    auto coupledGroup = collectSynchronizedCoupledTileGroup(store, *activePatch);
+    std::expected<simulation::surfaceFlow::SurfaceFlowLedger, std::string> ledger =
+        coupledGroup.size() >= 2U
+            ? stepCoupledSurfaceFlowTiles(store, coupledGroup, startClock, deltaSeconds, workQueue)
+            : stepLocalSurfaceFlowPatch(*activePatch, startClock, deltaSeconds, &store.sharedWorkspace, workQueue,
+                                        &store.sharedRollbackState, 0U, false);
     if (!ledger) {
         return std::unexpected(std::move(ledger.error()));
     }
-    store.sessionElapsedSeconds += deltaSeconds;
-    activePatch->localElapsedSeconds = store.sessionElapsedSeconds;
+
+    store.sessionElapsedSeconds = activePatch->localElapsedSeconds;
+    for (LocalSurfaceFlowPatch* tile : coupledGroup) {
+        if (const auto iterator = store.tiles.find(tile->tileKey); iterator != store.tiles.end()) {
+            iterator->second.lastAccessSequence = ++store.nextAccessSequence;
+        }
+    }
+    static_cast<void>(publishPersistentSurfaceFlowNeighborhoodSnapshot(store, *activePatch, ++store.nextPatchRevision));
     return ledger;
 }
 

@@ -14,10 +14,25 @@
 
 namespace derivean::engine::surfaceFlowPatch {
 
+void computeLocalSurfaceFlowSubstepSchedule(double deltaSeconds, int& substepCountOut,
+                                            double& substepSecondsOut) noexcept {
+    const double rawSubsteps = deltaSeconds / defaultLocalFlowMaximumSubstepSeconds;
+    const double roundedSubsteps = std::round(rawSubsteps);
+    int substepCount = std::max(1, static_cast<int>(std::ceil(rawSubsteps)));
+    double substepSeconds = deltaSeconds / static_cast<double>(substepCount);
+    if (roundedSubsteps >= 1.0 && std::abs(rawSubsteps - roundedSubsteps) <= 1.0e-9 * roundedSubsteps) {
+        substepCount = static_cast<int>(roundedSubsteps);
+        substepSeconds = defaultLocalFlowMaximumSubstepSeconds;
+    }
+    substepCountOut = substepCount;
+    substepSecondsOut = substepSeconds;
+}
+
 std::expected<simulation::surfaceFlow::SurfaceFlowLedger, std::string> stepLocalSurfaceFlowPatch(
     LocalSurfaceFlowPatch& patch, const simulation::time::SimulationClock& liveClock, double deltaSeconds,
     simulation::surfaceFlow::SurfaceFlowWorkspace* externalWorkspace, core::WorkQueue* workQueue,
-    simulation::surfaceFlow::SurfaceFlowState* rollbackStateBuffer, std::uint64_t explicitPatchRevision) {
+    simulation::surfaceFlow::SurfaceFlowState* rollbackStateBuffer, std::uint64_t explicitPatchRevision,
+    bool publishSnapshot) {
     if (!patch.hasActiveMobileFlow || !std::isfinite(deltaSeconds) || !(deltaSeconds > 0.0)) {
         return simulation::surfaceFlow::SurfaceFlowLedger{
             .availableLiquidDepthMeters = patch.meanAvailableLiquidDepthMeters,
@@ -28,14 +43,9 @@ std::expected<simulation::surfaceFlow::SurfaceFlowLedger, std::string> stepLocal
         return std::unexpected("Local surface-flow patch has invalid graph, radius, or gravity state");
     }
 
-    const double rawSubsteps = deltaSeconds / defaultLocalFlowMaximumSubstepSeconds;
-    const double roundedSubsteps = std::round(rawSubsteps);
-    int substepCount = std::max(1, static_cast<int>(std::ceil(rawSubsteps)));
-    double substepSeconds = deltaSeconds / static_cast<double>(substepCount);
-    if (roundedSubsteps >= 1.0 && std::abs(rawSubsteps - roundedSubsteps) <= 1.0e-9 * roundedSubsteps) {
-        substepCount = static_cast<int>(roundedSubsteps);
-        substepSeconds = defaultLocalFlowMaximumSubstepSeconds;
-    }
+    int substepCount = 1;
+    double substepSeconds = deltaSeconds;
+    computeLocalSurfaceFlowSubstepSchedule(deltaSeconds, substepCount, substepSeconds);
 
     // Snapshot pre-step state into a reusable buffer so any failure atomically retains the last valid state
     // without allocating per frame.
@@ -86,8 +96,13 @@ std::expected<simulation::surfaceFlow::SurfaceFlowLedger, std::string> stepLocal
     }
 
     patch.lastSimulationClock = stepClock;
-    simulation::surfaceFlow::appendSurfaceFlowLedger(patch.cumulativeLedger, aggregatedLedger);
-    static_cast<void>(publishLocalSurfaceFlowSnapshot(patch, explicitPatchRevision));
+    // Append per-substep so cumulativeLedger is bitwise invariant across batch chunk boundaries.
+    for (const auto& substepLedger : substepLedgers) {
+        simulation::surfaceFlow::appendSurfaceFlowLedger(patch.cumulativeLedger, substepLedger);
+    }
+    if (publishSnapshot) {
+        static_cast<void>(publishLocalSurfaceFlowSnapshot(patch, explicitPatchRevision));
+    }
     return aggregatedLedger;
 }
 

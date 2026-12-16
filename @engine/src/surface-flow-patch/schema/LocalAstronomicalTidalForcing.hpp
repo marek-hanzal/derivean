@@ -12,6 +12,7 @@ struct LocalAstronomicalTidalForcing {
     glm::dvec3 moonDirectionUnit{1.0, 0.0, 0.0};
     glm::dvec3 sunDirectionUnit{0.0, 0.0, 1.0};
     double solarIrradianceWattsPerSquareMeter = 0.0;
+    double subsolarIrradianceWattsPerSquareMeter = 0.0;
 };
 
 } // namespace derivean::engine::surfaceFlowPatch

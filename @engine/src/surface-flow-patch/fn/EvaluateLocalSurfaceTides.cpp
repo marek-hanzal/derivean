@@ -5,6 +5,7 @@
 #include "astronomy/schema/PlanetSkyAstronomyState.hpp"
 #include "gravity/constant/NewtonianGravitationalConstant.hpp"
 #include "radial-mechanics/constant/RadialMechanicsConstants.hpp"
+#include "surface-flow-patch/fn/WorldSurfaceFlowTileFrame.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
@@ -66,8 +67,9 @@ LocalAstronomicalTidalForcing evaluateLocalAstronomicalTidalForcing(
     const double distanceRatio = sky.planet.sunDistanceMeters > 0.0
                                      ? (simulation::astronomy::astronomicalUnitMeters / sky.planet.sunDistanceMeters)
                                      : 1.0;
-    const double localSolarIrradiance =
-        sky.planet.referenceSolarIrradianceWattsPerSquareMeter * (distanceRatio * distanceRatio) * sunCosine;
+    const double subsolarIrradiance =
+        sky.planet.referenceSolarIrradianceWattsPerSquareMeter * (distanceRatio * distanceRatio);
+    const double localSolarIrradiance = subsolarIrradiance * sunCosine;
 
     return LocalAstronomicalTidalForcing{
         .equilibriumTidalBulgeMeters = equilibriumBulgeMeters,
@@ -76,6 +78,7 @@ LocalAstronomicalTidalForcing evaluateLocalAstronomicalTidalForcing(
         .moonDirectionUnit = moonUnit,
         .sunDirectionUnit = sunUnit,
         .solarIrradianceWattsPerSquareMeter = localSolarIrradiance,
+        .subsolarIrradianceWattsPerSquareMeter = subsolarIrradiance,
     };
 }
 
@@ -99,8 +102,7 @@ void applyPatchAstronomicalForcing(LocalSurfaceFlowPatch& patch, const simulatio
     const LocalAstronomicalTidalForcing forcing = evaluateLocalAstronomicalTidalForcing(patch, clock);
     const std::uint32_t side = patch.gridSideCells;
     const double halfExtent = 0.5 * static_cast<double>(side) * patch.cellSpacingMeters;
-    const double centerTidalPotential =
-        evaluateAbsoluteTidalPotentialJoulesPerKilogram(forcing, patch.centerDirectionUnit);
+    const double tileStrideMeters = static_cast<double>(side) * patch.cellSpacingMeters;
 
     const auto updateRowBand = [&](std::size_t rowBegin, std::size_t rowEnd) noexcept {
         for (std::size_t row = rowBegin; row < rowEnd; ++row) {
@@ -119,14 +121,22 @@ void applyPatchAstronomicalForcing(LocalSurfaceFlowPatch& patch, const simulatio
                     continue;
                 }
 
-                const glm::dvec3 direction = glm::normalize(
-                    patch.centerDirectionUnit + patch.eastAxisUnit * (localEast / patch.planetRadiusMeters) +
-                    patch.southAxisUnit * (localSouth / patch.planetRadiusMeters));
-                cell.tidalPotentialJoulesPerKilogram =
-                    evaluateRelativeTidalPotentialJoulesPerKilogram(forcing, direction, centerTidalPotential);
-                cell.solarIrradianceWattsPerSquareMeter = forcing.solarIrradianceWattsPerSquareMeter;
+                const glm::dvec3 direction =
+                    patch.usesCubeFaceLattice
+                        ? computeWorldSurfaceFlowTileCellDirection(patch.tileKey, static_cast<std::uint32_t>(row),
+                                                                   column, side, patch.planetRadiusMeters,
+                                                                   tileStrideMeters)
+                        : glm::normalize(patch.centerDirectionUnit +
+                                         patch.eastAxisUnit * (localEast / patch.planetRadiusMeters) +
+                                         patch.southAxisUnit * (localSouth / patch.planetRadiusMeters));
 
-                // Resting equilibrium open-boundary head strictly from authoritative elevation + real tidal potential.
+                // World-canonical absolute tidal potential and per-cell solar cosine guarantee exact
+                // continuity across every non-overlapping tile seam with zero tile-center offset jumps.
+                cell.tidalPotentialJoulesPerKilogram =
+                    evaluateAbsoluteTidalPotentialJoulesPerKilogram(forcing, direction);
+                cell.solarIrradianceWattsPerSquareMeter = forcing.subsolarIrradianceWattsPerSquareMeter *
+                                                          std::max(0.0, glm::dot(direction, forcing.sunDirectionUnit));
+
                 if (patch.cellOpenBoundaryMask[index] != 0U && cell.gravityMetersPerSecondSquared > 0.0) {
                     cell.boundaryPrescribedHeadMeters =
                         patch.cellBaseElevationsMeters[index] +

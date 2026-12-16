@@ -1,18 +1,17 @@
 #include "surface-flow-patch/fn/BuildLocalSurfaceFlowPatch.hpp"
 
 #include "matter/fn/MaterialTotals.hpp"
+#include "surface-flow-patch/fn/BuildNeighborhoodBaseOverlay.hpp"
+#include "surface-flow-patch/fn/BuildWorldSurfaceFlowTileGraph.hpp"
 #include "surface-flow-patch/fn/EvaluateLocalSurfaceTides.hpp"
 #include "surface-flow-patch/fn/InterpolateAuthoritativeFlowColumn.hpp"
 #include "surface-flow-patch/fn/PublishLocalSurfaceFlowSnapshot.hpp"
 #include "surface-flow-patch/fn/ReadAuthoritativeFlowColumn.hpp"
 #include "surface-flow-patch/fn/WorldSurfaceFlowTileFrame.hpp"
 #include "surface-flow/constant/SurfaceFlowConstants.hpp"
-#include "surface-flow/fn/CellSurfaceThermodynamics.hpp"
 #include "surface-flow/fn/SurfaceFlowGraph.hpp"
-#include "voronoi-sphere/location/fn/LocateDelaunayCell.hpp"
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <cstdint>
 #include <glm/geometric.hpp>
@@ -28,6 +27,7 @@ using namespace simulation::surfaceFlow;
 
 void resetPatchToInactive(LocalSurfaceFlowPatch& patch) noexcept {
     patch.hasActiveMobileFlow = false;
+    patch.usesCubeFaceLattice = false;
     patch.maximumLiquidFractionInPatch = 0.0;
     patch.meanAvailableLiquidDepthMeters = 0.0;
     patch.surfaceGravityMetersPerSecondSquared = 0.0;
@@ -39,6 +39,7 @@ void resetPatchToInactive(LocalSurfaceFlowPatch& patch) noexcept {
     patch.state.cells.clear();
     patch.state.edgeUnitDischargesSquareMetersPerSecond.clear();
     patch.cumulativeLedger = {};
+    patch.neighborhoodBaseOverlay = {};
     patch.snapshot.reset();
 }
 
@@ -48,7 +49,7 @@ void initializeLocalSurfaceFlowPatch(LocalSurfaceFlowPatch& patch, const planetR
                                      glm::dvec3 centerDirectionUnit,
                                      const simulation::time::SimulationClock& initialClock,
                                      std::shared_ptr<const simulation::surfaceFlow::SurfaceFlowGraph> sharedGraph,
-                                     std::uint64_t explicitPatchRevision) {
+                                     std::uint64_t explicitPatchRevision, bool publishInitialSnapshot) {
     resetPatchToInactive(patch);
     if (!planetSnapshot.sample || !planetSnapshot.sample->matter || !planetSnapshot.sample->matter->fields ||
         !planetSnapshot.sample->matter->grid) {
@@ -69,7 +70,9 @@ void initializeLocalSurfaceFlowPatch(LocalSurfaceFlowPatch& patch, const planetR
     const std::uint32_t side = defaultLocalFlowGridSideCells;
     const std::size_t cellCount = static_cast<std::size_t>(side) * static_cast<std::size_t>(side);
     const double spacing = defaultLocalFlowCellSpacingMeters;
-    const double halfExtent = 0.5 * static_cast<double>(side) * spacing;
+    const double tileStrideMeters = static_cast<double>(side) * spacing;
+    const double halfExtent = 0.5 * tileStrideMeters;
+    const bool isCanonicalWorldTile = patch.tileKey.sourceRunIdentity != 0U;
 
     patch.sourceRunIdentity = planetSnapshot.runIdentity;
     patch.sourceMatterRevision = fields.revision;
@@ -77,8 +80,14 @@ void initializeLocalSurfaceFlowPatch(LocalSurfaceFlowPatch& patch, const planetR
     patch.gridSideCells = side;
     patch.cellSpacingMeters = spacing;
     patch.edgeBlendMarginMeters = defaultLocalFlowEdgeBlendMarginMeters;
+    patch.usesCubeFaceLattice = isCanonicalWorldTile;
     patch.centerDirectionUnit = centerDirectionUnit / directionLength;
-    buildCanonicalLocalTangentFrame(patch.centerDirectionUnit, patch.eastAxisUnit, patch.southAxisUnit);
+    if (isCanonicalWorldTile) {
+        buildCanonicalWorldTileTangentFrame(patch.tileKey, patch.centerDirectionUnit, patch.eastAxisUnit,
+                                            patch.southAxisUnit);
+    } else {
+        buildCanonicalLocalTangentFrame(patch.centerDirectionUnit, patch.eastAxisUnit, patch.southAxisUnit);
+    }
 
     std::vector<std::uint32_t> overlappingColumns;
     collectOverlappingPatchColumns(grid, patch, overlappingColumns);
@@ -87,27 +96,29 @@ void initializeLocalSurfaceFlowPatch(LocalSurfaceFlowPatch& patch, const planetR
     }
 
     std::map<std::uint32_t, AuthoritativeFlowColumnData> columnCache;
-    const auto resolveColumn = [&](std::uint32_t columnIndex) -> const AuthoritativeFlowColumnData* {
-        if (const auto iterator = columnCache.find(columnIndex); iterator != columnCache.end()) {
-            return &iterator->second;
-        }
-        return &columnCache.emplace(columnIndex, readAuthoritativeFlowColumnData(planetSnapshot, columnIndex))
-                    .first->second;
-    };
-
     bool anyOverlappingLiquid = false;
     for (const std::uint32_t columnIndex : overlappingColumns) {
-        const auto* data = resolveColumn(columnIndex);
-        if (data == nullptr || !data->valid) {
+        auto iterator = columnCache.find(columnIndex);
+        if (iterator == columnCache.end()) {
+            iterator =
+                columnCache.emplace(columnIndex, readAuthoritativeFlowColumnData(planetSnapshot, columnIndex)).first;
+        }
+        if (!iterator->second.valid) {
             return;
         }
-        anyOverlappingLiquid = anyOverlappingLiquid || (data->availableLiquidDepthMeters > 0.0);
+        anyOverlappingLiquid = anyOverlappingLiquid || (iterator->second.availableLiquidDepthMeters > 0.0);
     }
     if (!anyOverlappingLiquid && overlappingColumns.size() == 3U) {
         return;
     }
 
-    if (sharedGraph && sharedGraph->cellAreasSquareMeters.size() == cellCount) {
+    if (isCanonicalWorldTile) {
+        auto builtWorldGraph = buildWorldSurfaceFlowTileGraph(patch.tileKey, side, radiusMeters, tileStrideMeters);
+        if (!builtWorldGraph) {
+            return;
+        }
+        patch.sharedGraph = std::make_shared<const SurfaceFlowGraph>(std::move(*builtWorldGraph));
+    } else if (sharedGraph && sharedGraph->cellAreasSquareMeters.size() == cellCount) {
         patch.sharedGraph = std::move(sharedGraph);
     } else if (!patch.sharedGraph || patch.sharedGraph->cellAreasSquareMeters.size() != cellCount) {
         auto builtGraph = buildRegularGridSurfaceFlowGraph(side, side, spacing);
@@ -137,37 +148,20 @@ void initializeLocalSurfaceFlowPatch(LocalSurfaceFlowPatch& patch, const planetR
             const double localEast = (static_cast<double>(column) + 0.5) * spacing - halfExtent;
             const std::size_t index = static_cast<std::size_t>(row) * side + column;
             const glm::dvec3 direction =
-                glm::normalize(patch.centerDirectionUnit + patch.eastAxisUnit * (localEast / radiusMeters) +
-                               patch.southAxisUnit * (localSouth / radiusMeters));
-            const core::Vector3Double sphereDirection{direction.x, direction.y, direction.z};
-            const auto location = world::voronoiSphere::locateDelaunayBarycentricWithHint(grid, sphereDirection, hint);
-
-            std::array<const AuthoritativeFlowColumnData*, 3> vertexColumns{};
-            for (std::size_t vertexIndex = 0U; vertexIndex < 3U; ++vertexIndex) {
-                vertexColumns[vertexIndex] = resolveColumn(location.vertexCellIndices[vertexIndex]);
-                if (vertexColumns[vertexIndex] == nullptr || !vertexColumns[vertexIndex]->valid) {
-                    resetPatchToInactive(patch);
-                    return;
-                }
-            }
+                isCanonicalWorldTile
+                    ? computeWorldSurfaceFlowTileCellDirection(patch.tileKey, row, column, side, radiusMeters,
+                                                               tileStrideMeters)
+                    : glm::normalize(patch.centerDirectionUnit + patch.eastAxisUnit * (localEast / radiusMeters) +
+                                     patch.southAxisUnit * (localSouth / radiusMeters));
 
             const AuthoritativeFlowColumnData interpolated =
-                interpolateAuthoritativeFlowColumnData(vertexColumns, location.barycentricWeights);
-            const double cellTemperature = std::max(1.0, interpolated.temperatureKelvin);
-            const double localLiquidFraction =
-                interpolated.availableLiquidDepthMeters > 0.0
-                    ? evaluateCellLiquidFraction(cellTemperature,
-                                                 interpolated.mixture.firstMeltSolidusTemperatureKelvin,
-                                                 interpolated.mixture.liquidusTemperatureKelvin)
-                    : 0.0;
-            const double activeLayerThickness =
-                std::min(interpolated.shellThicknessMeters, defaultLocalFlowMaximumFreeSurfaceLayerDepthMeters);
-            double mobileDepth =
-                std::min(interpolated.availableLiquidDepthMeters, localLiquidFraction * activeLayerThickness);
-            if (!(mobileDepth > defaultWettingThresholdMeters)) {
-                mobileDepth = 0.0;
+                sampleAuthoritativeFlowColumnAtDirection(planetSnapshot, direction, hint, columnCache);
+            if (!interpolated.valid) {
+                resetPatchToInactive(patch);
+                return;
             }
-            const double bedElevation = interpolated.elevationMeters - mobileDepth;
+            const InitialMobileLayerSample mobileLayer = evaluateInitialMobileLayerSample(interpolated);
+            const double bedElevation = interpolated.elevationMeters - mobileLayer.mobileDepthMeters;
 
             patch.cellBaseElevationsMeters[index] = interpolated.elevationMeters;
             patch.cellAvailableLiquidDepthsMeters[index] = interpolated.availableLiquidDepthMeters;
@@ -175,9 +169,10 @@ void initializeLocalSurfaceFlowPatch(LocalSurfaceFlowPatch& patch, const planetR
             patch.cellIronFractions[index] = static_cast<float>(interpolated.ironFraction);
 
             const std::uint32_t rimDistance = std::min({row, side - 1U - row, column, side - 1U - column});
-            const bool isOpenBoundary = rimDistance < defaultLocalFlowOpenBoundaryWidthCells &&
-                                        mobileDepth > defaultLocalFlowOpenBoundaryMinimumDepthMeters &&
-                                        localLiquidFraction >= interpolated.mixture.meltPercolationThreshold;
+            const bool isOpenBoundary =
+                rimDistance < defaultLocalFlowOpenBoundaryWidthCells &&
+                mobileLayer.mobileDepthMeters > defaultLocalFlowOpenBoundaryMinimumDepthMeters &&
+                mobileLayer.liquidMassFraction >= interpolated.mixture.meltPercolationThreshold;
             patch.cellOpenBoundaryMask[index] = isOpenBoundary ? 1U : 0U;
             double boundaryRelaxation = 0.0;
             if (isOpenBoundary) {
@@ -187,10 +182,11 @@ void initializeLocalSurfaceFlowPatch(LocalSurfaceFlowPatch& patch, const planetR
             }
 
             patch.state.cells[index] = buildInitialSurfaceFlowCellState(
-                interpolated, bedElevation, mobileDepth, cellTemperature, localLiquidFraction, boundaryRelaxation);
+                interpolated, bedElevation, mobileLayer.mobileDepthMeters, mobileLayer.temperatureKelvin,
+                mobileLayer.liquidMassFraction, boundaryRelaxation);
 
-            maximumMobileDepth = std::max(maximumMobileDepth, mobileDepth);
-            maximumLiquidFraction = std::max(maximumLiquidFraction, localLiquidFraction);
+            maximumMobileDepth = std::max(maximumMobileDepth, mobileLayer.mobileDepthMeters);
+            maximumLiquidFraction = std::max(maximumLiquidFraction, mobileLayer.liquidMassFraction);
             world::accumulate(gravitySum, interpolated.gravityMetersPerSecondSquared);
             world::accumulate(availableLiquidDepthSum, interpolated.availableLiquidDepthMeters);
         }
@@ -214,7 +210,12 @@ void initializeLocalSurfaceFlowPatch(LocalSurfaceFlowPatch& patch, const planetR
         .coolDryBedSurface = true,
     };
     patch.hasActiveMobileFlow = true;
-    patch.snapshot = publishLocalSurfaceFlowSnapshot(patch, explicitPatchRevision);
+    if (isCanonicalWorldTile) {
+        static_cast<void>(populateNeighborhoodBaseOverlay(patch, planetSnapshot, columnCache));
+    }
+    if (publishInitialSnapshot) {
+        patch.snapshot = publishLocalSurfaceFlowSnapshot(patch, explicitPatchRevision);
+    }
 }
 
 } // namespace derivean::engine::surfaceFlowPatch

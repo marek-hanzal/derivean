@@ -1,0 +1,63 @@
+#include "surface-flow-patch/fn/BuildNeighborhoodBaseOverlay.hpp"
+
+#include "surface-flow-patch/constant/SurfaceFlowPatchSettings.hpp"
+#include "surface-flow-patch/fn/InterpolateAuthoritativeFlowColumn.hpp"
+#include "surface-relief/fn/ComputeMatteSurfaceAlbedo.hpp"
+
+#include <cstdint>
+#include <glm/geometric.hpp>
+#include <limits>
+
+namespace derivean::engine::surfaceFlowPatch {
+
+bool populateNeighborhoodBaseOverlay(LocalSurfaceFlowPatch& patch, const planetRun::Snapshot& planetSnapshot,
+                                     std::map<std::uint32_t, AuthoritativeFlowColumnData>& columnCache) {
+    if (!planetSnapshot.sample || !planetSnapshot.sample->matter || !planetSnapshot.sample->matter->grid ||
+        !(patch.planetRadiusMeters > 0.0)) {
+        return false;
+    }
+
+    const std::uint32_t snapshotSide = defaultLocalFlowSnapshotGridSideCells;
+    const double spacing = patch.cellSpacingMeters;
+    const double halfExtent = 0.5 * static_cast<double>(snapshotSide) * spacing;
+    const std::size_t cellCount = static_cast<std::size_t>(snapshotSide) * static_cast<std::size_t>(snapshotSide);
+
+    auto& overlay = patch.neighborhoodBaseOverlay;
+    overlay.gridSideCells = snapshotSide;
+    overlay.cellSpacingMeters = spacing;
+    overlay.surfaceElevationMeters.resize(cellCount);
+    overlay.temperatureKelvin.resize(cellCount);
+    overlay.liquidMassFraction.resize(cellCount);
+    overlay.mobileDepthMeters.resize(cellCount);
+    overlay.matteAlbedoRgb.resize(cellCount);
+
+    std::uint32_t hint = std::numeric_limits<std::uint32_t>::max();
+    for (std::uint32_t row = 0U; row < snapshotSide; ++row) {
+        const double localSouth = (static_cast<double>(row) + 0.5) * spacing - halfExtent;
+        for (std::uint32_t column = 0U; column < snapshotSide; ++column) {
+            const double localEast = (static_cast<double>(column) + 0.5) * spacing - halfExtent;
+            const std::size_t index = static_cast<std::size_t>(row) * snapshotSide + column;
+            const glm::dvec3 direction =
+                glm::normalize(patch.centerDirectionUnit + patch.eastAxisUnit * (localEast / patch.planetRadiusMeters) +
+                               patch.southAxisUnit * (localSouth / patch.planetRadiusMeters));
+
+            const AuthoritativeFlowColumnData interpolated =
+                sampleAuthoritativeFlowColumnAtDirection(planetSnapshot, direction, hint, columnCache);
+            if (!interpolated.valid) {
+                overlay = {};
+                return false;
+            }
+            const InitialMobileLayerSample mobileLayer = evaluateInitialMobileLayerSample(interpolated);
+
+            overlay.surfaceElevationMeters[index] = interpolated.elevationMeters;
+            overlay.temperatureKelvin[index] = static_cast<float>(mobileLayer.temperatureKelvin);
+            overlay.liquidMassFraction[index] = static_cast<float>(mobileLayer.liquidMassFraction);
+            overlay.mobileDepthMeters[index] = static_cast<float>(mobileLayer.mobileDepthMeters);
+            overlay.matteAlbedoRgb[index] = surfaceExplorer::computeMatteSurfaceAlbedoRgb(
+                interpolated.ironFraction, mobileLayer.liquidMassFraction, mobileLayer.temperatureKelvin);
+        }
+    }
+    return true;
+}
+
+} // namespace derivean::engine::surfaceFlowPatch

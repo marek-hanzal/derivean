@@ -8,15 +8,36 @@
 
 namespace derivean::engine::surfaceFlowPatch {
 
-// Maps any unit surface direction onto its canonical camera-independent cube-sphere tile key.
+// Maps any unit surface direction onto its canonical camera-independent non-overlapping cube-sphere tile key.
 [[nodiscard]] WorldSurfaceFlowTileKey quantizeWorldSurfaceFlowTileKey(
     std::uint64_t sourceRunIdentity, std::uint64_t sourceMatterRevision, glm::dvec3 unitDirection,
+    double planetRadiusMeters, double tileStrideMeters = defaultLocalFlowWorldTileStrideMeters) noexcept;
+
+// Computes the unit sphere direction at fractional coordinates (horizontalFraction, verticalFraction) in [0, 1]^2
+// within a canonical cube-sphere world tile.
+[[nodiscard]] glm::dvec3 computeWorldSurfaceFlowTileDirectionAtFractions(
+    const WorldSurfaceFlowTileKey& tileKey, double horizontalFraction, double verticalFraction,
     double planetRadiusMeters, double tileStrideMeters = defaultLocalFlowWorldTileStrideMeters) noexcept;
 
 // Reconstructs the fixed world-space unit center direction of a quantized cube-sphere tile.
 [[nodiscard]] glm::dvec3 computeWorldSurfaceFlowTileCenterDirection(
     const WorldSurfaceFlowTileKey& tileKey, double planetRadiusMeters,
     double tileStrideMeters = defaultLocalFlowWorldTileStrideMeters) noexcept;
+
+// Computes the exact unit sphere direction of cell (row, column) inside a canonical cube-sphere tile.
+[[nodiscard]] glm::dvec3 computeWorldSurfaceFlowTileCellDirection(
+    const WorldSurfaceFlowTileKey& tileKey, std::uint32_t row, std::uint32_t column, std::uint32_t gridSideCells,
+    double planetRadiusMeters, double tileStrideMeters = defaultLocalFlowWorldTileStrideMeters) noexcept;
+
+// Projects a unit world surface direction into fractional [0, 1) coordinates within tileKey on its cube face.
+[[nodiscard]] bool projectDirectionOntoWorldSurfaceFlowTile(
+    const WorldSurfaceFlowTileKey& tileKey, glm::dvec3 unitDirection, double planetRadiusMeters,
+    double& horizontalFractionOut, double& verticalFractionOut,
+    double tileStrideMeters = defaultLocalFlowWorldTileStrideMeters) noexcept;
+
+// Builds a deterministic orthonormal world tangent frame aligned with the tile's cube-face lattice axes.
+void buildCanonicalWorldTileTangentFrame(const WorldSurfaceFlowTileKey& tileKey, glm::dvec3 centerDirectionUnit,
+                                         glm::dvec3& eastAxisUnitOut, glm::dvec3& southAxisUnitOut) noexcept;
 
 // Builds a deterministic orthonormal world tangent frame (east, south) purely from a sphere direction.
 void buildCanonicalLocalTangentFrame(glm::dvec3 centerDirectionUnit, glm::dvec3& eastAxisUnitOut,

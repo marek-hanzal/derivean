@@ -1,6 +1,7 @@
 #pragma once
 
 #include "surface-flow-patch/constant/SurfaceFlowPatchSettings.hpp"
+#include "surface-flow-patch/schema/LocalSurfaceFlowBaseOverlayCache.hpp"
 #include "surface-flow-patch/schema/WorldSurfaceFlowTileKey.hpp"
 #include "surface-flow/schema/SurfaceFlowConfiguration.hpp"
 #include "surface-flow/schema/SurfaceFlowGraph.hpp"
@@ -38,6 +39,7 @@ struct LocalSurfaceFlowPatch {
     simulation::time::SimulationClock lastSimulationClock{};
     bool enableAstronomicalForcing = true;
     bool hasActiveMobileFlow = false;
+    bool usesCubeFaceLattice = false;
 
     std::vector<double> cellBaseElevationsMeters;
     std::vector<double> cellAvailableLiquidDepthsMeters;
@@ -49,6 +51,7 @@ struct LocalSurfaceFlowPatch {
     simulation::surfaceFlow::SurfaceFlowState state{};
     simulation::surfaceFlow::SurfaceFlowConfiguration solverConfiguration{};
     simulation::surfaceFlow::SurfaceFlowLedger cumulativeLedger{};
+    LocalSurfaceFlowBaseOverlayCache neighborhoodBaseOverlay{};
     std::shared_ptr<const surfaceExplorer::LocalSurfaceFlowSnapshot> snapshot{};
 };
 

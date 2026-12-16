@@ -8,15 +8,11 @@
 
 namespace derivean::engine::surfaceFlowPatch {
 
-std::shared_ptr<const surfaceExplorer::LocalSurfaceFlowSnapshot> publishLocalSurfaceFlowSnapshot(
-    LocalSurfaceFlowPatch& patch, std::uint64_t explicitPatchRevision) {
-    if (!patch.hasActiveMobileFlow) {
-        patch.snapshot.reset();
-        return nullptr;
-    }
-    const std::uint32_t side = patch.gridSideCells;
-    const std::size_t cellCount = static_cast<std::size_t>(side) * static_cast<std::size_t>(side);
-    const double halfExtent = 0.5 * static_cast<double>(side) * patch.cellSpacingMeters;
+std::shared_ptr<surfaceExplorer::LocalSurfaceFlowSnapshot> allocateLocalSurfaceFlowSnapshotBuffer(
+    LocalSurfaceFlowPatch& patch, std::uint32_t snapshotSideCells, std::uint64_t explicitPatchRevision) {
+    const std::size_t cellCount =
+        static_cast<std::size_t>(snapshotSideCells) * static_cast<std::size_t>(snapshotSideCells);
+    const double halfExtent = 0.5 * static_cast<double>(snapshotSideCells) * patch.cellSpacingMeters;
     const double maximumCornerArc = (halfExtent * 1.48) / std::max(patch.planetRadiusMeters, 1.0);
 
     auto snapshot = std::make_shared<surfaceExplorer::LocalSurfaceFlowSnapshot>();
@@ -25,15 +21,11 @@ std::shared_ptr<const surfaceExplorer::LocalSurfaceFlowSnapshot> publishLocalSur
     snapshot->southAxisUnit = patch.southAxisUnit;
     snapshot->planetRadiusMeters = patch.planetRadiusMeters;
     snapshot->minimumNormalDot = std::cos(maximumCornerArc);
-    snapshot->gridSideCells = side;
+    snapshot->gridSideCells = snapshotSideCells;
     snapshot->cellSpacingMeters = patch.cellSpacingMeters;
     snapshot->halfExtentMeters = halfExtent;
     snapshot->edgeBlendMarginMeters = patch.edgeBlendMarginMeters;
-    if (explicitPatchRevision != 0U) {
-        patch.patchRevision = explicitPatchRevision;
-    } else {
-        ++patch.patchRevision;
-    }
+    patch.patchRevision = explicitPatchRevision != 0U ? explicitPatchRevision : (patch.patchRevision + 1U);
     snapshot->patchRevision = patch.patchRevision;
     snapshot->hasActiveMobileFlow = true;
 
@@ -43,13 +35,45 @@ std::shared_ptr<const surfaceExplorer::LocalSurfaceFlowSnapshot> publishLocalSur
     snapshot->mobileDepthMeters.resize(cellCount);
     snapshot->accretedBedThicknessMeters.resize(cellCount);
     snapshot->matteAlbedoRgb.resize(cellCount);
+    return snapshot;
+}
 
-    double minimumElevation = std::numeric_limits<double>::max();
-    double maximumElevation = std::numeric_limits<double>::lowest();
+void populateActiveSurfaceFlowSnapshotTelemetry(const LocalSurfaceFlowPatch& patch,
+                                                surfaceExplorer::LocalSurfaceFlowSnapshot& snapshot) noexcept {
+    const std::size_t cellCount = patch.state.cells.size();
+    const double defaultArea = patch.cellSpacingMeters * patch.cellSpacingMeters;
+    const bool hasGraphAreas = patch.sharedGraph && patch.sharedGraph->cellAreasSquareMeters.size() == cellCount;
+
     double peakWaveHeight = 0.0;
     double peakSolidified = 0.0;
     double totalSolidifiedVolume = 0.0;
-    const double cellArea = patch.cellSpacingMeters * patch.cellSpacingMeters;
+    for (std::size_t index = 0U; index < cellCount; ++index) {
+        const auto& cell = patch.state.cells[index];
+        const double elevation = cell.bedElevationMeters + cell.mobileDepthMeters;
+        const double cellArea = hasGraphAreas ? patch.sharedGraph->cellAreasSquareMeters[index] : defaultArea;
+        if (cell.mobileDepthMeters > 0.05) {
+            peakWaveHeight = std::max(peakWaveHeight, elevation - patch.cellBaseElevationsMeters[index]);
+        }
+        peakSolidified = std::max(peakSolidified, cell.accretedBedThicknessMeters);
+        totalSolidifiedVolume += cell.accretedBedThicknessMeters * cellArea;
+    }
+    snapshot.peakWaveHeightMeters = peakWaveHeight;
+    snapshot.peakSolidifiedThicknessMeters = peakSolidified;
+    snapshot.totalSolidifiedVolumeCubicMeters = totalSolidifiedVolume;
+}
+
+std::shared_ptr<const surfaceExplorer::LocalSurfaceFlowSnapshot> publishLocalSurfaceFlowSnapshot(
+    LocalSurfaceFlowPatch& patch, std::uint64_t explicitPatchRevision) {
+    if (!patch.hasActiveMobileFlow) {
+        patch.snapshot.reset();
+        return nullptr;
+    }
+    const std::uint32_t side = patch.gridSideCells;
+    const std::size_t cellCount = static_cast<std::size_t>(side) * static_cast<std::size_t>(side);
+    auto snapshot = allocateLocalSurfaceFlowSnapshotBuffer(patch, side, explicitPatchRevision);
+
+    double minimumElevation = std::numeric_limits<double>::max();
+    double maximumElevation = std::numeric_limits<double>::lowest();
 
     for (std::size_t index = 0U; index < cellCount; ++index) {
         const auto& cell = patch.state.cells[index];
@@ -64,17 +88,10 @@ std::shared_ptr<const surfaceExplorer::LocalSurfaceFlowSnapshot> publishLocalSur
 
         minimumElevation = std::min(minimumElevation, elevation);
         maximumElevation = std::max(maximumElevation, elevation);
-        if (cell.mobileDepthMeters > 0.05) {
-            peakWaveHeight = std::max(peakWaveHeight, elevation - patch.cellBaseElevationsMeters[index]);
-        }
-        peakSolidified = std::max(peakSolidified, cell.accretedBedThicknessMeters);
-        totalSolidifiedVolume += cell.accretedBedThicknessMeters * cellArea;
     }
     snapshot->minimumElevationMeters = minimumElevation;
     snapshot->maximumElevationMeters = maximumElevation;
-    snapshot->peakWaveHeightMeters = peakWaveHeight;
-    snapshot->peakSolidifiedThicknessMeters = peakSolidified;
-    snapshot->totalSolidifiedVolumeCubicMeters = totalSolidifiedVolume;
+    populateActiveSurfaceFlowSnapshotTelemetry(patch, *snapshot);
     patch.snapshot = snapshot;
     return snapshot;
 }

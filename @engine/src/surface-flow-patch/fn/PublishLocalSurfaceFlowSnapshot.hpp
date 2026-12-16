@@ -1,6 +1,7 @@
 #pragma once
 
 #include "surface-flow-patch/schema/LocalSurfaceFlowPatch.hpp"
+#include "surface-flow-patch/schema/PersistentSurfaceFlowStore.hpp"
 #include "surface-relief/schema/LocalSurfaceFlowSnapshot.hpp"
 
 #include <cstdint>
@@ -8,9 +9,25 @@
 
 namespace derivean::engine::surfaceFlowPatch {
 
-// Publishes an immutable LocalSurfaceFlowSnapshot from the patch's authoritative solver state.
+// Allocates and initializes the header metadata and cell arrays for a LocalSurfaceFlowSnapshot.
+[[nodiscard]] std::shared_ptr<surfaceExplorer::LocalSurfaceFlowSnapshot> allocateLocalSurfaceFlowSnapshotBuffer(
+    LocalSurfaceFlowPatch& patch, std::uint32_t snapshotSideCells, std::uint64_t explicitPatchRevision = 0U);
+
+// Computes peak wave height, peak solidified thickness, and total solidified volume over patch's cells.
+void populateActiveSurfaceFlowSnapshotTelemetry(const LocalSurfaceFlowPatch& patch,
+                                                surfaceExplorer::LocalSurfaceFlowSnapshot& snapshot) noexcept;
+
+// Publishes an immutable LocalSurfaceFlowSnapshot from a single standalone patch's authoritative solver state.
 // When explicitPatchRevision is nonzero, assigns that globally monotonic revision to both patch and snapshot.
 [[nodiscard]] std::shared_ptr<const surfaceExplorer::LocalSurfaceFlowSnapshot> publishLocalSurfaceFlowSnapshot(
     LocalSurfaceFlowPatch& patch, std::uint64_t explicitPatchRevision = 0U);
+
+// Publishes a seamless 128 x 128 (256 m x 256 m) neighborhood LocalSurfaceFlowSnapshot centered on activePatch.
+// Every world coordinate inside the snapshot reads strictly from its unique canonical owning tile across
+// store.tiles (hot cache) and store.archivedTiles (cold archive), never from a duplicate overlapping simulation.
+[[nodiscard]] std::shared_ptr<const surfaceExplorer::LocalSurfaceFlowSnapshot>
+publishPersistentSurfaceFlowNeighborhoodSnapshot(const PersistentSurfaceFlowStore& store,
+                                                 LocalSurfaceFlowPatch& activePatch,
+                                                 std::uint64_t explicitPatchRevision = 0U);
 
 } // namespace derivean::engine::surfaceFlowPatch

@@ -18,6 +18,6 @@ void initializeLocalSurfaceFlowPatch(
     LocalSurfaceFlowPatch& patch, const planetRun::Snapshot& planetSnapshot, glm::dvec3 centerDirectionUnit,
     const simulation::time::SimulationClock& initialClock,
     std::shared_ptr<const simulation::surfaceFlow::SurfaceFlowGraph> sharedGraph = nullptr,
-    std::uint64_t explicitPatchRevision = 0U);
+    std::uint64_t explicitPatchRevision = 0U, bool publishInitialSnapshot = true);
 
 } // namespace derivean::engine::surfaceFlowPatch

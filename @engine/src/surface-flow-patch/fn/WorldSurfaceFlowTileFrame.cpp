@@ -37,15 +37,18 @@ constexpr std::array<CubeFaceBasis, 6> cubeFaceBases{{
     return direction.z >= 0.0 ? 4U : 5U;
 }
 
+[[nodiscard]] glm::dvec3 normalizeOrDefaultDirection(glm::dvec3 direction) noexcept {
+    const double directionLength = glm::length(direction);
+    return (std::isfinite(directionLength) && directionLength > 0.0) ? (direction / directionLength)
+                                                                     : glm::dvec3{0.0, 1.0, 0.0};
+}
+
 } // namespace
 
 WorldSurfaceFlowTileKey quantizeWorldSurfaceFlowTileKey(std::uint64_t sourceRunIdentity,
                                                         std::uint64_t sourceMatterRevision, glm::dvec3 unitDirection,
                                                         double planetRadiusMeters, double tileStrideMeters) noexcept {
-    const double directionLength = glm::length(unitDirection);
-    const glm::dvec3 normalizedDirection = (std::isfinite(directionLength) && directionLength > 0.0)
-                                               ? (unitDirection / directionLength)
-                                               : glm::dvec3{0.0, 1.0, 0.0};
+    const glm::dvec3 normalizedDirection = normalizeOrDefaultDirection(unitDirection);
     const std::uint8_t faceIndex = selectCubeFaceIndex(normalizedDirection);
     const auto& basis = cubeFaceBases[faceIndex];
 
@@ -57,10 +60,11 @@ WorldSurfaceFlowTileKey quantizeWorldSurfaceFlowTileKey(std::uint64_t sourceRunI
     const double safeRadius =
         (std::isfinite(planetRadiusMeters) && planetRadiusMeters > 0.0) ? planetRadiusMeters : 1.0;
     const double safeStride = (std::isfinite(tileStrideMeters) && tileStrideMeters > 0.0) ? tileStrideMeters : 1.0;
+    // Half-open [k - 0.5, k + 0.5) partition guarantees every sphere coordinate has exactly one canonical owner.
     const auto horizontalIndex =
-        static_cast<std::int64_t>(std::llround((horizontalAngleRadians * safeRadius) / safeStride));
+        static_cast<std::int64_t>(std::floor((horizontalAngleRadians * safeRadius) / safeStride + 0.5));
     const auto verticalIndex =
-        static_cast<std::int64_t>(std::llround((verticalAngleRadians * safeRadius) / safeStride));
+        static_cast<std::int64_t>(std::floor((verticalAngleRadians * safeRadius) / safeStride + 0.5));
 
     return WorldSurfaceFlowTileKey{
         .sourceRunIdentity = sourceRunIdentity,
@@ -71,31 +75,83 @@ WorldSurfaceFlowTileKey quantizeWorldSurfaceFlowTileKey(std::uint64_t sourceRunI
     };
 }
 
-glm::dvec3 computeWorldSurfaceFlowTileCenterDirection(const WorldSurfaceFlowTileKey& tileKey, double planetRadiusMeters,
-                                                      double tileStrideMeters) noexcept {
+glm::dvec3 computeWorldSurfaceFlowTileDirectionAtFractions(const WorldSurfaceFlowTileKey& tileKey,
+                                                           double horizontalFraction, double verticalFraction,
+                                                           double planetRadiusMeters,
+                                                           double tileStrideMeters) noexcept {
     const std::uint8_t safeFace = tileKey.cubeFaceIndex < cubeFaceBases.size() ? tileKey.cubeFaceIndex : 0U;
     const auto& basis = cubeFaceBases[safeFace];
     const double safeRadius =
         (std::isfinite(planetRadiusMeters) && planetRadiusMeters > 0.0) ? planetRadiusMeters : 1.0;
     const double safeStride = (std::isfinite(tileStrideMeters) && tileStrideMeters > 0.0) ? tileStrideMeters : 1.0;
 
-    // Keep reconstructed centers strictly inside the owning cube face so quantize(center(key)) == key.
+    // Keep reconstructed coordinates strictly inside the owning cube face so quantize(center(key)) == key.
     constexpr double maximumFaceAngleRadians = 0.25 * std::numbers::pi - 1.0e-9;
+    const double horizontalMeters =
+        (static_cast<double>(tileKey.tileHorizontalIndex) - 0.5 + horizontalFraction) * safeStride;
+    const double verticalMeters =
+        (static_cast<double>(tileKey.tileVerticalIndex) - 0.5 + verticalFraction) * safeStride;
     const double horizontalAngleRadians =
-        std::clamp((static_cast<double>(tileKey.tileHorizontalIndex) * safeStride) / safeRadius,
-                   -maximumFaceAngleRadians, maximumFaceAngleRadians);
+        std::clamp(horizontalMeters / safeRadius, -maximumFaceAngleRadians, maximumFaceAngleRadians);
     const double verticalAngleRadians =
-        std::clamp((static_cast<double>(tileKey.tileVerticalIndex) * safeStride) / safeRadius, -maximumFaceAngleRadians,
-                   maximumFaceAngleRadians);
+        std::clamp(verticalMeters / safeRadius, -maximumFaceAngleRadians, maximumFaceAngleRadians);
 
     const glm::dvec3 direction = basis.normalAxis + std::tan(horizontalAngleRadians) * basis.horizontalAxis +
                                  std::tan(verticalAngleRadians) * basis.verticalAxis;
     return glm::normalize(direction);
 }
 
+glm::dvec3 computeWorldSurfaceFlowTileCenterDirection(const WorldSurfaceFlowTileKey& tileKey, double planetRadiusMeters,
+                                                      double tileStrideMeters) noexcept {
+    return computeWorldSurfaceFlowTileDirectionAtFractions(tileKey, 0.5, 0.5, planetRadiusMeters, tileStrideMeters);
+}
+
+glm::dvec3 computeWorldSurfaceFlowTileCellDirection(const WorldSurfaceFlowTileKey& tileKey, std::uint32_t row,
+                                                    std::uint32_t column, std::uint32_t gridSideCells,
+                                                    double planetRadiusMeters, double tileStrideMeters) noexcept {
+    const double safeSide = static_cast<double>(std::max(gridSideCells, 1U));
+    const double horizontalFraction = (static_cast<double>(column) + 0.5) / safeSide;
+    const double verticalFraction = (static_cast<double>(row) + 0.5) / safeSide;
+    return computeWorldSurfaceFlowTileDirectionAtFractions(tileKey, horizontalFraction, verticalFraction,
+                                                           planetRadiusMeters, tileStrideMeters);
+}
+
+bool projectDirectionOntoWorldSurfaceFlowTile(const WorldSurfaceFlowTileKey& tileKey, glm::dvec3 unitDirection,
+                                              double planetRadiusMeters, double& horizontalFractionOut,
+                                              double& verticalFractionOut, double tileStrideMeters) noexcept {
+    const std::uint8_t safeFace = tileKey.cubeFaceIndex < cubeFaceBases.size() ? tileKey.cubeFaceIndex : 0U;
+    const auto& basis = cubeFaceBases[safeFace];
+    const glm::dvec3 normalizedDirection = normalizeOrDefaultDirection(unitDirection);
+    const double normalComponent = glm::dot(normalizedDirection, basis.normalAxis);
+    if (!(normalComponent > 1.0e-12)) {
+        return false;
+    }
+    const double safeRadius =
+        (std::isfinite(planetRadiusMeters) && planetRadiusMeters > 0.0) ? planetRadiusMeters : 1.0;
+    const double safeStride = (std::isfinite(tileStrideMeters) && tileStrideMeters > 0.0) ? tileStrideMeters : 1.0;
+    const double horizontalAngleRadians =
+        std::atan(glm::dot(normalizedDirection, basis.horizontalAxis) / normalComponent);
+    const double verticalAngleRadians = std::atan(glm::dot(normalizedDirection, basis.verticalAxis) / normalComponent);
+    horizontalFractionOut =
+        (horizontalAngleRadians * safeRadius) / safeStride - (static_cast<double>(tileKey.tileHorizontalIndex) - 0.5);
+    verticalFractionOut =
+        (verticalAngleRadians * safeRadius) / safeStride - (static_cast<double>(tileKey.tileVerticalIndex) - 0.5);
+    return true;
+}
+
+void buildCanonicalWorldTileTangentFrame(const WorldSurfaceFlowTileKey& tileKey, glm::dvec3 centerDirectionUnit,
+                                         glm::dvec3& eastAxisUnitOut, glm::dvec3& southAxisUnitOut) noexcept {
+    const std::uint8_t safeFace = tileKey.cubeFaceIndex < cubeFaceBases.size() ? tileKey.cubeFaceIndex : 0U;
+    const auto& basis = cubeFaceBases[safeFace];
+    const glm::dvec3 upAxis = normalizeOrDefaultDirection(centerDirectionUnit);
+    const glm::dvec3 projectedHorizontal = basis.horizontalAxis - glm::dot(basis.horizontalAxis, upAxis) * upAxis;
+    eastAxisUnitOut = glm::normalize(projectedHorizontal);
+    southAxisUnitOut = glm::normalize(glm::cross(eastAxisUnitOut, upAxis));
+}
+
 void buildCanonicalLocalTangentFrame(glm::dvec3 centerDirectionUnit, glm::dvec3& eastAxisUnitOut,
                                      glm::dvec3& southAxisUnitOut) noexcept {
-    const glm::dvec3 upAxis = glm::normalize(centerDirectionUnit);
+    const glm::dvec3 upAxis = normalizeOrDefaultDirection(centerDirectionUnit);
     const glm::dvec3 referenceAxis = std::abs(upAxis.y) < 0.92 ? glm::dvec3{0.0, 1.0, 0.0} : glm::dvec3{1.0, 0.0, 0.0};
     eastAxisUnitOut = glm::normalize(glm::cross(referenceAxis, upAxis));
     southAxisUnitOut = glm::normalize(glm::cross(eastAxisUnitOut, upAxis));

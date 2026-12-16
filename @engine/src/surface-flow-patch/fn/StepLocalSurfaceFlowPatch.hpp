@@ -16,6 +16,10 @@ class WorkQueue;
 
 namespace derivean::engine::surfaceFlowPatch {
 
+// Computes the deterministic substep count and uniform substep duration for deltaSeconds.
+void computeLocalSurfaceFlowSubstepSchedule(double deltaSeconds, int& substepCountOut,
+                                            double& substepSecondsOut) noexcept;
+
 // Advances the local 3D active patch by deltaSeconds using simulation::surfaceFlow::evolveSurfaceFlow
 // under pure gravitational slopes, viscosity, radiation, layer K-2 conduction, and astronomical Moon + Sun
 // degree-2 tidal forcing. Aggregates ALL substeps into the returned SurfaceFlowLedger and atomically retains
@@ -23,6 +27,7 @@ namespace derivean::engine::surfaceFlowPatch {
 [[nodiscard]] std::expected<simulation::surfaceFlow::SurfaceFlowLedger, std::string> stepLocalSurfaceFlowPatch(
     LocalSurfaceFlowPatch& patch, const simulation::time::SimulationClock& liveClock, double deltaSeconds,
     simulation::surfaceFlow::SurfaceFlowWorkspace* externalWorkspace = nullptr, core::WorkQueue* workQueue = nullptr,
-    simulation::surfaceFlow::SurfaceFlowState* rollbackStateBuffer = nullptr, std::uint64_t explicitPatchRevision = 0U);
+    simulation::surfaceFlow::SurfaceFlowState* rollbackStateBuffer = nullptr, std::uint64_t explicitPatchRevision = 0U,
+    bool publishSnapshot = true);
 
 } // namespace derivean::engine::surfaceFlowPatch

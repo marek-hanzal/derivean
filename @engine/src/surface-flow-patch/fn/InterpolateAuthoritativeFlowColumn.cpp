@@ -1,5 +1,11 @@
 #include "surface-flow-patch/fn/InterpolateAuthoritativeFlowColumn.hpp"
 
+#include "surface-flow-patch/constant/SurfaceFlowPatchSettings.hpp"
+#include "surface-flow-patch/fn/ReadAuthoritativeFlowColumn.hpp"
+#include "surface-flow/constant/SurfaceFlowConstants.hpp"
+#include "surface-flow/fn/CellSurfaceThermodynamics.hpp"
+#include "voronoi-sphere/location/fn/LocateDelaunayCell.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -67,6 +73,54 @@ AuthoritativeFlowColumnData interpolateAuthoritativeFlowColumnData(
     result.mixture.solidReferenceViscosityPascalSeconds = std::exp(weightedLogSolidViscosity);
     result.valid = true;
     return result;
+}
+
+AuthoritativeFlowColumnData sampleAuthoritativeFlowColumnAtDirection(
+    const planetRun::Snapshot& planetSnapshot, glm::dvec3 unitDirection, std::uint32_t& triangleHintInOut,
+    std::map<std::uint32_t, AuthoritativeFlowColumnData>& columnCache) {
+    if (!planetSnapshot.sample || !planetSnapshot.sample->matter || !planetSnapshot.sample->matter->grid) {
+        return {};
+    }
+    const auto& grid = *planetSnapshot.sample->matter->grid;
+    const core::Vector3Double sphereDirection{unitDirection.x, unitDirection.y, unitDirection.z};
+    const auto location =
+        world::voronoiSphere::locateDelaunayBarycentricWithHint(grid, sphereDirection, triangleHintInOut);
+
+    std::array<const AuthoritativeFlowColumnData*, 3> vertexColumns{};
+    for (std::size_t vertexIndex = 0U; vertexIndex < 3U; ++vertexIndex) {
+        const std::uint32_t columnIndex = location.vertexCellIndices[vertexIndex];
+        auto iterator = columnCache.find(columnIndex);
+        if (iterator == columnCache.end()) {
+            iterator =
+                columnCache.emplace(columnIndex, readAuthoritativeFlowColumnData(planetSnapshot, columnIndex)).first;
+        }
+        if (!iterator->second.valid) {
+            return {};
+        }
+        vertexColumns[vertexIndex] = &iterator->second;
+    }
+    return interpolateAuthoritativeFlowColumnData(vertexColumns, location.barycentricWeights);
+}
+
+InitialMobileLayerSample evaluateInitialMobileLayerSample(const AuthoritativeFlowColumnData& interpolated) noexcept {
+    const double cellTemperature = std::max(1.0, interpolated.temperatureKelvin);
+    const double localLiquidFraction =
+        interpolated.availableLiquidDepthMeters > 0.0
+            ? simulation::surfaceFlow::evaluateCellLiquidFraction(
+                  cellTemperature, interpolated.mixture.firstMeltSolidusTemperatureKelvin,
+                  interpolated.mixture.liquidusTemperatureKelvin)
+            : 0.0;
+    const double activeLayerThickness =
+        std::min(interpolated.shellThicknessMeters, defaultLocalFlowMaximumFreeSurfaceLayerDepthMeters);
+    double mobileDepth = std::min(interpolated.availableLiquidDepthMeters, localLiquidFraction * activeLayerThickness);
+    if (!(mobileDepth > simulation::surfaceFlow::defaultWettingThresholdMeters)) {
+        mobileDepth = 0.0;
+    }
+    return InitialMobileLayerSample{
+        .temperatureKelvin = cellTemperature,
+        .liquidMassFraction = localLiquidFraction,
+        .mobileDepthMeters = mobileDepth,
+    };
 }
 
 simulation::surfaceFlow::SurfaceFlowCellState buildInitialSurfaceFlowCellState(
