@@ -1,6 +1,5 @@
 #include "crustal-surface/fn/SelectVolcanicVentCells.hpp"
 
-#include "crustal-surface/fn/CrustalStratigraphyHelpers.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 
 #include <algorithm>
@@ -131,7 +130,8 @@ VolcanicVentDistribution selectContinuousTensorVentCells(const world::voronoiSph
         const double principalExtensionOne = meanExtension + shearRadius;
         const double principalExtensionTwo = meanExtension - shearRadius;
 
-        if (principalExtensionOne > 0.0 && principalExtensionOne > 0.25 * std::abs(principalExtensionTwo) &&
+        if (bestWeaknessScore >= 0.05 && principalExtensionOne > 0.0 &&
+            principalExtensionOne > 0.25 * std::abs(principalExtensionTwo) &&
             shearRadius + std::abs(meanExtension) > 1.0e-18) {
             const double extensionAngle = 0.5 * std::atan2(2.0 * symmetricShear, 2.0 * deviatoricHalf);
             const core::Vector3Double extensionAxis =
@@ -175,60 +175,19 @@ VolcanicVentDistribution selectContinuousTensorVentCells(const world::voronoiSph
         }
     }
 
+    // Continuous non-fissure emplacement: damaged fault zones localize onto their fractured conduit cell, whereas broad
+    // undamaged mantle upwellings inject uniformly across the parent footprint so gravity-driven viscous flow spreads
+    // continuously across L_surface boundaries without imprinting coarse mantle column lattice patterns.
+    if (bestWeaknessScore < 0.05) {
+        const double uniformWeight = 1.0 / static_cast<double>(childCells.size());
+        distribution.ventCells.assign(childCells.begin(), childCells.end());
+        distribution.ventWeights.assign(childCells.size(), uniformWeight);
+        return distribution;
+    }
+
     distribution.ventCells.push_back(pivotCell);
     distribution.ventWeights.push_back(1.0);
     return distribution;
-}
-
-void condenseVolcanicVolatileApron(const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid, double radiusSquared,
-                                   const VolcanicVentDistribution& vent,
-                                   const crustalTectonics::VolcanicColumnEruptionRecord& record,
-                                   CrustalSurfaceState& stateInOut) {
-    if (record.volatileComponent == 0U || !(record.volatileExsolvedVolumeCubicMeters > 0.0) ||
-        !(record.volatileCondensationTemperatureKelvin > 0.0)) {
-        return;
-    }
-    std::vector<std::uint32_t> apronCells;
-    std::vector<double> apronWeights;
-    double apronWeightSum = 0.0;
-    const auto considerCell = [&](std::uint32_t candidateCell, double weight) {
-        if (static_cast<double>(stateInOut.surfaceSkinTemperatureKelvin[candidateCell]) >=
-            record.volatileCondensationTemperatureKelvin) {
-            return;
-        }
-        for (std::uint32_t existing : apronCells) {
-            if (existing == candidateCell) {
-                return;
-            }
-        }
-        apronCells.push_back(candidateCell);
-        apronWeights.push_back(weight);
-        apronWeightSum += weight;
-    };
-    for (std::uint32_t ventCell : vent.ventCells) {
-        considerCell(ventCell, 1.0);
-        const std::uint8_t neighborCount = surfaceGrid.cellPolygonVertexCounts[ventCell];
-        for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
-            considerCell(surfaceGrid.cellNeighborIndices[ventCell][slot], 0.35);
-        }
-    }
-    if (!(apronWeightSum > 0.0)) {
-        return;
-    }
-    const std::uint8_t volatileKey = static_cast<std::uint8_t>(std::min<std::uint32_t>(record.volatileComponent, 255U));
-    for (std::size_t slot = 0U; slot < apronCells.size(); ++slot) {
-        const std::uint32_t cell = apronCells[slot];
-        const double cellArea = radiusSquared * surfaceGrid.cellSolidAnglesSteradians[cell];
-        if (!(cellArea > 0.0)) {
-            continue;
-        }
-        const double condensateThickness =
-            (record.volatileExsolvedVolumeCubicMeters * (apronWeights[slot] / apronWeightSum)) / cellArea;
-        const double existingCap =
-            std::max(static_cast<double>(stateInOut.layerThicknessMeters[surfaceCapLayerIndex][cell]), 0.0);
-        mixLayerComposition(stateInOut, surfaceCapLayerIndex, cell, existingCap, condensateThickness, volatileKey, 0U,
-                            0.0);
-    }
 }
 
 } // namespace derivean::simulation::crustalSurface

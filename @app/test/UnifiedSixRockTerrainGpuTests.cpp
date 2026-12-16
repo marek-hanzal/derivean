@@ -1,0 +1,725 @@
+#include "GpuContractTests.hpp"
+
+#include "desktop/fn/DrawDesktop.hpp"
+#include "desktop/schema/DesktopScene.hpp"
+#include "frame-capture/service/PresentedFrame.hpp"
+#include "matter/fn/ColumnGeometry.hpp"
+#include "planet/fn/PlanetSlot.hpp"
+#include "planet/service/PlanetControl.hpp"
+#include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
+#include "regional-surface-walls/fn/MergeRegionalSurfaceWalls.hpp"
+#include "surface-chart/fn/TerrainChart.hpp"
+#include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
+#include "surface-relief/fn/EvaluateCrustalStratigraphyOptical.hpp"
+#include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
+#include "surface-relief/fn/PrepareSurfaceRelief.hpp"
+#include "thermodynamics/constant/ComponentKeys.hpp"
+#include "thermodynamics/fn/ComponentLaws.hpp"
+#include "ui/DesktopUiTestHelpers.hpp"
+#include "ui/service/DiagnosticHud.hpp"
+
+#include <SDL3/SDL_surface.h>
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <glm/geometric.hpp>
+#include <numbers>
+#include <set>
+#include <vector>
+
+namespace derivean::application::test {
+namespace {
+
+struct EscarpmentSite {
+    glm::dvec3 midpointUnit{0.0, 1.0, 0.0};
+    glm::dvec3 uphillNormalUnit{0.0, 0.0, 1.0};
+    glm::dvec3 strikeTangentUnit{1.0, 0.0, 0.0};
+    double radiusMeters = 6.371e6;
+    double heightJumpMeters = 0.0;
+    double damage = 0.0;
+    int visibleContacts = 0;
+    double localSlope = 0.0;
+    bool found = false;
+};
+
+[[nodiscard]] bool waitPlanetReadyWithTimeout(PlanetControl& planet, int timeoutSeconds) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(timeoutSeconds);
+    while (std::chrono::steady_clock::now() < deadline) {
+        static_cast<void>(planet.pumpStorage());
+        const auto status = planet.read();
+        if (status.phase == engine::planetRun::Phase::paused && status.snapshot) {
+            return true;
+        }
+        if (status.phase == engine::planetRun::Phase::failed) {
+            return false;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    return false;
+}
+
+void saveProofPng(const PresentedFrame::Surface& surface, const std::filesystem::path& proofDirectory,
+                  const char* fileName, bool& passed) {
+    if (!surface || proofDirectory.empty()) {
+        return;
+    }
+    const auto outputPath = proofDirectory / fileName;
+    if (!SDL_SavePNG(surface.get(), outputPath.string().c_str())) {
+        std::fprintf(stderr, "[unified-terrain] Failed saving proof %s.\n", outputPath.string().c_str());
+        passed = false;
+        return;
+    }
+    std::printf("[unified-terrain] saved proof: %s\n", outputPath.string().c_str());
+}
+
+[[nodiscard]] bool verifyStratifiedWallBands() {
+    using namespace engine::surfaceExplorer;
+    using namespace render::world;
+    const auto lookup = buildSpeciesOpticalLookup(simulation::thermodynamics::defaultComponentLaws());
+    StratigraphicColumnSample columnSample{};
+    columnSample.valid = true;
+    columnSample.horizonElevationMeters = 15.0f;
+    columnSample.contactElevationsMeters = {13.0f, 11.5f, 8.5f};
+    columnSample.bandMatteAlbedosRgb = {
+        readSpeciesMatteAlbedoRgb(lookup, static_cast<std::uint8_t>(simulation::thermodynamics::basaltComponent)),
+        readSpeciesMatteAlbedoRgb(lookup, static_cast<std::uint8_t>(simulation::thermodynamics::sulfurComponent)),
+        readSpeciesMatteAlbedoRgb(lookup, static_cast<std::uint8_t>(simulation::thermodynamics::felsicComponent)),
+        readSpeciesMatteAlbedoRgb(lookup, static_cast<std::uint8_t>(simulation::thermodynamics::forsteriteComponent)),
+    };
+
+    SampledChunkCells cells{};
+    for (std::size_t row = 0U; row < cellsPerSurfaceChunkSide; ++row) {
+        for (std::size_t column = 0U; column < cellsPerSurfaceChunkSide; ++column) {
+            const bool cliffSide = column < 8U;
+            const std::int32_t topLayer = cliffSide ? 120 : 10;
+            const StratigraphicWallProfile wallProfile =
+                cliffSide ? makeStratigraphicWallProfile(columnSample) : StratigraphicWallProfile{};
+            cells[row * cellsPerSurfaceChunkSide + column] = SampledSurfaceCell{
+                .column = {.topLayer = topLayer, .floorLayer = 0, .ceilingLayer = 0},
+                .surfaceTemperatureKelvin = 270.0f,
+                .matteAlbedoRgb = columnSample.bandMatteAlbedosRgb[0U],
+                .stratigraphy = wallProfile,
+            };
+        }
+    }
+
+    std::vector<glm::vec4> walls;
+    appendGreedyInteriorSurfaceWalls(walls, glm::vec4{0.0f, 0.0f, 1.0f, 0.0f}, cells, 6.371e6, false);
+    const std::size_t wallCount = walls.size() / surfaceWallDrawWords;
+    std::set<std::uint32_t> distinctPackedAlbedos;
+    for (std::size_t wallIndex = 0U; wallIndex < wallCount; ++wallIndex) {
+        distinctPackedAlbedos.insert(std::bit_cast<std::uint32_t>(walls[wallIndex * surfaceWallDrawWords + 2U].y));
+    }
+    std::printf("[unified-terrain] stratified-wall-bands walls=%zu distinctBands=%zu\n", wallCount,
+                distinctPackedAlbedos.size());
+    return wallCount >= 4U && distinctPackedAlbedos.size() == 4U;
+}
+
+[[nodiscard]] bool verifyDesktopSurfaceFlowSaveLoadRoundTrip() {
+    TemporaryStorageDirectory temporaryStorage;
+    PlanetControl controlSave;
+    controlSave.prepareStorage(temporaryStorage.directories);
+
+    engine::planetRun::Configuration configuration{};
+    configuration.seed = 42U;
+    configuration.surfaceRefinements = 3U;
+    configuration.stepCount = 4568U;
+    configuration.targetStep = 0U;
+    configuration.mixingAmplitude = 0.05;
+    if (!controlSave.start(configuration) || !waitPlanetReadyWithTimeout(controlSave, 30)) {
+        return false;
+    }
+
+    const auto saveSnapshot = controlSave.read().snapshot;
+    if (!saveSnapshot || !saveSnapshot->sample || !saveSnapshot->sample->matter) {
+        return false;
+    }
+    const auto& grid = *saveSnapshot->sample->matter->grid;
+    const auto& fields = *saveSnapshot->sample->matter->fields;
+    core::Vector3Double moltenSite = grid.cellDirections.front();
+    double hottestTemperature = -1.0;
+    for (std::uint32_t columnIndex = 0U; columnIndex < grid.totalCellCount; ++columnIndex) {
+        const double temperature =
+            saveSnapshot->material[world::surfaceCellIndex(columnIndex, fields.radialLayerCount)].temperatureKelvin;
+        if (temperature > hottestTemperature) {
+            hottestTemperature = temperature;
+            moltenSite = grid.cellDirections[columnIndex];
+        }
+    }
+
+    if (!controlSave.enterLocalSurface(moltenSite, true, 12.0, 0.4, -0.3).has_value()) {
+        return false;
+    }
+    for (int stepIndex = 0; stepIndex < 15; ++stepIndex) {
+        if (!controlSave.stepSurfaceLiveTime(0.1).has_value()) {
+            return false;
+        }
+    }
+    const double savedElapsedSeconds = controlSave.surfaceState().localElapsedSeconds;
+    const auto savedRelief = controlSave.surfaceState().relief;
+    if (!controlSave.surfaceState().hasActiveSurfaceFlow || !savedRelief || !(savedElapsedSeconds > 1.0)) {
+        return false;
+    }
+
+    const double radiusMeters = saveSnapshot->reference.meanSurfaceRadiusMeters;
+    const auto savedExplorer = controlSave.surfaceState().explorer;
+    std::vector<double> savedElevations;
+    std::vector<double> savedTemperatures;
+    savedElevations.reserve(32U);
+    savedTemperatures.reserve(32U);
+    std::uint32_t saveHint = engine::surfaceExplorer::invalidDelaunayTriangleHint;
+    for (int sampleIndex = 0; sampleIndex < 32; ++sampleIndex) {
+        const double offsetX = static_cast<double>(sampleIndex - 16) * 2.0;
+        const double offsetZ = static_cast<double>((sampleIndex % 5) - 2) * 3.0;
+        const glm::dvec3 direction = glm::normalize(engine::surfaceExplorer::surfaceDirectionToWorld(
+            savedExplorer, {offsetX / radiusMeters, 1.0, offsetZ / radiusMeters}));
+        double continuousElevation = 0.0;
+        const auto sample = engine::surfaceExplorer::sampleSurfaceReliefWithHint(*savedRelief, direction, saveHint,
+                                                                                 &continuousElevation);
+        savedElevations.push_back(continuousElevation);
+        savedTemperatures.push_back(static_cast<double>(sample.surfaceTemperatureKelvin));
+    }
+
+    constexpr std::string_view slotName = "phase4g2_flow_roundtrip";
+    if (!controlSave.savePlanet(slotName).has_value()) {
+        return false;
+    }
+    const auto saveOperation = controlSave.readWithStorage().operation;
+    if (!saveOperation || !waitStorageFinished(controlSave, saveOperation->number)) {
+        return false;
+    }
+    const auto savedSlotPath = planetSlot(temporaryStorage.directories, slotName);
+    if (!savedSlotPath) {
+        return false;
+    }
+    const auto sidecarPath = surfaceFlowSidecarPath(*savedSlotPath);
+    std::error_code fileError;
+    const bool sidecarExists = std::filesystem::is_regular_file(sidecarPath, fileError) && !fileError;
+    if (!sidecarExists) {
+        std::fprintf(stderr, "[unified-terrain] DRVSFLOW sidecar missing after save.\n");
+        return false;
+    }
+
+    // Load into an independent PlanetControl (new runIdentity) and verify bitwise wave preservation.
+    PlanetControl controlLoad;
+    controlLoad.prepareStorage(temporaryStorage.directories);
+    if (!controlLoad.loadPlanet(slotName).has_value()) {
+        return false;
+    }
+    const auto loadOperation = controlLoad.readWithStorage().operation;
+    if (!loadOperation || !waitStorageFinished(controlLoad, loadOperation->number)) {
+        return false;
+    }
+    if (!controlLoad.enterLocalSurface(moltenSite, true, 12.0, 0.4, -0.3).has_value()) {
+        return false;
+    }
+    const double loadedElapsedSeconds = controlLoad.surfaceState().localElapsedSeconds;
+    const auto loadedRelief = controlLoad.surfaceState().relief;
+    if (!controlLoad.surfaceState().hasActiveSurfaceFlow || !loadedRelief) {
+        std::fprintf(stderr, "[unified-terrain] Loaded session did not restore active local flow.\n");
+        return false;
+    }
+
+    double maximumElevationDifferenceMeters = 0.0;
+    double maximumTemperatureDifferenceKelvin = 0.0;
+    std::uint32_t loadHint = engine::surfaceExplorer::invalidDelaunayTriangleHint;
+    for (std::size_t sampleIndex = 0U; sampleIndex < savedElevations.size(); ++sampleIndex) {
+        const double offsetX = static_cast<double>(static_cast<int>(sampleIndex) - 16) * 2.0;
+        const double offsetZ = static_cast<double>((static_cast<int>(sampleIndex) % 5) - 2) * 3.0;
+        const glm::dvec3 direction = glm::normalize(engine::surfaceExplorer::surfaceDirectionToWorld(
+            savedExplorer, {offsetX / radiusMeters, 1.0, offsetZ / radiusMeters}));
+        double continuousElevation = 0.0;
+        const auto sample = engine::surfaceExplorer::sampleSurfaceReliefWithHint(*loadedRelief, direction, loadHint,
+                                                                                 &continuousElevation);
+        maximumElevationDifferenceMeters =
+            std::max(maximumElevationDifferenceMeters, std::abs(continuousElevation - savedElevations[sampleIndex]));
+        maximumTemperatureDifferenceKelvin =
+            std::max(maximumTemperatureDifferenceKelvin,
+                     std::abs(static_cast<double>(sample.surfaceTemperatureKelvin) - savedTemperatures[sampleIndex]));
+    }
+    std::printf("[unified-terrain] drvsflow-roundtrip savedElapsed=%.3f s loadedElapsed=%.3f s "
+                "maximumHeightDifference=%.9f m maximumTemperatureDifference=%.9f K\n",
+                savedElapsedSeconds, loadedElapsedSeconds, maximumElevationDifferenceMeters,
+                maximumTemperatureDifferenceKelvin);
+    return std::abs(loadedElapsedSeconds - savedElapsedSeconds) == 0.0 && maximumElevationDifferenceMeters == 0.0 &&
+           maximumTemperatureDifferenceKelvin == 0.0;
+}
+
+void logCrustalSurfaceDiagnostics(const engine::planetRun::Snapshot& snapshot) {
+    if (!snapshot.crustalSurface) {
+        return;
+    }
+    const auto& crustal = *snapshot.crustalSurface;
+    float minimumElevation = 1.0e9f;
+    float maximumElevation = -1.0e9f;
+    float minimumSkin = 1.0e9f;
+    float maximumSkin = -1.0e9f;
+    float maximumDamage = 0.0f;
+    float maximumLavaThickness = 0.0f;
+    std::uint32_t hotSkinCells = 0U;
+    std::array<float, 4U> maximumLayerThicknessMeters{};
+    std::array<std::uint32_t, 8U> topSpeciesCounts{};
+    std::array<std::uint32_t, 8U> lowerSpeciesCounts{};
+    std::array<std::uint32_t, 8U> upperSpeciesCounts{};
+    std::uint32_t lavaCells = 0U;
+    for (std::uint32_t cell = 0U; cell < crustal.cellCount; ++cell) {
+        minimumElevation = std::min(minimumElevation, crustal.surfaceElevationMeters[cell]);
+        maximumElevation = std::max(maximumElevation, crustal.surfaceElevationMeters[cell]);
+        minimumSkin = std::min(minimumSkin, crustal.surfaceSkinTemperatureKelvin[cell]);
+        maximumSkin = std::max(maximumSkin, crustal.surfaceSkinTemperatureKelvin[cell]);
+        if (crustal.surfaceSkinTemperatureKelvin[cell] > 700.0f) {
+            ++hotSkinCells;
+        }
+        maximumDamage = std::max(maximumDamage, crustal.plasticDamage[cell]);
+        maximumLavaThickness = std::max(maximumLavaThickness, crustal.volcanicLavaThicknessMeters[cell]);
+        if (crustal.volcanicLavaThicknessMeters[cell] > 0.1f) {
+            ++lavaCells;
+        }
+        std::uint8_t topSpecies = 0U;
+        for (int layer = 3; layer >= 0; --layer) {
+            const auto layerIndex = static_cast<std::size_t>(layer);
+            const float thickness = crustal.layerThicknessMeters[layerIndex][cell];
+            maximumLayerThicknessMeters[layerIndex] = std::max(maximumLayerThicknessMeters[layerIndex], thickness);
+            if (thickness > 1.0f && topSpecies == 0U) {
+                topSpecies = crustal.layerPrimarySpeciesKeys[layerIndex][cell];
+            }
+        }
+        if (topSpecies < topSpeciesCounts.size()) {
+            ++topSpeciesCounts[topSpecies];
+        }
+        if (crustal.layerThicknessMeters[1U][cell] > 1.0f &&
+            crustal.layerPrimarySpeciesKeys[1U][cell] < lowerSpeciesCounts.size()) {
+            ++lowerSpeciesCounts[crustal.layerPrimarySpeciesKeys[1U][cell]];
+        }
+        if (crustal.layerThicknessMeters[2U][cell] > 1.0f &&
+            crustal.layerPrimarySpeciesKeys[2U][cell] < upperSpeciesCounts.size()) {
+            ++upperSpeciesCounts[crustal.layerPrimarySpeciesKeys[2U][cell]];
+        }
+    }
+    std::printf(
+        "[unified-terrain] crustal-diagnostics level=%u cells=%u plateness=%.3f rigid=%.3f elevation=[%.0f, %.0f] m "
+        "skin=[%.0f, %.0f] K hot(>700K)=%u maximumDamage=%.3f maximumLava=%.1f m (cells=%u) "
+        "maximumThickness=%.0f/%.0f/%.0f/%.0f m topSpecies=%u/%u/%u/%u/%u/%u "
+        "lowerEclogite=%u upperFelsic=%u\n",
+        crustal.subdivisionLevel, crustal.cellCount, crustal.platenessMetric, crustal.rigidInteriorAreaFraction,
+        minimumElevation, maximumElevation, minimumSkin, maximumSkin, hotSkinCells, maximumDamage, maximumLavaThickness,
+        lavaCells, maximumLayerThicknessMeters[0U], maximumLayerThicknessMeters[1U], maximumLayerThicknessMeters[2U],
+        maximumLayerThicknessMeters[3U], topSpeciesCounts[2U], topSpeciesCounts[3U], topSpeciesCounts[4U],
+        topSpeciesCounts[5U], topSpeciesCounts[6U], topSpeciesCounts[7U], lowerSpeciesCounts[6U],
+        upperSpeciesCounts[5U]);
+}
+
+[[nodiscard]] EscarpmentSite findSunlitEscarpmentSite(const engine::planetRun::Snapshot& snapshot,
+                                                      glm::dvec3 sunDirectionUnit, bool preferLavaAndCanyon,
+                                                      bool preferStratifiedCliff) {
+    EscarpmentSite best{};
+    const auto relief = engine::surfaceExplorer::prepareSurfaceRelief(snapshot);
+    if (!relief || !relief->planetaryCells || !relief->planetaryCells->grid) {
+        return best;
+    }
+    const auto& cells = *relief->planetaryCells;
+    const auto& grid = *cells.grid;
+    const auto* crustal = snapshot.crustalSurface.get();
+
+    double bestScore = -1.0e9;
+    std::uint32_t probeHint = engine::surfaceExplorer::invalidDelaunayTriangleHint;
+    for (const auto& edge : grid.edges) {
+        const std::uint32_t firstIndex = edge.firstCellIndex;
+        const std::uint32_t secondIndex = edge.secondCellIndex;
+        const double firstElevation = cells.cellElevationsMeters[firstIndex];
+        const double secondElevation = cells.cellElevationsMeters[secondIndex];
+        const double heightJumpMeters = std::abs(firstElevation - secondElevation);
+        if (!(heightJumpMeters > 350.0)) {
+            continue;
+        }
+        const auto& firstDirection = grid.cellDirections[firstIndex];
+        const auto& secondDirection = grid.cellDirections[secondIndex];
+        const glm::dvec3 firstUnit{firstDirection.coordinateX, firstDirection.coordinateY, firstDirection.coordinateZ};
+        const glm::dvec3 secondUnit{secondDirection.coordinateX, secondDirection.coordinateY,
+                                    secondDirection.coordinateZ};
+        const glm::dvec3 midpointUnit = glm::normalize(firstUnit + secondUnit);
+        const std::uint32_t highCell = firstElevation >= secondElevation ? firstIndex : secondIndex;
+        const std::uint32_t lowCell = firstElevation >= secondElevation ? secondIndex : firstIndex;
+        const glm::dvec3 highUnit = firstElevation >= secondElevation ? firstUnit : secondUnit;
+        const glm::dvec3 lowUnit = firstElevation >= secondElevation ? secondUnit : firstUnit;
+        const glm::dvec3 uphillRaw = highUnit - lowUnit;
+        const glm::dvec3 uphillTangent = uphillRaw - midpointUnit * glm::dot(uphillRaw, midpointUnit);
+        if (!(glm::length(uphillTangent) > 1.0e-12)) {
+            continue;
+        }
+        const glm::dvec3 uphillNormalUnit = glm::normalize(uphillTangent);
+        const glm::dvec3 strikeTangentUnit = glm::normalize(glm::cross(midpointUnit, uphillNormalUnit));
+
+        const double sunDot = glm::dot(midpointUnit, sunDirectionUnit);
+        const double cliffFaceSunDot = glm::dot(-uphillNormalUnit, sunDirectionUnit);
+        if (sunDot < 0.28 || cliffFaceSunDot < 0.22) {
+            continue;
+        }
+        const float maximumCellSkinTemperatureKelvin =
+            std::max(cells.cellSurfaceTemperaturesKelvin[firstIndex], cells.cellSurfaceTemperaturesKelvin[secondIndex]);
+        if (!preferLavaAndCanyon && maximumCellSkinTemperatureKelvin > 450.0f) {
+            continue;
+        }
+
+        const double edgeDamage =
+            cells.cellPlasticDamages.size() == grid.totalCellCount
+                ? 0.5 * (cells.cellPlasticDamages[firstIndex] + cells.cellPlasticDamages[secondIndex])
+                : 0.0;
+        if ((preferLavaAndCanyon || preferStratifiedCliff) && (heightJumpMeters < 700.0 || edgeDamage < 0.05)) {
+            continue;
+        }
+
+        glm::dvec3 chosenPointUnit = midpointUnit;
+        int chosenVisibleContacts = 0;
+        double chosenLocalSlope = 0.0;
+        double score = heightJumpMeters * 0.0025 + edgeDamage * 10.0 + 3.5 * cliffFaceSunDot +
+                       2.0 * (1.0 - std::abs(sunDot - 0.60));
+
+        if (preferLavaAndCanyon && crustal != nullptr && highCell < crustal->cellCount) {
+            // Require a tall (> 1.8 km) sunlit mountain/canyon escarpment with strong rock contrast and an active
+            // glowing volcanic fissure along the rim or basin floor (not directly beneath the camera).
+            const float lowSkin = cells.cellSurfaceTemperaturesKelvin[lowCell];
+            const float highSkin = cells.cellSurfaceTemperaturesKelvin[highCell];
+            if (highSkin > 450.0f || lowSkin > 500.0f || heightJumpMeters < 1800.0) {
+                continue;
+            }
+            double nearbyLavaThickness = std::max(crustal->volcanicLavaThicknessMeters[firstIndex],
+                                                  crustal->volcanicLavaThicknessMeters[secondIndex]);
+            double nearbyHotLava = 0.0;
+            const double albedoContrast =
+                glm::length(cells.cellMatteAlbedoRgb[highCell] - cells.cellMatteAlbedoRgb[lowCell]);
+            if (albedoContrast < 0.12) {
+                continue;
+            }
+            const auto scanNeighborsForHotFissure = [&](std::uint32_t centerCell) {
+                const std::uint8_t count = std::min<std::uint8_t>(grid.cellPolygonVertexCounts[centerCell], 6U);
+                for (std::uint8_t slot = 0U; slot < count; ++slot) {
+                    const std::uint32_t neighbor = grid.cellNeighborIndices[centerCell][slot];
+                    if (neighbor < crustal->cellCount) {
+                        nearbyLavaThickness =
+                            std::max<double>(nearbyLavaThickness, crustal->volcanicLavaThicknessMeters[neighbor]);
+                        nearbyHotLava = std::max<double>(nearbyHotLava, cells.cellSurfaceTemperaturesKelvin[neighbor]);
+                    }
+                }
+            };
+            scanNeighborsForHotFissure(lowCell);
+            scanNeighborsForHotFissure(highCell);
+            if (!(nearbyHotLava > 800.0)) {
+                continue;
+            }
+            score += heightJumpMeters * 0.006 + std::min(nearbyLavaThickness * 0.05, 18.0) + 45.0 +
+                     albedoContrast * 65.0 + (cliffFaceSunDot > 0.45 ? 14.0 : 0.0);
+        }
+
+        if (preferStratifiedCliff) {
+            // Search fine stations along sunlit steep escarpments for where MULTIPLE contrasting rock strata contacts
+            // (basalt / sulfur / felsic / peridotite) visibly stripe the 1st-person vertical cliff wall!
+            if (cliffFaceSunDot < 0.48) {
+                continue;
+            }
+            double bestContactScore = -1.0e9;
+            glm::dvec3 bestContactPoint = midpointUnit;
+            int bestVisibleContacts = 0;
+            double bestLocalSlope = 0.0;
+            for (int stepIndex = 1; stepIndex <= 31; ++stepIndex) {
+                const double fraction = static_cast<double>(stepIndex) / 32.0;
+                const glm::dvec3 probeUnit = glm::normalize(lowUnit * (1.0 - fraction) + highUnit * fraction);
+                double probeElevation = 0.0;
+                const auto probeSample = engine::surfaceExplorer::sampleSurfaceReliefWithHint(
+                    *relief, probeUnit, probeHint, &probeElevation);
+                if (!probeSample.stratigraphy.valid || probeSample.surfaceTemperatureKelvin > 450.0f) {
+                    continue;
+                }
+                const glm::dvec3 uphillProbe =
+                    glm::normalize(probeUnit + uphillNormalUnit * (85.0 / cells.referenceRadiusMeters));
+                double uphillElevation = 0.0;
+                const auto uphillSample = engine::surfaceExplorer::sampleSurfaceReliefWithHint(
+                    *relief, uphillProbe, probeHint, &uphillElevation);
+                const double localSlope = (uphillElevation - probeElevation) / 85.0;
+                if (localSlope < 0.16) {
+                    continue;
+                }
+                // Count how many distinct geological strata contacts cross visibly across the cliff wall in front of
+                // the observer [probeElevation - 2 m, max(uphillElevation + 15 m, probeElevation + 90 m)].
+                int visibleContacts = 0;
+                double totalContrast = 0.0;
+                const double cliffBottom = probeElevation - 2.0;
+                const double cliffTop = std::max(uphillElevation + 15.0, probeElevation + 90.0);
+                for (std::size_t contactSlot = 0U; contactSlot < 3U; ++contactSlot) {
+                    const double contactHeight = 0.5 * (probeSample.stratigraphy.contactElevationsMeters[contactSlot] +
+                                                        uphillSample.stratigraphy.contactElevationsMeters[contactSlot]);
+                    const double bandContrast =
+                        glm::length(probeSample.stratigraphy.bandMatteAlbedosRgb[contactSlot] -
+                                    probeSample.stratigraphy.bandMatteAlbedosRgb[contactSlot + 1U]);
+                    if (contactHeight >= cliffBottom && contactHeight <= cliffTop && bandContrast > 0.12) {
+                        ++visibleContacts;
+                        totalContrast += bandContrast;
+                    }
+                }
+                // Also reward cliffs where the base albedo and uphill top albedo visibly transition across rock types.
+                const double surfaceBandDelta = glm::length(uphillSample.matteAlbedoRgb - probeSample.matteAlbedoRgb);
+                const double probeScore = static_cast<double>(visibleContacts) * 90.0 + totalContrast * 110.0 +
+                                          surfaceBandDelta * 140.0 + std::min(localSlope, 1.5) * 95.0 +
+                                          cliffFaceSunDot * 20.0;
+                if (probeScore > bestContactScore) {
+                    bestContactScore = probeScore;
+                    bestContactPoint = probeUnit;
+                    bestVisibleContacts = visibleContacts;
+                    bestLocalSlope = localSlope;
+                }
+            }
+            if (bestContactScore > 0.0) {
+                chosenPointUnit = bestContactPoint;
+                chosenVisibleContacts = bestVisibleContacts;
+                chosenLocalSlope = bestLocalSlope;
+                score = bestContactScore + edgeDamage * 6.0;
+            }
+        }
+
+        if (score > bestScore) {
+            bestScore = score;
+            best = EscarpmentSite{
+                .midpointUnit = chosenPointUnit,
+                .uphillNormalUnit = uphillNormalUnit,
+                .strikeTangentUnit = strikeTangentUnit,
+                .radiusMeters = cells.referenceRadiusMeters,
+                .heightJumpMeters = heightJumpMeters,
+                .damage = edgeDamage,
+                .visibleContacts = chosenVisibleContacts,
+                .localSlope = chosenLocalSlope,
+                .found = true,
+            };
+        }
+    }
+    return best;
+}
+
+} // namespace
+
+bool verifyUnifiedSixRockTerrainGpu(render::device::GraphicsDevice&) {
+    bool passed = verifyStratifiedWallBands();
+    passed &= verifyDesktopSurfaceFlowSaveLoadRoundTrip();
+
+    render::device::GraphicsDevice headless;
+    if (!headless.initialize(nullptr)) {
+        return false;
+    }
+
+    std::filesystem::path proofDirectory{};
+    if (const char* environmentPath = std::getenv("DERIVEAN_PHASE4G2_PROOF_DIR");
+        environmentPath != nullptr && environmentPath[0] != '\0') {
+        proofDirectory = environmentPath;
+        std::error_code directoryError;
+        std::filesystem::create_directories(proofDirectory, directoryError);
+    }
+    const bool generateProofs = !proofDirectory.empty();
+
+    {
+        ui::DiagnosticHud desktop;
+        if (desktop.initialize(headless, 1280, 720, 1.0f, false, false)) {
+            DesktopScene scene;
+            desktop.bindPlanet(scene.planet);
+            PresentedFrame frame;
+
+            // High-resolution L=5 + L_surface=7 (163,842 Voronoi cells!) orbital globe & flat map test.
+            // Proof mode evolves a cooled rocky planet (T0=1750 K, 40 Myr, Seed 42) matching crustalSurfaceBenchmark
+            // for mature continents, plate boundaries (plateness ~0.81), basalt basins, felsic granite, eclogite, and
+            // volcanism; fast CI evolves 2 Myr.
+            engine::planetRun::Configuration highResolutionConfiguration{};
+            highResolutionConfiguration.seed = 42U;
+            highResolutionConfiguration.surfaceRefinements = 5U;
+            highResolutionConfiguration.stepCount = 4568U;
+            highResolutionConfiguration.targetStep = generateProofs ? 55U : 2U;
+            highResolutionConfiguration.potentialTemperatureKelvin = generateProofs ? 1750.0 : 2400.0;
+            highResolutionConfiguration.mixingAmplitude = generateProofs ? 0.08 : 0.05;
+            passed &= scene.planet.start(highResolutionConfiguration) &&
+                      waitPlanetReadyWithTimeout(scene.planet, generateProofs ? 240 : 60);
+
+            const auto prepared = scene.planet.prepare();
+            const auto snapshot = scene.planet.read().snapshot;
+            if (passed && prepared && snapshot && (*prepared)->surfaceMap && (*prepared)->surfaceMap->grid) {
+                logCrustalSurfaceDiagnostics(*snapshot);
+                const std::uint32_t globeCells = (*prepared)->surfaceMap->grid->totalCellCount;
+                passed &= (globeCells == 163'842U);
+
+                const auto sunVector = (*prepared)->spaceSky.sunDirectionAndIrradianceScale;
+                const glm::dvec3 sunUnit = glm::normalize(glm::dvec3{sunVector.x, sunVector.y, sunVector.z});
+                auto globeView = scene.planet.view();
+                globeView.daylight = true;
+                globeView.flatMap = false;
+                globeView.showGrid = false;
+                const double cameraAzimuthRadians = std::atan2(sunUnit.z, sunUnit.x) - 0.35;
+                const double cameraElevationRadians = std::clamp(std::asin(sunUnit.y) + 0.14, -0.50, 0.50);
+                globeView.longitudeRadians = cameraAzimuthRadians;
+                globeView.latitudeRadians = cameraElevationRadians;
+                globeView.orbitalOrientation =
+                    engine::camera::orbitalOrientationFromSpherical(cameraAzimuthRadians, cameraElevationRadians);
+                globeView.zoom = 1.45;
+                passed &= scene.planet.applyView(globeView).has_value();
+                passed &= (drawDesktop(headless, desktop, &frame, &scene) == DesktopFrameResult::Complete);
+                saveProofPng(frame.download(), proofDirectory, "01_orbital_globe_6rock_plates_l7.png", passed);
+
+                // Benchmark L=7 (163,842 cells) Orbital Globe FPS (>= 120 FPS).
+                constexpr int benchmarkFrames = 60;
+                const auto orbitalStart = std::chrono::steady_clock::now();
+                for (int frameIndex = 0; frameIndex < benchmarkFrames; ++frameIndex) {
+                    passed &= scene.planet.rotate(0.02, 0.0).has_value();
+                    passed &= (drawDesktop(headless, desktop, &frame, &scene) == DesktopFrameResult::Complete);
+                }
+                const double orbitalFrameMilliseconds =
+                    std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - orbitalStart).count() /
+                    static_cast<double>(benchmarkFrames);
+                const double orbitalFramesPerSecond =
+                    orbitalFrameMilliseconds > 0.0 ? (1000.0 / orbitalFrameMilliseconds) : 0.0;
+
+                // Benchmark L=7 (163,842 cells) 2:1 Flat Map frames per second (>= 120).
+                passed &= scene.planet.setFlatMap(true).has_value();
+                passed &= (drawDesktop(headless, desktop, &frame, &scene) == DesktopFrameResult::Complete);
+                const auto flatStart = std::chrono::steady_clock::now();
+                for (int frameIndex = 0; frameIndex < benchmarkFrames; ++frameIndex) {
+                    passed &= scene.planet.panFlatMapPixels(4.0, 0.0).has_value();
+                    passed &= (drawDesktop(headless, desktop, &frame, &scene) == DesktopFrameResult::Complete);
+                }
+                const double flatMapFrameMilliseconds =
+                    std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - flatStart).count() /
+                    static_cast<double>(benchmarkFrames);
+                const double flatMapFramesPerSecond =
+                    flatMapFrameMilliseconds > 0.0 ? (1000.0 / flatMapFrameMilliseconds) : 0.0;
+                passed &= scene.planet.setFlatMap(false).has_value();
+                std::printf("[unified-terrain] level7-globe cells=%u orbital=%.2f ms (%.1f framesPerSecond) "
+                            "flatMap=%.2f ms (%.1f framesPerSecond)\n",
+                            globeCells, orbitalFrameMilliseconds, orbitalFramesPerSecond, flatMapFrameMilliseconds,
+                            flatMapFramesPerSecond);
+                passed &= (orbitalFramesPerSecond >= 120.0 && flatMapFramesPerSecond >= 120.0);
+
+                // In default fast test mode, evolve a cooled rocky refinement-4 planet (40,962 surface cells)
+                // across 15 million years so tectonic escarpments, stratified cliffs, and active vents form quickly;
+                // in proof mode, keep the already-evolved 55-million-year refinement-5 planet (163,842 surface cells).
+                if (!generateProofs) {
+                    engine::planetRun::Configuration evolvedSurfaceConfiguration{};
+                    evolvedSurfaceConfiguration.seed = 42U;
+                    evolvedSurfaceConfiguration.surfaceRefinements = 4U;
+                    evolvedSurfaceConfiguration.stepCount = 4568U;
+                    evolvedSurfaceConfiguration.targetStep = 15U;
+                    evolvedSurfaceConfiguration.potentialTemperatureKelvin = 1750.0;
+                    evolvedSurfaceConfiguration.mixingAmplitude = 0.08;
+                    passed &=
+                        scene.planet.start(evolvedSurfaceConfiguration) && waitPlanetReadyWithTimeout(scene.planet, 60);
+                }
+
+                const auto surfacePrepared = scene.planet.prepare();
+                const auto surfaceSnapshot = scene.planet.read().snapshot;
+                if (passed && surfacePrepared && surfaceSnapshot) {
+                    const auto surfaceSun = (*surfacePrepared)->spaceSky.sunDirectionAndIrradianceScale;
+                    const glm::dvec3 surfaceSunUnit =
+                        glm::normalize(glm::dvec3{surfaceSun.x, surfaceSun.y, surfaceSun.z});
+
+                    // Proof 02: Alt 450 km anti-soccer-ball planetary aerial view.
+                    const auto aerialSite = findSunlitEscarpmentSite(*surfaceSnapshot, surfaceSunUnit, false, false);
+                    passed &= aerialSite.found;
+                    if (aerialSite.found) {
+                        const glm::dvec3 cameraUnit =
+                            glm::normalize(aerialSite.midpointUnit -
+                                           aerialSite.uphillNormalUnit * (240'000.0 / aerialSite.radiusMeters));
+                        const core::Vector3Double cameraDirection{cameraUnit.x, cameraUnit.y, cameraUnit.z};
+                        passed &= scene.planet.setDaylight(true).has_value();
+                        passed &=
+                            scene.planet.enterLocalSurface(cameraDirection, true, 450'000.0, 0.0, -0.68).has_value();
+                        const glm::dvec3 lookDirection = glm::normalize(aerialSite.midpointUnit - cameraUnit);
+                        const auto& explorer = scene.planet.surfaceState().explorer;
+                        const double aerialYaw = std::atan2(glm::dot(lookDirection, explorer.east),
+                                                            -glm::dot(lookDirection, explorer.south));
+                        passed &= scene.planet.setSurfaceOrientation(aerialYaw, -0.68).has_value();
+                        passed &= (drawDesktop(headless, desktop, &frame, &scene) == DesktopFrameResult::Complete);
+                        saveProofPng(frame.download(), proofDirectory, "02_alt450km_anti_soccerball_proof.png", passed);
+                        passed &= scene.planet.leaveLocalSurface().has_value();
+                    }
+
+                    // Proof 03: Alt 14 km canyons, mountain chain, and emplaced lava.
+                    auto canyonSite = findSunlitEscarpmentSite(*surfaceSnapshot, surfaceSunUnit, true, false);
+                    if (!canyonSite.found) {
+                        canyonSite = findSunlitEscarpmentSite(*surfaceSnapshot, surfaceSunUnit, false, false);
+                    }
+                    passed &= canyonSite.found;
+                    if (canyonSite.found) {
+                        const glm::dvec3 cameraUnit =
+                            glm::normalize(canyonSite.midpointUnit -
+                                           canyonSite.uphillNormalUnit * (42'000.0 / canyonSite.radiusMeters) -
+                                           canyonSite.strikeTangentUnit * (24'000.0 / canyonSite.radiusMeters));
+                        const core::Vector3Double cameraDirection{cameraUnit.x, cameraUnit.y, cameraUnit.z};
+                        passed &= scene.planet.setDaylight(true).has_value();
+                        passed &=
+                            scene.planet.enterLocalSurface(cameraDirection, true, 14'000.0, 0.0, -0.34).has_value();
+                        const glm::dvec3 lookDirection = glm::normalize(canyonSite.midpointUnit - cameraUnit);
+                        const auto& explorer = scene.planet.surfaceState().explorer;
+                        const double canyonYaw = std::atan2(glm::dot(lookDirection, explorer.east),
+                                                            -glm::dot(lookDirection, explorer.south));
+                        passed &= scene.planet.setSurfaceOrientation(canyonYaw, -0.34).has_value();
+                        passed &= (drawDesktop(headless, desktop, &frame, &scene) == DesktopFrameResult::Complete);
+                        saveProofPng(frame.download(), proofDirectory, "03_alt14km_canyons_mountains_lava.png", passed);
+                        passed &= scene.planet.leaveLocalSurface().has_value();
+                    }
+
+                    // Proof 04: Eye-level (Alt 6 m) broad sunlit stratified canyon cliff wall + talus slope + 60-frame
+                    // FPS.
+                    const auto cliffSite = findSunlitEscarpmentSite(*surfaceSnapshot, surfaceSunUnit, false, true);
+                    passed &= cliffSite.found;
+                    if (cliffSite.found) {
+                        const glm::dvec3 cameraUnit = glm::normalize(
+                            cliffSite.midpointUnit - cliffSite.uphillNormalUnit * (140.0 / cliffSite.radiusMeters) +
+                            cliffSite.strikeTangentUnit * (95.0 / cliffSite.radiusMeters));
+                        const glm::dvec3 lookTargetUnit = glm::normalize(
+                            cliffSite.midpointUnit + cliffSite.uphillNormalUnit * (60.0 / cliffSite.radiusMeters));
+                        const core::Vector3Double cameraDirection{cameraUnit.x, cameraUnit.y, cameraUnit.z};
+                        passed &= scene.planet.setDaylight(true).has_value();
+                        passed &= scene.planet.enterLocalSurface(cameraDirection, true, 6.0, 0.0, 0.09).has_value();
+                        const glm::dvec3 lookDirection = glm::normalize(lookTargetUnit - cameraUnit);
+                        const auto& explorer = scene.planet.surfaceState().explorer;
+                        const double cliffYaw = std::atan2(glm::dot(lookDirection, explorer.east),
+                                                           -glm::dot(lookDirection, explorer.south));
+                        passed &= scene.planet.setSurfaceOrientation(cliffYaw, 0.09).has_value();
+                        passed &= (drawDesktop(headless, desktop, &frame, &scene) == DesktopFrameResult::Complete);
+                        saveProofPng(frame.download(), proofDirectory, "04_eyelevel_stratified_cliff_talus.png",
+                                     passed);
+
+                        const auto surfaceStart = std::chrono::steady_clock::now();
+                        for (int frameIndex = 0; frameIndex < benchmarkFrames; ++frameIndex) {
+                            const double yaw = cliffYaw + 0.015 * static_cast<double>(frameIndex);
+                            passed &= scene.planet.setSurfaceOrientation(yaw, 0.09).has_value();
+                            passed &= (drawDesktop(headless, desktop, &frame, &scene) == DesktopFrameResult::Complete);
+                        }
+                        const double surfaceFrameMilliseconds =
+                            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - surfaceStart)
+                                .count() /
+                            static_cast<double>(benchmarkFrames);
+                        const double surfaceFramesPerSecond =
+                            surfaceFrameMilliseconds > 0.0 ? (1000.0 / surfaceFrameMilliseconds) : 0.0;
+                        std::printf("[unified-terrain] eyelevel-cliff jump=%.0f m damage=%.3f contacts=%d slope=%.2f "
+                                    "render=%.2f ms (%.1f framesPerSecond)\n",
+                                    cliffSite.heightJumpMeters, cliffSite.damage, cliffSite.visibleContacts,
+                                    cliffSite.localSlope, surfaceFrameMilliseconds, surfaceFramesPerSecond);
+                        passed &= (surfaceFramesPerSecond >= 60.0);
+                        passed &= scene.planet.leaveLocalSurface().has_value();
+                    }
+                } else {
+                    passed = false;
+                }
+            } else {
+                passed = false;
+            }
+            scene.releaseRenderResources();
+        } else {
+            passed = false;
+        }
+    }
+    headless.shutdown();
+    return passed;
+}
+
+} // namespace derivean::application::test

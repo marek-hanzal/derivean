@@ -31,10 +31,11 @@ inline constexpr std::size_t persistentSurfaceFlowMaximumEncodedVectorElements =
     const PersistentSurfaceFlowStore& store);
 
 // Decodes a binary PersistentSurfaceFlowStore payload against the matching committed planetSnapshot,
-// validating magic, version, bounds, and session identity and restoring every hot tile, cold tile, seam
-// discharge, seam flux history, skin temperature, and cumulative ledger bit-for-bit identically.
+// validating magic, version, bounds, and matter revision (and session identity unless allowRunIdentityRebind is true
+// for cross-restart disk loads) and restoring every hot tile, cold tile, seam discharge, seam flux history,
+// skin temperature, and cumulative ledger bit-for-bit identically.
 [[nodiscard]] std::expected<PersistentSurfaceFlowStore, std::string> decodePersistentSurfaceFlowStore(
     std::span<const std::byte> encodedBytes, const planetRun::Snapshot& planetSnapshot,
-    core::WorkQueue* workQueue = nullptr);
+    core::WorkQueue* workQueue = nullptr, bool allowRunIdentityRebind = false);
 
 } // namespace derivean::engine::surfaceFlowPatch

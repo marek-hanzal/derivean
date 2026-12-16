@@ -1,6 +1,7 @@
 #include "regional-surface-walls/fn/AppendRegionalSurfaceWall.hpp"
 
 #include "regional-surface-geometry/fn/PackSurfaceAlbedo.hpp"
+#include "regional-surface-walls/fn/StratigraphicWallSpans.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-relief/constant/SurfaceVoxelHeight.hpp"
 #include "surface-relief/fn/SurfaceVoxelColumn.hpp"
@@ -81,16 +82,18 @@ void appendExposedSurfaceWalls(std::vector<glm::vec4>& destination, glm::vec4 ch
     }
     const auto appendSide = [&](const SampledSurfaceCell& rock, const SampledSurfaceCell& neighbor, glm::ivec2 first,
                                 glm::ivec2 second) {
-        const float packedAlbedo = rock.packedMatteAlbedo != 0.0f
-                                       ? rock.packedMatteAlbedo
-                                       : packSurfaceMatteAlbedoToSafeFloat(rock.matteAlbedoRgb);
         forEachExposedSurfaceWall(rock.column, neighbor.column, [&](std::int32_t bottomLayer, std::int32_t topLayer) {
             const bool insideOverhangCavity = hasSurfaceGap(neighbor.column) &&
                                               bottomLayer >= neighbor.column.floorLayer &&
                                               topLayer <= neighbor.column.ceilingLayer;
-            appendRegionalSurfaceWallPacked(destination, chunk, first, second, bottomLayer * surfaceVoxelHeightMeters,
-                                            topLayer * surfaceVoxelHeightMeters, rock.surfaceTemperatureKelvin,
-                                            packedAlbedo, insideOverhangCavity);
+            forEachStratigraphicWallBand(rock, bottomLayer, topLayer,
+                                         [&](std::int32_t bandBottom, std::int32_t bandTop, float bandPackedAlbedo) {
+                                             appendRegionalSurfaceWallPacked(destination, chunk, first, second,
+                                                                             bandBottom * surfaceVoxelHeightMeters,
+                                                                             bandTop * surfaceVoxelHeightMeters,
+                                                                             rock.surfaceTemperatureKelvin,
+                                                                             bandPackedAlbedo, insideOverhangCavity);
+                                         });
         });
     };
     appendSide(inside, outside, start, end);

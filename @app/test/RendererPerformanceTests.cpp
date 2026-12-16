@@ -121,18 +121,17 @@ struct SunlitMountainJunction {
 
 [[nodiscard]] bool verifyOrbitalReliefHillshadingContrast(const engine::planetRun::Snapshot& snapshot,
                                                           const PresentedFrame::Surface& globeSurface) {
-    const auto& matter = *snapshot.sample->matter;
-    const auto& grid = *matter.grid;
-    const auto& fields = *matter.fields;
-    std::vector<double> elevations(grid.totalCellCount, 0.0);
-    std::vector<double> flatElevations(grid.totalCellCount, 0.0);
-    for (std::uint32_t column = 0U; column < grid.totalCellCount; ++column) {
-        elevations[column] = fields.surfaceRadiusMeters[column] - matter.reference.meanSurfaceRadiusMeters;
+    const auto relief = engine::surfaceExplorer::prepareSurfaceRelief(snapshot);
+    if (!relief || !relief->planetaryCells || !relief->planetaryCells->grid) {
+        return false;
     }
-    const auto reliefGradients =
-        render::world::computeGlobeReliefGradients(grid, matter.reference.meanSurfaceRadiusMeters, elevations);
+    const auto& planetaryCells = *relief->planetaryCells;
+    const auto& grid = *planetaryCells.grid;
+    const std::vector<double> flatElevations(grid.totalCellCount, 0.0);
+    const auto reliefGradients = render::world::computeGlobeReliefGradients(grid, planetaryCells.referenceRadiusMeters,
+                                                                            planetaryCells.cellElevationsMeters);
     const auto flatGradients =
-        render::world::computeGlobeReliefGradients(grid, matter.reference.meanSurfaceRadiusMeters, flatElevations);
+        render::world::computeGlobeReliefGradients(grid, planetaryCells.referenceRadiusMeters, flatElevations);
 
     double maximumReliefGradient = 0.0;
     double maximumFlatGradient = 0.0;
@@ -171,31 +170,44 @@ struct SunlitMountainJunction {
                                                     meanLuminance * meanLuminance)
                                 : 0.0;
     const double standardDeviation = std::sqrt(variance);
-    std::printf("[renderer-performance] orbital-hillshade maximumReliefGradient=%.3f maximumFlatGradient=%.6f "
-                "sunlitStandardDeviation=%.2f\n",
-                maximumReliefGradient, maximumFlatGradient, standardDeviation);
+    std::printf("[renderer-performance] orbital-hillshade cells=%u maximumReliefGradient=%.3f "
+                "maximumFlatGradient=%.6f sunlitStandardDeviation=%.2f\n",
+                grid.totalCellCount, maximumReliefGradient, maximumFlatGradient, standardDeviation);
     return maximumFlatGradient == 0.0 && maximumReliefGradient > 0.25 && standardDeviation > 8.0;
 }
 
 [[nodiscard]] core::Vector3Double findSunlitMountainSite(const engine::planetRun::Snapshot& snapshot,
                                                          glm::dvec3 sunDirectionUnit) {
     const auto relief = engine::surfaceExplorer::prepareSurfaceRelief(snapshot);
-    if (relief && relief->planetaryCells && relief->planetaryCells->tectonicDetail) {
-        const auto& detail = *relief->planetaryCells->tectonicDetail;
+    if (relief && relief->planetaryCells && relief->planetaryCells->grid) {
+        const auto& cells = *relief->planetaryCells;
+        const auto& grid = *cells.grid;
         double bestScore = -1.0e9;
-        core::Vector3Double bestDirection = snapshot.sample->matter->grid->cellDirections.front();
-        for (const auto& edge : detail.edges) {
-            if (edge.dominantRegime != simulation::crustalTectonics::FaultRegime::thrust) {
-                continue;
-            }
-            const double sunDot = glm::dot(edge.midpointUnit, sunDirectionUnit);
+        core::Vector3Double bestDirection = grid.cellDirections.front();
+        for (const auto& edge : grid.edges) {
+            const auto& firstDirection = grid.cellDirections[edge.firstCellIndex];
+            const auto& secondDirection = grid.cellDirections[edge.secondCellIndex];
+            const glm::dvec3 midpoint =
+                glm::normalize(glm::dvec3{firstDirection.coordinateX + secondDirection.coordinateX,
+                                          firstDirection.coordinateY + secondDirection.coordinateY,
+                                          firstDirection.coordinateZ + secondDirection.coordinateZ});
+            const double sunDot = glm::dot(midpoint, sunDirectionUnit);
             if (sunDot < 0.25) {
                 continue;
             }
-            const double score = edge.ridgeAmplitudeMeters * 0.002 + (1.0 - std::abs(sunDot - 0.55)) * 2.0;
+            const double heightJumpMeters = std::abs(cells.cellElevationsMeters[edge.firstCellIndex] -
+                                                     cells.cellElevationsMeters[edge.secondCellIndex]);
+            const double peakElevationMeters = std::max(cells.cellElevationsMeters[edge.firstCellIndex],
+                                                        cells.cellElevationsMeters[edge.secondCellIndex]);
+            const double edgeDamage = cells.cellPlasticDamages.size() == grid.totalCellCount
+                                          ? 0.5 * (cells.cellPlasticDamages[edge.firstCellIndex] +
+                                                   cells.cellPlasticDamages[edge.secondCellIndex])
+                                          : 0.0;
+            const double score = heightJumpMeters * 0.002 + peakElevationMeters * 0.0005 + edgeDamage * 4.0 +
+                                 (1.0 - std::abs(sunDot - 0.55)) * 2.0;
             if (score > bestScore) {
                 bestScore = score;
-                bestDirection = {edge.midpointUnit.x, edge.midpointUnit.y, edge.midpointUnit.z};
+                bestDirection = {midpoint.x, midpoint.y, midpoint.z};
             }
         }
         return bestDirection;
@@ -207,39 +219,51 @@ struct SunlitMountainJunction {
                                                                 glm::dvec3 sunDirectionUnit) {
     SunlitMountainJunction best{};
     const auto relief = engine::surfaceExplorer::prepareSurfaceRelief(snapshot);
-    if (!relief || !relief->planetaryCells || !relief->planetaryCells->tectonicDetail ||
-        !relief->planetaryCells->grid) {
+    if (!relief || !relief->planetaryCells || !relief->planetaryCells->grid) {
         return best;
     }
-    const auto& grid = *relief->planetaryCells->grid;
-    const auto& detail = *relief->planetaryCells->tectonicDetail;
+    const auto& cells = *relief->planetaryCells;
+    const auto& grid = *cells.grid;
     double bestScore = -1.0e9;
-    for (std::size_t edgeIndex = 0U; edgeIndex < detail.edges.size(); ++edgeIndex) {
-        const auto& edge = detail.edges[edgeIndex];
-        if (edge.dominantRegime != simulation::crustalTectonics::FaultRegime::thrust ||
-            !(edge.ridgeAmplitudeMeters > 1'350.0)) {
+    for (const auto& edge : grid.edges) {
+        const double firstElevation = cells.cellElevationsMeters[edge.firstCellIndex];
+        const double secondElevation = cells.cellElevationsMeters[edge.secondCellIndex];
+        const double heightJumpMeters = std::abs(firstElevation - secondElevation);
+        if (!(heightJumpMeters > 350.0)) {
             continue;
         }
-        const double sunDot = glm::dot(edge.midpointUnit, sunDirectionUnit);
-        const double frontSunDot = glm::dot(-edge.normalUnit, sunDirectionUnit);
-        if (sunDot < 0.30 || frontSunDot < 0.25) {
+        const auto& firstDirection = grid.cellDirections[edge.firstCellIndex];
+        const auto& secondDirection = grid.cellDirections[edge.secondCellIndex];
+        const glm::dvec3 firstUnit{firstDirection.coordinateX, firstDirection.coordinateY, firstDirection.coordinateZ};
+        const glm::dvec3 secondUnit{secondDirection.coordinateX, secondDirection.coordinateY,
+                                    secondDirection.coordinateZ};
+        const glm::dvec3 midpointUnit = glm::normalize(firstUnit + secondUnit);
+        const glm::dvec3 uphillDirection =
+            firstElevation >= secondElevation ? (firstUnit - secondUnit) : (secondUnit - firstUnit);
+        const glm::dvec3 tangentRaw = uphillDirection - midpointUnit * glm::dot(uphillDirection, midpointUnit);
+        if (!(glm::length(tangentRaw) > 1.0e-12)) {
             continue;
         }
-        const bool connected = edge.startConnected || edge.endConnected;
-        const double score = edge.ridgeAmplitudeMeters * 1.0e-3 + (connected ? 4.0 : 0.0) +
-                             2.5 * (1.0 - std::abs(sunDot - 0.62)) + 2.0 * frontSunDot;
+        const glm::dvec3 normalUnit = glm::normalize(tangentRaw);
+        const glm::dvec3 tangentUnit = glm::normalize(glm::cross(midpointUnit, normalUnit));
+        const double sunDot = glm::dot(midpointUnit, sunDirectionUnit);
+        const double frontSunDot = glm::dot(-normalUnit, sunDirectionUnit);
+        if (sunDot < 0.30 || frontSunDot < 0.15) {
+            continue;
+        }
+        const double edgeDamage =
+            cells.cellPlasticDamages.size() == grid.totalCellCount
+                ? 0.5 * (cells.cellPlasticDamages[edge.firstCellIndex] + cells.cellPlasticDamages[edge.secondCellIndex])
+                : 0.0;
+        const double score =
+            heightJumpMeters * 1.0e-3 + edgeDamage * 4.0 + 2.5 * (1.0 - std::abs(sunDot - 0.62)) + 2.0 * frontSunDot;
         if (score > bestScore) {
             bestScore = score;
-            const auto& gridEdge = grid.edges[edgeIndex];
-            const auto& chosenEndpoint =
-                edge.endConnected ? gridEdge.voronoiEndDirection : gridEdge.voronoiStartDirection;
-            const glm::dvec3 endpointUnit = glm::normalize(
-                glm::dvec3{chosenEndpoint.coordinateX, chosenEndpoint.coordinateY, chosenEndpoint.coordinateZ});
             best = SunlitMountainJunction{
-                .junctionUnit = connected ? endpointUnit : edge.midpointUnit,
-                .normalUnit = edge.normalUnit,
-                .tangentUnit = edge.tangentUnit,
-                .radiusMeters = detail.planetRadiusMeters,
+                .junctionUnit = midpointUnit,
+                .normalUnit = normalUnit,
+                .tangentUnit = tangentUnit,
+                .radiusMeters = cells.referenceRadiusMeters,
                 .found = true,
             };
         }
@@ -398,13 +422,15 @@ bool verifyRendererPerformance(render::device::GraphicsDevice&) {
             desktop.bindPlanet(scene.planet);
             PresentedFrame frame;
 
-            // Production 2,562-column alpine planet for Proof 3 (orbital relief hillshading) and Proof 2 (Alt 14 km).
+            // Production 2,562-column cooled rocky alpine planet for Proof 3 (orbital relief hillshading) and Proof 2
+            // (Alt 14 km).
             engine::planetRun::Configuration detailedAlpineConfiguration{};
             detailedAlpineConfiguration.seed = 42U;
             detailedAlpineConfiguration.surfaceRefinements = 4U;
             detailedAlpineConfiguration.stepCount = 4568U;
             detailedAlpineConfiguration.targetStep = 40U;
-            detailedAlpineConfiguration.mixingAmplitude = 0.05;
+            detailedAlpineConfiguration.potentialTemperatureKelvin = 1750.0;
+            detailedAlpineConfiguration.mixingAmplitude = 0.08;
             passed &= scene.planet.start(detailedAlpineConfiguration) && waitPlanetReady(scene.planet);
             const auto detailedPrepared = scene.planet.prepare();
             const auto detailedSnapshot = scene.planet.read().snapshot;

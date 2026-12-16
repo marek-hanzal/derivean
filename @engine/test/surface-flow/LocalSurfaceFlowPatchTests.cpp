@@ -22,9 +22,9 @@
 #include "surface-flow-patch/fn/WorldSurfaceFlowTileFrame.hpp"
 #include "surface-flow-patch/service/SurfaceFlowTileCatchUpWorker.hpp"
 #include "surface-flow/fn/BuildPlanetSurfaceFlowState.hpp"
+#include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "surface-relief/fn/PrepareSurfaceRelief.hpp"
 #include "surface-relief/fn/SampleLocalSurfaceFlow.hpp"
-#include "tectonic-relief/fn/BuildTectonicReliefDescriptors.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
 #include "thermodynamics/fn/Mixture.hpp"
@@ -368,39 +368,59 @@ bool checkTidalDrivingSubstrateAndMultiSubstepLedger() {
 
 bool checkZeroVisualToPhysicsContamination() {
     auto fixture = buildPlanetFixture(42U, 3U, 4U, 2400.0, 0.05);
-    if (!fixture) {
+    if (!fixture || !fixture->snapshot) {
         return false;
     }
     const auto& matter = *fixture->snapshot->sample->matter;
     const auto& grid = *matter.grid;
     const std::uint32_t columns = grid.totalCellCount;
-    std::vector<double> elevations(columns, 0.0);
-    std::vector<double> irons(columns, 0.1);
-    std::vector<double> liquids(columns, 0.0);
-    // Construct two distinct visual tectonic reliefs (none vs hot volcanic morphology memory) over the same snapshot.
-    simulation::crustalTectonics::PlanetaryMorphologyMemory hotVolcanoMemory{};
-    hotVolcanoMemory.revision = 1U;
-    hotVolcanoMemory.columns.resize(columns);
-    hotVolcanoMemory.edges.resize(grid.edges.size());
-    hotVolcanoMemory.columns[0U].cumulativeVolcanicVolumeCubicMeters = 1.0e16;
-    hotVolcanoMemory.columns[0U].cumulativeVolcanicDepositMeters = 20'000.0;
-    hotVolcanoMemory.columns[0U].volcanicVentDirectionUnit = grid.cellDirections[0U];
-    hotVolcanoMemory.columns[0U].volcanicVentTemperatureKelvin = 1'650.0;
-    const auto visualReliefA = tectonicRelief::buildPlanetaryTectonicRelief(
-        grid, matter.reference.meanSurfaceRadiusMeters, elevations, irons, liquids, nullptr, nullptr);
-    const auto visualReliefB = tectonicRelief::buildPlanetaryTectonicRelief(
-        grid, matter.reference.meanSurfaceRadiusMeters, elevations, irons, liquids, &hotVolcanoMemory, nullptr);
-    if (!visualReliefA || !visualReliefB || visualReliefA->hasActiveRelief || !visualReliefB->hasActiveRelief ||
-        !visualReliefB->hasHotVolcanicVents) {
+    // Construct a snapshot clone with aggressively scrambled FaultRegime and morphology memory metadata.
+    auto scrambledSnapshot = std::make_shared<planetRun::Snapshot>(*fixture->snapshot);
+    auto scrambledMemory = std::make_shared<simulation::crustalTectonics::PlanetaryMorphologyMemory>();
+    scrambledMemory->revision = 99U;
+    scrambledMemory->columns.resize(columns);
+    scrambledMemory->edges.resize(grid.edges.size());
+    scrambledMemory->columns[0U].cumulativeVolcanicVolumeCubicMeters = 1.0e16;
+    scrambledMemory->columns[0U].cumulativeVolcanicDepositMeters = 20'000.0;
+    scrambledMemory->columns[0U].volcanicVentDirectionUnit = grid.cellDirections[0U];
+    scrambledMemory->columns[0U].volcanicVentTemperatureKelvin = 1'650.0;
+    auto updatedContinuation = fixture->snapshot->sample->continuation;
+    updatedContinuation.morphologyMemory = scrambledMemory;
+    scrambledSnapshot->sample =
+        std::make_shared<const planetRun::PlanetSampleStore::Sample>(planetRun::PlanetSampleStore::Sample{
+            fixture->snapshot->sample->matter, fixture->snapshot->sample->time, std::move(updatedContinuation)});
+    if (scrambledSnapshot->tectonicSurface) {
+        auto scrambledTectonic =
+            std::make_shared<simulation::crustalTectonics::TectonicSurfaceState>(*scrambledSnapshot->tectonicSurface);
+        for (std::size_t columnIndex = 0U; columnIndex < scrambledTectonic->columns.size(); ++columnIndex) {
+            scrambledTectonic->columns[columnIndex].faultRegime =
+                static_cast<simulation::crustalTectonics::FaultRegime>((columnIndex % 3U) + 1U);
+        }
+        scrambledSnapshot->tectonicSurface = scrambledTectonic;
+    }
+
+    const auto reliefA = surfaceExplorer::prepareSurfaceRelief(*fixture->snapshot);
+    const auto reliefB = surfaceExplorer::prepareSurfaceRelief(*scrambledSnapshot);
+    if (!reliefA || !reliefB) {
+        return false;
+    }
+    const glm::dvec3 site = glm::normalize(glm::dvec3{0.45, 0.65, 0.61});
+    std::uint32_t hintA = surfaceExplorer::invalidDelaunayTriangleHint;
+    std::uint32_t hintB = surfaceExplorer::invalidDelaunayTriangleHint;
+    double elevationA = 0.0;
+    double elevationB = 0.0;
+    const auto sampleA = surfaceExplorer::sampleSurfaceReliefWithHint(*reliefA, site, hintA, &elevationA);
+    const auto sampleB = surfaceExplorer::sampleSurfaceReliefWithHint(*reliefB, site, hintB, &elevationB);
+    if (elevationA != elevationB || sampleA.surfaceTemperatureKelvin != sampleB.surfaceTemperatureKelvin ||
+        sampleA.matteAlbedoRgb != sampleB.matteAlbedoRgb) {
         return false;
     }
 
     const auto initialClock = fixture->snapshot->sample->time.elapsedSeconds.toSimulationClock();
-    const glm::dvec3 site = glm::normalize(glm::dvec3{0.45, 0.65, 0.61});
     LocalSurfaceFlowPatch patchA{};
     LocalSurfaceFlowPatch patchB{};
     initializeLocalSurfaceFlowPatch(patchA, *fixture->snapshot, site, initialClock);
-    initializeLocalSurfaceFlowPatch(patchB, *fixture->snapshot, site, initialClock);
+    initializeLocalSurfaceFlowPatch(patchB, *scrambledSnapshot, site, initialClock);
     const double initialDelta = computeTotalMobileVolume(patchB) - computeTotalMobileVolume(patchA);
 
     SurfaceFlowWorkspace workspace{};

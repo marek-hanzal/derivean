@@ -2,6 +2,6 @@
 
 namespace derivean::engine::test {
 
-bool checkTectonicRelief();
+[[nodiscard]] bool checkUnifiedSurfaceRelief();
 
 } // namespace derivean::engine::test

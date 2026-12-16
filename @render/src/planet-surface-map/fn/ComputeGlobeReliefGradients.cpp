@@ -31,7 +31,7 @@ std::vector<glm::vec4> computeGlobeReliefGradients(const derivean::world::vorono
     // matte 3D relief from orbit while remaining strictly zero on uniform elevations.
     const double characteristicCellSpacingMeters =
         meanSurfaceRadiusMeters * std::sqrt((4.0 * std::numbers::pi) / static_cast<double>(cellCount));
-    const double reliefSlopeExaggeration = std::clamp(characteristicCellSpacingMeters / 14000.0, 4.0, 30.0);
+    const double reliefSlopeExaggeration = std::clamp(characteristicCellSpacingMeters / 6500.0, 8.0, 30.0);
     constexpr double maximumEffectiveSlope = 1.35;
 
     for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {

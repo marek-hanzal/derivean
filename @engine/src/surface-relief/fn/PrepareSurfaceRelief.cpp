@@ -1,11 +1,10 @@
 #include "surface-relief/fn/PrepareSurfaceRelief.hpp"
 
+#include "surface-relief/fn/BuildAuthoritativeCrustalReliefData.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "surface-relief/fn/ReadSurfaceColumnProperties.hpp"
-#include "tectonic-relief/fn/BuildTectonicReliefDescriptors.hpp"
 
 #include <utility>
-#include <vector>
 
 namespace derivean::engine::surfaceExplorer {
 
@@ -16,43 +15,36 @@ std::shared_ptr<const SurfaceRelief> prepareSurfaceRelief(const planetRun::Snaps
     }
     const auto& matter = *snapshot.sample->matter;
     const auto& fields = *matter.fields;
-    const std::uint32_t columnCount = matter.grid->totalCellCount;
-    const std::uint64_t snapshotTectonicRevision = snapshot.tectonicSurface ? snapshot.tectonicSurface->revision : 0U;
-    const auto* morphologyMemory = snapshot.sample->continuation.morphologyMemory.get();
-    const std::uint64_t snapshotMorphologyRevision = morphologyMemory != nullptr ? morphologyMemory->revision : 0U;
+    const auto* crustalSurface = findAuthoritativeCrustalSurfaceState(snapshot);
+    const bool usesCrustalSurface = hasUsableCrustalSurfaceState(snapshot);
+    const std::uint64_t snapshotCrustalRevision =
+        (usesCrustalSurface && crustalSurface != nullptr) ? crustalSurface->revision : 0U;
 
-    const bool tectonicDetailMatches =
-        previous && previous->planetaryCells && previous->planetaryCells->tectonicDetail &&
-        previous->planetaryCells->tectonicDetail->sourceTectonicRevision == snapshotTectonicRevision &&
-        previous->planetaryCells->tectonicDetail->sourceMorphologyRevision == snapshotMorphologyRevision;
+    const bool crustalMatches =
+        previous && previous->planetaryCells &&
+        previous->planetaryCells->usesCrustalSurfaceGrid == usesCrustalSurface &&
+        previous->planetaryCells->sourceCrustalSurfaceRevision == snapshotCrustalRevision &&
+        (!usesCrustalSurface ? (previous->planetaryCells->grid == matter.grid)
+                             : (previous->planetaryCells->grid != nullptr && crustalSurface != nullptr &&
+                                previous->planetaryCells->grid->subdivisionLevel == crustalSurface->subdivisionLevel &&
+                                previous->planetaryCells->grid->totalCellCount == crustalSurface->cellCount));
     if (previous && previous->sourceRunIdentity == snapshot.runIdentity &&
-        previous->sourceMatterRevision == fields.revision && tectonicDetailMatches &&
-        previous->planetaryCells->grid == matter.grid && hasValidPlanetarySurfaceRelief(*previous->planetaryCells)) {
+        previous->sourceMatterRevision == fields.revision && crustalMatches &&
+        hasValidPlanetarySurfaceRelief(*previous->planetaryCells)) {
         return previous;
     }
 
-    std::vector<double> elevationsMeters(columnCount, 0.0);
-    std::vector<double> temperaturesKelvin(columnCount, 0.0);
-    std::vector<double> ironFractions(columnCount, 0.0);
-    std::vector<double> liquidFractions(columnCount, 0.0);
-    std::vector<glm::vec3> matteAlbedos(columnCount, defaultMatteSurfaceAlbedoRgb);
-
-    for (std::uint32_t column = 0U; column < columnCount; ++column) {
-        const auto properties = readSurfaceColumnProperties(snapshot, column);
-        elevationsMeters[column] = properties.elevationMeters;
-        temperaturesKelvin[column] = properties.temperatureKelvin;
-        ironFractions[column] = properties.ironFraction;
-        liquidFractions[column] = properties.liquidFraction;
-        matteAlbedos[column] = properties.matteAlbedoRgb;
+    auto extracted = buildAuthoritativeCrustalReliefData(snapshot);
+    if (!extracted.surfaceGrid || extracted.surfaceGrid->totalCellCount == 0U) {
+        return nullptr;
     }
 
-    auto tectonicDetail = tectonicRelief::buildPlanetaryTectonicRelief(
-        *matter.grid, matter.reference.meanSurfaceRadiusMeters, elevationsMeters, ironFractions, liquidFractions,
-        morphologyMemory, snapshot.tectonicSurface.get());
+    auto planetary = std::make_shared<const PlanetarySurfaceRelief>(buildPlanetarySurfaceRelief(
+        std::move(extracted.surfaceGrid), extracted.meanSurfaceRadiusMeters, extracted.cellElevationsMeters,
+        extracted.cellSurfaceTemperaturesKelvin, extracted.cellTopMatteAlbedosRgb, true,
+        extracted.cellHorizonElevationsMeters, extracted.cellPlasticDamages, extracted.cellStratigraphy,
+        extracted.usesCrustalSurfaceGrid, extracted.sourceCrustalSurfaceRevision));
 
-    auto planetary = std::make_shared<const PlanetarySurfaceRelief>(
-        buildPlanetarySurfaceRelief(matter.grid, matter.reference.meanSurfaceRadiusMeters, elevationsMeters,
-                                    temperaturesKelvin, matteAlbedos, true, std::move(tectonicDetail)));
     const std::uint64_t nextBaseRevision = previous ? (previous->baseRevision + 1U) : 1U;
     return std::make_shared<const SurfaceRelief>(SurfaceRelief{
         .reference = {},

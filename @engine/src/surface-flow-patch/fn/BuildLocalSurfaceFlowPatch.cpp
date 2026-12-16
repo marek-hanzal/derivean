@@ -11,6 +11,7 @@
 #include "surface-flow-patch/fn/WorldSurfaceFlowTileFrame.hpp"
 #include "surface-flow/constant/SurfaceFlowConstants.hpp"
 #include "surface-flow/fn/SurfaceFlowGraph.hpp"
+#include "surface-relief/fn/SampleAuthoritativeSurfaceElevation.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -147,7 +148,9 @@ void initializeLocalSurfaceFlowPatch(LocalSurfaceFlowPatch& patch, const planetR
     patch.state.cells.resize(cellCount);
     patch.state.edgeUnitDischargesSquareMetersPerSecond.assign(patch.sharedGraph->edges.size(), 0.0);
 
+    const auto authoritativeElevation = surfaceExplorer::UnifiedAuthoritativeElevationSampler::create(planetSnapshot);
     std::uint32_t hint = std::numeric_limits<std::uint32_t>::max();
+    std::uint32_t authoritativeElevationHint = std::numeric_limits<std::uint32_t>::max();
     double maximumMobileDepth = 0.0;
     double maximumLiquidFraction = 0.0;
     world::CompensatedSum gravitySum{};
@@ -165,11 +168,15 @@ void initializeLocalSurfaceFlowPatch(LocalSurfaceFlowPatch& patch, const planetR
                     : glm::normalize(patch.centerDirectionUnit + patch.eastAxisUnit * (localEast / radiusMeters) +
                                      patch.southAxisUnit * (localSouth / radiusMeters));
 
-            const AuthoritativeFlowColumnData interpolated =
+            AuthoritativeFlowColumnData interpolated =
                 sampleAuthoritativeFlowColumnAtDirection(planetSnapshot, direction, hint, columnCache);
             if (!interpolated.valid) {
                 resetPatchToInactive(patch);
                 return;
+            }
+            if (authoritativeElevation.active) {
+                interpolated.elevationMeters =
+                    authoritativeElevation.sampleElevationMeters(direction, authoritativeElevationHint);
             }
             const InitialMobileLayerSample mobileLayer = evaluateInitialMobileLayerSample(interpolated);
             const double bedElevation = interpolated.elevationMeters - mobileLayer.mobileDepthMeters;

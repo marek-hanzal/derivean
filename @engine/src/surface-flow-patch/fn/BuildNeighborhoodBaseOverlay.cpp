@@ -3,6 +3,7 @@
 #include "surface-flow-patch/constant/SurfaceFlowPatchSettings.hpp"
 #include "surface-flow-patch/fn/InterpolateAuthoritativeFlowColumn.hpp"
 #include "surface-relief/fn/ComputeMatteSurfaceAlbedo.hpp"
+#include "surface-relief/fn/SampleAuthoritativeSurfaceElevation.hpp"
 
 #include <cstdint>
 #include <glm/geometric.hpp>
@@ -31,7 +32,9 @@ bool populateNeighborhoodBaseOverlay(LocalSurfaceFlowPatch& patch, const planetR
     overlay.mobileDepthMeters.resize(cellCount);
     overlay.matteAlbedoRgb.resize(cellCount);
 
+    const auto authoritativeElevation = surfaceExplorer::UnifiedAuthoritativeElevationSampler::create(planetSnapshot);
     std::uint32_t hint = std::numeric_limits<std::uint32_t>::max();
+    std::uint32_t authoritativeElevationHint = std::numeric_limits<std::uint32_t>::max();
     for (std::uint32_t row = 0U; row < snapshotSide; ++row) {
         const double localSouth = (static_cast<double>(row) + 0.5) * spacing - halfExtent;
         for (std::uint32_t column = 0U; column < snapshotSide; ++column) {
@@ -41,11 +44,15 @@ bool populateNeighborhoodBaseOverlay(LocalSurfaceFlowPatch& patch, const planetR
                 glm::normalize(patch.centerDirectionUnit + patch.eastAxisUnit * (localEast / patch.planetRadiusMeters) +
                                patch.southAxisUnit * (localSouth / patch.planetRadiusMeters));
 
-            const AuthoritativeFlowColumnData interpolated =
+            AuthoritativeFlowColumnData interpolated =
                 sampleAuthoritativeFlowColumnAtDirection(planetSnapshot, direction, hint, columnCache);
             if (!interpolated.valid) {
                 overlay = {};
                 return false;
+            }
+            if (authoritativeElevation.active) {
+                interpolated.elevationMeters =
+                    authoritativeElevation.sampleElevationMeters(direction, authoritativeElevationHint);
             }
             const InitialMobileLayerSample mobileLayer = evaluateInitialMobileLayerSample(interpolated);
 

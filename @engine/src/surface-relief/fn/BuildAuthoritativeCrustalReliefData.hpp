@@ -1,0 +1,42 @@
+#pragma once
+
+#include "planet-run/schema/Snapshot.hpp"
+#include "spherical-multigrid/schema/SphericalGridHierarchy.hpp"
+#include "surface-relief/schema/SurfaceStratigraphyColumn.hpp"
+#include "voronoi-sphere/schema/VoronoiSphereGrid.hpp"
+
+#include <cstdint>
+#include <glm/vec3.hpp>
+#include <memory>
+#include <vector>
+
+namespace derivean::engine::surfaceExplorer {
+
+// Unified authoritative surface fields extracted once from Snapshot's CrustalSurfaceState (L_surface) when present,
+// or from coarse mantle columns for minimal synthetic fixtures lacking CrustalSurfaceState.
+// Shared directly between PlanetarySurfaceRelief (3D surface, explorer, Jolt, fluid bed) and PlanetSurfaceMap (orbital
+// globe and 2:1 flat map) so every view and physical query observes identical matter, elevation, and skin temperature.
+struct AuthoritativeCrustalReliefData {
+    std::shared_ptr<const world::voronoiSphere::VoronoiSphereGrid> surfaceGrid;
+    std::shared_ptr<const simulation::sphericalMultigrid::MantleToSurfaceGridMapping> mantleMapping;
+    double meanSurfaceRadiusMeters = 0.0;
+    double characteristicCellSpacingMeters = 0.0;
+    std::uint64_t sourceCrustalSurfaceRevision = 0U;
+    bool usesCrustalSurfaceGrid = false;
+
+    std::vector<double> cellElevationsMeters;
+    std::vector<double> cellHorizonElevationsMeters;
+    std::vector<double> cellSurfaceTemperaturesKelvin;
+    std::vector<float> cellPlasticDamages;
+    std::vector<glm::vec3> cellTopMatteAlbedosRgb;
+    std::vector<CellStratigraphySummary> cellStratigraphy;
+};
+
+[[nodiscard]] bool hasUsableCrustalSurfaceState(const planetRun::Snapshot& snapshot) noexcept;
+
+[[nodiscard]] const simulation::crustalSurface::CrustalSurfaceState* findAuthoritativeCrustalSurfaceState(
+    const planetRun::Snapshot& snapshot) noexcept;
+
+[[nodiscard]] AuthoritativeCrustalReliefData buildAuthoritativeCrustalReliefData(const planetRun::Snapshot& snapshot);
+
+} // namespace derivean::engine::surfaceExplorer

@@ -21,10 +21,6 @@ namespace {
 using namespace engine::surfaceExplorer;
 constexpr int cellsPerSide = static_cast<int>(cellsPerSurfaceChunkSide);
 
-[[nodiscard]] float resolveRenderedTemperatureKelvin(const SurfaceMaterialSample& sample) noexcept {
-    return std::max(sample.surfaceTemperatureKelvin, sample.volcanicVentTemperatureKelvin);
-}
-
 } // namespace
 
 glm::dvec3 computeSurfaceChartDirection(const SurfaceExplorer& explorer, glm::dvec2 positionMeters,
@@ -64,7 +60,7 @@ SurfaceChunkSampling planSurfaceChunkSampling(glm::vec4 chunk, const SurfaceReli
 
     double minimumElevation = firstElevationMeters;
     double maximumElevation = firstElevationMeters;
-    const float firstTemperature = resolveRenderedTemperatureKelvin(firstSample);
+    const float firstTemperature = firstSample.surfaceTemperatureKelvin;
     float minimumTemperature = firstTemperature;
     float maximumTemperature = firstTemperature;
     glm::vec3 minimumAlbedo = firstSample.matteAlbedoRgb;
@@ -81,7 +77,7 @@ SurfaceChunkSampling planSurfaceChunkSampling(glm::vec4 chunk, const SurfaceReli
             sameTriangleAndColumn = false;
             break;
         }
-        const float sampleTemperature = resolveRenderedTemperatureKelvin(sample);
+        const float sampleTemperature = sample.surfaceTemperatureKelvin;
         minimumElevation = std::min(minimumElevation, cornerElevationMeters);
         maximumElevation = std::max(maximumElevation, cornerElevationMeters);
         minimumTemperature = std::min(minimumTemperature, sampleTemperature);

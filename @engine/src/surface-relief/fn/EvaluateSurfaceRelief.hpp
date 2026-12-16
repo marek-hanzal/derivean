@@ -2,13 +2,14 @@
 
 #include "surface-relief/constant/SurfaceVoxelHeight.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
+#include "surface-relief/fn/EvaluateCrustalStratigraphyOptical.hpp"
 #include "surface-relief/fn/SampleLocalSurfaceFlow.hpp"
 #include "surface-relief/schema/SurfaceMaterialSample.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
-#include "tectonic-relief/fn/EvaluateTectonicReliefDetail.hpp"
 #include "voronoi-sphere/location/fn/LocateDelaunayCell.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <glm/common.hpp>
 #include <glm/vec2.hpp>
@@ -35,9 +36,9 @@ inline constexpr std::uint32_t invalidDelaunayTriangleHint = std::numeric_limits
                                                         : defaultMatteSurfaceAlbedoRgb;
 }
 
-// Samples Voronoi/Delaunay surface elevation, temperature, and strictly matte diffuse albedo.
-// Smooth barycentric interpolation across the dual Delaunay triangle produces organic 0.125 m
-// voxel slopes while honoring every committed Voronoi column radius and material composition.
+// Samples unified authoritative Voronoi/Delaunay surface elevation, radiating skin temperature, and 4-layer
+// 6-rock optical matte diffuse stratigraphy with continuous damage-driven escarpment steepening.
+// Zero FaultRegime branching, zero procedural noise, zero cosmetic albedo ceiling.
 [[nodiscard]] inline SurfaceMaterialSample samplePlanetarySurfaceWithHint(
     const PlanetarySurfaceRelief& relief, glm::dvec3 surfaceDirection, std::uint32_t& hintTriangleIndex,
     double* continuousElevationOut = nullptr) noexcept {
@@ -72,10 +73,26 @@ inline constexpr std::uint32_t invalidDelaunayTriangleHint = std::numeric_limits
     const double secondWeight = location.barycentricWeights[1];
     const double thirdWeight = location.barycentricWeights[2];
 
-    const double baseElevationMeters = firstWeight * relief.cellElevationsMeters[firstVertexIndex] +
-                                       secondWeight * relief.cellElevationsMeters[secondVertexIndex] +
-                                       thirdWeight * relief.cellElevationsMeters[thirdVertexIndex];
-    double elevationMeters = baseElevationMeters;
+    const std::array<double, 3U> vertexElevations{
+        relief.cellElevationsMeters[firstVertexIndex],
+        relief.cellElevationsMeters[secondVertexIndex],
+        relief.cellElevationsMeters[thirdVertexIndex],
+    };
+    const std::array<double, 3U> vertexDamages =
+        relief.hasPlasticDamage
+            ? std::array<double, 3U>{static_cast<double>(relief.cellPlasticDamages[firstVertexIndex]),
+                                     static_cast<double>(relief.cellPlasticDamages[secondVertexIndex]),
+                                     static_cast<double>(relief.cellPlasticDamages[thirdVertexIndex])}
+            : std::array<double, 3U>{0.0, 0.0, 0.0};
+
+    double interpolatedDamage = 0.0;
+    const double elevationMeters =
+        relief.hasPlasticDamage
+            ? evaluateContinuousEscarpmentElevation(vertexElevations, vertexDamages, location.barycentricWeights,
+                                                    relief.characteristicCellSpacingMeters, &interpolatedDamage)
+            : (firstWeight * vertexElevations[0] + secondWeight * vertexElevations[1] +
+               thirdWeight * vertexElevations[2]);
+
     float surfaceTemperatureKelvin = 0.0f;
     if (!relief.cellSurfaceTemperaturesKelvin.empty()) {
         surfaceTemperatureKelvin = static_cast<float>(
@@ -83,20 +100,53 @@ inline constexpr std::uint32_t invalidDelaunayTriangleHint = std::numeric_limits
             secondWeight * static_cast<double>(relief.cellSurfaceTemperaturesKelvin[secondVertexIndex]) +
             thirdWeight * static_cast<double>(relief.cellSurfaceTemperaturesKelvin[thirdVertexIndex]));
     }
+
     glm::vec3 matteAlbedoRgb = defaultMatteSurfaceAlbedoRgb;
-    if (!relief.cellMatteAlbedoRgb.empty()) {
+    if (relief.hasStratigraphy) {
+        const double horizonElevationMeters = firstWeight * relief.cellHorizonElevationsMeters[firstVertexIndex] +
+                                              secondWeight * relief.cellHorizonElevationsMeters[secondVertexIndex] +
+                                              thirdWeight * relief.cellHorizonElevationsMeters[thirdVertexIndex];
+        const auto& firstStrata = relief.cellStratigraphy[firstVertexIndex];
+        const auto& secondStrata = relief.cellStratigraphy[secondVertexIndex];
+        const auto& thirdStrata = relief.cellStratigraphy[thirdVertexIndex];
+        const float firstWeightFloat = static_cast<float>(firstWeight);
+        const float secondWeightFloat = static_cast<float>(secondWeight);
+        const float thirdWeightFloat = static_cast<float>(thirdWeight);
+
+        std::array<float, 3U> thicknesses{};
+        for (std::size_t layerSlot = 0U; layerSlot < 3U; ++layerSlot) {
+            thicknesses[layerSlot] = firstWeightFloat * firstStrata.upperLayerThicknessesMeters[layerSlot] +
+                                     secondWeightFloat * secondStrata.upperLayerThicknessesMeters[layerSlot] +
+                                     thirdWeightFloat * thirdStrata.upperLayerThicknessesMeters[layerSlot];
+        }
+        std::array<glm::vec3, surfaceStratigraphyLayerCount> modulatedBands{};
+        const float damageFloat = static_cast<float>(interpolatedDamage);
+        for (std::size_t bandSlot = 0U; bandSlot < surfaceStratigraphyLayerCount; ++bandSlot) {
+            const glm::vec3 mineralAlbedo = firstWeightFloat * firstStrata.layerMatteAlbedosRgb[bandSlot] +
+                                            secondWeightFloat * secondStrata.layerMatteAlbedosRgb[bandSlot] +
+                                            thirdWeightFloat * thirdStrata.layerMatteAlbedosRgb[bandSlot];
+            modulatedBands[bandSlot] =
+                modulateStratumMatteAlbedoRgb(mineralAlbedo, damageFloat, surfaceTemperatureKelvin);
+        }
+
+        const double exhumationDepthMeters = std::max(0.0, horizonElevationMeters - elevationMeters);
+        matteAlbedoRgb =
+            evaluateStratigraphicAlbedoAtExhumationDepth(thicknesses, modulatedBands, exhumationDepthMeters);
+
+        const float horizonFloat = static_cast<float>(horizonElevationMeters);
+        const float capContact = horizonFloat - thicknesses[0];
+        const float upperContact = capContact - thicknesses[1];
+        const float lowerContact = upperContact - thicknesses[2];
+        sample.stratigraphy = StratigraphicColumnSample{
+            .horizonElevationMeters = horizonFloat,
+            .contactElevationsMeters = {capContact, upperContact, lowerContact},
+            .bandMatteAlbedosRgb = modulatedBands,
+            .valid = true,
+        };
+    } else if (!relief.cellMatteAlbedoRgb.empty()) {
         matteAlbedoRgb = static_cast<float>(firstWeight) * relief.cellMatteAlbedoRgb[firstVertexIndex] +
                          static_cast<float>(secondWeight) * relief.cellMatteAlbedoRgb[secondVertexIndex] +
                          static_cast<float>(thirdWeight) * relief.cellMatteAlbedoRgb[thirdVertexIndex];
-    }
-
-    tectonicRelief::TectonicReliefSample tectonicSample{};
-    if (relief.tectonicDetail && relief.tectonicDetail->hasActiveRelief) {
-        tectonicSample = tectonicRelief::evaluateTectonicReliefDetail(
-            *relief.tectonicDetail, surfaceDirection, location.triangleIndex, location.vertexCellIndices);
-        elevationMeters += tectonicSample.elevationOffsetMeters;
-        matteAlbedoRgb =
-            glm::clamp(matteAlbedoRgb * tectonicSample.matteAlbedoScale, glm::vec3{0.025f}, glm::vec3{0.35f});
     }
 
     if (continuousElevationOut != nullptr) {
@@ -104,22 +154,9 @@ inline constexpr std::uint32_t invalidDelaunayTriangleHint = std::numeric_limits
     }
     sample.column = makeSurfaceVoxelColumn(elevationMeters);
     sample.surfaceTemperatureKelvin = surfaceTemperatureKelvin;
-    sample.volcanicVentTemperatureKelvin = tectonicSample.volcanicVentTemperatureKelvin;
     sample.matteAlbedoRgb = matteAlbedoRgb;
 
-    if (tectonicSample.hasOverhang) {
-        const std::int32_t floorLayer =
-            makeSurfaceVoxelColumn(baseElevationMeters + tectonicSample.overhangFloorOffsetMeters).topLayer;
-        const std::int32_t ceilingLayer =
-            makeSurfaceVoxelColumn(baseElevationMeters + tectonicSample.overhangCeilingOffsetMeters).topLayer;
-        constexpr std::int32_t minimumOverhangRoofLayers = 16;
-        constexpr std::int32_t minimumOverhangGapLayers = 4;
-        if (ceilingLayer >= floorLayer + minimumOverhangGapLayers &&
-            ceilingLayer + minimumOverhangRoofLayers <= sample.column.topLayer) {
-            sample.column.floorLayer = floorLayer;
-            sample.column.ceilingLayer = ceilingLayer;
-        }
-    } else if (relief.hasSurfaceGaps) {
+    if (relief.hasSurfaceGaps) {
         const auto& nearestColumn = relief.cellColumns[location.nearestCellIndex];
         if (hasSurfaceGap(nearestColumn) && nearestColumn.ceilingLayer < sample.column.topLayer) {
             sample.column.floorLayer = nearestColumn.floorLayer;
@@ -172,6 +209,7 @@ inline constexpr std::uint32_t invalidDelaunayTriangleHint = std::numeric_limits
             sample.column = makeSurfaceVoxelColumn(elevationMeters);
             sample.surfaceTemperatureKelvin = blendedTemperature;
             sample.matteAlbedoRgb = blendedAlbedo;
+            sample.stratigraphy.valid = false;
         }
     }
     if (continuousElevationOut != nullptr) {

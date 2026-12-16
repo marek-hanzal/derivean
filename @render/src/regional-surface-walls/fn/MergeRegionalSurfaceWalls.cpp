@@ -2,6 +2,7 @@
 
 #include "regional-surface-walls/fn/AppendRegionalSurfaceWall.hpp"
 #include "regional-surface-walls/fn/MergeSimpleSurfaceWalls.hpp"
+#include "regional-surface-walls/fn/StratigraphicWallSpans.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-relief/constant/SurfaceVoxelHeight.hpp"
 #include "surface-relief/fn/SurfaceVoxelColumn.hpp"
@@ -17,13 +18,7 @@ namespace {
 
 using namespace engine::surfaceExplorer;
 constexpr int cellsPerSide = static_cast<int>(cellsPerSurfaceChunkSide);
-constexpr std::size_t maximumSpansPerEdge = 4U;
-
-struct ExposedWallSpan {
-    std::int32_t bottomLayer = 0;
-    std::int32_t topLayer = 0;
-    bool insideOverhangCavity = false;
-};
+constexpr std::size_t maximumSpansPerEdge = 8U;
 
 void mergeGeneralSegmentSpans(std::vector<glm::vec4>& destination, glm::vec4 chunk, glm::ivec2 lineOrigin,
                               glm::ivec2 lineTangent, bool reverseEndpoints, int segmentStartSlot, int segmentEndSlot,
@@ -31,17 +26,11 @@ void mergeGeneralSegmentSpans(std::vector<glm::vec4>& destination, glm::vec4 chu
                               int maximumMergedCells, std::array<ActiveWallStrip, maximumSpansPerEdge>& strips) {
     std::array<ExposedWallSpan, maximumSpansPerEdge> spans{};
     std::size_t spanCount = 0U;
-    if (rockCell.column != neighborCell.column) {
-        forEachExposedSurfaceWall(rockCell.column, neighborCell.column,
-                                  [&](std::int32_t bottomLayer, std::int32_t topLayer) {
-                                      if (spanCount < maximumSpansPerEdge) {
-                                          const bool cavity = hasSurfaceGap(neighborCell.column) &&
-                                                              bottomLayer >= neighborCell.column.floorLayer &&
-                                                              topLayer <= neighborCell.column.ceilingLayer;
-                                          spans[spanCount++] = ExposedWallSpan{bottomLayer, topLayer, cavity};
-                                      }
-                                  });
-    }
+    forEachExposedStratigraphicSpan(rockCell, neighborCell, [&](const ExposedWallSpan& span) {
+        if (spanCount < maximumSpansPerEdge) {
+            spans[spanCount++] = span;
+        }
+    });
     if (spanCount == 0U) {
         for (auto& strip : strips) {
             flushActiveWallStrip(destination, chunk, lineOrigin, lineTangent, strip);
@@ -49,7 +38,6 @@ void mergeGeneralSegmentSpans(std::vector<glm::vec4>& destination, glm::vec4 chu
         return;
     }
 
-    const float packedAlbedo = readSurfaceCellPackedAlbedo(rockCell);
     const float temperatureKelvin = rockCell.surfaceTemperatureKelvin;
     const int segmentCellCount = segmentEndSlot - segmentStartSlot;
     std::array<bool, maximumSpansPerEdge> spanConsumed{};
@@ -58,15 +46,15 @@ void mergeGeneralSegmentSpans(std::vector<glm::vec4>& destination, glm::vec4 chu
             continue;
         }
         bool extended = false;
-        if (strip.endSlot == segmentStartSlot && (segmentEndSlot - strip.startSlot) <= maximumMergedCells &&
-            packedSurfaceAlbedosCompatible(strip.packedMatteAlbedo, packedAlbedo)) {
+        if (strip.endSlot == segmentStartSlot && (segmentEndSlot - strip.startSlot) <= maximumMergedCells) {
             const float nextMinimum = std::min(strip.minimumTemperatureKelvin, temperatureKelvin);
             const float nextMaximum = std::max(strip.maximumTemperatureKelvin, temperatureKelvin);
             if (nextMaximum - nextMinimum <= maximumMergedWallTemperatureSpanKelvin) {
                 for (std::size_t spanIndex = 0U; spanIndex < spanCount; ++spanIndex) {
                     if (!spanConsumed[spanIndex] && spans[spanIndex].bottomLayer == strip.bottomLayer &&
                         spans[spanIndex].topLayer == strip.topLayer &&
-                        spans[spanIndex].insideOverhangCavity == strip.insideOverhangCavity) {
+                        spans[spanIndex].insideOverhangCavity == strip.insideOverhangCavity &&
+                        packedSurfaceAlbedosCompatible(strip.packedMatteAlbedo, spans[spanIndex].packedMatteAlbedo)) {
                         strip.endSlot = segmentEndSlot;
                         strip.minimumTemperatureKelvin = nextMinimum;
                         strip.maximumTemperatureKelvin = nextMaximum;
@@ -89,20 +77,19 @@ void mergeGeneralSegmentSpans(std::vector<glm::vec4>& destination, glm::vec4 chu
         }
         for (auto& strip : strips) {
             if (!strip.active) {
-                strip = ActiveWallStrip{
-                    .active = true,
-                    .reverseEndpoints = reverseEndpoints,
-                    .insideOverhangCavity = spans[spanIndex].insideOverhangCavity,
-                    .startSlot = segmentStartSlot,
-                    .endSlot = segmentEndSlot,
-                    .bottomLayer = spans[spanIndex].bottomLayer,
-                    .topLayer = spans[spanIndex].topLayer,
-                    .packedMatteAlbedo = packedAlbedo,
-                    .minimumTemperatureKelvin = temperatureKelvin,
-                    .maximumTemperatureKelvin = temperatureKelvin,
-                    .temperatureSumKelvin = temperatureKelvin * static_cast<float>(segmentCellCount),
-                    .mergedSegmentCount = segmentCellCount,
-                };
+                const auto& span = spans[spanIndex];
+                strip = {true,
+                         reverseEndpoints,
+                         span.insideOverhangCavity,
+                         segmentStartSlot,
+                         segmentEndSlot,
+                         span.bottomLayer,
+                         span.topLayer,
+                         span.packedMatteAlbedo,
+                         temperatureKelvin,
+                         temperatureKelvin,
+                         temperatureKelvin * static_cast<float>(segmentCellCount),
+                         segmentCellCount};
                 break;
             }
         }
@@ -123,20 +110,15 @@ void emitGeneralLineDirection(std::vector<glm::vec4>& destination, glm::vec4 chu
     };
     const auto emitUnmerged = [&](int startSlot, int endSlot, const SampledSurfaceCell& rock,
                                   const SampledSurfaceCell& neighbor) {
-        if (rock.column == neighbor.column) {
-            return;
-        }
         const glm::ivec2 firstVertex = lineOrigin + startSlot * lineTangent;
         const glm::ivec2 secondVertex = lineOrigin + endSlot * lineTangent;
         const glm::ivec2 startVertex = reverseEndpoints ? secondVertex : firstVertex;
         const glm::ivec2 endVertex = reverseEndpoints ? firstVertex : secondVertex;
-        const float packedAlbedo = readSurfaceCellPackedAlbedo(rock);
-        forEachExposedSurfaceWall(rock.column, neighbor.column, [&](std::int32_t bottomLayer, std::int32_t topLayer) {
-            const bool cavity = hasSurfaceGap(neighbor.column) && bottomLayer >= neighbor.column.floorLayer &&
-                                topLayer <= neighbor.column.ceilingLayer;
+        forEachExposedStratigraphicSpan(rock, neighbor, [&](const ExposedWallSpan& span) {
             appendRegionalSurfaceWallPacked(destination, chunk, startVertex, endVertex,
-                                            bottomLayer * surfaceVoxelHeightMeters, topLayer * surfaceVoxelHeightMeters,
-                                            rock.surfaceTemperatureKelvin, packedAlbedo, cavity);
+                                            span.bottomLayer * surfaceVoxelHeightMeters,
+                                            span.topLayer * surfaceVoxelHeightMeters, rock.surfaceTemperatureKelvin,
+                                            span.packedMatteAlbedo, span.insideOverhangCavity);
         });
     };
 
@@ -149,7 +131,8 @@ void emitGeneralLineDirection(std::vector<glm::vec4>& destination, glm::vec4 chu
             const auto& secondNeighbor = neighborCells[slotIndex + 1U];
             const bool pairCanCoalesce =
                 maximumMergedCells >= 2 && firstRock.column == secondRock.column &&
-                firstNeighbor.column == secondNeighbor.column &&
+                firstNeighbor.column == secondNeighbor.column && !firstRock.stratigraphy.active &&
+                !secondRock.stratigraphy.active &&
                 packedSurfaceAlbedosCompatible(readSurfaceCellPackedAlbedo(firstRock),
                                                readSurfaceCellPackedAlbedo(secondRock)) &&
                 std::abs(firstRock.surfaceTemperatureKelvin - secondRock.surfaceTemperatureKelvin) <=
@@ -193,7 +176,10 @@ void appendGreedyInteriorSurfaceWalls(std::vector<glm::vec4>& destination, glm::
                                       const SampledChunkCells& cells, double planetRadiusMeters,
                                       bool chunkHasSurfaceGaps) {
     const int maximumMergedCells = computeMaximumMergedWallCells(chunk.z, planetRadiusMeters);
-    if (!chunkHasSurfaceGaps) {
+    const bool chunkHasStratigraphy = std::ranges::any_of(cells, [](const SampledSurfaceCell& cell) noexcept {
+        return cell.stratigraphy.active;
+    });
+    if (!chunkHasSurfaceGaps && !chunkHasStratigraphy) {
         appendGreedySimpleInteriorSurfaceWalls(destination, chunk, cells, maximumMergedCells);
         return;
     }

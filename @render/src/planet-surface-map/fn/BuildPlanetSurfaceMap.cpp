@@ -1,6 +1,7 @@
 #include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
 
 #include "planet-surface-map/fn/ComputeGlobeReliefGradients.hpp"
+#include "surface-relief/fn/BuildAuthoritativeCrustalReliefData.hpp"
 #include "surface-relief/fn/ReadSurfaceColumnProperties.hpp"
 
 #include <algorithm>
@@ -9,6 +10,8 @@
 #include <glm/common.hpp>
 #include <glm/vec3.hpp>
 #include <limits>
+#include <utility>
+#include <vector>
 
 namespace derivean::render::world {
 namespace {
@@ -64,9 +67,9 @@ constexpr ColorStops liquidPalette{{
     if (values.empty()) {
         return layer;
     }
-    auto [minIterator, maxIterator] = std::ranges::minmax_element(values);
-    layer.minimumValue = *minIterator;
-    layer.maximumValue = *maxIterator;
+    auto [minimumIterator, maximumIterator] = std::ranges::minmax_element(values);
+    layer.minimumValue = *minimumIterator;
+    layer.maximumValue = *maximumIterator;
     const double span = layer.maximumValue - layer.minimumValue;
     layer.colorsAndScalars.resize(values.size());
     for (std::size_t index = 0U; index < values.size(); ++index) {
@@ -83,53 +86,93 @@ std::shared_ptr<const PlanetSurfaceMap> buildPlanetSurfaceMap(const engine::plan
     if (!engine::surfaceExplorer::hasValidSurfaceSnapshot(snapshot)) {
         return nullptr;
     }
+    auto extracted = engine::surfaceExplorer::buildAuthoritativeCrustalReliefData(snapshot);
+    if (!extracted.surfaceGrid || extracted.surfaceGrid->totalCellCount == 0U) {
+        return nullptr;
+    }
+
     const auto& matter = *snapshot.sample->matter;
     const auto& fields = *matter.fields;
-    const auto& grid = *matter.grid;
-    const std::uint32_t columnCount = grid.totalCellCount;
+    const auto& mantleGrid = *matter.grid;
+    const auto& surfaceGrid = *extracted.surfaceGrid;
+    const std::uint32_t cellCount = surfaceGrid.totalCellCount;
+    const std::uint32_t mantleColumnCount = mantleGrid.totalCellCount;
 
     auto surfaceMap = std::make_shared<PlanetSurfaceMap>();
-    surfaceMap->grid = matter.grid;
+    surfaceMap->grid = extracted.surfaceGrid;
     surfaceMap->visualRevision = fields.revision;
-    surfaceMap->meanSurfaceRadiusMeters = matter.reference.meanSurfaceRadiusMeters;
+    surfaceMap->meanSurfaceRadiusMeters = extracted.meanSurfaceRadiusMeters;
     surfaceMap->surfaceAtmosphericPressureScale = 0.0;
-    surfaceMap->naturalAlbedoAndTemperature.resize(columnCount);
+    surfaceMap->naturalAlbedoAndTemperature.resize(cellCount);
 
-    std::vector<double> elevationsMeters(columnCount, 0.0);
-    std::vector<double> temperatures(columnCount, 0.0);
-    std::vector<double> ironFractions(columnCount, 0.0);
-    std::vector<double> pressuresGpa(columnCount, 0.0);
-    std::vector<double> densities(columnCount, 0.0);
-    std::vector<double> liquidFractions(columnCount, 0.0);
-    std::vector<double> gravities(columnCount, 0.0);
+    std::vector<double> temperatures(cellCount, 0.0);
+    std::vector<double> ironFractions(cellCount, 0.0);
+    std::vector<double> pressuresGigapascals(cellCount, 0.0);
+    std::vector<double> densities(cellCount, 0.0);
+    std::vector<double> liquidFractions(cellCount, 0.0);
+    std::vector<double> gravities(cellCount, 0.0);
+
+    std::vector<engine::surfaceExplorer::SurfaceColumnProperties> mantleProperties(mantleColumnCount);
+    for (std::uint32_t columnIndex = 0U; columnIndex < mantleColumnCount; ++columnIndex) {
+        mantleProperties[columnIndex] = engine::surfaceExplorer::readSurfaceColumnProperties(snapshot, columnIndex);
+    }
 
     double weightedTemperatureSum = 0.0;
     double solidAngleSum = 0.0;
+    const bool mapFromMantle = extracted.usesCrustalSurfaceGrid && extracted.mantleMapping != nullptr &&
+                               extracted.mantleMapping->surfaceCellCount == cellCount &&
+                               extracted.mantleMapping->mantleColumnCount == mantleColumnCount;
 
-    for (std::uint32_t column = 0U; column < columnCount; ++column) {
-        const auto properties = engine::surfaceExplorer::readSurfaceColumnProperties(snapshot, column);
-        elevationsMeters[column] = properties.elevationMeters;
-        temperatures[column] = properties.temperatureKelvin;
-        ironFractions[column] = properties.ironFraction;
-        pressuresGpa[column] = properties.pressureGigapascals;
-        densities[column] = properties.densityKilogramsPerCubicMeter;
-        liquidFractions[column] = properties.liquidFraction;
-        gravities[column] = properties.gravityMetersPerSecondSquared;
-        surfaceMap->naturalAlbedoAndTemperature[column] =
-            glm::vec4{properties.matteAlbedoRgb, static_cast<float>(properties.temperatureKelvin)};
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const double skinTemperatureKelvin = extracted.cellSurfaceTemperaturesKelvin[cellIndex];
+        temperatures[cellIndex] = skinTemperatureKelvin;
+        surfaceMap->naturalAlbedoAndTemperature[cellIndex] =
+            glm::vec4{extracted.cellTopMatteAlbedosRgb[cellIndex], static_cast<float>(skinTemperatureKelvin)};
 
-        const double solidAngle = grid.cellSolidAnglesSteradians[column];
-        weightedTemperatureSum += properties.temperatureKelvin * solidAngle;
+        if (mapFromMantle) {
+            const auto& stencilColumns = extracted.mantleMapping->barycentricMantleColumns[cellIndex];
+            const auto& stencilWeights = extracted.mantleMapping->barycentricMantleWeights[cellIndex];
+            double iron = 0.0;
+            double pressure = 0.0;
+            double density = 0.0;
+            double liquid = 0.0;
+            double gravity = 0.0;
+            for (std::size_t corner = 0U; corner < 3U; ++corner) {
+                const auto& properties = mantleProperties[stencilColumns[corner]];
+                const double weight = stencilWeights[corner];
+                iron += weight * properties.ironFraction;
+                pressure += weight * properties.pressureGigapascals;
+                density += weight * properties.densityKilogramsPerCubicMeter;
+                liquid += weight * properties.liquidFraction;
+                gravity += weight * properties.gravityMetersPerSecondSquared;
+            }
+            ironFractions[cellIndex] = iron;
+            pressuresGigapascals[cellIndex] = pressure;
+            densities[cellIndex] = density;
+            liquidFractions[cellIndex] = liquid;
+            gravities[cellIndex] = gravity;
+        } else {
+            const auto& properties = mantleProperties[cellIndex];
+            ironFractions[cellIndex] = properties.ironFraction;
+            pressuresGigapascals[cellIndex] = properties.pressureGigapascals;
+            densities[cellIndex] = properties.densityKilogramsPerCubicMeter;
+            liquidFractions[cellIndex] = properties.liquidFraction;
+            gravities[cellIndex] = properties.gravityMetersPerSecondSquared;
+        }
+
+        const double solidAngle = surfaceGrid.cellSolidAnglesSteradians[cellIndex];
+        weightedTemperatureSum += skinTemperatureKelvin * solidAngle;
         solidAngleSum += solidAngle;
     }
 
     surfaceMap->surfaceReliefGradientsAndElevations =
-        computeGlobeReliefGradients(grid, surfaceMap->meanSurfaceRadiusMeters, elevationsMeters);
+        computeGlobeReliefGradients(surfaceGrid, surfaceMap->meanSurfaceRadiusMeters, extracted.cellElevationsMeters);
 
     surfaceMap->meanSurfaceTemperatureKelvin = solidAngleSum > 0.0 ? (weightedTemperatureSum / solidAngleSum) : 1350.0;
     surfaceMap->temperatureLayer = buildDiagnosticLayer("Temperature", "K", temperatures, thermalPalette);
     surfaceMap->ironFractionLayer = buildDiagnosticLayer("Iron fraction", "", ironFractions, mineralPalette);
-    surfaceMap->pressureLayer = buildDiagnosticLayer("Surface lid pressure", "GPa", pressuresGpa, pressurePalette);
+    surfaceMap->pressureLayer =
+        buildDiagnosticLayer("Surface lid pressure", "GPa", pressuresGigapascals, pressurePalette);
     surfaceMap->densityLayer = buildDiagnosticLayer("Density", "kg/m^3", densities, mineralPalette);
     surfaceMap->liquidFractionLayer = buildDiagnosticLayer("Liquid melt fraction", "", liquidFractions, liquidPalette);
     surfaceMap->gravityLayer = buildDiagnosticLayer("Surface gravity", "m/s^2", gravities, pressurePalette);

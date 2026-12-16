@@ -18,12 +18,6 @@ namespace {
 using namespace engine::surfaceExplorer;
 constexpr int cellsPerSide = static_cast<int>(cellsPerSurfaceChunkSide);
 
-[[nodiscard]] float resolveRenderedHeightfieldTemperature(const SurfaceMaterialSample& sample,
-                                                          bool usesLocalFlow) noexcept {
-    return usesLocalFlow ? sample.surfaceTemperatureKelvin
-                         : std::max(sample.surfaceTemperatureKelvin, sample.volcanicVentTemperatureKelvin);
-}
-
 } // namespace
 
 void bakeContinuousHeightfieldChunk(CachedSurfaceChunkGeometry& output, glm::vec4 chunk, std::uint32_t hintSeed,
@@ -55,7 +49,7 @@ void bakeContinuousHeightfieldChunk(CachedSurfaceChunkGeometry& output, glm::vec
                                               : samplePlanetarySurfaceWithHint(planetary, direction, hintTriangleIndex,
                                                                                &continuousElevationMeters);
             elevations[index] = static_cast<float>(continuousElevationMeters);
-            temperatures[index] = resolveRenderedHeightfieldTemperature(sample, usesLocalFlow);
+            temperatures[index] = sample.surfaceTemperatureKelvin;
             packedAlbedos[index] = packSurfaceMatteAlbedoToSafeFloat(sample.matteAlbedoRgb);
         }
     }
@@ -92,7 +86,7 @@ void appendHeightfieldSeamSkirt(std::vector<glm::vec4>& wallWords, glm::vec4 chu
             usesLocalFlow
                 ? sampleSurfaceReliefWithHint(relief, direction, hintTriangleIndex, &continuousElevation)
                 : samplePlanetarySurfaceWithHint(planetary, direction, hintTriangleIndex, &continuousElevation);
-        temperatureOut = resolveRenderedHeightfieldTemperature(sample, usesLocalFlow);
+        temperatureOut = sample.surfaceTemperatureKelvin;
         packedAlbedoOut = packSurfaceMatteAlbedoToSafeFloat(sample.matteAlbedoRgb);
         return static_cast<float>(continuousElevation);
     };

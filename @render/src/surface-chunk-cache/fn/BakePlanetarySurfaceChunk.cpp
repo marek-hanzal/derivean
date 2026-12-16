@@ -22,11 +22,6 @@ namespace {
 using namespace engine::surfaceExplorer;
 constexpr int cellsPerSide = static_cast<int>(cellsPerSurfaceChunkSide);
 
-[[nodiscard]] float resolveRenderedTemperature(const SurfaceMaterialSample& sample, bool usesLocalFlow) noexcept {
-    return usesLocalFlow ? sample.surfaceTemperatureKelvin
-                         : std::max(sample.surfaceTemperatureKelvin, sample.volcanicVentTemperatureKelvin);
-}
-
 } // namespace
 
 void bakePlanetarySurfaceChunk(CachedSurfaceChunkGeometry& output, const SurfaceChunkSampling& sampling,
@@ -73,9 +68,11 @@ void bakePlanetarySurfaceChunk(CachedSurfaceChunkGeometry& output, const Surface
                                              : samplePlanetarySurfaceWithHint(planetary, direction, hintTriangleIndex);
         return SampledSurfaceCell{
             .column = sample.column,
-            .surfaceTemperatureKelvin = resolveRenderedTemperature(sample, touchesLocalFlow),
+            .surfaceTemperatureKelvin = sample.surfaceTemperatureKelvin,
             .matteAlbedoRgb = sample.matteAlbedoRgb,
             .packedMatteAlbedo = packSurfaceMatteAlbedoToSafeFloat(sample.matteAlbedoRgb),
+            .stratigraphy =
+                touchesLocalFlow ? StratigraphicWallProfile{} : makeStratigraphicWallProfile(sample.stratigraphy),
         };
     };
 

@@ -44,10 +44,9 @@ void buildDynamicChunkBase(CachedDynamicChunkBase& baseOutput, glm::vec4 chunk, 
         if (planetary != nullptr) {
             const auto sample = samplePlanetarySurfaceWithHint(*planetary, direction, hintTriangleIndex, &elevationOut);
             blendBaseTemperature = sample.surfaceTemperatureKelvin;
-            const float renderedTemperature =
-                std::max(sample.surfaceTemperatureKelvin, sample.volcanicVentTemperatureKelvin);
-            cellOut = {sample.column, renderedTemperature, sample.matteAlbedoRgb,
-                       packSurfaceMatteAlbedoToSafeFloat(sample.matteAlbedoRgb)};
+            cellOut = {sample.column, sample.surfaceTemperatureKelvin, sample.matteAlbedoRgb,
+                       packSurfaceMatteAlbedoToSafeFloat(sample.matteAlbedoRgb),
+                       makeStratigraphicWallProfile(sample.stratigraphy)};
         } else {
             elevationOut = surfaceVoxelColumnElevationMeters(relief.reference);
             cellOut = {relief.reference, 0.0f, defaultMatteSurfaceAlbedoRgb,

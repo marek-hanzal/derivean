@@ -65,8 +65,6 @@ float evaluatePlanetSurfaceCameraExposure(const engine::surfaceExplorer::Surface
                                                                   skyLayout.sunDirectionAndIrradianceScale.y,
                                                                   skyLayout.sunDirectionAndIrradianceScale.z});
     const double solarIrradianceScale = std::max(0.0, static_cast<double>(skyLayout.sunDirectionAndIrradianceScale.w));
-    const bool hasLocalFlow =
-        relief->localFlow && engine::surfaceExplorer::hasValidLocalSurfaceFlowSnapshot(*relief->localFlow);
 
     const double halfFieldOfViewRadians = std::atan(static_cast<double>(tangentHalfFieldOfView));
     const double maximumVerticalAngleRadians =
@@ -94,16 +92,7 @@ float evaluatePlanetSurfaceCameraExposure(const engine::surfaceExplorer::Surface
                                                                           &sampledElevationMeters);
         }
 
-        glm::dvec2 localFlowMeters{};
-        const bool insideLocalFlow =
-            hasLocalFlow &&
-            engine::surfaceExplorer::projectDirectionOntoLocalFlowPatch(*relief->localFlow, hitWorldDirection,
-                                                                        localFlowMeters) &&
-            std::hypot(localFlowMeters.x, localFlowMeters.y) < relief->localFlow->halfExtentMeters;
-        const double renderedTemperatureKelvin =
-            insideLocalFlow
-                ? static_cast<double>(sample.surfaceTemperatureKelvin)
-                : static_cast<double>(std::max(sample.surfaceTemperatureKelvin, sample.volcanicVentTemperatureKelvin));
+        const double renderedTemperatureKelvin = static_cast<double>(sample.surfaceTemperatureKelvin);
 
         const double sunCosine = std::max(0.0, glm::dot(hitWorldDirection, sunDirectionUnit));
         const double reflectedIrradiance =

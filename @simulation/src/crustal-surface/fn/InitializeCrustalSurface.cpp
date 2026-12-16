@@ -99,7 +99,8 @@ struct ColumnCrustalInventory {
 
         if (equation->volatileCondensationTemperatureKelvin > 0.0 &&
             equation->volcanicExsolutionPartitionFactor > 0.0) {
-            inventory.surfaceCap.add(key, equivalentThickness);
+            // Bulk dissolved mantle volatiles stay inside the deep interior at initialization; surface volatile caps
+            // form only where volcanism exsolves and condenses them around cool vents (condenseVolcanicVolatileApron).
             continue;
         }
         if (key == inventory.basementSpecies) {

@@ -49,4 +49,10 @@ std::expected<std::filesystem::path, std::string> planetSlot(const PlanetSlotDir
     }
     return *directories.namedDirectory / ("slot-" + std::string(*name) + ".drvplanet");
 }
+
+std::filesystem::path surfaceFlowSidecarPath(const std::filesystem::path& planetPath) {
+    std::filesystem::path sidecar = planetPath;
+    sidecar.replace_extension(".sflow");
+    return sidecar;
+}
 } // namespace derivean::application

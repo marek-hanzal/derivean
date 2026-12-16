@@ -5,6 +5,7 @@
 #include "planet-storage/service/PlanetStorage.hpp"
 #include "planet-view/fn/PlanetView.hpp"
 #include "planet/fn/PlanetSlot.hpp"
+#include "planet/schema/PendingSurfaceFlowSidecar.hpp"
 #include "planet/schema/PlanetFrame.hpp"
 #include "surface-explorer/schema/SurfaceMotion.hpp"
 #include "surface-flow-patch/schema/PersistentSurfaceFlowStore.hpp"
@@ -200,6 +201,7 @@ class PlanetControl final {
     std::expected<PlanetSlotDirectories, std::string> directories_ = std::unexpected("Planet storage unavailable.");
     bool hasSavedPlanet_ = false;
     std::optional<std::pair<std::uint64_t, engine::planetStorage::OperationPhase>> lastObservedStorageState_;
+    PendingSurfaceFlowSidecar pendingSurfaceFlowSidecar_{};
     bool storageHeldForQuit_ = false;
 
     engine::planetView::View view_{};

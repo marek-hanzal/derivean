@@ -8,7 +8,7 @@
 #include "planet-view/fn/PlanetView.hpp"
 #include "surface-explorer/SurfaceExplorerTests.hpp"
 #include "surface-flow/LocalSurfaceFlowPatchTests.hpp"
-#include "tectonic-relief/TectonicReliefTests.hpp"
+#include "surface-relief/UnifiedSurfaceReliefTests.hpp"
 #include "threading/fn/ApplyThreadQualityOfService.hpp"
 #include "work-queue/WorkQueueTests.hpp"
 
@@ -197,14 +197,14 @@ int main() {
     const bool planetEngine = derivean::engine::test::checkPlanetEngine();
     const bool surface = derivean::engine::test::checkSurfaceExplorer();
     const bool localFlow = derivean::engine::test::checkLocalSurfaceFlowPatch();
-    const bool tectonic = derivean::engine::test::checkTectonicRelief();
+    const bool unifiedRelief = derivean::engine::test::checkUnifiedSurfaceRelief();
     const bool pointsOfInterest = derivean::engine::test::checkPlanetPointsOfInterest();
-    std::printf(
-        "Engine tests | camera=%s jolt=%s queue=%s file=%s planet=%s surface=%s localFlow=%s tectonic=%s poi=%s\n",
-        camera ? "PASS" : "FAIL", registration ? "PASS" : "FAIL", queue ? "PASS" : "FAIL", planetFile ? "PASS" : "FAIL",
-        planetEngine ? "PASS" : "FAIL", surface ? "PASS" : "FAIL", localFlow ? "PASS" : "FAIL",
-        tectonic ? "PASS" : "FAIL", pointsOfInterest ? "PASS" : "FAIL");
-    return (camera && registration && queue && planetFile && planetEngine && surface && localFlow && tectonic &&
+    std::printf("Engine tests | camera=%s jolt=%s queue=%s file=%s planet=%s surface=%s localFlow=%s "
+                "unifiedRelief=%s poi=%s\n",
+                camera ? "PASS" : "FAIL", registration ? "PASS" : "FAIL", queue ? "PASS" : "FAIL",
+                planetFile ? "PASS" : "FAIL", planetEngine ? "PASS" : "FAIL", surface ? "PASS" : "FAIL",
+                localFlow ? "PASS" : "FAIL", unifiedRelief ? "PASS" : "FAIL", pointsOfInterest ? "PASS" : "FAIL");
+    return (camera && registration && queue && planetFile && planetEngine && surface && localFlow && unifiedRelief &&
             pointsOfInterest)
                ? 0
                : 1;

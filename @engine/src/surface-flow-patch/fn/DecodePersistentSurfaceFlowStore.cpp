@@ -102,7 +102,8 @@ struct BinaryByteReader {
 } // namespace
 
 std::expected<PersistentSurfaceFlowStore, std::string> decodePersistentSurfaceFlowStore(
-    std::span<const std::byte> encodedBytes, const planetRun::Snapshot& planetSnapshot, core::WorkQueue* workQueue) {
+    std::span<const std::byte> encodedBytes, const planetRun::Snapshot& planetSnapshot, core::WorkQueue* workQueue,
+    bool allowRunIdentityRebind) {
     if (!planetSnapshot.sample || !planetSnapshot.sample->matter || !planetSnapshot.sample->matter->fields) {
         return std::unexpected("Cannot decode persistent surface-flow store without a valid planet snapshot");
     }
@@ -133,10 +134,21 @@ std::expected<PersistentSurfaceFlowStore, std::string> decodePersistentSurfaceFl
         !reader.readScalar(store.evictedArchivedTileCount) || !reader.readScalar(hasActiveKey)) {
         return std::unexpected("Truncated persistent surface-flow archive header");
     }
-    if (store.sourceRunIdentity != planetSnapshot.runIdentity ||
+    if ((!allowRunIdentityRebind && store.sourceRunIdentity != planetSnapshot.runIdentity) ||
         store.sourceMatterRevision != planetSnapshot.sample->matter->fields->revision) {
         return std::unexpected("Persistent surface-flow archive does not match planet snapshot identity or revision");
     }
+    const std::uint64_t targetRunIdentity = planetSnapshot.runIdentity;
+    const auto rebindTileKey = [&](WorldSurfaceFlowTileKey& key) noexcept {
+        if (allowRunIdentityRebind) {
+            key.sourceRunIdentity = targetRunIdentity;
+        }
+    };
+    const auto rebindSeamKey = [&](WorldSurfaceFlowSeamKey& seamKey) noexcept {
+        rebindTileKey(seamKey.firstTileKey);
+        rebindTileKey(seamKey.secondTileKey);
+    };
+    store.sourceRunIdentity = targetRunIdentity;
     store.maximumCachedActiveTiles = static_cast<std::size_t>(maximumActive);
     store.maximumCachedInactiveTiles = static_cast<std::size_t>(maximumInactive);
     store.maximumArchivedTiles = static_cast<std::size_t>(maximumArchived);
@@ -146,6 +158,7 @@ std::expected<PersistentSurfaceFlowStore, std::string> decodePersistentSurfaceFl
         if (!reader.readTileKey(activeKey)) {
             return std::unexpected("Truncated active tile key in persistent surface-flow archive");
         }
+        rebindTileKey(activeKey);
         store.activeTileKey = activeKey;
     }
 
@@ -159,6 +172,7 @@ std::expected<PersistentSurfaceFlowStore, std::string> decodePersistentSurfaceFl
         if (!reader.readArchivedTile(archivedTile, wasHotTile)) {
             return std::unexpected("Truncated tile record in persistent surface-flow archive");
         }
+        rebindTileKey(archivedTile.tileKey);
         if (wasHotTile) {
             PersistentSurfaceFlowTileEntry entry{};
             entry.lastAccessSequence = archivedTile.lastAccessSequence;
@@ -181,6 +195,7 @@ std::expected<PersistentSurfaceFlowStore, std::string> decodePersistentSurfaceFl
         if (!reader.readSeamKey(seamKey) || !reader.readNumericVector(discharges)) {
             return std::unexpected("Truncated seam discharge entry in persistent surface-flow archive");
         }
+        rebindSeamKey(seamKey);
         store.seamEdgeDischargesSquareMetersPerSecond.emplace(seamKey, std::move(discharges));
     }
 
@@ -195,6 +210,7 @@ std::expected<PersistentSurfaceFlowStore, std::string> decodePersistentSurfaceFl
             recordCount > persistentSurfaceFlowMaximumEncodedVectorElements) {
             return std::unexpected("Truncated seam flux history header in persistent surface-flow archive");
         }
+        rebindSeamKey(seamKey);
         std::vector<SurfaceFlowSeamFluxRecord> records(recordCount);
         for (std::uint32_t recordIndex = 0U; recordIndex < recordCount; ++recordIndex) {
             auto& record = records[recordIndex];

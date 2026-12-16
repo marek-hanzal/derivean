@@ -8,4 +8,5 @@ namespace derivean::application {
 [[nodiscard]] std::expected<PlanetSlotDirectories, std::string> preparePlanetSlotDirectories();
 [[nodiscard]] std::expected<std::filesystem::path, std::string> planetSlot(const PlanetSlotDirectories& directories,
                                                                            std::optional<std::string_view> name);
+[[nodiscard]] std::filesystem::path surfaceFlowSidecarPath(const std::filesystem::path& planetPath);
 } // namespace derivean::application

@@ -1,0 +1,112 @@
+#pragma once
+
+#include "surface-flow-patch/schema/ArchivedSurfaceFlowTileState.hpp"
+#include "surface-flow-patch/schema/LocalSurfaceFlowPatch.hpp"
+#include "surface-relief/fn/ComputeMatteSurfaceAlbedo.hpp"
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <glm/vec3.hpp>
+
+namespace derivean::engine::surfaceFlowPatch {
+
+struct OwnerTileReadView {
+    const LocalSurfaceFlowPatch* hotPatch = nullptr;
+    const ArchivedSurfaceFlowTileState* archivedState = nullptr;
+};
+
+struct SampledCellOverlay {
+    double surfaceElevationMeters = 0.0;
+    float temperatureKelvin = 0.0f;
+    float liquidMassFraction = 0.0f;
+    float mobileDepthMeters = 0.0f;
+    float accretedBedThicknessMeters = 0.0f;
+    glm::vec3 matteAlbedoRgb{0.0f};
+};
+
+[[nodiscard]] inline SampledCellOverlay buildCellOverlay(double elevation, double skinTemperature,
+                                                         double liquidFraction, double mobileDepth,
+                                                         double accretedThickness, double ironFraction) noexcept {
+    return SampledCellOverlay{
+        .surfaceElevationMeters = elevation,
+        .temperatureKelvin = static_cast<float>(skinTemperature),
+        .liquidMassFraction = static_cast<float>(liquidFraction),
+        .mobileDepthMeters = static_cast<float>(mobileDepth),
+        .accretedBedThicknessMeters = static_cast<float>(accretedThickness),
+        .matteAlbedoRgb = surfaceExplorer::computeMatteSurfaceAlbedoRgb(ironFraction, liquidFraction, skinTemperature),
+    };
+}
+
+[[nodiscard]] inline SampledCellOverlay readOwnerCellOverlay(const OwnerTileReadView& view,
+                                                             std::size_t cellIndex) noexcept {
+    if (view.hotPatch != nullptr) {
+        const auto& cell = view.hotPatch->state.cells[cellIndex];
+        const double skin = cellIndex < view.hotPatch->cellSkinTemperaturesKelvin.size()
+                                ? view.hotPatch->cellSkinTemperaturesKelvin[cellIndex]
+                                : cell.temperatureKelvin;
+        return buildCellOverlay(cell.bedElevationMeters + cell.mobileDepthMeters, skin, cell.liquidMassFraction,
+                                cell.mobileDepthMeters, cell.accretedBedThicknessMeters,
+                                static_cast<double>(view.hotPatch->cellIronFractions[cellIndex]));
+    }
+    const auto& archived = *view.archivedState;
+    const double skin = cellIndex < archived.cellSkinTemperaturesKelvin.size()
+                            ? archived.cellSkinTemperaturesKelvin[cellIndex]
+                            : archived.cellTemperaturesKelvin[cellIndex];
+    const double iron = cellIndex < archived.cellIronFractions.size()
+                            ? static_cast<double>(archived.cellIronFractions[cellIndex])
+                            : 0.0;
+    return buildCellOverlay(archived.cellBedElevationsMeters[cellIndex] + archived.cellMobileDepthsMeters[cellIndex],
+                            skin, archived.cellLiquidMassFractions[cellIndex],
+                            archived.cellMobileDepthsMeters[cellIndex],
+                            archived.cellAccretedBedThicknessesMeters[cellIndex], iron);
+}
+
+[[nodiscard]] inline SampledCellOverlay sampleOwnerTileBilinear(const OwnerTileReadView& view,
+                                                                double horizontalFraction,
+                                                                double verticalFraction) noexcept {
+    const std::uint32_t side =
+        view.hotPatch != nullptr ? view.hotPatch->gridSideCells : view.archivedState->gridSideCells;
+    const double sideDouble = static_cast<double>(side);
+    const double continuousColumn = std::clamp(horizontalFraction * sideDouble - 0.5, 0.0, sideDouble - 1.0);
+    const double continuousRow = std::clamp(verticalFraction * sideDouble - 0.5, 0.0, sideDouble - 1.0);
+    const std::size_t firstColumn = static_cast<std::size_t>(continuousColumn);
+    const std::size_t firstRow = static_cast<std::size_t>(continuousRow);
+    const std::size_t secondColumn = std::min(firstColumn + 1U, static_cast<std::size_t>(side - 1U));
+    const std::size_t secondRow = std::min(firstRow + 1U, static_cast<std::size_t>(side - 1U));
+    const double weightEast = continuousColumn - static_cast<double>(firstColumn);
+    const double weightSouth = continuousRow - static_cast<double>(firstRow);
+
+    const std::size_t stride = side;
+    const SampledCellOverlay northWest = readOwnerCellOverlay(view, firstRow * stride + firstColumn);
+    if (weightEast == 0.0 && weightSouth == 0.0) {
+        return northWest;
+    }
+    const SampledCellOverlay northEast = readOwnerCellOverlay(view, firstRow * stride + secondColumn);
+    const SampledCellOverlay southWest = readOwnerCellOverlay(view, secondRow * stride + firstColumn);
+    const SampledCellOverlay southEast = readOwnerCellOverlay(view, secondRow * stride + secondColumn);
+
+    const double weightNorthWest = (1.0 - weightEast) * (1.0 - weightSouth);
+    const double weightNorthEast = weightEast * (1.0 - weightSouth);
+    const double weightSouthWest = (1.0 - weightEast) * weightSouth;
+    const double weightSouthEast = weightEast * weightSouth;
+    const auto blend = [&](auto member) noexcept {
+        return weightNorthWest * static_cast<double>(northWest.*member) +
+               weightNorthEast * static_cast<double>(northEast.*member) +
+               weightSouthWest * static_cast<double>(southWest.*member) +
+               weightSouthEast * static_cast<double>(southEast.*member);
+    };
+    return SampledCellOverlay{
+        .surfaceElevationMeters = blend(&SampledCellOverlay::surfaceElevationMeters),
+        .temperatureKelvin = static_cast<float>(blend(&SampledCellOverlay::temperatureKelvin)),
+        .liquidMassFraction = static_cast<float>(blend(&SampledCellOverlay::liquidMassFraction)),
+        .mobileDepthMeters = static_cast<float>(blend(&SampledCellOverlay::mobileDepthMeters)),
+        .accretedBedThicknessMeters = static_cast<float>(blend(&SampledCellOverlay::accretedBedThicknessMeters)),
+        .matteAlbedoRgb = static_cast<float>(weightNorthWest) * northWest.matteAlbedoRgb +
+                          static_cast<float>(weightNorthEast) * northEast.matteAlbedoRgb +
+                          static_cast<float>(weightSouthWest) * southWest.matteAlbedoRgb +
+                          static_cast<float>(weightSouthEast) * southEast.matteAlbedoRgb,
+    };
+}
+
+} // namespace derivean::engine::surfaceFlowPatch
