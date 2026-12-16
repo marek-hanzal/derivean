@@ -49,36 +49,38 @@ void bakePlanetarySurfaceChunk(CachedSurfaceChunkGeometry& output, const Surface
     const auto edgeFlags = static_cast<unsigned>(chunk.w);
     const bool bordersContinuousHeightfield = chunk.z * 2.0f >= continuousHeightfieldMinimumChunkMeters;
     const bool highSpeedFlight = isHighSpeedRegionalCascadeFlight(explorer);
-    const bool usedNonBlockingFallback =
-        highSpeedFlight && !hasWarmRegionalCascadeForChunk(planetary, explorer, radiusMeters, chunk);
+    PlanetaryCascadeTileFootprint tileFootprint{};
     std::uint32_t hintTriangleIndex = hintSeed;
     if (uniformCell) {
         bakeUniformSurfaceChunk(output, chunk, *uniformCell);
-        output.bakedWithNonBlockingFallback = usedNonBlockingFallback;
         if (bordersContinuousHeightfield) {
             for (const auto& descriptor : surfaceBorderSideDescriptors) {
                 if (surfaceBorderSideIsOwned(edgeFlags, descriptor.sideBit) && (edgeFlags & descriptor.sideBit) != 0U) {
                     appendHeightfieldSeamSkirt(output.wallWords, chunk, descriptor, nullptr, &*uniformCell, relief,
-                                               planetary, explorer, radiusMeters, touchesLocalFlow, hintTriangleIndex);
+                                               planetary, explorer, radiusMeters, touchesLocalFlow, hintTriangleIndex,
+                                               nullptr, &tileFootprint);
                 }
             }
-            updateEstimatedSurfaceChunkBytes(output);
         }
+        bool anyMissingTile = false;
+        tileFootprint.finalize(output.touchedCascadeTileKeys, output.bakedCascadePresenceHash, anyMissingTile);
+        output.bakedWithNonBlockingFallback = highSpeedFlight && anyMissingTile;
+        output.observedInconsistentCascadeDuringBake = tileFootprint.observedInconsistentPresence;
+        updateEstimatedSurfaceChunkBytes(output);
         return;
     }
 
     const auto readSurfaceCell = [&](glm::dvec2 centerCell) {
         const glm::dvec2 chartPoint = origin + centerCell * spacingMeters;
         const glm::dvec3 direction = computeSurfaceChartDirection(explorer, chartPoint, radiusMeters);
-        const engine::regionalCrustCascade::RegionalCascadeSamplingOptions cascadeOptions{
-            .anchorDistanceMeters = std::hypot(chartPoint.x, chartPoint.y),
-            .forceAuthoritativeStageB = false,
-            .allowNonBlockingVisualFallback = highSpeedFlight,
-        };
-        const auto sample =
-            touchesLocalFlow
-                ? sampleSurfaceReliefWithHint(relief, direction, hintTriangleIndex, nullptr, &cascadeOptions)
-                : samplePlanetarySurfaceWithHint(planetary, direction, hintTriangleIndex, nullptr, &cascadeOptions);
+        const auto dualSample =
+            touchesLocalFlow ? sampleSurfaceReliefDualStageWithHint(relief, direction, hintTriangleIndex,
+                                                                    PlanetaryCascadeEvaluationMode::StageBOnly,
+                                                                    highSpeedFlight, &tileFootprint)
+                             : samplePlanetarySurfaceDualStageWithHint(planetary, direction, hintTriangleIndex,
+                                                                       PlanetaryCascadeEvaluationMode::StageBOnly,
+                                                                       highSpeedFlight, &tileFootprint);
+        const auto& sample = dualSample.primary;
         return SampledSurfaceCell{
             .column = sample.column,
             .surfaceTemperatureKelvin = sample.surfaceTemperatureKelvin,
@@ -104,21 +106,15 @@ void bakePlanetarySurfaceChunk(CachedSurfaceChunkGeometry& output, const Surface
             const glm::dvec2 chartPoint = origin + glm::dvec2{static_cast<double>(column) * spacingMeters,
                                                               static_cast<double>(row) * spacingMeters};
             const glm::dvec3 direction = computeSurfaceChartDirection(explorer, chartPoint, radiusMeters);
-            const engine::regionalCrustCascade::RegionalCascadeSamplingOptions cascadeOptions{
-                .anchorDistanceMeters = std::hypot(chartPoint.x, chartPoint.y),
-                .forceAuthoritativeStageB = false,
-                .allowNonBlockingVisualFallback = highSpeedFlight,
-            };
-            double continuousElevationMeters = 0.0;
-            if (touchesLocalFlow) {
-                static_cast<void>(sampleSurfaceReliefWithHint(relief, direction, hintTriangleIndex,
-                                                              &continuousElevationMeters, &cascadeOptions));
-            } else {
-                static_cast<void>(samplePlanetarySurfaceWithHint(planetary, direction, hintTriangleIndex,
-                                                                 &continuousElevationMeters, &cascadeOptions));
-            }
+            const auto dualSample =
+                touchesLocalFlow ? sampleSurfaceReliefDualStageWithHint(relief, direction, hintTriangleIndex,
+                                                                        PlanetaryCascadeEvaluationMode::StageBOnly,
+                                                                        highSpeedFlight, &tileFootprint)
+                                 : samplePlanetarySurfaceDualStageWithHint(planetary, direction, hintTriangleIndex,
+                                                                           PlanetaryCascadeEvaluationMode::StageBOnly,
+                                                                           highSpeedFlight, &tileFootprint);
             continuousGrid.cornerElevationsMeters[row * heightfieldVerticesPerSide + column] =
-                static_cast<float>(continuousElevationMeters);
+                static_cast<float>(dualSample.primaryElevationMeters);
         }
     }
 
@@ -132,17 +128,20 @@ void bakePlanetarySurfaceChunk(CachedSurfaceChunkGeometry& output, const Surface
         });
 
     bakeSampledSurfaceChunk(output, chunk, cells, borderLines, radiusMeters, {}, &continuousGrid);
-    output.bakedWithNonBlockingFallback = usedNonBlockingFallback;
     if (bordersContinuousHeightfield) {
         for (const auto& descriptor : surfaceBorderSideDescriptors) {
             if (surfaceBorderSideIsOwned(edgeFlags, descriptor.sideBit) && (edgeFlags & descriptor.sideBit) != 0U) {
                 appendHeightfieldSeamSkirt(output.wallWords, chunk, descriptor, &cells, nullptr, relief, planetary,
-                                           explorer, radiusMeters, touchesLocalFlow, hintTriangleIndex,
-                                           &continuousGrid);
+                                           explorer, radiusMeters, touchesLocalFlow, hintTriangleIndex, &continuousGrid,
+                                           &tileFootprint);
             }
         }
-        updateEstimatedSurfaceChunkBytes(output);
     }
+    bool anyMissingTile = false;
+    tileFootprint.finalize(output.touchedCascadeTileKeys, output.bakedCascadePresenceHash, anyMissingTile);
+    output.bakedWithNonBlockingFallback = highSpeedFlight && anyMissingTile;
+    output.observedInconsistentCascadeDuringBake = tileFootprint.observedInconsistentPresence;
+    updateEstimatedSurfaceChunkBytes(output);
 }
 
 } // namespace derivean::render::world

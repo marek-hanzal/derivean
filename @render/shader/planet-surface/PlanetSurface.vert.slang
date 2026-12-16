@@ -178,6 +178,7 @@ PlanetSurfaceVertexOutput drawHorizontalSurface(float2 grid, float2 coarseChordO
 }
 
 #include "planet-surface/SurfaceHeightfieldVertex.slang"
+#include "planet-surface/SurfaceMixedRoofVertex.slang"
 
 PlanetSurfaceVertexOutput drawRegionalGap(uint vertexIdentifier, uint instanceIdentifier, int cellsPerChunkSide,
     float radius) {

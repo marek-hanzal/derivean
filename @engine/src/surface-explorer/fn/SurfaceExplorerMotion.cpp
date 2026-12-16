@@ -1,3 +1,5 @@
+// Cohesive surface explorer motion integrator (~255 lines): owns chart reanchoring, free-air absolute-elevation
+// flight stepping, Jolt collision substeps with tangent sliding, and grounded walking feel updates.
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 
 #include "surface-chart/fn/EquiangularChartAnchor.hpp"
@@ -102,20 +104,35 @@ void absorbBlockedHorizontalMomentum(SurfaceExplorer& explorer, glm::dvec2 previ
 void advanceSurfaceExplorer(SurfacePlayerCollision& collision, SurfaceExplorer& explorer, SurfaceMotion motion,
                             double radiusMeters, double surfaceGravityMetersPerSecondSquared,
                             double maximumAltitudeMeters, double seconds, const SurfaceRelief* relief) {
+    if (!explorer.flying) {
+        explorer.hasAbsoluteFlightElevation = false;
+    }
     if (seconds == 0.0 || (hasPlanetarySurfaceRelief(relief) && !explorer.terrainChartYawOffsetRadians)) {
         const auto previous = explorer;
         if (reanchorSurfaceExplorer(explorer, radiusMeters, relief)) {
             if (!explorer.flying) {
                 rotateSurfaceExplorerHorizontalVelocity(previous, explorer);
             }
-            const double feet =
-                readSurfaceExplorerGroundElevationMeters(previous, radiusMeters, relief) + previous.altitudeMeters;
+            const double feet = hasActiveAbsoluteFlightElevation(previous)
+                                    ? previous.absoluteFlightElevationMeters
+                                    : (readSurfaceExplorerGroundElevationMeters(previous, radiusMeters, relief) +
+                                       previous.altitudeMeters);
             applySurfaceContact(explorer, radiusMeters, relief, feet, true);
+        } else if (explorer.flying && !hasActiveAbsoluteFlightElevation(explorer)) {
+            const double feet =
+                readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, relief) + explorer.altitudeMeters;
+            synchronizeFlightElevationState(explorer, feet, maximumAltitudeMeters);
         }
     }
     const double freeAirFloorElevationMeters = maximumReliefElevationMeters(relief) + 4.0;
     for (double remaining = seconds; remaining > 0.0;) {
-        const double groundElevation = readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, relief);
+        const double feetElevationMeters =
+            hasActiveAbsoluteFlightElevation(explorer)
+                ? explorer.absoluteFlightElevationMeters
+                : (readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, relief) + explorer.altitudeMeters);
+        if (explorer.flying && !hasActiveAbsoluteFlightElevation(explorer)) {
+            synchronizeFlightElevationState(explorer, feetElevationMeters, maximumAltitudeMeters);
+        }
         const auto view = readSurfaceExplorerView(explorer, radiusMeters);
         const auto forward = explorer.flying ? view.look : glm::normalize(glm::cross(view.radialUp, view.right));
         const double inputScale = std::max(1.0, std::hypot(motion.forward, motion.lateral));
@@ -125,8 +142,7 @@ void advanceSurfaceExplorer(SurfacePlayerCollision& collision, SurfaceExplorer& 
                                              : (motion.accelerated ? sprintMetersPerSecond : walkMetersPerSecond);
         const double radialMotion =
             explorer.flying ? motion.forward * std::sin(explorer.pitchRadians) * speed / inputScale : 0.0;
-        const auto tangent = (direction * speed - radialMotion * view.radialUp) /
-                             (radiusMeters + groundElevation + explorer.altitudeMeters);
+        const auto tangent = (direction * speed - radialMotion * view.radialUp) / (radiusMeters + feetElevationMeters);
         const auto projectedVelocity =
             (radiusMeters * glm::dvec2{tangent.x, tangent.z} - explorer.chartMeters * tangent.y) / view.radialUp.y;
         const double verticalSpeed =
@@ -134,18 +150,17 @@ void advanceSurfaceExplorer(SurfacePlayerCollision& collision, SurfaceExplorer& 
                 ? motion.vertical * computeSurfaceVerticalFlightSpeed(motion.cruiseMetersPerSecond,
                                                                       explorer.altitudeMeters, motion.accelerated)
                 : explorer.radialVelocityMetersPerSecond;
-        const auto feet =
-            glm::dvec3{explorer.chartMeters.x, groundElevation + explorer.altitudeMeters, explorer.chartMeters.y};
+        const auto feet = glm::dvec3{explorer.chartMeters.x, feetElevationMeters, explorer.chartMeters.y};
 
         if (const auto freeAirStep =
                 computeFreeAirFlightStepSeconds(explorer, relief, radiusMeters, feet.y, freeAirFloorElevationMeters,
                                                 projectedVelocity, verticalSpeed + radialMotion, remaining)) {
             remaining -= *freeAirStep;
+            const double targetFeetElevationMeters = feet.y + (verticalSpeed + radialMotion) * (*freeAirStep);
             explorer.chartMeters += projectedVelocity * (*freeAirStep);
             reanchorSurfaceExplorer(explorer, radiusMeters, relief);
-            applySurfaceContact(explorer, radiusMeters, relief,
-                                feet.y + (verticalSpeed + radialMotion) * (*freeAirStep), false);
-            explorer.altitudeMeters = std::min(explorer.altitudeMeters, maximumAltitudeMeters);
+            applySurfaceContact(explorer, radiusMeters, relief, targetFeetElevationMeters, false);
+            synchronizeFlightElevationState(explorer, explorer.absoluteFlightElevationMeters, maximumAltitudeMeters);
             explorer.grounded = false;
             resetSurfaceExplorerMotionState(explorer);
             explorer.lastObservedFlightVelocityMetersPerSecond = projectedVelocity;
@@ -205,12 +220,17 @@ void advanceSurfaceExplorer(SurfacePlayerCollision& collision, SurfaceExplorer& 
         const glm::dvec2 previousChartMeters = explorer.chartMeters;
         explorer = candidate;
         const bool landing = !explorer.flying || (resolved.onGround && resolved.feetMeters.y < feet.y);
+        const double preClampAltitudeMeters = explorer.altitudeMeters;
         explorer.altitudeMeters = landing && explorer.radialVelocityMetersPerSecond == 0.0 &&
                                           explorer.altitudeMeters < surfacePlayerSkinMeters
                                       ? 0.0
                                       : std::min(explorer.altitudeMeters, maximumAltitudeMeters);
         explorer.grounded = !explorer.flying && resolved.onGround;
         if (explorer.flying) {
+            if (explorer.hasAbsoluteFlightElevation) {
+                explorer.absoluteFlightElevationMeters -= (preClampAltitudeMeters - explorer.altitudeMeters);
+                explorer.synchronizedFlightAltitudeMeters = explorer.altitudeMeters;
+            }
             resetSurfaceExplorerMotionState(explorer);
             explorer.lastObservedFlightVelocityMetersPerSecond = projectedVelocity;
         } else {

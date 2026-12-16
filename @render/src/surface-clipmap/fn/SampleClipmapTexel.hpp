@@ -3,6 +3,7 @@
 #include "surface-chunk-cache/fn/PlanSurfaceChunkSampling.hpp"
 #include "surface-clipmap/constant/SurfaceClipmapSettings.hpp"
 #include "surface-clipmap/fn/EncodeHalfFloat.hpp"
+#include "surface-explorer/fn/ProjectSurfaceChart.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-relief/fn/EvaluateCrustalStratigraphyOptical.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
@@ -52,8 +53,11 @@ inline void sampleSurfaceClipmapTexel(const engine::surfaceExplorer::SurfaceReli
             const bool highSpeedFlight =
                 explorer.flying && std::hypot(explorer.lastObservedFlightVelocityMetersPerSecond.x,
                                               explorer.lastObservedFlightVelocityMetersPerSecond.y) > 150.0;
+            const double planetDistanceFromObserverMeters =
+                glm::length(projectSurfaceChart(chartMeters, radiusMeters) -
+                            projectSurfaceChart(explorer.chartMeters, radiusMeters));
             const engine::regionalCrustCascade::RegionalCascadeSamplingOptions cascadeOptions{
-                .anchorDistanceMeters = std::hypot(chartMeters.x, chartMeters.y),
+                .anchorDistanceMeters = planetDistanceFromObserverMeters,
                 .forceAuthoritativeStageB = false,
                 .allowNonBlockingVisualFallback = highSpeedFlight,
             };

@@ -1,3 +1,5 @@
+// Cohesive surface chunk culling bounds evaluator (~255 lines): owns dual-stage elevation envelope bounds,
+// regional cascade tile-footprint self-healing invalidation, and parallel LRU-cached culling resolution.
 #include "planet-surface/fn/ComputeSurfaceChunkCullingBounds.hpp"
 
 #include "surface-chunk-cache/fn/CheckWarmRegionalCascade.hpp"
@@ -72,28 +74,34 @@ SurfaceChunkCullingBounds computeChunkStaticCullingBounds(
     double chunkMinimumElevation = globalMinimumElevation;
     double chunkMaximumElevation = globalMaximumElevation;
     bool bakedWithNonBlockingFallback = false;
+    std::vector<std::uint64_t> touchedCascadeTileKeys;
+    std::uint64_t bakedCascadeVersion = 0U;
+    std::uint64_t bakedCascadePresenceHash = 0U;
     if (explorer != nullptr && planetary != nullptr && chunk.edgeMeters < 65536) {
         double localMinimum = std::numeric_limits<double>::max();
         double localMaximum = std::numeric_limits<double>::lowest();
         const bool highSpeedFlight = isHighSpeedRegionalCascadeFlight(*explorer);
-        bakedWithNonBlockingFallback =
-            highSpeedFlight && !hasWarmRegionalCascadeForChunk(*planetary, *explorer, planetRadiusMeters, chunk);
-        const auto sampleElevationAtChart = [&](glm::dvec2 chartPoint, const glm::dvec3& localDirection) noexcept {
+        const bool usesRegionalCascade = planetaryUsesRegionalCascade(planetary);
+        const std::uint64_t startCascadeVersion =
+            usesRegionalCascade ? planetary->regionalCascadeCache->cacheVersion() : 0U;
+        const glm::vec4 chunkHeader{static_cast<float>(chunk.westMeters), static_cast<float>(chunk.northMeters),
+                                    static_cast<float>(chunk.edgeMeters), 0.0f};
+        const auto evaluationMode = classifyHeightfieldCascadeBand(planetary, chunkHeader, planetRadiusMeters);
+        engine::surfaceExplorer::PlanetaryCascadeTileFootprint tileFootprint{};
+        const auto sampleElevationAtChart = [&](const glm::dvec3& localDirection) noexcept {
             const glm::dvec3 worldDirection =
                 glm::normalize(engine::surfaceExplorer::surfaceDirectionToWorld(*explorer, localDirection));
-            const engine::regionalCrustCascade::RegionalCascadeSamplingOptions cascadeOptions{
-                .anchorDistanceMeters = std::hypot(chartPoint.x, chartPoint.y),
-                .forceAuthoritativeStageB = false,
-                .allowNonBlockingVisualFallback = highSpeedFlight,
-            };
-            double sampledElevation = 0.0;
-            static_cast<void>(engine::surfaceExplorer::samplePlanetarySurfaceWithHint(
-                *planetary, worldDirection, triangleHint, &sampledElevation, &cascadeOptions));
-            localMinimum = std::min(localMinimum, sampledElevation);
-            localMaximum = std::max(localMaximum, sampledElevation);
+            const auto dualSample = engine::surfaceExplorer::samplePlanetarySurfaceDualStageWithHint(
+                *planetary, worldDirection, triangleHint, evaluationMode, highSpeedFlight, &tileFootprint);
+            localMinimum = std::min(localMinimum, dualSample.primaryElevationMeters);
+            localMaximum = std::max(localMaximum, dualSample.primaryElevationMeters);
+            if (dualSample.hasDistinctSecondary) {
+                localMinimum = std::min(localMinimum, dualSample.secondaryElevationMeters);
+                localMaximum = std::max(localMaximum, dualSample.secondaryElevationMeters);
+            }
         };
         for (std::size_t sampleIndex = 0U; sampleIndex < sampleDirections.size(); ++sampleIndex) {
-            sampleElevationAtChart(chartPoints[sampleIndex], sampleDirections[sampleIndex]);
+            sampleElevationAtChart(sampleDirections[sampleIndex]);
         }
         const bool hasRegionalRelief =
             planetary->hasImpactCraters || (planetary->usesCrustalSurfaceGrid && !planetary->isUniformElevation);
@@ -105,8 +113,18 @@ SurfaceChunkCullingBounds computeChunkStaticCullingBounds(
                 {west + edge, north + halfEdge},
             }};
             for (const glm::dvec2 midpoint : edgeMidpoints) {
-                sampleElevationAtChart(midpoint, chartRadialDirection(midpoint, planetRadiusMeters));
+                sampleElevationAtChart(chartRadialDirection(midpoint, planetRadiusMeters));
             }
+        }
+        bool anyMissingTile = false;
+        tileFootprint.finalize(touchedCascadeTileKeys, bakedCascadePresenceHash, anyMissingTile);
+        bakedWithNonBlockingFallback = highSpeedFlight && anyMissingTile;
+        if (usesRegionalCascade) {
+            const std::uint64_t endCascadeVersion = planetary->regionalCascadeCache->cacheVersion();
+            bakedCascadeVersion = (!highSpeedFlight || (startCascadeVersion == endCascadeVersion &&
+                                                        !tileFootprint.observedInconsistentPresence))
+                                      ? endCascadeVersion
+                                      : 0U;
         }
         const double gapPadding = planetary->hasSurfaceGaps ? overhangGapVerticalPaddingMeters : 0.0;
         const double interiorReliefPadding = hasRegionalRelief ? std::clamp(0.45 * edge, 48.0, 1'200.0) : 4.0;
@@ -146,6 +164,9 @@ SurfaceChunkCullingBounds computeChunkStaticCullingBounds(
         .boundingRadiusMeters = std::sqrt(boundingRadiusSquared),
         .minimumElevationMeters = chunkMinimumElevation,
         .maximumElevationMeters = chunkMaximumElevation,
+        .touchedCascadeTileKeys = std::move(touchedCascadeTileKeys),
+        .bakedCascadeVersion = bakedCascadeVersion,
+        .bakedCascadePresenceHash = bakedCascadePresenceHash,
         .lastUsedFrame = 0U,
         .bakedWithNonBlockingFallback = bakedWithNonBlockingFallback,
     };
@@ -164,17 +185,22 @@ void resolveStreamChunkCullingBounds(std::span<const engine::surfaceExplorer::Su
     std::vector<std::size_t> missingIndices;
     missingIndices.reserve(chunkCount);
     const bool useCullingCache = cullingCache != nullptr && explorer != nullptr;
+    const bool usesRegionalCascade = planetaryUsesRegionalCascade(planetary);
     const bool highSpeedFlight = explorer != nullptr && isHighSpeedRegionalCascadeFlight(*explorer);
+    const std::uint64_t snapshotCascadeVersion =
+        usesRegionalCascade ? planetary->regionalCascadeCache->cacheVersion() : 0U;
     if (useCullingCache) {
         for (std::size_t index = 0U; index < chunkCount; ++index) {
             const auto& chunk = streamChunks[index];
             const SurfaceChunkBoundsKey key{chunk.westMeters, chunk.northMeters, chunk.edgeMeters};
             auto iterator = cullingCache->entries.find(key);
-            const bool needsFallbackHeal =
-                iterator != cullingCache->entries.end() && iterator->second.bakedWithNonBlockingFallback &&
-                (!highSpeedFlight || (planetary != nullptr && hasWarmRegionalCascadeForChunk(
-                                                                  *planetary, *explorer, planetRadiusMeters, chunk)));
-            if (iterator != cullingCache->entries.end() && !needsFallbackHeal) {
+            const bool needsRebuild =
+                iterator == cullingCache->entries.end() ||
+                regionalCascadeFootprintRequiresRebuild(
+                    planetary, highSpeedFlight, snapshotCascadeVersion, iterator->second.touchedCascadeTileKeys,
+                    iterator->second.bakedCascadeVersion, iterator->second.bakedCascadePresenceHash,
+                    iterator->second.bakedWithNonBlockingFallback);
+            if (!needsRebuild) {
                 iterator->second.lastUsedFrame = cullingCache->frameCounter;
                 resolvedBoundsOut[index] = iterator->second;
             } else {

@@ -28,10 +28,13 @@ SurfaceExplorerView readSurfaceExplorerView(const SurfaceExplorer& explorer, dou
     const double yaw = surfaceChartYawRadians(explorer);
     const auto forward = east * std::sin(yaw) - south * std::cos(yaw);
     const double visualEyeOffsetMeters = computeClampedVisualEyeOffsetMeters(explorer, radiusMeters, relief);
+    const double feetElevationMeters =
+        hasActiveAbsoluteFlightElevation(explorer)
+            ? explorer.absoluteFlightElevationMeters
+            : (readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, relief) + explorer.altitudeMeters);
     return {
         projectSurfaceChart(explorer.chartMeters, radiusMeters) +
-            up * (readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, relief) + eyeHeightMeters +
-                  explorer.altitudeMeters + visualEyeOffsetMeters),
+            up * (feetElevationMeters + eyeHeightMeters + visualEyeOffsetMeters),
         forward * std::cos(explorer.pitchRadians) + up * std::sin(explorer.pitchRadians),
         east * std::cos(yaw) + south * std::sin(yaw),
         up,
@@ -48,6 +51,9 @@ void toggleSurfaceFlight(SurfaceExplorer& explorer) noexcept {
     explorer.flying = !explorer.flying;
     explorer.grounded = false;
     explorer.radialVelocityMetersPerSecond = 0.0;
+    explorer.hasAbsoluteFlightElevation = false;
+    explorer.absoluteFlightElevationMeters = 0.0;
+    explorer.synchronizedFlightAltitudeMeters = 0.0;
     resetSurfaceExplorerMotionState(explorer);
 }
 

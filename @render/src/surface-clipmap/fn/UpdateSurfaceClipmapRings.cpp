@@ -140,7 +140,10 @@ SurfaceClipmapUpdateResult updateSurfaceClipmapRings(
     }
     tracking.hadActiveFlow = (activeFlow != nullptr);
 
-    const double observerElevationMeters = readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, relief);
+    const double observerElevationMeters =
+        hasActiveAbsoluteFlightElevation(explorer)
+            ? (explorer.absoluteFlightElevationMeters - explorer.altitudeMeters)
+            : readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, relief);
     const bool highSpeedFlight = isHighSpeedRegionalCascadeFlight(explorer);
     const std::int64_t halfResolution = static_cast<std::int64_t>(surfaceClipmapResolution / 2U);
     std::vector<GridRegionTask> tasks;

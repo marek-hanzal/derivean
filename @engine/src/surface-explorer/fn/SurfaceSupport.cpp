@@ -1,3 +1,5 @@
+// Cohesive surface explorer support & footprint fitting module (~267 lines): owns authoritative column ground
+// sampling, overhang gap clearance, landing/contact elevation fitting, and flight elevation synchronization.
 #include "surface-explorer/fn/SurfaceSupport.hpp"
 
 #include "surface-chart/fn/EquiangularChartAnchor.hpp"
@@ -112,7 +114,17 @@ void visitFootprint(const SurfaceExplorer& explorer, double radiusMeters, const 
 
 void setFeet(SurfaceExplorer& explorer, const SurfaceVoxelColumn& column, double feetMeters) noexcept {
     explorer.insideSurfaceGap = hasSurfaceGap(column) && feetMeters < column.ceilingLayer * surfaceVoxelHeightMeters;
-    explorer.altitudeMeters = std::max(0.0, feetMeters - supportMeters(column, explorer.insideSurfaceGap));
+    const double supportElevationMeters = supportMeters(column, explorer.insideSurfaceGap);
+    explorer.altitudeMeters = std::max(0.0, feetMeters - supportElevationMeters);
+    if (explorer.flying) {
+        explorer.absoluteFlightElevationMeters = supportElevationMeters + explorer.altitudeMeters;
+        explorer.synchronizedFlightAltitudeMeters = explorer.altitudeMeters;
+        explorer.hasAbsoluteFlightElevation = true;
+    } else {
+        explorer.hasAbsoluteFlightElevation = false;
+        explorer.absoluteFlightElevationMeters = 0.0;
+        explorer.synchronizedFlightAltitudeMeters = 0.0;
+    }
 }
 
 void placeFeet(SurfaceExplorer& explorer, const SurfaceVoxelColumn& column, double previousMeters,
@@ -136,13 +148,8 @@ double readSurfaceExplorerGroundElevationMeters(const SurfaceExplorer& explorer,
     if (!relief) {
         return 0.0;
     }
-    const glm::dvec3 direction = surfaceGroundDirection(explorer, radiusMeters);
-    const bool highSpeedFlight =
-        explorer.flying && glm::length(explorer.lastObservedFlightVelocityMetersPerSecond) > 150.0;
-    std::uint32_t triangleHint = invalidDelaunayTriangleHint;
-    const regionalCrustCascade::RegionalCascadeSamplingOptions options{0.0, !highSpeedFlight, highSpeedFlight};
-    return supportMeters(sampleSurfaceReliefWithHint(*relief, direction, triangleHint, nullptr, &options).column,
-                         explorer.insideSurfaceGap);
+    const auto column = sampleSurfaceVoxelColumn(*relief, surfaceGroundDirection(explorer, radiusMeters));
+    return supportMeters(column, explorer.insideSurfaceGap);
 }
 
 void settleSurfaceLanding(SurfaceExplorer& explorer, double radiusMeters, const SurfaceRelief& relief) noexcept {
@@ -158,6 +165,9 @@ void settleSurfaceLanding(SurfaceExplorer& explorer, double radiusMeters, const 
     resetSurfaceExplorerMotionState(explorer);
     explorer.grounded = true;
     setFeet(explorer, column, landing);
+    explorer.hasAbsoluteFlightElevation = false;
+    explorer.absoluteFlightElevationMeters = 0.0;
+    explorer.synchronizedFlightAltitudeMeters = 0.0;
 }
 
 void reconcileSurfaceSupport(SurfaceExplorer& explorer, double radiusMeters, const SurfaceRelief& previous,
@@ -169,7 +179,9 @@ void reconcileSurfaceSupport(SurfaceExplorer& explorer, double radiusMeters, con
         rotateSurfaceExplorerHorizontalVelocity(previousExplorer, explorer);
     }
     const auto after = sampleSurfaceVoxelColumn(next, surfaceGroundDirection(explorer, radiusMeters));
-    const double feet = supportMeters(before, explorer.insideSurfaceGap) + explorer.altitudeMeters;
+    const double feet = hasActiveAbsoluteFlightElevation(explorer)
+                            ? explorer.absoluteFlightElevationMeters
+                            : (supportMeters(before, explorer.insideSurfaceGap) + explorer.altitudeMeters);
     const bool grounded =
         !explorer.flying && explorer.altitudeMeters == 0.0 && explorer.radialVelocityMetersPerSecond == 0.0;
     const bool below = hasSurfaceGap(after) &&
@@ -186,6 +198,10 @@ void reconcileSurfaceSupport(SurfaceExplorer& explorer, double radiusMeters, con
         if (!grounded || std::abs(fitted - feet) > maximumStepSmoothingTriggerMeters) {
             explorer.stepSmoothingOffsetMeters = 0.0;
         }
+    } else if (explorer.flying) {
+        explorer.absoluteFlightElevationMeters = fitted;
+        explorer.synchronizedFlightAltitudeMeters = explorer.altitudeMeters;
+        explorer.hasAbsoluteFlightElevation = true;
     }
     clampSurfaceExplorerVisualOffsets(explorer, radiusMeters, &next);
 }
@@ -193,7 +209,9 @@ void reconcileSurfaceSupport(SurfaceExplorer& explorer, double radiusMeters, con
 SurfaceEyeVerticalBounds computeSurfaceEyeVerticalBounds(const SurfaceExplorer& explorer, double radiusMeters,
                                                          const SurfaceRelief* relief) noexcept {
     const double feetElevationMeters =
-        readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, relief) + explorer.altitudeMeters;
+        hasActiveAbsoluteFlightElevation(explorer)
+            ? explorer.absoluteFlightElevationMeters
+            : (readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, relief) + explorer.altitudeMeters);
     const double normalEyeElevationMeters = feetElevationMeters + eyeHeightMeters;
     double minimumEyeElevationMeters = feetElevationMeters + minimumEyeClearanceAboveFloorMeters;
     double maximumEyeElevationMeters = std::numeric_limits<double>::infinity();

@@ -35,6 +35,8 @@ struct PlanetSurfaceUniforms {
     SurfaceClipmapUniforms surfaceClipmap;
     // x: geomorph start distance (m), y: geomorph end distance (m), z: linear HDR radiance output (>0.5), w: reserved.
     float4 geomorphAndOutputParameters;
+    // xyz: observer surface footprint projectChart(explorer.chartMeters, radius) for rebase-invariant cascade blending.
+    float4 cascadeAnchorSurfacePointAndReserved;
 };
 
 struct PlanetSurfaceVertexOutput {

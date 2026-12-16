@@ -1,31 +1,551 @@
+// Cohesive CPU contract verification suite (~685 lines): covers cold->warm self-healing cache & culling bounds,
+// async partial-load seam invariance (seams.log), alignTerrainChart rebase continuity (target.log), and symmetric
+// 19x19 ghost-border normal continuity (normals.log).
 #include "GpuContractTests.hpp"
 
+#include "camera/fn/CameraOperations.hpp"
+#include "crustal-impacts/fn/BuildImpactCraterSpatialIndex.hpp"
+#include "crustal-impacts/schema/ImpactCraterCatalog.hpp"
+#include "crustal-surface/schema/CrustalSurfaceState.hpp"
 #include "hdr-bloom/fn/EvaluateHdrBloomPrefilter.hpp"
 #include "planet-surface/fn/ComputeSurfaceChunkCullingBounds.hpp"
 #include "planet-surface/fn/WarmRegionalCrustCascade.hpp"
 #include "regional-crust-cascade/fn/EvaluateRegionalCrustCascade.hpp"
+#include "regional-crust-cascade/fn/RegionalCrossFaceBlending.hpp"
+#include "regional-crust-cascade/fn/RegionalCubeSphereAddressing.hpp"
+#include "regional-surface-geometry/fn/EvaluateHeightfieldChunkVertex.hpp"
+#include "surface-chart/fn/TerrainChart.hpp"
+#include "surface-chunk-cache/fn/BakeContinuousHeightfieldChunk.hpp"
 #include "surface-chunk-cache/fn/CheckWarmRegionalCascade.hpp"
 #include "surface-chunk-cache/service/SurfaceChunkGeometryCache.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
+#include "surface-explorer/fn/ProjectSurfaceChart.hpp"
+#include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "surface-relief/fn/EvaluatePlanetaryCascadePoint.hpp"
 #include "voronoi-sphere/fn/BuildVoronoiSphereGrid.hpp"
+#include "work-queue/service/WorkQueue.hpp"
 #include "world/fn/PhysicalCameraExposure.hpp"
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
+#include <glm/geometric.hpp>
+#include <glm/gtc/matrix_transform.hpp>
+#include <glm/vec3.hpp>
 #include <glm/vec4.hpp>
 #include <memory>
+#include <numbers>
+#include <unordered_map>
 #include <vector>
 
 namespace derivean::application::test {
+namespace {
+
+using namespace derivean::engine::surfaceExplorer;
+using namespace derivean::engine::regionalCrustCascade;
+using namespace derivean::render::world;
+
+struct HighReliefCascadeFixture {
+    SurfaceRelief relief{};
+    glm::dvec3 siteDirection{0.0, 0.0, 1.0};
+    double radiusMeters = 6'371'000.0;
+};
+
+[[nodiscard]] HighReliefCascadeFixture buildHighReliefCascadeFixture() {
+    constexpr double radiusMeters = 6'371'000.0;
+    auto grid = derivean::world::voronoiSphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(4U, radiusMeters);
+    const std::size_t cellCount = grid->totalCellCount;
+    std::vector<double> elevations(cellCount, -50.0);
+    std::vector<double> temperatures(cellCount, 290.0);
+    std::vector<glm::vec3> albedos(cellCount, {0.22f, 0.21f, 0.20f});
+    std::vector<float> damages(cellCount, 0.50f);
+    std::vector<CellStratigraphySummary> stratigraphy(cellCount);
+
+    std::uint32_t peakCellIndex = 0U;
+    double bestAlignment = -2.0;
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const auto& direction = grid->cellDirections[cellIndex];
+        elevations[cellIndex] = -50.0 + 350.0 * direction.coordinateY + 220.0 * direction.coordinateX;
+        if (direction.coordinateZ > bestAlignment) {
+            bestAlignment = direction.coordinateZ;
+            peakCellIndex = cellIndex;
+        }
+    }
+
+    auto crustalSurface = std::make_shared<simulation::crustalSurface::CrustalSurfaceState>();
+    crustalSurface->subdivisionLevel = 4U;
+    crustalSurface->mantleSubdivisionLevel = 2U;
+    crustalSurface->cellCount = static_cast<std::uint32_t>(cellCount);
+    crustalSurface->revision = 1U;
+    crustalSurface->planetRadiusMeters = radiusMeters;
+    crustalSurface->surfaceElevationMeters.resize(cellCount);
+    for (std::size_t index = 0U; index < cellCount; ++index) {
+        crustalSurface->surfaceElevationMeters[index] = static_cast<float>(elevations[index]);
+    }
+    crustalSurface->plateVelocityEastMetersPerSecond.assign(cellCount, 0.03f);
+    crustalSurface->plateVelocityNorthMetersPerSecond.assign(cellCount, 0.01f);
+    crustalSurface->plasticDamage = damages;
+    crustalSurface->strainRateInvariantPerSecond.assign(cellCount, 2.0e-15f);
+    crustalSurface->surfaceSkinTemperatureKelvin.assign(cellCount, 290.0f);
+    crustalSurface->emplacedSurfaceFluidThicknessMeters.assign(cellCount, 0.0f);
+    crustalSurface->surfaceFluidHeatFluxWattsPerSquareMeter.assign(cellCount, 0.0f);
+    for (std::uint32_t layerIndex = 0U; layerIndex < simulation::crustalSurface::crustalStratigraphyLayerCount;
+         ++layerIndex) {
+        crustalSurface->layerThicknessMeters[layerIndex].assign(cellCount, layerIndex == 0U ? 20'000.0f : 0.0f);
+        crustalSurface->layerPrimarySpeciesKeys[layerIndex].assign(cellCount, 1U);
+        crustalSurface->layerSecondarySpeciesKeys[layerIndex].assign(cellCount, 0U);
+        crustalSurface->layerSecondaryFractionBytes[layerIndex].assign(cellCount, 0U);
+    }
+    crustalSurface->emplacedSurfaceFluidThicknessMeters[peakCellIndex] = 2'600.0f;
+    crustalSurface->surfaceFluidHeatFluxWattsPerSquareMeter[peakCellIndex] = 220.0f;
+    crustalSurface->layerThicknessMeters[simulation::crustalSurface::surfaceCapLayerIndex][peakCellIndex] = 2'600.0f;
+    const auto& peakDirection = grid->cellDirections[peakCellIndex];
+
+    auto catalog = std::make_shared<simulation::crustalImpacts::ImpactCraterCatalog>();
+    catalog->bombardmentSeed = 42U;
+    catalog->cellImpactFluencePerSquareKilometer.assign(cellCount, 18.0f);
+    catalog->cellImpactBurialDepthMeters.assign(cellCount, 0.0f);
+    catalog->cellImpactBurialFluenceCeiling.assign(cellCount, 0.0f);
+    catalog->cellImpactDegradation.assign(cellCount, 0.0f);
+    auto spatialIndex = std::make_shared<simulation::crustalImpacts::ImpactCraterSpatialIndex>(
+        simulation::crustalImpacts::buildImpactCraterSpatialIndex(*grid, radiusMeters, *catalog));
+
+    PlanetarySurfaceRelief planetary = buildPlanetarySurfaceRelief(
+        grid, radiusMeters, elevations, temperatures, albedos, true, elevations, damages, stratigraphy, true, 1U);
+    planetary.crustalSurface = crustalSurface;
+    planetary.impactCatalog = catalog;
+    planetary.impactSpatialIndex = spatialIndex;
+    planetary.hasImpactCraters = true;
+    planetary.usesCrustalSurfaceGrid = true;
+    planetary.isUniformElevation = false;
+    planetary.regionalCascadeCache = std::make_shared<RegionalCrustCascadeCache>();
+    planetary.regionalCascadeCache->clear();
+
+    const glm::dvec3 siteDirection{peakDirection.coordinateX, peakDirection.coordinateY, peakDirection.coordinateZ};
+    return HighReliefCascadeFixture{
+        .relief =
+            SurfaceRelief{
+                .reference = {},
+                .planetaryCells = std::make_shared<const PlanetarySurfaceRelief>(std::move(planetary)),
+                .baseRevision = 1U,
+                .revision = 1U,
+            },
+        .siteDirection = siteDirection,
+        .radiusMeters = radiusMeters,
+    };
+}
+
+struct SharedEdgeAuditMetrics {
+    std::size_t sharedEdgeCount = 0U;
+    double maximumElevationDifferenceMeters = 0.0;
+    double maximumNormalAngleDifferenceDegrees = 0.0;
+    double maximumTerrainSlopeDegrees = 0.0;
+};
+
+[[nodiscard]] SharedEdgeAuditMetrics measureEqualSizeChunkBorderContinuity(
+    std::span<const CachedSurfaceChunkGeometry* const> entries, glm::vec3 cameraSurfacePoint,
+    float radiusMeters) noexcept {
+    SharedEdgeAuditMetrics metrics{};
+    std::unordered_map<std::uint64_t, const CachedSurfaceChunkGeometry*> lookup;
+    lookup.reserve(entries.size() * 2U);
+    const auto packOrigin = [](int west, int north) noexcept -> std::uint64_t {
+        return (static_cast<std::uint64_t>(static_cast<std::uint32_t>(west)) << 32U) |
+               static_cast<std::uint64_t>(static_cast<std::uint32_t>(north));
+    };
+    for (const CachedSurfaceChunkGeometry* entry : entries) {
+        if (entry == nullptr || entry->roofKind != SurfaceChunkRoofKind::Heightfield ||
+            entry->heightfieldRoofWords.size() < heightfieldSurfaceChunkDrawWords) {
+            continue;
+        }
+        const glm::vec4 chunk = entry->heightfieldRoofWords[0U];
+        lookup.emplace(packOrigin(static_cast<int>(std::lround(chunk.x)), static_cast<int>(std::lround(chunk.y))),
+                       entry);
+    }
+
+    constexpr int side = static_cast<int>(cellsPerSurfaceChunkSide);
+    constexpr double degreesPerRadian = 180.0 / std::numbers::pi;
+    for (const CachedSurfaceChunkGeometry* entry : entries) {
+        if (entry == nullptr || entry->roofKind != SurfaceChunkRoofKind::Heightfield ||
+            entry->heightfieldRoofWords.size() < heightfieldSurfaceChunkDrawWords) {
+            continue;
+        }
+        const glm::vec4 chunk = entry->heightfieldRoofWords[0U];
+        const int west = static_cast<int>(std::lround(chunk.x));
+        const int north = static_cast<int>(std::lround(chunk.y));
+        const int edge = static_cast<int>(std::lround(chunk.z));
+
+        const auto compareEdge = [&](int neighborWest, int neighborNorth, bool eastNeighbor) noexcept {
+            const auto found = lookup.find(packOrigin(neighborWest, neighborNorth));
+            if (found == lookup.end()) {
+                return;
+            }
+            const auto* neighbor = found->second;
+            ++metrics.sharedEdgeCount;
+            for (int step = 0; step <= side; ++step) {
+                const glm::ivec2 firstCorner = eastNeighbor ? glm::ivec2{side, step} : glm::ivec2{step, side};
+                const glm::ivec2 secondCorner = eastNeighbor ? glm::ivec2{0, step} : glm::ivec2{step, 0};
+                const float firstElevation = evaluateBakedHeightfieldElevationMeters(
+                    entry->heightfieldRoofWords, firstCorner, cameraSurfacePoint, radiusMeters);
+                const float secondElevation = evaluateBakedHeightfieldElevationMeters(
+                    neighbor->heightfieldRoofWords, secondCorner, cameraSurfacePoint, radiusMeters);
+                metrics.maximumElevationDifferenceMeters =
+                    std::max(metrics.maximumElevationDifferenceMeters,
+                             static_cast<double>(std::abs(firstElevation - secondElevation)));
+
+                const glm::vec3 firstNormal = evaluateBakedHeightfieldCornerNormal(
+                    entry->heightfieldRoofWords, firstCorner, cameraSurfacePoint, radiusMeters);
+                const glm::vec3 secondNormal = evaluateBakedHeightfieldCornerNormal(
+                    neighbor->heightfieldRoofWords, secondCorner, cameraSurfacePoint, radiusMeters);
+                const glm::dvec3 firstNormalDouble = glm::normalize(glm::dvec3(firstNormal));
+                const glm::dvec3 secondNormalDouble = glm::normalize(glm::dvec3(secondNormal));
+                const double angleDegrees = std::atan2(glm::length(glm::cross(firstNormalDouble, secondNormalDouble)),
+                                                       glm::dot(firstNormalDouble, secondNormalDouble)) *
+                                            degreesPerRadian;
+                metrics.maximumNormalAngleDifferenceDegrees =
+                    std::max(metrics.maximumNormalAngleDifferenceDegrees, angleDegrees);
+
+                const glm::vec2 chartMeters =
+                    glm::vec2{chunk.x, chunk.y} +
+                    glm::vec2{firstCorner} * (chunk.z / static_cast<float>(cellsPerSurfaceChunkSide));
+                const glm::vec3 outward =
+                    glm::normalize(glm::vec3{chartMeters.x / radiusMeters, 1.0f, chartMeters.y / radiusMeters});
+                const double slopeDegrees =
+                    std::acos(std::clamp(static_cast<double>(glm::dot(firstNormal, outward)), -1.0, 1.0)) *
+                    degreesPerRadian;
+                metrics.maximumTerrainSlopeDegrees = std::max(metrics.maximumTerrainSlopeDegrees, slopeDegrees);
+            }
+        };
+        compareEdge(west + edge, north, true);
+        compareEdge(west, north + edge, false);
+    }
+    return metrics;
+}
+
+[[nodiscard]] bool verifyAsyncPartialLoadSeamContinuity(HighReliefCascadeFixture& fixture) {
+    const auto& planetary = *fixture.relief.planetaryCells;
+    const double radiusMeters = fixture.radiusMeters;
+    SurfaceExplorer explorer = placeSurfaceExplorer(fixture.siteDirection);
+    alignTerrainChart(explorer, radiusMeters);
+    explorer.flying = true;
+    explorer.altitudeMeters = 400.0;
+    explorer.lastObservedFlightVelocityMetersPerSecond = {200.0, 0.0};
+
+    // Locate an actual Stage B cube-sphere tile boundary along chart +X so the equal-size chunk grid straddles it.
+    const std::uint32_t stageBResolution = computeStageBGridResolution(radiusMeters);
+    const auto tileKeyAtChart = [&](glm::dvec2 chartMeters) noexcept -> std::uint64_t {
+        const glm::dvec3 unit = computeSurfaceChartDirection(explorer, chartMeters, radiusMeters);
+        std::array<CrossFaceBlendCandidate, 3U> candidates{};
+        const std::uint32_t count =
+            collectCrossFaceBlendCandidates({unit.x, unit.y, unit.z}, stageBResolution, candidates);
+        return count > 0U ? packRegionalCascadeTileKey(RegionalCrustTileStage::StageBMicro, candidates[0U].faceIndex,
+                                                       candidates[0U].tileX, candidates[0U].tileY)
+                          : 0U;
+    };
+    const std::uint64_t originTileKey = tileKeyAtChart({0.0, 0.0});
+    int boundaryWestMeters = 0;
+    for (int offsetMeters = 16; offsetMeters <= 5'000; offsetMeters += 16) {
+        if (tileKeyAtChart({static_cast<double>(offsetMeters), 0.0}) != originTileKey) {
+            boundaryWestMeters = offsetMeters;
+            break;
+        }
+    }
+    if (boundaryWestMeters == 0) {
+        std::fprintf(stderr, "[seams] failed to locate a Stage B tile boundary within 5 km.\n");
+        return false;
+    }
+
+    std::vector<glm::vec4> chunkGrid;
+    chunkGrid.reserve(100U);
+    constexpr int chunkEdgeMeters = 16;
+    const int gridStartWest = boundaryWestMeters - 5 * chunkEdgeMeters;
+    const int gridStartNorth = -5 * chunkEdgeMeters;
+    for (int row = 0; row < 10; ++row) {
+        for (int column = 0; column < 10; ++column) {
+            chunkGrid.emplace_back(static_cast<float>(gridStartWest + column * chunkEdgeMeters),
+                                   static_cast<float>(gridStartNorth + row * chunkEdgeMeters),
+                                   static_cast<float>(chunkEdgeMeters), 0.0f);
+        }
+    }
+
+    const glm::vec3 cameraSurfacePoint(projectSurfaceChart(explorer.chartMeters, radiusMeters));
+    planetary.regionalCascadeCache->clear();
+    SurfaceChunkGeometryCache chunkCache;
+    std::vector<const CachedSurfaceChunkGeometry*> resolvedEntries;
+    std::size_t remeshedCount = 0U;
+
+    // Pass 0: Empty cache at 200 m/s.
+    chunkCache.beginFrame();
+    chunkCache.resolveStaticChunks(chunkGrid, explorer, radiusMeters, &fixture.relief, nullptr, resolvedEntries,
+                                   remeshedCount);
+    const auto pass0Metrics =
+        measureEqualSizeChunkBorderContinuity(resolvedEntries, cameraSurfacePoint, static_cast<float>(radiusMeters));
+    const float pass0LeftElevation = evaluateBakedHeightfieldElevationMeters(
+        resolvedEntries[0U]->heightfieldRoofWords, {0, 0}, cameraSurfacePoint, static_cast<float>(radiusMeters));
+
+    // Pass 1: Warm ONLY the Stage B tile on the west side of the boundary (leaving the east side tile cold!).
+    const auto sourceView = makeRegionalCrustSourceView(planetary);
+    const glm::dvec3 westUnit =
+        computeSurfaceChartDirection(explorer, {static_cast<double>(gridStartWest), 0.0}, radiusMeters);
+    const core::Vector3Double westDirection{westUnit.x, westUnit.y, westUnit.z};
+    warmRegionalCascadeDirections(*planetary.regionalCascadeCache, sourceView, {}, {&westDirection, 1U}, nullptr);
+
+    chunkCache.beginFrame();
+    chunkCache.resolveStaticChunks(chunkGrid, explorer, radiusMeters, &fixture.relief, nullptr, resolvedEntries,
+                                   remeshedCount);
+    const auto pass1Metrics =
+        measureEqualSizeChunkBorderContinuity(resolvedEntries, cameraSurfacePoint, static_cast<float>(radiusMeters));
+    const float pass1LeftElevation = evaluateBakedHeightfieldElevationMeters(
+        resolvedEntries[0U]->heightfieldRoofWords, {0, 0}, cameraSurfacePoint, static_cast<float>(radiusMeters));
+    const double warmedReliefDeltaMeters = std::abs(static_cast<double>(pass1LeftElevation - pass0LeftElevation));
+
+    // Pass 2: Unchanged cache at 200 m/s -> 0 remeshes and 0.000 m seam.
+    chunkCache.beginFrame();
+    chunkCache.resolveStaticChunks(chunkGrid, explorer, radiusMeters, &fixture.relief, nullptr, resolvedEntries,
+                                   remeshedCount);
+    const std::size_t pass2Remeshes = remeshedCount;
+
+    // Pass 3: Speed drops below 150 m/s -> remaining cold chunks upgrade synchronously with 0.000 m seam.
+    explorer.lastObservedFlightVelocityMetersPerSecond = {140.0, 0.0};
+    chunkCache.beginFrame();
+    chunkCache.resolveStaticChunks(chunkGrid, explorer, radiusMeters, &fixture.relief, nullptr, resolvedEntries,
+                                   remeshedCount);
+    const auto pass3Metrics =
+        measureEqualSizeChunkBorderContinuity(resolvedEntries, cameraSurfacePoint, static_cast<float>(radiusMeters));
+    bool anyFallbackRemaining = false;
+    for (const CachedSurfaceChunkGeometry* entry : resolvedEntries) {
+        anyFallbackRemaining = anyFallbackRemaining || entry->bakedWithNonBlockingFallback;
+    }
+
+    // Pass 4: Eviction / cache clear at 200 m/s -> consistent re-bake with 0.000 m seam.
+    explorer.lastObservedFlightVelocityMetersPerSecond = {200.0, 0.0};
+    planetary.regionalCascadeCache->clear();
+    chunkCache.beginFrame();
+    chunkCache.resolveStaticChunks(chunkGrid, explorer, radiusMeters, &fixture.relief, nullptr, resolvedEntries,
+                                   remeshedCount);
+    const auto pass4Metrics =
+        measureEqualSizeChunkBorderContinuity(resolvedEntries, cameraSurfacePoint, static_cast<float>(radiusMeters));
+
+    // Pass 5 (moving.log stress): Live multi-threaded WorkQueue(4) + concurrent background warm thread across 15 steps.
+    core::WorkQueue workerPool(4U);
+    double maximumLiveAsyncSeamMeters = 0.0;
+    std::size_t liveAsyncCrackedSteps = 0U;
+    for (int stepIndex = 0; stepIndex < 15; ++stepIndex) {
+        explorer.chartMeters.x += 5.0;
+        warmRegionalCrustCascadeForExplorer(&fixture.relief, explorer, radiusMeters, &workerPool);
+        chunkCache.beginFrame();
+        chunkCache.resolveStaticChunks(chunkGrid, explorer, radiusMeters, &fixture.relief, &workerPool, resolvedEntries,
+                                       remeshedCount);
+        const glm::vec3 stepCameraSurface(projectSurfaceChart(explorer.chartMeters, radiusMeters));
+        const auto stepMetrics =
+            measureEqualSizeChunkBorderContinuity(resolvedEntries, stepCameraSurface, static_cast<float>(radiusMeters));
+        maximumLiveAsyncSeamMeters = std::max(maximumLiveAsyncSeamMeters, stepMetrics.maximumElevationDifferenceMeters);
+        if (stepMetrics.maximumElevationDifferenceMeters > 0.001) {
+            ++liveAsyncCrackedSteps;
+        }
+    }
+
+    const bool passed = pass1Metrics.sharedEdgeCount == 180U && warmedReliefDeltaMeters > 10.0 &&
+                        pass0Metrics.maximumElevationDifferenceMeters <= 0.001 &&
+                        pass1Metrics.maximumElevationDifferenceMeters <= 0.001 &&
+                        pass1Metrics.maximumNormalAngleDifferenceDegrees <= 0.01 && pass2Remeshes == 0U &&
+                        !anyFallbackRemaining && pass3Metrics.maximumElevationDifferenceMeters <= 0.001 &&
+                        pass4Metrics.maximumElevationDifferenceMeters <= 0.001 && liveAsyncCrackedSteps == 0U;
+    std::printf("  [seams-probe] edges=%zu | warmedDelta=%.1f m | pass1MaxSeam=%.6f m (normal=%.4f deg) | "
+                "pass2Remesh=%zu | pass3MaxSeam=%.6f m | pass4ClearSeam=%.6f m | liveAsync15StepsMaxSeam=%.6f m "
+                "(cracked=%zu/15)\n",
+                pass1Metrics.sharedEdgeCount, warmedReliefDeltaMeters, pass1Metrics.maximumElevationDifferenceMeters,
+                pass1Metrics.maximumNormalAngleDifferenceDegrees, pass2Remeshes,
+                pass3Metrics.maximumElevationDifferenceMeters, pass4Metrics.maximumElevationDifferenceMeters,
+                maximumLiveAsyncSeamMeters, liveAsyncCrackedSteps);
+    if (!passed) {
+        std::fprintf(stderr, "[seams-probe] FAILED partial-load seam continuity check.\n");
+    }
+    return passed;
+}
+
+[[nodiscard]] bool verifyChartRebaseContinuityAndGhostBorderNormals(HighReliefCascadeFixture& fixture) {
+    const auto& planetary = *fixture.relief.planetaryCells;
+    const double radiusMeters = fixture.radiusMeters;
+    SurfaceExplorer baseExplorer = placeSurfaceExplorer(fixture.siteDirection);
+    alignTerrainChart(baseExplorer, radiusMeters);
+    const glm::uvec2 initialOrigin = baseExplorer.surfaceGridOriginCells;
+
+    // Binary-search exact alignTerrainChart east boundary to <0.1 mm.
+    double lowEastMeters = 0.0;
+    double highEastMeters = 4'096.0;
+    for (int iteration = 0; iteration < 32; ++iteration) {
+        const double midpoint = 0.5 * (lowEastMeters + highEastMeters);
+        SurfaceExplorer probe = baseExplorer;
+        probe.chartMeters = {midpoint, 0.0};
+        if (alignTerrainChart(probe, radiusMeters) && probe.surfaceGridOriginCells != initialOrigin) {
+            highEastMeters = midpoint;
+        } else {
+            lowEastMeters = midpoint;
+        }
+    }
+
+    SurfaceExplorer explorerBefore = baseExplorer;
+    explorerBefore.chartMeters = {lowEastMeters - 0.001, 0.0};
+    explorerBefore.flying = true;
+    explorerBefore.altitudeMeters = 1'298.0;
+    explorerBefore.yawRadians = 0.5 * std::numbers::pi;
+    explorerBefore.pitchRadians = -0.42;
+
+    SurfaceExplorer explorerAfter = explorerBefore;
+    explorerAfter.chartMeters = {highEastMeters + 0.001, 0.0};
+    if (!alignTerrainChart(explorerAfter, radiusMeters) || explorerAfter.surfaceGridOriginCells == initialOrigin) {
+        std::fprintf(stderr, "[rebase-probe] failed to cross alignTerrainChart boundary.\n");
+        return false;
+    }
+
+    // Evaluate three target planet distances across the rebase: 3.04 km (Stage B), 4.75 km (B->A blend), 61 km (A->L7).
+    const auto evaluateBakedElevationAtWorldDirection = [&](const SurfaceExplorer& explorer, glm::dvec3 worldDirection,
+                                                            float chunkEdgeMeters) -> float {
+        const glm::dvec3 localDirection{glm::dot(worldDirection, explorer.east), glm::dot(worldDirection, explorer.up),
+                                        glm::dot(worldDirection, explorer.south)};
+        const glm::dvec2 chartMeters = radiusMeters * glm::dvec2{localDirection.x, localDirection.z} / localDirection.y;
+        const double spacingMeters =
+            static_cast<double>(chunkEdgeMeters) / static_cast<double>(cellsPerSurfaceChunkSide);
+        const float originWest =
+            static_cast<float>(std::floor(chartMeters.x / static_cast<double>(chunkEdgeMeters)) * chunkEdgeMeters);
+        const float originNorth =
+            static_cast<float>(std::floor(chartMeters.y / static_cast<double>(chunkEdgeMeters)) * chunkEdgeMeters);
+        const glm::vec4 chunk{originWest, originNorth, chunkEdgeMeters, 0.0f};
+        CachedSurfaceChunkGeometry baked{};
+        bakeContinuousHeightfieldChunk(baked, chunk, invalidDelaunayTriangleHint, fixture.relief, planetary, explorer,
+                                       radiusMeters, false);
+        const glm::dvec2 gridCoordinate = (chartMeters - glm::dvec2{originWest, originNorth}) / spacingMeters;
+        const int column0 = std::clamp(static_cast<int>(std::floor(gridCoordinate.x)), 0,
+                                       static_cast<int>(cellsPerSurfaceChunkSide) - 1);
+        const int row0 = std::clamp(static_cast<int>(std::floor(gridCoordinate.y)), 0,
+                                    static_cast<int>(cellsPerSurfaceChunkSide) - 1);
+        const float fractionX =
+            static_cast<float>(std::clamp(gridCoordinate.x - static_cast<double>(column0), 0.0, 1.0));
+        const float fractionY = static_cast<float>(std::clamp(gridCoordinate.y - static_cast<double>(row0), 0.0, 1.0));
+        const glm::vec3 cameraSurfacePoint(projectSurfaceChart(explorer.chartMeters, radiusMeters));
+        const auto cornerHeight = [&](int column, int row) noexcept {
+            return evaluateBakedHeightfieldElevationMeters(baked.heightfieldRoofWords, {column, row},
+                                                           cameraSurfacePoint, static_cast<float>(radiusMeters));
+        };
+        const float northBlend =
+            cornerHeight(column0, row0) + fractionX * (cornerHeight(column0 + 1, row0) - cornerHeight(column0, row0));
+        const float southBlend = cornerHeight(column0, row0 + 1) +
+                                 fractionX * (cornerHeight(column0 + 1, row0 + 1) - cornerHeight(column0, row0 + 1));
+        return northBlend + fractionY * (southBlend - northBlend);
+    };
+
+    const auto projectScreenRow = [&](const SurfaceExplorer& explorer, glm::dvec3 worldDirection,
+                                      double surfaceElevationMeters) -> double {
+        const auto view = readSurfaceExplorerView(explorer, radiusMeters, &fixture.relief);
+        const glm::dvec3 viewUp = glm::cross(view.right, view.look);
+        constexpr float verticalFieldOfView = 62.0f * std::numbers::pi_v<float> / 180.0f;
+        const auto projection =
+            engine::camera::computeReversedZProjectionMatrix(verticalFieldOfView, 1920.0f / 1080.0f, 0.06f, 4.0e6f);
+        const glm::mat4 viewProjection =
+            projection * glm::lookAt(glm::vec3{0.0f}, glm::vec3(view.look), glm::vec3(viewUp));
+        const glm::dvec3 localDirection{glm::dot(worldDirection, explorer.east), glm::dot(worldDirection, explorer.up),
+                                        glm::dot(worldDirection, explorer.south)};
+        const glm::dvec2 chartMeters = radiusMeters * glm::dvec2{localDirection.x, localDirection.z} / localDirection.y;
+        const glm::dvec3 point = projectSurfaceChart(chartMeters, radiusMeters) +
+                                 surfaceChartUp(chartMeters, radiusMeters) * surfaceElevationMeters;
+        const glm::vec4 clip = viewProjection * glm::vec4(glm::vec3(point - view.eyeMeters), 1.0f);
+        const double normalizedY = static_cast<double>(clip.y / clip.w);
+        return (0.5 - 0.5 * normalizedY) * 1080.0;
+    };
+
+    const glm::dvec3 nearTargetDirection = computeSurfaceChartDirection(
+        explorerBefore, explorerBefore.chartMeters + glm::dvec2{3'042.0, 0.0}, radiusMeters);
+    const glm::dvec3 midBlendDirection = computeSurfaceChartDirection(
+        explorerBefore, explorerBefore.chartMeters + glm::dvec2{4'750.0, 0.0}, radiusMeters);
+    // Pick a high-contrast mesoscale crater feature inside the 58-64 km Stage A -> L7 band to verify non-vacuity.
+    glm::dvec3 farBlendDirection = computeSurfaceChartDirection(
+        explorerBefore, explorerBefore.chartMeters + glm::dvec2{61'000.0, 0.0}, radiusMeters);
+    double stageAVsBaseContrastMeters = 0.0;
+    std::uint32_t stageHint = invalidDelaunayTriangleHint;
+    for (int sampleIndex = 0; sampleIndex < 32; ++sampleIndex) {
+        const double offsetSouth = -8'000.0 + 500.0 * static_cast<double>(sampleIndex);
+        const glm::dvec3 candidateDirection = computeSurfaceChartDirection(
+            explorerBefore, explorerBefore.chartMeters + glm::dvec2{61'000.0, offsetSouth}, radiusMeters);
+        const auto candidateDual = samplePlanetarySurfaceDualStageWithHint(
+            planetary, candidateDirection, stageHint, PlanetaryCascadeEvaluationMode::StageAToBase, false, nullptr);
+        const double contrastMeters =
+            std::abs(candidateDual.primaryElevationMeters - candidateDual.secondaryElevationMeters);
+        if (contrastMeters > stageAVsBaseContrastMeters) {
+            stageAVsBaseContrastMeters = contrastMeters;
+            farBlendDirection = candidateDirection;
+        }
+    }
+
+    const float nearBeforeMeters = evaluateBakedElevationAtWorldDirection(explorerBefore, nearTargetDirection, 64.0f);
+    const float nearAfterMeters = evaluateBakedElevationAtWorldDirection(explorerAfter, nearTargetDirection, 64.0f);
+    const double nearRowBefore = projectScreenRow(explorerBefore, nearTargetDirection, nearBeforeMeters);
+    const double nearRowAfter = projectScreenRow(explorerAfter, nearTargetDirection, nearAfterMeters);
+    const double nearScreenDeltaPixels = std::abs(nearRowAfter - nearRowBefore);
+
+    const float midBeforeMeters = evaluateBakedElevationAtWorldDirection(explorerBefore, midBlendDirection, 128.0f);
+    const float midAfterMeters = evaluateBakedElevationAtWorldDirection(explorerAfter, midBlendDirection, 128.0f);
+    const float farBeforeMeters = evaluateBakedElevationAtWorldDirection(explorerBefore, farBlendDirection, 2'048.0f);
+    const float farAfterMeters = evaluateBakedElevationAtWorldDirection(explorerAfter, farBlendDirection, 2'048.0f);
+
+    // Ghost-border symmetric normal continuity across equal-size 256 m chunks including the live [4500, 5000] m band.
+    SurfaceExplorer normalExplorer = baseExplorer;
+    normalExplorer.flying = false;
+    std::vector<glm::vec4> normalChunks;
+    normalChunks.reserve(64U);
+    constexpr int normalEdgeMeters = 256;
+    for (int row = -2; row < 6; ++row) {
+        for (int column = 12; column < 20; ++column) {
+            normalChunks.emplace_back(static_cast<float>(column * normalEdgeMeters),
+                                      static_cast<float>(row * normalEdgeMeters), static_cast<float>(normalEdgeMeters),
+                                      0.0f);
+        }
+    }
+    SurfaceChunkGeometryCache normalCache;
+    std::vector<const CachedSurfaceChunkGeometry*> normalEntries;
+    std::size_t normalRemeshed = 0U;
+    normalCache.beginFrame();
+    normalCache.resolveStaticChunks(normalChunks, normalExplorer, radiusMeters, &fixture.relief, nullptr, normalEntries,
+                                    normalRemeshed);
+    const glm::vec3 normalCameraSurface(projectSurfaceChart(normalExplorer.chartMeters, radiusMeters));
+    const auto normalMetrics =
+        measureEqualSizeChunkBorderContinuity(normalEntries, normalCameraSurface, static_cast<float>(radiusMeters));
+
+    // Verify non-vacuity: Stage B vs Stage A at 3 km and Stage A vs L7 at 61 km actually differ significantly!
+    const auto nearDual = samplePlanetarySurfaceDualStageWithHint(
+        planetary, nearTargetDirection, stageHint, PlanetaryCascadeEvaluationMode::StageBToStageA, false, nullptr);
+    const double stageBVsStageAContrastMeters =
+        std::abs(nearDual.primaryElevationMeters - nearDual.secondaryElevationMeters);
+
+    const bool rebasePassed = nearScreenDeltaPixels <= 1.0 && std::abs(nearAfterMeters - nearBeforeMeters) <= 2.0f &&
+                              std::abs(midAfterMeters - midBeforeMeters) <= 2.0f &&
+                              std::abs(farAfterMeters - farBeforeMeters) <= 5.0f &&
+                              stageBVsStageAContrastMeters > 10.0 && stageAVsBaseContrastMeters > 10.0;
+    const bool normalsPassed = normalMetrics.sharedEdgeCount == 112U &&
+                               normalMetrics.maximumTerrainSlopeDegrees > 1.0 &&
+                               normalMetrics.maximumElevationDifferenceMeters <= 0.001 &&
+                               normalMetrics.maximumNormalAngleDifferenceDegrees <= 0.01;
+    std::printf("  [rebase-probe] 3kmDelta=%.4f m (%.4f px, B-vs-A=%.1f m) | 4.75kmDelta=%.4f m | "
+                "61kmDelta=%.4f m (A-vs-L7=%.1f m)\n",
+                std::abs(nearAfterMeters - nearBeforeMeters), nearScreenDeltaPixels, stageBVsStageAContrastMeters,
+                std::abs(midAfterMeters - midBeforeMeters), std::abs(farAfterMeters - farBeforeMeters),
+                stageAVsBaseContrastMeters);
+    std::printf("  [normals-probe] edges=%zu | maxSlope=%.2f deg | maxElevDiff=%.6f m | maxNormalAngleDiff=%.6f deg\n",
+                normalMetrics.sharedEdgeCount, normalMetrics.maximumTerrainSlopeDegrees,
+                normalMetrics.maximumElevationDifferenceMeters, normalMetrics.maximumNormalAngleDifferenceDegrees);
+    if (!rebasePassed || !normalsPassed) {
+        std::fprintf(stderr, "[rebase/normals] FAILED (rebase=%d normals=%d).\n", rebasePassed ? 1 : 0,
+                     normalsPassed ? 1 : 0);
+        return false;
+    }
+    return true;
+}
+
+} // namespace
 
 bool verifySelfHealingChunkCacheAndCullingBounds(render::device::GraphicsDevice& /*graphicsDevice*/) {
-    using namespace derivean::engine::surfaceExplorer;
-    using namespace derivean::engine::regionalCrustCascade;
-    using namespace derivean::render::world;
-
     constexpr double radiusMeters = 6'371'000.0;
     auto grid = derivean::world::voronoiSphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(2U, radiusMeters);
     std::vector<double> elevations(grid->totalCellCount, 0.0);
@@ -152,7 +672,12 @@ bool verifySelfHealingChunkCacheAndCullingBounds(render::device::GraphicsDevice&
                 coldElevationSpanMeters,
                 resolvedBounds[0U].maximumElevationMeters - resolvedBounds[0U].minimumElevationMeters, remeshedCount,
                 incandescent1800KelvinBloom.r);
-    return true;
+
+    // 5. Run the 4G-5c flight/LOD continuity probes: async partial-load seams, rebase blend continuity, & ghost
+    // normals.
+    HighReliefCascadeFixture highReliefFixture = buildHighReliefCascadeFixture();
+    return verifyAsyncPartialLoadSeamContinuity(highReliefFixture) &&
+           verifyChartRebaseContinuityAndGhostBorderNormals(highReliefFixture);
 }
 
 } // namespace derivean::application::test

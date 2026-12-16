@@ -5,6 +5,7 @@
 #include "regional-surface-walls/schema/SurfaceChunkContinuousGrid.hpp"
 #include "surface-chunk-cache/schema/CachedSurfaceChunkGeometry.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
+#include "surface-relief/fn/EvaluatePlanetaryCascadePoint.hpp"
 #include "surface-relief/schema/PlanetarySurfaceRelief.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
 
@@ -27,6 +28,7 @@ void appendHeightfieldSeamSkirt(std::vector<glm::vec4>& wallWords, glm::vec4 chu
                                 const engine::surfaceExplorer::PlanetarySurfaceRelief& planetary,
                                 const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
                                 bool usesLocalFlow, std::uint32_t& hintTriangleIndex,
-                                const SurfaceChunkContinuousGrid* continuousGrid = nullptr);
+                                const SurfaceChunkContinuousGrid* continuousGrid = nullptr,
+                                engine::surfaceExplorer::PlanetaryCascadeTileFootprint* tileFootprint = nullptr);
 
 } // namespace derivean::render::world

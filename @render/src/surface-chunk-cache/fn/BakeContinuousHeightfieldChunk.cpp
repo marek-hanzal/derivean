@@ -3,6 +3,7 @@
 #include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
 #include "regional-surface-geometry/fn/PackSurfaceAlbedo.hpp"
 #include "regional-surface-walls/fn/AppendRegionalSurfaceWall.hpp"
+#include "surface-chunk-cache/fn/BakeSurfaceChunkGeometry.hpp"
 #include "surface-chunk-cache/fn/CheckWarmRegionalCascade.hpp"
 #include "surface-chunk-cache/fn/PlanSurfaceChunkSampling.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
@@ -19,6 +20,15 @@ namespace {
 using namespace engine::surfaceExplorer;
 constexpr int cellsPerSide = static_cast<int>(cellsPerSurfaceChunkSide);
 
+template <std::size_t elementCount>
+void packScalarGridWords(std::vector<glm::vec4>& destination, const std::array<float, elementCount>& values,
+                         std::size_t wordCount) {
+    for (std::size_t wordIndex = 0U; wordIndex < wordCount; ++wordIndex) {
+        const std::size_t base = wordIndex * 4U;
+        destination.emplace_back(values[base], values[base + 1U], values[base + 2U], values[base + 3U]);
+    }
+}
+
 } // namespace
 
 void bakeContinuousHeightfieldChunk(CachedSurfaceChunkGeometry& output, glm::vec4 chunk, std::uint32_t hintSeed,
@@ -28,56 +38,77 @@ void bakeContinuousHeightfieldChunk(CachedSurfaceChunkGeometry& output, glm::vec
     output.heightfieldRoofWords.clear();
     output.gapWords.clear();
     output.wallWords.clear();
+    output.touchedCascadeTileKeys.clear();
     output.roofKind = SurfaceChunkRoofKind::Heightfield;
+    output.bakedCascadeVersion = 0U;
+    output.bakedCascadePresenceHash = 0U;
     output.bakedWithNonBlockingFallback = false;
+    output.observedInconsistentCascadeDuringBake = false;
 
+    constexpr std::size_t paddedElevationCount = heightfieldPaddedVerticesPerSide * heightfieldPaddedVerticesPerSide;
     constexpr std::size_t vertexCount = heightfieldVerticesPerSide * heightfieldVerticesPerSide;
-    std::array<float, vertexCount + 3U> elevations{};
-    std::array<float, vertexCount + 3U> temperatures{};
-    std::array<float, vertexCount + 3U> packedAlbedos{};
+    std::array<float, paddedElevationCount + 3U> primaryElevations{};
+    std::array<float, vertexCount + 3U> primaryTemperatures{};
+    std::array<float, vertexCount + 3U> primaryAlbedos{};
+    std::array<float, paddedElevationCount + 3U> secondaryElevations{};
+    std::array<float, vertexCount + 3U> secondaryTemperatures{};
+    std::array<float, vertexCount + 3U> secondaryAlbedos{};
 
     const double spacingMeters = static_cast<double>(chunk.z) / cellsPerSide;
     const glm::dvec2 origin(chunk.x, chunk.y);
     std::uint32_t hintTriangleIndex = hintSeed;
     const bool highSpeedFlight = isHighSpeedRegionalCascadeFlight(explorer);
-    output.bakedWithNonBlockingFallback =
-        highSpeedFlight && !hasWarmRegionalCascadeForChunk(planetary, explorer, radiusMeters, chunk);
-    for (std::size_t row = 0U; row < heightfieldVerticesPerSide; ++row) {
-        for (std::size_t column = 0U; column < heightfieldVerticesPerSide; ++column) {
-            const std::size_t index = row * heightfieldVerticesPerSide + column;
-            const glm::dvec2 offset{static_cast<double>(column) * spacingMeters,
-                                    static_cast<double>(row) * spacingMeters};
-            const glm::dvec2 chartPoint = origin + offset;
+    const PlanetaryCascadeEvaluationMode evaluationMode =
+        classifyHeightfieldCascadeBand(&planetary, chunk, radiusMeters);
+    const glm::vec4 blendParameters = heightfieldCascadeBlendParameters(evaluationMode);
+    const bool storeSecondaryStage = blendParameters.z > 0.5f;
+    PlanetaryCascadeTileFootprint tileFootprint{};
+
+    for (std::size_t paddedRow = 0U; paddedRow < heightfieldPaddedVerticesPerSide; ++paddedRow) {
+        const int gridRow = static_cast<int>(paddedRow) - 1;
+        const bool interiorRow = gridRow >= 0 && gridRow <= cellsPerSide;
+        for (std::size_t paddedColumn = 0U; paddedColumn < heightfieldPaddedVerticesPerSide; ++paddedColumn) {
+            const int gridColumn = static_cast<int>(paddedColumn) - 1;
+            const bool interiorColumn = gridColumn >= 0 && gridColumn <= cellsPerSide;
+            if (!interiorRow && !interiorColumn) {
+                continue;
+            }
+            const glm::dvec2 chartPoint = origin + glm::dvec2{static_cast<double>(gridColumn) * spacingMeters,
+                                                              static_cast<double>(gridRow) * spacingMeters};
             const glm::dvec3 direction = computeSurfaceChartDirection(explorer, chartPoint, radiusMeters);
-            const engine::regionalCrustCascade::RegionalCascadeSamplingOptions cascadeOptions{
-                .anchorDistanceMeters = std::hypot(chartPoint.x, chartPoint.y),
-                .forceAuthoritativeStageB = false,
-                .allowNonBlockingVisualFallback = highSpeedFlight,
-            };
-            double continuousElevationMeters = 0.0;
-            const auto sample = usesLocalFlow
-                                    ? sampleSurfaceReliefWithHint(relief, direction, hintTriangleIndex,
-                                                                  &continuousElevationMeters, &cascadeOptions)
-                                    : samplePlanetarySurfaceWithHint(planetary, direction, hintTriangleIndex,
-                                                                     &continuousElevationMeters, &cascadeOptions);
-            elevations[index] = static_cast<float>(continuousElevationMeters);
-            temperatures[index] = sample.surfaceTemperatureKelvin;
-            packedAlbedos[index] = packSurfaceMatteAlbedoToSafeFloat(sample.matteAlbedoRgb);
+            const auto sample =
+                usesLocalFlow
+                    ? sampleSurfaceReliefDualStageWithHint(relief, direction, hintTriangleIndex, evaluationMode,
+                                                           highSpeedFlight, &tileFootprint)
+                    : samplePlanetarySurfaceDualStageWithHint(planetary, direction, hintTriangleIndex, evaluationMode,
+                                                              highSpeedFlight, &tileFootprint);
+            const std::size_t paddedIndex = paddedRow * heightfieldPaddedVerticesPerSide + paddedColumn;
+            primaryElevations[paddedIndex] = static_cast<float>(sample.primaryElevationMeters);
+            if (storeSecondaryStage) {
+                secondaryElevations[paddedIndex] = static_cast<float>(sample.secondaryElevationMeters);
+            }
+            if (interiorRow && interiorColumn) {
+                const std::size_t vertexIndex = static_cast<std::size_t>(gridRow) * heightfieldVerticesPerSide +
+                                                static_cast<std::size_t>(gridColumn);
+                primaryTemperatures[vertexIndex] = sample.primary.surfaceTemperatureKelvin;
+                primaryAlbedos[vertexIndex] = packSurfaceMatteAlbedoToSafeFloat(sample.primary.matteAlbedoRgb);
+                if (storeSecondaryStage) {
+                    secondaryTemperatures[vertexIndex] = sample.secondary.surfaceTemperatureKelvin;
+                    secondaryAlbedos[vertexIndex] = packSurfaceMatteAlbedoToSafeFloat(sample.secondary.matteAlbedoRgb);
+                }
+            }
         }
     }
 
     output.heightfieldRoofWords.reserve(heightfieldSurfaceChunkDrawWords);
     output.heightfieldRoofWords.push_back(chunk);
-    const auto packArray = [&](const std::array<float, vertexCount + 3U>& values) {
-        for (std::size_t wordIndex = 0U; wordIndex < heightfieldVertexAttributeWords; ++wordIndex) {
-            const std::size_t base = wordIndex * 4U;
-            output.heightfieldRoofWords.emplace_back(values[base], values[base + 1U], values[base + 2U],
-                                                     values[base + 3U]);
-        }
-    };
-    packArray(elevations);
-    packArray(temperatures);
-    packArray(packedAlbedos);
+    output.heightfieldRoofWords.push_back(blendParameters);
+    packScalarGridWords(output.heightfieldRoofWords, primaryElevations, heightfieldPaddedElevationWords);
+    packScalarGridWords(output.heightfieldRoofWords, primaryTemperatures, heightfieldVertexAttributeWords);
+    packScalarGridWords(output.heightfieldRoofWords, primaryAlbedos, heightfieldVertexAttributeWords);
+    packScalarGridWords(output.heightfieldRoofWords, secondaryElevations, heightfieldPaddedElevationWords);
+    packScalarGridWords(output.heightfieldRoofWords, secondaryTemperatures, heightfieldVertexAttributeWords);
+    packScalarGridWords(output.heightfieldRoofWords, secondaryAlbedos, heightfieldVertexAttributeWords);
 
     // Preserve individual overhang cavity cells on intermediate continuous chunks when gaps exist.
     if (planetary.hasSurfaceGaps && chunk.z < 256.0f) {
@@ -86,33 +117,31 @@ void bakeContinuousHeightfieldChunk(CachedSurfaceChunkGeometry& output, glm::vec
                 const glm::dvec2 chartPoint =
                     origin + (glm::dvec2{static_cast<double>(column), static_cast<double>(row)} + 0.5) * spacingMeters;
                 const glm::dvec3 direction = computeSurfaceChartDirection(explorer, chartPoint, radiusMeters);
-                const engine::regionalCrustCascade::RegionalCascadeSamplingOptions cascadeOptions{
-                    .anchorDistanceMeters = std::hypot(chartPoint.x, chartPoint.y),
-                    .forceAuthoritativeStageB = false,
-                    .allowNonBlockingVisualFallback = highSpeedFlight,
-                };
                 const auto sample =
                     usesLocalFlow
-                        ? sampleSurfaceReliefWithHint(relief, direction, hintTriangleIndex, nullptr, &cascadeOptions)
-                        : samplePlanetarySurfaceWithHint(planetary, direction, hintTriangleIndex, nullptr,
-                                                         &cascadeOptions);
-                if (hasSurfaceGap(sample.column)) {
+                        ? sampleSurfaceReliefDualStageWithHint(relief, direction, hintTriangleIndex, evaluationMode,
+                                                               highSpeedFlight, &tileFootprint)
+                        : samplePlanetarySurfaceDualStageWithHint(planetary, direction, hintTriangleIndex,
+                                                                  evaluationMode, highSpeedFlight, &tileFootprint);
+                if (hasSurfaceGap(sample.primary.column)) {
                     const std::size_t cellIndex =
                         static_cast<std::size_t>(row) * cellsPerSurfaceChunkSide + static_cast<std::size_t>(column);
                     output.gapWords.push_back(chunk);
                     output.gapWords.emplace_back(
-                        static_cast<float>(sample.column.floorLayer * surfaceVoxelHeightMeters),
-                        static_cast<float>(sample.column.ceilingLayer * surfaceVoxelHeightMeters),
-                        sample.surfaceTemperatureKelvin, static_cast<float>(cellIndex));
-                    output.gapWords.emplace_back(sample.matteAlbedoRgb, 1.0f);
+                        static_cast<float>(sample.primary.column.floorLayer * surfaceVoxelHeightMeters),
+                        static_cast<float>(sample.primary.column.ceilingLayer * surfaceVoxelHeightMeters),
+                        sample.primary.surfaceTemperatureKelvin, static_cast<float>(cellIndex));
+                    output.gapWords.emplace_back(sample.primary.matteAlbedoRgb, 1.0f);
                 }
             }
         }
     }
 
-    const std::size_t vectorWords = output.mixedRoofWords.capacity() + output.heightfieldRoofWords.capacity() +
-                                    output.gapWords.capacity() + output.wallWords.capacity();
-    output.estimatedBytes = sizeof(CachedSurfaceChunkGeometry) + vectorWords * sizeof(glm::vec4);
+    bool anyMissingCascadeTile = false;
+    tileFootprint.finalize(output.touchedCascadeTileKeys, output.bakedCascadePresenceHash, anyMissingCascadeTile);
+    output.bakedWithNonBlockingFallback = highSpeedFlight && anyMissingCascadeTile;
+    output.observedInconsistentCascadeDuringBake = tileFootprint.observedInconsistentPresence;
+    updateEstimatedSurfaceChunkBytes(output);
 }
 
 void appendHeightfieldSeamSkirt(std::vector<glm::vec4>& wallWords, glm::vec4 chunk,
@@ -120,28 +149,24 @@ void appendHeightfieldSeamSkirt(std::vector<glm::vec4>& wallWords, glm::vec4 chu
                                 const SampledSurfaceCell* uniformCell, const SurfaceRelief& relief,
                                 const PlanetarySurfaceRelief& planetary, const SurfaceExplorer& explorer,
                                 double radiusMeters, bool usesLocalFlow, std::uint32_t& hintTriangleIndex,
-                                const SurfaceChunkContinuousGrid* continuousGrid) {
+                                const SurfaceChunkContinuousGrid* continuousGrid,
+                                PlanetaryCascadeTileFootprint* tileFootprint) {
     const double spacingMeters = static_cast<double>(chunk.z) / cellsPerSide;
     const glm::dvec2 origin(chunk.x, chunk.y);
-    const bool highSpeedFlight =
-        explorer.flying && std::hypot(explorer.lastObservedFlightVelocityMetersPerSecond.x,
-                                      explorer.lastObservedFlightVelocityMetersPerSecond.y) > 150.0;
+    const bool highSpeedFlight = isHighSpeedRegionalCascadeFlight(explorer);
     const auto sampleVertex = [&](glm::ivec2 vertex, float& temperatureOut, float& packedAlbedoOut) {
         const glm::dvec2 chartPoint = origin + glm::dvec2(vertex) * spacingMeters;
         const glm::dvec3 direction = computeSurfaceChartDirection(explorer, chartPoint, radiusMeters);
-        const engine::regionalCrustCascade::RegionalCascadeSamplingOptions cascadeOptions{
-            .anchorDistanceMeters = std::hypot(chartPoint.x, chartPoint.y),
-            .forceAuthoritativeStageB = false,
-            .allowNonBlockingVisualFallback = highSpeedFlight,
-        };
-        double continuousElevation = 0.0;
-        const auto sample = usesLocalFlow ? sampleSurfaceReliefWithHint(relief, direction, hintTriangleIndex,
-                                                                        &continuousElevation, &cascadeOptions)
-                                          : samplePlanetarySurfaceWithHint(planetary, direction, hintTriangleIndex,
-                                                                           &continuousElevation, &cascadeOptions);
-        temperatureOut = sample.surfaceTemperatureKelvin;
-        packedAlbedoOut = packSurfaceMatteAlbedoToSafeFloat(sample.matteAlbedoRgb);
-        return static_cast<float>(continuousElevation);
+        const auto sample = usesLocalFlow
+                                ? sampleSurfaceReliefDualStageWithHint(relief, direction, hintTriangleIndex,
+                                                                       PlanetaryCascadeEvaluationMode::StageBOnly,
+                                                                       highSpeedFlight, tileFootprint)
+                                : samplePlanetarySurfaceDualStageWithHint(planetary, direction, hintTriangleIndex,
+                                                                          PlanetaryCascadeEvaluationMode::StageBOnly,
+                                                                          highSpeedFlight, tileFootprint);
+        temperatureOut = sample.primary.surfaceTemperatureKelvin;
+        packedAlbedoOut = packSurfaceMatteAlbedoToSafeFloat(sample.primary.matteAlbedoRgb);
+        return static_cast<float>(sample.primaryElevationMeters);
     };
 
     int insideIndex = descriptor.insideStartIndex;

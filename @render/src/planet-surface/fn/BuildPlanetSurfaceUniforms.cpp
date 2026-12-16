@@ -4,6 +4,7 @@
 #include "planet-surface/fn/EvaluateLunarIllumination.hpp"
 #include "planet-surface/fn/SurfaceFlashlightSettings.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
+#include "surface-explorer/fn/ProjectSurfaceChart.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-relief/schema/LocalSurfaceFlowSnapshot.hpp"
 
@@ -73,6 +74,8 @@ PlanetSurfaceUniforms buildPlanetSurfaceUniforms(const engine::surfaceExplorer::
         0.0f,
         0.0f,
     };
+    const glm::dvec3 cascadeAnchorSurfacePoint = projectSurfaceChart(explorer.chartMeters, radiusMeters);
+    surface.cascadeAnchorSurfacePointAndReserved = {glm::vec3(cascadeAnchorSurfacePoint), 0.0f};
     return surface;
 }
 

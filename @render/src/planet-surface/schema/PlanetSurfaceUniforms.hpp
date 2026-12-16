@@ -33,8 +33,11 @@ struct alignas(16) PlanetSurfaceUniforms {
     SurfaceClipmapUniforms surfaceClipmap{};
     // x: geomorph start distance (m), y: geomorph end distance (m), z: linear HDR radiance output (>0.5), w: reserved.
     glm::vec4 geomorphAndOutputParameters{};
+    // xyz: observer surface footprint projectSurfaceChart(explorer.chartMeters, radiusMeters) for camera-anchored
+    //      cascade blending invariant to local chart reanchoring, w: reserved.
+    glm::vec4 cascadeAnchorSurfacePointAndReserved{};
 };
 
-static_assert(sizeof(PlanetSurfaceUniforms) == 432U);
+static_assert(sizeof(PlanetSurfaceUniforms) == 448U);
 
 } // namespace derivean::render::world

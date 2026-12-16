@@ -1,5 +1,5 @@
-// Cohesive static & dynamic surface chunk LRU geometry cache (~265 lines): owns identity synchronization,
-// self-healing non-blocking fallback re-bakes, dynamic flow base caching, and memory-bounded LRU eviction.
+// Cohesive static & dynamic surface chunk LRU geometry cache (~315 lines): owns identity synchronization,
+// atomic cascade-version tile-footprint invalidation, dynamic flow base caching, and memory-bounded LRU eviction.
 #include "surface-chunk-cache/service/SurfaceChunkGeometryCache.hpp"
 
 #include "regional-surface-geometry/fn/PackSurfaceAlbedo.hpp"
@@ -60,76 +60,127 @@ void SurfaceChunkGeometryCache::resolveStaticChunks(std::span<const glm::vec4> s
         relief != nullptr && relief->planetaryCells && hasValidPlanetarySurfaceRelief(*relief->planetaryCells)
             ? &*relief->planetaryCells
             : nullptr;
+    const bool usesRegionalCascade = planetaryUsesRegionalCascade(planetary);
     const bool highSpeedFlight = isHighSpeedRegionalCascadeFlight(explorer);
-
-    std::vector<glm::vec4> missingChunks;
-    std::vector<SurfaceChunkCacheKey> missingKeys;
-    for (const glm::vec4 chunk : staticChunks) {
-        const SurfaceChunkCacheKey key = makeSurfaceChunkCacheKey(chunk);
-        auto iterator = staticEntries_.find(key);
-        const bool needsFallbackHeal =
-            iterator != staticEntries_.end() && iterator->second.bakedWithNonBlockingFallback &&
-            (!highSpeedFlight ||
-             (planetary != nullptr && hasWarmRegionalCascadeForChunk(*planetary, explorer, radiusMeters, chunk)));
-        if (iterator != staticEntries_.end() && !needsFallbackHeal) {
-            iterator->second.lastUsedFrame = frameCounter_;
-            resolvedEntriesOut.push_back(&iterator->second);
-        } else {
-            missingChunks.push_back(chunk);
-            missingKeys.push_back(key);
-        }
-    }
-
-    remeshedCountOut = missingChunks.size();
-    if (missingChunks.empty()) {
-        return;
-    }
-
     const bool uniformPlanet = planetary == nullptr || (planetary->isUniformElevation &&
                                                         planetary->isUniformTemperature && planetary->isUniformAlbedo);
+    remeshedCountOut = 0U;
 
-    std::vector<CachedSurfaceChunkGeometry> builtChunks(missingChunks.size());
-    if (uniformPlanet) {
-        const glm::vec3 uniformAlbedo =
-            planetary != nullptr ? readPlanetaryCellMatteAlbedoRgb(*planetary, 0U) : defaultMatteSurfaceAlbedoRgb;
-        const SampledSurfaceCell uniformCell{
-            .column = planetary != nullptr ? planetary->cellColumns.front()
-                      : relief != nullptr  ? relief->reference
-                                           : SurfaceVoxelColumn{},
-            .surfaceTemperatureKelvin =
-                planetary != nullptr ? readPlanetaryCellTemperatureKelvin(*planetary, 0U) : 0.0f,
-            .matteAlbedoRgb = uniformAlbedo,
-            .packedMatteAlbedo = packSurfaceMatteAlbedoToSafeFloat(uniformAlbedo),
-        };
-        for (std::size_t index = 0U; index < missingChunks.size(); ++index) {
-            bakeUniformSurfaceChunk(builtChunks[index], missingChunks[index], uniformCell);
-        }
-    } else {
-        runParallelChunkRange(missingChunks.size(), workQueue, [&](std::size_t index) {
-            const SurfaceChunkSampling sampling =
-                planSurfaceChunkSampling(missingChunks[index], *relief, *planetary, explorer, radiusMeters, true);
-            bakePlanetarySurfaceChunk(builtChunks[index], sampling, *relief, *planetary, explorer, radiusMeters, true);
-        });
-    }
-
-    staticEntries_.reserve(staticEntries_.size() + missingChunks.size());
-    for (std::size_t index = 0U; index < missingChunks.size(); ++index) {
-        builtChunks[index].lastUsedFrame = frameCounter_;
-        auto existing = staticEntries_.find(missingKeys[index]);
-        if (existing != staticEntries_.end()) {
-            totalStaticEstimatedBytes_ -= std::min(totalStaticEstimatedBytes_, existing->second.estimatedBytes);
-            existing->second = std::move(builtChunks[index]);
-            totalStaticEstimatedBytes_ += existing->second.estimatedBytes;
-        } else {
-            const auto [iterator, inserted] = staticEntries_.emplace(missingKeys[index], std::move(builtChunks[index]));
-            if (inserted) {
-                totalStaticEstimatedBytes_ += iterator->second.estimatedBytes;
+    constexpr std::size_t maximumConsistencyPasses = 4U;
+    std::vector<glm::vec4> missingChunks;
+    std::vector<SurfaceChunkCacheKey> missingKeys;
+    for (std::size_t passIndex = 0U; passIndex < maximumConsistencyPasses; ++passIndex) {
+        const std::uint64_t snapshotCascadeVersion =
+            usesRegionalCascade ? planetary->regionalCascadeCache->cacheVersion() : 0U;
+        missingChunks.clear();
+        missingKeys.clear();
+        for (const glm::vec4 chunk : staticChunks) {
+            const SurfaceChunkCacheKey key = makeSurfaceChunkCacheKey(chunk);
+            auto iterator = staticEntries_.find(key);
+            const bool needsRebuild =
+                iterator == staticEntries_.end() ||
+                regionalCascadeFootprintRequiresRebuild(
+                    planetary, highSpeedFlight, snapshotCascadeVersion, iterator->second.touchedCascadeTileKeys,
+                    iterator->second.bakedCascadeVersion, iterator->second.bakedCascadePresenceHash,
+                    iterator->second.bakedWithNonBlockingFallback);
+            if (needsRebuild) {
+                missingChunks.push_back(chunk);
+                missingKeys.push_back(key);
             }
         }
-    }
-    evictStaticEntriesIfNeeded();
 
-    resolvedEntriesOut.clear();
+        if (!missingChunks.empty()) {
+            remeshedCountOut += missingChunks.size();
+            std::vector<CachedSurfaceChunkGeometry> builtChunks(missingChunks.size());
+            if (uniformPlanet) {
+                const glm::vec3 uniformAlbedo = planetary != nullptr ? readPlanetaryCellMatteAlbedoRgb(*planetary, 0U)
+                                                                     : defaultMatteSurfaceAlbedoRgb;
+                const SampledSurfaceCell uniformCell{
+                    .column = planetary != nullptr ? planetary->cellColumns.front()
+                              : relief != nullptr  ? relief->reference
+                                                   : SurfaceVoxelColumn{},
+                    .surfaceTemperatureKelvin =
+                        planetary != nullptr ? readPlanetaryCellTemperatureKelvin(*planetary, 0U) : 0.0f,
+                    .matteAlbedoRgb = uniformAlbedo,
+                    .packedMatteAlbedo = packSurfaceMatteAlbedoToSafeFloat(uniformAlbedo),
+                };
+                for (std::size_t index = 0U; index < missingChunks.size(); ++index) {
+                    bakeUniformSurfaceChunk(builtChunks[index], missingChunks[index], uniformCell);
+                }
+            } else {
+                runParallelChunkRange(missingChunks.size(), workQueue, [&](std::size_t index) {
+                    const std::uint64_t chunkStartVersion =
+                        usesRegionalCascade ? planetary->regionalCascadeCache->cacheVersion() : 0U;
+                    const SurfaceChunkSampling sampling = planSurfaceChunkSampling(
+                        missingChunks[index], *relief, *planetary, explorer, radiusMeters, true);
+                    bakePlanetarySurfaceChunk(builtChunks[index], sampling, *relief, *planetary, explorer, radiusMeters,
+                                              true);
+                    if (usesRegionalCascade) {
+                        const std::uint64_t chunkEndVersion = planetary->regionalCascadeCache->cacheVersion();
+                        const bool cleanBake =
+                            !highSpeedFlight || (chunkStartVersion == chunkEndVersion &&
+                                                 !builtChunks[index].observedInconsistentCascadeDuringBake);
+                        builtChunks[index].bakedCascadeVersion = cleanBake ? chunkEndVersion : 0U;
+                    }
+                });
+
+                if (usesRegionalCascade && highSpeedFlight &&
+                    planetary->regionalCascadeCache->cacheVersion() == snapshotCascadeVersion) {
+                    const auto sourceView = makeRegionalCrustSourceView(*planetary);
+                    for (std::size_t index = 0U; index < builtChunks.size(); ++index) {
+                        auto& built = builtChunks[index];
+                        if (built.touchedCascadeTileKeys.empty()) {
+                            continue;
+                        }
+                        bool anyMissingTile = false;
+                        const std::uint64_t mainThreadPresenceHash = computeLiveRegionalCascadePresenceHash(
+                            *planetary->regionalCascadeCache, sourceView, built.touchedCascadeTileKeys, anyMissingTile);
+                        if (built.bakedCascadeVersion == 0U ||
+                            built.bakedCascadePresenceHash != mainThreadPresenceHash) {
+                            const SurfaceChunkSampling sampling = planSurfaceChunkSampling(
+                                missingChunks[index], *relief, *planetary, explorer, radiusMeters, true);
+                            bakePlanetarySurfaceChunk(built, sampling, *relief, *planetary, explorer, radiusMeters,
+                                                      true);
+                            built.bakedCascadeVersion =
+                                (planetary->regionalCascadeCache->cacheVersion() == snapshotCascadeVersion &&
+                                 !built.observedInconsistentCascadeDuringBake)
+                                    ? snapshotCascadeVersion
+                                    : 0U;
+                        }
+                    }
+                }
+            }
+
+            const std::uint64_t afterBakeVersion =
+                usesRegionalCascade ? planetary->regionalCascadeCache->cacheVersion() : 0U;
+            staticEntries_.reserve(staticEntries_.size() + missingChunks.size());
+            for (std::size_t index = 0U; index < missingChunks.size(); ++index) {
+                builtChunks[index].lastUsedFrame = frameCounter_;
+                if (usesRegionalCascade && !highSpeedFlight) {
+                    builtChunks[index].bakedCascadeVersion = afterBakeVersion;
+                }
+                auto existing = staticEntries_.find(missingKeys[index]);
+                if (existing != staticEntries_.end()) {
+                    totalStaticEstimatedBytes_ -= std::min(totalStaticEstimatedBytes_, existing->second.estimatedBytes);
+                    existing->second = std::move(builtChunks[index]);
+                    totalStaticEstimatedBytes_ += existing->second.estimatedBytes;
+                } else {
+                    const auto [iterator, inserted] =
+                        staticEntries_.emplace(missingKeys[index], std::move(builtChunks[index]));
+                    if (inserted) {
+                        totalStaticEstimatedBytes_ += iterator->second.estimatedBytes;
+                    }
+                }
+            }
+            evictStaticEntriesIfNeeded();
+        }
+
+        if (!usesRegionalCascade || !highSpeedFlight ||
+            planetary->regionalCascadeCache->cacheVersion() == snapshotCascadeVersion) {
+            break;
+        }
+    }
+
     for (const glm::vec4 chunk : staticChunks) {
         auto iterator = staticEntries_.find(makeSurfaceChunkCacheKey(chunk));
         if (iterator != staticEntries_.end()) {

@@ -27,8 +27,17 @@ struct SurfaceExplorer {
     bool grounded = false;
     // Altitude is relative to the floor of this column's opening or, on a fresh landing, its top.
     bool insideSurfaceGap = false;
+    // Authoritative radial feet elevation above the reference sphere during flight (immune to async tile loading).
+    double absoluteFlightElevationMeters = 0.0;
+    double synchronizedFlightAltitudeMeters = 0.0;
+    bool hasAbsoluteFlightElevation = false;
     // Planet-fixed chart yaw offset preserves exact continuous steering direction across chart boundaries.
     std::optional<double> terrainChartYawOffsetRadians{};
 };
+
+[[nodiscard]] inline bool hasActiveAbsoluteFlightElevation(const SurfaceExplorer& explorer) noexcept {
+    return explorer.flying && explorer.hasAbsoluteFlightElevation &&
+           explorer.altitudeMeters == explorer.synchronizedFlightAltitudeMeters;
+}
 
 } // namespace derivean::engine::surfaceExplorer

@@ -1,16 +1,22 @@
 #include "surface-explorer/SurfaceExplorerTests.hpp"
 #include "surface-explorer/SurfaceExplorerWalkFeelTests.hpp"
 
+#include "crustal-impacts/fn/BuildImpactCraterSpatialIndex.hpp"
+#include "crustal-impacts/schema/ImpactCraterCatalog.hpp"
+#include "crustal-surface/schema/CrustalSurfaceState.hpp"
 #include "material/fn/BlackbodyRadiation.hpp"
 #include "planet-initialization/fn/InitializePlanet.hpp"
 #include "planet-run/schema/Configuration.hpp"
 #include "planet-run/service/PlanetRun.hpp"
+#include "regional-crust-cascade/fn/EvaluateRegionalCrustCascade.hpp"
+#include "regional-crust-cascade/service/RegionalCrustCascadeCache.hpp"
 #include "surface-chart/fn/TerrainChart.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-chunk-stream/fn/UpdateSurfaceChunkStream.hpp"
 #include "surface-collision-tile/schema/SurfaceCollisionPatch.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
+#include "surface-explorer/fn/SurfaceExplorerFlightStep.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-player-collision/service/SurfacePlayerCollision.hpp"
 #include "surface-relief/constant/SurfaceVoxelHeight.hpp"
@@ -349,11 +355,206 @@ bool checkParameterizedResolutionGeomorphAndBloomThresholds() {
     return true;
 }
 
+bool checkAbsoluteFlightElevationAndCacheParity() {
+    using namespace derivean::engine::regionalCrustCascade;
+    constexpr double radiusMeters = defaultPlanetReferenceRadiusMeters;
+    auto grid = world::voronoiSphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(4U, radiusMeters);
+    const std::size_t cellCount = grid->totalCellCount;
+    std::vector<double> elevations(cellCount, -50.0);
+    std::vector<double> temperatures(cellCount, 290.0);
+    std::vector<glm::vec3> albedos(cellCount, {0.22f, 0.21f, 0.20f});
+    std::vector<float> damages(cellCount, 0.45f);
+    std::vector<CellStratigraphySummary> stratigraphy(cellCount);
+
+    std::uint32_t peakCellIndex = 0U;
+    double bestDotProduct = -2.0;
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const auto& direction = grid->cellDirections[cellIndex];
+        elevations[cellIndex] = -50.0 + 180.0 * direction.coordinateY;
+        const double alignment = direction.coordinateZ;
+        if (alignment > bestDotProduct) {
+            bestDotProduct = alignment;
+            peakCellIndex = cellIndex;
+        }
+    }
+
+    auto crustalSurface = std::make_shared<simulation::crustalSurface::CrustalSurfaceState>();
+    crustalSurface->subdivisionLevel = 4U;
+    crustalSurface->mantleSubdivisionLevel = 2U;
+    crustalSurface->cellCount = static_cast<std::uint32_t>(cellCount);
+    crustalSurface->revision = 1U;
+    crustalSurface->planetRadiusMeters = radiusMeters;
+    crustalSurface->surfaceElevationMeters.resize(cellCount);
+    for (std::size_t index = 0U; index < cellCount; ++index) {
+        crustalSurface->surfaceElevationMeters[index] = static_cast<float>(elevations[index]);
+    }
+    crustalSurface->plateVelocityEastMetersPerSecond.assign(cellCount, 0.03f);
+    crustalSurface->plateVelocityNorthMetersPerSecond.assign(cellCount, 0.01f);
+    crustalSurface->plasticDamage = damages;
+    crustalSurface->strainRateInvariantPerSecond.assign(cellCount, 2.0e-15f);
+    crustalSurface->surfaceSkinTemperatureKelvin.assign(cellCount, 290.0f);
+    crustalSurface->emplacedSurfaceFluidThicknessMeters.assign(cellCount, 0.0f);
+    crustalSurface->surfaceFluidHeatFluxWattsPerSquareMeter.assign(cellCount, 0.0f);
+    for (std::uint32_t layerIndex = 0U; layerIndex < simulation::crustalSurface::crustalStratigraphyLayerCount;
+         ++layerIndex) {
+        crustalSurface->layerThicknessMeters[layerIndex].assign(cellCount, layerIndex == 0U ? 20'000.0f : 0.0f);
+        crustalSurface->layerPrimarySpeciesKeys[layerIndex].assign(cellCount, 1U);
+        crustalSurface->layerSecondarySpeciesKeys[layerIndex].assign(cellCount, 0U);
+        crustalSurface->layerSecondaryFractionBytes[layerIndex].assign(cellCount, 0U);
+    }
+    crustalSurface->emplacedSurfaceFluidThicknessMeters[peakCellIndex] = 2'600.0f;
+    crustalSurface->surfaceFluidHeatFluxWattsPerSquareMeter[peakCellIndex] = 220.0f;
+    crustalSurface->layerThicknessMeters[simulation::crustalSurface::surfaceCapLayerIndex][peakCellIndex] = 2'600.0f;
+
+    auto catalog = std::make_shared<simulation::crustalImpacts::ImpactCraterCatalog>();
+    catalog->bombardmentSeed = 42U;
+    catalog->cellImpactFluencePerSquareKilometer.assign(cellCount, 15.0f);
+    catalog->cellImpactBurialDepthMeters.assign(cellCount, 0.0f);
+    catalog->cellImpactBurialFluenceCeiling.assign(cellCount, 0.0f);
+    catalog->cellImpactDegradation.assign(cellCount, 0.0f);
+    auto spatialIndex = std::make_shared<simulation::crustalImpacts::ImpactCraterSpatialIndex>(
+        simulation::crustalImpacts::buildImpactCraterSpatialIndex(*grid, radiusMeters, *catalog));
+
+    PlanetarySurfaceRelief planetary = buildPlanetarySurfaceRelief(
+        grid, radiusMeters, elevations, temperatures, albedos, true, elevations, damages, stratigraphy, true, 1U);
+    planetary.crustalSurface = crustalSurface;
+    planetary.impactCatalog = catalog;
+    planetary.impactSpatialIndex = spatialIndex;
+    planetary.hasImpactCraters = true;
+    planetary.usesCrustalSurfaceGrid = true;
+    planetary.isUniformElevation = false;
+    planetary.regionalCascadeCache = std::make_shared<RegionalCrustCascadeCache>();
+    planetary.regionalCascadeCache->clear();
+
+    const SurfaceRelief relief{
+        .reference = {},
+        .planetaryCells = std::make_shared<const PlanetarySurfaceRelief>(std::move(planetary)),
+        .baseRevision = 1U,
+        .revision = 1U,
+    };
+
+    const auto& peakDirection = grid->cellDirections[peakCellIndex];
+    const glm::dvec3 siteDirection{peakDirection.coordinateX, peakDirection.coordinateY, peakDirection.coordinateZ};
+    const auto sourceView = makeRegionalCrustSourceView(*relief.planetaryCells);
+    const core::Vector3Double siteVector{siteDirection.x, siteDirection.y, siteDirection.z};
+
+    // Confirm this fixture exhibits a strong Stage A/B relief jump over L_surface so the probe is non-vacuous.
+    std::uint32_t hint = invalidDelaunayTriangleHint;
+    const RegionalCascadeSamplingOptions coldOptions{0.0, false, true};
+    double coldGroundMeters = 0.0;
+    static_cast<void>(
+        samplePlanetarySurfaceWithHint(*relief.planetaryCells, siteDirection, hint, &coldGroundMeters, &coldOptions));
+    const double warmGroundMeters = readPlanetarySurfaceElevationMeters(*relief.planetaryCells, siteDirection);
+    const double reliefJumpMeters = warmGroundMeters - coldGroundMeters;
+    if (!(reliefJumpMeters > 100.0)) {
+        std::fprintf(stderr, "Surface test: expected regional edifice peak >100 m above L7 (got %.2f m).\n",
+                     reliefJumpMeters);
+        return false;
+    }
+
+    // 1. Conservative peak envelope must enclose regional cascade peaks (was 204 m -> missed +670 m peaks).
+    const double envelopeElevationMeters = maximumReliefElevationMeters(&relief);
+    const double baseMaximumMeters = relief.planetaryCells->maximumTopLayer * surfaceVoxelHeightMeters;
+    if (!(envelopeElevationMeters >= baseMaximumMeters + 2'499.0 && envelopeElevationMeters > warmGroundMeters + 4.0)) {
+        std::fprintf(stderr, "Surface test: free-air peak envelope %.2f m failed to enclose regional peak %.2f m.\n",
+                     envelopeElevationMeters, warmGroundMeters);
+        return false;
+    }
+
+    // 2. Hover eye radial coordinate must remain 0.000000 m invariant as Stage A/B tiles load or clear at 200 m/s.
+    SurfaceExplorer hovering = placeSurfaceExplorer(siteDirection);
+    alignTerrainChart(hovering, radiusMeters);
+    hovering.flying = true;
+    hovering.altitudeMeters = 400.0;
+    hovering.lastObservedFlightVelocityMetersPerSecond = {200.0, 0.0};
+
+    relief.planetaryCells->regionalCascadeCache->clear();
+    const double eyeBeforeWarmMeters = readSurfaceExplorerView(hovering, radiusMeters, &relief).eyeMeters.y;
+    warmRegionalCascadeDirections(*relief.planetaryCells->regionalCascadeCache, sourceView, {&siteVector, 1U}, {},
+                                  nullptr);
+    const double eyeAfterStageAMeters = readSurfaceExplorerView(hovering, radiusMeters, &relief).eyeMeters.y;
+    warmRegionalCascadeDirections(*relief.planetaryCells->regionalCascadeCache, sourceView, {}, {&siteVector, 1U},
+                                  nullptr);
+    const double eyeAfterStageBMeters = readSurfaceExplorerView(hovering, radiusMeters, &relief).eyeMeters.y;
+
+    // Lock in absolute flight elevation via zero-second sync, then verify clearing cache changes eyeY by 0.000000 m.
+    SurfacePlayerCollision collision;
+    advanceSurfaceExplorer(collision, hovering, {}, radiusMeters, 9.81, maximumSurfaceAltitudeMeters, 0.0, &relief);
+    const double eyeLockedWarmMeters = readSurfaceExplorerView(hovering, radiusMeters, &relief).eyeMeters.y;
+    relief.planetaryCells->regionalCascadeCache->clear();
+    const double eyeLockedClearedMeters = readSurfaceExplorerView(hovering, radiusMeters, &relief).eyeMeters.y;
+    const double maximumEyeDeltaMeters = std::max({
+        std::abs(eyeAfterStageAMeters - eyeBeforeWarmMeters),
+        std::abs(eyeAfterStageBMeters - eyeBeforeWarmMeters),
+        std::abs(eyeLockedClearedMeters - eyeLockedWarmMeters),
+    });
+    if (!(maximumEyeDeltaMeters <= 1.0e-9)) {
+        std::fprintf(stderr, "Surface test: flight eye jumped %.6f m across async cascade loading/clearing.\n",
+                     maximumEyeDeltaMeters);
+        return false;
+    }
+
+    // 3. Flight motion parity across cold cache, Stage A only, and Stage B warm (and crossing 150 m/s) with zero snap.
+    const auto runFlightSequence = [&](int cacheWarmMode) {
+        relief.planetaryCells->regionalCascadeCache->clear();
+        if (cacheWarmMode == 1) {
+            warmRegionalCascadeDirections(*relief.planetaryCells->regionalCascadeCache, sourceView, {&siteVector, 1U},
+                                          {}, nullptr);
+        } else if (cacheWarmMode == 2) {
+            warmRegionalCascadeDirections(*relief.planetaryCells->regionalCascadeCache, sourceView, {&siteVector, 1U},
+                                          {&siteVector, 1U}, nullptr);
+        }
+        SurfaceExplorer flyer = placeSurfaceExplorer(siteDirection);
+        alignTerrainChart(flyer, radiusMeters);
+        flyer.flying = true;
+        flyer.altitudeMeters = 400.0;
+        flyer.pitchRadians = 0.0;
+        flyer.lastObservedFlightVelocityMetersPerSecond = {200.0, 0.0};
+        SurfacePlayerCollision localCollision;
+        for (const double cruiseSpeed : {200.0, 140.0, 200.0, 120.0}) {
+            SurfaceMotion motion{};
+            motion.forward = 1.0;
+            motion.cruiseMetersPerSecond = cruiseSpeed;
+            advanceSurfaceExplorer(localCollision, flyer, motion, radiusMeters, 9.81, maximumSurfaceAltitudeMeters,
+                                   0.02, &relief);
+        }
+        return flyer;
+    };
+
+    const SurfaceExplorer coldResult = runFlightSequence(0);
+    const SurfaceExplorer stageAResult = runFlightSequence(1);
+    const SurfaceExplorer stageBResult = runFlightSequence(2);
+    const double expectedFeetMeters = warmGroundMeters + 400.0;
+    const double coldFeetSnapMeters = std::abs(coldResult.absoluteFlightElevationMeters - expectedFeetMeters);
+    const double maximumPositionDifferenceMeters =
+        std::max(glm::length(coldResult.chartMeters - stageBResult.chartMeters),
+                 glm::length(stageAResult.chartMeters - stageBResult.chartMeters));
+    const double maximumElevationDifferenceMeters =
+        std::max(std::abs(coldResult.absoluteFlightElevationMeters - stageBResult.absoluteFlightElevationMeters),
+                 std::abs(stageAResult.absoluteFlightElevationMeters - stageBResult.absoluteFlightElevationMeters));
+    if (!(coldFeetSnapMeters <= 1.0e-6 && maximumPositionDifferenceMeters <= 1.0e-9 &&
+          maximumElevationDifferenceMeters <= 1.0e-9 && coldResult.altitudeMeters > 350.0)) {
+        std::fprintf(stderr,
+                     "Surface test: flight cache parity failed (snap=%.6f m position=%.9f m elevation=%.9f m "
+                     "altitude=%.2f).\n",
+                     coldFeetSnapMeters, maximumPositionDifferenceMeters, maximumElevationDifferenceMeters,
+                     coldResult.altitudeMeters);
+        return false;
+    }
+
+    std::printf("  [flight-eye-parity] reliefJump=%.1f m | envelope=%.1f m | maxEyeDelta=%.9f m | "
+                "coldVsWarmDiff=%.9f m | finalAlt=%.2f m\n",
+                reliefJumpMeters, envelopeElevationMeters, maximumEyeDeltaMeters, maximumElevationDifferenceMeters,
+                coldResult.altitudeMeters);
+    return true;
+}
+
 } // namespace
 
 bool checkSurfaceExplorer() {
     return checkVoronoiReliefSampling() && checkLongDistanceChartRecentering() && checkJoltWalkingAndLanding() &&
-           checkSurfaceExplorerWalkFeel() && checkParameterizedResolutionGeomorphAndBloomThresholds();
+           checkSurfaceExplorerWalkFeel() && checkParameterizedResolutionGeomorphAndBloomThresholds() &&
+           checkAbsoluteFlightElevationAndCacheParity();
 }
 
 } // namespace derivean::engine::test

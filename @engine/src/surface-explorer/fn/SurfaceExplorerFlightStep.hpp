@@ -21,7 +21,13 @@ namespace derivean::engine::surfaceExplorer {
     }
     double maximumElevation = surfaceVoxelColumnElevationMeters(relief->reference);
     if (relief->planetaryCells && hasValidPlanetarySurfaceRelief(*relief->planetaryCells)) {
-        maximumElevation = relief->planetaryCells->maximumTopLayer * surfaceVoxelHeightMeters;
+        const auto& planetary = *relief->planetaryCells;
+        maximumElevation = planetary.maximumTopLayer * surfaceVoxelHeightMeters;
+        // Include conservative regional Stage A/B peak and crater rim envelope so free-air flight never
+        // skips terrain collision checks above elevated regional relief.
+        if (planetary.hasImpactCraters || (planetary.usesCrustalSurfaceGrid && !planetary.isUniformElevation)) {
+            maximumElevation += 2'500.0;
+        }
     }
     if (relief->localFlow && hasValidLocalSurfaceFlowSnapshot(*relief->localFlow)) {
         maximumElevation = std::max(maximumElevation, relief->localFlow->maximumElevationMeters);
@@ -61,19 +67,7 @@ namespace derivean::engine::surfaceExplorer {
             const glm::dvec2 sampleChart = explorer.chartMeters + projectedVelocity * (freeAirStep * fraction);
             const glm::dvec3 sampleDirection = glm::normalize(
                 surfaceDirectionToWorld(explorer, {sampleChart.x / radiusMeters, 1.0, sampleChart.y / radiusMeters}));
-            double sampleGround = 0.0;
-            if (horizontalSpeed > 150.0) {
-                std::uint32_t triangleHint = invalidDelaunayTriangleHint;
-                const regionalCrustCascade::RegionalCascadeSamplingOptions flightOptions{
-                    .anchorDistanceMeters = 0.0,
-                    .forceAuthoritativeStageB = false,
-                    .allowNonBlockingVisualFallback = true,
-                };
-                static_cast<void>(
-                    sampleSurfaceReliefWithHint(*relief, sampleDirection, triangleHint, &sampleGround, &flightOptions));
-            } else {
-                sampleGround = sampleSurfaceReliefElevationMeters(*relief, sampleDirection, radiusMeters);
-            }
+            const double sampleGround = sampleSurfaceReliefElevationMeters(*relief, sampleDirection, radiusMeters);
             const double sampleFeet = feetElevationMeters + totalVerticalVelocity * (freeAirStep * fraction);
             return sampleFeet >= sampleGround + 4.0;
         };
@@ -82,6 +76,22 @@ namespace derivean::engine::surfaceExplorer {
         clearOfTerrain = nextFeetElevation >= 4.0;
     }
     return clearOfTerrain ? std::optional<double>{freeAirStep} : std::nullopt;
+}
+
+inline void synchronizeFlightElevationState(SurfaceExplorer& explorer, double feetElevationMeters,
+                                            double maximumAltitudeMeters) noexcept {
+    if (!explorer.flying) {
+        explorer.hasAbsoluteFlightElevation = false;
+        explorer.absoluteFlightElevationMeters = 0.0;
+        explorer.synchronizedFlightAltitudeMeters = 0.0;
+        return;
+    }
+    const double clampedAltitudeMeters = std::min(explorer.altitudeMeters, maximumAltitudeMeters);
+    const double altitudeReductionMeters = explorer.altitudeMeters - clampedAltitudeMeters;
+    explorer.altitudeMeters = clampedAltitudeMeters;
+    explorer.absoluteFlightElevationMeters = feetElevationMeters - altitudeReductionMeters;
+    explorer.synchronizedFlightAltitudeMeters = explorer.altitudeMeters;
+    explorer.hasAbsoluteFlightElevation = true;
 }
 
 } // namespace derivean::engine::surfaceExplorer

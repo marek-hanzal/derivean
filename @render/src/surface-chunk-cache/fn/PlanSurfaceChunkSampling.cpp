@@ -55,7 +55,7 @@ SurfaceChunkSampling planSurfaceChunkSampling(glm::vec4 chunk, const SurfaceReli
     std::uint32_t hintTriangleIndex = invalidDelaunayTriangleHint;
     double firstElevationMeters = 0.0;
     const engine::regionalCrustCascade::RegionalCascadeSamplingOptions firstCascadeOptions{
-        .anchorDistanceMeters = std::hypot(cornerCharts[0U].x, cornerCharts[0U].y),
+        .anchorDistanceMeters = 0.0,
         .forceAuthoritativeStageB = false,
         .allowNonBlockingVisualFallback = highSpeedFlight,
     };
@@ -87,7 +87,7 @@ SurfaceChunkSampling planSurfaceChunkSampling(glm::vec4 chunk, const SurfaceReli
     for (std::size_t cornerIndex = 1U; cornerIndex < corners.size(); ++cornerIndex) {
         double cornerElevationMeters = 0.0;
         const engine::regionalCrustCascade::RegionalCascadeSamplingOptions cornerCascadeOptions{
-            .anchorDistanceMeters = std::hypot(cornerCharts[cornerIndex].x, cornerCharts[cornerIndex].y),
+            .anchorDistanceMeters = 0.0,
             .forceAuthoritativeStageB = false,
             .allowNonBlockingVisualFallback = highSpeedFlight,
         };

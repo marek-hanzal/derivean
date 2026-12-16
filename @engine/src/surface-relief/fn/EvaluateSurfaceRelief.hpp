@@ -1,3 +1,5 @@
+// Cohesive unified surface relief sampler (~310 lines): owns Delaunay triangle barycentric gathering, single- and
+// dual-stage planetary cascade sampling, and local surface-flow overlay composition.
 #pragma once
 
 #include "surface-relief/constant/SurfaceVoxelHeight.hpp"
@@ -36,6 +38,110 @@ inline constexpr std::uint32_t invalidDelaunayTriangleHint = std::numeric_limits
                                                         : defaultMatteSurfaceAlbedoRgb;
 }
 
+struct LocatedPlanetaryDelaunayTriangle {
+    core::Vector3Double direction{};
+    std::uint32_t nearestCellIndex = 0U;
+    std::uint32_t triangleIndex = 0U;
+    std::array<double, 3U> barycentricWeights{};
+    std::array<double, 3U> vertexElevations{};
+    std::array<double, 3U> vertexDamages{};
+    std::array<double, 3U> vertexHorizons{};
+    std::array<double, 3U> vertexSlopes{};
+    std::array<CellStratigraphySummary, 3U> vertexStratigraphy{};
+    float surfaceTemperatureKelvin = 0.0f;
+    glm::vec3 fallbackAlbedo = defaultMatteSurfaceAlbedoRgb;
+};
+
+[[nodiscard]] inline LocatedPlanetaryDelaunayTriangle locatePlanetaryDelaunayTriangleWithHint(
+    const PlanetarySurfaceRelief& relief, glm::dvec3 surfaceDirection, std::uint32_t& hintTriangleIndex) noexcept {
+    LocatedPlanetaryDelaunayTriangle located{};
+    located.direction = {surfaceDirection.x, surfaceDirection.y, surfaceDirection.z};
+    const auto location =
+        world::voronoiSphere::locateDelaunayBarycentricWithHint(*relief.grid, located.direction, hintTriangleIndex);
+    located.nearestCellIndex = location.nearestCellIndex;
+    located.triangleIndex = location.triangleIndex;
+    located.barycentricWeights = location.barycentricWeights;
+    const auto firstVertexIndex = location.vertexCellIndices[0];
+    const auto secondVertexIndex = location.vertexCellIndices[1];
+    const auto thirdVertexIndex = location.vertexCellIndices[2];
+    const double firstWeight = location.barycentricWeights[0];
+    const double secondWeight = location.barycentricWeights[1];
+    const double thirdWeight = location.barycentricWeights[2];
+
+    located.vertexElevations = {
+        relief.cellElevationsMeters[firstVertexIndex],
+        relief.cellElevationsMeters[secondVertexIndex],
+        relief.cellElevationsMeters[thirdVertexIndex],
+    };
+    if (relief.hasPlasticDamage) {
+        located.vertexDamages = {
+            static_cast<double>(relief.cellPlasticDamages[firstVertexIndex]),
+            static_cast<double>(relief.cellPlasticDamages[secondVertexIndex]),
+            static_cast<double>(relief.cellPlasticDamages[thirdVertexIndex]),
+        };
+    }
+    located.vertexHorizons = relief.hasStratigraphy
+                                 ? std::array<double, 3U>{relief.cellHorizonElevationsMeters[firstVertexIndex],
+                                                          relief.cellHorizonElevationsMeters[secondVertexIndex],
+                                                          relief.cellHorizonElevationsMeters[thirdVertexIndex]}
+                                 : located.vertexElevations;
+    if (relief.cellSlopeMagnitudes.size() == relief.cellElevationsMeters.size()) {
+        located.vertexSlopes = {
+            static_cast<double>(relief.cellSlopeMagnitudes[firstVertexIndex]),
+            static_cast<double>(relief.cellSlopeMagnitudes[secondVertexIndex]),
+            static_cast<double>(relief.cellSlopeMagnitudes[thirdVertexIndex]),
+        };
+    }
+    if (relief.hasStratigraphy) {
+        located.vertexStratigraphy = {
+            relief.cellStratigraphy[firstVertexIndex],
+            relief.cellStratigraphy[secondVertexIndex],
+            relief.cellStratigraphy[thirdVertexIndex],
+        };
+    }
+    if (!relief.cellSurfaceTemperaturesKelvin.empty()) {
+        located.surfaceTemperatureKelvin = static_cast<float>(
+            firstWeight * static_cast<double>(relief.cellSurfaceTemperaturesKelvin[firstVertexIndex]) +
+            secondWeight * static_cast<double>(relief.cellSurfaceTemperaturesKelvin[secondVertexIndex]) +
+            thirdWeight * static_cast<double>(relief.cellSurfaceTemperaturesKelvin[thirdVertexIndex]));
+    }
+    if (!relief.cellMatteAlbedoRgb.empty()) {
+        located.fallbackAlbedo = static_cast<float>(firstWeight) * relief.cellMatteAlbedoRgb[firstVertexIndex] +
+                                 static_cast<float>(secondWeight) * relief.cellMatteAlbedoRgb[secondVertexIndex] +
+                                 static_cast<float>(thirdWeight) * relief.cellMatteAlbedoRgb[thirdVertexIndex];
+    }
+    return located;
+}
+
+[[nodiscard]] inline SurfaceMaterialSample buildPlanetaryMaterialSample(const PlanetarySurfaceRelief& relief,
+                                                                        const UnifiedCrustalPointEvaluation& evaluated,
+                                                                        std::uint32_t nearestCellIndex,
+                                                                        std::uint32_t triangleIndex) noexcept {
+    SurfaceMaterialSample sample{};
+    sample.nearestColumnIndex = nearestCellIndex;
+    sample.triangleIndex = triangleIndex;
+    sample.column = makeSurfaceVoxelColumn(evaluated.elevationMeters);
+    sample.surfaceTemperatureKelvin = evaluated.effectiveTemperatureKelvin;
+    sample.matteAlbedoRgb = evaluated.matteAlbedoRgb;
+    sample.stratigraphy = evaluated.stratigraphy;
+    if (relief.hasSurfaceGaps) {
+        const auto& nearestColumn = relief.cellColumns[nearestCellIndex];
+        if (hasSurfaceGap(nearestColumn) && nearestColumn.ceilingLayer < sample.column.topLayer) {
+            sample.column.floorLayer = nearestColumn.floorLayer;
+            sample.column.ceilingLayer = nearestColumn.ceilingLayer;
+        }
+    }
+    return sample;
+}
+
+struct DualStageSurfaceMaterialSample {
+    SurfaceMaterialSample primary{};
+    SurfaceMaterialSample secondary{};
+    double primaryElevationMeters = 0.0;
+    double secondaryElevationMeters = 0.0;
+    bool hasDistinctSecondary = false;
+};
+
 // Samples unified authoritative surface elevation, radiating skin temperature, two-stage regional continuum cascade
 // (65.5 km @ 256 m Stage A -> 4.1 km @ 16 m Stage B), physical impact craters, and 4-layer optical stratigraphy.
 [[nodiscard]] inline SurfaceMaterialSample samplePlanetarySurfaceWithHint(
@@ -49,14 +155,11 @@ inline constexpr std::uint32_t invalidDelaunayTriangleHint = std::numeric_limits
         }
         return sample;
     }
-    const core::Vector3Double direction{surfaceDirection.x, surfaceDirection.y, surfaceDirection.z};
-    const auto location =
-        world::voronoiSphere::locateDelaunayBarycentricWithHint(*relief.grid, direction, hintTriangleIndex);
-    sample.nearestColumnIndex = location.nearestCellIndex;
-    sample.triangleIndex = location.triangleIndex;
-
+    const auto located = locatePlanetaryDelaunayTriangleWithHint(relief, surfaceDirection, hintTriangleIndex);
     if (!relief.interpolateDelaunay) {
-        const std::size_t cellIndex = location.nearestCellIndex;
+        const std::size_t cellIndex = located.nearestCellIndex;
+        sample.nearestColumnIndex = located.nearestCellIndex;
+        sample.triangleIndex = located.triangleIndex;
         sample.column = relief.cellColumns[cellIndex];
         sample.surfaceTemperatureKelvin = readPlanetaryCellTemperatureKelvin(relief, cellIndex);
         sample.matteAlbedoRgb = readPlanetaryCellMatteAlbedoRgb(relief, cellIndex);
@@ -65,76 +168,51 @@ inline constexpr std::uint32_t invalidDelaunayTriangleHint = std::numeric_limits
         }
         return sample;
     }
-
-    const auto firstVertexIndex = location.vertexCellIndices[0];
-    const auto secondVertexIndex = location.vertexCellIndices[1];
-    const auto thirdVertexIndex = location.vertexCellIndices[2];
-    const double firstWeight = location.barycentricWeights[0];
-    const double secondWeight = location.barycentricWeights[1];
-    const double thirdWeight = location.barycentricWeights[2];
-
-    const std::array<double, 3U> vertexElevations{
-        relief.cellElevationsMeters[firstVertexIndex],
-        relief.cellElevationsMeters[secondVertexIndex],
-        relief.cellElevationsMeters[thirdVertexIndex],
-    };
-    const std::array<double, 3U> vertexDamages =
-        relief.hasPlasticDamage
-            ? std::array<double, 3U>{static_cast<double>(relief.cellPlasticDamages[firstVertexIndex]),
-                                     static_cast<double>(relief.cellPlasticDamages[secondVertexIndex]),
-                                     static_cast<double>(relief.cellPlasticDamages[thirdVertexIndex])}
-            : std::array<double, 3U>{0.0, 0.0, 0.0};
-    const std::array<double, 3U> vertexHorizons =
-        relief.hasStratigraphy ? std::array<double, 3U>{relief.cellHorizonElevationsMeters[firstVertexIndex],
-                                                        relief.cellHorizonElevationsMeters[secondVertexIndex],
-                                                        relief.cellHorizonElevationsMeters[thirdVertexIndex]}
-                               : vertexElevations;
-    const bool hasSlopes = relief.cellSlopeMagnitudes.size() == relief.cellElevationsMeters.size();
-    const std::array<double, 3U> vertexSlopes =
-        hasSlopes ? std::array<double, 3U>{static_cast<double>(relief.cellSlopeMagnitudes[firstVertexIndex]),
-                                           static_cast<double>(relief.cellSlopeMagnitudes[secondVertexIndex]),
-                                           static_cast<double>(relief.cellSlopeMagnitudes[thirdVertexIndex])}
-                  : std::array<double, 3U>{0.0, 0.0, 0.0};
-    const std::array<CellStratigraphySummary, 3U> vertexStratigraphy =
-        relief.hasStratigraphy ? std::array<CellStratigraphySummary, 3U>{relief.cellStratigraphy[firstVertexIndex],
-                                                                         relief.cellStratigraphy[secondVertexIndex],
-                                                                         relief.cellStratigraphy[thirdVertexIndex]}
-                               : std::array<CellStratigraphySummary, 3U>{};
-
-    float surfaceTemperatureKelvin = 0.0f;
-    if (!relief.cellSurfaceTemperaturesKelvin.empty()) {
-        surfaceTemperatureKelvin = static_cast<float>(
-            firstWeight * static_cast<double>(relief.cellSurfaceTemperaturesKelvin[firstVertexIndex]) +
-            secondWeight * static_cast<double>(relief.cellSurfaceTemperaturesKelvin[secondVertexIndex]) +
-            thirdWeight * static_cast<double>(relief.cellSurfaceTemperaturesKelvin[thirdVertexIndex]));
-    }
-    const glm::vec3 fallbackAlbedo =
-        !relief.cellMatteAlbedoRgb.empty()
-            ? (static_cast<float>(firstWeight) * relief.cellMatteAlbedoRgb[firstVertexIndex] +
-               static_cast<float>(secondWeight) * relief.cellMatteAlbedoRgb[secondVertexIndex] +
-               static_cast<float>(thirdWeight) * relief.cellMatteAlbedoRgb[thirdVertexIndex])
-            : defaultMatteSurfaceAlbedoRgb;
-
     const auto evaluated = evaluatePlanetarySurfacePointWithCascade(
-        relief, direction, location.nearestCellIndex, vertexElevations, vertexDamages, vertexHorizons, vertexSlopes,
-        vertexStratigraphy, location.barycentricWeights, surfaceTemperatureKelvin, fallbackAlbedo, cascadeOptions);
-
+        relief, located.direction, located.nearestCellIndex, located.vertexElevations, located.vertexDamages,
+        located.vertexHorizons, located.vertexSlopes, located.vertexStratigraphy, located.barycentricWeights,
+        located.surfaceTemperatureKelvin, located.fallbackAlbedo, cascadeOptions);
     if (continuousElevationOut != nullptr) {
         *continuousElevationOut = evaluated.elevationMeters;
     }
-    sample.column = makeSurfaceVoxelColumn(evaluated.elevationMeters);
-    sample.surfaceTemperatureKelvin = evaluated.effectiveTemperatureKelvin;
-    sample.matteAlbedoRgb = evaluated.matteAlbedoRgb;
-    sample.stratigraphy = evaluated.stratigraphy;
+    return buildPlanetaryMaterialSample(relief, evaluated, located.nearestCellIndex, located.triangleIndex);
+}
 
-    if (relief.hasSurfaceGaps) {
-        const auto& nearestColumn = relief.cellColumns[location.nearestCellIndex];
-        if (hasSurfaceGap(nearestColumn) && nearestColumn.ceilingLayer < sample.column.topLayer) {
-            sample.column.floorLayer = nearestColumn.floorLayer;
-            sample.column.ceilingLayer = nearestColumn.ceilingLayer;
-        }
+[[nodiscard]] inline DualStageSurfaceMaterialSample samplePlanetarySurfaceDualStageWithHint(
+    const PlanetarySurfaceRelief& relief, glm::dvec3 surfaceDirection, std::uint32_t& hintTriangleIndex,
+    PlanetaryCascadeEvaluationMode evaluationMode, bool cacheOnlyNonBlocking,
+    PlanetaryCascadeTileFootprint* footprint = nullptr) {
+    DualStageSurfaceMaterialSample output{};
+    if (!hasValidPlanetarySurfaceRelief(relief)) {
+        return output;
     }
-    return sample;
+    const auto located = locatePlanetaryDelaunayTriangleWithHint(relief, surfaceDirection, hintTriangleIndex);
+    if (!relief.interpolateDelaunay) {
+        const std::size_t cellIndex = located.nearestCellIndex;
+        output.primary.nearestColumnIndex = located.nearestCellIndex;
+        output.primary.triangleIndex = located.triangleIndex;
+        output.primary.column = relief.cellColumns[cellIndex];
+        output.primary.surfaceTemperatureKelvin = readPlanetaryCellTemperatureKelvin(relief, cellIndex);
+        output.primary.matteAlbedoRgb = readPlanetaryCellMatteAlbedoRgb(relief, cellIndex);
+        output.primaryElevationMeters = relief.cellElevationsMeters[cellIndex];
+        output.secondary = output.primary;
+        output.secondaryElevationMeters = output.primaryElevationMeters;
+        return output;
+    }
+    const auto evaluated = evaluatePlanetarySurfaceDualStagePoint(
+        relief, located.direction, located.nearestCellIndex, located.vertexElevations, located.vertexDamages,
+        located.vertexHorizons, located.vertexSlopes, located.vertexStratigraphy, located.barycentricWeights,
+        located.surfaceTemperatureKelvin, located.fallbackAlbedo, evaluationMode, cacheOnlyNonBlocking, footprint);
+    output.primaryElevationMeters = evaluated.primary.elevationMeters;
+    output.secondaryElevationMeters = evaluated.secondary.elevationMeters;
+    output.primary =
+        buildPlanetaryMaterialSample(relief, evaluated.primary, located.nearestCellIndex, located.triangleIndex);
+    output.secondary =
+        evaluated.hasDistinctSecondary
+            ? buildPlanetaryMaterialSample(relief, evaluated.secondary, located.nearestCellIndex, located.triangleIndex)
+            : output.primary;
+    output.hasDistinctSecondary = evaluated.hasDistinctSecondary;
+    return output;
 }
 
 [[nodiscard]] inline SurfaceVoxelColumn readPlanetarySurfaceVoxelColumn(const PlanetarySurfaceRelief& relief,
@@ -188,6 +266,49 @@ inline constexpr std::uint32_t invalidDelaunayTriangleHint = std::numeric_limits
         *continuousElevationOut = elevationMeters;
     }
     return sample;
+}
+
+[[nodiscard]] inline DualStageSurfaceMaterialSample sampleSurfaceReliefDualStageWithHint(
+    const SurfaceRelief& relief, glm::dvec3 surfaceDirection, std::uint32_t& hintTriangleIndex,
+    PlanetaryCascadeEvaluationMode evaluationMode, bool cacheOnlyNonBlocking,
+    PlanetaryCascadeTileFootprint* footprint = nullptr) {
+    DualStageSurfaceMaterialSample result{};
+    if (relief.planetaryCells && hasValidPlanetarySurfaceRelief(*relief.planetaryCells)) {
+        result = samplePlanetarySurfaceDualStageWithHint(*relief.planetaryCells, surfaceDirection, hintTriangleIndex,
+                                                         evaluationMode, cacheOnlyNonBlocking, footprint);
+    } else {
+        result.primary.column = relief.reference;
+        result.primary.matteAlbedoRgb = defaultMatteSurfaceAlbedoRgb;
+        result.primaryElevationMeters = surfaceVoxelColumnElevationMeters(relief.reference);
+        result.secondary = result.primary;
+        result.secondaryElevationMeters = result.primaryElevationMeters;
+    }
+    if (relief.localFlow && hasValidLocalSurfaceFlowSnapshot(*relief.localFlow)) {
+        const auto applyFlow = [&](SurfaceMaterialSample& stageSample, double& stageElevationMeters) noexcept {
+            stageSample.surfaceTemperatureKelvin =
+                evaluateAmbientQuiescentSkinTemperatureKelvin(*relief.localFlow, stageSample.surfaceTemperatureKelvin);
+            double blendedElevation = stageElevationMeters;
+            float blendedTemperature = stageSample.surfaceTemperatureKelvin;
+            glm::vec3 blendedAlbedo = stageSample.matteAlbedoRgb;
+            if (sampleLocalSurfaceFlowOverlay(*relief.localFlow, surfaceDirection, stageElevationMeters,
+                                              stageSample.surfaceTemperatureKelvin, stageSample.matteAlbedoRgb,
+                                              blendedElevation, blendedTemperature, blendedAlbedo)) {
+                stageElevationMeters = blendedElevation;
+                stageSample.column = makeSurfaceVoxelColumn(blendedElevation);
+                stageSample.surfaceTemperatureKelvin = blendedTemperature;
+                stageSample.matteAlbedoRgb = blendedAlbedo;
+                stageSample.stratigraphy.valid = false;
+            }
+        };
+        applyFlow(result.primary, result.primaryElevationMeters);
+        if (result.hasDistinctSecondary) {
+            applyFlow(result.secondary, result.secondaryElevationMeters);
+        } else {
+            result.secondary = result.primary;
+            result.secondaryElevationMeters = result.primaryElevationMeters;
+        }
+    }
+    return result;
 }
 
 [[nodiscard]] inline SurfaceVoxelColumn sampleSurfaceVoxelColumn(const SurfaceRelief& relief,
