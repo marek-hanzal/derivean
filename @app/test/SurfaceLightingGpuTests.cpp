@@ -349,6 +349,82 @@ constexpr double testPlanetRadiusMeters = 6'371'000.0;
     return phaseAndProximityMonotonic;
 }
 
+[[nodiscard]] bool verifyClipmapRingSeamContinuityContract(render::device::GraphicsDevice& graphicsDevice,
+                                                           render::world::PlanetSurfaceRenderer& renderer,
+                                                           const render::world::SpaceSkyTextures& skyTextures) {
+    using namespace engine::surfaceExplorer;
+    using namespace render::world;
+    // Altitude 1.75 km looking diagonally at the 90-degree Ring 1<->2 corner (4,032 m, +/-4,032 m) with localFlow
+    // inactive: cold flat rock (389 K) everywhere under Ring 1 and inner Ring 2, plus a huge 2,400 K lava zone
+    // ~100 km away (outside Ring 1 reach, inside Ring 2/3 reach).
+    const auto explorer = makeTestSurfaceExplorer(true, 1750.0, 0.25 * std::numbers::pi, -0.298, {0.0, 0.0});
+    auto planetary = std::make_shared<PlanetarySurfaceRelief>();
+    planetary->grid =
+        derivean::world::voronoiSphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(5U, testPlanetRadiusMeters);
+    planetary->referenceRadiusMeters = testPlanetRadiusMeters;
+    const std::size_t cellCount = planetary->grid->totalCellCount;
+    planetary->cellColumns.assign(cellCount, SurfaceVoxelColumn{});
+    planetary->cellElevationsMeters.assign(cellCount, 0.0);
+    planetary->cellSurfaceTemperaturesKelvin.assign(cellCount, 389.0f);
+    planetary->cellMatteAlbedoRgb.assign(cellCount, {0.22f, 0.22f, 0.22f});
+    for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const auto direction = planetary->grid->cellDirections[cellIndex];
+        if (direction.coordinateY > 0.2) {
+            const double scale = testPlanetRadiusMeters / direction.coordinateY;
+            const double eastMeters = direction.coordinateX * scale;
+            const double southMeters = direction.coordinateZ * scale;
+            if (eastMeters <= -140'000.0 || southMeters >= 140'000.0) {
+                planetary->cellSurfaceTemperaturesKelvin[cellIndex] = 2400.0f;
+            }
+        }
+    }
+    planetary->isUniformElevation = true;
+    planetary->isUniformTemperature = false;
+    planetary->interpolateDelaunay = false;
+
+    SurfaceRelief relief{};
+    relief.reference.topLayer = 0;
+    relief.planetaryCells = planetary;
+    relief.sourceRunIdentity = 7U;
+    relief.sourceMatterRevision = 701U;
+    relief.baseRevision = 701U;
+    relief.revision = 701U;
+
+    const auto neutralSky = makeDirectionalSunSkyLayout(explorer.up);
+    const auto surface = renderSyntheticSurfaceScene(graphicsDevice, renderer, skyTextures, explorer, relief,
+                                                     testPlanetRadiusMeters, neutralSky, false);
+    if (!surface) {
+        return false;
+    }
+
+    const auto decodeSrgbChannelToLinear = [](double srgbByte) noexcept {
+        const double normalized = std::clamp(srgbByte / 255.0, 0.0, 1.0);
+        return normalized <= 0.04045 ? (normalized / 12.92) : std::pow((normalized + 0.055) / 1.055, 2.4);
+    };
+    // Center strip rows 108..117 stay strictly inside Ring 1 (~3.4..3.8 km); rows 86..95 sit across the
+    // 90-degree Ring 1<->2 corner (~4.3..5.0 km) inside Ring 2.
+    const auto innerPatch = measureSurfacePatchColor(*surface, 148, 108, 24, 10);
+    const auto outerPatch = measureSurfacePatchColor(*surface, 148, 86, 24, 10);
+    const double innerLinearRed = decodeSrgbChannelToLinear(innerPatch.meanRed);
+    const double innerLinearBlue = decodeSrgbChannelToLinear(innerPatch.meanBlue);
+    const double outerLinearRed = decodeSrgbChannelToLinear(outerPatch.meanRed);
+    const double outerLinearBlue = decodeSrgbChannelToLinear(outerPatch.meanBlue);
+    const double innerLinearLuminance = decodeSrgbChannelToLinear(innerPatch.meanLuminance);
+    const double outerLinearLuminance = decodeSrgbChannelToLinear(outerPatch.meanLuminance);
+
+    const double outerOrangeBleedLinear = std::max(0.0, outerLinearRed - outerLinearBlue);
+    const double innerOrangeBleedLinear = std::max(0.0, innerLinearRed - innerLinearBlue);
+    const double seamDeltaLinear =
+        std::max(std::abs(innerLinearRed - outerLinearRed), std::abs(innerLinearLuminance - outerLinearLuminance));
+    const bool zeroDistantOrangeBleed = outerOrangeBleedLinear < 0.02 && innerOrangeBleedLinear < 0.02;
+    const bool continuousAcrossCorner = seamDeltaLinear < 0.03;
+    std::printf("[surface-lighting] ring-seam-continuity innerRgb=(%.1f,%.1f,%.1f) outerRgb=(%.1f,%.1f,%.1f) "
+                "outerOrangeBleedLinear=%.5f seamDeltaLinear=%.5f\n",
+                innerPatch.meanRed, innerPatch.meanGreen, innerPatch.meanBlue, outerPatch.meanRed, outerPatch.meanGreen,
+                outerPatch.meanBlue, outerOrangeBleedLinear, seamDeltaLinear);
+    return zeroDistantOrangeBleed && continuousAcrossCorner;
+}
+
 [[nodiscard]] bool verifyPartialMeltOceanHorizonContinuity() {
     using namespace engine::surfaceExplorer;
     using namespace render::world;
@@ -501,6 +577,7 @@ bool verifySurfaceLighting(render::device::GraphicsDevice&) {
             passed &= verifyLavaGlobalIlluminationContract(headless, renderer, skyTextures);
             passed &= verifySunBounceGlobalIlluminationContract(headless, renderer, skyTextures);
             passed &= verifyDirectMoonlightContract(headless, renderer, skyTextures);
+            passed &= verifyClipmapRingSeamContinuityContract(headless, renderer, skyTextures);
             passed &= verifyPartialMeltOceanHorizonContinuity();
         }
         skyTextures.release();

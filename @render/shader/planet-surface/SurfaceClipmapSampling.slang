@@ -87,3 +87,18 @@ float computeClipmapOuterFadeWeight(SurfaceClipmapUniforms clipmap, float2 chart
     const float fadeMarginMeters = max(0.12 * (outerBounds.z - outerBounds.x), 1.0);
     return smoothstep(0.0, fadeMarginMeters, edgeClearance);
 }
+
+// Computes a smooth 0..1 cross-fade weight across the outer 18 percent of rings 0, 1, and 2 so adjacent clipmap
+// rings transition seamlessly without square boundaries. Ring 3 fades via computeClipmapOuterFadeWeight instead.
+float computeClipmapRingCrossFadeWeight(SurfaceClipmapUniforms clipmap, float2 chartMeters, int ringIndex) {
+    if (ringIndex < 0 || ringIndex >= 3) {
+        return 0.0;
+    }
+    const float4 ringBounds =
+        ringIndex == 0 ? clipmap.ringValidBoundsMeters[0]
+                       : (ringIndex == 1 ? clipmap.ringValidBoundsMeters[1] : clipmap.ringValidBoundsMeters[2]);
+    const float2 clearance = min(chartMeters - ringBounds.xy, ringBounds.zw - chartMeters);
+    const float edgeClearance = min(clearance.x, clearance.y);
+    const float fadeMarginMeters = max(0.18 * (ringBounds.z - ringBounds.x), 1.0);
+    return 1.0 - smoothstep(0.0, fadeMarginMeters, edgeClearance);
+}

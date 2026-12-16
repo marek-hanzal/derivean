@@ -36,16 +36,21 @@ float evaluateSurfaceHorizonShadow(SurfaceClipmapUniforms clipmap, float2 chartM
         lightAngularRadiusRadians > 1.0e-4 ? lightAngularRadiusRadians : 0.00465;
     const float fullOcclusionCutoffTangent = tan(min(lightElevationRadians + effectiveAngularRadiusRadians, 1.55));
 
+    // Shared cube-root-of-16 ladder (6, 15.1, 38.1, 96, 242, 610, 1536, 3871, 9753, 24576, 61928, 156048 m)
+    // lets the outer 18 percent margin of ring k blend into ring k + 1 at step 3 with zero extra texture fetches.
+    const float ringCrossFadeWeight = computeClipmapRingCrossFadeWeight(clipmap, chartMeters, baseRingIndex);
+    const bool blendWithCoarserRing = ringCrossFadeWeight > 1.0e-4;
     float stepDistanceMeters =
-        baseRingIndex == 0 ? 8.0 : (baseRingIndex == 1 ? 96.0 : (baseRingIndex == 2 ? 1536.0 : 24576.0));
+        baseRingIndex == 0 ? 6.0 : (baseRingIndex == 1 ? 96.0 : (baseRingIndex == 2 ? 1536.0 : 24576.0));
     float maximumHorizonTangent = -1.0e5;
+    float coarseMaximumHorizonTangent = -1.0e5;
 
-    for (int stepIndex = 0; stepIndex < 14; ++stepIndex) {
+    for (int stepIndex = 0; stepIndex < 12; ++stepIndex) {
         if (stepDistanceMeters > 280000.0) {
             break;
         }
         const int stepMinimumRing =
-            stepDistanceMeters < 180.0 ? 0 : (stepDistanceMeters < 3000.0 ? 1 : (stepDistanceMeters < 48000.0 ? 2 : 3));
+            stepDistanceMeters < 90.0 ? 0 : (stepDistanceMeters < 1500.0 ? 1 : (stepDistanceMeters < 24000.0 ? 2 : 3));
         const float2 sampleChartMeters = chartMeters + lightChartStepPerMeter * stepDistanceMeters;
 
         bool sampleValid = false;
@@ -60,50 +65,41 @@ float evaluateSurfaceHorizonShadow(SurfaceClipmapUniforms clipmap, float2 chartM
                 (sampleValue.r - surfaceElevationMeters - sphericalDropMeters - selfShadowBiasMeters) /
                 stepDistanceMeters;
             maximumHorizonTangent = max(maximumHorizonTangent, horizonTangent);
-            if (maximumHorizonTangent >= fullOcclusionCutoffTangent) {
+            if (blendWithCoarserRing && stepIndex >= 3) {
+                coarseMaximumHorizonTangent = max(coarseMaximumHorizonTangent, horizonTangent);
+            }
+            if (maximumHorizonTangent >= fullOcclusionCutoffTangent &&
+                (!blendWithCoarserRing || coarseMaximumHorizonTangent >= fullOcclusionCutoffTangent)) {
                 return 1.0 - outerFadeWeight;
             }
         }
-        stepDistanceMeters *= 2.25;
+        stepDistanceMeters *= 2.5198421;
     }
 
-    if (maximumHorizonTangent <= -1.0e4) {
-        return 1.0;
+    const float fineLightVisibility = maximumHorizonTangent <= -1.0e4
+        ? 1.0
+        : smoothstep(atan(maximumHorizonTangent) - effectiveAngularRadiusRadians,
+                     atan(maximumHorizonTangent) + effectiveAngularRadiusRadians, lightElevationRadians);
+    float lightVisibility = fineLightVisibility;
+    if (blendWithCoarserRing) {
+        const float coarseLightVisibility = coarseMaximumHorizonTangent <= -1.0e4
+            ? 1.0
+            : smoothstep(atan(coarseMaximumHorizonTangent) - effectiveAngularRadiusRadians,
+                         atan(coarseMaximumHorizonTangent) + effectiveAngularRadiusRadians, lightElevationRadians);
+        lightVisibility = lerp(fineLightVisibility, coarseLightVisibility, ringCrossFadeWeight);
     }
-    const float maximumHorizonRadians = atan(maximumHorizonTangent);
-    const float lightVisibility = smoothstep(
-        maximumHorizonRadians - effectiveAngularRadiusRadians,
-        maximumHorizonRadians + effectiveAngularRadiusRadians,
-        lightElevationRadians
-    );
     return lerp(1.0, lightVisibility, outerFadeWeight);
 }
 
-// Reads pre-integrated world-space horizon terrain ambient occlusion and first-order directional unified
-// 1-bounce diffuse global illumination (sunlit rock + moonlit rock + incandescent lava) from the toroidal clipmap.
-void samplePreintegratedTerrainOcclusionAndBounce(SurfaceClipmapUniforms clipmap, float2 chartMeters,
-                                                  float3 radialUp, float3 surfaceNormal, float outerFadeWeight,
-                                                  int baseRingIndex, out float terrainSkyVisibilityOut,
-                                                  out float3 unifiedBounceIrradianceOut) {
-    terrainSkyVisibilityOut = 1.0;
-    unifiedBounceIrradianceOut = float3(0.0, 0.0, 0.0);
-    if (outerFadeWeight <= 0.0 || baseRingIndex >= 4) {
-        return;
-    }
-
-    float selectedLayer = -1.0;
-    float4 selectedMetrics = float4(0.0);
-    if (!selectSurfaceClipmapRing(clipmap, chartMeters, baseRingIndex, selectedLayer, selectedMetrics)) {
-        return;
-    }
-
+void evaluateClipmapRingOcclusionAndBounce(float2 chartMeters, float selectedLayer, float4 selectedMetrics,
+                                           float3 radialUp, float3 surfaceNormal, float normalUpAlignment,
+                                           out float skyVisibilityOut, out float3 bounceIrradianceOut) {
     const float3 sampleCoordinates = float3(chartMeters * selectedMetrics.x, selectedLayer);
     const float4 indirectIrradiance = surfaceIndirectIrradianceClipmap.SampleLevel(sampleCoordinates, 0.0);
     const float4 lightingDirection = surfaceLightingDirectionClipmap.SampleLevel(sampleCoordinates, 0.0);
 
-    const float normalUpAlignment = saturate(dot(surfaceNormal, radialUp));
-    const float rawSkyVisibility = lerp(lightingDirection.a, indirectIrradiance.a, normalUpAlignment);
-    terrainSkyVisibilityOut = lerp(1.0, saturate(rawSkyVisibility), outerFadeWeight);
+    skyVisibilityOut = saturate(lerp(lightingDirection.a, indirectIrradiance.a, normalUpAlignment));
+    bounceIrradianceOut = float3(0.0, 0.0, 0.0);
 
     const float3 incomingBounceIrradiance = max(indirectIrradiance.rgb, float3(0.0));
     if (incomingBounceIrradiance.r + incomingBounceIrradiance.g + incomingBounceIrradiance.b > 1.0e-5) {
@@ -120,8 +116,52 @@ void samplePreintegratedTerrainOcclusionAndBounce(SurfaceClipmapUniforms clipmap
         const float isotropicFactor =
             (1.0 - directionality) * lerp(0.48, 0.38 * isotropicElevationFactor, normalUpAlignment);
         const float shorelineRimCatch =
-            0.08 * normalUpAlignment * smoothstep(-0.35, 0.20, meanBounceDirectionLocal.y);
+            0.04 * normalUpAlignment * smoothstep(-0.02, 0.22, meanBounceDirectionLocal.y);
         const float transferFactor = directionality * directionalCosine + isotropicFactor + shorelineRimCatch;
-        unifiedBounceIrradianceOut = incomingBounceIrradiance * (transferFactor * outerFadeWeight);
+        bounceIrradianceOut = incomingBounceIrradiance * transferFactor;
     }
+}
+
+// Reads pre-integrated world-space horizon terrain ambient occlusion and first-order directional unified
+// 1-bounce diffuse global illumination (sunlit rock + moonlit rock + incandescent lava) from the toroidal clipmap,
+// smoothly cross-fading over the outer 18 percent of rings 0..2 into the next coarser ring.
+void samplePreintegratedTerrainOcclusionAndBounce(SurfaceClipmapUniforms clipmap, float2 chartMeters,
+                                                  float3 radialUp, float3 surfaceNormal, float outerFadeWeight,
+                                                  int baseRingIndex, out float terrainSkyVisibilityOut,
+                                                  out float3 unifiedBounceIrradianceOut) {
+    terrainSkyVisibilityOut = 1.0;
+    unifiedBounceIrradianceOut = float3(0.0, 0.0, 0.0);
+    if (outerFadeWeight <= 0.0 || baseRingIndex >= 4) {
+        return;
+    }
+
+    float selectedLayer = -1.0;
+    float4 selectedMetrics = float4(0.0);
+    if (!selectSurfaceClipmapRing(clipmap, chartMeters, baseRingIndex, selectedLayer, selectedMetrics)) {
+        return;
+    }
+
+    const float normalUpAlignment = saturate(dot(surfaceNormal, radialUp));
+    float primarySkyVisibility = 1.0;
+    float3 primaryBounceIrradiance = float3(0.0, 0.0, 0.0);
+    evaluateClipmapRingOcclusionAndBounce(chartMeters, selectedLayer, selectedMetrics, radialUp, surfaceNormal,
+                                          normalUpAlignment, primarySkyVisibility, primaryBounceIrradiance);
+
+    const int primaryRingIndex = int(selectedLayer + 0.5);
+    const float ringCrossFadeWeight = computeClipmapRingCrossFadeWeight(clipmap, chartMeters, primaryRingIndex);
+    if (ringCrossFadeWeight > 1.0e-4) {
+        float coarseLayer = -1.0;
+        float4 coarseMetrics = float4(0.0);
+        if (selectSurfaceClipmapRing(clipmap, chartMeters, primaryRingIndex + 1, coarseLayer, coarseMetrics)) {
+            float coarseSkyVisibility = 1.0;
+            float3 coarseBounceIrradiance = float3(0.0, 0.0, 0.0);
+            evaluateClipmapRingOcclusionAndBounce(chartMeters, coarseLayer, coarseMetrics, radialUp, surfaceNormal,
+                                                  normalUpAlignment, coarseSkyVisibility, coarseBounceIrradiance);
+            primarySkyVisibility = lerp(primarySkyVisibility, coarseSkyVisibility, ringCrossFadeWeight);
+            primaryBounceIrradiance = lerp(primaryBounceIrradiance, coarseBounceIrradiance, ringCrossFadeWeight);
+        }
+    }
+
+    terrainSkyVisibilityOut = lerp(1.0, primarySkyVisibility, outerFadeWeight);
+    unifiedBounceIrradianceOut = primaryBounceIrradiance * outerFadeWeight;
 }
