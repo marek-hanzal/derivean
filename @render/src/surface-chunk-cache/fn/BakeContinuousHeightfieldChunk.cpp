@@ -81,7 +81,7 @@ void bakeContinuousHeightfieldChunk(CachedSurfaceChunkGeometry& output, glm::vec
             const auto sample =
                 usesLocalFlow
                     ? sampleSurfaceReliefDualStageWithHint(relief, direction, hintTriangleIndex, vertexEvaluationMode,
-                                                           highSpeedFlight, &tileFootprint)
+                                                           highSpeedFlight, &tileFootprint, false)
                     : samplePlanetarySurfaceDualStageWithHint(planetary, direction, hintTriangleIndex,
                                                               vertexEvaluationMode, highSpeedFlight, &tileFootprint);
             const std::size_t paddedIndex = paddedRow * heightfieldPaddedVerticesPerSide + paddedColumn;
@@ -122,12 +122,12 @@ void bakeContinuousHeightfieldChunk(CachedSurfaceChunkGeometry& output, glm::vec
                     refineCascadeEvaluationModeForVertex(evaluationMode, chartPoint, spacingMeters, radiusMeters);
                 const glm::dvec3 direction = computeSurfaceChartDirection(explorer, chartPoint, radiusMeters);
                 const auto sample =
-                    usesLocalFlow
-                        ? sampleSurfaceReliefDualStageWithHint(relief, direction, hintTriangleIndex,
-                                                               vertexEvaluationMode, highSpeedFlight, &tileFootprint)
-                        : samplePlanetarySurfaceDualStageWithHint(planetary, direction, hintTriangleIndex,
-                                                                  vertexEvaluationMode, highSpeedFlight,
-                                                                  &tileFootprint);
+                    usesLocalFlow ? sampleSurfaceReliefDualStageWithHint(relief, direction, hintTriangleIndex,
+                                                                         vertexEvaluationMode, highSpeedFlight,
+                                                                         &tileFootprint, false)
+                                  : samplePlanetarySurfaceDualStageWithHint(planetary, direction, hintTriangleIndex,
+                                                                            vertexEvaluationMode, highSpeedFlight,
+                                                                            &tileFootprint);
                 if (hasSurfaceGap(sample.primary.column)) {
                     const std::size_t cellIndex =
                         static_cast<std::size_t>(row) * cellsPerSurfaceChunkSide + static_cast<std::size_t>(column);
@@ -165,7 +165,7 @@ void appendHeightfieldSeamSkirt(std::vector<glm::vec4>& wallWords, glm::vec4 chu
         const auto sample = usesLocalFlow
                                 ? sampleSurfaceReliefDualStageWithHint(relief, direction, hintTriangleIndex,
                                                                        PlanetaryCascadeEvaluationMode::StageCOnly,
-                                                                       highSpeedFlight, tileFootprint)
+                                                                       highSpeedFlight, tileFootprint, false)
                                 : samplePlanetarySurfaceDualStageWithHint(planetary, direction, hintTriangleIndex,
                                                                           PlanetaryCascadeEvaluationMode::StageCOnly,
                                                                           highSpeedFlight, tileFootprint);

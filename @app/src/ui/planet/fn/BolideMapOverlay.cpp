@@ -1,6 +1,7 @@
 #include "ui/planet/fn/BolideMapOverlay.hpp"
 
 #include "surface-bolides/constant/SurfaceBolideConstants.hpp"
+#include "surface-bolides/fn/ClassifyBolideMeteorite.hpp"
 #include "ui/planet/fn/Elements.hpp"
 
 #include <RmlUi/Core/StringUtilities.h>
@@ -75,11 +76,12 @@ std::string formatBolideCountdownLabel(double leadTimeSeconds, bool includeTenth
 std::string formatInboundBolideHudSummary(const ActiveInboundBolideWarning& warning) {
     const auto& forecast = warning.forecast;
     const double angleDegrees = impactAngleDegrees(forecast);
-    const char* compositionTag = forecast.isMetallicIron ? "Fe" : "Si";
+    const BolideMeteoriteProfile meteoriteProfile =
+        describeBolideMeteoriteProfile(resolveEffectiveBolideMeteoriteClass(forecast));
     const char* grazingSuffix = isGrazingBolideAngle(forecast) ? " (Grazing)" : "";
     return std::format("Bolide {} · {} {} · {:.1f} km/s @ {:.0f}°{}",
                        formatBolideCountdownLabel(warning.remainingSeconds, true),
-                       formatDiameterMeters(forecast.projectileDiameterMeters), compositionTag,
+                       formatDiameterMeters(forecast.projectileDiameterMeters), meteoriteProfile.shortLabel,
                        forecast.impactSpeedMetersPerSecond * 1.0e-3, angleDegrees, grazingSuffix);
 }
 
@@ -97,11 +99,12 @@ void renderIncomingBolideMarkerLayer(Rml::ElementDocument& document, const Upcom
     const double leadTimeSeconds =
         std::max(0.0, bolideTimestampDifferenceSeconds(forecast->impactTimestamp, currentTimestamp));
     const double angleDegrees = impactAngleDegrees(*forecast);
-    const char* compositionTag = forecast->isMetallicIron ? "Fe" : "Si";
+    const BolideMeteoriteProfile meteoriteProfile =
+        describeBolideMeteoriteProfile(resolveEffectiveBolideMeteoriteClass(*forecast));
     const char* grazingSuffix = isGrazingBolideAngle(*forecast) ? " (Grazing)" : "";
     const std::string labelText = std::format(
         "Bolide · {} {} · {} · {:.0f} km/s @ {:.0f}°{}", formatDiameterMeters(forecast->projectileDiameterMeters),
-        compositionTag, formatBolideCountdownLabel(leadTimeSeconds, false),
+        meteoriteProfile.shortLabel, formatBolideCountdownLabel(leadTimeSeconds, false),
         forecast->impactSpeedMetersPerSecond * 1.0e-3, angleDegrees, grazingSuffix);
 
     const double pinHorizontalPixels = quantizeHalfStep(projectedMarker->screenHorizontalPixels);
@@ -137,7 +140,9 @@ void renderIncomingBolidePopover(Rml::ElementDocument& document, const UpcomingB
         std::max(0.0, bolideTimestampDifferenceSeconds(forecast->impactTimestamp, currentTimestamp));
     const double angleDegrees = impactAngleDegrees(*forecast);
     const bool grazing = isGrazingBolideAngle(*forecast);
-    const char* compositionName = forecast->isMetallicIron ? "Metallic Iron (Fe)" : "Chondritic Silicate";
+    const BolideMeteoriteProfile meteoriteProfile =
+        describeBolideMeteoriteProfile(resolveEffectiveBolideMeteoriteClass(*forecast));
+    const char* compositionName = meteoriteProfile.displayName;
     const char* craterGeometryTag = grazing ? " · Elliptical" : "";
     const std::string coordinatesText = formatCompactCoordinates(forecast->latitudeDegrees, forecast->longitudeDegrees);
     const std::string countdownText = formatBolideCountdownLabel(leadTimeSeconds, leadTimeSeconds < 60.0);

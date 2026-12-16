@@ -1,4 +1,4 @@
-// Cohesive live bolide crater & deposited 0.25 m voxel ledger evaluator (~297 lines): evaluates Stefan-Boltzmann
+// Cohesive live bolide crater & deposited 0.25 m voxel ledger evaluator (~306 lines): evaluates Stefan-Boltzmann
 // radiative cooling, O(1)-early-out chart overlap and vertical culling bounds, oblique crater excavation, and
 // permanently landed 0.25 m grid-aligned ejecta column overlays for SurfaceRelief, chunks, and Jolt collision.
 #pragma once
@@ -200,12 +200,15 @@ namespace derivean::engine::surfaceBolides {
 }
 
 // Applies permanent Day-Time bolide crater excavation, oblique elliptical geometry, radiatively cooling floor
-// temperature, and permanently landed 0.25 m grid-aligned ejecta columns onto any sampled surface point.
+// temperature, and optionally permanently landed 0.25 m grid-aligned ejecta columns onto any sampled surface point.
+// Continuous heightfield and geomorph corner samplers pass includeDepositedVoxels = false so discrete 0.25 m
+// boulders never corner-tilt mixed roofs or create single-vertex triangular spikes on coarser LOD heightfields.
 [[nodiscard]] inline bool applyLiveBolideCraterLedgerOverlay(const LiveBolideCraterLedger& ledger,
                                                              glm::dvec3 surfaceDirection, double& elevationMetersInOut,
                                                              float& surfaceTemperatureKelvinInOut,
-                                                             glm::vec3& matteAlbedoRgbInOut) noexcept {
-    if (ledger.craters.empty() && ledger.depositedVoxelPatches.empty()) {
+                                                             glm::vec3& matteAlbedoRgbInOut,
+                                                             bool includeDepositedVoxels = true) noexcept {
+    if (ledger.craters.empty() && (!includeDepositedVoxels || ledger.depositedVoxelPatches.empty())) {
         return false;
     }
     const core::Vector3Double queryDirection{surfaceDirection.x, surfaceDirection.y, surfaceDirection.z};
@@ -266,6 +269,10 @@ namespace derivean::engine::surfaceBolides {
                 static_cast<float>(-std::expm1(-std::min(profile.ejectaThicknessMeters / 0.85, 24.0)));
             matteAlbedoRgbInOut = glm::mix(matteAlbedoRgbInOut, craterEdit.ejectaMatteAlbedoRgb, 0.78f * ejectaOpacity);
         }
+    }
+
+    if (!includeDepositedVoxels) {
+        return modified;
     }
 
     for (const auto& patch : ledger.depositedVoxelPatches) {

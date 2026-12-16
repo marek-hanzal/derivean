@@ -37,11 +37,13 @@ inline constexpr double maximumLiveBolideIntegrationStepSeconds = 0.25;
 inline constexpr int maximumEjectaGranularReposeSteps = 4;
 inline constexpr double localBolideVoxelMinimumEdgeMeters = 0.25;
 
-// Far-approach 3D cluster visibility convergence: keeps the real 3D voxel cluster clearly visible from space
-// while converging smoothly to exact physical dimensions within 10 km of the observer.
-inline constexpr double localBolideFarVisibilityConvergenceDistanceMeters = 10'000.0;
-inline constexpr double localBolideFarVisibilityFullDistanceMeters = 60'000.0;
-inline constexpr double localBolideMinimumFarAngularDiameterRadians = 0.0048;
+// Strictly monotonic non-shrinking visual angular diameter envelope across space-to-ground approach:
+// grows continuously from 0.0020 rad at >= 600 km to 0.0180 rad at <= 400 m (9x ratio) with zero sub-pixel
+// vanish dip, converging seamlessly to exact physical diameter (visualScale = 1.0) on final touch.
+inline constexpr double localBolideApproachNearReferenceDistanceMeters = 400.0;
+inline constexpr double localBolideApproachFarReferenceDistanceMeters = 600'000.0;
+inline constexpr double localBolideApproachFarMinimumAngularDiameterRadians = 0.0020;
+inline constexpr double localBolideApproachAngularGrowthRatio = 9.0;
 
 // Stefan-Boltzmann radiative cooling and Maxwell (1977) / Housen & Holsapple (2011) ejecta scaling constants.
 inline constexpr double stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth = 5.670374419e-8;
@@ -53,11 +55,12 @@ inline constexpr double ejectaMaximumLaunchSpeedMetersPerSecond = 160.0;
 inline constexpr double craterFloorThermalCoolingBucketSeconds = 2.0;
 inline constexpr double craterFloorVisibleIncandescenceThresholdKelvin = 580.0;
 
-// Bounded capacities for persistent craters, deposited 0.25 m columns, and simultaneous ballistic ejecta voxels.
+// Bounded capacities for persistent craters, deposited 0.25 m columns, incoming wake voxels, and ballistic ejecta.
+inline constexpr std::size_t incomingBolideWakeVoxelCount = 28U;
 inline constexpr std::size_t maximumPersistentLiveBolideCraters = 256U;
 inline constexpr std::size_t maximumActiveBallisticEjectaVoxels = 512U;
 inline constexpr std::size_t maximumDepositedBolideVoxelColumns = 16'384U;
 inline constexpr std::size_t maximumDepositedBolideVoxelPatches = 32U;
-inline constexpr float maximumDepositedColumnHeightMeters = 8.0f;
+inline constexpr float maximumDepositedColumnHeightMeters = 1.5f;
 
 } // namespace derivean::engine::surfaceBolides

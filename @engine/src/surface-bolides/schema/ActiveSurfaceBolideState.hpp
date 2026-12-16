@@ -28,6 +28,7 @@ struct ActiveIncomingBolide {
     glm::quat voxelGridOrientation{1.0f, 0.0f, 0.0f, 0.0f};
     double groundElevationMeters = 0.0;
     double surfaceTemperatureKelvin = 950.0;
+    double atmosphericPressureScale = 0.0;
     glm::vec3 voxelMatteAlbedoRgb{0.15f, 0.14f, 0.13f};
     std::vector<BolideClusterVoxelOffset> clusterVoxels;
     bool usesAuthoritativeRelief = true;

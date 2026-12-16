@@ -280,7 +280,7 @@ struct DualStageSurfaceMaterialSample {
 [[nodiscard]] inline DualStageSurfaceMaterialSample sampleSurfaceReliefDualStageWithHint(
     const SurfaceRelief& relief, glm::dvec3 surfaceDirection, std::uint32_t& hintTriangleIndex,
     PlanetaryCascadeEvaluationMode evaluationMode, bool cacheOnlyNonBlocking,
-    PlanetaryCascadeTileFootprint* footprint = nullptr) {
+    PlanetaryCascadeTileFootprint* footprint = nullptr, bool includeDepositedBolideVoxels = true) {
     DualStageSurfaceMaterialSample result{};
     if (relief.planetaryCells && hasValidPlanetarySurfaceRelief(*relief.planetaryCells)) {
         result = samplePlanetarySurfaceDualStageWithHint(*relief.planetaryCells, surfaceDirection, hintTriangleIndex,
@@ -313,9 +313,10 @@ struct DualStageSurfaceMaterialSample {
                     stageSample.stratigraphy.valid = false;
                 }
             }
-            if (hasLiveBolideCraters && surfaceBolides::applyLiveBolideCraterLedgerOverlay(
-                                            *relief.liveBolideCraters, surfaceDirection, stageElevationMeters,
-                                            stageSample.surfaceTemperatureKelvin, stageSample.matteAlbedoRgb)) {
+            if (hasLiveBolideCraters &&
+                surfaceBolides::applyLiveBolideCraterLedgerOverlay(
+                    *relief.liveBolideCraters, surfaceDirection, stageElevationMeters,
+                    stageSample.surfaceTemperatureKelvin, stageSample.matteAlbedoRgb, includeDepositedBolideVoxels)) {
                 stageSample.column = makeSurfaceVoxelColumn(stageElevationMeters);
                 stageSample.stratigraphy.valid = false;
             }

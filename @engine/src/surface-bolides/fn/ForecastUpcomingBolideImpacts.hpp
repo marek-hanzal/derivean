@@ -59,8 +59,8 @@ struct LocalBolideArrivalEvent {
 // generateBolideImpactStream falling within the horizon), computing crater morphometry and safe lookout framing.
 [[nodiscard]] std::vector<UpcomingBolideForecast> forecastUpcomingBolideImpacts(const BolideForecastQuery& query);
 
-// Computes deterministic safe lookout position max(120 m, 2.8 * semiMajorRimRadius) perpendicular-uprange from the
-// impact site plus recommended yaw and pitch framing both the impact ground point and incoming sky trajectory.
+// Places the observer directly at ground zero (impactDirectionUnit) with recommended yaw and pitch aimed dead-on
+// uprange along the incoming approach ray so the bolide and its glowing wake start centered on the crosshair.
 void computeBolideSafeLookoutFraming(const core::Vector3Double& impactDirectionUnit, double impactAngleRadians,
                                      double impactAzimuthRadians, double rimRadiusMeters, double planetRadiusMeters,
                                      core::Vector3Double& safeLookoutDirectionUnitOut,

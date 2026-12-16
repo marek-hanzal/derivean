@@ -1,6 +1,7 @@
 #pragma once
 
 #include "crustal-impacts/schema/ImpactCraterRecord.hpp"
+#include "surface-bolides/schema/BolideMeteoriteClass.hpp"
 #include "surface-bolides/schema/ExactBolideTimestamp.hpp"
 #include "vector/schema/Vector3Double.hpp"
 
@@ -22,6 +23,7 @@ struct UpcomingBolideForecast {
     double projectileDensityKilogramsPerCubicMeter = 3300.0;
     std::uint8_t projectileSpeciesKey = 0U;
     bool isMetallicIron = false;
+    BolideMeteoriteClass meteoriteClass = BolideMeteoriteClass::OrdinaryChondrite;
     bool isMacroStreamEvent = false;
     double impactSpeedMetersPerSecond = 17'000.0;
     double impactAngleRadians = 0.7853981633974483;

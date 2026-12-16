@@ -1,4 +1,4 @@
-// Cohesive ballistic ejecta launch & pre-targeted 0.25 m grid repose scheduler (~290 lines): samples Housen &
+// Cohesive ballistic ejecta launch & pre-targeted 0.25 m grid repose scheduler (~461 lines): samples Housen &
 // Holsapple (2011) oblique ejecta velocities, resolves dry granular angle-of-repose talus targets in arrival order,
 // and computes exact closed-form gravity parabolas with 0.000000 m landing snap and zero flight-time terrain queries.
 #include "surface-bolides/fn/BuildDynamicBolideVoxels.hpp"
@@ -7,6 +7,7 @@
 #include "crustal-impacts/fn/EvaluateObliqueCraterGeometry.hpp"
 #include "crustal-impacts/fn/ImpactCraterScaling.hpp"
 #include "surface-bolides/constant/SurfaceBolideConstants.hpp"
+#include "surface-bolides/fn/ClassifyBolideMeteorite.hpp"
 #include "surface-bolides/fn/DepositedBolideVoxelGrid.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
@@ -23,11 +24,6 @@ namespace derivean::engine::surfaceBolides {
 namespace {
 
 using namespace simulation::crustalImpacts;
-
-[[nodiscard]] double quantizeEjectaVoxelEdgeMeters(double rawEdgeMeters) noexcept {
-    const double steps = std::max(1.0, std::ceil(rawEdgeMeters / localBolideVoxelMinimumEdgeMeters));
-    return steps * localBolideVoxelMinimumEdgeMeters;
-}
 
 [[nodiscard]] double computeEjectaRadiativeCoolingCoefficient(float voxelEdgeMeters, float radiativeEmissivity,
                                                               float densityKilogramsPerCubicMeter,
@@ -124,6 +120,8 @@ void spawnBallisticEjectaVoxels(std::uint64_t planetSeed, const UpcomingBolideFo
     const double maximumRangeMeters =
         std::min(maximumBallisticEjectaDepositionRangeMeters, std::max(140.0, 12.0 * rimRadiusMeters));
 
+    const BolideMeteoriteProfile meteoriteProfile =
+        describeBolideMeteoriteProfile(resolveEffectiveBolideMeteoriteClass(forecast));
     std::uint64_t hashState = advanceDeterministicImpactHash(planetSeed ^ forecast.eventIdentifier ^ 0xE7EC7A001ULL);
     std::vector<EjectaLaunchCandidate> candidates;
     candidates.reserve(desiredCount);
@@ -165,11 +163,16 @@ void spawnBallisticEjectaVoxels(std::uint64_t planetSeed, const UpcomingBolideFo
             std::clamp((2.0 * verticalSpeed) / safeGravity, minimumBallisticEjectaFlightDurationSeconds,
                        maximumBallisticEjectaFlightDurationSeconds);
 
+        // Keep landed ejecta naturally low & blocky: mostly 0.25 m rubble slabs with occasional 0.50 m boulders.
         hashState = advanceDeterministicImpactHash(hashState);
-        const double rawVoxelEdge = localBolideVoxelMinimumEdgeMeters *
-                                    (1.0 + 3.0 * normalizedLaunchRadius * hashToUnitOpenClosedDouble(hashState));
-        const float voxelEdgeMeters = static_cast<float>(
-            std::clamp(quantizeEjectaVoxelEdgeMeters(rawVoxelEdge), localBolideVoxelMinimumEdgeMeters, 1.0));
+        const double sizeRoll = hashToUnitOpenClosedDouble(hashState);
+        double quantizedEdgeMeters = localBolideVoxelMinimumEdgeMeters;
+        if (sizeRoll > 0.96 && forecast.projectileDiameterMeters >= 3.0 && normalizedLaunchRadius > 0.55) {
+            quantizedEdgeMeters = 0.75;
+        } else if (sizeRoll > 0.72) {
+            quantizedEdgeMeters = 0.50;
+        }
+        const float voxelEdgeMeters = static_cast<float>(quantizedEdgeMeters);
         const int spanCells = std::clamp<int>(
             static_cast<int>(std::lround(static_cast<double>(voxelEdgeMeters) * depositedVoxelCellsPerMeter)), 1, 4);
 
@@ -180,20 +183,44 @@ void spawnBallisticEjectaVoxels(std::uint64_t planetSeed, const UpcomingBolideFo
             safeAmbientKelvin + (peakShockKelvin - safeAmbientKelvin) * std::pow(hotFraction, 0.65) * temperatureJitter,
             safeAmbientKelvin, 2'350.0);
 
-        const bool ironFragment = forecast.isMetallicIron && normalizedLaunchRadius < 0.48;
-        const float fragmentDensity =
-            static_cast<float>(ironFragment ? speciesCatalog.metallicIronDensityKilogramsPerCubicMeter
-                                            : speciesCatalog.silicateChondriticDensityKilogramsPerCubicMeter);
-        const float fragmentSpecificHeat =
-            static_cast<float>(ironFragment ? speciesCatalog.metallicIronSpecificHeatJoulesPerKilogramKelvin
-                                            : speciesCatalog.silicateChondriticSpecificHeatJoulesPerKilogramKelvin);
-        const float fragmentEmissivity = static_cast<float>(ironFragment ? bolideMetallicIronRadiativeEmissivity
-                                                                         : bolideSilicateRadiativeEmissivity);
-        const glm::vec3 fragmentAlbedo =
-            ironFragment
-                ? glm::vec3{0.082f, 0.084f, 0.090f}
-                : glm::clamp(targetMatteAlbedoRgb * (0.58f + 0.35f * static_cast<float>(normalizedLaunchRadius)),
-                             glm::vec3{0.048f}, glm::vec3{0.19f});
+        // ~28% of ejecta fragments preserve distinct fallen extraterrestrial meteorite rock/metal, while ~72%
+        // represent freshly exhumed local planetary crust boulders.
+        hashState = advanceDeterministicImpactHash(hashState);
+        const double originRoll = hashToUnitOpenClosedDouble(hashState);
+        const double projectileOriginProbability = normalizedLaunchRadius < 0.55 ? 0.36 : 0.20;
+        const bool isProjectileFragment = originRoll < projectileOriginProbability;
+        hashState = advanceDeterministicImpactHash(hashState);
+        const float lithologicTintScale = static_cast<float>(0.93 + 0.14 * hashToUnitOpenClosedDouble(hashState));
+
+        double fragmentDensityDouble = speciesCatalog.silicateChondriticDensityKilogramsPerCubicMeter;
+        double fragmentSpecificHeatDouble = speciesCatalog.silicateChondriticSpecificHeatJoulesPerKilogramKelvin;
+        double fragmentEmissivityDouble = bolideSilicateRadiativeEmissivity;
+        glm::vec3 fragmentAlbedo = glm::clamp(
+            targetMatteAlbedoRgb * (static_cast<float>(0.70 + 0.34 * normalizedLaunchRadius) * lithologicTintScale),
+            glm::vec3{0.055f}, glm::vec3{0.32f});
+        if (isProjectileFragment) {
+            fragmentEmissivityDouble = static_cast<double>(meteoriteProfile.radiativeEmissivity);
+            if (meteoriteProfile.meteoriteClass == BolideMeteoriteClass::IronNickel) {
+                fragmentDensityDouble = speciesCatalog.metallicIronDensityKilogramsPerCubicMeter;
+                fragmentSpecificHeatDouble = speciesCatalog.metallicIronSpecificHeatJoulesPerKilogramKelvin;
+            } else if (meteoriteProfile.meteoriteClass == BolideMeteoriteClass::StonyIronPallasite) {
+                fragmentDensityDouble = 0.5 * (speciesCatalog.metallicIronDensityKilogramsPerCubicMeter +
+                                               speciesCatalog.silicateChondriticDensityKilogramsPerCubicMeter);
+                fragmentSpecificHeatDouble =
+                    0.5 * (speciesCatalog.metallicIronSpecificHeatJoulesPerKilogramKelvin +
+                           speciesCatalog.silicateChondriticSpecificHeatJoulesPerKilogramKelvin);
+            }
+            glm::vec3 baseMeteoriteAlbedo = meteoriteProfile.matteAlbedoRgb;
+            if (meteoriteProfile.meteoriteClass == BolideMeteoriteClass::StonyIronPallasite) {
+                const float ironMatrixWeight = static_cast<float>(originRoll / projectileOriginProbability) * 0.45f;
+                baseMeteoriteAlbedo =
+                    glm::mix(meteoriteProfile.matteAlbedoRgb, glm::vec3{0.19f, 0.21f, 0.24f}, ironMatrixWeight);
+            }
+            fragmentAlbedo = glm::clamp(baseMeteoriteAlbedo * lithologicTintScale, glm::vec3{0.028f}, glm::vec3{0.48f});
+        }
+        const float fragmentDensity = static_cast<float>(fragmentDensityDouble);
+        const float fragmentSpecificHeat = static_cast<float>(fragmentSpecificHeatDouble);
+        const float fragmentEmissivity = static_cast<float>(fragmentEmissivityDouble);
 
         hashState = advanceDeterministicImpactHash(hashState);
         const glm::dvec3 launchWorldPosition = impactGroundWorldPositionMeters + downrangeUnit * downrangeOffsetMeters +
@@ -317,8 +344,7 @@ void spawnBallisticEjectaVoxels(std::uint64_t planetSeed, const UpcomingBolideFo
             double centerMaximumHeight = 0.0;
             evaluateFootprintHeightBounds(baseCellX, baseCellY, spanCells, centerMinimumHeight, centerMaximumHeight);
             const double proposedTopHeight = centerMaximumHeight + static_cast<double>(voxelEdgeMeters);
-            const double reposeStepAllowanceMeters =
-                std::max(localBolideVoxelMinimumEdgeMeters, static_cast<double>(voxelEdgeMeters));
+            const double reposeStepAllowanceMeters = localBolideVoxelMinimumEdgeMeters;
             double lowestNeighborHeight = centerMaximumHeight;
             glm::ivec2 bestNeighbor{baseCellX, baseCellY};
             const std::size_t directionStart = (candidate.originalIndex + static_cast<std::size_t>(reposeStep)) & 3U;

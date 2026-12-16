@@ -1,6 +1,7 @@
-// Cohesive deterministic Day-Time bolide forecast (~454 lines): integrates Brown et al. (2002) small-body flux
+// Cohesive deterministic Day-Time bolide forecast (~475 lines): integrates Brown et al. (2002) small-body flux
 // with Neukum-Ivanov-Hartmann (2001) chronology in dt-invariant 600 s buckets, merges macro stream arrivals,
-// evaluates physical crater morphometry, and derives safe perpendicular-uprange lookout camera framing.
+// classifies extraterrestrial meteorite species, evaluates physical crater morphometry, and derives ground-zero
+// uprange approach camera framing.
 #include "surface-bolides/fn/ForecastUpcomingBolideImpacts.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
@@ -10,6 +11,7 @@
 #include "crustal-impacts/fn/GenerateBolideImpactStream.hpp"
 #include "crustal-impacts/fn/ImpactCraterScaling.hpp"
 #include "geography/fn/GeographicCoordinates.hpp"
+#include "surface-bolides/fn/ClassifyBolideMeteorite.hpp"
 #include "vector/fn/GeographicTangents.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 
@@ -221,8 +223,12 @@ void generateLocalBolideBucket(std::uint64_t effectiveSeed, std::uint64_t bucket
     const double meltFraction =
         response.hitSolidCrust ? std::clamp(response.impactMeltVolumeCubicMeters / transientVolume, 0.0, 1.0) : 1.0;
 
+    const std::uint64_t eventIdentifier =
+        computeBolideEventIdentifier(query.planetSeed, impactTimestamp, event, isMacroStreamEvent);
+    const BolideMeteoriteClass meteoriteClass = classifyBolideMeteorite(eventIdentifier, isMetallicIron);
+
     return UpcomingBolideForecast{
-        .eventIdentifier = computeBolideEventIdentifier(query.planetSeed, impactTimestamp, event, isMacroStreamEvent),
+        .eventIdentifier = eventIdentifier,
         .impactTimestamp = impactTimestamp,
         .impactTimeSeconds = impactTimestamp.approximateTotalSeconds(),
         .impactDirectionUnit = event.impactDirectionUnit,
@@ -233,6 +239,7 @@ void generateLocalBolideBucket(std::uint64_t effectiveSeed, std::uint64_t bucket
         .projectileDensityKilogramsPerCubicMeter = event.projectileDensityKilogramsPerCubicMeter,
         .projectileSpeciesKey = event.projectileSpeciesKey,
         .isMetallicIron = isMetallicIron,
+        .meteoriteClass = meteoriteClass,
         .isMacroStreamEvent = isMacroStreamEvent,
         .impactSpeedMetersPerSecond = event.impactSpeedMetersPerSecond,
         .impactAngleRadians = event.impactAngleRadians,
@@ -308,8 +315,8 @@ std::vector<LocalBolideArrivalEvent> generateLocalBolideImpactsInInterval(
 }
 
 void computeBolideSafeLookoutFraming(const core::Vector3Double& impactDirectionUnit, double impactAngleRadians,
-                                     double impactAzimuthRadians, double rimRadiusMeters, double planetRadiusMeters,
-                                     core::Vector3Double& safeLookoutDirectionUnitOut,
+                                     double impactAzimuthRadians, double /*rimRadiusMeters*/,
+                                     double /*planetRadiusMeters*/, core::Vector3Double& safeLookoutDirectionUnitOut,
                                      double& recommendedLookoutYawRadiansOut,
                                      double& recommendedLookoutPitchRadiansOut) noexcept {
     const core::Vector3Double normalizedImpact = core::normalizeVector(impactDirectionUnit);
@@ -317,37 +324,19 @@ void computeBolideSafeLookoutFraming(const core::Vector3Double& impactDirectionU
     core::Vector3Double crossrangeAxis{};
     computeImpactDownrangeAxes(normalizedImpact, impactAzimuthRadians, downrangeAxis, crossrangeAxis);
 
-    // Position perpendicular-uprange: outside the raised rim, outside the downrange ejecta tongue, and oriented so
-    // the approaching trajectory sweeps dramatically across the upper sky into the impact ground point in view.
-    const core::Vector3Double offsetTangent = core::normalizeVector(
-        core::addVectors(core::scaleVector(crossrangeAxis, 0.996), core::scaleVector(downrangeAxis, -0.087)));
-    const double semiMajorFactor = computeObliqueCraterSemiMajorFactor(impactAngleRadians);
-    const double lookoutDistanceMeters = std::max(120.0, 2.8 * std::max(rimRadiusMeters, 1.0) * semiMajorFactor);
-    const double safeRadiusMeters = std::max(planetRadiusMeters, 10'000.0);
-    const double angularOffsetRadians = std::min(lookoutDistanceMeters / safeRadiusMeters, 0.25);
-
-    safeLookoutDirectionUnitOut =
-        core::normalizeVector(core::addVectors(core::scaleVector(normalizedImpact, std::cos(angularOffsetRadians)),
-                                               core::scaleVector(offsetTangent, std::sin(angularOffsetRadians))));
+    // Place the observer directly at ground zero looking dead-on back uprange along the incoming approach ray so the
+    // approaching bolide and its glowing wake begin centered on the crosshair and plunge directly toward the player.
+    safeLookoutDirectionUnitOut = normalizedImpact;
 
     core::Vector3Double lookoutEast{};
     core::Vector3Double lookoutNorth{};
     core::computeGeographicEastNorthTangents(safeLookoutDirectionUnitOut, lookoutEast, lookoutNorth);
 
-    const core::Vector3Double toImpactUnit =
-        core::normalizeVector(core::subtractVectors(normalizedImpact, safeLookoutDirectionUnitOut));
-    const core::Vector3Double incomingRadiantUnit =
-        core::normalizeVector(core::addVectors(core::scaleVector(downrangeAxis, -std::cos(impactAngleRadians)),
-                                               core::scaleVector(normalizedImpact, std::sin(impactAngleRadians))));
-    const core::Vector3Double framedLookDirection = core::normalizeVector(
-        core::addVectors(core::scaleVector(toImpactUnit, 0.65), core::scaleVector(incomingRadiantUnit, 0.35)));
-
-    const double lookEast = core::computeDotProduct(framedLookDirection, lookoutEast);
-    const double lookNorth = core::computeDotProduct(framedLookDirection, lookoutNorth);
-    const double lookUp = core::computeDotProduct(framedLookDirection, safeLookoutDirectionUnitOut);
+    const core::Vector3Double uprangeHorizontalUnit = core::scaleVector(downrangeAxis, -1.0);
+    const double lookEast = core::computeDotProduct(uprangeHorizontalUnit, lookoutEast);
+    const double lookNorth = core::computeDotProduct(uprangeHorizontalUnit, lookoutNorth);
     recommendedLookoutYawRadiansOut = std::atan2(lookEast, lookNorth);
-    recommendedLookoutPitchRadiansOut =
-        std::clamp(std::asin(std::clamp(lookUp, -1.0, 1.0)), 0.14, std::min(0.62, maximumSafePitchRadians));
+    recommendedLookoutPitchRadiansOut = std::clamp(impactAngleRadians, 0.0, maximumSafePitchRadians);
 }
 
 double computePeakShockCraterFloorTemperatureKelvin(const PhysicalBolideImpactEvent& bolide,

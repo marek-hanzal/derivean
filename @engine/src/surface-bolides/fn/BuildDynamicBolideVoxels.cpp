@@ -1,9 +1,13 @@
+// Cohesive dynamic bolide voxel & crater edit builder (~333 lines): generates irregular 3D bolide clusters,
+// persistent crater records with meteorite-class albedo/emissivity profiles, and non-rotating grid-aligned GPU
+// instances including blazing progressively tapered incoming wake trails and flying ballistic ejecta.
 #include "surface-bolides/fn/BuildDynamicBolideVoxels.hpp"
 
 #include "crustal-impacts/fn/EvaluateFreshCraterShape.hpp"
 #include "crustal-impacts/fn/EvaluateObliqueCraterGeometry.hpp"
 #include "crustal-impacts/fn/ImpactCraterScaling.hpp"
 #include "surface-bolides/constant/SurfaceBolideConstants.hpp"
+#include "surface-bolides/fn/ClassifyBolideMeteorite.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 
 #include <algorithm>
@@ -19,6 +23,131 @@ using namespace simulation::crustalImpacts;
 [[nodiscard]] double quantizeBolideClusterVoxelEdgeMeters(double rawEdgeMeters) noexcept {
     const double steps = std::max(1.0, std::ceil(rawEdgeMeters / localBolideVoxelMinimumEdgeMeters));
     return steps * localBolideVoxelMinimumEdgeMeters;
+}
+
+[[nodiscard]] double evaluateIncomingBolideVisualScale(double observerDistanceMeters,
+                                                       double projectileDiameterMeters) noexcept {
+    if (!(observerDistanceMeters > 0.0)) {
+        return 1.0;
+    }
+    const double logarithmicDistanceRange =
+        std::log(localBolideApproachFarReferenceDistanceMeters / localBolideApproachNearReferenceDistanceMeters);
+    const double distanceFraction =
+        std::clamp(std::log(std::max(observerDistanceMeters, localBolideApproachNearReferenceDistanceMeters) /
+                            localBolideApproachNearReferenceDistanceMeters) /
+                       logarithmicDistanceRange,
+                   0.0, 1.0);
+    const double minimumAngularDiameterRadians =
+        localBolideApproachFarMinimumAngularDiameterRadians *
+        std::pow(localBolideApproachAngularGrowthRatio, 1.0 - distanceFraction);
+    const double desiredDiameterMeters = observerDistanceMeters * minimumAngularDiameterRadians;
+    return std::max(1.0, desiredDiameterMeters / std::max(projectileDiameterMeters, localBolideMinimumDiameterMeters));
+}
+
+void appendIncomingBolideWakeVoxelInstances(const ActiveIncomingBolide& bolide,
+                                            const glm::dvec3& observerWorldPositionMeters, double leadTimeSeconds,
+                                            double preProjectionVisualScale, double maximumProjectedDistanceMeters,
+                                            const glm::quat& bodyOrientation,
+                                            std::vector<DynamicSurfaceVoxelInstance>& instancesOut) {
+    const double impactSpeedMetersPerSecond = glm::length(bolide.impactVelocityWorldMetersPerSecond);
+    if (!(impactSpeedMetersPerSecond > 1.0e-3)) {
+        return;
+    }
+
+    const glm::dvec3 trailDirectionUnit = -bolide.impactVelocityWorldMetersPerSecond / impactSpeedMetersPerSecond;
+    const glm::dvec3 referenceAxis =
+        std::abs(trailDirectionUnit.y) < 0.9 ? glm::dvec3{0.0, 1.0, 0.0} : glm::dvec3{1.0, 0.0, 0.0};
+    const glm::dvec3 trailTangentFirst = glm::normalize(glm::cross(referenceAxis, trailDirectionUnit));
+    const glm::dvec3 trailTangentSecond = glm::cross(trailDirectionUnit, trailTangentFirst);
+    const glm::dvec3 impactNormalUnit = glm::normalize(glm::dvec3{bolide.forecast.impactDirectionUnit.coordinateX,
+                                                                  bolide.forecast.impactDirectionUnit.coordinateY,
+                                                                  bolide.forecast.impactDirectionUnit.coordinateZ});
+
+    const double clampedAtmosphericPressureScale = std::clamp(bolide.atmosphericPressureScale, 0.0, 2.0);
+    const double pressureLengthFactor = 1.0 + 0.65 * clampedAtmosphericPressureScale;
+    const double wakeDurationSeconds = 0.24 + 0.26 * clampedAtmosphericPressureScale;
+
+    const double headDiameterMeters =
+        std::max(bolide.forecast.projectileDiameterMeters, localBolideMinimumDiameterMeters);
+    double headVoxelEdgeMeters = quantizeBolideClusterVoxelEdgeMeters(headDiameterMeters / 4.2);
+    for (const auto& clusterVoxel : bolide.clusterVoxels) {
+        headVoxelEdgeMeters = std::max(headVoxelEdgeMeters, static_cast<double>(clusterVoxel.voxelEdgeMeters));
+    }
+
+    const double scaledHeadDiameterMeters = headDiameterMeters * preProjectionVisualScale;
+    const double scaledHeadRadiusMeters = 0.5 * scaledHeadDiameterMeters;
+    const double scaledHeadVoxelEdgeMeters = headVoxelEdgeMeters * preProjectionVisualScale;
+    const double nearSheathSpanMeters = 14.0 * scaledHeadDiameterMeters * pressureLengthFactor;
+    const double physicalVelocitySpanMeters = std::min(impactSpeedMetersPerSecond * wakeDurationSeconds,
+                                                       45.0 * scaledHeadDiameterMeters * pressureLengthFactor);
+    const double extraVelocityTailMeters = std::max(0.0, physicalVelocitySpanMeters - nearSheathSpanMeters);
+
+    const double pressureHeatBoostKelvin = 220.0 * clampedAtmosphericPressureScale;
+    const double wakeHeadTemperatureKelvin = std::clamp(
+        std::max(bolide.surfaceTemperatureKelvin + 350.0, 2'450.0) + pressureHeatBoostKelvin, 2'400.0, 2'750.0);
+    const double wakeTailTemperatureKelvin = 740.0 + 140.0 * clampedAtmosphericPressureScale;
+    const double clampedLeadTimeSeconds = std::max(leadTimeSeconds, 0.0);
+
+    for (std::size_t wakeSlotIndex = 0U; wakeSlotIndex < incomingBolideWakeVoxelCount; ++wakeSlotIndex) {
+        const double wakeFraction =
+            static_cast<double>(wakeSlotIndex) / static_cast<double>(incomingBolideWakeVoxelCount - 1U);
+        const double wakeDistanceMeters = 0.55 * scaledHeadDiameterMeters +
+                                          nearSheathSpanMeters * std::pow(wakeFraction, 1.55) +
+                                          extraVelocityTailMeters * (wakeFraction * wakeFraction * wakeFraction);
+
+        const double edgeScaleFactor = 0.70 - 0.52 * std::pow(wakeFraction, 0.85);
+        const double rawWakeVoxelEdgeMeters = std::max(scaledHeadVoxelEdgeMeters * edgeScaleFactor, 0.05);
+
+        std::uint64_t slotHash = advanceDeterministicImpactHash(
+            bolide.forecast.eventIdentifier ^ (static_cast<std::uint64_t>(wakeSlotIndex + 1U) * 0x9E3779B97F4A7C15ULL) ^
+            0xA24BAED4963EE407ULL);
+        const double baseAngleRadians = 2.0 * std::numbers::pi * hashToUnitOpenClosedDouble(slotHash);
+        slotHash = advanceDeterministicImpactHash(slotHash);
+        const double radialWeight = 0.45 + 0.55 * hashToUnitOpenClosedDouble(slotHash);
+        const double flowPhaseRadians =
+            baseAngleRadians + clampedLeadTimeSeconds * (3.2 + 1.4 * wakeFraction) + wakeFraction * 4.5;
+        // Expanding transverse plume spread (~0.15-0.45 * visualHeadRadius) keeps the fiery wake unmistakable even
+        // when viewed nearly head-on from ground zero while staying tightly collimated along -velocityDirection.
+        const double plumeSpreadRadiusMeters =
+            scaledHeadRadiusMeters * (0.15 + 0.30 * std::pow(wakeFraction, 0.85)) * radialWeight;
+        const glm::dvec3 perpendicularOffsetMeters =
+            (trailTangentFirst * std::cos(flowPhaseRadians) + trailTangentSecond * std::sin(flowPhaseRadians)) *
+            plumeSpreadRadiusMeters;
+
+        glm::dvec3 wakeWorldPositionMeters =
+            bolide.currentWorldPositionMeters + trailDirectionUnit * wakeDistanceMeters + perpendicularOffsetMeters;
+        const double heightAboveImpactGroundMeters =
+            glm::dot(wakeWorldPositionMeters - bolide.impactGroundWorldPositionMeters, impactNormalUnit);
+        const double minimumGroundClearanceMeters = 0.5 * rawWakeVoxelEdgeMeters;
+        if (heightAboveImpactGroundMeters < minimumGroundClearanceMeters) {
+            wakeWorldPositionMeters +=
+                impactNormalUnit * (minimumGroundClearanceMeters - heightAboveImpactGroundMeters);
+        }
+
+        const glm::dvec3 observerToWake = wakeWorldPositionMeters - observerWorldPositionMeters;
+        const double wakeObserverDistanceMeters = glm::length(observerToWake);
+        double renderedWakeEdgeMeters = rawWakeVoxelEdgeMeters;
+        if (wakeObserverDistanceMeters > maximumProjectedDistanceMeters && wakeObserverDistanceMeters > 1.0) {
+            const double wakeProjectionRatio = maximumProjectedDistanceMeters / wakeObserverDistanceMeters;
+            wakeWorldPositionMeters = observerWorldPositionMeters + observerToWake * wakeProjectionRatio;
+            renderedWakeEdgeMeters *= wakeProjectionRatio;
+        }
+
+        const double wakeTemperatureKelvin =
+            wakeHeadTemperatureKelvin -
+            (wakeHeadTemperatureKelvin - wakeTailTemperatureKelvin) * std::pow(wakeFraction, 0.78);
+        const glm::vec3 wakeMatteAlbedoRgb = glm::mix(bolide.voxelMatteAlbedoRgb, glm::vec3{0.08f, 0.07f, 0.065f},
+                                                      static_cast<float>(0.35 + 0.55 * wakeFraction));
+
+        instancesOut.push_back(DynamicSurfaceVoxelInstance{
+            .worldPositionMeters = wakeWorldPositionMeters,
+            .worldOrientation = bodyOrientation,
+            .voxelEdgeMeters = static_cast<float>(renderedWakeEdgeMeters),
+            .matteAlbedoRgb = wakeMatteAlbedoRgb,
+            .temperatureKelvin = static_cast<float>(wakeTemperatureKelvin),
+            .materialSeed = static_cast<std::uint32_t>(slotHash & 0xFFFFFFFFULL),
+        });
+    }
 }
 
 } // namespace
@@ -94,25 +223,22 @@ PersistentBolideCraterEdit buildPersistentBolideCraterEdit(const UpcomingBolideF
     const double angularExtentRadians = std::min((outerRadiusMeters * 1.06 + 4.0) / safeRadiusMeters, std::numbers::pi);
     const double rimRadiusMeters = std::max(preparedGeometry.rimRadiusMeters, 2.0);
 
+    const BolideMeteoriteProfile meteoriteProfile =
+        describeBolideMeteoriteProfile(resolveEffectiveBolideMeteoriteClass(forecast));
     const double floorDensity = speciesCatalog.silicateChondriticDensityKilogramsPerCubicMeter;
     const double floorSpecificHeat = speciesCatalog.silicateChondriticSpecificHeatJoulesPerKilogramKelvin;
     const double emissivity =
-        forecast.isMetallicIron
-            ? (0.75 * bolideSilicateRadiativeEmissivity + 0.25 * bolideMetallicIronRadiativeEmissivity)
-            : bolideSilicateRadiativeEmissivity;
+        0.75 * bolideSilicateRadiativeEmissivity + 0.25 * static_cast<double>(meteoriteProfile.radiativeEmissivity);
     const double effectiveRadiatingCrustMeters = std::clamp(0.0008 * rimRadiusMeters, 0.005, 0.024);
     const double coolingRateCoefficient =
         (3.0 * emissivity * stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth) /
         (std::max(floorDensity, 1000.0) * std::max(floorSpecificHeat, 300.0) * effectiveRadiatingCrustMeters);
 
-    const glm::vec3 ironTint{0.075f, 0.076f, 0.082f};
-    const glm::vec3 quenchedFloorAlbedo =
-        forecast.isMetallicIron
-            ? glm::mix(glm::clamp(targetMatteAlbedoRgb * 0.48f, glm::vec3{0.042f}, glm::vec3{0.072f}), ironTint, 0.45f)
-            : glm::clamp(targetMatteAlbedoRgb * 0.44f, glm::vec3{0.042f, 0.040f, 0.038f},
-                         glm::vec3{0.068f, 0.064f, 0.060f});
-    const glm::vec3 excavatedEjectaAlbedo = glm::clamp(targetMatteAlbedoRgb * (forecast.isMetallicIron ? 0.78f : 0.72f),
-                                                       glm::vec3{0.055f}, glm::vec3{0.18f});
+    const glm::vec3 baseQuenchedFloorAlbedo =
+        glm::clamp(targetMatteAlbedoRgb * 0.46f, glm::vec3{0.042f, 0.040f, 0.038f}, glm::vec3{0.074f, 0.070f, 0.066f});
+    const glm::vec3 quenchedFloorAlbedo = glm::mix(baseQuenchedFloorAlbedo, meteoriteProfile.matteAlbedoRgb, 0.22f);
+    const glm::vec3 excavatedEjectaAlbedo =
+        glm::clamp(targetMatteAlbedoRgb * 0.82f, glm::vec3{0.060f}, glm::vec3{0.24f});
 
     return PersistentBolideCraterEdit{
         .eventIdentifier = forecast.eventIdentifier,
@@ -138,7 +264,8 @@ void collectDynamicSurfaceVoxelInstances(const LiveSurfaceBolideSystem& system,
                                          const glm::dvec3& observerWorldPositionMeters,
                                          std::vector<DynamicSurfaceVoxelInstance>& instancesOut) {
     instancesOut.clear();
-    instancesOut.reserve(system.ejectaVoxels.size() + system.incomingBolides.size() * 32U);
+    instancesOut.reserve(system.ejectaVoxels.size() +
+                         system.incomingBolides.size() * (64U + incomingBolideWakeVoxelCount));
 
     const double farPlaneMeters = 4.0 * static_cast<double>(surfaceExplorer::outerSurfaceChartExtentMeters);
     const double maximumProjectedDistanceMeters = 0.80 * farPlaneMeters;
@@ -155,19 +282,12 @@ void collectDynamicSurfaceVoxelInstances(const LiveSurfaceBolideSystem& system,
 
         const glm::dvec3 observerToBolide = bolide.currentWorldPositionMeters - observerWorldPositionMeters;
         const double observerDistanceMeters = glm::length(observerToBolide);
-        double visualScale = 1.0;
-        if (observerDistanceMeters > localBolideFarVisibilityConvergenceDistanceMeters) {
-            const double farBlend =
-                evaluateQuinticSmoothstep(localBolideFarVisibilityConvergenceDistanceMeters,
-                                          localBolideFarVisibilityFullDistanceMeters, observerDistanceMeters);
-            const double desiredDiameterMeters = observerDistanceMeters * localBolideMinimumFarAngularDiameterRadians;
-            const double scaleTarget =
-                std::max(1.0, desiredDiameterMeters / std::max(bolide.forecast.projectileDiameterMeters, 0.5));
-            visualScale = 1.0 + farBlend * (scaleTarget - 1.0);
-        }
+        const double preProjectionVisualScale =
+            evaluateIncomingBolideVisualScale(observerDistanceMeters, bolide.forecast.projectileDiameterMeters);
 
         // Project distant approaching bolides safely inside 0.80 * farPlaneMeters along the exact sky ray while
         // preserving exact angular diameter so space approaches are never far-plane clipped.
+        double visualScale = preProjectionVisualScale;
         glm::dvec3 renderedCenterWorldMeters = bolide.currentWorldPositionMeters;
         if (observerDistanceMeters > maximumProjectedDistanceMeters && observerDistanceMeters > 1.0) {
             const double projectionRatio = maximumProjectedDistanceMeters / observerDistanceMeters;
@@ -189,6 +309,10 @@ void collectDynamicSurfaceVoxelInstances(const LiveSurfaceBolideSystem& system,
                 .materialSeed = clusterVoxel.materialSeed,
             });
         }
+
+        appendIncomingBolideWakeVoxelInstances(bolide, observerWorldPositionMeters, leadTimeSeconds,
+                                               preProjectionVisualScale, maximumProjectedDistanceMeters,
+                                               bodyOrientation, instancesOut);
     }
 
     for (const auto& ejecta : system.ejectaVoxels) {

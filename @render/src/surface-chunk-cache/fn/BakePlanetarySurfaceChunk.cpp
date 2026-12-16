@@ -124,7 +124,7 @@ void bakePlanetarySurfaceChunk(CachedSurfaceChunkGeometry& output, const Surface
             const auto dualSample =
                 usesReliefOverlay ? sampleSurfaceReliefDualStageWithHint(*activeRelief, direction, hintTriangleIndex,
                                                                          PlanetaryCascadeEvaluationMode::StageCOnly,
-                                                                         highSpeedFlight, &tileFootprint)
+                                                                         highSpeedFlight, &tileFootprint, false)
                                   : samplePlanetarySurfaceDualStageWithHint(planetary, direction, hintTriangleIndex,
                                                                             PlanetaryCascadeEvaluationMode::StageCOnly,
                                                                             highSpeedFlight, &tileFootprint);

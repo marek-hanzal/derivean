@@ -9,6 +9,7 @@
 #include "regional-crust-cascade/schema/RegionalCrustTileKey.hpp"
 #include "surface-bolides/constant/SurfaceBolideConstants.hpp"
 #include "surface-bolides/fn/BuildDynamicBolideVoxels.hpp"
+#include "surface-bolides/fn/ClassifyBolideMeteorite.hpp"
 #include "surface-bolides/fn/DepositedBolideVoxelGrid.hpp"
 #include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
 #include "surface-bolides/fn/ForecastUpcomingBolideImpacts.hpp"
@@ -183,6 +184,9 @@ void activateIncomingBolideForForecast(LiveSurfaceBolideSystem& system, const Up
         computeVoxelGridWorldOrientation(chartAnchor.east, chartAnchor.up, chartAnchor.south);
     const double leadTimeSeconds =
         std::max(0.0, bolideTimestampDifferenceSeconds(forecast.impactTimestamp, system.currentTimestamp));
+    const double clampedAtmosphericPressureScale = std::max(atmosphericPressureScale, 0.0);
+    const BolideMeteoriteProfile meteoriteProfile =
+        describeBolideMeteoriteProfile(resolveEffectiveBolideMeteoriteClass(forecast));
 
     ActiveIncomingBolide entry{
         .forecast = forecast,
@@ -194,9 +198,9 @@ void activateIncomingBolideForForecast(LiveSurfaceBolideSystem& system, const Up
         .voxelGridOrientation = gridWorldOrientation,
         .groundElevationMeters = groundElevationMeters,
         .surfaceTemperatureKelvin = evaluateApproachHeatingTemperatureKelvin(
-            leadTimeSeconds, forecast.impactSpeedMetersPerSecond, atmosphericPressureScale),
-        .voxelMatteAlbedoRgb =
-            forecast.isMetallicIron ? glm::vec3{0.31f, 0.32f, 0.34f} : glm::vec3{0.26f, 0.24f, 0.22f},
+            leadTimeSeconds, forecast.impactSpeedMetersPerSecond, clampedAtmosphericPressureScale),
+        .atmosphericPressureScale = clampedAtmosphericPressureScale,
+        .voxelMatteAlbedoRgb = meteoriteProfile.matteAlbedoRgb,
         .clusterVoxels =
             buildBolideClusterVoxels(system.planetSeed ^ forecast.eventIdentifier, forecast.projectileDiameterMeters),
         .usesAuthoritativeRelief = !allowNonBlockingReliefFallback,
@@ -282,8 +286,9 @@ LiveSurfaceBolideStepOutcome advanceLiveSurfaceBolideSystem(
             bolideTimestampDifferenceSeconds(bolide.forecast.impactTimestamp, system.currentTimestamp);
         bolide.currentWorldPositionMeters = evaluateIncomingBolideWorldPositionMeters(
             bolide, system.currentTimestamp, system.surfaceGravityMetersPerSecondSquared);
+        bolide.atmosphericPressureScale = std::max(atmosphericPressureScale, 0.0);
         bolide.surfaceTemperatureKelvin = evaluateApproachHeatingTemperatureKelvin(
-            remainingSeconds, bolide.forecast.impactSpeedMetersPerSecond, atmosphericPressureScale);
+            remainingSeconds, bolide.forecast.impactSpeedMetersPerSecond, bolide.atmosphericPressureScale);
 
         if (remainingSeconds <= 0.0) {
             bolide.impacted = true;

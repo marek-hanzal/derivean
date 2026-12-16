@@ -12,6 +12,7 @@
 #include "surface-bolides/constant/SurfaceBolideConstants.hpp"
 #include "surface-bolides/fn/AdvanceLiveSurfaceBolides.hpp"
 #include "surface-bolides/fn/BuildDynamicBolideVoxels.hpp"
+#include "surface-bolides/fn/ClassifyBolideMeteorite.hpp"
 #include "surface-bolides/fn/DepositedBolideVoxelGrid.hpp"
 #include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
 #include "surface-bolides/fn/ForecastUpcomingBolideImpacts.hpp"
@@ -123,28 +124,73 @@ constexpr double earthEscapeVelocityMetersPerSecond = 11'186.0;
         integrateExpectedLocalBolideCount(hadeanFiveMyrTimestamp.approximateTotalSeconds(),
                                           hadeanFiveMyrTimestamp.approximateTotalSeconds() + 60.0, earthRadiusMeters);
 
-    // Verify safe lookout is strictly perpendicular-uprange and >= max(120 m, 2.8 * R_rim).
+    // Verify ground-zero lookout placement (safeLookoutDirectionUnit == impactDirectionUnit) and dead-on incoming
+    // approach ray framing through the actual SurfaceExplorer orientation + alignTerrainChart pipeline.
     const auto& firstForecast = hadeanForecastA.front();
-    const double lookoutDistanceMeters =
+    const double lookoutOffsetMeters =
         earthRadiusMeters * std::acos(std::clamp(core::computeDotProduct(firstForecast.impactDirectionUnit,
                                                                          firstForecast.safeLookoutDirectionUnit),
                                                  -1.0, 1.0));
-    const double minimumExpectedLookout =
-        std::max(120.0, 2.8 * static_cast<double>(firstForecast.predictedCrater.rimRadiusMeters));
+    core::Vector3Double forecastDownrange{};
+    core::Vector3Double forecastCrossrange{};
+    computeImpactDownrangeAxes(firstForecast.impactDirectionUnit, firstForecast.impactAzimuthRadians, forecastDownrange,
+                               forecastCrossrange);
+    const double expectedClampedPitchRadians =
+        std::clamp(firstForecast.impactAngleRadians, 0.0, 89.0 * std::numbers::pi / 180.0);
+    const glm::dvec3 expectedIncomingRayWorld = glm::normalize(
+        glm::dvec3{-forecastDownrange.coordinateX, -forecastDownrange.coordinateY, -forecastDownrange.coordinateZ} *
+            std::cos(expectedClampedPitchRadians) +
+        glm::dvec3{firstForecast.impactDirectionUnit.coordinateX, firstForecast.impactDirectionUnit.coordinateY,
+                   firstForecast.impactDirectionUnit.coordinateZ} *
+            std::sin(expectedClampedPitchRadians));
+    SurfaceExplorer lookoutExplorer = placeSurfaceExplorer({firstForecast.safeLookoutDirectionUnit.coordinateX,
+                                                            firstForecast.safeLookoutDirectionUnit.coordinateY,
+                                                            firstForecast.safeLookoutDirectionUnit.coordinateZ});
+    lookoutExplorer.yawRadians = firstForecast.recommendedLookoutYawRadians;
+    lookoutExplorer.pitchRadians = firstForecast.recommendedLookoutPitchRadians;
+    const SurfaceRelief flatLookoutRelief{.reference = makeSurfaceVoxelColumn(0.0)};
+    alignTerrainChart(lookoutExplorer, earthRadiusMeters);
+    settleSurfaceLanding(lookoutExplorer, earthRadiusMeters, flatLookoutRelief);
+    const SurfaceExplorerView lookoutView =
+        readSurfaceExplorerView(lookoutExplorer, earthRadiusMeters, &flatLookoutRelief);
+    const glm::dvec3 actualViewRayWorld = glm::normalize(surfaceDirectionToWorld(lookoutExplorer, lookoutView.look));
+    const double approachRayAlignmentDot = glm::dot(actualViewRayWorld, expectedIncomingRayWorld);
+
+    // Verify all 5 solar-system meteorite classes appear deterministically with distinct matte albedos and labels.
+    std::array<std::size_t, 5U> meteoriteClassCounts{};
+    for (std::uint64_t sampleIdentifier = 1U; sampleIdentifier <= 250U; ++sampleIdentifier) {
+        const bool metallicSample = (sampleIdentifier % 4U) == 0U;
+        const BolideMeteoriteClass classified = classifyBolideMeteorite(sampleIdentifier, metallicSample);
+        const BolideMeteoriteProfile profile = describeBolideMeteoriteProfile(classified);
+        if (profile.shortLabel == nullptr || profile.displayName == nullptr || profile.matteAlbedoRgb.x <= 0.0f ||
+            profile.matteAlbedoRgb.y <= 0.0f || profile.matteAlbedoRgb.z <= 0.0f) {
+            std::fprintf(stderr, "[surfaceBolides] Invalid meteorite profile metadata.\n");
+            return false;
+        }
+        ++meteoriteClassCounts[static_cast<std::size_t>(classified)];
+    }
+    const bool allMeteoriteClassesRepresented =
+        std::ranges::all_of(meteoriteClassCounts, [](std::size_t count) noexcept {
+            return count > 0U;
+        });
+
     if (!(hadeanLeadSeconds > 0.0 && hadeanLeadSeconds < 600.0 && modernExpectedPerDay > 0.2 &&
-          modernExpectedPerDay < 2.0 && hadeanExpectedPerMinute > 1.0 &&
-          lookoutDistanceMeters >= minimumExpectedLookout - 0.5 &&
+          modernExpectedPerDay < 2.0 && hadeanExpectedPerMinute > 1.0 && lookoutOffsetMeters < 1.0e-6 &&
+          approachRayAlignmentDot > 0.999999 && allMeteoriteClassesRepresented &&
           std::isfinite(firstForecast.recommendedLookoutYawRadians) &&
           std::isfinite(firstForecast.recommendedLookoutPitchRadians))) {
         std::fprintf(stderr,
-                     "[surfaceBolides] Epoch scaling or lookout failed: hadeanLead=%.2fs modernLead=%.2fh "
-                     "modernPerDay=%.3f lookout=%.1fm\n",
-                     hadeanLeadSeconds, modernLeadHours, modernExpectedPerDay, lookoutDistanceMeters);
+                     "[surfaceBolides] Epoch scaling or ground-zero lookout failed: hadeanLead=%.2fs modernLead=%.2fh "
+                     "modernPerDay=%.3f lookoutOffset=%.9fm rayDot=%.9f classesOk=%d\n",
+                     hadeanLeadSeconds, modernLeadHours, modernExpectedPerDay, lookoutOffsetMeters,
+                     approachRayAlignmentDot, allMeteoriteClassesRepresented ? 1 : 0);
         return false;
     }
-    std::printf("  [bolide-forecast] 5Myr lead=%.1fs (%.1f/min) | 4.568Gyr lead=%.1fh (%.2f/day) | lookout=%.1fm\n",
-                hadeanLeadSeconds, hadeanExpectedPerMinute, modernLeadHours, modernExpectedPerDay,
-                lookoutDistanceMeters);
+    std::printf("  [bolide-forecast] 5Myr lead=%.1fs (%.1f/min) | 4.568Gyr lead=%.1fh (%.2f/day) | "
+                "groundZeroOffset=%.9fm rayDot=%.9f | classes=(%zu,%zu,%zu,%zu,%zu)\n",
+                hadeanLeadSeconds, hadeanExpectedPerMinute, modernLeadHours, modernExpectedPerDay, lookoutOffsetMeters,
+                approachRayAlignmentDot, meteoriteClassCounts[0], meteoriteClassCounts[1], meteoriteClassCounts[2],
+                meteoriteClassCounts[3], meteoriteClassCounts[4]);
     return true;
 }
 
@@ -235,7 +281,7 @@ constexpr double earthEscapeVelocityMetersPerSecond = 11'186.0;
         glm::transpose(glm::mat3(glm::vec3(explorer.east), glm::vec3(explorer.up), glm::vec3(explorer.south)));
     const glm::quat worldToChartQuaternion = glm::normalize(glm::quat_cast(worldToChartMatrix));
 
-    // Verify ZERO rotation on incoming 3D bolide cluster voxels (strictly axis-aligned with local voxel grid).
+    // Verify ZERO rotation on incoming 3D bolide cluster AND wake voxels, plus wake alignment & monotonic cooling.
     std::vector<DynamicSurfaceVoxelInstance> approachInstances;
     const glm::dvec3 observerWorld = impactUnit * (earthRadiusMeters + 10.0);
     collectDynamicSurfaceVoxelInstances(system, observerWorld, approachInstances);
@@ -247,6 +293,127 @@ constexpr double earthEscapeVelocityMetersPerSecond = 11'186.0;
         maximumChartTiltRadians = std::max(maximumChartTiltRadians, 2.0 * std::acos(cosineHalfAngle));
     }
 
+    const std::size_t headClusterVoxelCount = system.incomingBolides.front().clusterVoxels.size();
+    const std::size_t wakeVoxelCount =
+        approachInstances.size() >= headClusterVoxelCount ? (approachInstances.size() - headClusterVoxelCount) : 0U;
+    const glm::dvec3 bolideHeadWorldPosition = system.incomingBolides.front().currentWorldPositionMeters;
+    const glm::dvec3 reverseVelocityDirectionUnit =
+        -glm::normalize(system.incomingBolides.front().impactVelocityWorldMetersPerSecond);
+    bool wakeMonotonicCooling = wakeVoxelCount >= 20U;
+    bool wakeMonotonicDistance = wakeVoxelCount >= 20U;
+    bool wakeMonotonicEdgeTaper = wakeVoxelCount >= 20U;
+    double minimumWakeAlignmentDot = 1.0;
+    double previousWakeProjectionMeters = 0.0;
+    float previousWakeTemperatureKelvin = 1.0e9f;
+    float previousWakeEdgeMeters = 1.0e9f;
+    for (std::size_t wakeIndex = 0U; wakeIndex < wakeVoxelCount; ++wakeIndex) {
+        const auto& wakeInstance = approachInstances[headClusterVoxelCount + wakeIndex];
+        const glm::dvec3 offsetFromHead = wakeInstance.worldPositionMeters - bolideHeadWorldPosition;
+        const double offsetLength = glm::length(offsetFromHead);
+        const double projectionAlongTrail = glm::dot(offsetFromHead, reverseVelocityDirectionUnit);
+        if (offsetLength > 1.0e-6) {
+            minimumWakeAlignmentDot = std::min(minimumWakeAlignmentDot,
+                                               glm::dot(offsetFromHead / offsetLength, reverseVelocityDirectionUnit));
+        } else {
+            minimumWakeAlignmentDot = -1.0;
+        }
+        if (!(projectionAlongTrail > previousWakeProjectionMeters)) {
+            wakeMonotonicDistance = false;
+        }
+        if (!(wakeInstance.temperatureKelvin < previousWakeTemperatureKelvin)) {
+            wakeMonotonicCooling = false;
+        }
+        if (!(wakeInstance.voxelEdgeMeters < previousWakeEdgeMeters)) {
+            wakeMonotonicEdgeTaper = false;
+        }
+        previousWakeProjectionMeters = projectionAlongTrail;
+        previousWakeTemperatureKelvin = wakeInstance.temperatureKelvin;
+        previousWakeEdgeMeters = wakeInstance.voxelEdgeMeters;
+    }
+    const float wakeHeadTemperatureKelvin =
+        wakeVoxelCount > 0U ? approachInstances[headClusterVoxelCount].temperatureKelvin : 0.0f;
+    const float wakeTailTemperatureKelvin = wakeVoxelCount > 0U ? approachInstances.back().temperatureKelvin : 0.0f;
+
+    // Verify atmosphericPressureScale > 0 lengthens and heats the glowing wake relative to vacuum.
+    bool atmosphereBoostsWake = false;
+    {
+        LiveSurfaceBolideSystem atmosphericSystem = system;
+        atmosphericSystem.incomingBolides.front().atmosphericPressureScale = 1.0;
+        std::vector<DynamicSurfaceVoxelInstance> atmosphericInstances;
+        collectDynamicSurfaceVoxelInstances(atmosphericSystem, observerWorld, atmosphericInstances);
+        if (atmosphericInstances.size() == approachInstances.size() && wakeVoxelCount > 0U) {
+            const double vacuumTailLength = glm::dot(
+                approachInstances.back().worldPositionMeters - bolideHeadWorldPosition, reverseVelocityDirectionUnit);
+            const double atmosphericTailLength =
+                glm::dot(atmosphericInstances.back().worldPositionMeters - bolideHeadWorldPosition,
+                         reverseVelocityDirectionUnit);
+            const float atmosphericHeadKelvin = atmosphericInstances[headClusterVoxelCount].temperatureKelvin;
+            atmosphereBoostsWake =
+                atmosphericTailLength > vacuumTailLength * 1.3 && atmosphericHeadKelvin > wakeHeadTemperatureKelvin;
+        }
+    }
+
+    // Verify strictly monotonic non-decreasing visual angular diameter across 600 km -> 50 m (zero sub-pixel vanish
+    // dip at 10 km!) and zero ground clipping of wake voxels right at T = 0.
+    bool angularDiameterMonotonic = true;
+    double angularDiameterAtSixHundredKilometersRadians = 0.0;
+    double angularDiameterAtTenKilometersRadians = 0.0;
+    double angularDiameterAtFiftyMetersRadians = 0.0;
+    bool wakeClearsGroundAtImpact = true;
+    {
+        constexpr std::array<double, 8U> approachDistancesMeters{600'000.0, 200'000.0, 60'000.0, 20'000.0,
+                                                                 10'000.0,  2'000.0,   400.0,    50.0};
+        LiveSurfaceBolideSystem probeSystem = system;
+        double previousAngularDiameterRadians = 0.0;
+        for (const double distanceMeters : approachDistancesMeters) {
+            auto& probeBolide = probeSystem.incomingBolides.front();
+            probeBolide.currentWorldPositionMeters = observerWorld + reverseVelocityDirectionUnit * distanceMeters;
+            const double leadSeconds = distanceMeters / probeBolide.forecast.impactSpeedMetersPerSecond;
+            probeSystem.currentTimestamp = advanceBolideTimestamp(impactTimestamp, -leadSeconds);
+            std::vector<DynamicSurfaceVoxelInstance> probeInstances;
+            collectDynamicSurfaceVoxelInstances(probeSystem, observerWorld, probeInstances);
+            if (probeInstances.size() < headClusterVoxelCount) {
+                angularDiameterMonotonic = false;
+                break;
+            }
+            double maximumClusterRadiusMeters = 0.0;
+            for (std::size_t clusterIndex = 0U; clusterIndex < headClusterVoxelCount; ++clusterIndex) {
+                const auto& instance = probeInstances[clusterIndex];
+                const double centerOffset =
+                    glm::length(instance.worldPositionMeters - probeBolide.currentWorldPositionMeters);
+                maximumClusterRadiusMeters = std::max(
+                    maximumClusterRadiusMeters, centerOffset + 0.5 * static_cast<double>(instance.voxelEdgeMeters));
+            }
+            const double angularDiameterRadians = (2.0 * maximumClusterRadiusMeters) / distanceMeters;
+            if (angularDiameterRadians + 1.0e-9 < previousAngularDiameterRadians) {
+                angularDiameterMonotonic = false;
+            }
+            previousAngularDiameterRadians = angularDiameterRadians;
+            if (distanceMeters == 600'000.0) {
+                angularDiameterAtSixHundredKilometersRadians = angularDiameterRadians;
+            } else if (distanceMeters == 10'000.0) {
+                angularDiameterAtTenKilometersRadians = angularDiameterRadians;
+            } else if (distanceMeters == 50.0) {
+                angularDiameterAtFiftyMetersRadians = angularDiameterRadians;
+            }
+        }
+        // Check T = 0 ground clearance for every wake voxel.
+        probeSystem.incomingBolides.front().currentWorldPositionMeters =
+            probeSystem.incomingBolides.front().impactGroundWorldPositionMeters;
+        probeSystem.currentTimestamp = impactTimestamp;
+        std::vector<DynamicSurfaceVoxelInstance> impactTimeInstances;
+        collectDynamicSurfaceVoxelInstances(probeSystem, observerWorld, impactTimeInstances);
+        for (std::size_t wakeIndex = headClusterVoxelCount; wakeIndex < impactTimeInstances.size(); ++wakeIndex) {
+            const auto& wakeInstance = impactTimeInstances[wakeIndex];
+            const double clearanceMeters = glm::dot(
+                wakeInstance.worldPositionMeters - probeSystem.incomingBolides.front().impactGroundWorldPositionMeters,
+                impactUnit);
+            if (clearanceMeters < 0.5 * static_cast<double>(wakeInstance.voxelEdgeMeters) - 1.0e-4) {
+                wakeClearsGroundAtImpact = false;
+            }
+        }
+    }
+
     const glm::dvec3 positionAtTZero = evaluateIncomingBolideWorldPositionMeters(
         system.incomingBolides.front(), impactTimestamp, earthGravityMetersPerSecondSquared);
     const double arrivalErrorMeters =
@@ -255,6 +422,14 @@ constexpr double earthEscapeVelocityMetersPerSecond = 11'186.0;
         std::fprintf(stderr, "[surfaceBolides] Arrival error too large: %.6f m\n", arrivalErrorMeters);
         return false;
     }
+
+    // Place a grounded SurfaceExplorer right at ground zero BEFORE crater excavation so we verify
+    // reconcileSurfaceSupport drops the player cleanly onto the excavated crater floor at T = 0.
+    const auto preImpactRelief = relief;
+    SurfaceExplorer groundZeroExplorer = placeSurfaceExplorer(impactUnit);
+    settleSurfaceLanding(groundZeroExplorer, earthRadiusMeters, *preImpactRelief);
+    const double preImpactGroundZeroElevationMeters =
+        readSurfaceExplorerGroundElevationMeters(groundZeroExplorer, earthRadiusMeters, preImpactRelief.get());
 
     LocalImpactTargetProperties target{};
     target.planetRadiusMeters = earthRadiusMeters;
@@ -270,6 +445,15 @@ constexpr double earthEscapeVelocityMetersPerSecond = 11'186.0;
         return false;
     }
     relief = attachLiveBolideCraterLedger(relief, system.craterLedger);
+
+    reconcileSurfaceSupport(groundZeroExplorer, earthRadiusMeters, *preImpactRelief, *relief);
+    const double postImpactGroundZeroElevationMeters =
+        readSurfaceExplorerGroundElevationMeters(groundZeroExplorer, earthRadiusMeters, relief.get());
+    const bool groundZeroSupportReconciled =
+        !groundZeroExplorer.flying && groundZeroExplorer.altitudeMeters == 0.0 &&
+        std::isfinite(groundZeroExplorer.chartMeters.x) && std::isfinite(groundZeroExplorer.chartMeters.y) &&
+        std::isfinite(postImpactGroundZeroElevationMeters) &&
+        postImpactGroundZeroElevationMeters < preImpactGroundZeroElevationMeters - 3.0;
 
     // Check downrange asymmetry, zero spin/tilt, and exact 0.000000 m closed-form landing snap at t = flightDuration.
     core::Vector3Double downrangeCore{};
@@ -411,15 +595,74 @@ constexpr double earthEscapeVelocityMetersPerSecond = 11'186.0;
         return false;
     }
 
-    // Verify deposited column visibly raises terrain at its exact 0.25 m cell center and respects 0.25 m quantization.
+    // Verify deposited column visibly raises terrain at its exact 0.25 m cell center, respects 0.25 m quantization,
+    // AND produces ZERO corner-tilt / ZERO single-vertex spike when sampled through continuous heightfield mode
+    // (includeDepositedBolideVoxels = false) while discrete cell + Jolt sampling still see full boulder height!
     const glm::dvec2 depositedCenterMeters =
         computeDepositedVoxelFootprintCenterMeters(firstDeposited.cellX, firstDeposited.cellY, 1U);
     const glm::dvec3 depositedDirection = computeChartPointUnitDirection(explorer.east, explorer.up, explorer.south,
                                                                          depositedCenterMeters, earthRadiusMeters);
-    const double depositedElevationMeters = surfaceVoxelColumnElevationMeters(
-        sampleSurfaceReliefWithHint(*relief, depositedDirection, triangleHint).column);
+    const auto discreteBoulderSample = sampleSurfaceReliefDualStageWithHint(
+        *relief, depositedDirection, triangleHint, PlanetaryCascadeEvaluationMode::StageCOnly, false, nullptr, true);
+    const auto continuousBoulderSample = sampleSurfaceReliefDualStageWithHint(
+        *relief, depositedDirection, triangleHint, PlanetaryCascadeEvaluationMode::StageCOnly, false, nullptr, false);
+    const double depositedElevationMeters = surfaceVoxelColumnElevationMeters(discreteBoulderSample.primary.column);
     const double depositedQuantizationRemainder =
         std::abs(depositedElevationMeters * 4.0 - std::round(depositedElevationMeters * 4.0));
+    const double discreteVsContinuousBoulderDeltaMeters =
+        discreteBoulderSample.primaryElevationMeters - continuousBoulderSample.primaryElevationMeters;
+
+    // Sample all 4 cell corners in continuous mode (matching BakePlanetarySurfaceChunk continuousGrid corners):
+    // all 4 corners must stay smooth with zero abrupt 0.25 m+ deposited-voxel step corner tilt.
+    double minimumCornerContinuousElevationMeters = 1.0e9;
+    double maximumCornerContinuousElevationMeters = -1.0e9;
+    for (int cornerOffsetY = 0; cornerOffsetY <= 1; ++cornerOffsetY) {
+        for (int cornerOffsetX = 0; cornerOffsetX <= 1; ++cornerOffsetX) {
+            const glm::dvec2 cornerChartMeters{
+                static_cast<double>(firstDeposited.cellX + cornerOffsetX) * depositedVoxelCellSizeMeters,
+                static_cast<double>(firstDeposited.cellY + cornerOffsetY) * depositedVoxelCellSizeMeters,
+            };
+            const glm::dvec3 cornerDirection = computeChartPointUnitDirection(
+                explorer.east, explorer.up, explorer.south, cornerChartMeters, earthRadiusMeters);
+            const auto cornerSample =
+                sampleSurfaceReliefDualStageWithHint(*relief, cornerDirection, triangleHint,
+                                                     PlanetaryCascadeEvaluationMode::StageCOnly, false, nullptr, false);
+            minimumCornerContinuousElevationMeters =
+                std::min(minimumCornerContinuousElevationMeters, cornerSample.primaryElevationMeters);
+            maximumCornerContinuousElevationMeters =
+                std::max(maximumCornerContinuousElevationMeters, cornerSample.primaryElevationMeters);
+        }
+    }
+    const double continuousCornerSpreadMeters =
+        maximumCornerContinuousElevationMeters - minimumCornerContinuousElevationMeters;
+    const bool continuousHeightfieldExcludesBoulderSpikes =
+        std::abs(discreteVsContinuousBoulderDeltaMeters - static_cast<double>(firstDeposited.addedHeightMeters)) <
+            1.0e-5 &&
+        continuousCornerSpreadMeters < 0.08;
+
+    // Verify meteorite-class contrasting albedo diversity on projectile-derived ejecta (~20-35% of fragments).
+    bool meteoriteEjectaContrastVerified = false;
+    {
+        auto chondriteForecast = makeDeterministicForecast(4004U, 2.6, (35.0 / 180.0) * std::numbers::pi, false);
+        chondriteForecast.meteoriteClass = BolideMeteoriteClass::OrdinaryChondrite;
+        const BolideMeteoriteProfile chondriteProfile =
+            describeBolideMeteoriteProfile(BolideMeteoriteClass::OrdinaryChondrite);
+        std::vector<ActiveBallisticEjectaVoxel> chondriteEjecta;
+        const glm::vec3 darkBasaltCrustAlbedo{0.10f, 0.095f, 0.09f};
+        spawnBallisticEjectaVoxels(42U, chondriteForecast, impactTimestamp, impactUnit * (earthRadiusMeters + 10.0),
+                                   earthRadiusMeters, earthGravityMetersPerSecondSquared, 290.0, darkBasaltCrustAlbedo,
+                                   catalog, *preImpactRelief, chondriteEjecta);
+        std::size_t contrastingProjectileCount = 0U;
+        for (const auto& fragment : chondriteEjecta) {
+            if (glm::length(fragment.matteAlbedoRgb - chondriteProfile.matteAlbedoRgb) < 0.08f) {
+                ++contrastingProjectileCount;
+            }
+        }
+        const double projectileFraction = chondriteEjecta.empty() ? 0.0
+                                                                  : static_cast<double>(contrastingProjectileCount) /
+                                                                        static_cast<double>(chondriteEjecta.size());
+        meteoriteEjectaContrastVerified = projectileFraction >= 0.18 && projectileFraction <= 0.40;
+    }
 
     // Verify floor Planck cooling over 600 s.
     const auto step600 = advanceLiveSurfaceBolideSystem(system, advanceBolideTimestamp(impactTimestamp, 600.0), *relief,
@@ -504,7 +747,13 @@ constexpr double earthEscapeVelocityMetersPerSecond = 11'186.0;
     }
 
     const bool passed =
-        incomingSpinZero && rotatedEjectaCount == 0U && maximumChartTiltRadians < 1.0e-5 &&
+        incomingSpinZero && rotatedEjectaCount == 0U && maximumChartTiltRadians < 1.0e-5 && wakeVoxelCount >= 20U &&
+        wakeMonotonicCooling && wakeMonotonicDistance && wakeMonotonicEdgeTaper && minimumWakeAlignmentDot > 0.98 &&
+        wakeHeadTemperatureKelvin >= 2'400.0f && wakeTailTemperatureKelvin < 950.0f && atmosphereBoostsWake &&
+        angularDiameterMonotonic &&
+        angularDiameterAtTenKilometersRadians > angularDiameterAtSixHundredKilometersRadians &&
+        angularDiameterAtFiftyMetersRadians > angularDiameterAtTenKilometersRadians && wakeClearsGroundAtImpact &&
+        groundZeroSupportReconciled && continuousHeightfieldExcludesBoulderSpikes && meteoriteEjectaContrastVerified &&
         maximumLandingSnapErrorMeters < 1.0e-9 && arrivalErrorMeters < 0.5 && minimumCraterElevationMeters < 5.0 &&
         maximumCollisionParityErrorMeters <= 1.0e-5 && depositedQuantizationRemainder < 1.0e-9 &&
         maximumIsolatedNeedleExcessMeters == 0.0 && temperatureAtImpactKelvin > 1600.0f &&
@@ -512,13 +761,19 @@ constexpr double earthEscapeVelocityMetersPerSecond = 11'186.0;
         trackedTemperatureAtFiveSecondsKelvin < trackedInitialTemperatureKelvin - 60.0 &&
         remainingDynamicParticles == 0U && committedDepositedColumns >= 200U && grazingAspectRatio > 1.35 &&
         alongElevationMeters < crossElevationMeters - 0.5;
-    std::printf("  [bolide-physics] arrivalErr=%.6fm | snapErr=%.9fm | tilt=%.6frad | joltParityErr=%.6fm | "
-                "floorT=%.0fK->%.0fK | ejectaT=%.0fK->%.0fK (mean0=%.0fK) | depositedCols=%zu (settledDynamic=%zu, "
-                "downrange=%.1fm/s) | grazingAspect=%.2f\n",
-                arrivalErrorMeters, maximumLandingSnapErrorMeters, maximumChartTiltRadians,
-                maximumCollisionParityErrorMeters, temperatureAtImpactKelvin, temperatureAt600SecondsKelvin,
-                trackedInitialTemperatureKelvin, trackedTemperatureAtFiveSecondsKelvin, meanInitialEjectaTemperature,
-                committedDepositedColumns, remainingDynamicParticles, meanDownrangeVelocity, grazingAspectRatio);
+    std::printf(
+        "  [bolide-physics] arrivalErr=%.6fm | snapErr=%.9fm | tilt=%.6frad | wake=%zu (%.0fK->%.0fK "
+        "alignDot=%.4f atmBoost=%d) | angDiam=(600km:%.4f 10km:%.4f 50m:%.4f) | groundZeroReconcile=%.2fm->%.2fm | "
+        "contCornerSpread=%.4fm | joltParityErr=%.6fm | floorT=%.0fK->%.0fK | ejectaT=%.0fK->%.0fK "
+        "(mean0=%.0fK) | depositedCols=%zu (settledDynamic=%zu, downrange=%.1fm/s) | grazingAspect=%.2f\n",
+        arrivalErrorMeters, maximumLandingSnapErrorMeters, maximumChartTiltRadians, wakeVoxelCount,
+        wakeHeadTemperatureKelvin, wakeTailTemperatureKelvin, minimumWakeAlignmentDot, atmosphereBoostsWake ? 1 : 0,
+        angularDiameterAtSixHundredKilometersRadians, angularDiameterAtTenKilometersRadians,
+        angularDiameterAtFiftyMetersRadians, preImpactGroundZeroElevationMeters, postImpactGroundZeroElevationMeters,
+        continuousCornerSpreadMeters, maximumCollisionParityErrorMeters, temperatureAtImpactKelvin,
+        temperatureAt600SecondsKelvin, trackedInitialTemperatureKelvin, trackedTemperatureAtFiveSecondsKelvin,
+        meanInitialEjectaTemperature, committedDepositedColumns, remainingDynamicParticles, meanDownrangeVelocity,
+        grazingAspectRatio);
     if (!passed) {
         std::fprintf(stderr, "[surfaceBolides] Physics/alignment/landing/collision/grazing check FAILED.\n");
     }

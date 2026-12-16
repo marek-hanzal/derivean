@@ -35,8 +35,8 @@ void spawnBallisticEjectaVoxels(
     const surfaceExplorer::SurfaceRelief& relief, std::vector<ActiveBallisticEjectaVoxel>& ejectaVoxelsInOut,
     const regionalCrustCascade::RegionalCascadeSamplingOptions* reliefSamplingOptions = nullptr);
 
-// Collects active non-rotating grid-aligned incoming 3D bolide cluster voxels and flying ballistic ejecta voxels into
-// GPU instances with far-plane sky projection and far-approach angular visibility convergence.
+// Collects active non-rotating grid-aligned incoming 3D bolide cluster voxels, glowing ablated wake trail voxels, and
+// flying ballistic ejecta voxels into GPU instances with far-plane projection and angular visibility convergence.
 void collectDynamicSurfaceVoxelInstances(const LiveSurfaceBolideSystem& system,
                                          const glm::dvec3& observerWorldPositionMeters,
                                          std::vector<DynamicSurfaceVoxelInstance>& instancesOut);
