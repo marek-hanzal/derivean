@@ -192,12 +192,14 @@ inline bool verifyDeluxeAstronomySkyAndFrameBudget(render::device::GraphicsDevic
         const auto moonCamera = makeSpaceCameraLookingAt(moonWorld, 18.0f * std::numbers::pi_v<float> / 180.0f);
         const auto hadeanMoonImage = renderSpaceSkyImage(headless, orbitalPipeline, skyTextures, storageBuffers,
                                                          moonCamera, hadeanLayout, probeWidthPixels, probeHeightPixels);
+        bool nearSidePassed = false;
         if (hadeanMoonImage) {
             const PixelRgbSample hadeanDisc = sampleBoxRgb(*hadeanMoonImage, centerColumn, centerRow, 8);
-            earthshinePassed = (hadeanDisc.red > 20.0) && (hadeanDisc.red > hadeanDisc.blue * 2.5);
+            nearSidePassed =
+                (hadeanDisc.red > 8.0) && (hadeanDisc.red < 95.0) && (hadeanDisc.red > hadeanDisc.blue * 2.5);
             std::printf("[deluxe-sky-probe] hadean_earthshine disc=(R=%.1f,G=%.1f,B=%.1f,L=%.1f) pass=%d\n",
                         hadeanDisc.red, hadeanDisc.green, hadeanDisc.blue, hadeanDisc.luminance,
-                        earthshinePassed ? 1 : 0);
+                        nearSidePassed ? 1 : 0);
             if (captureDirectory && *captureDirectory != '\0') {
                 std::filesystem::create_directories(captureDirectory);
                 SDL_SavePNG(
@@ -205,6 +207,29 @@ inline bool verifyDeluxeAstronomySkyAndFrameBudget(render::device::GraphicsDevic
                     (std::filesystem::path(captureDirectory) / "probe_deluxe_hadean_earthshine.png").string().c_str());
             }
         }
+        auto farSideLayout = hadeanLayout;
+        farSideLayout.moonDirectionAndAngularRadius = {
+            -hadeanLayout.moonDirectionAndAngularRadius.x, -hadeanLayout.moonDirectionAndAngularRadius.y,
+            -hadeanLayout.moonDirectionAndAngularRadius.z, hadeanLayout.moonDirectionAndAngularRadius.w};
+        const auto farSideCamera = makeSpaceCameraLookingAt(-moonWorld, 18.0f * std::numbers::pi_v<float> / 180.0f);
+        const auto farSideMoonImage =
+            renderSpaceSkyImage(headless, orbitalPipeline, skyTextures, storageBuffers, farSideCamera, farSideLayout,
+                                probeWidthPixels, probeHeightPixels);
+        bool farSidePassed = false;
+        if (farSideMoonImage) {
+            const PixelRgbSample farSideCenter = sampleBoxRgb(*farSideMoonImage, centerColumn, centerRow, 8);
+            farSidePassed = (farSideCenter.luminance < 1.5);
+            std::printf("[deluxe-sky-probe] moon_far_side     disc=(R=%.1f,G=%.1f,B=%.1f,L=%.1f) pass=%d\n",
+                        farSideCenter.red, farSideCenter.green, farSideCenter.blue, farSideCenter.luminance,
+                        farSidePassed ? 1 : 0);
+            if (captureDirectory && *captureDirectory != '\0') {
+                std::filesystem::create_directories(captureDirectory);
+                SDL_SavePNG(
+                    farSideMoonImage.get(),
+                    (std::filesystem::path(captureDirectory) / "probe_deluxe_moon_far_side.png").string().c_str());
+            }
+        }
+        earthshinePassed = nearSidePassed && farSidePassed;
     }
 
     const glm::dvec3 alnilamWorld = galacticToWorld(-0.864081, -0.406828, -0.296405);

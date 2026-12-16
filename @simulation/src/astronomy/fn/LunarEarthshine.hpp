@@ -52,7 +52,7 @@ namespace derivean::simulation::astronomy {
     const double clampedSolarScale = std::clamp(solarIrradianceScale, 0.0, 2.0);
     const double clampedBondAlbedo = std::clamp(planetState.meanSurfaceBondAlbedo, 0.0, 1.0);
     const double reflectedStrength =
-        0.068 * clampedBondAlbedo * clampedSolarScale * lambertEarthPhaseIntegral * geometricSolidAngleScale;
+        0.028 * clampedBondAlbedo * clampedSolarScale * lambertEarthPhaseIntegral * geometricSolidAngleScale;
 
     // Silvery-cool reflectance blended with the planet's live linear surface albedo chromaticity
     // (automatically shifts brighter & bluer when oceans/clouds raise Bond albedo in Phase 5).
@@ -78,8 +78,8 @@ namespace derivean::simulation::astronomy {
         0.7152 * std::max(planetState.meanThermalEmissionLinearRgb.coordinateY, 0.0) +
         0.0722 * std::max(planetState.meanThermalEmissionLinearRgb.coordinateZ, 0.0);
     if (explicitEmissionLuminance > 1.0e-5) {
-        const double thermalActivity = std::clamp(std::pow(explicitEmissionLuminance / 0.85, 0.65), 0.0, 1.6);
-        const double thermalStrength = 0.026 * thermalActivity * geometricSolidAngleScale;
+        const double thermalActivity = std::clamp(explicitEmissionLuminance / 1.2, 0.0, 1.5);
+        const double thermalStrength = 0.0075 * thermalActivity * geometricSolidAngleScale;
         const Vector3Double normalizedEmission{
             std::max(planetState.meanThermalEmissionLinearRgb.coordinateX, 0.0) / explicitEmissionLuminance,
             std::max(planetState.meanThermalEmissionLinearRgb.coordinateY, 0.0) / explicitEmissionLuminance,
@@ -93,7 +93,7 @@ namespace derivean::simulation::astronomy {
         if (blackbodyLuminance > 0.0) {
             const double temperatureProgress =
                 std::clamp((planetState.globalMeanSurfaceTemperatureKelvin - 750.0) / 850.0, 0.0, 1.5);
-            const double thermalStrength = 0.024 * std::pow(temperatureProgress, 2.1) * geometricSolidAngleScale;
+            const double thermalStrength = 0.0075 * std::pow(temperatureProgress, 2.5) * geometricSolidAngleScale;
             thermalRgb = {
                 (blackbody.redChannel / blackbodyLuminance) * thermalStrength,
                 (blackbody.greenChannel / blackbodyLuminance) * thermalStrength,
@@ -109,7 +109,7 @@ namespace derivean::simulation::astronomy {
     }
     return {
         .colorLinearRgb = scaleVector(totalRgb, 1.0 / totalStrength),
-        .strength = std::min(totalStrength, 0.35),
+        .strength = std::min(totalStrength, 0.065),
     };
 }
 

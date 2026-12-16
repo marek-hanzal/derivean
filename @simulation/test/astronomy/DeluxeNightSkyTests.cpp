@@ -186,12 +186,12 @@ int runDeluxeNightSkyTests() {
 
         requireSimulationCondition(
             failureCount,
-            hadeanNightEarthshine.strength > 0.05 &&
+            hadeanNightEarthshine.strength > 0.03 && hadeanNightEarthshine.strength <= 0.065 &&
                 hadeanNightEarthshine.colorLinearRgb.coordinateX >
                     hadeanNightEarthshine.colorLinearRgb.coordinateY * 1.4 &&
                 hadeanNightEarthshine.colorLinearRgb.coordinateY >
                     hadeanNightEarthshine.colorLinearRgb.coordinateZ * 2.5 &&
-                cooledCrescentEarthshine.strength > 0.005 && cooledCrescentEarthshine.strength < 0.03 &&
+                cooledCrescentEarthshine.strength > 0.002 && cooledCrescentEarthshine.strength < 0.015 &&
                 cooledCrescentEarthshine.colorLinearRgb.coordinateZ >=
                     cooledCrescentEarthshine.colorLinearRgb.coordinateX &&
                 oceanCrescentEarthshine.strength > cooledCrescentEarthshine.strength * 2.0 &&

@@ -101,9 +101,24 @@ MoonDiscSample evaluateMoonDisc(float3 direction, float pixelAngle, SpaceSkyLayo
     }
     const float incidence = saturate(dot(surfaceNormal, layout.moonSunwardDirectionAndIrradianceScale.xyz));
     const float directTerm = incidence * directSunlight;
+    const float3 moonCenterInPlanetRadii = layout.eclipseGeometry.moonCenterAndRadius.xyz;
+    const float moonCenterDistanceSquared = dot(moonCenterInPlanetRadii, moonCenterInPlanetRadii);
+    float earthshineIncidence = 0.0;
+    if (moonCenterDistanceSquared > 1.0e-6) {
+        const float inverseMoonCenterDistance = rsqrt(moonCenterDistanceSquared);
+        const float3 directionFromMoonToEarth = -moonCenterInPlanetRadii * inverseMoonCenterDistance;
+        const float earthAngularSine = saturate(inverseMoonCenterDistance);
+        const float cosineToEarth = dot(surfaceNormal, directionFromMoonToEarth);
+        const float horizonVisibility = smoothstep(-earthAngularSine, earthAngularSine, cosineToEarth);
+        const float grazingWeight = 0.5 * earthAngularSine * horizonVisibility * horizonVisibility;
+        earthshineIncidence = max(cosineToEarth, 0.0) * horizonVisibility +
+            grazingWeight * (1.0 - smoothstep(0.0, earthAngularSine, cosineToEarth));
+    } else {
+        earthshineIncidence = saturate(dot(surfaceNormal, -directionToMoon));
+    }
     const float3 earthshineRadiance =
         layout.moonEarthshineColorAndStrength.rgb * layout.moonEarthshineColorAndStrength.w *
-        saturate(1.0 - 0.85 * directTerm);
+        earthshineIncidence * saturate(1.0 - 0.85 * directTerm);
     sample.radiance = reflectance * (earthshineRadiance +
         1.1 * layout.moonSunwardDirectionAndIrradianceScale.w * directTerm);
     sample.nearDistanceMeters = nearDistanceRatio * layout.moonPrimeMeridianDirectionAndDistanceMeters.w;
