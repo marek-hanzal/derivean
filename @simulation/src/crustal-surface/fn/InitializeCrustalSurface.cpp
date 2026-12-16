@@ -72,6 +72,12 @@ struct ColumnCrustalInventory {
             inventory.basementSpecies = static_cast<std::uint8_t>(phase.component);
         }
     }
+    if (inventory.basementSpecies < maximumIndexedSpeciesKey &&
+        lookup.equations[inventory.basementSpecies] != nullptr) {
+        inventory.mantleDensity =
+            std::max(inventory.mantleDensity,
+                     lookup.equations[inventory.basementSpecies]->referenceDensityKilogramsPerCubicMeter);
+    }
 
     const double surfaceShellThickness =
         std::max(fields.outerRadiusMeters[surfaceCell] - fields.innerRadiusMeters[surfaceCell], 1.0);

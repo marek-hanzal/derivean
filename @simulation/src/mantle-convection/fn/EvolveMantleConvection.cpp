@@ -108,6 +108,7 @@ std::expected<MantleConvectionResult, std::string> evolveMantleConvection(
             .fields = fields,
             .upperMantleEdgeVelocitiesMetersPerSecond = std::move(upperMantleEdgeVelocities),
             .upperMantleRadialVelocitiesMetersPerSecond = std::move(upperMantleRadialVelocities),
+            .upperMantleDynamicPressurePascals = std::move(network.upperMantleDynamicPressurePascals),
             .columnConvectiveHeatFluxWattsPerSquareMeter = std::vector<double>(columnCount, 0.0),
             .cellCreepingViscositiesPascalSeconds = std::move(network.cellCreepingViscositiesPascalSeconds),
             .ledger =
@@ -139,6 +140,7 @@ std::expected<MantleConvectionResult, std::string> evolveMantleConvection(
         .fields = std::move(workingFields),
         .upperMantleEdgeVelocitiesMetersPerSecond = std::move(upperMantleEdgeVelocities),
         .upperMantleRadialVelocitiesMetersPerSecond = std::move(upperMantleRadialVelocities),
+        .upperMantleDynamicPressurePascals = std::move(network.upperMantleDynamicPressurePascals),
         .columnConvectiveHeatFluxWattsPerSquareMeter =
             std::move(advectionResult->columnConvectiveHeatFluxWattsPerSquareMeter),
         .cellCreepingViscositiesPascalSeconds = std::move(network.cellCreepingViscositiesPascalSeconds),

@@ -1,3 +1,5 @@
+// Cohesive dry crustal-geology species equation-of-state catalog (~255 lines): defines basalt, felsic/granite,
+// high-pressure eclogite, and volatile sulfur reference densities, solidus/liquidus curves, creep, and reactions.
 #pragma once
 
 #include "chronology/constant/JulianTime.hpp"
@@ -64,11 +66,17 @@ inline constexpr MaterialEquationOfState basaltEquationOfState{
     .matteAlbedoBlue = 0.080,
     .conservedChemicalFamily = silicateChemicalFamily,
     .partialMeltProductComponent = felsicComponent,
-    .partialMeltDifferentiationFraction = 0.65,
-    .minimumDifferentiationPressurePascals = 0.0,
+    // Rapp & Watson (1995) hydrous/amphibolite basalt anatexis yields ~25-35% buoyant TTG/felsic melt while leaving
+    // complementary dense garnet-pyroxenite/eclogitic restite (~65-75%) in the lower crust.
+    .partialMeltDifferentiationFraction = 0.30,
+    // Midpoint pressure (~0.22 GPa, ~0.44 GPa at base of ~15.2 km thickened mafic arc crust; Beard & Lofgren 1991;
+    // Rapp & Watson 1995) keeps thin oceanic basalt mafic while differentiating thickened convergent arcs into felsic
+    // cratons.
+    .minimumDifferentiationPressurePascals = 0.22e9,
     .maximumDifferentiationPressurePascals = 4.5e9,
     .metamorphicProductComponent = eclogiteComponent,
-    .metamorphicTransitionPressurePascals = 1.6e9,
+    // Ito & Kennedy (1971) garnet-granulite/eclogite densification boundary (~1.2 GPa at 1,000 K, slope 1.6 MPa/K).
+    .metamorphicTransitionPressurePascals = 1.2e9,
     .metamorphicTransitionTemperatureKelvin = 1000.0,
     .metamorphicClapeyronSlopePascalsPerKelvin = 1.6e6,
     .metamorphicMinimumReactionTemperatureKelvin = 680.0,

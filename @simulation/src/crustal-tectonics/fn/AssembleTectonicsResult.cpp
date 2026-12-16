@@ -23,6 +23,7 @@ namespace {
 std::expected<CrustalTectonicsResult, std::string> finalizeTectonicsStepAndCrustalSurface(
     world::MaterialFields workingFields, std::vector<thermodynamics::ThermodynamicState> finalStates,
     PlanetaryMorphologyMemory workingMorphology, LithosphericStressField stressField,
+    std::span<const double> upperMantleDynamicPressurePascals,
     const mantleConvection::MantleConvectionLedger& convectionLedger, const CrustalDeformationSummary& crustalSummary,
     const BuoyantMeltAscentSummary& volcanicSummary, const PetrologicReactionSummary& petrologicSummary,
     const radialMechanics::HydrostaticRelaxationSummary& hydrostaticSummary,
@@ -47,6 +48,7 @@ std::expected<CrustalTectonicsResult, std::string> finalizeTectonicsStepAndCrust
             .columnRadiatingSurfaceTemperaturesKelvin = columnSkinTemperatures,
             .surfaceFluidSources = volcanicSummary.surfaceFluidSources,
             .columnDifferentiatedCrustIncrements = petrologicSummary.columnDifferentiatedCrustIncrements,
+            .upperMantleDynamicPressurePascals = upperMantleDynamicPressurePascals,
         };
         auto surfaceEvolved = crustalSurface::evolveCrustalSurface(
             workingFields, finalStates, laws, mantleInputs, durationSeconds, configuration.crustalSurfaceConfiguration,

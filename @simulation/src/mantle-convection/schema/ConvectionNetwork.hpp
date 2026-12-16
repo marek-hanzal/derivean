@@ -32,9 +32,10 @@ struct ConvectionNetwork {
     std::uint64_t viscosityInteriorCellCount = 0U;
     std::uint64_t viscosityAboveCeilingCellCount = 0U;
 
-    // O(1) lookup tables for upper-mantle (layer K-2) flow feeding basal lithospheric traction.
+    // O(1) lookup tables for upper-mantle (layer K-2) flow feeding basal lithospheric traction and dynamic topography.
     std::vector<std::uint32_t> upperMantleLateralFaceByVoronoiEdge;
     std::vector<std::uint32_t> upperMantleBottomRadialFaceByColumn;
+    std::vector<double> upperMantleDynamicPressurePascals;
 };
 
 } // namespace derivean::simulation::mantleConvection

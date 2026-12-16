@@ -27,6 +27,7 @@ namespace detail {
 struct SphericalHarmonicWave {
     core::Vector3Double waveVector{};
     double phaseRadians = 0.0;
+    double sphericalMeanOffset = 0.0;
     double amplitude = 0.0;
 };
 
@@ -37,19 +38,26 @@ struct SeededSphericalField {
     [[nodiscard]] static SeededSphericalField build(std::uint64_t seed, std::uint64_t salt) noexcept {
         std::uint64_t state = seed ^ (salt * 0xD1B54A32D192ED03ULL);
         SeededSphericalField field{};
-        constexpr std::array<double, 4> octaveFrequencies{2.2, 4.3, 8.1, 14.5};
-        constexpr std::array<double, 4> octaveAmplitudes{0.48, 0.28, 0.16, 0.08};
+        // Physically red giant-impact / hemispheric overturn spectrum dominated by spherical-harmonic degrees
+        // l = 1, 2, 3, 4 rather than high-wavenumber cellular seeds, with exact analytical S^2 zero mean per wave
+        // (Rayleigh plane-wave j_0(k) = sin(k)/k removal) preserving full physical thermal-mixing variance.
+        constexpr std::array<double, 4> octaveFrequencies{1.85, 3.0, 4.6, 6.8};
+        constexpr std::array<double, 4> octaveAmplitudes{0.50, 0.28, 0.15, 0.07};
         for (std::size_t index = 0U; index < waveCount; ++index) {
             const std::size_t octave = index / 6U;
             core::Vector3Double direction{nextUnitSigned(state), nextUnitSigned(state), nextUnitSigned(state)};
             const double length = std::sqrt(direction.coordinateX * direction.coordinateX +
                                             direction.coordinateY * direction.coordinateY +
                                             direction.coordinateZ * direction.coordinateZ);
-            const double scale = (length > 1.0e-6) ? (octaveFrequencies[octave] / length) : octaveFrequencies[octave];
+            const double wavenumber = octaveFrequencies[octave];
+            const double scale = (length > 1.0e-6) ? (wavenumber / length) : wavenumber;
+            const double phase = nextUnitSigned(state) * std::numbers::pi;
+            const double sphericalBesselZero = (wavenumber > 1.0e-9) ? (std::sin(wavenumber) / wavenumber) : 1.0;
             field.waves[index] = SphericalHarmonicWave{
                 .waveVector = {direction.coordinateX * scale, direction.coordinateY * scale,
                                direction.coordinateZ * scale},
-                .phaseRadians = nextUnitSigned(state) * std::numbers::pi,
+                .phaseRadians = phase,
+                .sphericalMeanOffset = std::sin(phase) * sphericalBesselZero,
                 .amplitude = octaveAmplitudes[octave] / 6.0,
             };
         }
@@ -62,7 +70,7 @@ struct SeededSphericalField {
             const double argument = unitDirection.coordinateX * wave.waveVector.coordinateX +
                                     unitDirection.coordinateY * wave.waveVector.coordinateY +
                                     unitDirection.coordinateZ * wave.waveVector.coordinateZ + wave.phaseRadians;
-            value += wave.amplitude * std::sin(argument);
+            value += wave.amplitude * (std::sin(argument) - wave.sphericalMeanOffset);
         }
         return value;
     }

@@ -1,5 +1,5 @@
-// Cohesive temperature/pressure/melt-fraction shear viscosity law (~275 lines): Arrhenius solid creep,
-// liquid viscosity, and Costa et al. (2009) rheological transition in both linear and log space (docs/credits.md).
+// Cohesive temperature/pressure/melt-fraction shear viscosity law (~314 lines): Arrhenius solid creep, high-pressure
+// phase-transition creep stiffening, liquid viscosity, and Costa et al. (2009) transition in linear and log space.
 #include "rheology/fn/ShearViscosity.hpp"
 
 #include "rheology/constant/RheologyConstants.hpp"
@@ -30,6 +30,27 @@ namespace {
                                                                            double inverseWidth) noexcept {
     return {exactErrorFunctionFastPath(-clampedThreshold * inverseWidth),
             exactErrorFunctionFastPath((1.0 - clampedThreshold) * inverseWidth)};
+}
+
+// Smooth error-function log-viscosity jump across a high-pressure crystal-structure phase transition
+// (e.g. ringwoodite -> bridgmanite + ferropericlase near 23.5 GPa / 660 km; Hager 1984; Bunge et al. 1996).
+[[nodiscard]] double computeHighPressureCreepLogMultiplier(double pressurePascals, double transitionPressurePascals,
+                                                           double transitionWidthPascals,
+                                                           double viscosityMultiplier) noexcept {
+    if (!std::isfinite(pressurePascals) || !std::isfinite(transitionPressurePascals) ||
+        !(transitionPressurePascals > 0.0) || !std::isfinite(viscosityMultiplier) || !(viscosityMultiplier > 1.0)) {
+        return 0.0;
+    }
+    const double safePressure = std::max(0.0, pressurePascals);
+    const double safeWidth = (std::isfinite(transitionWidthPascals) && transitionWidthPascals > 0.0)
+                                 ? transitionWidthPascals
+                                 : (0.08 * transitionPressurePascals);
+    const double transitionPhase =
+        0.5 * (1.0 + exactErrorFunctionFastPath((safePressure - transitionPressurePascals) / safeWidth));
+    if (!(transitionPhase > 0.0)) {
+        return 0.0;
+    }
+    return transitionPhase * std::log(viscosityMultiplier);
 }
 
 } // namespace
@@ -125,18 +146,32 @@ double computeSolidCreepViscosityFromEquationOfState(const thermodynamics::Mater
                                                      double pressurePascals, double temperatureKelvin) noexcept {
     const double clampedPressure = std::max(0.0, pressurePascals);
     const double solidusTemperature = thermodynamics::solidusTemperatureKelvin(equation, clampedPressure);
+    double baseViscosity = 0.0;
     if (equation.solidActivationEnergyJoulesPerMole > 0.0) {
         const double referenceTemperature = equation.solidReferenceTemperatureKelvin > 0.0
                                                 ? equation.solidReferenceTemperatureKelvin
                                                 : solidusTemperature;
-        return computePressureTemperatureCreepViscosityPascalSeconds(
+        baseViscosity = computePressureTemperatureCreepViscosityPascalSeconds(
             equation.solidReferenceViscosityPascalSeconds, clampedPressure, temperatureKelvin,
             equation.solidActivationEnergyJoulesPerMole, equation.activationVolumeCubicMetersPerMole,
             referenceTemperature, equation.solidReferencePressurePascals);
+    } else {
+        baseViscosity = computeArrheniusScaledViscosityPascalSeconds(
+            equation.solidReferenceViscosityPascalSeconds, temperatureKelvin, solidusTemperature,
+            defaultSolidArrheniusActivationRatio, minimumSolidArrheniusExponent, maximumSolidArrheniusExponent);
     }
-    return computeArrheniusScaledViscosityPascalSeconds(
-        equation.solidReferenceViscosityPascalSeconds, temperatureKelvin, solidusTemperature,
-        defaultSolidArrheniusActivationRatio, minimumSolidArrheniusExponent, maximumSolidArrheniusExponent);
+    if (!(baseViscosity > 0.0)) {
+        return 0.0;
+    }
+    const double logJump = computeHighPressureCreepLogMultiplier(
+        clampedPressure, equation.highPressureCreepTransitionPressurePascals,
+        equation.highPressureCreepTransitionWidthPascals, equation.highPressureCreepViscosityMultiplier);
+    if (!(logJump > 0.0)) {
+        return baseViscosity;
+    }
+    const double stiffened = baseViscosity * std::exp(logJump);
+    return std::isfinite(stiffened) ? std::min(stiffened, maximumShearViscosityPascalSeconds)
+                                    : maximumShearViscosityPascalSeconds;
 }
 
 double computeLogEffectiveShearViscosityWithCachedLogs(const ShearViscosityInputs& inputs,
@@ -203,7 +238,11 @@ double computeLogEffectiveShearViscosityWithCachedLogs(const ShearViscosityInput
         logRawSolidViscosity = std::min(logSolidReferenceViscosity + clampedExponent, logMaximumViscosity);
     }
 
-    const double logSolidViscosity = std::max(logLiquidViscosity, logRawSolidViscosity);
+    const double logPhaseStiffening = computeHighPressureCreepLogMultiplier(
+        inputs.pressurePascals, inputs.highPressureCreepTransitionPressurePascals,
+        inputs.highPressureCreepTransitionWidthPascals, inputs.highPressureCreepViscosityMultiplier);
+    const double logSolidViscosity =
+        std::min(std::max(logLiquidViscosity, logRawSolidViscosity + logPhaseStiffening), logMaximumViscosity);
     if (fluidMobility <= 0.0) {
         return logSolidViscosity;
     }
@@ -246,6 +285,9 @@ double computeEffectiveShearViscosityFromEquationOfState(const thermodynamics::M
         .activationVolumeCubicMetersPerMole = equation.activationVolumeCubicMetersPerMole,
         .solidReferenceTemperatureKelvin = equation.solidReferenceTemperatureKelvin,
         .solidReferencePressurePascals = equation.solidReferencePressurePascals,
+        .highPressureCreepTransitionPressurePascals = equation.highPressureCreepTransitionPressurePascals,
+        .highPressureCreepTransitionWidthPascals = equation.highPressureCreepTransitionWidthPascals,
+        .highPressureCreepViscosityMultiplier = equation.highPressureCreepViscosityMultiplier,
     });
 }
 

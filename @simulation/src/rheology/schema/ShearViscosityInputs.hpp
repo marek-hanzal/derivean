@@ -17,6 +17,9 @@ struct ShearViscosityInputs {
     double activationVolumeCubicMetersPerMole = 0.0;
     double solidReferenceTemperatureKelvin = 0.0;
     double solidReferencePressurePascals = 0.0;
+    double highPressureCreepTransitionPressurePascals = 0.0;
+    double highPressureCreepTransitionWidthPascals = 0.0;
+    double highPressureCreepViscosityMultiplier = 1.0;
 };
 
 } // namespace derivean::simulation::rheology

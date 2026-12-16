@@ -134,6 +134,7 @@ std::expected<PressureProjectionSummary, std::string> solveConvectionPressurePro
         for (auto& face : network.faces) {
             face.projectedMassFluxKilogramsPerSecond = 0.0;
         }
+        network.upperMantleDynamicPressurePascals.assign(network.columnCount, 0.0);
         return PressureProjectionSummary{};
     }
 

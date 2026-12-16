@@ -25,6 +25,7 @@ void evaluateThinShellTriangleRheology(const world::voronoiSphere::VoronoiSphere
 
     const double inverseRadius = 1.0 / std::max(planetRadiusMeters, 1.0);
     const double maximumViscosityRatio = std::max(configuration.maximumLithosphereToAsthenosphereViscosityRatio, 1.0);
+    const double yieldStrengthScale = std::clamp(configuration.lithosphericYieldStrengthScaleFactor, 1.0e-3, 1.0);
     const double damageYieldWeakening = std::clamp(configuration.maximumDamageYieldWeakeningFraction, 0.0, 0.98);
     const double damageCreepExponent = std::clamp(configuration.maximumDamageViscosityReductionExponent, 0.0, 0.98);
 
@@ -52,13 +53,17 @@ void evaluateThinShellTriangleRheology(const world::voronoiSphere::VoronoiSphere
             meanDamage = std::clamp(meanDamage * oneThird, 0.0, 1.0);
             meanFluidMobility = std::clamp(meanFluidMobility * oneThird, 0.0, 1.0);
 
+            // Percolation-localized grain-size reduction (Bercovici & Ricard 2014): isolated sub-yield microcracks
+            // (D << 1) leave intact plate interiors rigid while connected shear-zone damage (D -> 1) collapses
+            // viscosity.
+            const double localizedDamage = meanDamage * meanDamage;
             const double cappedIntactRatio =
                 std::clamp(meanIntactCreepViscosity / meanAsthenosphereViscosity, 1.0, maximumViscosityRatio);
-            const double solidDamagedRatio = std::pow(cappedIntactRatio, 1.0 - damageCreepExponent * meanDamage);
+            const double solidDamagedRatio = std::pow(cappedIntactRatio, 1.0 - damageCreepExponent * localizedDamage);
             const double blendedRatio = 1.0 + (1.0 - meanFluidMobility) * (solidDamagedRatio - 1.0);
             const double creepViscosity = meanAsthenosphereViscosity * blendedRatio;
             const double effectiveYieldStress =
-                std::max(1.0e4, meanYieldStress * (1.0 - damageYieldWeakening * meanDamage));
+                std::max(1.0e4, meanYieldStress * yieldStrengthScale * (1.0 - damageYieldWeakening * localizedDamage));
 
             double strainRateInvariant = 0.0;
             if (frame.valid && velocityEastNorthInterleaved.size() >= 2U * surfaceGrid.totalCellCount) {

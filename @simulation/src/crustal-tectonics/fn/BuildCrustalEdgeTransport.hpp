@@ -38,10 +38,10 @@ struct CrustalTransportNetwork {
     std::span<const double> cellCreepingViscositiesPascalSeconds, const LithosphericStressField& stressField,
     const CrustalTectonicsConfiguration& configuration);
 
-// Evaluates net lateral volumetric flux [m^3/s] across a crustal edge including uphill gravitational potential
-// energy opposition on basal thrusting and downhill Bingham Poiseuille collapse above yield.
-[[nodiscard]] inline double computeNetCrustalEdgeFluxCubicMetersPerSecond(const CrustalTransportEdge& edge,
-                                                                          double radiusDifferenceMeters) noexcept {
+// Evaluates basal mantle-driven lateral volumetric flux [m^3/s] across a crustal edge including uphill gravitational
+// potential energy opposition on basal thrusting.
+[[nodiscard]] inline double computeBasalCrustalEdgeFluxCubicMetersPerSecond(const CrustalTransportEdge& edge,
+                                                                            double radiusDifferenceMeters) noexcept {
     const double topographicStress = edge.surfaceGravityStressFactorPascalsPerMeter * std::abs(radiusDifferenceMeters);
     const bool pushingUphill = (edge.unloadedBasalFluxCubicMetersPerSecond > 0.0 && radiusDifferenceMeters < 0.0) ||
                                (edge.unloadedBasalFluxCubicMetersPerSecond < 0.0 && radiusDifferenceMeters > 0.0);
@@ -51,8 +51,15 @@ struct CrustalTransportNetwork {
         (edge.edgeDrivingStressPascals > basalResistance && edge.edgeDrivingStressPascals > 0.0)
             ? (1.0 - basalResistance * edge.inverseEdgeDrivingStressPerPascal)
             : 0.0;
-    const double basalFlux = basalPlasticFactor * edge.unloadedBasalFluxCubicMetersPerSecond;
+    return basalPlasticFactor * edge.unloadedBasalFluxCubicMetersPerSecond;
+}
 
+// Evaluates net lateral volumetric flux [m^3/s] across a crustal edge including uphill gravitational potential
+// energy opposition on basal thrusting and downhill Bingham Poiseuille collapse above yield.
+[[nodiscard]] inline double computeNetCrustalEdgeFluxCubicMetersPerSecond(const CrustalTransportEdge& edge,
+                                                                          double radiusDifferenceMeters) noexcept {
+    const double basalFlux = computeBasalCrustalEdgeFluxCubicMetersPerSecond(edge, radiusDifferenceMeters);
+    const double topographicStress = edge.surfaceGravityStressFactorPascalsPerMeter * std::abs(radiusDifferenceMeters);
     const double excessTopographicStress = std::max(0.0, topographicStress - edge.edgeYieldStressPascals);
     double spreadingFlux = 0.0;
     if (excessTopographicStress > 0.0 && edge.spreadingMobilityCubicMetersPerPascalSecond > 0.0) {

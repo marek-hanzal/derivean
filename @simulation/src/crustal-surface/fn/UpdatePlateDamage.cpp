@@ -1,5 +1,6 @@
 #include "crustal-surface/fn/UpdatePlateDamage.hpp"
 
+#include "chronology/constant/JulianTime.hpp"
 #include "crustal-surface/fn/ThinShellLinearAlgebra.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
@@ -11,6 +12,9 @@ namespace derivean::simulation::crustalSurface {
 namespace {
 
 constexpr double universalGasConstantJoulesPerMoleKelvin = 8.31446261815324;
+// Physical convective remelting timescale [s] for erasing brittle damage in a super-percolation magma ocean
+// (fluidMobility > 0.5; Costa et al. 2009), keeping solid conductive lids over deep partial melt intact.
+constexpr double magmaOceanDamageAnnealingTimescaleSeconds = 1.0e4 * chronology::secondsPerJulianYear;
 
 } // namespace
 
@@ -51,7 +55,7 @@ void updatePlateDamageAndMetrics(const world::voronoiSphere::VoronoiSphereGrid& 
                 const double invariant = system.triangleStrainRateInvariantsPerSecond[triangleIndex];
                 const double yieldFraction = system.trianglePlasticYieldFractions[triangleIndex];
                 strainRateSum += invariant;
-                plasticWorkRateSum += yieldFraction * yieldFraction * invariant;
+                plasticWorkRateSum += yieldFraction * yieldFraction * yieldFraction * invariant;
             }
             const double inverseCount = triangleCount > 0U ? (1.0 / static_cast<double>(triangleCount)) : 0.0;
             const double cellStrainRate = strainRateSum * inverseCount;
@@ -59,13 +63,16 @@ void updatePlateDamageAndMetrics(const world::voronoiSphere::VoronoiSphereGrid& 
             stateInOut.strainRateInvariantPerSecond[cellIndex] = static_cast<float>(cellStrainRate);
 
             const double fluidMobility = std::clamp(inputs.fluidMobilityFactors[cellIndex], 0.0, 1.0);
+            const double superPercolationMoltenFraction = std::clamp((fluidMobility - 0.5) / 0.5, 0.0, 1.0);
             const double midTemperature = std::clamp(inputs.midLithosphereTemperatureKelvin[cellIndex], 200.0, 4000.0);
             const double arrheniusExponent = std::clamp(
                 healingActivationOverGas * (1.0 / midTemperature - inverseReferenceHealTemperature), -12.0, 12.0);
             const double solidHealingRate = std::exp(-arrheniusExponent) / referenceHealTimescale;
-            const double moltenAnnealingRate = fluidMobility * (1.0 / std::max(durationSeconds * 0.1, 1.0));
+            const double moltenAnnealingRate = (superPercolationMoltenFraction * superPercolationMoltenFraction) /
+                                               magmaOceanDamageAnnealingTimescaleSeconds;
             const double healingRate = solidHealingRate + moltenAnnealingRate;
-            const double productionRate = (1.0 - fluidMobility) * (cellPlasticWorkRate / damageStrainScale);
+            const double productionRate =
+                (1.0 - superPercolationMoltenFraction) * (cellPlasticWorkRate / damageStrainScale);
             const double totalRate = productionRate + healingRate;
 
             const double oldDamage = std::clamp(static_cast<double>(stateInOut.plasticDamage[cellIndex]), 0.0, 1.0);

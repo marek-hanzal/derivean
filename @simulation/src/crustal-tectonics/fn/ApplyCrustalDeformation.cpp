@@ -1,11 +1,12 @@
-// Cohesive parallel surface-only crustal deformation driver (~310 lines): L2-resident surface-layer SoA state,
-// sequential edge-flux evaluation, and fixed-chunk column-gather dispatch preserving 1T == NT bitwise determinism.
+// Cohesive parallel surface-only crustal deformation driver (~356 lines): L2-resident surface-layer SoA state,
+// unconditionally monotone implicit Bingham spreading when stiff, and deterministic 1T == NT column gather.
 #include "crustal-tectonics/fn/ApplyCrustalDeformation.hpp"
 
 #include "crustal-tectonics/constant/CrustalTectonicsConstants.hpp"
 #include "crustal-tectonics/fn/BuildCrustalEdgeTransport.hpp"
 #include "crustal-tectonics/fn/CrustalDeformationColumnGather.hpp"
 #include "crustal-tectonics/fn/CrustalDeformationSurfaceTable.hpp"
+#include "crustal-tectonics/fn/SolveImplicitCrustalSpreading.hpp"
 #include "crustal-tectonics/fn/UpdateMorphologyMemory.hpp"
 #include "matter/fn/ColumnGeometry.hpp"
 #include "matter/fn/MaterialFields.hpp"
@@ -62,6 +63,7 @@ std::expected<CrustalDeformationSummary, std::string> applyCrustalDeformation(
     const std::vector<double> initialRadii = fields.surfaceRadiusMeters;
     std::vector<double> currentRadii = initialRadii;
     std::vector<double> nextRadii(columnCount, 0.0);
+    std::vector<double> columnSurfaceAreas(columnCount, 1.0);
     std::vector<double> inverseSurfaceAreas(columnCount, 0.0);
     std::vector<double> minimumLocalVolumes(columnCount, 0.0);
     std::vector<double> currentVolumes(columnCount, 0.0);
@@ -76,8 +78,9 @@ std::expected<CrustalDeformationSummary, std::string> applyCrustalDeformation(
         const std::uint32_t surfaceCell = world::surfaceCellIndex(column, radialLayerCount);
         const double innerRadius = fields.innerRadiusMeters[surfaceCell];
         const double solidAngle = grid.cellSolidAnglesSteradians[column];
-        const double surfaceArea = world::radialFaceAreaSquareMeters(solidAngle, currentRadii[column]);
-        inverseSurfaceAreas[column] = 1.0 / std::max(surfaceArea, 1.0);
+        const double surfaceArea = std::max(world::radialFaceAreaSquareMeters(solidAngle, currentRadii[column]), 1.0);
+        columnSurfaceAreas[column] = surfaceArea;
+        inverseSurfaceAreas[column] = 1.0 / surfaceArea;
         const double initialVolume = fields.volumeCubicMeters[surfaceCell];
         currentVolumes[column] = initialVolume;
         const double physicalFloor = world::columnCellVolumeCubicMeters(
@@ -91,24 +94,59 @@ std::expected<CrustalDeformationSummary, std::string> applyCrustalDeformation(
                                                         static_cast<std::uint8_t>(maximumCrustalColumnNeighbors));
     }
 
-    std::vector<double> initialOutflowRates(columnCount, 0.0);
+    std::vector<double> initialBasalOutflowRates(columnCount, 0.0);
+    std::vector<double> initialCombinedOutflowRates(columnCount, 0.0);
+    std::vector<double> columnSpreadingDiffusionRates(columnCount, 0.0);
     for (const auto& edge : network.edges) {
-        const double combinedFlux = computeNetCrustalEdgeFluxCubicMetersPerSecond(
-            edge, currentRadii[edge.firstColumn] - currentRadii[edge.secondColumn]);
+        const double radiusDifference = currentRadii[edge.firstColumn] - currentRadii[edge.secondColumn];
+        const double basalFlux = computeBasalCrustalEdgeFluxCubicMetersPerSecond(edge, radiusDifference);
+        if (basalFlux > 0.0) {
+            initialBasalOutflowRates[edge.firstColumn] += basalFlux;
+        } else if (basalFlux < 0.0) {
+            initialBasalOutflowRates[edge.secondColumn] += -basalFlux;
+        }
+        const double combinedFlux = computeNetCrustalEdgeFluxCubicMetersPerSecond(edge, radiusDifference);
         if (combinedFlux > 0.0) {
-            initialOutflowRates[edge.firstColumn] += combinedFlux;
+            initialCombinedOutflowRates[edge.firstColumn] += combinedFlux;
         } else if (combinedFlux < 0.0) {
-            initialOutflowRates[edge.secondColumn] += -combinedFlux;
+            initialCombinedOutflowRates[edge.secondColumn] += -combinedFlux;
+        }
+        const double edgeDiffusivitySquareMetersPerSecond =
+            edge.spreadingMobilityCubicMetersPerPascalSecond * edge.surfaceGravityStressFactorPascalsPerMeter;
+        if (edgeDiffusivitySquareMetersPerSecond > 0.0) {
+            columnSpreadingDiffusionRates[edge.firstColumn] +=
+                edgeDiffusivitySquareMetersPerSecond * inverseSurfaceAreas[edge.firstColumn];
+            columnSpreadingDiffusionRates[edge.secondColumn] +=
+                edgeDiffusivitySquareMetersPerSecond * inverseSurfaceAreas[edge.secondColumn];
         }
     }
-    double maximumRate = 0.0;
+    double maximumBasalAdvectiveRate = 0.0;
+    double maximumCombinedAdvectiveRate = 0.0;
+    double maximumSpreadingDiffusionRate = 0.0;
     for (std::uint32_t column = 0U; column < columnCount; ++column) {
         if (currentVolumes[column] > 0.0) {
-            maximumRate = std::max(maximumRate, initialOutflowRates[column] / currentVolumes[column]);
+            maximumBasalAdvectiveRate =
+                std::max(maximumBasalAdvectiveRate, initialBasalOutflowRates[column] / currentVolumes[column]);
+            maximumCombinedAdvectiveRate =
+                std::max(maximumCombinedAdvectiveRate, initialCombinedOutflowRates[column] / currentVolumes[column]);
         }
+        maximumSpreadingDiffusionRate = std::max(maximumSpreadingDiffusionRate, columnSpreadingDiffusionRates[column]);
     }
-    const double rawSubsteps =
-        std::ceil((maximumRate * durationSeconds) / (0.5 * configuration.maximumCrustalCourantNumber));
+    // Check explicit Gershgorin discrete maximum-principle stability (dt_sub * sum(M_e * rho * g) / A_i <= 0.45).
+    // When soft/molten lithosphere makes explicit height diffusion stiff, switch to unconditionally monotone
+    // backward-Euler implicit Bingham spreading so 2*dx pentagon ringing vanishes while remaining dt-convergent.
+    constexpr double maximumExplicitDiffusiveHeightCourant = 0.45;
+    const double explicitSubsteps =
+        std::ceil((maximumCombinedAdvectiveRate * durationSeconds) / (0.5 * configuration.maximumCrustalCourantNumber));
+    const double clampedExplicitSubsteps = std::clamp(
+        explicitSubsteps, 1.0, static_cast<double>(std::max<std::uint32_t>(1U, configuration.maximumCrustalSubsteps)));
+    const bool useImplicitBinghamSpreading =
+        (maximumSpreadingDiffusionRate * (durationSeconds / clampedExplicitSubsteps)) >
+        maximumExplicitDiffusiveHeightCourant;
+    const double rawSubsteps = useImplicitBinghamSpreading
+                                   ? std::ceil((maximumBasalAdvectiveRate * durationSeconds) /
+                                               (0.5 * configuration.maximumCrustalCourantNumber))
+                                   : explicitSubsteps;
     const std::uint32_t substepCount = static_cast<std::uint32_t>(std::clamp(
         rawSubsteps, 1.0, static_cast<double>(std::max<std::uint32_t>(1U, configuration.maximumCrustalSubsteps))));
     const double substepDurationSeconds = durationSeconds / static_cast<double>(substepCount);
@@ -156,19 +194,29 @@ std::expected<CrustalDeformationSummary, std::string> applyCrustalDeformation(
             return std::unexpected("Crustal deformation cancelled");
         }
 
-        // Pass 1: sequential edge-flux evaluation once per undirected edge.
-        dispatchDeformationChunks(edgeChunkCount, workQueue, [&](std::size_t chunkIndex) noexcept {
-            const std::size_t beginEdge = chunkIndex * crustalDeformationEdgeChunkSize;
-            const std::size_t endEdge = std::min(beginEdge + crustalDeformationEdgeChunkSize, edgeCount);
-            const double* radiiData = currentRadii.data();
-            double* plannedData = plannedEdgeVolumes.data();
-            for (std::size_t edgeIndex = beginEdge; edgeIndex < endEdge; ++edgeIndex) {
-                const auto& edge = networkEdgeData[edgeIndex];
-                const double radiusDifference = radiiData[edge.firstColumn] - radiiData[edge.secondColumn];
-                plannedData[edgeIndex] =
-                    computeNetCrustalEdgeFluxCubicMetersPerSecond(edge, radiusDifference) * substepDurationSeconds;
+        // Pass 1: evaluate undirected edge transport volumes (implicit Bingham spreading when stiff, explicit
+        // otherwise).
+        if (useImplicitBinghamSpreading) {
+            auto implicitResult =
+                solveImplicitBinghamCrustalSpreading(grid, network, currentRadii, columnSurfaceAreas,
+                                                     inverseSurfaceAreas, substepDurationSeconds, plannedEdgeVolumes);
+            if (!implicitResult) {
+                return std::unexpected(std::move(implicitResult.error()));
             }
-        });
+        } else {
+            dispatchDeformationChunks(edgeChunkCount, workQueue, [&](std::size_t chunkIndex) noexcept {
+                const std::size_t beginEdge = chunkIndex * crustalDeformationEdgeChunkSize;
+                const std::size_t endEdge = std::min(beginEdge + crustalDeformationEdgeChunkSize, edgeCount);
+                const double* radiiData = currentRadii.data();
+                double* plannedData = plannedEdgeVolumes.data();
+                for (std::size_t edgeIndex = beginEdge; edgeIndex < endEdge; ++edgeIndex) {
+                    const auto& edge = networkEdgeData[edgeIndex];
+                    const double radiusDifference = radiiData[edge.firstColumn] - radiiData[edge.secondColumn];
+                    plannedData[edgeIndex] =
+                        computeNetCrustalEdgeFluxCubicMetersPerSecond(edge, radiusDifference) * substepDurationSeconds;
+                }
+            });
+        }
 
         // Pass 2: compute per-column Courant scale factor and pack donor transfer state once per column.
         dispatchDeformationChunks(columnChunkCount, workQueue, [&](std::size_t chunkIndex) noexcept {

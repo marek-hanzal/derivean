@@ -29,6 +29,7 @@ namespace derivean::simulation::crustalTectonics {
 [[nodiscard]] std::expected<CrustalTectonicsResult, std::string> finalizeTectonicsStepAndCrustalSurface(
     world::MaterialFields workingFields, std::vector<thermodynamics::ThermodynamicState> finalStates,
     PlanetaryMorphologyMemory workingMorphology, LithosphericStressField stressField,
+    std::span<const double> upperMantleDynamicPressurePascals,
     const mantleConvection::MantleConvectionLedger& convectionLedger, const CrustalDeformationSummary& crustalSummary,
     const BuoyantMeltAscentSummary& volcanicSummary, const PetrologicReactionSummary& petrologicSummary,
     const radialMechanics::HydrostaticRelaxationSummary& hydrostaticSummary,

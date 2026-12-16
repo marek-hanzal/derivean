@@ -36,6 +36,7 @@ struct MantleColumnCouplingInputs {
     std::span<const double> columnRadiatingSurfaceTemperaturesKelvin;
     std::span<const SurfaceFluidSourceRecord> surfaceFluidSources;
     std::span<const ColumnCrustDifferentiationIncrement> columnDifferentiatedCrustIncrements;
+    std::span<const double> upperMantleDynamicPressurePascals{};
 };
 
 // Evolves the authoritative L_surface 2D crustal tier across one physical step:

@@ -1,3 +1,6 @@
+// Cohesive coupled mantle-convection and crustal-tectonics step driver (~254 lines): solves divergence-free
+// convective velocities, evaluates lithospheric stress, applies deformation/melt-ascent/petrology/advection,
+// relaxes hydrostatic equilibrium, verifies exact mass/energy conservation, and advances the 2D crustal surface.
 #include "crustal-tectonics/fn/EvolveConvectionAndTectonics.hpp"
 
 #include "astronomy/fn/MakeInitialOrbitConfiguration.hpp"
@@ -233,8 +236,9 @@ std::expected<CrustalTectonicsResult, std::string> evolveConvectionAndTectonics(
 
     return finalizeTectonicsStepAndCrustalSurface(
         std::move(workingFields), std::move(finalStates), std::move(workingMorphology), std::move(stressField),
-        convectionLedger, crustalSummary, volcanicSummary, petrologicSummary, hydrostaticSummary, *conservation,
-        interval, durationSeconds, laws, configuration, priorCrustalSurface, std::move(cancellation), workQueue);
+        convectionNetwork.upperMantleDynamicPressurePascals, convectionLedger, crustalSummary, volcanicSummary,
+        petrologicSummary, hydrostaticSummary, *conservation, interval, durationSeconds, laws, configuration,
+        priorCrustalSurface, std::move(cancellation), workQueue);
 }
 
 std::expected<CrustalTectonicsResult, std::string> evolveConvectionAndTectonics(

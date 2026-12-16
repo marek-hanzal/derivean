@@ -119,8 +119,10 @@ std::expected<CrustalSurfaceResult, std::string> evolveCrustalSurface(
     std::vector<double> upperMantleTemperatures;
     std::vector<double> upperMantleDensities;
     std::vector<double> dynamicTopography;
+    std::vector<double> thermalLithosphereThicknesses;
     populateThinShellInputs(surfaceGrid, *mapping, fields, states, lookup, mantleInputs, workingState, thinShellInputs,
-                            upperMantleTemperatures, upperMantleDensities, dynamicTopography, workQueue);
+                            upperMantleTemperatures, upperMantleDensities, dynamicTopography,
+                            thermalLithosphereThicknesses, workQueue);
     thinShellInputs.freeSurfaceStabilizationDurationSeconds = std::max(durationSeconds, 0.0);
 
     CrustalSurfaceResult result{};
@@ -149,7 +151,7 @@ std::expected<CrustalSurfaceResult, std::string> evolveCrustalSurface(
     if (configuration.enableStratigraphyAdvection) {
         const StratigraphyEvolutionInputs stratigraphyInputs{
             .surfaceGravityMetersPerSecondSquared = thinShellInputs.surfaceGravityMetersPerSecondSquared,
-            .lithosphereThicknessMeters = thinShellInputs.lithosphereThicknessMeters,
+            .lithosphereThicknessMeters = thermalLithosphereThicknesses,
             .asthenosphereViscosityPascalSeconds = thinShellInputs.asthenosphereViscosityPascalSeconds,
             .upperMantleTemperatureKelvin = upperMantleTemperatures,
             .upperMantleDensityKilogramsPerCubicMeter = upperMantleDensities,

@@ -1,5 +1,6 @@
 #include "mantle-convection/fn/ReconstructConvectionFluxes.hpp"
 
+#include "matter/fn/ColumnGeometry.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 
 #include <algorithm>
@@ -57,6 +58,29 @@ PressureProjectionSummary reconstructDivergenceFreeFluxes(ConvectionNetwork& net
         if (massAreaFactor > 0.0) {
             world::accumulate(upperMantleSpeedSum, std::abs(face.projectedMassFluxKilogramsPerSecond) / massAreaFactor);
             ++upperMantleFaceCount;
+        }
+    }
+
+    // Extract zero-mean upper-mantle dynamic pressure anomaly P_dyn [Pa] at the base of the lithosphere
+    // (upperMantleLayer = K - 2) from the exact divergence-free Brinkman-Stokes pressure projection.
+    network.upperMantleDynamicPressurePascals.assign(network.columnCount, 0.0);
+    if (network.columnCount > 0U && network.radialLayerCount > 0U) {
+        const std::uint32_t upperMantleLayer = network.radialLayerCount >= 2U ? (network.radialLayerCount - 2U) : 0U;
+        world::CompensatedSum pressureSum{};
+        for (std::uint32_t columnIndex = 0U; columnIndex < network.columnCount; ++columnIndex) {
+            const std::uint32_t upperCell =
+                world::columnCellIndex(columnIndex, upperMantleLayer, network.radialLayerCount);
+            if (upperCell < dynamicPressurePascals.size()) {
+                const double cellPressure = dynamicPressurePascals[upperCell];
+                network.upperMantleDynamicPressurePascals[columnIndex] = cellPressure;
+                world::accumulate(pressureSum, cellPressure);
+            }
+        }
+        const double meanPressure = world::combined(pressureSum) / static_cast<double>(network.columnCount);
+        if (meanPressure != 0.0) {
+            for (double& entry : network.upperMantleDynamicPressurePascals) {
+                entry -= meanPressure;
+            }
         }
     }
 

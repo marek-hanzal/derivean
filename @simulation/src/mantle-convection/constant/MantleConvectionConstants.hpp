@@ -9,9 +9,18 @@ namespace derivean::simulation::mantleConvection {
 // See docs/credits.md#mantle-convection-and-crustal-tectonics-v6.
 inline constexpr double defaultStokesConvectionDragCoefficient = 18.0;
 
-// Resolution-independent characteristic convective boundary-layer / plume width as a fraction of the
-// planetary radial span (meanSurfaceRadius - coreInnerRadius), matching ~550-600 km Earth mantle scale.
-inline constexpr double defaultConvectiveLengthFraction = 0.10;
+// Resolution-independent characteristic convective length scale as a fraction of the planetary radial span
+// (meanSurfaceRadius - coreInnerRadius), matching whole-mantle convective depth (~2,400-2,890 km on Earth;
+// Bunge, Richards & Baumgardner 1996; Zhong et al. 2000).
+inline constexpr double defaultConvectiveLengthFraction = 0.40;
+
+// Brinkman-Stokes horizontal viscous-shear coupling length as a fraction of mean planetary surface radius
+// (Brinkman 1947; Bunge et al. 1996; Zhong et al. 2000): filtering shell buoyancy via SPD
+// (I - L_visc^2 * laplacian_S) b_eff = b_raw introduces Stokes horizontal viscous dissipation ~ l(l+1),
+// suppressing short-wavelength (l >= 6) Darcy cellularity so long-wavelength l = 1..3 cells organize globally.
+inline constexpr double defaultViscousShearCouplingLengthFraction = 0.33;
+inline constexpr double defaultViscousShearFilterRelativeTolerance = 1.0e-8;
+inline constexpr std::uint32_t defaultMaximumViscousShearFilterIterations = 128U;
 
 // Critical Rayleigh number for rigid-boundary Rayleigh-Benard thermal convection (Chandrasekhar 1961;
 // Turcotte & Schubert 2014 Ch. 6 Eq. 6.271) governing convective thermal boundary-layer plume width

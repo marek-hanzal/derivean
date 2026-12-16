@@ -54,6 +54,10 @@ bool isValidMaterialEquationOfState(const MaterialEquationOfState& equation) {
         isNonNegativeFinite(equation.activationVolumeCubicMetersPerMole) &&
         isNonNegativeFinite(equation.solidReferenceTemperatureKelvin) &&
         isNonNegativeFinite(equation.solidReferencePressurePascals) &&
+        isNonNegativeFinite(equation.highPressureCreepTransitionPressurePascals) &&
+        isNonNegativeFinite(equation.highPressureCreepTransitionWidthPascals) &&
+        std::isfinite(equation.highPressureCreepViscosityMultiplier) &&
+        equation.highPressureCreepViscosityMultiplier >= 1.0 &&
         (!(equation.liquidViscosityPascalSeconds > 0.0 && equation.solidReferenceViscosityPascalSeconds > 0.0) ||
          equation.solidReferenceViscosityPascalSeconds >= equation.liquidViscosityPascalSeconds) &&
         isUnitIntervalFinite(equation.meltPercolationThreshold) &&

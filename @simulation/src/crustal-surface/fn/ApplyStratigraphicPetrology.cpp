@@ -1,4 +1,4 @@
-// Cohesive parallel stratigraphic petrology & root-removal kernel (~496 lines): exact multi-species Clapeyron
+// Cohesive parallel stratigraphic petrology & root-removal kernel (~534 lines): exact multi-species Clapeyron
 // metamorphism, lower-crustal anatexis, Rayleigh-Taylor delamination, and thermal asthenospheric ablation with
 // O(1) monotone CSR cursors, chemical-family mass conservation, and 1T == NT bitwise determinism.
 #include "crustal-surface/fn/ApplyStratigraphicPetrology.hpp"
@@ -18,7 +18,9 @@
 namespace derivean::simulation::crustalSurface {
 namespace {
 
-constexpr double crustalAnatexisTimescaleSeconds = 12.0e6 * chronology::secondsPerJulianYear;
+// Granitic/TTG partial-melt segregation timescale from thickened hot mafic lower crust (~4.5 Myr; Rapp & Watson 1995;
+// Petford et al. 2000).
+constexpr double crustalAnatexisTimescaleSeconds = 4.5e6 * chronology::secondsPerJulianYear;
 constexpr double rayleighTaylorDelaminationGeometricFactor = 12.0;
 
 struct LayerSpeciesMetrics {
@@ -180,7 +182,10 @@ StratigraphicPetrologySummary applyStratigraphicMetamorphismAndAnatexis(
         return summary;
     }
     const double anatexisStepFactor = -std::expm1(-std::min(durationSeconds / crustalAnatexisTimescaleSeconds, 60.0));
-    constexpr double thermalAblationTimescale = 1.0e6 * chronology::secondsPerJulianYear;
+    // Conductive thermal erosion timescale for a submerged orogenic crustal root (~5 Myr; Turcotte & Schubert 2014
+    // Ch. 4; Houseman & Molnar 1997), allowing 45-55 km mountain roots while preventing runaway global crustal
+    // thickening.
+    constexpr double thermalAblationTimescale = 5.0e6 * chronology::secondsPerJulianYear;
     const double thermalAblationStepFactor = -std::expm1(-std::min(durationSeconds / thermalAblationTimescale, 60.0));
 
     std::array<double, maximumIndexedSpeciesKey> metamorphicConvertedFractions{};
@@ -414,19 +419,36 @@ StratigraphicPetrologySummary applyStratigraphicMetamorphismAndAnatexis(
                             if (productEquation != nullptr && midpointTemperature > solidus && liquidus > solidus) {
                                 const double meltFraction =
                                     std::clamp((midpointTemperature - solidus) / (liquidus - solidus), 0.0, 1.0);
-                                const double extractFraction = std::clamp(
-                                    meltFraction * equation.partialMeltDifferentiationFraction * anatexisStepFactor,
-                                    0.0, 0.35);
-                                const double extractedThickness = extractFraction * speciesThickness;
-                                if (extractedThickness > 0.0) {
+                                const auto* restiteEquation =
+                                    (equation.metamorphicProductComponent != 0U &&
+                                     equation.metamorphicProductComponent < maximumIndexedSpeciesKey)
+                                        ? lookup.equations[equation.metamorphicProductComponent]
+                                        : nullptr;
+                                const bool hasDenseRestite =
+                                    restiteEquation != nullptr &&
+                                    restiteEquation->conservedChemicalFamily == equation.conservedChemicalFamily &&
+                                    restiteEquation->referenceDensityKilogramsPerCubicMeter >
+                                        equation.referenceDensityKilogramsPerCubicMeter;
+                                const double reactionFraction =
+                                    hasDenseRestite
+                                        ? std::clamp(meltFraction * anatexisStepFactor, 0.0, 0.45)
+                                        : std::clamp(meltFraction * equation.partialMeltDifferentiationFraction *
+                                                         anatexisStepFactor,
+                                                     0.0, 0.35);
+                                const double reactedThickness = reactionFraction * speciesThickness;
+                                if (reactedThickness > 0.0) {
                                     const double parentDensity =
                                         std::max(equation.referenceDensityKilogramsPerCubicMeter, 1.0);
                                     const double productDensity =
                                         std::max(productEquation->referenceDensityKilogramsPerCubicMeter, 1.0);
+                                    const double meltMassFraction =
+                                        hasDenseRestite
+                                            ? std::clamp(equation.partialMeltDifferentiationFraction, 0.0, 1.0)
+                                            : 1.0;
                                     const double buoyantThickness =
-                                        extractedThickness * (parentDensity / productDensity);
+                                        (meltMassFraction * reactedThickness) * (parentDensity / productDensity);
                                     lowerSpecies[speciesKey] =
-                                        std::max(0.0, lowerSpecies[speciesKey] - extractedThickness);
+                                        std::max(0.0, lowerSpecies[speciesKey] - reactedThickness);
                                     const std::uint32_t productKey = equation.partialMeltProductComponent;
                                     const std::uint32_t productBit = 1U << productKey;
                                     if ((upperActiveMask & productBit) == 0U) {
@@ -434,6 +456,23 @@ StratigraphicPetrologySummary applyStratigraphicMetamorphismAndAnatexis(
                                         upperActiveMask |= productBit;
                                     } else {
                                         upperSpecies[productKey] += buoyantThickness;
+                                    }
+                                    // Rapp & Watson (1995): complementary dense mafic restite remains in lowerCrust
+                                    // conserving exact chemical-family mass and driving eclogite delamination/slab
+                                    // pull.
+                                    if (hasDenseRestite && meltMassFraction < 1.0) {
+                                        const double restiteDensity =
+                                            std::max(restiteEquation->referenceDensityKilogramsPerCubicMeter, 1.0);
+                                        const double restiteThickness = ((1.0 - meltMassFraction) * reactedThickness) *
+                                                                        (parentDensity / restiteDensity);
+                                        const std::uint32_t restiteKey = equation.metamorphicProductComponent;
+                                        const std::uint32_t restiteBit = 1U << restiteKey;
+                                        if ((lowerActiveMask & restiteBit) == 0U) {
+                                            lowerSpecies[restiteKey] = restiteThickness;
+                                            lowerActiveMask |= restiteBit;
+                                        } else {
+                                            lowerSpecies[restiteKey] += restiteThickness;
+                                        }
                                     }
                                     lowerModified = true;
                                     upperModified = true;

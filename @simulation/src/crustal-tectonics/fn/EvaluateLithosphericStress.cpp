@@ -1,3 +1,5 @@
+// Cohesive lithospheric stress and Anderson fault-regime evaluator (~264 lines): Voronoi tangent strain-rate tensor,
+// depth-integrated dry Byerlee/Karato strength, Brinkman-scaled basal stress transfer, and strain-weakened faulting.
 #include "crustal-tectonics/fn/EvaluateLithosphericStress.hpp"
 #include "crustal-tectonics/constant/CrustalTectonicsConstants.hpp"
 #include "crustal-tectonics/fn/EvaluateLithosphericStrength.hpp"
@@ -13,6 +15,7 @@
 #include <atomic>
 #include <cmath>
 #include <mutex>
+#include <numbers>
 #include <optional>
 #include <vector>
 
@@ -147,7 +150,17 @@ std::expected<LithosphericStressField, std::string> evaluateLithosphericStress(
                                                     : surfaceCellViscosity;
             const double mantleViscosity = cellCreepingViscositiesPascalSeconds[mantleCell];
             const double mantleDepthMeters = std::max(surfaceRadius - fields.coreInnerRadiusMeters, 1.0);
-            const double convectiveHalfWavelengthMeters = 0.5 * mantleDepthMeters;
+            const double brinkmanHalfWavelengthMeters =
+                configuration.convectionConfiguration.enableHorizontalViscousShearCoupling
+                    ? (2.75 * std::max(configuration.convectionConfiguration.viscousShearCouplingLengthFraction, 0.0) *
+                       surfaceRadius)
+                    : 0.0;
+            // Integrate mantle basal shear traction across the coherent convective half-wavelength: classical
+            // 0.5 * D cells without Brinkman coupling, widening to the Brinkman cutoff half-wavelength pi * L_visc
+            // when horizontal viscous-shear coupling organizes flow into l = 1..3 cells (Zhong et al. 2000; Turcotte &
+            // Schubert 2014).
+            const double convectiveHalfWavelengthMeters =
+                std::max(0.5 * mantleDepthMeters, brinkmanHalfWavelengthMeters);
             const double lithosphereThicknessMeters =
                 std::max(fields.outerRadiusMeters[surfaceCell] - fields.innerRadiusMeters[surfaceCell], 1.0);
             const double mantleLayerThicknessMeters =

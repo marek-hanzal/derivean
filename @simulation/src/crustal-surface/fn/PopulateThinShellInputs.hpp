@@ -23,6 +23,7 @@ void populateThinShellInputs(const world::voronoiSphere::VoronoiSphereGrid& surf
                              const CrustalSurfaceState& workingState, ThinShellCellInputs& thinShellInputsOut,
                              std::vector<double>& upperMantleTemperaturesOut,
                              std::vector<double>& upperMantleDensitiesOut, std::vector<double>& dynamicTopographyOut,
+                             std::vector<double>& thermalLithosphereThicknessesOut,
                              core::WorkQueue* workQueue = nullptr);
 
 } // namespace derivean::simulation::crustalSurface

@@ -40,6 +40,11 @@ struct MaterialEquationOfState {
     double activationVolumeCubicMetersPerMole = 0.0;
     double solidReferenceTemperatureKelvin = 0.0;
     double solidReferencePressurePascals = 0.0;
+    // Smooth pressure-driven solid-state creep stiffening across a high-pressure mineral phase transition
+    // (e.g. ringwoodite -> bridgmanite + ferropericlase near ~23.5 GPa / 660 km depth; Hager 1984; Bunge et al. 1996).
+    double highPressureCreepTransitionPressurePascals = 0.0;
+    double highPressureCreepTransitionWidthPascals = 0.0;
+    double highPressureCreepViscosityMultiplier = 1.0;
     double meltPercolationThreshold = 0.0;
     double porousMeltExtractionThreshold = 0.02;
     double characteristicDropletDiameterMeters = 0.0;

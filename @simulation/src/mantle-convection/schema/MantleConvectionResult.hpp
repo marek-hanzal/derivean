@@ -11,6 +11,7 @@ struct MantleConvectionResult {
     world::MaterialFields fields;
     std::vector<double> upperMantleEdgeVelocitiesMetersPerSecond;
     std::vector<double> upperMantleRadialVelocitiesMetersPerSecond;
+    std::vector<double> upperMantleDynamicPressurePascals;
     std::vector<double> columnConvectiveHeatFluxWattsPerSquareMeter;
     std::vector<double> cellCreepingViscositiesPascalSeconds;
     MantleConvectionLedger ledger;

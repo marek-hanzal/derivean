@@ -1,8 +1,9 @@
-// Cohesive mantle convection face-network builder (~345 lines): evaluates parallel radial and lateral Voronoi
-// face buoyancy/conductance profiles and assembles network.faces in canonical deterministic order.
+// Cohesive mantle convection face-network builder (~353 lines): evaluates parallel radial and lateral Voronoi
+// face buoyancy/conductance profiles, Brinkman-Stokes shear filtering, and canonical deterministic face assembly.
 #include "mantle-convection/fn/BuildConvectionNetwork.hpp"
 
 #include "mantle-convection/constant/MantleConvectionConstants.hpp"
+#include "mantle-convection/fn/ApplyHorizontalViscousShearFilter.hpp"
 #include "mantle-convection/fn/ColumnPressurePreconditioner.hpp"
 #include "mantle-convection/fn/EvaluateConvectionBuoyancy.hpp"
 #include "mantle-convection/fn/EvaluateStratificationDamping.hpp"
@@ -90,6 +91,13 @@ std::expected<ConvectionNetwork, std::string> buildConvectionNetwork(
                                                                                    fields.outerRadiusMeters[cellIndex]);
         }
     }
+
+    if (auto filtered = applyHorizontalViscousShearFilter(fields, states, laws, centroidRadiiMeters, meanSurfaceRadius,
+                                                          configuration, network, workQueue);
+        !filtered) {
+        return std::unexpected(std::move(filtered.error()));
+    }
+    network.upperMantleDynamicPressurePascals.assign(columnCount, 0.0);
 
     network.upperMantleLateralFaceByVoronoiEdge.assign(grid.edges.size(), invalidVoronoiEdgeIndex);
     network.upperMantleBottomRadialFaceByColumn.assign(columnCount, invalidVoronoiEdgeIndex);

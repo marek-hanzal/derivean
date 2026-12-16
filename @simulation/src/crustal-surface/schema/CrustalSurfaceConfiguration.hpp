@@ -13,26 +13,33 @@ struct CrustalSurfaceConfiguration {
     bool enableImpactBombardment = true;
 
     // Maximum intact lithosphere-to-asthenosphere viscosity ratio for thin-shell rigidity and SPD conditioning
-    // (Moresi & Solomatov 1998; Tackley 2000).
-    double maximumLithosphereToAsthenosphereViscosityRatio = 1.0e4;
+    // (Moresi & Solomatov 1998; Tackley 2000; Coltice et al. 2012: keeps solid plate interiors rigid even over a
+    // hot early 1e18 Pa*s asthenosphere so plastic yielding localizes cleanly into narrow plate boundaries).
+    double maximumLithosphereToAsthenosphereViscosityRatio = 5.0e5;
+    // Planetary-scale fault-network effective yield strength scale relative to intact laboratory dry Byerlee envelope
+    // (Moresi & Solomatov 1998; Tackley 2000; Coltice et al. 2012: keeps intact plate interiors rigid while localizing
+    // plastic rupture strictly along high-stress plate boundaries).
+    double lithosphericYieldStrengthScaleFactor = 0.55;
     // Maximum fractional yield-strength weakening at unit plastic damage D = 1 (Bercovici & Ricard 2014).
-    double maximumDamageYieldWeakeningFraction = 0.90;
+    double maximumDamageYieldWeakeningFraction = 0.94;
     // Exponent controlling grain-size-reduction creep softening at unit damage D = 1.
-    double maximumDamageViscosityReductionExponent = 0.85;
+    double maximumDamageViscosityReductionExponent = 0.94;
     // Characteristic finite plastic strain for mature shear-zone damage accumulation (Lavier et al. 2000).
-    double damageAccumulationStrainScale = 0.015;
-    // Reference thermal grain-growth healing timescale at reference mid-lithosphere temperature [s].
-    double damageHealingReferenceTimescaleSeconds = 60.0e6 * chronology::secondsPerJulianYear;
+    double damageAccumulationStrainScale = 0.010;
+    // Reference thermal grain-growth healing timescale at 950 K [s] (Bercovici & Ricard 2014: rapidly heals sub-yield
+    // plate interiors to D ~ 0 while maintaining sharp weak mylonite zones along active plate boundaries).
+    double damageHealingReferenceTimescaleSeconds = 40.0e6 * chronology::secondsPerJulianYear;
     double damageHealingReferenceTemperatureKelvin = 950.0;
     double damageHealingActivationEnergyJoulesPerMole = 1.8e5;
 
-    // Slab-pull negative-buoyancy coupling efficiency (Forsyth & Uyeda 1975).
-    double slabPullCouplingFactor = 1.0;
+    // Slab-pull / lithospheric negative-buoyancy transmission efficiency to the surface plate (Forsyth & Uyeda 1975;
+    // Conrad & Lithgow-Bertelloni 2002).
+    double slabPullCouplingFactor = 0.62;
 
     // Picard visco-plastic nonlinear iteration and inexact multigrid PCG tolerances (Eisenstat & Walker 1996).
-    std::uint32_t maximumPicardIterations = 5U;
+    std::uint32_t maximumPicardIterations = 10U;
     double picardRelativeVelocityTolerance = 2.0e-2;
-    std::uint32_t maximumLinearSolverIterations = 24U;
+    std::uint32_t maximumLinearSolverIterations = 32U;
     double linearSolverRelativeTolerance = 1.0e-3;
 
     // Upwind 2D stratigraphic advection Courant limit and substep bound.

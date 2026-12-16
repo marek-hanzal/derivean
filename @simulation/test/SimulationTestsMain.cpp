@@ -38,6 +38,7 @@ int runRadialMechanicsCoreTests();
 int runRadialMechanicsHistoryBenchmark();
 int runRadialMechanicsIntegrationTests();
 int runSampleTimeTests();
+int runSeed42TectonicDiagnosticBenchmark();
 int runSignedClockOffsetContinuityTests();
 int runSimulationClockRolloverContinuityTests();
 int runSimulationClockTickAndToleranceTests();
@@ -95,6 +96,7 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "radialMechanics", .core = runRadialMechanicsCoreTests, .integration = runRadialMechanicsIntegrationTests},
     {.name = "radialMechanicsHistory", .integration = runRadialMechanicsHistoryBenchmark, .explicitOnly = true},
     {.name = "sampleTime", .core = runSampleTimeTests},
+    {.name = "seed42TectonicDiagnostic", .integration = runSeed42TectonicDiagnosticBenchmark, .explicitOnly = true},
     {.name = "signedClockOffsetContinuity", .core = runSignedClockOffsetContinuityTests},
     {.name = "simulationClockRolloverContinuity", .core = runSimulationClockRolloverContinuityTests},
     {.name = "simulationClockTickTolerance", .core = runSimulationClockTickAndToleranceTests},
