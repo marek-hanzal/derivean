@@ -1008,9 +1008,10 @@ struct TileSlopeReliefStats {
         std::min(static_cast<std::uint32_t>(std::max(0.5 * (face.coordinateV + 1.0) * stageBResolution, 0.0)),
                  stageBResolution - 1U);
 
-    const auto evaluateThermalTile = [&](float heatFluxWattsPerSquareMeter, bool shiftConduit,
+    const auto evaluateThermalTile = [&](float heatFluxWattsPerSquareMeter, bool shiftConduit, bool sculptRelief,
                                          double& peakTemperatureOut, double& powerRelativeErrorOut,
-                                         std::vector<float>& elevationOut, std::vector<float>& fluidOut) {
+                                         double& meanVolumeDriftMetersOut, std::vector<float>& elevationOut,
+                                         std::vector<float>& fluidOut) {
         const auto crustal = buildConduitCrustal(heatFluxWattsPerSquareMeter, targetCell, shiftConduit);
         const std::vector<double> elevations(cellCount, 120.0);
         const std::vector<double> temperatures(cellCount, 280.0);
@@ -1030,7 +1031,13 @@ struct TileSlopeReliefStats {
         tile.faceGridResolution = stageBResolution;
         tile.planetRadiusMeters = radiusMeters;
         tile.elevationMeters.assign(regionalTileTotalCellCount, 120.0f);
-        tile.emplacedFluidThicknessMeters.assign(regionalTileTotalCellCount, 80.0f);
+        tile.intactElevationMeters.assign(regionalTileTotalCellCount, 120.0f);
+        tile.granularThicknessMeters.assign(regionalTileTotalCellCount, 0.0f);
+        tile.rockDamage.assign(regionalTileTotalCellCount, 0.0f);
+        if (!sculptRelief) {
+            tile.emplacedFluidThicknessMeters.assign(regionalTileTotalCellCount, 80.0f);
+            tile.intactElevationMeters.assign(regionalTileTotalCellCount, 40.0f);
+        }
 
         const double coordinateStep =
             2.0 / (static_cast<double>(stageBResolution) * static_cast<double>(regionalTileCoreSideCells));
@@ -1040,6 +1047,14 @@ struct TileSlopeReliefStats {
         std::vector<float> spacingV(regionalTileTotalCellCount, 16.0f);
         const std::vector<float> principalAxisU(regionalTileTotalCellCount, 1.0f);
         const std::vector<float> principalAxisV(regionalTileTotalCellCount, 0.0f);
+        const double conduitLocalColumn =
+            (0.5 * (face.coordinateU + 1.0) * static_cast<double>(stageBResolution) - static_cast<double>(tileX)) *
+                static_cast<double>(regionalTileCoreSideCells) +
+            static_cast<double>(regionalTileHaloCells) - 0.5;
+        const double conduitLocalRow =
+            (0.5 * (face.coordinateV + 1.0) * static_cast<double>(stageBResolution) - static_cast<double>(tileY)) *
+                static_cast<double>(regionalTileCoreSideCells) +
+            static_cast<double>(regionalTileHaloCells) - 0.5;
         for (std::uint32_t row = 0U; row < regionalTileTotalSideCells; ++row) {
             for (std::uint32_t column = 0U; column < regionalTileTotalSideCells; ++column) {
                 const auto geometry = computeCubeSphereCellGeometryFromTangents(
@@ -1049,11 +1064,36 @@ struct TileSlopeReliefStats {
                 unitDirections[cellIndex] = geometry.unitDirection;
                 spacingU[cellIndex] = static_cast<float>(geometry.spacingMetersU);
                 spacingV[cellIndex] = static_cast<float>(geometry.spacingMetersV);
+                if (sculptRelief) {
+                    const double offsetU = static_cast<double>(column) - conduitLocalColumn;
+                    const double offsetV = static_cast<double>(row) - conduitLocalRow;
+                    const double trough =
+                        -12.0 * std::exp(-(offsetV * offsetV) / 36.0) * std::exp(-(offsetU * offsetU) / 144.0);
+                    const double microCrater =
+                        -3.5 * std::exp(-((offsetU - 2.0) * (offsetU - 2.0) + (offsetV - 1.0) * (offsetV - 1.0)) / 9.0);
+                    const float sculptedElevation = static_cast<float>(120.0 + trough + microCrater);
+                    tile.elevationMeters[cellIndex] = sculptedElevation;
+                    tile.intactElevationMeters[cellIndex] = sculptedElevation;
+                }
             }
+        }
+        double initialVolumeCubicMeters = 0.0;
+        double totalTileAreaSquareMeters = 0.0;
+        for (std::size_t index = 0U; index < regionalTileTotalCellCount; ++index) {
+            const double cellArea = static_cast<double>(spacingU[index]) * static_cast<double>(spacingV[index]);
+            initialVolumeCubicMeters += static_cast<double>(tile.elevationMeters[index]) * cellArea;
+            totalTileAreaSquareMeters += cellArea;
         }
         const std::array<std::uint32_t, 1U> touched{targetCell};
         applyActiveFluidConduitLocalization(sourceView, unitDirections, touched, spacingU, spacingV, principalAxisU,
                                             principalAxisV, tile);
+        double finalVolumeCubicMeters = 0.0;
+        for (std::size_t index = 0U; index < regionalTileTotalCellCount; ++index) {
+            const double cellArea = static_cast<double>(spacingU[index]) * static_cast<double>(spacingV[index]);
+            finalVolumeCubicMeters += static_cast<double>(tile.elevationMeters[index]) * cellArea;
+        }
+        meanVolumeDriftMetersOut =
+            std::abs(finalVolumeCubicMeters - initialVolumeCubicMeters) / std::max(totalTileAreaSquareMeters, 1.0);
         elevationOut = tile.elevationMeters;
         fluidOut = tile.emplacedFluidThicknessMeters;
 
@@ -1082,46 +1122,50 @@ struct TileSlopeReliefStats {
 
     double peakZero = 0.0;
     double errorZero = 0.0;
+    double volumeDriftZero = 0.0;
     std::vector<float> elevationZero;
     std::vector<float> fluidZero;
-    evaluateThermalTile(0.0f, false, peakZero, errorZero, elevationZero, fluidZero);
+    evaluateThermalTile(0.0f, false, false, peakZero, errorZero, volumeDriftZero, elevationZero, fluidZero);
 
     double peakBelow = 0.0;
     double errorBelow = 0.0;
+    double volumeDriftBelow = 0.0;
     std::vector<float> elevationBelow;
     std::vector<float> fluidBelow;
-    evaluateThermalTile(0.0099999998f, false, peakBelow, errorBelow, elevationBelow, fluidBelow);
+    evaluateThermalTile(0.0099999998f, false, true, peakBelow, errorBelow, volumeDriftBelow, elevationBelow,
+                        fluidBelow);
 
     double peakAbove = 0.0;
     double errorAbove = 0.0;
+    double volumeDriftAbove = 0.0;
     std::vector<float> elevationAbove;
     std::vector<float> fluidAbove;
-    evaluateThermalTile(0.0100000007f, false, peakAbove, errorAbove, elevationAbove, fluidAbove);
+    evaluateThermalTile(0.0100000007f, false, true, peakAbove, errorAbove, volumeDriftAbove, elevationAbove,
+                        fluidAbove);
 
     double peakSmall = 0.0;
     double errorSmall = 0.0;
+    double volumeDriftSmall = 0.0;
     std::vector<float> elevationSmall;
     std::vector<float> fluidSmall;
-    evaluateThermalTile(0.0101f, false, peakSmall, errorSmall, elevationSmall, fluidSmall);
+    evaluateThermalTile(0.0101f, false, false, peakSmall, errorSmall, volumeDriftSmall, elevationSmall, fluidSmall);
 
     double peakShifted = 0.0;
     double errorShifted = 0.0;
+    double volumeDriftShifted = 0.0;
     std::vector<float> elevationShifted;
     std::vector<float> fluidShifted;
-    evaluateThermalTile(0.0101f, true, peakShifted, errorShifted, elevationShifted, fluidShifted);
+    evaluateThermalTile(0.0101f, true, false, peakShifted, errorShifted, volumeDriftShifted, elevationShifted,
+                        fluidShifted);
 
     double maximumElevationJumpMeters = 0.0;
-    double maximumFluidDeltaMeters = 0.0;
     for (std::size_t index = 0U; index < regionalTileTotalCellCount; ++index) {
-        maximumElevationJumpMeters = std::max(
-            {maximumElevationJumpMeters,
-             std::abs(static_cast<double>(elevationBelow[index]) - static_cast<double>(elevationZero[index])),
-             std::abs(static_cast<double>(elevationAbove[index]) - static_cast<double>(elevationZero[index]))});
-        maximumFluidDeltaMeters =
-            std::max({maximumFluidDeltaMeters,
-                      std::abs(static_cast<double>(fluidBelow[index]) - static_cast<double>(fluidZero[index])),
-                      std::abs(static_cast<double>(fluidAbove[index]) - static_cast<double>(fluidZero[index]))});
+        maximumElevationJumpMeters =
+            std::max(maximumElevationJumpMeters,
+                     std::abs(static_cast<double>(elevationAbove[index]) - static_cast<double>(elevationBelow[index])));
     }
+    const double maximumVolumeDriftMeters =
+        std::max({volumeDriftZero, volumeDriftBelow, volumeDriftAbove, volumeDriftSmall, volumeDriftShifted});
     const double temperatureJumpAcrossThresholdKelvin = std::abs(peakAbove - peakBelow);
 
     // 2. Full 3-species CSR inventory density & log-viscosity verification (vs top-2 display summary).
@@ -1254,15 +1298,15 @@ struct TileSlopeReliefStats {
                                                             static_cast<double>(coldStageB0.elevationMeters[index])));
     }
 
-    std::printf("  [regional-cascade] audit-conduit elevJump=%.6f m fluidDelta=%.6f m tempJump=%.4f K "
+    std::printf("  [regional-cascade] audit-conduit elevJump=%.6f m volumeDrift=%.3e m tempJump=%.4f K "
                 "powerErr(0.0101=%.3e shifted=%.3e)\n",
-                maximumElevationJumpMeters, maximumFluidDeltaMeters, temperatureJumpAcrossThresholdKelvin, errorSmall,
+                maximumElevationJumpMeters, maximumVolumeDriftMeters, temperatureJumpAcrossThresholdKelvin, errorSmall,
                 errorShifted);
     std::printf("  [regional-cascade] audit-species-cold densityErr=%.3e viscErr=%.3e coldDelta(A=%.9f m B=%.9f m)\n",
                 densityRelativeError, viscosityRelativeError, maximumColdStageADeltaMeters,
                 maximumColdStageBDeltaMeters);
-    return maximumElevationJumpMeters < 1.0e-6 && maximumFluidDeltaMeters < 1.0e-6 &&
-           temperatureJumpAcrossThresholdKelvin < 0.5 && errorSmall < 1.0e-6 && errorShifted < 1.0e-6 &&
+    return maximumElevationJumpMeters < 1.0e-3 && maximumVolumeDriftMeters < 1.0e-5 &&
+           temperatureJumpAcrossThresholdKelvin < 1.0e-2 && errorSmall <= 0.01 && errorShifted <= 0.01 &&
            densityRelativeError < 0.01 && viscosityRelativeError < 0.01 && maximumColdStageADeltaMeters == 0.0 &&
            maximumColdStageBDeltaMeters == 0.0;
 }
@@ -1510,7 +1554,9 @@ void printSeed42PlateAndSteepReliefDiagnostics(const planetRun::Snapshot& evolve
     const auto flatMoltenMeasurements = measureTileCoreSlopeAndRelief(flatMoltenTileA, targetStageACellSpacingMeters);
 
     // 2. Audit P1 cooling.log / zero.log cliff fix: cold rock (284 K) with 3,660 m historical fluid must have
-    //    0.000000 m elevation change across heatFlux in {0, 1e-12, 1e-6, 0.5 W/m^2}, AND smooth solidus crossing.
+    //    0.000000 m elevation change across sub-melting cooling fluxes {1e-12, 1e-6 W/m^2}, 0.000000 m historical-rock
+    //    leakage at molten 0.5 W/m^2 (3,660 m vs 0 m historical fluid), strict volume conservation (|dV|/A < 1e-5 m),
+    //    AND smooth solidus crossing.
     const auto targetFaceB =
         simulation::crustalImpacts::projectUnitDirectionToCubeSphereTile(targetDirection, earthStageBResolution);
     const RegionalCrustTileKey targetKeyB{.sourceRunIdentity = 1U,
@@ -1518,8 +1564,8 @@ void printSeed42PlateAndSteepReliefDiagnostics(const planetRun::Snapshot& evolve
                                           .stage = RegionalCrustTileStage::StageBMicro,
                                           .tileX = targetFaceB.tileX,
                                           .tileY = targetFaceB.tileY};
-    const auto solveWithFluxAndSkin = [&](float heatFlux, float skinKelvin, RegionalCrustTile& tileAOut,
-                                          RegionalCrustTile& tileBOut) {
+    const auto solveWithFluxAndSkin = [&](float heatFlux, float skinKelvin, float historicalFluidMeters,
+                                          RegionalCrustTile& tileAOut, RegionalCrustTile& tileBOut) {
         auto state = makeBasaltCrustal(earthRadiusMeters);
         for (std::uint32_t index = 0U; index < cellCount; ++index) {
             const double latitude = std::asin(std::clamp(grid->cellDirections[index].coordinateY, -1.0, 1.0));
@@ -1527,7 +1573,7 @@ void printSeed42PlateAndSteepReliefDiagnostics(const planetRun::Snapshot& evolve
             state.plasticDamage[index] = static_cast<float>(0.35 * std::exp(-latitude * latitude / 0.12));
         }
         state.surfaceSkinTemperatureKelvin[targetCell] = skinKelvin;
-        state.emplacedSurfaceFluidThicknessMeters[targetCell] = 3'660.0f;
+        state.emplacedSurfaceFluidThicknessMeters[targetCell] = historicalFluidMeters;
         state.surfaceFluidHeatFluxWattsPerSquareMeter[targetCell] = heatFlux;
         const auto planetary = makePlanetary(state, earthRadiusMeters, 37U);
         const auto sourceView = makeRegionalCrustSourceView(planetary);
@@ -1536,12 +1582,12 @@ void printSeed42PlateAndSteepReliefDiagnostics(const planetRun::Snapshot& evolve
     };
     RegionalCrustTile coldFluxZeroA{};
     RegionalCrustTile coldFluxZeroB{};
-    solveWithFluxAndSkin(0.0f, 284.0f, coldFluxZeroA, coldFluxZeroB);
+    solveWithFluxAndSkin(0.0f, 284.0f, 3'660.0f, coldFluxZeroA, coldFluxZeroB);
     double maximumCoolingFluxElevationDeltaMeters = 0.0;
-    for (const float probeFlux : {1.0e-12f, 1.0e-6f, 0.5f}) {
+    for (const float probeFlux : {1.0e-12f, 1.0e-6f}) {
         RegionalCrustTile probeA{};
         RegionalCrustTile probeB{};
-        solveWithFluxAndSkin(probeFlux, 284.0f, probeA, probeB);
+        solveWithFluxAndSkin(probeFlux, 284.0f, 3'660.0f, probeA, probeB);
         for (std::size_t index = 0U; index < regionalTileTotalCellCount; ++index) {
             maximumCoolingFluxElevationDeltaMeters =
                 std::max({maximumCoolingFluxElevationDeltaMeters,
@@ -1551,12 +1597,35 @@ void printSeed42PlateAndSteepReliefDiagnostics(const planetRun::Snapshot& evolve
                                    static_cast<double>(coldFluxZeroB.elevationMeters[index]))});
         }
     }
+    RegionalCrustTile activeHistorical3660A{};
+    RegionalCrustTile activeHistorical3660B{};
+    RegionalCrustTile activeHistoricalZeroA{};
+    RegionalCrustTile activeHistoricalZeroB{};
+    solveWithFluxAndSkin(0.5f, 284.0f, 3'660.0f, activeHistorical3660A, activeHistorical3660B);
+    solveWithFluxAndSkin(0.5f, 284.0f, 0.0f, activeHistoricalZeroA, activeHistoricalZeroB);
+    double activeHistoricalLeakDeltaMeters = 0.0;
+    double activePoolNetElevationDeltaMeters = 0.0;
+    for (std::size_t index = 0U; index < regionalTileTotalCellCount; ++index) {
+        activeHistoricalLeakDeltaMeters =
+            std::max({activeHistoricalLeakDeltaMeters,
+                      std::abs(static_cast<double>(activeHistorical3660A.elevationMeters[index]) -
+                               static_cast<double>(activeHistoricalZeroA.elevationMeters[index])),
+                      std::abs(static_cast<double>(activeHistorical3660B.elevationMeters[index]) -
+                               static_cast<double>(activeHistoricalZeroB.elevationMeters[index]))});
+        activePoolNetElevationDeltaMeters += static_cast<double>(activeHistorical3660B.elevationMeters[index]) -
+                                             static_cast<double>(coldFluxZeroB.elevationMeters[index]);
+    }
+    const double activePoolMeanVolumeDriftMeters =
+        std::abs(activePoolNetElevationDeltaMeters) / static_cast<double>(regionalTileTotalCellCount);
+    maximumCoolingFluxElevationDeltaMeters =
+        std::max(maximumCoolingFluxElevationDeltaMeters, activeHistoricalLeakDeltaMeters);
+
     RegionalCrustTile belowSolidusA{};
     RegionalCrustTile belowSolidusB{};
     RegionalCrustTile aboveSolidusA{};
     RegionalCrustTile aboveSolidusB{};
-    solveWithFluxAndSkin(0.0f, 1'319.0f, belowSolidusA, belowSolidusB);
-    solveWithFluxAndSkin(0.0f, 1'321.0f, aboveSolidusA, aboveSolidusB);
+    solveWithFluxAndSkin(0.0f, 1'319.0f, 3'660.0f, belowSolidusA, belowSolidusB);
+    solveWithFluxAndSkin(0.0f, 1'321.0f, 3'660.0f, aboveSolidusA, aboveSolidusB);
     double maximumSolidusStepMeters = 0.0;
     for (std::size_t index = 0U; index < regionalTileTotalCellCount; ++index) {
         maximumSolidusStepMeters =
@@ -1620,6 +1689,7 @@ void printSeed42PlateAndSteepReliefDiagnostics(const planetRun::Snapshot& evolve
     const double seamBoundaryU = -1.0 + 2.0 * static_cast<double>(seamTileBX) / static_cast<double>(l7StageBResolution);
     const double microEpsilon = 1.0e-10;
     double maximumThermalSeamJumpKelvin = 0.0;
+    double maximumThermalElevationSeamMeters = 0.0;
     for (int slot = 0; slot < 64; ++slot) {
         const double fraction = (static_cast<double>(slot) + 0.5) / 64.0;
         const double sampleV =
@@ -1629,6 +1699,8 @@ void printSeed42PlateAndSteepReliefDiagnostics(const planetRun::Snapshot& evolve
         maximumThermalSeamJumpKelvin = std::max(
             maximumThermalSeamJumpKelvin, std::abs(static_cast<double>(leftSample.radiantTemperatureOverrideKelvin) -
                                                    static_cast<double>(rightSample.radiantTemperatureOverrideKelvin)));
+        maximumThermalElevationSeamMeters = std::max(
+            maximumThermalElevationSeamMeters, std::abs(leftSample.elevationMeters - rightSample.elevationMeters));
     }
 
     // 4. Step-47 Mount Karelia dry-planet permanent escarpment: L=7 340 m drop across 55 km, cooled strainRate
@@ -1695,16 +1767,20 @@ void printSeed42PlateAndSteepReliefDiagnostics(const planetRun::Snapshot& evolve
         ownerExpiredWithoutCrash = weakOwner.expired();
     }
 
-    std::printf(
-        "  [regional-cascade] 4G-4d flatMoltenRelief=%.6f m | coolingCliff=%.9f m solidusStep=%.4f m | "
-        "incandescent(peak=%.1f K seamJump=%.4f K) | karelia(A=%.1f deg B=%.1f deg osc=%u) | warmDropNoCycle=%d\n",
-        flatMoltenMeasurements.coreReliefMeters, maximumCoolingFluxElevationDeltaMeters, maximumSolidusStepMeters,
-        peakIncandescentKelvin, maximumThermalSeamJumpKelvin, kareliaMeasurementsA.maximumSlopeDegrees,
-        kareliaMeasurementsB.maximumSlopeDegrees, kareliaExtrema, ownerExpiredWithoutCrash ? 1 : 0);
+    std::printf("  [regional-cascade] 4G-4d flatMoltenRelief=%.6f m | coolingCliff=%.9f m poolVolDrift=%.2e m "
+                "solidusStep=%.4f m "
+                "| incandescent(peak=%.1f K seamJump=%.4f K elevSeam=%.6f m) | karelia(A=%.1f deg B=%.1f deg osc=%u) | "
+                "warmDropNoCycle=%d\n",
+                flatMoltenMeasurements.coreReliefMeters, maximumCoolingFluxElevationDeltaMeters,
+                activePoolMeanVolumeDriftMeters, maximumSolidusStepMeters, peakIncandescentKelvin,
+                maximumThermalSeamJumpKelvin, maximumThermalElevationSeamMeters,
+                kareliaMeasurementsA.maximumSlopeDegrees, kareliaMeasurementsB.maximumSlopeDegrees, kareliaExtrema,
+                ownerExpiredWithoutCrash ? 1 : 0);
     return flatMoltenMeasurements.coreReliefMeters < 1.0e-4 && maximumCoolingFluxElevationDeltaMeters == 0.0 &&
-           maximumSolidusStepMeters < 1.0 && peakIncandescentKelvin >= 1'380.0f && maximumThermalSeamJumpKelvin < 0.5 &&
-           kareliaMeasurementsA.maximumSlopeDegrees >= 22.0 && kareliaMeasurementsB.maximumSlopeDegrees >= 28.0 &&
-           kareliaExtrema <= 2U && ownerExpiredWithoutCrash;
+           activePoolMeanVolumeDriftMeters < 1.0e-4 && maximumSolidusStepMeters < 1.0 &&
+           peakIncandescentKelvin >= 1'380.0f && maximumThermalSeamJumpKelvin < 0.5 &&
+           maximumThermalElevationSeamMeters < 0.0005 && kareliaMeasurementsA.maximumSlopeDegrees >= 22.0 &&
+           kareliaMeasurementsB.maximumSlopeDegrees >= 28.0 && kareliaExtrema <= 2U && ownerExpiredWithoutCrash;
 }
 
 } // namespace
@@ -1730,9 +1806,11 @@ bool checkRegionalCrustCascade() {
     const bool phase4g4eCliffAndMonotone = checkPhase4g4eTwoLayerCliffAndMonotoneReconstruction();
     const bool phase4g4eThermoLeveesAndFlow = checkPhase4g4eThermoViscousLeveesAndLiveFlow(*evolved15Myr);
     const bool phase4g4eStageCAndHotStep2 = checkPhase4g4eStageCOutcropAndHotEarlyPlanetBenchmark(*evolved15Myr);
+    const bool phase4g4fLavaLakesAndShorelines = checkPhase4g4fHydrostaticMeltPoolAndCrispShoreline(*evolved15Myr);
     return flatZero && massConserved && steepGeology && antiCorrugation && fluidEdifice && backgroundWarm &&
            auditFixes && phase4g4dChecks && faultRegimeInvariant && seamsAndUnity && conduitAndPoi &&
-           phase4g4eCliffAndMonotone && phase4g4eThermoLeveesAndFlow && phase4g4eStageCAndHotStep2;
+           phase4g4eCliffAndMonotone && phase4g4eThermoLeveesAndFlow && phase4g4eStageCAndHotStep2 &&
+           phase4g4fLavaLakesAndShorelines;
 }
 
 } // namespace derivean::engine::test

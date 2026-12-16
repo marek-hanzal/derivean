@@ -148,7 +148,7 @@ RegionalCrustTile solveStageAMacroTile(const RegionalCrustSourceView& sourceView
         finalizeTileFluidAndQuenchedFlags(tile, false);
     }
 
-    // Exact continuous Stefan-Boltzmann glowing thermal conduit focusing (thermal-only, never alters elevation).
+    // Continuous Stefan-Boltzmann basin-hugging conduit localization with volume-conserving hydrostatic pool leveling.
     applyActiveFluidConduitLocalization(sourceView, initialization.unitDirections, initialization.touchedVoronoiCells,
                                         kinematic.spacingU, kinematic.spacingV, tile.principalAxisU,
                                         tile.principalAxisV, tile);

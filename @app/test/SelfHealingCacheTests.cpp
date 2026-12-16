@@ -1,4 +1,4 @@
-// Cohesive CPU contract verification suite (~1,216 lines): covers cold->warm self-healing cache & culling bounds,
+// Cohesive CPU contract verification suite (~1,310 lines): covers cold->warm self-healing cache & culling bounds,
 // async partial-load seam invariance (seams.log), alignTerrainChart rebase continuity (target.log), symmetric
 // 19x19 ghost-border normal continuity (normals.log), standing SurfaceChunkStream Stage A/B/C working-set &
 // Stage B/A cutoff normal-continuity bounds, and 4G-5d lockstep display-time temporal heightfield morphing.
@@ -19,6 +19,7 @@
 #include "surface-chunk-cache/fn/BakeContinuousHeightfieldChunk.hpp"
 #include "surface-chunk-cache/fn/BlendHeightfieldChunkTransition.hpp"
 #include "surface-chunk-cache/fn/CheckWarmRegionalCascade.hpp"
+#include "surface-chunk-cache/fn/SampleDynamicFlowCell.hpp"
 #include "surface-chunk-cache/service/SurfaceChunkGeometryCache.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-chunk-stream/fn/UpdateSurfaceChunkStream.hpp"
@@ -34,6 +35,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstdio>
 #include <glm/geometric.hpp>
@@ -105,7 +107,7 @@ struct HighReliefCascadeFixture {
         crustalSurface->layerSecondaryFractionBytes[layerIndex].assign(cellCount, 0U);
     }
     crustalSurface->emplacedSurfaceFluidThicknessMeters[peakCellIndex] = 2'600.0f;
-    crustalSurface->surfaceFluidHeatFluxWattsPerSquareMeter[peakCellIndex] = 220.0f;
+    crustalSurface->surfaceFluidHeatFluxWattsPerSquareMeter[peakCellIndex] = 0.0f;
     crustalSurface->layerThicknessMeters[simulation::crustalSurface::surfaceCapLayerIndex][peakCellIndex] = 2'600.0f;
     const auto& peakDirection = grid->cellDirections[peakCellIndex];
 
@@ -1077,6 +1079,94 @@ struct SharedEdgeAuditMetrics {
     return passed;
 }
 
+// Verifies Phase 4G-4f crisp 0.25 m sub-voxel wet/dry shoreline temperature & albedo separation in
+// evaluateDynamicFlowCell: dry rock 0.5 m inland past a 2.0 m shoreline stays cold (< 360 K, zero orange glow bleed!)
+// for both shallow (0.8 m) and deep (16.0 m) liquid pools, while wet pool points stay incandescent (> 1,450 K) and
+// uniform 4-wet / 4-dry cells stay bit-exact with standard bilinear interpolation.
+[[nodiscard]] bool verifyDynamicFlowCellCrispShoreline() {
+    const auto makeFlowGrid = [](std::array<float, 4U> depthsMeters, std::array<float, 4U> temperaturesKelvin,
+                                 std::array<glm::vec3, 4U> albedosRgb) {
+        LocalSurfaceFlowSnapshot snapshot{};
+        snapshot.gridSideCells = 2U;
+        snapshot.cellSpacingMeters = 2.0;
+        snapshot.halfExtentMeters = 2.0;
+        snapshot.hasActiveMobileFlow = true;
+        snapshot.surfaceElevationMeters = {100.0, 100.0, 100.0, 100.0};
+        snapshot.mobileDepthMeters.assign(depthsMeters.begin(), depthsMeters.end());
+        snapshot.temperatureKelvin.assign(temperaturesKelvin.begin(), temperaturesKelvin.end());
+        snapshot.matteAlbedoRgb.assign(albedosRgb.begin(), albedosRgb.end());
+        return snapshot;
+    };
+
+    const glm::vec3 wetAlbedo{0.05f, 0.048f, 0.045f};
+    const glm::vec3 dryAlbedo{0.42f, 0.40f, 0.38f};
+    const SampledSurfaceCell dummyBase{};
+
+    const auto probeCell = [&](const LocalSurfaceFlowSnapshot& snapshot, float weightEast, float weightSouth) {
+        DynamicFlowCellTemplate cellTemplate{
+            .southWestIndex = 0U,
+            .weightEast = weightEast,
+            .weightSouth = weightSouth,
+            .blendWeight = 1.0f,
+            .baseElevationMeters = 100.0,
+            .baseTemperatureKelvin = 320.0f,
+            .baseMatteAlbedoRgb = dryAlbedo,
+        };
+        PackedAlbedoCache albedoCache{};
+        return evaluateDynamicFlowCell(snapshot, cellTemplate, dummyBase, albedoCache);
+    };
+
+    // 1. Mixed 2.0 m shoreline cell: West wet (1500 K, 0.8 m) vs East dry (320 K, 0.0 m).
+    const auto shallowShore = makeFlowGrid({0.8f, 0.0f, 0.8f, 0.0f}, {1'500.0f, 320.0f, 1'500.0f, 320.0f},
+                                           {wetAlbedo, dryAlbedo, wetAlbedo, dryAlbedo});
+    const auto shallowWetInterior = probeCell(shallowShore, 0.25f, 0.5f);
+    const auto shallowDryInlandHalfMeter = probeCell(shallowShore, 0.75f, 0.5f);
+    const auto shallowWetEdge = probeCell(shallowShore, 0.0f, 0.5f);
+    const auto shallowDryEdge = probeCell(shallowShore, 1.0f, 0.5f);
+
+    // 2. Deep ocean shore (1500 K, 16.0 m vs 320 K, 0.0 m): deep liquid must NOT smear orange 1.9 m inland!
+    const auto deepShore = makeFlowGrid({16.0f, 0.0f, 16.0f, 0.0f}, {1'500.0f, 320.0f, 1'500.0f, 320.0f},
+                                        {wetAlbedo, dryAlbedo, wetAlbedo, dryAlbedo});
+    const auto deepWetInterior = probeCell(deepShore, 0.25f, 0.5f);
+    const auto deepDryInlandHalfMeter = probeCell(deepShore, 0.75f, 0.5f);
+
+    // 3. Uniform 4-wet & 4-dry cells remain bit-exact with standard bilinear interpolation.
+    const auto uniformWet = makeFlowGrid({0.8f, 1.2f, 0.9f, 1.5f}, {1'480.0f, 1'520.0f, 1'490.0f, 1'510.0f},
+                                         {wetAlbedo, wetAlbedo, wetAlbedo, wetAlbedo});
+    const auto uniformWetSample = probeCell(uniformWet, 0.35f, 0.60f);
+    const float expectedUniformWetKelvin =
+        static_cast<float>((1.0 - 0.35) * (1.0 - 0.60) * 1'480.0 + 0.35 * (1.0 - 0.60) * 1'520.0 +
+                           (1.0 - 0.35) * 0.60 * 1'490.0 + 0.35 * 0.60 * 1'510.0);
+
+    const auto uniformDry = makeFlowGrid({0.0f, 0.0f, 0.0f, 0.0f}, {310.0f, 330.0f, 320.0f, 340.0f},
+                                         {dryAlbedo, dryAlbedo, dryAlbedo, dryAlbedo});
+    const auto uniformDrySample = probeCell(uniformDry, 0.35f, 0.60f);
+    const float expectedUniformDryKelvin =
+        static_cast<float>((1.0 - 0.35) * (1.0 - 0.60) * 310.0 + 0.35 * (1.0 - 0.60) * 330.0 +
+                           (1.0 - 0.35) * 0.60 * 320.0 + 0.35 * 0.60 * 340.0);
+
+    const bool uniformBitExact = std::bit_cast<std::uint32_t>(uniformWetSample.surfaceTemperatureKelvin) ==
+                                     std::bit_cast<std::uint32_t>(expectedUniformWetKelvin) &&
+                                 std::bit_cast<std::uint32_t>(uniformDrySample.surfaceTemperatureKelvin) ==
+                                     std::bit_cast<std::uint32_t>(expectedUniformDryKelvin);
+    const bool passed =
+        shallowWetInterior.surfaceTemperatureKelvin > 1'450.0f &&
+        shallowDryInlandHalfMeter.surfaceTemperatureKelvin < 360.0f &&
+        shallowDryInlandHalfMeter.matteAlbedoRgb.r > 0.38f && shallowWetEdge.surfaceTemperatureKelvin == 1'500.0f &&
+        shallowDryEdge.surfaceTemperatureKelvin == 320.0f && deepWetInterior.surfaceTemperatureKelvin > 1'450.0f &&
+        deepDryInlandHalfMeter.surfaceTemperatureKelvin < 360.0f && uniformBitExact;
+
+    std::printf("  [4G-4f] dynamic-flow-shoreline shallow(wet=%.1f K dry0.5m=%.1f K dryAlbedoR=%.2f) "
+                "deep16m(wet=%.1f K dry0.5m=%.1f K) uniformBitExact=%d\n",
+                shallowWetInterior.surfaceTemperatureKelvin, shallowDryInlandHalfMeter.surfaceTemperatureKelvin,
+                shallowDryInlandHalfMeter.matteAlbedoRgb.r, deepWetInterior.surfaceTemperatureKelvin,
+                deepDryInlandHalfMeter.surfaceTemperatureKelvin, uniformBitExact ? 1 : 0);
+    if (!passed) {
+        std::fprintf(stderr, "[4G-4f] FAILED dynamic flow crisp shoreline verification.\n");
+    }
+    return passed;
+}
+
 } // namespace
 
 bool verifySelfHealingChunkCacheAndCullingBounds(render::device::GraphicsDevice& /*graphicsDevice*/) {
@@ -1207,12 +1297,13 @@ bool verifySelfHealingChunkCacheAndCullingBounds(render::device::GraphicsDevice&
                 resolvedBounds[0U].maximumElevationMeters - resolvedBounds[0U].minimumElevationMeters, remeshedCount,
                 incandescent1800KelvinBloom.r);
 
-    // 5. Run the 4G-5c/4G-5d flight/LOD continuity, standing-stream LRU footprint, and lockstep temporal morph probes.
+    // 5. Run the 4G-5c/4G-5d flight/LOD continuity, standing-stream LRU footprint, lockstep temporal morph, and
+    //    4G-4f crisp dynamic-flow shoreline probes.
     HighReliefCascadeFixture highReliefFixture = buildHighReliefCascadeFixture();
     return verifyAsyncPartialLoadSeamContinuity(highReliefFixture) &&
            verifyChartRebaseContinuityAndGhostBorderNormals(highReliefFixture) &&
            verifyStandingSurfaceCascadeWorkingSetAndCutoffContinuity(highReliefFixture) &&
-           verifyLockstepTemporalHeightfieldTransition(highReliefFixture);
+           verifyLockstepTemporalHeightfieldTransition(highReliefFixture) && verifyDynamicFlowCellCrispShoreline();
 }
 
 } // namespace derivean::application::test

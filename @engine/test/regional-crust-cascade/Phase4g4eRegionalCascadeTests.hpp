@@ -1,5 +1,5 @@
 #pragma once
-// Cohesive Phase 4G-4e verification suite (~1,080 lines): keeps the coupled regional-cascade regression checks
+// Cohesive Phase 4G-4e/4G-4f verification suite (~1,605 lines): keeps the coupled regional-cascade regression checks
 // (two-layer cohesive cliff & monotone bicubic, thermo-viscous solidification levees & live flow, physical multi-scale
 // Stage C thermal-contraction joint spacing, outcrop pits without periodic boulder stamps, stratigraphic roof-to-wall
 // albedo parity, and hot Step 2 magma-ocean performance gate) together for RegionalCrustCascadeTests.cpp.
@@ -10,6 +10,7 @@
 #include "regional-crust-cascade/fn/ApplyStageCThermalContractionJointing.hpp"
 #include "regional-crust-cascade/fn/EvaluateRegionalCrustCascade.hpp"
 #include "regional-crust-cascade/fn/EvaluateStageCOutcropMicroRelief.hpp"
+#include "regional-crust-cascade/fn/FocusActiveFluidConduits.hpp"
 #include "regional-crust-cascade/fn/RegionalCubeSphereAddressing.hpp"
 #include "regional-crust-cascade/fn/SampleRegionalCrustTile.hpp"
 #include "regional-crust-cascade/fn/SolveStageAMacroTile.hpp"
@@ -717,18 +718,53 @@ namespace derivean::engine::test {
     applyStageCThermalContractionJointing(uniformSpacing, uniformSpacing, moltenAfter, &workerQueue);
     const bool moltenZeroChange = tilesBitwiseMatch(moltenBefore, moltenAfter);
 
+    // (e) Flat undamaged unquenched cold plain must suppress raised slab cushions (< 0.08 m max positive bump,
+    //     eliminating uniform 1-voxel waffle-pan pillows) while steep bare outcrops retain bold relief (> 0.15 m).
+    auto flatUndamagedPlain = makeSyntheticJointTile(
+        1'234U, 5'678U, {100.0f, 100.0f, 100.0f, 100.0f},
+        {referenceCohesionPascals, referenceCohesionPascals, referenceCohesionPascals, referenceCohesionPascals}, 0.85f,
+        0.0f, 0.0f, 0.0f);
+    auto steepOutcropSlope = flatUndamagedPlain;
+    for (std::uint32_t row = 0U; row < side; ++row) {
+        const std::size_t rowOffset = static_cast<std::size_t>(row) * side;
+        for (std::uint32_t column = 0U; column < side; ++column) {
+            const float slopedElevation = 100.0f + 0.50f * cellSpacingMeters * static_cast<float>(column);
+            steepOutcropSlope.intactElevationMeters[rowOffset + column] = slopedElevation;
+            steepOutcropSlope.elevationMeters[rowOffset + column] = slopedElevation;
+        }
+    }
+    const std::vector<float> steepBefore = steepOutcropSlope.elevationMeters;
+    applyStageCThermalContractionJointing(uniformSpacing, uniformSpacing, flatUndamagedPlain, &workerQueue);
+    applyStageCThermalContractionJointing(uniformSpacing, uniformSpacing, steepOutcropSlope, &workerQueue);
+    float flatPlainMaximumPositiveBumpMeters = 0.0f;
+    float steepOutcropMaximumPositiveBumpMeters = 0.0f;
+    for (std::uint32_t row = regionalTileHaloCells; row < regionalTileHaloCells + regionalTileCoreSideCells; ++row) {
+        const std::size_t rowOffset = static_cast<std::size_t>(row) * side;
+        for (std::uint32_t column = regionalTileHaloCells; column < regionalTileHaloCells + regionalTileCoreSideCells;
+             ++column) {
+            const std::size_t index = rowOffset + column;
+            flatPlainMaximumPositiveBumpMeters =
+                std::max(flatPlainMaximumPositiveBumpMeters, flatUndamagedPlain.elevationMeters[index] - 100.0f);
+            steepOutcropMaximumPositiveBumpMeters = std::max(
+                steepOutcropMaximumPositiveBumpMeters, steepOutcropSlope.elevationMeters[index] - steepBefore[index]);
+        }
+    }
+
     std::printf("  [4G-4e] physical-joint-spacing quenched=%.2f m moderate=%.2f m massive=%.2f m ratio=%.2fx | "
-                "cold100x(quenched=%.2f m massive=%.2f m ratio=%.2fx) | directSeam=%.6f m 1T==4T=%d time=%.2f ms "
-                "zeroUnfractured=%d zeroMolten=%d drift=%.2e m\n",
+                "cold100x(quenched=%.2f m massive=%.2f m ratio=%.2fx) | flatBump=%.3f m steepBump=%.3f m | "
+                "directSeam=%.6f m 1T==4T=%d time=%.2f ms zeroUnfractured=%d zeroMolten=%d drift=%.2e m\n",
                 quenchedSpacingMeters, moderateSpacingMeters, massiveSpacingMeters, spacingContrastRatio,
-                coldQuenchedSpacingMeters, coldMassiveSpacingMeters, coldSpacingContrastRatio, maximumDirectSeamMeters,
+                coldQuenchedSpacingMeters, coldMassiveSpacingMeters, coldSpacingContrastRatio,
+                flatPlainMaximumPositiveBumpMeters, steepOutcropMaximumPositiveBumpMeters, maximumDirectSeamMeters,
                 jointingBitwiseIdentical ? 1 : 0, jointingMilliseconds, unfracturedZeroChange ? 1 : 0,
                 moltenZeroChange ? 1 : 0, maximumAccountingDriftMeters);
 
     return quenchedSpacingMeters > 0.0 && moderateSpacingMeters > quenchedSpacingMeters &&
            massiveSpacingMeters > moderateSpacingMeters && spacingContrastRatio >= 1.8 &&
-           coldSpacingContrastRatio >= 1.8 && maximumDirectSeamMeters < 0.0005 && jointingBitwiseIdentical &&
-           unfracturedZeroChange && moltenZeroChange && maximumAccountingDriftMeters < 1.0e-5f;
+           coldSpacingContrastRatio >= 1.8 && flatPlainMaximumPositiveBumpMeters < 0.08f &&
+           steepOutcropMaximumPositiveBumpMeters > 0.15f && maximumDirectSeamMeters < 0.0005 &&
+           jointingBitwiseIdentical && unfracturedZeroChange && moltenZeroChange &&
+           maximumAccountingDriftMeters < 1.0e-5f;
 }
 
 // Verifies Pillars 4 & 5 + P0 hot early-planet performance gate:
@@ -1075,6 +1111,495 @@ namespace derivean::engine::test {
            evolvedColdCMilliseconds <= 35.0 && meanStageCHitNanoseconds <= 100.0 && maximumStageCSeamMeters < 0.0005 &&
            stageCBlendValid && hotStep2ColdAMilliseconds <= 80.0 && hotStep2ColdBMilliseconds <= 60.0 &&
            hotStep2ColdCMilliseconds <= 50.0;
+}
+
+// Verifies Phase 4G-4f physical hydrostatic melt lakes & crisp 0.25 m sub-voxel shorelines:
+// 1. Active q_fluid = 2.0 W/m^2 conduit over cratered/valley terrain settles into the real topographic depression with
+//    a non-circular shoreline, crushes interior micro-crater relief variance by > 90%, conserves net volume identically
+//    (|dV| / poolArea < 1e-5 m), maintains intact + granular + mobileFluid == elevation, and frames the pool with a
+//    dark quenched basalt shore rim (quenchedCrustFraction > 0.2).
+// 2. Full Stage A -> Stage B -> Stage C pipeline suppresses Stage C micro-craters inside the liquid lake, keeps Stage B
+//    & Stage C tile seams < 0.5 mm elevation / < 0.5 K thermal with 1T == 4T bitwise determinism, automatically
+//    activates live LocalSurfaceFlow, and keeps dry rock 1.0 m outside the shoreline at radiantTemperature == 0.0 K.
+[[nodiscard]] inline bool checkPhase4g4fHydrostaticMeltPoolAndCrispShoreline(
+    const planetRun::Snapshot& cooledSnapshot) {
+    using namespace derivean::engine::regionalCrustCascade;
+    using namespace derivean::engine::surfaceExplorer;
+
+    constexpr double radiusMeters = 796'375.0; // L=4 Voronoi spacing == L=7 Earth (~55.8 km)
+    const auto grid = world::voronoiSphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(4U, 1.0);
+    if (!grid || grid->totalCellCount == 0U) {
+        return false;
+    }
+    const std::uint32_t cellCount = grid->totalCellCount;
+    const std::uint8_t basaltKey = static_cast<std::uint8_t>(simulation::thermodynamics::basaltComponent);
+    const std::uint32_t targetCell = cellCount / 5U;
+
+    // Part 1: Direct sculpted cratered/valley Stage B tile with q_fluid = 2.0 W/m^2.
+    simulation::crustalSurface::CrustalSurfaceState syntheticCrustal{};
+    syntheticCrustal.subdivisionLevel = 4U;
+    syntheticCrustal.mantleSubdivisionLevel = 2U;
+    syntheticCrustal.cellCount = cellCount;
+    syntheticCrustal.revision = 88U;
+    syntheticCrustal.planetRadiusMeters = radiusMeters;
+    syntheticCrustal.surfaceElevationMeters.assign(cellCount, 120.0f);
+    syntheticCrustal.plateVelocityEastMetersPerSecond.assign(cellCount, 0.0f);
+    syntheticCrustal.plateVelocityNorthMetersPerSecond.assign(cellCount, 0.0f);
+    syntheticCrustal.plasticDamage.assign(cellCount, 0.0f);
+    syntheticCrustal.strainRateInvariantPerSecond.assign(cellCount, 0.0f);
+    syntheticCrustal.surfaceSkinTemperatureKelvin.assign(cellCount, 280.0f);
+    syntheticCrustal.emplacedSurfaceFluidThicknessMeters.assign(cellCount, 0.0f);
+    syntheticCrustal.surfaceFluidHeatFluxWattsPerSquareMeter.assign(cellCount, 0.0f);
+    for (std::uint32_t layer = 0U; layer < simulation::crustalSurface::crustalStratigraphyLayerCount; ++layer) {
+        syntheticCrustal.layerThicknessMeters[layer].assign(cellCount, 4'500.0f);
+        syntheticCrustal.layerPrimarySpeciesKeys[layer].assign(cellCount, basaltKey);
+        syntheticCrustal.layerSecondarySpeciesKeys[layer].assign(cellCount, 0U);
+        syntheticCrustal.layerSecondaryFractionBytes[layer].assign(cellCount, 0U);
+    }
+    syntheticCrustal.surfaceFluidHeatFluxWattsPerSquareMeter[targetCell] = 2.0f;
+
+    const std::vector<double> flatElevations(cellCount, 120.0);
+    const std::vector<double> coldTemperatures(cellCount, 280.0);
+    const std::vector<glm::vec3> basaltAlbedos(cellCount, {0.10f, 0.10f, 0.10f});
+    const std::vector<CellStratigraphySummary> emptyStratigraphy(cellCount);
+    auto planetary =
+        buildPlanetarySurfaceRelief(grid, radiusMeters, flatElevations, coldTemperatures, basaltAlbedos, true,
+                                    flatElevations, syntheticCrustal.plasticDamage, emptyStratigraphy, true, 88U);
+    planetary.crustalSurface =
+        std::make_shared<const simulation::crustalSurface::CrustalSurfaceState>(syntheticCrustal);
+    const auto sourceView = makeRegionalCrustSourceView(planetary);
+
+    const auto& targetDirection = grid->cellDirections[targetCell];
+    const auto faceCoordinate = simulation::crustalImpacts::projectUnitDirectionToCubeSphereFace(targetDirection);
+    const std::uint32_t stageBResolution = computeStageBGridResolution(radiusMeters);
+    const std::uint32_t tileX =
+        std::min(static_cast<std::uint32_t>(std::max(0.5 * (faceCoordinate.coordinateU + 1.0) * stageBResolution, 0.0)),
+                 stageBResolution - 1U);
+    const std::uint32_t tileY =
+        std::min(static_cast<std::uint32_t>(std::max(0.5 * (faceCoordinate.coordinateV + 1.0) * stageBResolution, 0.0)),
+                 stageBResolution - 1U);
+    const double totalCoreSide = static_cast<double>(stageBResolution) * static_cast<double>(regionalTileCoreSideCells);
+    const double coordinateStep = 2.0 / totalCoreSide;
+    const double conduitLocalColumn =
+        (0.5 * (faceCoordinate.coordinateU + 1.0) * static_cast<double>(stageBResolution) -
+         static_cast<double>(tileX)) *
+            static_cast<double>(regionalTileCoreSideCells) +
+        static_cast<double>(regionalTileHaloCells) - 0.5;
+    const double conduitLocalRow = (0.5 * (faceCoordinate.coordinateV + 1.0) * static_cast<double>(stageBResolution) -
+                                    static_cast<double>(tileY)) *
+                                       static_cast<double>(regionalTileCoreSideCells) +
+                                   static_cast<double>(regionalTileHaloCells) - 0.5;
+
+    RegionalCrustTile sculptedTile{};
+    sculptedTile.key = {.sourceRunIdentity = 1U,
+                        .faceIndex = faceCoordinate.faceIndex,
+                        .stage = RegionalCrustTileStage::StageBMicro,
+                        .tileX = tileX,
+                        .tileY = tileY};
+    sculptedTile.faceGridResolution = stageBResolution;
+    sculptedTile.planetRadiusMeters = radiusMeters;
+    sculptedTile.elevationMeters.assign(regionalTileTotalCellCount, 120.0f);
+    sculptedTile.intactElevationMeters.assign(regionalTileTotalCellCount, 119.4f);
+    sculptedTile.granularThicknessMeters.assign(regionalTileTotalCellCount, 0.6f);
+    sculptedTile.rockDamage.assign(regionalTileTotalCellCount, 0.05f);
+    sculptedTile.exhumationDepthMeters.assign(regionalTileTotalCellCount, 0.0f);
+    sculptedTile.caprockCompetence.assign(regionalTileTotalCellCount, 0.80f);
+    sculptedTile.ejectaOpacity.assign(regionalTileTotalCellCount, 0.25f);
+    sculptedTile.ejectaExhumationDepthMeters.assign(regionalTileTotalCellCount, 0.0f);
+
+    const auto axisTangents = precomputeTileAxisTangents(tileX, tileY, stageBResolution);
+    std::vector<core::Vector3Double> unitDirections(regionalTileTotalCellCount);
+    std::vector<float> spacingU(regionalTileTotalCellCount, 16.0f);
+    std::vector<float> spacingV(regionalTileTotalCellCount, 16.0f);
+    const std::vector<float> principalAxisU(regionalTileTotalCellCount, 1.0f);
+    const std::vector<float> principalAxisV(regionalTileTotalCellCount, 0.0f);
+
+    // Sculpt an elongated curved valley + nested crater bowl + protruding micro-craters + raised rim right across the
+    // conduit window so any circular stamp would spill onto the rim while a physical basin lake hugs the valley!
+    for (std::uint32_t row = 0U; row < regionalTileTotalSideCells; ++row) {
+        for (std::uint32_t column = 0U; column < regionalTileTotalSideCells; ++column) {
+            const auto geometry = computeCubeSphereCellGeometryFromTangents(
+                faceCoordinate.faceIndex, axisTangents.tangentU[column], axisTangents.derivativeU[column],
+                axisTangents.tangentV[row], axisTangents.derivativeV[row], coordinateStep, radiusMeters);
+            const std::size_t cellIndex = static_cast<std::size_t>(row) * regionalTileTotalSideCells + column;
+            unitDirections[cellIndex] = geometry.unitDirection;
+            spacingU[cellIndex] = static_cast<float>(geometry.spacingMetersU);
+            spacingV[cellIndex] = static_cast<float>(geometry.spacingMetersV);
+
+            const double deltaX = static_cast<double>(column) - conduitLocalColumn;
+            const double deltaY = static_cast<double>(row) - conduitLocalRow;
+            const double valleyAxisY = deltaY - 1.4 * std::sin(deltaX * 0.22);
+            const double elongatedValley =
+                -18.0 * std::exp(-(valleyAxisY * valleyAxisY) / 7.5) * std::exp(-(deltaX * deltaX) / 90.0);
+            const double sideCraterBowl =
+                -14.0 * std::exp(-((deltaX - 4.0) * (deltaX - 4.0) + (deltaY + 2.5) * (deltaY + 2.5)) / 10.0);
+            const double raisedCraterRim =
+                +12.0 * std::exp(-((deltaX + 1.0) * (deltaX + 1.0) + (deltaY - 5.5) * (deltaY - 5.5)) / 8.0);
+            const double interiorMicroCraterA =
+                -5.0 * std::exp(-((deltaX - 1.5) * (deltaX - 1.5) + (deltaY - 0.3) * (deltaY - 0.3)) / 1.8) +
+                3.0 * std::exp(-((deltaX - 3.5) * (deltaX - 3.5) + (deltaY - 0.6) * (deltaY - 0.6)) / 1.6);
+            const double interiorMicroCraterB =
+                +4.5 * std::exp(-((deltaX + 2.5) * (deltaX + 2.5) + (deltaY + 0.4) * (deltaY + 0.4)) / 1.8);
+            const float elevation = static_cast<float>(120.0 + elongatedValley + sideCraterBowl + raisedCraterRim +
+                                                       interiorMicroCraterA + interiorMicroCraterB);
+            sculptedTile.elevationMeters[cellIndex] = elevation;
+            sculptedTile.intactElevationMeters[cellIndex] = elevation - sculptedTile.granularThicknessMeters[cellIndex];
+        }
+    }
+
+    const std::vector<float> beforeElevation = sculptedTile.elevationMeters;
+    const std::array<std::uint32_t, 1U> touched{targetCell};
+    applyActiveFluidConduitLocalization(sourceView, unitDirections, touched, spacingU, spacingV, principalAxisU,
+                                        principalAxisV, sculptedTile);
+
+    double totalVolumeDeltaCubicMeters = 0.0;
+    double poolAreaSquareMeters = 0.0;
+    double maximumAccountingErrorMeters = 0.0;
+    double wetBeforeSum = 0.0;
+    double dryNearbyBeforeSum = 0.0;
+    std::size_t wetCellCount = 0U;
+    std::size_t dryNearbyCount = 0U;
+    double centroidX = 0.0;
+    double centroidY = 0.0;
+    float peakShoreQuenchedCrust = 0.0f;
+    std::vector<std::size_t> interiorPoolIndices;
+    std::vector<std::pair<double, double>> boundaryPoints;
+
+    for (std::uint32_t row = 1U; row + 1U < regionalTileTotalSideCells; ++row) {
+        const std::size_t rowOffset = static_cast<std::size_t>(row) * regionalTileTotalSideCells;
+        for (std::uint32_t column = 1U; column + 1U < regionalTileTotalSideCells; ++column) {
+            const std::size_t cellIndex = rowOffset + column;
+            const double cellArea = static_cast<double>(spacingU[cellIndex]) * static_cast<double>(spacingV[cellIndex]);
+            totalVolumeDeltaCubicMeters += (static_cast<double>(sculptedTile.elevationMeters[cellIndex]) -
+                                            static_cast<double>(beforeElevation[cellIndex])) *
+                                           cellArea;
+            const float fluidMeters =
+                sculptedTile.hasMobileFluid ? sculptedTile.emplacedFluidThicknessMeters[cellIndex] : 0.0f;
+            const double accountedElevation = static_cast<double>(sculptedTile.intactElevationMeters[cellIndex]) +
+                                              static_cast<double>(sculptedTile.granularThicknessMeters[cellIndex]) +
+                                              static_cast<double>(fluidMeters);
+            maximumAccountingErrorMeters =
+                std::max(maximumAccountingErrorMeters,
+                         std::abs(static_cast<double>(sculptedTile.elevationMeters[cellIndex]) - accountedElevation));
+
+            const double distanceCells = std::hypot(static_cast<double>(column) - conduitLocalColumn,
+                                                    static_cast<double>(row) - conduitLocalRow);
+            const bool isWet = fluidMeters > 0.05f;
+            if (isWet) {
+                poolAreaSquareMeters += cellArea;
+                wetBeforeSum += static_cast<double>(beforeElevation[cellIndex]);
+                centroidX += static_cast<double>(column);
+                centroidY += static_cast<double>(row);
+                ++wetCellCount;
+                const bool touchesDryNeighbor =
+                    sculptedTile.emplacedFluidThicknessMeters[cellIndex - 1U] <= 0.05f ||
+                    sculptedTile.emplacedFluidThicknessMeters[cellIndex + 1U] <= 0.05f ||
+                    sculptedTile.emplacedFluidThicknessMeters[cellIndex - regionalTileTotalSideCells] <= 0.05f ||
+                    sculptedTile.emplacedFluidThicknessMeters[cellIndex + regionalTileTotalSideCells] <= 0.05f;
+                if (touchesDryNeighbor) {
+                    boundaryPoints.emplace_back(static_cast<double>(column), static_cast<double>(row));
+                } else if (fluidMeters > 0.35f) {
+                    interiorPoolIndices.push_back(cellIndex);
+                }
+            } else if (distanceCells < 14.0) {
+                dryNearbyBeforeSum += static_cast<double>(beforeElevation[cellIndex]);
+                ++dryNearbyCount;
+            }
+            if (sculptedTile.hasQuenchedCrust && distanceCells < 18.0) {
+                peakShoreQuenchedCrust =
+                    std::max(peakShoreQuenchedCrust, sculptedTile.quenchedCrustFraction[cellIndex]);
+            }
+        }
+    }
+
+    const double meanVolumeErrorPerPoolAreaMeters =
+        poolAreaSquareMeters > 1.0 ? (std::abs(totalVolumeDeltaCubicMeters) / poolAreaSquareMeters) : 1.0e9;
+    const double meanWetBeforeElevation = wetCellCount > 0U ? (wetBeforeSum / static_cast<double>(wetCellCount)) : 0.0;
+    const double meanDryNearbyElevation =
+        dryNearbyCount > 0U ? (dryNearbyBeforeSum / static_cast<double>(dryNearbyCount)) : 0.0;
+
+    double minimumBoundaryRadius = 1.0e9;
+    double maximumBoundaryRadius = 0.0;
+    if (wetCellCount > 0U && !boundaryPoints.empty()) {
+        centroidX /= static_cast<double>(wetCellCount);
+        centroidY /= static_cast<double>(wetCellCount);
+        for (const auto& [boundaryX, boundaryY] : boundaryPoints) {
+            const double radius = std::hypot(boundaryX - centroidX, boundaryY - centroidY);
+            minimumBoundaryRadius = std::min(minimumBoundaryRadius, radius);
+            maximumBoundaryRadius = std::max(maximumBoundaryRadius, radius);
+        }
+    }
+    const double shorelineAnisotropyRatio =
+        minimumBoundaryRadius > 1.0e-3 ? (maximumBoundaryRadius / minimumBoundaryRadius) : 0.0;
+
+    const auto computeVariance = [&](const std::vector<float>& gridData,
+                                     const std::vector<std::size_t>& indices) noexcept -> double {
+        if (indices.size() < 2U) {
+            return 0.0;
+        }
+        double mean = 0.0;
+        for (const std::size_t index : indices) {
+            mean += static_cast<double>(gridData[index]);
+        }
+        mean /= static_cast<double>(indices.size());
+        double squaredSum = 0.0;
+        for (const std::size_t index : indices) {
+            const double delta = static_cast<double>(gridData[index]) - mean;
+            squaredSum += delta * delta;
+        }
+        return squaredSum / static_cast<double>(indices.size());
+    };
+    const double interiorVarianceBefore = computeVariance(beforeElevation, interiorPoolIndices);
+    const double interiorVarianceAfter = computeVariance(sculptedTile.elevationMeters, interiorPoolIndices);
+    const double varianceReductionFraction =
+        interiorVarianceBefore > 1.0e-6 ? (1.0 - interiorVarianceAfter / interiorVarianceBefore) : 0.0;
+
+    // Part 2: Full Stage A -> Stage B -> Stage C pipeline with live LocalSurfaceFlow activation (ZERO manual
+    // emplacedSurfaceFluidThicknessMeters in CrustalSurfaceState!), Stage C crisp 1.0 m dry shoreline, Stage C tile
+    // seams (< 0.5 mm elevation, < 0.5 K thermal), and 1T == 4T bitwise determinism.
+    bool liveFlowActivatedFromConduit = false;
+    bool crispStageCDryShoreline = false;
+    double stageCElevationSeamMeters = 1.0;
+    double stageCThermalSeamKelvin = 1'000.0;
+    bool stageCBitwiseDeterministic = false;
+    float probedOutsideRadiantKelvin = 9'999.0f;
+    float probedInsideRadiantKelvin = 0.0f;
+    if (cooledSnapshot.crustalSurface && cooledSnapshot.sample && cooledSnapshot.sample->matter &&
+        cooledSnapshot.sample->matter->grid) {
+        const auto baseRelief = prepareSurfaceRelief(cooledSnapshot);
+        const auto& realGrid = (baseRelief && baseRelief->planetaryCells && baseRelief->planetaryCells->grid)
+                                   ? *baseRelief->planetaryCells->grid
+                                   : *world::voronoiSphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(
+                                         cooledSnapshot.crustalSurface->subdivisionLevel, 1.0);
+        const std::uint32_t liveTargetCell = cooledSnapshot.crustalSurface->cellCount / 5U;
+        auto liveSnapshot = std::make_shared<planetRun::Snapshot>(cooledSnapshot);
+        auto liveCrustal =
+            std::make_shared<simulation::crustalSurface::CrustalSurfaceState>(*cooledSnapshot.crustalSurface);
+        std::fill(liveCrustal->surfaceFluidHeatFluxWattsPerSquareMeter.begin(),
+                  liveCrustal->surfaceFluidHeatFluxWattsPerSquareMeter.end(), 0.0f);
+        std::fill(liveCrustal->surfaceSkinTemperatureKelvin.begin(), liveCrustal->surfaceSkinTemperatureKelvin.end(),
+                  280.0f);
+        std::fill(liveCrustal->emplacedSurfaceFluidThicknessMeters.begin(),
+                  liveCrustal->emplacedSurfaceFluidThicknessMeters.end(), 0.0f);
+        liveCrustal->revision += 211U;
+        liveCrustal->surfaceFluidHeatFluxWattsPerSquareMeter[liveTargetCell] = 2.0f;
+        liveSnapshot->crustalSurface = liveCrustal;
+        auto liveContinuation = cooledSnapshot.sample->continuation;
+        liveContinuation.crustalSurface = liveCrustal;
+        liveSnapshot->sample =
+            std::make_shared<const planetRun::PlanetSampleStore::Sample>(planetRun::PlanetSampleStore::Sample{
+                cooledSnapshot.sample->matter, cooledSnapshot.sample->time, std::move(liveContinuation)});
+
+        if (const auto liveRelief = prepareSurfaceRelief(*liveSnapshot);
+            liveRelief && liveRelief->planetaryCells && liveRelief->planetaryCells->grid) {
+            const auto liveSource = makeRegionalCrustSourceView(*liveRelief->planetaryCells);
+            const std::uint32_t liveStageBResolution = computeStageBGridResolution(liveSource.planetRadiusMeters);
+            const std::uint32_t liveStageCResolution = computeStageCGridResolution(liveSource.planetRadiusMeters);
+            const auto& cellDirection = realGrid.cellDirections[liveTargetCell];
+            const auto faceB =
+                simulation::crustalImpacts::projectUnitDirectionToCubeSphereTile(cellDirection, liveStageBResolution);
+            RegionalCrustCascadeCache liveCache{};
+            core::WorkQueue workerQueue(4U);
+            const auto tileB =
+                liveCache.acquireStageBTile(liveSource, faceB.faceIndex, faceB.tileX, faceB.tileY, &workerQueue);
+            if (tileB && tileB->hasMobileFluid && tileB->hasActiveFluidConduit) {
+                std::uint32_t hotRow = regionalTileTotalSideCells / 2U;
+                std::uint32_t hotColumn = regionalTileTotalSideCells / 2U;
+                std::uint32_t shoreRow = regionalTileTotalSideCells / 2U;
+                std::uint32_t shoreColumn = regionalTileTotalSideCells / 2U;
+                bool foundStageBShore = false;
+                float bestFluid = 0.0f;
+                for (std::uint32_t row = regionalTileHaloCells + 2U;
+                     row < regionalTileHaloCells + regionalTileCoreSideCells - 2U; ++row) {
+                    for (std::uint32_t column = regionalTileHaloCells + 2U;
+                         column < regionalTileHaloCells + regionalTileCoreSideCells - 2U; ++column) {
+                        const std::size_t index = static_cast<std::size_t>(row) * regionalTileTotalSideCells + column;
+                        const float fluidMeters = tileB->emplacedFluidThicknessMeters[index];
+                        if (fluidMeters > bestFluid && tileB->radiantTemperatureOverrideKelvin[index] > 1'300.0f) {
+                            bestFluid = fluidMeters;
+                            hotRow = row;
+                            hotColumn = column;
+                        }
+                        if (!foundStageBShore && fluidMeters > 0.25f &&
+                            tileB->radiantTemperatureOverrideKelvin[index] > 1'300.0f) {
+                            const bool bordersDry =
+                                tileB->emplacedFluidThicknessMeters[index + 1U] <= 0.005f ||
+                                tileB->emplacedFluidThicknessMeters[index - 1U] <= 0.005f ||
+                                tileB->emplacedFluidThicknessMeters[index + regionalTileTotalSideCells] <= 0.005f ||
+                                tileB->emplacedFluidThicknessMeters[index - regionalTileTotalSideCells] <= 0.005f;
+                            if (bordersDry) {
+                                shoreRow = row;
+                                shoreColumn = column;
+                                foundStageBShore = true;
+                            }
+                        }
+                    }
+                }
+                if (bestFluid > 0.10f) {
+                    const double hotU = computeTileCellCoordinate(faceB.tileX, liveStageBResolution, hotColumn);
+                    const double hotV = computeTileCellCoordinate(faceB.tileY, liveStageBResolution, hotRow);
+                    const auto hotUnit =
+                        simulation::crustalImpacts::cubeSphereCoordinateToUnitDirection(faceB.faceIndex, hotU, hotV);
+                    const glm::dvec3 lakeDirection =
+                        glm::normalize(glm::dvec3{hotUnit.coordinateX, hotUnit.coordinateY, hotUnit.coordinateZ});
+
+                    // Automatic live LocalSurfaceFlow activation straight from the conduit lake!
+                    const auto clock = liveSnapshot->sample->time.elapsedSeconds.toSimulationClock();
+                    surfaceFlowPatch::LocalSurfaceFlowPatch lakePatch{};
+                    surfaceFlowPatch::initializeLocalSurfaceFlowPatch(lakePatch, *liveSnapshot, lakeDirection, clock);
+                    liveFlowActivatedFromConduit = lakePatch.hasActiveMobileFlow;
+
+                    // Solve Stage C right across the Stage B lake shoreline for determinism, seam & 1.0 m dry probe.
+                    const double shoreU = computeTileCellCoordinate(faceB.tileX, liveStageBResolution,
+                                                                    foundStageBShore ? shoreColumn : hotColumn);
+                    const double shoreV = computeTileCellCoordinate(faceB.tileY, liveStageBResolution,
+                                                                    foundStageBShore ? shoreRow : hotRow);
+                    const auto shoreUnit = simulation::crustalImpacts::cubeSphereCoordinateToUnitDirection(
+                        faceB.faceIndex, shoreU, shoreV);
+                    const auto faceC = simulation::crustalImpacts::projectUnitDirectionToCubeSphereTile(
+                        shoreUnit, liveStageCResolution);
+                    const RegionalCrustTileKey keyC{
+                        .sourceRunIdentity = liveSource.sourceRunIdentity,
+                        .sourceMatterRevision = liveSource.sourceMatterRevision,
+                        .sourceCrustalSurfaceRevision = liveSource.sourceCrustalSurfaceRevision,
+                        .faceIndex = faceC.faceIndex,
+                        .stage = RegionalCrustTileStage::StageCOutcrop,
+                        .tileX = faceC.tileX,
+                        .tileY = faceC.tileY,
+                    };
+                    const auto tileC1T =
+                        solveStageCOutcropTile(liveSource, *tileB, keyC, liveStageCResolution, nullptr);
+                    const auto tileC4T =
+                        solveStageCOutcropTile(liveSource, *tileB, keyC, liveStageCResolution, &workerQueue);
+                    stageCBitwiseDeterministic = tileC1T.elevationMeters.size() == tileC4T.elevationMeters.size() &&
+                                                 tileC1T.radiantTemperatureOverrideKelvin.size() ==
+                                                     tileC4T.radiantTemperatureOverrideKelvin.size();
+                    for (std::size_t index = 0U; stageCBitwiseDeterministic && index < tileC1T.elevationMeters.size();
+                         ++index) {
+                        if (std::bit_cast<std::uint32_t>(tileC1T.elevationMeters[index]) !=
+                                std::bit_cast<std::uint32_t>(tileC4T.elevationMeters[index]) ||
+                            (!tileC1T.radiantTemperatureOverrideKelvin.empty() &&
+                             std::bit_cast<std::uint32_t>(tileC1T.radiantTemperatureOverrideKelvin[index]) !=
+                                 std::bit_cast<std::uint32_t>(tileC4T.radiantTemperatureOverrideKelvin[index]))) {
+                            stageCBitwiseDeterministic = false;
+                        }
+                    }
+
+                    // Scan all 4 cardinal directions on Stage C for a wet/dry shoreline crossing and probe 1.0 m dry vs
+                    // molten pool interior.
+                    const double stageCCellStep = 2.0 / (static_cast<double>(liveStageCResolution) *
+                                                         static_cast<double>(regionalTileCoreSideCells));
+                    constexpr std::array<std::pair<int, int>, 4U> cardinalSteps{{{1, 0}, {-1, 0}, {0, 1}, {0, -1}}};
+                    for (std::uint32_t row = regionalTileHaloCells + 10U;
+                         row + 10U < regionalTileHaloCells + regionalTileCoreSideCells && !crispStageCDryShoreline;
+                         ++row) {
+                        for (std::uint32_t column = regionalTileHaloCells + 10U;
+                             column + 10U < regionalTileHaloCells + regionalTileCoreSideCells &&
+                             !crispStageCDryShoreline;
+                             ++column) {
+                            const std::size_t edgeWetCellIndex =
+                                static_cast<std::size_t>(row) * regionalTileTotalSideCells + column;
+                            if (!tileC4T.hasMobileFluid ||
+                                !(tileC4T.emplacedFluidThicknessMeters[edgeWetCellIndex] > 0.005f)) {
+                                continue;
+                            }
+                            for (const auto& [stepX, stepY] : cardinalSteps) {
+                                const std::size_t dryCellIndex =
+                                    static_cast<std::size_t>(static_cast<int>(row) + stepY) *
+                                        regionalTileTotalSideCells +
+                                    static_cast<std::size_t>(static_cast<int>(column) + stepX);
+                                const std::size_t interiorWetCellIndex =
+                                    static_cast<std::size_t>(static_cast<int>(row) - 6 * stepY) *
+                                        regionalTileTotalSideCells +
+                                    static_cast<std::size_t>(static_cast<int>(column) - 6 * stepX);
+                                if (tileC4T.emplacedFluidThicknessMeters[dryCellIndex] <= 0.005f &&
+                                    tileC4T.emplacedFluidThicknessMeters[interiorWetCellIndex] > 0.25f) {
+                                    const double edgeWetU =
+                                        computeTileCellCoordinate(faceC.tileX, liveStageCResolution, column);
+                                    const double edgeWetV =
+                                        computeTileCellCoordinate(faceC.tileY, liveStageCResolution, row);
+                                    const double interiorWetU =
+                                        edgeWetU - 6.0 * static_cast<double>(stepX) * stageCCellStep;
+                                    const double interiorWetV =
+                                        edgeWetV - 6.0 * static_cast<double>(stepY) * stageCCellStep;
+                                    const auto insideSample =
+                                        sampleRegionalCrustTile(tileC4T, interiorWetU, interiorWetV);
+                                    // 0.5 m past wet/dry cell face (0.75 cells) and 1.0 m past (1.0 cell center).
+                                    const auto outsideHalfMeterSample = sampleRegionalCrustTile(
+                                        tileC4T, edgeWetU + 0.75 * static_cast<double>(stepX) * stageCCellStep,
+                                        edgeWetV + 0.75 * static_cast<double>(stepY) * stageCCellStep);
+                                    const auto outsideOneMeterSample = sampleRegionalCrustTile(
+                                        tileC4T, edgeWetU + 1.0 * static_cast<double>(stepX) * stageCCellStep,
+                                        edgeWetV + 1.0 * static_cast<double>(stepY) * stageCCellStep);
+                                    probedInsideRadiantKelvin = insideSample.radiantTemperatureOverrideKelvin;
+                                    probedOutsideRadiantKelvin =
+                                        std::max(outsideHalfMeterSample.radiantTemperatureOverrideKelvin,
+                                                 outsideOneMeterSample.radiantTemperatureOverrideKelvin);
+                                    crispStageCDryShoreline =
+                                        probedInsideRadiantKelvin >= 1'300.0f && probedOutsideRadiantKelvin == 0.0f;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+
+                    // Stage C seam check right across the east boundary of tileC4T.
+                    const std::uint32_t neighborTileCX = std::min(faceC.tileX + 1U, liveStageCResolution - 1U);
+                    if (neighborTileCX != faceC.tileX) {
+                        const auto neighborParentB = liveCache.acquireStageBTile(
+                            liveSource, faceC.faceIndex, neighborTileCX / stageCSubdivisionsPerStageB,
+                            faceC.tileY / stageCSubdivisionsPerStageB, &workerQueue);
+                        const RegionalCrustTileKey neighborKeyC{
+                            .sourceRunIdentity = liveSource.sourceRunIdentity,
+                            .sourceMatterRevision = liveSource.sourceMatterRevision,
+                            .sourceCrustalSurfaceRevision = liveSource.sourceCrustalSurfaceRevision,
+                            .faceIndex = faceC.faceIndex,
+                            .stage = RegionalCrustTileStage::StageCOutcrop,
+                            .tileX = neighborTileCX,
+                            .tileY = faceC.tileY,
+                        };
+                        const auto neighborTileC = solveStageCOutcropTile(liveSource, *neighborParentB, neighborKeyC,
+                                                                          liveStageCResolution, &workerQueue);
+                        const double seamU = -1.0 + 2.0 * static_cast<double>(neighborTileCX) /
+                                                        static_cast<double>(liveStageCResolution);
+                        constexpr double microEpsilon = 1.0e-10;
+                        stageCElevationSeamMeters = 0.0;
+                        stageCThermalSeamKelvin = 0.0;
+                        for (int slot = 0; slot < 32; ++slot) {
+                            const double fraction = (static_cast<double>(slot) + 0.5) / 32.0;
+                            const double sampleV = -1.0 + 2.0 * (static_cast<double>(faceC.tileY) + fraction) /
+                                                              static_cast<double>(liveStageCResolution);
+                            const auto leftSample = sampleRegionalCrustTile(tileC4T, seamU - microEpsilon, sampleV);
+                            const auto rightSample =
+                                sampleRegionalCrustTile(neighborTileC, seamU + microEpsilon, sampleV);
+                            stageCElevationSeamMeters =
+                                std::max(stageCElevationSeamMeters,
+                                         std::abs(leftSample.elevationMeters - rightSample.elevationMeters));
+                            stageCThermalSeamKelvin =
+                                std::max(stageCThermalSeamKelvin,
+                                         std::abs(static_cast<double>(leftSample.radiantTemperatureOverrideKelvin) -
+                                                  static_cast<double>(rightSample.radiantTemperatureOverrideKelvin)));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    std::printf("  [4G-4f] melt-lake wetCells=%zu depression(wet=%.2f m < dry=%.2f m) anisotropy=%.2fx "
+                "reliefVarCrushed=%.1f%% volErr=%.2e m acctErr=%.2e m shoreQuench=%.2f | liveFlow=%d "
+                "shoreline(in=%.0f K out=%.1f K crisp=%d) stageCSeam(z=%.6f m T=%.4f K 1T==4T=%d)\n",
+                wetCellCount, meanWetBeforeElevation, meanDryNearbyElevation, shorelineAnisotropyRatio,
+                100.0 * varianceReductionFraction, meanVolumeErrorPerPoolAreaMeters, maximumAccountingErrorMeters,
+                peakShoreQuenchedCrust, liveFlowActivatedFromConduit ? 1 : 0, probedInsideRadiantKelvin,
+                probedOutsideRadiantKelvin, crispStageCDryShoreline ? 1 : 0, stageCElevationSeamMeters,
+                stageCThermalSeamKelvin, stageCBitwiseDeterministic ? 1 : 0);
+
+    return wetCellCount >= 25U && meanWetBeforeElevation < meanDryNearbyElevation - 4.0 &&
+           shorelineAnisotropyRatio >= 1.25 && interiorPoolIndices.size() >= 8U && varianceReductionFraction > 0.90 &&
+           meanVolumeErrorPerPoolAreaMeters < 1.0e-5 && maximumAccountingErrorMeters < 1.0e-4 &&
+           peakShoreQuenchedCrust > 0.2f && liveFlowActivatedFromConduit && crispStageCDryShoreline &&
+           stageCElevationSeamMeters < 0.0005 && stageCThermalSeamKelvin < 0.5 && stageCBitwiseDeterministic;
 }
 
 } // namespace derivean::engine::test

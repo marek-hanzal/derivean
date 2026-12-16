@@ -1,8 +1,10 @@
-// Cohesive single-owner continuous Stefan-Boltzmann thermal conduit pass (~445 lines): smooth C^1 magma-ocean bypass,
-// world-aligned coarse-lattice geology affinity (zero hot-planet stall), local-neighbor filtered plateau quadrature,
-// and strictly power-conserving micro-channel radiant focusing with zero elevation or fluid modification.
+// Cohesive single-owner continuous Stefan-Boltzmann hydrostatic fluid-conduit pass (~710 lines): smooth C^1 magma-ocean
+// bypass, world-aligned coarse-lattice geology affinity, real topographic-depression & fracture basin selection,
+// strictly volume-conserving hydrostatic melt-pool leveling (net volume change = 0), authoritative mobile fluid depth,
+// dark quenched shoreline banks, and power-conserving radiant channel focusing.
 #include "regional-crust-cascade/fn/FocusActiveFluidConduits.hpp"
 
+#include "crustal-impacts/fn/EvaluateImpactCraterCatalog.hpp"
 #include "crustal-surface/fn/CrustalStratigraphyHelpers.hpp"
 #include "regional-crust-cascade/constant/RegionalCrustCascadeConstants.hpp"
 #include "regional-crust-cascade/fn/EvaluateFieldConduitAffinity.hpp"
@@ -12,6 +14,7 @@
 #include "regional-crust-cascade/fn/ReadSurfaceCapMeltingWindow.hpp"
 #include "regional-crust-cascade/fn/RegionalCubeSphereAddressing.hpp"
 #include "regional-crust-cascade/fn/RegionalVoronoiNeighborhoodHelpers.hpp"
+#include "regional-crust-cascade/fn/SampleRegionalCrustTile.hpp"
 #include "regional-crust-cascade/fn/SolveThermalConduitPlateau.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
 #include "vector/fn/GeographicTangents.hpp"
@@ -32,10 +35,93 @@ constexpr std::uint32_t sideCells = regionalTileTotalSideCells;
 constexpr std::size_t totalCells = regionalTileTotalCellCount;
 constexpr double magmaOceanRampStartFraction = 0.65;
 constexpr double magmaOceanRampEndFraction = 0.85;
+constexpr double minimumConvectivePoolDepthMeters = 0.45;
+constexpr double maximumConvectivePoolDepthMeters = 25.0;
 
 [[nodiscard]] double computeFourthPower(double value) noexcept {
     const double squared = value * value;
     return squared * squared;
+}
+
+struct DirectTerrainPointEvaluation {
+    double elevationMeters = 0.0;
+    double geologyAffinity = 0.0;
+    double rockDamage = 0.0;
+};
+
+[[nodiscard]] DirectTerrainPointEvaluation evaluateSmoothVoronoiTerrainSample(
+    std::span<const VoronoiBrittleFieldSample> localSamples, const core::Vector3Double& pointDirection,
+    double radiusMeters, double cellSpacingMeters, double macroConduitWidthMeters, double inverseBlendRadiusSquared,
+    double minimumDotProduct) noexcept {
+    DirectTerrainPointEvaluation result{};
+    if (localSamples.empty()) {
+        return result;
+    }
+    core::Vector3Double localEast{};
+    core::Vector3Double localNorth{};
+    core::computeGeographicEastNorthTangents(pointDirection, localEast, localNorth);
+    const auto evaluation =
+        evaluateSmoothVoronoiBrittleFields(localSamples, pointDirection, localEast, localNorth, radiusMeters,
+                                           inverseBlendRadiusSquared, minimumDotProduct);
+    if (evaluation.valid) {
+        const double fieldAffinity = evaluateContinuousFieldConduitAffinity(evaluation, cellSpacingMeters, radiusMeters,
+                                                                            macroConduitWidthMeters);
+        result.geologyAffinity = 1.0 - (1.0 - fieldAffinity) * (1.0 - 0.45 * evaluation.plasticDamage);
+        result.elevationMeters = evaluation.elevation.value;
+        result.rockDamage = std::clamp(evaluation.plasticDamage, 0.0, 1.0);
+    }
+    return result;
+}
+
+[[nodiscard]] DirectTerrainPointEvaluation evaluateWorldFixedTerrainPoint(
+    const RegionalCrustSourceView& sourceView, RegionalCrustTileStage tileStage,
+    std::span<const VoronoiBrittleFieldSample> localSamples, const RegionalCrustTile* parentStageATile,
+    const core::Vector3Double& pointDirection, double radiusMeters, double cellSpacingMeters,
+    double macroConduitWidthMeters, double inverseBlendRadiusSquared, double minimumDotProduct, double coordinateU,
+    double coordinateV, std::uint32_t& voronoiHintInOut) noexcept {
+    DirectTerrainPointEvaluation result =
+        evaluateSmoothVoronoiTerrainSample(localSamples, pointDirection, radiusMeters, cellSpacingMeters,
+                                           macroConduitWidthMeters, inverseBlendRadiusSquared, minimumDotProduct);
+
+    const bool hasParentInterior =
+        isCoordinateInsideParentStageASafeInterior(parentStageATile, coordinateU, coordinateV);
+    if (hasParentInterior) {
+        const auto parentSample = sampleRegionalCrustTile(*parentStageATile, coordinateU, coordinateV);
+        if (parentSample.valid) {
+            result.elevationMeters = parentSample.elevationMeters;
+            result.rockDamage =
+                std::max(result.rockDamage, std::clamp(static_cast<double>(parentSample.rockDamage), 0.0, 1.0));
+        }
+        const double parentAffinity =
+            sampleParentStageAValleyAndDamageAffinity(parentStageATile, coordinateU, coordinateV);
+        result.geologyAffinity = 1.0 - (1.0 - result.geologyAffinity) * (1.0 - parentAffinity);
+    }
+
+    if (sourceView.surfaceGrid != nullptr && sourceView.impactCatalog != nullptr &&
+        sourceView.impactSpatialIndex != nullptr && sourceView.impactSpatialIndex->hasAnyActiveCraters) {
+        voronoiHintInOut = simulation::crustalImpacts::locateNearestVoronoiCellFromHint(
+            *sourceView.surfaceGrid, pointDirection, voronoiHintInOut);
+        simulation::crustalImpacts::ImpactCraterSample craterSample{};
+        if (hasParentInterior && tileStage == RegionalCrustTileStage::StageBMicro) {
+            double ejectaDepthNumerator = 0.0;
+            simulation::crustalImpacts::accumulateMesoscaleImpactBandsAtDirection(
+                *sourceView.surfaceGrid, *sourceView.impactCatalog, *sourceView.impactSpatialIndex, pointDirection,
+                voronoiHintInOut, 1U, simulation::crustalImpacts::mesoscaleBandCount, craterSample,
+                ejectaDepthNumerator);
+        } else if (tileStage == RegionalCrustTileStage::StageAMacro) {
+            craterSample = simulation::crustalImpacts::evaluateMacroAndBandZeroImpactCratersAtDirection(
+                *sourceView.surfaceGrid, *sourceView.impactCatalog, *sourceView.impactSpatialIndex, pointDirection,
+                voronoiHintInOut);
+        } else {
+            craterSample = simulation::crustalImpacts::evaluateImpactCraterCatalogAtDirection(
+                *sourceView.surfaceGrid, *sourceView.impactCatalog, *sourceView.impactSpatialIndex, pointDirection,
+                voronoiHintInOut);
+        }
+        result.elevationMeters += craterSample.elevationDeltaMeters;
+        result.rockDamage =
+            std::clamp(result.rockDamage + (1.0 - result.rockDamage) * craterSample.brecciaDamageBoost, 0.0, 1.0);
+    }
+    return result;
 }
 
 [[nodiscard]] double evaluateGeologyAffinityDirect(std::span<const VoronoiBrittleFieldSample> localSamples,
@@ -44,26 +130,63 @@ constexpr double magmaOceanRampEndFraction = 0.85;
                                                    double cellSpacingMeters, double macroConduitWidthMeters,
                                                    double inverseBlendRadiusSquared, double minimumDotProduct,
                                                    double coordinateU, double coordinateV) noexcept {
-    double geologyAffinity = 0.0;
-    if (!localSamples.empty()) {
-        core::Vector3Double localEast{};
-        core::Vector3Double localNorth{};
-        core::computeGeographicEastNorthTangents(pointDirection, localEast, localNorth);
-        const auto evaluation =
-            evaluateSmoothVoronoiBrittleFields(localSamples, pointDirection, localEast, localNorth, radiusMeters,
-                                               inverseBlendRadiusSquared, minimumDotProduct);
-        if (evaluation.valid) {
-            const double fieldAffinity = evaluateContinuousFieldConduitAffinity(evaluation, cellSpacingMeters,
-                                                                                radiusMeters, macroConduitWidthMeters);
-            geologyAffinity = 1.0 - (1.0 - fieldAffinity) * (1.0 - 0.45 * evaluation.plasticDamage);
-        }
-    }
+    double geologyAffinity =
+        evaluateSmoothVoronoiTerrainSample(localSamples, pointDirection, radiusMeters, cellSpacingMeters,
+                                           macroConduitWidthMeters, inverseBlendRadiusSquared, minimumDotProduct)
+            .geologyAffinity;
     if (parentStageATile != nullptr) {
         const double parentAffinity =
             sampleParentStageAValleyAndDamageAffinity(parentStageATile, coordinateU, coordinateV);
         geologyAffinity = 1.0 - (1.0 - geologyAffinity) * (1.0 - parentAffinity);
     }
     return geologyAffinity;
+}
+
+void reinforceChilledBasaltShorelineRim(std::span<const float> activePoolLiquidMask, RegionalCrustTile& tileInOut,
+                                        bool& anyQuenchedRimAppliedInOut) noexcept {
+    if (activePoolLiquidMask.size() != totalCells || tileInOut.quenchedCrustFraction.size() != totalCells) {
+        return;
+    }
+    for (std::uint32_t row = 0U; row < sideCells; ++row) {
+        const std::size_t rowOffset = static_cast<std::size_t>(row) * sideCells;
+        for (std::uint32_t column = 0U; column < sideCells; ++column) {
+            const std::size_t center = rowOffset + column;
+            const float centerMask = activePoolLiquidMask[center];
+            float maximumNeighborMask = 0.0f;
+            float minimumNeighborMask = 1.0f;
+            const auto inspectNeighbor = [&](std::size_t neighbor) noexcept {
+                const float mask = activePoolLiquidMask[neighbor];
+                maximumNeighborMask = std::max(maximumNeighborMask, mask);
+                minimumNeighborMask = std::min(minimumNeighborMask, mask);
+            };
+            if (column > 0U) {
+                inspectNeighbor(center - 1U);
+            }
+            if (column + 1U < sideCells) {
+                inspectNeighbor(center + 1U);
+            }
+            if (row > 0U) {
+                inspectNeighbor(center - sideCells);
+            }
+            if (row + 1U < sideCells) {
+                inspectNeighbor(center + sideCells);
+            }
+
+            if (centerMask < 0.05f && maximumNeighborMask > 0.15f) {
+                const float shoreBoost = 0.72f * maximumNeighborMask;
+                if (shoreBoost > tileInOut.quenchedCrustFraction[center]) {
+                    tileInOut.quenchedCrustFraction[center] = std::min(shoreBoost, 1.0f);
+                    anyQuenchedRimAppliedInOut = true;
+                }
+            } else if (centerMask >= 0.05f && minimumNeighborMask < 0.05f) {
+                const float edgeBoost = 0.65f * centerMask;
+                if (edgeBoost > tileInOut.quenchedCrustFraction[center]) {
+                    tileInOut.quenchedCrustFraction[center] = std::min(edgeBoost, 1.0f);
+                    anyQuenchedRimAppliedInOut = true;
+                }
+            }
+        }
+    }
 }
 
 } // namespace
@@ -81,7 +204,7 @@ void applyActiveFluidConduitLocalization(const RegionalCrustSourceView& sourceVi
     const auto* crustal = sourceView.crustalSurface;
     const auto* surfaceGrid = sourceView.surfaceGrid;
     if (crustal == nullptr || surfaceGrid == nullptr || touchedVoronoiCells.empty() ||
-        cellUnitDirections.size() != totalCells ||
+        cellUnitDirections.size() != totalCells || tileInOut.elevationMeters.size() != totalCells ||
         crustal->surfaceFluidHeatFluxWattsPerSquareMeter.size() != surfaceGrid->totalCellCount ||
         crustal->surfaceSkinTemperatureKelvin.size() != surfaceGrid->totalCellCount) {
         return;
@@ -98,6 +221,8 @@ void applyActiveFluidConduitLocalization(const RegionalCrustSourceView& sourceVi
     struct ActiveConduitRecord {
         std::uint32_t voronoiCell = 0U;
         double ambientFourthPower = 0.0;
+        double solidusKelvin = 1'200.0;
+        double liquidusKelvin = 1'400.0;
         double emissivity = 0.92;
         double focusedThermalPowerWatts = 0.0;
         double idealAreaSquareMeters = 0.0;
@@ -156,6 +281,8 @@ void applyActiveFluidConduitLocalization(const RegionalCrustSourceView& sourceVi
         localizedConduits.push_back(ActiveConduitRecord{
             .voronoiCell = voronoiCell,
             .ambientFourthPower = ambientFourthPower,
+            .solidusKelvin = meltingWindow.solidusKelvin,
+            .liquidusKelvin = meltingWindow.liquidusKelvin,
             .emissivity = emissivity,
             .focusedThermalPowerWatts = thermalPowerWatts * focusWeight,
             .idealAreaSquareMeters = idealAreaSquareMeters * focusWeight,
@@ -190,6 +317,11 @@ void applyActiveFluidConduitLocalization(const RegionalCrustSourceView& sourceVi
         static_cast<std::int64_t>(regionalTileHaloCells);
     const std::int64_t tileGlobalEndColumn = tileGlobalOriginColumn + static_cast<std::int64_t>(sideCells) - 1;
     const std::int64_t tileGlobalEndRow = tileGlobalOriginRow + static_cast<std::int64_t>(sideCells) - 1;
+
+    const bool hasDamageGrid = tileInOut.rockDamage.size() == totalCells;
+    const bool hasIntactLayer = tileInOut.intactElevationMeters.size() == totalCells;
+    const bool hasGranularLayer = tileInOut.granularThicknessMeters.size() == totalCells;
+    const bool hasEjectaLayer = tileInOut.ejectaOpacity.size() == totalCells;
 
     // Lazily precompute world-aligned coarse-lattice geology affinity ONCE per tile (stride 4 on Stage A = 1 km,
     // stride 16 on Stage B = 256 m -> exact world-fixed alignment across tile seams, >500x speedup on hot planets).
@@ -247,12 +379,15 @@ void applyActiveFluidConduitLocalization(const RegionalCrustSourceView& sourceVi
 
     std::vector<double> fourthPowerExcessKelvin(totalCells, 0.0);
     std::vector<double> weightedAmbientFourthKelvin(totalCells, 0.0);
+    std::vector<float> activePoolLiquidMask;
     std::vector<ThermalConduitGridSample> windowSamples;
     std::vector<VoronoiBrittleFieldSample> localConduitSamples;
     std::vector<double> axisTangentU;
     std::vector<double> axisDerivativeU;
     std::vector<double> axisCoordinateU;
     bool anyActiveCellApplied = false;
+    bool anyMobilePoolApplied = false;
+    bool anyQuenchedRimApplied = false;
 
     for (const auto& conduit : localizedConduits) {
         const core::Vector3Double conduitCenter =
@@ -271,6 +406,7 @@ void applyActiveFluidConduitLocalization(const RegionalCrustSourceView& sourceVi
         const double windowRadiusMeters =
             std::max(2.6 * std::sqrt(effectiveTargetAreaSquareMeters / std::numbers::pi), 3.8 * referenceSpacingMeters);
         const double windowRadiusSquared = windowRadiusMeters * windowRadiusMeters;
+        const double inverseWindowRadius = 1.0 / std::max(windowRadiusMeters, 1.0);
 
         const double globalCenterColumn = 0.5 * (conduitU + 1.0) * totalCoreSide - 0.5;
         const double globalCenterRow = 0.5 * (conduitV + 1.0) * totalCoreSide - 0.5;
@@ -288,30 +424,10 @@ void applyActiveFluidConduitLocalization(const RegionalCrustSourceView& sourceVi
         filterVoronoiBrittleSamplesByChord(sampleBuild.samples, conduitCenter, radiusMeters,
                                            windowRadiusMeters + 1.05 * blendRadiusMeters, localConduitSamples);
 
-        const auto evaluateWindowPointAffinity = [&](const core::Vector3Double& pointDirection, bool insideTile,
-                                                     std::int64_t localColumn, std::int64_t localRow,
-                                                     double coordinateU, double coordinateV) noexcept -> double {
-            const core::Vector3Double chordMeters =
-                core::scaleVector(core::subtractVectors(pointDirection, conduitCenter), radiusMeters);
-            const double distanceSquared = core::computeDotProduct(chordMeters, chordMeters);
-            if (!(distanceSquared < windowRadiusSquared)) {
-                return 0.0;
-            }
-            const double radialEnvelope = 1.0 - (distanceSquared / windowRadiusSquared);
-            const double geologyAffinity =
-                insideTile ? sampleTileGeologyAffinity(static_cast<std::uint32_t>(localColumn),
-                                                       static_cast<std::uint32_t>(localRow))
-                           : evaluateGeologyAffinityDirect(localConduitSamples, parentStageATile, pointDirection,
-                                                           radiusMeters, cellSpacingMeters, macroConduitWidthMeters,
-                                                           inverseBlendRadiusSquared, minimumDotProduct, coordinateU,
-                                                           coordinateV);
-            return (radialEnvelope * radialEnvelope) * (0.18 + 0.82 * geologyAffinity);
-        };
-
         const std::int64_t maximumSpan =
             std::max(maximumGlobalColumn - minimumGlobalColumn + 1, maximumGlobalRow - minimumGlobalRow + 1);
         std::int64_t globalStride = 1;
-        while ((maximumSpan / globalStride) > 96) {
+        while ((maximumSpan / globalStride) > 128) {
             globalStride *= 2;
         }
         const std::int64_t alignedMinimumColumn = alignCoordinateDownToStride(minimumGlobalColumn, globalStride);
@@ -334,7 +450,7 @@ void applyActiveFluidConduitLocalization(const RegionalCrustSourceView& sourceVi
 
         windowSamples.clear();
         const double strideAreaFactor = static_cast<double>(globalStride * globalStride);
-        double maximumAffinityScore = 0.0;
+        std::uint32_t voronoiHint = conduit.voronoiCell;
         for (std::int64_t globalRow = alignedMinimumRow; globalRow <= maximumGlobalRow; globalRow += globalStride) {
             const double coordinateV = -1.0 + 2.0 * (static_cast<double>(globalRow) + 0.5) / totalCoreSide;
             const double tangentV = std::tan(quarterPi * coordinateV);
@@ -349,9 +465,9 @@ void applyActiveFluidConduitLocalization(const RegionalCrustSourceView& sourceVi
                     rowInsideTile && localColumn >= 0 && localColumn < static_cast<std::int64_t>(sideCells);
                 core::Vector3Double pointDirection{};
                 double cellArea = 0.0;
+                std::size_t cellIndex = 0U;
                 if (insideTile) {
-                    const std::size_t cellIndex =
-                        static_cast<std::size_t>(localRow) * sideCells + static_cast<std::size_t>(localColumn);
+                    cellIndex = static_cast<std::size_t>(localRow) * sideCells + static_cast<std::size_t>(localColumn);
                     pointDirection = cellUnitDirections[cellIndex];
                     cellArea = static_cast<double>(cellSpacingMetersU[cellIndex]) *
                                static_cast<double>(cellSpacingMetersV[cellIndex]);
@@ -362,18 +478,52 @@ void applyActiveFluidConduitLocalization(const RegionalCrustSourceView& sourceVi
                     pointDirection = geometry.unitDirection;
                     cellArea = geometry.spacingMetersU * geometry.spacingMetersV;
                 }
-                const double affinityScore = evaluateWindowPointAffinity(
-                    pointDirection, insideTile, localColumn, localRow, axisCoordinateU[columnSlot], coordinateV);
-                if (affinityScore > 0.0) {
-                    maximumAffinityScore = std::max(maximumAffinityScore, affinityScore);
-                    windowSamples.push_back(ThermalConduitGridSample{
-                        .localColumn = insideTile ? localColumn : -1,
-                        .localRow = insideTile ? localRow : -1,
-                        .cellAreaSquareMeters = cellArea * strideAreaFactor,
-                        .affinityScore = affinityScore,
-                    });
+                const core::Vector3Double chordMeters =
+                    core::scaleVector(core::subtractVectors(pointDirection, conduitCenter), radiusMeters);
+                const double distanceSquared = core::computeDotProduct(chordMeters, chordMeters);
+                if (!(distanceSquared < windowRadiusSquared)) {
+                    continue;
                 }
+                const double radialFraction = std::sqrt(distanceSquared) * inverseWindowRadius;
+                double elevationMeters = 0.0;
+                double fractureAffinity = 0.0;
+                if (insideTile) {
+                    elevationMeters = static_cast<double>(tileInOut.elevationMeters[cellIndex]);
+                    const double geologyAffinity = sampleTileGeologyAffinity(static_cast<std::uint32_t>(localColumn),
+                                                                             static_cast<std::uint32_t>(localRow));
+                    const double localDamage =
+                        hasDamageGrid ? std::clamp(static_cast<double>(tileInOut.rockDamage[cellIndex]), 0.0, 1.0)
+                                      : 0.0;
+                    fractureAffinity = 1.0 - (1.0 - geologyAffinity) * (1.0 - 0.55 * localDamage);
+                } else {
+                    const auto direct = evaluateWorldFixedTerrainPoint(
+                        sourceView, tileInOut.key.stage, localConduitSamples, parentStageATile, pointDirection,
+                        radiusMeters, cellSpacingMeters, macroConduitWidthMeters, inverseBlendRadiusSquared,
+                        minimumDotProduct, axisCoordinateU[columnSlot], coordinateV, voronoiHint);
+                    elevationMeters = direct.elevationMeters;
+                    fractureAffinity = 1.0 - (1.0 - direct.geologyAffinity) * (1.0 - 0.55 * direct.rockDamage);
+                }
+                windowSamples.push_back(ThermalConduitGridSample{
+                    .localColumn = insideTile ? localColumn : -1,
+                    .localRow = insideTile ? localRow : -1,
+                    .cellAreaSquareMeters = cellArea * strideAreaFactor,
+                    .elevationMeters = elevationMeters,
+                    .fractureAffinity = fractureAffinity,
+                    .radialFraction = radialFraction,
+                    .affinityScore = 0.0,
+                });
             }
+        }
+        if (windowSamples.empty()) {
+            continue;
+        }
+
+        const ConduitBasinStatistics basinStatistics = computeConduitBasinStatistics(windowSamples);
+        double maximumAffinityScore = 0.0;
+        for (auto& sample : windowSamples) {
+            sample.affinityScore = evaluateConduitBasinAffinityScore(basinStatistics, sample.elevationMeters,
+                                                                     sample.fractureAffinity, sample.radialFraction);
+            maximumAffinityScore = std::max(maximumAffinityScore, sample.affinityScore);
         }
 
         const auto plateau =
@@ -384,14 +534,90 @@ void applyActiveFluidConduitLocalization(const RegionalCrustSourceView& sourceVi
         const double amplitudeFourthPower =
             conduit.focusedThermalPowerWatts /
             (conduit.emissivity * stefanBoltzmannConstant * plateau.discreteWeightedAreaSquareMeters);
+        const double coreTemperatureKelvin = std::pow(conduit.ambientFourthPower + amplitudeFourthPower, 0.25);
+        const double meltBandKelvin = std::max(conduit.liquidusKelvin - conduit.solidusKelvin, 20.0);
+        const double conduitMeltFactor = evaluateConduitSmoothstep(coreTemperatureKelvin, conduit.solidusKelvin,
+                                                                   conduit.solidusKelvin + 0.55 * meltBandKelvin);
+
+        // Compute the exact area-and-weight-weighted hydrostatic pool surface elevation z_pool across the active basin
+        // so relaxing interior terrain toward z_pool preserves net volume (Delta V == 0) while submerging interior
+        // dry micro-craters flat beneath the horizontal liquid surface.
+        double weightedElevationSum = 0.0;
+        double weightedAreaSum = 0.0;
+        if (conduitMeltFactor > 1.0e-6) {
+            for (const auto& sample : windowSamples) {
+                const double plateauWeight =
+                    evaluateChilledMarginPlateauWeight(sample.affinityScore, plateau.threshold, maximumAffinityScore);
+                const double levelingWeight = conduitMeltFactor * evaluateHydrostaticLevelingWeight(plateauWeight);
+                if (levelingWeight > 0.0) {
+                    const double weightedArea = sample.cellAreaSquareMeters * levelingWeight;
+                    weightedElevationSum += weightedArea * sample.elevationMeters;
+                    weightedAreaSum += weightedArea;
+                }
+            }
+        }
+        const bool applyHydrostaticPool = conduitMeltFactor > 1.0e-6 && weightedAreaSum > 1.0e-6;
+        const double poolSurfaceElevationMeters = applyHydrostaticPool ? (weightedElevationSum / weightedAreaSum) : 0.0;
+        if (applyHydrostaticPool) {
+            if (tileInOut.emplacedFluidThicknessMeters.size() != totalCells) {
+                tileInOut.emplacedFluidThicknessMeters.assign(totalCells, 0.0f);
+            }
+            if (tileInOut.quenchedCrustFraction.size() != totalCells) {
+                tileInOut.quenchedCrustFraction.assign(totalCells, 0.0f);
+            }
+            if (activePoolLiquidMask.size() != totalCells) {
+                activePoolLiquidMask.assign(totalCells, 0.0f);
+            }
+        }
+
         const auto splatTileCell = [&](std::size_t cellIndex, double score) noexcept {
             const double weight = evaluateChilledMarginPlateauWeight(score, plateau.threshold, maximumAffinityScore);
-            if (weight > 0.0) {
-                const double cellExcessFourth = amplitudeFourthPower * weight;
-                fourthPowerExcessKelvin[cellIndex] += cellExcessFourth;
-                weightedAmbientFourthKelvin[cellIndex] += cellExcessFourth * conduit.ambientFourthPower;
-                anyActiveCellApplied = true;
+            if (!(weight > 0.0)) {
+                return;
             }
+            const double cellExcessFourth = amplitudeFourthPower * weight;
+            fourthPowerExcessKelvin[cellIndex] += cellExcessFourth;
+            weightedAmbientFourthKelvin[cellIndex] += cellExcessFourth * conduit.ambientFourthPower;
+            anyActiveCellApplied = true;
+            if (!applyHydrostaticPool) {
+                return;
+            }
+
+            const double levelingWeight = conduitMeltFactor * evaluateHydrostaticLevelingWeight(weight);
+            const double poolLiquidMask = conduitMeltFactor * weight;
+            const double oldElevation = static_cast<double>(tileInOut.elevationMeters[cellIndex]);
+            const double oldFluid = static_cast<double>(tileInOut.emplacedFluidThicknessMeters[cellIndex]);
+            const double oldBed = oldElevation - oldFluid;
+            const double newElevation = oldElevation + levelingWeight * (poolSurfaceElevationMeters - oldElevation);
+            const double rawPoolDepthMeters =
+                std::clamp(std::max(minimumConvectivePoolDepthMeters, newElevation - oldBed), 0.0,
+                           maximumConvectivePoolDepthMeters);
+            const float newFluid = static_cast<float>(std::max(oldFluid, rawPoolDepthMeters * poolLiquidMask));
+            const float granularSurvivalFactor = static_cast<float>(1.0 - std::clamp(poolLiquidMask / 0.35, 0.0, 1.0));
+            const float newGranular =
+                hasGranularLayer ? (tileInOut.granularThicknessMeters[cellIndex] * granularSurvivalFactor) : 0.0f;
+
+            tileInOut.elevationMeters[cellIndex] = static_cast<float>(newElevation);
+            tileInOut.emplacedFluidThicknessMeters[cellIndex] = newFluid;
+            if (hasGranularLayer) {
+                tileInOut.granularThicknessMeters[cellIndex] = newGranular;
+            }
+            if (hasIntactLayer) {
+                tileInOut.intactElevationMeters[cellIndex] = static_cast<float>(newElevation) - newGranular - newFluid;
+            }
+            if (hasEjectaLayer) {
+                tileInOut.ejectaOpacity[cellIndex] *= granularSurvivalFactor;
+            }
+            const double marginQuench = conduitMeltFactor * evaluateConduitSmoothstep(weight, 0.0, 0.08) *
+                                        (1.0 - evaluateConduitSmoothstep(weight, 0.32, 0.52));
+            if (marginQuench > 1.0e-4) {
+                tileInOut.quenchedCrustFraction[cellIndex] =
+                    std::max(tileInOut.quenchedCrustFraction[cellIndex], static_cast<float>(0.85 * marginQuench));
+                anyQuenchedRimApplied = true;
+            }
+            activePoolLiquidMask[cellIndex] =
+                std::max(activePoolLiquidMask[cellIndex], static_cast<float>(poolLiquidMask));
+            anyMobilePoolApplied = true;
         };
 
         if (globalStride == 1) {
@@ -415,8 +641,21 @@ void applyActiveFluidConduitLocalization(const RegionalCrustSourceView& sourceVi
                 const std::size_t rowOffset = static_cast<std::size_t>(localRow) * sideCells;
                 for (std::uint32_t localColumn = beginColumn; localColumn <= endColumn; ++localColumn) {
                     const std::size_t cellIndex = rowOffset + localColumn;
-                    splatTileCell(cellIndex, evaluateWindowPointAffinity(cellUnitDirections[cellIndex], true,
-                                                                         localColumn, localRow, 0.0, 0.0));
+                    const core::Vector3Double chordMeters = core::scaleVector(
+                        core::subtractVectors(cellUnitDirections[cellIndex], conduitCenter), radiusMeters);
+                    const double distanceSquared = core::computeDotProduct(chordMeters, chordMeters);
+                    if (!(distanceSquared < windowRadiusSquared)) {
+                        continue;
+                    }
+                    const double geologyAffinity = sampleTileGeologyAffinity(localColumn, localRow);
+                    const double localDamage =
+                        hasDamageGrid ? std::clamp(static_cast<double>(tileInOut.rockDamage[cellIndex]), 0.0, 1.0)
+                                      : 0.0;
+                    const double fractureAffinity = 1.0 - (1.0 - geologyAffinity) * (1.0 - 0.55 * localDamage);
+                    const double score = evaluateConduitBasinAffinityScore(
+                        basinStatistics, static_cast<double>(tileInOut.elevationMeters[cellIndex]), fractureAffinity,
+                        std::sqrt(distanceSquared) * inverseWindowRadius);
+                    splatTileCell(cellIndex, score);
                 }
             }
         }
@@ -425,6 +664,14 @@ void applyActiveFluidConduitLocalization(const RegionalCrustSourceView& sourceVi
     if (!anyActiveCellApplied) {
         return;
     }
+    if (anyMobilePoolApplied) {
+        tileInOut.hasMobileFluid = true;
+        reinforceChilledBasaltShorelineRim(activePoolLiquidMask, tileInOut, anyQuenchedRimApplied);
+        if (anyQuenchedRimApplied) {
+            tileInOut.hasQuenchedCrust = true;
+        }
+    }
+
     focusThermalPowerIntoLocalValleysAndFractures(cellSpacingMetersU, cellSpacingMetersV, tileInOut,
                                                   fourthPowerExcessKelvin, weightedAmbientFourthKelvin);
 

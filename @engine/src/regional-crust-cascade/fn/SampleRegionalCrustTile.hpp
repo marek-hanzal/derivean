@@ -144,11 +144,42 @@ namespace derivean::engine::regionalCrustCascade {
     if (tile.hasQuenchedCrust && tile.quenchedCrustFraction.size() == regionalTileTotalCellCount) {
         sample.quenchedCrustFraction = std::clamp(bilinearRead(tile.quenchedCrustFraction), 0.0f, 1.0f);
     }
-    if (tile.hasMobileFluid && tile.emplacedFluidThicknessMeters.size() == regionalTileTotalCellCount) {
+    const bool hasMobileFluidGrid =
+        tile.hasMobileFluid && tile.emplacedFluidThicknessMeters.size() == regionalTileTotalCellCount;
+    if (hasMobileFluidGrid) {
         sample.mobileFluidThicknessMeters = std::max(0.0f, bilinearRead(tile.emplacedFluidThicknessMeters));
     }
     if (tile.hasActiveFluidConduit && tile.radiantTemperatureOverrideKelvin.size() == regionalTileTotalCellCount) {
-        sample.radiantTemperatureOverrideKelvin = std::max(0.0f, bilinearRead(tile.radiantTemperatureOverrideKelvin));
+        if (hasMobileFluidGrid) {
+            constexpr float shorelineDryThresholdMeters = 0.005f;
+            constexpr float shorelineFullLiquidMeters = 0.08f;
+            if (sample.mobileFluidThicknessMeters > shorelineDryThresholdMeters) {
+                const auto& fluidGrid = tile.emplacedFluidThicknessMeters;
+                const auto& radiantGrid = tile.radiantTemperatureOverrideKelvin;
+                float wetWeightSum = 0.0f;
+                float wetTemperatureSum = 0.0f;
+                const auto accumulateWetCorner = [&](std::size_t cornerIndex, float cornerWeight) noexcept {
+                    if (fluidGrid[cornerIndex] > shorelineDryThresholdMeters) {
+                        wetWeightSum += cornerWeight;
+                        wetTemperatureSum += cornerWeight * std::max(0.0f, radiantGrid[cornerIndex]);
+                    }
+                };
+                accumulateWetCorner(index00, weight00);
+                accumulateWetCorner(index10, weight10);
+                accumulateWetCorner(index01, weight01);
+                accumulateWetCorner(index11, weight11);
+                if (wetWeightSum > 1.0e-6f) {
+                    const float wetTemperatureKelvin = wetTemperatureSum / wetWeightSum;
+                    const float depthGate = smoothRampZeroOne(sample.mobileFluidThicknessMeters,
+                                                              shorelineDryThresholdMeters, shorelineFullLiquidMeters);
+                    const float occupancyGate = smoothRampZeroOne(wetWeightSum, 0.42f, 0.62f);
+                    sample.radiantTemperatureOverrideKelvin = wetTemperatureKelvin * depthGate * occupancyGate;
+                }
+            }
+        } else {
+            sample.radiantTemperatureOverrideKelvin =
+                std::max(0.0f, bilinearRead(tile.radiantTemperatureOverrideKelvin));
+        }
     }
     if (tile.key.stage == RegionalCrustTileStage::StageCOutcrop) {
         applyStageCSubMeterOutcropDetail(tile, scaledU, scaledV, sample);

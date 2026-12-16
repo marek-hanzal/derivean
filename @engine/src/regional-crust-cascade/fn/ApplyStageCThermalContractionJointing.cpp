@@ -1,6 +1,7 @@
-// Cohesive single-owner Stage C multi-scale Voronoi thermal-contraction jointing (~430 lines): derives physical
+// Cohesive single-owner Stage C multi-scale Voronoi thermal-contraction jointing (~540 lines): derives physical
 // cooling-joint spacing in [4, 24] m from EOS cohesion, competence, quenched crust, damage, and stress-relieved
-// overstress across three world-fixed incommensurate Voronoi octaves with exact tile-boundary continuity.
+// overstress across three world-fixed incommensurately rotated hexagonal Voronoi octaves with exact 13-cell
+// neighborhood completeness, physical exposure gating, and < 0.5 mm Stage C tile-boundary continuity.
 #include "regional-crust-cascade/fn/ApplyStageCThermalContractionJointing.hpp"
 
 #include "regional-crust-cascade/constant/RegionalCrustCascadeConstants.hpp"
@@ -12,6 +13,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <utility>
 #include <vector>
 
 namespace derivean::engine::regionalCrustCascade {
@@ -20,60 +22,87 @@ namespace {
 constexpr std::uint32_t sideCells = regionalTileTotalSideCells;
 constexpr std::size_t totalCells = regionalTileTotalCellCount;
 constexpr std::size_t fractureOctaveCount = 3U;
+constexpr std::size_t hexagonalStencilSize = 13U;
 constexpr float minimumJointSpacingMeters = 4.0f;
 constexpr float mediumJointSpacingMeters = 10.0f;
 constexpr float maximumJointSpacingMeters = 24.0f;
+constexpr double halfSquareRootThree = 0.86602540378443864676;
+constexpr double twoOverSquareRootThree = 1.15470053837925152902;
+// Scale factor 1 / sqrt(sqrt(3) / 2) keeps identical mean polygon area L^2 on the A_2 hexagonal lattice.
+constexpr double hexagonalAreaEquivalenceScale = 1.0745699318235420;
 
 struct FractureOctaveConfiguration {
-    std::int64_t blockCells = 2;
+    double targetCells = 2.0;
+    double rotationCosine = 1.0;
+    double rotationSine = 0.0;
     std::uint64_t domainSalt = 0U;
 };
 
-// Three world-fixed incommensurate Voronoi fracture octaves (~4 m quenched, ~10 m medium, ~24 m massive bedrock)
-// with independent SplitMix64 domain salts so nuclei never stack across scales and tile seams stay exact.
+// Three world-fixed incommensurately rotated hexagonal Voronoi octaves (23 deg @ ~4 m quenched, 61 deg @ ~10 m medium,
+// 109 deg @ ~24 m massive bedrock) eliminating orthogonal square-grid waffle rows while preserving exact tile seams.
 constexpr std::array<FractureOctaveConfiguration, fractureOctaveCount> fractureOctaveConfigurations{{
-    {.blockCells = 2, .domainSalt = 0xD1B54A32D192ED03ULL},
-    {.blockCells = 5, .domainSalt = 0xA24BAED4963EE407ULL},
-    {.blockCells = 12, .domainSalt = 0x6C62272E07BB0142ULL},
+    {.targetCells = 2.0,
+     .rotationCosine = 0.9205048534524403,
+     .rotationSine = 0.3907311284892737,
+     .domainSalt = 0xD1B54A32D192ED03ULL},
+    {.targetCells = 5.0,
+     .rotationCosine = 0.4848096202463370,
+     .rotationSine = 0.8746197071393957,
+     .domainSalt = 0xA24BAED4963EE407ULL},
+    {.targetCells = 12.0,
+     .rotationCosine = -0.3255681544571567,
+     .rotationSine = 0.9455185755993168,
+     .domainSalt = 0x6C62272E07BB0142ULL},
+}};
+
+// Complete 13-cell hexagonal neighborhood (center + 6 ring-1 @ 1.0 + 6 close ring-2 @ sqrt(3)): with isotropic nucleus
+// jitter <= 0.40 * step, both nearest and second-nearest Voronoi nuclei are mathematically guaranteed inside the set.
+constexpr std::array<std::pair<std::int64_t, std::int64_t>, hexagonalStencilSize> hexagonalStencilOffsets{{
+    {0, 0},
+    {1, 0},
+    {-1, 0},
+    {0, 1},
+    {0, -1},
+    {1, -1},
+    {-1, 1},
+    {1, 1},
+    {-1, -1},
+    {2, -1},
+    {-2, 1},
+    {1, -2},
+    {-1, 2},
 }};
 
 struct CoolingPolygonNucleus {
-    float offsetWithinBlockCellsX;
-    float offsetWithinBlockCellsY;
+    float localRotatedX;
+    float localRotatedY;
     float slabStepOffset;
 };
 
 struct FractureOctaveGrid {
-    float blockCellsFloat;
-    std::uint32_t gridWidthX;
-    std::uint32_t gridHeightY;
-    std::int64_t originBlockX;
-    std::int64_t originBlockY;
-    std::size_t nucleiOffset;
-    std::array<std::uint16_t, sideCells> columnCenterBlockLocalX;
-    std::array<float, sideCells> columnCellWithinBlockX;
-    std::array<std::uint16_t, sideCells> rowCenterBlockLocalY;
-    std::array<float, sideCells> rowCellWithinBlockY;
+    double latticeStepCells = 2.0;
+    double inverseLatticeStepCells = 0.5;
+    double rotationCosine = 1.0;
+    double rotationSine = 0.0;
+    double originRotatedX = 0.0;
+    double originRotatedY = 0.0;
+    std::int64_t originAxialU = 0;
+    std::int64_t originAxialV = 0;
+    std::uint32_t gridWidthU = 0U;
+    std::uint32_t gridHeightV = 0U;
+    std::size_t nucleiOffset = 0U;
 };
 
-// Per-row cached 3x3 Voronoi block neighborhood (reused across all blockCells consecutive columns in the same block).
-struct CachedOctaveNeighborhood {
-    std::array<float, 9U> positionX;
-    std::array<float, 9U> deltaY;
-    std::array<float, 9U> deltaYSquared;
-    std::array<float, 9U> slabStepOffset;
+struct CachedHexagonalNeighborhood {
+    std::array<float, hexagonalStencilSize> positionX;
+    std::array<float, hexagonalStencilSize> positionY;
+    std::array<float, hexagonalStencilSize> slabStepOffset;
 };
 
 struct OctaveJointSample {
     float notchProfile = 0.0f;
     float slabStepOffset = 0.0f;
 };
-
-[[nodiscard]] inline std::int64_t floorDividePositive(std::int64_t numerator, std::int64_t divisor) noexcept {
-    const std::int64_t quotient = numerator / divisor;
-    const std::int64_t remainder = numerator % divisor;
-    return remainder < 0 ? (quotient - 1) : quotient;
-}
 
 // Inline 5-term artanh series for ln(ratio) on ratio in [1.0, 2.5] (< 1.2e-5 error, exact 0 at 1.0, zero libm calls).
 [[nodiscard]] inline float approximateNaturalLogUnitBand(float ratio) noexcept {
@@ -84,100 +113,138 @@ struct OctaveJointSample {
     return 2.0f * artanhArgument * series;
 }
 
-void prepareFractureOctaveLayout(std::int64_t tileGlobalOriginColumn, std::int64_t tileGlobalOriginRow,
-                                 std::int64_t blockCells, std::size_t& totalNucleiInOut,
-                                 FractureOctaveGrid& gridOut) noexcept {
-    gridOut.blockCellsFloat = static_cast<float>(blockCells);
-    const std::int64_t minimumBlockX = floorDividePositive(tileGlobalOriginColumn, blockCells);
-    const std::int64_t maximumBlockX =
-        floorDividePositive(tileGlobalOriginColumn + static_cast<std::int64_t>(sideCells) - 1, blockCells);
-    const std::int64_t minimumBlockY = floorDividePositive(tileGlobalOriginRow, blockCells);
-    const std::int64_t maximumBlockY =
-        floorDividePositive(tileGlobalOriginRow + static_cast<std::int64_t>(sideCells) - 1, blockCells);
-    gridOut.originBlockX = minimumBlockX - 1;
-    gridOut.originBlockY = minimumBlockY - 1;
-    gridOut.gridWidthX = static_cast<std::uint32_t>(maximumBlockX - minimumBlockX + 3);
-    gridOut.gridHeightY = static_cast<std::uint32_t>(maximumBlockY - minimumBlockY + 3);
-    gridOut.nucleiOffset = totalNucleiInOut;
-    totalNucleiInOut += static_cast<std::size_t>(gridOut.gridWidthX) * gridOut.gridHeightY;
-
-    for (std::uint32_t index = 0U; index < sideCells; ++index) {
-        const std::int64_t globalColumn = tileGlobalOriginColumn + static_cast<std::int64_t>(index);
-        const std::int64_t blockColumn = floorDividePositive(globalColumn, blockCells);
-        gridOut.columnCenterBlockLocalX[index] = static_cast<std::uint16_t>(blockColumn - gridOut.originBlockX);
-        gridOut.columnCellWithinBlockX[index] = static_cast<float>(globalColumn - blockColumn * blockCells) + 0.5f;
-
-        const std::int64_t globalRow = tileGlobalOriginRow + static_cast<std::int64_t>(index);
-        const std::int64_t blockRow = floorDividePositive(globalRow, blockCells);
-        gridOut.rowCenterBlockLocalY[index] = static_cast<std::uint16_t>(blockRow - gridOut.originBlockY);
-        gridOut.rowCellWithinBlockY[index] = static_cast<float>(globalRow - blockRow * blockCells) + 0.5f;
+inline void computeNearestHexagonalAxialCell(double rotatedX, double rotatedY, double inverseLatticeStepCells,
+                                             std::int64_t& axialUOut, std::int64_t& axialVOut) noexcept {
+    const double scaledP = rotatedX * inverseLatticeStepCells;
+    const double scaledQ = rotatedY * inverseLatticeStepCells;
+    const double fractionalV = twoOverSquareRootThree * scaledQ;
+    const double fractionalU = scaledP - 0.5 * fractionalV;
+    const double fractionalW = -fractionalU - fractionalV;
+    std::int64_t roundedU = static_cast<std::int64_t>(std::floor(fractionalU + 0.5));
+    std::int64_t roundedV = static_cast<std::int64_t>(std::floor(fractionalV + 0.5));
+    const std::int64_t roundedW = static_cast<std::int64_t>(std::floor(fractionalW + 0.5));
+    const double errorU = std::abs(static_cast<double>(roundedU) - fractionalU);
+    const double errorV = std::abs(static_cast<double>(roundedV) - fractionalV);
+    const double errorW = std::abs(static_cast<double>(roundedW) - fractionalW);
+    if (errorU > errorV && errorU > errorW) {
+        roundedU = -roundedV - roundedW;
+    } else if (errorV > errorW) {
+        roundedV = -roundedU - roundedW;
     }
+    axialUOut = roundedU;
+    axialVOut = roundedV;
 }
 
-void populateFractureOctaveRowBand(const FractureOctaveGrid& grid, std::uint64_t octaveSeed, std::uint32_t beginBlockY,
-                                   std::uint32_t endBlockY, CoolingPolygonNucleus* destination) noexcept {
-    for (std::uint32_t localBlockY = beginBlockY; localBlockY < endBlockY; ++localBlockY) {
-        const std::int64_t globalBlockY = grid.originBlockY + static_cast<std::int64_t>(localBlockY);
-        const std::uint64_t rowKey = octaveSeed ^ (static_cast<std::uint64_t>(globalBlockY) * 0x94D049BB133111EBULL);
-        CoolingPolygonNucleus* rowPointer = destination + static_cast<std::size_t>(localBlockY) * grid.gridWidthX;
-        for (std::uint32_t localBlockX = 0U; localBlockX < grid.gridWidthX; ++localBlockX) {
-            const std::int64_t globalBlockX = grid.originBlockX + static_cast<std::int64_t>(localBlockX);
+void prepareFractureOctaveLayout(std::int64_t tileGlobalOriginColumn, std::int64_t tileGlobalOriginRow,
+                                 const FractureOctaveConfiguration& configuration, std::size_t& totalNucleiInOut,
+                                 FractureOctaveGrid& gridOut) noexcept {
+    gridOut.latticeStepCells = configuration.targetCells * hexagonalAreaEquivalenceScale;
+    gridOut.inverseLatticeStepCells = 1.0 / gridOut.latticeStepCells;
+    gridOut.rotationCosine = configuration.rotationCosine;
+    gridOut.rotationSine = configuration.rotationSine;
+
+    const double originX = static_cast<double>(tileGlobalOriginColumn) + 0.5;
+    const double originY = static_cast<double>(tileGlobalOriginRow) + 0.5;
+    gridOut.originRotatedX = originX * configuration.rotationCosine - originY * configuration.rotationSine;
+    gridOut.originRotatedY = originX * configuration.rotationSine + originY * configuration.rotationCosine;
+
+    const double maximumSpan = static_cast<double>(sideCells - 1U);
+    const std::array<std::pair<double, double>, 4U> corners{{
+        {originX, originY},
+        {originX + maximumSpan, originY},
+        {originX, originY + maximumSpan},
+        {originX + maximumSpan, originY + maximumSpan},
+    }};
+    std::int64_t minimumAxialU = std::numeric_limits<std::int64_t>::max();
+    std::int64_t maximumAxialU = std::numeric_limits<std::int64_t>::min();
+    std::int64_t minimumAxialV = std::numeric_limits<std::int64_t>::max();
+    std::int64_t maximumAxialV = std::numeric_limits<std::int64_t>::min();
+    for (const auto& [cornerX, cornerY] : corners) {
+        const double rotatedX = cornerX * configuration.rotationCosine - cornerY * configuration.rotationSine;
+        const double rotatedY = cornerX * configuration.rotationSine + cornerY * configuration.rotationCosine;
+        std::int64_t axialU = 0;
+        std::int64_t axialV = 0;
+        computeNearestHexagonalAxialCell(rotatedX, rotatedY, gridOut.inverseLatticeStepCells, axialU, axialV);
+        minimumAxialU = std::min(minimumAxialU, axialU);
+        maximumAxialU = std::max(maximumAxialU, axialU);
+        minimumAxialV = std::min(minimumAxialV, axialV);
+        maximumAxialV = std::max(maximumAxialV, axialV);
+    }
+
+    constexpr std::int64_t stencilMargin = 3;
+    gridOut.originAxialU = minimumAxialU - stencilMargin;
+    gridOut.originAxialV = minimumAxialV - stencilMargin;
+    gridOut.gridWidthU = static_cast<std::uint32_t>((maximumAxialU - minimumAxialU) + 2 * stencilMargin + 1);
+    gridOut.gridHeightV = static_cast<std::uint32_t>((maximumAxialV - minimumAxialV) + 2 * stencilMargin + 1);
+    gridOut.nucleiOffset = totalNucleiInOut;
+    totalNucleiInOut += static_cast<std::size_t>(gridOut.gridWidthU) * gridOut.gridHeightV;
+}
+
+void populateFractureOctaveRowBand(const FractureOctaveGrid& grid, std::uint64_t octaveSeed, std::uint32_t beginLocalV,
+                                   std::uint32_t endLocalV, CoolingPolygonNucleus* destination) noexcept {
+    const double stepCells = grid.latticeStepCells;
+    const float maximumJitterRadius = static_cast<float>(0.40 * stepCells);
+    for (std::uint32_t localV = beginLocalV; localV < endLocalV; ++localV) {
+        const std::int64_t globalAxialV = grid.originAxialV + static_cast<std::int64_t>(localV);
+        const std::uint64_t rowKey = octaveSeed ^ (static_cast<std::uint64_t>(globalAxialV) * 0x94D049BB133111EBULL);
+        const double centerQ = stepCells * halfSquareRootThree * static_cast<double>(globalAxialV);
+        const double halfAxialVShift = 0.5 * static_cast<double>(globalAxialV);
+        CoolingPolygonNucleus* rowPointer = destination + static_cast<std::size_t>(localV) * grid.gridWidthU;
+        for (std::uint32_t localU = 0U; localU < grid.gridWidthU; ++localU) {
+            const std::int64_t globalAxialU = grid.originAxialU + static_cast<std::int64_t>(localU);
             const std::uint64_t hash0 =
-                advanceOutcropSplitMix64(rowKey ^ (static_cast<std::uint64_t>(globalBlockX) * 0x9E3779B97F4A7C15ULL));
+                advanceOutcropSplitMix64(rowKey ^ (static_cast<std::uint64_t>(globalAxialU) * 0x9E3779B97F4A7C15ULL));
             const std::uint64_t hash1 = advanceOutcropSplitMix64(hash0);
             const std::uint64_t hash2 = advanceOutcropSplitMix64(hash1);
-            rowPointer[localBlockX] = CoolingPolygonNucleus{
-                .offsetWithinBlockCellsX = (0.14f + 0.72f * outcropHashToUnitFloat(hash0)) * grid.blockCellsFloat,
-                .offsetWithinBlockCellsY = (0.14f + 0.72f * outcropHashToUnitFloat(hash1)) * grid.blockCellsFloat,
+
+            // Isotropic disk jitter <= 0.40 * stepCells (zero trig calls -> deterministic across platforms & no axes).
+            const float rawJitterX = 2.0f * outcropHashToUnitFloat(hash0) - 1.0f;
+            const float rawJitterY = 2.0f * outcropHashToUnitFloat(hash1) - 1.0f;
+            const float squareRadius = std::max(std::abs(rawJitterX), std::abs(rawJitterY));
+            const float euclideanLengthSquared = rawJitterX * rawJitterX + rawJitterY * rawJitterY;
+            const float diskScale = euclideanLengthSquared > 1.0e-12f
+                                        ? (maximumJitterRadius * squareRadius / std::sqrt(euclideanLengthSquared))
+                                        : 0.0f;
+            const double centerP = stepCells * (static_cast<double>(globalAxialU) + halfAxialVShift);
+            rowPointer[localU] = CoolingPolygonNucleus{
+                .localRotatedX =
+                    static_cast<float>((centerP + static_cast<double>(rawJitterX * diskScale)) - grid.originRotatedX),
+                .localRotatedY =
+                    static_cast<float>((centerQ + static_cast<double>(rawJitterY * diskScale)) - grid.originRotatedY),
                 .slabStepOffset = 2.0f * outcropHashToUnitFloat(hash2) - 1.0f,
             };
         }
     }
 }
 
-inline void refreshCachedOctaveNeighborhood(const FractureOctaveGrid& octave, const CoolingPolygonNucleus* octaveNuclei,
-                                            std::uint16_t centerBlockLocalX, std::uint32_t row,
-                                            CachedOctaveNeighborhood& neighborhoodOut) noexcept {
-    const float blockCellsFloat = octave.blockCellsFloat;
-    const float cellWithinBlockY = octave.rowCellWithinBlockY[row];
-    const std::size_t width = octave.gridWidthX;
-    const CoolingPolygonNucleus* baseRow = octaveNuclei +
-                                           static_cast<std::size_t>(octave.rowCenterBlockLocalY[row] - 1U) * width +
-                                           (static_cast<std::size_t>(centerBlockLocalX) - 1U);
-    const std::array<float, 3U> axisOffsets{-blockCellsFloat, 0.0f, blockCellsFloat};
-    const std::array<float, 3U> shiftedCellY{cellWithinBlockY + blockCellsFloat, cellWithinBlockY,
-                                             cellWithinBlockY - blockCellsFloat};
-    for (std::size_t offsetY = 0U; offsetY < 3U; ++offsetY) {
-        const float adjustedCellY = shiftedCellY[offsetY];
-        const CoolingPolygonNucleus* rowPointer = baseRow + offsetY * width;
-        const std::size_t slotBase = offsetY * 3U;
-        for (std::size_t offsetX = 0U; offsetX < 3U; ++offsetX) {
-            const auto& candidate = rowPointer[offsetX];
-            const std::size_t slot = slotBase + offsetX;
-            const float deltaY = adjustedCellY - candidate.offsetWithinBlockCellsY;
-            neighborhoodOut.positionX[slot] = axisOffsets[offsetX] + candidate.offsetWithinBlockCellsX;
-            neighborhoodOut.deltaY[slot] = deltaY;
-            neighborhoodOut.deltaYSquared[slot] = deltaY * deltaY;
-            neighborhoodOut.slabStepOffset[slot] = candidate.slabStepOffset;
-        }
+inline void refreshCachedHexagonalNeighborhood(const FractureOctaveGrid& octave,
+                                               const CoolingPolygonNucleus* octaveNuclei, std::int64_t centerAxialU,
+                                               std::int64_t centerAxialV,
+                                               CachedHexagonalNeighborhood& neighborhoodOut) noexcept {
+    const std::int64_t baseLocalU = centerAxialU - octave.originAxialU;
+    const std::int64_t baseLocalV = centerAxialV - octave.originAxialV;
+    const std::size_t widthU = octave.gridWidthU;
+    for (std::size_t slot = 0U; slot < hexagonalStencilSize; ++slot) {
+        const std::size_t localU = static_cast<std::size_t>(baseLocalU + hexagonalStencilOffsets[slot].first);
+        const std::size_t localV = static_cast<std::size_t>(baseLocalV + hexagonalStencilOffsets[slot].second);
+        const auto& nucleus = octaveNuclei[localV * widthU + localU];
+        neighborhoodOut.positionX[slot] = nucleus.localRotatedX;
+        neighborhoodOut.positionY[slot] = nucleus.localRotatedY;
+        neighborhoodOut.slabStepOffset[slot] = nucleus.slabStepOffset;
     }
 }
 
-[[nodiscard]] inline OctaveJointSample evaluateCachedOctaveNeighborhood(const CachedOctaveNeighborhood& neighborhood,
-                                                                        float cellWithinBlockX, float cellSpacingMeters,
-                                                                        float notchWidthMeters) noexcept {
-    std::array<float, 9U> distancesSquared;
-    for (std::size_t slot = 0U; slot < 9U; ++slot) {
-        const float deltaX = cellWithinBlockX - neighborhood.positionX[slot];
-        distancesSquared[slot] = deltaX * deltaX + neighborhood.deltaYSquared[slot];
-    }
-
-    float nearestDistanceSquared = distancesSquared[0U];
+[[nodiscard]] inline OctaveJointSample evaluateCachedHexagonalNeighborhood(
+    const CachedHexagonalNeighborhood& neighborhood, float queryRotatedX, float queryRotatedY, float cellSpacingMeters,
+    float notchWidthMeters) noexcept {
+    float nearestDistanceSquared = std::numeric_limits<float>::infinity();
     float secondDistanceSquared = std::numeric_limits<float>::infinity();
     std::size_t nearestSlot = 0U;
     std::size_t secondSlot = 1U;
-    for (std::size_t slot = 1U; slot < 9U; ++slot) {
-        const float distanceSquared = distancesSquared[slot];
+    for (std::size_t slot = 0U; slot < hexagonalStencilSize; ++slot) {
+        const float deltaX = queryRotatedX - neighborhood.positionX[slot];
+        const float deltaY = queryRotatedY - neighborhood.positionY[slot];
+        const float distanceSquared = deltaX * deltaX + deltaY * deltaY;
         if (distanceSquared < secondDistanceSquared) {
             if (distanceSquared < nearestDistanceSquared) {
                 secondDistanceSquared = nearestDistanceSquared;
@@ -193,7 +260,7 @@ inline void refreshCachedOctaveNeighborhood(const FractureOctaveGrid& octave, co
 
     // Exact perpendicular distance to straight Voronoi cooling-joint bisector (Budkewitsch & Robin 1994).
     const float separationX = neighborhood.positionX[secondSlot] - neighborhood.positionX[nearestSlot];
-    const float separationY = neighborhood.deltaY[nearestSlot] - neighborhood.deltaY[secondSlot];
+    const float separationY = neighborhood.positionY[secondSlot] - neighborhood.positionY[nearestSlot];
     const float separationSquared = std::max(separationX * separationX + separationY * separationY, 1.0e-6f);
     const float halfGapMeters =
         0.5f * std::max(0.0f, secondDistanceSquared - nearestDistanceSquared) * cellSpacingMeters;
@@ -234,15 +301,14 @@ void applyStageCThermalContractionJointing(std::span<const float> cellSpacingMet
     const std::uint64_t faceSeed = tileInOut.outcropRandomSeed ^
                                    (static_cast<std::uint64_t>(tileInOut.key.faceIndex + 1U) * 0xBF58476D1CE4E5B9ULL);
 
-    // Reuse a per-thread contiguous nucleus buffer (~340 KiB) so large-block mmap/munmap TLB shootdowns never occur.
+    // Reuse a per-thread contiguous nucleus buffer so large-block mmap/munmap TLB shootdowns never occur.
     thread_local std::vector<CoolingPolygonNucleus> threadScratchNuclei;
     std::array<FractureOctaveGrid, fractureOctaveCount> octaves;
     std::array<std::uint64_t, fractureOctaveCount> octaveSeeds;
     std::size_t totalNuclei = 0U;
     for (std::size_t octaveIndex = 0U; octaveIndex < fractureOctaveCount; ++octaveIndex) {
         prepareFractureOctaveLayout(tileGlobalOriginColumn, tileGlobalOriginRow,
-                                    fractureOctaveConfigurations[octaveIndex].blockCells, totalNuclei,
-                                    octaves[octaveIndex]);
+                                    fractureOctaveConfigurations[octaveIndex], totalNuclei, octaves[octaveIndex]);
         octaveSeeds[octaveIndex] =
             advanceOutcropSplitMix64(faceSeed ^ fractureOctaveConfigurations[octaveIndex].domainSalt);
     }
@@ -251,9 +317,8 @@ void applyStageCThermalContractionJointing(std::span<const float> cellSpacingMet
     }
     CoolingPolygonNucleus* sharedNucleiBase = threadScratchNuclei.data();
 
-    // Populate all three world-fixed Voronoi octave grids in 4 balanced parallel slices (3 Octave-0 bands + Octaves
-    // 1-2).
-    const std::uint32_t octave0Height = octaves[0U].gridHeightY;
+    // Populate all three world-fixed rotated hexagonal octave grids in 4 balanced parallel slices.
+    const std::uint32_t octave0Height = octaves[0U].gridHeightV;
     const std::uint32_t octave0Split1 = octave0Height / 3U;
     const std::uint32_t octave0Split2 = (2U * octave0Height) / 3U;
     const auto runPopulateSlice = [&](std::size_t sliceIndex) noexcept {
@@ -267,9 +332,9 @@ void applyStageCThermalContractionJointing(std::span<const float> cellSpacingMet
             populateFractureOctaveRowBand(octaves[0U], octaveSeeds[0U], octave0Split2, octave0Height,
                                           sharedNucleiBase + octaves[0U].nucleiOffset);
         } else {
-            populateFractureOctaveRowBand(octaves[1U], octaveSeeds[1U], 0U, octaves[1U].gridHeightY,
+            populateFractureOctaveRowBand(octaves[1U], octaveSeeds[1U], 0U, octaves[1U].gridHeightV,
                                           sharedNucleiBase + octaves[1U].nucleiOffset);
-            populateFractureOctaveRowBand(octaves[2U], octaveSeeds[2U], 0U, octaves[2U].gridHeightY,
+            populateFractureOctaveRowBand(octaves[2U], octaveSeeds[2U], 0U, octaves[2U].gridHeightV,
                                           sharedNucleiBase + octaves[2U].nucleiOffset);
         }
     };
@@ -280,6 +345,9 @@ void applyStageCThermalContractionJointing(std::span<const float> cellSpacingMet
             runPopulateSlice(sliceIndex);
         }
     }
+
+    // Read-only elevation snapshot guarantees race-free, bitwise-deterministic 1T == 4T local slope evaluation.
+    const std::vector<float> initialElevationMeters = tileInOut.elevationMeters;
 
     const bool hasFluidGrid = tileInOut.emplacedFluidThicknessMeters.size() == totalCells;
     const bool hasQuenchedGrid = tileInOut.quenchedCrustFraction.size() == totalCells;
@@ -311,8 +379,17 @@ void applyStageCThermalContractionJointing(std::span<const float> cellSpacingMet
             const float rowCohesionRight =
                 (1.0f - coreFractionY) * cornerCohesions[1U] + coreFractionY * cornerCohesions[3U];
             const std::size_t rowOffset = static_cast<std::size_t>(row) * sideCells;
-            std::array<std::uint16_t, fractureOctaveCount> cachedBlockX{0xFFFFU, 0xFFFFU, 0xFFFFU};
-            std::array<CachedOctaveNeighborhood, fractureOctaveCount> cachedNeighborhoods;
+            const std::uint32_t rowNorth = row > 0U ? (row - 1U) : 0U;
+            const std::uint32_t rowSouth = row + 1U < sideCells ? (row + 1U) : (sideCells - 1U);
+            const double rowFloat = static_cast<double>(row);
+
+            std::array<std::int64_t, fractureOctaveCount> cachedAxialU{std::numeric_limits<std::int64_t>::min(),
+                                                                       std::numeric_limits<std::int64_t>::min(),
+                                                                       std::numeric_limits<std::int64_t>::min()};
+            std::array<std::int64_t, fractureOctaveCount> cachedAxialV{std::numeric_limits<std::int64_t>::min(),
+                                                                       std::numeric_limits<std::int64_t>::min(),
+                                                                       std::numeric_limits<std::int64_t>::min()};
+            std::array<CachedHexagonalNeighborhood, fractureOctaveCount> cachedNeighborhoods;
 
             for (std::uint32_t column = 0U; column < sideCells; ++column) {
                 const std::size_t cellIndex = rowOffset + column;
@@ -327,7 +404,7 @@ void applyStageCThermalContractionJointing(std::span<const float> cellSpacingMet
                 }
                 const float moltenSuppression =
                     hasFluidGrid
-                        ? (1.0f - smoothRampZeroOne(tileInOut.emplacedFluidThicknessMeters[cellIndex], 0.02f, 0.20f))
+                        ? (1.0f - smoothRampZeroOne(tileInOut.emplacedFluidThicknessMeters[cellIndex], 0.005f, 0.08f))
                         : 1.0f;
                 const float granularMeters = tileInOut.granularThicknessMeters[cellIndex];
                 const float bedrockExposure = granularMeters > 0.0f ? std::exp(-granularMeters / 1.8f) : 1.0f;
@@ -356,9 +433,28 @@ void applyStageCThermalContractionJointing(std::span<const float> cellSpacingMet
                     std::clamp(14.5f * std::sqrt(cohesionScale) * (0.65f + 0.45f * competence) * overstressCompression *
                                    (1.0f - 0.52f * quenchedFraction) * (1.0f - 0.35f * damage),
                                minimumJointSpacingMeters, maximumJointSpacingMeters);
-                const float notchWidthMeters = std::clamp(0.16f * targetSpacingMeters, 1.1f, 2.6f);
+                const float notchWidthMeters = std::clamp(0.11f * targetSpacingMeters, 0.75f, 1.8f);
                 const float spacingAmplitudeScale =
                     std::clamp(0.70f + 0.30f * (targetSpacingMeters / mediumJointSpacingMeters), 0.80f, 1.45f);
+
+                // Gate bold raised slab steps & deep polygonal joints to quenched crusts, damaged fault zones, and
+                // steep exposed outcrops so flat undamaged plains remain clean instead of forming a uniform waffle pan.
+                const std::uint32_t columnWest = column > 0U ? (column - 1U) : 0U;
+                const std::uint32_t columnEast = column + 1U < sideCells ? (column + 1U) : (sideCells - 1U);
+                const float spacingU = std::max(cellSpacingMetersU[cellIndex], 0.5f);
+                const float spacingV = std::max(cellSpacingMetersV[cellIndex], 0.5f);
+                const float slopeU =
+                    (initialElevationMeters[rowOffset + columnEast] - initialElevationMeters[rowOffset + columnWest]) /
+                    (static_cast<float>(columnEast - columnWest) * spacingU);
+                const float slopeV = (initialElevationMeters[static_cast<std::size_t>(rowSouth) * sideCells + column] -
+                                      initialElevationMeters[static_cast<std::size_t>(rowNorth) * sideCells + column]) /
+                                     (static_cast<float>(rowSouth - rowNorth) * spacingV);
+                const float localSlopeSquared = slopeU * slopeU + slopeV * slopeV;
+                const float localSlopeExposure =
+                    localSlopeSquared > 0.0144f ? smoothRampZeroOne(std::sqrt(localSlopeSquared), 0.12f, 0.40f) : 0.0f;
+                const float exposureSignal = std::max({quenchedFraction, damage, localSlopeExposure});
+                const float crackExposureScale = 0.30f + 0.70f * exposureSignal;
+                const float slabExposureScale = 0.15f + 0.85f * exposureSignal;
 
                 std::array<std::size_t, 2U> activeOctaves{0U, 1U};
                 float secondaryWeight = 0.0f;
@@ -380,7 +476,8 @@ void applyStageCThermalContractionJointing(std::span<const float> cellSpacingMet
                 }
                 const std::array<float, 2U> activeWeights{1.0f - secondaryWeight, secondaryWeight};
 
-                const float cellSpacingMeters = 0.5f * (cellSpacingMetersU[cellIndex] + cellSpacingMetersV[cellIndex]);
+                const float cellSpacingMeters = 0.5f * (spacingU + spacingV);
+                const double columnFloat = static_cast<double>(column);
                 float blendedNotchProfile = 0.0f;
                 float blendedSlabOffset = 0.0f;
                 for (std::size_t slot = 0U; slot < 2U; ++slot) {
@@ -388,32 +485,42 @@ void applyStageCThermalContractionJointing(std::span<const float> cellSpacingMet
                     if (weight > 0.0f) {
                         const std::size_t octaveIndex = activeOctaves[slot];
                         const auto& octave = octaves[octaveIndex];
-                        const std::uint16_t blockX = octave.columnCenterBlockLocalX[column];
-                        if (blockX != cachedBlockX[octaveIndex]) {
-                            refreshCachedOctaveNeighborhood(octave, sharedNucleiBase + octave.nucleiOffset, blockX, row,
-                                                            cachedNeighborhoods[octaveIndex]);
-                            cachedBlockX[octaveIndex] = blockX;
+                        const double localRotatedX =
+                            columnFloat * octave.rotationCosine - rowFloat * octave.rotationSine;
+                        const double localRotatedY =
+                            columnFloat * octave.rotationSine + rowFloat * octave.rotationCosine;
+                        std::int64_t axialU = 0;
+                        std::int64_t axialV = 0;
+                        computeNearestHexagonalAxialCell(octave.originRotatedX + localRotatedX,
+                                                         octave.originRotatedY + localRotatedY,
+                                                         octave.inverseLatticeStepCells, axialU, axialV);
+                        if (axialU != cachedAxialU[octaveIndex] || axialV != cachedAxialV[octaveIndex]) {
+                            refreshCachedHexagonalNeighborhood(octave, sharedNucleiBase + octave.nucleiOffset, axialU,
+                                                               axialV, cachedNeighborhoods[octaveIndex]);
+                            cachedAxialU[octaveIndex] = axialU;
+                            cachedAxialV[octaveIndex] = axialV;
                         }
-                        const auto sample = evaluateCachedOctaveNeighborhood(cachedNeighborhoods[octaveIndex],
-                                                                             octave.columnCellWithinBlockX[column],
-                                                                             cellSpacingMeters, notchWidthMeters);
+                        const auto sample = evaluateCachedHexagonalNeighborhood(
+                            cachedNeighborhoods[octaveIndex], static_cast<float>(localRotatedX),
+                            static_cast<float>(localRotatedY), cellSpacingMeters, notchWidthMeters);
                         blendedNotchProfile += weight * sample.notchProfile;
                         blendedSlabOffset += weight * (1.0f - sample.notchProfile) * sample.slabStepOffset;
                     }
                 }
 
-                const float crackIncisionMeters =
-                    fractureActivity * spacingAmplitudeScale * (0.48f + 0.52f * damage) * blendedNotchProfile;
+                const float crackIncisionMeters = fractureActivity * spacingAmplitudeScale * crackExposureScale *
+                                                  (0.48f + 0.52f * damage) * blendedNotchProfile;
                 const float spallRubbleMeters = 0.35f * crackIncisionMeters;
-                const float slabStepMeters =
-                    fractureActivity * spacingAmplitudeScale * (0.22f + 0.34f * damage) * blendedSlabOffset;
+                const float slabStepMeters = fractureActivity * spacingAmplitudeScale * slabExposureScale *
+                                             (0.22f + 0.34f * damage) * blendedSlabOffset;
 
                 tileInOut.intactElevationMeters[cellIndex] += slabStepMeters - crackIncisionMeters;
                 tileInOut.granularThicknessMeters[cellIndex] += spallRubbleMeters;
                 tileInOut.elevationMeters[cellIndex] += slabStepMeters - (crackIncisionMeters - spallRubbleMeters);
                 tileInOut.exhumationDepthMeters[cellIndex] += crackIncisionMeters;
-                tileInOut.rockDamage[cellIndex] =
-                    std::clamp(damage + 0.28f * fractureActivity * blendedNotchProfile * (1.0f - damage), 0.0f, 1.0f);
+                tileInOut.rockDamage[cellIndex] = std::clamp(damage + 0.28f * fractureActivity * crackExposureScale *
+                                                                          blendedNotchProfile * (1.0f - damage),
+                                                             0.0f, 1.0f);
             }
         }
     };

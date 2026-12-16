@@ -13,13 +13,12 @@
 
 namespace derivean::engine::regionalCrustCascade {
 
-// Samples parent Stage A solved valley depression & brittle rock damage at exact face coordinates (u, v) so child
-// Stage B tiles share a 100% seam-continuous (< 0.5 mm parent agreement) macro fracture/valley guide.
-[[nodiscard]] inline double sampleParentStageAValleyAndDamageAffinity(const RegionalCrustTile* parentStageATile,
-                                                                      double coordinateU, double coordinateV) noexcept {
+// Returns true when face coordinates (u, v) fall strictly inside a parent Stage A tile's reliable interior margin.
+[[nodiscard]] inline bool isCoordinateInsideParentStageASafeInterior(const RegionalCrustTile* parentStageATile,
+                                                                     double coordinateU, double coordinateV) noexcept {
     if (parentStageATile == nullptr || parentStageATile->faceGridResolution == 0U ||
         parentStageATile->elevationMeters.size() != regionalTileTotalCellCount) {
-        return 0.0;
+        return false;
     }
     const double coreDouble = static_cast<double>(parentStageATile->coreSideCells);
     const double haloDouble = static_cast<double>(parentStageATile->haloCells);
@@ -30,11 +29,19 @@ namespace derivean::engine::regionalCrustCascade {
     const double localGridY =
         (scaledV - static_cast<double>(parentStageATile->key.tileY)) * coreDouble + haloDouble - 0.5;
     const double maximumSafeCoordinate = static_cast<double>(regionalTileTotalSideCells) - 4.0;
-    if (localGridX < 3.0 || localGridX > maximumSafeCoordinate || localGridY < 3.0 ||
-        localGridY > maximumSafeCoordinate) {
+    return localGridX >= 3.0 && localGridX <= maximumSafeCoordinate && localGridY >= 3.0 &&
+           localGridY <= maximumSafeCoordinate;
+}
+
+// Samples parent Stage A solved valley depression & brittle rock damage at exact face coordinates (u, v) so child
+// Stage B tiles share a 100% seam-continuous (< 0.5 mm parent agreement) macro fracture/valley guide.
+[[nodiscard]] inline double sampleParentStageAValleyAndDamageAffinity(const RegionalCrustTile* parentStageATile,
+                                                                      double coordinateU, double coordinateV) noexcept {
+    if (!isCoordinateInsideParentStageASafeInterior(parentStageATile, coordinateU, coordinateV)) {
         return 0.0;
     }
 
+    const double coreDouble = static_cast<double>(parentStageATile->coreSideCells);
     const double stageACellStep = 2.0 / (static_cast<double>(parentStageATile->faceGridResolution) * coreDouble);
     const auto centerSample = sampleRegionalCrustTile(*parentStageATile, coordinateU, coordinateV);
     if (!centerSample.valid) {
@@ -74,6 +81,7 @@ inline void focusThermalPowerIntoLocalValleysAndFractures(std::span<const float>
 
     const bool hasDamage = tile.rockDamage.size() == totalCells;
     const bool hasCompetence = tile.caprockCompetence.size() == totalCells;
+    const bool hasFluidMask = tile.hasMobileFluid && tile.emplacedFluidThicknessMeters.size() == totalCells;
     float minimumElevation = tile.elevationMeters.front();
     float maximumElevation = tile.elevationMeters.front();
     float minimumDamage = hasDamage ? tile.rockDamage.front() : 0.0f;
@@ -133,6 +141,9 @@ inline void focusThermalPowerIntoLocalValleysAndFractures(std::span<const float>
                     const std::size_t receiver = flowsToNeighbor ? neighbor : center;
                     const double donorPower = cellPowerExcess[donor];
                     if (!(donorPower > 1.0e-6)) {
+                        return;
+                    }
+                    if (hasFluidMask && !(tile.emplacedFluidThicknessMeters[receiver] > 1.0e-3f)) {
                         return;
                     }
                     const double transferFraction = 0.18 * std::tanh(std::abs(deltaPotential) / 1.4);
