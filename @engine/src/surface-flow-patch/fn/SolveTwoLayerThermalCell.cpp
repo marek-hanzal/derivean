@@ -151,15 +151,21 @@ AmbientQuiescentSkinState solveQuiescentAmbientSkinState(const LocalSurfaceFlowP
     if (!patch.hasActiveMobileFlow || !(patch.localElapsedSeconds > 0.0) || patch.state.cells.empty()) {
         return {};
     }
+    const bool hasEvolvedSkinTemperatures = patch.cellSkinTemperaturesKelvin.size() == patch.state.cells.size();
     SurfaceFlowCellState averageCell{};
     std::size_t wetCount = 0U;
     double meanBulkTemperatureKelvin = 0.0;
+    double meanSkinTemperatureKelvin = 0.0;
     double meanDepthMeters = 0.0;
-    for (const auto& cell : patch.state.cells) {
+    for (std::size_t cellIndex = 0U; cellIndex < patch.state.cells.size(); ++cellIndex) {
+        const auto& cell = patch.state.cells[cellIndex];
         if (cell.mobileDepthMeters <= 0.05 || cell.liquidMassFraction <= 0.1) {
             continue;
         }
         meanBulkTemperatureKelvin += cell.temperatureKelvin;
+        if (hasEvolvedSkinTemperatures) {
+            meanSkinTemperatureKelvin += patch.cellSkinTemperaturesKelvin[cellIndex];
+        }
         meanDepthMeters += cell.mobileDepthMeters;
         averageCell.densityKilogramsPerCubicMeter += cell.densityKilogramsPerCubicMeter;
         averageCell.specificHeatCapacityJoulesPerKilogramKelvin += cell.specificHeatCapacityJoulesPerKilogramKelvin;
@@ -196,33 +202,37 @@ AmbientQuiescentSkinState solveQuiescentAmbientSkinState(const LocalSurfaceFlowP
         return {};
     }
 
-    const double skinThicknessMeters = computeRadiativeSkinThicknessMeters(meanDepthMeters);
-    const double bulkThicknessMeters = std::max(0.0, meanDepthMeters - skinThicknessMeters);
-    const double density = std::max(averageCell.densityKilogramsPerCubicMeter, 1.0);
-    const double bulkMassKilograms = density * bulkThicknessMeters;
-    const double skinMassKilograms = density * skinThicknessMeters;
-    const double conductiveLayerMeters =
-        std::max(1.0e-6, std::min(defaultRadiativeConductiveBoundaryLayerMeters, meanDepthMeters));
-    const double conductiveExchange =
-        std::max(0.0, averageCell.thermalConductivityWattsPerMeterKelvin) / conductiveLayerMeters;
-    const double spaceTemperatureKelvin = std::max(0.0, patch.solverConfiguration.spaceTemperatureKelvin);
-
-    // Integrate the exact 0D quiescent two-layer radiative ODE over elapsed time in capped substeps.
-    double bulkTemperature = meanBulkTemperatureKelvin;
+    // Match the continuous distant ocean's ambient radiating skin to the active wet ocean's evolved mean skin
+    // temperature so no spotlight temperature cliff forms at the 128 m perimeter; fall back to 0D ODE if absent.
     double skinTemperature = meanBulkTemperatureKelvin;
-    const double totalElapsedSeconds = std::min(patch.localElapsedSeconds, 1800.0);
-    const int stepCount = std::clamp(static_cast<int>(std::ceil(totalElapsedSeconds / 0.5)), 1, 120);
-    const double stepSeconds = totalElapsedSeconds / static_cast<double>(stepCount);
-    for (int stepIndex = 0; stepIndex < stepCount; ++stepIndex) {
-        const double bulkEnergy =
-            bulkMassKilograms * computeCellSpecificInternalEnergyJoulesPerKilogram(averageCell, bulkTemperature);
-        const double skinEnergy =
-            skinMassKilograms * computeCellSpecificInternalEnergyJoulesPerKilogram(averageCell, skinTemperature);
-        const auto solved = solveCoupledTwoLayerCellTemperatures(
-            averageCell, bulkMassKilograms, skinMassKilograms, 1.0, stepSeconds, bulkEnergy, skinEnergy,
-            conductiveExchange, spaceTemperatureKelvin, bulkTemperature, skinTemperature);
-        bulkTemperature = solved.bulkTemperatureKelvin;
-        skinTemperature = solved.skinTemperatureKelvin;
+    if (hasEvolvedSkinTemperatures) {
+        skinTemperature = meanSkinTemperatureKelvin * inverseCount;
+    } else {
+        const double skinThicknessMeters = computeRadiativeSkinThicknessMeters(meanDepthMeters);
+        const double bulkThicknessMeters = std::max(0.0, meanDepthMeters - skinThicknessMeters);
+        const double density = std::max(averageCell.densityKilogramsPerCubicMeter, 1.0);
+        const double bulkMassKilograms = density * bulkThicknessMeters;
+        const double skinMassKilograms = density * skinThicknessMeters;
+        const double conductiveLayerMeters =
+            std::max(1.0e-6, std::min(defaultRadiativeConductiveBoundaryLayerMeters, meanDepthMeters));
+        const double conductiveExchange =
+            std::max(0.0, averageCell.thermalConductivityWattsPerMeterKelvin) / conductiveLayerMeters;
+        const double spaceTemperatureKelvin = std::max(0.0, patch.solverConfiguration.spaceTemperatureKelvin);
+        double bulkTemperature = meanBulkTemperatureKelvin;
+        const double totalElapsedSeconds = std::min(patch.localElapsedSeconds, 1800.0);
+        const int stepCount = std::clamp(static_cast<int>(std::ceil(totalElapsedSeconds / 0.5)), 1, 120);
+        const double stepSeconds = totalElapsedSeconds / static_cast<double>(stepCount);
+        for (int stepIndex = 0; stepIndex < stepCount; ++stepIndex) {
+            const double bulkEnergy =
+                bulkMassKilograms * computeCellSpecificInternalEnergyJoulesPerKilogram(averageCell, bulkTemperature);
+            const double skinEnergy =
+                skinMassKilograms * computeCellSpecificInternalEnergyJoulesPerKilogram(averageCell, skinTemperature);
+            const auto solved = solveCoupledTwoLayerCellTemperatures(
+                averageCell, bulkMassKilograms, skinMassKilograms, 1.0, stepSeconds, bulkEnergy, skinEnergy,
+                conductiveExchange, spaceTemperatureKelvin, bulkTemperature, skinTemperature);
+            bulkTemperature = solved.bulkTemperatureKelvin;
+            skinTemperature = solved.skinTemperatureKelvin;
+        }
     }
 
     return AmbientQuiescentSkinState{

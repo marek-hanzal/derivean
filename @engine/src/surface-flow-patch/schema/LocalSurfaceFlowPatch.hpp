@@ -42,6 +42,8 @@ struct LocalSurfaceFlowPatch {
     bool enableAstronomicalForcing = true;
     bool hasActiveMobileFlow = false;
     bool usesCubeFaceLattice = false;
+    // Bitmask of explicitly impermeable cardinal borders (bit 0 = West, 1 = East, 2 = North, 3 = South).
+    std::uint8_t impermeableBorderMask = 0U;
 
     std::vector<double> cellBaseElevationsMeters;
     std::vector<double> cellAvailableLiquidDepthsMeters;

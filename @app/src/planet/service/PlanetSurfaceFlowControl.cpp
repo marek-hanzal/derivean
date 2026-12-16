@@ -74,19 +74,26 @@ bool PlanetControl::pollAsynchronousSurfaceFlowCatchUp() {
         return false;
     }
 
-    if (const double gapSeconds = surfaceFlowStore_->sessionElapsedSeconds - completed->patch.localElapsedSeconds;
-        completed->patch.hasActiveMobileFlow && gapSeconds > synchronousCatchUpThresholdSeconds) {
+    const auto primaryIterator = std::ranges::find_if(completed->domain.tiles, [&](const LocalSurfaceFlowPatch& tile) {
+        return tile.tileKey == completed->tileKey;
+    });
+    const LocalSurfaceFlowPatch* primaryTile =
+        primaryIterator != completed->domain.tiles.end()
+            ? &(*primaryIterator)
+            : (completed->domain.tiles.empty() ? nullptr : &completed->domain.tiles.front());
+    if (primaryTile != nullptr && primaryTile->hasActiveMobileFlow &&
+        (surfaceFlowStore_->sessionElapsedSeconds - primaryTile->localElapsedSeconds) >
+            synchronousCatchUpThresholdSeconds) {
         if (const auto status = read(); matchesFlowStoreSnapshot(status.snapshot, *surfaceFlowStore_)) {
-            auto archived = archiveLocalSurfaceFlowPatch(completed->patch);
-            surfaceFlowStore_->archivedTiles[completed->tileKey] = archived;
-            surfaceFlowCatchUpWorker_->requestCatchUp(status.snapshot, completed->tileKey, std::move(archived),
+            auto bundle = archivePreparedSurfaceFlowDomainIntoStore(*surfaceFlowStore_, completed->domain);
+            surfaceFlowCatchUpWorker_->requestCatchUp(status.snapshot, completed->tileKey, std::move(bundle),
                                                       surfaceFlowStore_->sessionElapsedSeconds);
         }
         return false;
     }
 
-    auto committed = commitPreparedPersistentSurfaceFlowTile(*surfaceFlowStore_, std::move(completed->patch),
-                                                             ensureSurfaceFlowWorkQueue(surfaceFlowWorkQueue_));
+    auto committed = commitPreparedPersistentSurfaceFlowDomain(*surfaceFlowStore_, std::move(completed->domain),
+                                                               ensureSurfaceFlowWorkQueue(surfaceFlowWorkQueue_));
     if (!committed) {
         return false;
     }
@@ -166,17 +173,15 @@ void PlanetControl::refreshLocalSurfaceFlowPatch(const engine::planetRun::Snapsh
         attachActiveFlowState(surface_, *surfaceFlowStore_, nullptr);
     }
     surfaceFlowStore_->sessionElapsedSeconds = effectiveSessionSeconds;
-    std::optional<ArchivedSurfaceFlowTileState> archivedCopy{};
-    if (hotIterator != surfaceFlowStore_->tiles.end()) {
-        archivedCopy = archiveLocalSurfaceFlowPatch(hotIterator->second.patch);
-    } else if (const auto archivedIterator = surfaceFlowStore_->archivedTiles.find(targetKey);
-               archivedIterator != surfaceFlowStore_->archivedTiles.end()) {
-        archivedCopy = archivedIterator->second;
-    }
+    auto archivedBundle = extractArchivedSurfaceFlowDomainBundle(*surfaceFlowStore_, targetKey, radiusMeters);
+    std::optional<ArchivedSurfaceFlowDomainBundle> optionalBundle =
+        archivedBundle.archivedTiles.empty()
+            ? std::nullopt
+            : std::optional<ArchivedSurfaceFlowDomainBundle>{std::move(archivedBundle)};
     if (!surfaceFlowCatchUpWorker_) {
         surfaceFlowCatchUpWorker_ = std::make_unique<SurfaceFlowTileCatchUpWorker>();
     }
-    surfaceFlowCatchUpWorker_->requestCatchUp(status.snapshot, targetKey, std::move(archivedCopy),
+    surfaceFlowCatchUpWorker_->requestCatchUp(status.snapshot, targetKey, std::move(optionalBundle),
                                               effectiveSessionSeconds);
 }
 

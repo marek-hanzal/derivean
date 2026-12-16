@@ -1,6 +1,7 @@
 #include "surface-flow-patch/fn/PublishLocalSurfaceFlowSnapshot.hpp"
 
 #include "surface-flow-patch/constant/SurfaceFlowPatchSettings.hpp"
+#include "surface-flow-patch/fn/WorldSurfaceFlowDomain.hpp"
 #include "surface-flow-patch/fn/WorldSurfaceFlowTileFrame.hpp"
 #include "surface-relief/fn/ComputeMatteSurfaceAlbedo.hpp"
 
@@ -17,14 +18,6 @@ namespace {
 struct OwnerTileReadView {
     const LocalSurfaceFlowPatch* hotPatch = nullptr;
     const ArchivedSurfaceFlowTileState* archivedState = nullptr;
-
-    [[nodiscard]] bool valid() const noexcept {
-        return hotPatch != nullptr || archivedState != nullptr;
-    }
-
-    [[nodiscard]] std::uint32_t gridSideCells() const noexcept {
-        return hotPatch != nullptr ? hotPatch->gridSideCells : archivedState->gridSideCells;
-    }
 };
 
 struct SampledCellOverlay {
@@ -36,45 +29,46 @@ struct SampledCellOverlay {
     glm::vec3 matteAlbedoRgb{0.0f};
 };
 
-[[nodiscard]] SampledCellOverlay readOwnerCellOverlay(const OwnerTileReadView& view, std::size_t cellIndex) noexcept {
-    if (view.hotPatch != nullptr) {
-        const auto& cell = view.hotPatch->state.cells[cellIndex];
-        const double skinTemperature = cellIndex < view.hotPatch->cellSkinTemperaturesKelvin.size()
-                                           ? view.hotPatch->cellSkinTemperaturesKelvin[cellIndex]
-                                           : cell.temperatureKelvin;
-        return SampledCellOverlay{
-            .surfaceElevationMeters = cell.bedElevationMeters + cell.mobileDepthMeters,
-            .temperatureKelvin = static_cast<float>(skinTemperature),
-            .liquidMassFraction = static_cast<float>(cell.liquidMassFraction),
-            .mobileDepthMeters = static_cast<float>(cell.mobileDepthMeters),
-            .accretedBedThicknessMeters = static_cast<float>(cell.accretedBedThicknessMeters),
-            .matteAlbedoRgb = surfaceExplorer::computeMatteSurfaceAlbedoRgb(
-                static_cast<double>(view.hotPatch->cellIronFractions[cellIndex]), cell.liquidMassFraction,
-                skinTemperature),
-        };
-    }
-    const auto& archived = *view.archivedState;
-    const double skinTemperature = cellIndex < archived.cellSkinTemperaturesKelvin.size()
-                                       ? archived.cellSkinTemperaturesKelvin[cellIndex]
-                                       : archived.cellTemperaturesKelvin[cellIndex];
-    const double liquidFraction = archived.cellLiquidMassFractions[cellIndex];
-    const double ironFraction = cellIndex < archived.cellIronFractions.size()
-                                    ? static_cast<double>(archived.cellIronFractions[cellIndex])
-                                    : 0.0;
+[[nodiscard]] SampledCellOverlay buildCellOverlay(double elevation, double skinTemperature, double liquidFraction,
+                                                  double mobileDepth, double accretedThickness,
+                                                  double ironFraction) noexcept {
     return SampledCellOverlay{
-        .surfaceElevationMeters =
-            archived.cellBedElevationsMeters[cellIndex] + archived.cellMobileDepthsMeters[cellIndex],
+        .surfaceElevationMeters = elevation,
         .temperatureKelvin = static_cast<float>(skinTemperature),
         .liquidMassFraction = static_cast<float>(liquidFraction),
-        .mobileDepthMeters = static_cast<float>(archived.cellMobileDepthsMeters[cellIndex]),
-        .accretedBedThicknessMeters = static_cast<float>(archived.cellAccretedBedThicknessesMeters[cellIndex]),
+        .mobileDepthMeters = static_cast<float>(mobileDepth),
+        .accretedBedThicknessMeters = static_cast<float>(accretedThickness),
         .matteAlbedoRgb = surfaceExplorer::computeMatteSurfaceAlbedoRgb(ironFraction, liquidFraction, skinTemperature),
     };
 }
 
+[[nodiscard]] SampledCellOverlay readOwnerCellOverlay(const OwnerTileReadView& view, std::size_t cellIndex) noexcept {
+    if (view.hotPatch != nullptr) {
+        const auto& cell = view.hotPatch->state.cells[cellIndex];
+        const double skin = cellIndex < view.hotPatch->cellSkinTemperaturesKelvin.size()
+                                ? view.hotPatch->cellSkinTemperaturesKelvin[cellIndex]
+                                : cell.temperatureKelvin;
+        return buildCellOverlay(cell.bedElevationMeters + cell.mobileDepthMeters, skin, cell.liquidMassFraction,
+                                cell.mobileDepthMeters, cell.accretedBedThicknessMeters,
+                                static_cast<double>(view.hotPatch->cellIronFractions[cellIndex]));
+    }
+    const auto& archived = *view.archivedState;
+    const double skin = cellIndex < archived.cellSkinTemperaturesKelvin.size()
+                            ? archived.cellSkinTemperaturesKelvin[cellIndex]
+                            : archived.cellTemperaturesKelvin[cellIndex];
+    const double iron = cellIndex < archived.cellIronFractions.size()
+                            ? static_cast<double>(archived.cellIronFractions[cellIndex])
+                            : 0.0;
+    return buildCellOverlay(archived.cellBedElevationsMeters[cellIndex] + archived.cellMobileDepthsMeters[cellIndex],
+                            skin, archived.cellLiquidMassFractions[cellIndex],
+                            archived.cellMobileDepthsMeters[cellIndex],
+                            archived.cellAccretedBedThicknessesMeters[cellIndex], iron);
+}
+
 [[nodiscard]] SampledCellOverlay sampleOwnerTileBilinear(const OwnerTileReadView& view, double horizontalFraction,
                                                          double verticalFraction) noexcept {
-    const std::uint32_t side = view.gridSideCells();
+    const std::uint32_t side =
+        view.hotPatch != nullptr ? view.hotPatch->gridSideCells : view.archivedState->gridSideCells;
     const double sideDouble = static_cast<double>(side);
     const double continuousColumn = std::clamp(horizontalFraction * sideDouble - 0.5, 0.0, sideDouble - 1.0);
     const double continuousRow = std::clamp(verticalFraction * sideDouble - 0.5, 0.0, sideDouble - 1.0);
@@ -98,23 +92,18 @@ struct SampledCellOverlay {
     const double weightNorthEast = weightEast * (1.0 - weightSouth);
     const double weightSouthWest = (1.0 - weightEast) * weightSouth;
     const double weightSouthEast = weightEast * weightSouth;
-    const auto blend = [&](double northWestValue, double northEastValue, double southWestValue,
-                           double southEastValue) noexcept {
-        return weightNorthWest * northWestValue + weightNorthEast * northEastValue + weightSouthWest * southWestValue +
-               weightSouthEast * southEastValue;
+    const auto blend = [&](auto member) noexcept {
+        return weightNorthWest * static_cast<double>(northWest.*member) +
+               weightNorthEast * static_cast<double>(northEast.*member) +
+               weightSouthWest * static_cast<double>(southWest.*member) +
+               weightSouthEast * static_cast<double>(southEast.*member);
     };
     return SampledCellOverlay{
-        .surfaceElevationMeters = blend(northWest.surfaceElevationMeters, northEast.surfaceElevationMeters,
-                                        southWest.surfaceElevationMeters, southEast.surfaceElevationMeters),
-        .temperatureKelvin = static_cast<float>(blend(northWest.temperatureKelvin, northEast.temperatureKelvin,
-                                                      southWest.temperatureKelvin, southEast.temperatureKelvin)),
-        .liquidMassFraction = static_cast<float>(blend(northWest.liquidMassFraction, northEast.liquidMassFraction,
-                                                       southWest.liquidMassFraction, southEast.liquidMassFraction)),
-        .mobileDepthMeters = static_cast<float>(blend(northWest.mobileDepthMeters, northEast.mobileDepthMeters,
-                                                      southWest.mobileDepthMeters, southEast.mobileDepthMeters)),
-        .accretedBedThicknessMeters =
-            static_cast<float>(blend(northWest.accretedBedThicknessMeters, northEast.accretedBedThicknessMeters,
-                                     southWest.accretedBedThicknessMeters, southEast.accretedBedThicknessMeters)),
+        .surfaceElevationMeters = blend(&SampledCellOverlay::surfaceElevationMeters),
+        .temperatureKelvin = static_cast<float>(blend(&SampledCellOverlay::temperatureKelvin)),
+        .liquidMassFraction = static_cast<float>(blend(&SampledCellOverlay::liquidMassFraction)),
+        .mobileDepthMeters = static_cast<float>(blend(&SampledCellOverlay::mobileDepthMeters)),
+        .accretedBedThicknessMeters = static_cast<float>(blend(&SampledCellOverlay::accretedBedThicknessMeters)),
         .matteAlbedoRgb = static_cast<float>(weightNorthWest) * northWest.matteAlbedoRgb +
                           static_cast<float>(weightNorthEast) * northEast.matteAlbedoRgb +
                           static_cast<float>(weightSouthWest) * southWest.matteAlbedoRgb +
@@ -127,6 +116,10 @@ struct SampledCellOverlay {
                                                              const WorldSurfaceFlowTileKey& ownerKey) noexcept {
     if (ownerKey == activePatch.tileKey) {
         return OwnerTileReadView{.hotPatch = &activePatch};
+    }
+    // Read strictly within activePatch's canonical coupled domain for 0.000000 m camera-route overlay stability.
+    if (!areTilesInSameCanonicalDomain(ownerKey, activePatch.tileKey, activePatch.planetRadiusMeters)) {
+        return {};
     }
     const double targetElapsed = activePatch.localElapsedSeconds;
     if (const auto hotIterator = store.tiles.find(ownerKey); hotIterator != store.tiles.end()) {
@@ -166,20 +159,22 @@ std::shared_ptr<const surfaceExplorer::LocalSurfaceFlowSnapshot> publishPersiste
 
     // Pre-resolve the 3 x 3 same-face canonical neighborhood once so the inner loop performs zero map lookups.
     std::array<OwnerTileReadView, 9> localNeighborhood{};
-    for (std::int64_t verticalOffset = -1; verticalOffset <= 1; ++verticalOffset) {
-        for (std::int64_t horizontalOffset = -1; horizontalOffset <= 1; ++horizontalOffset) {
-            WorldSurfaceFlowTileKey neighborKey = activePatch.tileKey;
-            neighborKey.tileHorizontalIndex += horizontalOffset;
-            neighborKey.tileVerticalIndex += verticalOffset;
-            const std::size_t slot = static_cast<std::size_t>((verticalOffset + 1) * 3 + (horizontalOffset + 1));
-            localNeighborhood[slot] = resolveSynchronizedOwnerTile(store, activePatch, neighborKey);
-        }
+    for (int slot = 0; slot < 9; ++slot) {
+        WorldSurfaceFlowTileKey neighborKey = activePatch.tileKey;
+        neighborKey.tileHorizontalIndex += (slot % 3) - 1;
+        neighborKey.tileVerticalIndex += (slot / 3) - 1;
+        localNeighborhood[static_cast<std::size_t>(slot)] =
+            resolveSynchronizedOwnerTile(store, activePatch, neighborKey);
     }
 
     const bool hasBaseOverlay = activePatch.neighborhoodBaseOverlay.surfaceElevationMeters.size() == cellCount;
     populateActiveSurfaceFlowSnapshotTelemetry(activePatch, *snapshot);
     double minimumElevation = std::numeric_limits<double>::max();
     double maximumElevation = std::numeric_limits<double>::lowest();
+    const double innerRingSquared = std::pow(std::max(0.0, halfExtent - snapshot->edgeBlendMarginMeters), 2.0);
+    const double outerRingSquared = halfExtent * halfExtent;
+    double outerRingMinimumSkinKelvin = std::numeric_limits<double>::max();
+    double outerRingMaximumSkinKelvin = 0.0;
 
     for (std::uint32_t row = 0U; row < snapshotSide; ++row) {
         const double localSouth = (static_cast<double>(row) + 0.5) * spacing - halfExtent;
@@ -191,7 +186,6 @@ std::shared_ptr<const surfaceExplorer::LocalSurfaceFlowSnapshot> publishPersiste
                                activePatch.southAxisUnit * (localSouth / radiusMeters));
             const WorldSurfaceFlowTileKey ownerKey = quantizeWorldSurfaceFlowTileKey(
                 activePatch.sourceRunIdentity, activePatch.sourceMatterRevision, direction, radiusMeters);
-
             const std::int64_t deltaHorizontal = ownerKey.tileHorizontalIndex - activePatch.tileKey.tileHorizontalIndex;
             const std::int64_t deltaVertical = ownerKey.tileVerticalIndex - activePatch.tileKey.tileVerticalIndex;
             const bool insideLocalNeighborhood = ownerKey.cubeFaceIndex == activePatch.tileKey.cubeFaceIndex &&
@@ -205,11 +199,19 @@ std::shared_ptr<const surfaceExplorer::LocalSurfaceFlowSnapshot> publishPersiste
             SampledCellOverlay sampled{};
             double horizontalFraction = 0.0;
             double verticalFraction = 0.0;
-            const auto& base = activePatch.neighborhoodBaseOverlay;
-            if (ownerView.valid() && projectDirectionOntoWorldSurfaceFlowTile(ownerKey, direction, radiusMeters,
-                                                                              horizontalFraction, verticalFraction)) {
+            if ((ownerView.hotPatch != nullptr || ownerView.archivedState != nullptr) &&
+                projectDirectionOntoWorldSurfaceFlowTile(ownerKey, direction, radiusMeters, horizontalFraction,
+                                                         verticalFraction)) {
                 sampled = sampleOwnerTileBilinear(ownerView, horizontalFraction, verticalFraction);
+                const double radiusSquared = localEast * localEast + localSouth * localSouth;
+                if (radiusSquared >= innerRingSquared && radiusSquared <= outerRingSquared &&
+                    sampled.mobileDepthMeters > 0.05f && sampled.liquidMassFraction > 0.1f) {
+                    const double skin = static_cast<double>(sampled.temperatureKelvin);
+                    outerRingMinimumSkinKelvin = std::min(outerRingMinimumSkinKelvin, skin);
+                    outerRingMaximumSkinKelvin = std::max(outerRingMaximumSkinKelvin, skin);
+                }
             } else if (hasBaseOverlay) {
+                const auto& base = activePatch.neighborhoodBaseOverlay;
                 sampled = {base.surfaceElevationMeters[index],
                            base.temperatureKelvin[index],
                            base.liquidMassFraction[index],
@@ -221,10 +223,8 @@ std::shared_ptr<const surfaceExplorer::LocalSurfaceFlowSnapshot> publishPersiste
                                                     sampled.surfaceElevationMeters, sampled.temperatureKelvin);
             } else if (projectDirectionOntoWorldSurfaceFlowTile(activePatch.tileKey, direction, radiusMeters,
                                                                 horizontalFraction, verticalFraction)) {
-                sampled = sampleOwnerTileBilinear(OwnerTileReadView{.hotPatch = &activePatch}, horizontalFraction,
-                                                  verticalFraction);
+                sampled = sampleOwnerTileBilinear({&activePatch, nullptr}, horizontalFraction, verticalFraction);
             }
-
             snapshot->surfaceElevationMeters[index] = sampled.surfaceElevationMeters;
             snapshot->temperatureKelvin[index] = sampled.temperatureKelvin;
             snapshot->liquidMassFraction[index] = sampled.liquidMassFraction;
@@ -236,6 +236,11 @@ std::shared_ptr<const surfaceExplorer::LocalSurfaceFlowSnapshot> publishPersiste
         }
     }
 
+    if (outerRingMaximumSkinKelvin >= outerRingMinimumSkinKelvin && snapshot->ambientSkinReferenceBulkKelvin > 0.0) {
+        snapshot->ambientSkinTemperatureKelvin =
+            std::clamp(0.5 * (outerRingMinimumSkinKelvin + outerRingMaximumSkinKelvin), 1.0,
+                       snapshot->ambientSkinReferenceBulkKelvin);
+    }
     snapshot->minimumElevationMeters = minimumElevation;
     snapshot->maximumElevationMeters = maximumElevation;
     activePatch.snapshot = snapshot;

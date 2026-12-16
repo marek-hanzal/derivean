@@ -4,6 +4,7 @@
 #include "surface-flow/schema/SurfaceFlowState.hpp"
 
 #include <cstdint>
+#include <span>
 
 namespace derivean::engine::surfaceFlowPatch {
 
@@ -21,6 +22,12 @@ struct AmbientQuiescentSkinState {
 
 // Returns the active radiative surface skin layer thickness [m] bounded smoothly to at most half the mobile depth.
 [[nodiscard]] double computeRadiativeSkinThicknessMeters(double mobileDepthMeters) noexcept;
+
+// Evaluates local physical crust-tearing upwelling renewal rate [1/s] from explicit tile cell and edge buffers.
+[[nodiscard]] double evaluateTileCellKinematicSkinRenewalRatePerSecond(
+    std::span<const simulation::surfaceFlow::SurfaceFlowCellState> tileCells,
+    std::span<const double> tileDischargesSquareMetersPerSecond, std::uint32_t gridSideCells, double cellSpacingMeters,
+    std::uint32_t row, std::uint32_t column, double preStepSurfaceElevationMeters, double substepSeconds) noexcept;
 
 // Evaluates local physical crust-tearing upwelling renewal rate [1/s] strictly from real staggered fluid kinematics:
 // positive velocity divergence, excess viscoelastic shear strain rate, and active vertical wave-front motion.

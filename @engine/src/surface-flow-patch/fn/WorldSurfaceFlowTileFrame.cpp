@@ -150,6 +150,15 @@ void buildCanonicalWorldTileTangentFrame(const WorldSurfaceFlowTileKey& tileKey,
     southAxisUnitOut = glm::normalize(glm::cross(eastAxisUnitOut, upAxis));
 }
 
+void readCubeFaceBasisAxes(std::uint8_t cubeFaceIndex, glm::dvec3& normalAxisOut, glm::dvec3& horizontalAxisOut,
+                           glm::dvec3& verticalAxisOut) noexcept {
+    const std::uint8_t safeFace = cubeFaceIndex < cubeFaceBases.size() ? cubeFaceIndex : 0U;
+    const auto& basis = cubeFaceBases[safeFace];
+    normalAxisOut = basis.normalAxis;
+    horizontalAxisOut = basis.horizontalAxis;
+    verticalAxisOut = basis.verticalAxis;
+}
+
 void buildCanonicalLocalTangentFrame(glm::dvec3 centerDirectionUnit, glm::dvec3& eastAxisUnitOut,
                                      glm::dvec3& southAxisUnitOut) noexcept {
     const glm::dvec3 upAxis = normalizeOrDefaultDirection(centerDirectionUnit);

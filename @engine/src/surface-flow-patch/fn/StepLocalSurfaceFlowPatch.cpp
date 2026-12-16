@@ -127,7 +127,7 @@ std::expected<simulation::surfaceFlow::SurfaceFlowLedger, std::string> stepLocal
             patch.solverConfiguration.volumeConservationRelativeTolerance) {
         restoreRollbackState();
         return std::unexpected(std::format(
-            "Local surface-flow multi-substep interval violated volume conservation (relError {:.3e} > {:.3e})",
+            "Local surface-flow multi-substep interval violated volume conservation (relativeError {:.3e} > {:.3e})",
             aggregatedLedger.relativeVolumeConservationError,
             patch.solverConfiguration.volumeConservationRelativeTolerance));
     }

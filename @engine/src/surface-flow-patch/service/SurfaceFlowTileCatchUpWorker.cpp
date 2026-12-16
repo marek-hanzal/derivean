@@ -1,8 +1,12 @@
 #include "surface-flow-patch/service/SurfaceFlowTileCatchUpWorker.hpp"
 
 #include "surface-flow-patch/fn/AsynchronousSurfaceFlowTileCatchUp.hpp"
+#include "surface-flow-patch/fn/WorldSurfaceFlowDomain.hpp"
 #include "threading/fn/ApplyThreadQualityOfService.hpp"
+#include "work-queue/service/WorkQueue.hpp"
 
+#include <algorithm>
+#include <thread>
 #include <utility>
 
 namespace derivean::engine::surfaceFlowPatch {
@@ -19,7 +23,8 @@ SurfaceFlowTileCatchUpWorker::~SurfaceFlowTileCatchUpWorker() {
         shuttingDown_ = true;
         pendingRequest_.reset();
         completedResult_.reset();
-        activeTileKey_.reset();
+        activeDomainIdentityKey_.reset();
+        activeDesiredTileKey_.reset();
         activeGeneration_.fetch_add(1U, std::memory_order_acq_rel);
         activeJobStopSource_.request_stop();
         pendingWork_.store(false, std::memory_order_release);
@@ -31,25 +36,32 @@ SurfaceFlowTileCatchUpWorker::~SurfaceFlowTileCatchUpWorker() {
 
 void SurfaceFlowTileCatchUpWorker::requestCatchUp(std::shared_ptr<const planetRun::Snapshot> snapshot,
                                                   const WorldSurfaceFlowTileKey& tileKey,
-                                                  std::optional<ArchivedSurfaceFlowTileState> archivedState,
+                                                  std::optional<ArchivedSurfaceFlowDomainBundle> archivedDomain,
                                                   double targetSessionElapsedSeconds) {
     if (!snapshot) {
         return;
     }
+    const double radiusMeters = snapshot->reference.meanSurfaceRadiusMeters;
+    const WorldSurfaceFlowTileKey domainIdentityKey = canonicalDomainIdentityKey(tileKey, radiusMeters);
     {
         const std::lock_guard lock{mutex_};
         if (shuttingDown_) {
             return;
         }
-        // Avoid cancelling and restarting work that is already running or queued for the exact same tile.
-        if (pendingRequest_ && pendingRequest_->tileKey == tileKey) {
+        // Avoid cancelling and restarting work that is already queued or running for the exact same canonical domain.
+        if (pendingRequest_ && pendingRequest_->domainIdentityKey == domainIdentityKey) {
+            pendingRequest_->tileKey = tileKey;
             return;
         }
-        if (!pendingRequest_ && activeTileKey_ && *activeTileKey_ == tileKey &&
+        if (!pendingRequest_ && activeDomainIdentityKey_ && *activeDomainIdentityKey_ == domainIdentityKey &&
             pendingWork_.load(std::memory_order_acquire)) {
+            activeDesiredTileKey_ = tileKey;
             return;
         }
-        if (completedResult_ && completedResult_->tileKey == tileKey) {
+        if (completedResult_ &&
+            canonicalDomainIdentityKey(completedResult_->tileKey, radiusMeters) == domainIdentityKey) {
+            completedResult_->tileKey = tileKey;
+            completedResult_->domain.activeTileKey = tileKey;
             return;
         }
 
@@ -61,7 +73,8 @@ void SurfaceFlowTileCatchUpWorker::requestCatchUp(std::shared_ptr<const planetRu
             .requestGeneration = nextGeneration,
             .snapshot = std::move(snapshot),
             .tileKey = tileKey,
-            .archivedState = std::move(archivedState),
+            .domainIdentityKey = domainIdentityKey,
+            .archivedDomain = std::move(archivedDomain),
             .targetSessionElapsedSeconds = targetSessionElapsedSeconds,
         };
         pendingWork_.store(true, std::memory_order_release);
@@ -69,7 +82,7 @@ void SurfaceFlowTileCatchUpWorker::requestCatchUp(std::shared_ptr<const planetRu
     wakeCondition_.notify_one();
 }
 
-std::optional<CompletedSurfaceFlowTileCatchUp> SurfaceFlowTileCatchUpWorker::takeCompletedCatchUp() {
+std::optional<CompletedSurfaceFlowDomainCatchUp> SurfaceFlowTileCatchUpWorker::takeCompletedCatchUp() {
     if (!hasCompletedResult_.load(std::memory_order_acquire)) {
         return std::nullopt;
     }
@@ -94,12 +107,15 @@ void SurfaceFlowTileCatchUpWorker::cancel() noexcept {
     activeJobStopSource_.request_stop();
     pendingRequest_.reset();
     completedResult_.reset();
+    activeDomainIdentityKey_.reset();
+    activeDesiredTileKey_.reset();
     pendingWork_.store(false, std::memory_order_release);
     hasCompletedResult_.store(false, std::memory_order_release);
 }
 
 void SurfaceFlowTileCatchUpWorker::runWorkerLoop(std::stop_token threadStopToken) {
     core::threading::applyCurrentThreadQualityOfService(core::threading::ThreadQualityOfService::Utility);
+    core::WorkQueue privateWorkQueue{std::clamp<std::size_t>(std::thread::hardware_concurrency() / 2U, 1U, 4U)};
 
     while (!threadStopToken.stop_requested()) {
         PendingCatchUpRequest request{};
@@ -114,25 +130,29 @@ void SurfaceFlowTileCatchUpWorker::runWorkerLoop(std::stop_token threadStopToken
             }
             request = std::move(*pendingRequest_);
             pendingRequest_.reset();
-            activeTileKey_ = request.tileKey;
+            activeDomainIdentityKey_ = request.domainIdentityKey;
+            activeDesiredTileKey_ = request.tileKey;
             activeJobStopSource_ = std::stop_source{};
             jobStopToken = activeJobStopSource_.get_token();
         }
 
-        // Catch up completely privately on this background thread (single-threaded bitwise == multi-threaded).
-        auto prepared = buildAndCatchUpSurfaceFlowTilePrivately(
-            *request.snapshot, request.tileKey, std::move(request.archivedState), request.targetSessionElapsedSeconds,
-            jobStopToken, nullptr);
+        // Catch up the complete canonical coupled domain privately (multi-threaded bitwise == single-threaded).
+        auto prepared = buildAndCatchUpSurfaceFlowDomainPrivately(
+            *request.snapshot, request.tileKey, std::move(request.archivedDomain), request.targetSessionElapsedSeconds,
+            jobStopToken, &privateWorkQueue);
 
         const std::lock_guard lock{mutex_};
-        activeTileKey_.reset();
+        const WorldSurfaceFlowTileKey finalTileKey = activeDesiredTileKey_.value_or(request.tileKey);
+        activeDomainIdentityKey_.reset();
+        activeDesiredTileKey_.reset();
         const bool stillLatest =
             !shuttingDown_ && request.requestGeneration == activeGeneration_.load(std::memory_order_acquire);
         if (stillLatest && prepared) {
-            completedResult_ = CompletedSurfaceFlowTileCatchUp{
+            prepared->activeTileKey = finalTileKey;
+            completedResult_ = CompletedSurfaceFlowDomainCatchUp{
                 .requestGeneration = request.requestGeneration,
-                .tileKey = request.tileKey,
-                .patch = std::move(*prepared),
+                .tileKey = finalTileKey,
+                .domain = std::move(*prepared),
             };
             hasCompletedResult_.store(true, std::memory_order_release);
         }

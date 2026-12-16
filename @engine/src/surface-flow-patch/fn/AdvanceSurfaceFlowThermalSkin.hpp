@@ -1,10 +1,9 @@
 #pragma once
 
 #include "surface-flow-patch/schema/LocalSurfaceFlowPatch.hpp"
+#include "surface-flow-patch/schema/PreStepThermalSkinSnapshot.hpp"
 #include "surface-flow/schema/SurfaceFlowLedger.hpp"
 #include "surface-flow/schema/SurfaceFlowWorkspace.hpp"
-
-#include <vector>
 
 namespace derivean::core {
 class WorkQueue;
@@ -12,19 +11,24 @@ class WorkQueue;
 
 namespace derivean::engine::surfaceFlowPatch {
 
-// Reusable per-substep pre-advection thermal skin snapshot avoiding per-frame allocations.
-struct PreStepThermalSkinSnapshot {
-    std::vector<double> surfaceElevationsMeters;
-    std::vector<double> mobileVolumesCubicMeters;
-    std::vector<double> skinEnergyAnomaliesJoules;
-    std::vector<double> cellOutflowVolumesCubicMeters;
-    std::vector<double> advectedSkinAnomaliesJoules;
+struct CellRadiativeSkinOutcome {
+    double radiatedEnergyJoules = 0.0;
+    double absorbedSolarEnergyJoules = 0.0;
+    double substrateConductionEnergyJoules = 0.0;
+    double netSolidifiedVolumeCubicMeters = 0.0;
 };
 
-// Captures pre-substep surface elevation, mobile volume, and exact skin thermal energy anomaly before hydrodynamics.
+// Advances one cell's coupled two-layer radiative/conductive/kinematic thermal balance and optional phase exchange.
+[[nodiscard]] CellRadiativeSkinOutcome advanceSingleCellRadiativeSurfaceSkin(
+    simulation::surfaceFlow::SurfaceFlowCellState& cellInOut, double& skinTemperatureKelvinInOut,
+    double cellAreaSquareMeters, double advectedSkinAnomalyJoules, double renewalRatePerSecond, double substepSeconds,
+    const simulation::surfaceFlow::SurfaceFlowConfiguration& configuration) noexcept;
+
+// Captures pre-substep surface elevation, mobile volume, density, and exact skin thermal energy anomaly.
 void capturePreStepThermalSkinSnapshot(const LocalSurfaceFlowPatch& patch, PreStepThermalSkinSnapshot& snapshotOut);
 
-// Conservatively advects pre-step skin thermal energy anomalies across internal edges and open boundaries.
+// Conservatively advects pre-step skin thermal energy anomalies across internal edges and open boundaries,
+// recording exact signed per-edge transferred skin energies [J] (firstCell -> secondCell).
 void advectSkinEnergyAnomaliesConservatively(const simulation::surfaceFlow::SurfaceFlowGraph& graph,
                                              const simulation::surfaceFlow::SurfaceFlowWorkspace& workspace,
                                              PreStepThermalSkinSnapshot& snapshot);

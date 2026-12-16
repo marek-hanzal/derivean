@@ -1,0 +1,225 @@
+#include "surface-flow-patch/fn/ArchivePersistentSurfaceFlowStore.hpp"
+
+#include "surface-flow-patch/fn/ArchiveSurfaceFlowTileState.hpp"
+#include "surface-flow-patch/fn/PublishLocalSurfaceFlowSnapshot.hpp"
+
+#include <bit>
+#include <cstddef>
+#include <cstdint>
+#include <utility>
+
+namespace derivean::engine::surfaceFlowPatch {
+namespace {
+
+struct BinaryByteReader {
+    std::span<const std::byte> bytes;
+    std::size_t cursor = 0U;
+
+    template <typename ValueType> [[nodiscard]] bool readScalar(ValueType& out) noexcept {
+        constexpr std::size_t byteCount = sizeof(ValueType);
+        if (bytes.size() - cursor < byteCount) {
+            return false;
+        }
+        std::uint64_t raw = 0U;
+        for (std::size_t byteIndex = 0U; byteIndex < byteCount; ++byteIndex) {
+            raw |= static_cast<std::uint64_t>(static_cast<std::uint8_t>(bytes[cursor++])) << (byteIndex * 8U);
+        }
+        if constexpr (byteCount == 1U) {
+            out = static_cast<ValueType>(raw);
+        } else if constexpr (byteCount == 4U) {
+            out = std::bit_cast<ValueType>(static_cast<std::uint32_t>(raw));
+        } else {
+            out = std::bit_cast<ValueType>(raw);
+        }
+        return true;
+    }
+
+    template <typename ElementType> [[nodiscard]] bool readNumericVector(std::vector<ElementType>& out) {
+        std::uint32_t count = 0U;
+        if (!readScalar(count) || count > persistentSurfaceFlowMaximumEncodedVectorElements ||
+            (bytes.size() - cursor) / sizeof(ElementType) < count) {
+            return false;
+        }
+        out.resize(count);
+        for (std::uint32_t index = 0U; index < count; ++index) {
+            if (!readScalar(out[index])) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    [[nodiscard]] bool readTileKey(WorldSurfaceFlowTileKey& key) noexcept {
+        return readScalar(key.sourceRunIdentity) && readScalar(key.sourceMatterRevision) &&
+               readScalar(key.cubeFaceIndex) && readScalar(key.tileHorizontalIndex) &&
+               readScalar(key.tileVerticalIndex);
+    }
+
+    [[nodiscard]] bool readSeamKey(WorldSurfaceFlowSeamKey& seamKey) noexcept {
+        return readTileKey(seamKey.firstTileKey) && readTileKey(seamKey.secondTileKey);
+    }
+
+    [[nodiscard]] bool readLedger(simulation::surfaceFlow::SurfaceFlowLedger& ledger) noexcept {
+        return readScalar(ledger.initialMobileVolumeCubicMeters) && readScalar(ledger.finalMobileVolumeCubicMeters) &&
+               readScalar(ledger.initialTotalVolumeCubicMeters) && readScalar(ledger.finalTotalVolumeCubicMeters) &&
+               readScalar(ledger.boundaryVolumeFluxCubicMeters) &&
+               readScalar(ledger.volumeConservationResidualCubicMeters) &&
+               readScalar(ledger.relativeVolumeConservationError) &&
+               readScalar(ledger.massConservationResidualKilograms) &&
+               readScalar(ledger.relativeMassConservationError) &&
+               readScalar(ledger.maximumSubstepVolumeResidualCubicMeters) &&
+               readScalar(ledger.maximumSubstepMassResidualKilograms) &&
+               readScalar(ledger.availableLiquidDepthMeters) && readScalar(ledger.netSolidifiedVolumeCubicMeters) &&
+               readScalar(ledger.viscousDissipationEnergyJoules) && readScalar(ledger.radiatedEnergyJoules) &&
+               readScalar(ledger.absorbedSolarEnergyJoules) && readScalar(ledger.substrateConductionEnergyJoules) &&
+               readScalar(ledger.maximumUnitDischargeSquareMetersPerSecond) &&
+               readScalar(ledger.clippedTransferVolumeCubicMeters) && readScalar(ledger.substepCount) &&
+               readScalar(ledger.linearSolverIterations);
+    }
+
+    [[nodiscard]] bool readArchivedTile(ArchivedSurfaceFlowTileState& tile, bool& wasHotTileOut) {
+        std::uint8_t hotFlag = 0U;
+        std::uint8_t astronomyFlag = 0U;
+        if (!readScalar(hotFlag) || !readTileKey(tile.tileKey) || !readScalar(tile.gridSideCells) ||
+            !readScalar(tile.localElapsedSeconds) || !readScalar(tile.completedCanonicalSubsteps) ||
+            !readScalar(tile.lastSimulationClock.epochSeconds) || !readScalar(tile.lastSimulationClock.localSeconds) ||
+            !readScalar(astronomyFlag) || !readScalar(tile.impermeableBorderMask) ||
+            !readScalar(tile.lastAccessSequence) || !readLedger(tile.cumulativeLedger) ||
+            !readNumericVector(tile.cellBedElevationsMeters) || !readNumericVector(tile.cellMobileDepthsMeters) ||
+            !readNumericVector(tile.cellAccretedBedThicknessesMeters) ||
+            !readNumericVector(tile.cellTemperaturesKelvin) || !readNumericVector(tile.cellSkinTemperaturesKelvin) ||
+            !readNumericVector(tile.cellDensitiesKilogramsPerCubicMeter) ||
+            !readNumericVector(tile.cellLiquidMassFractions) || !readNumericVector(tile.cellIronFractions) ||
+            !readNumericVector(tile.edgeUnitDischargesSquareMetersPerSecond)) {
+            return false;
+        }
+        wasHotTileOut = hotFlag != 0U;
+        tile.enableAstronomicalForcing = astronomyFlag != 0U;
+        return true;
+    }
+};
+
+} // namespace
+
+std::expected<PersistentSurfaceFlowStore, std::string> decodePersistentSurfaceFlowStore(
+    std::span<const std::byte> encodedBytes, const planetRun::Snapshot& planetSnapshot, core::WorkQueue* workQueue) {
+    if (!planetSnapshot.sample || !planetSnapshot.sample->matter || !planetSnapshot.sample->matter->fields) {
+        return std::unexpected("Cannot decode persistent surface-flow store without a valid planet snapshot");
+    }
+    BinaryByteReader reader{.bytes = encodedBytes, .cursor = 0U};
+    for (const std::uint8_t expectedMagicByte : persistentSurfaceFlowCodecMagicBytes) {
+        std::uint8_t actualMagicByte = 0U;
+        if (!reader.readScalar(actualMagicByte) || actualMagicByte != expectedMagicByte) {
+            return std::unexpected("Persistent surface-flow archive has invalid header magic");
+        }
+    }
+    std::uint32_t version = 0U;
+    if (!reader.readScalar(version) || version != persistentSurfaceFlowCodecFormatVersion) {
+        return std::unexpected("Unsupported persistent surface-flow archive version");
+    }
+
+    PersistentSurfaceFlowStore store{};
+    std::uint64_t maximumActive = 0U;
+    std::uint64_t maximumInactive = 0U;
+    std::uint64_t maximumArchived = 0U;
+    std::uint64_t maximumHistory = 0U;
+    std::uint8_t hasActiveKey = 0U;
+    if (!reader.readScalar(store.sourceRunIdentity) || !reader.readScalar(store.sourceMatterRevision) ||
+        !reader.readScalar(store.sessionElapsedSeconds) || !reader.readScalar(store.completedCanonicalSubsteps) ||
+        !reader.readScalar(store.maximumCatchUpSeconds) || !reader.readScalar(maximumActive) ||
+        !reader.readScalar(maximumInactive) || !reader.readScalar(maximumArchived) ||
+        !reader.readScalar(maximumHistory) || !reader.readScalar(store.nextAccessSequence) ||
+        !reader.readScalar(store.nextPatchRevision) || !reader.readScalar(store.evictedActiveTileCount) ||
+        !reader.readScalar(store.evictedArchivedTileCount) || !reader.readScalar(hasActiveKey)) {
+        return std::unexpected("Truncated persistent surface-flow archive header");
+    }
+    if (store.sourceRunIdentity != planetSnapshot.runIdentity ||
+        store.sourceMatterRevision != planetSnapshot.sample->matter->fields->revision) {
+        return std::unexpected("Persistent surface-flow archive does not match planet snapshot identity or revision");
+    }
+    store.maximumCachedActiveTiles = static_cast<std::size_t>(maximumActive);
+    store.maximumCachedInactiveTiles = static_cast<std::size_t>(maximumInactive);
+    store.maximumArchivedTiles = static_cast<std::size_t>(maximumArchived);
+    store.maximumSeamHistoryRecordsPerSeam = static_cast<std::size_t>(maximumHistory);
+    if (hasActiveKey != 0U) {
+        WorldSurfaceFlowTileKey activeKey{};
+        if (!reader.readTileKey(activeKey)) {
+            return std::unexpected("Truncated active tile key in persistent surface-flow archive");
+        }
+        store.activeTileKey = activeKey;
+    }
+
+    std::uint32_t tileCount = 0U;
+    if (!reader.readScalar(tileCount) || tileCount > persistentSurfaceFlowMaximumEncodedTileRecords) {
+        return std::unexpected("Invalid tile record count in persistent surface-flow archive");
+    }
+    for (std::uint32_t index = 0U; index < tileCount; ++index) {
+        ArchivedSurfaceFlowTileState archivedTile{};
+        bool wasHotTile = false;
+        if (!reader.readArchivedTile(archivedTile, wasHotTile)) {
+            return std::unexpected("Truncated tile record in persistent surface-flow archive");
+        }
+        if (wasHotTile) {
+            PersistentSurfaceFlowTileEntry entry{};
+            entry.lastAccessSequence = archivedTile.lastAccessSequence;
+            if (!restoreArchivedSurfaceFlowTile(entry.patch, archivedTile, planetSnapshot, workQueue)) {
+                return std::unexpected("Failed to restore hot tile from persistent surface-flow archive");
+            }
+            store.tiles.emplace(archivedTile.tileKey, std::move(entry));
+        } else {
+            store.archivedTiles.emplace(archivedTile.tileKey, std::move(archivedTile));
+        }
+    }
+
+    std::uint32_t seamDischargeCount = 0U;
+    if (!reader.readScalar(seamDischargeCount) || seamDischargeCount > persistentSurfaceFlowMaximumEncodedSeamRecords) {
+        return std::unexpected("Invalid seam discharge count in persistent surface-flow archive");
+    }
+    for (std::uint32_t index = 0U; index < seamDischargeCount; ++index) {
+        WorldSurfaceFlowSeamKey seamKey{};
+        std::vector<double> discharges;
+        if (!reader.readSeamKey(seamKey) || !reader.readNumericVector(discharges)) {
+            return std::unexpected("Truncated seam discharge entry in persistent surface-flow archive");
+        }
+        store.seamEdgeDischargesSquareMetersPerSecond.emplace(seamKey, std::move(discharges));
+    }
+
+    std::uint32_t seamHistoryCount = 0U;
+    if (!reader.readScalar(seamHistoryCount) || seamHistoryCount > persistentSurfaceFlowMaximumEncodedSeamRecords) {
+        return std::unexpected("Invalid seam flux history count in persistent surface-flow archive");
+    }
+    for (std::uint32_t index = 0U; index < seamHistoryCount; ++index) {
+        WorldSurfaceFlowSeamKey seamKey{};
+        std::uint32_t recordCount = 0U;
+        if (!reader.readSeamKey(seamKey) || !reader.readScalar(recordCount) ||
+            recordCount > persistentSurfaceFlowMaximumEncodedVectorElements) {
+            return std::unexpected("Truncated seam flux history header in persistent surface-flow archive");
+        }
+        std::vector<SurfaceFlowSeamFluxRecord> records(recordCount);
+        for (std::uint32_t recordIndex = 0U; recordIndex < recordCount; ++recordIndex) {
+            auto& record = records[recordIndex];
+            if (!reader.readScalar(record.canonicalSubstepIndex) ||
+                !reader.readNumericVector(record.edgeVolumeFluxesCubicMeters) ||
+                !reader.readNumericVector(record.edgeMassFluxesKilograms) ||
+                !reader.readNumericVector(record.edgeBulkEnthalpyFluxesJoules) ||
+                !reader.readNumericVector(record.edgeSkinEnthalpyFluxesJoules)) {
+                return std::unexpected("Truncated seam flux history record in persistent surface-flow archive");
+            }
+        }
+        store.seamFluxHistories.emplace(seamKey, std::move(records));
+    }
+
+    if (reader.cursor != encodedBytes.size()) {
+        return std::unexpected("Trailing unexpected bytes in persistent surface-flow archive");
+    }
+    if (store.activeTileKey) {
+        if (const auto iterator = store.tiles.find(*store.activeTileKey);
+            iterator != store.tiles.end() && iterator->second.patch.hasActiveMobileFlow) {
+            static_cast<void>(publishPersistentSurfaceFlowNeighborhoodSnapshot(store, iterator->second.patch,
+                                                                               store.nextPatchRevision));
+        }
+    }
+    return store;
+}
+
+} // namespace derivean::engine::surfaceFlowPatch

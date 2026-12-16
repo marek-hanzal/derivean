@@ -18,6 +18,8 @@ struct ArchivedSurfaceFlowTileState {
     std::uint64_t completedCanonicalSubsteps = 0U;
     simulation::time::SimulationClock lastSimulationClock{};
     bool enableAstronomicalForcing = true;
+    std::uint8_t impermeableBorderMask = 0U;
+    std::uint64_t lastAccessSequence = 0U;
     simulation::surfaceFlow::SurfaceFlowLedger cumulativeLedger{};
 
     std::vector<double> cellBedElevationsMeters;

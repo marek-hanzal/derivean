@@ -1,12 +1,18 @@
 #pragma once
 
 #include "planet-run/schema/Snapshot.hpp"
+#include "surface-flow-patch/schema/ArchivedSurfaceFlowDomainBundle.hpp"
 #include "surface-flow-patch/schema/ArchivedSurfaceFlowTileState.hpp"
 #include "surface-flow-patch/schema/LocalSurfaceFlowPatch.hpp"
 #include "surface-flow-patch/schema/PersistentSurfaceFlowStore.hpp"
+#include "surface-flow-patch/schema/PreparedSurfaceFlowDomain.hpp"
 #include "surface-flow-patch/schema/WorldSurfaceFlowTileKey.hpp"
+#include "time/schema/SimulationClock.hpp"
 
 #include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <string>
 
 namespace derivean::core {
 class WorkQueue;
@@ -16,7 +22,8 @@ namespace derivean::engine::surfaceFlowPatch {
 
 // Packs all evolved authoritative fluid, crust, thermal, discharge, clock, and ledger fields of an active
 // world surface-flow tile into a compact cold archive before evicting the tile from the hot solver cache.
-[[nodiscard]] ArchivedSurfaceFlowTileState archiveLocalSurfaceFlowPatch(const LocalSurfaceFlowPatch& patch);
+[[nodiscard]] ArchivedSurfaceFlowTileState archiveLocalSurfaceFlowPatch(const LocalSurfaceFlowPatch& patch,
+                                                                        std::uint64_t lastAccessSequence = 0U);
 
 // Reconstructs a hot LocalSurfaceFlowPatch from planetSnapshot and overlays the archived dynamic physical
 // state bit-for-bit without losing any substeps, fluxes, temperatures, or ledger history.
@@ -25,9 +32,24 @@ namespace derivean::engine::surfaceFlowPatch {
                                                   const planetRun::Snapshot& planetSnapshot,
                                                   core::WorkQueue* workQueue = nullptr);
 
-// Bounds the hot runtime cache to limit entries for targetActiveState while archiving every evicted active
-// tile losslessly into store.archivedTiles so zero physical history is ever discarded.
+// Acquires tileKey in store.tiles, restoring from store.archivedTiles if archived or initializing fresh at baseClock.
+[[nodiscard]] std::expected<LocalSurfaceFlowPatch*, std::string> acquireOrRestoreSurfaceFlowTileEntry(
+    PersistentSurfaceFlowStore& store, const planetRun::Snapshot& planetSnapshot,
+    const WorldSurfaceFlowTileKey& tileKey, const simulation::time::SimulationClock& baseClock,
+    double planetRadiusMeters, core::WorkQueue* workQueue, bool& newlyInsertedInOut);
+
+// Archives a prepared domain's active tiles, seam discharges, and histories into store and returns a matching bundle.
+[[nodiscard]] ArchivedSurfaceFlowDomainBundle archivePreparedSurfaceFlowDomainIntoStore(
+    PersistentSurfaceFlowStore& store, const PreparedSurfaceFlowDomain& preparedDomain);
+
+// Copies any currently archived or hot evolved tiles, seam discharges, and seam flux histories belonging to
+// targetKey's canonical coupled domain into an isolated bundle for private background catch-up.
+[[nodiscard]] ArchivedSurfaceFlowDomainBundle extractArchivedSurfaceFlowDomainBundle(
+    const PersistentSurfaceFlowStore& store, const WorldSurfaceFlowTileKey& targetKey, double planetRadiusMeters);
+
+// Bounds the hot runtime cache to limit entries for targetActiveState using domain-atomic eviction (so no
+// canonical coupled domain is ever half-evicted) while enforcing store.maximumArchivedTiles on cold storage.
 void evictAndArchiveOldestTilesAboveLimit(PersistentSurfaceFlowStore& store, bool targetActiveState, std::size_t limit,
-                                          const WorldSurfaceFlowTileKey& protectedKey);
+                                          const WorldSurfaceFlowTileKey& protectedKey, double planetRadiusMeters = 0.0);
 
 } // namespace derivean::engine::surfaceFlowPatch

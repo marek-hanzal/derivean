@@ -16,10 +16,10 @@ inline constexpr double defaultLocalFlowWorldTileStrideMeters =
     static_cast<double>(defaultLocalFlowGridSideCells) * defaultLocalFlowCellSpacingMeters;
 inline constexpr double defaultLocalFlowTileSwitchDistanceMeters = 0.0;
 // Seamless published neighborhood snapshot window centered on the active tile: 128 x 128 cells (256 m x 256 m).
-// Unblended interior disc radius is 128 - 28 = 100 m > 64 * sqrt(2) (~90.51 m), so every point and corner
+// Unblended interior disc radius is 128 - 30 = 98 m > 64 * sqrt(2) (~90.51 m), so every point and corner
 // of the canonical 128 m x 128 m owning tile samples with blendWeight == 1.0 identically across adjacent snapshots.
 inline constexpr std::uint32_t defaultLocalFlowSnapshotGridSideCells = 128U;
-inline constexpr double defaultLocalFlowEdgeBlendMarginMeters = 28.0;
+inline constexpr double defaultLocalFlowEdgeBlendMarginMeters = 30.0;
 inline constexpr double defaultLocalFlowMaximumSubstepSeconds = 0.05;
 // Outermost single-cell open-boundary rim for Flather (1976) characteristic radiation (no multi-cell wave sponge).
 inline constexpr std::uint32_t defaultLocalFlowOpenBoundaryWidthCells = 1U;
@@ -51,9 +51,16 @@ inline constexpr double defaultSkinWaveFlexureThresholdMetersPerSecond = 4.0e-3;
 inline constexpr double defaultSkinWaveFlexureLengthScaleMeters = 0.04;
 // Upper bound on physical upwelling skin-renewal rate [1/s] for numerical conditioning of implicit coupling.
 inline constexpr double defaultMaximumSkinRenewalRatePerSecond = 12.0;
-// Deterministic hot runtime solver cache limits; evicted active tiles are archived losslessly to cold storage.
-inline constexpr std::size_t defaultLocalFlowMaximumCachedActiveTiles = 16U;
+// Canonical non-overlapping world-fixed coupled fluid domain width in tiles on each cube-face interior (3 x 3 = 9 tiles
+// covering 384 m x 384 m symmetrically around (0, 0) so west(-1), center(0), east(+1) and all 8 neighbors around (0, 0)
+// evolve jointly with exact conservative +-Q inter-tile transmission and zero camera-route dependence).
+inline constexpr std::int64_t defaultLocalFlowDomainSideTiles = 3;
+// Deterministic hot runtime solver cache and cold archive limits; evicted domains are archived losslessly, and the
+// bounded cold archive prunes oldest archived domains strictly deterministically so marathon RAM remains bounded.
+inline constexpr std::size_t defaultLocalFlowMaximumCachedActiveTiles = 18U;
 inline constexpr std::size_t defaultLocalFlowMaximumCachedInactiveTiles = 256U;
+inline constexpr std::size_t defaultLocalFlowMaximumArchivedTiles = 256U;
+inline constexpr std::size_t defaultLocalFlowMaximumSeamHistoryRecordsPerSeam = 256U;
 // Internal catch-up batch chunk duration [s]; catch-up loops across batches until physics reaches session time.
 inline constexpr double defaultLocalFlowMaximumCatchUpSeconds = 30.0;
 

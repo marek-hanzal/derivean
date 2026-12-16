@@ -21,6 +21,7 @@ void capturePreStepThermalSkinSnapshot(const LocalSurfaceFlowPatch& patch, PreSt
     const bool hasSkinTemperatures = patch.cellSkinTemperaturesKelvin.size() == cellCount;
     snapshotOut.surfaceElevationsMeters.resize(cellCount);
     snapshotOut.mobileVolumesCubicMeters.resize(cellCount);
+    snapshotOut.densitiesKilogramsPerCubicMeter.resize(cellCount);
     snapshotOut.skinEnergyAnomaliesJoules.resize(cellCount);
 
     for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
@@ -28,6 +29,7 @@ void capturePreStepThermalSkinSnapshot(const LocalSurfaceFlowPatch& patch, PreSt
         const double area = patch.sharedGraph->cellAreasSquareMeters[cellIndex];
         snapshotOut.surfaceElevationsMeters[cellIndex] = cell.bedElevationMeters + cell.mobileDepthMeters;
         snapshotOut.mobileVolumesCubicMeters[cellIndex] = cell.mobileDepthMeters * area;
+        snapshotOut.densitiesKilogramsPerCubicMeter[cellIndex] = cell.densityKilogramsPerCubicMeter;
         if (cell.mobileDepthMeters > patch.solverConfiguration.wettingThresholdMeters && hasSkinTemperatures) {
             const double skinThickness = computeRadiativeSkinThicknessMeters(cell.mobileDepthMeters);
             const double skinMass = cell.densityKilogramsPerCubicMeter * skinThickness * area;
@@ -48,6 +50,7 @@ void advectSkinEnergyAnomaliesConservatively(const SurfaceFlowGraph& graph, cons
     const std::size_t edgeCount = graph.edges.size();
     snapshot.cellOutflowVolumesCubicMeters.assign(cellCount, 0.0);
     snapshot.advectedSkinAnomaliesJoules = snapshot.skinEnergyAnomaliesJoules;
+    snapshot.edgeTransferredSkinEnergiesJoules.assign(edgeCount, 0.0);
 
     for (std::size_t edgeIndex = 0U; edgeIndex < edgeCount; ++edgeIndex) {
         const double volumeFlux = workspace.edgeVolumeFluxesCubicMeters[edgeIndex];
@@ -83,6 +86,8 @@ void advectSkinEnergyAnomaliesConservatively(const SurfaceFlowGraph& graph, cons
         const double transferredEnergy = transferFraction * snapshot.skinEnergyAnomaliesJoules[donorIndex];
         snapshot.advectedSkinAnomaliesJoules[donorIndex] -= transferredEnergy;
         snapshot.advectedSkinAnomaliesJoules[receiverIndex] += transferredEnergy;
+        snapshot.edgeTransferredSkinEnergiesJoules[edgeIndex] =
+            volumeFlux > 0.0 ? transferredEnergy : -transferredEnergy;
     }
 
     for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {

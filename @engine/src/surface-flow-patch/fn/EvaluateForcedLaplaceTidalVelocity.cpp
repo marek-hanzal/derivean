@@ -128,6 +128,36 @@ glm::dvec3 evaluateForcedLaplaceTidalVelocityMetersPerSecond(const LocalAstronom
     return velocity;
 }
 
+double evaluatePairEdgeInitialDischargeSquareMetersPerSecond(
+    const simulation::surfaceFlow::SurfaceFlowCellState& firstCell,
+    const simulation::surfaceFlow::SurfaceFlowCellState& secondCell, glm::dvec3 midpointDirectionUnit,
+    glm::dvec3 edgeTangentUnit, glm::dvec3 globalTangentVelocityMetersPerSecond,
+    const LocalAstronomicalTidalForcing& forcing, double planetRadiusMeters, double turbulentDragCoefficient,
+    bool enableAstronomicalForcing) noexcept {
+    const double wetDepth = computePairCellsWetDepthMeters(firstCell, secondCell);
+    if (!(wetDepth > 0.0)) {
+        return 0.0;
+    }
+    glm::dvec3 velocity = globalTangentVelocityMetersPerSecond;
+    if (enableAstronomicalForcing &&
+        (forcing.lunarTidalPotentialScale > 0.0 || forcing.solarTidalPotentialScale > 0.0)) {
+        const double edgeViscosity = 0.5 * (evaluateCellShearViscosityPascalSeconds(firstCell) +
+                                            evaluateCellShearViscosityPascalSeconds(secondCell));
+        const double edgeDensity =
+            0.5 * (firstCell.densityKilogramsPerCubicMeter + secondCell.densityKilogramsPerCubicMeter);
+        velocity += evaluateForcedLaplaceTidalVelocityMetersPerSecond(forcing, planetRadiusMeters,
+                                                                      midpointDirectionUnit, wetDepth, edgeViscosity,
+                                                                      edgeDensity, turbulentDragCoefficient);
+    }
+    const double edgeGravity =
+        0.5 * (firstCell.gravityMetersPerSecondSquared + secondCell.gravityMetersPerSecondSquared);
+    const double maximumSubcriticalSpeed =
+        defaultLocalFlowFlatherMaximumFroudeNumber * std::sqrt(std::max(edgeGravity * wetDepth, 0.0));
+    const double projectedSpeed =
+        std::clamp(glm::dot(velocity, edgeTangentUnit), -maximumSubcriticalSpeed, maximumSubcriticalSpeed);
+    return wetDepth * projectedSpeed;
+}
+
 void initializePatchPlanetaryEdgeDischarges(LocalSurfaceFlowPatch& patch,
                                             const simulation::time::SimulationClock& initialClock) {
     if (!patch.sharedGraph || patch.cellDirectionsUnit.size() != patch.state.cells.size()) {
@@ -148,44 +178,21 @@ void initializePatchPlanetaryEdgeDischarges(LocalSurfaceFlowPatch& patch,
 
     for (std::size_t edgeIndex = 0U; edgeIndex < edges.size(); ++edgeIndex) {
         const auto& edge = edges[edgeIndex];
-        const double wetDepth = computeSurfaceFlowEdgeWetDepth(patch, edge.firstCellIndex, edge.secondCellIndex);
-        if (!(wetDepth > 0.0)) {
-            continue;
-        }
-        const auto& firstCell = patch.state.cells[edge.firstCellIndex];
-        const auto& secondCell = patch.state.cells[edge.secondCellIndex];
         const glm::dvec3 firstDirection = patch.cellDirectionsUnit[edge.firstCellIndex];
         const glm::dvec3 secondDirection = patch.cellDirectionsUnit[edge.secondCellIndex];
-        const glm::dvec3 midpointDirection = glm::normalize(firstDirection + secondDirection);
         const glm::dvec3 chordVector = secondDirection - firstDirection;
         const double chordLength = glm::length(chordVector);
         if (!(chordLength > 1.0e-15)) {
             continue;
         }
-        const glm::dvec3 edgeTangentUnit = chordVector / chordLength;
-
-        glm::dvec3 velocity{0.0, 0.0, 0.0};
-        if (hasGlobalVelocity) {
-            velocity += 0.5 * (patch.cellInitialGlobalTangentVelocitiesMetersPerSecond[edge.firstCellIndex] +
-                               patch.cellInitialGlobalTangentVelocitiesMetersPerSecond[edge.secondCellIndex]);
-        }
-        if (hasAstronomicalForcing) {
-            const double edgeViscosity = 0.5 * (evaluateCellShearViscosityPascalSeconds(firstCell) +
-                                                evaluateCellShearViscosityPascalSeconds(secondCell));
-            const double edgeDensity =
-                0.5 * (firstCell.densityKilogramsPerCubicMeter + secondCell.densityKilogramsPerCubicMeter);
-            velocity += evaluateForcedLaplaceTidalVelocityMetersPerSecond(
-                forcing, patch.planetRadiusMeters, midpointDirection, wetDepth, edgeViscosity, edgeDensity,
-                patch.solverConfiguration.turbulentDragCoefficient);
-        }
-
-        const double edgeGravity =
-            0.5 * (firstCell.gravityMetersPerSecondSquared + secondCell.gravityMetersPerSecondSquared);
-        const double maximumSubcriticalSpeed =
-            defaultLocalFlowFlatherMaximumFroudeNumber * std::sqrt(std::max(edgeGravity * wetDepth, 0.0));
-        const double projectedSpeed =
-            std::clamp(glm::dot(velocity, edgeTangentUnit), -maximumSubcriticalSpeed, maximumSubcriticalSpeed);
-        discharges[edgeIndex] = wetDepth * projectedSpeed;
+        const glm::dvec3 globalVelocity =
+            hasGlobalVelocity ? (0.5 * (patch.cellInitialGlobalTangentVelocitiesMetersPerSecond[edge.firstCellIndex] +
+                                        patch.cellInitialGlobalTangentVelocitiesMetersPerSecond[edge.secondCellIndex]))
+                              : glm::dvec3{0.0, 0.0, 0.0};
+        discharges[edgeIndex] = evaluatePairEdgeInitialDischargeSquareMetersPerSecond(
+            patch.state.cells[edge.firstCellIndex], patch.state.cells[edge.secondCellIndex],
+            glm::normalize(firstDirection + secondDirection), chordVector / chordLength, globalVelocity, forcing,
+            patch.planetRadiusMeters, patch.solverConfiguration.turbulentDragCoefficient, hasAstronomicalForcing);
     }
 }
 

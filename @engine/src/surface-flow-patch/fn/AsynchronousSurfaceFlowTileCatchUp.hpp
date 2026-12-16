@@ -1,9 +1,10 @@
 #pragma once
 
 #include "planet-run/schema/Snapshot.hpp"
-#include "surface-flow-patch/schema/ArchivedSurfaceFlowTileState.hpp"
+#include "surface-flow-patch/schema/ArchivedSurfaceFlowDomainBundle.hpp"
 #include "surface-flow-patch/schema/LocalSurfaceFlowPatch.hpp"
 #include "surface-flow-patch/schema/PersistentSurfaceFlowStore.hpp"
+#include "surface-flow-patch/schema/PreparedSurfaceFlowDomain.hpp"
 #include "surface-flow-patch/schema/WorldSurfaceFlowTileKey.hpp"
 
 #include <expected>
@@ -13,21 +14,22 @@
 
 namespace derivean::core {
 class WorkQueue;
-}
+} // namespace derivean::core
 
 namespace derivean::engine::surfaceFlowPatch {
 
-// Builds (or restores from cold archive) a canonical world surface-flow tile privately without mutating any
-// PersistentSurfaceFlowStore and catches it up deterministically to targetSessionElapsedSeconds in small
-// cancellation-checked batches that remain bitwise identical to synchronous catch-up.
-[[nodiscard]] std::expected<LocalSurfaceFlowPatch, std::string> buildAndCatchUpSurfaceFlowTilePrivately(
+// Builds (or restores from cold archive) the complete canonical coupled fluid domain containing tileKey privately
+// without mutating any PersistentSurfaceFlowStore, catching all active tiles of the domain up jointly to
+// targetSessionElapsedSeconds in small cancellation-checked batches bitwise identical to synchronous catch-up.
+[[nodiscard]] std::expected<PreparedSurfaceFlowDomain, std::string> buildAndCatchUpSurfaceFlowDomainPrivately(
     const planetRun::Snapshot& planetSnapshot, const WorldSurfaceFlowTileKey& tileKey,
-    std::optional<ArchivedSurfaceFlowTileState> archivedState, double targetSessionElapsedSeconds,
+    std::optional<ArchivedSurfaceFlowDomainBundle> archivedDomain, double targetSessionElapsedSeconds,
     std::stop_token cancellation, core::WorkQueue* workQueue = nullptr);
 
-// Commits a privately prepared and caught-up canonical tile into store on the owning thread, finishes any tiny
-// residual session-time gap, publishes its seamless neighborhood snapshot, and enforces the hot cache LRU bound.
-[[nodiscard]] std::expected<LocalSurfaceFlowPatch*, std::string> commitPreparedPersistentSurfaceFlowTile(
-    PersistentSurfaceFlowStore& store, LocalSurfaceFlowPatch preparedTile, core::WorkQueue* workQueue = nullptr);
+// Commits a privately prepared and caught-up canonical coupled domain into store on the owning thread, finishes
+// any residual session-time gap jointly, publishes activeTileKey's seamless neighborhood snapshot, and enforces
+// both hot cache and bounded cold archive limits.
+[[nodiscard]] std::expected<LocalSurfaceFlowPatch*, std::string> commitPreparedPersistentSurfaceFlowDomain(
+    PersistentSurfaceFlowStore& store, PreparedSurfaceFlowDomain preparedDomain, core::WorkQueue* workQueue = nullptr);
 
 } // namespace derivean::engine::surfaceFlowPatch

@@ -16,15 +16,15 @@ class WorkQueue;
 
 namespace derivean::engine::surfaceFlowPatch {
 
-// Collects activePatch plus any synchronized active cardinal same-face neighbors currently in store.tiles,
-// sorted deterministically by WorldSurfaceFlowTileKey.
+// Collects ALL synchronized active tiles belonging to activePatch's canonical world-fixed coupled domain
+// currently present in store.tiles, sorted deterministically by WorldSurfaceFlowTileKey.
 [[nodiscard]] std::vector<LocalSurfaceFlowPatch*> collectSynchronizedCoupledTileGroup(
     PersistentSurfaceFlowStore& store, LocalSurfaceFlowPatch& activePatch);
 
-// Advances a sorted group of two or more synchronized non-overlapping canonical tiles strictly independently
-// under identical canonical world-space Flather open-boundary conditions (guaranteeing 0.000000 m camera-path
-// invariance across neighbor visits, focus changes, evictions, and cube-face crossings), recording exact
-// per-tile cumulative ledgers, spatially aggregated group totals, and physical cross-seam discharge diagnostics.
+// Advances a sorted group of synchronized non-overlapping canonical tiles jointly inside one conservative
+// finite-volume SurfaceFlowGraph (including rotated cross-cube-face seams), evaluating every shared seam
+// exactly once with opposite-sign +-Q volume, mass, momentum, bulk enthalpy, and radiative skin enthalpy
+// fluxes, accounting exact per-tile cumulative ledgers, and recording bounded per-tick seam flux histories.
 [[nodiscard]] std::expected<simulation::surfaceFlow::SurfaceFlowLedger, std::string> stepCoupledSurfaceFlowTiles(
     PersistentSurfaceFlowStore& store, std::span<LocalSurfaceFlowPatch* const> coupledTiles,
     const simulation::time::SimulationClock& startClock, double deltaSeconds, core::WorkQueue* workQueue = nullptr);

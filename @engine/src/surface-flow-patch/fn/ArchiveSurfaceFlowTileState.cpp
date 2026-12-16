@@ -2,13 +2,16 @@
 
 #include "surface-flow-patch/fn/BuildLocalSurfaceFlowPatch.hpp"
 #include "surface-flow-patch/fn/EvaluateLocalSurfaceTides.hpp"
+#include "surface-flow-patch/fn/WorldSurfaceFlowDomain.hpp"
 #include "surface-flow-patch/fn/WorldSurfaceFlowTileFrame.hpp"
 
 #include <cstddef>
+#include <utility>
 
 namespace derivean::engine::surfaceFlowPatch {
 
-ArchivedSurfaceFlowTileState archiveLocalSurfaceFlowPatch(const LocalSurfaceFlowPatch& patch) {
+ArchivedSurfaceFlowTileState archiveLocalSurfaceFlowPatch(const LocalSurfaceFlowPatch& patch,
+                                                          std::uint64_t lastAccessSequence) {
     const std::size_t cellCount = patch.state.cells.size();
     ArchivedSurfaceFlowTileState archived{};
     archived.tileKey = patch.tileKey;
@@ -17,6 +20,8 @@ ArchivedSurfaceFlowTileState archiveLocalSurfaceFlowPatch(const LocalSurfaceFlow
     archived.completedCanonicalSubsteps = patch.completedCanonicalSubsteps;
     archived.lastSimulationClock = patch.lastSimulationClock;
     archived.enableAstronomicalForcing = patch.enableAstronomicalForcing;
+    archived.impermeableBorderMask = patch.impermeableBorderMask;
+    archived.lastAccessSequence = lastAccessSequence;
     archived.cumulativeLedger = patch.cumulativeLedger;
 
     archived.cellBedElevationsMeters.resize(cellCount);
@@ -72,6 +77,7 @@ bool restoreArchivedSurfaceFlowTile(LocalSurfaceFlowPatch& patch, const Archived
         return false;
     }
 
+    patch.impermeableBorderMask = archivedState.impermeableBorderMask;
     patch.cellSkinTemperaturesKelvin.resize(expectedCells);
     for (std::size_t cellIndex = 0U; cellIndex < expectedCells; ++cellIndex) {
         auto& cell = patch.state.cells[cellIndex];
@@ -92,34 +98,87 @@ bool restoreArchivedSurfaceFlowTile(LocalSurfaceFlowPatch& patch, const Archived
     return true;
 }
 
-void evictAndArchiveOldestTilesAboveLimit(PersistentSurfaceFlowStore& store, bool targetActiveState, std::size_t limit,
-                                          const WorldSurfaceFlowTileKey& protectedKey) {
-    while (true) {
-        std::size_t matchingCount = 0U;
-        auto oldestIterator = store.tiles.end();
-        for (auto iterator = store.tiles.begin(); iterator != store.tiles.end(); ++iterator) {
-            if (iterator->second.patch.hasActiveMobileFlow != targetActiveState) {
-                continue;
-            }
-            ++matchingCount;
-            if (iterator->first == protectedKey) {
-                continue;
-            }
-            if (oldestIterator == store.tiles.end() ||
-                iterator->second.lastAccessSequence < oldestIterator->second.lastAccessSequence) {
-                oldestIterator = iterator;
-            }
-        }
-        if (matchingCount <= limit || oldestIterator == store.tiles.end()) {
-            return;
-        }
-        if (targetActiveState) {
-            // Preserve evolved authoritative fluid, crust, flux, clock, and ledger state losslessly in cold storage.
-            store.archivedTiles[oldestIterator->first] = archiveLocalSurfaceFlowPatch(oldestIterator->second.patch);
-            ++store.evictedActiveTileCount;
-        }
-        store.tiles.erase(oldestIterator);
+std::expected<LocalSurfaceFlowPatch*, std::string> acquireOrRestoreSurfaceFlowTileEntry(
+    PersistentSurfaceFlowStore& store, const planetRun::Snapshot& planetSnapshot,
+    const WorldSurfaceFlowTileKey& tileKey, const simulation::time::SimulationClock& baseClock,
+    double planetRadiusMeters, core::WorkQueue* workQueue, bool& newlyInsertedInOut) {
+    if (const auto existingIterator = store.tiles.find(tileKey); existingIterator != store.tiles.end()) {
+        return &existingIterator->second.patch;
     }
+    PersistentSurfaceFlowTileEntry newEntry{};
+    newEntry.patch.tileKey = tileKey;
+    if (const auto archivedIterator = store.archivedTiles.find(tileKey);
+        archivedIterator != store.archivedTiles.end()) {
+        if (!restoreArchivedSurfaceFlowTile(newEntry.patch, archivedIterator->second, planetSnapshot, workQueue)) {
+            return std::unexpected("Failed to restore archived local surface-flow tile state");
+        }
+        store.archivedTiles.erase(archivedIterator);
+    } else {
+        const glm::dvec3 canonicalCenter = computeWorldSurfaceFlowTileCenterDirection(tileKey, planetRadiusMeters);
+        initializeLocalSurfaceFlowPatch(newEntry.patch, planetSnapshot, canonicalCenter, baseClock, nullptr, 0U, false);
+        newEntry.patch.localElapsedSeconds = 0.0;
+        newEntry.patch.completedCanonicalSubsteps = 0U;
+    }
+    const auto insertedIterator = store.tiles.emplace(tileKey, std::move(newEntry)).first;
+    newlyInsertedInOut = true;
+    return &insertedIterator->second.patch;
+}
+
+ArchivedSurfaceFlowDomainBundle archivePreparedSurfaceFlowDomainIntoStore(
+    PersistentSurfaceFlowStore& store, const PreparedSurfaceFlowDomain& preparedDomain) {
+    ArchivedSurfaceFlowDomainBundle bundle{};
+    for (const auto& tile : preparedDomain.tiles) {
+        if (tile.hasActiveMobileFlow) {
+            auto archived = archiveLocalSurfaceFlowPatch(tile, store.nextAccessSequence);
+            store.archivedTiles[tile.tileKey] = archived;
+            bundle.archivedTiles.emplace(tile.tileKey, std::move(archived));
+        }
+    }
+    for (const auto& [seamKey, discharges] : preparedDomain.seamEdgeDischargesSquareMetersPerSecond) {
+        store.seamEdgeDischargesSquareMetersPerSecond[seamKey] = discharges;
+        bundle.seamEdgeDischargesSquareMetersPerSecond.emplace(seamKey, discharges);
+    }
+    for (const auto& [seamKey, records] : preparedDomain.seamFluxHistories) {
+        store.seamFluxHistories[seamKey] = records;
+        bundle.seamFluxHistories.emplace(seamKey, records);
+    }
+    return bundle;
+}
+
+ArchivedSurfaceFlowDomainBundle extractArchivedSurfaceFlowDomainBundle(const PersistentSurfaceFlowStore& store,
+                                                                       const WorldSurfaceFlowTileKey& targetKey,
+                                                                       double planetRadiusMeters) {
+    ArchivedSurfaceFlowDomainBundle bundle{};
+    const auto domainKeys = resolveCanonicalDomainTileKeys(targetKey, planetRadiusMeters);
+    for (const auto& memberKey : domainKeys) {
+        if (const auto hotIterator = store.tiles.find(memberKey); hotIterator != store.tiles.end()) {
+            if (hotIterator->second.patch.hasActiveMobileFlow) {
+                bundle.archivedTiles.emplace(
+                    memberKey,
+                    archiveLocalSurfaceFlowPatch(hotIterator->second.patch, hotIterator->second.lastAccessSequence));
+            }
+        } else if (const auto coldIterator = store.archivedTiles.find(memberKey);
+                   coldIterator != store.archivedTiles.end()) {
+            bundle.archivedTiles.emplace(memberKey, coldIterator->second);
+        }
+    }
+    for (std::size_t firstIndex = 0U; firstIndex < domainKeys.size(); ++firstIndex) {
+        for (std::size_t secondIndex = firstIndex + 1U; secondIndex < domainKeys.size(); ++secondIndex) {
+            const WorldSurfaceFlowSeamKey seamKey{
+                .firstTileKey = domainKeys[firstIndex],
+                .secondTileKey = domainKeys[secondIndex],
+            };
+            if (const auto dischargeIterator = store.seamEdgeDischargesSquareMetersPerSecond.find(seamKey);
+                dischargeIterator != store.seamEdgeDischargesSquareMetersPerSecond.end()) {
+                bundle.seamEdgeDischargesSquareMetersPerSecond.emplace(seamKey, dischargeIterator->second);
+            }
+            if (const auto historyIterator = store.seamFluxHistories.find(seamKey);
+                historyIterator != store.seamFluxHistories.end()) {
+                bundle.seamFluxHistories.emplace(seamKey, historyIterator->second);
+            }
+        }
+    }
+    return bundle;
 }
 
 } // namespace derivean::engine::surfaceFlowPatch

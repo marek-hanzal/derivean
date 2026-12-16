@@ -467,8 +467,15 @@ bool verifySurfaceFlowStress(render::device::GraphicsDevice&) {
         const auto initialSurface = renderAndDownload("initial_molten_ocean");
         checkStep(initialSurface != nullptr, "render initial_molten_ocean");
         std::vector<double> zeroTimeSurfaceElevations;
+        double zeroTimeMeanTemperatureKelvin = 0.0;
         if (scene.planet.surfaceState().relief && scene.planet.surfaceState().relief->localFlow) {
-            zeroTimeSurfaceElevations = scene.planet.surfaceState().relief->localFlow->surfaceElevationMeters;
+            const auto& flowAtZero = *scene.planet.surfaceState().relief->localFlow;
+            zeroTimeSurfaceElevations = flowAtZero.surfaceElevationMeters;
+            for (const float temperature : flowAtZero.temperatureKelvin) {
+                zeroTimeMeanTemperatureKelvin += static_cast<double>(temperature);
+            }
+            zeroTimeMeanTemperatureKelvin /=
+                static_cast<double>(std::max<std::size_t>(1U, flowAtZero.temperatureKelvin.size()));
         }
         const float initialMagmaExposureScale = scene.surfaceRenderer.lastCameraExposureScale();
         if (initialSurface) {
@@ -574,19 +581,16 @@ bool verifySurfaceFlowStress(render::device::GraphicsDevice&) {
 
         // 3. Advance to t = +15 s, check perimeter continuity, real physical evolution, and save Proof 1.
         double initialMeanSurfaceElevation = 0.0;
-        double initialMeanTemperatureKelvin = 0.0;
         std::vector<double> initialSurfaceElevations;
         if (scene.planet.surfaceState().relief && scene.planet.surfaceState().relief->localFlow) {
             const auto& flowAfterTwoSeconds = *scene.planet.surfaceState().relief->localFlow;
             initialSurfaceElevations = flowAfterTwoSeconds.surfaceElevationMeters;
-            for (std::size_t index = 0U; index < flowAfterTwoSeconds.surfaceElevationMeters.size(); ++index) {
-                initialMeanSurfaceElevation += flowAfterTwoSeconds.surfaceElevationMeters[index];
-                initialMeanTemperatureKelvin += static_cast<double>(flowAfterTwoSeconds.temperatureKelvin[index]);
+            for (const double elevation : flowAfterTwoSeconds.surfaceElevationMeters) {
+                initialMeanSurfaceElevation += elevation;
             }
             const double count =
                 static_cast<double>(std::max<std::size_t>(1U, flowAfterTwoSeconds.surfaceElevationMeters.size()));
             initialMeanSurfaceElevation /= count;
-            initialMeanTemperatureKelvin /= count;
         }
         while (scene.planet.surfaceState().localElapsedSeconds < 15.0) {
             checkStep(scene.planet.stepSurfaceLiveTime(0.05).has_value(), "step live time to 15 s");
@@ -618,7 +622,7 @@ bool verifySurfaceFlowStress(render::device::GraphicsDevice&) {
             }
             meanTemperatureAfterFifteenSeconds /=
                 static_cast<double>(std::max<std::size_t>(1U, flowAfterFifteenSeconds.surfaceElevationMeters.size()));
-            const double radiativeCoolingKelvin = initialMeanTemperatureKelvin - meanTemperatureAfterFifteenSeconds;
+            const double radiativeCoolingKelvin = zeroTimeMeanTemperatureKelvin - meanTemperatureAfterFifteenSeconds;
             const double pixelDelta = computeMeanAbsolutePixelDifference(*initialSurface, *surgeSurface);
             std::printf("[surface-flow-stress] t=+15s pure-physics flow: maxElevDelta=%.5f m "
                         "radiativeCooling=%.4f K pixelDelta=%.2f baseMeanElev=%.2f m\n",

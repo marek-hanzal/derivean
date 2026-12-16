@@ -39,6 +39,10 @@ namespace derivean::engine::surfaceFlowPatch {
 void buildCanonicalWorldTileTangentFrame(const WorldSurfaceFlowTileKey& tileKey, glm::dvec3 centerDirectionUnit,
                                          glm::dvec3& eastAxisUnitOut, glm::dvec3& southAxisUnitOut) noexcept;
 
+// Reads the canonical unit normal, horizontal (+east), and vertical (+south) basis axes of cubeFaceIndex in [0, 5].
+void readCubeFaceBasisAxes(std::uint8_t cubeFaceIndex, glm::dvec3& normalAxisOut, glm::dvec3& horizontalAxisOut,
+                           glm::dvec3& verticalAxisOut) noexcept;
+
 // Builds a deterministic orthonormal world tangent frame (east, south) purely from a sphere direction.
 void buildCanonicalLocalTangentFrame(glm::dvec3 centerDirectionUnit, glm::dvec3& eastAxisUnitOut,
                                      glm::dvec3& southAxisUnitOut) noexcept;

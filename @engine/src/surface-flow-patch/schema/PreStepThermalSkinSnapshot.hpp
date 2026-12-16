@@ -1,0 +1,18 @@
+#pragma once
+
+#include <vector>
+
+namespace derivean::engine::surfaceFlowPatch {
+
+// Reusable per-substep pre-advection thermal skin snapshot avoiding per-frame allocations.
+struct PreStepThermalSkinSnapshot {
+    std::vector<double> surfaceElevationsMeters;
+    std::vector<double> mobileVolumesCubicMeters;
+    std::vector<double> densitiesKilogramsPerCubicMeter;
+    std::vector<double> skinEnergyAnomaliesJoules;
+    std::vector<double> cellOutflowVolumesCubicMeters;
+    std::vector<double> advectedSkinAnomaliesJoules;
+    std::vector<double> edgeTransferredSkinEnergiesJoules;
+};
+
+} // namespace derivean::engine::surfaceFlowPatch

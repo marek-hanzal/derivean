@@ -2,7 +2,10 @@
 
 #include "surface-flow-patch/constant/SurfaceFlowPatchSettings.hpp"
 #include "surface-flow-patch/schema/ArchivedSurfaceFlowTileState.hpp"
+#include "surface-flow-patch/schema/CoupledSurfaceFlowDomainLayout.hpp"
 #include "surface-flow-patch/schema/PersistentSurfaceFlowTileEntry.hpp"
+#include "surface-flow-patch/schema/PreStepThermalSkinSnapshot.hpp"
+#include "surface-flow-patch/schema/SurfaceFlowSeamFluxRecord.hpp"
 #include "surface-flow-patch/schema/WorldSurfaceFlowSeamKey.hpp"
 #include "surface-flow-patch/schema/WorldSurfaceFlowTileKey.hpp"
 #include "surface-flow/schema/SurfaceFlowGraph.hpp"
@@ -19,9 +22,10 @@
 namespace derivean::engine::surfaceFlowPatch {
 
 // Camera-independent persistent store of non-overlapping world-anchored local surface-flow tiles
-// for one committed (sourceRunIdentity, sourceMatterRevision) snapshot session.
-// Hot runtime solver tiles are bounded by maximumCachedActiveTiles; evicted active tiles are
-// archived losslessly into archivedTiles so zero physical state is ever lost across movement.
+// partitioned into canonical world-fixed coupled domains for one committed (sourceRunIdentity,
+// sourceMatterRevision) snapshot session. Hot runtime solver tiles are bounded by maximumCachedActiveTiles,
+// cold archive memory is bounded by maximumArchivedTiles, and inter-tile seam discharges and flux histories
+// are preserved losslessly across evictions and binary disk serialization.
 struct PersistentSurfaceFlowStore {
     std::uint64_t sourceRunIdentity = 0U;
     std::uint64_t sourceMatterRevision = 0U;
@@ -30,16 +34,27 @@ struct PersistentSurfaceFlowStore {
     double maximumCatchUpSeconds = defaultLocalFlowMaximumCatchUpSeconds;
     std::size_t maximumCachedActiveTiles = defaultLocalFlowMaximumCachedActiveTiles;
     std::size_t maximumCachedInactiveTiles = defaultLocalFlowMaximumCachedInactiveTiles;
+    std::size_t maximumArchivedTiles = defaultLocalFlowMaximumArchivedTiles;
+    std::size_t maximumSeamHistoryRecordsPerSeam = defaultLocalFlowMaximumSeamHistoryRecordsPerSeam;
     std::uint64_t nextAccessSequence = 0U;
     std::uint64_t nextPatchRevision = 0U;
     std::uint64_t evictedActiveTileCount = 0U;
+    std::uint64_t evictedArchivedTileCount = 0U;
     std::optional<WorldSurfaceFlowTileKey> activeTileKey{};
     std::shared_ptr<const simulation::surfaceFlow::SurfaceFlowGraph> sharedGraph{};
     simulation::surfaceFlow::SurfaceFlowWorkspace sharedWorkspace{};
     simulation::surfaceFlow::SurfaceFlowState sharedRollbackState{};
+    CoupledSurfaceFlowDomainLayout cachedCoupledDomainLayout{};
+    simulation::surfaceFlow::SurfaceFlowGraph cachedCoupledDomainGraph{};
+    simulation::surfaceFlow::SurfaceFlowState coupledStateBuffer{};
+    simulation::surfaceFlow::SurfaceFlowState coupledRollbackStateBuffer{};
+    std::vector<double> coupledSkinTemperaturesBuffer{};
+    std::vector<double> coupledMomentumScratchDischarges{};
+    PreStepThermalSkinSnapshot coupledThermalSkinSnapshot{};
     std::map<WorldSurfaceFlowTileKey, PersistentSurfaceFlowTileEntry> tiles{};
     std::map<WorldSurfaceFlowTileKey, ArchivedSurfaceFlowTileState> archivedTiles{};
     std::map<WorldSurfaceFlowSeamKey, std::vector<double>> seamEdgeDischargesSquareMetersPerSecond{};
+    std::map<WorldSurfaceFlowSeamKey, std::vector<SurfaceFlowSeamFluxRecord>> seamFluxHistories{};
 };
 
 } // namespace derivean::engine::surfaceFlowPatch

@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <glm/vec3.hpp>
+#include <span>
 #include <vector>
 
 namespace derivean::engine::surfaceFlowPatch {
@@ -30,6 +31,11 @@ namespace derivean::engine::surfaceFlowPatch {
            horizontalContribution;
 }
 
+// Computes well-balanced sill-aware wet face depth [m] between two adjacent surface-flow cells.
+[[nodiscard]] double computePairCellsWetDepthMeters(
+    const simulation::surfaceFlow::SurfaceFlowCellState& firstCell,
+    const simulation::surfaceFlow::SurfaceFlowCellState& secondCell) noexcept;
+
 // Computes well-balanced sill-aware wet face depth [m] across an internal edge joining two cells.
 [[nodiscard]] double computeSurfaceFlowEdgeWetDepth(const LocalSurfaceFlowPatch& patch, std::size_t firstIndex,
                                                     std::size_t secondIndex) noexcept;
@@ -46,10 +52,58 @@ namespace derivean::engine::surfaceFlowPatch {
     double mobileDepthMeters, double effectiveViscosityPascalSeconds, double densityKilogramsPerCubicMeter,
     double turbulentDragCoefficient) noexcept;
 
+// Evaluates the initial physical unit discharge [m^2/s] projected along edgeTangentUnit across a pair of adjacent
+// cells from global planetary tangent velocity plus rotating-frame forced Laplace tidal flow.
+[[nodiscard]] double evaluatePairEdgeInitialDischargeSquareMetersPerSecond(
+    const simulation::surfaceFlow::SurfaceFlowCellState& firstCell,
+    const simulation::surfaceFlow::SurfaceFlowCellState& secondCell, glm::dvec3 midpointDirectionUnit,
+    glm::dvec3 edgeTangentUnit, glm::dvec3 globalTangentVelocityMetersPerSecond,
+    const LocalAstronomicalTidalForcing& forcing, double planetRadiusMeters, double turbulentDragCoefficient,
+    bool enableAstronomicalForcing) noexcept;
+
 // Initializes edge unit discharges from the authoritative global planetary velocity plus the exact
 // rotating-frame forced Laplace tidal current at initialClock (zero when forcing and global velocity vanish).
 void initializePatchPlanetaryEdgeDischarges(LocalSurfaceFlowPatch& patch,
                                             const simulation::time::SimulationClock& initialClock);
+
+// Optional coupled-border discharge reader for one tile inside a coupled multi-tile domain.
+struct TileBorderDischargeView {
+    const double* discharges = nullptr;
+    std::uint32_t edgeCount = 0U;
+    double axisSign = 1.0;
+    bool reverseSlotOrder = false;
+
+    [[nodiscard]] bool valid() const noexcept {
+        return discharges != nullptr && edgeCount > 0U;
+    }
+
+    [[nodiscard]] double readAxisAlignedDischarge(std::uint32_t slot) const noexcept {
+        if (!valid() || slot >= edgeCount) {
+            return 0.0;
+        }
+        const std::uint32_t mappedSlot = reverseSlotOrder ? (edgeCount - 1U - slot) : slot;
+        return axisSign * discharges[mappedSlot];
+    }
+};
+
+struct TileFourBorderDischarges {
+    TileBorderDischargeView west{};
+    TileBorderDischargeView east{};
+    TileBorderDischargeView north{};
+    TileBorderDischargeView south{};
+};
+
+// Advances staggered internal edge discharges of one tile slice (single patch or tile within a coupled domain)
+// through Arakawa C-grid Coriolis rotation and Courant-bounded upwind momentum advection using optional live
+// border seam discharges.
+void advanceTileSliceMomentumOperators(std::span<const simulation::surfaceFlow::SurfaceFlowCellState> tileCells,
+                                       std::span<const glm::dvec3> cellDirectionsUnit,
+                                       std::span<const simulation::surfaceFlow::SurfaceFlowEdge> tileInternalEdges,
+                                       std::span<const double> readInternalDischarges,
+                                       std::span<double> writeInternalDischarges,
+                                       const TileFourBorderDischarges& borderDischarges, std::uint32_t gridSideCells,
+                                       bool applyCoriolis, double planetSpinAngularVelocityRadiansPerSecond,
+                                       double substepSeconds, bool runCoriolisPhase) noexcept;
 
 // Advances staggered edge unit discharges through exact Arakawa C-grid orthogonal Coriolis rotation
 // (Sadourny 1975; Gill 1982 §4.3) and conservative Courant-bounded upwind momentum advection (Casulli 1990).
@@ -58,26 +112,38 @@ void advancePatchMomentumPreStep(LocalSurfaceFlowPatch& patch, const LocalAstron
                                  double substepSeconds, std::vector<double>& scratchDischarges);
 
 // Evaluates the open-face length-weighted interior outward normal unit discharge [m^2/s] at a rim cell for
-// Flather (1976) / Blayo & Debreu (2005) Riemann-characteristic open-boundary radiation.
+// Flather (1976) / Blayo & Debreu (2005) Riemann-characteristic open-boundary radiation, restricted to openSidesMask.
 [[nodiscard]] double computeCellOpenBoundaryOutwardDischarge(const LocalSurfaceFlowPatch& patch, std::uint32_t row,
-                                                             std::uint32_t column) noexcept;
+                                                             std::uint32_t column,
+                                                             std::uint8_t openSidesMask = 0x0FU) noexcept;
 
 // Evaluates the open-face length-weighted external planetary (Laplace tidal + global) outward normal unit discharge
-// [m^2/s] at a rim cell for incoming characteristic forcing (identically zero when astronomy and global velocity are
-// absent).
+// [m^2/s] at a rim cell for incoming characteristic forcing, restricted to openSidesMask.
 [[nodiscard]] double computeCellOpenBoundaryExternalDischarge(const LocalSurfaceFlowPatch& patch,
                                                               const LocalAstronomicalTidalForcing& forcing,
-                                                              std::uint32_t row, std::uint32_t column) noexcept;
+                                                              std::uint32_t row, std::uint32_t column,
+                                                              std::uint8_t openSidesMask = 0x0FU) noexcept;
 
-// Computes total physical open boundary face length [m] on a rim cell of a tile graph.
+// Computes total physical open boundary face length [m] on a rim cell of a tile graph for openSidesMask.
 [[nodiscard]] double computeTileRimOpenFaceLengthMeters(const simulation::surfaceFlow::SurfaceFlowGraph& graph,
-                                                        std::uint32_t row, std::uint32_t column,
-                                                        std::uint32_t side) noexcept;
+                                                        std::uint32_t row, std::uint32_t column, std::uint32_t side,
+                                                        std::uint8_t openSidesMask = 0x0FU) noexcept;
+
+// Updates a rim cell's Flather / Riemann-characteristic open-boundary relaxation rate and prescribed head
+// using explicit internalDischarges (either patch.state or a coupled domain buffer).
+void applyCellOpenBoundaryCharacteristicWithDischarges(const LocalSurfaceFlowPatch& patch,
+                                                       std::span<const double> internalDischarges,
+                                                       const LocalAstronomicalTidalForcing& forcing, std::uint32_t row,
+                                                       std::uint32_t column, double openFaceLengthMeters,
+                                                       double cellAreaSquareMeters,
+                                                       simulation::surfaceFlow::SurfaceFlowCellState& cellInOut,
+                                                       std::uint8_t openSidesMask = 0x0FU) noexcept;
 
 // Updates a rim cell's Flather / Riemann-characteristic open-boundary relaxation rate and prescribed head.
 void applyCellOpenBoundaryCharacteristic(const LocalSurfaceFlowPatch& patch,
                                          const LocalAstronomicalTidalForcing& forcing, std::uint32_t row,
                                          std::uint32_t column, double openFaceLengthMeters, double cellAreaSquareMeters,
-                                         simulation::surfaceFlow::SurfaceFlowCellState& cellInOut) noexcept;
+                                         simulation::surfaceFlow::SurfaceFlowCellState& cellInOut,
+                                         std::uint8_t openSidesMask = 0x0FU) noexcept;
 
 } // namespace derivean::engine::surfaceFlowPatch

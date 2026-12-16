@@ -688,17 +688,17 @@ bool checkCameraIndependentPersistentWorldTiles() {
         return false;
     }
 
-    // 4. Deterministic LRU bound and session reset on matterRevision change.
+    // 4. Deterministic domain-atomic LRU bound and session reset on matterRevision change.
     PersistentSurfaceFlowStore boundedStore{};
-    boundedStore.maximumCachedActiveTiles = 3U;
-    for (int tileIndex = 0; tileIndex < 5; ++tileIndex) {
-        if (!selectOrAcquirePersistentSurfaceFlowTile(boundedStore, snapshot, offsetEast(300.0 * tileIndex), 0.0,
+    boundedStore.maximumCachedActiveTiles = 18U;
+    for (int domainIndex = 0; domainIndex < 5; ++domainIndex) {
+        if (!selectOrAcquirePersistentSurfaceFlowTile(boundedStore, snapshot, offsetEast(450.0 * domainIndex), 0.0,
                                                       true)) {
             return false;
         }
     }
-    if (boundedStore.tiles.size() != 3U || boundedStore.evictedActiveTileCount != 2U) {
-        std::fprintf(stderr, "[local-flow-test] Expected 3 cached active tiles and 2 evictions (got %zu, %llu).\n",
+    if (boundedStore.tiles.size() != 18U || boundedStore.evictedActiveTileCount != 27U) {
+        std::fprintf(stderr, "[local-flow-test] Expected 18 cached active tiles and 27 evictions (got %zu, %llu).\n",
                      boundedStore.tiles.size(), static_cast<unsigned long long>(boundedStore.evictedActiveTileCount));
         return false;
     }
@@ -1548,15 +1548,22 @@ bool checkRadiativeMagmaSkinPhysicsAndEnergyConservation(const planetRun::Snapsh
                 minimumSkinSixty, maximumSkinSixty, meanSkinSixty, standardDeviationSixty,
                 threadDeterminism.bitwiseIdentical ? 1 : 0);
 
-    // 4. Unvisited +-64 m display-apron smoothness check on a live 0.22 m evolved wave:
+    // 4. Unvisited +-64 m display-apron smoothness check on a +0.22 m wave over an isolated base tile:
     // verify zero step cliff across unvisited tile edges (< 0.04 m per 2 m cell step) while owned cells stay 0.000000
     // m.
-    auto& activePatchForSeam = **multiTile;
+    PersistentSurfaceFlowStore isolatedApronStore{};
+    auto apronBaseTile =
+        selectOrAcquirePersistentSurfaceFlowTile(isolatedApronStore, snapshot, site, 0.0, false, &workQueue);
+    if (!apronBaseTile) {
+        return false;
+    }
+    LocalSurfaceFlowPatch activePatchForSeam = **apronBaseTile;
+    isolatedApronStore.tiles.clear();
     for (auto& cell : activePatchForSeam.state.cells) {
         cell.mobileDepthMeters += 0.22;
     }
-    const auto seamSnapshot = publishPersistentSurfaceFlowNeighborhoodSnapshot(multiThreadStore, activePatchForSeam,
-                                                                               ++multiThreadStore.nextPatchRevision);
+    const auto seamSnapshot = publishPersistentSurfaceFlowNeighborhoodSnapshot(isolatedApronStore, activePatchForSeam,
+                                                                               ++isolatedApronStore.nextPatchRevision);
     if (!seamSnapshot || seamSnapshot->gridSideCells != 128U) {
         return false;
     }
@@ -1666,7 +1673,7 @@ bool checkAsynchronousCatchUpWorkerBitwiseParityAndCancellation(
     const double dispatchMilliseconds =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - dispatchStart).count();
 
-    std::optional<CompletedSurfaceFlowTileCatchUp> completed{};
+    std::optional<CompletedSurfaceFlowDomainCatchUp> completed{};
     const auto waitDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
     while (std::chrono::steady_clock::now() < waitDeadline) {
         completed = worker.takeCompletedCatchUp();
@@ -1685,7 +1692,7 @@ bool checkAsynchronousCatchUpWorkerBitwiseParityAndCancellation(
         synchronizePersistentSurfaceFlowStoreSession(asynchronousStore, snapshot->runIdentity, matterRevision));
     asynchronousStore.sessionElapsedSeconds = 30.0;
     auto asynchronousTile =
-        commitPreparedPersistentSurfaceFlowTile(asynchronousStore, std::move(completed->patch), &workQueue);
+        commitPreparedPersistentSurfaceFlowDomain(asynchronousStore, std::move(completed->domain), &workQueue);
     if (!asynchronousTile) {
         return false;
     }
@@ -1921,7 +1928,8 @@ bool checkAllPhase4E1AuditReproductions() {
 bool checkLocalSurfaceFlowPatch() {
     return checkZeroForcingQuiescentPatch() && checkTidalDrivingSubstrateAndMultiSubstepLedger() &&
            checkZeroVisualToPhysicsContamination() && checkSmallHotSpotDetectionAndInvalidGravityRejection() &&
-           checkCameraIndependentPersistentWorldTiles() && checkAllPhase4E1AuditReproductions();
+           checkCameraIndependentPersistentWorldTiles() && checkAllPhase4E1AuditReproductions() &&
+           checkCoupledFluidDomainsAndPersistence();
 }
 
 } // namespace derivean::engine::test
