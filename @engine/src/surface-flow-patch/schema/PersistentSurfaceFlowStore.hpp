@@ -5,6 +5,7 @@
 #include "surface-flow-patch/schema/CoupledSurfaceFlowDomainLayout.hpp"
 #include "surface-flow-patch/schema/PersistentSurfaceFlowTileEntry.hpp"
 #include "surface-flow-patch/schema/PreStepThermalSkinSnapshot.hpp"
+#include "surface-flow-patch/schema/QuiescentAmbientOceanReference.hpp"
 #include "surface-flow-patch/schema/SurfaceFlowSeamFluxRecord.hpp"
 #include "surface-flow-patch/schema/WorldSurfaceFlowSeamKey.hpp"
 #include "surface-flow-patch/schema/WorldSurfaceFlowTileKey.hpp"
@@ -17,6 +18,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <vector>
 
 namespace derivean::engine::surfaceFlowPatch {
@@ -41,6 +43,7 @@ struct PersistentSurfaceFlowStore {
     std::uint64_t evictedActiveTileCount = 0U;
     std::uint64_t evictedArchivedTileCount = 0U;
     std::optional<WorldSurfaceFlowTileKey> activeTileKey{};
+    QuiescentAmbientOceanReference lastAmbientOceanReference{};
     std::shared_ptr<const simulation::surfaceFlow::SurfaceFlowGraph> sharedGraph{};
     simulation::surfaceFlow::SurfaceFlowWorkspace sharedWorkspace{};
     simulation::surfaceFlow::SurfaceFlowState sharedRollbackState{};
@@ -55,6 +58,7 @@ struct PersistentSurfaceFlowStore {
     std::map<WorldSurfaceFlowTileKey, ArchivedSurfaceFlowTileState> archivedTiles{};
     std::map<WorldSurfaceFlowSeamKey, std::vector<double>> seamEdgeDischargesSquareMetersPerSecond{};
     std::map<WorldSurfaceFlowSeamKey, std::vector<SurfaceFlowSeamFluxRecord>> seamFluxHistories{};
+    std::set<WorldSurfaceFlowSeamKey> deferredOuterSeamKeys{};
 };
 
 } // namespace derivean::engine::surfaceFlowPatch

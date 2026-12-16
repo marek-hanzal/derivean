@@ -7,6 +7,7 @@
 #include "surface-flow-patch/schema/PreparedSurfaceFlowDomain.hpp"
 #include "surface-flow-patch/schema/WorldSurfaceFlowTileKey.hpp"
 
+#include <atomic>
 #include <expected>
 #include <optional>
 #include <stop_token>
@@ -24,7 +25,8 @@ namespace derivean::engine::surfaceFlowPatch {
 [[nodiscard]] std::expected<PreparedSurfaceFlowDomain, std::string> buildAndCatchUpSurfaceFlowDomainPrivately(
     const planetRun::Snapshot& planetSnapshot, const WorldSurfaceFlowTileKey& tileKey,
     std::optional<ArchivedSurfaceFlowDomainBundle> archivedDomain, double targetSessionElapsedSeconds,
-    std::stop_token cancellation, core::WorkQueue* workQueue = nullptr);
+    std::stop_token cancellation, core::WorkQueue* workQueue = nullptr,
+    const std::atomic<double>* latestTargetSessionElapsedSeconds = nullptr);
 
 // Commits a privately prepared and caught-up canonical coupled domain into store on the owning thread, finishes
 // any residual session-time gap jointly, publishes activeTileKey's seamless neighborhood snapshot, and enforces

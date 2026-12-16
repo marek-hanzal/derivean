@@ -95,7 +95,7 @@ PlanetSurfaceSkyUniforms buildPlanetSurfaceSkyUniforms(
 PlanetSurfaceUniforms withAmbientMoltenSkinUniforms(PlanetSurfaceUniforms uniforms,
                                                     const engine::surfaceExplorer::SurfaceRelief* relief) noexcept {
     if (relief != nullptr && relief->localFlow &&
-        engine::surfaceExplorer::hasValidLocalSurfaceFlowSnapshot(*relief->localFlow)) {
+        engine::surfaceExplorer::hasValidAmbientMoltenSkinParameters(*relief->localFlow)) {
         uniforms.ambientMoltenSkinParameters = {
             static_cast<float>(relief->localFlow->ambientSkinReferenceBulkKelvin),
             static_cast<float>(relief->localFlow->ambientSkinTemperatureKelvin),

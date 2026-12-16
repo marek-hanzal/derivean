@@ -1,0 +1,792 @@
+#include "surface-flow/LocalSurfaceFlowPatchTests.hpp"
+
+#include "matter/fn/MaterialTotals.hpp"
+#include "planet-run/schema/PlanetModel.hpp"
+#include "surface-destination/fn/SurfaceDestination.hpp"
+#include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
+#include "surface-flow-patch/fn/AdvanceSurfaceFlowMomentumOperators.hpp"
+#include "surface-flow-patch/fn/ArchiveSurfaceFlowTileState.hpp"
+#include "surface-flow-patch/fn/AsynchronousSurfaceFlowTileCatchUp.hpp"
+#include "surface-flow-patch/fn/EvaluateLocalFlowAttachmentPolicy.hpp"
+#include "surface-flow-patch/fn/PersistentSurfaceFlowStore.hpp"
+#include "surface-flow-patch/fn/PublishLocalSurfaceFlowSnapshot.hpp"
+#include "surface-flow-patch/fn/SolveTwoLayerThermalCell.hpp"
+#include "surface-flow-patch/fn/WorldSurfaceFlowDomain.hpp"
+#include "surface-flow-patch/fn/WorldSurfaceFlowTileFrame.hpp"
+#include "surface-flow-patch/service/SurfaceFlowTileCatchUpWorker.hpp"
+#include "surface-relief/fn/SampleLocalSurfaceFlow.hpp"
+#include "time/fn/SimulationClockOperations.hpp"
+#include "work-queue/service/WorkQueue.hpp"
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <cstddef>
+#include <cstdio>
+#include <glm/geometric.hpp>
+#include <numbers>
+#include <optional>
+#include <set>
+#include <thread>
+#include <vector>
+
+namespace derivean::engine::test {
+namespace {
+
+using namespace surfaceFlowPatch;
+using namespace surfaceExplorer;
+
+struct InterGroupPulseResult {
+    double maximumDonorAdjacentDifferenceMeters = 0.0;
+    double maximumReceiverHeightDifferenceMeters = 0.0;
+    double maximumReceiverFluxDifferenceSquareMetersPerSecond = 0.0;
+    std::size_t seamRecordCount = 0U;
+    double seamVolumeMismatchCubicMeters = 0.0;
+    double seamMassMismatchKilograms = 0.0;
+    double seamBulkEnthalpyMismatchJoules = 0.0;
+    double seamSkinEnthalpyMismatchJoules = 0.0;
+    double maximumTileVolumeBalanceErrorCubicMeters = 0.0;
+    double boundaryOverlayParityMeters = 0.0;
+};
+
+[[nodiscard]] glm::dvec3 unitDirectionFromLatitudeLongitudeDegrees(double latitudeDegrees,
+                                                                   double longitudeDegrees) noexcept {
+    constexpr double radiansPerDegree = std::numbers::pi / 180.0;
+    const double latitudeRadians = latitudeDegrees * radiansPerDegree;
+    const double longitudeRadians = longitudeDegrees * radiansPerDegree;
+    const double cosineLatitude = std::cos(latitudeRadians);
+    return glm::normalize(glm::dvec3{cosineLatitude * std::cos(longitudeRadians), std::sin(latitudeRadians),
+                                     -cosineLatitude * std::sin(longitudeRadians)});
+}
+
+[[nodiscard]] double computeTotalTileVolumeCubicMeters(const LocalSurfaceFlowPatch& patch) noexcept {
+    world::CompensatedSum sum{};
+    for (std::size_t index = 0U; index < patch.state.cells.size(); ++index) {
+        const auto& cell = patch.state.cells[index];
+        world::accumulate(sum, (cell.mobileDepthMeters + cell.accretedBedThicknessMeters) *
+                                   patch.sharedGraph->cellAreasSquareMeters[index]);
+    }
+    return world::combined(sum);
+}
+
+[[nodiscard]] bool runParametricSeamPulseCase(const planetRun::Snapshot& world, glm::dvec3 donorDirection,
+                                              glm::dvec3 receiverDirection, glm::dvec3 seamMidpointDirection,
+                                              std::uint32_t sourceRow, std::uint32_t sourceColumn,
+                                              std::uint32_t targetRow, std::uint32_t targetColumn,
+                                              std::uint32_t adjacentDonorRow, std::uint32_t adjacentDonorColumn,
+                                              bool deferReceiverUntilEnd, bool makeSeamImpermeable,
+                                              bool buildDrySolidWallOnReceiver, core::WorkQueue& workQueue,
+                                              InterGroupPulseResult& resultOut) {
+    const auto initialClock = world.sample->time.elapsedSeconds.toSimulationClock();
+    const double radiusMeters = world.reference.meanSurfaceRadiusMeters;
+    const std::uint64_t matterRevision = world.sample->matter->fields->revision;
+    const WorldSurfaceFlowTileKey donorKey =
+        quantizeWorldSurfaceFlowTileKey(world.runIdentity, matterRevision, donorDirection, radiusMeters);
+    const WorldSurfaceFlowTileKey receiverKey =
+        quantizeWorldSurfaceFlowTileKey(world.runIdentity, matterRevision, receiverDirection, radiusMeters);
+    if (donorKey == receiverKey) {
+        return false;
+    }
+    const WorldSurfaceFlowTileKey firstKey = donorKey < receiverKey ? donorKey : receiverKey;
+    const WorldSurfaceFlowTileKey secondKey = donorKey < receiverKey ? receiverKey : donorKey;
+    const auto seamDescriptor = resolveSharedTileSeamDescriptor(firstKey, secondKey, radiusMeters);
+    if (!seamDescriptor) {
+        return false;
+    }
+
+    PersistentSurfaceFlowStore controlStore{};
+    if (!selectOrAcquirePersistentSurfaceFlowTile(controlStore, world, donorDirection, 0.0, false, &workQueue)) {
+        return false;
+    }
+    const bool preloadReceiver = !deferReceiverUntilEnd || makeSeamImpermeable || buildDrySolidWallOnReceiver;
+    if (preloadReceiver) {
+        if (!selectOrAcquirePersistentSurfaceFlowTile(controlStore, world, receiverDirection, 0.0, false, &workQueue) ||
+            !selectOrAcquirePersistentSurfaceFlowTile(controlStore, world, donorDirection, 0.0, false, &workQueue)) {
+            return false;
+        }
+    }
+    if (makeSeamImpermeable) {
+        controlStore.tiles.at(receiverKey).patch.impermeableBorderMask = 0x0FU;
+        controlStore.tiles.at(donorKey).patch.impermeableBorderMask |= tileBorderMaskBit(
+            (donorKey == firstKey) ? seamDescriptor->firstTileBorderSide : seamDescriptor->secondTileBorderSide);
+    }
+    if (buildDrySolidWallOnReceiver) {
+        auto& receiverPatch = controlStore.tiles.at(receiverKey).patch;
+        const std::uint32_t side = receiverPatch.gridSideCells;
+        constexpr std::array<TileBorderSide, 4> allBorders{TileBorderSide::West, TileBorderSide::East,
+                                                           TileBorderSide::North, TileBorderSide::South};
+        for (const TileBorderSide border : allBorders) {
+            for (std::uint32_t slot = 0U; slot < side; ++slot) {
+                std::uint32_t row = 0U;
+                std::uint32_t column = 0U;
+                borderCellRowColumn(border, slot, side, row, column);
+                const std::size_t cellIndex = static_cast<std::size_t>(row) * side + column;
+                receiverPatch.state.cells[cellIndex].bedElevationMeters += 1000.0;
+                receiverPatch.state.cells[cellIndex].mobileDepthMeters = 0.0;
+                receiverPatch.cellOpenBoundaryMask[cellIndex] = 0U;
+            }
+        }
+    }
+
+    PersistentSurfaceFlowStore perturbedStore = controlStore;
+    auto& donorPatch = perturbedStore.tiles.at(donorKey).patch;
+    const std::uint32_t side = donorPatch.gridSideCells;
+    const std::size_t sourceIndex = static_cast<std::size_t>(sourceRow) * side + sourceColumn;
+    const std::size_t targetIndex = static_cast<std::size_t>(targetRow) * side + targetColumn;
+    donorPatch.state.cells[sourceIndex].mobileDepthMeters -=
+        1.0 / donorPatch.sharedGraph->cellAreasSquareMeters[sourceIndex];
+    donorPatch.state.cells[targetIndex].mobileDepthMeters +=
+        1.0 / donorPatch.sharedGraph->cellAreasSquareMeters[targetIndex];
+
+    const double initialDonorVolume = computeTotalTileVolumeCubicMeters(perturbedStore.tiles.at(donorKey).patch);
+    double initialReceiverVolume = 0.0;
+    if (const auto iterator = perturbedStore.tiles.find(receiverKey); iterator != perturbedStore.tiles.end()) {
+        initialReceiverVolume = computeTotalTileVolumeCubicMeters(iterator->second.patch);
+    } else {
+        PersistentSurfaceFlowStore probeStore{};
+        auto probeTile =
+            selectOrAcquirePersistentSurfaceFlowTile(probeStore, world, receiverDirection, 0.0, false, &workQueue);
+        if (!probeTile) {
+            return false;
+        }
+        initialReceiverVolume = computeTotalTileVolumeCubicMeters(**probeTile);
+    }
+
+    resultOut = {};
+    const std::size_t adjacentIndex = static_cast<std::size_t>(adjacentDonorRow) * side + adjacentDonorColumn;
+    constexpr int stepCount = 40;
+    for (int stepIndex = 0; stepIndex < stepCount; ++stepIndex) {
+        const auto clock = simulation::time::advanceSimulationClock(initialClock, controlStore.sessionElapsedSeconds);
+        if (!stepActivePersistentSurfaceFlowTile(controlStore, clock, 0.05, &workQueue) ||
+            !stepActivePersistentSurfaceFlowTile(perturbedStore, clock, 0.05, &workQueue)) {
+            return false;
+        }
+        if (!deferReceiverUntilEnd) {
+            if (!selectOrAcquirePersistentSurfaceFlowTile(controlStore, world, receiverDirection,
+                                                          controlStore.sessionElapsedSeconds, false, &workQueue) ||
+                !selectOrAcquirePersistentSurfaceFlowTile(controlStore, world, donorDirection,
+                                                          controlStore.sessionElapsedSeconds, false, &workQueue) ||
+                !selectOrAcquirePersistentSurfaceFlowTile(perturbedStore, world, receiverDirection,
+                                                          perturbedStore.sessionElapsedSeconds, false, &workQueue) ||
+                !selectOrAcquirePersistentSurfaceFlowTile(perturbedStore, world, donorDirection,
+                                                          perturbedStore.sessionElapsedSeconds, false, &workQueue)) {
+                return false;
+            }
+        }
+        const auto& controlDonor = controlStore.tiles.at(donorKey).patch;
+        const auto& perturbedDonor = perturbedStore.tiles.at(donorKey).patch;
+        resultOut.maximumDonorAdjacentDifferenceMeters =
+            std::max(resultOut.maximumDonorAdjacentDifferenceMeters,
+                     std::abs((perturbedDonor.state.cells[adjacentIndex].bedElevationMeters +
+                               perturbedDonor.state.cells[adjacentIndex].mobileDepthMeters) -
+                              (controlDonor.state.cells[adjacentIndex].bedElevationMeters +
+                               controlDonor.state.cells[adjacentIndex].mobileDepthMeters)));
+        if (!deferReceiverUntilEnd) {
+            const auto& controlReceiver = controlStore.tiles.at(receiverKey).patch;
+            const auto& perturbedReceiver = perturbedStore.tiles.at(receiverKey).patch;
+            if (controlReceiver.completedCanonicalSubsteps != controlDonor.completedCanonicalSubsteps ||
+                perturbedReceiver.completedCanonicalSubsteps != perturbedDonor.completedCanonicalSubsteps) {
+                return false;
+            }
+            for (std::size_t index = 0U; index < controlReceiver.state.cells.size(); ++index) {
+                const double heightDifference = std::abs((perturbedReceiver.state.cells[index].bedElevationMeters +
+                                                          perturbedReceiver.state.cells[index].mobileDepthMeters) -
+                                                         (controlReceiver.state.cells[index].bedElevationMeters +
+                                                          controlReceiver.state.cells[index].mobileDepthMeters));
+                resultOut.maximumReceiverHeightDifferenceMeters =
+                    std::max(resultOut.maximumReceiverHeightDifferenceMeters, heightDifference);
+            }
+            for (std::size_t edgeIndex = 0U;
+                 edgeIndex < controlReceiver.state.edgeUnitDischargesSquareMetersPerSecond.size(); ++edgeIndex) {
+                const double fluxDifference =
+                    std::abs(perturbedReceiver.state.edgeUnitDischargesSquareMetersPerSecond[edgeIndex] -
+                             controlReceiver.state.edgeUnitDischargesSquareMetersPerSecond[edgeIndex]);
+                resultOut.maximumReceiverFluxDifferenceSquareMetersPerSecond =
+                    std::max(resultOut.maximumReceiverFluxDifferenceSquareMetersPerSecond, fluxDifference);
+            }
+        }
+    }
+
+    if (deferReceiverUntilEnd) {
+        // First inspect peak transmitted crest on a 5-tick deferred catch-up (t = 0.25 s, before 2D radial spreading),
+        // then catch up the authoritative stores across all 40 deferred ticks (t = 2.00 s) for full conservation check.
+        PersistentSurfaceFlowStore earlyControlStore = controlStore;
+        PersistentSurfaceFlowStore earlyPerturbedStore = perturbedStore;
+        if (!selectOrAcquirePersistentSurfaceFlowTile(earlyControlStore, world, receiverDirection, 0.25, false,
+                                                      &workQueue) ||
+            !selectOrAcquirePersistentSurfaceFlowTile(earlyPerturbedStore, world, receiverDirection, 0.25, false,
+                                                      &workQueue)) {
+            return false;
+        }
+        const auto& earlyControlReceiver = earlyControlStore.tiles.at(receiverKey).patch;
+        const auto& earlyPerturbedReceiver = earlyPerturbedStore.tiles.at(receiverKey).patch;
+        for (std::size_t index = 0U; index < earlyControlReceiver.state.cells.size(); ++index) {
+            const double heightDifference = std::abs((earlyPerturbedReceiver.state.cells[index].bedElevationMeters +
+                                                      earlyPerturbedReceiver.state.cells[index].mobileDepthMeters) -
+                                                     (earlyControlReceiver.state.cells[index].bedElevationMeters +
+                                                      earlyControlReceiver.state.cells[index].mobileDepthMeters));
+            resultOut.maximumReceiverHeightDifferenceMeters =
+                std::max(resultOut.maximumReceiverHeightDifferenceMeters, heightDifference);
+        }
+        for (std::size_t edgeIndex = 0U;
+             edgeIndex < earlyControlReceiver.state.edgeUnitDischargesSquareMetersPerSecond.size(); ++edgeIndex) {
+            const double fluxDifference =
+                std::abs(earlyPerturbedReceiver.state.edgeUnitDischargesSquareMetersPerSecond[edgeIndex] -
+                         earlyControlReceiver.state.edgeUnitDischargesSquareMetersPerSecond[edgeIndex]);
+            resultOut.maximumReceiverFluxDifferenceSquareMetersPerSecond =
+                std::max(resultOut.maximumReceiverFluxDifferenceSquareMetersPerSecond, fluxDifference);
+        }
+
+        if (!selectOrAcquirePersistentSurfaceFlowTile(controlStore, world, receiverDirection,
+                                                      controlStore.sessionElapsedSeconds, false, &workQueue) ||
+            !selectOrAcquirePersistentSurfaceFlowTile(perturbedStore, world, receiverDirection,
+                                                      perturbedStore.sessionElapsedSeconds, false, &workQueue)) {
+            return false;
+        }
+        const auto& controlReceiver = controlStore.tiles.at(receiverKey).patch;
+        const auto& perturbedReceiver = perturbedStore.tiles.at(receiverKey).patch;
+        if (controlReceiver.completedCanonicalSubsteps != static_cast<std::uint64_t>(stepCount) ||
+            perturbedReceiver.completedCanonicalSubsteps != static_cast<std::uint64_t>(stepCount)) {
+            return false;
+        }
+        for (std::size_t index = 0U; index < controlReceiver.state.cells.size(); ++index) {
+            const double heightDifference = std::abs((perturbedReceiver.state.cells[index].bedElevationMeters +
+                                                      perturbedReceiver.state.cells[index].mobileDepthMeters) -
+                                                     (controlReceiver.state.cells[index].bedElevationMeters +
+                                                      controlReceiver.state.cells[index].mobileDepthMeters));
+            resultOut.maximumReceiverHeightDifferenceMeters =
+                std::max(resultOut.maximumReceiverHeightDifferenceMeters, heightDifference);
+        }
+        for (std::size_t edgeIndex = 0U;
+             edgeIndex < controlReceiver.state.edgeUnitDischargesSquareMetersPerSecond.size(); ++edgeIndex) {
+            const double fluxDifference =
+                std::abs(perturbedReceiver.state.edgeUnitDischargesSquareMetersPerSecond[edgeIndex] -
+                         controlReceiver.state.edgeUnitDischargesSquareMetersPerSecond[edgeIndex]);
+            resultOut.maximumReceiverFluxDifferenceSquareMetersPerSecond =
+                std::max(resultOut.maximumReceiverFluxDifferenceSquareMetersPerSecond, fluxDifference);
+        }
+    }
+
+    const auto& finalDonor = perturbedStore.tiles.at(donorKey).patch;
+    const auto& finalReceiver = perturbedStore.tiles.at(receiverKey).patch;
+    const double donorBalanceError = std::abs((computeTotalTileVolumeCubicMeters(finalDonor) - initialDonorVolume) -
+                                              finalDonor.cumulativeLedger.boundaryVolumeFluxCubicMeters);
+    const double receiverBalanceError =
+        std::abs((computeTotalTileVolumeCubicMeters(finalReceiver) - initialReceiverVolume) -
+                 finalReceiver.cumulativeLedger.boundaryVolumeFluxCubicMeters);
+    resultOut.maximumTileVolumeBalanceErrorCubicMeters = std::max(donorBalanceError, receiverBalanceError);
+
+    world::CompensatedSum firstVolumeSum{};
+    world::CompensatedSum secondVolumeSum{};
+    world::CompensatedSum firstMassSum{};
+    world::CompensatedSum secondMassSum{};
+    world::CompensatedSum firstBulkSum{};
+    world::CompensatedSum secondBulkSum{};
+    world::CompensatedSum firstSkinSum{};
+    world::CompensatedSum secondSkinSum{};
+    if (const auto historyIterator = perturbedStore.seamFluxHistories.find(seamDescriptor->seamKey);
+        historyIterator != perturbedStore.seamFluxHistories.end()) {
+        resultOut.seamRecordCount = historyIterator->second.size();
+        for (const auto& record : historyIterator->second) {
+            for (std::size_t slot = 0U; slot < record.edgeVolumeFluxesCubicMeters.size(); ++slot) {
+                world::accumulate(firstVolumeSum, -record.edgeVolumeFluxesCubicMeters[slot]);
+                world::accumulate(secondVolumeSum, record.edgeVolumeFluxesCubicMeters[slot]);
+                world::accumulate(firstMassSum, -record.edgeMassFluxesKilograms[slot]);
+                world::accumulate(secondMassSum, record.edgeMassFluxesKilograms[slot]);
+                world::accumulate(firstBulkSum, -record.edgeBulkEnthalpyFluxesJoules[slot]);
+                world::accumulate(secondBulkSum, record.edgeBulkEnthalpyFluxesJoules[slot]);
+                world::accumulate(firstSkinSum, -record.edgeSkinEnthalpyFluxesJoules[slot]);
+                world::accumulate(secondSkinSum, record.edgeSkinEnthalpyFluxesJoules[slot]);
+            }
+        }
+    }
+    resultOut.seamVolumeMismatchCubicMeters =
+        std::abs(world::combined(firstVolumeSum) + world::combined(secondVolumeSum));
+    resultOut.seamMassMismatchKilograms = std::abs(world::combined(firstMassSum) + world::combined(secondMassSum));
+    resultOut.seamBulkEnthalpyMismatchJoules = std::abs(world::combined(firstBulkSum) + world::combined(secondBulkSum));
+    resultOut.seamSkinEnthalpyMismatchJoules = std::abs(world::combined(firstSkinSum) + world::combined(secondSkinSum));
+
+    // Verify published neighborhood overlay parity right on the shared seam when switching views between donor &
+    // receiver.
+    auto viewFromDonor = selectOrAcquirePersistentSurfaceFlowTile(
+        controlStore, world, donorDirection, controlStore.sessionElapsedSeconds, false, &workQueue);
+    if (!viewFromDonor || !(*viewFromDonor)->snapshot) {
+        return false;
+    }
+    const auto donorSnapshot = (*viewFromDonor)->snapshot;
+    auto viewFromReceiver = selectOrAcquirePersistentSurfaceFlowTile(
+        controlStore, world, receiverDirection, controlStore.sessionElapsedSeconds, false, &workQueue);
+    if (!viewFromReceiver || !(*viewFromReceiver)->snapshot) {
+        return false;
+    }
+    const auto receiverSnapshot = (*viewFromReceiver)->snapshot;
+    double donorElevation = 0.0;
+    double receiverElevation = 0.0;
+    float unusedTemperature = 0.0f;
+    glm::vec3 unusedAlbedo{0.0f};
+    if (sampleLocalSurfaceFlowOverlay(*donorSnapshot, seamMidpointDirection, 0.0, 0.0f, glm::vec3{0.0f}, donorElevation,
+                                      unusedTemperature, unusedAlbedo) &&
+        sampleLocalSurfaceFlowOverlay(*receiverSnapshot, seamMidpointDirection, 0.0, 0.0f, glm::vec3{0.0f},
+                                      receiverElevation, unusedTemperature, unusedAlbedo)) {
+        resultOut.boundaryOverlayParityMeters = std::abs(donorElevation - receiverElevation);
+    }
+    return true;
+}
+
+bool checkInterGroupSeamWaveTransmissionConservationAndOverlayParity(const planetRun::Snapshot& world,
+                                                                     core::WorkQueue& workQueue) {
+    const double radiusMeters = world.reference.meanSurfaceRadiusMeters;
+    const glm::dvec3 siteZero{1.0, 0.0, 0.0};
+    const WorldSurfaceFlowTileKey keyZero = quantizeWorldSurfaceFlowTileKey(
+        world.runIdentity, world.sample->matter->fields->revision, siteZero, radiusMeters);
+    glm::dvec3 eastAxis{};
+    glm::dvec3 southAxis{};
+    buildCanonicalWorldTileTangentFrame(keyZero, siteZero, eastAxis, southAxis);
+    const auto offsetEast = [&](double meters) {
+        return glm::normalize(siteZero + eastAxis * (meters / radiusMeters));
+    };
+
+    const glm::dvec3 tileOneCenter = offsetEast(128.0);
+    const glm::dvec3 tileTwoCenter = offsetEast(256.0);
+    const glm::dvec3 seamAtSixtyFour = offsetEast(64.0);
+    const glm::dvec3 seamAtOneNinetyTwo = offsetEast(192.0);
+    const double faceOffsetRadians = 1.0e-3 / radiusMeters;
+    const glm::dvec3 faceZeroEdge = glm::normalize(glm::dvec3{1.0, 0.0, 1.0 - faceOffsetRadians});
+    const glm::dvec3 faceFourEdge = glm::normalize(glm::dvec3{1.0 - faceOffsetRadians, 0.0, 1.0});
+    const glm::dvec3 faceZeroFourMidpoint = glm::normalize(glm::dvec3{1.0, 0.0, 1.0});
+    const glm::dvec3 faceZeroNorthEdge = glm::normalize(glm::dvec3{1.0, 1.0 - faceOffsetRadians, 0.0});
+    const glm::dvec3 faceTwoEastEdge = glm::normalize(glm::dvec3{1.0 - faceOffsetRadians, 1.0, 0.0});
+    const glm::dvec3 faceZeroTwoMidpoint = glm::normalize(glm::dvec3{1.0, 1.0, 0.0});
+
+    struct ParametricSeamCase {
+        const char* label;
+        glm::dvec3 donor;
+        glm::dvec3 receiver;
+        glm::dvec3 midpoint;
+        std::uint32_t sourceRow;
+        std::uint32_t sourceColumn;
+        std::uint32_t targetRow;
+        std::uint32_t targetColumn;
+        std::uint32_t adjacentRow;
+        std::uint32_t adjacentColumn;
+        bool deferred;
+        bool impermeableMask;
+        bool dryWall;
+    };
+
+    const std::array<ParametricSeamCase, 9> cases{{
+        {"0->1 x=64m", siteZero, tileOneCenter, seamAtSixtyFour, 32U, 43U, 32U, 63U, 32U, 62U, false, false, false},
+        {"1->2 x=192m alt", tileOneCenter, tileTwoCenter, seamAtOneNinetyTwo, 32U, 43U, 32U, 63U, 32U, 62U, false,
+         false, false},
+        {"2->1 x=192m alt", tileTwoCenter, tileOneCenter, seamAtOneNinetyTwo, 32U, 20U, 32U, 0U, 32U, 1U, false, false,
+         false},
+        {"1->2 x=192m deferred", tileOneCenter, tileTwoCenter, seamAtOneNinetyTwo, 32U, 43U, 32U, 63U, 32U, 62U, true,
+         false, false},
+        {"2->1 x=192m deferred", tileTwoCenter, tileOneCenter, seamAtOneNinetyTwo, 32U, 20U, 32U, 0U, 32U, 1U, true,
+         false, false},
+        {"0<->4 cross-face", faceZeroEdge, faceFourEdge, faceZeroFourMidpoint, 32U, 20U, 32U, 0U, 32U, 1U, false, false,
+         false},
+        {"0<->2 90deg-rot", faceZeroNorthEdge, faceTwoEastEdge, faceZeroTwoMidpoint, 20U, 16U, 0U, 16U, 1U, 16U, false,
+         false, false},
+        {"1->2 x=192m maskWall", tileOneCenter, tileTwoCenter, seamAtOneNinetyTwo, 32U, 43U, 32U, 63U, 32U, 62U, false,
+         true, false},
+        {"1->2 x=192m dryWall", tileOneCenter, tileTwoCenter, seamAtOneNinetyTwo, 32U, 43U, 32U, 63U, 32U, 62U, false,
+         false, true},
+    }};
+
+    bool allPassed = true;
+    for (const auto& entry : cases) {
+        InterGroupPulseResult result{};
+        if (!runParametricSeamPulseCase(world, entry.donor, entry.receiver, entry.midpoint, entry.sourceRow,
+                                        entry.sourceColumn, entry.targetRow, entry.targetColumn, entry.adjacentRow,
+                                        entry.adjacentColumn, entry.deferred, entry.impermeableMask, entry.dryWall,
+                                        workQueue, result)) {
+            std::fprintf(stderr, "[4g3c-seam] Case '%s' failed to execute!\n", entry.label);
+            return false;
+        }
+        std::printf("  [4G3c-seam %-20s] dH_donor=%.3f cm dH_recv=%.3f cm dQ_recv=%.5f m^2/s rec=%zu "
+                    "sum(V=%.1e,M=%.1e,Hb=%.1e,Hs=%.1e) balErr=%.2e m^3 overlayDiff=%.6f m\n",
+                    entry.label, result.maximumDonorAdjacentDifferenceMeters * 100.0,
+                    result.maximumReceiverHeightDifferenceMeters * 100.0,
+                    result.maximumReceiverFluxDifferenceSquareMetersPerSecond, result.seamRecordCount,
+                    result.seamVolumeMismatchCubicMeters, result.seamMassMismatchKilograms,
+                    result.seamBulkEnthalpyMismatchJoules, result.seamSkinEnthalpyMismatchJoules,
+                    result.maximumTileVolumeBalanceErrorCubicMeters, result.boundaryOverlayParityMeters);
+        const bool isImpermeable = entry.impermeableMask || entry.dryWall;
+        if (isImpermeable) {
+            allPassed &= (result.maximumReceiverHeightDifferenceMeters == 0.0) &&
+                         (result.maximumReceiverFluxDifferenceSquareMetersPerSecond == 0.0);
+        } else {
+            allPassed &=
+                (result.maximumReceiverHeightDifferenceMeters > 0.01) &&
+                (result.maximumReceiverFluxDifferenceSquareMetersPerSecond > 0.05) && (result.seamRecordCount == 40U) &&
+                (result.seamVolumeMismatchCubicMeters < 1.0e-10) && (result.seamMassMismatchKilograms < 1.0e-6) &&
+                (result.seamBulkEnthalpyMismatchJoules < 1.0e-2) && (result.seamSkinEnthalpyMismatchJoules < 1.0e-2) &&
+                (result.maximumTileVolumeBalanceErrorCubicMeters < 1.0e-9);
+            if (!entry.deferred && entry.label[0] != '0') {
+                allPassed &= (result.boundaryOverlayParityMeters < 1.0e-6);
+            }
+        }
+    }
+    return allPassed;
+}
+
+bool checkYearZeroAmbientOceanCoherenceAndSkinCalibration(const planetRun::Snapshot& world,
+                                                          core::WorkQueue& workQueue) {
+    const auto initialClock = world.sample->time.elapsedSeconds.toSimulationClock();
+    const glm::dvec3 liveBugSite = unitDirectionFromLatitudeLongitudeDegrees(8.42, -27.82);
+
+    PersistentSurfaceFlowStore store{};
+    auto tile = selectOrAcquirePersistentSurfaceFlowTile(store, world, liveBugSite, 0.0, false, &workQueue);
+    if (!tile || !(*tile)->hasActiveMobileFlow) {
+        std::fprintf(stderr, "[4g3c-skin] Live bug site 8.42N 27.82W failed to activate!\n");
+        return false;
+    }
+
+    double previousAmbientKelvin = 1.0e9;
+    bool strictlyMonotonic = true;
+    double maximumInteriorAmbientGapKelvin = 0.0;
+    double finalAmbientKelvin = 0.0;
+    double finalMeanSkinKelvin = 0.0;
+    double finalMinSkinKelvin = 1.0e9;
+    double finalMaxSkinKelvin = 0.0;
+    double ambientAtFortyOne = 0.0;
+    double ambientAtFiftyTwo = 0.0;
+    double ambientAtFiftyEight = 0.0;
+
+    for (int secondIndex = 1; secondIndex <= 60; ++secondIndex) {
+        for (int tick = 0; tick < 20; ++tick) {
+            const auto clock = simulation::time::advanceSimulationClock(initialClock, store.sessionElapsedSeconds);
+            if (!stepActivePersistentSurfaceFlowTile(store, clock, 0.05, &workQueue)) {
+                return false;
+            }
+        }
+        const auto* active = activePersistentSurfaceFlowTile(store);
+        if (active == nullptr || !active->snapshot) {
+            return false;
+        }
+        const double ambientKelvin = active->snapshot->ambientSkinTemperatureKelvin;
+        if (!(ambientKelvin > 0.0) || !(ambientKelvin < previousAmbientKelvin)) {
+            strictlyMonotonic = false;
+        }
+        previousAmbientKelvin = ambientKelvin;
+
+        double sum = 0.0;
+        double minimumSkin = 1.0e9;
+        double maximumSkin = 0.0;
+        for (const double value : active->cellSkinTemperaturesKelvin) {
+            sum += value;
+            minimumSkin = std::min(minimumSkin, value);
+            maximumSkin = std::max(maximumSkin, value);
+        }
+        const double count = static_cast<double>(active->cellSkinTemperaturesKelvin.size());
+        const double meanSkin = sum / count;
+        maximumInteriorAmbientGapKelvin = std::max(maximumInteriorAmbientGapKelvin, std::abs(meanSkin - ambientKelvin));
+        if (secondIndex == 41) {
+            ambientAtFortyOne = ambientKelvin;
+        } else if (secondIndex == 52) {
+            ambientAtFiftyTwo = ambientKelvin;
+        } else if (secondIndex == 58) {
+            ambientAtFiftyEight = ambientKelvin;
+        } else if (secondIndex == 60) {
+            finalAmbientKelvin = ambientKelvin;
+            finalMeanSkinKelvin = meanSkin;
+            finalMinSkinKelvin = minimumSkin;
+            finalMaxSkinKelvin = maximumSkin;
+        }
+    }
+
+    // Verify detached high-altitude ambient-only snapshot stays coherently cooled at T_quiescent(60 s).
+    const auto ambientOnlySnapshot = publishAmbientOnlySurfaceFlowSnapshot(
+        store.lastAmbientOceanReference, store.sessionElapsedSeconds, store.completedCanonicalSubsteps);
+    const bool ambientOnlyValid =
+        ambientOnlySnapshot != nullptr && ambientOnlySnapshot->ambientOnly &&
+        hasValidLocalSurfaceFlowSnapshot(*ambientOnlySnapshot) &&
+        hasValidAmbientMoltenSkinParameters(*ambientOnlySnapshot) &&
+        std::abs(ambientOnlySnapshot->ambientSkinTemperatureKelvin - finalAmbientKelvin) < 1.0e-6;
+    const float evaluatedHorizon =
+        ambientOnlySnapshot ? evaluateAmbientQuiescentSkinTemperatureKelvin(*ambientOnlySnapshot, 2042.0f) : 2042.0f;
+    double unusedElevation = 0.0;
+    float unusedTemperature = 0.0f;
+    glm::vec3 unusedAlbedo{0.0f};
+    const bool ambientOnlySkipsWaveOverlay =
+        ambientOnlySnapshot != nullptr &&
+        !sampleLocalSurfaceFlowOverlay(*ambientOnlySnapshot, liveBugSite, 0.0, 2042.0f, glm::vec3{0.0f},
+                                       unusedElevation, unusedTemperature, unusedAlbedo);
+
+    // Also verify localized bright incandescent crack contrast on a dynamically active wave crest at t = 60 s:
+    // inject a localized narrow 0.55 m wave packet after 60 s of cooling (so the crust is chilled near T_quiescent),
+    // then step 2 s and confirm mean skin stays close to T_quiescent (<= 120 K) while the tearing ridge glows brightly
+    // (standard deviation > 40 K, max - min > 250 K).
+    PersistentSurfaceFlowStore waveStore = store;
+    auto* waveActive = activePersistentSurfaceFlowTile(waveStore);
+    if (waveActive == nullptr || !waveActive->hasActiveMobileFlow) {
+        return false;
+    }
+    const std::uint32_t waveSide = waveActive->gridSideCells;
+    for (std::uint32_t row = 24U; row < 40U; ++row) {
+        for (std::uint32_t column = 26U; column < 38U; ++column) {
+            const double normalizedRowOffset = (static_cast<double>(row) - 31.5) / 4.0;
+            const double normalizedColumnOffset = (static_cast<double>(column) - 31.5) / 2.0;
+            const double crestMeters = 0.55 * std::exp(-0.5 * (normalizedColumnOffset * normalizedColumnOffset +
+                                                               normalizedRowOffset * normalizedRowOffset));
+            waveActive->state.cells[static_cast<std::size_t>(row) * waveSide + column].mobileDepthMeters += crestMeters;
+        }
+    }
+    double waveMaxAmbientGapKelvin = 0.0;
+    double wavePeakStandardDeviationKelvin = 0.0;
+    double wavePeakRangeKelvin = 0.0;
+    for (int tick = 0; tick < 40; ++tick) {
+        const auto clock = simulation::time::advanceSimulationClock(initialClock, waveStore.sessionElapsedSeconds);
+        if (!stepActivePersistentSurfaceFlowTile(waveStore, clock, 0.05, &workQueue)) {
+            return false;
+        }
+        const auto* activeWave = activePersistentSurfaceFlowTile(waveStore);
+        if (activeWave == nullptr || !activeWave->snapshot) {
+            return false;
+        }
+        double sum = 0.0;
+        double squaredSum = 0.0;
+        double minimumSkin = 1.0e9;
+        double maximumSkin = 0.0;
+        for (const double value : activeWave->cellSkinTemperaturesKelvin) {
+            sum += value;
+            squaredSum += value * value;
+            minimumSkin = std::min(minimumSkin, value);
+            maximumSkin = std::max(maximumSkin, value);
+        }
+        const double count = static_cast<double>(activeWave->cellSkinTemperaturesKelvin.size());
+        const double meanSkin = sum / count;
+        const double skinStandardDeviation = std::sqrt(std::max(0.0, squaredSum / count - meanSkin * meanSkin));
+        waveMaxAmbientGapKelvin =
+            std::max(waveMaxAmbientGapKelvin, std::abs(meanSkin - activeWave->snapshot->ambientSkinTemperatureKelvin));
+        wavePeakStandardDeviationKelvin = std::max(wavePeakStandardDeviationKelvin, skinStandardDeviation);
+        wavePeakRangeKelvin = std::max(wavePeakRangeKelvin, maximumSkin - minimumSkin);
+    }
+
+    std::printf("  [4G3c-ambient-8.42N] monotonic=%d T_amb(41/52/58/60s)=(%.1f/%.1f/%.1f/%.1f K) "
+                "t=60s calm=[%.1f, %.1f] K mean=%.1f K max|mean-amb|=%.1f K | detachedAmb=%.1f K skipOverlay=%d | "
+                "localizedRidge range=%.1f K std=%.1f K max|mean-amb|=%.1f K\n",
+                strictlyMonotonic ? 1 : 0, ambientAtFortyOne, ambientAtFiftyTwo, ambientAtFiftyEight,
+                finalAmbientKelvin, finalMinSkinKelvin, finalMaxSkinKelvin, finalMeanSkinKelvin,
+                maximumInteriorAmbientGapKelvin, static_cast<double>(evaluatedHorizon),
+                ambientOnlySkipsWaveOverlay ? 1 : 0, wavePeakRangeKelvin, wavePeakStandardDeviationKelvin,
+                waveMaxAmbientGapKelvin);
+
+    return strictlyMonotonic && (maximumInteriorAmbientGapKelvin <= 120.0) && (waveMaxAmbientGapKelvin <= 120.0) &&
+           (wavePeakStandardDeviationKelvin > 40.0) && (wavePeakRangeKelvin > 250.0) && ambientOnlyValid &&
+           ambientOnlySkipsWaveOverlay && (static_cast<double>(evaluatedHorizon) < finalAmbientKelvin + 25.0);
+}
+
+bool checkNonStarvingAsynchronousWalkingTileHandoff(const std::shared_ptr<const planetRun::Snapshot>& world,
+                                                    core::WorkQueue& workQueue) {
+    const double radiusMeters = world->reference.meanSurfaceRadiusMeters;
+    const std::uint64_t matterRevision = world->sample->matter->fields->revision;
+    const auto initialClock = world->sample->time.elapsedSeconds.toSimulationClock();
+    const glm::dvec3 startDirection = unitDirectionFromLatitudeLongitudeDegrees(8.42, -27.82);
+    glm::dvec3 eastAxis{};
+    glm::dvec3 southAxis{};
+    buildCanonicalLocalTangentFrame(startDirection, eastAxis, southAxis);
+
+    PersistentSurfaceFlowStore store{};
+    auto initialTile = selectOrAcquirePersistentSurfaceFlowTile(store, *world, startDirection, 0.0, false, &workQueue);
+    if (!initialTile || !(*initialTile)->hasActiveMobileFlow) {
+        return false;
+    }
+
+    SurfaceFlowTileCatchUpWorker worker{};
+    std::set<WorldSurfaceFlowTileKey> visitedTiles{*store.activeTileKey};
+    std::set<WorldSurfaceFlowTileKey> visitedDomains{canonicalDomainIdentityKey(*store.activeTileKey, radiusMeters)};
+    std::size_t asyncCommits = 0U;
+    std::size_t starvationRejections = 0U;
+    double maximumPlayerDistanceFromActiveCenterMeters = 0.0;
+
+    constexpr double walkingSpeedMetersPerSecond = 12.0;
+    constexpr int totalTicks = 1200; // 60 s * 20 Hz = 720 m across 5+ tiles and 2+ 3x3 domains
+    for (int tick = 1; tick <= totalTicks; ++tick) {
+        const auto tickStart = std::chrono::steady_clock::now();
+        const double walkedMeters = static_cast<double>(tick) * 0.05 * walkingSpeedMetersPerSecond;
+        const glm::dvec3 playerDirection = glm::normalize(startDirection + eastAxis * (walkedMeters / radiusMeters));
+        const auto clock = simulation::time::advanceSimulationClock(initialClock, store.sessionElapsedSeconds);
+        if (!stepActivePersistentSurfaceFlowTile(store, clock, 0.05, &workQueue)) {
+            return false;
+        }
+        worker.updateLatestSessionElapsedSeconds(store.sessionElapsedSeconds);
+
+        if (auto completed = worker.takeCompletedCatchUp(); completed) {
+            if (preparedSurfaceFlowDomainExceedsSyncTopUpBudget(completed->domain, completed->tileKey,
+                                                                store.sessionElapsedSeconds)) {
+                ++starvationRejections;
+                auto bundle = archivePreparedSurfaceFlowDomainIntoStore(store, completed->domain);
+                worker.requestCatchUp(world, completed->tileKey, std::move(bundle), store.sessionElapsedSeconds);
+            } else {
+                auto committed =
+                    commitPreparedPersistentSurfaceFlowDomain(store, std::move(completed->domain), &workQueue);
+                if (!committed) {
+                    return false;
+                }
+                ++asyncCommits;
+            }
+        }
+
+        if (shouldSwitchPersistentSurfaceFlowTile(store, playerDirection, radiusMeters, false)) {
+            const WorldSurfaceFlowTileKey targetKey =
+                quantizeWorldSurfaceFlowTileKey(world->runIdentity, matterRevision, playerDirection, radiusMeters);
+            const auto hotIterator = store.tiles.find(targetKey);
+            const bool hotAndUpToDate =
+                hotIterator != store.tiles.end() &&
+                (!hotIterator->second.patch.hasActiveMobileFlow ||
+                 std::abs(store.sessionElapsedSeconds - hotIterator->second.patch.localElapsedSeconds) <=
+                     synchronousCatchUpThresholdSeconds);
+            if (hotAndUpToDate || store.sessionElapsedSeconds <= synchronousCatchUpThresholdSeconds) {
+                worker.cancel();
+                if (!selectOrAcquirePersistentSurfaceFlowTile(store, *world, playerDirection,
+                                                              store.sessionElapsedSeconds, false, &workQueue)) {
+                    return false;
+                }
+            } else {
+                auto bundle = extractArchivedSurfaceFlowDomainBundle(store, targetKey, radiusMeters);
+                std::optional<ArchivedSurfaceFlowDomainBundle> optionalBundle =
+                    bundle.archivedTiles.empty() ? std::nullopt
+                                                 : std::optional<ArchivedSurfaceFlowDomainBundle>{std::move(bundle)};
+                worker.requestCatchUp(world, targetKey, std::move(optionalBundle), store.sessionElapsedSeconds);
+            }
+        }
+
+        // Pace at real-time 1x (50 ms wall clock per 0.05 s game tick) ONLY while an async domain job is in flight;
+        // when idle, run at full CPU speed so the entire 60 s / 720 m walk completes in a few seconds.
+        if (worker.hasPendingWork()) {
+            const auto targetEnd = tickStart + std::chrono::milliseconds(50);
+            if (const auto now = std::chrono::steady_clock::now(); now < targetEnd) {
+                std::this_thread::sleep_until(targetEnd);
+            }
+        }
+
+        const auto* active = activePersistentSurfaceFlowTile(store);
+        if (active == nullptr) {
+            return false;
+        }
+        visitedTiles.insert(active->tileKey);
+        visitedDomains.insert(canonicalDomainIdentityKey(active->tileKey, radiusMeters));
+        const double distanceFromCenter =
+            computeSphericalChordArcMeters(active->centerDirectionUnit, playerDirection, radiusMeters);
+        maximumPlayerDistanceFromActiveCenterMeters =
+            std::max(maximumPlayerDistanceFromActiveCenterMeters, distanceFromCenter);
+    }
+
+    std::printf(
+        "  [4G3c-walk-720m] tiles=%zu domains=%zu asyncCommits=%zu starvationRejects=%zu maxDistFromCenter=%.1f m\n",
+        visitedTiles.size(), visitedDomains.size(), asyncCommits, starvationRejections,
+        maximumPlayerDistanceFromActiveCenterMeters);
+    return visitedTiles.size() >= 5U && visitedDomains.size() >= 2U && asyncCommits >= 1U &&
+           starvationRejections == 0U && maximumPlayerDistanceFromActiveCenterMeters < 128.0;
+}
+
+bool checkHighFrameRateVerticalFlightAndWalkingZeroStrobe(const planetRun::Snapshot& world,
+                                                          core::WorkQueue& workQueue) {
+    const double radiusMeters = world.reference.meanSurfaceRadiusMeters;
+    const glm::dvec3 site = unitDirectionFromLatitudeLongitudeDegrees(8.42, -27.82);
+    SurfaceExplorer explorer = placeSurfaceExplorer(site);
+    explorer.flying = true;
+    explorer.altitudeMeters = 10.0;
+
+    // 1. 1,000 high-FPS (dt = 0.0015 s) vertical ascent frames (Alt 10 -> 45 m) with realistic 1-ULP unit-vector noise.
+    double smoothedSpeed = 0.0;
+    bool hasSample = false;
+    double maximumVerticalArcNoiseMeters = 0.0;
+    bool anySpuriousDetach = false;
+    bool attached = true;
+    constexpr double highFpsDeltaSeconds = 0.0015;
+    for (int frame = 0; frame < 1000; ++frame) {
+        const glm::dvec3 previousDirection = surfaceGroundDirection(explorer, radiusMeters);
+        explorer.altitudeMeters = 10.0 + 35.0 * (static_cast<double>(frame + 1) / 1000.0);
+        // Inject 1-ULP directional roundoff to mimic real chart re-projection noise that broke acos(dot).
+        const glm::dvec3 nextDirection =
+            glm::normalize(previousDirection + glm::dvec3{0.0, (frame % 2 == 0 ? 1.0 : -1.0) * 1.11e-16, 0.0});
+        const double movedArcMeters = computeSphericalChordArcMeters(previousDirection, nextDirection, radiusMeters);
+        maximumVerticalArcNoiseMeters = std::max(maximumVerticalArcNoiseMeters, movedArcMeters);
+        smoothedSpeed =
+            smoothHorizontalSpeedMetersPerSecond(smoothedSpeed, movedArcMeters, highFpsDeltaSeconds, hasSample);
+        hasSample = true;
+        if (shouldDetachLocalSurfaceFlow(attached, explorer.flying, explorer.altitudeMeters, smoothedSpeed, true)) {
+            anySpuriousDetach = true;
+        }
+    }
+
+    // 2. 1,000 high-FPS (dt = 0.0015 s) walking frames at 12 m/s on foot (flying == false).
+    explorer.flying = false;
+    explorer.altitudeMeters = 0.0;
+    smoothedSpeed = 0.0;
+    hasSample = false;
+    glm::dvec3 eastAxis{};
+    glm::dvec3 southAxis{};
+    buildCanonicalLocalTangentFrame(site, eastAxis, southAxis);
+    double maximumWalkingSmoothedSpeed = 0.0;
+    glm::dvec3 currentDirection = site;
+    for (int frame = 0; frame < 1000; ++frame) {
+        const glm::dvec3 nextDirection =
+            glm::normalize(currentDirection + eastAxis * ((12.0 * highFpsDeltaSeconds) / radiusMeters));
+        const double movedArcMeters = computeSphericalChordArcMeters(currentDirection, nextDirection, radiusMeters);
+        smoothedSpeed =
+            smoothHorizontalSpeedMetersPerSecond(smoothedSpeed, movedArcMeters, highFpsDeltaSeconds, hasSample);
+        hasSample = true;
+        maximumWalkingSmoothedSpeed = std::max(maximumWalkingSmoothedSpeed, smoothedSpeed);
+        if (shouldDetachLocalSurfaceFlow(attached, explorer.flying, explorer.altitudeMeters, smoothedSpeed, true)) {
+            anySpuriousDetach = true;
+        }
+        currentDirection = nextDirection;
+    }
+
+    // 3. Verify hysteresis bands (altitude 200/160 m, flight speed 100/60 m/s) prevent oscillation.
+    const bool altitudeHysteresisOk = !shouldDetachLocalSurfaceFlow(true, true, 199.0, 0.0, false) &&
+                                      shouldDetachLocalSurfaceFlow(true, true, 201.0, 0.0, false) &&
+                                      shouldDetachLocalSurfaceFlow(false, true, 175.0, 0.0, false) &&
+                                      !shouldDetachLocalSurfaceFlow(false, true, 159.0, 0.0, false);
+    const bool speedHysteresisOk = !shouldDetachLocalSurfaceFlow(true, true, 20.0, 99.0, true) &&
+                                   shouldDetachLocalSurfaceFlow(true, true, 20.0, 101.0, true) &&
+                                   shouldDetachLocalSurfaceFlow(false, true, 20.0, 75.0, true) &&
+                                   !shouldDetachLocalSurfaceFlow(false, true, 20.0, 59.0, true) &&
+                                   !shouldDetachLocalSurfaceFlow(true, false, 20.0, 150.0, true);
+
+    // 4. Verify coherent T_skin at t = 45 s across attached -> detached (> 200 m) transition (zero 2,260 K flash!).
+    PersistentSurfaceFlowStore store{};
+    synchronizePersistentSurfaceFlowStoreSession(store, world.runIdentity, world.sample->matter->fields->revision);
+    auto tile = selectOrAcquirePersistentSurfaceFlowTile(store, world, site, 45.0, false, &workQueue);
+    if (!tile || !(*tile)->snapshot) {
+        return false;
+    }
+    const double attachedAmbientKelvin = (*tile)->snapshot->ambientSkinTemperatureKelvin;
+    const auto detachedAmbient =
+        publishAmbientOnlySurfaceFlowSnapshot(store.lastAmbientOceanReference, 45.0, store.completedCanonicalSubsteps);
+    const double detachedAmbientKelvin = detachedAmbient ? detachedAmbient->ambientSkinTemperatureKelvin : 0.0;
+    const double detachFlashKelvin = std::abs(detachedAmbientKelvin - attachedAmbientKelvin);
+
+    std::printf("  [4G3c-zero-strobe 667fps] verticalArcNoise=%.3e m maxWalkSpeed=%.2f m/s spuriousDetach=%d "
+                "hysteresis=(alt=%d,spd=%d) detachFlash=%.6f K (T_amb45=%.1f K)\n",
+                maximumVerticalArcNoiseMeters, maximumWalkingSmoothedSpeed, anySpuriousDetach ? 1 : 0,
+                altitudeHysteresisOk ? 1 : 0, speedHysteresisOk ? 1 : 0, detachFlashKelvin, attachedAmbientKelvin);
+
+    return maximumVerticalArcNoiseMeters < 1.0e-6 && maximumWalkingSmoothedSpeed < 12.5 && !anySpuriousDetach &&
+           altitudeHysteresisOk && speedHysteresisOk && detachFlashKelvin < 1.0e-6 && attachedAmbientKelvin > 1300.0 &&
+           attachedAmbientKelvin < 1700.0;
+}
+
+} // namespace
+
+bool checkSurfaceFlowCoherenceAndInterGroupTransmission() {
+    core::WorkQueue workQueue(4U);
+    const auto worldResult =
+        planetRun::PlanetModel::initialize(planetRun::Configuration{}, 1U, std::stop_token{}, workQueue);
+    if (!worldResult || !*worldResult) {
+        std::fprintf(stderr, "[4g3c-tests] PlanetModel::initialize failed.\n");
+        return false;
+    }
+    const bool ambientPassed = checkYearZeroAmbientOceanCoherenceAndSkinCalibration(**worldResult, workQueue);
+    const bool walkingPassed = checkNonStarvingAsynchronousWalkingTileHandoff(*worldResult, workQueue);
+    const bool seamPassed = checkInterGroupSeamWaveTransmissionConservationAndOverlayParity(**worldResult, workQueue);
+    const bool strobePassed = checkHighFrameRateVerticalFlightAndWalkingZeroStrobe(**worldResult, workQueue);
+    return ambientPassed && walkingPassed && seamPassed && strobePassed;
+}
+
+} // namespace derivean::engine::test

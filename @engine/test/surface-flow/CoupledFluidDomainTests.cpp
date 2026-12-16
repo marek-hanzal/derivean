@@ -735,7 +735,8 @@ bool checkCoupledFluidDomainsAndPersistence() {
            checkPausedPublishedNeighborhoodOverlayStability(world, workQueue) &&
            checkDeferredSeamFluxHistoryExactOppositeSignReplay(world, workQueue) &&
            checkBinaryPersistenceCodecRoundTripAndColdArchiveBudget(world, workQueue) &&
-           checkLargeSidecarDiskRoundTripAndCrossSeedRejection(world, workQueue);
+           checkLargeSidecarDiskRoundTripAndCrossSeedRejection(world, workQueue) &&
+           checkSurfaceFlowCoherenceAndInterGroupTransmission();
 }
 
 } // namespace derivean::engine::test

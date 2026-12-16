@@ -22,21 +22,20 @@ namespace {
     if (ownerKey == activePatch.tileKey) {
         return OwnerTileReadView{.hotPatch = &activePatch};
     }
-    // Read strictly within activePatch's canonical coupled domain for 0.000000 m camera-route overlay stability.
-    if (!areTilesInSameCanonicalDomain(ownerKey, activePatch.tileKey, activePatch.planetRadiusMeters)) {
-        return {};
-    }
     const double targetElapsed = activePatch.localElapsedSeconds;
+    const std::uint64_t targetSubsteps = activePatch.completedCanonicalSubsteps;
     if (const auto hotIterator = store.tiles.find(ownerKey); hotIterator != store.tiles.end()) {
         const auto& candidate = hotIterator->second.patch;
-        if (candidate.hasActiveMobileFlow && std::abs(candidate.localElapsedSeconds - targetElapsed) <= 1.0e-6) {
+        if (candidate.hasActiveMobileFlow && candidate.completedCanonicalSubsteps == targetSubsteps &&
+            std::abs(candidate.localElapsedSeconds - targetElapsed) <= 1.0e-6) {
             return OwnerTileReadView{.hotPatch = &candidate};
         }
         return {};
     }
     if (const auto coldIterator = store.archivedTiles.find(ownerKey); coldIterator != store.archivedTiles.end()) {
         const auto& archived = coldIterator->second;
-        if (archived.gridSideCells >= 2U && std::abs(archived.localElapsedSeconds - targetElapsed) <= 1.0e-6) {
+        if (archived.gridSideCells >= 2U && archived.completedCanonicalSubsteps == targetSubsteps &&
+            std::abs(archived.localElapsedSeconds - targetElapsed) <= 1.0e-6) {
             return OwnerTileReadView{.archivedState = &archived};
         }
     }
@@ -89,11 +88,6 @@ std::shared_ptr<const surfaceExplorer::LocalSurfaceFlowSnapshot> publishPersiste
     populateActiveSurfaceFlowSnapshotTelemetry(activePatch, *snapshot);
     double minimumElevation = std::numeric_limits<double>::max();
     double maximumElevation = std::numeric_limits<double>::lowest();
-    const double innerRingRadius = std::max(0.0, halfExtent - snapshot->edgeBlendMarginMeters);
-    const double innerRingSquared = innerRingRadius * innerRingRadius;
-    const double outerRingSquared = halfExtent * halfExtent;
-    double outerRingSkinSumKelvin = 0.0;
-    std::size_t outerRingWetCount = 0U;
     std::vector<std::uint32_t> deferredBaseOverlayCells;
 
     for (std::uint32_t row = 0U; row < snapshotSide; ++row) {
@@ -123,12 +117,6 @@ std::shared_ptr<const surfaceExplorer::LocalSurfaceFlowSnapshot> publishPersiste
                 projectDirectionOntoWorldSurfaceFlowTile(ownerKey, direction, radiusMeters, horizontalFraction,
                                                          verticalFraction)) {
                 sampled = sampleOwnerTileBilinear(ownerView, horizontalFraction, verticalFraction);
-                const double radiusSquared = localEast * localEast + localSouth * localSouth;
-                if (radiusSquared >= innerRingSquared && radiusSquared <= outerRingSquared &&
-                    sampled.mobileDepthMeters > 0.05f && sampled.liquidMassFraction > 0.1f) {
-                    outerRingSkinSumKelvin += static_cast<double>(sampled.temperatureKelvin);
-                    ++outerRingWetCount;
-                }
             } else if (hasBaseOverlay) {
                 deferredBaseOverlayCells.push_back(static_cast<std::uint32_t>(index));
                 continue;
@@ -140,13 +128,6 @@ std::shared_ptr<const surfaceExplorer::LocalSurfaceFlowSnapshot> publishPersiste
         }
     }
 
-    // Use the area-weighted wet perimeter mean rather than the midpoint of extremes so localized wave-crest
-    // spikes cannot elevate the distant cooled ocean horizon while keeping the perimeter transition smooth.
-    if (outerRingWetCount > 0U && snapshot->ambientSkinReferenceBulkKelvin > 0.0) {
-        snapshot->ambientSkinTemperatureKelvin =
-            std::clamp(outerRingSkinSumKelvin / static_cast<double>(outerRingWetCount), 1.0,
-                       snapshot->ambientSkinReferenceBulkKelvin);
-    }
     if (hasBaseOverlay && !deferredBaseOverlayCells.empty()) {
         const auto& base = activePatch.neighborhoodBaseOverlay;
         for (const std::uint32_t rawIndex : deferredBaseOverlayCells) {

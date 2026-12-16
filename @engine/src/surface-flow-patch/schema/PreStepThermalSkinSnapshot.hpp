@@ -13,6 +13,7 @@ struct PreStepThermalSkinSnapshot {
     std::vector<double> cellOutflowVolumesCubicMeters;
     std::vector<double> advectedSkinAnomaliesJoules;
     std::vector<double> edgeTransferredSkinEnergiesJoules;
+    std::vector<double> cellBoundarySkinEnergyDeltasJoules;
 };
 
 } // namespace derivean::engine::surfaceFlowPatch

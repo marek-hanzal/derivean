@@ -211,11 +211,24 @@ void applyPatchAstronomicalForcing(LocalSurfaceFlowPatch& patch, const simulatio
                 if (patch.cellOpenBoundaryMask[index] == 0U) {
                     continue;
                 }
-                const double openFaceLength = hasOpenFaceLengths ? patch.cellBoundaryOpenFaceLengthsMeters[index] : 0.0;
+                const std::uint8_t allowedSides =
+                    static_cast<std::uint8_t>(0x0FU & ~static_cast<unsigned int>(patch.impermeableBorderMask));
+                if (allowedSides == 0U) {
+                    cell.boundaryRelaxationRatePerSecond = 0.0;
+                    cell.boundaryPrescribedHeadMeters = patch.cellBaseElevationsMeters[index];
+                    continue;
+                }
+                const double openFaceLength =
+                    patch.impermeableBorderMask == 0U
+                        ? (hasOpenFaceLengths ? patch.cellBoundaryOpenFaceLengthsMeters[index] : 0.0)
+                        : (patch.sharedGraph
+                               ? computeTileRimOpenFaceLengthMeters(*patch.sharedGraph, static_cast<std::uint32_t>(row),
+                                                                    column, side, allowedSides)
+                               : 0.0);
                 const double cellArea =
                     hasGraphAreas ? patch.sharedGraph->cellAreasSquareMeters[index] : defaultCellArea;
                 applyCellOpenBoundaryCharacteristic(patch, forcing, static_cast<std::uint32_t>(row), column,
-                                                    openFaceLength, cellArea, cell);
+                                                    openFaceLength, cellArea, cell, allowedSides);
             }
         }
     };

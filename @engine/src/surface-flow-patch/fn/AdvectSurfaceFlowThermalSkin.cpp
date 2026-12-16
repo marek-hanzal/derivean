@@ -75,6 +75,7 @@ void advectSkinEnergyAnomaliesConservatively(const SurfaceFlowGraph& graph, cons
     snapshot.cellOutflowVolumesCubicMeters.assign(cellCount, 0.0);
     snapshot.advectedSkinAnomaliesJoules = snapshot.skinEnergyAnomaliesJoules;
     snapshot.edgeTransferredSkinEnergiesJoules.assign(edgeCount, 0.0);
+    snapshot.cellBoundarySkinEnergyDeltasJoules.assign(cellCount, 0.0);
 
     for (std::size_t edgeIndex = 0U; edgeIndex < edgeCount; ++edgeIndex) {
         const double volumeFlux = workspace.edgeVolumeFluxesCubicMeters[edgeIndex];
@@ -124,8 +125,9 @@ void advectSkinEnergyAnomaliesConservatively(const SurfaceFlowGraph& graph, cons
             const double totalOutflow = snapshot.cellOutflowVolumesCubicMeters[cellIndex];
             const double outflowScale = totalOutflow > preVolume ? (preVolume / totalOutflow) : 1.0;
             const double outflowFraction = (-boundaryVolume / preVolume) * outflowScale;
-            snapshot.advectedSkinAnomaliesJoules[cellIndex] -=
-                outflowFraction * snapshot.skinEnergyAnomaliesJoules[cellIndex];
+            const double boundaryDeltaJoules = -outflowFraction * snapshot.skinEnergyAnomaliesJoules[cellIndex];
+            snapshot.advectedSkinAnomaliesJoules[cellIndex] += boundaryDeltaJoules;
+            snapshot.cellBoundarySkinEnergyDeltasJoules[cellIndex] = boundaryDeltaJoules;
         } else {
             // Incoming ocean across open outer boundaries arrives already cooled to the planet's co-evolved
             // quiescent radiative skin temperature rather than unchilled bulk magma temperature.
@@ -150,7 +152,9 @@ void advectSkinEnergyAnomaliesConservatively(const SurfaceFlowGraph& graph, cons
                     }
                 }
             }
-            snapshot.advectedSkinAnomaliesJoules[cellIndex] += inflowFraction * incomingAnomalyJoules;
+            const double boundaryDeltaJoules = inflowFraction * incomingAnomalyJoules;
+            snapshot.advectedSkinAnomaliesJoules[cellIndex] += boundaryDeltaJoules;
+            snapshot.cellBoundarySkinEnergyDeltasJoules[cellIndex] = boundaryDeltaJoules;
         }
     }
 }

@@ -5,6 +5,7 @@
 #include "surface-flow-patch/fn/AdvanceCoupledDomainThermalSkin.hpp"
 #include "surface-flow-patch/fn/BuildCoupledSurfaceFlowDomain.hpp"
 #include "surface-flow-patch/fn/EvaluateLocalSurfaceTides.hpp"
+#include "surface-flow-patch/fn/InterDomainSeamFluxExchange.hpp"
 #include "surface-flow-patch/fn/StepLocalSurfaceFlowPatch.hpp"
 #include "surface-flow-patch/fn/WorldSurfaceFlowDomain.hpp"
 #include "surface-flow/fn/AccumulateSurfaceFlowLedger.hpp"
@@ -60,6 +61,10 @@ namespace {
     std::vector<std::vector<SurfaceFlowSeamFluxRecord>> substepSeamRecords(
         static_cast<std::size_t>(substepCount - historyStartSubstep));
     std::vector<TileVolumeTotals> initialTileTotals;
+    std::vector<TileVolumeTotals> postInjectionTotalsScratch;
+    std::vector<std::uint8_t> tileConsumedDeferredBorderMasks;
+    std::vector<double> tileDeferredBoundaryVolumes;
+    std::vector<std::pair<WorldSurfaceFlowSeamKey, SurfaceFlowSeamFluxRecord>> pendingDeferredOuterRecords;
     std::vector<simulation::surfaceFlow::SurfaceFlowLedger> currentTileLedgers;
 
     for (int substep = 0; substep < substepCount; ++substep) {
@@ -72,9 +77,22 @@ namespace {
             evaluateLocalAstronomicalTidalForcing(*coupledTiles.front(), stepClock);
         advanceCoupledDomainMomentumPreStep(coupledTiles, layout, graph, coupledState, forcing, substepSeconds,
                                             store.coupledMomentumScratchDischarges, workQueue);
-        applyCoupledDomainAstronomicalForcing(coupledTiles, layout, graph, coupledState, forcing, workQueue);
         captureCoupledDomainThermalSkinSnapshot(graph, coupledState, coupledSkinTemperatures, layout, baseConfiguration,
                                                 store.coupledThermalSkinSnapshot, initialTileTotals, workQueue);
+        applyCommittedDeferredOuterSeamFluxesForSubstep(store, coupledTiles, layout, graph, coupledState,
+                                                        coupledSkinTemperatures, runningCanonicalSubstep,
+                                                        tileConsumedDeferredBorderMasks, tileDeferredBoundaryVolumes);
+        const bool anyConsumedDeferredBorder =
+            std::ranges::any_of(tileConsumedDeferredBorderMasks, [](std::uint8_t mask) noexcept {
+                return mask != 0U;
+            });
+        if (anyConsumedDeferredBorder) {
+            captureCoupledDomainThermalSkinSnapshot(graph, coupledState, coupledSkinTemperatures, layout,
+                                                    baseConfiguration, store.coupledThermalSkinSnapshot,
+                                                    postInjectionTotalsScratch, workQueue);
+        }
+        applyCoupledDomainAstronomicalForcing(coupledTiles, layout, graph, coupledState, forcing,
+                                              tileConsumedDeferredBorderMasks, workQueue);
 
         auto hydrodynamicLedger = simulation::surfaceFlow::evolveSurfaceFlow(
             graph, coupledState, substepSeconds, hydrodynamicConfiguration, store.sharedWorkspace, {}, workQueue);
@@ -88,8 +106,15 @@ namespace {
                 : nullptr;
         advanceCoupledDomainRadiativeSkinAndLedgers(
             coupledTiles, layout, graph, coupledState, coupledSkinTemperatures, store.coupledThermalSkinSnapshot,
-            initialTileTotals, store.sharedWorkspace, substepSeconds, runningCanonicalSubstep, useCoupledRadiativeSkin,
+            initialTileTotals, tileDeferredBoundaryVolumes, store.sharedWorkspace, substepSeconds,
+            runningElapsedSeconds, runningCanonicalSubstep, useCoupledRadiativeSkin,
             hydrodynamicLedger->linearSolverIterations, workQueue, currentTileLedgers, recordTarget);
+        if (isCanonicalSubstep) {
+            collectOutgoingDeferredOuterSeamFluxesForSubstep(store, coupledTiles, layout,
+                                                             store.coupledThermalSkinSnapshot, store.sharedWorkspace,
+                                                             tileConsumedDeferredBorderMasks, runningCanonicalSubstep,
+                                                             useCoupledRadiativeSkin, pendingDeferredOuterRecords);
+        }
 
         for (std::size_t tileIndex = 0U; tileIndex < tileCount; ++tileIndex) {
             perTileSubstepLedgers[tileIndex].push_back(currentTileLedgers[tileIndex]);
@@ -109,6 +134,10 @@ namespace {
                         baseConfiguration.volumeConservationRelativeTolerance));
     }
 
+    const bool componentHasExternalInput =
+        std::ranges::any_of(coupledTiles, [](const LocalSurfaceFlowPatch* tile) noexcept {
+            return tile->hasExternalPhysicalInput;
+        });
     for (std::size_t tileIndex = 0U; tileIndex < tileCount; ++tileIndex) {
         auto& tile = *coupledTiles[tileIndex];
         const auto cellOffset = static_cast<std::ptrdiff_t>(tileIndex * layout.cellsPerTile);
@@ -122,11 +151,14 @@ namespace {
         tile.completedCanonicalSubsteps = runningCanonicalSubstep;
         tile.localElapsedSeconds = runningElapsedSeconds;
         tile.lastSimulationClock = stepClock;
+        tile.hasExternalPhysicalInput = tile.hasExternalPhysicalInput || componentHasExternalInput;
         for (const auto& substepTileLedger : perTileSubstepLedgers[tileIndex]) {
             simulation::surfaceFlow::appendSurfaceFlowLedger(tile.cumulativeLedger, substepTileLedger);
         }
+        markCommittedTileStateDigest(tile);
     }
     recordCoupledSeamFluxHistory(store, layout, substepSeamRecords);
+    commitOutgoingDeferredOuterSeamFluxRecords(store, pendingDeferredOuterRecords);
     return aggregatedDomainLedger;
 }
 
@@ -162,6 +194,7 @@ std::vector<LocalSurfaceFlowPatch*> collectSynchronizedCoupledTileGroup(Persiste
     std::ranges::sort(group, [](const LocalSurfaceFlowPatch* first, const LocalSurfaceFlowPatch* second) noexcept {
         return first->tileKey < second->tileKey;
     });
+    expandCoupledWavefrontGroup(store, group);
     return group;
 }
 
@@ -171,13 +204,17 @@ std::expected<simulation::surfaceFlow::SurfaceFlowLedger, std::string> stepCoupl
     if (coupledTiles.empty() || !std::isfinite(deltaSeconds) || !(deltaSeconds > 0.0)) {
         return simulation::surfaceFlow::SurfaceFlowLedger{};
     }
+    // Copy startClock by value so stepping component 0 cannot mutate an aliased tile.lastSimulationClock for
+    // component 1.
+    const simulation::time::SimulationClock canonicalStartClock = startClock;
+    detectExternalPhysicalInputsInStore(store);
     if (coupledTiles.size() == 1U) {
-        return stepLocalSurfaceFlowPatch(*coupledTiles.front(), startClock, deltaSeconds, &store.sharedWorkspace,
-                                         workQueue, &store.sharedRollbackState, 0U, false);
+        return stepLocalSurfaceFlowPatch(*coupledTiles.front(), canonicalStartClock, deltaSeconds,
+                                         &store.sharedWorkspace, workQueue, &store.sharedRollbackState, 0U, false);
     }
     const auto components = partitionPermeableConnectedComponents(coupledTiles);
     if (components.size() == 1U) {
-        return stepConnectedCoupledDomainTiles(store, components.front(), startClock, deltaSeconds, workQueue);
+        return stepConnectedCoupledDomainTiles(store, components.front(), canonicalStartClock, deltaSeconds, workQueue);
     }
     std::vector<simulation::surfaceFlow::SurfaceFlowLedger> componentLedgers;
     componentLedgers.reserve(components.size());
@@ -185,9 +222,9 @@ std::expected<simulation::surfaceFlow::SurfaceFlowLedger, std::string> stepCoupl
     for (const auto& component : components) {
         auto stepped =
             component.size() == 1U
-                ? stepLocalSurfaceFlowPatch(*component.front(), startClock, deltaSeconds, &store.sharedWorkspace,
-                                            workQueue, &store.sharedRollbackState, 0U, false)
-                : stepConnectedCoupledDomainTiles(store, component, startClock, deltaSeconds, workQueue);
+                ? stepLocalSurfaceFlowPatch(*component.front(), canonicalStartClock, deltaSeconds,
+                                            &store.sharedWorkspace, workQueue, &store.sharedRollbackState, 0U, false)
+                : stepConnectedCoupledDomainTiles(store, component, canonicalStartClock, deltaSeconds, workQueue);
         if (!stepped) {
             return std::unexpected(std::move(stepped.error()));
         }

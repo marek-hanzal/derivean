@@ -5,6 +5,7 @@
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-flight-speed/fn/SurfaceFlightSpeed.hpp"
+#include "surface-flow-patch/fn/EvaluateLocalFlowAttachmentPolicy.hpp"
 #include "surface-player-collision/service/SurfacePlayerCollision.hpp"
 
 #include <algorithm>
@@ -175,8 +176,9 @@ PlanetControl::Result PlanetControl::stepSurfaceMotion(const SurfaceMotion& moti
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - collisionStart).count();
     const glm::dvec3 nextDirection = surfaceGroundDirection(surface_.explorer, radiusMeters);
     const double movedArcMeters =
-        radiusMeters * std::acos(std::clamp(glm::dot(previousDirection, nextDirection), -1.0, 1.0));
-    lastSurfaceHorizontalSpeedMetersPerSecond_ = deltaSeconds > 1.0e-6 ? (movedArcMeters / deltaSeconds) : 0.0;
+        engine::surfaceFlowPatch::computeSphericalChordArcMeters(previousDirection, nextDirection, radiusMeters);
+    lastSurfaceHorizontalSpeedMetersPerSecond_ = engine::surfaceFlowPatch::smoothHorizontalSpeedMetersPerSecond(
+        lastSurfaceHorizontalSpeedMetersPerSecond_, movedArcMeters, deltaSeconds, hasSurfaceHorizontalMotionTimestamp_);
     lastSurfaceHorizontalMotionTimestamp_ = std::chrono::steady_clock::now();
     hasSurfaceHorizontalMotionTimestamp_ = true;
     ++surfaceRevision_;

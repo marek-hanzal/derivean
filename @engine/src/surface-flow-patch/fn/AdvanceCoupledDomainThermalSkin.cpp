@@ -78,7 +78,8 @@ void advanceCoupledDomainRadiativeSkinAndLedgers(
     std::span<LocalSurfaceFlowPatch* const> coupledTiles, const CoupledSurfaceFlowDomainLayout& layout,
     const SurfaceFlowGraph& coupledGraph, SurfaceFlowState& coupledState,
     std::span<double> coupledSkinTemperaturesKelvin, PreStepThermalSkinSnapshot& preStepSnapshot,
-    std::span<const TileVolumeTotals> initialTileTotals, const SurfaceFlowWorkspace& workspace, double substepSeconds,
+    std::span<const TileVolumeTotals> initialTileTotals, std::span<const double> tileDeferredBoundaryVolumesCubicMeters,
+    const SurfaceFlowWorkspace& workspace, double substepSeconds, double runningElapsedSeconds,
     std::uint64_t canonicalSubstepIndex, bool useCoupledRadiativeSkin, std::uint32_t linearSolverIterations,
     core::WorkQueue* workQueue, std::vector<SurfaceFlowLedger>& tileLedgersOut,
     std::vector<SurfaceFlowSeamFluxRecord>* seamRecordsOut) {
@@ -87,12 +88,8 @@ void advanceCoupledDomainRadiativeSkinAndLedgers(
     if (useCoupledRadiativeSkin) {
         std::vector<double> tileAmbientSkinRatios(tileCount, 0.0);
         for (std::size_t tileIndex = 0U; tileIndex < tileCount; ++tileIndex) {
-            const std::size_t cellOffset = tileIndex * layout.cellsPerTile;
-            const std::span<const SurfaceFlowCellState> tileCells(coupledState.cells.data() + cellOffset,
-                                                                  layout.cellsPerTile);
-            const std::span<const double> tileSkinTemperatures(coupledSkinTemperaturesKelvin.data() + cellOffset,
-                                                               layout.cellsPerTile);
-            tileAmbientSkinRatios[tileIndex] = computeMeanWetTileSkinTemperatureRatio(tileCells, tileSkinTemperatures);
+            tileAmbientSkinRatios[tileIndex] = evaluateQuiescentAmbientSkinRatio(
+                *coupledTiles[tileIndex], runningElapsedSeconds, canonicalSubstepIndex);
         }
         advectSkinEnergyAnomaliesConservatively(coupledGraph, workspace, preStepSnapshot, coupledState.cells,
                                                 tileAmbientSkinRatios, layout.cellsPerTile);
@@ -201,8 +198,11 @@ void advanceCoupledDomainRadiativeSkinAndLedgers(
 
         const double initialTotal = initialTileTotals[tileIndex].totalVolumeCubicMeters;
         const double finalTotal = world::combined(finalTotalSum);
-        const double totalBoundaryVolume =
-            world::combined(outerBoundarySum) + world::combined(tileSeamBoundaryFluxes[tileIndex]);
+        const double deferredBoundaryVolume = tileIndex < tileDeferredBoundaryVolumesCubicMeters.size()
+                                                  ? tileDeferredBoundaryVolumesCubicMeters[tileIndex]
+                                                  : 0.0;
+        const double totalBoundaryVolume = world::combined(outerBoundarySum) +
+                                           world::combined(tileSeamBoundaryFluxes[tileIndex]) + deferredBoundaryVolume;
         const double volumeResidual = (finalTotal - initialTotal) - totalBoundaryVolume;
         const double volumeScale =
             std::max({std::abs(initialTotal), std::abs(finalTotal), std::abs(totalBoundaryVolume), 1.0});

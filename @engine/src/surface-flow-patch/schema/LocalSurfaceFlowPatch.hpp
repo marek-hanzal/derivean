@@ -2,6 +2,7 @@
 
 #include "surface-flow-patch/constant/SurfaceFlowPatchSettings.hpp"
 #include "surface-flow-patch/schema/LocalSurfaceFlowBaseOverlayCache.hpp"
+#include "surface-flow-patch/schema/QuiescentAmbientOceanReference.hpp"
 #include "surface-flow-patch/schema/WorldSurfaceFlowTileKey.hpp"
 #include "surface-flow/schema/SurfaceFlowConfiguration.hpp"
 #include "surface-flow/schema/SurfaceFlowGraph.hpp"
@@ -42,8 +43,12 @@ struct LocalSurfaceFlowPatch {
     bool enableAstronomicalForcing = true;
     bool hasActiveMobileFlow = false;
     bool usesCubeFaceLattice = false;
+    bool hasExternalPhysicalInput = false;
     // Bitmask of explicitly impermeable cardinal borders (bit 0 = West, 1 = East, 2 = North, 3 = South).
     std::uint8_t impermeableBorderMask = 0U;
+    std::uint64_t lastCommittedStateDigest = 0U;
+
+    QuiescentAmbientOceanReference quiescentAmbientReference{};
 
     std::vector<double> cellBaseElevationsMeters;
     std::vector<double> cellAvailableLiquidDepthsMeters;

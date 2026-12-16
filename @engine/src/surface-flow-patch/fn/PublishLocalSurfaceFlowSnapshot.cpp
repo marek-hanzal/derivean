@@ -151,6 +151,46 @@ void blendUnvisitedNeighborhoodApronCell(const LocalSurfaceFlowPatch& activePatc
                            (rimSkinTemperature - static_cast<double>(ambientBaseTemperature)) * activeRimTaper);
 }
 
+std::shared_ptr<const surfaceExplorer::LocalSurfaceFlowSnapshot> publishAmbientOnlySurfaceFlowSnapshot(
+    QuiescentAmbientOceanReference& reference, double sessionElapsedSeconds, std::uint64_t completedCanonicalSubsteps) {
+    if (!reference.valid || !std::isfinite(sessionElapsedSeconds) || !(sessionElapsedSeconds > 0.0)) {
+        return nullptr;
+    }
+    const AmbientQuiescentSkinState ambientSkin =
+        solveQuiescentAmbientSkinStateIncremental(reference, sessionElapsedSeconds, completedCanonicalSubsteps);
+    if (!(ambientSkin.referenceBulkTemperatureKelvin > 0.0) || !(ambientSkin.quiescentSkinTemperatureKelvin > 0.0) ||
+        !(ambientSkin.liquidusTemperatureKelvin > ambientSkin.solidusTemperatureKelvin)) {
+        return nullptr;
+    }
+
+    auto snapshot = std::make_shared<surfaceExplorer::LocalSurfaceFlowSnapshot>();
+    snapshot->centerDirectionUnit = {0.0, 0.0, 0.0};
+    snapshot->eastAxisUnit = {1.0, 0.0, 0.0};
+    snapshot->southAxisUnit = {0.0, 0.0, 1.0};
+    snapshot->planetRadiusMeters = 6.371e6;
+    snapshot->minimumNormalDot = 2.0;
+    snapshot->gridSideCells = 2U;
+    snapshot->cellSpacingMeters = 1.0;
+    snapshot->halfExtentMeters = 1.0;
+    snapshot->edgeBlendMarginMeters = 0.0;
+    snapshot->minimumElevationMeters = 1.0e9;
+    snapshot->maximumElevationMeters = -1.0e9;
+    snapshot->ambientSkinReferenceBulkKelvin = ambientSkin.referenceBulkTemperatureKelvin;
+    snapshot->ambientSkinTemperatureKelvin = ambientSkin.quiescentSkinTemperatureKelvin;
+    snapshot->ambientSkinSolidusKelvin = ambientSkin.solidusTemperatureKelvin;
+    snapshot->ambientSkinLiquidusKelvin = ambientSkin.liquidusTemperatureKelvin;
+    snapshot->patchRevision = 0U;
+    snapshot->hasActiveMobileFlow = true;
+    snapshot->ambientOnly = true;
+    snapshot->surfaceElevationMeters.assign(4U, 0.0);
+    snapshot->temperatureKelvin.assign(4U, static_cast<float>(ambientSkin.quiescentSkinTemperatureKelvin));
+    snapshot->liquidMassFraction.assign(4U, 0.0f);
+    snapshot->mobileDepthMeters.assign(4U, 0.0f);
+    snapshot->accretedBedThicknessMeters.assign(4U, 0.0f);
+    snapshot->matteAlbedoRgb.assign(4U, glm::vec3{0.0f, 0.0f, 0.0f});
+    return snapshot;
+}
+
 std::shared_ptr<const surfaceExplorer::LocalSurfaceFlowSnapshot> publishLocalSurfaceFlowSnapshot(
     LocalSurfaceFlowPatch& patch, std::uint64_t explicitPatchRevision) {
     if (!patch.hasActiveMobileFlow) {

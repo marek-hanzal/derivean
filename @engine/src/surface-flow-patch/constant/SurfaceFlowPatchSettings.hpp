@@ -39,16 +39,20 @@ inline constexpr double defaultRadiativeSurfaceSkinThicknessMeters = 0.005;
 // Effective conductive boundary-layer thickness [m] insulating a stagnant chilled silicate skin from isothermal
 // bulk magma underneath (Keszthelyi & Denlinger 1996; Turcotte & Schubert 2014, Chapter 4).
 inline constexpr double defaultRadiativeConductiveBoundaryLayerMeters = 0.036;
-// Brittle-viscoelastic silicate crust tensile rupture strain (Turcotte & Schubert 2014, Chapter 3; Hon et al. 1994)
-// converting positive horizontal velocity divergence into physical crust-tearing upwelling renewal rate [1/s].
-inline constexpr double defaultSkinTensileRuptureStrain = 2.5e-4;
+// Viscoelastic-brittle silicate crust tensile yield rate [1/s] below which calm long-wavelength tidal swells flex the
+// chilled skin plastically without tearing, and brittle tensile rupture strain converting excess positive horizontal
+// velocity divergence into localized incandescent crust-tearing renewal rate [1/s] (Hon et al. 1994; Turcotte &
+// Schubert 2014, Chapter 3).
+inline constexpr double defaultSkinTensileYieldRatePerSecond = 3.5e-4;
+inline constexpr double defaultSkinTensileRuptureStrain = 4.5e-4;
 // Viscoelastic shear strain-rate threshold [1/s] below which chilled crust plates deform coherently without tearing,
 // and characteristic shear rupture strain converting excess shear strain rate into upwelling renewal rate [1/s].
 inline constexpr double defaultSkinShearYieldStrainRatePerSecond = 5.0e-3;
 inline constexpr double defaultSkinShearRuptureStrain = 4.0e-3;
-// Vertical free-surface motion threshold [m/s] and flexure length scale [m] for wave-crest skin disruption.
-inline constexpr double defaultSkinWaveFlexureThresholdMetersPerSecond = 4.0e-3;
-inline constexpr double defaultSkinWaveFlexureLengthScaleMeters = 0.04;
+// Vertical free-surface motion threshold [m/s] and flexure length scale [m] for breaking-crest skin disruption.
+// Calibrated above calm tidal swells so quiet ocean stays chilled while steep wave crests and rifts glow brightly.
+inline constexpr double defaultSkinWaveFlexureThresholdMetersPerSecond = 1.2e-2;
+inline constexpr double defaultSkinWaveFlexureLengthScaleMeters = 0.06;
 // Upper bound on physical upwelling skin-renewal rate [1/s] for numerical conditioning of implicit coupling.
 inline constexpr double defaultMaximumSkinRenewalRatePerSecond = 12.0;
 // Canonical non-overlapping world-fixed coupled fluid domain width in tiles on each cube-face interior (3 x 3 = 9 tiles

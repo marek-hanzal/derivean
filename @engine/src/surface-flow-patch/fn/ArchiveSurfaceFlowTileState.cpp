@@ -2,6 +2,7 @@
 
 #include "surface-flow-patch/fn/BuildLocalSurfaceFlowPatch.hpp"
 #include "surface-flow-patch/fn/EvaluateLocalSurfaceTides.hpp"
+#include "surface-flow-patch/fn/InterDomainSeamFluxExchange.hpp"
 #include "surface-flow-patch/fn/WorldSurfaceFlowDomain.hpp"
 #include "surface-flow-patch/fn/WorldSurfaceFlowTileFrame.hpp"
 
@@ -95,6 +96,7 @@ bool restoreArchivedSurfaceFlowTile(LocalSurfaceFlowPatch& patch, const Archived
     patch.lastSimulationClock = archivedState.lastSimulationClock;
     patch.cumulativeLedger = archivedState.cumulativeLedger;
     applyPatchAstronomicalForcing(patch, patch.lastSimulationClock, workQueue);
+    markCommittedTileStateDigest(patch);
     return true;
 }
 

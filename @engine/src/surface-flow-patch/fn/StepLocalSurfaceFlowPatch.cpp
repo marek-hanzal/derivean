@@ -3,6 +3,7 @@
 #include "surface-flow-patch/fn/AdvanceSurfaceFlowMomentumOperators.hpp"
 #include "surface-flow-patch/fn/AdvanceSurfaceFlowThermalSkin.hpp"
 #include "surface-flow-patch/fn/EvaluateLocalSurfaceTides.hpp"
+#include "surface-flow-patch/fn/InterDomainSeamFluxExchange.hpp"
 #include "surface-flow-patch/fn/PublishLocalSurfaceFlowSnapshot.hpp"
 #include "surface-flow/fn/AccumulateSurfaceFlowLedger.hpp"
 #include "surface-flow/fn/EvolveSurfaceFlow.hpp"
@@ -137,6 +138,7 @@ std::expected<simulation::surfaceFlow::SurfaceFlowLedger, std::string> stepLocal
     for (const auto& substepLedger : substepLedgers) {
         simulation::surfaceFlow::appendSurfaceFlowLedger(patch.cumulativeLedger, substepLedger);
     }
+    markCommittedTileStateDigest(patch);
     if (publishSnapshot) {
         static_cast<void>(publishLocalSurfaceFlowSnapshot(patch, explicitPatchRevision));
     }

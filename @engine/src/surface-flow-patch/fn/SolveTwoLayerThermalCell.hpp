@@ -1,6 +1,7 @@
 #pragma once
 
 #include "surface-flow-patch/schema/LocalSurfaceFlowPatch.hpp"
+#include "surface-flow-patch/schema/QuiescentAmbientOceanReference.hpp"
 #include "surface-flow/schema/SurfaceFlowState.hpp"
 
 #include <cstdint>
@@ -44,8 +45,26 @@ struct AmbientQuiescentSkinState {
     double exchangeConductanceWattsPerSquareMeterKelvin, double spaceTemperatureKelvin,
     double initialBulkTemperatureKelvin, double initialSkinTemperatureKelvin) noexcept;
 
+// Extracts the immutable t = 0 molten ocean column reference from an initialized active tile.
+[[nodiscard]] QuiescentAmbientOceanReference buildQuiescentAmbientOceanReference(
+    const LocalSurfaceFlowPatch& patch) noexcept;
+
+// Evaluates the deterministic 0D quiescent two-layer radiative-conductive cooling ODE at elapsedSeconds
+// strictly monotonically with zero feedback from local wave tearing. Updates the incremental cache on reference.
+[[nodiscard]] AmbientQuiescentSkinState solveQuiescentAmbientSkinStateIncremental(
+    QuiescentAmbientOceanReference& reference, double elapsedSeconds, std::uint64_t canonicalSubsteps = 0U) noexcept;
+
+// Stateless overload solving the exact same deterministic 0D quiescent cooling ODE without mutating reference.
+[[nodiscard]] AmbientQuiescentSkinState solveQuiescentAmbientSkinStateAtElapsedSeconds(
+    const QuiescentAmbientOceanReference& reference, double elapsedSeconds,
+    std::uint64_t canonicalSubsteps = 0U) noexcept;
+
 // Solves the 0D quiescent baseline radiative skin temperature for distant molten regions at the patch session clock
 // using the exact same coupled two-layer conductive-radiative law with zero kinematic tearing.
 [[nodiscard]] AmbientQuiescentSkinState solveQuiescentAmbientSkinState(const LocalSurfaceFlowPatch& patch) noexcept;
+
+// Returns the deterministic 0D quiescent skin-to-bulk temperature ratio in [0, 1] for incoming open-ocean inflow.
+[[nodiscard]] double evaluateQuiescentAmbientSkinRatio(LocalSurfaceFlowPatch& patch, double elapsedSeconds,
+                                                       std::uint64_t canonicalSubsteps = 0U) noexcept;
 
 } // namespace derivean::engine::surfaceFlowPatch

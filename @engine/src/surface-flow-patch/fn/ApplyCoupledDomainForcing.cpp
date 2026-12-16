@@ -43,7 +43,9 @@ void applyCoupledDomainAstronomicalForcing(std::span<LocalSurfaceFlowPatch* cons
                                            const CoupledSurfaceFlowDomainLayout& layout,
                                            const simulation::surfaceFlow::SurfaceFlowGraph& coupledGraph,
                                            simulation::surfaceFlow::SurfaceFlowState& coupledState,
-                                           const LocalAstronomicalTidalForcing& forcing, core::WorkQueue* workQueue) {
+                                           const LocalAstronomicalTidalForcing& forcing,
+                                           std::span<const std::uint8_t> tileConsumedDeferredBorderMasks,
+                                           core::WorkQueue* workQueue) {
     if (coupledTiles.empty()) {
         return;
     }
@@ -86,14 +88,23 @@ void applyCoupledDomainAstronomicalForcing(std::span<LocalSurfaceFlowPatch* cons
                 cell.tidalPotentialJoulesPerKilogram = astronomicalPotential + baroclinicPotential;
                 cell.solarIrradianceWattsPerSquareMeter = solarIrradiance;
 
-                const std::uint8_t openSides = layout.cellOpenSidesMasks[globalIndex];
+                const std::uint8_t baseOpenSides = layout.cellOpenSidesMasks[globalIndex];
+                const std::uint8_t consumedMask = tileIndex < tileConsumedDeferredBorderMasks.size()
+                                                      ? tileConsumedDeferredBorderMasks[tileIndex]
+                                                      : 0U;
+                const std::uint8_t openSides =
+                    static_cast<std::uint8_t>(baseOpenSides & ~static_cast<unsigned int>(consumedMask));
                 if (openSides == 0U) {
                     cell.boundaryRelaxationRatePerSecond = 0.0;
                     cell.boundaryPrescribedHeadMeters = tile.cellBaseElevationsMeters[localIndex];
                     continue;
                 }
+                const double openFaceLengthMeters =
+                    openSides == baseOpenSides
+                        ? layout.cellOpenFaceLengthsMeters[globalIndex]
+                        : computeTileRimOpenFaceLengthMeters(*tile.sharedGraph, row, column, side, openSides);
                 applyCellOpenBoundaryCharacteristicWithDischarges(
-                    tile, liveInternalDischarges, forcing, row, column, layout.cellOpenFaceLengthsMeters[globalIndex],
+                    tile, liveInternalDischarges, forcing, row, column, openFaceLengthMeters,
                     coupledGraph.cellAreasSquareMeters[globalIndex], cell, openSides);
             }
         }

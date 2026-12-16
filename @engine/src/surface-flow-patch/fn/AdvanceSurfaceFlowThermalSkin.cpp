@@ -144,7 +144,7 @@ void advancePatchRadiativeSurfaceSkin(LocalSurfaceFlowPatch& patch, PreStepTherm
     }
 
     const double ambientSkinRatio =
-        computeMeanWetTileSkinTemperatureRatio(patch.state.cells, patch.cellSkinTemperaturesKelvin);
+        evaluateQuiescentAmbientSkinRatio(patch, patch.localElapsedSeconds, patch.completedCanonicalSubsteps);
     advectSkinEnergyAnomaliesConservatively(graph, workspace, preStepSnapshot, patch.state.cells,
                                             std::span<const double>(&ambientSkinRatio, 1U), cellCount);
 

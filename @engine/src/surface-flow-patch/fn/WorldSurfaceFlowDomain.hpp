@@ -74,6 +74,11 @@ struct CrossFaceNeighborMapping {
                                                                       TileBorderSide borderSide,
                                                                       std::int64_t maximumIndex) noexcept;
 
+// Resolves the exact cardinal neighboring tile across borderSide of tileKey (same-face or cross-cube-face).
+[[nodiscard]] WorldSurfaceFlowTileKey resolveCardinalNeighborTileKey(
+    const WorldSurfaceFlowTileKey& tileKey, TileBorderSide borderSide, double planetRadiusMeters,
+    double tileStrideMeters = defaultLocalFlowWorldTileStrideMeters) noexcept;
+
 // Resolves the exact shared border seam geometry and orientation between two ordered neighboring tiles
 // (firstKey < secondKey), supporting both same-face cardinal seams and rotated cross-cube-face seams.
 [[nodiscard]] std::optional<WorldSurfaceFlowSeamDescriptor> resolveSharedTileSeamDescriptor(

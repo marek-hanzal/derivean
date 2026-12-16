@@ -39,6 +39,10 @@ class SurfaceFlowTileCatchUpWorker final {
                         std::optional<ArchivedSurfaceFlowDomainBundle> archivedDomain,
                         double targetSessionElapsedSeconds);
 
+    // Non-blocking lock-free update of the live session clock so an in-flight worker seamlessly chases
+    // elapsed frames before returning instead of starving when the player walks straight at live speed.
+    void updateLatestSessionElapsedSeconds(double sessionElapsedSeconds) noexcept;
+
     // Non-blocking lock-free fast path: moves out the latest completed domain if ready.
     [[nodiscard]] std::optional<CompletedSurfaceFlowDomainCatchUp> takeCompletedCatchUp();
 
@@ -70,6 +74,7 @@ class SurfaceFlowTileCatchUpWorker final {
     std::optional<CompletedSurfaceFlowDomainCatchUp> completedResult_;
     std::stop_source activeJobStopSource_{};
     std::atomic<std::uint64_t> activeGeneration_{0U};
+    std::atomic<double> latestRequestedSessionSeconds_{0.0};
     std::atomic<bool> pendingWork_{false};
     std::atomic<bool> hasCompletedResult_{false};
     std::jthread workerThread_;

@@ -150,44 +150,49 @@ void initializeCoupledSeamDischarges(const LocalSurfaceFlowPatch& firstTile, con
     }
 }
 
+bool tilesSharePermeableWetSeam(const LocalSurfaceFlowPatch& firstTile,
+                                const LocalSurfaceFlowPatch& secondTile) noexcept {
+    if (!firstTile.hasActiveMobileFlow || !secondTile.hasActiveMobileFlow ||
+        firstTile.gridSideCells != secondTile.gridSideCells || firstTile.gridSideCells < 2U) {
+        return false;
+    }
+    const LocalSurfaceFlowPatch& orderedFirst = (firstTile.tileKey < secondTile.tileKey) ? firstTile : secondTile;
+    const LocalSurfaceFlowPatch& orderedSecond = (firstTile.tileKey < secondTile.tileKey) ? secondTile : firstTile;
+    const double tileStrideMeters = static_cast<double>(orderedFirst.gridSideCells) * orderedFirst.cellSpacingMeters;
+    const auto descriptor = resolveSharedTileSeamDescriptor(orderedFirst.tileKey, orderedSecond.tileKey,
+                                                            orderedFirst.planetRadiusMeters, tileStrideMeters);
+    if (!descriptor) {
+        return false;
+    }
+    if ((orderedFirst.impermeableBorderMask & tileBorderMaskBit(descriptor->firstTileBorderSide)) != 0U ||
+        (orderedSecond.impermeableBorderMask & tileBorderMaskBit(descriptor->secondTileBorderSide)) != 0U) {
+        return false;
+    }
+    const std::uint32_t side = orderedFirst.gridSideCells;
+    for (std::uint32_t slot = 0U; slot < side; ++slot) {
+        const std::uint32_t secondSlot = descriptor->reverseSecondTileSlotOrder ? (side - 1U - slot) : slot;
+        std::uint32_t firstRow = 0U;
+        std::uint32_t firstColumn = 0U;
+        std::uint32_t secondRow = 0U;
+        std::uint32_t secondColumn = 0U;
+        borderCellRowColumn(descriptor->firstTileBorderSide, slot, side, firstRow, firstColumn);
+        borderCellRowColumn(descriptor->secondTileBorderSide, secondSlot, side, secondRow, secondColumn);
+        const auto& firstCell = orderedFirst.state.cells[static_cast<std::size_t>(firstRow) * side + firstColumn];
+        const auto& secondCell = orderedSecond.state.cells[static_cast<std::size_t>(secondRow) * side + secondColumn];
+        const bool firstWet = firstCell.mobileDepthMeters > orderedFirst.solverConfiguration.wettingThresholdMeters;
+        const bool secondWet = secondCell.mobileDepthMeters > orderedSecond.solverConfiguration.wettingThresholdMeters;
+        if ((firstWet && secondWet) ||
+            (firstWet && firstCell.bedElevationMeters + firstCell.mobileDepthMeters > secondCell.bedElevationMeters) ||
+            (secondWet &&
+             secondCell.bedElevationMeters + secondCell.mobileDepthMeters > firstCell.bedElevationMeters)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 std::vector<std::vector<LocalSurfaceFlowPatch*>> partitionPermeableConnectedComponents(
     std::span<LocalSurfaceFlowPatch* const> coupledTiles) {
-    const auto sharesPermeableWetSeam = [](const LocalSurfaceFlowPatch& firstTile,
-                                           const LocalSurfaceFlowPatch& secondTile) noexcept {
-        const double tileStrideMeters = static_cast<double>(firstTile.gridSideCells) * firstTile.cellSpacingMeters;
-        const auto descriptor = resolveSharedTileSeamDescriptor(firstTile.tileKey, secondTile.tileKey,
-                                                                firstTile.planetRadiusMeters, tileStrideMeters);
-        if (!descriptor) {
-            return false;
-        }
-        if ((firstTile.impermeableBorderMask & tileBorderMaskBit(descriptor->firstTileBorderSide)) != 0U ||
-            (secondTile.impermeableBorderMask & tileBorderMaskBit(descriptor->secondTileBorderSide)) != 0U) {
-            return false;
-        }
-        const std::uint32_t side = firstTile.gridSideCells;
-        for (std::uint32_t slot = 0U; slot < side; ++slot) {
-            const std::uint32_t secondSlot = descriptor->reverseSecondTileSlotOrder ? (side - 1U - slot) : slot;
-            std::uint32_t firstRow = 0U;
-            std::uint32_t firstColumn = 0U;
-            std::uint32_t secondRow = 0U;
-            std::uint32_t secondColumn = 0U;
-            borderCellRowColumn(descriptor->firstTileBorderSide, slot, side, firstRow, firstColumn);
-            borderCellRowColumn(descriptor->secondTileBorderSide, secondSlot, side, secondRow, secondColumn);
-            const auto& firstCell = firstTile.state.cells[static_cast<std::size_t>(firstRow) * side + firstColumn];
-            const auto& secondCell = secondTile.state.cells[static_cast<std::size_t>(secondRow) * side + secondColumn];
-            const bool firstWet = firstCell.mobileDepthMeters > firstTile.solverConfiguration.wettingThresholdMeters;
-            const bool secondWet = secondCell.mobileDepthMeters > secondTile.solverConfiguration.wettingThresholdMeters;
-            if ((firstWet && secondWet) ||
-                (firstWet &&
-                 firstCell.bedElevationMeters + firstCell.mobileDepthMeters > secondCell.bedElevationMeters) ||
-                (secondWet &&
-                 secondCell.bedElevationMeters + secondCell.mobileDepthMeters > firstCell.bedElevationMeters)) {
-                return true;
-            }
-        }
-        return false;
-    };
-
     const std::size_t tileCount = coupledTiles.size();
     std::vector<std::uint8_t> visited(tileCount, 0U);
     std::vector<std::vector<LocalSurfaceFlowPatch*>> components;
@@ -206,9 +211,7 @@ std::vector<std::vector<LocalSurfaceFlowPatch*>> partitionPermeableConnectedComp
                 if (visited[candidateIndex] != 0U) {
                     continue;
                 }
-                const std::size_t lowIndex = std::min(currentIndex, candidateIndex);
-                const std::size_t highIndex = std::max(currentIndex, candidateIndex);
-                if (sharesPermeableWetSeam(*coupledTiles[lowIndex], *coupledTiles[highIndex])) {
+                if (tilesSharePermeableWetSeam(*coupledTiles[currentIndex], *coupledTiles[candidateIndex])) {
                     visited[candidateIndex] = 1U;
                     queue.push_back(candidateIndex);
                 }

@@ -5,9 +5,11 @@
 #include "surface-flow-patch/fn/BuildNeighborhoodBaseOverlay.hpp"
 #include "surface-flow-patch/fn/BuildWorldSurfaceFlowTileGraph.hpp"
 #include "surface-flow-patch/fn/EvaluateLocalSurfaceTides.hpp"
+#include "surface-flow-patch/fn/InterDomainSeamFluxExchange.hpp"
 #include "surface-flow-patch/fn/InterpolateAuthoritativeFlowColumn.hpp"
 #include "surface-flow-patch/fn/PublishLocalSurfaceFlowSnapshot.hpp"
 #include "surface-flow-patch/fn/ReadAuthoritativeFlowColumn.hpp"
+#include "surface-flow-patch/fn/SolveTwoLayerThermalCell.hpp"
 #include "surface-flow-patch/fn/WorldSurfaceFlowTileFrame.hpp"
 #include "surface-flow/constant/SurfaceFlowConstants.hpp"
 #include "surface-flow/fn/SurfaceFlowGraph.hpp"
@@ -30,6 +32,9 @@ using namespace simulation::surfaceFlow;
 void resetPatchToInactive(LocalSurfaceFlowPatch& patch) noexcept {
     patch.hasActiveMobileFlow = false;
     patch.usesCubeFaceLattice = false;
+    patch.hasExternalPhysicalInput = false;
+    patch.lastCommittedStateDigest = 0U;
+    patch.quiescentAmbientReference = {};
     patch.maximumLiquidFractionInPatch = 0.0;
     patch.meanAvailableLiquidDepthMeters = 0.0;
     patch.surfaceGravityMetersPerSecondSquared = 0.0;
@@ -43,8 +48,7 @@ void resetPatchToInactive(LocalSurfaceFlowPatch& patch) noexcept {
     patch.cellInitialGlobalTangentVelocitiesMetersPerSecond.clear();
     patch.cellIronFractions.clear();
     patch.cellOpenBoundaryMask.clear();
-    patch.state.cells.clear();
-    patch.state.edgeUnitDischargesSquareMetersPerSecond.clear();
+    patch.state = {};
     patch.cumulativeLedger = {};
     patch.neighborhoodBaseOverlay = {};
     patch.snapshot.reset();
@@ -233,6 +237,8 @@ void initializeLocalSurfaceFlowPatch(LocalSurfaceFlowPatch& patch, const planetR
     applyPatchAstronomicalForcing(patch, initialClock);
 
     patch.hasActiveMobileFlow = true;
+    patch.quiescentAmbientReference = buildQuiescentAmbientOceanReference(patch);
+    markCommittedTileStateDigest(patch);
     if (isCanonicalWorldTile) {
         static_cast<void>(populateNeighborhoodBaseOverlay(patch, planetSnapshot, columnCache));
     }

@@ -30,6 +30,10 @@ void appendCoupledSeamEdges(const LocalSurfaceFlowPatch& firstTile, const LocalS
                             const WorldSurfaceFlowSeamDescriptor& descriptor,
                             simulation::surfaceFlow::SurfaceFlowGraph& graph);
 
+// Returns true iff firstTile and secondTile share a permeable wet border seam (neither impermeable nor dry dike).
+[[nodiscard]] bool tilesSharePermeableWetSeam(const LocalSurfaceFlowPatch& firstTile,
+                                              const LocalSurfaceFlowPatch& secondTile) noexcept;
+
 // Partitions coupledTiles into sorted permeable wet-seam connected components so tiles separated by
 // impermeable borders or dry solid rock walls evolve independently with exact 0.000000 m cross-barrier isolation.
 [[nodiscard]] std::vector<std::vector<LocalSurfaceFlowPatch*>> partitionPermeableConnectedComponents(

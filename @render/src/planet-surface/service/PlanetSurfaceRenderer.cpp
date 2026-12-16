@@ -64,10 +64,10 @@ void PlanetSurfaceRenderer::prepareSurfaceGeometry(const SurfaceExplorer& explor
     lastRemeshedDynamicChunkCount_ = 0U;
 
     const LocalSurfaceFlowSnapshot* activeFlow =
-        (relief != nullptr && relief->localFlow && hasValidLocalSurfaceFlowSnapshot(*relief->localFlow))
+        (relief && relief->localFlow && hasValidLocalSurfaceFlowSnapshot(*relief->localFlow) &&
+         !relief->localFlow->ambientOnly)
             ? relief->localFlow.get()
             : nullptr;
-
     if (activeFlow == nullptr) {
         staticChunks_.assign(visibleChunks_.begin(), visibleChunks_.end());
         dynamicBuffer_.drawCounts = {};

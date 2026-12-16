@@ -6,6 +6,7 @@
 #include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <thread>
 #include <utility>
 
@@ -34,6 +35,12 @@ SurfaceFlowTileCatchUpWorker::~SurfaceFlowTileCatchUpWorker() {
     wakeCondition_.notify_all();
 }
 
+void SurfaceFlowTileCatchUpWorker::updateLatestSessionElapsedSeconds(double sessionElapsedSeconds) noexcept {
+    if (std::isfinite(sessionElapsedSeconds) && sessionElapsedSeconds >= 0.0) {
+        latestRequestedSessionSeconds_.store(sessionElapsedSeconds, std::memory_order_release);
+    }
+}
+
 void SurfaceFlowTileCatchUpWorker::requestCatchUp(std::shared_ptr<const planetRun::Snapshot> snapshot,
                                                   const WorldSurfaceFlowTileKey& tileKey,
                                                   std::optional<ArchivedSurfaceFlowDomainBundle> archivedDomain,
@@ -41,6 +48,10 @@ void SurfaceFlowTileCatchUpWorker::requestCatchUp(std::shared_ptr<const planetRu
     if (!snapshot) {
         return;
     }
+    const double safeTargetSeconds = (std::isfinite(targetSessionElapsedSeconds) && targetSessionElapsedSeconds >= 0.0)
+                                         ? targetSessionElapsedSeconds
+                                         : 0.0;
+    latestRequestedSessionSeconds_.store(safeTargetSeconds, std::memory_order_release);
     const double radiusMeters = snapshot->reference.meanSurfaceRadiusMeters;
     const WorldSurfaceFlowTileKey domainIdentityKey = canonicalDomainIdentityKey(tileKey, radiusMeters);
     {
@@ -51,6 +62,8 @@ void SurfaceFlowTileCatchUpWorker::requestCatchUp(std::shared_ptr<const planetRu
         // Avoid cancelling and restarting work that is already queued or running for the exact same canonical domain.
         if (pendingRequest_ && pendingRequest_->domainIdentityKey == domainIdentityKey) {
             pendingRequest_->tileKey = tileKey;
+            pendingRequest_->targetSessionElapsedSeconds =
+                std::max(pendingRequest_->targetSessionElapsedSeconds, safeTargetSeconds);
             return;
         }
         if (!pendingRequest_ && activeDomainIdentityKey_ && *activeDomainIdentityKey_ == domainIdentityKey &&
@@ -75,7 +88,7 @@ void SurfaceFlowTileCatchUpWorker::requestCatchUp(std::shared_ptr<const planetRu
             .tileKey = tileKey,
             .domainIdentityKey = domainIdentityKey,
             .archivedDomain = std::move(archivedDomain),
-            .targetSessionElapsedSeconds = targetSessionElapsedSeconds,
+            .targetSessionElapsedSeconds = safeTargetSeconds,
         };
         pendingWork_.store(true, std::memory_order_release);
     }
@@ -139,7 +152,7 @@ void SurfaceFlowTileCatchUpWorker::runWorkerLoop(std::stop_token threadStopToken
         // Catch up the complete canonical coupled domain privately (multi-threaded bitwise == single-threaded).
         auto prepared = buildAndCatchUpSurfaceFlowDomainPrivately(
             *request.snapshot, request.tileKey, std::move(request.archivedDomain), request.targetSessionElapsedSeconds,
-            jobStopToken, &privateWorkQueue);
+            jobStopToken, &privateWorkQueue, &latestRequestedSessionSeconds_);
 
         const std::lock_guard lock{mutex_};
         const WorldSurfaceFlowTileKey finalTileKey = activeDesiredTileKey_.value_or(request.tileKey);

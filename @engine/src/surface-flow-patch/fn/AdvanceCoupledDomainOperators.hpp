@@ -34,6 +34,7 @@ void applyCoupledDomainAstronomicalForcing(std::span<LocalSurfaceFlowPatch* cons
                                            const simulation::surfaceFlow::SurfaceFlowGraph& coupledGraph,
                                            simulation::surfaceFlow::SurfaceFlowState& coupledState,
                                            const LocalAstronomicalTidalForcing& forcing,
+                                           std::span<const std::uint8_t> tileConsumedDeferredBorderMasks = {},
                                            core::WorkQueue* workQueue = nullptr);
 
 } // namespace derivean::engine::surfaceFlowPatch

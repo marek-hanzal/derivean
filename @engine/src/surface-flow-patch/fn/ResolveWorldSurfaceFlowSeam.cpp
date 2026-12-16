@@ -102,6 +102,39 @@ CrossFaceNeighborMapping resolveCrossFaceBorderNeighbor(const WorldSurfaceFlowTi
     };
 }
 
+WorldSurfaceFlowTileKey resolveCardinalNeighborTileKey(const WorldSurfaceFlowTileKey& tileKey,
+                                                       TileBorderSide borderSide, double planetRadiusMeters,
+                                                       double tileStrideMeters) noexcept {
+    const std::int64_t maximumIndex = maximumCubeFaceTileIndex(planetRadiusMeters, tileStrideMeters);
+    switch (borderSide) {
+    case TileBorderSide::West:
+        if (tileKey.tileHorizontalIndex <= -maximumIndex) {
+            return resolveCrossFaceBorderNeighbor(tileKey, borderSide, maximumIndex).neighborKey;
+        }
+        return WorldSurfaceFlowTileKey{tileKey.sourceRunIdentity, tileKey.sourceMatterRevision, tileKey.cubeFaceIndex,
+                                       tileKey.tileHorizontalIndex - 1, tileKey.tileVerticalIndex};
+    case TileBorderSide::East:
+        if (tileKey.tileHorizontalIndex >= maximumIndex) {
+            return resolveCrossFaceBorderNeighbor(tileKey, borderSide, maximumIndex).neighborKey;
+        }
+        return WorldSurfaceFlowTileKey{tileKey.sourceRunIdentity, tileKey.sourceMatterRevision, tileKey.cubeFaceIndex,
+                                       tileKey.tileHorizontalIndex + 1, tileKey.tileVerticalIndex};
+    case TileBorderSide::North:
+        if (tileKey.tileVerticalIndex <= -maximumIndex) {
+            return resolveCrossFaceBorderNeighbor(tileKey, borderSide, maximumIndex).neighborKey;
+        }
+        return WorldSurfaceFlowTileKey{tileKey.sourceRunIdentity, tileKey.sourceMatterRevision, tileKey.cubeFaceIndex,
+                                       tileKey.tileHorizontalIndex, tileKey.tileVerticalIndex - 1};
+    case TileBorderSide::South:
+        if (tileKey.tileVerticalIndex >= maximumIndex) {
+            return resolveCrossFaceBorderNeighbor(tileKey, borderSide, maximumIndex).neighborKey;
+        }
+        return WorldSurfaceFlowTileKey{tileKey.sourceRunIdentity, tileKey.sourceMatterRevision, tileKey.cubeFaceIndex,
+                                       tileKey.tileHorizontalIndex, tileKey.tileVerticalIndex + 1};
+    }
+    return tileKey;
+}
+
 std::optional<WorldSurfaceFlowSeamDescriptor> resolveSharedTileSeamDescriptor(const WorldSurfaceFlowTileKey& firstKey,
                                                                               const WorldSurfaceFlowTileKey& secondKey,
                                                                               double planetRadiusMeters,

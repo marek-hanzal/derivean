@@ -63,12 +63,14 @@ void clearPersistentSurfaceFlowStore(PersistentSurfaceFlowStore& store) noexcept
     store.sessionElapsedSeconds = 0.0;
     store.completedCanonicalSubsteps = 0U;
     store.activeTileKey.reset();
+    store.lastAmbientOceanReference = {};
     store.cachedCoupledDomainLayout = {};
     store.cachedCoupledDomainGraph = {};
     store.tiles.clear();
     store.archivedTiles.clear();
     store.seamEdgeDischargesSquareMetersPerSecond.clear();
     store.seamFluxHistories.clear();
+    store.deferredOuterSeamKeys.clear();
 }
 
 bool synchronizePersistentSurfaceFlowStoreSession(PersistentSurfaceFlowStore& store, std::uint64_t sourceRunIdentity,
@@ -151,8 +153,6 @@ std::expected<LocalSurfaceFlowPatch*, std::string> selectOrAcquirePersistentSurf
         }
         return *selectedPatch;
     }
-
-    // Acquire and synchronize ALL tiles of selectedKey's canonical world-fixed coupled domain as ONE atomic unit.
     const auto domainKeys = resolveCanonicalDomainTileKeys(selectedKey, radiusMeters);
     std::vector<LocalSurfaceFlowPatch*> activeDomainTiles;
     activeDomainTiles.reserve(domainKeys.size());
@@ -172,15 +172,15 @@ std::expected<LocalSurfaceFlowPatch*, std::string> selectOrAcquirePersistentSurf
                 simulation::time::advanceSimulationClock(baseClock, effectiveSessionSeconds);
         }
     }
-
     if (auto caughtUp = catchUpCoupledDomainToSessionTime(store, activeDomainTiles, targetSubsteps, workQueue);
         !caughtUp) {
         return std::unexpected(std::move(caughtUp.error()));
     }
-
     auto& activePatch = store.tiles.at(selectedKey).patch;
+    if (activePatch.quiescentAmbientReference.valid) {
+        store.lastAmbientOceanReference = activePatch.quiescentAmbientReference;
+    }
     static_cast<void>(publishPersistentSurfaceFlowNeighborhoodSnapshot(store, activePatch, ++store.nextPatchRevision));
-
     if (newlyInserted) {
         evictAndArchiveOldestTilesAboveLimit(store, true, std::max<std::size_t>(1U, store.maximumCachedActiveTiles),
                                              selectedKey, radiusMeters);
@@ -212,7 +212,6 @@ std::expected<simulation::surfaceFlow::SurfaceFlowLedger, std::string> stepActiv
         return simulation::surfaceFlow::SurfaceFlowLedger{.availableLiquidDepthMeters =
                                                               activePatch->meanAvailableLiquidDepthMeters};
     }
-
     // Drive active live stepping along the exact same canonical 0.05 s integer tick axis as catch-up.
     const std::uint64_t ticksToRun = targetSubsteps - activePatch->completedCanonicalSubsteps;
     const double canonicalDeltaSeconds = static_cast<double>(ticksToRun) * defaultLocalFlowMaximumSubstepSeconds;

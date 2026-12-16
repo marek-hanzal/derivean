@@ -123,6 +123,7 @@ double evaluateTileCellKinematicSkinRenewalRatePerSecond(std::span<const Surface
 
     const double positiveDivergence =
         std::max(0.0, derivativeEastWithRespectToEast + derivativeSouthWithRespectToSouth);
+    const double excessTensileDivergence = std::max(0.0, positiveDivergence - defaultSkinTensileYieldRatePerSecond);
     const double symmetricShear = 0.5 * (derivativeEastWithRespectToSouth + derivativeSouthWithRespectToEast);
     const double strainRateNorm = std::sqrt(derivativeEastWithRespectToEast * derivativeEastWithRespectToEast +
                                             derivativeSouthWithRespectToSouth * derivativeSouthWithRespectToSouth +
@@ -135,7 +136,7 @@ double evaluateTileCellKinematicSkinRenewalRatePerSecond(std::span<const Surface
     const double excessWaveFlexureSpeed =
         std::max(0.0, verticalSurfaceSpeedMetersPerSecond - defaultSkinWaveFlexureThresholdMetersPerSecond);
 
-    const double renewalRatePerSecond = (positiveDivergence / defaultSkinTensileRuptureStrain) +
+    const double renewalRatePerSecond = (excessTensileDivergence / defaultSkinTensileRuptureStrain) +
                                         (excessShearStrainRate / defaultSkinShearRuptureStrain) +
                                         (excessWaveFlexureSpeed / defaultSkinWaveFlexureLengthScaleMeters);
     return std::clamp(renewalRatePerSecond, 0.0, defaultMaximumSkinRenewalRatePerSecond);

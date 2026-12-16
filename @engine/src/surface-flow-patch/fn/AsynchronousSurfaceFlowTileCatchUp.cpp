@@ -20,13 +20,16 @@ namespace {
 // Four canonical 0.05 s substeps per cancellation check, keeping catch-up rapidly cancellable while remaining
 // strictly bitwise identical to synchronous multi-batch catch-up and live stepping.
 constexpr std::uint64_t cancellableCatchUpBatchSubsteps = 4U;
+// Maximum live session-clock chase beyond the initial request target so slow machines never loop indefinitely.
+constexpr double maximumWorkerLiveChaseSeconds = 15.0;
 
 } // namespace
 
 std::expected<PreparedSurfaceFlowDomain, std::string> buildAndCatchUpSurfaceFlowDomainPrivately(
     const planetRun::Snapshot& planetSnapshot, const WorldSurfaceFlowTileKey& tileKey,
     std::optional<ArchivedSurfaceFlowDomainBundle> archivedDomain, double targetSessionElapsedSeconds,
-    std::stop_token cancellation, core::WorkQueue* workQueue) {
+    std::stop_token cancellation, core::WorkQueue* workQueue,
+    const std::atomic<double>* latestTargetSessionElapsedSeconds) {
     if (cancellation.stop_requested()) {
         return std::unexpected("Surface-flow domain catch-up cancelled");
     }
@@ -89,12 +92,29 @@ std::expected<PreparedSurfaceFlowDomain, std::string> buildAndCatchUpSurfaceFlow
         }
     }
 
-    while (!activeDomainTiles.empty() && activeDomainTiles.front()->completedCanonicalSubsteps < targetSubsteps) {
+    const std::uint64_t maximumChaseSubsteps =
+        targetSubsteps + computeCanonicalSurfaceFlowSubstepCount(maximumWorkerLiveChaseSeconds);
+    const auto resolveDynamicTargetSubsteps = [&]() noexcept {
+        double latestSeconds = safeTargetSeconds;
+        if (latestTargetSessionElapsedSeconds != nullptr) {
+            const double liveSeconds = latestTargetSessionElapsedSeconds->load(std::memory_order_acquire);
+            if (std::isfinite(liveSeconds) && liveSeconds > latestSeconds) {
+                latestSeconds = liveSeconds;
+            }
+        }
+        return std::min(computeCanonicalSurfaceFlowSubstepCount(latestSeconds), maximumChaseSubsteps);
+    };
+
+    while (!activeDomainTiles.empty()) {
+        const std::uint64_t dynamicTargetSubsteps = resolveDynamicTargetSubsteps();
+        const std::uint64_t currentSubsteps = activeDomainTiles.front()->completedCanonicalSubsteps;
+        if (currentSubsteps >= dynamicTargetSubsteps) {
+            break;
+        }
         if (cancellation.stop_requested()) {
             return std::unexpected("Surface-flow domain catch-up cancelled");
         }
-        const std::uint64_t currentSubsteps = activeDomainTiles.front()->completedCanonicalSubsteps;
-        const std::uint64_t remainingSubsteps = targetSubsteps - currentSubsteps;
+        const std::uint64_t remainingSubsteps = dynamicTargetSubsteps - currentSubsteps;
         const std::uint64_t batchSubsteps = std::min(remainingSubsteps, cancellableCatchUpBatchSubsteps);
         const double batchSeconds = static_cast<double>(batchSubsteps) * defaultLocalFlowMaximumSubstepSeconds;
         auto stepped = stepCoupledSurfaceFlowTiles(
@@ -104,6 +124,20 @@ std::expected<PreparedSurfaceFlowDomain, std::string> buildAndCatchUpSurfaceFlow
         }
         if (!(activeDomainTiles.front()->completedCanonicalSubsteps > currentSubsteps)) {
             break;
+        }
+    }
+
+    if (!activeDomainTiles.empty()) {
+        const std::uint64_t finalSubsteps = activeDomainTiles.front()->completedCanonicalSubsteps;
+        const double finalElapsedSeconds = activeDomainTiles.front()->localElapsedSeconds;
+        const auto finalClock = activeDomainTiles.front()->lastSimulationClock;
+        for (auto& [memberKey, entry] : privateStore.tiles) {
+            static_cast<void>(memberKey);
+            if (!entry.patch.hasActiveMobileFlow) {
+                entry.patch.completedCanonicalSubsteps = finalSubsteps;
+                entry.patch.localElapsedSeconds = finalElapsedSeconds;
+                entry.patch.lastSimulationClock = finalClock;
+            }
         }
     }
 
@@ -189,6 +223,9 @@ std::expected<LocalSurfaceFlowPatch*, std::string> commitPreparedPersistentSurfa
             }
         }
         store.completedCanonicalSubsteps = activePatch.completedCanonicalSubsteps;
+        if (activePatch.quiescentAmbientReference.valid) {
+            store.lastAmbientOceanReference = activePatch.quiescentAmbientReference;
+        }
         static_cast<void>(
             publishPersistentSurfaceFlowNeighborhoodSnapshot(store, activePatch, ++store.nextPatchRevision));
     } else {

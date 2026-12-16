@@ -30,6 +30,7 @@ struct LocalSurfaceFlowSnapshot {
     double ambientSkinLiquidusKelvin = 0.0;
     std::uint64_t patchRevision = 0U;
     bool hasActiveMobileFlow = false;
+    bool ambientOnly = false;
 
     // Flat row-major (gridSideCells * gridSideCells) authoritative fluid/crust fields.
     std::vector<double> surfaceElevationMeters;
@@ -39,6 +40,11 @@ struct LocalSurfaceFlowSnapshot {
     std::vector<float> accretedBedThicknessMeters;
     std::vector<glm::vec3> matteAlbedoRgb;
 };
+
+[[nodiscard]] inline bool hasValidAmbientMoltenSkinParameters(const LocalSurfaceFlowSnapshot& snapshot) noexcept {
+    return snapshot.ambientSkinReferenceBulkKelvin > 0.0 && snapshot.ambientSkinTemperatureKelvin > 0.0 &&
+           snapshot.ambientSkinLiquidusKelvin > snapshot.ambientSkinSolidusKelvin;
+}
 
 [[nodiscard]] inline bool hasValidLocalSurfaceFlowSnapshot(const LocalSurfaceFlowSnapshot& snapshot) noexcept {
     const std::size_t expectedCells =

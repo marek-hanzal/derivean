@@ -53,7 +53,8 @@ void advanceCoupledDomainRadiativeSkinAndLedgers(
     const simulation::surfaceFlow::SurfaceFlowGraph& coupledGraph,
     simulation::surfaceFlow::SurfaceFlowState& coupledState, std::span<double> coupledSkinTemperaturesKelvin,
     PreStepThermalSkinSnapshot& preStepSnapshot, std::span<const TileVolumeTotals> initialTileTotals,
-    const simulation::surfaceFlow::SurfaceFlowWorkspace& workspace, double substepSeconds,
+    std::span<const double> tileDeferredBoundaryVolumesCubicMeters,
+    const simulation::surfaceFlow::SurfaceFlowWorkspace& workspace, double substepSeconds, double runningElapsedSeconds,
     std::uint64_t canonicalSubstepIndex, bool useCoupledRadiativeSkin, std::uint32_t linearSolverIterations,
     core::WorkQueue* workQueue, std::vector<simulation::surfaceFlow::SurfaceFlowLedger>& tileLedgersOut,
     std::vector<SurfaceFlowSeamFluxRecord>* seamRecordsOut);

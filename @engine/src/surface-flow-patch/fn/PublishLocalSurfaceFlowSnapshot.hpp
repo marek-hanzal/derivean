@@ -25,6 +25,12 @@ void blendUnvisitedNeighborhoodApronCell(const LocalSurfaceFlowPatch& activePatc
                                          float baseTemperatureKelvin, double& elevationMetersOut,
                                          float& temperatureKelvinOut) noexcept;
 
+// Publishes a lightweight ambient-only quiescent cooling snapshot when local wave simulation is detached
+// (e.g., high altitude or fast flight) so distant molten ocean cooling remains coherent without dynamic chunks.
+[[nodiscard]] std::shared_ptr<const surfaceExplorer::LocalSurfaceFlowSnapshot> publishAmbientOnlySurfaceFlowSnapshot(
+    QuiescentAmbientOceanReference& reference, double sessionElapsedSeconds,
+    std::uint64_t completedCanonicalSubsteps = 0U);
+
 // Publishes an immutable LocalSurfaceFlowSnapshot from a single standalone patch's authoritative solver state.
 // When explicitPatchRevision is nonzero, assigns that globally monotonic revision to both patch and snapshot.
 [[nodiscard]] std::shared_ptr<const surfaceExplorer::LocalSurfaceFlowSnapshot> publishLocalSurfaceFlowSnapshot(
