@@ -21,9 +21,10 @@ inline constexpr double targetStageACoreWidthMeters =
     targetStageACellSpacingMeters * static_cast<double>(regionalTileCoreSideCells);
 inline constexpr double targetStageBCellSpacingMeters = 16.0;
 
-// Bounded LRU cache capacities (~60 MiB Stage A max, ~60 MiB Stage B max — eliminates intra-frame thrashing).
-inline constexpr std::size_t stageALeastRecentlyUsedCapacity = 32U;
-inline constexpr std::size_t stageBLeastRecentlyUsedCapacity = 32U;
+// Bounded least-recently-used cache capacities (~90 MiB worst-case per stage; guarantees zero thrashing across all
+// <= 25 Stage B tiles inside ~10.2 km and <= 16 Stage A tiles inside ~70 km, including cross-face boundaries).
+inline constexpr std::size_t stageALeastRecentlyUsedCapacity = 48U;
+inline constexpr std::size_t stageBLeastRecentlyUsedCapacity = 48U;
 
 // Explicit double-buffered synchronous PDE iteration counts strictly bounded below the 24-cell halo width (including
 // brittle localization divergence + conservative gravity-current steps) so core + Catmull-Rom readout cells share

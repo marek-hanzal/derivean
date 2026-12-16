@@ -76,12 +76,13 @@ void bakeContinuousHeightfieldChunk(CachedSurfaceChunkGeometry& output, glm::vec
             const glm::dvec2 chartPoint = origin + glm::dvec2{static_cast<double>(gridColumn) * spacingMeters,
                                                               static_cast<double>(gridRow) * spacingMeters};
             const glm::dvec3 direction = computeSurfaceChartDirection(explorer, chartPoint, radiusMeters);
+            const PlanetaryCascadeEvaluationMode vertexMode =
+                refineCascadeEvaluationModeForChartPoint(evaluationMode, chartPoint, spacingMeters, radiusMeters);
             const auto sample =
-                usesLocalFlow
-                    ? sampleSurfaceReliefDualStageWithHint(relief, direction, hintTriangleIndex, evaluationMode,
-                                                           highSpeedFlight, &tileFootprint)
-                    : samplePlanetarySurfaceDualStageWithHint(planetary, direction, hintTriangleIndex, evaluationMode,
-                                                              highSpeedFlight, &tileFootprint);
+                usesLocalFlow ? sampleSurfaceReliefDualStageWithHint(relief, direction, hintTriangleIndex, vertexMode,
+                                                                     highSpeedFlight, &tileFootprint)
+                              : samplePlanetarySurfaceDualStageWithHint(planetary, direction, hintTriangleIndex,
+                                                                        vertexMode, highSpeedFlight, &tileFootprint);
             const std::size_t paddedIndex = paddedRow * heightfieldPaddedVerticesPerSide + paddedColumn;
             primaryElevations[paddedIndex] = static_cast<float>(sample.primaryElevationMeters);
             if (storeSecondaryStage) {
@@ -117,12 +118,14 @@ void bakeContinuousHeightfieldChunk(CachedSurfaceChunkGeometry& output, glm::vec
                 const glm::dvec2 chartPoint =
                     origin + (glm::dvec2{static_cast<double>(column), static_cast<double>(row)} + 0.5) * spacingMeters;
                 const glm::dvec3 direction = computeSurfaceChartDirection(explorer, chartPoint, radiusMeters);
+                const PlanetaryCascadeEvaluationMode vertexMode =
+                    refineCascadeEvaluationModeForChartPoint(evaluationMode, chartPoint, spacingMeters, radiusMeters);
                 const auto sample =
                     usesLocalFlow
-                        ? sampleSurfaceReliefDualStageWithHint(relief, direction, hintTriangleIndex, evaluationMode,
+                        ? sampleSurfaceReliefDualStageWithHint(relief, direction, hintTriangleIndex, vertexMode,
                                                                highSpeedFlight, &tileFootprint)
-                        : samplePlanetarySurfaceDualStageWithHint(planetary, direction, hintTriangleIndex,
-                                                                  evaluationMode, highSpeedFlight, &tileFootprint);
+                        : samplePlanetarySurfaceDualStageWithHint(planetary, direction, hintTriangleIndex, vertexMode,
+                                                                  highSpeedFlight, &tileFootprint);
                 if (hasSurfaceGap(sample.primary.column)) {
                     const std::size_t cellIndex =
                         static_cast<std::size_t>(row) * cellsPerSurfaceChunkSide + static_cast<std::size_t>(column);

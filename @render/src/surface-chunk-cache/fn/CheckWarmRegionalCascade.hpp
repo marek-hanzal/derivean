@@ -33,8 +33,44 @@ namespace derivean::render::world {
            !planetary->isUniformElevation && planetary->regionalCascadeCache != nullptr;
 }
 
+// Strictly above the worst-case equiangular chart corner distance (~3,350 m from chart origin in TerrainChart.cpp)
+// and above reanchorDistanceMeters (4,096 m).
+inline constexpr double regionalCascadeReanchorMarginMeters = 4'200.0;
+
+[[nodiscard]] inline double regionalCascadeStageBOriginCutoffMeters(double spacingMeters) noexcept {
+    return engine::regionalCrustCascade::stageBVisualFadeEndRadiusMeters + regionalCascadeReanchorMarginMeters +
+           spacingMeters;
+}
+
+[[nodiscard]] inline double regionalCascadeStageAOriginCutoffMeters(double spacingMeters) noexcept {
+    return engine::regionalCrustCascade::stageAVisualFadeEndRadiusMeters + regionalCascadeReanchorMarginMeters +
+           spacingMeters;
+}
+
+[[nodiscard]] inline engine::surfaceExplorer::PlanetaryCascadeEvaluationMode refineCascadeEvaluationModeForChartPoint(
+    engine::surfaceExplorer::PlanetaryCascadeEvaluationMode chunkMode, glm::dvec2 chartPoint, double spacingMeters,
+    double radiusMeters) noexcept {
+    using engine::surfaceExplorer::PlanetaryCascadeEvaluationMode;
+    using engine::surfaceExplorer::projectSurfaceChart;
+    if (chunkMode == PlanetaryCascadeEvaluationMode::BaseOnly ||
+        chunkMode == PlanetaryCascadeEvaluationMode::StageBOnly) {
+        return chunkMode;
+    }
+    const double vertexDistanceFromOrigin = glm::length(projectSurfaceChart(chartPoint, radiusMeters));
+    if (chunkMode == PlanetaryCascadeEvaluationMode::StageBToStageA &&
+        vertexDistanceFromOrigin > regionalCascadeStageBOriginCutoffMeters(spacingMeters)) {
+        chunkMode = PlanetaryCascadeEvaluationMode::StageAOnly;
+    }
+    if ((chunkMode == PlanetaryCascadeEvaluationMode::StageAToBase ||
+         chunkMode == PlanetaryCascadeEvaluationMode::StageAOnly) &&
+        vertexDistanceFromOrigin > regionalCascadeStageAOriginCutoffMeters(spacingMeters)) {
+        return PlanetaryCascadeEvaluationMode::BaseOnly;
+    }
+    return chunkMode;
+}
+
 // Classifies a heightfield chunk (including its 1-cell ghost border) into a chart-fixed cascade evaluation mode that
-// encloses all live camera positions on the current tangent chart (<= 5 km from chart origin).
+// encloses all live camera positions on the current tangent chart (<= 4.2 km from chart origin).
 [[nodiscard]] inline engine::surfaceExplorer::PlanetaryCascadeEvaluationMode classifyHeightfieldCascadeBand(
     const engine::surfaceExplorer::PlanetarySurfaceRelief* planetary, glm::vec4 chunk, double radiusMeters) noexcept {
     using namespace engine::regionalCrustCascade;
@@ -64,15 +100,15 @@ namespace derivean::render::world {
             std::max(maximumDistanceFromOrigin, glm::length(projectSurfaceChart(corner, radiusMeters)));
     }
 
-    constexpr double cameraReanchorMarginMeters = 5'000.0;
-    if (minimumDistanceFromOrigin > stageAVisualFadeEndRadiusMeters + cameraReanchorMarginMeters) {
+    const double stageACutoffMeters = regionalCascadeStageAOriginCutoffMeters(spacingMeters);
+    const double stageBCutoffMeters = regionalCascadeStageBOriginCutoffMeters(spacingMeters);
+    if (minimumDistanceFromOrigin > stageACutoffMeters) {
         return PlanetaryCascadeEvaluationMode::BaseOnly;
     }
-    if (maximumDistanceFromOrigin >= stageAVisualFullRadiusMeters - cameraReanchorMarginMeters) {
+    if (maximumDistanceFromOrigin >= stageAVisualFullRadiusMeters - regionalCascadeReanchorMarginMeters) {
         return PlanetaryCascadeEvaluationMode::StageAToBase;
     }
-    if (minimumDistanceFromOrigin <= stageBVisualFadeEndRadiusMeters + cameraReanchorMarginMeters &&
-        chunk.z < 32'768.0f) {
+    if (minimumDistanceFromOrigin <= stageBCutoffMeters && chunk.z < 32'768.0f) {
         return PlanetaryCascadeEvaluationMode::StageBToStageA;
     }
     return PlanetaryCascadeEvaluationMode::StageAOnly;
@@ -180,6 +216,13 @@ namespace derivean::render::world {
     }
     if (entryBakedWithNonBlockingFallback && !highSpeedFlight) {
         return true;
+    }
+    // An entry baked synchronously with all authoritative tiles present remains exact for its
+    // SurfaceChunkCacheIdentity even if a tile is later evicted from the bounded cascade cache;
+    // eviction-driven rebuilds are only needed during non-blocking high-speed flight so neighbors
+    // stay seam-consistent with live fallback presence.
+    if (!highSpeedFlight && !entryBakedWithNonBlockingFallback && entryBakedCascadeVersion != 0U) {
+        return false;
     }
     if (touchedCascadeTileKeys.empty()) {
         return false;

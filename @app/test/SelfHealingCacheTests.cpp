@@ -1,6 +1,6 @@
-// Cohesive CPU contract verification suite (~685 lines): covers cold->warm self-healing cache & culling bounds,
-// async partial-load seam invariance (seams.log), alignTerrainChart rebase continuity (target.log), and symmetric
-// 19x19 ghost-border normal continuity (normals.log).
+// Cohesive CPU contract verification suite (~825 lines): covers cold->warm self-healing cache & culling bounds,
+// async partial-load seam invariance (seams.log), alignTerrainChart rebase continuity (target.log), symmetric
+// 19x19 ghost-border normal continuity (normals.log), and standing-surface cascade working-set & cutoff bounds.
 #include "GpuContractTests.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
@@ -19,6 +19,7 @@
 #include "surface-chunk-cache/fn/CheckWarmRegionalCascade.hpp"
 #include "surface-chunk-cache/service/SurfaceChunkGeometryCache.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
+#include "surface-chunk-stream/fn/UpdateSurfaceChunkStream.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
 #include "surface-explorer/fn/ProjectSurfaceChart.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
@@ -543,6 +544,145 @@ struct SharedEdgeAuditMetrics {
     return true;
 }
 
+[[nodiscard]] bool verifyStandingSurfaceCascadeWorkingSetAndCutoffContinuity(HighReliefCascadeFixture& fixture) {
+    const auto& planetary = *fixture.relief.planetaryCells;
+    const double radiusMeters = fixture.radiusMeters;
+    SurfaceExplorer explorer = placeSurfaceExplorer(fixture.siteDirection);
+    alignTerrainChart(explorer, radiusMeters);
+    explorer.flying = false;
+    explorer.altitudeMeters = 0.0;
+    explorer.lastObservedFlightVelocityMetersPerSecond = {0.0, 0.0};
+
+    // Build realistic multi-LOD standing stream (4 m .. 32,768 m) plus quadtree-aligned 16,384 m chunks touching
+    // origin.
+    SurfaceChunkStream stream{};
+    updateSurfaceChunkStream(stream, explorer.chartMeters, explorer.altitudeMeters);
+    std::vector<SurfaceChunk> standingStreamChunks;
+    std::vector<glm::vec4> standingStaticChunks;
+    standingStreamChunks.reserve(stream.chunks.size() + 4U);
+    standingStaticChunks.reserve(stream.chunks.size() + 4U);
+    for (const SurfaceChunk& chunk : stream.chunks) {
+        if (chunk.edgeMeters > 32'768) {
+            continue;
+        }
+        standingStreamChunks.push_back(chunk);
+        standingStaticChunks.emplace_back(static_cast<float>(chunk.westMeters), static_cast<float>(chunk.northMeters),
+                                          static_cast<float>(chunk.edgeMeters), static_cast<float>(chunk.coarseEdges));
+    }
+    constexpr std::array<glm::ivec2, 4U> coarseOriginOffsets{{
+        {-16'384, -16'384},
+        {0, -16'384},
+        {-16'384, 0},
+        {0, 0},
+    }};
+    for (const glm::ivec2 offset : coarseOriginOffsets) {
+        standingStreamChunks.push_back(SurfaceChunk{offset.x, offset.y, 16'384, 0U, 0U});
+        standingStaticChunks.emplace_back(static_cast<float>(offset.x), static_cast<float>(offset.y), 16'384.0f, 0.0f);
+    }
+
+    planetary.regionalCascadeCache->clear();
+    core::WorkQueue workerPool(4U);
+    SurfaceChunkCullingCache cullingCache{};
+    cullingCache.frameCounter = 1U;
+    std::vector<SurfaceChunkCullingBounds> resolvedBounds;
+    resolveStreamChunkCullingBounds(standingStreamChunks, radiusMeters, -10'000.0, 10'000.0, &planetary, &explorer,
+                                    &cullingCache, &workerPool, resolvedBounds);
+
+    SurfaceChunkGeometryCache chunkCache;
+    std::vector<const CachedSurfaceChunkGeometry*> resolvedEntries;
+    std::size_t frame1RemeshedCount = 0U;
+    chunkCache.beginFrame();
+    chunkCache.resolveStaticChunks(standingStaticChunks, explorer, radiusMeters, &fixture.relief, &workerPool,
+                                   resolvedEntries, frame1RemeshedCount);
+    const auto frame1Statistics = planetary.regionalCascadeCache->readStatistics();
+
+    // Simulate worst-case bounded cascade LRU eviction while standing: cached authoritative chunks & bounds must hold
+    // with 0 remeshes and 0 additional Stage A / Stage B misses on the next frame.
+    planetary.regionalCascadeCache->clear();
+    ++cullingCache.frameCounter;
+    resolveStreamChunkCullingBounds(standingStreamChunks, radiusMeters, -10'000.0, 10'000.0, &planetary, &explorer,
+                                    &cullingCache, &workerPool, resolvedBounds);
+    std::size_t frame2RemeshedCount = 0U;
+    chunkCache.beginFrame();
+    chunkCache.resolveStaticChunks(standingStaticChunks, explorer, radiusMeters, &fixture.relief, &workerPool,
+                                   resolvedEntries, frame2RemeshedCount);
+    const auto frame2Statistics = planetary.regionalCascadeCache->readStatistics();
+
+    // Equal-size chunk border & normal continuity across StageBToStageA -> StageAOnly (~9.2 km) and
+    // StageAToBase -> BaseOnly (~68.2 km), checked at both standing camera and an extreme chart corner.
+    const auto verifyCutoffGrid = [&](int edgeMeters, int startColumn, int columnCount, int startRow, int rowCount,
+                                      PlanetaryCascadeEvaluationMode innerMode,
+                                      PlanetaryCascadeEvaluationMode outerMode,
+                                      SharedEdgeAuditMetrics& worstMetricsOut) -> bool {
+        std::vector<glm::vec4> gridChunks;
+        gridChunks.reserve(static_cast<std::size_t>(columnCount * rowCount));
+        bool sawInnerMode = false;
+        bool sawOuterMode = false;
+        for (int rowOffset = 0; rowOffset < rowCount; ++rowOffset) {
+            for (int columnOffset = 0; columnOffset < columnCount; ++columnOffset) {
+                const glm::vec4 chunk{static_cast<float>((startColumn + columnOffset) * edgeMeters),
+                                      static_cast<float>((startRow + rowOffset) * edgeMeters),
+                                      static_cast<float>(edgeMeters), 0.0f};
+                const auto classified = classifyHeightfieldCascadeBand(&planetary, chunk, radiusMeters);
+                sawInnerMode = sawInnerMode || (classified == innerMode);
+                sawOuterMode = sawOuterMode || (classified == outerMode);
+                gridChunks.push_back(chunk);
+            }
+        }
+        SurfaceChunkGeometryCache gridCache;
+        std::vector<const CachedSurfaceChunkGeometry*> gridEntries;
+        std::size_t gridRemeshed = 0U;
+        gridCache.beginFrame();
+        gridCache.resolveStaticChunks(gridChunks, explorer, radiusMeters, &fixture.relief, &workerPool, gridEntries,
+                                      gridRemeshed);
+        const std::array<glm::dvec2, 2U> cameraPositions{{explorer.chartMeters, {2'800.0, 2'800.0}}};
+        worstMetricsOut = {};
+        for (const glm::dvec2 cameraPosition : cameraPositions) {
+            const glm::vec3 cameraSurfacePoint(projectSurfaceChart(cameraPosition, radiusMeters));
+            const auto metrics = measureEqualSizeChunkBorderContinuity(gridEntries, cameraSurfacePoint,
+                                                                       static_cast<float>(radiusMeters));
+            worstMetricsOut.sharedEdgeCount = metrics.sharedEdgeCount;
+            worstMetricsOut.maximumElevationDifferenceMeters =
+                std::max(worstMetricsOut.maximumElevationDifferenceMeters, metrics.maximumElevationDifferenceMeters);
+            worstMetricsOut.maximumNormalAngleDifferenceDegrees = std::max(
+                worstMetricsOut.maximumNormalAngleDifferenceDegrees, metrics.maximumNormalAngleDifferenceDegrees);
+            worstMetricsOut.maximumTerrainSlopeDegrees =
+                std::max(worstMetricsOut.maximumTerrainSlopeDegrees, metrics.maximumTerrainSlopeDegrees);
+        }
+        return sawInnerMode && sawOuterMode && worstMetricsOut.sharedEdgeCount > 0U &&
+               worstMetricsOut.maximumElevationDifferenceMeters <= 0.001 &&
+               worstMetricsOut.maximumNormalAngleDifferenceDegrees <= 0.01;
+    };
+
+    SharedEdgeAuditMetrics stageBCutoffMetrics{};
+    const bool stageBCutoffPassed = verifyCutoffGrid(1'024, 7, 4, -2, 4, PlanetaryCascadeEvaluationMode::StageBToStageA,
+                                                     PlanetaryCascadeEvaluationMode::StageAOnly, stageBCutoffMetrics);
+    SharedEdgeAuditMetrics stageACutoffMetrics{};
+    const bool stageACutoffPassed = verifyCutoffGrid(4'096, 15, 4, -2, 4, PlanetaryCascadeEvaluationMode::StageAToBase,
+                                                     PlanetaryCascadeEvaluationMode::BaseOnly, stageACutoffMetrics);
+
+    const bool workingSetPassed = frame1Statistics.stageBMisses > 0U && frame1Statistics.stageBMisses <= 36U &&
+                                  frame1Statistics.stageAMisses > 0U && frame1Statistics.stageAMisses <= 24U &&
+                                  frame2RemeshedCount == 0U && frame2Statistics.stageBMisses == 0U &&
+                                  frame2Statistics.stageAMisses == 0U;
+    std::printf(
+        "  [standing-cascade] chunks=%zu | frame1StageBMisses=%llu frame1StageAMisses=%llu | frame2Remesh=%zu "
+        "frame2StageBMisses=%llu frame2StageAMisses=%llu | stageBCutoffSeam=%.6f m (normal=%.4f deg) | "
+        "stageACutoffSeam=%.6f m (normal=%.4f deg)\n",
+        standingStaticChunks.size(), static_cast<unsigned long long>(frame1Statistics.stageBMisses),
+        static_cast<unsigned long long>(frame1Statistics.stageAMisses), frame2RemeshedCount,
+        static_cast<unsigned long long>(frame2Statistics.stageBMisses),
+        static_cast<unsigned long long>(frame2Statistics.stageAMisses),
+        stageBCutoffMetrics.maximumElevationDifferenceMeters, stageBCutoffMetrics.maximumNormalAngleDifferenceDegrees,
+        stageACutoffMetrics.maximumElevationDifferenceMeters, stageACutoffMetrics.maximumNormalAngleDifferenceDegrees);
+    if (!workingSetPassed || !stageBCutoffPassed || !stageACutoffPassed) {
+        std::fprintf(stderr, "[standing-cascade] FAILED (workingSet=%d stageBCutoff=%d stageACutoff=%d).\n",
+                     workingSetPassed ? 1 : 0, stageBCutoffPassed ? 1 : 0, stageACutoffPassed ? 1 : 0);
+        return false;
+    }
+    return true;
+}
+
 } // namespace
 
 bool verifySelfHealingChunkCacheAndCullingBounds(render::device::GraphicsDevice& /*graphicsDevice*/) {
@@ -677,7 +817,8 @@ bool verifySelfHealingChunkCacheAndCullingBounds(render::device::GraphicsDevice&
     // normals.
     HighReliefCascadeFixture highReliefFixture = buildHighReliefCascadeFixture();
     return verifyAsyncPartialLoadSeamContinuity(highReliefFixture) &&
-           verifyChartRebaseContinuityAndGhostBorderNormals(highReliefFixture);
+           verifyChartRebaseContinuityAndGhostBorderNormals(highReliefFixture) &&
+           verifyStandingSurfaceCascadeWorkingSetAndCutoffContinuity(highReliefFixture);
 }
 
 } // namespace derivean::application::test
