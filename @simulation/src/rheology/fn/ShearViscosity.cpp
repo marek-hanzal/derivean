@@ -1,3 +1,5 @@
+// Cohesive temperature/pressure/melt-fraction shear viscosity law (~275 lines): Arrhenius solid creep,
+// liquid viscosity, and Costa et al. (2009) rheological transition in both linear and log space (docs/credits.md).
 #include "rheology/fn/ShearViscosity.hpp"
 
 #include "rheology/constant/RheologyConstants.hpp"
@@ -5,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <numbers>
 #include <utility>
 
@@ -12,24 +15,21 @@ namespace derivean::simulation::rheology {
 
 namespace {
 
+// For |z| >= 6.0, erfc(6.0) = 2.15e-17 < 0.5 * ulp(1.0), so std::erf(z) == +-1.0 bit-exactly in IEEE-754 double.
+[[nodiscard]] inline double exactErrorFunctionFastPath(double argument) noexcept {
+    if (argument <= -6.0) {
+        return -1.0;
+    }
+    if (argument >= 6.0) {
+        return 1.0;
+    }
+    return std::erf(argument);
+}
+
 [[nodiscard]] std::pair<double, double> computeMobilityErrorFunctionBounds(double clampedThreshold,
                                                                            double inverseWidth) noexcept {
-    if (clampedThreshold == 0.40) {
-        static const double lower = std::erf(-0.40 * inverseWidth);
-        static const double upper = std::erf(0.60 * inverseWidth);
-        return {lower, upper};
-    }
-    if (clampedThreshold == 0.30) {
-        static const double lower = std::erf(-0.30 * inverseWidth);
-        static const double upper = std::erf(0.70 * inverseWidth);
-        return {lower, upper};
-    }
-    if (clampedThreshold == 0.50) {
-        static const double lower = std::erf(-0.50 * inverseWidth);
-        static const double upper = std::erf(0.50 * inverseWidth);
-        return {lower, upper};
-    }
-    return {std::erf(-clampedThreshold * inverseWidth), std::erf((1.0 - clampedThreshold) * inverseWidth)};
+    return {exactErrorFunctionFastPath(-clampedThreshold * inverseWidth),
+            exactErrorFunctionFastPath((1.0 - clampedThreshold) * inverseWidth)};
 }
 
 } // namespace
@@ -49,7 +49,7 @@ double computeSmoothFluidMobilityFactor(double liquidFraction, double percolatio
     if (!(span > 0.0)) {
         return clampedFraction;
     }
-    const double evaluated = std::erf((clampedFraction - clampedThreshold) * inverseWidth);
+    const double evaluated = exactErrorFunctionFastPath((clampedFraction - clampedThreshold) * inverseWidth);
     return std::clamp((evaluated - lowerBound) / span, 0.0, 1.0);
 }
 
@@ -139,50 +139,92 @@ double computeSolidCreepViscosityFromEquationOfState(const thermodynamics::Mater
         defaultSolidArrheniusActivationRatio, minimumSolidArrheniusExponent, maximumSolidArrheniusExponent);
 }
 
+double computeLogEffectiveShearViscosityWithCachedLogs(const ShearViscosityInputs& inputs,
+                                                       double logLiquidReferenceViscosity,
+                                                       double logSolidReferenceViscosity) noexcept {
+    if (!std::isfinite(inputs.liquidViscosityPascalSeconds) || !(inputs.liquidViscosityPascalSeconds > 0.0) ||
+        !std::isfinite(inputs.solidReferenceViscosityPascalSeconds) ||
+        !(inputs.solidReferenceViscosityPascalSeconds > 0.0)) {
+        return std::numeric_limits<double>::quiet_NaN();
+    }
+    static const double logMaximumViscosity = std::log(maximumShearViscosityPascalSeconds);
+
+    const double liquidReferenceTemperature =
+        inputs.liquidusTemperatureKelvin > 0.0 ? inputs.liquidusTemperatureKelvin : inputs.solidusTemperatureKelvin;
+    double logLiquidViscosity = std::min(logLiquidReferenceViscosity, logMaximumViscosity);
+    if (std::isfinite(inputs.temperatureKelvin) && std::isfinite(liquidReferenceTemperature) &&
+        liquidReferenceTemperature > 0.0) {
+        const double safeTemperature = std::max(inputs.temperatureKelvin, minimumArrheniusTemperatureKelvin);
+        const double rawExponent =
+            defaultLiquidArrheniusActivationRatio * ((liquidReferenceTemperature / safeTemperature) - 1.0);
+        const double clampedExponent =
+            std::clamp(rawExponent, minimumLiquidArrheniusExponent, maximumLiquidArrheniusExponent);
+        logLiquidViscosity = std::min(logLiquidReferenceViscosity + clampedExponent, logMaximumViscosity);
+    }
+
+    const double fluidMobility =
+        computeSmoothFluidMobilityFactor(inputs.liquidFraction, inputs.meltPercolationThreshold);
+    if (fluidMobility >= 1.0) {
+        return logLiquidViscosity;
+    }
+
+    const double solidReferenceTemperature =
+        inputs.solidReferenceTemperatureKelvin > 0.0
+            ? inputs.solidReferenceTemperatureKelvin
+            : (inputs.solidusTemperatureKelvin > 0.0 ? inputs.solidusTemperatureKelvin
+                                                     : inputs.liquidusTemperatureKelvin);
+    double logRawSolidViscosity = std::min(logSolidReferenceViscosity, logMaximumViscosity);
+    if (inputs.solidActivationEnergyJoulesPerMole > 0.0) {
+        if (std::isfinite(inputs.pressurePascals) && std::isfinite(inputs.temperatureKelvin) &&
+            std::isfinite(inputs.solidActivationEnergyJoulesPerMole) &&
+            std::isfinite(inputs.activationVolumeCubicMetersPerMole) && std::isfinite(solidReferenceTemperature) &&
+            solidReferenceTemperature > 0.0 && std::isfinite(inputs.solidReferencePressurePascals)) {
+            const double safePressure = std::max(0.0, inputs.pressurePascals);
+            const double safeReferencePressure = std::max(0.0, inputs.solidReferencePressurePascals);
+            const double safeTemperature = std::max(inputs.temperatureKelvin, minimumArrheniusTemperatureKelvin);
+            const double enthalpyTerm =
+                inputs.solidActivationEnergyJoulesPerMole + safePressure * inputs.activationVolumeCubicMetersPerMole;
+            const double referenceEnthalpyTerm = inputs.solidActivationEnergyJoulesPerMole +
+                                                 safeReferencePressure * inputs.activationVolumeCubicMetersPerMole;
+            const double rawExponent =
+                (enthalpyTerm / (molarGasConstantJoulesPerMoleKelvin * safeTemperature)) -
+                (referenceEnthalpyTerm / (molarGasConstantJoulesPerMoleKelvin * solidReferenceTemperature));
+            const double clampedExponent =
+                std::clamp(rawExponent, minimumSolidArrheniusExponent, maximumSolidArrheniusExponent);
+            logRawSolidViscosity = std::min(logSolidReferenceViscosity + clampedExponent, logMaximumViscosity);
+        }
+    } else if (std::isfinite(inputs.temperatureKelvin) && std::isfinite(solidReferenceTemperature) &&
+               solidReferenceTemperature > 0.0) {
+        const double safeTemperature = std::max(inputs.temperatureKelvin, minimumArrheniusTemperatureKelvin);
+        const double rawExponent =
+            defaultSolidArrheniusActivationRatio * ((solidReferenceTemperature / safeTemperature) - 1.0);
+        const double clampedExponent =
+            std::clamp(rawExponent, minimumSolidArrheniusExponent, maximumSolidArrheniusExponent);
+        logRawSolidViscosity = std::min(logSolidReferenceViscosity + clampedExponent, logMaximumViscosity);
+    }
+
+    const double logSolidViscosity = std::max(logLiquidViscosity, logRawSolidViscosity);
+    if (fluidMobility <= 0.0) {
+        return logSolidViscosity;
+    }
+    const double logEffective = (1.0 - fluidMobility) * logSolidViscosity + fluidMobility * logLiquidViscosity;
+    return std::clamp(logEffective, logLiquidViscosity, logMaximumViscosity);
+}
+
 double computeEffectiveShearViscosityPascalSeconds(const ShearViscosityInputs& inputs) noexcept {
     if (!std::isfinite(inputs.liquidViscosityPascalSeconds) || !(inputs.liquidViscosityPascalSeconds > 0.0) ||
         !std::isfinite(inputs.solidReferenceViscosityPascalSeconds) ||
         !(inputs.solidReferenceViscosityPascalSeconds > 0.0)) {
         return 0.0;
     }
-
-    const double liquidReferenceTemperature =
-        inputs.liquidusTemperatureKelvin > 0.0 ? inputs.liquidusTemperatureKelvin : inputs.solidusTemperatureKelvin;
-    const double solidReferenceTemperature =
-        inputs.solidReferenceTemperatureKelvin > 0.0
-            ? inputs.solidReferenceTemperatureKelvin
-            : (inputs.solidusTemperatureKelvin > 0.0 ? inputs.solidusTemperatureKelvin
-                                                     : inputs.liquidusTemperatureKelvin);
-
-    const double liquidViscosity = computeArrheniusScaledViscosityPascalSeconds(
-        inputs.liquidViscosityPascalSeconds, inputs.temperatureKelvin, liquidReferenceTemperature,
-        defaultLiquidArrheniusActivationRatio, minimumLiquidArrheniusExponent, maximumLiquidArrheniusExponent);
-    const double fluidMobility =
-        computeSmoothFluidMobilityFactor(inputs.liquidFraction, inputs.meltPercolationThreshold);
-    if (fluidMobility >= 1.0) {
-        return std::min(liquidViscosity, maximumShearViscosityPascalSeconds);
+    const double logEffective = computeLogEffectiveShearViscosityWithCachedLogs(
+        inputs, std::log(inputs.liquidViscosityPascalSeconds), std::log(inputs.solidReferenceViscosityPascalSeconds));
+    if (!std::isfinite(logEffective)) {
+        return 0.0;
     }
-    const double rawSolidViscosity =
-        inputs.solidActivationEnergyJoulesPerMole > 0.0
-            ? computePressureTemperatureCreepViscosityPascalSeconds(
-                  inputs.solidReferenceViscosityPascalSeconds, inputs.pressurePascals, inputs.temperatureKelvin,
-                  inputs.solidActivationEnergyJoulesPerMole, inputs.activationVolumeCubicMetersPerMole,
-                  solidReferenceTemperature, inputs.solidReferencePressurePascals)
-            : computeArrheniusScaledViscosityPascalSeconds(
-                  inputs.solidReferenceViscosityPascalSeconds, inputs.temperatureKelvin, solidReferenceTemperature,
-                  defaultSolidArrheniusActivationRatio, minimumSolidArrheniusExponent, maximumSolidArrheniusExponent);
-    const double solidViscosity = std::max(liquidViscosity, rawSolidViscosity);
-    if (fluidMobility <= 0.0) {
-        return std::min(solidViscosity, maximumShearViscosityPascalSeconds);
-    }
-
-    const double logViscosity =
-        (1.0 - fluidMobility) * std::log(solidViscosity) + fluidMobility * std::log(liquidViscosity);
-    const double effective = std::exp(logViscosity);
-    if (!std::isfinite(effective)) {
-        return maximumShearViscosityPascalSeconds;
-    }
-    return std::clamp(effective, liquidViscosity, maximumShearViscosityPascalSeconds);
+    const double effective = std::exp(logEffective);
+    return std::isfinite(effective) ? std::min(effective, maximumShearViscosityPascalSeconds)
+                                    : maximumShearViscosityPascalSeconds;
 }
 
 double computeEffectiveShearViscosityFromEquationOfState(const thermodynamics::MaterialEquationOfState& equation,

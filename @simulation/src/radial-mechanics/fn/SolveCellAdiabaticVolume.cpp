@@ -1,3 +1,5 @@
+// Cohesive adiabatic cell volume solver (~261 lines): precomputes pressure-dependent melting bands once per call
+// with O(1) solid/liquid fast paths and lazy interior breakpoint energies.
 #include "radial-mechanics/fn/SolveCellAdiabaticVolume.hpp"
 
 #include "thermodynamics/fn/MaterialEvaluation.hpp"
@@ -40,28 +42,35 @@ struct PrecomputedPressureComponent {
     return energy;
 }
 
-// Evaluates (volumeCubicMeters, dVolume/dInternalEnergy) at fixed pressure using precomputed
-// pressure-dependent solidus/liquidus/compression terms and cached breakpoint energies.
 [[nodiscard]] std::pair<double, double> evaluateVolumeAndEnergyDerivative(
     std::span<const PrecomputedPressureComponent> components, std::span<const double> uniqueBreakpoints,
-    std::span<const double> breakpointEnergies, double totalBaseHeatCapacity, double totalLatentHeat,
-    double internalEnergyJoules) noexcept {
+    std::span<double> breakpointEnergies, bool& interiorBreakpointEnergiesPopulated, double totalBaseHeatCapacity,
+    double totalLatentHeat, double internalEnergyJoules) noexcept {
     double temperatureKelvin = 0.0;
     if (internalEnergyJoules > 0.0 && totalBaseHeatCapacity > 0.0) {
         if (uniqueBreakpoints.empty()) {
             temperatureKelvin = internalEnergyJoules / totalBaseHeatCapacity;
         } else {
             const double firstBreakpoint = uniqueBreakpoints.front();
-            const double firstEnergy = breakpointEnergies.front();
+            const double firstEnergy = totalBaseHeatCapacity * firstBreakpoint;
             if (internalEnergyJoules <= firstEnergy) {
                 temperatureKelvin = std::clamp(internalEnergyJoules / totalBaseHeatCapacity, 0.0, firstBreakpoint);
             } else {
                 const double lastBreakpoint = uniqueBreakpoints.back();
-                const double lastEnergy = breakpointEnergies.back();
+                const double lastEnergy = totalBaseHeatCapacity * lastBreakpoint + totalLatentHeat;
                 if (internalEnergyJoules >= lastEnergy) {
                     temperatureKelvin =
                         std::max(lastBreakpoint, (internalEnergyJoules - totalLatentHeat) / totalBaseHeatCapacity);
                 } else {
+                    if (!interiorBreakpointEnergiesPopulated) {
+                        breakpointEnergies.front() = firstEnergy;
+                        breakpointEnergies.back() = lastEnergy;
+                        for (std::size_t index = 1U; index + 1U < uniqueBreakpoints.size(); ++index) {
+                            breakpointEnergies[index] =
+                                evaluateTotalEnergyAtTemperature(components, uniqueBreakpoints[index]);
+                        }
+                        interiorBreakpointEnergiesPopulated = true;
+                    }
                     double leftTemperature = firstBreakpoint;
                     double leftEnergy = firstEnergy;
                     temperatureKelvin = lastBreakpoint;
@@ -177,22 +186,23 @@ AdiabaticCellSolution solveCellAdiabaticVolume(const thermodynamics::BoundCompos
         totalBaseHeatCapacity += mass * equation.specificHeatCapacityJoulesPerKilogramKelvin;
         totalLatentHeat += mass * equation.latentHeatOfFusionJoulesPerKilogram;
     }
-    thermodynamics::sortSmallDoubleValues(breakpoints);
+    if (count > 1U) {
+        thermodynamics::sortSmallDoubleValues(breakpoints);
+    }
 
     std::size_t uniqueCount = 0U;
     for (double temperature : breakpoints) {
         if (uniqueCount == 0U || temperature > breakpoints[uniqueCount - 1U]) {
-            breakpoints[uniqueCount] = temperature;
-            breakpointEnergies[uniqueCount] = evaluateTotalEnergyAtTemperature(components, temperature);
-            ++uniqueCount;
+            breakpoints[uniqueCount++] = temperature;
         }
     }
     const std::span<const double> uniqueBreakpoints = breakpoints.subspan(0U, uniqueCount);
-    const std::span<const double> uniqueEnergies = breakpointEnergies.subspan(0U, uniqueCount);
+    const std::span<double> uniqueEnergies = breakpointEnergies.subspan(0U, uniqueCount);
+    bool interiorEnergiesPopulated = false;
 
     const double isothermalVolume =
-        evaluateVolumeAndEnergyDerivative(components, uniqueBreakpoints, uniqueEnergies, totalBaseHeatCapacity,
-                                          totalLatentHeat, previousInternalEnergyJoules)
+        evaluateVolumeAndEnergyDerivative(components, uniqueBreakpoints, uniqueEnergies, interiorEnergiesPopulated,
+                                          totalBaseHeatCapacity, totalLatentHeat, previousInternalEnergyJoules)
             .first;
 
     const double meanPressure = 0.5 * (std::max(0.0, previousPressurePascals) + clampedTargetPressure);
@@ -217,8 +227,9 @@ AdiabaticCellSolution solveCellAdiabaticVolume(const thermodynamics::BoundCompos
     double currentVolume = isothermalVolume;
     for (unsigned iteration = 0U; iteration < 16U; ++iteration) {
         const double candidateEnergy = evaluateEnergy(currentVolume);
-        const auto [equationVolume, volumeEnergyDerivative] = evaluateVolumeAndEnergyDerivative(
-            components, uniqueBreakpoints, uniqueEnergies, totalBaseHeatCapacity, totalLatentHeat, candidateEnergy);
+        const auto [equationVolume, volumeEnergyDerivative] =
+            evaluateVolumeAndEnergyDerivative(components, uniqueBreakpoints, uniqueEnergies, interiorEnergiesPopulated,
+                                              totalBaseHeatCapacity, totalLatentHeat, candidateEnergy);
         const double residual = currentVolume - equationVolume;
         if (std::abs(residual) <= volumeTolerance) {
             return {currentVolume, candidateEnergy};

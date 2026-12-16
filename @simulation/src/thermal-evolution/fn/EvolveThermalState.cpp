@@ -61,7 +61,7 @@ std::expected<ThermalStepResult, std::string> evolveThermalState(
 
     ConductanceNetwork network{};
     if (configuration.enableThermalConduction) {
-        auto builtNetwork = buildConductanceNetwork(fields, *cellProperties);
+        auto builtNetwork = buildConductanceNetwork(fields, *cellProperties, workQueue);
         if (!builtNetwork) {
             return std::unexpected(std::move(builtNetwork.error()));
         }
@@ -195,7 +195,7 @@ std::expected<ThermalStepResult, std::string> evolveThermalState(
         return std::unexpected(std::move(ledger.error()));
     }
     const auto surfaceObservables = summarizeSurfaceLidObservables(updatedFields, *finalStates, surfaceLidModel,
-                                                                   solarPowersWatts, spaceTemperatureFourth);
+                                                                   solarPowersWatts, spaceTemperatureFourth, workQueue);
     ledger->meanSurfaceSkinTemperatureKelvin = surfaceObservables.meanSkinTemperatureKelvin;
     ledger->equatorSurfaceSkinTemperatureKelvin = surfaceObservables.equatorSkinTemperatureKelvin;
     ledger->poleSurfaceSkinTemperatureKelvin = surfaceObservables.poleSkinTemperatureKelvin;

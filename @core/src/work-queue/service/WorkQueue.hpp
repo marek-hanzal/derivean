@@ -1,4 +1,8 @@
+// Cohesive synchronous spin-caught WorkQueue (~260 lines): owns worker lifecycle, optional worker QoS
+// configuration, lock-free epoch dispatch, and deterministic lowest-index exception propagation.
 #pragma once
+
+#include "threading/fn/ApplyThreadQualityOfService.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -7,6 +11,7 @@
 #include <cstdint>
 #include <exception>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <thread>
 #include <type_traits>
@@ -18,7 +23,9 @@ namespace derivean::core {
 // C++23 N4950 (credits.md): [atomics.order], [atomics.wait], [thread.jthread.cons], [propagation].
 class WorkQueue final {
   public:
-    explicit WorkQueue(std::size_t threadCount = 1) {
+    explicit WorkQueue(std::size_t threadCount = 1,
+                       std::optional<threading::ThreadQualityOfService> workerQualityOfService = std::nullopt)
+        : workerQualityOfService_(workerQualityOfService) {
         if (threadCount == 0) {
             throw std::invalid_argument("WorkQueue needs at least the calling thread");
         }
@@ -42,6 +49,10 @@ class WorkQueue final {
     WorkQueue& operator=(const WorkQueue&) = delete;
     WorkQueue(WorkQueue&&) = delete;
     WorkQueue& operator=(WorkQueue&&) = delete;
+
+    [[nodiscard]] std::size_t threadCount() const noexcept {
+        return workers_.size() + 1U;
+    }
 
     // Evaluate each index in [0, count) once. Calls share the callable and must write independent output slots.
     // Execution order is unspecified. Discard all outputs on failure. Started calls finish before
@@ -194,6 +205,9 @@ class WorkQueue final {
     }
 
     void runWorker() noexcept {
+        if (workerQualityOfService_.has_value()) {
+            threading::applyCurrentThreadQualityOfService(*workerQualityOfService_);
+        }
         std::uint64_t observedEpoch = 0U;
         for (;;) {
             observedEpoch = waitForEpoch(observedEpoch);
@@ -228,6 +242,7 @@ class WorkQueue final {
     }
 
     alignas(cacheLineBytes) std::atomic_flag active_{};
+    std::optional<threading::ThreadQualityOfService> workerQualityOfService_;
     std::vector<std::jthread> workers_;
 
     // Coordinator writes these once per batch; workers only read them after acquiring epoch_.

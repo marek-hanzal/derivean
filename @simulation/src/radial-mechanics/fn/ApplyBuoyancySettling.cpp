@@ -1,4 +1,4 @@
-// Cohesive global buoyancy settling driver (~288 lines): precomputes pressure-invariant species parameters
+// Cohesive global buoyancy settling driver (~358 lines): precomputes pressure-invariant species parameters
 // once per step, probes CFL drainage rates, and advances all planetary columns with central core coupling.
 #include "radial-mechanics/fn/ApplyBuoyancySettling.hpp"
 
@@ -14,6 +14,7 @@
 #include "thermodynamics/fn/MaterialEvaluation.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <format>
 #include <vector>
@@ -48,20 +49,47 @@ struct SpeciesCatalog {
 
 void computeEnclosedShellMasses(std::span<const double> speciesMasses, std::size_t speciesCount,
                                 std::uint32_t columnCount, std::uint32_t radialLayerCount,
-                                std::vector<double>& enclosedMassesOut) {
+                                std::vector<double>& enclosedMassesOut, std::vector<double>& chunkLayerSumsScratch,
+                                core::WorkQueue* workQueue) {
     enclosedMassesOut.assign(static_cast<std::size_t>(radialLayerCount) + 1U, 0.0);
     world::CompensatedSum runningMass{};
     for (std::size_t speciesIndex = 0U; speciesIndex < speciesCount; ++speciesIndex) {
         world::accumulate(runningMass, speciesMasses[speciesIndex]);
     }
     enclosedMassesOut[0] = world::combined(runningMass);
-    for (std::uint32_t layerIndex = 0U; layerIndex < radialLayerCount; ++layerIndex) {
-        for (std::uint32_t columnIndex = 0U; columnIndex < columnCount; ++columnIndex) {
-            const std::size_t cellIndex = world::columnCellIndex(columnIndex, layerIndex, radialLayerCount);
-            const std::size_t baseOffset = cellIndex * speciesCount;
-            for (std::size_t speciesIndex = 0U; speciesIndex < speciesCount; ++speciesIndex) {
-                world::accumulate(runningMass, speciesMasses[baseOffset + speciesIndex]);
+
+    constexpr std::uint32_t shellChunkColumns = 256U;
+    const std::size_t chunkCount = (static_cast<std::size_t>(columnCount) + shellChunkColumns - 1U) / shellChunkColumns;
+    chunkLayerSumsScratch.assign(chunkCount * radialLayerCount, 0.0);
+
+    const auto sumChunk = [&](std::size_t chunkIndex) noexcept {
+        const std::uint32_t beginColumn = static_cast<std::uint32_t>(chunkIndex * shellChunkColumns);
+        const std::uint32_t endColumn = std::min(beginColumn + shellChunkColumns, columnCount);
+        double* chunkRow = chunkLayerSumsScratch.data() + chunkIndex * radialLayerCount;
+        for (std::uint32_t layerIndex = 0U; layerIndex < radialLayerCount; ++layerIndex) {
+            world::CompensatedSum layerSum{};
+            for (std::uint32_t columnIndex = beginColumn; columnIndex < endColumn; ++columnIndex) {
+                const std::size_t cellIndex = world::columnCellIndex(columnIndex, layerIndex, radialLayerCount);
+                const std::size_t baseOffset = cellIndex * speciesCount;
+                for (std::size_t speciesIndex = 0U; speciesIndex < speciesCount; ++speciesIndex) {
+                    world::accumulate(layerSum, speciesMasses[baseOffset + speciesIndex]);
+                }
             }
+            chunkRow[layerIndex] = world::combined(layerSum);
+        }
+    };
+
+    if (workQueue != nullptr && chunkCount >= 2U) {
+        workQueue->runBatch(chunkCount, sumChunk);
+    } else {
+        for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {
+            sumChunk(chunkIndex);
+        }
+    }
+
+    for (std::uint32_t layerIndex = 0U; layerIndex < radialLayerCount; ++layerIndex) {
+        for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {
+            world::accumulate(runningMass, chunkLayerSumsScratch[chunkIndex * radialLayerCount + layerIndex]);
         }
         enclosedMassesOut[static_cast<std::size_t>(layerIndex) + 1U] = world::combined(runningMass);
     }
@@ -94,22 +122,58 @@ std::expected<BuoyancySettlingSummary, std::string> applyBuoyancySettling(
     const std::uint32_t columnCount = grid.totalCellCount;
     const std::uint32_t radialLayerCount = fields.radialLayerCount;
 
+    std::vector<double> speciesLogLiquidViscosities(speciesCount, 0.0);
+    std::vector<double> speciesLogSolidReferenceViscosities(speciesCount, 0.0);
+    constexpr std::size_t directComponentCapacity = 32U;
+    std::array<std::size_t, directComponentCapacity> directSpeciesIndex{};
+    directSpeciesIndex.fill(speciesCount);
+    for (std::size_t speciesIndex = 0U; speciesIndex < speciesCount; ++speciesIndex) {
+        const auto& equation = *catalog.equations[speciesIndex];
+        speciesLogLiquidViscosities[speciesIndex] =
+            equation.liquidViscosityPascalSeconds > 0.0 ? std::log(equation.liquidViscosityPascalSeconds) : 0.0;
+        speciesLogSolidReferenceViscosities[speciesIndex] =
+            equation.solidReferenceViscosityPascalSeconds > 0.0
+                ? std::log(equation.solidReferenceViscosityPascalSeconds)
+                : 0.0;
+        if (catalog.componentKeys[speciesIndex] < directComponentCapacity) {
+            directSpeciesIndex[catalog.componentKeys[speciesIndex]] = speciesIndex;
+        }
+    }
+
     std::vector<double> speciesMasses(totalCells * speciesCount, 0.0);
     std::vector<double> cellEnergies = fields.internalEnergyJoules;
     std::vector<double> cellPressures(totalCells, 0.0);
     std::vector<double> cellTemperatures(totalCells, 0.0);
     std::vector<double> cellViscosities(totalCells, 0.0);
+    std::vector<double> cellCentroidRadiiMeters(totalCells, 0.0);
 
-    for (std::size_t cellIndex = 0U; cellIndex < totalCells; ++cellIndex) {
+    const auto unpackCell = [&](std::size_t cellIndex) noexcept {
         cellPressures[cellIndex] = states[cellIndex].pressurePascals;
         cellTemperatures[cellIndex] = states[cellIndex].temperatureKelvin;
         cellViscosities[cellIndex] = initialMobilities[cellIndex].effectiveViscosityPascalSeconds;
-        for (const auto& entry : world::componentsAt(fields, cellIndex)) {
-            const auto iterator = std::ranges::lower_bound(catalog.componentKeys, entry.component);
-            const std::size_t speciesIndex = static_cast<std::size_t>(iterator - catalog.componentKeys.begin());
-            speciesMasses[cellIndex * speciesCount + speciesIndex] = entry.kilograms;
+        if (cellIndex > 0U) {
+            cellCentroidRadiiMeters[cellIndex] = world::columnCellCentroidRadiusMeters(
+                fields.innerRadiusMeters[cellIndex], fields.outerRadiusMeters[cellIndex]);
         }
-    }
+        for (const auto& entry : world::componentsAt(fields, cellIndex)) {
+            std::size_t speciesIndex = speciesCount;
+            if (entry.component < directComponentCapacity) {
+                speciesIndex = directSpeciesIndex[entry.component];
+            } else {
+                const auto iterator = std::ranges::lower_bound(catalog.componentKeys, entry.component);
+                speciesIndex = static_cast<std::size_t>(iterator - catalog.componentKeys.begin());
+            }
+            if (speciesIndex < speciesCount) {
+                speciesMasses[cellIndex * speciesCount + speciesIndex] = entry.kilograms;
+            }
+        }
+    };
+    unpackCell(0U);
+    dispatchColumnWork(columnCount, workQueue, [&](std::uint32_t columnIndex) noexcept {
+        for (std::uint32_t layerIndex = 0U; layerIndex < radialLayerCount; ++layerIndex) {
+            unpackCell(world::columnCellIndex(columnIndex, layerIndex, radialLayerCount));
+        }
+    });
 
     world::CompensatedSum totalSolidAngleSum{};
     for (std::uint32_t columnIndex = 0U; columnIndex < columnCount; ++columnIndex) {
@@ -118,7 +182,9 @@ std::expected<BuoyancySettlingSummary, std::string> applyBuoyancySettling(
     const double totalSolidAngle = world::combined(totalSolidAngleSum);
 
     std::vector<double> enclosedShellMasses;
-    computeEnclosedShellMasses(speciesMasses, speciesCount, columnCount, radialLayerCount, enclosedShellMasses);
+    std::vector<double> shellChunkScratch;
+    computeEnclosedShellMasses(speciesMasses, speciesCount, columnCount, radialLayerCount, enclosedShellMasses,
+                               shellChunkScratch, workQueue);
     std::vector<double> centralMassSnapshot(speciesMasses.begin(),
                                             speciesMasses.begin() + static_cast<std::ptrdiff_t>(speciesCount));
 
@@ -163,6 +229,9 @@ std::expected<BuoyancySettlingSummary, std::string> applyBuoyancySettling(
     const ColumnSettlingContext probeContext{
         .fields = &fields,
         .speciesEquations = catalog.equations,
+        .speciesLogLiquidViscosities = speciesLogLiquidViscosities,
+        .speciesLogSolidReferenceViscosities = speciesLogSolidReferenceViscosities,
+        .cellCentroidRadiiMeters = cellCentroidRadiiMeters,
         .enclosedShellMassesKilograms = enclosedShellMasses,
         .centralMassSnapshotKilograms = centralMassSnapshot,
         .cellPressuresPascals = cellPressures,
@@ -200,7 +269,8 @@ std::expected<BuoyancySettlingSummary, std::string> applyBuoyancySettling(
             return std::unexpected("Radial buoyancy settling cancelled");
         }
         if (substep > 0U) {
-            computeEnclosedShellMasses(speciesMasses, speciesCount, columnCount, radialLayerCount, enclosedShellMasses);
+            computeEnclosedShellMasses(speciesMasses, speciesCount, columnCount, radialLayerCount, enclosedShellMasses,
+                                       shellChunkScratch, workQueue);
             std::copy_n(speciesMasses.begin(), speciesCount, centralMassSnapshot.begin());
         }
         ColumnSettlingContext substepContext = probeContext;
@@ -237,9 +307,9 @@ std::expected<BuoyancySettlingSummary, std::string> applyBuoyancySettling(
                 std::span<const PrecomputedSpeciesPressure>{cellSpeciesPressures}.subspan(0U, speciesCount);
             cellTemperatures[0] = solveCellTemperatureFromSpeciesEnergy(
                 centralSlice, catalog.equations, cellPressures[0], cellEnergies[0], centralPrecomputed);
-            cellViscosities[0] = evaluateCellMobilityFromSpecies(centralSlice, catalog.equations, cellPressures[0],
-                                                                 cellTemperatures[0], centralPrecomputed)
-                                     .effectiveViscosityPascalSeconds;
+            cellViscosities[0] = evaluateCellEffectiveViscosityFromSpecies(
+                centralSlice, catalog.equations, speciesLogLiquidViscosities, speciesLogSolidReferenceViscosities,
+                cellPressures[0], cellTemperatures[0], centralPrecomputed);
         }
     }
 

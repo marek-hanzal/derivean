@@ -9,7 +9,7 @@
 namespace derivean::simulation::sphericalMultigrid {
 namespace {
 
-constexpr std::size_t parallelBlockChunkSize = 16384U;
+constexpr std::size_t parallelBlockChunkSize = 2048U;
 // Piecewise-constant aggregation Galerkin coarsening (P0^T A P0) overestimates smooth-mode energy by ~2x per level
 // (Notay 2010, Theorem 2.1); scaling the coarse correction by 1.8 cancels per-level energy inflation while keeping
 // the symmetric two-grid preconditioner (2S - SAS) + alpha (I - SA) P M_c P^T (I - AS) strictly SPD for all alpha > 0.

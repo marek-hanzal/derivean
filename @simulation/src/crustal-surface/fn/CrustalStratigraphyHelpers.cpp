@@ -61,11 +61,13 @@ double speciesReferenceDensity(const SpeciesPropertyLookup& lookup, std::uint8_t
     return lookup.defaultMantleDensityKilogramsPerCubicMeter;
 }
 
-double computeLayerDensityKilogramsPerCubicMeter(const CrustalSurfaceState& state, const SpeciesPropertyLookup& lookup,
-                                                 std::uint32_t layerIndex, std::uint32_t cellIndex) noexcept {
+double computeLayerDensityKilogramsPerCubicMeterWithSlot(const CrustalSurfaceState& state,
+                                                         const SpeciesPropertyLookup& lookup, std::uint32_t layerIndex,
+                                                         std::uint32_t cellIndex, std::uint32_t knownInventorySlot,
+                                                         bool useKnownSlot) noexcept {
     const auto& inventory = state.layerMultiSpeciesInventories[layerIndex];
     if (!inventory.cellIndices.empty()) {
-        const std::uint32_t slot = findLayerMultiSpeciesSlot(inventory, cellIndex);
+        const std::uint32_t slot = useKnownSlot ? knownInventorySlot : findLayerMultiSpeciesSlot(inventory, cellIndex);
         if (slot != invalidStratigraphyInventorySlot && slot + 1U < inventory.entryOffsets.size()) {
             const std::uint32_t beginOffset = inventory.entryOffsets[slot];
             const std::uint32_t endOffset = inventory.entryOffsets[slot + 1U];
@@ -97,14 +99,21 @@ double computeLayerDensityKilogramsPerCubicMeter(const CrustalSurfaceState& stat
     return (1.0 - secondaryFraction) * primaryDensity + secondaryFraction * secondaryDensity;
 }
 
-SurfaceLayerThermalProperties computeLayerThermalProperties(const CrustalSurfaceState& state,
-                                                            const SpeciesPropertyLookup& lookup,
-                                                            std::uint32_t layerIndex,
-                                                            std::uint32_t cellIndex) noexcept {
+double computeLayerDensityKilogramsPerCubicMeter(const CrustalSurfaceState& state, const SpeciesPropertyLookup& lookup,
+                                                 std::uint32_t layerIndex, std::uint32_t cellIndex) noexcept {
+    return computeLayerDensityKilogramsPerCubicMeterWithSlot(state, lookup, layerIndex, cellIndex,
+                                                             invalidStratigraphyInventorySlot, false);
+}
+
+SurfaceLayerThermalProperties computeLayerThermalPropertiesWithSlot(const CrustalSurfaceState& state,
+                                                                    const SpeciesPropertyLookup& lookup,
+                                                                    std::uint32_t layerIndex, std::uint32_t cellIndex,
+                                                                    std::uint32_t knownInventorySlot,
+                                                                    bool useKnownSlot) noexcept {
     SurfaceLayerThermalProperties properties{};
     const auto& inventory = state.layerMultiSpeciesInventories[layerIndex];
     if (!inventory.cellIndices.empty()) {
-        const std::uint32_t slot = findLayerMultiSpeciesSlot(inventory, cellIndex);
+        const std::uint32_t slot = useKnownSlot ? knownInventorySlot : findLayerMultiSpeciesSlot(inventory, cellIndex);
         if (slot != invalidStratigraphyInventorySlot && slot + 1U < inventory.entryOffsets.size()) {
             const std::uint32_t beginOffset = inventory.entryOffsets[slot];
             const std::uint32_t endOffset = inventory.entryOffsets[slot + 1U];
@@ -166,6 +175,14 @@ SurfaceLayerThermalProperties computeLayerThermalProperties(const CrustalSurface
     properties.volumetricHeatCapacityJoulesPerCubicMeterKelvin =
         primaryFraction * primaryVolumetricHeatCapacity + secondaryFraction * secondaryVolumetricHeatCapacity;
     return properties;
+}
+
+SurfaceLayerThermalProperties computeLayerThermalProperties(const CrustalSurfaceState& state,
+                                                            const SpeciesPropertyLookup& lookup,
+                                                            std::uint32_t layerIndex,
+                                                            std::uint32_t cellIndex) noexcept {
+    return computeLayerThermalPropertiesWithSlot(state, lookup, layerIndex, cellIndex, invalidStratigraphyInventorySlot,
+                                                 false);
 }
 
 void mixLayerMultiSpeciesComposition(CrustalSurfaceState& state, std::uint32_t layerIndex, std::uint32_t cellIndex,

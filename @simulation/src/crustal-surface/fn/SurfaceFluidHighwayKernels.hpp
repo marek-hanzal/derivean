@@ -1,0 +1,187 @@
+// Portable Google Highway SIMD surface-fluid radiative cooling and viscosity batch kernels (docs/credits.md).
+#pragma once
+
+#include "crustal-surface/fn/AdvanceSurfaceFluidGravityCurrent.hpp"
+#include "crustal-surface/fn/DistributeBuoyantFluidByPermeability.hpp"
+#include "crustal-surface/fn/SurfaceFluidTransportGeometry.hpp"
+
+#include <hwy/highway.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+
+namespace derivean::simulation::crustalSurface {
+
+constexpr double surfaceFluidStefanBoltzmannConstant = 5.670374419e-8;
+
+[[nodiscard]] inline double computeSurfaceFluidViscousMobility(const SurfaceFluidRheologyParameters& rheology,
+                                                               double thicknessMeters, double temperatureKelvin,
+                                                               double gravityMetersPerSecondSquared) noexcept {
+    double mobilityNumerator = rheology.fluidDensityKilogramsPerCubicMeter * gravityMetersPerSecondSquared *
+                               thicknessMeters * thicknessMeters * thicknessMeters;
+    if (rheology.liquidusTemperatureKelvin > rheology.solidusTemperatureKelvin) {
+        const double crystalFraction =
+            std::clamp((rheology.liquidusTemperatureKelvin - temperatureKelvin) /
+                           (rheology.liquidusTemperatureKelvin - rheology.solidusTemperatureKelvin),
+                       0.0, rheology.lockupCrystalFraction * 0.99);
+        const double mobileLiquidRatio = 1.0 - crystalFraction / rheology.lockupCrystalFraction;
+        mobilityNumerator *= mobileLiquidRatio * mobileLiquidRatio * std::sqrt(mobileLiquidRatio);
+    }
+    return mobilityNumerator / (3.0 * std::max(rheology.liquidViscosityPascalSeconds, 1.0e-6));
+}
+
+[[nodiscard]] inline double computeSurfaceFluidEdgeDischarge(double viscousMobility, double thicknessMeters,
+                                                             double gravityMetersPerSecondSquared,
+                                                             double headDropMeters,
+                                                             const SurfaceFluidOutflowNeighborEdge& edge) noexcept {
+    const double viscousDischarge = viscousMobility * headDropMeters * edge.edgeWidthOverCenterDistance;
+    const double inertialPrefix = thicknessMeters * edge.edgeWidthMeters;
+    if (viscousDischarge < 1.0e100 && inertialPrefix < 1.0e100) {
+        const double inertialSquared =
+            inertialPrefix * inertialPrefix * gravityMetersPerSecondSquared * std::max(thicknessMeters, headDropMeters);
+        return (viscousDischarge * viscousDischarge <= inertialSquared) ? viscousDischarge : std::sqrt(inertialSquared);
+    }
+    const double inertialDischarge =
+        inertialPrefix * std::sqrt(gravityMetersPerSecondSquared * std::max(thicknessMeters, headDropMeters));
+    return std::min(viscousDischarge, inertialDischarge);
+}
+
+inline void updateSurfaceFluidCellSubstepLimit(const SurfaceFluidRheologyParameters& rheology, double cellArea,
+                                               double thicknessMeters, double temperatureKelvin,
+                                               double ambientSkinFourthPower, double totalRate,
+                                               double significantCoolingThicknessFloor, double exposedCrustFraction,
+                                               double& localMinimumSubstepSecondsInOut) noexcept {
+    if (totalRate > 0.0) {
+        localMinimumSubstepSecondsInOut =
+            std::min(localMinimumSubstepSecondsInOut, (0.25 * cellArea * thicknessMeters) / totalRate);
+    }
+    if (thicknessMeters >= significantCoolingThicknessFloor) {
+        const double meltingBandKelvin =
+            std::max(rheology.liquidusTemperatureKelvin - rheology.solidusTemperatureKelvin, 20.0);
+        const double radiativeFlux = rheology.thermalEmissivity * exposedCrustFraction *
+                                     surfaceFluidStefanBoltzmannConstant *
+                                     std::max(0.0, computeFourthPowerValue(temperatureKelvin) - ambientSkinFourthPower);
+        const double coolingRate =
+            radiativeFlux / std::max(rheology.fluidDensityKilogramsPerCubicMeter *
+                                         rheology.effectiveHeatCapacityJoulesPerKilogramKelvin * thicknessMeters,
+                                     1.0);
+        if (coolingRate > 0.0) {
+            localMinimumSubstepSecondsInOut =
+                std::min(localMinimumSubstepSecondsInOut, (0.20 * meltingBandKelvin) / coolingRate);
+        }
+    }
+}
+
+// Portable Google Highway SIMD evaluation of the 4-substep semi-implicit Stefan-Boltzmann radiative cooling law
+// (bit-exact arithmetic with coolSurfaceFluidRadiatively; Apache-2.0 Google Highway, docs/credits.md).
+template <bool UniformRheology>
+inline void coolSurfaceFluidRadiativelyHighwayImpl(
+    const double* initialTemperaturesKelvin, const double* ambientTemperaturesKelvin, const double* thicknessesMeters,
+    const double* densitiesKilogramsPerCubicMeter, const double* effectiveHeatCapacitiesJoulesPerKilogramKelvin,
+    const double* thermalEmissivities, double uniformDensity, double uniformHeatCapacity, double uniformEmissivity,
+    std::size_t elementCount, double exposedCrustFraction, double durationSeconds,
+    double* cooledTemperaturesOutKelvin) noexcept {
+    if (elementCount == 0U) {
+        return;
+    }
+    if (!(durationSeconds > 0.0)) {
+        for (std::size_t index = 0U; index < elementCount; ++index) {
+            cooledTemperaturesOutKelvin[index] =
+                std::max(initialTemperaturesKelvin[index], ambientTemperaturesKelvin[index]);
+        }
+        return;
+    }
+
+    namespace highway = hwy::HWY_NAMESPACE;
+    const highway::ScalableTag<double> doubleTag;
+    const std::size_t laneCount = highway::Lanes(doubleTag);
+
+    const auto zeroVector = highway::Zero(doubleTag);
+    const auto oneVector = highway::Set(doubleTag, 1.0);
+    const auto minimumThicknessVector = highway::Set(doubleTag, 1.0e-3);
+    const auto minimumEmissivityFactorVector = highway::Set(doubleTag, 1.0e-3);
+    const auto exposedCrustVector = highway::Set(doubleTag, exposedCrustFraction);
+    const auto stefanBoltzmannVector = highway::Set(doubleTag, surfaceFluidStefanBoltzmannConstant);
+    const auto substepSecondsVector = highway::Set(doubleTag, durationSeconds * 0.25);
+    const auto uniformDensityHeatCapacity = highway::Set(doubleTag, uniformDensity * uniformHeatCapacity);
+    const auto uniformRadiationCoefficient = highway::Set(
+        doubleTag, std::max(uniformEmissivity * exposedCrustFraction, 1.0e-3) * surfaceFluidStefanBoltzmannConstant);
+
+    std::size_t index = 0U;
+    for (; index + laneCount <= elementCount; index += laneCount) {
+        const auto initialTemperature = highway::LoadU(doubleTag, initialTemperaturesKelvin + index);
+        const auto ambientTemperature = highway::LoadU(doubleTag, ambientTemperaturesKelvin + index);
+        const auto thickness =
+            highway::Max(highway::LoadU(doubleTag, thicknessesMeters + index), minimumThicknessVector);
+
+        auto heatCapacityPerSquareMeter = zeroVector;
+        auto radiationCoefficient = zeroVector;
+        if constexpr (UniformRheology) {
+            heatCapacityPerSquareMeter = highway::Max(highway::Mul(uniformDensityHeatCapacity, thickness), oneVector);
+            radiationCoefficient = uniformRadiationCoefficient;
+        } else {
+            const auto density = highway::LoadU(doubleTag, densitiesKilogramsPerCubicMeter + index);
+            const auto specificHeat = highway::LoadU(doubleTag, effectiveHeatCapacitiesJoulesPerKilogramKelvin + index);
+            const auto emissivity = highway::LoadU(doubleTag, thermalEmissivities + index);
+            heatCapacityPerSquareMeter =
+                highway::Max(highway::Mul(highway::Mul(density, specificHeat), thickness), oneVector);
+            radiationCoefficient =
+                highway::Mul(highway::Max(highway::Mul(emissivity, exposedCrustVector), minimumEmissivityFactorVector),
+                             stefanBoltzmannVector);
+        }
+
+        const auto ambientSquared = highway::Mul(ambientTemperature, ambientTemperature);
+        const auto ambientFourth = highway::Mul(ambientSquared, ambientSquared);
+
+        auto temperature = highway::Max(initialTemperature, ambientTemperature);
+        for (int step = 0; step < 4; ++step) {
+            const auto temperatureSquared = highway::Mul(temperature, temperature);
+            const auto temperatureFourth = highway::Mul(temperatureSquared, temperatureSquared);
+            const auto excessFourth = highway::Max(zeroVector, highway::Sub(temperatureFourth, ambientFourth));
+            const auto hasExcess = highway::Gt(excessFourth, zeroVector);
+            const auto coolingRate =
+                highway::Div(highway::Mul(radiationCoefficient, excessFourth), heatCapacityPerSquareMeter);
+            const auto temperatureGap = highway::Sub(temperature, ambientTemperature);
+            const auto decayRatio =
+                highway::Div(highway::Mul(coolingRate, substepSecondsVector), highway::Max(temperatureGap, oneVector));
+            const auto cooledStep =
+                highway::Add(ambientTemperature, highway::Div(temperatureGap, highway::Add(oneVector, decayRatio)));
+            temperature = highway::IfThenElse(hasExcess, cooledStep, ambientTemperature);
+        }
+        highway::StoreU(highway::Max(temperature, ambientTemperature), doubleTag, cooledTemperaturesOutKelvin + index);
+    }
+
+    for (; index < elementCount; ++index) {
+        const double cellDensity = UniformRheology ? uniformDensity : densitiesKilogramsPerCubicMeter[index];
+        const double cellHeatCapacity =
+            UniformRheology ? uniformHeatCapacity : effectiveHeatCapacitiesJoulesPerKilogramKelvin[index];
+        const double cellEmissivity = UniformRheology ? uniformEmissivity : thermalEmissivities[index];
+        cooledTemperaturesOutKelvin[index] = coolSurfaceFluidRadiatively(
+            initialTemperaturesKelvin[index], ambientTemperaturesKelvin[index], thicknessesMeters[index], cellDensity,
+            cellHeatCapacity, cellEmissivity, exposedCrustFraction, durationSeconds);
+    }
+}
+
+inline void coolSurfaceFluidRadiativelyVectorized(
+    const double* initialTemperaturesKelvin, const double* ambientTemperaturesKelvin, const double* thicknessesMeters,
+    const double* densitiesKilogramsPerCubicMeter, const double* effectiveHeatCapacitiesJoulesPerKilogramKelvin,
+    const double* thermalEmissivities, std::size_t elementCount, double exposedCrustFraction, double durationSeconds,
+    double* cooledTemperaturesOutKelvin) noexcept {
+    coolSurfaceFluidRadiativelyHighwayImpl<false>(
+        initialTemperaturesKelvin, ambientTemperaturesKelvin, thicknessesMeters, densitiesKilogramsPerCubicMeter,
+        effectiveHeatCapacitiesJoulesPerKilogramKelvin, thermalEmissivities, 0.0, 0.0, 0.0, elementCount,
+        exposedCrustFraction, durationSeconds, cooledTemperaturesOutKelvin);
+}
+
+inline void coolSurfaceFluidRadiativelyUniformVectorized(
+    const double* initialTemperaturesKelvin, const double* ambientTemperaturesKelvin, const double* thicknessesMeters,
+    double uniformDensity, double uniformHeatCapacity, double uniformEmissivity, std::size_t elementCount,
+    double exposedCrustFraction, double durationSeconds, double* cooledTemperaturesOutKelvin) noexcept {
+    coolSurfaceFluidRadiativelyHighwayImpl<true>(initialTemperaturesKelvin, ambientTemperaturesKelvin,
+                                                 thicknessesMeters, nullptr, nullptr, nullptr, uniformDensity,
+                                                 uniformHeatCapacity, uniformEmissivity, elementCount,
+                                                 exposedCrustFraction, durationSeconds, cooledTemperaturesOutKelvin);
+}
+
+} // namespace derivean::simulation::crustalSurface

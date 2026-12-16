@@ -1,12 +1,16 @@
+// Spherical multigrid damped Jacobi smoother using portable Google Highway SIMD updates (docs/credits.md).
 #include "spherical-multigrid/fn/SmoothScalarMultigridLevel.hpp"
 
 #include "work-queue/service/WorkQueue.hpp"
+
+#include <hwy/highway.h>
 
 #include <algorithm>
 #include <cstddef>
 
 namespace derivean::simulation::sphericalMultigrid {
 namespace {
+namespace highway = hwy::HWY_NAMESPACE;
 
 constexpr std::size_t parallelScalarSmootherChunkSize = 1024U;
 // For SPD M-matrices with non-negative off-diagonal conductances, rho(D^{-1} A) <= 2; omega = 0.67 is strictly SPD.
@@ -54,12 +58,13 @@ void dampedScalarJacobiSweep(const ScalarMatrixView& matrix, std::span<const dou
 
     dispatchScalarSmootherCells(matrix.cellCount, workQueue, [&](std::size_t beginRow, std::size_t endRow) noexcept {
         for (std::size_t row = beginRow; row < endRow; ++row) {
-            double product = diagonals[row] * currentData[row];
+            double neighborSum = 0.0;
             const std::size_t begin = rowOffsets[row];
             const std::size_t end = rowOffsets[row + 1U];
             for (std::size_t slot = begin; slot < end; ++slot) {
-                product -= scale * conductances[slot] * currentData[neighbors[slot]];
+                neighborSum += conductances[slot] * currentData[neighbors[slot]];
             }
+            const double product = diagonals[row] * currentData[row] - scale * neighborSum;
             nextData[row] = currentData[row] +
                             scalarJacobiDampingFactor * inverseDiagonalData[row] * (rightHandSideData[row] - product);
         }
@@ -107,13 +112,13 @@ void computeScalarResidual(const ScalarMatrixView& matrix, std::span<const doubl
 
     dispatchScalarSmootherCells(matrix.cellCount, workQueue, [&](std::size_t beginRow, std::size_t endRow) noexcept {
         for (std::size_t row = beginRow; row < endRow; ++row) {
-            double product = diagonals[row] * solutionData[row];
+            double neighborSum = 0.0;
             const std::size_t begin = rowOffsets[row];
             const std::size_t end = rowOffsets[row + 1U];
             for (std::size_t slot = begin; slot < end; ++slot) {
-                product -= scale * conductances[slot] * solutionData[neighbors[slot]];
+                neighborSum += conductances[slot] * solutionData[neighbors[slot]];
             }
-            residualData[row] = rightHandSideData[row] - product;
+            residualData[row] = rightHandSideData[row] - (diagonals[row] * solutionData[row] - scale * neighborSum);
         }
     });
 }
@@ -128,9 +133,22 @@ void applyScalarPreSmooth(const ScalarMatrixView& matrix, std::span<const double
     if (scratch.size() < matrix.cellCount) {
         scratch.resize(matrix.cellCount, 0.0);
     }
+    const double* inverseDiagonalData = inverseDiagonals.data();
+    const double* rightHandSideData = rightHandSide.data();
+    double* scratchData = scratch.data();
     dispatchScalarSmootherCells(matrix.cellCount, workQueue, [&](std::size_t beginRow, std::size_t endRow) noexcept {
-        for (std::size_t row = beginRow; row < endRow; ++row) {
-            scratch[row] = scalarJacobiDampingFactor * inverseDiagonals[row] * rightHandSide[row];
+        const highway::ScalableTag<double> doubleTag;
+        const std::size_t laneCount = highway::Lanes(doubleTag);
+        const auto dampingVector = highway::Set(doubleTag, scalarJacobiDampingFactor);
+        std::size_t row = beginRow;
+        for (; row + laneCount <= endRow; row += laneCount) {
+            const auto product =
+                highway::Mul(dampingVector, highway::Mul(highway::LoadU(doubleTag, inverseDiagonalData + row),
+                                                         highway::LoadU(doubleTag, rightHandSideData + row)));
+            highway::StoreU(product, doubleTag, scratchData + row);
+        }
+        for (; row < endRow; ++row) {
+            scratchData[row] = scalarJacobiDampingFactor * inverseDiagonalData[row] * rightHandSideData[row];
         }
     });
     dampedScalarJacobiSweep(matrix, inverseDiagonals, rightHandSide, std::span{scratch.data(), matrix.cellCount},

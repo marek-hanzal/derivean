@@ -186,15 +186,15 @@ std::expected<void, std::string> populateCellBuoyancyAndRheology(
             double rawCellViscosity = maximumViscosity;
             if (totalVolumeSum > 0.0) {
                 if (solidVolumeSum > 0.0 && liquidVolumeSum > 0.0) {
-                    const double liquidViscosity = std::exp(liquidLogViscositySum / liquidVolumeSum);
-                    const double solidViscosity =
-                        std::max(liquidViscosity, std::exp(solidLogViscositySum / solidVolumeSum));
+                    const double logLiquidViscosity = liquidLogViscositySum / liquidVolumeSum;
+                    const double logSolidViscosity =
+                        std::max(logLiquidViscosity, solidLogViscositySum / solidVolumeSum);
                     const double totalLiquidFraction = std::clamp(liquidVolumeSum / totalVolumeSum, 0.0, 1.0);
                     const double meanPercolation = std::clamp(weightedPercolationSum / totalVolumeSum, 0.0, 1.0);
                     const double fluidMobility =
                         rheology::computeSmoothFluidMobilityFactor(totalLiquidFraction, meanPercolation);
-                    rawCellViscosity = std::exp((1.0 - fluidMobility) * std::log(solidViscosity) +
-                                                fluidMobility * std::log(liquidViscosity));
+                    rawCellViscosity =
+                        std::exp((1.0 - fluidMobility) * logSolidViscosity + fluidMobility * logLiquidViscosity);
                 } else if (solidVolumeSum > 0.0) {
                     rawCellViscosity = std::exp(solidLogViscositySum / solidVolumeSum);
                 } else if (liquidVolumeSum > 0.0) {

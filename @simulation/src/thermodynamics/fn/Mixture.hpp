@@ -21,6 +21,11 @@ namespace derivean::simulation::thermodynamics {
     std::span<const world::ComponentMass> components, std::span<const ComponentLaw> laws, double volumeCubicMeters,
     double internalEnergyJoules);
 
+// Recovers equilibrium pressure only without allocating ComponentPhases or computing entropy.
+[[nodiscard]] std::expected<double, ThermodynamicError> recoverPressureFromVolumeAndEnergy(
+    std::span<const world::ComponentMass> components, const ValidatedLawTable& validatedLaws, double volumeCubicMeters,
+    double internalEnergyJoules);
+
 [[nodiscard]] std::expected<ThermodynamicState, ThermodynamicError> evaluateAtPressureAndEntropy(
     std::span<const world::ComponentMass> components, std::span<const ComponentLaw> laws, double pressurePascals,
     double specificEntropyJoulesPerKilogramKelvin);

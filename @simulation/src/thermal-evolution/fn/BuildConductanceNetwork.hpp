@@ -8,6 +8,10 @@
 #include <span>
 #include <string>
 
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
+
 namespace derivean::simulation::thermalEvolution {
 
 // Harmonic series thermal conductance across a shared face between two cells:
@@ -20,6 +24,7 @@ namespace derivean::simulation::thermalEvolution {
 // Constructs the canonical undirected thermal conductance network and CSR adjacency directly
 // from frozen Voronoi-column MaterialFields geometry and per-cell effective thermal conductivities.
 [[nodiscard]] std::expected<ConductanceNetwork, std::string> buildConductanceNetwork(
-    const world::MaterialFields& fields, std::span<const CellThermalProperties> cellProperties);
+    const world::MaterialFields& fields, std::span<const CellThermalProperties> cellProperties,
+    core::WorkQueue* workQueue = nullptr);
 
 } // namespace derivean::simulation::thermalEvolution

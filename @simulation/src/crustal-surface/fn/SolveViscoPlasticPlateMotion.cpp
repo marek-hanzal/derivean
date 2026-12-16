@@ -1,9 +1,12 @@
+// Visco-plastic thin-shell plate Picard-PCG solver using portable Google Highway SIMD vector kernels (docs/credits.md).
 #include "crustal-surface/fn/SolveViscoPlasticPlateMotion.hpp"
 
 #include "crustal-surface/fn/ThinShellLinearAlgebra.hpp"
 #include "crustal-surface/fn/UpdatePlateDamage.hpp"
 #include "spherical-multigrid/fn/BuildTangentBlockMultigrid.hpp"
 #include "work-queue/service/WorkQueue.hpp"
+
+#include <hwy/highway.h>
 
 #include <algorithm>
 #include <cmath>
@@ -14,7 +17,7 @@
 namespace derivean::simulation::crustalSurface {
 namespace {
 
-constexpr std::size_t parallelDegreeChunkSize = 16384U;
+constexpr std::size_t parallelDegreeChunkSize = 4096U;
 
 template <typename Callback>
 void dispatchDegreeRanges(std::size_t count, core::WorkQueue* workQueue, Callback&& callback) {
@@ -126,9 +129,28 @@ std::expected<PlateMotionSolveSummary, std::string> solveViscoPlasticPlateMotion
                 }
                 const double stepLength = currentEnergyNorm / denominator;
                 dispatchDegreeRanges(degreeCount, workQueue, [&](std::size_t begin, std::size_t end) noexcept {
-                    for (std::size_t index = begin; index < end; ++index) {
-                        velocity[index] += stepLength * searchDirection[index];
-                        residual[index] -= stepLength * operatorProduct[index];
+                    namespace highway = hwy::HWY_NAMESPACE;
+                    const highway::ScalableTag<double> doubleTag;
+                    const std::size_t laneCount = highway::Lanes(doubleTag);
+                    const auto stepVector = highway::Set(doubleTag, stepLength);
+                    double* velocityData = velocity.data();
+                    double* residualData = residual.data();
+                    const double* directionData = searchDirection.data();
+                    const double* productData = operatorProduct.data();
+                    std::size_t index = begin;
+                    for (; index + laneCount <= end; index += laneCount) {
+                        const auto nextVelocity =
+                            highway::MulAdd(stepVector, highway::LoadU(doubleTag, directionData + index),
+                                            highway::LoadU(doubleTag, velocityData + index));
+                        const auto nextResidual =
+                            highway::NegMulAdd(stepVector, highway::LoadU(doubleTag, productData + index),
+                                               highway::LoadU(doubleTag, residualData + index));
+                        highway::StoreU(nextVelocity, doubleTag, velocityData + index);
+                        highway::StoreU(nextResidual, doubleTag, residualData + index);
+                    }
+                    for (; index < end; ++index) {
+                        velocityData[index] += stepLength * directionData[index];
+                        residualData[index] -= stepLength * productData[index];
                     }
                 });
                 sphericalMultigrid::applyTangentBlockMultigridPreconditioner(
@@ -142,9 +164,21 @@ std::expected<PlateMotionSolveSummary, std::string> solveViscoPlasticPlateMotion
                 }
                 const double directionScale = nextEnergyNorm / currentEnergyNorm;
                 dispatchDegreeRanges(degreeCount, workQueue, [&](std::size_t begin, std::size_t end) noexcept {
-                    for (std::size_t index = begin; index < end; ++index) {
-                        searchDirection[index] =
-                            preconditionedResidual[index] + directionScale * searchDirection[index];
+                    namespace highway = hwy::HWY_NAMESPACE;
+                    const highway::ScalableTag<double> doubleTag;
+                    const std::size_t laneCount = highway::Lanes(doubleTag);
+                    const auto scaleVector = highway::Set(doubleTag, directionScale);
+                    double* directionData = searchDirection.data();
+                    const double* preconditionedData = preconditionedResidual.data();
+                    std::size_t index = begin;
+                    for (; index + laneCount <= end; index += laneCount) {
+                        const auto nextDirection =
+                            highway::MulAdd(scaleVector, highway::LoadU(doubleTag, directionData + index),
+                                            highway::LoadU(doubleTag, preconditionedData + index));
+                        highway::StoreU(nextDirection, doubleTag, directionData + index);
+                    }
+                    for (; index < end; ++index) {
+                        directionData[index] = preconditionedData[index] + directionScale * directionData[index];
                     }
                 });
                 currentEnergyNorm = nextEnergyNorm;

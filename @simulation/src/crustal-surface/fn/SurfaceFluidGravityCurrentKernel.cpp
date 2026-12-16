@@ -1,34 +1,18 @@
-// Cohesive gravity-current chunk kernels (~420 lines): inlined Pass 1 single-division outflow discharge + CFL,
+// Cohesive gravity-current chunk kernels (~390 lines): inlined Pass 1 single-division outflow discharge + CFL,
 // Pass 2 packed 32-byte donor state, and Pass 3 templated canonical Voronoi neighbor gather + radiative cooling.
 #include "crustal-surface/fn/SurfaceFluidGravityCurrentKernel.hpp"
 
 #include "crustal-surface/fn/CrustalStratigraphyHelpers.hpp"
+#include "crustal-surface/fn/SurfaceFluidHighwayKernels.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <type_traits>
 
 namespace derivean::simulation::crustalSurface {
 namespace {
-
-constexpr double stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth = 5.670374419e-8;
-
-[[nodiscard]] inline double computeViscousMobilityFactor(const SurfaceFluidRheologyParameters& rheology,
-                                                         double thicknessMeters, double temperatureKelvin,
-                                                         double gravity) noexcept {
-    double mobilityNumerator =
-        rheology.fluidDensityKilogramsPerCubicMeter * gravity * thicknessMeters * thicknessMeters * thicknessMeters;
-    if (rheology.liquidusTemperatureKelvin > rheology.solidusTemperatureKelvin) {
-        const double crystalFraction =
-            std::clamp((rheology.liquidusTemperatureKelvin - temperatureKelvin) /
-                           (rheology.liquidusTemperatureKelvin - rheology.solidusTemperatureKelvin),
-                       0.0, rheology.lockupCrystalFraction * 0.99);
-        const double mobileLiquidRatio = 1.0 - crystalFraction / rheology.lockupCrystalFraction;
-        mobilityNumerator *= mobileLiquidRatio * mobileLiquidRatio * std::sqrt(mobileLiquidRatio);
-    }
-    return mobilityNumerator / (3.0 * std::max(rheology.liquidViscosityPascalSeconds, 1.0e-6));
-}
 
 inline void evaluateCellOutflow(std::uint32_t cellIndex, const SurfaceFluidTransportGeometry& geometry,
                                 const SurfaceFluidTransportWorkspace& workspace,
@@ -39,7 +23,8 @@ inline void evaluateCellOutflow(std::uint32_t cellIndex, const SurfaceFluidTrans
     const double thicknessMeters = workspace.thicknessMeters[cellIndex];
     const double temperatureKelvin = workspace.temperatureKelvin[cellIndex];
     const double gravity = geometry.clampedGravityMetersPerSecondSquared[cellIndex];
-    const double viscousMobility = computeViscousMobilityFactor(rheology, thicknessMeters, temperatureKelvin, gravity);
+    const double viscousMobility =
+        computeSurfaceFluidViscousMobility(rheology, thicknessMeters, temperatureKelvin, gravity);
     const double freeSurfaceMeters = workspace.freeSurfaceMeters[cellIndex];
     const double* freeSurfaceData = workspace.freeSurfaceMeters.data();
 
@@ -52,19 +37,8 @@ inline void evaluateCellOutflow(std::uint32_t cellIndex, const SurfaceFluidTrans
         const auto& edge = edges[slot];
         const double headDropMeters = freeSurfaceMeters - freeSurfaceData[edge.neighborCellIndex];
         if (headDropMeters > 0.0) {
-            const double viscousDischarge = viscousMobility * headDropMeters * edge.edgeWidthOverCenterDistance;
-            const double inertialPrefix = thicknessMeters * edge.edgeWidthMeters;
-            double discharge = 0.0;
-            if (viscousDischarge < 1.0e100 && inertialPrefix < 1.0e100) {
-                const double inertialSquared =
-                    inertialPrefix * inertialPrefix * gravity * std::max(thicknessMeters, headDropMeters);
-                discharge = (viscousDischarge * viscousDischarge <= inertialSquared) ? viscousDischarge
-                                                                                     : std::sqrt(inertialSquared);
-            } else {
-                const double inertialDischarge =
-                    inertialPrefix * std::sqrt(gravity * std::max(thicknessMeters, headDropMeters));
-                discharge = std::min(viscousDischarge, inertialDischarge);
-            }
+            const double discharge =
+                computeSurfaceFluidEdgeDischarge(viscousMobility, thicknessMeters, gravity, headDropMeters, edge);
             slotRates[slot] = discharge;
             totalRate += discharge;
         } else {
@@ -73,25 +47,10 @@ inline void evaluateCellOutflow(std::uint32_t cellIndex, const SurfaceFluidTrans
     }
     outflowRates[cellIndex] = totalRate;
 
-    const double cellArea = geometry.cellAreaSquareMeters[cellIndex];
-    if (totalRate > 0.0) {
-        localMinimumSubstepSeconds =
-            std::min(localMinimumSubstepSeconds, (0.25 * cellArea * thicknessMeters) / totalRate);
-    }
-    if (thicknessMeters >= significantCoolingThicknessFloor) {
-        const double meltingBandKelvin =
-            std::max(rheology.liquidusTemperatureKelvin - rheology.solidusTemperatureKelvin, 20.0);
-        const double radiativeFlux =
-            rheology.thermalEmissivity * exposedCrustFraction * stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth *
-            std::max(0.0, computeFourthPowerValue(temperatureKelvin) - geometry.ambientSkinFourthPower[cellIndex]);
-        const double coolingRate =
-            radiativeFlux / std::max(rheology.fluidDensityKilogramsPerCubicMeter *
-                                         rheology.effectiveHeatCapacityJoulesPerKilogramKelvin * thicknessMeters,
-                                     1.0);
-        if (coolingRate > 0.0) {
-            localMinimumSubstepSeconds = std::min(localMinimumSubstepSeconds, (0.20 * meltingBandKelvin) / coolingRate);
-        }
-    }
+    updateSurfaceFluidCellSubstepLimit(rheology, geometry.cellAreaSquareMeters[cellIndex], thicknessMeters,
+                                       temperatureKelvin, geometry.ambientSkinFourthPower[cellIndex], totalRate,
+                                       significantCoolingThicknessFloor, exposedCrustFraction,
+                                       localMinimumSubstepSeconds);
 }
 
 inline void populateDonorScalarState(std::uint32_t cellIndex, const SurfaceFluidTransportGeometry& geometry,
@@ -375,12 +334,9 @@ void computeSparseDonorScaleRange(std::span<const std::uint32_t> cellIndices,
     }
 }
 
-SurfaceFluidGatherChunkSummary gatherAndCoolDenseRange(
-    std::uint32_t beginCell, std::uint32_t endCell, const SurfaceFluidTransportGeometry& geometry,
-    const SurfaceFluidTransportWorkspace& workspace, const std::uint8_t* isMobile, const double* cellSlotOutflowRates,
-    const SurfaceFluidDonorScalarState* donorScalars, double exposedCrustFraction, double substepSeconds,
-    SurfaceFluidNextStateBuffers& nextBuffers, std::uint8_t* isActiveOut) {
-    const std::size_t activeSpeciesCount = workspace.activeSpeciesCount;
+template <typename RunFixedSpeciesLoop>
+SurfaceFluidGatherChunkSummary dispatchGatherAndCoolBySpeciesCount(std::size_t activeSpeciesCount,
+                                                                   RunFixedSpeciesLoop&& runFixedSpeciesLoop) {
     std::array<double, maximumIndexedSpeciesKey> stackSpeciesScratch{};
     std::vector<double> overflowSpeciesScratch;
     double* speciesScratchPointer = stackSpeciesScratch.data();
@@ -390,22 +346,29 @@ SurfaceFluidGatherChunkSummary gatherAndCoolDenseRange(
     }
     switch (activeSpeciesCount) {
     case 1U:
-        return gatherAndCoolDenseLoop<1U>(beginCell, endCell, geometry, workspace, isMobile, cellSlotOutflowRates,
-                                          donorScalars, exposedCrustFraction, substepSeconds, speciesScratchPointer,
-                                          nextBuffers, isActiveOut);
+        return runFixedSpeciesLoop(std::integral_constant<std::size_t, 1U>{}, speciesScratchPointer);
     case 2U:
-        return gatherAndCoolDenseLoop<2U>(beginCell, endCell, geometry, workspace, isMobile, cellSlotOutflowRates,
-                                          donorScalars, exposedCrustFraction, substepSeconds, speciesScratchPointer,
-                                          nextBuffers, isActiveOut);
+        return runFixedSpeciesLoop(std::integral_constant<std::size_t, 2U>{}, speciesScratchPointer);
     case 3U:
-        return gatherAndCoolDenseLoop<3U>(beginCell, endCell, geometry, workspace, isMobile, cellSlotOutflowRates,
-                                          donorScalars, exposedCrustFraction, substepSeconds, speciesScratchPointer,
-                                          nextBuffers, isActiveOut);
+        return runFixedSpeciesLoop(std::integral_constant<std::size_t, 3U>{}, speciesScratchPointer);
     default:
-        return gatherAndCoolDenseLoop<0U>(beginCell, endCell, geometry, workspace, isMobile, cellSlotOutflowRates,
-                                          donorScalars, exposedCrustFraction, substepSeconds, speciesScratchPointer,
-                                          nextBuffers, isActiveOut);
+        return runFixedSpeciesLoop(std::integral_constant<std::size_t, 0U>{}, speciesScratchPointer);
     }
+}
+
+SurfaceFluidGatherChunkSummary gatherAndCoolDenseRange(
+    std::uint32_t beginCell, std::uint32_t endCell, const SurfaceFluidTransportGeometry& geometry,
+    const SurfaceFluidTransportWorkspace& workspace, const std::uint8_t* isMobile, const double* cellSlotOutflowRates,
+    const SurfaceFluidDonorScalarState* donorScalars, double exposedCrustFraction, double substepSeconds,
+    SurfaceFluidNextStateBuffers& nextBuffers, std::uint8_t* isActiveOut) {
+    return dispatchGatherAndCoolBySpeciesCount(
+        workspace.activeSpeciesCount,
+        [&]<std::size_t FixedSpeciesCount>(std::integral_constant<std::size_t, FixedSpeciesCount>,
+                                           double* speciesScratchPointer) {
+            return gatherAndCoolDenseLoop<FixedSpeciesCount>(
+                beginCell, endCell, geometry, workspace, isMobile, cellSlotOutflowRates, donorScalars,
+                exposedCrustFraction, substepSeconds, speciesScratchPointer, nextBuffers, isActiveOut);
+        });
 }
 
 SurfaceFluidGatherChunkSummary gatherAndCoolSparseRange(
@@ -413,32 +376,14 @@ SurfaceFluidGatherChunkSummary gatherAndCoolSparseRange(
     const SurfaceFluidTransportWorkspace& workspace, const std::uint8_t* isMobile, const double* cellSlotOutflowRates,
     const SurfaceFluidDonorScalarState* donorScalars, double exposedCrustFraction, double substepSeconds,
     SurfaceFluidNextStateBuffers& nextBuffers, std::uint8_t* isActiveOut) {
-    const std::size_t activeSpeciesCount = workspace.activeSpeciesCount;
-    std::array<double, maximumIndexedSpeciesKey> stackSpeciesScratch{};
-    std::vector<double> overflowSpeciesScratch;
-    double* speciesScratchPointer = stackSpeciesScratch.data();
-    if (activeSpeciesCount > stackSpeciesScratch.size()) {
-        overflowSpeciesScratch.resize(activeSpeciesCount, 0.0);
-        speciesScratchPointer = overflowSpeciesScratch.data();
-    }
-    switch (activeSpeciesCount) {
-    case 1U:
-        return gatherAndCoolSparseLoop<1U>(cellIndices, geometry, workspace, isMobile, cellSlotOutflowRates,
-                                           donorScalars, exposedCrustFraction, substepSeconds, speciesScratchPointer,
-                                           nextBuffers, isActiveOut);
-    case 2U:
-        return gatherAndCoolSparseLoop<2U>(cellIndices, geometry, workspace, isMobile, cellSlotOutflowRates,
-                                           donorScalars, exposedCrustFraction, substepSeconds, speciesScratchPointer,
-                                           nextBuffers, isActiveOut);
-    case 3U:
-        return gatherAndCoolSparseLoop<3U>(cellIndices, geometry, workspace, isMobile, cellSlotOutflowRates,
-                                           donorScalars, exposedCrustFraction, substepSeconds, speciesScratchPointer,
-                                           nextBuffers, isActiveOut);
-    default:
-        return gatherAndCoolSparseLoop<0U>(cellIndices, geometry, workspace, isMobile, cellSlotOutflowRates,
-                                           donorScalars, exposedCrustFraction, substepSeconds, speciesScratchPointer,
-                                           nextBuffers, isActiveOut);
-    }
+    return dispatchGatherAndCoolBySpeciesCount(
+        workspace.activeSpeciesCount,
+        [&]<std::size_t FixedSpeciesCount>(std::integral_constant<std::size_t, FixedSpeciesCount>,
+                                           double* speciesScratchPointer) {
+            return gatherAndCoolSparseLoop<FixedSpeciesCount>(
+                cellIndices, geometry, workspace, isMobile, cellSlotOutflowRates, donorScalars, exposedCrustFraction,
+                substepSeconds, speciesScratchPointer, nextBuffers, isActiveOut);
+        });
 }
 
 } // namespace derivean::simulation::crustalSurface

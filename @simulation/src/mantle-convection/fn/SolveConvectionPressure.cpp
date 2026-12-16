@@ -1,3 +1,5 @@
+// Cohesive SPD convection pressure projection solver (~290 lines): solves div(rho v) = 0 with spherical
+// geometric multigrid PCG and portable Google Highway SIMD vector kernels (docs/credits.md, Google Highway).
 #include "mantle-convection/fn/SolveConvectionPressure.hpp"
 
 #include "mantle-convection/fn/ColumnPressurePreconditioner.hpp"
@@ -5,6 +7,8 @@
 #include "matter/fn/MaterialTotals.hpp"
 #include "spherical-multigrid/fn/BuildScalarMultigrid.hpp"
 #include "work-queue/service/WorkQueue.hpp"
+
+#include <hwy/highway.h>
 
 #include <algorithm>
 #include <cmath>
@@ -17,7 +21,7 @@
 namespace derivean::simulation::mantleConvection {
 namespace {
 
-constexpr std::size_t parallelPressureChunkSize = 1024U;
+constexpr std::size_t parallelPressureChunkSize = 4096U;
 
 template <typename Callback>
 void dispatchPressureChunks(std::size_t cellCount, core::WorkQueue* workQueue, Callback&& callback) {
@@ -55,8 +59,17 @@ void dispatchPressureChunks(std::size_t cellCount, core::WorkQueue* workQueue, C
     const double* right = rightVector.data();
     dispatchPressureChunks(count, workQueue,
                            [&](std::size_t chunkIndex, std::size_t blockBegin, std::size_t blockEnd) noexcept {
-                               double blockSum = 0.0;
-                               for (std::size_t index = blockBegin; index < blockEnd; ++index) {
+                               namespace highway = hwy::HWY_NAMESPACE;
+                               const highway::ScalableTag<double> doubleTag;
+                               const std::size_t laneCount = highway::Lanes(doubleTag);
+                               auto vectorSum = highway::Zero(doubleTag);
+                               std::size_t index = blockBegin;
+                               for (; index + laneCount <= blockEnd; index += laneCount) {
+                                   vectorSum = highway::MulAdd(highway::LoadU(doubleTag, left + index),
+                                                               highway::LoadU(doubleTag, right + index), vectorSum);
+                               }
+                               double blockSum = highway::ReduceSum(doubleTag, vectorSum);
+                               for (; index < blockEnd; ++index) {
                                    blockSum += left[index] * right[index];
                                }
                                blockSumsScratch[chunkIndex] = blockSum;
@@ -203,13 +216,30 @@ std::expected<PressureProjectionSummary, std::string> solveConvectionPressurePro
             return std::unexpected("Convection pressure projection produced non-finite step length");
         }
 
-        dispatchPressureChunks(cellCount, workQueue,
-                               [&](std::size_t, std::size_t beginRow, std::size_t endRow) noexcept {
-                                   for (std::size_t row = beginRow; row < endRow; ++row) {
-                                       dynamicPressurePascals[row] += stepLength * searchDirection[row];
-                                       residual[row] -= stepLength * operatorProduct[row];
-                                   }
-                               });
+        dispatchPressureChunks(
+            cellCount, workQueue, [&](std::size_t, std::size_t beginRow, std::size_t endRow) noexcept {
+                namespace highway = hwy::HWY_NAMESPACE;
+                const highway::ScalableTag<double> doubleTag;
+                const std::size_t laneCount = highway::Lanes(doubleTag);
+                const auto stepVector = highway::Set(doubleTag, stepLength);
+                double* pressureData = dynamicPressurePascals.data();
+                double* residualData = residual.data();
+                const double* directionData = searchDirection.data();
+                const double* productData = operatorProduct.data();
+                std::size_t row = beginRow;
+                for (; row + laneCount <= endRow; row += laneCount) {
+                    highway::StoreU(highway::MulAdd(stepVector, highway::LoadU(doubleTag, directionData + row),
+                                                    highway::LoadU(doubleTag, pressureData + row)),
+                                    doubleTag, pressureData + row);
+                    highway::StoreU(highway::NegMulAdd(stepVector, highway::LoadU(doubleTag, productData + row),
+                                                       highway::LoadU(doubleTag, residualData + row)),
+                                    doubleTag, residualData + row);
+                }
+                for (; row < endRow; ++row) {
+                    pressureData[row] += stepLength * directionData[row];
+                    residualData[row] -= stepLength * productData[row];
+                }
+            });
         applyPreconditioner(residual, preconditionedResidual);
         completedIterations = iteration + 1U;
 
@@ -225,8 +255,20 @@ std::expected<PressureProjectionSummary, std::string> solveConvectionPressurePro
         const double directionRatio = nextEnergyNorm / currentEnergyNorm;
         dispatchPressureChunks(
             cellCount, workQueue, [&](std::size_t, std::size_t beginRow, std::size_t endRow) noexcept {
-                for (std::size_t row = beginRow; row < endRow; ++row) {
-                    searchDirection[row] = preconditionedResidual[row] + directionRatio * searchDirection[row];
+                namespace highway = hwy::HWY_NAMESPACE;
+                const highway::ScalableTag<double> doubleTag;
+                const std::size_t laneCount = highway::Lanes(doubleTag);
+                const auto ratioVector = highway::Set(doubleTag, directionRatio);
+                double* directionData = searchDirection.data();
+                const double* preconditionedData = preconditionedResidual.data();
+                std::size_t row = beginRow;
+                for (; row + laneCount <= endRow; row += laneCount) {
+                    highway::StoreU(highway::MulAdd(ratioVector, highway::LoadU(doubleTag, directionData + row),
+                                                    highway::LoadU(doubleTag, preconditionedData + row)),
+                                    doubleTag, directionData + row);
+                }
+                for (; row < endRow; ++row) {
+                    directionData[row] = preconditionedData[row] + directionRatio * directionData[row];
                 }
             });
         currentEnergyNorm = nextEnergyNorm;

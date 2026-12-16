@@ -8,7 +8,7 @@
 namespace derivean::simulation::sphericalMultigrid {
 namespace {
 
-constexpr std::size_t parallelBlockSmootherChunkSize = 16384U;
+constexpr std::size_t parallelBlockSmootherChunkSize = 2048U;
 // For 3-node triangle FEM, spectral radius rho(D^{-1} A) <= 3; omega = 0.55 < 2/3 guarantees strictly SPD smoothing.
 constexpr double blockJacobiDampingFactor = 0.55;
 

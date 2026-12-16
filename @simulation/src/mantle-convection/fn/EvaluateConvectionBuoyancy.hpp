@@ -37,7 +37,8 @@ void computeEnclosedRadialShellMasses(const world::MaterialFields& fields, std::
 
 // Computes per-cell volume-weighted thermal expansion and diffusivity from data-driven equations of state.
 [[nodiscard]] CellThermalTransportProfiles computeCellThermalTransportProfiles(
-    std::span<const thermodynamics::ThermodynamicState> states, std::span<const thermodynamics::ComponentLaw> laws);
+    std::span<const thermodynamics::ThermodynamicState> states, std::span<const thermodynamics::ComponentLaw> laws,
+    core::WorkQueue* workQueue = nullptr);
 
 // Evaluates local Rayleigh-Benard thermal boundary-layer plume permeability scale d_plume^2 / stokesDrag.
 [[nodiscard]] double computeFacePermeabilityScaleSquareMeters(double maximumPlumeDiameterMeters,

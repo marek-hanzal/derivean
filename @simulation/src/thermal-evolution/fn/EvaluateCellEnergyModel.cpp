@@ -125,54 +125,6 @@ void updateCellCaloricBandsForPressure(CellCaloricTable& table, std::size_t cell
     }
 }
 
-std::pair<double, double> evaluateCellEnergyAndHeatCapacity(const CellCaloricTable& table, std::size_t cellIndex,
-                                                            double temperatureKelvin) noexcept {
-    const double baseCapacity = table.baseHeatCapacityJoulesPerKelvin[cellIndex];
-    double internalEnergyJoules = baseCapacity * temperatureKelvin;
-    double heatCapacityJoulesPerKelvin = baseCapacity;
-
-    const std::size_t begin = table.bandOffsets[cellIndex];
-    const std::size_t end = table.bandOffsets[cellIndex + 1U];
-    for (std::size_t bandIndex = begin; bandIndex < end; ++bandIndex) {
-        const auto& band = table.bands[bandIndex];
-        if (temperatureKelvin <= band.solidusKelvin) {
-            continue;
-        }
-        if (temperatureKelvin >= band.liquidusKelvin) {
-            internalEnergyJoules += band.latentHeatJoules;
-        } else {
-            const double liquidFraction =
-                thermodynamics::liquidMassFraction(temperatureKelvin, band.solidusKelvin, band.liquidusKelvin);
-            internalEnergyJoules += band.latentHeatJoules * liquidFraction;
-            heatCapacityJoulesPerKelvin += band.latentSlopeJoulesPerKelvin;
-        }
-    }
-    return {internalEnergyJoules, heatCapacityJoulesPerKelvin};
-}
-
-std::pair<double, double> evaluateCellLiquidFractionAndDerivative(const CellCaloricTable& table, std::size_t cellIndex,
-                                                                  double temperatureKelvin) noexcept {
-    double liquidFraction = 0.0;
-    double liquidFractionDerivative = 0.0;
-    const std::size_t begin = table.bandOffsets[cellIndex];
-    const std::size_t end = table.bandOffsets[cellIndex + 1U];
-    for (std::size_t bandIndex = begin; bandIndex < end; ++bandIndex) {
-        const auto& band = table.bands[bandIndex];
-        if (temperatureKelvin <= band.solidusKelvin) {
-            continue;
-        }
-        if (temperatureKelvin >= band.liquidusKelvin) {
-            liquidFraction += band.massFraction;
-        } else {
-            const double bandLiquid =
-                thermodynamics::liquidMassFraction(temperatureKelvin, band.solidusKelvin, band.liquidusKelvin);
-            liquidFraction += band.massFraction * bandLiquid;
-            liquidFractionDerivative += band.liquidFractionSlopePerKelvin;
-        }
-    }
-    return {std::clamp(liquidFraction, 0.0, 1.0), liquidFractionDerivative};
-}
-
 bool isCellNearMeltingBand(const CellCaloricTable& table, std::size_t cellIndex, double temperatureKelvin) noexcept {
     const std::size_t begin = table.bandOffsets[cellIndex];
     const std::size_t end = table.bandOffsets[cellIndex + 1U];

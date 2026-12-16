@@ -209,7 +209,7 @@ std::expected<ThermalSubstepLedger, std::string> solveThermalSubstep(
 
         if (pressureConsistencyPass == 0 &&
             !refreshMeltingBandPressures(fields, laws, temperaturesKelvin, workspace.trialTemperaturesKelvin,
-                                         caloricTable, pressuresPascals)) {
+                                         caloricTable, pressuresPascals, workQueue)) {
             break;
         }
     }

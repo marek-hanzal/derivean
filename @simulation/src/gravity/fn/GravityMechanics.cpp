@@ -1,3 +1,5 @@
+// Cohesive planetary self-gravity driver (~280 lines): selects exact O(N^2) pairwise evaluation for small
+// bodies or Barnes (1990) target-group octree + Google Highway SIMD evaluation for large meshes (docs/credits.md).
 #include "gravity/constant/BarnesHutParameters.hpp"
 #include "gravity/fn/BarnesHutTree.hpp"
 #include "gravity/fn/Gravity.hpp"
@@ -98,19 +100,14 @@ std::expected<GravityMechanics, GravityMechanicsError> computeDirectMechanics(
     return GravityMechanics{field, std::move(volumes), totalPotentialEnergyJoules};
 }
 
-std::expected<void, GravityMechanicsError> evaluateBarnesHutPoint(const GravityField& field,
-                                                                  std::span<const double> selfEnergiesJoules,
-                                                                  std::size_t point, VolumeGravity& volumeOut,
-                                                                  double& halfMutualEnergyOut) {
-    const auto sample =
-        evaluateTreeSample(field, field.centroidsMeters[point], field.equivalentRadiiMeters[point], point);
-    if (!sample) {
-        return std::unexpected(GravityMechanicsError{sample.error(), point});
-    }
+std::expected<void, GravityMechanicsError> storeBarnesHutSample(const GravityField& field,
+                                                                std::span<const double> selfEnergiesJoules,
+                                                                std::size_t point, const GravitySample& sample,
+                                                                VolumeGravity& volumeOut, double& halfMutualEnergyOut) {
     const double massKilograms = field.massesKilograms[point];
-    const core::Vector3Double meanAccelerationMetersPerSecondSquared = sample->accelerationMetersPerSecondSquared;
+    const core::Vector3Double meanAccelerationMetersPerSecondSquared = sample.accelerationMetersPerSecondSquared;
     const core::Vector3Double forceNewtons = core::scaleVector(meanAccelerationMetersPerSecondSquared, massKilograms);
-    const double halfMutualEnergyJoules = 0.5 * (massKilograms * sample->potentialJoulesPerKilogram);
+    const double halfMutualEnergyJoules = 0.5 * (massKilograms * sample.potentialJoulesPerKilogram);
     if (!core::finitePosition(forceNewtons) || !core::finitePosition(meanAccelerationMetersPerSecondSquared) ||
         !std::isfinite(halfMutualEnergyJoules) || !(halfMutualEnergyJoules < 0.0)) {
         return std::unexpected(GravityMechanicsError{"Unrepresentable total gravitational energy", point});
@@ -124,6 +121,28 @@ std::expected<void, GravityMechanicsError> evaluateBarnesHutPoint(const GravityF
     return {};
 }
 
+std::expected<void, GravityMechanicsError> evaluateBarnesHutGroup(
+    const GravityField& field, std::span<const double> selfEnergiesJoules, std::uint32_t groupNodeIndex,
+    BarnesHutGroupScratch& scratch, std::vector<GravitySample>& groupSamplesBuffer, std::span<VolumeGravity> volumes,
+    std::span<double> halfMutualEnergiesJoules) {
+    const BarnesHutNode& groupNode = field.tree.nodes[groupNodeIndex];
+    groupSamplesBuffer.resize(groupNode.entryCount);
+    const auto evaluatedGroup = evaluateBarnesHutTargetGroup(field, groupNodeIndex, scratch, groupSamplesBuffer);
+    if (!evaluatedGroup) {
+        return std::unexpected(GravityMechanicsError{evaluatedGroup.error().second, evaluatedGroup.error().first});
+    }
+    const std::uint32_t* bodySourceIndices = field.tree.bodySourceIndices.data();
+    for (std::uint32_t localTarget = 0U; localTarget < groupNode.entryCount; ++localTarget) {
+        const std::size_t point = bodySourceIndices[groupNode.firstEntry + localTarget];
+        auto stored = storeBarnesHutSample(field, selfEnergiesJoules, point, groupSamplesBuffer[localTarget],
+                                           volumes[point], halfMutualEnergiesJoules[point]);
+        if (!stored) {
+            return std::unexpected(std::move(stored.error()));
+        }
+    }
+    return {};
+}
+
 std::expected<GravityMechanics, GravityMechanicsError> computeBarnesHutMechanics(
     const GravityView& field, std::span<const double> selfEnergiesJoules, std::stop_token cancellation,
     core::WorkQueue* workQueue) {
@@ -131,22 +150,32 @@ std::expected<GravityMechanics, GravityMechanicsError> computeBarnesHutMechanics
     std::vector<VolumeGravity> volumes(count);
     std::vector<double> halfMutualEnergiesJoules(count, 0.0);
 
-    const auto targetPointForOrderIndex = [&](std::size_t orderIndex) noexcept -> std::size_t {
-        return field->tree.bodySourceIndices.size() == count ? field->tree.bodySourceIndices[orderIndex] : orderIndex;
-    };
+    constexpr std::uint32_t targetGroupMaximumBodyCount = 32U;
+    const std::vector<std::uint32_t> targetGroups =
+        collectBarnesHutTargetGroups(field->tree, targetGroupMaximumBodyCount);
+    const std::size_t groupCount = targetGroups.size();
 
-    if (workQueue != nullptr && count > directSummationVolumeLimit) {
-        constexpr std::size_t chunkSize = 64U;
-        const std::size_t chunkCount = (count + chunkSize - 1U) / chunkSize;
+    if (workQueue != nullptr && count > directSummationVolumeLimit && groupCount > 1U) {
+        constexpr std::size_t groupsPerTask = 8U;
+        const std::size_t taskCount = (groupCount + groupsPerTask - 1U) / groupsPerTask;
         std::atomic<std::size_t> firstFailurePoint{count};
         std::atomic<bool> cancelled{false};
         std::mutex failureMutex;
         std::optional<GravityMechanicsError> firstFailure;
 
-        workQueue->runBatch(chunkCount, [&](std::size_t chunkIndex) {
-            const std::size_t beginOrder = chunkIndex * chunkSize;
-            const std::size_t endOrder = std::min(beginOrder + chunkSize, count);
-            for (std::size_t orderIndex = beginOrder; orderIndex < endOrder; ++orderIndex) {
+        workQueue->runBatch(taskCount, [&](std::size_t taskIndex) {
+            BarnesHutGroupScratch scratch;
+            scratch.unsoftenedPositionsXMeters.reserve(1024U);
+            scratch.unsoftenedPositionsYMeters.reserve(1024U);
+            scratch.unsoftenedPositionsZMeters.reserve(1024U);
+            scratch.unsoftenedGravitationalParameters.reserve(1024U);
+            scratch.nearBodyEntries.reserve(128U);
+            std::vector<GravitySample> groupSamplesBuffer;
+            groupSamplesBuffer.reserve(targetGroupMaximumBodyCount);
+
+            const std::size_t beginGroup = taskIndex * groupsPerTask;
+            const std::size_t endGroup = std::min(beginGroup + groupsPerTask, groupCount);
+            for (std::size_t groupIndex = beginGroup; groupIndex < endGroup; ++groupIndex) {
                 if (cancelled.load(std::memory_order_relaxed)) {
                     return;
                 }
@@ -154,16 +183,13 @@ std::expected<GravityMechanics, GravityMechanicsError> computeBarnesHutMechanics
                     cancelled.store(true, std::memory_order_relaxed);
                     return;
                 }
-                const std::size_t point = targetPointForOrderIndex(orderIndex);
-                if (point >= firstFailurePoint.load(std::memory_order_relaxed)) {
-                    continue;
-                }
-                auto evaluated = evaluateBarnesHutPoint(*field, selfEnergiesJoules, point, volumes[point],
-                                                        halfMutualEnergiesJoules[point]);
+                auto evaluated = evaluateBarnesHutGroup(*field, selfEnergiesJoules, targetGroups[groupIndex], scratch,
+                                                        groupSamplesBuffer, volumes, halfMutualEnergiesJoules);
                 if (!evaluated) {
                     const std::lock_guard lock{failureMutex};
-                    if (point < firstFailurePoint.load(std::memory_order_relaxed)) {
-                        firstFailurePoint.store(point, std::memory_order_relaxed);
+                    const std::size_t failedPoint = evaluated.error().point.value_or(0U);
+                    if (failedPoint < firstFailurePoint.load(std::memory_order_relaxed)) {
+                        firstFailurePoint.store(failedPoint, std::memory_order_relaxed);
                         firstFailure = std::move(evaluated.error());
                     }
                 }
@@ -177,13 +203,20 @@ std::expected<GravityMechanics, GravityMechanicsError> computeBarnesHutMechanics
             return std::unexpected(std::move(*firstFailure));
         }
     } else {
-        for (std::size_t orderIndex = 0U; orderIndex < count; ++orderIndex) {
+        BarnesHutGroupScratch scratch;
+        scratch.unsoftenedPositionsXMeters.reserve(1024U);
+        scratch.unsoftenedPositionsYMeters.reserve(1024U);
+        scratch.unsoftenedPositionsZMeters.reserve(1024U);
+        scratch.unsoftenedGravitationalParameters.reserve(1024U);
+        scratch.nearBodyEntries.reserve(128U);
+        std::vector<GravitySample> groupSamplesBuffer;
+        groupSamplesBuffer.reserve(targetGroupMaximumBodyCount);
+        for (std::size_t groupIndex = 0U; groupIndex < groupCount; ++groupIndex) {
             if (cancellation.stop_requested()) {
                 return std::unexpected(GravityMechanicsError{"Gravity integration cancelled"});
             }
-            const std::size_t point = targetPointForOrderIndex(orderIndex);
-            auto evaluated = evaluateBarnesHutPoint(*field, selfEnergiesJoules, point, volumes[point],
-                                                    halfMutualEnergiesJoules[point]);
+            auto evaluated = evaluateBarnesHutGroup(*field, selfEnergiesJoules, targetGroups[groupIndex], scratch,
+                                                    groupSamplesBuffer, volumes, halfMutualEnergiesJoules);
             if (!evaluated) {
                 return std::unexpected(std::move(evaluated.error()));
             }

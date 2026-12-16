@@ -4,6 +4,7 @@
 #include "planet-run/fn/CheckConfiguration.hpp"
 #include "planet-run/fn/ComputeBoundary.hpp"
 #include "planet-run/schema/StepInput.hpp"
+#include "threading/fn/ApplyThreadQualityOfService.hpp"
 #include <algorithm>
 #include <condition_variable>
 #include <mutex>
@@ -199,6 +200,7 @@ template <class Model> class RunController final {
     }
 
     void work() {
+        core::threading::applyCurrentThreadQualityOfService(deepTimeWorkerQualityOfService());
         for (;;) {
             std::unique_lock lock(mutex);
             changed.wait(lock, [this] {
@@ -244,8 +246,20 @@ template <class Model> class RunController final {
         return std::clamp<std::size_t>(reservedCount, 2U, 10U);
     }
 
+    [[nodiscard]] static constexpr core::threading::ThreadQualityOfService deepTimeWorkerQualityOfService() noexcept {
+#if defined(__APPLE__)
+        // PerformanceCore maps to QOS_CLASS_USER_INITIATED on macOS: keeps full P-core throughput across sustained
+        // multi-step runs (XNU demotes QOS_CLASS_UTILITY to E-cores after ~1 s, regressing steps ~4x) while remaining
+        // strictly below the QOS_CLASS_USER_INTERACTIVE UI/Metal main thread.
+        return core::threading::ThreadQualityOfService::PerformanceCore;
+#else
+        // Utility keeps Deep Time workers below the normal-priority UI thread on Windows/other hosts.
+        return core::threading::ThreadQualityOfService::Utility;
+#endif
+    }
+
     Model model;
-    core::WorkQueue queue{computeWorkerThreadCount()};
+    core::WorkQueue queue{computeWorkerThreadCount(), deepTimeWorkerQualityOfService()};
     mutable std::mutex mutex;
     std::condition_variable changed;
     RunStatus<State> status;

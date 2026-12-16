@@ -10,6 +10,10 @@
 #include <span>
 #include <vector>
 
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
+
 namespace derivean::simulation::thermalEvolution {
 
 // Performs one deterministic safeguarded 1D Newton-bisection Gauss-Seidel sweep over cells whose
@@ -30,6 +34,6 @@ bool refreshMeltingBandPressures(const world::MaterialFields& fields,
                                  std::span<const thermodynamics::ComponentLaw> laws,
                                  std::span<const double> previousTemperaturesKelvin,
                                  std::span<const double> solvedTemperaturesKelvin, CellCaloricTable& caloricTable,
-                                 std::vector<double>& pressuresPascals);
+                                 std::vector<double>& pressuresPascals, core::WorkQueue* workQueue = nullptr);
 
 } // namespace derivean::simulation::thermalEvolution

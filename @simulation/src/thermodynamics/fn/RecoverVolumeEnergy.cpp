@@ -1,3 +1,5 @@
+// Cohesive volume-energy state recovery owner (~255 lines): inverts cell (V, U) into equilibrium (P, T)
+// and phase inventory using monotone Newton-bisection and cached melting-band bounds.
 #include "matter/fn/MaterialTotals.hpp"
 #include "thermodynamics/fn/MaterialEvaluation.hpp"
 #include "thermodynamics/fn/Mixture.hpp"
@@ -95,9 +97,14 @@ std::pair<double, double> solveBracketedPressureAndTemperature(double lowerPress
     }
     return {currentPressure, currentEval.temperatureKelvin};
 }
-} // namespace
 
-std::expected<ThermodynamicState, ThermodynamicError> recoverFromVolumeAndEnergy(
+struct RecoveredPressureTemperature {
+    BoundComposition composition;
+    double pressurePascals = 0.0;
+    double temperatureKelvin = 0.0;
+};
+
+std::expected<RecoveredPressureTemperature, ThermodynamicError> solvePressureAndTemperature(
     std::span<const world::ComponentMass> components, const ValidatedLawTable& validatedLaws, double volumeCubicMeters,
     double internalEnergyJoules) {
     using enum ThermodynamicFailure;
@@ -193,14 +200,35 @@ std::expected<ThermodynamicState, ThermodynamicError> recoverFromVolumeAndEnergy
                                            solvedTemperatureKelvin, composition->maximumTemperatureKelvin),
                                temperatureLimitingComponents(*composition, solvedTemperatureKelvin)});
     }
+    return RecoveredPressureTemperature{*composition, solvedPressurePascals, solvedTemperatureKelvin};
+}
+} // namespace
 
-    auto state = buildThermodynamicState(*composition, solvedPressurePascals, solvedTemperatureKelvin,
+std::expected<double, ThermodynamicError> recoverPressureFromVolumeAndEnergy(
+    std::span<const world::ComponentMass> components, const ValidatedLawTable& validatedLaws, double volumeCubicMeters,
+    double internalEnergyJoules) {
+    const auto solved = solvePressureAndTemperature(components, validatedLaws, volumeCubicMeters, internalEnergyJoules);
+    if (!solved) {
+        return std::unexpected(solved.error());
+    }
+    return solved->pressurePascals;
+}
+
+std::expected<ThermodynamicState, ThermodynamicError> recoverFromVolumeAndEnergy(
+    std::span<const world::ComponentMass> components, const ValidatedLawTable& validatedLaws, double volumeCubicMeters,
+    double internalEnergyJoules) {
+    using enum ThermodynamicFailure;
+    const auto solved = solvePressureAndTemperature(components, validatedLaws, volumeCubicMeters, internalEnergyJoules);
+    if (!solved) {
+        return std::unexpected(solved.error());
+    }
+    auto state = buildThermodynamicState(solved->composition, solved->pressurePascals, solved->temperatureKelvin,
                                          EvaluationPurpose::occupiedVolume);
     if (!state) {
         return std::unexpected(state.error());
     }
     state->volumeCubicMeters = volumeCubicMeters;
-    state->densityKilogramsPerCubicMeter = composition->totalMassKilograms / volumeCubicMeters;
+    state->densityKilogramsPerCubicMeter = solved->composition.totalMassKilograms / volumeCubicMeters;
     state->internalEnergyJoules = internalEnergyJoules;
     if (!(state->densityKilogramsPerCubicMeter > 0.0 && std::isfinite(state->densityKilogramsPerCubicMeter))) {
         return std::unexpected(ThermodynamicError{numericalFailure, "Unrepresentable bulk density in kg/m^3"});

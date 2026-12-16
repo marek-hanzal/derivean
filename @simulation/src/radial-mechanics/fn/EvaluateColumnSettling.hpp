@@ -13,6 +13,9 @@ namespace derivean::simulation::radialMechanics {
 struct ColumnSettlingContext {
     const world::MaterialFields* fields = nullptr;
     std::span<const thermodynamics::MaterialEquationOfState* const> speciesEquations;
+    std::span<const double> speciesLogLiquidViscosities{};
+    std::span<const double> speciesLogSolidReferenceViscosities{};
+    std::span<const double> cellCentroidRadiiMeters{};
     std::span<const double> enclosedShellMassesKilograms;
     std::span<const double> centralMassSnapshotKilograms;
     std::span<const double> cellPressuresPascals;

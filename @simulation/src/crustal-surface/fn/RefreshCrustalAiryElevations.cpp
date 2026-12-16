@@ -1,8 +1,9 @@
 #include "crustal-surface/fn/AdvectCrustalStratigraphy.hpp"
-
+#include "crustal-surface/fn/StratigraphyMultiSpeciesInventory.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
+#include <array>
 #include <vector>
 
 namespace derivean::simulation::crustalSurface {
@@ -14,6 +15,12 @@ void refreshCrustalAiryElevations(const world::voronoiSphere::VoronoiSphereGrid&
                                   core::WorkQueue* workQueue) {
     const std::uint32_t cellCount = surfaceGrid.totalCellCount;
     std::vector<double> rawAiryElevations(cellCount, 0.0);
+    std::array<std::vector<std::uint32_t>, crustalStratigraphyLayerCount> layerSlotLookups{};
+    for (std::uint32_t layerIndex = lowerCrustLayerIndex; layerIndex < crustalStratigraphyLayerCount; ++layerIndex) {
+        populateLayerMultiSpeciesSlotLookup(stateInOut.layerMultiSpeciesInventories[layerIndex], cellCount,
+                                            layerSlotLookups[layerIndex], workQueue);
+    }
+
     constexpr std::size_t chunkSize = 2048U;
     const auto dispatchCells = [&](auto&& callback) {
         if (workQueue != nullptr && cellCount >= 2U * chunkSize) {
@@ -30,9 +37,23 @@ void refreshCrustalAiryElevations(const world::voronoiSphere::VoronoiSphereGrid&
 
     dispatchCells([&](std::size_t beginCell, std::size_t endCell) noexcept {
         for (std::size_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
-            rawAiryElevations[cellIndex] =
-                computeCellAiryElevationMeters(stateInOut, lookup, static_cast<std::uint32_t>(cellIndex),
-                                               upperMantleDensityKilogramsPerCubicMeter[cellIndex]);
+            const auto cellId = static_cast<std::uint32_t>(cellIndex);
+            const double mantleDensity = std::max(upperMantleDensityKilogramsPerCubicMeter[cellIndex], 1.0);
+            double airyElevationMeters = 0.0;
+            for (std::uint32_t layerIndex = lowerCrustLayerIndex; layerIndex < crustalStratigraphyLayerCount;
+                 ++layerIndex) {
+                const double thickness =
+                    std::max(static_cast<double>(stateInOut.layerThicknessMeters[layerIndex][cellId]), 0.0);
+                if (!(thickness > 0.0)) {
+                    continue;
+                }
+                const auto& slotLookup = layerSlotLookups[layerIndex];
+                const std::uint32_t slot = slotLookup.empty() ? invalidStratigraphyInventorySlot : slotLookup[cellId];
+                const double layerDensity = computeLayerDensityKilogramsPerCubicMeterWithSlot(
+                    stateInOut, lookup, layerIndex, cellId, slot, true);
+                airyElevationMeters += ((mantleDensity - layerDensity) / mantleDensity) * thickness;
+            }
+            rawAiryElevations[cellIndex] = airyElevationMeters;
         }
     });
 

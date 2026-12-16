@@ -1,12 +1,15 @@
-// Cohesive SPD thermal linear solver (~385 lines): caches SphericalMultigrid hierarchy across Newton steps
-// with strict diagonal-ratio SPD safety checks, parallel initialization, and fused PCG SpMV+dot barriers.
+// Cohesive SPD thermal linear solver (~410 lines): caches SphericalMultigrid hierarchy across Newton steps
+// with strict diagonal-ratio SPD checks, fused PCG SpMV+dot barriers, and Google Highway SIMD (docs/credits.md).
 #include "thermal-evolution/fn/SolveLinearThermalSystem.hpp"
 
 #include "matter/fn/MaterialTotals.hpp"
 #include "spherical-multigrid/fn/BuildScalarMultigrid.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
+#include <hwy/highway.h>
+
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstddef>
@@ -14,6 +17,19 @@
 
 namespace derivean::simulation::thermalEvolution {
 namespace {
+namespace highway = hwy::HWY_NAMESPACE;
+
+[[nodiscard]] double horizontalVectorSum(highway::Vec<highway::ScalableTag<double>> vectorValue) noexcept {
+    const highway::ScalableTag<double> doubleTag;
+    alignas(64) std::array<double, HWY_MAX_LANES_D(highway::ScalableTag<double>)> laneValues{};
+    highway::Store(vectorValue, doubleTag, laneValues.data());
+    double total = 0.0;
+    const std::size_t laneCount = highway::Lanes(doubleTag);
+    for (std::size_t lane = 0U; lane < laneCount; ++lane) {
+        total += laneValues[lane];
+    }
+    return total;
+}
 
 constexpr std::size_t thermalLinearChunkSize = 1024U;
 
@@ -50,14 +66,22 @@ void dispatchThermalLinearChunks(std::size_t count, core::WorkQueue* workQueue, 
     blockSumsScratch.resize(chunkCount);
     const double* left = first.data();
     const double* right = second.data();
-    dispatchThermalLinearChunks(count, workQueue,
-                                [&](std::size_t chunkIndex, std::size_t begin, std::size_t end) noexcept {
-                                    double localSum = 0.0;
-                                    for (std::size_t index = begin; index < end; ++index) {
-                                        localSum += left[index] * right[index];
-                                    }
-                                    blockSumsScratch[chunkIndex] = localSum;
-                                });
+    dispatchThermalLinearChunks(
+        count, workQueue, [&](std::size_t chunkIndex, std::size_t begin, std::size_t end) noexcept {
+            const highway::ScalableTag<double> doubleTag;
+            const std::size_t laneCount = highway::Lanes(doubleTag);
+            auto sumVector = highway::Zero(doubleTag);
+            std::size_t index = begin;
+            for (; index + laneCount <= end; index += laneCount) {
+                sumVector = highway::MulAdd(highway::LoadU(doubleTag, left + index),
+                                            highway::LoadU(doubleTag, right + index), sumVector);
+            }
+            double localSum = horizontalVectorSum(sumVector);
+            for (; index < end; ++index) {
+                localSum += left[index] * right[index];
+            }
+            blockSumsScratch[chunkIndex] = localSum;
+        });
     return sumBlockPartials(blockSumsScratch);
 }
 
@@ -75,21 +99,22 @@ void dispatchThermalLinearChunks(std::size_t count, core::WorkQueue* workQueue, 
     const auto* input = inputVector.data();
     auto* output = outputVector.data();
 
-    dispatchThermalLinearChunks(count, workQueue,
-                                [&](std::size_t chunkIndex, std::size_t beginRow, std::size_t endRow) noexcept {
-                                    double localDot = 0.0;
-                                    for (std::size_t row = beginRow; row < endRow; ++row) {
-                                        double rowSum = diagonals[row] * input[row];
-                                        const std::size_t begin = rowOffsets[row];
-                                        const std::size_t end = rowOffsets[row + 1U];
-                                        for (std::size_t entry = begin; entry < end; ++entry) {
-                                            rowSum -= substepSeconds * conductances[entry] * input[neighbors[entry]];
-                                        }
-                                        output[row] = rowSum;
-                                        localDot += input[row] * rowSum;
-                                    }
-                                    blockSumsScratch[chunkIndex] = localDot;
-                                });
+    dispatchThermalLinearChunks(
+        count, workQueue, [&](std::size_t chunkIndex, std::size_t beginRow, std::size_t endRow) noexcept {
+            double localDot = 0.0;
+            for (std::size_t row = beginRow; row < endRow; ++row) {
+                double neighborSum = 0.0;
+                const std::size_t begin = rowOffsets[row];
+                const std::size_t end = rowOffsets[row + 1U];
+                for (std::size_t entry = begin; entry < end; ++entry) {
+                    neighborSum += conductances[entry] * input[neighbors[entry]];
+                }
+                const double rowSum = diagonals[row] * input[row] - substepSeconds * neighborSum;
+                output[row] = rowSum;
+                localDot += input[row] * rowSum;
+            }
+            blockSumsScratch[chunkIndex] = localDot;
+        });
     return sumBlockPartials(blockSumsScratch);
 }
 

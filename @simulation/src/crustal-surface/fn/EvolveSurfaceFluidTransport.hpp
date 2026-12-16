@@ -36,7 +36,7 @@ struct SurfaceFluidTransportSummary {
 // Decays prior-step residual surface fluid radiative heat flux over stepDurationSeconds using each cell's
 // actual EOS surface-cap thermal emissivity and volumetric heat capacity (rho * c_p).
 void decayResidualSurfaceFluidHeatFlux(const SpeciesPropertyLookup& lookup, double stepDurationSeconds,
-                                       CrustalSurfaceState& stateInOut) noexcept;
+                                       CrustalSurfaceState& stateInOut, core::WorkQueue* workQueue = nullptr) noexcept;
 
 // Material-agnostic L_surface multi-species mobile fluid transport and radiative energy balance solver:
 // 1. Distributes ascending/surface-fed mobile fluids strictly by continuous local hydraulic permeability

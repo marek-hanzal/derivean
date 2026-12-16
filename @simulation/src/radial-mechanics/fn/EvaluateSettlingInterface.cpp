@@ -1,12 +1,14 @@
-// Cohesive two-cell radial interface settling law (~289 lines): evaluates buoyant species exchange,
-// volume conservation, gravitational potential release, and energy advection across one radial face.
+// Cohesive two-cell radial interface settling law (~368 lines): evaluates buoyant species exchange using
+// portable Google Highway SIMD exponential batches, volume conservation, and energy advection (docs/credits.md).
 #include "radial-mechanics/fn/EvaluateSettlingInterface.hpp"
 
+#include "thermodynamics/fn/HighwayMathBatch.hpp"
 #include "thermodynamics/fn/MaterialEvaluation.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 #include <vector>
 
 namespace derivean::simulation::radialMechanics {
@@ -100,6 +102,25 @@ RadialInterfaceExchange evaluateRadialInterfaceExchange(const RadialInterfaceInp
     const bool hasInterfacePressures = inputs.interfaceSpeciesPressures.size() == speciesCount;
     double totalInnerVolume = 0.0;
     double totalOuterVolume = 0.0;
+    std::size_t activeSpeciesCount = 0U;
+    alignas(64) std::array<double, inlineSpeciesCapacity> inlineExponents{};
+    alignas(64) std::array<double, inlineSpeciesCapacity> inlineExponentialValues{};
+    std::array<std::size_t, inlineSpeciesCapacity> inlineActiveIndices{};
+    std::vector<double> overflowExponents;
+    std::vector<double> overflowExponentialValues;
+    std::vector<std::size_t> overflowActiveIndices;
+    double* exponentsBuffer = inlineExponents.data();
+    double* exponentialValuesBuffer = inlineExponentialValues.data();
+    std::size_t* activeIndicesBuffer = inlineActiveIndices.data();
+    if (speciesCount > inlineSpeciesCapacity) {
+        overflowExponents.resize(speciesCount);
+        overflowExponentialValues.resize(speciesCount);
+        overflowActiveIndices.resize(speciesCount);
+        exponentsBuffer = overflowExponents.data();
+        exponentialValuesBuffer = overflowExponentialValues.data();
+        activeIndicesBuffer = overflowActiveIndices.data();
+    }
+
     for (std::size_t index = 0U; index < speciesCount; ++index) {
         const auto* equation = inputs.speciesEquations[index];
         if (equation == nullptr) {
@@ -133,14 +154,26 @@ RadialInterfaceExchange evaluateRadialInterfaceExchange(const RadialInterfaceInp
         const double thermalExponent = -equation->thermalExpansionCoefficientPerKelvin *
                                            (interfaceTemperature - equation->referenceTemperatureKelvin) -
                                        equation->meltingExpansionFraction * liquidFraction;
-        const double density =
-            equation->referenceDensityKilogramsPerCubicMeter * std::exp(compressionLogarithm + thermalExponent);
+        liquidFractions[index] = liquidFraction;
+        activeIndicesBuffer[activeSpeciesCount] = index;
+        exponentsBuffer[activeSpeciesCount] = compressionLogarithm + thermalExponent;
+        ++activeSpeciesCount;
+    }
+    if (activeSpeciesCount < 2U) {
+        return {};
+    }
+    thermodynamics::evaluateExponentialBatchHighway(exponentsBuffer, exponentialValuesBuffer, activeSpeciesCount);
+    for (std::size_t slot = 0U; slot < activeSpeciesCount; ++slot) {
+        const std::size_t index = activeIndicesBuffer[slot];
+        const auto* equation = inputs.speciesEquations[index];
+        const double density = equation->referenceDensityKilogramsPerCubicMeter * exponentialValuesBuffer[slot];
         if (!(density > 0.0) || !std::isfinite(density)) {
             return {};
         }
+        const double innerMass = std::max(0.0, inputs.innerSpeciesMassesKilograms[index]);
+        const double outerMass = std::max(0.0, inputs.outerSpeciesMassesKilograms[index]);
         densities[index] = density;
         effectiveDensities[index] = density;
-        liquidFractions[index] = liquidFraction;
         innerVolumes[index] = innerMass / density;
         outerVolumes[index] = outerMass / density;
         totalInnerVolume += innerVolumes[index];
@@ -188,6 +221,15 @@ RadialInterfaceExchange evaluateRadialInterfaceExchange(const RadialInterfaceInp
     double totalAvailableInwardVolume = 0.0;
     double totalAvailableOutwardVolume = 0.0;
 
+    const double saturationArgument = inputs.maximumFractionPerSubstep < 1.0
+                                          ? -std::log1p(-inputs.maximumFractionPerSubstep)
+                                          : std::numeric_limits<double>::infinity();
+    alignas(64) std::array<double, inlineSpeciesCapacity> pendingExpm1Arguments{};
+    alignas(64) std::array<double, inlineSpeciesCapacity> pendingExpm1Values{};
+    std::array<std::size_t, inlineSpeciesCapacity> pendingExpm1Species{};
+    std::array<std::uint8_t, inlineSpeciesCapacity> pendingExpm1IsInward{};
+    std::size_t pendingExpm1Count = 0U;
+
     for (std::size_t index = 0U; index < speciesCount; ++index) {
         const double diameter = inputs.speciesEquations[index]->characteristicDropletDiameterMeters;
         if (!(diameter > 0.0)) {
@@ -201,18 +243,55 @@ RadialInterfaceExchange evaluateRadialInterfaceExchange(const RadialInterfaceInp
             totalRawInwardVolumeRate += outerVolumes[index] * drainageRate;
             totalAvailableInwardVolume += outerVolumes[index];
             const double exponentArgument = drainageRate * inputs.substepDurationSeconds;
-            const double exchangeFraction = std::min(inputs.maximumFractionPerSubstep, -std::expm1(-exponentArgument));
-            desiredInward[index] = outerVolumes[index] * exchangeFraction;
-            totalDesiredInwardVolume += desiredInward[index];
+            if (exponentArgument >= saturationArgument) {
+                desiredInward[index] = outerVolumes[index] * inputs.maximumFractionPerSubstep;
+                totalDesiredInwardVolume += desiredInward[index];
+            } else if (pendingExpm1Count < inlineSpeciesCapacity) {
+                pendingExpm1Arguments[pendingExpm1Count] = exponentArgument;
+                pendingExpm1Species[pendingExpm1Count] = index;
+                pendingExpm1IsInward[pendingExpm1Count] = 1U;
+                ++pendingExpm1Count;
+            } else {
+                const double exchangeFraction =
+                    std::min(inputs.maximumFractionPerSubstep, -std::expm1(-exponentArgument));
+                desiredInward[index] = outerVolumes[index] * exchangeFraction;
+                totalDesiredInwardVolume += desiredInward[index];
+            }
         } else if (densityContrast < 0.0 && innerVolumes[index] > 0.0) {
             const double risingVelocity = stokesPrefactor * (-densityContrast) * squaredDiameter;
             const double riseRate = (inputs.interfaceAreaSquareMeters * risingVelocity) / totalInnerVolume;
             totalRawOutwardVolumeRate += innerVolumes[index] * riseRate;
             totalAvailableOutwardVolume += innerVolumes[index];
             const double exponentArgument = riseRate * inputs.substepDurationSeconds;
-            const double exchangeFraction = std::min(inputs.maximumFractionPerSubstep, -std::expm1(-exponentArgument));
-            desiredOutward[index] = innerVolumes[index] * exchangeFraction;
-            totalDesiredOutwardVolume += desiredOutward[index];
+            if (exponentArgument >= saturationArgument) {
+                desiredOutward[index] = innerVolumes[index] * inputs.maximumFractionPerSubstep;
+                totalDesiredOutwardVolume += desiredOutward[index];
+            } else if (pendingExpm1Count < inlineSpeciesCapacity) {
+                pendingExpm1Arguments[pendingExpm1Count] = exponentArgument;
+                pendingExpm1Species[pendingExpm1Count] = index;
+                pendingExpm1IsInward[pendingExpm1Count] = 0U;
+                ++pendingExpm1Count;
+            } else {
+                const double exchangeFraction =
+                    std::min(inputs.maximumFractionPerSubstep, -std::expm1(-exponentArgument));
+                desiredOutward[index] = innerVolumes[index] * exchangeFraction;
+                totalDesiredOutwardVolume += desiredOutward[index];
+            }
+        }
+    }
+    if (pendingExpm1Count > 0U) {
+        thermodynamics::evaluateOneMinusNegativeExpBatchHighway(pendingExpm1Arguments.data(), pendingExpm1Values.data(),
+                                                                pendingExpm1Count);
+        for (std::size_t slot = 0U; slot < pendingExpm1Count; ++slot) {
+            const std::size_t speciesIndex = pendingExpm1Species[slot];
+            const double exchangeFraction = std::min(inputs.maximumFractionPerSubstep, pendingExpm1Values[slot]);
+            if (pendingExpm1IsInward[slot] != 0U) {
+                desiredInward[speciesIndex] = outerVolumes[speciesIndex] * exchangeFraction;
+                totalDesiredInwardVolume += desiredInward[speciesIndex];
+            } else {
+                desiredOutward[speciesIndex] = innerVolumes[speciesIndex] * exchangeFraction;
+                totalDesiredOutwardVolume += desiredOutward[speciesIndex];
+            }
         }
     }
 

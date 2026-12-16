@@ -3,9 +3,12 @@
 #include "matter/fn/MaterialFields.hpp"
 #include "thermal-evolution/fn/EvaluateCellEnergyModel.hpp"
 #include "thermal-evolution/fn/EvaluateSurfaceLidBalance.hpp"
+#include "thermal-evolution/fn/ThermalCellDispatch.hpp"
 #include "thermodynamics/fn/Mixture.hpp"
+#include "thermodynamics/fn/MixtureComposition.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 
 namespace derivean::simulation::thermalEvolution {
@@ -141,29 +144,40 @@ bool refreshMeltingBandPressures(const world::MaterialFields& fields,
                                  std::span<const thermodynamics::ComponentLaw> laws,
                                  std::span<const double> previousTemperaturesKelvin,
                                  std::span<const double> solvedTemperaturesKelvin, CellCaloricTable& caloricTable,
-                                 std::vector<double>& pressuresPascals) {
-    bool updatedAnyPressure = false;
-    const std::size_t totalCells = world::cellCount(fields);
-    for (std::size_t cellIndex = 0U; cellIndex < totalCells; ++cellIndex) {
-        const double solvedTemperature = solvedTemperaturesKelvin[cellIndex];
-        if (std::abs(solvedTemperature - previousTemperaturesKelvin[cellIndex]) <= 1.0 ||
-            !isCellNearMeltingBand(caloricTable, cellIndex, solvedTemperature)) {
-            continue;
-        }
-        const auto [trialEnergy, unusedCapacity] =
-            evaluateCellEnergyAndHeatCapacity(caloricTable, cellIndex, solvedTemperature);
-        const auto recovered = thermodynamics::recoverFromVolumeAndEnergy(
-            world::componentsAt(fields, cellIndex), laws, fields.volumeCubicMeters[cellIndex], trialEnergy);
-        if (!recovered) {
-            continue;
-        }
-        if (std::abs(recovered->pressurePascals - pressuresPascals[cellIndex]) > 1.0e6) {
-            pressuresPascals[cellIndex] = recovered->pressurePascals;
-            updateCellCaloricBandsForPressure(caloricTable, cellIndex, fields, recovered->pressurePascals, laws);
-            updatedAnyPressure = true;
-        }
+                                 std::vector<double>& pressuresPascals, core::WorkQueue* workQueue) {
+    const auto validatedLaws = thermodynamics::validateComponentLaws(laws);
+    if (!validatedLaws) {
+        return false;
     }
-    return updatedAnyPressure;
+    const std::size_t totalCells = world::cellCount(fields);
+    std::atomic<bool> updatedAnyPressure{false};
+    dispatchThermalCellRanges(totalCells, workQueue, [&](std::size_t beginCell, std::size_t endCell) {
+        bool localUpdated = false;
+        for (std::size_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
+            const double solvedTemperature = solvedTemperaturesKelvin[cellIndex];
+            if (std::abs(solvedTemperature - previousTemperaturesKelvin[cellIndex]) <= 1.0 ||
+                !isCellNearMeltingBand(caloricTable, cellIndex, solvedTemperature)) {
+                continue;
+            }
+            const auto [trialEnergy, unusedCapacity] =
+                evaluateCellEnergyAndHeatCapacity(caloricTable, cellIndex, solvedTemperature);
+            const auto recoveredPressure = thermodynamics::recoverPressureFromVolumeAndEnergy(
+                world::componentsAt(fields, cellIndex), *validatedLaws, fields.volumeCubicMeters[cellIndex],
+                trialEnergy);
+            if (!recoveredPressure) {
+                continue;
+            }
+            if (std::abs(*recoveredPressure - pressuresPascals[cellIndex]) > 1.0e6) {
+                pressuresPascals[cellIndex] = *recoveredPressure;
+                updateCellCaloricBandsForPressure(caloricTable, cellIndex, fields, *recoveredPressure, laws);
+                localUpdated = true;
+            }
+        }
+        if (localUpdated) {
+            updatedAnyPressure.store(true, std::memory_order_relaxed);
+        }
+    });
+    return updatedAnyPressure.load(std::memory_order_relaxed);
 }
 
 } // namespace derivean::simulation::thermalEvolution

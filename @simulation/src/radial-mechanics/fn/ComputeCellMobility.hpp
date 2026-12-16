@@ -28,6 +28,15 @@ namespace derivean::simulation::radialMechanics {
     std::span<const thermodynamics::MaterialEquationOfState* const> speciesEquations, double pressurePascals,
     double temperatureKelvin, std::span<const PrecomputedSpeciesPressure> precomputedPressures = {}) noexcept;
 
+// Computes only effective shear viscosity [Pa*s] from species masses using caller-cached reference viscosity logs,
+// skipping cell-level erf mobility evaluation when only viscosity is required during buoyancy settling substeps.
+[[nodiscard]] double evaluateCellEffectiveViscosityFromSpecies(
+    std::span<const double> speciesMassesKilograms,
+    std::span<const thermodynamics::MaterialEquationOfState* const> speciesEquations,
+    std::span<const double> speciesLogLiquidViscosities, std::span<const double> speciesLogSolidReferenceViscosities,
+    double pressurePascals, double temperatureKelvin,
+    std::span<const PrecomputedSpeciesPressure> precomputedPressures = {}) noexcept;
+
 // Computes data-driven effective viscosity and tidal yield factor for every cell from recovered states.
 [[nodiscard]] std::expected<std::vector<CellMechanicalMobility>, std::string> computeCellMobilities(
     std::span<const thermodynamics::ThermodynamicState> states, std::span<const thermodynamics::ComponentLaw> laws,

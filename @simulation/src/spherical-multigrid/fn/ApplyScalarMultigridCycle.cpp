@@ -1,7 +1,11 @@
+// Spherical geometric multigrid V-cycle using portable Google Highway SIMD radial-layer restriction/prolongation
+// (docs/credits.md).
 #include "spherical-multigrid/fn/BuildScalarMultigrid.hpp"
 
 #include "spherical-multigrid/fn/SmoothScalarMultigridLevel.hpp"
 #include "work-queue/service/WorkQueue.hpp"
+
+#include <hwy/highway.h>
 
 #include <algorithm>
 #include <cstddef>
@@ -9,7 +13,7 @@
 namespace derivean::simulation::sphericalMultigrid {
 namespace {
 
-constexpr std::size_t parallelScalarChunkSize = 1024U;
+constexpr std::size_t parallelScalarChunkSize = 256U;
 
 template <typename Callback>
 void dispatchScalarCells(std::size_t count, core::WorkQueue* workQueue, Callback&& callback) {
@@ -34,20 +38,36 @@ void restrictScalarResidual(std::span<const double> fineResidual, bool hasCentra
     }
     const auto& childOffsets = transfer.fineChildrenOffsetsByCoarseCell;
     const auto& fineChildren = transfer.fineChildrenByCoarseCell;
+    const double* fineResidualData = fineResidual.data();
+    double* coarseRightHandSideData = coarseRightHandSide.data();
     dispatchScalarCells(
         transfer.coarseCellCount, workQueue, [&](std::size_t beginColumn, std::size_t endColumn) noexcept {
+            namespace highway = hwy::HWY_NAMESPACE;
+            const highway::ScalableTag<double> doubleTag;
+            const std::size_t laneCount = highway::Lanes(doubleTag);
             for (std::size_t coarseColumn = beginColumn; coarseColumn < endColumn; ++coarseColumn) {
                 const std::size_t coarseBase = cellOffset + coarseColumn * radialLayerCount;
                 const std::uint32_t childBegin = childOffsets[coarseColumn];
                 const std::uint32_t childEnd = childOffsets[coarseColumn + 1U];
-                for (std::uint32_t layer = 0U; layer < radialLayerCount; ++layer) {
+                std::size_t layer = 0U;
+                for (; layer + laneCount <= radialLayerCount; layer += laneCount) {
+                    auto sumVector = highway::Zero(doubleTag);
+                    for (std::uint32_t slot = childBegin; slot < childEnd; ++slot) {
+                        const std::size_t fineBase =
+                            cellOffset + static_cast<std::size_t>(fineChildren[slot]) * radialLayerCount;
+                        sumVector =
+                            highway::Add(sumVector, highway::LoadU(doubleTag, fineResidualData + fineBase + layer));
+                    }
+                    highway::StoreU(sumVector, doubleTag, coarseRightHandSideData + coarseBase + layer);
+                }
+                for (; layer < radialLayerCount; ++layer) {
                     double sum = 0.0;
                     for (std::uint32_t slot = childBegin; slot < childEnd; ++slot) {
                         const std::size_t fineBase =
                             cellOffset + static_cast<std::size_t>(fineChildren[slot]) * radialLayerCount;
-                        sum += fineResidual[fineBase + layer];
+                        sum += fineResidualData[fineBase + layer];
                     }
-                    coarseRightHandSide[coarseBase + layer] = sum;
+                    coarseRightHandSideData[coarseBase + layer] = sum;
                 }
             }
         });
@@ -60,14 +80,26 @@ void prolongAndAddScalarCorrection(std::span<const double> coarseCorrection, boo
     if (hasCentralCore) {
         fineSolution[0] += coarseCorrection[0];
     }
+    const double* coarseCorrectionData = coarseCorrection.data();
+    double* fineSolutionData = fineSolution.data();
     dispatchScalarCells(
         parentCoarseColumns.size(), workQueue, [&](std::size_t beginColumn, std::size_t endColumn) noexcept {
+            namespace highway = hwy::HWY_NAMESPACE;
+            const highway::ScalableTag<double> doubleTag;
+            const std::size_t laneCount = highway::Lanes(doubleTag);
             for (std::size_t fineColumn = beginColumn; fineColumn < endColumn; ++fineColumn) {
                 const std::size_t fineBase = cellOffset + fineColumn * radialLayerCount;
                 const std::size_t coarseBase =
                     cellOffset + static_cast<std::size_t>(parentCoarseColumns[fineColumn]) * radialLayerCount;
-                for (std::uint32_t layer = 0U; layer < radialLayerCount; ++layer) {
-                    fineSolution[fineBase + layer] += coarseCorrection[coarseBase + layer];
+                std::size_t layer = 0U;
+                for (; layer + laneCount <= radialLayerCount; layer += laneCount) {
+                    const auto updated =
+                        highway::Add(highway::LoadU(doubleTag, fineSolutionData + fineBase + layer),
+                                     highway::LoadU(doubleTag, coarseCorrectionData + coarseBase + layer));
+                    highway::StoreU(updated, doubleTag, fineSolutionData + fineBase + layer);
+                }
+                for (; layer < radialLayerCount; ++layer) {
+                    fineSolutionData[fineBase + layer] += coarseCorrectionData[coarseBase + layer];
                 }
             }
         });

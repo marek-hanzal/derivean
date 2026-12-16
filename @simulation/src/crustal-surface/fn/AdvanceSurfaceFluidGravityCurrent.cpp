@@ -1,8 +1,9 @@
-// Cohesive event-driven L_surface gravity-current scheduler (~245 lines): orchestrates per-component countdown
-// timestamps, local future-injection watchlists, dynamic merging on Voronoi contact, and zero-duration emplacement.
+// Cohesive event-driven L_surface gravity-current scheduler (~375 lines): orchestrates per-component countdown
+// timestamps, spatial-clustered speculative parallel waves, dynamic merging on Voronoi contact, and emplacement.
 #include "crustal-surface/fn/AdvanceSurfaceFluidGravityCurrent.hpp"
 
 #include "crustal-surface/fn/SurfaceFluidComponentTracker.hpp"
+#include "crustal-surface/fn/SurfaceFluidSpeculativeWave.hpp"
 #include "crustal-surface/fn/SurfaceFluidSubstepExecution.hpp"
 #include "crustal-surface/fn/SurfaceFluidTransportGeometry.hpp"
 
@@ -135,6 +136,8 @@ SurfaceFluidGravityCurrentOutcome advanceSurfaceFluidGravityCurrent(
     std::size_t nextPendingCursor = 0U;
     std::vector<std::uint32_t> scratchTouchedMobileCells;
     std::vector<std::uint32_t> scratchUnusedMobileList;
+    SpeculativeFluidWaveScratch speculativeWaveScratch{};
+    std::size_t speculativeBatchSize = 96U;
 
     const auto injectSelectedIndices = [&](std::span<const std::size_t> selectedIndices, double injectRemainingTime) {
         if (selectedIndices.empty()) {
@@ -215,10 +218,19 @@ SurfaceFluidGravityCurrentOutcome advanceSurfaceFluidGravityCurrent(
         while (nextPendingCursor < positiveInjections.size() && injectionConsumed[nextPendingCursor] != 0U) {
             ++nextPendingCursor;
         }
-        const std::uint32_t bestComponentIndex = selectEarliestActiveComponent(components);
+        const std::uint32_t bestComponentIndex = activeComponentCount == 0U
+                                                     ? static_cast<std::uint32_t>(components.size())
+                                                     : selectEarliestActiveComponent(components);
         if (bestComponentIndex == components.size()) {
             if (nextPendingCursor >= positiveInjections.size()) {
                 break;
+            }
+            const std::size_t committedWaveCount = advanceSpeculativeIsolatedFluidWave(
+                surfaceGrid, radiusSquaredSquareMeters, positiveInjections, nextPendingCursor, speculativeBatchSize,
+                maximumSubsteps, safeMaximumSpreadTimeSeconds, exposedCrustFraction, geometry, watchlist,
+                injectionConsumed, workspace, scratch, outcome, speculativeWaveScratch, workQueue);
+            if (committedWaveCount > 0U) {
+                continue;
             }
             injectPendingBatchAtTime(positiveInjections[nextPendingCursor].spreadDurationSeconds);
             continue;

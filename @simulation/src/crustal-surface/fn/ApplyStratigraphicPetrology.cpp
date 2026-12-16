@@ -1,6 +1,6 @@
-// Cohesive parallel stratigraphic petrology & root-removal kernel (~280 lines): exact multi-species Clapeyron
+// Cohesive parallel stratigraphic petrology & root-removal kernel (~496 lines): exact multi-species Clapeyron
 // metamorphism, lower-crustal anatexis, Rayleigh-Taylor delamination, and thermal asthenospheric ablation with
-// chemical-family mass conservation and 1T == NT bitwise determinism.
+// O(1) monotone CSR cursors, chemical-family mass conservation, and 1T == NT bitwise determinism.
 #include "crustal-surface/fn/ApplyStratigraphicPetrology.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <vector>
 
@@ -27,12 +28,15 @@ struct LayerSpeciesMetrics {
 };
 
 [[nodiscard]] LayerSpeciesMetrics computeSpeciesArrayMetrics(
-    const std::array<double, maximumIndexedSpeciesKey>& speciesThicknessByKey,
+    const std::array<double, maximumIndexedSpeciesKey>& speciesThicknessByKey, std::uint32_t activeMask,
     const SpeciesPropertyLookup& lookup) noexcept {
     LayerSpeciesMetrics metrics{};
     double weightedDensity = 0.0;
     double bestThickness = 0.0;
-    for (std::uint32_t speciesKey = 1U; speciesKey < maximumIndexedSpeciesKey; ++speciesKey) {
+    std::uint32_t mask = activeMask;
+    while (mask != 0U) {
+        const std::uint32_t speciesKey = static_cast<std::uint32_t>(std::countr_zero(mask));
+        mask &= (mask - 1U);
         const double thickness = speciesThicknessByKey[speciesKey];
         if (!(thickness > 0.0)) {
             continue;
@@ -50,26 +54,40 @@ struct LayerSpeciesMetrics {
     return metrics;
 }
 
-void loadLayerSpeciesIntoArray(const CrustalSurfaceState& state, std::uint32_t layerIndex, std::uint32_t cellIndex,
-                               std::uint32_t knownSlot,
-                               std::array<double, maximumIndexedSpeciesKey>& speciesThicknessByKeyOut) noexcept {
-    speciesThicknessByKeyOut.fill(0.0);
+[[nodiscard]] std::uint32_t loadLayerSpeciesIntoArray(
+    const CrustalSurfaceState& state, std::uint32_t layerIndex, std::uint32_t cellIndex, std::uint32_t knownSlot,
+    std::array<double, maximumIndexedSpeciesKey>& speciesThicknessByKeyOut) noexcept {
+    if (!(state.layerThicknessMeters[layerIndex][cellIndex] > 0.0F)) {
+        return 0U;
+    }
     std::array<SpeciesThicknessContribution, maximumIndexedSpeciesKey> entries{};
     const std::uint32_t count = readLayerSpeciesThicknesses(state, layerIndex, cellIndex, entries, knownSlot, true);
+    std::uint32_t activeMask = 0U;
     for (std::uint32_t index = 0U; index < count; ++index) {
         const std::uint8_t key = entries[index].speciesKey;
         if (key > 0U && key < maximumIndexedSpeciesKey && entries[index].thicknessMeters > 0.0) {
-            speciesThicknessByKeyOut[key] += entries[index].thicknessMeters;
+            const std::uint32_t bit = 1U << key;
+            if ((activeMask & bit) == 0U) {
+                speciesThicknessByKeyOut[key] = entries[index].thicknessMeters;
+                activeMask |= bit;
+            } else {
+                speciesThicknessByKeyOut[key] += entries[index].thicknessMeters;
+            }
         }
     }
+    return activeMask;
 }
 
 void commitSpeciesArrayToLayer(CrustalSurfaceState& state, std::uint32_t layerIndex, std::uint32_t cellIndex,
                                const std::array<double, maximumIndexedSpeciesKey>& speciesThicknessByKey,
-                               std::vector<StratigraphyCellSpeciesUpdate>& updatesOut, bool previouslyInInventory) {
+                               std::uint32_t activeMask, std::vector<StratigraphyCellSpeciesUpdate>& updatesOut,
+                               bool previouslyInInventory) {
     std::array<SpeciesThicknessContribution, maximumIndexedSpeciesKey> entries{};
     std::uint32_t count = 0U;
-    for (std::uint32_t speciesKey = 1U; speciesKey < maximumIndexedSpeciesKey; ++speciesKey) {
+    std::uint32_t mask = activeMask;
+    while (mask != 0U) {
+        const std::uint32_t speciesKey = static_cast<std::uint32_t>(std::countr_zero(mask));
+        mask &= (mask - 1U);
         if (speciesThicknessByKey[speciesKey] > 0.0) {
             entries[count++] = SpeciesThicknessContribution{
                 .speciesKey = static_cast<std::uint8_t>(speciesKey),
@@ -86,20 +104,33 @@ void commitSpeciesArrayToLayer(CrustalSurfaceState& state, std::uint32_t layerIn
 // conserving chemical-family mass exactly (removed * rho_parent == added * rho_product) without perturbing
 // non-reacting spectator species.
 bool applyMetamorphismToLayerSpecies(std::array<double, maximumIndexedSpeciesKey>& speciesThicknessByKey,
-                                     const SpeciesPropertyLookup& lookup, double midpointPressurePascals,
-                                     double midpointTemperatureKelvin, double durationSeconds) noexcept {
-    const auto snapshot = speciesThicknessByKey;
+                                     std::uint32_t& activeMaskInOut, const SpeciesPropertyLookup& lookup,
+                                     const std::array<double, maximumIndexedSpeciesKey>& metamorphicConvertedFractions,
+                                     std::uint32_t metamorphicSpeciesMask, double midpointPressurePascals,
+                                     double midpointTemperatureKelvin) noexcept {
+    std::uint32_t candidateMask = activeMaskInOut & metamorphicSpeciesMask;
+    if (candidateMask == 0U) {
+        return false;
+    }
+    std::array<double, maximumIndexedSpeciesKey> snapshot{};
+    {
+        std::uint32_t copyMask = candidateMask;
+        while (copyMask != 0U) {
+            const std::uint32_t speciesKey = static_cast<std::uint32_t>(std::countr_zero(copyMask));
+            copyMask &= (copyMask - 1U);
+            snapshot[speciesKey] = speciesThicknessByKey[speciesKey];
+        }
+    }
     bool changed = false;
-    for (std::uint32_t speciesKey = 1U; speciesKey < maximumIndexedSpeciesKey; ++speciesKey) {
+    while (candidateMask != 0U) {
+        const std::uint32_t speciesKey = static_cast<std::uint32_t>(std::countr_zero(candidateMask));
+        candidateMask &= (candidateMask - 1U);
         const double parentThickness = snapshot[speciesKey];
         if (!(parentThickness > 0.0) || lookup.equations[speciesKey] == nullptr) {
             continue;
         }
         const auto& equation = *lookup.equations[speciesKey];
-        if (equation.metamorphicProductComponent == 0U ||
-            equation.metamorphicProductComponent >= maximumIndexedSpeciesKey ||
-            !(equation.metamorphicTimescaleSeconds > 0.0) ||
-            midpointTemperatureKelvin < equation.metamorphicMinimumReactionTemperatureKelvin) {
+        if (midpointTemperatureKelvin < equation.metamorphicMinimumReactionTemperatureKelvin) {
             continue;
         }
         const auto* productEquation = lookup.equations[equation.metamorphicProductComponent];
@@ -117,16 +148,21 @@ bool applyMetamorphismToLayerSpecies(std::array<double, maximumIndexedSpeciesKey
         if (!reactionFavored) {
             continue;
         }
-        const double convertedFraction =
-            -std::expm1(-std::min(durationSeconds / equation.metamorphicTimescaleSeconds, 60.0));
-        const double parentRemovedThickness = convertedFraction * parentThickness;
+        const double parentRemovedThickness = metamorphicConvertedFractions[speciesKey] * parentThickness;
         if (parentRemovedThickness > 0.0) {
             const double parentDensity = std::max(equation.referenceDensityKilogramsPerCubicMeter, 1.0);
             const double productDensity = std::max(productEquation->referenceDensityKilogramsPerCubicMeter, 1.0);
             const double productThickness = parentRemovedThickness * (parentDensity / productDensity);
             speciesThicknessByKey[speciesKey] =
                 std::max(0.0, speciesThicknessByKey[speciesKey] - parentRemovedThickness);
-            speciesThicknessByKey[equation.metamorphicProductComponent] += productThickness;
+            const std::uint32_t productKey = equation.metamorphicProductComponent;
+            const std::uint32_t productBit = 1U << productKey;
+            if ((activeMaskInOut & productBit) == 0U) {
+                speciesThicknessByKey[productKey] = productThickness;
+                activeMaskInOut |= productBit;
+            } else {
+                speciesThicknessByKey[productKey] += productThickness;
+            }
             changed = true;
         }
     }
@@ -144,14 +180,38 @@ StratigraphicPetrologySummary applyStratigraphicMetamorphismAndAnatexis(
         return summary;
     }
     const double anatexisStepFactor = -std::expm1(-std::min(durationSeconds / crustalAnatexisTimescaleSeconds, 60.0));
+    constexpr double thermalAblationTimescale = 1.0e6 * chronology::secondsPerJulianYear;
+    const double thermalAblationStepFactor = -std::expm1(-std::min(durationSeconds / thermalAblationTimescale, 60.0));
+
+    std::array<double, maximumIndexedSpeciesKey> metamorphicConvertedFractions{};
+    std::uint32_t metamorphicSpeciesMask = 0U;
+    std::uint32_t anatexisSpeciesMask = 0U;
+    for (std::uint32_t speciesKey = 1U; speciesKey < maximumIndexedSpeciesKey; ++speciesKey) {
+        if (lookup.equations[speciesKey] == nullptr) {
+            continue;
+        }
+        const auto& equation = *lookup.equations[speciesKey];
+        if (equation.metamorphicProductComponent > 0U &&
+            equation.metamorphicProductComponent < maximumIndexedSpeciesKey &&
+            equation.metamorphicTimescaleSeconds > 0.0) {
+            metamorphicConvertedFractions[speciesKey] =
+                -std::expm1(-std::min(durationSeconds / equation.metamorphicTimescaleSeconds, 60.0));
+            metamorphicSpeciesMask |= (1U << speciesKey);
+        }
+        if (equation.partialMeltProductComponent > 0U &&
+            equation.partialMeltProductComponent < maximumIndexedSpeciesKey &&
+            equation.partialMeltDifferentiationFraction > 0.0) {
+            anatexisSpeciesMask |= (1U << speciesKey);
+        }
+    }
+
     const std::uint32_t cellCount = stateInOut.cellCount;
     const double planetRadiusMeters = std::max(stateInOut.planetRadiusMeters, 1.0);
     const double radiusSquaredSquareMeters = planetRadiusMeters * planetRadiusMeters;
 
-    const auto upperSlotLookup =
-        buildLayerMultiSpeciesSlotLookup(stateInOut.layerMultiSpeciesInventories[upperCrustLayerIndex], cellCount);
-    const auto lowerSlotLookup =
-        buildLayerMultiSpeciesSlotLookup(stateInOut.layerMultiSpeciesInventories[lowerCrustLayerIndex], cellCount);
+    const auto& capCells = stateInOut.layerMultiSpeciesInventories[surfaceCapLayerIndex].cellIndices;
+    const auto& upperCells = stateInOut.layerMultiSpeciesInventories[upperCrustLayerIndex].cellIndices;
+    const auto& lowerCells = stateInOut.layerMultiSpeciesInventories[lowerCrustLayerIndex].cellIndices;
 
     constexpr std::uint32_t chunkSize = 2048U;
     const std::size_t chunkCount =
@@ -171,10 +231,21 @@ StratigraphicPetrologySummary applyStratigraphicMetamorphismAndAnatexis(
         world::CompensatedSum localAblatedVolume{};
         world::CompensatedSum localAblatedMass{};
 
+        std::size_t capCursor = findStratigraphyInventoryCursorStart(capCells, beginCell);
+        std::size_t upperCursor = findStratigraphyInventoryCursorStart(upperCells, beginCell);
+        std::size_t lowerCursor = findStratigraphyInventoryCursorStart(lowerCells, beginCell);
+        const auto advanceSlot = advanceStratigraphyInventoryCursor;
+
         std::array<double, maximumIndexedSpeciesKey> upperSpecies{};
         std::array<double, maximumIndexedSpeciesKey> lowerSpecies{};
 
         for (std::uint32_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
+            const float rawUpperThickness = stateInOut.layerThicknessMeters[upperCrustLayerIndex][cellIndex];
+            const float rawLowerThickness = stateInOut.layerThicknessMeters[lowerCrustLayerIndex][cellIndex];
+            if (!(rawUpperThickness > 1.0F) && !(rawLowerThickness > 1.0F)) {
+                continue;
+            }
+
             const double cellArea = cellIndex < surfaceGrid.cellSolidAnglesSteradians.size()
                                         ? (radiusSquaredSquareMeters * surfaceGrid.cellSolidAnglesSteradians[cellIndex])
                                         : 0.0;
@@ -191,24 +262,28 @@ StratigraphicPetrologySummary applyStratigraphicMetamorphismAndAnatexis(
 
             const double capThickness =
                 std::max(static_cast<double>(stateInOut.layerThicknessMeters[surfaceCapLayerIndex][cellIndex]), 0.0);
-            const double capDensity =
-                computeLayerDensityKilogramsPerCubicMeter(stateInOut, lookup, surfaceCapLayerIndex, cellIndex);
+            const std::uint32_t capSlot =
+                capThickness > 0.0 ? advanceSlot(capCells, capCursor, cellIndex) : invalidStratigraphyInventorySlot;
+            const double capDensity = capThickness > 0.0
+                                          ? computeLayerDensityKilogramsPerCubicMeterWithSlot(
+                                                stateInOut, lookup, surfaceCapLayerIndex, cellIndex, capSlot, true)
+                                          : 0.0;
             double overburdenDepth = capThickness;
             double overburdenPressure = capDensity * gravity * capThickness;
 
-            const std::uint32_t upperSlot =
-                upperSlotLookup.empty() ? invalidStratigraphyInventorySlot : upperSlotLookup[cellIndex];
-            const std::uint32_t lowerSlot =
-                lowerSlotLookup.empty() ? invalidStratigraphyInventorySlot : lowerSlotLookup[cellIndex];
-            loadLayerSpeciesIntoArray(stateInOut, upperCrustLayerIndex, cellIndex, upperSlot, upperSpecies);
-            loadLayerSpeciesIntoArray(stateInOut, lowerCrustLayerIndex, cellIndex, lowerSlot, lowerSpecies);
+            const std::uint32_t upperSlot = advanceSlot(upperCells, upperCursor, cellIndex);
+            const std::uint32_t lowerSlot = advanceSlot(lowerCells, lowerCursor, cellIndex);
+            std::uint32_t upperActiveMask =
+                loadLayerSpeciesIntoArray(stateInOut, upperCrustLayerIndex, cellIndex, upperSlot, upperSpecies);
+            std::uint32_t lowerActiveMask =
+                loadLayerSpeciesIntoArray(stateInOut, lowerCrustLayerIndex, cellIndex, lowerSlot, lowerSpecies);
             bool upperModified = false;
             bool lowerModified = false;
 
             const auto applyRootRemoval = [&](std::array<double, maximumIndexedSpeciesKey>& layerSpecies,
-                                              std::uint32_t layerIndex, double depthAtLayerBase,
-                                              bool& modifiedFlag) noexcept {
-                const auto metrics = computeSpeciesArrayMetrics(layerSpecies, lookup);
+                                              std::uint32_t activeMask, std::uint32_t layerIndex,
+                                              double depthAtLayerBase, bool& modifiedFlag) noexcept {
+                const auto metrics = computeSpeciesArrayMetrics(layerSpecies, activeMask, lookup);
                 if (!(metrics.totalThicknessMeters > 0.0)) {
                     return;
                 }
@@ -237,16 +312,14 @@ StratigraphicPetrologySummary applyStratigraphicMetamorphismAndAnatexis(
                 const std::uint8_t dominantKey = metrics.dominantSpeciesKey;
                 const auto* dominantEquation =
                     (dominantKey < maximumIndexedSpeciesKey) ? lookup.equations[dominantKey] : nullptr;
-                if (dominantEquation != nullptr) {
+                if (dominantEquation != nullptr && depthAtLayerBase > lithosphereThickness) {
                     const double lithosphereBasePressure = mantleDensity * gravity * lithosphereThickness;
                     const double baseSolidus =
                         thermodynamics::solidusTemperatureKelvin(*dominantEquation, lithosphereBasePressure);
-                    if (depthAtLayerBase > lithosphereThickness && mantleTemperature > baseSolidus) {
+                    if (mantleTemperature > baseSolidus) {
                         const double submergedRoot =
                             std::min(nextLayerThickness, depthAtLayerBase - lithosphereThickness);
-                        const double thermalAblationTimescale = 1.0e6 * chronology::secondsPerJulianYear;
-                        const double ablated =
-                            submergedRoot * (-std::expm1(-std::min(durationSeconds / thermalAblationTimescale, 60.0)));
+                        const double ablated = submergedRoot * thermalAblationStepFactor;
                         const double afterAblation = std::max(0.0, nextLayerThickness - ablated);
                         const double actualAblatedThickness = std::max(0.0, nextLayerThickness - afterAblation);
                         if (actualAblatedThickness > 0.0 && cellArea > 0.0) {
@@ -259,7 +332,10 @@ StratigraphicPetrologySummary applyStratigraphicMetamorphismAndAnatexis(
                 }
                 if (nextLayerThickness != updatedThickness) {
                     const double retainedScale = std::clamp(nextLayerThickness / updatedThickness, 0.0, 1.0);
-                    for (std::uint32_t speciesKey = 1U; speciesKey < maximumIndexedSpeciesKey; ++speciesKey) {
+                    std::uint32_t mask = activeMask;
+                    while (mask != 0U) {
+                        const std::uint32_t speciesKey = static_cast<std::uint32_t>(std::countr_zero(mask));
+                        mask &= (mask - 1U);
                         layerSpecies[speciesKey] *= retainedScale;
                     }
                     modifiedFlag = true;
@@ -267,8 +343,8 @@ StratigraphicPetrologySummary applyStratigraphicMetamorphismAndAnatexis(
             };
 
             // Upper Crust: metamorphism + thermal root ablation.
-            {
-                const auto upperMetrics = computeSpeciesArrayMetrics(upperSpecies, lookup);
+            if (upperActiveMask != 0U) {
+                const auto upperMetrics = computeSpeciesArrayMetrics(upperSpecies, upperActiveMask, lookup);
                 const double thickness = upperMetrics.totalThicknessMeters;
                 const double layerDensity = upperMetrics.meanDensityKilogramsPerCubicMeter;
                 const double midpointDepth = overburdenDepth + 0.5 * thickness;
@@ -279,17 +355,19 @@ StratigraphicPetrologySummary applyStratigraphicMetamorphismAndAnatexis(
                 overburdenDepth += thickness;
                 overburdenPressure += layerDensity * gravity * thickness;
                 if (thickness > 1.0) {
-                    if (applyMetamorphismToLayerSpecies(upperSpecies, lookup, midpointPressure, midpointTemperature,
-                                                        durationSeconds)) {
+                    if (applyMetamorphismToLayerSpecies(upperSpecies, upperActiveMask, lookup,
+                                                        metamorphicConvertedFractions, metamorphicSpeciesMask,
+                                                        midpointPressure, midpointTemperature)) {
                         upperModified = true;
                     }
-                    applyRootRemoval(upperSpecies, upperCrustLayerIndex, overburdenDepth, upperModified);
+                    applyRootRemoval(upperSpecies, upperActiveMask, upperCrustLayerIndex, overburdenDepth,
+                                     upperModified);
                 }
             }
 
             // Lower Crust: metamorphism + partial remelting / anatexis into Upper Crust + delamination/ablation.
-            {
-                const auto lowerMetrics = computeSpeciesArrayMetrics(lowerSpecies, lookup);
+            if (lowerActiveMask != 0U) {
+                const auto lowerMetrics = computeSpeciesArrayMetrics(lowerSpecies, lowerActiveMask, lookup);
                 const double thickness = lowerMetrics.totalThicknessMeters;
                 const double layerDensity = lowerMetrics.meanDensityKilogramsPerCubicMeter;
                 const double midpointDepth = overburdenDepth + 0.5 * thickness;
@@ -300,58 +378,81 @@ StratigraphicPetrologySummary applyStratigraphicMetamorphismAndAnatexis(
                 overburdenDepth += thickness;
                 overburdenPressure += layerDensity * gravity * thickness;
                 if (thickness > 1.0) {
-                    if (applyMetamorphismToLayerSpecies(lowerSpecies, lookup, midpointPressure, midpointTemperature,
-                                                        durationSeconds)) {
+                    if (applyMetamorphismToLayerSpecies(lowerSpecies, lowerActiveMask, lookup,
+                                                        metamorphicConvertedFractions, metamorphicSpeciesMask,
+                                                        midpointPressure, midpointTemperature)) {
                         lowerModified = true;
                     }
-                    const auto preAnatexisLower = lowerSpecies;
-                    for (std::uint32_t speciesKey = 1U; speciesKey < maximumIndexedSpeciesKey; ++speciesKey) {
-                        const double speciesThickness = preAnatexisLower[speciesKey];
-                        if (!(speciesThickness > 0.0) || lookup.equations[speciesKey] == nullptr) {
-                            continue;
+                    std::uint32_t candidateAnatexisMask = lowerActiveMask & anatexisSpeciesMask;
+                    if (candidateAnatexisMask != 0U) {
+                        std::array<double, maximumIndexedSpeciesKey> preAnatexisLower{};
+                        {
+                            std::uint32_t copyMask = candidateAnatexisMask;
+                            while (copyMask != 0U) {
+                                const std::uint32_t key = static_cast<std::uint32_t>(std::countr_zero(copyMask));
+                                copyMask &= (copyMask - 1U);
+                                preAnatexisLower[key] = lowerSpecies[key];
+                            }
                         }
-                        const auto& equation = *lookup.equations[speciesKey];
-                        if (equation.partialMeltProductComponent == 0U ||
-                            equation.partialMeltProductComponent >= maximumIndexedSpeciesKey ||
-                            !(equation.partialMeltDifferentiationFraction > 0.0) ||
-                            midpointPressure < equation.minimumDifferentiationPressurePascals ||
-                            midpointPressure > equation.maximumDifferentiationPressurePascals) {
-                            continue;
-                        }
-                        const auto* productEquation = lookup.equations[equation.partialMeltProductComponent];
-                        const double solidus = thermodynamics::solidusTemperatureKelvin(equation, midpointPressure);
-                        const double liquidus = thermodynamics::liquidusTemperatureKelvin(equation, midpointPressure);
-                        if (productEquation != nullptr && midpointTemperature > solidus && liquidus > solidus) {
-                            const double meltFraction =
-                                std::clamp((midpointTemperature - solidus) / (liquidus - solidus), 0.0, 1.0);
-                            const double extractFraction = std::clamp(
-                                meltFraction * equation.partialMeltDifferentiationFraction * anatexisStepFactor, 0.0,
-                                0.35);
-                            const double extractedThickness = extractFraction * speciesThickness;
-                            if (extractedThickness > 0.0) {
-                                const double parentDensity =
-                                    std::max(equation.referenceDensityKilogramsPerCubicMeter, 1.0);
-                                const double productDensity =
-                                    std::max(productEquation->referenceDensityKilogramsPerCubicMeter, 1.0);
-                                const double buoyantThickness = extractedThickness * (parentDensity / productDensity);
-                                lowerSpecies[speciesKey] = std::max(0.0, lowerSpecies[speciesKey] - extractedThickness);
-                                upperSpecies[equation.partialMeltProductComponent] += buoyantThickness;
-                                lowerModified = true;
-                                upperModified = true;
+                        while (candidateAnatexisMask != 0U) {
+                            const std::uint32_t speciesKey =
+                                static_cast<std::uint32_t>(std::countr_zero(candidateAnatexisMask));
+                            candidateAnatexisMask &= (candidateAnatexisMask - 1U);
+                            const double speciesThickness = preAnatexisLower[speciesKey];
+                            if (!(speciesThickness > 0.0) || lookup.equations[speciesKey] == nullptr) {
+                                continue;
+                            }
+                            const auto& equation = *lookup.equations[speciesKey];
+                            if (midpointPressure < equation.minimumDifferentiationPressurePascals ||
+                                midpointPressure > equation.maximumDifferentiationPressurePascals) {
+                                continue;
+                            }
+                            const auto* productEquation = lookup.equations[equation.partialMeltProductComponent];
+                            const double solidus = thermodynamics::solidusTemperatureKelvin(equation, midpointPressure);
+                            const double liquidus =
+                                thermodynamics::liquidusTemperatureKelvin(equation, midpointPressure);
+                            if (productEquation != nullptr && midpointTemperature > solidus && liquidus > solidus) {
+                                const double meltFraction =
+                                    std::clamp((midpointTemperature - solidus) / (liquidus - solidus), 0.0, 1.0);
+                                const double extractFraction = std::clamp(
+                                    meltFraction * equation.partialMeltDifferentiationFraction * anatexisStepFactor,
+                                    0.0, 0.35);
+                                const double extractedThickness = extractFraction * speciesThickness;
+                                if (extractedThickness > 0.0) {
+                                    const double parentDensity =
+                                        std::max(equation.referenceDensityKilogramsPerCubicMeter, 1.0);
+                                    const double productDensity =
+                                        std::max(productEquation->referenceDensityKilogramsPerCubicMeter, 1.0);
+                                    const double buoyantThickness =
+                                        extractedThickness * (parentDensity / productDensity);
+                                    lowerSpecies[speciesKey] =
+                                        std::max(0.0, lowerSpecies[speciesKey] - extractedThickness);
+                                    const std::uint32_t productKey = equation.partialMeltProductComponent;
+                                    const std::uint32_t productBit = 1U << productKey;
+                                    if ((upperActiveMask & productBit) == 0U) {
+                                        upperSpecies[productKey] = buoyantThickness;
+                                        upperActiveMask |= productBit;
+                                    } else {
+                                        upperSpecies[productKey] += buoyantThickness;
+                                    }
+                                    lowerModified = true;
+                                    upperModified = true;
+                                }
                             }
                         }
                     }
-                    applyRootRemoval(lowerSpecies, lowerCrustLayerIndex, overburdenDepth, lowerModified);
+                    applyRootRemoval(lowerSpecies, lowerActiveMask, lowerCrustLayerIndex, overburdenDepth,
+                                     lowerModified);
                 }
             }
 
             if (upperModified) {
-                commitSpeciesArrayToLayer(stateInOut, upperCrustLayerIndex, cellIndex, upperSpecies, localUpperUpdates,
-                                          upperSlot != invalidStratigraphyInventorySlot);
+                commitSpeciesArrayToLayer(stateInOut, upperCrustLayerIndex, cellIndex, upperSpecies, upperActiveMask,
+                                          localUpperUpdates, upperSlot != invalidStratigraphyInventorySlot);
             }
             if (lowerModified) {
-                commitSpeciesArrayToLayer(stateInOut, lowerCrustLayerIndex, cellIndex, lowerSpecies, localLowerUpdates,
-                                          lowerSlot != invalidStratigraphyInventorySlot);
+                commitSpeciesArrayToLayer(stateInOut, lowerCrustLayerIndex, cellIndex, lowerSpecies, lowerActiveMask,
+                                          localLowerUpdates, lowerSlot != invalidStratigraphyInventorySlot);
             }
         }
         chunkSummaries[chunkIndex] = StratigraphicPetrologySummary{

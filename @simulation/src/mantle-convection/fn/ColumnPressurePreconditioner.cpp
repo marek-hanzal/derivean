@@ -1,14 +1,17 @@
 #include "mantle-convection/fn/ColumnPressurePreconditioner.hpp"
 
 #include "matter/fn/MaterialTotals.hpp"
+#include "work-queue/service/WorkQueue.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <format>
 #include <vector>
 
 namespace derivean::simulation::mantleConvection {
 
-void assemblePressureProjectionOperator(ConvectionNetwork& network, double gaugeRegularization) {
+void assemblePressureProjectionOperator(ConvectionNetwork& network, double gaugeRegularization,
+                                        core::WorkQueue* workQueue) {
     const std::size_t totalCells = network.cellCount;
     std::vector<std::size_t> rowCounts(totalCells, 0U);
     network.rightHandSideKilogramsPerSecond.assign(totalCells, 0.0);
@@ -50,27 +53,40 @@ void assemblePressureProjectionOperator(ConvectionNetwork& network, double gauge
     }
 
     network.diagonalEntries.assign(totalCells, 1.0);
-    for (std::size_t row = 0U; row < totalCells; ++row) {
-        const std::size_t begin = network.rowOffsets[row];
-        const std::size_t end = network.rowOffsets[row + 1U];
-        for (std::size_t cursor = begin + 1U; cursor < end; ++cursor) {
-            const std::uint32_t keyCell = network.neighborCells[cursor];
-            const double keyWeight = network.neighborConductances[cursor];
-            std::size_t position = cursor;
-            while (position > begin && network.neighborCells[position - 1U] > keyCell) {
-                network.neighborCells[position] = network.neighborCells[position - 1U];
-                network.neighborConductances[position] = network.neighborConductances[position - 1U];
-                --position;
+    const auto sortAndSumRows = [&](std::size_t beginRow, std::size_t endRow) noexcept {
+        for (std::size_t row = beginRow; row < endRow; ++row) {
+            const std::size_t begin = network.rowOffsets[row];
+            const std::size_t end = network.rowOffsets[row + 1U];
+            for (std::size_t cursor = begin + 1U; cursor < end; ++cursor) {
+                const std::uint32_t keyCell = network.neighborCells[cursor];
+                const double keyWeight = network.neighborConductances[cursor];
+                std::size_t position = cursor;
+                while (position > begin && network.neighborCells[position - 1U] > keyCell) {
+                    network.neighborCells[position] = network.neighborCells[position - 1U];
+                    network.neighborConductances[position] = network.neighborConductances[position - 1U];
+                    --position;
+                }
+                network.neighborCells[position] = keyCell;
+                network.neighborConductances[position] = keyWeight;
             }
-            network.neighborCells[position] = keyCell;
-            network.neighborConductances[position] = keyWeight;
+            world::CompensatedSum conductanceSum{};
+            for (std::size_t slot = begin; slot < end; ++slot) {
+                world::accumulate(conductanceSum, network.neighborConductances[slot]);
+            }
+            const double rowConductance = world::combined(conductanceSum);
+            network.diagonalEntries[row] = rowConductance > 0.0 ? (rowConductance * (1.0 + gaugeRegularization)) : 1.0;
         }
-        world::CompensatedSum conductanceSum{};
-        for (std::size_t slot = begin; slot < end; ++slot) {
-            world::accumulate(conductanceSum, network.neighborConductances[slot]);
-        }
-        const double rowConductance = world::combined(conductanceSum);
-        network.diagonalEntries[row] = rowConductance > 0.0 ? (rowConductance * (1.0 + gaugeRegularization)) : 1.0;
+    };
+    constexpr std::size_t rowChunkSize = 4096U;
+    if (workQueue != nullptr && totalCells >= 2U * rowChunkSize) {
+        const std::size_t chunkCount = (totalCells + rowChunkSize - 1U) / rowChunkSize;
+        workQueue->runBatch(chunkCount, [&](std::size_t chunkIndex) noexcept {
+            const std::size_t beginRow = chunkIndex * rowChunkSize;
+            const std::size_t endRow = std::min(beginRow + rowChunkSize, totalCells);
+            sortAndSumRows(beginRow, endRow);
+        });
+    } else {
+        sortAndSumRows(0U, totalCells);
     }
 }
 

@@ -1,4 +1,4 @@
-// Cohesive L_surface multi-species surface fluid transport orchestrator (~275 lines): canonical source ordering,
+// Cohesive L_surface multi-species surface fluid transport orchestrator (~290 lines): canonical source ordering,
 // read-only permeability/volatile evaluation, joint gravity-current solve, and parallel deterministic commit.
 #include "crustal-surface/fn/EvolveSurfaceFluidTransport.hpp"
 
@@ -33,10 +33,10 @@ SurfaceFluidTransportSummary evolveSurfaceFluidTransport(const world::voronoiSph
     const double radiusSquaredSquareMeters = planetRadiusMeters * planetRadiusMeters;
 
     if (decayPriorResidualHeatFlux) {
-        decayResidualSurfaceFluidHeatFlux(lookup, stepDurationSeconds, stateInOut);
+        decayResidualSurfaceFluidHeatFlux(lookup, stepDurationSeconds, stateInOut, workQueue);
     }
     if (fluidSources.empty()) {
-        summary.anySurfaceCapCompacted = compactSurfaceCapStratigraphy(lookup, stateInOut);
+        summary.anySurfaceCapCompacted = compactSurfaceCapStratigraphy(lookup, stateInOut, workQueue);
         return summary;
     }
 
@@ -283,7 +283,7 @@ SurfaceFluidTransportSummary evolveSurfaceFluidTransport(const world::voronoiSph
     }
 
     // Uniform per-step Surface Cap compaction across all cells (independent of whether a fluid deposit occurred).
-    summary.anySurfaceCapCompacted = compactSurfaceCapStratigraphy(lookup, stateInOut);
+    summary.anySurfaceCapCompacted = compactSurfaceCapStratigraphy(lookup, stateInOut, workQueue);
     return summary;
 }
 

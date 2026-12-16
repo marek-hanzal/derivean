@@ -5,7 +5,7 @@
 #include <vector>
 
 namespace derivean::simulation::thermodynamics {
-inline constexpr std::size_t inlineCompositionCapacity = 16;
+inline constexpr std::size_t inlineCompositionCapacity = 8;
 
 struct BoundComposition {
     std::array<BoundComponent, inlineCompositionCapacity> inlineComponents{};

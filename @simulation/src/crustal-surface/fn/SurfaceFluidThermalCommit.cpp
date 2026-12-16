@@ -2,6 +2,7 @@
 
 #include "crustal-surface/fn/DistributeBuoyantFluidByPermeability.hpp"
 #include "crustal-surface/fn/EvolveSurfaceFluidTransport.hpp"
+#include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -123,43 +124,73 @@ void commitDepositedSurfaceFluidCell(const SurfaceFluidRheologyParameters& rheol
 }
 
 void decayResidualSurfaceFluidHeatFlux(const SpeciesPropertyLookup& lookup, double stepDurationSeconds,
-                                       CrustalSurfaceState& stateInOut) noexcept {
+                                       CrustalSurfaceState& stateInOut, core::WorkQueue* workQueue) noexcept {
     if (!(stepDurationSeconds > 0.0)) {
         return;
     }
     const std::uint32_t cellCount = stateInOut.cellCount;
-    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-        const double priorFlux =
-            std::max(static_cast<double>(stateInOut.surfaceFluidHeatFluxWattsPerSquareMeter[cellIndex]), 0.0);
-        if (!(priorFlux > 0.0)) {
-            stateInOut.surfaceFluidHeatFluxWattsPerSquareMeter[cellIndex] = 0.0F;
-            continue;
+    const auto& capInventory = stateInOut.layerMultiSpeciesInventories[surfaceCapLayerIndex];
+    const auto& capCells = capInventory.cellIndices;
+    constexpr std::uint32_t chunkSize = 4096U;
+    const std::size_t chunkCount =
+        std::max<std::size_t>(1U, (static_cast<std::size_t>(cellCount) + chunkSize - 1U) / chunkSize);
+
+    const auto decayChunk = [&](std::size_t chunkIndex) noexcept {
+        const std::uint32_t beginCell = static_cast<std::uint32_t>(chunkIndex * chunkSize);
+        const std::uint32_t endCell =
+            static_cast<std::uint32_t>(std::min<std::size_t>(beginCell + chunkSize, cellCount));
+        std::size_t capCursor =
+            capCells.empty()
+                ? 0U
+                : static_cast<std::size_t>(std::ranges::lower_bound(capCells, beginCell) - capCells.begin());
+
+        for (std::uint32_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
+            const double priorFlux =
+                std::max(static_cast<double>(stateInOut.surfaceFluidHeatFluxWattsPerSquareMeter[cellIndex]), 0.0);
+            if (!(priorFlux > 0.0)) {
+                stateInOut.surfaceFluidHeatFluxWattsPerSquareMeter[cellIndex] = 0.0F;
+                continue;
+            }
+            const double emplacedThickness =
+                std::max(static_cast<double>(stateInOut.emplacedSurfaceFluidThicknessMeters[cellIndex]), 0.0);
+            const double surfaceCapThickness =
+                std::max(static_cast<double>(stateInOut.layerThicknessMeters[surfaceCapLayerIndex][cellIndex]), 0.0);
+            const double physicalFluidThickness = emplacedThickness > 0.0 ? emplacedThickness : surfaceCapThickness;
+            if (!(physicalFluidThickness > 0.0)) {
+                stateInOut.surfaceFluidHeatFluxWattsPerSquareMeter[cellIndex] = 0.0F;
+                continue;
+            }
+            while (capCursor < capCells.size() && capCells[capCursor] < cellIndex) {
+                ++capCursor;
+            }
+            const std::uint32_t capSlot = (capCursor < capCells.size() && capCells[capCursor] == cellIndex)
+                                              ? static_cast<std::uint32_t>(capCursor)
+                                              : invalidStratigraphyInventorySlot;
+            const double ambientSkin =
+                std::max(static_cast<double>(stateInOut.surfaceSkinTemperatureKelvin[cellIndex]), 100.0);
+            const double effectiveSkinThickness =
+                std::min(physicalFluidThickness, maximumConductiveCoolingSkinThicknessMeters);
+            const SurfaceLayerThermalProperties thermalProperties = computeLayerThermalPropertiesWithSlot(
+                stateInOut, lookup, surfaceCapLayerIndex, cellIndex, capSlot, true);
+            const double linearizedRadiation = 4.0 * thermalProperties.thermalEmissivity *
+                                               stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth * ambientSkin *
+                                               ambientSkin * ambientSkin;
+            const double coolingTimescaleSeconds =
+                (thermalProperties.volumetricHeatCapacityJoulesPerCubicMeterKelvin * effectiveSkinThickness) /
+                std::max(linearizedRadiation, 1.0e-6);
+            const double retainedFlux =
+                priorFlux * std::exp(-std::min(stepDurationSeconds / coolingTimescaleSeconds, 60.0));
+            stateInOut.surfaceFluidHeatFluxWattsPerSquareMeter[cellIndex] =
+                retainedFlux > 1.0e-6 ? static_cast<float>(retainedFlux) : 0.0F;
         }
-        const double emplacedThickness =
-            std::max(static_cast<double>(stateInOut.emplacedSurfaceFluidThicknessMeters[cellIndex]), 0.0);
-        const double surfaceCapThickness =
-            std::max(static_cast<double>(stateInOut.layerThicknessMeters[surfaceCapLayerIndex][cellIndex]), 0.0);
-        const double physicalFluidThickness = emplacedThickness > 0.0 ? emplacedThickness : surfaceCapThickness;
-        if (!(physicalFluidThickness > 0.0)) {
-            stateInOut.surfaceFluidHeatFluxWattsPerSquareMeter[cellIndex] = 0.0F;
-            continue;
+    };
+
+    if (workQueue != nullptr && chunkCount >= 2U) {
+        workQueue->runBatch(chunkCount, decayChunk);
+    } else {
+        for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {
+            decayChunk(chunkIndex);
         }
-        const double ambientSkin =
-            std::max(static_cast<double>(stateInOut.surfaceSkinTemperatureKelvin[cellIndex]), 100.0);
-        const double effectiveSkinThickness =
-            std::min(physicalFluidThickness, maximumConductiveCoolingSkinThicknessMeters);
-        const SurfaceLayerThermalProperties thermalProperties =
-            computeLayerThermalProperties(stateInOut, lookup, surfaceCapLayerIndex, cellIndex);
-        const double linearizedRadiation = 4.0 * thermalProperties.thermalEmissivity *
-                                           stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth * ambientSkin *
-                                           ambientSkin * ambientSkin;
-        const double coolingTimescaleSeconds =
-            (thermalProperties.volumetricHeatCapacityJoulesPerCubicMeterKelvin * effectiveSkinThickness) /
-            std::max(linearizedRadiation, 1.0e-6);
-        const double retainedFlux =
-            priorFlux * std::exp(-std::min(stepDurationSeconds / coolingTimescaleSeconds, 60.0));
-        stateInOut.surfaceFluidHeatFluxWattsPerSquareMeter[cellIndex] =
-            retainedFlux > 1.0e-6 ? static_cast<float>(retainedFlux) : 0.0F;
     }
 }
 

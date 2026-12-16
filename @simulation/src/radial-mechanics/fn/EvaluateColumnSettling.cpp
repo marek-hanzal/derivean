@@ -83,8 +83,10 @@ constexpr std::size_t inlineColumnLayerCapacity = 32U;
     const double centralRadius = fields.coreInnerRadiusMeters;
     const std::size_t columnInterfaceBase = static_cast<std::size_t>(columnIndex) * radialLayerCount;
     const std::size_t bottomCell = world::columnCellIndex(columnIndex, 0U, radialLayerCount);
-    const double bottomCentroid = world::columnCellCentroidRadiusMeters(fields.innerRadiusMeters[bottomCell],
-                                                                        fields.outerRadiusMeters[bottomCell]);
+    const double bottomCentroid = bottomCell < context.cellCentroidRadiiMeters.size()
+                                      ? context.cellCentroidRadiiMeters[bottomCell]
+                                      : world::columnCellCentroidRadiusMeters(fields.innerRadiusMeters[bottomCell],
+                                                                              fields.outerRadiusMeters[bottomCell]);
     return makeInterfaceInputs(
         context, centralWedge, speciesMassesKilograms.subspan(bottomCell * speciesCount, speciesCount),
         cellTemperaturesKelvin, cellViscositiesPascalSeconds, 0U, bottomCell, columnInterfaceBase, 0.8 * centralRadius,
@@ -104,10 +106,14 @@ constexpr std::size_t inlineColumnLayerCapacity = 32U;
     const std::size_t columnInterfaceBase = static_cast<std::size_t>(columnIndex) * radialLayerCount;
     const std::size_t innerCell = world::columnCellIndex(columnIndex, layerIndex, radialLayerCount);
     const std::size_t outerCell = world::columnCellIndex(columnIndex, layerIndex + 1U, radialLayerCount);
-    const double innerCentroid =
-        world::columnCellCentroidRadiusMeters(fields.innerRadiusMeters[innerCell], fields.outerRadiusMeters[innerCell]);
-    const double outerCentroid =
-        world::columnCellCentroidRadiusMeters(fields.innerRadiusMeters[outerCell], fields.outerRadiusMeters[outerCell]);
+    const double innerCentroid = innerCell < context.cellCentroidRadiiMeters.size()
+                                     ? context.cellCentroidRadiiMeters[innerCell]
+                                     : world::columnCellCentroidRadiusMeters(fields.innerRadiusMeters[innerCell],
+                                                                             fields.outerRadiusMeters[innerCell]);
+    const double outerCentroid = outerCell < context.cellCentroidRadiiMeters.size()
+                                     ? context.cellCentroidRadiiMeters[outerCell]
+                                     : world::columnCellCentroidRadiusMeters(fields.innerRadiusMeters[outerCell],
+                                                                             fields.outerRadiusMeters[outerCell]);
     return makeInterfaceInputs(context, speciesMassesKilograms.subspan(innerCell * speciesCount, speciesCount),
                                speciesMassesKilograms.subspan(outerCell * speciesCount, speciesCount),
                                cellTemperaturesKelvin, cellViscositiesPascalSeconds, innerCell, outerCell,
@@ -258,11 +264,10 @@ ColumnSettlingOutcome advanceColumnSettlingSubstep(const ColumnSettlingContext& 
                 cellSlice, context.speciesEquations, context.cellPressuresPascals[cellIndex],
                 cellEnergiesJoules[cellIndex], cellPrecomputed);
             cellTemperaturesKelvin[cellIndex] = updatedTemperature;
-            cellViscositiesPascalSeconds[cellIndex] =
-                evaluateCellMobilityFromSpecies(cellSlice, context.speciesEquations,
-                                                context.cellPressuresPascals[cellIndex], updatedTemperature,
-                                                cellPrecomputed)
-                    .effectiveViscosityPascalSeconds;
+            cellViscositiesPascalSeconds[cellIndex] = evaluateCellEffectiveViscosityFromSpecies(
+                cellSlice, context.speciesEquations, context.speciesLogLiquidViscosities,
+                context.speciesLogSolidReferenceViscosities, context.cellPressuresPascals[cellIndex],
+                updatedTemperature, cellPrecomputed);
         }
     }
     return outcome;

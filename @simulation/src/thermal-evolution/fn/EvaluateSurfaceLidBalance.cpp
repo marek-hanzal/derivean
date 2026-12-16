@@ -123,7 +123,7 @@ SurfaceLidBalance evaluateSurfaceLidBalance(const SurfaceLidModel& model, std::s
     const double latentHeat = model.latentHeatsOfFusionJoulesPerKilogram[cellIndex];
     const double lockupTemperature = model.lockupTemperaturesKelvin[cellIndex];
     const double equilibriumTemperature =
-        std::pow(std::max(0.0, solarPowerWatts / radiationCoefficient + spaceTemperatureFourth), 0.25);
+        std::sqrt(std::sqrt(std::max(0.0, solarPowerWatts / radiationCoefficient + spaceTemperatureFourth)));
 
     // Stefan enthalpy-deficit conductive lid thickness (Turcotte & Schubert 2014 Ch. 4):
     // grows continuously from molten convective skin thickness up to exact half-cell conduction distance
@@ -140,7 +140,8 @@ SurfaceLidBalance evaluateSurfaceLidBalance(const SurfaceLidModel& model, std::s
         const double enthalpyDeficit = std::max(0.0, lockupEnthalpy - cellEnthalpy);
         const double crustFraction = std::clamp(enthalpyDeficit / stefanEnthalpyScale, 0.0, 1.0);
         const double stefanThickness = halfThickness * crustFraction;
-        const double uncappedSolidSkin = std::hypot(chillCrustBaseThickness, stefanThickness);
+        const double uncappedSolidSkin =
+            std::sqrt(chillCrustBaseThickness * chillCrustBaseThickness + stefanThickness * stefanThickness);
         solidSkinThickness = std::min(halfThickness, uncappedSolidSkin);
         if (enthalpyDeficit > 0.0 && enthalpyDeficit < stefanEnthalpyScale && uncappedSolidSkin < halfThickness &&
             solidSkinThickness > 0.0) {
@@ -155,13 +156,20 @@ SurfaceLidBalance evaluateSurfaceLidBalance(const SurfaceLidModel& model, std::s
     const double solidConductanceDerivative = -(solidConductance / solidSkinThickness) * solidSkinDerivative;
 
     const double fluidMobility = rheology::computeSmoothFluidMobilityFactor(liquidMassFraction, percolationThreshold);
-    const double fluidMobilityDerivative =
-        rheology::computeSmoothFluidMobilityDerivative(liquidMassFraction, percolationThreshold);
-    const double logConductanceRatio = std::log(std::max(1.0, moltenConductance / solidConductance));
-    const double effectiveConductance = solidConductance * std::exp(fluidMobility * logConductanceRatio);
-    const double conductanceDerivative =
-        effectiveConductance * (((1.0 - fluidMobility) / solidConductance) * solidConductanceDerivative +
-                                logConductanceRatio * fluidMobilityDerivative * liquidMassFractionDerivativePerKelvin);
+    double effectiveConductance = solidConductance;
+    double conductanceDerivative = solidConductanceDerivative;
+    if (fluidMobility >= 1.0) {
+        effectiveConductance = std::max(solidConductance, moltenConductance);
+        conductanceDerivative = 0.0;
+    } else if (fluidMobility > 0.0) {
+        const double fluidMobilityDerivative =
+            rheology::computeSmoothFluidMobilityDerivative(liquidMassFraction, percolationThreshold);
+        const double logConductanceRatio = std::log(std::max(1.0, moltenConductance / solidConductance));
+        effectiveConductance = solidConductance * std::exp(fluidMobility * logConductanceRatio);
+        conductanceDerivative = effectiveConductance *
+                                (((1.0 - fluidMobility) / solidConductance) * solidConductanceDerivative +
+                                 logConductanceRatio * fluidMobilityDerivative * liquidMassFractionDerivativePerKelvin);
+    }
 
     const double rightHandSideWatts =
         effectiveConductance * cellTemperatureKelvin + solarPowerWatts + radiationCoefficient * spaceTemperatureFourth;
@@ -175,8 +183,8 @@ SurfaceLidBalance evaluateSurfaceLidBalance(const SurfaceLidModel& model, std::s
         };
     }
 
-    double skinTemperature =
-        std::min(std::pow(rightHandSideWatts / radiationCoefficient, 0.25), rightHandSideWatts / effectiveConductance);
+    double skinTemperature = std::min(std::sqrt(std::sqrt(rightHandSideWatts / radiationCoefficient)),
+                                      rightHandSideWatts / effectiveConductance);
     for (int iteration = 0; iteration < 24; ++iteration) {
         const double skinSquared = skinTemperature * skinTemperature;
         const double skinCubed = skinSquared * skinTemperature;

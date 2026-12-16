@@ -34,6 +34,13 @@ namespace derivean::simulation::rheology {
 // with the Costa et al. (2009) log-space crystal-fraction transition between solid creep and liquid melt.
 [[nodiscard]] double computeEffectiveShearViscosityPascalSeconds(const ShearViscosityInputs& inputs) noexcept;
 
+// Evaluates ln(effectiveShearViscosity [Pa*s]) directly in log space using caller-cached reference logarithms,
+// avoiding exp->log roundtrips when forming volume-weighted geometric mean viscosities across species.
+// Returns NaN if inputs are invalid or non-positive.
+[[nodiscard]] double computeLogEffectiveShearViscosityWithCachedLogs(const ShearViscosityInputs& inputs,
+                                                                     double logLiquidReferenceViscosity,
+                                                                     double logSolidReferenceViscosity) noexcept;
+
 // Convenience overload reading solidus, liquidus, and viscosity parameters directly from MaterialEquationOfState.
 [[nodiscard]] double computeEffectiveShearViscosityFromEquationOfState(
     const thermodynamics::MaterialEquationOfState& equation, double pressurePascals, double temperatureKelvin,

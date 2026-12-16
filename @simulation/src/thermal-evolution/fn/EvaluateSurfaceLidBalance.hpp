@@ -12,6 +12,10 @@
 #include <span>
 #include <vector>
 
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
+
 namespace derivean::simulation::thermalEvolution {
 
 [[nodiscard]] constexpr double fourthPower(double value) noexcept {
@@ -46,7 +50,8 @@ struct SurfaceLidObservableSummary {
 // Computes area-weighted planetary surface skin temperatures and conductive geothermal heat flux from final states.
 [[nodiscard]] SurfaceLidObservableSummary summarizeSurfaceLidObservables(
     const world::MaterialFields& fields, std::span<const thermodynamics::ThermodynamicState> states,
-    const SurfaceLidModel& model, std::span<const double> solarPowersWatts, double spaceTemperatureFourth) noexcept;
+    const SurfaceLidModel& model, std::span<const double> solarPowersWatts, double spaceTemperatureFourth,
+    core::WorkQueue* workQueue = nullptr) noexcept;
 
 // Computes authoritative per-column outer radiating surface temperatures [K] from the Stefan conductive lid balance
 // smoothly coupled via Costa et al. (2009) fluid mobility so molten magma oceans expose ~2040-2360 K liquid magma

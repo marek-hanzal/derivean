@@ -5,14 +5,6 @@
 
 namespace derivean::simulation::thermodynamics {
 namespace {
-double evaluateSimonGlatzelCurve(const SimonGlatzelCurve& curve, double pressurePascals) {
-    if (curve.pressureScalePascals > 0.0 && curve.exponent > 0.0 && pressurePascals > 0.0) {
-        return curve.referenceTemperatureKelvin *
-               std::exp(curve.exponent * std::log1p(pressurePascals / curve.pressureScalePascals));
-    }
-    return curve.referenceTemperatureKelvin;
-}
-
 std::expected<void, ThermodynamicError> validatePressure(const MaterialEquationOfState& equation,
                                                          double pressurePascals, EvaluationPurpose purpose) {
     using enum ThermodynamicFailure;
@@ -38,62 +30,6 @@ std::expected<void, ThermodynamicError> validatePressure(const MaterialEquationO
     return {};
 }
 } // namespace
-
-std::pair<double, double> solidusAndLiquidusTemperaturesKelvin(const MaterialEquationOfState& equation,
-                                                               double pressurePascals) {
-    const double solidusKelvin = evaluateSimonGlatzelCurve(equation.solidus, pressurePascals);
-    const double minimumLiquidusKelvin = solidusKelvin + equation.meltingBandKelvin;
-    if (equation.liquidus) {
-        return {solidusKelvin,
-                std::max(evaluateSimonGlatzelCurve(*equation.liquidus, pressurePascals), minimumLiquidusKelvin)};
-    }
-    return {solidusKelvin, minimumLiquidusKelvin};
-}
-
-double solidusTemperatureKelvin(const MaterialEquationOfState& equation, double pressurePascals) {
-    return evaluateSimonGlatzelCurve(equation.solidus, pressurePascals);
-}
-
-double liquidusTemperatureKelvin(const MaterialEquationOfState& equation, double pressurePascals) {
-    return solidusAndLiquidusTemperaturesKelvin(equation, pressurePascals).second;
-}
-
-double liquidMassFraction(double temperatureKelvin, double solidusKelvin, double liquidusKelvin) {
-    if (temperatureKelvin <= solidusKelvin) {
-        return 0.0;
-    }
-    if (temperatureKelvin >= liquidusKelvin) {
-        return 1.0;
-    }
-    return (temperatureKelvin - solidusKelvin) / (liquidusKelvin - solidusKelvin);
-}
-
-double specificInternalEnergyJoulesPerKilogram(const MaterialEquationOfState& equation, double temperatureKelvin,
-                                               double liquidFraction) {
-    return equation.specificHeatCapacityJoulesPerKilogramKelvin * temperatureKelvin +
-           equation.latentHeatOfFusionJoulesPerKilogram * liquidFraction;
-}
-
-double compressionLogarithmAtPressure(const MaterialEquationOfState& equation, double pressurePascals) noexcept {
-    if (equation.referenceBulkModulusPascals > 0.0 && pressurePascals > 0.0) {
-        if (equation.bulkModulusPressureDerivative > 0.0) {
-            return std::log1p(equation.bulkModulusPressureDerivative * pressurePascals /
-                              equation.referenceBulkModulusPascals) /
-                   equation.bulkModulusPressureDerivative;
-        }
-        return pressurePascals / equation.referenceBulkModulusPascals;
-    }
-    return 0.0;
-}
-
-double densityKilogramsPerCubicMeter(const MaterialEquationOfState& equation, double pressurePascals,
-                                     double temperatureKelvin, double liquidFraction) {
-    const double compressionLogarithm = compressionLogarithmAtPressure(equation, pressurePascals);
-    const double thermalExponent =
-        -equation.thermalExpansionCoefficientPerKelvin * (temperatureKelvin - equation.referenceTemperatureKelvin) -
-        equation.meltingExpansionFraction * liquidFraction;
-    return equation.referenceDensityKilogramsPerCubicMeter * std::exp(compressionLogarithm + thermalExponent);
-}
 
 double specificEntropyJoulesPerKilogramKelvin(const MaterialEquationOfState& equation, double temperatureKelvin,
                                               double solidusKelvin, double liquidusKelvin, double liquidFraction) {

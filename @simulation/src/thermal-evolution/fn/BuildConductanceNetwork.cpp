@@ -3,6 +3,8 @@
 #include "matter/fn/ColumnGeometry.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "matter/fn/MaterialTotals.hpp"
+#include "thermal-evolution/fn/ThermalCellDispatch.hpp"
+#include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -11,7 +13,7 @@
 namespace derivean::simulation::thermalEvolution {
 namespace {
 
-void populateCompressedSparseAdjacency(ConductanceNetwork& network) {
+void populateCompressedSparseAdjacency(ConductanceNetwork& network, core::WorkQueue* workQueue) {
     const std::size_t totalCells = network.cellCount;
     std::vector<std::size_t> degrees(totalCells, 0U);
     for (const auto& edge : network.edges) {
@@ -41,28 +43,30 @@ void populateCompressedSparseAdjacency(ConductanceNetwork& network) {
 
     // Order each row strictly by ascending neighbor index so SpMV summation order is canonical.
     network.diagonalConductanceSumsWattsPerKelvin.assign(totalCells, 0.0);
-    for (std::size_t cellIndex = 0U; cellIndex < totalCells; ++cellIndex) {
-        const std::size_t begin = network.rowOffsets[cellIndex];
-        const std::size_t end = network.rowOffsets[cellIndex + 1U];
-        for (std::size_t cursor = begin + 1U; cursor < end; ++cursor) {
-            const std::uint32_t keyNeighbor = network.neighborCells[cursor];
-            const double keyConductance = network.neighborConductancesWattsPerKelvin[cursor];
-            std::size_t position = cursor;
-            while (position > begin && network.neighborCells[position - 1U] > keyNeighbor) {
-                network.neighborCells[position] = network.neighborCells[position - 1U];
-                network.neighborConductancesWattsPerKelvin[position] =
-                    network.neighborConductancesWattsPerKelvin[position - 1U];
-                --position;
+    dispatchThermalCellRanges(totalCells, workQueue, [&](std::size_t beginCell, std::size_t endCell) noexcept {
+        for (std::size_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
+            const std::size_t begin = network.rowOffsets[cellIndex];
+            const std::size_t end = network.rowOffsets[cellIndex + 1U];
+            for (std::size_t cursor = begin + 1U; cursor < end; ++cursor) {
+                const std::uint32_t keyNeighbor = network.neighborCells[cursor];
+                const double keyConductance = network.neighborConductancesWattsPerKelvin[cursor];
+                std::size_t position = cursor;
+                while (position > begin && network.neighborCells[position - 1U] > keyNeighbor) {
+                    network.neighborCells[position] = network.neighborCells[position - 1U];
+                    network.neighborConductancesWattsPerKelvin[position] =
+                        network.neighborConductancesWattsPerKelvin[position - 1U];
+                    --position;
+                }
+                network.neighborCells[position] = keyNeighbor;
+                network.neighborConductancesWattsPerKelvin[position] = keyConductance;
             }
-            network.neighborCells[position] = keyNeighbor;
-            network.neighborConductancesWattsPerKelvin[position] = keyConductance;
+            world::CompensatedSum diagonalSum{};
+            for (std::size_t entry = begin; entry < end; ++entry) {
+                world::accumulate(diagonalSum, network.neighborConductancesWattsPerKelvin[entry]);
+            }
+            network.diagonalConductanceSumsWattsPerKelvin[cellIndex] = world::combined(diagonalSum);
         }
-        world::CompensatedSum diagonalSum{};
-        for (std::size_t entry = begin; entry < end; ++entry) {
-            world::accumulate(diagonalSum, network.neighborConductancesWattsPerKelvin[entry]);
-        }
-        network.diagonalConductanceSumsWattsPerKelvin[cellIndex] = world::combined(diagonalSum);
-    }
+    });
 }
 
 } // namespace
@@ -84,7 +88,8 @@ double computePairConductanceWattsPerKelvin(double faceAreaSquareMeters, double 
 }
 
 std::expected<ConductanceNetwork, std::string> buildConductanceNetwork(
-    const world::MaterialFields& fields, std::span<const CellThermalProperties> cellProperties) {
+    const world::MaterialFields& fields, std::span<const CellThermalProperties> cellProperties,
+    core::WorkQueue* workQueue) {
     const std::size_t totalCells = world::cellCount(fields);
     if (!fields.grid || fields.radialLayerCount == 0U ||
         totalCells != world::totalColumnCellCount(fields.grid->totalCellCount, fields.radialLayerCount) ||
@@ -97,10 +102,12 @@ std::expected<ConductanceNetwork, std::string> buildConductanceNetwork(
     const std::uint32_t radialLayerCount = fields.radialLayerCount;
 
     std::vector<double> centroidRadiiMeters(totalCells, 0.0);
-    for (std::size_t cellIndex = 1U; cellIndex < totalCells; ++cellIndex) {
-        centroidRadiiMeters[cellIndex] = world::columnCellCentroidRadiusMeters(fields.innerRadiusMeters[cellIndex],
-                                                                               fields.outerRadiusMeters[cellIndex]);
-    }
+    dispatchThermalCellRanges(totalCells, workQueue, [&](std::size_t beginCell, std::size_t endCell) noexcept {
+        for (std::size_t cellIndex = std::max<std::size_t>(1U, beginCell); cellIndex < endCell; ++cellIndex) {
+            centroidRadiiMeters[cellIndex] = world::columnCellCentroidRadiusMeters(fields.innerRadiusMeters[cellIndex],
+                                                                                   fields.outerRadiusMeters[cellIndex]);
+        }
+    });
 
     ConductanceNetwork network{};
     network.cellCount = totalCells;
@@ -152,54 +159,76 @@ std::expected<ConductanceNetwork, std::string> buildConductanceNetwork(
     }
 
     // 3. Lateral Voronoi neighbor overlapping layer pairs via O(K) monotone two-pointer sweep.
-    for (const auto& voronoiEdge : grid.edges) {
-        const std::uint32_t firstColumn = voronoiEdge.firstCellIndex;
-        const std::uint32_t secondColumn = voronoiEdge.secondCellIndex;
-        const double centerArcRadians =
-            voronoiEdge.centerArcRadians > 0.0
-                ? voronoiEdge.centerArcRadians
-                : std::acos(std::clamp(
-                      core::computeDotProduct(grid.cellDirections[firstColumn], grid.cellDirections[secondColumn]),
-                      -1.0, 1.0));
-        std::uint32_t firstLayer = 0U;
-        std::uint32_t secondLayer = 0U;
-        while (firstLayer < radialLayerCount && secondLayer < radialLayerCount) {
-            const std::uint32_t firstCell = world::columnCellIndex(firstColumn, firstLayer, radialLayerCount);
-            const std::uint32_t secondCell = world::columnCellIndex(secondColumn, secondLayer, radialLayerCount);
-            const double firstInner = fields.innerRadiusMeters[firstCell];
-            const double firstOuter = fields.outerRadiusMeters[firstCell];
-            const double secondInner = fields.innerRadiusMeters[secondCell];
-            const double secondOuter = fields.outerRadiusMeters[secondCell];
+    const auto buildLateralRange = [&](std::size_t beginEdge, std::size_t endEdge,
+                                       std::vector<ConductanceEdge>& targetEdges) {
+        for (std::size_t edgeIndex = beginEdge; edgeIndex < endEdge; ++edgeIndex) {
+            const auto& voronoiEdge = grid.edges[edgeIndex];
+            const std::uint32_t firstColumn = voronoiEdge.firstCellIndex;
+            const std::uint32_t secondColumn = voronoiEdge.secondCellIndex;
+            const double centerArcRadians =
+                voronoiEdge.centerArcRadians > 0.0
+                    ? voronoiEdge.centerArcRadians
+                    : std::acos(std::clamp(
+                          core::computeDotProduct(grid.cellDirections[firstColumn], grid.cellDirections[secondColumn]),
+                          -1.0, 1.0));
+            std::uint32_t firstLayer = 0U;
+            std::uint32_t secondLayer = 0U;
+            while (firstLayer < radialLayerCount && secondLayer < radialLayerCount) {
+                const std::uint32_t firstCell = world::columnCellIndex(firstColumn, firstLayer, radialLayerCount);
+                const std::uint32_t secondCell = world::columnCellIndex(secondColumn, secondLayer, radialLayerCount);
+                const double firstInner = fields.innerRadiusMeters[firstCell];
+                const double firstOuter = fields.outerRadiusMeters[firstCell];
+                const double secondInner = fields.innerRadiusMeters[secondCell];
+                const double secondOuter = fields.outerRadiusMeters[secondCell];
 
-            const double overlapLower = std::max(firstInner, secondInner);
-            const double overlapUpper = std::min(firstOuter, secondOuter);
-            if (overlapUpper > overlapLower) {
-                const double faceArea = world::lateralFaceAreaSquareMeters(voronoiEdge.edgeArcRadians, firstInner,
-                                                                           firstOuter, secondInner, secondOuter);
-                const double midpointRadius = 0.5 * (overlapLower + overlapUpper);
-                const double halfDistance = 0.5 * midpointRadius * centerArcRadians;
-                const double conductance = computePairConductanceWattsPerKelvin(
-                    faceArea, halfDistance, cellProperties[firstCell].thermalConductivityWattsPerMeterKelvin,
-                    halfDistance, cellProperties[secondCell].thermalConductivityWattsPerMeterKelvin);
-                if (conductance > 0.0) {
-                    const std::uint32_t lowCell = std::min(firstCell, secondCell);
-                    const std::uint32_t highCell = std::max(firstCell, secondCell);
-                    network.edges.push_back(ConductanceEdge{lowCell, highCell, conductance});
+                const double overlapLower = std::max(firstInner, secondInner);
+                const double overlapUpper = std::min(firstOuter, secondOuter);
+                if (overlapUpper > overlapLower) {
+                    const double faceArea = world::lateralFaceAreaSquareMeters(voronoiEdge.edgeArcRadians, firstInner,
+                                                                               firstOuter, secondInner, secondOuter);
+                    const double midpointRadius = 0.5 * (overlapLower + overlapUpper);
+                    const double halfDistance = 0.5 * midpointRadius * centerArcRadians;
+                    const double conductance = computePairConductanceWattsPerKelvin(
+                        faceArea, halfDistance, cellProperties[firstCell].thermalConductivityWattsPerMeterKelvin,
+                        halfDistance, cellProperties[secondCell].thermalConductivityWattsPerMeterKelvin);
+                    if (conductance > 0.0) {
+                        const std::uint32_t lowCell = std::min(firstCell, secondCell);
+                        const std::uint32_t highCell = std::max(firstCell, secondCell);
+                        targetEdges.push_back(ConductanceEdge{lowCell, highCell, conductance});
+                    }
+                }
+
+                if (firstOuter < secondOuter) {
+                    ++firstLayer;
+                } else if (secondOuter < firstOuter) {
+                    ++secondLayer;
+                } else {
+                    ++firstLayer;
+                    ++secondLayer;
                 }
             }
-
-            if (firstOuter < secondOuter) {
-                ++firstLayer;
-            } else if (secondOuter < firstOuter) {
-                ++secondLayer;
-            } else {
-                ++firstLayer;
-                ++secondLayer;
-            }
         }
+    };
+
+    constexpr std::size_t edgeChunkSize = 1024U;
+    const std::size_t edgeCount = grid.edges.size();
+    const std::size_t edgeChunkCount = (edgeCount + edgeChunkSize - 1U) / edgeChunkSize;
+    if (workQueue != nullptr && edgeChunkCount >= 2U) {
+        std::vector<std::vector<ConductanceEdge>> chunkEdges(edgeChunkCount);
+        workQueue->runBatch(edgeChunkCount, [&](std::size_t chunkIndex) {
+            const std::size_t beginEdge = chunkIndex * edgeChunkSize;
+            const std::size_t endEdge = std::min(beginEdge + edgeChunkSize, edgeCount);
+            chunkEdges[chunkIndex].reserve((endEdge - beginEdge) * (static_cast<std::size_t>(radialLayerCount) + 1U));
+            buildLateralRange(beginEdge, endEdge, chunkEdges[chunkIndex]);
+        });
+        for (const auto& chunk : chunkEdges) {
+            network.edges.insert(network.edges.end(), chunk.begin(), chunk.end());
+        }
+    } else {
+        buildLateralRange(0U, edgeCount, network.edges);
     }
 
-    populateCompressedSparseAdjacency(network);
+    populateCompressedSparseAdjacency(network, workQueue);
     return network;
 }
 

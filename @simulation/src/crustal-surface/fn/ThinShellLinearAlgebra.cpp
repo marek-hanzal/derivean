@@ -1,15 +1,19 @@
-// Cohesive thin-shell plate linear algebra, fused PCG kernels, and skin aggregation (~300 lines): fixed-chunk
-// reductions guarantee 1T == NT bitwise determinism while fusing SpMV/residual/relaxation barriers.
+// Cohesive thin-shell plate linear algebra, fused PCG kernels, and skin aggregation (~366 lines): fixed-chunk
+// reductions and portable Google Highway SIMD kernels guarantee 1T == NT bitwise determinism (docs/credits.md).
 #include "crustal-surface/fn/ThinShellLinearAlgebra.hpp"
 
 #include "crustal-surface/fn/CrustalStratigraphyHelpers.hpp"
 #include "crustal-surface/fn/DistributeBuoyantFluidByPermeability.hpp"
 #include "crustal-surface/fn/EvolveCrustalSurface.hpp"
+#include "crustal-surface/fn/StratigraphyMultiSpeciesInventory.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "spherical-multigrid/fn/AcquireSphericalGridHierarchy.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
+#include <hwy/highway.h>
+
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <numeric>
@@ -50,10 +54,19 @@ double computeDeterministicInnerProduct(std::span<const double> leftVector, std:
     const double* leftData = leftVector.data();
     const double* rightData = rightVector.data();
     dispatchLinearAlgebraChunks(blockCount, workQueue, [&](std::size_t blockIndex) noexcept {
+        namespace highway = hwy::HWY_NAMESPACE;
+        const highway::ScalableTag<double> doubleTag;
+        const std::size_t laneCount = highway::Lanes(doubleTag);
         const std::size_t beginIndex = blockIndex * innerProductBlockSize;
         const std::size_t endIndex = std::min(beginIndex + innerProductBlockSize, count);
-        double localSum = 0.0;
-        for (std::size_t index = beginIndex; index < endIndex; ++index) {
+        auto vectorSum = highway::Zero(doubleTag);
+        std::size_t index = beginIndex;
+        for (; index + laneCount <= endIndex; index += laneCount) {
+            vectorSum = highway::MulAdd(highway::LoadU(doubleTag, leftData + index),
+                                        highway::LoadU(doubleTag, rightData + index), vectorSum);
+        }
+        double localSum = highway::ReduceSum(doubleTag, vectorSum);
+        for (; index < endIndex; ++index) {
             localSum += leftData[index] * rightData[index];
         }
         blockSumsScratch[blockIndex] = localSum;
@@ -156,11 +169,28 @@ void relaxPlateVelocityAndComputeNorms(std::span<const double> previousVelocity,
     const double* previousData = previousVelocity.data();
     double* velocityData = velocityInOut.data();
     dispatchLinearAlgebraChunks(blockCount, workQueue, [&](std::size_t blockIndex) noexcept {
+        namespace highway = hwy::HWY_NAMESPACE;
+        const highway::ScalableTag<double> doubleTag;
+        const std::size_t laneCount = highway::Lanes(doubleTag);
+        const auto weightCurrent = highway::Set(doubleTag, 0.75);
+        const auto weightPrevious = highway::Set(doubleTag, 0.25);
         const std::size_t beginIndex = blockIndex * innerProductBlockSize;
         const std::size_t endIndex = std::min(beginIndex + innerProductBlockSize, count);
-        double localDeltaSquared = 0.0;
-        double localVelocitySquared = 0.0;
-        for (std::size_t index = beginIndex; index < endIndex; ++index) {
+        auto vectorDeltaSquared = highway::Zero(doubleTag);
+        auto vectorVelocitySquared = highway::Zero(doubleTag);
+        std::size_t index = beginIndex;
+        for (; index + laneCount <= endIndex; index += laneCount) {
+            const auto previous = highway::LoadU(doubleTag, previousData + index);
+            const auto current = highway::LoadU(doubleTag, velocityData + index);
+            const auto relaxed = highway::MulAdd(weightCurrent, current, highway::Mul(weightPrevious, previous));
+            const auto delta = highway::Sub(relaxed, previous);
+            highway::StoreU(relaxed, doubleTag, velocityData + index);
+            vectorDeltaSquared = highway::MulAdd(delta, delta, vectorDeltaSquared);
+            vectorVelocitySquared = highway::MulAdd(relaxed, relaxed, vectorVelocitySquared);
+        }
+        double localDeltaSquared = highway::ReduceSum(doubleTag, vectorDeltaSquared);
+        double localVelocitySquared = highway::ReduceSum(doubleTag, vectorVelocitySquared);
+        for (; index < endIndex; ++index) {
             const double previous = previousData[index];
             const double relaxed = 0.75 * velocityData[index] + 0.25 * previous;
             const double delta = relaxed - previous;
@@ -197,28 +227,56 @@ void computePlatenessMetrics(const world::voronoiSphere::VoronoiSphereGrid& surf
     const double meanStrainRate = totalStrainAreaIntegral / totalSolidAngle;
     const double rigidThreshold = 0.5 * meanStrainRate;
     double rigidSolidAngle = 0.0;
-    std::vector<std::uint32_t> sortedCells(cellCount);
-    std::iota(sortedCells.begin(), sortedCells.end(), 0U);
+
+    // 2-pass 16-bit stable radix sort on IEEE-754 descending float keys reproduces std::sort(rate desc, cell asc)
+    // bit-identically in O(N) linear passes instead of indirect O(N log N) random gathers.
+    struct DescendingStrainKeyCell {
+        std::uint32_t descendingKey = 0U;
+        std::uint32_t cellIndex = 0U;
+    };
+
+    std::vector<DescendingStrainKeyCell> entries(cellCount);
+    std::vector<std::uint32_t> lowCounts(65536U, 0U);
+    std::vector<std::uint32_t> highCounts(65536U, 0U);
     for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-        if (static_cast<double>(strainRateInvariants[cellIndex]) < rigidThreshold) {
+        const float rate = strainRateInvariants[cellIndex];
+        if (static_cast<double>(rate) < rigidThreshold) {
             rigidSolidAngle += surfaceGrid.cellSolidAnglesSteradians[cellIndex];
         }
+        const float canonicalRate = (rate == 0.0F) ? 0.0F : rate;
+        const std::uint32_t rawBits = std::bit_cast<std::uint32_t>(canonicalRate);
+        const std::uint32_t ascendingKey = ((rawBits & 0x80000000U) != 0U) ? ~rawBits : (rawBits ^ 0x80000000U);
+        const std::uint32_t descendingKey = ~ascendingKey;
+        entries[cellIndex] = DescendingStrainKeyCell{.descendingKey = descendingKey, .cellIndex = cellIndex};
+        ++lowCounts[descendingKey & 0xFFFFU];
+        ++highCounts[descendingKey >> 16U];
     }
     rigidInteriorAreaFractionOut = std::clamp(rigidSolidAngle / totalSolidAngle, 0.0, 1.0);
 
-    std::sort(sortedCells.begin(), sortedCells.end(), [&](std::uint32_t leftCell, std::uint32_t rightCell) noexcept {
-        const float leftRate = strainRateInvariants[leftCell];
-        const float rightRate = strainRateInvariants[rightCell];
-        if (leftRate != rightRate) {
-            return leftRate > rightRate;
-        }
-        return leftCell < rightCell;
-    });
+    std::uint32_t runningLow = 0U;
+    std::uint32_t runningHigh = 0U;
+    for (std::size_t bucket = 0U; bucket < 65536U; ++bucket) {
+        const std::uint32_t lowBucketCount = lowCounts[bucket];
+        lowCounts[bucket] = runningLow;
+        runningLow += lowBucketCount;
+        const std::uint32_t highBucketCount = highCounts[bucket];
+        highCounts[bucket] = runningHigh;
+        runningHigh += highBucketCount;
+    }
+
+    std::vector<DescendingStrainKeyCell> scratchEntries(cellCount);
+    for (const auto& entry : entries) {
+        scratchEntries[lowCounts[entry.descendingKey & 0xFFFFU]++] = entry;
+    }
+    for (const auto& entry : scratchEntries) {
+        entries[highCounts[entry.descendingKey >> 16U]++] = entry;
+    }
 
     const double targetStrainIntegral = 0.80 * totalStrainAreaIntegral;
     double cumulativeStrain = 0.0;
     double cumulativeSolidAngle = 0.0;
-    for (std::uint32_t cellIndex : sortedCells) {
+    for (const auto& entry : entries) {
+        const std::uint32_t cellIndex = entry.cellIndex;
         const double solidAngle = surfaceGrid.cellSolidAnglesSteradians[cellIndex];
         const double cellContribution = solidAngle * static_cast<double>(strainRateInvariants[cellIndex]);
         if (cumulativeStrain + cellContribution >= targetStrainIntegral && cellContribution > 0.0) {
@@ -253,27 +311,36 @@ std::vector<double> refreshSurfaceSkinTemperaturesAndAggregateColumns(
     constexpr double fallbackThermalEmissivity = 0.92;
     const auto& surfaceGrid = *hierarchy->gridsByLevel.back();
     const std::uint32_t cellCount = stateInOut.cellCount;
+    const auto& capCells = stateInOut.layerMultiSpeciesInventories[surfaceCapLayerIndex].cellIndices;
+    std::size_t capCursor = 0U;
     for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
         const auto& stencilColumns = mapping->barycentricMantleColumns[cellIndex];
         const auto& stencilWeights = mapping->barycentricMantleWeights[cellIndex];
-        double stefanSkin = 0.0;
-        for (std::size_t corner = 0U; corner < 3U; ++corner) {
-            stefanSkin += stencilWeights[corner] * columnStefanSkinTemperaturesKelvin[stencilColumns[corner]];
-        }
+        const double stefanSkin = stencilWeights[0] * columnStefanSkinTemperaturesKelvin[stencilColumns[0]] +
+                                  stencilWeights[1] * columnStefanSkinTemperaturesKelvin[stencilColumns[1]] +
+                                  stencilWeights[2] * columnStefanSkinTemperaturesKelvin[stencilColumns[2]];
         const double baselineSkin = std::max(stefanSkin, 1.0);
         const double surfaceFluidFlux =
             std::max(static_cast<double>(stateInOut.surfaceFluidHeatFluxWattsPerSquareMeter[cellIndex]), 0.0);
-        const double thermalEmissivity =
-            (surfaceFluidFlux > 0.0 && lookup != nullptr)
-                ? computeLayerThermalProperties(stateInOut, *lookup, surfaceCapLayerIndex, cellIndex).thermalEmissivity
-                : fallbackThermalEmissivity;
-        const double effectiveSkin =
-            surfaceFluidFlux > 0.0
-                ? std::pow(computeFourthPowerValue(baselineSkin) +
-                               surfaceFluidFlux /
-                                   (thermalEmissivity * stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth),
-                           0.25)
-                : baselineSkin;
+        double effectiveSkin = baselineSkin;
+        if (surfaceFluidFlux > 0.0) {
+            double thermalEmissivity = fallbackThermalEmissivity;
+            if (lookup != nullptr) {
+                while (capCursor < capCells.size() && capCells[capCursor] < cellIndex) {
+                    ++capCursor;
+                }
+                const std::uint32_t capSlot = (capCursor < capCells.size() && capCells[capCursor] == cellIndex)
+                                                  ? static_cast<std::uint32_t>(capCursor)
+                                                  : invalidStratigraphyInventorySlot;
+                thermalEmissivity = computeLayerThermalPropertiesWithSlot(stateInOut, *lookup, surfaceCapLayerIndex,
+                                                                          cellIndex, capSlot, true)
+                                        .thermalEmissivity;
+            }
+            const double radiantFourth =
+                computeFourthPowerValue(baselineSkin) +
+                surfaceFluidFlux / (thermalEmissivity * stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth);
+            effectiveSkin = std::sqrt(std::sqrt(radiantFourth));
+        }
         stateInOut.surfaceSkinTemperatureKelvin[cellIndex] = static_cast<float>(effectiveSkin);
     }
 
@@ -290,7 +357,7 @@ std::vector<double> refreshSurfaceSkinTemperaturesAndAggregateColumns(
             solidAngleSum += solidAngle;
         }
         if (solidAngleSum > 0.0 && weightedFourth > 0.0) {
-            aggregatedColumnTemperatures[columnIndex] = std::pow(weightedFourth / solidAngleSum, 0.25);
+            aggregatedColumnTemperatures[columnIndex] = std::sqrt(std::sqrt(weightedFourth / solidAngleSum));
         }
     }
     return aggregatedColumnTemperatures;

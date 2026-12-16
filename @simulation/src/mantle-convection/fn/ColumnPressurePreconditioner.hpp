@@ -7,11 +7,16 @@
 #include <string>
 #include <vector>
 
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
+
 namespace derivean::simulation::mantleConvection {
 
 // Assembles canonical CSR pressure-projection adjacency (ascending neighbor order per row) and RHS in O(F)
 // without per-row heap allocations.
-void assemblePressureProjectionOperator(ConvectionNetwork& network, double gaugeRegularization);
+void assemblePressureProjectionOperator(ConvectionNetwork& network, double gaugeRegularization,
+                                        core::WorkQueue* workQueue = nullptr);
 
 // Symmetric positive definite Symmetric Successive Over-Relaxation (SSOR) preconditioner for the 3D
 // spherical-shell pressure-projection Laplacian. Preconditions both radial and lateral couplings

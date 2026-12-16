@@ -7,6 +7,10 @@
 #include <cstdint>
 #include <span>
 
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
+
 namespace derivean::simulation::crustalSurface {
 
 inline constexpr std::uint32_t maximumIndexedSpeciesKey = 32U;
@@ -42,11 +46,19 @@ struct SurfaceLayerThermalProperties {
                                                                std::uint32_t layerIndex,
                                                                std::uint32_t cellIndex) noexcept;
 
+[[nodiscard]] double computeLayerDensityKilogramsPerCubicMeterWithSlot(
+    const CrustalSurfaceState& state, const SpeciesPropertyLookup& lookup, std::uint32_t layerIndex,
+    std::uint32_t cellIndex, std::uint32_t knownInventorySlot, bool useKnownSlot) noexcept;
+
 // Resolves composition-weighted EOS thermal emissivity and volumetric heat capacity [J/(m^3*K)] for a layer cell.
 [[nodiscard]] SurfaceLayerThermalProperties computeLayerThermalProperties(const CrustalSurfaceState& state,
                                                                           const SpeciesPropertyLookup& lookup,
                                                                           std::uint32_t layerIndex,
                                                                           std::uint32_t cellIndex) noexcept;
+
+[[nodiscard]] SurfaceLayerThermalProperties computeLayerThermalPropertiesWithSlot(
+    const CrustalSurfaceState& state, const SpeciesPropertyLookup& lookup, std::uint32_t layerIndex,
+    std::uint32_t cellIndex, std::uint32_t knownInventorySlot, bool useKnownSlot) noexcept;
 
 // Mixes an arbitrary list of incoming species thicknesses into a cell's stratigraphic layer in one order-independent
 // double-precision pass, conserving every active species in layerMultiSpeciesInventories and synchronizing the cached
@@ -65,7 +77,8 @@ void mixLayerComposition(CrustalSurfaceState& state, std::uint32_t layerIndex, s
 // Uniformly compacts surfaceCap > surfaceCapBurialTransferThresholdMeters into the buoyancy-appropriate crustal layer
 // across all cells regardless of fluid deposit presence, preserving total thickness, full multi-species composition,
 // and Airy buoyancy. Returns true if any cell was compacted.
-[[nodiscard]] bool compactSurfaceCapStratigraphy(const SpeciesPropertyLookup& lookup, CrustalSurfaceState& stateInOut);
+[[nodiscard]] bool compactSurfaceCapStratigraphy(const SpeciesPropertyLookup& lookup, CrustalSurfaceState& stateInOut,
+                                                 core::WorkQueue* workQueue = nullptr);
 
 // Computes Airy isostatic elevation for a single cell from its 3 crustal layers above mantle basement.
 [[nodiscard]] double computeCellAiryElevationMeters(const CrustalSurfaceState& state,

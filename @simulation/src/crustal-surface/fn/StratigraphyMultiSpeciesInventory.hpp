@@ -3,14 +3,27 @@
 #include "crustal-surface/fn/CrustalStratigraphyHelpers.hpp"
 #include "crustal-surface/schema/CrustalSurfaceState.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <span>
 #include <vector>
 
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
+
 namespace derivean::simulation::crustalSurface {
 
 inline constexpr std::uint32_t invalidStratigraphyInventorySlot = 0xFFFFFFFFU;
+
+// Compact per-chunk CSR fragment emitted directly by full-planet parallel stratigraphy sweeps,
+// avoiding 264-byte per-cell update copies and single-threaded CSR merge passes.
+struct StratigraphyChunkInventory {
+    std::vector<std::uint32_t> cellIndices;
+    std::vector<std::uint32_t> entryCounts;
+    std::vector<StratigraphyLayerSpeciesEntry> speciesEntries;
+};
 
 // Thread-local per-cell multi-species update emitted during parallel or batched stratigraphy passes.
 // entryCount >= 2 inserts/replaces the cell's full species slice; entryCount == 0 removes any prior slice.
@@ -24,6 +37,24 @@ struct StratigraphyCellSpeciesUpdate {
 // or returns an empty vector when no multi-species cells exist in the layer.
 [[nodiscard]] std::vector<std::uint32_t> buildLayerMultiSpeciesSlotLookup(
     const StratigraphyLayerMultiSpeciesInventory& inventory, std::uint32_t cellCount);
+
+// Reuses lookupInOut storage to populate an O(1) cellIndex -> CSR slot lookup table (in parallel when workQueue !=
+// nullptr).
+void populateLayerMultiSpeciesSlotLookup(const StratigraphyLayerMultiSpeciesInventory& inventory,
+                                         std::uint32_t cellCount, std::vector<std::uint32_t>& lookupInOut,
+                                         core::WorkQueue* workQueue = nullptr);
+
+// Writes synchronized top-2 summary fields into state and appends any >= 2-species cell directly into a compact
+// chunk CSR fragment. Caller guarantees sortedUniqueContributions has strictly ascending unique speciesKey values.
+void commitSortedUniqueLayerSpeciesToChunk(CrustalSurfaceState& state, std::uint32_t layerIndex,
+                                           std::uint32_t cellIndex,
+                                           std::span<const SpeciesThicknessContribution> sortedUniqueContributions,
+                                           StratigraphyChunkInventory& chunkOut);
+
+// Concatenates disjoint cell-ordered chunk CSR fragments directly into inventoryInOut in parallel.
+void assembleStratigraphyChunkInventories(StratigraphyLayerMultiSpeciesInventory& inventoryInOut,
+                                          std::span<const StratigraphyChunkInventory> chunkInventories,
+                                          core::WorkQueue* workQueue = nullptr);
 
 // Locates cellIndex inside a canonical sorted sparse inventory via binary search,
 // returning invalidStratigraphyInventorySlot if absent.
@@ -66,5 +97,25 @@ void applyStratigraphyMultiSpeciesUpdates(StratigraphyLayerMultiSpeciesInventory
 void scaleLayerMultiSpeciesCells(CrustalSurfaceState& state, std::uint32_t layerIndex,
                                  std::span<const std::uint32_t> cellIndices,
                                  std::span<const double> retentionFactorsByCell);
+
+// Finds the initial sorted CSR cursor for a monotone cell sweep starting at beginCell.
+[[nodiscard]] inline std::size_t findStratigraphyInventoryCursorStart(
+    const std::vector<std::uint32_t>& sortedCellIndices, std::uint32_t beginCell) noexcept {
+    if (sortedCellIndices.empty()) {
+        return 0U;
+    }
+    return static_cast<std::size_t>(std::ranges::lower_bound(sortedCellIndices, beginCell) - sortedCellIndices.begin());
+}
+
+// Advances a monotone CSR cursor to targetCell in amortized O(1) time without dense slot lookup tables.
+[[nodiscard]] inline std::uint32_t advanceStratigraphyInventoryCursor(
+    const std::vector<std::uint32_t>& sortedCellIndices, std::size_t& cursorInOut, std::uint32_t targetCell) noexcept {
+    while (cursorInOut < sortedCellIndices.size() && sortedCellIndices[cursorInOut] < targetCell) {
+        ++cursorInOut;
+    }
+    return (cursorInOut < sortedCellIndices.size() && sortedCellIndices[cursorInOut] == targetCell)
+               ? static_cast<std::uint32_t>(cursorInOut)
+               : invalidStratigraphyInventorySlot;
+}
 
 } // namespace derivean::simulation::crustalSurface
