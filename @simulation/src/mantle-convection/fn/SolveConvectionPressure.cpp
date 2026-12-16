@@ -20,53 +20,56 @@ namespace {
 constexpr std::size_t parallelPressureChunkSize = 1024U;
 
 template <typename Callback>
-void dispatchPressureCells(std::size_t cellCount, core::WorkQueue* workQueue, Callback&& callback) {
-    if (workQueue != nullptr && cellCount >= 2U * parallelPressureChunkSize) {
-        const std::size_t chunkCount = (cellCount + parallelPressureChunkSize - 1U) / parallelPressureChunkSize;
+void dispatchPressureChunks(std::size_t cellCount, core::WorkQueue* workQueue, Callback&& callback) {
+    const std::size_t chunkCount = (cellCount + parallelPressureChunkSize - 1U) / parallelPressureChunkSize;
+    if (workQueue != nullptr && chunkCount >= 2U) {
         workQueue->runBatch(chunkCount, [&](std::size_t chunkIndex) noexcept {
             const std::size_t begin = chunkIndex * parallelPressureChunkSize;
             const std::size_t end = std::min(begin + parallelPressureChunkSize, cellCount);
-            callback(begin, end);
+            callback(chunkIndex, begin, end);
         });
     } else {
-        callback(0U, cellCount);
+        for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {
+            const std::size_t begin = chunkIndex * parallelPressureChunkSize;
+            const std::size_t end = std::min(begin + parallelPressureChunkSize, cellCount);
+            callback(chunkIndex, begin, end);
+        }
     }
 }
 
-[[nodiscard]] double computeCompensatedInnerProduct(std::span<const double> leftVector,
-                                                    std::span<const double> rightVector,
-                                                    std::vector<double>& blockSumsScratch, core::WorkQueue* workQueue) {
-    constexpr std::size_t blockLength = 256U;
-    const std::size_t count = leftVector.size();
-    const std::size_t blockCount = (count + blockLength - 1U) / blockLength;
-    blockSumsScratch.resize(blockCount);
-    const double* left = leftVector.data();
-    const double* right = rightVector.data();
-    const auto computeBlock = [&](std::size_t blockIndex) noexcept {
-        const std::size_t blockBegin = blockIndex * blockLength;
-        const std::size_t blockEnd = std::min(blockBegin + blockLength, count);
-        double blockSum = 0.0;
-        for (std::size_t index = blockBegin; index < blockEnd; ++index) {
-            blockSum += left[index] * right[index];
-        }
-        blockSumsScratch[blockIndex] = blockSum;
-    };
-    if (workQueue != nullptr && blockCount >= 8U) {
-        workQueue->runBatch(blockCount, computeBlock);
-    } else {
-        for (std::size_t blockIndex = 0U; blockIndex < blockCount; ++blockIndex) {
-            computeBlock(blockIndex);
-        }
-    }
+[[nodiscard]] double sumPressureBlockPartials(std::span<const double> blockSums) noexcept {
     world::CompensatedSum totalSum{};
-    for (double blockSum : blockSumsScratch) {
+    for (double blockSum : blockSums) {
         world::accumulate(totalSum, blockSum);
     }
     return world::combined(totalSum);
 }
 
-void multiplyPressureOperator(const ConvectionNetwork& network, std::span<const double> inputVector,
-                              std::span<double> outputVector, core::WorkQueue* workQueue) {
+[[nodiscard]] double computeCompensatedInnerProduct(std::span<const double> leftVector,
+                                                    std::span<const double> rightVector,
+                                                    std::vector<double>& blockSumsScratch, core::WorkQueue* workQueue) {
+    const std::size_t count = leftVector.size();
+    const std::size_t chunkCount = (count + parallelPressureChunkSize - 1U) / parallelPressureChunkSize;
+    blockSumsScratch.resize(chunkCount);
+    const double* left = leftVector.data();
+    const double* right = rightVector.data();
+    dispatchPressureChunks(count, workQueue,
+                           [&](std::size_t chunkIndex, std::size_t blockBegin, std::size_t blockEnd) noexcept {
+                               double blockSum = 0.0;
+                               for (std::size_t index = blockBegin; index < blockEnd; ++index) {
+                                   blockSum += left[index] * right[index];
+                               }
+                               blockSumsScratch[chunkIndex] = blockSum;
+                           });
+    return sumPressureBlockPartials(blockSumsScratch);
+}
+
+[[nodiscard]] double multiplyPressureOperatorAndDot(const ConvectionNetwork& network,
+                                                    std::span<const double> inputVector, std::span<double> outputVector,
+                                                    std::vector<double>& blockSumsScratch, core::WorkQueue* workQueue) {
+    const std::size_t count = network.cellCount;
+    const std::size_t chunkCount = (count + parallelPressureChunkSize - 1U) / parallelPressureChunkSize;
+    blockSumsScratch.resize(chunkCount);
     const auto* diagonals = network.diagonalEntries.data();
     const auto* rowOffsets = network.rowOffsets.data();
     const auto* neighbors = network.neighborCells.data();
@@ -74,17 +77,22 @@ void multiplyPressureOperator(const ConvectionNetwork& network, std::span<const 
     const auto* input = inputVector.data();
     auto* output = outputVector.data();
 
-    dispatchPressureCells(network.cellCount, workQueue, [&](std::size_t beginRow, std::size_t endRow) noexcept {
-        for (std::size_t row = beginRow; row < endRow; ++row) {
-            double accumulator = diagonals[row] * input[row];
-            const std::size_t rowBegin = rowOffsets[row];
-            const std::size_t rowEnd = rowOffsets[row + 1U];
-            for (std::size_t entry = rowBegin; entry < rowEnd; ++entry) {
-                accumulator -= conductances[entry] * input[neighbors[entry]];
-            }
-            output[row] = accumulator;
-        }
-    });
+    dispatchPressureChunks(count, workQueue,
+                           [&](std::size_t chunkIndex, std::size_t beginRow, std::size_t endRow) noexcept {
+                               double localDot = 0.0;
+                               for (std::size_t row = beginRow; row < endRow; ++row) {
+                                   double accumulator = diagonals[row] * input[row];
+                                   const std::size_t rowBegin = rowOffsets[row];
+                                   const std::size_t rowEnd = rowOffsets[row + 1U];
+                                   for (std::size_t entry = rowBegin; entry < rowEnd; ++entry) {
+                                       accumulator -= conductances[entry] * input[neighbors[entry]];
+                                   }
+                                   output[row] = accumulator;
+                                   localDot += input[row] * accumulator;
+                               }
+                               blockSumsScratch[chunkIndex] = localDot;
+                           });
+    return sumPressureBlockPartials(blockSumsScratch);
 }
 
 } // namespace
@@ -185,9 +193,8 @@ std::expected<PressureProjectionSummary, std::string> solveConvectionPressurePro
         if (cancellation.stop_requested()) {
             return std::unexpected("Convection pressure projection cancelled");
         }
-        multiplyPressureOperator(network, searchDirection, operatorProduct, workQueue);
         const double denominator =
-            computeCompensatedInnerProduct(searchDirection, operatorProduct, innerProductScratch, workQueue);
+            multiplyPressureOperatorAndDot(network, searchDirection, operatorProduct, innerProductScratch, workQueue);
         if (!(denominator > 0.0) || !std::isfinite(denominator)) {
             return std::unexpected("Convection pressure projection encountered non-positive SPD curvature");
         }
@@ -196,12 +203,13 @@ std::expected<PressureProjectionSummary, std::string> solveConvectionPressurePro
             return std::unexpected("Convection pressure projection produced non-finite step length");
         }
 
-        dispatchPressureCells(cellCount, workQueue, [&](std::size_t beginRow, std::size_t endRow) noexcept {
-            for (std::size_t row = beginRow; row < endRow; ++row) {
-                dynamicPressurePascals[row] += stepLength * searchDirection[row];
-                residual[row] -= stepLength * operatorProduct[row];
-            }
-        });
+        dispatchPressureChunks(cellCount, workQueue,
+                               [&](std::size_t, std::size_t beginRow, std::size_t endRow) noexcept {
+                                   for (std::size_t row = beginRow; row < endRow; ++row) {
+                                       dynamicPressurePascals[row] += stepLength * searchDirection[row];
+                                       residual[row] -= stepLength * operatorProduct[row];
+                                   }
+                               });
         applyPreconditioner(residual, preconditionedResidual);
         completedIterations = iteration + 1U;
 
@@ -215,11 +223,12 @@ std::expected<PressureProjectionSummary, std::string> solveConvectionPressurePro
         }
 
         const double directionRatio = nextEnergyNorm / currentEnergyNorm;
-        dispatchPressureCells(cellCount, workQueue, [&](std::size_t beginRow, std::size_t endRow) noexcept {
-            for (std::size_t row = beginRow; row < endRow; ++row) {
-                searchDirection[row] = preconditionedResidual[row] + directionRatio * searchDirection[row];
-            }
-        });
+        dispatchPressureChunks(
+            cellCount, workQueue, [&](std::size_t, std::size_t beginRow, std::size_t endRow) noexcept {
+                for (std::size_t row = beginRow; row < endRow; ++row) {
+                    searchDirection[row] = preconditionedResidual[row] + directionRatio * searchDirection[row];
+                }
+            });
         currentEnergyNorm = nextEnergyNorm;
     }
 

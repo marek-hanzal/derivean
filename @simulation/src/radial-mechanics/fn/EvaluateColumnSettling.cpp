@@ -1,3 +1,5 @@
+// Cohesive single-column buoyancy settling probe and substep integrator (~266 lines): couples the central
+// core wedge with stacked radial shell interfaces and updates cell temperature/viscosity deterministically.
 #include "radial-mechanics/fn/EvaluateColumnSettling.hpp"
 
 #include "gravity/constant/NewtonianGravitationalConstant.hpp"
@@ -19,13 +21,27 @@ constexpr std::size_t inlineColumnLayerCapacity = 32U;
 [[nodiscard]] RadialInterfaceInputs makeInterfaceInputs(
     const ColumnSettlingContext& context, std::span<const double> innerMasses, std::span<const double> outerMasses,
     std::span<const double> cellTemperaturesKelvin, std::span<const double> cellViscositiesPascalSeconds,
-    std::size_t innerCell, std::size_t outerCell, double innerThicknessMeters, double radialLeverArmMeters,
-    double faceRadiusMeters, double enclosedMassKilograms, double solidAngleSteradians) noexcept {
+    std::size_t innerCell, std::size_t outerCell, std::size_t interfaceIndex, double innerThicknessMeters,
+    double radialLeverArmMeters, double faceRadiusMeters, double enclosedMassKilograms,
+    double solidAngleSteradians) noexcept {
     const auto& fields = *context.fields;
+    const std::size_t speciesCount = context.speciesEquations.size();
     constexpr double gravitationalConstant = gravity::newtonianGravitationalConstantCubicMetersPerKilogramSecondSquared;
     const double gravityMetersPerSecondSquared =
         faceRadiusMeters > 0.0 ? (gravitationalConstant * enclosedMassKilograms / (faceRadiusMeters * faceRadiusMeters))
                                : 0.0;
+    std::span<const PrecomputedSpeciesPressure> interfacePrecomputed{};
+    if ((interfaceIndex + 1U) * speciesCount <= context.interfaceSpeciesPressures.size()) {
+        interfacePrecomputed = context.interfaceSpeciesPressures.subspan(interfaceIndex * speciesCount, speciesCount);
+    }
+    std::span<const PrecomputedSpeciesPressure> innerPrecomputed{};
+    if ((innerCell + 1U) * speciesCount <= context.cellSpeciesPressures.size()) {
+        innerPrecomputed = context.cellSpeciesPressures.subspan(innerCell * speciesCount, speciesCount);
+    }
+    std::span<const PrecomputedSpeciesPressure> outerPrecomputed{};
+    if ((outerCell + 1U) * speciesCount <= context.cellSpeciesPressures.size()) {
+        outerPrecomputed = context.cellSpeciesPressures.subspan(outerCell * speciesCount, speciesCount);
+    }
     return RadialInterfaceInputs{
         .innerSpeciesMassesKilograms = innerMasses,
         .outerSpeciesMassesKilograms = outerMasses,
@@ -43,7 +59,63 @@ constexpr std::size_t inlineColumnLayerCapacity = 32U;
         .interfaceGravityMetersPerSecondSquared = gravityMetersPerSecondSquared,
         .substepDurationSeconds = context.stepDurationSeconds,
         .maximumFractionPerSubstep = context.maximumFractionPerSubstep,
+        .interfaceSpeciesPressures = interfacePrecomputed,
+        .innerCellSpeciesPressures = innerPrecomputed,
+        .outerCellSpeciesPressures = outerPrecomputed,
     };
+}
+
+[[nodiscard]] RadialInterfaceInputs makeCentralInterfaceInputs(const ColumnSettlingContext& context,
+                                                               std::span<double> centralWedge,
+                                                               std::span<const double> speciesMassesKilograms,
+                                                               std::span<const double> cellTemperaturesKelvin,
+                                                               std::span<const double> cellViscositiesPascalSeconds,
+                                                               std::uint32_t columnIndex,
+                                                               double solidAngleSteradians) noexcept {
+    const auto& fields = *context.fields;
+    const std::size_t speciesCount = context.speciesEquations.size();
+    const std::uint32_t radialLayerCount = fields.radialLayerCount;
+    const double wedgeShare =
+        context.totalSolidAngleSteradians > 0.0 ? (solidAngleSteradians / context.totalSolidAngleSteradians) : 0.0;
+    for (std::size_t index = 0U; index < speciesCount; ++index) {
+        centralWedge[index] = context.centralMassSnapshotKilograms[index] * wedgeShare;
+    }
+    const double centralRadius = fields.coreInnerRadiusMeters;
+    const std::size_t columnInterfaceBase = static_cast<std::size_t>(columnIndex) * radialLayerCount;
+    const std::size_t bottomCell = world::columnCellIndex(columnIndex, 0U, radialLayerCount);
+    const double bottomCentroid = world::columnCellCentroidRadiusMeters(fields.innerRadiusMeters[bottomCell],
+                                                                        fields.outerRadiusMeters[bottomCell]);
+    return makeInterfaceInputs(
+        context, centralWedge, speciesMassesKilograms.subspan(bottomCell * speciesCount, speciesCount),
+        cellTemperaturesKelvin, cellViscositiesPascalSeconds, 0U, bottomCell, columnInterfaceBase, 0.8 * centralRadius,
+        std::max(0.0, bottomCentroid - 0.8 * centralRadius), centralRadius, context.enclosedShellMassesKilograms[0],
+        solidAngleSteradians);
+}
+
+[[nodiscard]] RadialInterfaceInputs makeLayerPairInterfaceInputs(const ColumnSettlingContext& context,
+                                                                 std::span<const double> speciesMassesKilograms,
+                                                                 std::span<const double> cellTemperaturesKelvin,
+                                                                 std::span<const double> cellViscositiesPascalSeconds,
+                                                                 std::uint32_t columnIndex, std::uint32_t layerIndex,
+                                                                 double solidAngleSteradians) noexcept {
+    const auto& fields = *context.fields;
+    const std::size_t speciesCount = context.speciesEquations.size();
+    const std::uint32_t radialLayerCount = fields.radialLayerCount;
+    const std::size_t columnInterfaceBase = static_cast<std::size_t>(columnIndex) * radialLayerCount;
+    const std::size_t innerCell = world::columnCellIndex(columnIndex, layerIndex, radialLayerCount);
+    const std::size_t outerCell = world::columnCellIndex(columnIndex, layerIndex + 1U, radialLayerCount);
+    const double innerCentroid =
+        world::columnCellCentroidRadiusMeters(fields.innerRadiusMeters[innerCell], fields.outerRadiusMeters[innerCell]);
+    const double outerCentroid =
+        world::columnCellCentroidRadiusMeters(fields.innerRadiusMeters[outerCell], fields.outerRadiusMeters[outerCell]);
+    return makeInterfaceInputs(context, speciesMassesKilograms.subspan(innerCell * speciesCount, speciesCount),
+                               speciesMassesKilograms.subspan(outerCell * speciesCount, speciesCount),
+                               cellTemperaturesKelvin, cellViscositiesPascalSeconds, innerCell, outerCell,
+                               columnInterfaceBase + static_cast<std::size_t>(layerIndex) + 1U,
+                               fields.outerRadiusMeters[innerCell] - fields.innerRadiusMeters[innerCell],
+                               std::max(0.0, outerCentroid - innerCentroid), fields.outerRadiusMeters[innerCell],
+                               context.enclosedShellMassesKilograms[static_cast<std::size_t>(layerIndex) + 1U],
+                               solidAngleSteradians);
 }
 
 } // namespace
@@ -56,9 +128,6 @@ double probeColumnMaximumDrainageRate(const ColumnSettlingContext& context,
     const std::size_t speciesCount = context.speciesEquations.size();
     const std::uint32_t radialLayerCount = fields.radialLayerCount;
     const double solidAngle = fields.grid->cellSolidAnglesSteradians[columnIndex];
-    const double wedgeShare =
-        context.totalSolidAngleSteradians > 0.0 ? (solidAngle / context.totalSolidAngleSteradians) : 0.0;
-    const double centralRadius = fields.coreInnerRadiusMeters;
 
     std::array<double, inlineColumnSpeciesCapacity> inlineCentralWedge{};
     std::array<double, inlineColumnSpeciesCapacity> inlineScratchDeltas{};
@@ -73,39 +142,19 @@ double probeColumnMaximumDrainageRate(const ColumnSettlingContext& context,
         centralWedge = std::span{overflowBuffer.data(), speciesCount};
         scratchDeltas = std::span{overflowBuffer.data() + speciesCount, speciesCount};
     }
-    for (std::size_t index = 0U; index < speciesCount; ++index) {
-        centralWedge[index] = context.centralMassSnapshotKilograms[index] * wedgeShare;
-    }
 
-    const std::size_t bottomCell = world::columnCellIndex(columnIndex, 0U, radialLayerCount);
-    const double bottomCentroid = world::columnCellCentroidRadiusMeters(fields.innerRadiusMeters[bottomCell],
-                                                                        fields.outerRadiusMeters[bottomCell]);
     double maximumRate =
-        evaluateRadialInterfaceExchange(
-            makeInterfaceInputs(context, centralWedge,
-                                speciesMassesKilograms.subspan(bottomCell * speciesCount, speciesCount),
-                                cellTemperaturesKelvin, cellViscositiesPascalSeconds, 0U, bottomCell,
-                                0.8 * centralRadius, std::max(0.0, bottomCentroid - 0.8 * centralRadius), centralRadius,
-                                context.enclosedShellMassesKilograms[0], solidAngle),
-            scratchDeltas)
+        evaluateRadialInterfaceExchange(makeCentralInterfaceInputs(context, centralWedge, speciesMassesKilograms,
+                                                                   cellTemperaturesKelvin, cellViscositiesPascalSeconds,
+                                                                   columnIndex, solidAngle),
+                                        scratchDeltas)
             .maximumDrainageRatePerSecond;
 
     for (std::uint32_t layerIndex = 0U; layerIndex + 1U < radialLayerCount; ++layerIndex) {
-        const std::size_t innerCell = world::columnCellIndex(columnIndex, layerIndex, radialLayerCount);
-        const std::size_t outerCell = world::columnCellIndex(columnIndex, layerIndex + 1U, radialLayerCount);
-        const double innerCentroid = world::columnCellCentroidRadiusMeters(fields.innerRadiusMeters[innerCell],
-                                                                           fields.outerRadiusMeters[innerCell]);
-        const double outerCentroid = world::columnCellCentroidRadiusMeters(fields.innerRadiusMeters[outerCell],
-                                                                           fields.outerRadiusMeters[outerCell]);
         const double rate =
             evaluateRadialInterfaceExchange(
-                makeInterfaceInputs(context, speciesMassesKilograms.subspan(innerCell * speciesCount, speciesCount),
-                                    speciesMassesKilograms.subspan(outerCell * speciesCount, speciesCount),
-                                    cellTemperaturesKelvin, cellViscositiesPascalSeconds, innerCell, outerCell,
-                                    fields.outerRadiusMeters[innerCell] - fields.innerRadiusMeters[innerCell],
-                                    std::max(0.0, outerCentroid - innerCentroid), fields.outerRadiusMeters[innerCell],
-                                    context.enclosedShellMassesKilograms[static_cast<std::size_t>(layerIndex) + 1U],
-                                    solidAngle),
+                makeLayerPairInterfaceInputs(context, speciesMassesKilograms, cellTemperaturesKelvin,
+                                             cellViscositiesPascalSeconds, columnIndex, layerIndex, solidAngle),
                 scratchDeltas)
                 .maximumDrainageRatePerSecond;
         maximumRate = std::max(maximumRate, rate);
@@ -124,9 +173,6 @@ ColumnSettlingOutcome advanceColumnSettlingSubstep(const ColumnSettlingContext& 
     const std::size_t speciesCount = context.speciesEquations.size();
     const std::uint32_t radialLayerCount = fields.radialLayerCount;
     const double solidAngle = fields.grid->cellSolidAnglesSteradians[columnIndex];
-    const double wedgeShare =
-        context.totalSolidAngleSteradians > 0.0 ? (solidAngle / context.totalSolidAngleSteradians) : 0.0;
-    const double centralRadius = fields.coreInnerRadiusMeters;
 
     const std::size_t layerMassCount = static_cast<std::size_t>(radialLayerCount) * speciesCount;
     std::array<double, inlineColumnSpeciesCapacity> inlineCentralWedge{};
@@ -152,20 +198,9 @@ ColumnSettlingOutcome advanceColumnSettlingSubstep(const ColumnSettlingContext& 
         layerEnergyDeltas = std::span{overflowBuffer.data() + speciesCount * 2U + layerMassCount, radialLayerCount};
     }
 
-    for (std::size_t index = 0U; index < speciesCount; ++index) {
-        centralWedge[index] = context.centralMassSnapshotKilograms[index] * wedgeShare;
-    }
-
-    const std::size_t bottomCell = world::columnCellIndex(columnIndex, 0U, radialLayerCount);
-    const double bottomCentroid = world::columnCellCentroidRadiusMeters(fields.innerRadiusMeters[bottomCell],
-                                                                        fields.outerRadiusMeters[bottomCell]);
     const auto centralExchange = evaluateRadialInterfaceExchange(
-        makeInterfaceInputs(
-            context, centralWedge,
-            std::span<const double>{speciesMassesKilograms}.subspan(bottomCell * speciesCount, speciesCount),
-            cellTemperaturesKelvin, cellViscositiesPascalSeconds, 0U, bottomCell, 0.8 * centralRadius,
-            std::max(0.0, bottomCentroid - 0.8 * centralRadius), centralRadius, context.enclosedShellMassesKilograms[0],
-            solidAngle),
+        makeCentralInterfaceInputs(context, centralWedge, speciesMassesKilograms, cellTemperaturesKelvin,
+                                   cellViscositiesPascalSeconds, columnIndex, solidAngle),
         interfaceDelta);
 
     for (std::size_t index = 0U; index < speciesCount; ++index) {
@@ -183,21 +218,9 @@ ColumnSettlingOutcome advanceColumnSettlingSubstep(const ColumnSettlingContext& 
         -centralExchange.advectedEnergyIntoInnerJoules + 0.5 * centralExchange.gravitationalHeatingJoules;
 
     for (std::uint32_t layerIndex = 0U; layerIndex + 1U < radialLayerCount; ++layerIndex) {
-        const std::size_t innerCell = world::columnCellIndex(columnIndex, layerIndex, radialLayerCount);
-        const std::size_t outerCell = world::columnCellIndex(columnIndex, layerIndex + 1U, radialLayerCount);
-        const double innerCentroid = world::columnCellCentroidRadiusMeters(fields.innerRadiusMeters[innerCell],
-                                                                           fields.outerRadiusMeters[innerCell]);
-        const double outerCentroid = world::columnCellCentroidRadiusMeters(fields.innerRadiusMeters[outerCell],
-                                                                           fields.outerRadiusMeters[outerCell]);
         const auto exchange = evaluateRadialInterfaceExchange(
-            makeInterfaceInputs(
-                context,
-                std::span<const double>{speciesMassesKilograms}.subspan(innerCell * speciesCount, speciesCount),
-                std::span<const double>{speciesMassesKilograms}.subspan(outerCell * speciesCount, speciesCount),
-                cellTemperaturesKelvin, cellViscositiesPascalSeconds, innerCell, outerCell,
-                fields.outerRadiusMeters[innerCell] - fields.innerRadiusMeters[innerCell],
-                std::max(0.0, outerCentroid - innerCentroid), fields.outerRadiusMeters[innerCell],
-                context.enclosedShellMassesKilograms[static_cast<std::size_t>(layerIndex) + 1U], solidAngle),
+            makeLayerPairInterfaceInputs(context, speciesMassesKilograms, cellTemperaturesKelvin,
+                                         cellViscositiesPascalSeconds, columnIndex, layerIndex, solidAngle),
             interfaceDelta);
         for (std::size_t index = 0U; index < speciesCount; ++index) {
             layerMassDeltas[static_cast<std::size_t>(layerIndex) * speciesCount + index] += interfaceDelta[index];
@@ -227,13 +250,18 @@ ColumnSettlingOutcome advanceColumnSettlingSubstep(const ColumnSettlingContext& 
         if (updateMobilityAfterSubstep && cellChanged) {
             const auto cellSlice =
                 std::span<const double>{speciesMassesKilograms}.subspan(cellIndex * speciesCount, speciesCount);
+            std::span<const PrecomputedSpeciesPressure> cellPrecomputed{};
+            if ((cellIndex + 1U) * speciesCount <= context.cellSpeciesPressures.size()) {
+                cellPrecomputed = context.cellSpeciesPressures.subspan(cellIndex * speciesCount, speciesCount);
+            }
             const double updatedTemperature = solveCellTemperatureFromSpeciesEnergy(
                 cellSlice, context.speciesEquations, context.cellPressuresPascals[cellIndex],
-                cellEnergiesJoules[cellIndex]);
+                cellEnergiesJoules[cellIndex], cellPrecomputed);
             cellTemperaturesKelvin[cellIndex] = updatedTemperature;
             cellViscositiesPascalSeconds[cellIndex] =
                 evaluateCellMobilityFromSpecies(cellSlice, context.speciesEquations,
-                                                context.cellPressuresPascals[cellIndex], updatedTemperature)
+                                                context.cellPressuresPascals[cellIndex], updatedTemperature,
+                                                cellPrecomputed)
                     .effectiveViscosityPascalSeconds;
         }
     }

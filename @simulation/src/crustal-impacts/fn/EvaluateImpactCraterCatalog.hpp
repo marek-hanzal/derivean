@@ -107,6 +107,10 @@ inline constexpr std::array<double, mesoscaleBandCount> mesoscaleBandSaturationF
             const double inverseMaximumDiameterSquared = 1.0 / (maximumDiameter * maximumDiameter);
             const double inverseDiameterSquaredSpan = inverseMaximumDiameterSquared - inverseMinimumDiameterSquared;
             const double conservativeTileWidthMeters = 0.92 * planetRadiusMeters * inverseResolution;
+            const double inverseConservativeTileWidth = 1.0 / conservativeTileWidthMeters;
+            const double bandMaximumTileSpan =
+                (0.5 * maximumDiameter * simpleEjectaOuterRadiusMultiple) * inverseConservativeTileWidth;
+            const double bandMaximumTileSpanSquared = bandMaximumTileSpan * bandMaximumTileSpan;
             const double queryScaledU = static_cast<double>(tileCoordinate.tileX) + tileCoordinate.localFractionX;
             const double queryScaledV = static_cast<double>(tileCoordinate.tileY) + tileCoordinate.localFractionY;
 
@@ -129,6 +133,17 @@ inline constexpr std::array<double, mesoscaleBandCount> mesoscaleBandSaturationF
                     const std::uint64_t hashFirst = advanceDeterministicImpactHash(hashZero);
                     const std::uint64_t hashSecond = advanceDeterministicImpactHash(hashFirst);
                     const std::uint64_t hashThird = advanceDeterministicImpactHash(hashSecond);
+                    const double craterScaledU =
+                        static_cast<double>(tile.tileX) + hashToUnitOpenClosedDouble(hashSecond);
+                    const double craterScaledV =
+                        static_cast<double>(tile.tileY) + hashToUnitOpenClosedDouble(hashThird);
+                    const double deltaTileU = craterScaledU - queryScaledU;
+                    const double deltaTileV = craterScaledV - queryScaledV;
+                    const double deltaTileSquared = deltaTileU * deltaTileU + deltaTileV * deltaTileV;
+                    if (sameFaceAsQuery && deltaTileSquared >= bandMaximumTileSpanSquared) {
+                        continue;
+                    }
+
                     const double uniformDiameter =
                         std::clamp(hashToUnitOpenClosedDouble(hashFirst), 1.0e-12, 1.0 - 1.0e-12);
                     const double diameterMeters = std::clamp(
@@ -136,14 +151,11 @@ inline constexpr std::array<double, mesoscaleBandCount> mesoscaleBandSaturationF
                         minimumDiameter, maximumDiameter);
                     const double maximumOuterRadiusMeters = 0.5 * diameterMeters * simpleEjectaOuterRadiusMultiple;
 
-                    const double craterScaledU =
-                        static_cast<double>(tile.tileX) + hashToUnitOpenClosedDouble(hashSecond);
-                    const double craterScaledV =
-                        static_cast<double>(tile.tileY) + hashToUnitOpenClosedDouble(hashThird);
                     if (sameFaceAsQuery) {
-                        const double maximumTileSpan = maximumOuterRadiusMeters / conservativeTileWidthMeters;
-                        if (std::abs(craterScaledU - queryScaledU) >= maximumTileSpan ||
-                            std::abs(craterScaledV - queryScaledV) >= maximumTileSpan) {
+                        // Equal-angle cube-sphere metric minimum eigenvalue is 4/9 (arc >= pi/3 * invRes * hypot),
+                        // so 0.92 * R * invRes is strictly conservative for both circular and axis bounds.
+                        const double maximumTileSpan = maximumOuterRadiusMeters * inverseConservativeTileWidth;
+                        if (deltaTileSquared >= maximumTileSpan * maximumTileSpan) {
                             continue;
                         }
                     }

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "radial-mechanics/schema/PrecomputedSpeciesPressure.hpp"
 #include "thermodynamics/schema/MaterialEquationOfState.hpp"
 
 #include <span>
@@ -11,6 +12,6 @@ namespace derivean::simulation::radialMechanics {
 [[nodiscard]] double solveCellTemperatureFromSpeciesEnergy(
     std::span<const double> speciesMassesKilograms,
     std::span<const thermodynamics::MaterialEquationOfState* const> speciesEquations, double pressurePascals,
-    double internalEnergyJoules);
+    double internalEnergyJoules, std::span<const PrecomputedSpeciesPressure> precomputedPressures = {});
 
 } // namespace derivean::simulation::radialMechanics

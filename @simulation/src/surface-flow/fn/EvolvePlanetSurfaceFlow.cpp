@@ -1,4 +1,4 @@
-// Cohesive planetary-scale viscous surface flow driver (~260 lines): couples tidal potential, Casulli-Huppert
+// Cohesive planetary-scale viscous surface flow driver (~267 lines): couples tidal potential, Casulli-Huppert
 // shallow-layer solve, conservative multi-species shell mass/energy transfer, and EOS recovery.
 #include "surface-flow/fn/EvolvePlanetSurfaceFlow.hpp"
 
@@ -13,6 +13,7 @@
 #include "surface-flow/fn/SurfaceFlowDispatch.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
 #include "thermodynamics/fn/Mixture.hpp"
+#include "thermodynamics/fn/MixtureComposition.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 
 #include <algorithm>
@@ -30,6 +31,10 @@ namespace {
 [[nodiscard]] std::expected<void, std::string> recoverSurfaceShellStates(
     const world::MaterialFields& workingFields, std::span<const thermodynamics::ComponentLaw> laws,
     std::vector<thermodynamics::ThermodynamicState>& states, core::WorkQueue* workQueue) {
+    const auto validatedLaws = thermodynamics::validateComponentLaws(laws);
+    if (!validatedLaws) {
+        return std::unexpected("Planet surface flow EOS recovery failed: " + validatedLaws.error().reason);
+    }
     const std::uint32_t columnCount = workingFields.grid->totalCellCount;
     std::atomic<std::uint32_t> firstFailedColumn{columnCount};
     std::mutex errorMutex;
@@ -45,8 +50,8 @@ namespace {
             const std::uint32_t surfaceCell =
                 world::surfaceCellIndex(static_cast<std::uint32_t>(column), workingFields.radialLayerCount);
             auto recovered = thermodynamics::recoverFromVolumeAndEnergy(
-                world::componentsAt(workingFields, surfaceCell), laws, workingFields.volumeCubicMeters[surfaceCell],
-                workingFields.internalEnergyJoules[surfaceCell]);
+                world::componentsAt(workingFields, surfaceCell), *validatedLaws,
+                workingFields.volumeCubicMeters[surfaceCell], workingFields.internalEnergyJoules[surfaceCell]);
             if (!recovered) {
                 const std::lock_guard lock{errorMutex};
                 if (column < firstFailedColumn.load(std::memory_order_relaxed)) {

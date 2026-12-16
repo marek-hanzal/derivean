@@ -1,3 +1,5 @@
+// Cohesive global buoyancy settling driver (~288 lines): precomputes pressure-invariant species parameters
+// once per step, probes CFL drainage rates, and advances all planetary columns with central core coupling.
 #include "radial-mechanics/fn/ApplyBuoyancySettling.hpp"
 
 #include "matter/fn/ColumnGeometry.hpp"
@@ -7,7 +9,9 @@
 #include "radial-mechanics/fn/ComputeCellMobility.hpp"
 #include "radial-mechanics/fn/EvaluateColumnSettling.hpp"
 #include "radial-mechanics/fn/SolveCellTemperature.hpp"
+#include "radial-mechanics/schema/PrecomputedSpeciesPressure.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
+#include "thermodynamics/fn/MaterialEvaluation.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -118,12 +122,52 @@ std::expected<BuoyancySettlingSummary, std::string> applyBuoyancySettling(
     std::vector<double> centralMassSnapshot(speciesMasses.begin(),
                                             speciesMasses.begin() + static_cast<std::ptrdiff_t>(speciesCount));
 
+    // Pressure is strictly constant across the drainage probe and every settling substep; precompute all
+    // Simon-Glatzel melting bounds and compression logarithms once to eliminate ~88M redundant log1p/exp calls.
+    std::vector<PrecomputedSpeciesPressure> cellSpeciesPressures(totalCells * speciesCount);
+    std::vector<PrecomputedSpeciesPressure> interfaceSpeciesPressures(static_cast<std::size_t>(columnCount) *
+                                                                      radialLayerCount * speciesCount);
+    const auto fillPressureSlice = [&](double pressurePascals, std::span<PrecomputedSpeciesPressure> destination) {
+        const double clampedPressure = std::max(0.0, pressurePascals);
+        for (std::size_t speciesIndex = 0U; speciesIndex < speciesCount; ++speciesIndex) {
+            const auto& equation = *catalog.equations[speciesIndex];
+            const auto [solidusKelvin, liquidusKelvin] =
+                thermodynamics::solidusAndLiquidusTemperaturesKelvin(equation, clampedPressure);
+            destination[speciesIndex] = PrecomputedSpeciesPressure{
+                .solidusKelvin = solidusKelvin,
+                .liquidusKelvin = liquidusKelvin,
+                .compressionLogarithm = thermodynamics::compressionLogarithmAtPressure(equation, clampedPressure),
+            };
+        }
+    };
+    fillPressureSlice(cellPressures[0], std::span{cellSpeciesPressures}.subspan(0U, speciesCount));
+    dispatchColumnWork(columnCount, workQueue, [&](std::uint32_t columnIndex) {
+        const std::size_t interfaceBase = static_cast<std::size_t>(columnIndex) * radialLayerCount;
+        const std::size_t bottomCell = world::columnCellIndex(columnIndex, 0U, radialLayerCount);
+        fillPressureSlice(0.5 * (cellPressures[0] + cellPressures[bottomCell]),
+                          std::span{interfaceSpeciesPressures}.subspan(interfaceBase * speciesCount, speciesCount));
+        for (std::uint32_t layerIndex = 0U; layerIndex < radialLayerCount; ++layerIndex) {
+            const std::size_t cellIndex = world::columnCellIndex(columnIndex, layerIndex, radialLayerCount);
+            fillPressureSlice(cellPressures[cellIndex],
+                              std::span{cellSpeciesPressures}.subspan(cellIndex * speciesCount, speciesCount));
+            if (layerIndex + 1U < radialLayerCount) {
+                const std::size_t outerCell = world::columnCellIndex(columnIndex, layerIndex + 1U, radialLayerCount);
+                fillPressureSlice(
+                    0.5 * (cellPressures[cellIndex] + cellPressures[outerCell]),
+                    std::span{interfaceSpeciesPressures}.subspan(
+                        (interfaceBase + static_cast<std::size_t>(layerIndex) + 1U) * speciesCount, speciesCount));
+            }
+        }
+    });
+
     const ColumnSettlingContext probeContext{
         .fields = &fields,
         .speciesEquations = catalog.equations,
         .enclosedShellMassesKilograms = enclosedShellMasses,
         .centralMassSnapshotKilograms = centralMassSnapshot,
         .cellPressuresPascals = cellPressures,
+        .cellSpeciesPressures = cellSpeciesPressures,
+        .interfaceSpeciesPressures = interfaceSpeciesPressures,
         .totalSolidAngleSteradians = totalSolidAngle,
         .stepDurationSeconds = durationSeconds,
         .maximumFractionPerSubstep = configuration.maximumSettlingFractionPerSubstep,
@@ -189,11 +233,13 @@ std::expected<BuoyancySettlingSummary, std::string> applyBuoyancySettling(
         cellEnergies[0] += world::combined(centralEnergySum);
         if (updateMobilityAfterSubstep) {
             const auto centralSlice = std::span<const double>{speciesMasses}.subspan(0U, speciesCount);
-            cellTemperatures[0] = solveCellTemperatureFromSpeciesEnergy(centralSlice, catalog.equations,
-                                                                        cellPressures[0], cellEnergies[0]);
-            cellViscosities[0] =
-                evaluateCellMobilityFromSpecies(centralSlice, catalog.equations, cellPressures[0], cellTemperatures[0])
-                    .effectiveViscosityPascalSeconds;
+            const auto centralPrecomputed =
+                std::span<const PrecomputedSpeciesPressure>{cellSpeciesPressures}.subspan(0U, speciesCount);
+            cellTemperatures[0] = solveCellTemperatureFromSpeciesEnergy(
+                centralSlice, catalog.equations, cellPressures[0], cellEnergies[0], centralPrecomputed);
+            cellViscosities[0] = evaluateCellMobilityFromSpecies(centralSlice, catalog.equations, cellPressures[0],
+                                                                 cellTemperatures[0], centralPrecomputed)
+                                     .effectiveViscosityPascalSeconds;
         }
     }
 

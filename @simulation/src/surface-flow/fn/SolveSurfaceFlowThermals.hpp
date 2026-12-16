@@ -17,6 +17,9 @@ struct SurfaceFlowThermalOutcome {
     double substrateConductionEnergyJoules = 0.0;
     double netSolidifiedVolumeCubicMeters = 0.0;
     double boundaryMassFluxKilograms = 0.0;
+    double finalMobileVolumeCubicMeters = 0.0;
+    double finalTotalVolumeCubicMeters = 0.0;
+    double finalTotalMassKilograms = 0.0;
 };
 
 // Advances conservative upwind thermal advection, viscous shear heating deposition (S11),

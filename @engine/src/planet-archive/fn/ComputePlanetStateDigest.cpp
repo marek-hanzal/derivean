@@ -1,7 +1,10 @@
 #include "planet-archive/fn/ComputePlanetStateDigest.hpp"
 
+#include <algorithm>
 #include <array>
+#include <bit>
 #include <cstddef>
+#include <cstring>
 
 namespace derivean::engine::planetArchive {
 namespace {
@@ -11,6 +14,33 @@ constexpr std::array<std::byte, 16U> planetStateDigestDomainTag{
     std::byte{'N'}, std::byte{'E'}, std::byte{'T'}, std::byte{'S'}, std::byte{'T'}, std::byte{'A'},
     std::byte{'T'}, std::byte{'E'}, std::byte{'0'}, std::byte{'1'},
 };
+
+void updateSha256ComponentEntries(Sha256HashState& hashState,
+                                  std::span<const world::ComponentMass> components) noexcept {
+    if constexpr (std::endian::native == std::endian::little) {
+        constexpr std::size_t packedEntryBytes = sizeof(std::uint32_t) + sizeof(double);
+        constexpr std::size_t batchEntryCapacity = 256U;
+        std::array<std::byte, batchEntryCapacity * packedEntryBytes> batchBuffer{};
+        std::size_t index = 0U;
+        while (index < components.size()) {
+            const std::size_t batchCount = std::min(batchEntryCapacity, components.size() - index);
+            std::byte* cursor = batchBuffer.data();
+            for (std::size_t offset = 0U; offset < batchCount; ++offset) {
+                const auto& entry = components[index + offset];
+                std::memcpy(cursor, &entry.component, sizeof(std::uint32_t));
+                std::memcpy(cursor + sizeof(std::uint32_t), &entry.kilograms, sizeof(double));
+                cursor += packedEntryBytes;
+            }
+            updateSha256Hash(hashState, std::span<const std::byte>{batchBuffer.data(), batchCount * packedEntryBytes});
+            index += batchCount;
+        }
+    } else {
+        for (const auto& componentEntry : components) {
+            updateSha256Unsigned32(hashState, componentEntry.component);
+            updateSha256Double(hashState, componentEntry.kilograms);
+        }
+    }
+}
 
 } // namespace
 
@@ -44,18 +74,11 @@ Sha256Digest computePlanetStateDigest(const planetRun::Snapshot& planetSnapshot)
     updateSha256Unsigned64(hashState, clock.elapsedSeconds.fractionalDenominator);
 
     updateSha256Unsigned64(hashState, fields.surfaceRadiusMeters.size());
-    for (const double surfaceRadius : fields.surfaceRadiusMeters) {
-        updateSha256Double(hashState, surfaceRadius);
-    }
+    updateSha256Doubles(hashState, fields.surfaceRadiusMeters);
     updateSha256Unsigned64(hashState, fields.internalEnergyJoules.size());
-    for (const double energy : fields.internalEnergyJoules) {
-        updateSha256Double(hashState, energy);
-    }
+    updateSha256Doubles(hashState, fields.internalEnergyJoules);
     updateSha256Unsigned64(hashState, fields.components.size());
-    for (const auto& componentEntry : fields.components) {
-        updateSha256Unsigned32(hashState, componentEntry.component);
-        updateSha256Double(hashState, componentEntry.kilograms);
-    }
+    updateSha256ComponentEntries(hashState, fields.components);
 
     const auto& crustalSurface = planetSnapshot.crustalSurface ? planetSnapshot.crustalSurface
                                                                : planetSnapshot.sample->continuation.crustalSurface;
@@ -64,17 +87,11 @@ Sha256Digest computePlanetStateDigest(const planetRun::Snapshot& planetSnapshot)
         updateSha256Unsigned64(hashState, crustalSurface->revision);
         updateSha256Unsigned32(hashState, crustalSurface->subdivisionLevel);
         updateSha256Unsigned64(hashState, crustalSurface->surfaceElevationMeters.size());
-        for (const float elevation : crustalSurface->surfaceElevationMeters) {
-            updateSha256Float(hashState, elevation);
-        }
+        updateSha256Floats(hashState, crustalSurface->surfaceElevationMeters);
         updateSha256Unsigned64(hashState, crustalSurface->surfaceSkinTemperatureKelvin.size());
-        for (const float temperature : crustalSurface->surfaceSkinTemperatureKelvin) {
-            updateSha256Float(hashState, temperature);
-        }
+        updateSha256Floats(hashState, crustalSurface->surfaceSkinTemperatureKelvin);
         updateSha256Unsigned64(hashState, crustalSurface->emplacedSurfaceFluidThicknessMeters.size());
-        for (const float thickness : crustalSurface->emplacedSurfaceFluidThicknessMeters) {
-            updateSha256Float(hashState, thickness);
-        }
+        updateSha256Floats(hashState, crustalSurface->emplacedSurfaceFluidThicknessMeters);
         const auto& impacts = crustalSurface->impactCatalog;
         updateSha256Unsigned64(hashState, impacts.bombardmentSeed);
         updateSha256Double(hashState, impacts.elapsedBombardmentSeconds);
@@ -91,13 +108,9 @@ Sha256Digest computePlanetStateDigest(const planetRun::Snapshot& planetSnapshot)
             updateSha256Unsigned32(hashState, crater.hostCellIndex);
         }
         updateSha256Unsigned64(hashState, impacts.cellImpactFluencePerSquareKilometer.size());
-        for (const float fluence : impacts.cellImpactFluencePerSquareKilometer) {
-            updateSha256Float(hashState, fluence);
-        }
+        updateSha256Floats(hashState, impacts.cellImpactFluencePerSquareKilometer);
         updateSha256Unsigned64(hashState, impacts.cellImpactBurialDepthMeters.size());
-        for (const float burial : impacts.cellImpactBurialDepthMeters) {
-            updateSha256Float(hashState, burial);
-        }
+        updateSha256Floats(hashState, impacts.cellImpactBurialDepthMeters);
     } else {
         updateSha256Unsigned32(hashState, 0U);
     }

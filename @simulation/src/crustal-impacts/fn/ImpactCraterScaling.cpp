@@ -66,6 +66,25 @@ template <typename Integrand>
     return (linearPartSeconds + exponentialPartSeconds) / ((1.0 + contrast) * secondsPerMegayear);
 }
 
+[[nodiscard]] double computeSimpleCraterRimHeightFraction() noexcept {
+    constexpr double unitTotalDepth = 1.0;
+    const auto evaluateUnitVolume = [&](double candidateRimFraction) noexcept -> double {
+        const double candidateExcavation = unitTotalDepth - candidateRimFraction;
+        return integrateRadialProfileSegments(
+            simpleEjectaOuterRadiusMultiple, [&](double normalizedRadius) noexcept -> double {
+                double height = 0.0;
+                double derivative = 0.0;
+                evaluateFreshCraterRawProfile(normalizedRadius, candidateExcavation, candidateRimFraction, 0.0, 0.0,
+                                              0.0, simpleEjectaOuterRadiusMultiple, height, derivative);
+                return height;
+            });
+    };
+    const double volumeAtZeroRim = evaluateUnitVolume(0.0);
+    const double volumeAtReferenceRim = evaluateUnitVolume(0.25);
+    const double volumeSlope = (volumeAtReferenceRim - volumeAtZeroRim) / 0.25;
+    return std::abs(volumeSlope) > 1.0e-18 ? std::clamp(-volumeAtZeroRim / volumeSlope, 0.02, 0.55) : 0.20;
+}
+
 } // namespace
 
 double computeSimpleToComplexTransitionDiameterMeters(double surfaceGravityMetersPerSecondSquared) noexcept {
@@ -77,6 +96,10 @@ double computeCraterComplexityBlend(double craterDiameterMeters, double surfaceG
     const double transitionDiameter =
         computeSimpleToComplexTransitionDiameterMeters(surfaceGravityMetersPerSecondSquared);
     const double safeDiameter = std::max(craterDiameterMeters, 1.0);
+    // log2(safeDiameter / transitionDiameter) <= -0.5 iff safeDiameter^2 <= 0.5 * transitionDiameter^2.
+    if (safeDiameter * safeDiameter <= 0.5 * transitionDiameter * transitionDiameter) {
+        return 0.0;
+    }
     const double logRatio = std::log2(safeDiameter / transitionDiameter);
     return evaluateCubicSmoothstep(-0.5, 1.0, logRatio);
 }
@@ -92,6 +115,23 @@ VolumeConservingCraterDimensions computeVolumeConservingCraterDimensions(
 
     // Continuous rim-to-floor total depth d_total(D, g) following Pike (1977) and Melosh (1989).
     const double simpleDepthMeters = simpleCraterDepthToDiameterRatio * safeDiameter;
+    if (complexityBlend == 0.0 && peakRingBlend == 0.0) {
+        // evaluateFreshCraterRawProfile is strictly homogeneous of degree 1 in totalDepthMeters for simple craters,
+        // so the volume-conserving rim fraction is a single universal constant solved once by 160-point quadrature.
+        static const double simpleRimHeightFraction = computeSimpleCraterRimHeightFraction();
+        const double solvedRimHeightMeters = simpleRimHeightFraction * simpleDepthMeters;
+        const double solvedExcavationDepthMeters =
+            std::max(simpleDepthMeters - solvedRimHeightMeters, 0.1 * simpleDepthMeters);
+        return VolumeConservingCraterDimensions{
+            .rimRadiusMeters = 0.5 * safeDiameter,
+            .excavationDepthMeters = solvedExcavationDepthMeters,
+            .rimHeightMeters = solvedRimHeightMeters,
+            .centralUpliftHeightMeters = 0.0,
+            .complexityBlend = 0.0,
+            .outerRadiusMultiple = outerMultiple,
+        };
+    }
+
     const double transitionDepthMeters = simpleCraterDepthToDiameterRatio * transitionDiameter;
     const double complexDepthMeters =
         transitionDepthMeters * std::pow(safeDiameter / transitionDiameter, complexCraterDepthPowerLawExponent);

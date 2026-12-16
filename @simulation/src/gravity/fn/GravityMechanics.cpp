@@ -131,6 +131,10 @@ std::expected<GravityMechanics, GravityMechanicsError> computeBarnesHutMechanics
     std::vector<VolumeGravity> volumes(count);
     std::vector<double> halfMutualEnergiesJoules(count, 0.0);
 
+    const auto targetPointForOrderIndex = [&](std::size_t orderIndex) noexcept -> std::size_t {
+        return field->tree.bodySourceIndices.size() == count ? field->tree.bodySourceIndices[orderIndex] : orderIndex;
+    };
+
     if (workQueue != nullptr && count > directSummationVolumeLimit) {
         constexpr std::size_t chunkSize = 64U;
         const std::size_t chunkCount = (count + chunkSize - 1U) / chunkSize;
@@ -140,16 +144,19 @@ std::expected<GravityMechanics, GravityMechanicsError> computeBarnesHutMechanics
         std::optional<GravityMechanicsError> firstFailure;
 
         workQueue->runBatch(chunkCount, [&](std::size_t chunkIndex) {
-            const std::size_t beginPoint = chunkIndex * chunkSize;
-            const std::size_t endPoint = std::min(beginPoint + chunkSize, count);
-            for (std::size_t point = beginPoint; point < endPoint; ++point) {
-                if (cancelled.load(std::memory_order_relaxed) ||
-                    point >= firstFailurePoint.load(std::memory_order_relaxed)) {
+            const std::size_t beginOrder = chunkIndex * chunkSize;
+            const std::size_t endOrder = std::min(beginOrder + chunkSize, count);
+            for (std::size_t orderIndex = beginOrder; orderIndex < endOrder; ++orderIndex) {
+                if (cancelled.load(std::memory_order_relaxed)) {
                     return;
                 }
                 if (cancellation.stop_requested()) {
                     cancelled.store(true, std::memory_order_relaxed);
                     return;
+                }
+                const std::size_t point = targetPointForOrderIndex(orderIndex);
+                if (point >= firstFailurePoint.load(std::memory_order_relaxed)) {
+                    continue;
                 }
                 auto evaluated = evaluateBarnesHutPoint(*field, selfEnergiesJoules, point, volumes[point],
                                                         halfMutualEnergiesJoules[point]);
@@ -159,7 +166,6 @@ std::expected<GravityMechanics, GravityMechanicsError> computeBarnesHutMechanics
                         firstFailurePoint.store(point, std::memory_order_relaxed);
                         firstFailure = std::move(evaluated.error());
                     }
-                    return;
                 }
             }
         });
@@ -171,10 +177,11 @@ std::expected<GravityMechanics, GravityMechanicsError> computeBarnesHutMechanics
             return std::unexpected(std::move(*firstFailure));
         }
     } else {
-        for (std::size_t point = 0U; point < count; ++point) {
+        for (std::size_t orderIndex = 0U; orderIndex < count; ++orderIndex) {
             if (cancellation.stop_requested()) {
                 return std::unexpected(GravityMechanicsError{"Gravity integration cancelled"});
             }
+            const std::size_t point = targetPointForOrderIndex(orderIndex);
             auto evaluated = evaluateBarnesHutPoint(*field, selfEnergiesJoules, point, volumes[point],
                                                     halfMutualEnergiesJoules[point]);
             if (!evaluated) {

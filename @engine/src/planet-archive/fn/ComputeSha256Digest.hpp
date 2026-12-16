@@ -24,6 +24,8 @@ void updateSha256Unsigned64(Sha256HashState& state, std::uint64_t value) noexcep
 void updateSha256Signed64(Sha256HashState& state, std::int64_t value) noexcept;
 void updateSha256Float(Sha256HashState& state, float value) noexcept;
 void updateSha256Double(Sha256HashState& state, double value) noexcept;
+void updateSha256Floats(Sha256HashState& state, std::span<const float> values) noexcept;
+void updateSha256Doubles(Sha256HashState& state, std::span<const double> values) noexcept;
 
 [[nodiscard]] Sha256Digest finalizeSha256Hash(Sha256HashState state) noexcept;
 [[nodiscard]] Sha256Digest computeSha256Digest(std::span<const std::byte> data) noexcept;

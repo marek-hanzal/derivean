@@ -8,6 +8,7 @@
 #include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <format>
@@ -25,10 +26,11 @@ struct MobilityAccumulator {
     double weightedPercolationThreshold = 0.0;
 };
 
-void accumulateSpeciesMobility(MobilityAccumulator& accumulator,
-                               const thermodynamics::MaterialEquationOfState& equation, double pressurePascals,
-                               double temperatureKelvin, double solidVolumeCubicMeters,
-                               double liquidVolumeCubicMeters) noexcept {
+void accumulateSpeciesMobilityWithBounds(MobilityAccumulator& accumulator,
+                                         const thermodynamics::MaterialEquationOfState& equation,
+                                         double clampedPressure, double temperatureKelvin, double solidusKelvin,
+                                         double liquidusKelvin, double solidVolumeCubicMeters,
+                                         double liquidVolumeCubicMeters) noexcept {
     const double speciesVolume = solidVolumeCubicMeters + liquidVolumeCubicMeters;
     accumulator.totalVolumeCubicMeters += speciesVolume;
     accumulator.liquidVolumeCubicMeters += liquidVolumeCubicMeters;
@@ -38,12 +40,24 @@ void accumulateSpeciesMobility(MobilityAccumulator& accumulator,
         return;
     }
 
-    const double clampedPressure = std::max(0.0, pressurePascals);
     const double speciesLiquidFraction = std::clamp(liquidVolumeCubicMeters / speciesVolume, 0.0, 1.0);
     // Data-driven Karato & Wu (1993) pressure-temperature solid creep + Costa et al. (2009) phase transition
     // evaluated per species so each phase retains its true crystalline or liquid viscosity without curve-fitted drag.
-    const double speciesViscosity = rheology::computeEffectiveShearViscosityFromEquationOfState(
-        equation, clampedPressure, temperatureKelvin, speciesLiquidFraction);
+    const double speciesViscosity =
+        rheology::computeEffectiveShearViscosityPascalSeconds(rheology::ShearViscosityInputs{
+            .temperatureKelvin = temperatureKelvin,
+            .solidusTemperatureKelvin = solidusKelvin,
+            .liquidusTemperatureKelvin = liquidusKelvin,
+            .liquidFraction = speciesLiquidFraction,
+            .liquidViscosityPascalSeconds = equation.liquidViscosityPascalSeconds,
+            .solidReferenceViscosityPascalSeconds = equation.solidReferenceViscosityPascalSeconds,
+            .meltPercolationThreshold = equation.meltPercolationThreshold,
+            .pressurePascals = clampedPressure,
+            .solidActivationEnergyJoulesPerMole = equation.solidActivationEnergyJoulesPerMole,
+            .activationVolumeCubicMetersPerMole = equation.activationVolumeCubicMetersPerMole,
+            .solidReferenceTemperatureKelvin = equation.solidReferenceTemperatureKelvin,
+            .solidReferencePressurePascals = equation.solidReferencePressurePascals,
+        });
     if (!(speciesViscosity > 0.0)) {
         return;
     }
@@ -51,6 +65,17 @@ void accumulateSpeciesMobility(MobilityAccumulator& accumulator,
     accumulator.viscosityVolumeCubicMeters += speciesVolume;
     accumulator.weightedLogEffectiveViscosity += speciesVolume * std::log(speciesViscosity);
     accumulator.weightedPercolationThreshold += speciesVolume * equation.meltPercolationThreshold;
+}
+
+void accumulateSpeciesMobility(MobilityAccumulator& accumulator,
+                               const thermodynamics::MaterialEquationOfState& equation, double pressurePascals,
+                               double temperatureKelvin, double solidVolumeCubicMeters,
+                               double liquidVolumeCubicMeters) noexcept {
+    const double clampedPressure = std::max(0.0, pressurePascals);
+    const auto [solidusKelvin, liquidusKelvin] =
+        thermodynamics::solidusAndLiquidusTemperaturesKelvin(equation, clampedPressure);
+    accumulateSpeciesMobilityWithBounds(accumulator, equation, clampedPressure, temperatureKelvin, solidusKelvin,
+                                        liquidusKelvin, solidVolumeCubicMeters, liquidVolumeCubicMeters);
 }
 
 [[nodiscard]] CellMechanicalMobility finalizeMobility(const MobilityAccumulator& accumulator) noexcept {
@@ -89,10 +114,11 @@ double computeSmoothFluidMobilityFactor(double liquidVolumeFraction, double perc
 CellMechanicalMobility evaluateCellMobilityFromSpecies(
     std::span<const double> speciesMassesKilograms,
     std::span<const thermodynamics::MaterialEquationOfState* const> speciesEquations, double pressurePascals,
-    double temperatureKelvin) noexcept {
+    double temperatureKelvin, std::span<const PrecomputedSpeciesPressure> precomputedPressures) noexcept {
     MobilityAccumulator accumulator{};
     const double clampedPressure = std::max(0.0, pressurePascals);
     const double clampedTemperature = std::max(0.0, temperatureKelvin);
+    const bool hasPrecomputed = precomputedPressures.size() == speciesMassesKilograms.size();
 
     for (std::size_t index = 0U; index < speciesMassesKilograms.size(); ++index) {
         const double massKilograms = speciesMassesKilograms[index];
@@ -103,10 +129,42 @@ CellMechanicalMobility evaluateCellMobilityFromSpecies(
         if (equation == nullptr) {
             continue;
         }
-        const auto phase = thermodynamics::evaluateMaterialProperties(*equation, clampedPressure, clampedTemperature);
-        accumulateSpeciesMobility(accumulator, *equation, clampedPressure, clampedTemperature,
-                                  massKilograms * phase.solidVolumeCubicMetersPerKilogram,
-                                  massKilograms * phase.liquidVolumeCubicMetersPerKilogram);
+        double solidusKelvin = 0.0;
+        double liquidusKelvin = 0.0;
+        double compressionLogarithm = 0.0;
+        if (hasPrecomputed) {
+            solidusKelvin = precomputedPressures[index].solidusKelvin;
+            liquidusKelvin = precomputedPressures[index].liquidusKelvin;
+            compressionLogarithm = precomputedPressures[index].compressionLogarithm;
+        } else {
+            const auto bounds = thermodynamics::solidusAndLiquidusTemperaturesKelvin(*equation, clampedPressure);
+            solidusKelvin = bounds.first;
+            liquidusKelvin = bounds.second;
+            compressionLogarithm = thermodynamics::compressionLogarithmAtPressure(*equation, clampedPressure);
+        }
+        const double liquidFraction =
+            thermodynamics::liquidMassFraction(clampedTemperature, solidusKelvin, liquidusKelvin);
+        const double thermalExponent = -equation->thermalExpansionCoefficientPerKelvin *
+                                           (clampedTemperature - equation->referenceTemperatureKelvin) -
+                                       equation->meltingExpansionFraction * liquidFraction;
+        const double density =
+            equation->referenceDensityKilogramsPerCubicMeter * std::exp(compressionLogarithm + thermalExponent);
+        const double specificVolume = 1.0 / density;
+        double solidSpecificVolume = 0.0;
+        double liquidSpecificVolume = 0.0;
+        if (liquidFraction <= 0.0) {
+            solidSpecificVolume = specificVolume;
+        } else if (liquidFraction >= 1.0) {
+            liquidSpecificVolume = specificVolume;
+        } else {
+            const double solidWeight = 1.0 - liquidFraction;
+            const double liquidWeight = liquidFraction * std::exp(equation->meltingExpansionFraction);
+            solidSpecificVolume = specificVolume * (solidWeight / (solidWeight + liquidWeight));
+            liquidSpecificVolume = specificVolume - solidSpecificVolume;
+        }
+        accumulateSpeciesMobilityWithBounds(accumulator, *equation, clampedPressure, clampedTemperature, solidusKelvin,
+                                            liquidusKelvin, massKilograms * solidSpecificVolume,
+                                            massKilograms * liquidSpecificVolume);
     }
     return finalizeMobility(accumulator);
 }
@@ -114,6 +172,21 @@ CellMechanicalMobility evaluateCellMobilityFromSpecies(
 std::expected<std::vector<CellMechanicalMobility>, std::string> computeCellMobilities(
     std::span<const thermodynamics::ThermodynamicState> states, std::span<const thermodynamics::ComponentLaw> laws,
     core::WorkQueue* workQueue) {
+    constexpr std::size_t directEquationCapacity = 32U;
+    std::array<const thermodynamics::MaterialEquationOfState*, directEquationCapacity> directEquations{};
+    for (const auto& law : laws) {
+        if (law.component < directEquationCapacity && directEquations[law.component] == nullptr) {
+            directEquations[law.component] = &law.equationOfState;
+        }
+    }
+    const auto findEquation =
+        [&](std::uint32_t componentKey) noexcept -> const thermodynamics::MaterialEquationOfState* {
+        if (componentKey < directEquationCapacity) {
+            return directEquations[componentKey];
+        }
+        return thermodynamics::findMaterialEquationOfState(laws, componentKey);
+    };
+
     const std::size_t cellCount = states.size();
     std::vector<CellMechanicalMobility> mobilities(cellCount);
     std::atomic<std::size_t> firstFailedCell{cellCount};
@@ -125,7 +198,7 @@ std::expected<std::vector<CellMechanicalMobility>, std::string> computeCellMobil
             MobilityAccumulator accumulator{};
             const auto& state = states[cellIndex];
             for (const auto& phase : state.components) {
-                const auto* equation = thermodynamics::findMaterialEquationOfState(laws, phase.component);
+                const auto* equation = findEquation(phase.component);
                 if (equation == nullptr) {
                     const std::lock_guard lock{errorMutex};
                     if (cellIndex < firstFailedCell.load(std::memory_order_relaxed)) {

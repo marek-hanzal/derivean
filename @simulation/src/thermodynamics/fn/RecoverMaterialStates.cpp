@@ -3,6 +3,7 @@
 #include "matter/fn/MaterialFields.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
 #include "thermodynamics/fn/Mixture.hpp"
+#include "thermodynamics/fn/MixtureComposition.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
@@ -20,11 +21,27 @@ std::expected<std::vector<ThermodynamicState>, MaterialRecoveryError> recoverMat
             std::nullopt, {ThermodynamicFailure::invalidInput, "Inconsistent material field sizes"}});
     }
     std::vector<ThermodynamicState> states(totalCells);
+    if (totalCells == 0U) {
+        return states;
+    }
+    const auto validatedLaws = validateComponentLaws(laws);
+    if (!validatedLaws) {
+        // Preserve exact error precedence: invalid volume/energy at cell 0 takes precedence over invalid laws.
+        if (!std::isfinite(fields.volumeCubicMeters[0]) || fields.volumeCubicMeters[0] <= 0.0 ||
+            !std::isfinite(fields.internalEnergyJoules[0])) {
+            return std::unexpected(
+                MaterialRecoveryError{0U,
+                                      {ThermodynamicFailure::invalidInput,
+                                       "Require positive finite volume in m^3 and finite internal energy in J"}});
+        }
+        return std::unexpected(MaterialRecoveryError{0U, validatedLaws.error()});
+    }
+
     constexpr std::size_t parallelCellThreshold = 128U;
     if (workQueue == nullptr || totalCells < parallelCellThreshold) {
         for (std::size_t cellIndex = 0U; cellIndex < totalCells; ++cellIndex) {
             auto recovered =
-                recoverFromVolumeAndEnergy(world::componentsAt(fields, cellIndex), laws,
+                recoverFromVolumeAndEnergy(world::componentsAt(fields, cellIndex), *validatedLaws,
                                            fields.volumeCubicMeters[cellIndex], fields.internalEnergyJoules[cellIndex]);
             if (!recovered) {
                 return std::unexpected(MaterialRecoveryError{cellIndex, std::move(recovered.error())});
@@ -48,7 +65,7 @@ std::expected<std::vector<ThermodynamicState>, MaterialRecoveryError> recoverMat
                 return;
             }
             auto recovered =
-                recoverFromVolumeAndEnergy(world::componentsAt(fields, cellIndex), laws,
+                recoverFromVolumeAndEnergy(world::componentsAt(fields, cellIndex), *validatedLaws,
                                            fields.volumeCubicMeters[cellIndex], fields.internalEnergyJoules[cellIndex]);
             if (!recovered) {
                 const std::lock_guard lock{failureMutex};

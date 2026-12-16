@@ -29,6 +29,7 @@ struct ThermalSubstepWorkspace {
     std::vector<double> candidateDiagonalBaseJoulesPerKelvin;
     std::vector<double> rightHandSideJoules;
     std::vector<double> temperatureDeltaKelvin;
+    std::vector<double> chunkMaximumSteps;
     std::vector<world::CompensatedSum> cellConductionChanges;
 };
 

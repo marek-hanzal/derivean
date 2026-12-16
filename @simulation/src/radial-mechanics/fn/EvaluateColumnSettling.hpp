@@ -1,6 +1,7 @@
 #pragma once
 
 #include "matter/schema/MaterialFields.hpp"
+#include "radial-mechanics/schema/PrecomputedSpeciesPressure.hpp"
 #include "thermodynamics/schema/MaterialEquationOfState.hpp"
 
 #include <cstddef>
@@ -15,6 +16,8 @@ struct ColumnSettlingContext {
     std::span<const double> enclosedShellMassesKilograms;
     std::span<const double> centralMassSnapshotKilograms;
     std::span<const double> cellPressuresPascals;
+    std::span<const PrecomputedSpeciesPressure> cellSpeciesPressures{};
+    std::span<const PrecomputedSpeciesPressure> interfaceSpeciesPressures{};
     double totalSolidAngleSteradians = 0.0;
     double stepDurationSeconds = 0.0;
     double maximumFractionPerSubstep = 0.45;

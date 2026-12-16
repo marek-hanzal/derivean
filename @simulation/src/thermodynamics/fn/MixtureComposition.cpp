@@ -26,21 +26,42 @@ std::span<const BoundComponent> activeComponents(const BoundComposition& composi
     return std::span{composition.inlineComponents.data(), composition.inlineCount};
 }
 
-std::expected<BoundComposition, ThermodynamicError> bindComposition(std::span<const world::ComponentMass> components,
-                                                                    std::span<const ComponentLaw> laws) {
+std::expected<ValidatedLawTable, ThermodynamicError> validateComponentLaws(std::span<const ComponentLaw> laws) {
     using enum ThermodynamicFailure;
+    ValidatedLawTable table{};
+    table.fallbackLaws = laws;
     for (auto current = laws.begin(); current != laws.end(); ++current) {
         if (!isValidLaw(*current)) {
             return std::unexpected(ThermodynamicError{
                 invalidInput, "Missing component function or invalid bounds in Pa or J/kg", {current->component}});
         }
-        if (std::find_if(laws.begin(), current, [&](const auto& law) {
-                return law.component == current->component;
-            }) != current) {
+        if (current->component < ValidatedLawTable::directLookupCapacity) {
+            if (table.directLookup[current->component] != nullptr) {
+                return std::unexpected(
+                    ThermodynamicError{invalidInput, "Duplicate component law", {current->component}});
+            }
+            table.directLookup[current->component] = &(*current);
+        } else if (std::find_if(laws.begin(), current, [&](const auto& law) {
+                       return law.component == current->component;
+                   }) != current) {
             return std::unexpected(ThermodynamicError{invalidInput, "Duplicate component law", {current->component}});
         }
     }
+    return table;
+}
 
+const ComponentLaw* findValidatedComponentLaw(const ValidatedLawTable& validatedLaws,
+                                              std::uint32_t componentKey) noexcept {
+    if (componentKey < ValidatedLawTable::directLookupCapacity) {
+        return validatedLaws.directLookup[componentKey];
+    }
+    const auto found = std::ranges::find(validatedLaws.fallbackLaws, componentKey, &ComponentLaw::component);
+    return found != validatedLaws.fallbackLaws.end() ? &(*found) : nullptr;
+}
+
+std::expected<BoundComposition, ThermodynamicError> bindComposition(std::span<const world::ComponentMass> components,
+                                                                    const ValidatedLawTable& validatedLaws) {
+    using enum ThermodynamicFailure;
     std::array<world::ComponentMass, inlineCompositionCapacity> inlineOrdered{};
     std::vector<world::ComponentMass> overflowOrdered;
     std::span<world::ComponentMass> ordered;
@@ -51,7 +72,15 @@ std::expected<BoundComposition, ThermodynamicError> bindComposition(std::span<co
         overflowOrdered.assign(components.begin(), components.end());
         ordered = overflowOrdered;
     }
-    std::ranges::sort(ordered, {}, &world::ComponentMass::component);
+    for (std::size_t index = 1U; index < ordered.size(); ++index) {
+        const world::ComponentMass keyEntry = ordered[index];
+        std::size_t position = index;
+        while (position > 0U && ordered[position - 1U].component > keyEntry.component) {
+            ordered[position] = ordered[position - 1U];
+            --position;
+        }
+        ordered[position] = keyEntry;
+    }
 
     BoundComposition composition{};
     composition.maximumPressurePascals = std::numeric_limits<double>::infinity();
@@ -74,8 +103,8 @@ std::expected<BoundComposition, ThermodynamicError> bindComposition(std::span<co
         if (kilograms == 0.0) {
             continue;
         }
-        const auto foundLaw = std::ranges::find(laws, key, &ComponentLaw::component);
-        if (foundLaw == laws.end()) {
+        const ComponentLaw* foundLaw = findValidatedComponentLaw(validatedLaws, key);
+        if (foundLaw == nullptr) {
             return std::unexpected(ThermodynamicError{unknownComponent, "No law for positive component mass", {key}});
         }
         const double maximumPressure =
@@ -99,6 +128,15 @@ std::expected<BoundComposition, ThermodynamicError> bindComposition(std::span<co
             ThermodynamicError{invalidInput, "A material point requires a positive finite total mass in kg"});
     }
     return composition;
+}
+
+std::expected<BoundComposition, ThermodynamicError> bindComposition(std::span<const world::ComponentMass> components,
+                                                                    std::span<const ComponentLaw> laws) {
+    const auto validatedLaws = validateComponentLaws(laws);
+    if (!validatedLaws) {
+        return std::unexpected(validatedLaws.error());
+    }
+    return bindComposition(components, *validatedLaws);
 }
 
 std::vector<std::uint32_t> pressureLimitingComponents(const BoundComposition& composition, double pressurePascals) {

@@ -1,9 +1,12 @@
+// Cohesive implicit thermal residual & diagonal-Jacobian evaluator (~262 lines): gathers pair conduction,
+// radiogenic sources, and radiative surface cooling using deterministic fixed-chunk reductions.
 #include "thermal-evolution/fn/EvaluateThermalResidual.hpp"
 
 #include "matter/fn/MaterialTotals.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <format>
 #include <limits>
@@ -13,6 +16,7 @@ namespace derivean::simulation::thermalEvolution {
 namespace {
 
 constexpr std::size_t thermalResidualChunkSize = 1024U;
+constexpr std::size_t inlineThermalChunkCapacity = 256U;
 
 } // namespace
 
@@ -48,8 +52,20 @@ ResidualEvaluation evaluateBackwardEulerResidual(
     std::vector<double>& residualOut, std::vector<double>* diagonalBaseOut, core::WorkQueue* workQueue) {
     const std::size_t totalCells = network.cellCount;
     const std::size_t chunkCount = (totalCells + thermalResidualChunkSize - 1U) / thermalResidualChunkSize;
-    std::vector<double> chunkMaximums(chunkCount, 0.0);
-    std::vector<double> chunkMeritSums(chunkCount, 0.0);
+    std::array<double, inlineThermalChunkCapacity> inlineMaximums{};
+    std::array<double, inlineThermalChunkCapacity> inlineMeritSums{};
+    std::vector<double> overflowMaximums;
+    std::vector<double> overflowMeritSums;
+    if (chunkCount > inlineThermalChunkCapacity) {
+        overflowMaximums.assign(chunkCount, 0.0);
+        overflowMeritSums.assign(chunkCount, 0.0);
+    }
+    const std::span<double> chunkMaximums = chunkCount <= inlineThermalChunkCapacity
+                                                ? std::span{inlineMaximums.data(), chunkCount}
+                                                : std::span{overflowMaximums};
+    const std::span<double> chunkMeritSums = chunkCount <= inlineThermalChunkCapacity
+                                                 ? std::span{inlineMeritSums.data(), chunkCount}
+                                                 : std::span{overflowMeritSums};
 
     const auto evaluateChunk = [&](std::size_t chunkIndex) noexcept {
         const std::size_t begin = chunkIndex * thermalResidualChunkSize;
@@ -126,7 +142,14 @@ double computeAdaptiveSubstepSeconds(const ConductanceNetwork& network, const Ce
     }
     const std::size_t totalCells = network.cellCount;
     const std::size_t chunkCount = (totalCells + thermalResidualChunkSize - 1U) / thermalResidualChunkSize;
-    std::vector<double> chunkMinimums(chunkCount, remainingSeconds);
+    std::array<double, inlineThermalChunkCapacity> inlineMinimums{};
+    std::vector<double> overflowMinimums;
+    if (chunkCount > inlineThermalChunkCapacity) {
+        overflowMinimums.assign(chunkCount, remainingSeconds);
+    }
+    const std::span<double> chunkMinimums = chunkCount <= inlineThermalChunkCapacity
+                                                ? std::span{inlineMinimums.data(), chunkCount}
+                                                : std::span{overflowMinimums};
 
     const auto probeChunk = [&](std::size_t chunkIndex) noexcept {
         const std::size_t begin = chunkIndex * thermalResidualChunkSize;

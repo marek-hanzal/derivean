@@ -140,6 +140,26 @@ void updateSha256Double(Sha256HashState& state, double value) noexcept {
     updateSha256Unsigned64(state, std::bit_cast<std::uint64_t>(value));
 }
 
+void updateSha256Floats(Sha256HashState& state, std::span<const float> values) noexcept {
+    if constexpr (std::endian::native == std::endian::little) {
+        updateSha256Hash(state, std::as_bytes(values));
+    } else {
+        for (const float value : values) {
+            updateSha256Float(state, value);
+        }
+    }
+}
+
+void updateSha256Doubles(Sha256HashState& state, std::span<const double> values) noexcept {
+    if constexpr (std::endian::native == std::endian::little) {
+        updateSha256Hash(state, std::as_bytes(values));
+    } else {
+        for (const double value : values) {
+            updateSha256Double(state, value);
+        }
+    }
+}
+
 Sha256Digest finalizeSha256Hash(Sha256HashState state) noexcept {
     const std::uint64_t totalBitCount = state.totalByteCount * 8U;
     state.blockBuffer[state.bufferedByteCount++] = 0x80U;

@@ -23,6 +23,9 @@ namespace derivean::simulation::thermodynamics {
 [[nodiscard]] double specificInternalEnergyJoulesPerKilogram(const MaterialEquationOfState& equation,
                                                              double temperatureKelvin, double liquidFraction);
 
+[[nodiscard]] double compressionLogarithmAtPressure(const MaterialEquationOfState& equation,
+                                                    double pressurePascals) noexcept;
+
 [[nodiscard]] double densityKilogramsPerCubicMeter(const MaterialEquationOfState& equation, double pressurePascals,
                                                    double temperatureKelvin, double liquidFraction);
 

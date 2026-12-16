@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstddef>
+#include <cstdint>
 #include <vector>
 
 namespace derivean::simulation::surfaceFlow {
@@ -24,12 +26,25 @@ struct SurfaceFlowWorkspace {
     std::vector<double> deltaDepthMeters;
     std::vector<double> boundaryVolumeFluxesCubicMeters;
 
+    std::vector<std::size_t> compressedRowOffsets;
+    std::vector<std::uint32_t> compressedNeighborCells;
+    std::vector<double> compressedNeighborWeights;
+    bool hasPreparedCompressedMatrix = false;
+
+    double initialMobileVolumeCubicMeters = 0.0;
+    double initialTotalVolumeCubicMeters = 0.0;
+    double initialTotalMassKilograms = 0.0;
+
     std::vector<double> inverseDiagonal;
     std::vector<double> residual;
     std::vector<double> preconditionedResidual;
     std::vector<double> searchDirection;
     std::vector<double> matrixProduct;
     std::vector<double> chunkPartialSums;
+    std::vector<double> chunkSecondaryPartialSums;
+    std::vector<double> chunkTertiaryPartialSums;
+    std::vector<double> chunkMaximumValues;
+    std::vector<std::uint8_t> chunkFlags;
 
     std::vector<double> initialSpecificEnergiesJoulesPerKilogram;
     std::vector<double> cellInflowVolumesCubicMeters;

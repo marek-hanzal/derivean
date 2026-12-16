@@ -22,6 +22,7 @@ struct SurfaceFlowGraph {
     std::vector<std::uint32_t> cellEdgeOffsets;
     std::vector<std::uint32_t> cellEdgeIndices;
     std::vector<std::int8_t> cellEdgeSigns;
+    std::uint32_t sphericalSubdivisionLevel = 0U;
 };
 
 } // namespace derivean::simulation::surfaceFlow

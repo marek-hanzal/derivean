@@ -25,15 +25,53 @@ constexpr std::size_t checksumBytes = sizeof(std::uint32_t);
 constexpr std::size_t metadataBytes = sizeof(std::uint64_t) * 2U + sizeof(std::uint32_t) * 2U + sizeof(double) * 4U;
 constexpr std::size_t clockHeaderBytes = sizeof(std::uint8_t) + sizeof(std::uint64_t) * 2U;
 
-// Standard IEEE 802.3 CRC-32 (reflected polynomial 0xEDB88320).
-[[nodiscard]] std::uint32_t computeCrc32(std::span<const std::byte> bytes) noexcept {
-    std::uint32_t registerValue = 0xFFFFFFFFU;
-    for (std::byte current : bytes) {
-        registerValue ^= std::to_integer<std::uint32_t>(current);
+// Portable Slicing-by-8 lookup tables for IEEE 802.3 CRC-32 (reflected polynomial 0xEDB88320).
+consteval std::array<std::array<std::uint32_t, 256U>, 8U> buildSlicingByEightCrc32Tables() noexcept {
+    std::array<std::array<std::uint32_t, 256U>, 8U> tables{};
+    for (std::uint32_t byteValue = 0U; byteValue < 256U; ++byteValue) {
+        std::uint32_t registerValue = byteValue;
         for (int bit = 0; bit < 8; ++bit) {
             const std::uint32_t mask = 0U - (registerValue & 1U);
             registerValue = (registerValue >> 1U) ^ (0xEDB88320U & mask);
         }
+        tables[0U][byteValue] = registerValue;
+    }
+    for (std::size_t slice = 1U; slice < 8U; ++slice) {
+        for (std::size_t byteValue = 0U; byteValue < 256U; ++byteValue) {
+            const std::uint32_t previous = tables[slice - 1U][byteValue];
+            tables[slice][byteValue] = (previous >> 8U) ^ tables[0U][previous & 0xFFU];
+        }
+    }
+    return tables;
+}
+
+constexpr auto crc32SlicingTables = buildSlicingByEightCrc32Tables();
+
+// Standard IEEE 802.3 CRC-32 (reflected polynomial 0xEDB88320), bit-identical to bit-by-bit evaluation.
+[[nodiscard]] std::uint32_t computeCrc32(std::span<const std::byte> bytes) noexcept {
+    std::uint32_t registerValue = 0xFFFFFFFFU;
+    const std::byte* cursor = bytes.data();
+    std::size_t remainingBytes = bytes.size();
+    while (remainingBytes >= 8U) {
+        const std::uint32_t lowWord =
+            std::to_integer<std::uint32_t>(cursor[0]) | (std::to_integer<std::uint32_t>(cursor[1]) << 8U) |
+            (std::to_integer<std::uint32_t>(cursor[2]) << 16U) | (std::to_integer<std::uint32_t>(cursor[3]) << 24U);
+        const std::uint32_t highWord =
+            std::to_integer<std::uint32_t>(cursor[4]) | (std::to_integer<std::uint32_t>(cursor[5]) << 8U) |
+            (std::to_integer<std::uint32_t>(cursor[6]) << 16U) | (std::to_integer<std::uint32_t>(cursor[7]) << 24U);
+        const std::uint32_t mixedLow = registerValue ^ lowWord;
+        registerValue =
+            crc32SlicingTables[7U][mixedLow & 0xFFU] ^ crc32SlicingTables[6U][(mixedLow >> 8U) & 0xFFU] ^
+            crc32SlicingTables[5U][(mixedLow >> 16U) & 0xFFU] ^ crc32SlicingTables[4U][(mixedLow >> 24U) & 0xFFU] ^
+            crc32SlicingTables[3U][highWord & 0xFFU] ^ crc32SlicingTables[2U][(highWord >> 8U) & 0xFFU] ^
+            crc32SlicingTables[1U][(highWord >> 16U) & 0xFFU] ^ crc32SlicingTables[0U][(highWord >> 24U) & 0xFFU];
+        cursor += 8U;
+        remainingBytes -= 8U;
+    }
+    while (remainingBytes > 0U) {
+        const std::uint32_t byteValue = std::to_integer<std::uint32_t>(*cursor++);
+        registerValue = (registerValue >> 8U) ^ crc32SlicingTables[0U][(registerValue ^ byteValue) & 0xFFU];
+        --remainingBytes;
     }
     return ~registerValue;
 }
@@ -87,39 +125,55 @@ std::expected<std::vector<std::byte>, std::string> encodeArchive(const Archive& 
         return std::unexpected("Invalid committed clock mode, step count, step index or exact age");
     }
 
-    std::vector<std::byte> payload;
-    number::append(payload, archive.metadata.originRunIdentity);
-    number::append(payload, archive.metadata.seed);
-    number::append(payload, archive.metadata.initializationVersion);
-    number::append(payload, static_cast<std::uint32_t>(archive.metadata.surfaceRefinements));
-    number::appendBinary64(payload, archive.metadata.mixingAmplitude);
-    number::appendBinary64(payload, archive.metadata.massKilograms);
-    number::appendBinary64(payload, archive.metadata.ironMassFraction);
-    number::appendBinary64(payload, archive.metadata.potentialTemperatureKelvin);
-
-    payload.push_back(archive.time.mode == TimeMode::DeepTime ? std::byte{0} : std::byte{1});
-    number::append(payload, archive.time.step);
-    number::append(payload, archive.time.stepCount);
-    appendExactTime(payload, archive.time.elapsedSeconds);
-
-    if (auto matterResult = appendArchiveMatter(payload, *archive.matter); !matterResult) {
-        return std::unexpected(std::move(matterResult.error()));
-    }
-    number::append(payload, static_cast<std::uint32_t>(archive.continuation.size()));
-    payload.insert(payload.end(), archive.continuation.begin(), archive.continuation.end());
-
-    if (headerBytes + payload.size() + checksumBytes > maximumArchiveBytes) {
-        return std::unexpected("Planet archive exceeds maximum size");
-    }
+    constexpr std::size_t matterHeaderBytes = sizeof(std::uint64_t) + sizeof(std::uint32_t) * 4U + sizeof(double) * 2U;
+    constexpr std::size_t cellRecordBytes = sizeof(double) * 6U + sizeof(std::uint32_t);
+    constexpr std::size_t componentRecordBytes = sizeof(std::uint32_t) + sizeof(double);
+    const std::size_t estimatedMatterBytes = matterHeaderBytes +
+                                             archive.matter->internalEnergyJoules.size() * cellRecordBytes +
+                                             archive.matter->components.size() * componentRecordBytes;
+    const std::size_t estimatedTotalBytes = headerBytes + metadataBytes + clockHeaderBytes + exactTimeRecordBytes +
+                                            estimatedMatterBytes + sizeof(std::uint32_t) + archive.continuation.size() +
+                                            checksumBytes;
 
     std::vector<std::byte> bytes;
-    bytes.reserve(headerBytes + payload.size() + checksumBytes);
+    if (estimatedTotalBytes <= maximumArchiveBytes) {
+        bytes.reserve(estimatedTotalBytes);
+    }
     bytes.insert(bytes.end(), signature.begin(), signature.end());
     number::append(bytes, formatVersion);
     number::append(bytes, graph.identity);
     number::append(bytes, graph.version);
-    number::append(bytes, static_cast<std::uint32_t>(payload.size()));
-    bytes.insert(bytes.end(), payload.begin(), payload.end());
+    const std::size_t payloadLengthOffset = bytes.size();
+    number::append(bytes, std::uint32_t{0U});
+
+    number::append(bytes, archive.metadata.originRunIdentity);
+    number::append(bytes, archive.metadata.seed);
+    number::append(bytes, archive.metadata.initializationVersion);
+    number::append(bytes, static_cast<std::uint32_t>(archive.metadata.surfaceRefinements));
+    number::appendBinary64(bytes, archive.metadata.mixingAmplitude);
+    number::appendBinary64(bytes, archive.metadata.massKilograms);
+    number::appendBinary64(bytes, archive.metadata.ironMassFraction);
+    number::appendBinary64(bytes, archive.metadata.potentialTemperatureKelvin);
+
+    bytes.push_back(archive.time.mode == TimeMode::DeepTime ? std::byte{0} : std::byte{1});
+    number::append(bytes, archive.time.step);
+    number::append(bytes, archive.time.stepCount);
+    appendExactTime(bytes, archive.time.elapsedSeconds);
+
+    if (auto matterResult = appendArchiveMatter(bytes, *archive.matter); !matterResult) {
+        return std::unexpected(std::move(matterResult.error()));
+    }
+    number::append(bytes, static_cast<std::uint32_t>(archive.continuation.size()));
+    bytes.insert(bytes.end(), archive.continuation.begin(), archive.continuation.end());
+
+    if (bytes.size() + checksumBytes > maximumArchiveBytes) {
+        return std::unexpected("Planet archive exceeds maximum size");
+    }
+
+    const std::uint32_t payloadSize = static_cast<std::uint32_t>(bytes.size() - headerBytes);
+    for (std::size_t byteIndex = 0U; byteIndex < sizeof(std::uint32_t); ++byteIndex) {
+        bytes[payloadLengthOffset + byteIndex] = static_cast<std::byte>((payloadSize >> (byteIndex * 8U)) & 0xFFU);
+    }
     number::append(bytes, computeCrc32(bytes));
     return bytes;
 } catch (const std::exception& failure) {

@@ -1,6 +1,5 @@
 #include "surface-flow/fn/EvolveSurfaceFlow.hpp"
 
-#include "matter/fn/MaterialTotals.hpp"
 #include "surface-flow/fn/ApplySurfaceFlowFluxes.hpp"
 #include "surface-flow/fn/AssembleSurfaceFlowSystem.hpp"
 #include "surface-flow/fn/SolveSurfaceFlowLinearSystem.hpp"
@@ -14,32 +13,6 @@
 
 namespace derivean::simulation::surfaceFlow {
 namespace {
-
-struct VolumeAndMassTotals {
-    double mobileVolumeCubicMeters = 0.0;
-    double totalVolumeCubicMeters = 0.0;
-    double totalMassKilograms = 0.0;
-};
-
-[[nodiscard]] VolumeAndMassTotals computeTotals(const SurfaceFlowGraph& graph, const SurfaceFlowState& state) noexcept {
-    world::CompensatedSum mobileVolumeSum{};
-    world::CompensatedSum totalVolumeSum{};
-    world::CompensatedSum totalMassSum{};
-    const std::size_t cellCount = state.cells.size();
-    for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-        const auto& cell = state.cells[cellIndex];
-        const double area = graph.cellAreasSquareMeters[cellIndex];
-        const double totalVolume = (cell.mobileDepthMeters + cell.accretedBedThicknessMeters) * area;
-        world::accumulate(mobileVolumeSum, cell.mobileDepthMeters * area);
-        world::accumulate(totalVolumeSum, totalVolume);
-        world::accumulate(totalMassSum, totalVolume * cell.densityKilogramsPerCubicMeter);
-    }
-    return VolumeAndMassTotals{
-        .mobileVolumeCubicMeters = world::combined(mobileVolumeSum),
-        .totalVolumeCubicMeters = world::combined(totalVolumeSum),
-        .totalMassKilograms = world::combined(totalMassSum),
-    };
-}
 
 [[nodiscard]] std::expected<void, std::string> validateStepInputs(const SurfaceFlowGraph& graph,
                                                                   const SurfaceFlowState& state,
@@ -78,7 +51,6 @@ std::expected<SurfaceFlowLedger, std::string> evolveSurfaceFlow(const SurfaceFlo
         return std::unexpected(std::move(valid.error()));
     }
 
-    const VolumeAndMassTotals initialTotals = computeTotals(graph, state);
     assembleSurfaceFlowSystem(graph, state, stepDurationSeconds, configuration, workspace, workQueue);
 
     auto linearIterations = solveSurfaceFlowLinearSystem(
@@ -94,12 +66,16 @@ std::expected<SurfaceFlowLedger, std::string> evolveSurfaceFlow(const SurfaceFlo
     const SurfaceFlowThermalOutcome thermalOutcome =
         evolveSurfaceFlowThermalsAndPhase(graph, state, stepDurationSeconds, configuration, workspace, workQueue);
 
-    const VolumeAndMassTotals finalTotals = computeTotals(graph, state);
-    const double volumeResidual = (finalTotals.totalVolumeCubicMeters - initialTotals.totalVolumeCubicMeters) -
-                                  fluxSummary.boundaryVolumeFluxCubicMeters;
-    const double volumeScale =
-        std::max({std::abs(initialTotals.totalVolumeCubicMeters), std::abs(finalTotals.totalVolumeCubicMeters),
-                  std::abs(fluxSummary.boundaryVolumeFluxCubicMeters), 1.0});
+    const double initialMobileVolume = workspace.initialMobileVolumeCubicMeters;
+    const double initialTotalVolume = workspace.initialTotalVolumeCubicMeters;
+    const double initialTotalMass = workspace.initialTotalMassKilograms;
+    const double finalMobileVolume = thermalOutcome.finalMobileVolumeCubicMeters;
+    const double finalTotalVolume = thermalOutcome.finalTotalVolumeCubicMeters;
+    const double finalTotalMass = thermalOutcome.finalTotalMassKilograms;
+
+    const double volumeResidual = (finalTotalVolume - initialTotalVolume) - fluxSummary.boundaryVolumeFluxCubicMeters;
+    const double volumeScale = std::max({std::abs(initialTotalVolume), std::abs(finalTotalVolume),
+                                         std::abs(fluxSummary.boundaryVolumeFluxCubicMeters), 1.0});
     const double relativeVolumeError = std::abs(volumeResidual) / volumeScale;
     if (!std::isfinite(relativeVolumeError) ||
         relativeVolumeError > configuration.volumeConservationRelativeTolerance) {
@@ -107,17 +83,15 @@ std::expected<SurfaceFlowLedger, std::string> evolveSurfaceFlow(const SurfaceFlo
                                            relativeVolumeError, configuration.volumeConservationRelativeTolerance));
     }
 
-    const double massResidual =
-        (finalTotals.totalMassKilograms - initialTotals.totalMassKilograms) - thermalOutcome.boundaryMassFluxKilograms;
-    const double massScale =
-        std::max({std::abs(initialTotals.totalMassKilograms), std::abs(finalTotals.totalMassKilograms),
-                  std::abs(thermalOutcome.boundaryMassFluxKilograms), 1.0});
+    const double massResidual = (finalTotalMass - initialTotalMass) - thermalOutcome.boundaryMassFluxKilograms;
+    const double massScale = std::max({std::abs(initialTotalMass), std::abs(finalTotalMass),
+                                       std::abs(thermalOutcome.boundaryMassFluxKilograms), 1.0});
 
     return SurfaceFlowLedger{
-        .initialMobileVolumeCubicMeters = initialTotals.mobileVolumeCubicMeters,
-        .finalMobileVolumeCubicMeters = finalTotals.mobileVolumeCubicMeters,
-        .initialTotalVolumeCubicMeters = initialTotals.totalVolumeCubicMeters,
-        .finalTotalVolumeCubicMeters = finalTotals.totalVolumeCubicMeters,
+        .initialMobileVolumeCubicMeters = initialMobileVolume,
+        .finalMobileVolumeCubicMeters = finalMobileVolume,
+        .initialTotalVolumeCubicMeters = initialTotalVolume,
+        .finalTotalVolumeCubicMeters = finalTotalVolume,
         .boundaryVolumeFluxCubicMeters = fluxSummary.boundaryVolumeFluxCubicMeters,
         .volumeConservationResidualCubicMeters = volumeResidual,
         .relativeVolumeConservationError = relativeVolumeError,

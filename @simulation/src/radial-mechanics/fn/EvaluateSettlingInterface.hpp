@@ -1,5 +1,6 @@
 #pragma once
 
+#include "radial-mechanics/schema/PrecomputedSpeciesPressure.hpp"
 #include "thermodynamics/schema/MaterialEquationOfState.hpp"
 
 #include <cstddef>
@@ -24,6 +25,9 @@ struct RadialInterfaceInputs {
     double interfaceGravityMetersPerSecondSquared = 0.0;
     double substepDurationSeconds = 0.0;
     double maximumFractionPerSubstep = 0.45;
+    std::span<const PrecomputedSpeciesPressure> interfaceSpeciesPressures{};
+    std::span<const PrecomputedSpeciesPressure> innerCellSpeciesPressures{};
+    std::span<const PrecomputedSpeciesPressure> outerCellSpeciesPressures{};
 };
 
 struct RadialInterfaceExchange {

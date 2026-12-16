@@ -18,8 +18,7 @@ double estimateInitialPressurePascals(const BoundComposition& composition, doubl
     world::CompensatedSum weightedDerivative;
     for (const auto& item : activeComponents(composition)) {
         const auto& equation = *item.equation;
-        const double solidusKelvin = solidusTemperatureKelvin(equation, 0.0);
-        const double liquidusKelvin = liquidusTemperatureKelvin(equation, 0.0);
+        const auto [solidusKelvin, liquidusKelvin] = solidusAndLiquidusTemperaturesKelvin(equation, 0.0);
         const double liquidFraction = liquidMassFraction(temperatureKelvin, solidusKelvin, liquidusKelvin);
         const double density = densityKilogramsPerCubicMeter(equation, 0.0, temperatureKelvin, liquidFraction);
         const double componentVolume = item.massKilograms / density;
@@ -99,14 +98,14 @@ std::pair<double, double> solveBracketedPressureAndTemperature(double lowerPress
 } // namespace
 
 std::expected<ThermodynamicState, ThermodynamicError> recoverFromVolumeAndEnergy(
-    std::span<const world::ComponentMass> components, std::span<const ComponentLaw> laws, double volumeCubicMeters,
+    std::span<const world::ComponentMass> components, const ValidatedLawTable& validatedLaws, double volumeCubicMeters,
     double internalEnergyJoules) {
     using enum ThermodynamicFailure;
     if (!std::isfinite(volumeCubicMeters) || volumeCubicMeters <= 0.0 || !std::isfinite(internalEnergyJoules)) {
         return std::unexpected(
             ThermodynamicError{invalidInput, "Require positive finite volume in m^3 and finite internal energy in J"});
     }
-    const auto composition = bindComposition(components, laws);
+    const auto composition = bindComposition(components, validatedLaws);
     if (!composition) {
         return std::unexpected(composition.error());
     }
@@ -207,5 +206,20 @@ std::expected<ThermodynamicState, ThermodynamicError> recoverFromVolumeAndEnergy
         return std::unexpected(ThermodynamicError{numericalFailure, "Unrepresentable bulk density in kg/m^3"});
     }
     return state;
+}
+
+std::expected<ThermodynamicState, ThermodynamicError> recoverFromVolumeAndEnergy(
+    std::span<const world::ComponentMass> components, std::span<const ComponentLaw> laws, double volumeCubicMeters,
+    double internalEnergyJoules) {
+    using enum ThermodynamicFailure;
+    if (!std::isfinite(volumeCubicMeters) || volumeCubicMeters <= 0.0 || !std::isfinite(internalEnergyJoules)) {
+        return std::unexpected(
+            ThermodynamicError{invalidInput, "Require positive finite volume in m^3 and finite internal energy in J"});
+    }
+    const auto validatedLaws = validateComponentLaws(laws);
+    if (!validatedLaws) {
+        return std::unexpected(validatedLaws.error());
+    }
+    return recoverFromVolumeAndEnergy(components, *validatedLaws, volumeCubicMeters, internalEnergyJoules);
 }
 } // namespace derivean::simulation::thermodynamics

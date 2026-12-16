@@ -72,10 +72,14 @@ std::expected<std::uint32_t, std::string> buildNode(TreeBuilderContext& context,
         maximumSofteningRadiusMeters = std::max(maximumSofteningRadiusMeters, body.equivalentRadiusMeters);
     }
 
+    constexpr double openingDistanceFactor = 2.0 / barnesHutOpeningAngle;
     BarnesHutNode node{};
     node.centerOfMassMeters = centerOfMassMeters;
     node.massKilograms = totalMassKilograms;
+    node.gravitationalParameterCubicMetersPerSecondSquared =
+        newtonianGravitationalConstantCubicMetersPerKilogramSecondSquared * totalMassKilograms;
     node.boundingRadiusMeters = boundingRadiusMeters;
+    node.openingDistanceMeters = openingDistanceFactor * boundingRadiusMeters;
     node.maximumSofteningRadiusMeters = maximumSofteningRadiusMeters;
     node.firstEntry = firstEntry;
     node.entryCount = entryCount;
@@ -106,6 +110,9 @@ std::expected<std::uint32_t, std::string> buildNode(TreeBuilderContext& context,
     std::copy_n(context.scratchBodies.begin() + firstEntry, entryCount, context.tree.bodies.begin() + firstEntry);
 
     node.isLeaf = false;
+    std::array<std::uint32_t, 8> octantChildren{emptyBarnesHutChild, emptyBarnesHutChild, emptyBarnesHutChild,
+                                                emptyBarnesHutChild, emptyBarnesHutChild, emptyBarnesHutChild,
+                                                emptyBarnesHutChild, emptyBarnesHutChild};
     for (unsigned octant = 0; octant < 8U; ++octant) {
         if (octantCounts[octant] == 0U) {
             continue;
@@ -116,8 +123,16 @@ std::expected<std::uint32_t, std::string> buildNode(TreeBuilderContext& context,
         if (!child) {
             return std::unexpected(child.error());
         }
-        node.children[octant] = *child;
+        octantChildren[octant] = *child;
     }
+    std::uint8_t packedCount = 0U;
+    for (unsigned offset = 8U; offset > 0U; --offset) {
+        const std::uint32_t childIndex = octantChildren[offset - 1U];
+        if (childIndex != emptyBarnesHutChild) {
+            node.children[packedCount++] = childIndex;
+        }
+    }
+    node.childCount = packedCount;
     context.tree.nodes[nodeIndex] = node;
     return nodeIndex;
 }
@@ -164,6 +179,25 @@ std::expected<BarnesHutTree, std::string> buildBarnesHutTree(std::span<const cor
         buildNode(context, 0U, static_cast<std::uint32_t>(count), rootCenterMeters, rootHalfExtentMeters, 0U);
     if (!root) {
         return std::unexpected(root.error());
+    }
+
+    tree.bodyPositionsXMeters.resize(count);
+    tree.bodyPositionsYMeters.resize(count);
+    tree.bodyPositionsZMeters.resize(count);
+    tree.bodyMassesKilograms.resize(count);
+    tree.bodyGravitationalParameters.resize(count);
+    tree.bodyEquivalentRadiiMeters.resize(count);
+    tree.bodySourceIndices.resize(count);
+    for (std::size_t index = 0U; index < count; ++index) {
+        const auto& body = tree.bodies[index];
+        tree.bodyPositionsXMeters[index] = body.centroidMeters.coordinateX;
+        tree.bodyPositionsYMeters[index] = body.centroidMeters.coordinateY;
+        tree.bodyPositionsZMeters[index] = body.centroidMeters.coordinateZ;
+        tree.bodyMassesKilograms[index] = body.massKilograms;
+        tree.bodyGravitationalParameters[index] =
+            newtonianGravitationalConstantCubicMetersPerKilogramSecondSquared * body.massKilograms;
+        tree.bodyEquivalentRadiiMeters[index] = body.equivalentRadiusMeters;
+        tree.bodySourceIndices[index] = body.sourceIndex;
     }
     return tree;
 }

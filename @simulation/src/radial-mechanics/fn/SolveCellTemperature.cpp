@@ -1,6 +1,7 @@
 #include "radial-mechanics/fn/SolveCellTemperature.hpp"
 
 #include "thermodynamics/fn/MaterialEvaluation.hpp"
+#include "thermodynamics/fn/MixtureComposition.hpp"
 
 #include <algorithm>
 #include <array>
@@ -16,12 +17,13 @@ constexpr std::size_t inlineTemperatureSpeciesCapacity = 16U;
 double solveCellTemperatureFromSpeciesEnergy(
     std::span<const double> speciesMassesKilograms,
     std::span<const thermodynamics::MaterialEquationOfState* const> speciesEquations, double pressurePascals,
-    double internalEnergyJoules) {
+    double internalEnergyJoules, std::span<const PrecomputedSpeciesPressure> precomputedPressures) {
     if (!(internalEnergyJoules > 0.0)) {
         return 0.0;
     }
     const std::size_t speciesCount = speciesMassesKilograms.size();
     const double clampedPressure = std::max(0.0, pressurePascals);
+    const bool hasPrecomputed = precomputedPressures.size() == speciesCount;
 
     std::array<double, inlineTemperatureSpeciesCapacity> solidusArray{};
     std::array<double, inlineTemperatureSpeciesCapacity> liquidusArray{};
@@ -55,8 +57,15 @@ double solveCellTemperatureFromSpeciesEnergy(
             liquidus[index] = 0.0;
             continue;
         }
-        solidus[index] = thermodynamics::solidusTemperatureKelvin(*equation, clampedPressure);
-        liquidus[index] = thermodynamics::liquidusTemperatureKelvin(*equation, clampedPressure);
+        if (hasPrecomputed) {
+            solidus[index] = precomputedPressures[index].solidusKelvin;
+            liquidus[index] = precomputedPressures[index].liquidusKelvin;
+        } else {
+            const auto [solidusKelvin, liquidusKelvin] =
+                thermodynamics::solidusAndLiquidusTemperaturesKelvin(*equation, clampedPressure);
+            solidus[index] = solidusKelvin;
+            liquidus[index] = liquidusKelvin;
+        }
         breakpoints[breakpointCount++] = solidus[index];
         breakpoints[breakpointCount++] = liquidus[index];
         totalHeatCapacity += mass * equation->specificHeatCapacityJoulesPerKilogramKelvin;
@@ -86,7 +95,7 @@ double solveCellTemperatureFromSpeciesEnergy(
     };
 
     const std::span<double> activeBreakpoints = breakpoints.subspan(0U, breakpointCount);
-    std::ranges::sort(activeBreakpoints);
+    thermodynamics::sortSmallDoubleValues(activeBreakpoints);
     const double firstBreakpoint = activeBreakpoints.front();
     const double firstEnergy = evaluateTotalEnergy(firstBreakpoint);
     if (internalEnergyJoules <= firstEnergy) {

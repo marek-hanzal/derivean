@@ -43,6 +43,34 @@ namespace derivean::simulation::gravity {
     return std::max(firstRadiusMeters, secondRadiusMeters);
 }
 
+// Fast register-only monopole kernel reusing already-computed displacement and squared distance.
+// Returns false on overflow, underflow, or non-finite values so callers fall back to evaluateSphereSample.
+[[nodiscard]] inline bool tryEvaluateMonopoleFromDisplacement(double displacementX, double displacementY,
+                                                              double displacementZ, double squaredDistance,
+                                                              double gravitationalParameter,
+                                                              GravitySample& outputSample) noexcept {
+    if (!std::isnormal(squaredDistance)) {
+        return false;
+    }
+    const double inverseDistance = 1.0 / std::sqrt(squaredDistance);
+    const double potentialMagnitude = gravitationalParameter * inverseDistance;
+    const double accelerationMagnitude = potentialMagnitude * inverseDistance;
+    const double accelerationOverDistance = accelerationMagnitude * inverseDistance;
+    if (!std::isnormal(potentialMagnitude) || !std::isnormal(accelerationMagnitude) ||
+        !std::isnormal(accelerationOverDistance)) {
+        return false;
+    }
+    const core::Vector3Double acceleration{accelerationOverDistance * displacementX,
+                                           accelerationOverDistance * displacementY,
+                                           accelerationOverDistance * displacementZ};
+    if (!std::isfinite(acceleration.coordinateX) || !std::isfinite(acceleration.coordinateY) ||
+        !std::isfinite(acceleration.coordinateZ)) {
+        return false;
+    }
+    outputSample = GravitySample{-potentialMagnitude, acceleration};
+    return true;
+}
+
 // Fast register-only equivalent-sphere kernel for normal finite inputs.
 // Returns false on overflow, underflow, or extreme scaling so callers fall back to evaluateSphereSample.
 [[nodiscard]] inline bool tryEvaluateSphereSample(core::Vector3Double sourcePositionMeters, double sourceMassKilograms,
@@ -82,26 +110,8 @@ namespace derivean::simulation::gravity {
         }
     }
 
-    if (!std::isnormal(squaredDistance)) {
-        return false;
-    }
-    const double inverseDistance = 1.0 / std::sqrt(squaredDistance);
-    const double potentialMagnitude = gravitationalParameter * inverseDistance;
-    const double accelerationMagnitude = potentialMagnitude * inverseDistance;
-    const double accelerationOverDistance = accelerationMagnitude * inverseDistance;
-    if (!std::isnormal(potentialMagnitude) || !std::isnormal(accelerationMagnitude) ||
-        !std::isnormal(accelerationOverDistance)) {
-        return false;
-    }
-    const core::Vector3Double acceleration{accelerationOverDistance * displacementX,
-                                           accelerationOverDistance * displacementY,
-                                           accelerationOverDistance * displacementZ};
-    if (!std::isfinite(acceleration.coordinateX) || !std::isfinite(acceleration.coordinateY) ||
-        !std::isfinite(acceleration.coordinateZ)) {
-        return false;
-    }
-    outputSample = GravitySample{-potentialMagnitude, acceleration};
-    return true;
+    return tryEvaluateMonopoleFromDisplacement(displacementX, displacementY, displacementZ, squaredDistance,
+                                               gravitationalParameter, outputSample);
 }
 
 // Full-range fallback equivalent-sphere kernel with std::hypot and explicit error reporting.

@@ -1,5 +1,6 @@
 #include "surface-flow/fn/AssembleSurfaceFlowSystem.hpp"
 
+#include "matter/fn/MaterialTotals.hpp"
 #include "rheology/fn/ShearViscosity.hpp"
 #include "surface-flow/constant/SurfaceFlowConstants.hpp"
 #include "surface-flow/fn/SurfaceFlowDispatch.hpp"
@@ -16,6 +17,21 @@ namespace {
     return cell.bedElevationMeters + cell.mobileDepthMeters + cell.tidalPotentialJoulesPerKilogram / safeGravity;
 }
 
+void sortCompressedRowEntries(std::uint32_t* neighborCells, double* neighborWeights, std::size_t count) noexcept {
+    for (std::size_t index = 1U; index < count; ++index) {
+        const std::uint32_t keyCell = neighborCells[index];
+        const double keyWeight = neighborWeights[index];
+        std::size_t position = index;
+        while (position > 0U && neighborCells[position - 1U] > keyCell) {
+            neighborCells[position] = neighborCells[position - 1U];
+            neighborWeights[position] = neighborWeights[position - 1U];
+            --position;
+        }
+        neighborCells[position] = keyCell;
+        neighborWeights[position] = keyWeight;
+    }
+}
+
 } // namespace
 
 void assembleSurfaceFlowSystem(const SurfaceFlowGraph& graph, const SurfaceFlowState& state, double stepDurationSeconds,
@@ -23,14 +39,27 @@ void assembleSurfaceFlowSystem(const SurfaceFlowGraph& graph, const SurfaceFlowS
                                core::WorkQueue* workQueue) {
     const std::size_t cellCount = state.cells.size();
     const std::size_t edgeCount = graph.edges.size();
+    const std::size_t cellChunkCount = (cellCount + parallelCellChunkSize - 1U) / parallelCellChunkSize;
 
     workspace.initialHeadsMeters.resize(cellCount);
     workspace.cellEffectiveViscositiesPascalSeconds.resize(cellCount);
+    workspace.chunkPartialSums.resize(cellChunkCount);
+    workspace.chunkSecondaryPartialSums.resize(cellChunkCount);
+    workspace.chunkTertiaryPartialSums.resize(cellChunkCount);
+
     dispatchSurfaceFlowChunks(cellCount, parallelCellChunkSize, workQueue, [&](std::size_t chunkIndex) {
         const std::size_t begin = chunkIndex * parallelCellChunkSize;
         const std::size_t end = std::min(begin + parallelCellChunkSize, cellCount);
+        world::CompensatedSum chunkMobileVolume{};
+        world::CompensatedSum chunkTotalVolume{};
+        world::CompensatedSum chunkTotalMass{};
         for (std::size_t cellIndex = begin; cellIndex < end; ++cellIndex) {
             const auto& cell = state.cells[cellIndex];
+            const double area = graph.cellAreasSquareMeters[cellIndex];
+            const double totalVolume = (cell.mobileDepthMeters + cell.accretedBedThicknessMeters) * area;
+            world::accumulate(chunkMobileVolume, cell.mobileDepthMeters * area);
+            world::accumulate(chunkTotalVolume, totalVolume);
+            world::accumulate(chunkTotalMass, totalVolume * cell.densityKilogramsPerCubicMeter);
             workspace.initialHeadsMeters[cellIndex] = computeCellHeadMeters(cell);
             workspace.cellEffectiveViscositiesPascalSeconds[cellIndex] =
                 rheology::computeEffectiveShearViscosityPascalSeconds(rheology::ShearViscosityInputs{
@@ -43,7 +72,22 @@ void assembleSurfaceFlowSystem(const SurfaceFlowGraph& graph, const SurfaceFlowS
                     .meltPercolationThreshold = cell.meltPercolationThreshold,
                 });
         }
+        workspace.chunkPartialSums[chunkIndex] = world::combined(chunkMobileVolume);
+        workspace.chunkSecondaryPartialSums[chunkIndex] = world::combined(chunkTotalVolume);
+        workspace.chunkTertiaryPartialSums[chunkIndex] = world::combined(chunkTotalMass);
     });
+
+    world::CompensatedSum initialMobileVolumeSum{};
+    world::CompensatedSum initialTotalVolumeSum{};
+    world::CompensatedSum initialTotalMassSum{};
+    for (std::size_t chunkIndex = 0U; chunkIndex < cellChunkCount; ++chunkIndex) {
+        world::accumulate(initialMobileVolumeSum, workspace.chunkPartialSums[chunkIndex]);
+        world::accumulate(initialTotalVolumeSum, workspace.chunkSecondaryPartialSums[chunkIndex]);
+        world::accumulate(initialTotalMassSum, workspace.chunkTertiaryPartialSums[chunkIndex]);
+    }
+    workspace.initialMobileVolumeCubicMeters = world::combined(initialMobileVolumeSum);
+    workspace.initialTotalVolumeCubicMeters = world::combined(initialTotalVolumeSum);
+    workspace.initialTotalMassKilograms = world::combined(initialTotalMassSum);
 
     workspace.edgeWetDepthsMeters.resize(edgeCount);
     workspace.edgeDragFactors.resize(edgeCount);
@@ -138,8 +182,20 @@ void assembleSurfaceFlowSystem(const SurfaceFlowGraph& graph, const SurfaceFlowS
         }
     });
 
+    const std::size_t totalIncidences = graph.cellEdgeIndices.size();
     workspace.diagonalEntriesSquareMeters.resize(cellCount);
     workspace.rightHandSideCubicMeters.resize(cellCount);
+    workspace.compressedRowOffsets.resize(cellCount + 1U);
+    workspace.compressedNeighborCells.resize(totalIncidences);
+    workspace.compressedNeighborWeights.resize(totalIncidences);
+
+    const auto* edgesData = graph.edges.data();
+    const auto* edgeWeightsData = workspace.edgeMatrixWeightsSquareMeters.data();
+    const auto* explicitDischargesData = workspace.edgeExplicitDischargesSquareMetersPerSecond.data();
+    const auto* offsetsData = graph.cellEdgeOffsets.data();
+    const auto* edgeIndicesData = graph.cellEdgeIndices.data();
+    const auto* edgeSignsData = graph.cellEdgeSigns.data();
+
     dispatchSurfaceFlowChunks(cellCount, parallelCellChunkSize, workQueue, [&](std::size_t chunkIndex) {
         const std::size_t begin = chunkIndex * parallelCellChunkSize;
         const std::size_t end = std::min(begin + parallelCellChunkSize, cellCount);
@@ -156,19 +212,30 @@ void assembleSurfaceFlowSystem(const SurfaceFlowGraph& graph, const SurfaceFlowS
                                           (workspace.initialHeadsMeters[cellIndex] - cell.boundaryPrescribedHeadMeters))
                                        : 0.0;
 
-            const std::uint32_t incidenceBegin = graph.cellEdgeOffsets[cellIndex];
-            const std::uint32_t incidenceEnd = graph.cellEdgeOffsets[cellIndex + 1U];
+            const std::uint32_t incidenceBegin = offsetsData[cellIndex];
+            const std::uint32_t incidenceEnd = offsetsData[cellIndex + 1U];
+            workspace.compressedRowOffsets[cellIndex] = static_cast<std::size_t>(incidenceBegin);
             for (std::uint32_t incidence = incidenceBegin; incidence < incidenceEnd; ++incidence) {
-                const std::uint32_t edgeIndex = graph.cellEdgeIndices[incidence];
-                const double sign = static_cast<double>(graph.cellEdgeSigns[incidence]);
-                diagonal += workspace.edgeMatrixWeightsSquareMeters[edgeIndex];
-                rightHandSide -= stepDurationSeconds * sign * graph.edges[edgeIndex].edgeLengthMeters *
-                                 workspace.edgeExplicitDischargesSquareMetersPerSecond[edgeIndex];
+                const std::uint32_t edgeIndex = edgeIndicesData[incidence];
+                const auto& edge = edgesData[edgeIndex];
+                const double sign = static_cast<double>(edgeSignsData[incidence]);
+                const double weight = edgeWeightsData[edgeIndex];
+                diagonal += weight;
+                rightHandSide -= stepDurationSeconds * sign * edge.edgeLengthMeters * explicitDischargesData[edgeIndex];
+                workspace.compressedNeighborCells[incidence] =
+                    edge.firstCellIndex == static_cast<std::uint32_t>(cellIndex) ? edge.secondCellIndex
+                                                                                 : edge.firstCellIndex;
+                workspace.compressedNeighborWeights[incidence] = weight;
             }
+            sortCompressedRowEntries(workspace.compressedNeighborCells.data() + incidenceBegin,
+                                     workspace.compressedNeighborWeights.data() + incidenceBegin,
+                                     static_cast<std::size_t>(incidenceEnd - incidenceBegin));
             workspace.diagonalEntriesSquareMeters[cellIndex] = diagonal;
             workspace.rightHandSideCubicMeters[cellIndex] = rightHandSide;
         }
     });
+    workspace.compressedRowOffsets[cellCount] = totalIncidences;
+    workspace.hasPreparedCompressedMatrix = true;
 }
 
 } // namespace derivean::simulation::surfaceFlow

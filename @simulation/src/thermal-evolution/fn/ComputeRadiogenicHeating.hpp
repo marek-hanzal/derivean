@@ -1,6 +1,7 @@
 #pragma once
 
 #include "matter/schema/MaterialFields.hpp"
+#include "thermal-evolution/schema/CellRadiogenicModel.hpp"
 #include "thermodynamics/schema/ComponentLaw.hpp"
 #include "thermodynamics/schema/MaterialEquationOfState.hpp"
 #include "thermodynamics/schema/RadiogenicIsotope.hpp"
@@ -41,5 +42,19 @@ namespace derivean::simulation::thermalEvolution {
 [[nodiscard]] std::expected<std::vector<double>, std::string> computeCellRadiogenicPowersWatts(
     const world::MaterialFields& fields, std::span<const thermodynamics::ComponentLaw> laws, double elapsedSeconds,
     core::WorkQueue* workQueue = nullptr);
+
+// Precomputes per-cell radiogenic power decomposed by distinct isotope decay mode at intervalBeginSeconds.
+[[nodiscard]] std::expected<CellRadiogenicModel, std::string> buildCellRadiogenicModel(
+    const world::MaterialFields& fields, std::span<const thermodynamics::ComponentLaw> laws,
+    double intervalBeginSeconds, core::WorkQueue* workQueue = nullptr);
+
+// Evaluates instantaneous per-cell radiogenic power [W] at intervalBeginSeconds + elapsedOffsetSeconds.
+void evaluateRadiogenicPowersAtOffset(const CellRadiogenicModel& model, double elapsedOffsetSeconds,
+                                      std::vector<double>& powersOutWatts, core::WorkQueue* workQueue = nullptr);
+
+// Evaluates exact analytic per-cell radiogenic energy [J] over [begin + offset, begin + offset + duration].
+void evaluateRadiogenicEnergiesOverSubstep(const CellRadiogenicModel& model, double elapsedOffsetSeconds,
+                                           double substepDurationSeconds, std::vector<double>& energiesOutJoules,
+                                           core::WorkQueue* workQueue = nullptr);
 
 } // namespace derivean::simulation::thermalEvolution

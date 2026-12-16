@@ -122,7 +122,8 @@ std::expected<MantleConvectionResult, std::string> evolveMantleConvection(
     }
 
     world::MaterialFields workingFields = fields;
-    auto advectionResult = advectConvectionField(workingFields, network, durationSeconds, configuration, cancellation);
+    auto advectionResult =
+        advectConvectionField(workingFields, network, durationSeconds, configuration, cancellation, workQueue);
     if (!advectionResult) {
         return std::unexpected(std::move(advectionResult.error()));
     }

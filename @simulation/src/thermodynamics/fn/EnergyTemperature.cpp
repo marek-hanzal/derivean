@@ -117,7 +117,7 @@ double solveMultiComponentTemperature(std::span<const BoundComponent> items, std
     if (internalEnergyJoules <= 0.0) {
         return 0.0;
     }
-    std::ranges::sort(breakpoints);
+    sortSmallDoubleValues(breakpoints);
     const double firstBreakpoint = breakpoints.front();
     const double firstEnergy = evaluateEnergyAtTemperature(items, intervals, firstBreakpoint);
     if (internalEnergyJoules <= firstEnergy) {

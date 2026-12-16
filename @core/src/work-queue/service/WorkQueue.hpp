@@ -4,6 +4,7 @@
 #include <atomic>
 #include <concepts>
 #include <cstddef>
+#include <cstdint>
 #include <exception>
 #include <mutex>
 #include <stdexcept>
@@ -17,10 +18,24 @@ namespace derivean::core {
 // C++23 N4950 (credits.md): [atomics.order], [atomics.wait], [thread.jthread.cons], [propagation].
 class WorkQueue final {
   public:
-    explicit WorkQueue(std::size_t threadCount = 1) : workers_(threadCount == 0 ? 0 : threadCount - 1) {
+    explicit WorkQueue(std::size_t threadCount = 1) {
         if (threadCount == 0) {
             throw std::invalid_argument("WorkQueue needs at least the calling thread");
         }
+        const std::size_t workerCount = threadCount - 1U;
+        workers_.reserve(workerCount);
+        try {
+            for (std::size_t index = 0; index < workerCount; ++index) {
+                workers_.emplace_back(&WorkQueue::runWorker, this);
+            }
+        } catch (...) {
+            shutdownWorkers();
+            throw;
+        }
+    }
+
+    ~WorkQueue() {
+        shutdownWorkers();
     }
 
     WorkQueue(const WorkQueue&) = delete;
@@ -35,21 +50,22 @@ class WorkQueue final {
         requires std::same_as<std::invoke_result_t<Evaluation&, std::size_t>, void>
     void runBatch(std::size_t count, Evaluation&& evaluate) {
         const Submission submission{active_};
-        if (workers_.empty() || count < 2) {
+        if (workers_.empty() || count < 2U) {
             for (std::size_t index = 0; index < count; ++index) {
                 evaluate(std::size_t{index});
             }
             return;
         }
 
-        const auto workerCount = std::min(count - 1, workers_.size());
+        const auto participatingWorkers = std::min(count - 1U, workers_.size());
         // Multiple claims per thread distribute clustered expensive regions. Bound each claim even in large batches.
-        constexpr std::size_t targetClaimsPerThread = 4;
-        constexpr std::size_t maximumClaim = 16;
-        const auto claim = std::clamp<std::size_t>(count / (workerCount + 1) / targetClaimsPerThread, 1, maximumClaim);
-        std::atomic<std::size_t> next{0};
+        constexpr std::size_t targetClaimsPerThread = 4U;
+        constexpr std::size_t maximumClaim = 16U;
+        const auto claim =
+            std::clamp<std::size_t>(count / (participatingWorkers + 1U) / targetClaimsPerThread, 1U, maximumClaim);
+        alignas(cacheLineBytes) std::atomic<std::size_t> next{0U};
+        alignas(cacheLineBytes) std::atomic<std::size_t> failedIndex{count};
         std::mutex failureMutex;
-        std::atomic<std::size_t> failedIndex{count};
         std::exception_ptr failure;
         const auto consume = [&]() noexcept {
             auto index = next.load(std::memory_order_relaxed);
@@ -79,13 +95,20 @@ class WorkQueue final {
                 index = next.load(std::memory_order_relaxed);
             }
         };
-        dispatch(workerCount, consume);
+        dispatch(consume);
         if (failure) {
             std::rethrow_exception(failure);
         }
     }
 
   private:
+    // 128-byte isolation covers both 64-byte x86-64 and 128-byte Apple Silicon cache lines portably.
+    static constexpr std::size_t cacheLineBytes = 128U;
+    static constexpr std::uint32_t workerSpinIterations = 2048U;
+    static constexpr std::uint32_t workerYieldIterations = 8U;
+    static constexpr std::uint32_t coordinatorSpinIterations = 2048U;
+    static constexpr std::uint32_t coordinatorYieldIterations = 8U;
+
     class Submission final {
       public:
         explicit Submission(std::atomic_flag& active) : active_(active) {
@@ -105,73 +128,119 @@ class WorkQueue final {
         std::atomic_flag& active_;
     };
 
-    // Each worker joins independently, including during unwinding if a later thread cannot be created.
-    class Worker final {
-      public:
-        Worker() : thread_(&Worker::run, this) {
+    void shutdownWorkers() noexcept {
+        if (workers_.empty()) {
+            return;
         }
-
-        ~Worker() {
-            // An idle worker has no context. Wake it to exit before the jthread joins.
-            signal();
+        stopping_ = true;
+        const std::uint64_t nextEpoch = epoch_.load(std::memory_order_relaxed) + 1U;
+        epoch_.store(nextEpoch, std::memory_order_seq_cst);
+        if (sleepingWorkers_.load(std::memory_order_seq_cst) > 0U) {
+            epoch_.notify_all();
         }
+        workers_.clear();
+    }
 
-        Worker(const Worker&) = delete;
-        Worker& operator=(const Worker&) = delete;
-
-        template <typename Consumer> void start(const Consumer& consume) noexcept {
-            // Borrow the typed consumer only until wait(). The worker never copies a caller's captures.
-            static_assert(std::is_nothrow_invocable_v<const Consumer&>);
-            context_ = &consume;
-            invoke_ = [](const void* context) noexcept {
-                (*static_cast<const Consumer*>(context))();
-            };
-            signal();
+    [[nodiscard]] std::uint64_t waitForEpoch(std::uint64_t observedEpoch) noexcept {
+        for (std::uint32_t spin = 0U; spin < workerSpinIterations; ++spin) {
+            const std::uint64_t currentEpoch = epoch_.load(std::memory_order_acquire);
+            if (currentEpoch != observedEpoch) {
+                return currentEpoch;
+            }
+            std::atomic_signal_fence(std::memory_order_seq_cst);
         }
-
-        void wait() noexcept {
-            pending_.wait(true, std::memory_order_acquire);
-        }
-
-      private:
-        void signal() noexcept {
-            pending_.store(true, std::memory_order_release);
-            pending_.notify_one();
-        }
-
-        void run() noexcept {
-            for (;;) {
-                pending_.wait(false, std::memory_order_acquire);
-                if (!context_) {
-                    return;
-                }
-                invoke_(context_);
-                context_ = nullptr;
-                pending_.store(false, std::memory_order_release);
-                pending_.notify_one();
+        for (std::uint32_t yieldSpin = 0U; yieldSpin < workerYieldIterations; ++yieldSpin) {
+            std::this_thread::yield();
+            const std::uint64_t currentEpoch = epoch_.load(std::memory_order_acquire);
+            if (currentEpoch != observedEpoch) {
+                return currentEpoch;
             }
         }
-
-        // Only the caller sets pending, only this worker clears it. Neither can miss a whole transition.
-        std::atomic<bool> pending_{false};
-        const void* context_ = nullptr;
-        void (*invoke_)(const void*) noexcept = nullptr;
-        std::jthread thread_;
-    };
-
-    // The release/acquire handoffs publish the borrowed callback and fence every output before it leaves scope.
-    void dispatch(std::size_t workerCount, const auto& consume) noexcept {
-        for (std::size_t index = 0; index < workerCount; ++index) {
-            workers_[index].start(consume);
+        sleepingWorkers_.fetch_add(1U, std::memory_order_seq_cst);
+        std::uint64_t currentEpoch = epoch_.load(std::memory_order_seq_cst);
+        while (currentEpoch == observedEpoch) {
+            epoch_.wait(observedEpoch, std::memory_order_acquire);
+            currentEpoch = epoch_.load(std::memory_order_acquire);
         }
-        consume();
-        for (std::size_t index = 0; index < workerCount; ++index) {
-            workers_[index].wait();
+        sleepingWorkers_.fetch_sub(1U, std::memory_order_acq_rel);
+        return currentEpoch;
+    }
+
+    void waitForWorkers() noexcept {
+        for (std::uint32_t spin = 0U; spin < coordinatorSpinIterations; ++spin) {
+            if (remainingWorkers_.load(std::memory_order_acquire) < 2U) {
+                return;
+            }
+            std::atomic_signal_fence(std::memory_order_seq_cst);
+        }
+        for (std::uint32_t yieldSpin = 0U; yieldSpin < coordinatorYieldIterations; ++yieldSpin) {
+            std::this_thread::yield();
+            if (remainingWorkers_.load(std::memory_order_acquire) < 2U) {
+                return;
+            }
+        }
+        std::size_t state = remainingWorkers_.load(std::memory_order_acquire);
+        while (state >= 2U) {
+            if ((state & 1U) == 0U) {
+                if (!remainingWorkers_.compare_exchange_weak(state, state | 1U, std::memory_order_acq_rel,
+                                                             std::memory_order_acquire)) {
+                    continue;
+                }
+                state |= 1U;
+            }
+            remainingWorkers_.wait(state, std::memory_order_acquire);
+            state = remainingWorkers_.load(std::memory_order_acquire);
         }
     }
 
-    std::atomic_flag active_{};
-    std::vector<Worker> workers_;
+    void runWorker() noexcept {
+        std::uint64_t observedEpoch = 0U;
+        for (;;) {
+            observedEpoch = waitForEpoch(observedEpoch);
+            if (stopping_) {
+                return;
+            }
+            invoke_(context_);
+            // Bit 0 records whether the coordinator entered waitForWorkers(); only the last finisher notifies it.
+            if (remainingWorkers_.fetch_sub(2U, std::memory_order_acq_rel) == 3U) {
+                remainingWorkers_.notify_one();
+            }
+        }
+    }
+
+    // The release/acquire handoffs publish the borrowed callback and fence every output before it leaves scope.
+    template <typename Consumer> void dispatch(const Consumer& consume) noexcept {
+        static_assert(std::is_nothrow_invocable_v<const Consumer&>);
+        context_ = &consume;
+        invoke_ = [](const void* context) noexcept {
+            (*static_cast<const Consumer*>(context))();
+        };
+        remainingWorkers_.store(workers_.size() * 2U, std::memory_order_relaxed);
+        const std::uint64_t nextEpoch = epoch_.load(std::memory_order_relaxed) + 1U;
+        epoch_.store(nextEpoch, std::memory_order_seq_cst);
+        if (sleepingWorkers_.load(std::memory_order_seq_cst) > 0U) {
+            epoch_.notify_all();
+        }
+        consume();
+        waitForWorkers();
+        context_ = nullptr;
+        invoke_ = nullptr;
+    }
+
+    alignas(cacheLineBytes) std::atomic_flag active_{};
+    std::vector<std::jthread> workers_;
+
+    // Coordinator writes these once per batch; workers only read them after acquiring epoch_.
+    alignas(cacheLineBytes) const void* context_ = nullptr;
+    void (*invoke_)(const void*) noexcept = nullptr;
+    bool stopping_ = false;
+    std::atomic<std::uint64_t> epoch_{0U};
+
+    // High bits hold active worker count; bit 0 marks that the coordinator is waiting.
+    alignas(cacheLineBytes) std::atomic<std::size_t> remainingWorkers_{0U};
+
+    // Untouched during hot spin-caught loops; updated only when workers enter or leave atomic::wait().
+    alignas(cacheLineBytes) std::atomic<std::size_t> sleepingWorkers_{0U};
 };
 
 } // namespace derivean::core

@@ -80,6 +80,7 @@ std::expected<PlanetSurfaceFlowAssembly, std::string> buildPlanetSurfaceFlowAsse
     const double totalMassKilograms = world::componentMassKilograms(fields.components);
 
     PlanetSurfaceFlowAssembly assembly{};
+    assembly.graph.sphericalSubdivisionLevel = grid.subdivisionLevel;
     assembly.graph.cellAreasSquareMeters.resize(columnCount);
     assembly.state.cells.resize(columnCount);
 

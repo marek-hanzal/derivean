@@ -1,6 +1,7 @@
 #pragma once
 
 #include "radial-mechanics/schema/CellMechanicalMobility.hpp"
+#include "radial-mechanics/schema/PrecomputedSpeciesPressure.hpp"
 #include "thermodynamics/schema/ComponentLaw.hpp"
 #include "thermodynamics/schema/MaterialEquationOfState.hpp"
 #include "thermodynamics/schema/ThermodynamicState.hpp"
@@ -25,7 +26,7 @@ namespace derivean::simulation::radialMechanics {
 [[nodiscard]] CellMechanicalMobility evaluateCellMobilityFromSpecies(
     std::span<const double> speciesMassesKilograms,
     std::span<const thermodynamics::MaterialEquationOfState* const> speciesEquations, double pressurePascals,
-    double temperatureKelvin) noexcept;
+    double temperatureKelvin, std::span<const PrecomputedSpeciesPressure> precomputedPressures = {}) noexcept;
 
 // Computes data-driven effective viscosity and tidal yield factor for every cell from recovered states.
 [[nodiscard]] std::expected<std::vector<CellMechanicalMobility>, std::string> computeCellMobilities(

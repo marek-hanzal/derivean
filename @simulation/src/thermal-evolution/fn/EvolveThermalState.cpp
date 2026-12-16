@@ -20,6 +20,7 @@
 #include <cmath>
 #include <format>
 #include <limits>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -107,6 +108,18 @@ std::expected<ThermalStepResult, std::string> evolveThermalState(
 
     ThermalSubstepWorkspace workspace{};
     std::vector<double> zeroCellVector(totalCells, 0.0);
+    std::optional<CellRadiogenicModel> radiogenicModel;
+    std::vector<double> instantaneousRadiogenicPowers;
+    std::vector<double> substepRadiogenicEnergies;
+    if (configuration.enableRadiogenicHeating) {
+        auto builtModel = buildCellRadiogenicModel(fields, laws, intervalBeginSeconds, workQueue);
+        if (!builtModel) {
+            return std::unexpected(std::move(builtModel.error()));
+        }
+        radiogenicModel = std::move(*builtModel);
+        instantaneousRadiogenicPowers.resize(totalCells, 0.0);
+        substepRadiogenicEnergies.resize(totalCells, 0.0);
+    }
     const double spaceTemperatureFourth = fourthPower(configuration.spaceTemperatureKelvin);
 
     world::CompensatedSum totalSolarInput{};
@@ -125,36 +138,24 @@ std::expected<ThermalStepResult, std::string> evolveThermalState(
         }
         const double remainingSeconds = totalDurationSeconds - elapsedInStepSeconds;
         const std::uint32_t substepsRemaining = configuration.maximumAdaptiveSubsteps - substepCount;
-        std::vector<double> instantaneousRadiogenicPowers;
-        if (substepsRemaining > 1U && configuration.enableRadiogenicHeating) {
-            auto computedPowers =
-                computeCellRadiogenicPowersWatts(fields, laws, intervalBeginSeconds + elapsedInStepSeconds, workQueue);
-            if (!computedPowers) {
-                return std::unexpected(std::move(computedPowers.error()));
-            }
-            instantaneousRadiogenicPowers = std::move(*computedPowers);
+        std::span<const double> radiogenicPowersView{zeroCellVector};
+        if (substepsRemaining > 1U && radiogenicModel) {
+            evaluateRadiogenicPowersAtOffset(*radiogenicModel, elapsedInStepSeconds, instantaneousRadiogenicPowers,
+                                             workQueue);
+            radiogenicPowersView = instantaneousRadiogenicPowers;
         }
-        const std::span<const double> radiogenicPowersView =
-            instantaneousRadiogenicPowers.empty() ? std::span<const double>{zeroCellVector}
-                                                  : std::span<const double>{instantaneousRadiogenicPowers};
         const double substepSeconds = computeAdaptiveSubstepSeconds(
             network, *caloricTable, surfaceLidModel, radiogenicPowersView, solarPowersWatts, temperaturesKelvin,
             spaceTemperatureFourth, remainingSeconds, substepsRemaining,
             configuration.maximumRelativeTemperatureChangePerSubstep, workQueue);
         const bool isFinalSubstep = substepSeconds >= remainingSeconds;
 
-        std::vector<double> substepRadiogenicEnergies;
-        if (configuration.enableRadiogenicHeating) {
-            auto computedRadiogenic = computeCellRadiogenicEnergiesJoules(
-                fields, laws, intervalBeginSeconds + elapsedInStepSeconds, substepSeconds, workQueue);
-            if (!computedRadiogenic) {
-                return std::unexpected(std::move(computedRadiogenic.error()));
-            }
-            substepRadiogenicEnergies = std::move(*computedRadiogenic);
+        std::span<const double> radiogenicEnergiesView{zeroCellVector};
+        if (radiogenicModel) {
+            evaluateRadiogenicEnergiesOverSubstep(*radiogenicModel, elapsedInStepSeconds, substepSeconds,
+                                                  substepRadiogenicEnergies, workQueue);
+            radiogenicEnergiesView = substepRadiogenicEnergies;
         }
-        const std::span<const double> radiogenicEnergiesView = substepRadiogenicEnergies.empty()
-                                                                   ? std::span<const double>{zeroCellVector}
-                                                                   : std::span<const double>{substepRadiogenicEnergies};
 
         auto substepLedger =
             solveThermalSubstep(fields, laws, network, surfaceLidModel, radiogenicEnergiesView, solarPowersWatts,

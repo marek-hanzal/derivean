@@ -74,18 +74,21 @@ double specificInternalEnergyJoulesPerKilogram(const MaterialEquationOfState& eq
            equation.latentHeatOfFusionJoulesPerKilogram * liquidFraction;
 }
 
-double densityKilogramsPerCubicMeter(const MaterialEquationOfState& equation, double pressurePascals,
-                                     double temperatureKelvin, double liquidFraction) {
-    double compressionLogarithm = 0.0;
+double compressionLogarithmAtPressure(const MaterialEquationOfState& equation, double pressurePascals) noexcept {
     if (equation.referenceBulkModulusPascals > 0.0 && pressurePascals > 0.0) {
         if (equation.bulkModulusPressureDerivative > 0.0) {
-            compressionLogarithm = std::log1p(equation.bulkModulusPressureDerivative * pressurePascals /
-                                              equation.referenceBulkModulusPascals) /
-                                   equation.bulkModulusPressureDerivative;
-        } else {
-            compressionLogarithm = pressurePascals / equation.referenceBulkModulusPascals;
+            return std::log1p(equation.bulkModulusPressureDerivative * pressurePascals /
+                              equation.referenceBulkModulusPascals) /
+                   equation.bulkModulusPressureDerivative;
         }
+        return pressurePascals / equation.referenceBulkModulusPascals;
     }
+    return 0.0;
+}
+
+double densityKilogramsPerCubicMeter(const MaterialEquationOfState& equation, double pressurePascals,
+                                     double temperatureKelvin, double liquidFraction) {
+    const double compressionLogarithm = compressionLogarithmAtPressure(equation, pressurePascals);
     const double thermalExponent =
         -equation.thermalExpansionCoefficientPerKelvin * (temperatureKelvin - equation.referenceTemperatureKelvin) -
         equation.meltingExpansionFraction * liquidFraction;
@@ -136,8 +139,7 @@ std::expected<TemperatureRange, ThermodynamicError> evaluateMaterialTemperatureR
         return std::unexpected(valid.error());
     }
     TemperatureRange range{0.0, equation.maximumTemperatureKelvin, {}};
-    const double solidusKelvin = solidusTemperatureKelvin(equation, pressurePascals);
-    const double liquidusKelvin = liquidusTemperatureKelvin(equation, pressurePascals);
+    const auto [solidusKelvin, liquidusKelvin] = solidusAndLiquidusTemperaturesKelvin(equation, pressurePascals);
     if (solidusKelvin > 0.0 && solidusKelvin < equation.maximumTemperatureKelvin) {
         range.transitionTemperaturesKelvin.push_back(solidusKelvin);
     }

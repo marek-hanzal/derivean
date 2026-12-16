@@ -5,6 +5,7 @@
 #include "thermodynamics/schema/EvaluationPurpose.hpp"
 #include "thermodynamics/schema/ThermodynamicError.hpp"
 #include "thermodynamics/schema/ThermodynamicState.hpp"
+#include "thermodynamics/schema/ValidatedLawTable.hpp"
 #include <expected>
 #include <span>
 #include <vector>
@@ -12,8 +13,30 @@
 namespace derivean::simulation::thermodynamics {
 [[nodiscard]] std::span<const BoundComponent> activeComponents(const BoundComposition& composition);
 
+[[nodiscard]] std::expected<ValidatedLawTable, ThermodynamicError> validateComponentLaws(
+    std::span<const ComponentLaw> laws);
+
+[[nodiscard]] const ComponentLaw* findValidatedComponentLaw(const ValidatedLawTable& validatedLaws,
+                                                            std::uint32_t componentKey) noexcept;
+
+[[nodiscard]] std::expected<BoundComposition, ThermodynamicError> bindComposition(
+    std::span<const world::ComponentMass> components, const ValidatedLawTable& validatedLaws);
+
 [[nodiscard]] std::expected<BoundComposition, ThermodynamicError> bindComposition(
     std::span<const world::ComponentMass> components, std::span<const ComponentLaw> laws);
+
+inline void sortSmallDoubleValues(std::span<double> values) noexcept {
+    const std::size_t count = values.size();
+    for (std::size_t index = 1U; index < count; ++index) {
+        const double key = values[index];
+        std::size_t position = index;
+        while (position > 0U && values[position - 1U] > key) {
+            values[position] = values[position - 1U];
+            --position;
+        }
+        values[position] = key;
+    }
+}
 
 [[nodiscard]] std::vector<std::uint32_t> pressureLimitingComponents(const BoundComposition& composition,
                                                                     double pressurePascals);

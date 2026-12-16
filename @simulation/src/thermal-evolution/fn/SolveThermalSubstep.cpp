@@ -1,15 +1,50 @@
+// Cohesive implicit Newton-Krylov thermal substep solver (~313 lines): drives residual evaluation,
+// preconditioned linear solves, damped backtracking line search, and parallel cell-gather energy commit.
 #include "thermal-evolution/fn/SolveThermalSubstep.hpp"
 
 #include "matter/fn/MaterialFields.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "thermal-evolution/fn/EvaluateThermalResidual.hpp"
 #include "thermal-evolution/fn/RelaxStalledThermalCells.hpp"
+#include "thermal-evolution/fn/ThermalCellDispatch.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <vector>
 
 namespace derivean::simulation::thermalEvolution {
+namespace {
+
+constexpr std::size_t thermalSubstepChunkSize = 1024U;
+
+struct CommitChunkTotals {
+    double solarEnergyJoules = 0.0;
+    double radiogenicEnergyJoules = 0.0;
+    double radiatedEnergyJoules = 0.0;
+    double conductionResidualJoules = 0.0;
+    double algebraicNetChangeJoules = 0.0;
+};
+
+template <typename Callback>
+void dispatchSubstepChunks(std::size_t count, core::WorkQueue* workQueue, Callback&& callback) {
+    const std::size_t chunkCount = (count + thermalSubstepChunkSize - 1U) / thermalSubstepChunkSize;
+    if (workQueue != nullptr && chunkCount >= 2U) {
+        workQueue->runBatch(chunkCount, [&](std::size_t chunkIndex) {
+            const std::size_t begin = chunkIndex * thermalSubstepChunkSize;
+            const std::size_t end = std::min(begin + thermalSubstepChunkSize, count);
+            callback(chunkIndex, begin, end);
+        });
+    } else {
+        for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {
+            const std::size_t begin = chunkIndex * thermalSubstepChunkSize;
+            const std::size_t end = std::min(begin + thermalSubstepChunkSize, count);
+            callback(chunkIndex, begin, end);
+        }
+    }
+}
+
+} // namespace
 
 std::expected<ThermalSubstepLedger, std::string> solveThermalSubstep(
     const world::MaterialFields& fields, std::span<const thermodynamics::ComponentLaw> laws,
@@ -19,6 +54,7 @@ std::expected<ThermalSubstepLedger, std::string> solveThermalSubstep(
     std::vector<double>& pressuresPascals, std::vector<double>& temperaturesKelvin, std::vector<double>& energiesJoules,
     ThermalSubstepWorkspace& workspace, core::WorkQueue* workQueue) {
     const std::size_t totalCells = network.cellCount;
+    const std::size_t chunkCount = (totalCells + thermalSubstepChunkSize - 1U) / thermalSubstepChunkSize;
     const double spaceTemperatureFourth = fourthPower(configuration.spaceTemperatureKelvin);
     const double minimumTemperatureFloor = std::max(0.25 * std::min(configuration.spaceTemperatureKelvin, 1.0), 1.0e-3);
 
@@ -30,16 +66,18 @@ std::expected<ThermalSubstepLedger, std::string> solveThermalSubstep(
     workspace.diagonalBaseJoulesPerKelvin.resize(totalCells);
     workspace.candidateDiagonalBaseJoulesPerKelvin.resize(totalCells);
     workspace.rightHandSideJoules.resize(totalCells);
-    workspace.cellConductionChanges.resize(totalCells);
+    workspace.chunkMaximumSteps.resize(chunkCount);
 
-    for (std::size_t cellIndex = 0U; cellIndex < totalCells; ++cellIndex) {
-        const double heatScale =
-            caloricTable.baseHeatCapacityJoulesPerKelvin[cellIndex] * std::max(temperaturesKelvin[cellIndex], 1.0);
-        const double sourceScale =
-            std::abs(radiogenicEnergiesJoules[cellIndex]) + std::abs(substepSeconds * solarPowersWatts[cellIndex]);
-        workspace.cellEnergyScalesJoules[cellIndex] =
-            std::max({std::abs(energiesJoules[cellIndex]), heatScale, sourceScale, 1.0});
-    }
+    dispatchSubstepChunks(totalCells, workQueue, [&](std::size_t, std::size_t beginCell, std::size_t endCell) noexcept {
+        for (std::size_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
+            const double heatScale =
+                caloricTable.baseHeatCapacityJoulesPerKelvin[cellIndex] * std::max(temperaturesKelvin[cellIndex], 1.0);
+            const double sourceScale =
+                std::abs(radiogenicEnergiesJoules[cellIndex]) + std::abs(substepSeconds * solarPowersWatts[cellIndex]);
+            workspace.cellEnergyScalesJoules[cellIndex] =
+                std::max({std::abs(energiesJoules[cellIndex]), heatScale, sourceScale, 1.0});
+        }
+    });
 
     std::uint32_t totalNewtonIterations = 0U;
     std::uint32_t totalLinearIterations = 0U;
@@ -62,9 +100,12 @@ std::expected<ThermalSubstepLedger, std::string> solveThermalSubstep(
                 break;
             }
 
-            for (std::size_t cellIndex = 0U; cellIndex < totalCells; ++cellIndex) {
-                workspace.rightHandSideJoules[cellIndex] = -workspace.residualJoules[cellIndex];
-            }
+            dispatchSubstepChunks(
+                totalCells, workQueue, [&](std::size_t, std::size_t beginCell, std::size_t endCell) noexcept {
+                    for (std::size_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
+                        workspace.rightHandSideJoules[cellIndex] = -workspace.residualJoules[cellIndex];
+                    }
+                });
             std::uint32_t linearIterations = 0U;
             if (auto solved = solveLinearThermalSystem(
                     network, workspace.diagonalBaseJoulesPerKelvin, substepSeconds, workspace.rightHandSideJoules,
@@ -82,19 +123,28 @@ std::expected<ThermalSubstepLedger, std::string> solveThermalSubstep(
             double maximumRelativeTemperatureStep = 0.0;
 
             for (int backtrack = 0; backtrack < 16; ++backtrack) {
+                dispatchSubstepChunks(
+                    totalCells, workQueue,
+                    [&](std::size_t chunkIndex, std::size_t beginCell, std::size_t endCell) noexcept {
+                        double chunkMaxStep = 0.0;
+                        for (std::size_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
+                            const double currentTemperature = workspace.trialTemperaturesKelvin[cellIndex];
+                            const double lowerBound = std::max(0.25 * currentTemperature, minimumTemperatureFloor);
+                            const double upperBound =
+                                std::min(caloricTable.maximumSupportedTemperatureKelvin[cellIndex],
+                                         std::max(4.0 * currentTemperature, currentTemperature + 2000.0));
+                            const double rawCandidate =
+                                currentTemperature + dampingFactor * workspace.temperatureDeltaKelvin[cellIndex];
+                            const double clampedCandidate = std::clamp(rawCandidate, lowerBound, upperBound);
+                            workspace.candidateTemperaturesKelvin[cellIndex] = clampedCandidate;
+                            chunkMaxStep = std::max(chunkMaxStep, std::abs(clampedCandidate - currentTemperature) /
+                                                                      std::max(currentTemperature, 1.0));
+                        }
+                        workspace.chunkMaximumSteps[chunkIndex] = chunkMaxStep;
+                    });
                 maximumRelativeTemperatureStep = 0.0;
-                for (std::size_t cellIndex = 0U; cellIndex < totalCells; ++cellIndex) {
-                    const double currentTemperature = workspace.trialTemperaturesKelvin[cellIndex];
-                    const double lowerBound = std::max(0.25 * currentTemperature, minimumTemperatureFloor);
-                    const double upperBound = std::min(caloricTable.maximumSupportedTemperatureKelvin[cellIndex],
-                                                       std::max(4.0 * currentTemperature, currentTemperature + 2000.0));
-                    const double rawCandidate =
-                        currentTemperature + dampingFactor * workspace.temperatureDeltaKelvin[cellIndex];
-                    const double clampedCandidate = std::clamp(rawCandidate, lowerBound, upperBound);
-                    workspace.candidateTemperaturesKelvin[cellIndex] = clampedCandidate;
-                    maximumRelativeTemperatureStep =
-                        std::max(maximumRelativeTemperatureStep,
-                                 std::abs(clampedCandidate - currentTemperature) / std::max(currentTemperature, 1.0));
+                for (double chunkMax : workspace.chunkMaximumSteps) {
+                    maximumRelativeTemperatureStep = std::max(maximumRelativeTemperatureStep, chunkMax);
                 }
 
                 acceptedEvaluation = evaluateBackwardEulerResidual(
@@ -164,14 +214,76 @@ std::expected<ThermalSubstepLedger, std::string> solveThermalSubstep(
         }
     }
 
-    // Commit exact antisymmetric paired conductive transfers so internal conduction sums to 0 J.
-    std::fill(workspace.cellConductionChanges.begin(), workspace.cellConductionChanges.end(), world::CompensatedSum{});
-    for (const auto& edge : network.edges) {
-        const double transferJoules = substepSeconds * edge.conductanceWattsPerKelvin *
-                                      (workspace.trialTemperaturesKelvin[edge.firstCellIndex] -
-                                       workspace.trialTemperaturesKelvin[edge.secondCellIndex]);
-        world::accumulate(workspace.cellConductionChanges[edge.firstCellIndex], -transferJoules);
-        world::accumulate(workspace.cellConductionChanges[edge.secondCellIndex], transferJoules);
+    // Parallel deterministic cell-gather commit: IEEE-754 subtraction (T_j - T_i) == -(T_i - T_j) is bit-exact
+    // antisymmetric across paired CSR incidences, guaranteeing exact zero internal conduction sum and 1T == NT.
+    std::vector<CommitChunkTotals> chunkTotals(chunkCount);
+    FirstCellErrorRecorder errorRecorder{totalCells};
+    const double* trialTemperatures = workspace.trialTemperaturesKelvin.data();
+    const std::size_t* rowOffsets = network.rowOffsets.data();
+    const std::uint32_t* neighborCells = network.neighborCells.data();
+    const double* neighborConductances = network.neighborConductancesWattsPerKelvin.data();
+
+    dispatchSubstepChunks(
+        totalCells, workQueue, [&](std::size_t chunkIndex, std::size_t beginCell, std::size_t endCell) {
+            world::CompensatedSum chunkSolar{};
+            world::CompensatedSum chunkRadiogenic{};
+            world::CompensatedSum chunkRadiated{};
+            world::CompensatedSum chunkConduction{};
+            world::CompensatedSum chunkAlgebraic{};
+            for (std::size_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
+                if (cellIndex >= errorRecorder.firstFailedCell.load(std::memory_order_relaxed)) {
+                    return;
+                }
+                const double temperature = trialTemperatures[cellIndex];
+                world::CompensatedSum conductiveChange{};
+                const std::size_t rowBegin = rowOffsets[cellIndex];
+                const std::size_t rowEnd = rowOffsets[cellIndex + 1U];
+                for (std::size_t entry = rowBegin; entry < rowEnd; ++entry) {
+                    const double transferJoules = substepSeconds * neighborConductances[entry] *
+                                                  (trialTemperatures[neighborCells[entry]] - temperature);
+                    world::accumulate(conductiveChange, transferJoules);
+                }
+                const double conductiveChangeJoules = world::combined(conductiveChange);
+                const double solarPowerWatts = solarPowersWatts[cellIndex];
+                const double solarEnergyJoules = substepSeconds * solarPowerWatts;
+                double emittedJoules = 0.0;
+                if (surfaceLidModel.radiationCoefficientsWattsPerKelvinFourth[cellIndex] > 0.0) {
+                    const auto [liquidFraction, liquidDerivative] =
+                        evaluateCellLiquidFractionAndDerivative(caloricTable, cellIndex, temperature);
+                    const auto balance =
+                        evaluateSurfaceLidBalance(surfaceLidModel, cellIndex, temperature, liquidFraction,
+                                                  liquidDerivative, solarPowerWatts, spaceTemperatureFourth);
+                    emittedJoules = substepSeconds * balance.emittedPowerWatts;
+                }
+                const double deltaEnergyJoules =
+                    radiogenicEnergiesJoules[cellIndex] + solarEnergyJoules - emittedJoules + conductiveChangeJoules;
+                const double updatedEnergyJoules = energiesJoules[cellIndex] + deltaEnergyJoules;
+                if (!std::isfinite(updatedEnergyJoules) || !(updatedEnergyJoules > 0.0)) {
+                    errorRecorder.record(
+                        cellIndex,
+                        std::format("Thermal substep produced non-positive or non-finite energy {} J at cell {}",
+                                    updatedEnergyJoules, cellIndex));
+                    return;
+                }
+                energiesJoules[cellIndex] = updatedEnergyJoules;
+                temperaturesKelvin[cellIndex] = temperature;
+                world::accumulate(chunkSolar, solarEnergyJoules);
+                world::accumulate(chunkRadiogenic, radiogenicEnergiesJoules[cellIndex]);
+                world::accumulate(chunkRadiated, emittedJoules);
+                world::accumulate(chunkConduction, conductiveChangeJoules);
+                world::accumulate(chunkAlgebraic, deltaEnergyJoules);
+            }
+            chunkTotals[chunkIndex] = CommitChunkTotals{
+                .solarEnergyJoules = world::combined(chunkSolar),
+                .radiogenicEnergyJoules = world::combined(chunkRadiogenic),
+                .radiatedEnergyJoules = world::combined(chunkRadiated),
+                .conductionResidualJoules = world::combined(chunkConduction),
+                .algebraicNetChangeJoules = world::combined(chunkAlgebraic),
+            };
+        });
+
+    if (errorRecorder.message) {
+        return std::unexpected(std::move(*errorRecorder.message));
     }
 
     world::CompensatedSum solarTotal{};
@@ -179,36 +291,12 @@ std::expected<ThermalSubstepLedger, std::string> solveThermalSubstep(
     world::CompensatedSum radiatedTotal{};
     world::CompensatedSum conductionResidualTotal{};
     world::CompensatedSum algebraicNetChangeTotal{};
-
-    for (std::size_t cellIndex = 0U; cellIndex < totalCells; ++cellIndex) {
-        const double temperature = workspace.trialTemperaturesKelvin[cellIndex];
-        const double solarPowerWatts = solarPowersWatts[cellIndex];
-        const double solarEnergyJoules = substepSeconds * solarPowerWatts;
-        double emittedJoules = 0.0;
-        if (surfaceLidModel.radiationCoefficientsWattsPerKelvinFourth[cellIndex] > 0.0) {
-            const auto [liquidFraction, liquidDerivative] =
-                evaluateCellLiquidFractionAndDerivative(caloricTable, cellIndex, temperature);
-            const auto balance = evaluateSurfaceLidBalance(surfaceLidModel, cellIndex, temperature, liquidFraction,
-                                                           liquidDerivative, solarPowerWatts, spaceTemperatureFourth);
-            emittedJoules = substepSeconds * balance.emittedPowerWatts;
-        }
-        const double conductiveChangeJoules = world::combined(workspace.cellConductionChanges[cellIndex]);
-        const double deltaEnergyJoules =
-            radiogenicEnergiesJoules[cellIndex] + solarEnergyJoules - emittedJoules + conductiveChangeJoules;
-        const double updatedEnergyJoules = energiesJoules[cellIndex] + deltaEnergyJoules;
-        if (!std::isfinite(updatedEnergyJoules) || !(updatedEnergyJoules > 0.0)) {
-            return std::unexpected(
-                std::format("Thermal substep produced non-positive or non-finite energy {} J at cell {}",
-                            updatedEnergyJoules, cellIndex));
-        }
-
-        energiesJoules[cellIndex] = updatedEnergyJoules;
-        temperaturesKelvin[cellIndex] = temperature;
-        world::accumulate(solarTotal, solarEnergyJoules);
-        world::accumulate(radiogenicTotal, radiogenicEnergiesJoules[cellIndex]);
-        world::accumulate(radiatedTotal, emittedJoules);
-        world::accumulate(conductionResidualTotal, conductiveChangeJoules);
-        world::accumulate(algebraicNetChangeTotal, deltaEnergyJoules);
+    for (const auto& totals : chunkTotals) {
+        world::accumulate(solarTotal, totals.solarEnergyJoules);
+        world::accumulate(radiogenicTotal, totals.radiogenicEnergyJoules);
+        world::accumulate(radiatedTotal, totals.radiatedEnergyJoules);
+        world::accumulate(conductionResidualTotal, totals.conductionResidualJoules);
+        world::accumulate(algebraicNetChangeTotal, totals.algebraicNetChangeJoules);
     }
 
     return ThermalSubstepLedger{

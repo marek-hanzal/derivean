@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <expected>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -24,7 +25,16 @@ struct LinearSolverWorkspace {
     std::vector<double> searchDirection;
     std::vector<double> matrixProduct;
     std::vector<double> dotBlockSums;
+    std::vector<double> chunkMaximumConduction;
+    std::vector<double> chunkMaximumDiagonalRatio;
+    std::vector<std::uint8_t> chunkHasNonZero;
     sphericalMultigrid::ScalarMultigridWorkspace multigridWorkspace;
+    std::optional<sphericalMultigrid::ScalarMultigridHierarchy> cachedMultigridHierarchy;
+    std::vector<double> cachedMultigridDiagonal;
+    std::size_t cachedMultigridCellCount = 0U;
+    std::uint32_t cachedMultigridSubdivisionLevel = 0U;
+    double cachedMultigridSubstepSeconds = -1.0;
+    std::uint32_t previousLinearIterations = 0U;
 };
 
 // Solves the strictly diagonally dominant SPD thermal Jacobian system

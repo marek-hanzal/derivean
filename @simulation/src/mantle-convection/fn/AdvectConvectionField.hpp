@@ -10,6 +10,10 @@
 #include <string>
 #include <vector>
 
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
+
 namespace derivean::simulation::mantleConvection {
 
 struct ConvectionAdvectionSummary {
@@ -28,6 +32,7 @@ struct ConvectionAdvectionSummary {
 // viscous shear dissipation heating (S11) to adjoining cells.
 [[nodiscard]] std::expected<ConvectionAdvectionSummary, std::string> advectConvectionField(
     world::MaterialFields& fields, const ConvectionNetwork& network, double durationSeconds,
-    const MantleConvectionConfiguration& configuration, std::stop_token cancellation = {});
+    const MantleConvectionConfiguration& configuration, std::stop_token cancellation = {},
+    core::WorkQueue* workQueue = nullptr);
 
 } // namespace derivean::simulation::mantleConvection

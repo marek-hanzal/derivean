@@ -1,3 +1,5 @@
+// Cohesive two-cell radial interface settling law (~289 lines): evaluates buoyant species exchange,
+// volume conservation, gravitational potential release, and energy advection across one radial face.
 #include "radial-mechanics/fn/EvaluateSettlingInterface.hpp"
 
 #include "thermodynamics/fn/MaterialEvaluation.hpp"
@@ -13,9 +15,18 @@ namespace {
 constexpr std::size_t inlineSpeciesCapacity = 16U;
 
 [[nodiscard]] double evaluateSpeciesEnergy(const thermodynamics::MaterialEquationOfState& equation,
-                                           double pressurePascals, double temperatureKelvin) noexcept {
-    const double solidusKelvin = thermodynamics::solidusTemperatureKelvin(equation, pressurePascals);
-    const double liquidusKelvin = thermodynamics::liquidusTemperatureKelvin(equation, pressurePascals);
+                                           double pressurePascals, double temperatureKelvin,
+                                           const PrecomputedSpeciesPressure* precomputed) noexcept {
+    double solidusKelvin = 0.0;
+    double liquidusKelvin = 0.0;
+    if (precomputed != nullptr) {
+        solidusKelvin = precomputed->solidusKelvin;
+        liquidusKelvin = precomputed->liquidusKelvin;
+    } else {
+        const auto bounds = thermodynamics::solidusAndLiquidusTemperaturesKelvin(equation, pressurePascals);
+        solidusKelvin = bounds.first;
+        liquidusKelvin = bounds.second;
+    }
     const double liquidFraction = thermodynamics::liquidMassFraction(temperatureKelvin, solidusKelvin, liquidusKelvin);
     return thermodynamics::specificInternalEnergyJoulesPerKilogram(equation, temperatureKelvin, liquidFraction);
 }
@@ -86,6 +97,7 @@ RadialInterfaceExchange evaluateRadialInterfaceExchange(const RadialInterfaceInp
         desiredOutward = std::span{overflowBuffer.data() + speciesCount * 6U, speciesCount};
     }
 
+    const bool hasInterfacePressures = inputs.interfaceSpeciesPressures.size() == speciesCount;
     double totalInnerVolume = 0.0;
     double totalOuterVolume = 0.0;
     for (std::size_t index = 0U; index < speciesCount; ++index) {
@@ -93,20 +105,44 @@ RadialInterfaceExchange evaluateRadialInterfaceExchange(const RadialInterfaceInp
         if (equation == nullptr) {
             return {};
         }
-        const double solidusKelvin = thermodynamics::solidusTemperatureKelvin(*equation, interfacePressure);
-        const double liquidusKelvin = thermodynamics::liquidusTemperatureKelvin(*equation, interfacePressure);
+        const double innerMass = std::max(0.0, inputs.innerSpeciesMassesKilograms[index]);
+        const double outerMass = std::max(0.0, inputs.outerSpeciesMassesKilograms[index]);
+        if (!(innerMass > 0.0) && !(outerMass > 0.0)) {
+            densities[index] = 0.0;
+            effectiveDensities[index] = 0.0;
+            liquidFractions[index] = 0.0;
+            innerVolumes[index] = 0.0;
+            outerVolumes[index] = 0.0;
+            continue;
+        }
+        double solidusKelvin = 0.0;
+        double liquidusKelvin = 0.0;
+        double compressionLogarithm = 0.0;
+        if (hasInterfacePressures) {
+            solidusKelvin = inputs.interfaceSpeciesPressures[index].solidusKelvin;
+            liquidusKelvin = inputs.interfaceSpeciesPressures[index].liquidusKelvin;
+            compressionLogarithm = inputs.interfaceSpeciesPressures[index].compressionLogarithm;
+        } else {
+            const auto bounds = thermodynamics::solidusAndLiquidusTemperaturesKelvin(*equation, interfacePressure);
+            solidusKelvin = bounds.first;
+            liquidusKelvin = bounds.second;
+            compressionLogarithm = thermodynamics::compressionLogarithmAtPressure(*equation, interfacePressure);
+        }
         const double liquidFraction =
             thermodynamics::liquidMassFraction(interfaceTemperature, solidusKelvin, liquidusKelvin);
-        const double density = thermodynamics::densityKilogramsPerCubicMeter(*equation, interfacePressure,
-                                                                             interfaceTemperature, liquidFraction);
+        const double thermalExponent = -equation->thermalExpansionCoefficientPerKelvin *
+                                           (interfaceTemperature - equation->referenceTemperatureKelvin) -
+                                       equation->meltingExpansionFraction * liquidFraction;
+        const double density =
+            equation->referenceDensityKilogramsPerCubicMeter * std::exp(compressionLogarithm + thermalExponent);
         if (!(density > 0.0) || !std::isfinite(density)) {
             return {};
         }
         densities[index] = density;
         effectiveDensities[index] = density;
         liquidFractions[index] = liquidFraction;
-        innerVolumes[index] = std::max(0.0, inputs.innerSpeciesMassesKilograms[index]) / density;
-        outerVolumes[index] = std::max(0.0, inputs.outerSpeciesMassesKilograms[index]) / density;
+        innerVolumes[index] = innerMass / density;
+        outerVolumes[index] = outerMass / density;
         totalInnerVolume += innerVolumes[index];
         totalOuterVolume += outerVolumes[index];
     }
@@ -209,6 +245,8 @@ RadialInterfaceExchange evaluateRadialInterfaceExchange(const RadialInterfaceInp
     double totalOutwardMass = 0.0;
     double advectedEnergyIntoInner = 0.0;
 
+    const bool hasInnerCellPressures = inputs.innerCellSpeciesPressures.size() == speciesCount;
+    const bool hasOuterCellPressures = inputs.outerCellSpeciesPressures.size() == speciesCount;
     for (std::size_t index = 0U; index < speciesCount; ++index) {
         const auto& equation = *inputs.speciesEquations[index];
         if (desiredInward[index] > 0.0) {
@@ -216,7 +254,9 @@ RadialInterfaceExchange evaluateRadialInterfaceExchange(const RadialInterfaceInp
                 inputs.maximumFractionPerSubstep * inputs.outerSpeciesMassesKilograms[index];
             const double movedMass =
                 std::min(densities[index] * desiredInward[index] * inwardScale, maximumAllowedMass);
-            const double specificEnergy = evaluateSpeciesEnergy(equation, outerPressure, outerTemperature);
+            const auto* outerPrecomputed = hasOuterCellPressures ? &inputs.outerCellSpeciesPressures[index] : nullptr;
+            const double specificEnergy =
+                evaluateSpeciesEnergy(equation, outerPressure, outerTemperature, outerPrecomputed);
             deltaMassIntoInnerKilograms[index] = movedMass;
             advectedEnergyIntoInner += movedMass * specificEnergy;
             totalInwardMass += movedMass;
@@ -225,7 +265,9 @@ RadialInterfaceExchange evaluateRadialInterfaceExchange(const RadialInterfaceInp
                 inputs.maximumFractionPerSubstep * inputs.innerSpeciesMassesKilograms[index];
             const double movedMass =
                 std::min(densities[index] * desiredOutward[index] * outwardScale, maximumAllowedMass);
-            const double specificEnergy = evaluateSpeciesEnergy(equation, innerPressure, innerTemperature);
+            const auto* innerPrecomputed = hasInnerCellPressures ? &inputs.innerCellSpeciesPressures[index] : nullptr;
+            const double specificEnergy =
+                evaluateSpeciesEnergy(equation, innerPressure, innerTemperature, innerPrecomputed);
             deltaMassIntoInnerKilograms[index] = -movedMass;
             advectedEnergyIntoInner -= movedMass * specificEnergy;
             totalOutwardMass += movedMass;

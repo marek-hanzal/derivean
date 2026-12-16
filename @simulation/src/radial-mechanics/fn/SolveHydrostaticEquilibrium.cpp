@@ -1,3 +1,5 @@
+// Cohesive hydrostatic column relaxation solver (~258 lines): builds spherical shell mass/pressure profiles,
+// hoists validated component laws once, and converges adiabatic cell radii across planetary columns.
 #include "radial-mechanics/fn/SolveHydrostaticEquilibrium.hpp"
 #include "gravity/constant/NewtonianGravitationalConstant.hpp"
 #include "matter/fn/ColumnGeometry.hpp"
@@ -35,6 +37,12 @@ std::expected<HydrostaticRelaxationSummary, std::string> solveHydrostaticEquilib
     const std::uint32_t columnCount = grid.totalCellCount;
     const std::uint32_t radialLayerCount = fields.radialLayerCount;
 
+    const auto validatedLaws = thermodynamics::validateComponentLaws(laws);
+    if (!validatedLaws) {
+        return std::unexpected(
+            std::format("Hydrostatic composition bind failed at cell 0: {}", validatedLaws.error().reason));
+    }
+
     std::vector<thermodynamics::BoundComposition> compositions(totalCells);
     std::vector<double> cellMasses(totalCells, 0.0);
     std::vector<double> previousPressures(totalCells, 0.0);
@@ -42,7 +50,7 @@ std::expected<HydrostaticRelaxationSummary, std::string> solveHydrostaticEquilib
     std::mutex bindErrorMutex;
     std::optional<std::string> bindError;
     const auto bindCell = [&](std::size_t cellIndex) {
-        auto bound = thermodynamics::bindComposition(world::componentsAt(fields, cellIndex), laws);
+        auto bound = thermodynamics::bindComposition(world::componentsAt(fields, cellIndex), *validatedLaws);
         if (!bound) {
             const std::lock_guard lock{bindErrorMutex};
             if (cellIndex < firstFailedCell.load(std::memory_order_relaxed)) {

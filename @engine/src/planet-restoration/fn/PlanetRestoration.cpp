@@ -148,34 +148,21 @@ std::expected<planetRun::Status, std::string> decode(std::span<const std::byte> 
     const auto& fields = (*matter)->fields;
     const std::uint64_t revision = fields->revision;
 
-    std::expected<std::vector<simulation::thermodynamics::ThermodynamicState>,
-                  simulation::thermodynamics::MaterialRecoveryError>
-        materialStates;
-    std::expected<simulation::gravity::GravityMechanics, std::string> mechanics;
-    core::WorkQueue workers{std::min<std::size_t>(std::max<std::size_t>(workerCount, 1U), 2U)};
-    workers.runBatch(2U, [&](std::size_t task) {
-        if (task == 0U) {
-            materialStates = simulation::thermodynamics::recoverMaterialStates(*fields);
-        } else {
-            auto field = simulation::gravity::assembleGravityField(fields);
-            if (!field) {
-                mechanics = std::unexpected(std::move(field.error()));
-                return;
-            }
-            auto integrated = simulation::gravity::gravityMechanicsWithDiagnostics(*field);
-            if (!integrated) {
-                mechanics = std::unexpected(std::move(integrated.error().reason));
-                return;
-            }
-            mechanics = std::move(*integrated);
-        }
-    });
+    core::WorkQueue workers{std::max<std::size_t>(workerCount, 1U)};
+    const auto componentLaws = simulation::thermodynamics::defaultComponentLaws();
+    auto materialStates = simulation::thermodynamics::recoverMaterialStates(*fields, componentLaws, &workers);
     if (!materialStates) {
         return std::unexpected("Restored material recovery failed: " + materialStates.error().materialError.reason);
     }
-    if (!mechanics) {
-        return std::unexpected(std::move(mechanics.error()));
+    auto field = simulation::gravity::assembleGravityField(fields);
+    if (!field) {
+        return std::unexpected(std::move(field.error()));
     }
+    auto mechanicsResult = simulation::gravity::gravityMechanicsWithDiagnostics(*field, {}, &workers);
+    if (!mechanicsResult) {
+        return std::unexpected(std::move(mechanicsResult.error().reason));
+    }
+    auto mechanics = std::move(*mechanicsResult);
 
     planetRun::ProductionContinuation restoredContinuation{};
     std::shared_ptr<const simulation::crustalTectonics::TectonicSurfaceState> restoredTectonicSurface;
@@ -245,7 +232,6 @@ std::expected<planetRun::Status, std::string> decode(std::span<const std::byte> 
         }
     }
 
-    const auto componentLaws = simulation::thermodynamics::defaultComponentLaws();
     const auto thermalConfiguration = simulation::thermalEvolution::makeDefaultThermalStepConfiguration();
     auto columnSkinTemperatures = simulation::thermalEvolution::computeColumnRadiatingSurfaceTemperaturesKelvin(
         *fields, *materialStates, componentLaws, clock.elapsedSeconds, thermalConfiguration);
@@ -271,7 +257,7 @@ std::expected<planetRun::Status, std::string> decode(std::span<const std::byte> 
     auto sample = std::make_shared<const planetRun::PlanetSampleStore::Sample>(
         planetRun::PlanetSampleStore::Sample{std::move(*matter), clock, std::move(restoredContinuation)});
     auto snapshot = std::make_shared<const planetRun::Snapshot>(
-        *runIdentity, std::move(sample), std::move(*materialStates), std::move(*mechanics), reference,
+        *runIdentity, std::move(sample), std::move(*materialStates), std::move(mechanics), reference,
         metadata.initializationVersion, std::nullopt, std::move(restoredTectonicSurface),
         std::move(sharedCrustalSurface), std::move(sharedColumnSkinTemperatures), metadata.seed,
         restoredSidecarDigestSha256);
