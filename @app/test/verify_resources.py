@@ -30,6 +30,12 @@ if __name__ == "__main__":
     render_resources = {
         "shader/" + name: shaders / f"{name}.{extension}"
         for name in (
+            "hdr-bloom/HdrBloomComposite.frag",
+            "hdr-bloom/HdrBloomDownsample.frag",
+            "hdr-bloom/HdrBloomFullscreen.vert",
+            "hdr-bloom/HdrBloomUpsample.frag",
+            "planet-surface/BakeClipmapOutgoingRadiance.comp",
+            "planet-surface/BakeSurfaceClipmapLighting.comp",
             "planet-surface/PlanetSurface.vert",
             "planet-surface/PlanetSurface.frag",
             "planet-surface/PlanetSurfaceSky.vert",
@@ -41,7 +47,6 @@ if __name__ == "__main__":
             "world/OrbitalGlobeDepthSample.comp",
         )
     }
-    render_resources["image/space/milkyway.webp"] = render_assets / "space" / "milkyway.webp"
     render_resources["image/space/moon.webp"] = render_assets / "space" / "moon.webp"
     render_resources["volume/corona/psi-2020-electron-density.r16f"] = (
         render_assets / "corona" / "psi-2020-electron-density.r16f"

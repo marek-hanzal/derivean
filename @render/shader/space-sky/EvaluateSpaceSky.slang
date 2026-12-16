@@ -1,12 +1,15 @@
 #pragma once
 
+#include "space-sky/ComputedMilkyWay.slang"
+#include "space-sky/DeepSkyObjects.slang"
 #include "space-sky/SolarAngularRadius.slang"
 #include "space-sky/SolarCorona.slang"
 #include "space-sky/SolarGlare.slang"
+#include "space-sky/SolarSystemPlanets.slang"
+#include "space-sky/ZodiacalLightAndComet.slang"
 #include "world/SiderealStarfield.slang"
 
-[[vk::binding(0, 2)]] Sampler2D milkyWayTexture : register(t0, space2) : register(s0, space2);
-[[vk::binding(1, 2)]] Sampler2D moonTexture : register(t1, space2) : register(s1, space2);
+[[vk::binding(0, 2)]] Sampler2D moonTexture : register(t0, space2) : register(s0, space2);
 
 static const float skyPi = 3.14159265359;
 
@@ -17,14 +20,6 @@ float3 decodeSrgbToLinear(float3 encodedColor) {
 float3 projectSkyDirectionToGalactic(float3 direction, SpaceSkyLayout layout) {
     return float3(dot(direction, layout.galacticAxisCenter.xyz),
         dot(direction, layout.galacticAxisEast.xyz), dot(direction, layout.galacticAxisNorth.xyz));
-}
-
-float3 sampleMilkyWay(float3 galacticDirection) {
-    const float longitudeRadians = atan2(galacticDirection.y, galacticDirection.x);
-    const float latitudeRadians = asin(clamp(galacticDirection.z, -1.0, 1.0));
-    // The original NASA panorama is galactic, with longitude increasing to the left.
-    const float2 textureCoordinate = float2(0.5 - longitudeRadians / (2.0 * skyPi), 0.5 - latitudeRadians / skyPi);
-    return 0.30 * decodeSrgbToLinear(milkyWayTexture.SampleLevel(textureCoordinate, 0.0).rgb);
 }
 
 float computeDiscCoverage(float chordDistance, float discRadius, float pixelAngle) {
@@ -92,9 +87,20 @@ float3 compositeSpaceSky(float3 unnormalizedRay, float3 rightRayStep, float3 dow
     float pixelAngle, MoonDiscSample moon, SpaceSkyLayout layout, float sunHeightAboveHorizonRadians = skyPi,
     float3 horizonUpDirection = float3(0.0)) {
     const float3 direction = normalize(unnormalizedRay);
-    float3 background = float3(0.0016, 0.0020, 0.0028) + sampleMilkyWay(projectSkyDirectionToGalactic(direction, layout));
-    background += 0.55 * evaluateSiderealStarfield(projectSkyDirectionToGalactic(unnormalizedRay, layout),
-        projectSkyDirectionToGalactic(rightRayStep, layout), projectSkyDirectionToGalactic(downRayStep, layout));
+    const float3 galacticDirection = projectSkyDirectionToGalactic(direction, layout);
+    const MilkyWaySample milkyWay = evaluateComputedMilkyWay(galacticDirection);
+    float3 background = float3(0.0014, 0.0018, 0.0026) + milkyWay.radiance;
+    background += evaluateDeepSkyObjects(galacticDirection, pixelAngle);
+    background += 0.68 * evaluateSiderealStarfield(
+        projectSkyDirectionToGalactic(unnormalizedRay, layout),
+        projectSkyDirectionToGalactic(rightRayStep, layout),
+        projectSkyDirectionToGalactic(downRayStep, layout),
+        milkyWay.galacticStarDensityWeight,
+        milkyWay.dustTransmittance);
+    background += evaluateZodiacalLight(direction, layout.sunDirectionAndIrradianceScale.xyz, layout.solarSystem);
+    background += evaluatePeriodicGreatComet(direction, pixelAngle, layout.solarSystem);
+    background += evaluateSolarSystemPlanets(direction, pixelAngle, layout.solarSystem);
+
     const DisplayedSolarVisibility visibility =
         evaluateDisplayedSolarVisibility(layout, sunHeightAboveHorizonRadians, horizonUpDirection);
     float3 photosphereRadiance = float3(0.0);

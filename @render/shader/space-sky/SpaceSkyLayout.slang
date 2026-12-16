@@ -12,6 +12,18 @@ struct SolarOpticsLayout {
     float4 electronDensityTerms[3];
 };
 
+// Matches SolarSystemSkyLayout.hpp byte-for-byte (304 bytes).
+// Planet order: 0=Mercury, 1=Venus, 2=Mars, 3=Jupiter, 4=Saturn, 5=Uranus, 6=Neptune.
+struct SolarSystemSkyLayout {
+    float4 planetDirectionAndAngularRadius[7];
+    float4 planetColorAndGlintScale[7];
+    float4 saturnRingNorthAndOpeningSine;
+    float4 eclipticNorthAndZodiacalScale;
+    float4 cometDirectionAndComaRadius;
+    float4 cometIonTailAxisAndLength;
+    float4 cometDustTailAxisAndIntensity;
+};
+
 struct SpaceSkyLayout {
     float4 sunDirectionAndIrradianceScale;
     float4 moonDirectionAndAngularRadius;
@@ -24,4 +36,5 @@ struct SpaceSkyLayout {
     EclipseGeometry eclipseGeometry;
     float4 solarDiscAndEclipseModes;
     SolarOpticsLayout solarOptics;
+    SolarSystemSkyLayout solarSystem;
 };

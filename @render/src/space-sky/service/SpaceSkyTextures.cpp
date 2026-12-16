@@ -19,11 +19,7 @@ bool SpaceSkyTextures::initialize(const device::GraphicsDevice& graphicsDevice) 
         return SDL_SetError("Space sky textures require a graphics device");
     }
 
-    // Decode the original 8K panorama at 4K for the orbital preview's field of view.
-    milkyWay_ = loadEmbeddedSkyTexture(graphicsDevice, "image/space/milkyway.webp", 4096);
-    if (milkyWay_ != nullptr) {
-        moon_ = loadEmbeddedSkyTexture(graphicsDevice, "image/space/moon.webp", 2048);
-    }
+    moon_ = loadEmbeddedSkyTexture(graphicsDevice, "image/space/moon.webp", 2048);
     if (moon_ != nullptr) {
         corona_ = loadEmbeddedCoronalDensityTexture(gpuDevice_);
     }
@@ -49,8 +45,8 @@ bool SpaceSkyTextures::initialize(const device::GraphicsDevice& graphicsDevice) 
 }
 
 void SpaceSkyTextures::bind(SDL_GPURenderPass* renderPass) const noexcept {
-    const SDL_GPUTextureSamplerBinding bindings[]{{milkyWay_, sampler_}, {moon_, sampler_}, {corona_, coronaSampler_}};
-    SDL_BindGPUFragmentSamplers(renderPass, 0U, bindings, 3U);
+    const SDL_GPUTextureSamplerBinding bindings[]{{moon_, sampler_}, {corona_, coronaSampler_}};
+    SDL_BindGPUFragmentSamplers(renderPass, 0U, bindings, 2U);
 }
 
 void SpaceSkyTextures::release() noexcept {
@@ -69,10 +65,6 @@ void SpaceSkyTextures::release() noexcept {
     if (moon_ != nullptr) {
         SDL_ReleaseGPUTexture(gpuDevice_, moon_);
         moon_ = nullptr;
-    }
-    if (milkyWay_ != nullptr) {
-        SDL_ReleaseGPUTexture(gpuDevice_, milkyWay_);
-        milkyWay_ = nullptr;
     }
     gpuDevice_ = nullptr;
 }

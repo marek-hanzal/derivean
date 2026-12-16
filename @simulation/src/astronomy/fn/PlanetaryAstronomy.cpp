@@ -5,6 +5,7 @@
 #include "time/schema/SimulationClock.hpp"
 
 #include "astronomy/fn/DoubleDoubleAstronomyMath.hpp"
+#include "astronomy/fn/SolarSystemEphemeris.hpp"
 #include "astronomy/fn/TidalSpin.hpp"
 #include "astronomy/solar/constant/OrbitalRevolutionRadians.hpp"
 #include "astronomy/solar/fn/ComputeRightAscensionReduction.hpp"
@@ -151,6 +152,7 @@ PlanetSkyAstronomyState evaluatePlanetSkyAstronomy(const PlanetaryOrbitConfigura
                                    planet.wrappedSpinPhaseRadians),
         .earthCenteredSunPositionMeters = math::scaleVector(planet.sunDirectionUnit, planet.sunDistanceMeters),
         .solarCorona = evaluateSolarCorona(elapsedSimulationClock, planet.wrappedSpinPhaseRadians),
+        .solarSystem = evaluateSolarSystemEphemeris(configuration, elapsedSimulationClock, planet),
     };
 }
 

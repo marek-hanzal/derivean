@@ -13,6 +13,7 @@
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "solar-corona/constant/SaitoQuietSunDensity.hpp"
 #include "solar-eclipse/schema/SolarDiscOccultation.hpp"
+#include "space-sky/fn/BuildSolarSystemSkyLayout.hpp"
 #include "space-sky/fn/ComputeSolarLunarDisplayScale.hpp"
 
 #include <cmath>
@@ -131,6 +132,7 @@ SpaceSkyLayout buildPlanetSpaceSkyLayout(const ::derivean::simulation::astronomy
                                      lunarEclipse == LunarEclipseKind::None ? 0.0f : 1.0f,
                                      planetShadowPossible ? 1.0f : 0.0f},
         .solarOptics = solarOptics,
+        .solarSystem = buildSolarSystemSkyLayout(sky.solarSystem, irradianceScale),
     };
 }
 

@@ -28,4 +28,6 @@ struct alignas(16) ThermalGlobeUniforms {
     glm::uvec4 outputModeAndPadding{0U};
 };
 
+static_assert(sizeof(ThermalGlobeUniforms) == 960U);
+
 } // namespace derivean::render::world

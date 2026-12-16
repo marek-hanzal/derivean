@@ -43,6 +43,7 @@ int runSimulationClockRolloverContinuityTests();
 int runSimulationClockTickAndToleranceTests();
 int runSolarCoronaTests();
 int runSolarOrbitTests();
+int runSolarSystemEphemerisTests();
 int runSphereBvhTests();
 int runSurfaceFlowCoreTests();
 int runSurfaceFlowIntegrationTests();
@@ -66,6 +67,7 @@ struct SimulationTestSuite {
 };
 
 constexpr SimulationTestSuite simulationTestSuites[]{
+    {.name = "astronomy", .core = runSolarSystemEphemerisTests},
     {.name = "astronomyCalendarBoundary", .integration = runAstronomyCalendarAndBoundaryTests},
     {.name = "astronomyOrbitalTidalSpin", .core = runAstronomyOrbitalAndTidalSpinTests},
     {.name = "calculationGraph", .core = runCalculationGraphTests},

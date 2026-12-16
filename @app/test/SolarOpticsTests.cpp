@@ -1,3 +1,4 @@
+#include "ComputedAstronomySkyProbes.hpp"
 #include "GpuContractTests.hpp"
 #include "SolarOpticsCapture.hpp"
 #include "SolarOpticsSampling.hpp"
@@ -203,14 +204,17 @@ bool verifySolarOptics(render::device::GraphicsDevice&) {
                     headless, pipeline, skyTextures, storageBuffers, partialCamera, partialNinetyLayout,
                     displaySolarRadiusRadians, -1.12, -0.78, 0.45, 0.91, "partial90%");
 
+                const char* captureDirectory = std::getenv("DERIVEAN_CAPTURE_OPTICS_DIR");
+                const bool computedAstronomyPassed = verifyComputedMilkyWayAndSolarSystemSky(
+                    headless, pipeline, skyTextures, storageBuffers, fullSunLayout, captureDirectory);
+
                 passed = (fullCore.luminance > 235.0) && (fullInnerAureole.luminance > 75.0) &&
                          (fullInnerAureole.red > fullInnerAureole.blue + 15.0) && (fullWideGlare > 15.0) &&
                          (std::abs(fullFarOuterGlare) < 1.0) && (totalityCore.luminance < 15.0) &&
                          (std::abs(totalityWideGlare) < 1.0) && (coronaLift > 25.0) && partialFiftyPassed &&
-                         partialNinetyPassed;
+                         partialNinetyPassed && computedAstronomyPassed;
 
-                if (const char* captureDirectory = std::getenv("DERIVEAN_CAPTURE_OPTICS_DIR");
-                    passed && captureDirectory && *captureDirectory != '\0') {
+                if (passed && captureDirectory && *captureDirectory != '\0') {
                     captureSolarOpticsProofImages(headless, pipeline, skyTextures, storageBuffers, fullSunLayout,
                                                   partialFiftyLayout, partialNinetyLayout, totalityLayout,
                                                   captureDirectory);
