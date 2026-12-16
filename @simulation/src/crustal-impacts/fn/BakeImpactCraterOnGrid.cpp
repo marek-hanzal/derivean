@@ -1,28 +1,20 @@
 #include "crustal-impacts/fn/BakeImpactCraterOnGrid.hpp"
 
 #include "crustal-impacts/constant/ImpactScalingConstants.hpp"
+#include "crustal-impacts/fn/AccumulateImpactCraterSample.hpp"
 #include "crustal-impacts/fn/EvaluateImpactCraterProfile.hpp"
+#include "crustal-impacts/fn/EvaluateObliqueCraterGeometry.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <numbers>
 #include <vector>
 
 namespace derivean::simulation::crustalImpacts {
 namespace {
-
-[[nodiscard]] double computeGeodesicDistanceMeters(const core::Vector3Double& firstUnit,
-                                                   const core::Vector3Double& secondUnit,
-                                                   double planetRadiusMeters) noexcept {
-    const double deltaX = firstUnit.coordinateX - secondUnit.coordinateX;
-    const double deltaY = firstUnit.coordinateY - secondUnit.coordinateY;
-    const double deltaZ = firstUnit.coordinateZ - secondUnit.coordinateZ;
-    const double chordLength = std::sqrt(deltaX * deltaX + deltaY * deltaY + deltaZ * deltaZ);
-    return chordLength < 0.05 ? (planetRadiusMeters * chordLength)
-                              : (2.0 * planetRadiusMeters * std::asin(std::min(0.5 * chordLength, 1.0)));
-}
 
 void collectCraterFootprintCells(const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid,
                                  const core::Vector3Double& centerDirection, std::uint32_t hostCellIndex,
@@ -82,13 +74,9 @@ void bakeImpactCraterIntoSurfaceGrid(const world::voronoiSphere::VoronoiSphereGr
         catalogInOut.cellBakedImpactReliefMeters.assign(cellCount, 0.0F);
     }
 
-    const core::Vector3Double centerDirection = core::normalizeVector(core::Vector3Double{
-        static_cast<double>(crater.centerDirectionX),
-        static_cast<double>(crater.centerDirectionY),
-        static_cast<double>(crater.centerDirectionZ),
-    });
-    const double outerMultiple = computeEjectaOuterRadiusMultiple(static_cast<double>(crater.complexityBlend));
-    const double outerRadiusMeters = static_cast<double>(crater.rimRadiusMeters) * outerMultiple;
+    const PreparedObliqueCraterGeometry preparedGeometry = prepareObliqueCraterGeometry(crater);
+    const core::Vector3Double& centerDirection = preparedGeometry.centerDirection;
+    const double outerRadiusMeters = preparedGeometry.outerBoundingRadiusMeters;
     const double characteristicCellSpacingMeters =
         planetRadiusMeters * std::sqrt((4.0 * std::numbers::pi) / static_cast<double>(cellCount));
     const double searchRadiusMeters = outerRadiusMeters + 1.5 * characteristicCellSpacingMeters;
@@ -123,9 +111,8 @@ void bakeImpactCraterIntoSurfaceGrid(const world::voronoiSphere::VoronoiSphereGr
         double damageSum = 0.0;
 
         const auto accumulateQuadraturePoint = [&](const core::Vector3Double& sampleDirection, double weight) noexcept {
-            const double radialDistanceMeters =
-                computeGeodesicDistanceMeters(centerDirection, sampleDirection, planetRadiusMeters);
-            const CraterProfileEvaluation profile = evaluateImpactCraterProfile(crater, radialDistanceMeters);
+            const CraterProfileEvaluation profile =
+                evaluatePreparedObliqueCraterAtDirection(crater, preparedGeometry, sampleDirection, planetRadiusMeters);
             weightSum += weight;
             elevationSum += weight * profile.elevationDeltaMeters;
             damageSum += weight * profile.brecciaDamageBoost;
@@ -194,12 +181,30 @@ void bakeImpactCraterIntoSurfaceGrid(const world::voronoiSphere::VoronoiSphereGr
         transfer.cells.reserve(cellResults.size());
     }
 
+    double floatVolumeResidualCubicMeters = 0.0;
+    std::uint32_t compensationCellIndex = cellCount;
+    double compensationCellAreaSquareMeters = 0.0;
+    double bestCompensationMagnitudeMeters = std::numeric_limits<double>::max();
+
     for (const auto& entry : cellResults) {
         const double balancedDeltaMeters =
             hasBothSigns ? (entry.rawElevationDeltaMeters > 0.0 ? (entry.rawElevationDeltaMeters * positiveScale)
                                                                 : entry.rawElevationDeltaMeters)
                          : (entry.rawElevationDeltaMeters - residualMeanMeters);
-        catalogInOut.cellBakedImpactReliefMeters[entry.cellIndex] += static_cast<float>(balancedDeltaMeters);
+        const float beforeRelief = catalogInOut.cellBakedImpactReliefMeters[entry.cellIndex];
+        const float afterRelief = beforeRelief + static_cast<float>(balancedDeltaMeters);
+        catalogInOut.cellBakedImpactReliefMeters[entry.cellIndex] = afterRelief;
+
+        const double actualFloatDeltaMeters = static_cast<double>(afterRelief) - static_cast<double>(beforeRelief);
+        floatVolumeResidualCubicMeters += actualFloatDeltaMeters * entry.cellAreaSquareMeters;
+
+        const double afterMagnitudeMeters = std::abs(static_cast<double>(afterRelief));
+        if (entry.cellAreaSquareMeters > 0.0 && afterMagnitudeMeters > 1.0 &&
+            afterMagnitudeMeters < bestCompensationMagnitudeMeters) {
+            bestCompensationMagnitudeMeters = afterMagnitudeMeters;
+            compensationCellIndex = entry.cellIndex;
+            compensationCellAreaSquareMeters = entry.cellAreaSquareMeters;
+        }
 
         if (surfaceFeedbackOut != nullptr) {
             transfer.cells.push_back(BakedCraterCellTransfer{
@@ -213,6 +218,18 @@ void bakeImpactCraterIntoSurfaceGrid(const world::voronoiSphere::VoronoiSphereGr
                                              entry.brecciaDamageBoost);
                 surfaceFeedbackOut->hasAnyDamageChange = true;
             }
+        }
+    }
+
+    // Absorb aggregate binary32 storage rounding residual on the lowest-ULP outer footprint cell (> 1 m relief)
+    // so even float32 cellBakedImpactReliefMeters conserves baked volume to < 1e-10 relative error.
+    if (compensationCellIndex < cellCount && compensationCellAreaSquareMeters > 0.0 &&
+        floatVolumeResidualCubicMeters != 0.0) {
+        const double correctionMeters = -floatVolumeResidualCubicMeters / compensationCellAreaSquareMeters;
+        if (std::abs(correctionMeters) < 0.05 * bestCompensationMagnitudeMeters) {
+            catalogInOut.cellBakedImpactReliefMeters[compensationCellIndex] = static_cast<float>(
+                static_cast<double>(catalogInOut.cellBakedImpactReliefMeters[compensationCellIndex]) +
+                correctionMeters);
         }
     }
 

@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <numbers>
 
 namespace derivean::engine::planetArchive {
 namespace {
@@ -13,8 +14,9 @@ namespace {
 constexpr std::uint32_t impactCatalogRecordSignature = 0x504D4943U; // "CIMP" little-endian
 constexpr std::size_t impactCatalogHeaderBytes =
     sizeof(std::uint32_t) * 2U + sizeof(std::uint64_t) * 3U + sizeof(double) * 5U;
-constexpr std::size_t impactCraterRecordBytes = sizeof(float) * 10U + sizeof(std::uint32_t);
+constexpr std::size_t impactCraterRecordBytes = sizeof(float) * 12U + sizeof(std::uint32_t);
 constexpr std::size_t impactCatalogPerCellBytes = sizeof(float) * 9U + sizeof(std::uint32_t);
+constexpr float maximumArchivedImpactAngleRadians = static_cast<float>(0.5 * std::numbers::pi + 1.0e-3);
 
 [[nodiscard]] bool appendFiniteFloatSpan(std::vector<std::byte>& bytes, std::span<const float> values) {
     for (float value : values) {
@@ -104,7 +106,9 @@ std::expected<void, std::string> appendImpactCraterCatalog(
             !(crater.rimRadiusMeters > 0.0F) || !std::isfinite(crater.excavationDepthMeters) ||
             !std::isfinite(crater.rimHeightMeters) || !std::isfinite(crater.centralUpliftHeightMeters) ||
             !std::isfinite(crater.burialFillMeters) || !std::isfinite(crater.degradationFraction) ||
-            !std::isfinite(crater.complexityBlend) || crater.hostCellIndex >= expectedCellCount) {
+            !std::isfinite(crater.complexityBlend) || !std::isfinite(crater.impactAngleRadians) ||
+            !(crater.impactAngleRadians > 0.0F) || crater.impactAngleRadians > maximumArchivedImpactAngleRadians ||
+            !std::isfinite(crater.impactAzimuthRadians) || crater.hostCellIndex >= expectedCellCount) {
             return std::unexpected("Impact crater record contains invalid or non-finite values");
         }
         number::appendBinary32(bytes, crater.centerDirectionX);
@@ -117,6 +121,8 @@ std::expected<void, std::string> appendImpactCraterCatalog(
         number::appendBinary32(bytes, crater.burialFillMeters);
         number::appendBinary32(bytes, crater.degradationFraction);
         number::appendBinary32(bytes, crater.complexityBlend);
+        number::appendBinary32(bytes, crater.impactAngleRadians);
+        number::appendBinary32(bytes, crater.impactAzimuthRadians);
         number::append(bytes, crater.hostCellIndex);
     }
 
@@ -187,13 +193,17 @@ std::expected<simulation::crustalImpacts::ImpactCraterCatalog, std::string> take
         crater.burialFillMeters = number::takeBinary32(cursor);
         crater.degradationFraction = number::takeBinary32(cursor);
         crater.complexityBlend = number::takeBinary32(cursor);
+        crater.impactAngleRadians = number::takeBinary32(cursor);
+        crater.impactAzimuthRadians = number::takeBinary32(cursor);
         crater.hostCellIndex = number::take<std::uint32_t>(cursor);
         if (!std::isfinite(crater.centerDirectionX) || !std::isfinite(crater.centerDirectionY) ||
             !std::isfinite(crater.centerDirectionZ) || !std::isfinite(crater.rimRadiusMeters) ||
             !(crater.rimRadiusMeters > 0.0F) || !std::isfinite(crater.excavationDepthMeters) ||
             !std::isfinite(crater.rimHeightMeters) || !std::isfinite(crater.centralUpliftHeightMeters) ||
             !std::isfinite(crater.burialFillMeters) || !std::isfinite(crater.degradationFraction) ||
-            !std::isfinite(crater.complexityBlend) || crater.hostCellIndex >= expectedCellCount) {
+            !std::isfinite(crater.complexityBlend) || !std::isfinite(crater.impactAngleRadians) ||
+            !(crater.impactAngleRadians > 0.0F) || crater.impactAngleRadians > maximumArchivedImpactAngleRadians ||
+            !std::isfinite(crater.impactAzimuthRadians) || crater.hostCellIndex >= expectedCellCount) {
             return std::unexpected("Archived impact crater record contains invalid or non-finite values");
         }
     }

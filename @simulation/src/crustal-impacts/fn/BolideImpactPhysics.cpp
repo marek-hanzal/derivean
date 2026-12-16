@@ -2,6 +2,7 @@
 
 #include "crustal-impacts/constant/ImpactScalingConstants.hpp"
 #include "crustal-impacts/fn/EvaluateFreshCraterShape.hpp"
+#include "crustal-impacts/fn/EvaluateObliqueCraterGeometry.hpp"
 #include "crustal-impacts/fn/ImpactCraterScaling.hpp"
 
 #include <algorithm>
@@ -121,10 +122,11 @@ BolideImpactSurfaceResponse computeBolideImpactResponse(const PhysicalBolideImpa
         std::min(rawMeltVolumeCubicMeters, 0.60 * transientBowlVolumeCubicMeters);
 
     const double outerMultiple = computeEjectaOuterRadiusMultiple(complexityBlend);
+    const double semiMajorFactor = computeObliqueCraterSemiMajorFactor(bolide.impactAngleRadians);
     response.transientCraterDiameterMeters = transientCraterDiameterMeters;
     response.finalRimDiameterMeters = finalRimDiameterMeters;
     response.impactMeltVolumeCubicMeters = impactMeltVolumeCubicMeters;
-    response.dispersalRadiusMeters = 0.5 * finalRimDiameterMeters * outerMultiple;
+    response.dispersalRadiusMeters = 0.5 * finalRimDiameterMeters * outerMultiple * semiMajorFactor;
     response.triggersLithosphericPlateCracking =
         finalRimDiameterMeters >= giantImpactPlateCrackingMinimumDiameterMeters ||
         (finalRimDiameterMeters >= 0.65 * std::max(target.lithosphereThicknessMeters, 10'000.0) &&

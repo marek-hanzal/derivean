@@ -8,9 +8,11 @@
 
 #include "chronology/constant/JulianTime.hpp"
 #include "crustal-impacts/constant/ImpactScalingConstants.hpp"
+#include "crustal-impacts/fn/BakeImpactCraterOnGrid.hpp"
 #include "crustal-impacts/fn/BuildImpactCraterSpatialIndex.hpp"
 #include "crustal-impacts/fn/EvaluateImpactCraterCatalog.hpp"
 #include "crustal-impacts/fn/EvaluateImpactCraterProfile.hpp"
+#include "crustal-impacts/fn/EvaluateObliqueCraterGeometry.hpp"
 #include "crustal-impacts/fn/EvolveCrustalImpacts.hpp"
 #include "crustal-impacts/fn/GenerateBolideImpactStream.hpp"
 #include "crustal-impacts/fn/ImpactCraterScaling.hpp"
@@ -56,8 +58,21 @@ inline void checkPhysicalBolideStreamAndDtInvariance(int& failures) {
     // 1. Exact dt-invariance table: 1x1 Myr == 2x500 kyr == 4x250 kyr == 10x100 kyr == 20x50 kyr.
     const auto referenceStream =
         generateBolideImpactStream(seed, 0.0, oneMegayearSeconds, radiusMeters, escapeVelocity, speciesCatalog);
-    requireSimulationCondition(failures, referenceStream.size() > 150U,
-                               "Hadean 1 Myr physical bolide stream generates >150 physical bolides");
+    double minimumAzimuthRadians = 2.0 * std::numbers::pi;
+    double maximumAzimuthRadians = 0.0;
+    bool allAzimuthsInRange = true;
+    for (const auto& event : referenceStream) {
+        if (!(event.impactAzimuthRadians >= 0.0 && event.impactAzimuthRadians < 2.0 * std::numbers::pi)) {
+            allAzimuthsInRange = false;
+        }
+        minimumAzimuthRadians = std::min(minimumAzimuthRadians, event.impactAzimuthRadians);
+        maximumAzimuthRadians = std::max(maximumAzimuthRadians, event.impactAzimuthRadians);
+    }
+    requireSimulationCondition(
+        failures,
+        referenceStream.size() > 150U && allAzimuthsInRange && minimumAzimuthRadians < 0.5 &&
+            maximumAzimuthRadians > 5.5,
+        "Hadean 1 Myr physical bolide stream generates >150 bolides with full [0, 2pi) azimuths");
 
     std::vector<float> coolSkins(cellCount, 290.0F);
     std::vector<double> solidus(cellCount, 1320.0);
@@ -567,6 +582,368 @@ inline void checkPlateDriftRemeltResurfacingCapacityAndBuriedProfile(int& failur
                     rootMeanSquareUnshiftedMeters, remeltedZombieMatches, remeltedNonZeroSamples,
                     differenceAcrossThresholdMeters, differenceOneYearSplitMeters, differenceOneMegayearSplitMeters,
                     totalEvictedBaked, totalResolvedBaked, relativeBakedVolumeError);
+    }
+}
+
+inline void checkObliqueEllipticalCratersAndButterflyEjecta(int& failures) {
+    using namespace derivean::simulation::crustalImpacts;
+    constexpr double degreesToRadians = std::numbers::pi / 180.0;
+
+    // 1. Shoemaker (1962) inverse CDF grazing fraction check (~6.7% below 15 degrees).
+    constexpr int shoemakerSampleCount = 10'000;
+    int grazingSampleCount = 0;
+    for (int sampleIndex = 0; sampleIndex < shoemakerSampleCount; ++sampleIndex) {
+        const double uniformSample =
+            (static_cast<double>(sampleIndex) + 0.5) / static_cast<double>(shoemakerSampleCount);
+        if (sampleShoemakerImpactAngleRadians(uniformSample) < grazingEllipticityThresholdRadians) {
+            ++grazingSampleCount;
+        }
+    }
+    const double grazingFraction = static_cast<double>(grazingSampleCount) / static_cast<double>(shoemakerSampleCount);
+    requireSimulationCondition(failures, std::abs(grazingFraction - 0.0669873) < 1.0e-3,
+                               "Shoemaker (1962) inverse CDF yields ~6.7% grazing impacts below 15 degrees");
+
+    const auto dimensions = computeVolumeConservingCraterDimensions(10'000.0, 9.81);
+    const auto makeCraterAtAngle = [&](double angleDegrees) noexcept {
+        return ImpactCraterRecord{
+            .centerDirectionX = 1.0F,
+            .centerDirectionY = 0.0F,
+            .centerDirectionZ = 0.0F,
+            .rimRadiusMeters = static_cast<float>(dimensions.rimRadiusMeters),
+            .excavationDepthMeters = static_cast<float>(dimensions.excavationDepthMeters),
+            .rimHeightMeters = static_cast<float>(dimensions.rimHeightMeters),
+            .centralUpliftHeightMeters = static_cast<float>(dimensions.centralUpliftHeightMeters),
+            .burialFillMeters = 0.0F,
+            .degradationFraction = 0.0F,
+            .complexityBlend = static_cast<float>(dimensions.complexityBlend),
+            .impactAngleRadians = static_cast<float>(angleDegrees * degreesToRadians),
+            .impactAzimuthRadians = 0.65F,
+            .hostCellIndex = 0U,
+        };
+    };
+
+    // 2. 45 deg and 90 deg craters: exact circular symmetry (aspectRatio == 1.0, exact 0.0 cardinal & modulation diff).
+    double maximumCircularCardinalDifference = 0.0;
+    double maximumCircularModulationDifference = 0.0;
+    double maximumCircularCosineSineDifference = 0.0;
+    bool circularAspectUnity = true;
+    for (const double angleDegrees : {45.0, 90.0}) {
+        const ImpactCraterRecord crater = makeCraterAtAngle(angleDegrees);
+        const PreparedObliqueCraterGeometry geometry = prepareObliqueCraterGeometry(crater);
+        circularAspectUnity = circularAspectUnity && (geometry.semiMajorAxisMeters == geometry.semiMinorAxisMeters) &&
+                              (computeObliqueCraterAspectRatio(angleDegrees * degreesToRadians) == 1.0) &&
+                              !geometry.isOblique && !geometry.isElliptical;
+        for (const double radiusFactor : {0.5, 1.0, 1.4, 2.1}) {
+            const double radiusMeters = radiusFactor * dimensions.rimRadiusMeters;
+            const double referenceHeight =
+                evaluateObliqueImpactCraterProfile(crater, radiusMeters, 0.0).elevationDeltaMeters;
+            for (const auto& [alongSign, crossSign] :
+                 std::array<std::pair<double, double>, 3U>{{{-1.0, 0.0}, {0.0, 1.0}, {0.0, -1.0}}}) {
+                const double cardinalHeight =
+                    evaluateObliqueImpactCraterProfile(crater, alongSign * radiusMeters, crossSign * radiusMeters)
+                        .elevationDeltaMeters;
+                maximumCircularCardinalDifference =
+                    std::max(maximumCircularCardinalDifference, std::abs(cardinalHeight - referenceHeight));
+            }
+            for (int azimuthIndex = 0; azimuthIndex < 36; ++azimuthIndex) {
+                const double angleRadians = (2.0 * std::numbers::pi * static_cast<double>(azimuthIndex)) / 36.0;
+                const double modulation =
+                    evaluateObliqueEjectaAzimuthalModulation(angleRadians, angleDegrees * degreesToRadians);
+                maximumCircularModulationDifference =
+                    std::max(maximumCircularModulationDifference, std::abs(modulation - 1.0));
+                const double sampleHeight =
+                    evaluateObliqueImpactCraterProfile(crater, radiusMeters * std::cos(angleRadians),
+                                                       radiusMeters * std::sin(angleRadians))
+                        .elevationDeltaMeters;
+                maximumCircularCosineSineDifference =
+                    std::max(maximumCircularCosineSineDifference, std::abs(sampleHeight - referenceHeight));
+            }
+        }
+    }
+    requireSimulationCondition(failures,
+                               circularAspectUnity && maximumCircularCardinalDifference == 0.0 &&
+                                   maximumCircularModulationDifference == 0.0 &&
+                                   maximumCircularCosineSineDifference < 1.0e-11,
+                               "45 deg and 90 deg craters exhibit exact circular symmetry (zero azimuthal modulation)");
+
+    // Independent 2D elliptical polar quadrature helper checking 2D volume conservation without reusing scaling solver.
+    const auto computeIndependentTwoDimensionalRelativeVolumeError = [](const ImpactCraterRecord& crater) noexcept {
+        const PreparedObliqueCraterGeometry geometry = prepareObliqueCraterGeometry(crater);
+        constexpr int radialBinCount = 1000;
+        constexpr int azimuthBinCount = 64;
+        const double stepNormalizedRadius = geometry.outerMultiple / static_cast<double>(radialBinCount);
+        const double stepAzimuthRadians = (2.0 * std::numbers::pi) / static_cast<double>(azimuthBinCount);
+        const double areaJacobianFactor = geometry.semiMajorAxisMeters * geometry.semiMinorAxisMeters;
+        double positiveVolume = 0.0;
+        double negativeVolume = 0.0;
+        for (int radialBin = 0; radialBin < radialBinCount; ++radialBin) {
+            const double normalizedRadius = (static_cast<double>(radialBin) + 0.5) * stepNormalizedRadius;
+            const double ringWeight = areaJacobianFactor * normalizedRadius * stepNormalizedRadius * stepAzimuthRadians;
+            for (int azimuthBin = 0; azimuthBin < azimuthBinCount; ++azimuthBin) {
+                const double angleRadians = (static_cast<double>(azimuthBin) + 0.5) * stepAzimuthRadians;
+                const double downrangeMeters = normalizedRadius * geometry.semiMajorAxisMeters * std::cos(angleRadians);
+                const double crossrangeMeters =
+                    normalizedRadius * geometry.semiMinorAxisMeters * std::sin(angleRadians);
+                const double heightMeters =
+                    evaluateObliqueImpactCraterProfileWithGeometry(crater, geometry, downrangeMeters, crossrangeMeters)
+                        .elevationDeltaMeters;
+                const double cellVolume = ringWeight * heightMeters;
+                if (cellVolume >= 0.0) {
+                    positiveVolume += cellVolume;
+                } else {
+                    negativeVolume -= cellVolume;
+                }
+            }
+        }
+        const double scale = std::max(positiveVolume, negativeVolume);
+        return scale > 0.0 ? std::abs(positiveVolume - negativeVolume) / scale : 0.0;
+    };
+
+    const auto computeAzimuthalModulationIntegralResidual = [](double angleRadians) noexcept {
+        constexpr int sampleCount = 256;
+        double modulationSum = 0.0;
+        for (int index = 0; index < sampleCount; ++index) {
+            const double azimuthRadians =
+                (2.0 * std::numbers::pi * static_cast<double>(index)) / static_cast<double>(sampleCount);
+            modulationSum += evaluateObliqueEjectaAzimuthalModulation(azimuthRadians, angleRadians);
+        }
+        return std::abs((modulationSum / static_cast<double>(sampleCount)) - 1.0);
+    };
+
+    // 3. 8 deg grazing crater: elliptical (>1.5), area/volume conserved (<1e-6), C^1 across 15 deg, butterfly lobes.
+    const ImpactCraterRecord grazingCrater = makeCraterAtAngle(8.0);
+    const PreparedObliqueCraterGeometry grazingGeometry = prepareObliqueCraterGeometry(grazingCrater);
+    const double grazingAxisRatio = grazingGeometry.semiMajorAxisMeters / grazingGeometry.semiMinorAxisMeters;
+    const double grazingAreaRelativeError =
+        std::abs(grazingGeometry.semiMajorAxisMeters * grazingGeometry.semiMinorAxisMeters -
+                 grazingGeometry.rimRadiusMeters * grazingGeometry.rimRadiusMeters) /
+        (grazingGeometry.rimRadiusMeters * grazingGeometry.rimRadiusMeters);
+    const double grazingTwoDimensionalVolumeError = computeIndependentTwoDimensionalRelativeVolumeError(grazingCrater);
+    const double grazingGaussSignedVolume = computeCraterSignedVolumeCubicMeters(grazingCrater);
+    const double characteristicBowlVolume = 0.5 * std::numbers::pi * dimensions.rimRadiusMeters *
+                                            dimensions.rimRadiusMeters * dimensions.excavationDepthMeters;
+    const double grazingGaussRelativeError =
+        std::abs(grazingGaussSignedVolume) / std::max(characteristicBowlVolume, 1.0);
+    const double grazingModulationResidual = computeAzimuthalModulationIntegralResidual(8.0 * degreesToRadians);
+
+    const double lateralEjectaElevation =
+        evaluateObliqueImpactCraterProfile(grazingCrater, 0.0, 1.45 * grazingGeometry.semiMinorAxisMeters)
+            .elevationDeltaMeters;
+    const double downrangeEjectaElevation =
+        evaluateObliqueImpactCraterProfile(grazingCrater, 1.45 * grazingGeometry.semiMajorAxisMeters, 0.0)
+            .elevationDeltaMeters;
+    const double uprangeEjectaElevation =
+        evaluateObliqueImpactCraterProfile(grazingCrater, -1.45 * grazingGeometry.semiMajorAxisMeters, 0.0)
+            .elevationDeltaMeters;
+
+    // C^1 smooth transition across 15 degrees: left and right slopes of aspectRatio both vanish at 15 deg.
+    const double angleDeltaRadians = 1.0e-4;
+    const double aspectAtThreshold = computeObliqueCraterAspectRatio(grazingEllipticityThresholdRadians);
+    const double aspectBelowThreshold =
+        computeObliqueCraterAspectRatio(grazingEllipticityThresholdRadians - angleDeltaRadians);
+    const double aspectAboveThreshold =
+        computeObliqueCraterAspectRatio(grazingEllipticityThresholdRadians + angleDeltaRadians);
+    const double aspectLeftSlope = (aspectAtThreshold - aspectBelowThreshold) / angleDeltaRadians;
+    const double aspectRightSlope = (aspectAboveThreshold - aspectAtThreshold) / angleDeltaRadians;
+
+    // Analytical 2D gradient check against central finite differences on grazing elliptical crater.
+    const double probeDownrangeMeters = 0.85 * grazingGeometry.semiMajorAxisMeters;
+    const double probeCrossrangeMeters = 1.10 * grazingGeometry.semiMinorAxisMeters;
+    const double finiteStepMeters = 1.0;
+    const auto grazingGradientSample =
+        evaluateObliqueImpactCraterProfile(grazingCrater, probeDownrangeMeters, probeCrossrangeMeters);
+    const double numericDownrangeSlope =
+        (evaluateObliqueImpactCraterProfile(grazingCrater, probeDownrangeMeters + finiteStepMeters,
+                                            probeCrossrangeMeters)
+             .elevationDeltaMeters -
+         evaluateObliqueImpactCraterProfile(grazingCrater, probeDownrangeMeters - finiteStepMeters,
+                                            probeCrossrangeMeters)
+             .elevationDeltaMeters) /
+        (2.0 * finiteStepMeters);
+    const double numericCrossrangeSlope = (evaluateObliqueImpactCraterProfile(grazingCrater, probeDownrangeMeters,
+                                                                              probeCrossrangeMeters + finiteStepMeters)
+                                               .elevationDeltaMeters -
+                                           evaluateObliqueImpactCraterProfile(grazingCrater, probeDownrangeMeters,
+                                                                              probeCrossrangeMeters - finiteStepMeters)
+                                               .elevationDeltaMeters) /
+                                          (2.0 * finiteStepMeters);
+    const double grazingGradientError =
+        std::max(std::abs(numericDownrangeSlope - grazingGradientSample.downrangeSlopeMetersPerMeter),
+                 std::abs(numericCrossrangeSlope - grazingGradientSample.crossrangeSlopeMetersPerMeter));
+
+    requireSimulationCondition(
+        failures,
+        grazingAxisRatio > 1.5 && grazingAreaRelativeError < 1.0e-14 && grazingTwoDimensionalVolumeError < 1.0e-5 &&
+            grazingGaussRelativeError < 1.0e-6 && grazingModulationResidual < 1.0e-12 &&
+            lateralEjectaElevation > downrangeEjectaElevation && downrangeEjectaElevation > uprangeEjectaElevation &&
+            std::abs(aspectLeftSlope) < 1.0e-4 && aspectRightSlope == 0.0 && grazingGradientError < 1.0e-4,
+        "8 deg grazing crater is elliptical (>1.5x), conserves area & 2D volume (<1e-6), transitions C^1 at 15 deg, "
+        "forms butterfly wings (lateral > downrange > uprange), and has exact 2D analytical gradient");
+
+    // 4. 25 deg oblique crater: circular bowl, strong downrange ejecta, exact azimuthal integral, C^1 buried edge.
+    const ImpactCraterRecord obliqueCrater = makeCraterAtAngle(25.0);
+    const PreparedObliqueCraterGeometry obliqueGeometry = prepareObliqueCraterGeometry(obliqueCrater);
+    const double obliqueAxisRatio = obliqueGeometry.semiMajorAxisMeters / obliqueGeometry.semiMinorAxisMeters;
+    const double obliqueModulationResidual = computeAzimuthalModulationIntegralResidual(25.0 * degreesToRadians);
+    const double obliqueGaussRelativeError =
+        std::abs(computeCraterSignedVolumeCubicMeters(obliqueCrater)) / std::max(characteristicBowlVolume, 1.0);
+    const double obliqueDownrangeElevation =
+        evaluateObliqueImpactCraterProfile(obliqueCrater, 1.45 * obliqueGeometry.rimRadiusMeters, 0.0)
+            .elevationDeltaMeters;
+    const double obliqueLateralElevation =
+        evaluateObliqueImpactCraterProfile(obliqueCrater, 0.0, 1.45 * obliqueGeometry.rimRadiusMeters)
+            .elevationDeltaMeters;
+    const double obliqueUprangeElevation =
+        evaluateObliqueImpactCraterProfile(obliqueCrater, -1.45 * obliqueGeometry.rimRadiusMeters, 0.0)
+            .elevationDeltaMeters;
+
+    double worstObliqueBuriedOuterEdgeStepMeters = 0.0;
+    for (const double burialFactor : {0.0, 0.5, 1.0, 1.05}) {
+        ImpactCraterRecord buriedOblique = obliqueCrater;
+        buriedOblique.burialFillMeters = static_cast<float>(burialFactor * dimensions.excavationDepthMeters);
+        const double outerRadiusMeters = obliqueGeometry.rimRadiusMeters * obliqueGeometry.outerMultiple;
+        for (int azimuthIndex = 0; azimuthIndex < 16; ++azimuthIndex) {
+            const double angleRadians = (2.0 * std::numbers::pi * static_cast<double>(azimuthIndex)) / 16.0;
+            const double probeRadius = outerRadiusMeters - 1.0e-3;
+            const double edgeHeight =
+                evaluateObliqueImpactCraterProfile(buriedOblique, probeRadius * std::cos(angleRadians),
+                                                   probeRadius * std::sin(angleRadians))
+                    .elevationDeltaMeters;
+            worstObliqueBuriedOuterEdgeStepMeters =
+                std::max(worstObliqueBuriedOuterEdgeStepMeters, std::abs(edgeHeight));
+        }
+    }
+    requireSimulationCondition(
+        failures,
+        obliqueAxisRatio == 1.0 && obliqueModulationResidual < 1.0e-12 && obliqueGaussRelativeError < 1.0e-6 &&
+            obliqueDownrangeElevation > 2.5 * obliqueUprangeElevation &&
+            obliqueDownrangeElevation > obliqueLateralElevation && obliqueLateralElevation > obliqueUprangeElevation &&
+            worstObliqueBuriedOuterEdgeStepMeters < 1.0e-12,
+        "25 deg oblique crater keeps circular bowl (ratio == 1), produces strong downrange ejecta (>2.5x uprange), "
+        "conserves unit azimuthal integral (<1e-12), and has <1e-12 m buried outer edge step");
+
+    // 5. Smooth C^1 inner-rim ejectaThicknessMeters across r = 0.92 * R_rim (zero binary jump) and burial fade.
+    const auto ejectaBeforeNinetyTwo =
+        evaluateImpactCraterProfile(makeCraterAtAngle(45.0), 0.9199 * dimensions.rimRadiusMeters).ejectaThicknessMeters;
+    const auto ejectaAtNinetyTwo =
+        evaluateImpactCraterProfile(makeCraterAtAngle(45.0), 0.9200 * dimensions.rimRadiusMeters).ejectaThicknessMeters;
+    const auto ejectaAfterNinetyTwo =
+        evaluateImpactCraterProfile(makeCraterAtAngle(45.0), 0.9201 * dimensions.rimRadiusMeters).ejectaThicknessMeters;
+    const double leftDelta = ejectaAtNinetyTwo - ejectaBeforeNinetyTwo;
+    const double rightDelta = ejectaAfterNinetyTwo - ejectaAtNinetyTwo;
+    const double ejectaJumpAcrossNinetyTwo = std::abs(rightDelta - leftDelta);
+
+    ImpactCraterRecord nearlyBuried = makeCraterAtAngle(45.0);
+    const double fullBurialMeters = dimensions.excavationDepthMeters + dimensions.rimHeightMeters;
+    nearlyBuried.burialFillMeters = static_cast<float>(0.99 * fullBurialMeters);
+    const double freshEjectaAtRim =
+        evaluateImpactCraterProfile(makeCraterAtAngle(45.0), 1.05 * dimensions.rimRadiusMeters).ejectaThicknessMeters;
+    const double nearlyBuriedEjectaAtRim =
+        evaluateImpactCraterProfile(nearlyBuried, 1.05 * dimensions.rimRadiusMeters).ejectaThicknessMeters;
+    ImpactCraterRecord fullyBuried = makeCraterAtAngle(45.0);
+    fullyBuried.burialFillMeters = static_cast<float>(fullBurialMeters);
+    const double fullyBuriedEjectaAtRim =
+        evaluateImpactCraterProfile(fullyBuried, 1.05 * dimensions.rimRadiusMeters).ejectaThicknessMeters;
+    requireSimulationCondition(
+        failures,
+        ejectaAtNinetyTwo > 0.0 && ejectaJumpAcrossNinetyTwo < 1.0e-3 * std::max(ejectaAtNinetyTwo, 1.0) &&
+            nearlyBuriedEjectaAtRim < 0.02 * freshEjectaAtRim && fullyBuriedEjectaAtRim == 0.0,
+        "ejectaThicknessMeters is C^1 smooth across 0.92 * R_rim (zero binary step) and fades smoothly with burial");
+
+    // 6. Resolved grazing L=7 basin in BakeImpactCraterOnGrid: elliptical along azimuth with < 1e-8 volume error.
+    const auto levelSevenHierarchy = sphericalMultigrid::acquireSphericalGridHierarchy(7U);
+    if (!levelSevenHierarchy || levelSevenHierarchy->gridsByLevel.empty()) {
+        requireSimulationCondition(failures, false, "Grazing basin bake test acquires L=7 Voronoi sphere grid");
+        return;
+    }
+    const auto& levelSevenGrid = *levelSevenHierarchy->gridsByLevel.back();
+    constexpr double planetRadiusMeters = 6.371e6;
+    const core::Vector3Double basinCenterDirection = core::normalizeVector({1.0, 0.0, 0.0});
+    const std::uint32_t basinHostCell = world::voronoiSphere::locateVoronoiCell(levelSevenGrid, basinCenterDirection);
+    const auto basinDimensions = computeVolumeConservingCraterDimensions(220'000.0, 9.81);
+    const ImpactCraterRecord grazingBasin{
+        .centerDirectionX = static_cast<float>(basinCenterDirection.coordinateX),
+        .centerDirectionY = static_cast<float>(basinCenterDirection.coordinateY),
+        .centerDirectionZ = static_cast<float>(basinCenterDirection.coordinateZ),
+        .rimRadiusMeters = static_cast<float>(basinDimensions.rimRadiusMeters),
+        .excavationDepthMeters = static_cast<float>(basinDimensions.excavationDepthMeters),
+        .rimHeightMeters = static_cast<float>(basinDimensions.rimHeightMeters),
+        .centralUpliftHeightMeters = static_cast<float>(basinDimensions.centralUpliftHeightMeters),
+        .burialFillMeters = 0.0F,
+        .degradationFraction = 0.0F,
+        .complexityBlend = static_cast<float>(basinDimensions.complexityBlend),
+        .impactAngleRadians = static_cast<float>(8.0 * degreesToRadians),
+        .impactAzimuthRadians = 0.65F,
+        .hostCellIndex = basinHostCell,
+    };
+
+    ImpactCraterCatalog bakedCatalog{};
+    bakedCatalog.cellBakedImpactReliefMeters.assign(levelSevenGrid.totalCellCount, 0.0F);
+    CrustalImpactSurfaceFeedback bakedFeedback{};
+    bakedFeedback.cellPlasticDamageBoost.assign(levelSevenGrid.totalCellCount, 0.0F);
+    bakeImpactCraterIntoSurfaceGrid(levelSevenGrid, planetRadiusMeters, grazingBasin, bakedCatalog, &bakedFeedback);
+
+    const PreparedObliqueCraterGeometry basinGeometry = prepareObliqueCraterGeometry(grazingBasin);
+    double signedTransferVolume = 0.0;
+    double absoluteTransferVolume = 0.0;
+    double downrangeExcavationMoment = 0.0;
+    double crossrangeExcavationMoment = 0.0;
+    double excavationWeightSum = 0.0;
+    if (!bakedFeedback.bakedCraterTransfers.empty()) {
+        for (const auto& cellTransfer : bakedFeedback.bakedCraterTransfers.front().cells) {
+            const double cellArea = planetRadiusMeters * planetRadiusMeters *
+                                    levelSevenGrid.cellSolidAnglesSteradians[cellTransfer.cellIndex];
+            signedTransferVolume += cellTransfer.targetElevationDeltaMeters * cellArea;
+            absoluteTransferVolume += std::abs(cellTransfer.targetElevationDeltaMeters) * cellArea;
+            if (cellTransfer.targetElevationDeltaMeters < -50.0) {
+                const auto& cellDirection = levelSevenGrid.cellDirections[cellTransfer.cellIndex];
+                const double alongMeters =
+                    planetRadiusMeters * core::computeDotProduct(cellDirection, basinGeometry.downrangeAxis);
+                const double crossMeters =
+                    planetRadiusMeters * core::computeDotProduct(cellDirection, basinGeometry.crossrangeAxis);
+                const double weight = (-cellTransfer.targetElevationDeltaMeters) * cellArea;
+                downrangeExcavationMoment += weight * alongMeters * alongMeters;
+                crossrangeExcavationMoment += weight * crossMeters * crossMeters;
+                excavationWeightSum += weight;
+            }
+        }
+    }
+    double signedFloatBakedVolume = 0.0;
+    double absoluteFloatBakedVolume = 0.0;
+    for (std::uint32_t cellIndex = 0U; cellIndex < levelSevenGrid.totalCellCount; ++cellIndex) {
+        const float reliefMeters = bakedCatalog.cellBakedImpactReliefMeters[cellIndex];
+        if (reliefMeters == 0.0F) {
+            continue;
+        }
+        const double cellArea =
+            planetRadiusMeters * planetRadiusMeters * levelSevenGrid.cellSolidAnglesSteradians[cellIndex];
+        signedFloatBakedVolume += static_cast<double>(reliefMeters) * cellArea;
+        absoluteFloatBakedVolume += std::abs(static_cast<double>(reliefMeters)) * cellArea;
+    }
+
+    const double transferVolumeRelativeError =
+        absoluteTransferVolume > 0.0 ? std::abs(signedTransferVolume) / absoluteTransferVolume : 1.0;
+    const double floatBakedVolumeRelativeError =
+        absoluteFloatBakedVolume > 0.0 ? std::abs(signedFloatBakedVolume) / absoluteFloatBakedVolume : 1.0;
+    const double bakedBasinAspectRatio = (excavationWeightSum > 0.0 && crossrangeExcavationMoment > 0.0)
+                                             ? std::sqrt(downrangeExcavationMoment / crossrangeExcavationMoment)
+                                             : 0.0;
+
+    requireSimulationCondition(
+        failures,
+        bakedBasinAspectRatio > 1.5 && transferVolumeRelativeError < 1.0e-12 && floatBakedVolumeRelativeError < 1.0e-8,
+        "Resolved grazing L=7 basin bakes elliptically along impact azimuth (>1.5x) with <1e-8 volume error");
+
+    if (currentTest.verbose) {
+        std::printf("[crustalImpacts] 4G-5 oblique audit: shoemakerGrazing=%.4f grazingRatio=%.3f "
+                    "grazingVol2D=%.2e grazingGauss=%.2e grazingModInt=%.2e obliqueRatio=%.3f "
+                    "obliqueDown/Up=%.2f obliqueEdge=%.2e m ejectaStep92=%.2e m L7BasinAspect=%.3f "
+                    "L7TransferVolErr=%.2e L7FloatVolErr=%.2e\n",
+                    grazingFraction, grazingAxisRatio, grazingTwoDimensionalVolumeError, grazingGaussRelativeError,
+                    grazingModulationResidual, obliqueAxisRatio,
+                    obliqueDownrangeElevation / std::max(obliqueUprangeElevation, 1.0e-9),
+                    worstObliqueBuriedOuterEdgeStepMeters, ejectaJumpAcrossNinetyTwo, bakedBasinAspectRatio,
+                    transferVolumeRelativeError, floatBakedVolumeRelativeError);
     }
 }
 

@@ -172,6 +172,8 @@ std::vector<PhysicalBolideImpactEvent> generateBolideImpactStream(std::uint64_t 
             bucketStream = advanceDeterministicImpactHash(bucketStream);
             const double uniformAngle = hashToUnitOpenClosedDouble(bucketStream);
             bucketStream = advanceDeterministicImpactHash(bucketStream);
+            const double uniformAzimuth = hashToUnitOpenClosedDouble(bucketStream);
+            bucketStream = advanceDeterministicImpactHash(bucketStream);
             const double uniformComposition = hashToUnitOpenClosedDouble(bucketStream);
 
             const double impactTimeSeconds = std::clamp(bucketStartSeconds + uniformTime * bolideFluxTimeBucketSeconds,
@@ -197,6 +199,7 @@ std::vector<PhysicalBolideImpactEvent> generateBolideImpactStream(std::uint64_t 
 
             // Shoemaker (1962) oblique impact angle distribution p(theta) = sin(2*theta) -> theta = asin(sqrt(u)).
             const double impactAngleRadians = std::asin(std::sqrt(std::clamp(uniformAngle, 1.0e-6, 1.0 - 1.0e-6)));
+            const double impactAzimuthRadians = 2.0 * std::numbers::pi * uniformAzimuth;
 
             const bool isMetallicProjectile =
                 uniformComposition < metallicBolidePopulationFraction && speciesCatalog.metallicIronSpeciesKey != 0U;
@@ -220,6 +223,7 @@ std::vector<PhysicalBolideImpactEvent> generateBolideImpactStream(std::uint64_t 
                 .projectileSpeciesKey = speciesKey,
                 .impactSpeedMetersPerSecond = impactSpeedMetersPerSecond,
                 .impactAngleRadians = impactAngleRadians,
+                .impactAzimuthRadians = impactAzimuthRadians,
                 .kineticEnergyJoules = kineticEnergyJoules,
             });
         }

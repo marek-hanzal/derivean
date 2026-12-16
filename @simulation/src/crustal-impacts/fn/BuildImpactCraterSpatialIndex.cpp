@@ -2,6 +2,7 @@
 
 #include "crustal-impacts/constant/ImpactScalingConstants.hpp"
 #include "crustal-impacts/fn/EvaluateImpactCraterProfile.hpp"
+#include "crustal-impacts/fn/EvaluateObliqueCraterGeometry.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 
 #include <algorithm>
@@ -38,8 +39,10 @@ std::array<std::uint32_t, mesoscaleBandCount> computeMesoscaleBandGridResolution
     // Minimum equal-angle cube-sphere tile width is R * pi / (2 * sqrt(2) * N) ~= 1.11072 * R / N.
     // Requiring minimumWidth >= 2.15 * maxEjectaRadius gives N <= 0.5166 * R / maxEjectaRadius.
     constexpr double safetyCoefficient = std::numbers::pi / (2.0 * std::numbers::sqrt2 * 2.15);
+    const double maximumObliqueFactor = computeMaximumObliqueBoundingRadiusFactor();
     for (std::uint32_t bandIndex = 0U; bandIndex < mesoscaleBandCount; ++bandIndex) {
-        const double maximumEjectaRadius = 0.5 * bandMaximumDiameterMeters[bandIndex] * simpleEjectaOuterRadiusMultiple;
+        const double maximumEjectaRadius =
+            0.5 * bandMaximumDiameterMeters[bandIndex] * simpleEjectaOuterRadiusMultiple * maximumObliqueFactor;
         const double rawCount = std::floor((safetyCoefficient * safeRadius) / std::max(maximumEjectaRadius, 1.0));
         resolutions[bandIndex] = static_cast<std::uint32_t>(std::clamp(rawCount, 16.0, 32768.0));
     }
@@ -124,9 +127,7 @@ ImpactCraterSpatialIndex buildImpactCraterSpatialIndex(const world::voronoiSpher
                 continue;
             }
             anyMacroCrater = true;
-            const double outerMultiple = computeEjectaOuterRadiusMultiple(static_cast<double>(crater.complexityBlend));
-            const double searchRadiusMeters =
-                static_cast<double>(crater.rimRadiusMeters) * outerMultiple + cellMarginMeters;
+            const double searchRadiusMeters = computeCraterMaximumBoundingRadiusMeters(crater) + cellMarginMeters;
             const double searchArcRadians = std::min(searchRadiusMeters / index.planetRadiusMeters, std::numbers::pi);
             const double minimumCosine = std::cos(searchArcRadians);
             const core::Vector3Double craterDirection{static_cast<double>(crater.centerDirectionX),

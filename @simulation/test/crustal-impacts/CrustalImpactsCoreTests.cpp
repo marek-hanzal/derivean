@@ -327,6 +327,7 @@ int runCrustalImpactsCoreTests() {
     checkCubeSphereAndVoronoiContinuity(failures);
     checkPhysicalBolideStreamAndDtInvariance(failures);
     checkPlateDriftRemeltResurfacingCapacityAndBuriedProfile(failures);
+    checkObliqueEllipticalCratersAndButterflyEjecta(failures);
     return failures;
 }
 

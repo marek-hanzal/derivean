@@ -330,6 +330,8 @@ CrustalImpactEvolutionSummary evolveCrustalImpacts(const world::voronoiSphere::V
             .burialFillMeters = 0.0F,
             .degradationFraction = 0.0F,
             .complexityBlend = static_cast<float>(dimensions.complexityBlend),
+            .impactAngleRadians = static_cast<float>(bolide.impactAngleRadians),
+            .impactAzimuthRadians = static_cast<float>(bolide.impactAzimuthRadians),
             .hostCellIndex = hostCell,
         };
 

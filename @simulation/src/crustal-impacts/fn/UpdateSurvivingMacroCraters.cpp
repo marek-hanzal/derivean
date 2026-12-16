@@ -2,6 +2,7 @@
 
 #include "crustal-impacts/constant/ImpactScalingConstants.hpp"
 #include "crustal-impacts/fn/AccumulateImpactCraterSample.hpp"
+#include "crustal-impacts/fn/EvaluateObliqueCraterGeometry.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 
 #include <algorithm>
@@ -51,6 +52,8 @@ std::vector<ImpactCraterRecord> updateSurvivingMacroCraters(const world::voronoi
                                   (velocityNorth * inputs.stepDurationSeconds) / inputs.planetRadiusMeters));
             const core::Vector3Double advected =
                 core::normalizeVector(core::addVectors(currentDirection, displacement));
+            crater.impactAzimuthRadians = static_cast<float>(transportImpactAzimuthRadians(
+                currentDirection, advected, static_cast<double>(crater.impactAzimuthRadians)));
             crater.centerDirectionX = static_cast<float>(advected.coordinateX);
             crater.centerDirectionY = static_cast<float>(advected.coordinateY);
             crater.centerDirectionZ = static_cast<float>(advected.coordinateZ);

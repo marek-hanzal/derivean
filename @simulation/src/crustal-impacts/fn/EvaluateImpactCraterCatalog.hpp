@@ -1,4 +1,4 @@
-// Cohesive impact crater catalog point evaluator (~270 lines): combines explicit macro craters with material-bound,
+// Cohesive impact crater catalog point evaluator (~290 lines): combines explicit macro craters with material-bound,
 // multi-generation Neukum-Ivanov-Hartmann (2001) mesoscale bands (40 m-4 km) using continuous burial ramps.
 #pragma once
 
@@ -16,6 +16,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <numbers>
 
 namespace derivean::simulation::crustalImpacts {
 
@@ -107,8 +108,10 @@ inline void accumulateMesoscaleImpactBandsAtDirection(const world::voronoiSphere
             const double inverseDiameterSquaredSpan = inverseMaximumDiameterSquared - inverseMinimumDiameterSquared;
             const double conservativeTileWidthMeters = 0.92 * planetRadiusMeters * inverseResolution;
             const double inverseConservativeTileWidth = 1.0 / conservativeTileWidthMeters;
-            const double bandMaximumTileSpan = (0.5 * maximumDiameter * simpleEjectaOuterRadiusMultiple) *
-                                               inverseConservativeTileWidth * chordPaddingFactor;
+            const double maximumObliqueFactor = computeMaximumObliqueBoundingRadiusFactor();
+            const double bandMaximumTileSpan =
+                (0.5 * maximumDiameter * simpleEjectaOuterRadiusMultiple * maximumObliqueFactor) *
+                inverseConservativeTileWidth * chordPaddingFactor;
             const double bandMaximumTileSpanSquared = bandMaximumTileSpan * bandMaximumTileSpan;
             const double queryScaledU = static_cast<double>(tileCoordinate.tileX) + tileCoordinate.localFractionX;
             const double queryScaledV = static_cast<double>(tileCoordinate.tileY) + tileCoordinate.localFractionY;
@@ -132,6 +135,7 @@ inline void accumulateMesoscaleImpactBandsAtDirection(const world::voronoiSphere
                     const std::uint64_t hashFirst = advanceDeterministicImpactHash(hashZero);
                     const std::uint64_t hashSecond = advanceDeterministicImpactHash(hashFirst);
                     const std::uint64_t hashThird = advanceDeterministicImpactHash(hashSecond);
+                    const std::uint64_t hashFourth = advanceDeterministicImpactHash(hashThird);
                     const double craterScaledU =
                         static_cast<double>(tile.tileX) + hashToUnitOpenClosedDouble(hashSecond);
                     const double craterScaledV =
@@ -148,7 +152,11 @@ inline void accumulateMesoscaleImpactBandsAtDirection(const world::voronoiSphere
                     const double diameterMeters = std::clamp(
                         1.0 / std::sqrt(inverseMinimumDiameterSquared + uniformDiameter * inverseDiameterSquaredSpan),
                         minimumDiameter, maximumDiameter);
-                    const double maximumOuterRadiusMeters = 0.5 * diameterMeters * simpleEjectaOuterRadiusMultiple;
+                    const double impactAngleRadians =
+                        sampleShoemakerImpactAngleRadians(hashToUnitOpenClosedDouble(hashFourth));
+                    const double semiMajorFactor = computeObliqueCraterSemiMajorFactor(impactAngleRadians);
+                    const double maximumOuterRadiusMeters =
+                        0.5 * diameterMeters * simpleEjectaOuterRadiusMultiple * semiMajorFactor;
 
                     if (sameFaceAsQuery) {
                         const double maximumTileSpan =
@@ -188,6 +196,15 @@ inline void accumulateMesoscaleImpactBandsAtDirection(const world::voronoiSphere
                         continue;
                     }
 
+                    const std::uint64_t hashFifth = advanceDeterministicImpactHash(hashFourth);
+                    const double materialAzimuthRadians =
+                        2.0 * std::numbers::pi * hashToUnitOpenClosedDouble(hashFifth);
+                    const double worldAzimuthRadians =
+                        spatialIndex.hasAnyMaterialOriginDrift
+                            ? transportImpactAzimuthRadians(craterMaterialCenter, craterWorldCenter,
+                                                            materialAzimuthRadians)
+                            : materialAzimuthRadians;
+
                     const double burialFillMeters =
                         evaluateBurialFillForArrivalFluence(catalog, ownerCell, arrivalFluence);
                     const double degradationFraction =
@@ -197,7 +214,7 @@ inline void accumulateMesoscaleImpactBandsAtDirection(const world::voronoiSphere
 
                     const ImpactCraterRecord synthesized = synthesizeMesoscaleCraterRecord(
                         craterWorldCenter, diameterMeters, gravityMetersPerSecondSquared, burialFillMeters,
-                        degradationFraction, ownerCell);
+                        degradationFraction, ownerCell, impactAngleRadians, worldAzimuthRadians);
                     accumulateSingleCraterContribution(synthesized, unitDirection, planetRadiusMeters, sampleInOut,
                                                        weightedEjectaDepthNumeratorInOut);
                 }

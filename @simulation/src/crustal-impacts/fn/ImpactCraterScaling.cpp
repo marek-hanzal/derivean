@@ -26,10 +26,10 @@ constexpr std::array<double, 16U> gaussLegendreWeights{
 };
 
 // Piecewise-smooth Gauss-Legendre integration across each C^infinity subinterval of the crater profile:
-// [0, 0.48], [0.48, 0.50], [0.50, 0.96], [0.96, 1.04], [1.04, outerRadiusMultiple].
+// [0, 0.48], [0.48, 0.50], [0.50, 0.96], [0.96, 1.00], [1.00, 1.04], [1.04, 1.15], [1.15, outerRadiusMultiple].
 template <typename Integrand>
 [[nodiscard]] double integrateRadialProfileSegments(double outerRadiusMultiple, Integrand&& integrand) noexcept {
-    const std::array<double, 6U> breakPoints{0.0, 0.48, 0.50, 0.96, 1.04, outerRadiusMultiple};
+    const std::array<double, 8U> breakPoints{0.0, 0.48, 0.50, 0.96, 1.00, 1.04, 1.15, outerRadiusMultiple};
     double integralSum = 0.0;
     for (std::size_t segment = 0U; segment + 1U < breakPoints.size(); ++segment) {
         const double lower = breakPoints[segment];
@@ -179,17 +179,34 @@ VolumeConservingCraterDimensions computeVolumeConservingCraterDimensions(
 }
 
 double computeCraterSignedVolumeCubicMeters(const ImpactCraterRecord& crater) noexcept {
-    const double rimRadius = static_cast<double>(crater.rimRadiusMeters);
-    if (!(rimRadius > 0.0)) {
+    const PreparedObliqueCraterGeometry geometry = prepareObliqueCraterGeometry(crater);
+    if (!(geometry.rimRadiusMeters > 0.0)) {
         return 0.0;
     }
-    const double complexity = std::clamp(static_cast<double>(crater.complexityBlend), 0.0, 1.0);
-    const double outerMultiple = computeEjectaOuterRadiusMultiple(complexity);
     const double dimensionlessIntegral =
-        integrateRadialProfileSegments(outerMultiple, [&](double normalizedRadius) noexcept -> double {
-            return evaluateImpactCraterProfile(crater, normalizedRadius * rimRadius).elevationDeltaMeters;
+        integrateRadialProfileSegments(geometry.outerMultiple, [&](double normalizedRadius) noexcept -> double {
+            if (!geometry.isOblique) {
+                return evaluateObliqueImpactCraterProfileWithGeometry(crater, geometry,
+                                                                      normalizedRadius * geometry.rimRadiusMeters, 0.0)
+                    .elevationDeltaMeters;
+            }
+            // Exact 8-point azimuthal quadrature in elliptical coordinates (u, psi) where dA = a * b * u * du * dpsi
+            // == R_rim^2 * u * du * dpsi integrates all harmonics up to degree 3 (1, cos psi, cos 2*psi) identically.
+            constexpr std::uint32_t azimuthSampleCount = 8U;
+            double azimuthAverage = 0.0;
+            for (std::uint32_t sampleIndex = 0U; sampleIndex < azimuthSampleCount; ++sampleIndex) {
+                const double angleRadians = (2.0 * std::numbers::pi * static_cast<double>(sampleIndex)) /
+                                            static_cast<double>(azimuthSampleCount);
+                const double downrangeMeters = normalizedRadius * geometry.semiMajorAxisMeters * std::cos(angleRadians);
+                const double crossrangeMeters =
+                    normalizedRadius * geometry.semiMinorAxisMeters * std::sin(angleRadians);
+                azimuthAverage +=
+                    evaluateObliqueImpactCraterProfileWithGeometry(crater, geometry, downrangeMeters, crossrangeMeters)
+                        .elevationDeltaMeters;
+            }
+            return azimuthAverage / static_cast<double>(azimuthSampleCount);
         });
-    return 2.0 * std::numbers::pi * rimRadius * rimRadius * dimensionlessIntegral;
+    return 2.0 * std::numbers::pi * geometry.rimRadiusMeters * geometry.rimRadiusMeters * dimensionlessIntegral;
 }
 
 double integrateBombardmentFluencePerSquareKilometer(double beginSeconds, double endSeconds) noexcept {

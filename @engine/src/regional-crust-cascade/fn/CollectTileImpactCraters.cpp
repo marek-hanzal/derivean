@@ -1,4 +1,4 @@
-// Cohesive single-owner bounded crater collector (~340 lines): collects authoritative macro craters plus
+// Cohesive single-owner bounded crater collector (~395 lines): collects authoritative macro craters plus
 // material-bound, generation-aware Neukum-Ivanov-Hartmann (2001) mesoscale (40 m-4 km) and Stage C micro (4.5-40 m)
 // craters with continuous monotonic burial ramps and exact tile-independent inverse Lagrangian mapping.
 #include "regional-crust-cascade/fn/CollectTileImpactCraters.hpp"
@@ -7,6 +7,7 @@
 #include "crustal-impacts/fn/CubeSphereTileProjection.hpp"
 #include "crustal-impacts/fn/EvaluateImpactCraterCatalog.hpp"
 #include "crustal-impacts/fn/EvaluateImpactCraterProfile.hpp"
+#include "crustal-impacts/fn/EvaluateObliqueCraterGeometry.hpp"
 #include "crustal-impacts/fn/ImpactCraterScaling.hpp"
 #include "crustal-impacts/fn/MaterialCoordinateMapping.hpp"
 #include "regional-crust-cascade/constant/RegionalCrustCascadeConstants.hpp"
@@ -46,8 +47,7 @@ void tryAppendBoundedCrater(const ImpactCraterRecord& record, std::uint8_t tileF
     if (!projectUnitDirectionToFaceExtended(tileFaceIndex, craterCenter, craterCoordinateU, craterCoordinateV)) {
         return;
     }
-    const double outerMultiple = computeEjectaOuterRadiusMultiple(static_cast<double>(record.complexityBlend));
-    const double outerRadiusMeters = static_cast<double>(record.rimRadiusMeters) * outerMultiple;
+    const double outerRadiusMeters = computeCraterMaximumBoundingRadiusMeters(record);
     const double coordinateRadius = (2.45 * outerRadiusMeters) / std::max(planetRadiusMeters, 1.0);
     const double centerColumn = (craterCoordinateU - tileOriginU) * inverseCellStep;
     const double centerRow = (craterCoordinateV - tileOriginV) * inverseCellStep;
@@ -177,7 +177,8 @@ struct DeterministicImpactBandDescriptor {
 [[nodiscard]] std::uint32_t computeMicroImpactBandResolution(double planetRadiusMeters,
                                                              double maximumDiameterMeters) noexcept {
     constexpr double safetyCoefficient = std::numbers::pi / (2.0 * std::numbers::sqrt2 * 2.15);
-    const double maximumEjectaRadius = 0.5 * maximumDiameterMeters * simpleEjectaOuterRadiusMultiple;
+    const double maximumEjectaRadius =
+        0.5 * maximumDiameterMeters * simpleEjectaOuterRadiusMultiple * computeMaximumObliqueBoundingRadiusFactor();
     const double rawCount =
         std::floor((safetyCoefficient * std::max(planetRadiusMeters, 1'000.0)) / std::max(maximumEjectaRadius, 1.0));
     return static_cast<std::uint32_t>(std::clamp(rawCount, 32.0, 262'144.0));
@@ -197,7 +198,8 @@ void appendDeterministicImpactBandCraters(
     const double inverseMinimumDiameterSquared = 1.0 / (band.minimumDiameterMeters * band.minimumDiameterMeters);
     const double inverseMaximumDiameterSquared = 1.0 / (band.maximumDiameterMeters * band.maximumDiameterMeters);
     const double inverseDiameterSquaredSpan = inverseMaximumDiameterSquared - inverseMinimumDiameterSquared;
-    const double maximumOuterRadius = 0.5 * band.maximumDiameterMeters * simpleEjectaOuterRadiusMultiple;
+    const double maximumOuterRadius = 0.5 * band.maximumDiameterMeters * simpleEjectaOuterRadiusMultiple *
+                                      computeMaximumObliqueBoundingRadiusFactor();
     const double coordinatePadding = (2.45 * maximumOuterRadius) / std::max(planetRadiusMeters, 1.0);
     const double inverseBandResolution = 1.0 / static_cast<double>(band.bandResolution);
 
@@ -248,13 +250,23 @@ void appendDeterministicImpactBandCraters(
                 if (static_cast<double>(catalog.cellImpactFluencePerSquareKilometer[hintCell]) <= arrivalFluence) {
                     continue;
                 }
+                const std::uint64_t hashFourth = advanceDeterministicImpactHash(hashThird);
+                const std::uint64_t hashFifth = advanceDeterministicImpactHash(hashFourth);
+                const double impactAngleRadians =
+                    sampleShoemakerImpactAngleRadians(hashToUnitOpenClosedDouble(hashFourth));
+                const double materialAzimuthRadians = 2.0 * std::numbers::pi * hashToUnitOpenClosedDouble(hashFifth);
+                const double worldAzimuthRadians =
+                    hasMaterialOriginDrift
+                        ? transportImpactAzimuthRadians(craterMaterialCenter, craterWorldCenter, materialAzimuthRadians)
+                        : materialAzimuthRadians;
                 const double burialFillMeters = evaluateBurialFillForArrivalFluence(catalog, hintCell, arrivalFluence);
                 const double degradation = hintCell < catalog.cellImpactDegradation.size()
                                                ? static_cast<double>(catalog.cellImpactDegradation[hintCell])
                                                : 0.0;
                 tryAppendBoundedCrater(
                     synthesizeMesoscaleCraterRecord(craterWorldCenter, diameterMeters, gravityMetersPerSecondSquared,
-                                                    burialFillMeters, degradation, hintCell),
+                                                    burialFillMeters, degradation, hintCell, impactAngleRadians,
+                                                    worldAzimuthRadians),
                     tileFaceIndex, tileOriginU, tileOriginV, inverseCellStep, planetRadiusMeters, activeCratersOut);
             }
         }

@@ -109,6 +109,8 @@ Sha256Digest computePlanetStateDigest(const planetRun::Snapshot& planetSnapshot)
             updateSha256Float(hashState, crater.rimRadiusMeters);
             updateSha256Float(hashState, crater.burialFillMeters);
             updateSha256Float(hashState, crater.degradationFraction);
+            updateSha256Float(hashState, crater.impactAngleRadians);
+            updateSha256Float(hashState, crater.impactAzimuthRadians);
             updateSha256Unsigned32(hashState, crater.hostCellIndex);
         }
         updateSha256Unsigned64(hashState, impacts.cellImpactFluencePerSquareKilometer.size());

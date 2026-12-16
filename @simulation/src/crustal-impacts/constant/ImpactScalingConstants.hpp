@@ -3,6 +3,7 @@
 #include "chronology/constant/JulianTime.hpp"
 
 #include <cstdint>
+#include <numbers>
 
 namespace derivean::simulation::crustalImpacts {
 
@@ -22,6 +23,25 @@ inline constexpr double peakRingNormalizedRadius = 0.28;
 inline constexpr double simpleEjectaOuterRadiusMultiple = 3.5;
 inline constexpr double complexEjectaOuterRadiusMultiple = 3.0;
 inline constexpr double ejectaThicknessPowerLawExponent = 3.0;
+
+// Oblique impact ellipticity and asymmetric ejecta thresholds (Gault & Wedekind 1978; Bottke et al. 2000;
+// Collins et al. 2011).
+inline constexpr double obliqueEjectaThresholdRadians = 0.25 * std::numbers::pi;                // 45 degrees
+inline constexpr double obliqueWingOnsetAngleRadians = (35.0 / 180.0) * std::numbers::pi;       // 35 degrees
+inline constexpr double obliqueDownrangePeakAngleRadians = (22.0 / 180.0) * std::numbers::pi;   // 22 degrees
+inline constexpr double grazingEllipticityThresholdRadians = (15.0 / 180.0) * std::numbers::pi; // 15 degrees
+inline constexpr double ultraGrazingReferenceAngleRadians = (4.0 / 180.0) * std::numbers::pi;   // 4 degrees
+inline constexpr double maximumGrazingAspectRatioExcess = 1.35; // Up to 2.35x Messier-like elongation at <= 4 deg
+inline constexpr double obliqueEjectaModulationBlendStart = 1.0;
+inline constexpr double obliqueEjectaModulationBlendEnd = 1.15;
+inline constexpr double obliqueDownrangeDipoleAmplitude = 0.48;
+inline constexpr double grazingDipoleReductionAmplitude = 0.34;
+inline constexpr double obliqueWingQuadrupoleBaseAmplitude = 0.12;
+inline constexpr double grazingButterflyQuadrupoleExcess = 0.29;
+inline constexpr double maximumObliqueHarmonicCoefficientSum = 0.92;
+inline constexpr double ejectaThicknessRampStartNormalizedRadius = 0.84;
+inline constexpr double ejectaThicknessRampEndNormalizedRadius = 1.08;
+inline constexpr double ejectaOpticalBlanketingScaleMeters = 14.0;
 
 // Authoritative diameter bounds spanning eye-level mesoscale bowls to giant orbital basins.
 inline constexpr double minimumMesoscaleCraterDiameterMeters = 40.0;

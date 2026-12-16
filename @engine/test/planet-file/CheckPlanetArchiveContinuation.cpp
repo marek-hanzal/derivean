@@ -166,6 +166,8 @@ bool checkCrustalSurfaceMultiSpeciesRoundTripAndRestoration() {
         .burialFillMeters = 45.0F,
         .degradationFraction = 0.12F,
         .complexityBlend = 1.0F,
+        .impactAngleRadians = 0.14F,
+        .impactAzimuthRadians = 2.15F,
         .hostCellIndex = 0U,
     });
 

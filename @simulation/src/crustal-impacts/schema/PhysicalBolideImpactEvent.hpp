@@ -17,6 +17,7 @@ struct PhysicalBolideImpactEvent {
     std::uint8_t projectileSpeciesKey = 0U;
     double impactSpeedMetersPerSecond = 17'000.0;
     double impactAngleRadians = 0.7853981633974483;
+    double impactAzimuthRadians = 0.0;
     double kineticEnergyJoules = 0.0;
 
     bool operator==(const PhysicalBolideImpactEvent&) const = default;

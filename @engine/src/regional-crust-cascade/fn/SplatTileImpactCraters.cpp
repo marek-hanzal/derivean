@@ -1,6 +1,8 @@
 #include "regional-crust-cascade/fn/SplatTileImpactCraters.hpp"
 
+#include "crustal-impacts/constant/ImpactScalingConstants.hpp"
 #include "crustal-impacts/fn/AccumulateImpactCraterSample.hpp"
+#include "crustal-impacts/fn/EvaluateObliqueCraterGeometry.hpp"
 #include "regional-crust-cascade/constant/RegionalCrustCascadeConstants.hpp"
 #include "regional-crust-cascade/fn/CollectTileImpactCraters.hpp"
 
@@ -39,6 +41,12 @@ TileCraterSplatResult splatTileImpactCraters(const RegionalCrustSourceView& sour
     result.brecciaDamageBoost.assign(regionalTileTotalCellCount, 0.0f);
     result.wallTalusFraction.assign(regionalTileTotalCellCount, 0.0f);
 
+    std::vector<simulation::crustalImpacts::PreparedObliqueCraterGeometry> preparedGeometries;
+    preparedGeometries.reserve(activeCraters.size());
+    for (const auto& bounded : activeCraters) {
+        preparedGeometries.push_back(simulation::crustalImpacts::prepareObliqueCraterGeometry(bounded.record));
+    }
+
     const double planetRadiusMeters = sourceView.impactSpatialIndex->planetRadiusMeters;
     std::vector<std::uint8_t> rowHasEjecta(regionalTileTotalSideCells, 0U);
     const auto splatRowRange = [&](std::uint32_t beginRow, std::uint32_t endRow) noexcept {
@@ -49,15 +57,17 @@ TileCraterSplatResult splatTileImpactCraters(const RegionalCrustSourceView& sour
             rowWeightedEjectaDepth.fill(0.0);
             bool anyInRow = false;
             const std::size_t rowOffset = static_cast<std::size_t>(row) * regionalTileTotalSideCells;
-            for (const auto& bounded : activeCraters) {
+            for (std::size_t craterSlot = 0U; craterSlot < activeCraters.size(); ++craterSlot) {
+                const auto& bounded = activeCraters[craterSlot];
                 if (row < bounded.minimumRow || row > bounded.maximumRow) {
                     continue;
                 }
                 anyInRow = true;
+                const auto& geometry = preparedGeometries[craterSlot];
                 for (std::uint32_t column = bounded.minimumColumn; column <= bounded.maximumColumn; ++column) {
-                    simulation::crustalImpacts::accumulateSingleCraterContribution(
-                        bounded.record, cellUnitDirections[rowOffset + column], planetRadiusMeters, rowSamples[column],
-                        rowWeightedEjectaDepth[column]);
+                    simulation::crustalImpacts::accumulatePreparedCraterContribution(
+                        bounded.record, geometry, cellUnitDirections[rowOffset + column], planetRadiusMeters,
+                        rowSamples[column], rowWeightedEjectaDepth[column]);
                 }
             }
             if (!anyInRow) {
@@ -72,8 +82,9 @@ TileCraterSplatResult splatTileImpactCraters(const RegionalCrustSourceView& sour
                 result.wallTalusFraction[cellIndex] = static_cast<float>(sample.wallTalusFraction);
                 if (sample.ejectaThicknessMeters > 0.0) {
                     rowHasEjecta[row] = 1U;
-                    result.ejectaOpacity[cellIndex] =
-                        static_cast<float>(-std::expm1(-std::min(sample.ejectaThicknessMeters / 4.0, 24.0)));
+                    result.ejectaOpacity[cellIndex] = static_cast<float>(-std::expm1(-std::min(
+                        sample.ejectaThicknessMeters / simulation::crustalImpacts::ejectaOpticalBlanketingScaleMeters,
+                        24.0)));
                     result.excavatedEjectaStrataDepthMeters[cellIndex] =
                         static_cast<float>(rowWeightedEjectaDepth[column] / sample.ejectaThicknessMeters);
                 }

@@ -28,6 +28,25 @@ namespace derivean::simulation::crustalImpacts {
     return 1.0 - 10.0 * cubed + 15.0 * squared * squared - 6.0 * cubed * squared;
 }
 
+// Quintic C^2 smoothstep: 0 at edgeLow, 1 at edgeHigh, zero first and second derivatives at both endpoints.
+[[nodiscard]] inline double evaluateQuinticSmoothstep(double edgeLow, double edgeHigh, double value,
+                                                      double* derivativeOut = nullptr) noexcept {
+    if (!(edgeHigh > edgeLow)) {
+        if (derivativeOut != nullptr) {
+            *derivativeOut = 0.0;
+        }
+        return value >= edgeHigh ? 1.0 : 0.0;
+    }
+    const double span = edgeHigh - edgeLow;
+    const double fraction = (value - edgeLow) / span;
+    double taperDerivative = 0.0;
+    const double taperValue = evaluateQuinticTaper(fraction, derivativeOut != nullptr ? &taperDerivative : nullptr);
+    if (derivativeOut != nullptr) {
+        *derivativeOut = -taperDerivative / span;
+    }
+    return 1.0 - taperValue;
+}
+
 [[nodiscard]] inline double computePeakRingBlend(double craterDiameterMeters) noexcept {
     return evaluateCubicSmoothstep(peakRingTransitionStartDiameterMeters, peakRingTransitionEndDiameterMeters,
                                    craterDiameterMeters);
