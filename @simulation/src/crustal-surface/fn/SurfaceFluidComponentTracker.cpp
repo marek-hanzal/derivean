@@ -238,17 +238,18 @@ void assignInjectedMobileCellsToComponents(
 }
 
 void retireFluidComponent(std::uint32_t componentIndex, const SurfaceFluidTransportGeometry& geometry,
-                          const SurfaceFluidTransportWorkspace& workspace,
+                          SurfaceFluidTransportWorkspace& workspace,
                           std::vector<SurfaceFluidActiveComponent>& components, std::vector<std::uint8_t>& isMobile,
                           std::vector<std::int32_t>& cellOwnerComponent,
                           std::vector<double>& cellRetiredRemainingTimeSeconds,
                           std::uint32_t& activeComponentCountInOut, double& unfinishedVolumeSumOut,
-                          double& unfinishedDurationMaxOut, std::uint32_t& unfinishedComponentCountOut) {
+                          double& unfinishedDurationMaxOut, std::uint32_t& unfinishedComponentCountOut,
+                          bool countAsUnfinished) {
     auto& component = components[componentIndex];
     if (!component.active) {
         return;
     }
-    const bool hasUnfinishedTime = component.remainingTimeSeconds > 0.0;
+    const bool hasUnfinishedTime = countAsUnfinished && component.remainingTimeSeconds > 0.0;
     world::CompensatedSum localUnfinishedVolume{};
     bool hadMobileCells = false;
 
@@ -260,6 +261,8 @@ void retireFluidComponent(std::uint32_t componentIndex, const SurfaceFluidTransp
                 if (hasUnfinishedTime) {
                     world::accumulate(localUnfinishedVolume,
                                       workspace.thicknessMeters[cellIndex] * geometry.cellAreaSquareMeters[cellIndex]);
+                    workspace.isPendingMobile[cellIndex] = 1U;
+                    workspace.pendingRemainingTimeSeconds[cellIndex] = component.remainingTimeSeconds;
                 }
                 isMobile[cellIndex] = 0U;
                 cellOwnerComponent[cellIndex] = -1;
@@ -273,6 +276,8 @@ void retireFluidComponent(std::uint32_t componentIndex, const SurfaceFluidTransp
                 if (hasUnfinishedTime) {
                     world::accumulate(localUnfinishedVolume,
                                       workspace.thicknessMeters[cellIndex] * geometry.cellAreaSquareMeters[cellIndex]);
+                    workspace.isPendingMobile[cellIndex] = 1U;
+                    workspace.pendingRemainingTimeSeconds[cellIndex] = component.remainingTimeSeconds;
                 }
                 isMobile[cellIndex] = 0U;
             }

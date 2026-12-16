@@ -351,7 +351,10 @@ std::size_t advanceSpeculativeIsolatedFluidWave(
             }
             const auto& result = waveScratchInOut.clusterResults[clusterId];
             if (result.aborted) {
-                limit = clusters[clusterId].minimumBatchSlot;
+                const std::size_t abortSlot = (result.abortedAtClusterStep < clusters[clusterId].batchSlots.size())
+                                                  ? clusters[clusterId].batchSlots[result.abortedAtClusterStep]
+                                                  : clusters[clusterId].minimumBatchSlot;
+                limit = std::min(limit, abortSlot);
                 break;
             }
             if (stampedAny && footprintConflictsWithCommittedWave(geometry, result.localToGlobalCells,
@@ -471,6 +474,8 @@ std::size_t advanceSpeculativeIsolatedFluidWave(
             if (result.thicknessMeters[localIndex] > 0.0) {
                 workspaceInOut.isActive[globalCell] = 1U;
             }
+            workspaceInOut.isPendingMobile[globalCell] = result.isPendingMobile[localIndex];
+            workspaceInOut.pendingRemainingTimeSeconds[globalCell] = result.pendingRemainingTimeSeconds[localIndex];
             scratchInOut.isMobile[globalCell] = 0U;
             scratchInOut.cellOwnerComponent[globalCell] = -1;
             scratchInOut.cellRetiredRemainingTimeSeconds[globalCell] = result.retiredRemainingTimeSeconds[localIndex];

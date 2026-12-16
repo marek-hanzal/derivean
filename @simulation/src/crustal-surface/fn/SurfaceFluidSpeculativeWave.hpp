@@ -50,6 +50,7 @@ struct SpeculativeUnfinishedRetirement {
 // Compact committed-state delta for one speculatively evaluated spatial cluster of surface-fluid injections.
 struct SpeculativeClusterResult {
     bool aborted = true;
+    std::size_t abortedAtClusterStep = 0U;
     double minimumFinalRemainingTimeSeconds = 0.0;
     double maximumElapsedSpreadSeconds = 0.0;
     std::vector<SpeculativeUnfinishedRetirement> unfinishedRetirements;
@@ -63,6 +64,8 @@ struct SpeculativeClusterResult {
     std::vector<SurfaceFluidRheologyParameters> cellRheology;
     std::vector<double> localSpeciesThicknessMeters;
     std::vector<double> retiredRemainingTimeSeconds;
+    std::vector<std::uint8_t> isPendingMobile;
+    std::vector<double> pendingRemainingTimeSeconds;
 };
 
 // Reusable per-worker L1-resident scratch buffers (one per active worker thread).
@@ -76,8 +79,11 @@ struct SpeculativeExecutionScratch {
     std::vector<LocalSurfaceFluidNeighborSlot> localNeighbors;
     std::vector<std::uint8_t> localOwned;
     std::vector<std::uint8_t> localIsMobile;
+    std::vector<double> localActiveHeadDropOverArea;
+    std::vector<std::uint32_t> localActiveHeadDropCells;
     std::vector<double> localOutflowRates;
-    std::vector<double> localSlotOutflowRates;
+    std::vector<SurfaceFluidOutflowSlotState> localSlotOutflowStates;
+    std::vector<double> localSlotTransferVolumes;
     std::vector<SurfaceFluidDonorScalarState> localDonorScalars;
     std::vector<std::uint32_t> localUpdatedStamp;
     std::vector<double> localWatchlistMaximumFutureSeconds;

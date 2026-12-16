@@ -1,3 +1,5 @@
+// Cohesive crustal-stratigraphy property helpers (~266 lines): species equation lookup, multi-species density and
+// thermal aggregation, layer mixing wrappers, and Airy isostasy / negative-buoyancy queries including pending fluid.
 #include "crustal-surface/fn/CrustalStratigraphyHelpers.hpp"
 
 #include "crustal-surface/fn/StratigraphyMultiSpeciesInventory.hpp"
@@ -221,6 +223,15 @@ double computeCellAiryElevationMeters(const CrustalSurfaceState& state, const Sp
         const double layerDensity = computeLayerDensityKilogramsPerCubicMeter(state, lookup, layerIndex, cellIndex);
         airyElevationMeters += ((mantleDensity - layerDensity) / mantleDensity) * thickness;
     }
+    if (!state.pendingMobileSurfaceFluid.cells.empty()) {
+        const auto& pendingCells = state.pendingMobileSurfaceFluid.cells;
+        const auto iterator =
+            std::ranges::lower_bound(pendingCells, cellIndex, {}, &PendingMobileSurfaceFluidCell::cellIndex);
+        if (iterator != pendingCells.end() && iterator->cellIndex == cellIndex && iterator->thicknessMeters > 0.0) {
+            airyElevationMeters += ((mantleDensity - iterator->fluidDensityKilogramsPerCubicMeter) / mantleDensity) *
+                                   iterator->thicknessMeters;
+        }
+    }
     return airyElevationMeters;
 }
 
@@ -237,6 +248,16 @@ double computeCellNegativeBuoyancyMassPerSquareMeter(const CrustalSurfaceState& 
         const double layerDensity = computeLayerDensityKilogramsPerCubicMeter(state, lookup, layerIndex, cellIndex);
         if (layerDensity > mantleDensity) {
             negativeBuoyancyMass += (layerDensity - mantleDensity) * thickness;
+        }
+    }
+    if (!state.pendingMobileSurfaceFluid.cells.empty()) {
+        const auto& pendingCells = state.pendingMobileSurfaceFluid.cells;
+        const auto iterator =
+            std::ranges::lower_bound(pendingCells, cellIndex, {}, &PendingMobileSurfaceFluidCell::cellIndex);
+        if (iterator != pendingCells.end() && iterator->cellIndex == cellIndex && iterator->thicknessMeters > 0.0 &&
+            iterator->fluidDensityKilogramsPerCubicMeter > mantleDensity) {
+            negativeBuoyancyMass +=
+                (iterator->fluidDensityKilogramsPerCubicMeter - mantleDensity) * iterator->thicknessMeters;
         }
     }
     return negativeBuoyancyMass;

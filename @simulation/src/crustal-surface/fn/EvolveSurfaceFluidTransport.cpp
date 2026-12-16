@@ -1,5 +1,6 @@
-// Cohesive L_surface multi-species surface fluid transport orchestrator (~290 lines): canonical source ordering,
-// read-only permeability/volatile evaluation, joint gravity-current solve, and parallel deterministic commit.
+// Cohesive L_surface multi-species surface fluid transport orchestrator (~398 lines): canonical source ordering,
+// read-only permeability/volatile evaluation, joint gravity-current solve, pending carry-over, and deterministic
+// commit.
 #include "crustal-surface/fn/EvolveSurfaceFluidTransport.hpp"
 
 #include "crustal-surface/fn/AdvanceSurfaceFluidGravityCurrent.hpp"
@@ -35,7 +36,8 @@ SurfaceFluidTransportSummary evolveSurfaceFluidTransport(const world::voronoiSph
     if (decayPriorResidualHeatFlux) {
         decayResidualSurfaceFluidHeatFlux(lookup, stepDurationSeconds, stateInOut, workQueue);
     }
-    if (fluidSources.empty()) {
+    const bool hasPendingMobileFluid = !stateInOut.pendingMobileSurfaceFluid.cells.empty();
+    if (fluidSources.empty() && (!hasPendingMobileFluid || !(stepDurationSeconds > 0.0))) {
         summary.anySurfaceCapCompacted = compactSurfaceCapStratigraphy(lookup, stateInOut, workQueue);
         return summary;
     }
@@ -79,7 +81,42 @@ SurfaceFluidTransportSummary evolveSurfaceFluidTransport(const world::voronoiSph
     std::vector<std::uint32_t> resolvedSpeciesCountBySource(fluidSources.size(), 0U);
     world::CompensatedSum totalRequestedVolatileVolume{};
     world::CompensatedSum totalRequestedFluidVolume{};
+    world::CompensatedSum priorPendingFluidVolume{};
     double maximumSpreadTimeSeconds = 0.0;
+
+    if (hasPendingMobileFluid) {
+        const auto& pendingInventory = stateInOut.pendingMobileSurfaceFluid;
+        for (std::size_t slot = 0U; slot < pendingInventory.cells.size(); ++slot) {
+            const auto& pendingCell = pendingInventory.cells[slot];
+            if (pendingCell.cellIndex >= cellCount || !(pendingCell.thicknessMeters > 0.0) ||
+                slot + 1U >= pendingInventory.speciesEntryOffsets.size()) {
+                continue;
+            }
+            const double cellArea =
+                radiusSquaredSquareMeters * surfaceGrid.cellSolidAnglesSteradians[pendingCell.cellIndex];
+            if (!(cellArea > 0.0)) {
+                continue;
+            }
+            const std::uint32_t beginOffset = pendingInventory.speciesEntryOffsets[slot];
+            const std::uint32_t endOffset = pendingInventory.speciesEntryOffsets[slot + 1U];
+            double speciesThicknessSum = 0.0;
+            for (std::uint32_t entryIndex = beginOffset; entryIndex < endOffset; ++entryIndex) {
+                const auto& entry = pendingInventory.speciesEntries[entryIndex];
+                if (entry.speciesKey == 0U || !(entry.thicknessMeters > 0.0)) {
+                    continue;
+                }
+                if (std::ranges::find(activeSpeciesKeys, entry.speciesKey) == activeSpeciesKeys.end()) {
+                    activeSpeciesKeys.push_back(entry.speciesKey);
+                }
+                speciesThicknessSum += entry.thicknessMeters;
+            }
+            if (speciesThicknessSum > 0.0) {
+                world::accumulate(priorPendingFluidVolume, speciesThicknessSum * cellArea);
+                maximumSpreadTimeSeconds =
+                    std::max(maximumSpreadTimeSeconds, std::max(pendingCell.remainingSpreadDurationSeconds, 0.0));
+            }
+        }
+    }
 
     for (const std::size_t sourceIndex : sourceOrder) {
         const auto& record = fluidSources[sourceIndex];
@@ -140,8 +177,10 @@ SurfaceFluidTransportSummary evolveSurfaceFluidTransport(const world::voronoiSph
     summary.totalUncondensedVolatileVolumeCubicMeters = std::max(
         0.0, summary.totalRequestedVolatileVolumeCubicMeters - summary.totalCondensedVolatileVolumeCubicMeters);
     summary.totalRequestedFluidVolumeCubicMeters = world::combined(totalRequestedFluidVolume);
+    const double totalPriorPendingVolume = world::combined(priorPendingFluidVolume);
+    const double totalInputFluidVolume = totalPriorPendingVolume + summary.totalRequestedFluidVolumeCubicMeters;
 
-    if (!activeSpeciesKeys.empty() && summary.totalRequestedFluidVolumeCubicMeters > 0.0) {
+    if (!activeSpeciesKeys.empty() && totalInputFluidVolume > 0.0) {
         std::ranges::sort(activeSpeciesKeys);
         const std::size_t activeSpeciesCount = activeSpeciesKeys.size();
         const double lockupFraction = std::clamp(configuration.surfaceFluidLockupCrystalFraction, 0.25, 0.90);
@@ -180,20 +219,20 @@ SurfaceFluidTransportSummary evolveSurfaceFluidTransport(const world::voronoiSph
             .sourceTemperatureKelvin = std::vector<double>(cellCount, 0.0),
             .cellRheology = std::vector<SurfaceFluidRheologyParameters>(cellCount),
             .activeSpeciesCount = activeSpeciesCount,
+            .activeSpeciesKeys = activeSpeciesKeys,
             .speciesThicknessMeters =
                 std::vector<double>(static_cast<std::size_t>(cellCount) * activeSpeciesCount, 0.0),
             .isActive = std::vector<std::uint8_t>(cellCount, 0U),
+            .isPendingMobile = std::vector<std::uint8_t>(cellCount, 0U),
+            .pendingRemainingTimeSeconds = std::vector<double>(cellCount, 0.0),
         };
 
-        // Pass 2: solve mobile sources with per-component local CFL budgets and dynamic edge-contact merging
-        // on the shared pre-commit topographic elevation snapshot.
+        // Pass 2: solve mobile sources and any carried-over pending mobile fluid with per-component monotone
+        // flux-limited substeps and dynamic edge-contact merging on the shared pre-commit topographic snapshot.
         const SurfaceFluidGravityCurrentOutcome transportOutcome =
             advanceSurfaceFluidGravityCurrent(surfaceGrid, planetRadiusMeters, radiusSquaredSquareMeters, injections,
                                               surfaceGravityMetersPerSecondSquared, maximumSpreadTimeSeconds,
                                               configuration, stateInOut, workspace, workQueue);
-        summary.unfinishedMobileFluidVolumeCubicMeters = transportOutcome.unfinishedMobileFluidVolumeCubicMeters;
-        summary.unfinishedSpreadDurationSeconds = transportOutcome.unfinishedSpreadDurationSeconds;
-        summary.unfinishedFluidComponentCount = transportOutcome.unfinishedFluidComponentCount;
         summary.unspreadPositiveDurationSourceCount = transportOutcome.unspreadPositiveDurationSourceCount;
 
         constexpr std::size_t commitChunkSize = 2048U;
@@ -220,6 +259,11 @@ SurfaceFluidTransportSummary evolveSurfaceFluidTransport(const world::voronoiSph
                 const double depositedThickness = workspace.thicknessMeters[cellIndex];
                 const double cellArea = radiusSquaredSquareMeters * surfaceGrid.cellSolidAnglesSteradians[cellIndex];
                 if (!(depositedThickness > 0.0) || !(cellArea > 0.0)) {
+                    continue;
+                }
+                if (workspace.isPendingMobile[cellIndex] != 0U &&
+                    workspace.pendingRemainingTimeSeconds[cellIndex] > 0.0) {
+                    ++localWettedCount;
                     continue;
                 }
                 const double* cellSpecies =
@@ -258,6 +302,66 @@ SurfaceFluidTransportSummary evolveSurfaceFluidTransport(const world::voronoiSph
         applyStratigraphyMultiSpeciesUpdates(stateInOut.layerMultiSpeciesInventories[surfaceCapLayerIndex],
                                              chunkCapUpdates);
 
+        // Export any genuinely unfinished mobile cells in ascending cellIndex order without committing them into
+        // solidified surfaceCap so continuation and save/load resume cleanly with exact mass & species conservation.
+        auto& pendingOut = stateInOut.pendingMobileSurfaceFluid;
+        pendingOut.cells.clear();
+        pendingOut.speciesEntryOffsets.clear();
+        pendingOut.speciesEntries.clear();
+        world::CompensatedSum totalPendingOutVolume{};
+        double maximumPendingRemainingSeconds = 0.0;
+        for (const std::uint32_t cellIndex : workspace.activeCells) {
+            if (workspace.isPendingMobile[cellIndex] == 0U) {
+                continue;
+            }
+            const double remainingSeconds = workspace.pendingRemainingTimeSeconds[cellIndex];
+            const double cellArea = radiusSquaredSquareMeters * surfaceGrid.cellSolidAnglesSteradians[cellIndex];
+            if (!(workspace.thicknessMeters[cellIndex] > 0.0) || !(remainingSeconds > 0.0) || !(cellArea > 0.0)) {
+                continue;
+            }
+            const double* cellSpecies =
+                workspace.speciesThicknessMeters.data() + static_cast<std::size_t>(cellIndex) * activeSpeciesCount;
+            const std::size_t entryBeginIndex = pendingOut.speciesEntries.size();
+            double summedSpeciesThickness = 0.0;
+            for (std::size_t activeSlot = 0U; activeSlot < activeSpeciesCount; ++activeSlot) {
+                const double speciesThickness = cellSpecies[activeSlot];
+                if (speciesThickness > 0.0) {
+                    pendingOut.speciesEntries.push_back(PendingMobileSurfaceFluidSpeciesEntry{
+                        .speciesKey = activeSpeciesKeys[activeSlot],
+                        .thicknessMeters = speciesThickness,
+                    });
+                    summedSpeciesThickness += speciesThickness;
+                }
+            }
+            if (!(summedSpeciesThickness > 0.0)) {
+                pendingOut.speciesEntries.resize(entryBeginIndex);
+                continue;
+            }
+            if (pendingOut.speciesEntryOffsets.empty()) {
+                pendingOut.speciesEntryOffsets.push_back(0U);
+            }
+            const auto& rheology = workspace.cellRheology[cellIndex];
+            pendingOut.cells.push_back(PendingMobileSurfaceFluidCell{
+                .cellIndex = cellIndex,
+                .thicknessMeters = summedSpeciesThickness,
+                .temperatureKelvin = workspace.temperatureKelvin[cellIndex],
+                .sourceTemperatureKelvin = workspace.sourceTemperatureKelvin[cellIndex],
+                .remainingSpreadDurationSeconds = remainingSeconds,
+                .solidusTemperatureKelvin = rheology.solidusTemperatureKelvin,
+                .liquidusTemperatureKelvin = rheology.liquidusTemperatureKelvin,
+                .lockupCrystalFraction = rheology.lockupCrystalFraction,
+                .fluidDensityKilogramsPerCubicMeter = rheology.fluidDensityKilogramsPerCubicMeter,
+                .naturalLogLiquidViscosityPascalSeconds = rheology.logLiquidViscosity,
+                .specificHeatCapacityJoulesPerKilogramKelvin = rheology.specificHeatJoulesPerKilogramKelvin,
+                .latentHeatOfFusionJoulesPerKilogram = rheology.latentHeatOfFusionJoulesPerKilogram,
+                .thermalEmissivity = rheology.thermalEmissivity,
+                .appliedAiryElevationOffsetMeters = 0.0,
+            });
+            pendingOut.speciesEntryOffsets.push_back(static_cast<std::uint32_t>(pendingOut.speciesEntries.size()));
+            world::accumulate(totalPendingOutVolume, summedSpeciesThickness * cellArea);
+            maximumPendingRemainingSeconds = std::max(maximumPendingRemainingSeconds, remainingSeconds);
+        }
+
         world::CompensatedSum totalEmplacedFluidVolume{};
         std::array<world::CompensatedSum, maximumIndexedSpeciesKey> emplacedSpeciesSums{};
         for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {
@@ -274,12 +378,17 @@ SurfaceFluidTransportSummary evolveSurfaceFluidTransport(const world::voronoiSph
         }
 
         summary.totalEmplacedFluidVolumeCubicMeters = world::combined(totalEmplacedFluidVolume);
+        summary.unfinishedMobileFluidVolumeCubicMeters = world::combined(totalPendingOutVolume);
+        summary.unfinishedSpreadDurationSeconds = maximumPendingRemainingSeconds;
+        summary.unfinishedFluidComponentCount =
+            pendingOut.cells.empty() ? 0U : std::max(transportOutcome.unfinishedFluidComponentCount, 1U);
         for (std::uint32_t key = 0U; key < maximumIndexedSpeciesKey; ++key) {
             summary.emplacedVolumeBySpeciesCubicMeters[key] = world::combined(emplacedSpeciesSums[key]);
         }
         summary.relativeVolumeConservationError =
-            std::abs(summary.totalEmplacedFluidVolumeCubicMeters - summary.totalRequestedFluidVolumeCubicMeters) /
-            summary.totalRequestedFluidVolumeCubicMeters;
+            std::abs((summary.totalEmplacedFluidVolumeCubicMeters + summary.unfinishedMobileFluidVolumeCubicMeters) -
+                     totalInputFluidVolume) /
+            std::max(totalInputFluidVolume, 1.0);
     }
 
     // Uniform per-step Surface Cap compaction across all cells (independent of whether a fluid deposit occurred).

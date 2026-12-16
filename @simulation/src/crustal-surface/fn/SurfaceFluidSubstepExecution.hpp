@@ -19,18 +19,21 @@ namespace derivean::simulation::crustalSurface {
 // Reusable scratch buffers allocated once per gravity-current solve and shared across dense and sparse substeps.
 struct SurfaceFluidSubstepScratch {
     SurfaceFluidNextStateBuffers nextBuffers;
-    std::vector<double> cellSlotOutflowRates;
+    std::vector<SurfaceFluidOutflowSlotState> cellSlotOutflowStates;
+    std::vector<double> cellSlotTransferVolumes;
     std::vector<double> outflowRates;
     std::vector<SurfaceFluidDonorScalarState> donorScalars;
+    std::vector<double> activeHeadDropOverArea;
     std::vector<std::uint8_t> isMobile;
     std::vector<std::int32_t> cellOwnerComponent;
     std::vector<double> cellRetiredRemainingTimeSeconds;
+    std::vector<std::uint32_t> activeHeadDropCells;
     std::vector<std::uint32_t> updatedCells;
     std::vector<std::uint32_t> updatedStamp;
     std::uint32_t substepStampCounter = 0U;
     std::vector<std::uint32_t> breadthFirstSearchStamp;
     std::uint32_t breadthFirstSearchStampCounter = 0U;
-    std::vector<double> chunkMinimumSubsteps;
+    std::vector<SurfaceFluidOutflowChunkSummary> chunkOutflowSummaries;
     std::vector<SurfaceFluidGatherChunkSummary> chunkGatherSummaries;
 };
 

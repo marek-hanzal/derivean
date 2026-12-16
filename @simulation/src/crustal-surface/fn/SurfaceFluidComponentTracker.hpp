@@ -55,11 +55,12 @@ void assignInjectedMobileCellsToComponents(
     std::uint32_t& breadthFirstSearchStampCounter, std::uint32_t& activeComponentCountInOut);
 
 void retireFluidComponent(std::uint32_t componentIndex, const SurfaceFluidTransportGeometry& geometry,
-                          const SurfaceFluidTransportWorkspace& workspace,
+                          SurfaceFluidTransportWorkspace& workspace,
                           std::vector<SurfaceFluidActiveComponent>& components, std::vector<std::uint8_t>& isMobile,
                           std::vector<std::int32_t>& cellOwnerComponent,
                           std::vector<double>& cellRetiredRemainingTimeSeconds,
                           std::uint32_t& activeComponentCountInOut, double& unfinishedVolumeSumOut,
-                          double& unfinishedDurationMaxOut, std::uint32_t& unfinishedComponentCountOut);
+                          double& unfinishedDurationMaxOut, std::uint32_t& unfinishedComponentCountOut,
+                          bool countAsUnfinished = true);
 
 } // namespace derivean::simulation::crustalSurface

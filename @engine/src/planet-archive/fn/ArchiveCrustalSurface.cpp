@@ -1,5 +1,6 @@
-// Cohesive crustal-surface archive codec (~285 lines): serializes 4-layer stratigraphy, cached top-2 display keys,
-// physical state fields, impact crater catalog, and trailing backward-compatible "CMSP" multi-species inventories.
+// Cohesive crustal-surface archive codec (~516 lines): canonical single-format serialization of 4-layer stratigraphy,
+// cached top-2 display keys, physical state fields, impact crater catalog, "CMSP" multi-species inventories, and
+// "CMOB" pending unfinished mobile surface-fluid carry-over state.
 #include "planet-archive/fn/ArchiveCrustalSurface.hpp"
 
 #include "crustal-surface/fn/CrustalStratigraphyHelpers.hpp"
@@ -17,6 +18,7 @@ namespace {
 
 constexpr std::uint32_t crustalSurfaceRecordSignature = 0x54535243U;     // "CRST" little-endian
 constexpr std::uint32_t multiSpeciesStratigraphySignature = 0x50534D43U; // "CMSP" little-endian
+constexpr std::uint32_t pendingMobileFluidSignature = 0x424F4D43U;       // "CMOB" little-endian
 constexpr std::size_t crustalSurfaceHeaderBytes =
     sizeof(std::uint32_t) * 4U + sizeof(std::uint64_t) + sizeof(double) * 3U;
 constexpr std::size_t crustalSurfaceBytesPerCell =
@@ -24,6 +26,9 @@ constexpr std::size_t crustalSurfaceBytesPerCell =
     sizeof(float) * 8U;
 constexpr std::size_t multiSpeciesCellHeaderBytes = sizeof(std::uint32_t) + sizeof(std::uint8_t);
 constexpr std::size_t multiSpeciesEntryBytes = sizeof(std::uint8_t) + sizeof(float);
+constexpr std::size_t pendingMobileCellHeaderBytes =
+    sizeof(std::uint32_t) + sizeof(std::uint8_t) + sizeof(double) * 13U;
+constexpr std::size_t pendingMobileSpeciesEntryBytes = sizeof(std::uint8_t) + sizeof(double);
 
 [[nodiscard]] bool hasConsistentMultiSpeciesInventories(
     const simulation::crustalSurface::CrustalSurfaceState& state) noexcept {
@@ -68,6 +73,59 @@ constexpr std::size_t multiSpeciesEntryBytes = sizeof(std::uint8_t) + sizeof(flo
     return true;
 }
 
+[[nodiscard]] bool isValidPendingMobileFluidCell(const simulation::crustalSurface::PendingMobileSurfaceFluidCell& cell,
+                                                 std::uint32_t cellCount) noexcept {
+    return cell.cellIndex < cellCount && std::isfinite(cell.thicknessMeters) && cell.thicknessMeters > 0.0 &&
+           std::isfinite(cell.temperatureKelvin) && cell.temperatureKelvin > 0.0 &&
+           std::isfinite(cell.sourceTemperatureKelvin) && cell.sourceTemperatureKelvin > 0.0 &&
+           std::isfinite(cell.remainingSpreadDurationSeconds) && cell.remainingSpreadDurationSeconds > 0.0 &&
+           std::isfinite(cell.solidusTemperatureKelvin) && cell.solidusTemperatureKelvin > 0.0 &&
+           std::isfinite(cell.liquidusTemperatureKelvin) &&
+           cell.liquidusTemperatureKelvin >= cell.solidusTemperatureKelvin &&
+           std::isfinite(cell.lockupCrystalFraction) && cell.lockupCrystalFraction > 0.0 &&
+           cell.lockupCrystalFraction < 1.0 && std::isfinite(cell.fluidDensityKilogramsPerCubicMeter) &&
+           cell.fluidDensityKilogramsPerCubicMeter > 0.0 &&
+           std::isfinite(cell.naturalLogLiquidViscosityPascalSeconds) &&
+           std::isfinite(cell.specificHeatCapacityJoulesPerKilogramKelvin) &&
+           cell.specificHeatCapacityJoulesPerKilogramKelvin > 0.0 &&
+           std::isfinite(cell.latentHeatOfFusionJoulesPerKilogram) && cell.latentHeatOfFusionJoulesPerKilogram >= 0.0 &&
+           std::isfinite(cell.thermalEmissivity) && cell.thermalEmissivity > 0.0 && cell.thermalEmissivity <= 1.0 &&
+           std::isfinite(cell.appliedAiryElevationOffsetMeters);
+}
+
+[[nodiscard]] bool hasConsistentPendingMobileFluid(
+    const simulation::crustalSurface::CrustalSurfaceState& state) noexcept {
+    const auto& pending = state.pendingMobileSurfaceFluid;
+    if (pending.cells.empty()) {
+        return pending.speciesEntryOffsets.empty() && pending.speciesEntries.empty();
+    }
+    if (pending.speciesEntryOffsets.size() != pending.cells.size() + 1U || pending.speciesEntryOffsets.front() != 0U ||
+        pending.speciesEntryOffsets.back() != pending.speciesEntries.size()) {
+        return false;
+    }
+    for (std::size_t slot = 0U; slot < pending.cells.size(); ++slot) {
+        const auto& cell = pending.cells[slot];
+        if (!isValidPendingMobileFluidCell(cell, state.cellCount) ||
+            (slot > 0U && cell.cellIndex <= pending.cells[slot - 1U].cellIndex)) {
+            return false;
+        }
+        const std::uint32_t beginOffset = pending.speciesEntryOffsets[slot];
+        const std::uint32_t endOffset = pending.speciesEntryOffsets[slot + 1U];
+        if (endOffset <= beginOffset ||
+            (endOffset - beginOffset) > simulation::crustalSurface::maximumIndexedSpeciesKey) {
+            return false;
+        }
+        for (std::uint32_t entryIndex = beginOffset; entryIndex < endOffset; ++entryIndex) {
+            const auto& entry = pending.speciesEntries[entryIndex];
+            if (entry.speciesKey == 0U || !std::isfinite(entry.thicknessMeters) || !(entry.thicknessMeters > 0.0) ||
+                (entryIndex > beginOffset && entry.speciesKey <= pending.speciesEntries[entryIndex - 1U].speciesKey)) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 [[nodiscard]] bool hasConsistentCellArrays(const simulation::crustalSurface::CrustalSurfaceState& state) noexcept {
     const std::size_t count = state.cellCount;
     for (std::uint32_t layerIndex = 0U; layerIndex < simulation::crustalSurface::crustalStratigraphyLayerCount;
@@ -83,7 +141,118 @@ constexpr std::size_t multiSpeciesEntryBytes = sizeof(std::uint8_t) + sizeof(flo
            state.plateVelocityNorthMetersPerSecond.size() == count && state.plasticDamage.size() == count &&
            state.strainRateInvariantPerSecond.size() == count && state.surfaceSkinTemperatureKelvin.size() == count &&
            state.emplacedSurfaceFluidThicknessMeters.size() == count &&
-           state.surfaceFluidHeatFluxWattsPerSquareMeter.size() == count && hasConsistentMultiSpeciesInventories(state);
+           state.surfaceFluidHeatFluxWattsPerSquareMeter.size() == count &&
+           hasConsistentMultiSpeciesInventories(state) && hasConsistentPendingMobileFluid(state);
+}
+
+[[nodiscard]] std::size_t computePendingMobileFluidArchiveBytes(
+    const simulation::crustalSurface::CrustalSurfaceState& state) noexcept {
+    const auto& pending = state.pendingMobileSurfaceFluid;
+    return sizeof(std::uint32_t) * 2U + pending.cells.size() * pendingMobileCellHeaderBytes +
+           pending.speciesEntries.size() * pendingMobileSpeciesEntryBytes;
+}
+
+void appendPendingMobileFluid(std::vector<std::byte>& bytes,
+                              const simulation::crustalSurface::CrustalSurfaceState& state) {
+    const auto& pending = state.pendingMobileSurfaceFluid;
+    number::append(bytes, pendingMobileFluidSignature);
+    const auto pendingCellCount = static_cast<std::uint32_t>(pending.cells.size());
+    number::append(bytes, pendingCellCount);
+    for (std::uint32_t slot = 0U; slot < pendingCellCount; ++slot) {
+        const auto& cell = pending.cells[slot];
+        const std::uint32_t beginOffset = pending.speciesEntryOffsets[slot];
+        const std::uint32_t endOffset = pending.speciesEntryOffsets[slot + 1U];
+        number::append(bytes, cell.cellIndex);
+        number::append(bytes, static_cast<std::uint8_t>(endOffset - beginOffset));
+        number::appendBinary64(bytes, cell.thicknessMeters);
+        number::appendBinary64(bytes, cell.temperatureKelvin);
+        number::appendBinary64(bytes, cell.sourceTemperatureKelvin);
+        number::appendBinary64(bytes, cell.remainingSpreadDurationSeconds);
+        number::appendBinary64(bytes, cell.solidusTemperatureKelvin);
+        number::appendBinary64(bytes, cell.liquidusTemperatureKelvin);
+        number::appendBinary64(bytes, cell.lockupCrystalFraction);
+        number::appendBinary64(bytes, cell.fluidDensityKilogramsPerCubicMeter);
+        number::appendBinary64(bytes, cell.naturalLogLiquidViscosityPascalSeconds);
+        number::appendBinary64(bytes, cell.specificHeatCapacityJoulesPerKilogramKelvin);
+        number::appendBinary64(bytes, cell.latentHeatOfFusionJoulesPerKilogram);
+        number::appendBinary64(bytes, cell.thermalEmissivity);
+        number::appendBinary64(bytes, cell.appliedAiryElevationOffsetMeters);
+        for (std::uint32_t entryIndex = beginOffset; entryIndex < endOffset; ++entryIndex) {
+            const auto& entry = pending.speciesEntries[entryIndex];
+            number::append(bytes, entry.speciesKey);
+            number::appendBinary64(bytes, entry.thicknessMeters);
+        }
+    }
+}
+
+[[nodiscard]] std::expected<void, std::string> takePendingMobileFluid(
+    std::span<const std::byte>& cursor, simulation::crustalSurface::CrustalSurfaceState& stateOut) {
+    if (cursor.size() < sizeof(std::uint32_t) * 2U) {
+        return std::unexpected("Truncated archived crustal pending mobile fluid header");
+    }
+    if (number::take<std::uint32_t>(cursor) != pendingMobileFluidSignature) {
+        return std::unexpected("Unknown archived crustal pending mobile fluid signature");
+    }
+    const std::uint32_t pendingCellCount = number::take<std::uint32_t>(cursor);
+    if (pendingCellCount > stateOut.cellCount) {
+        return std::unexpected("Archived crustal pending mobile fluid cell count exceeds grid size");
+    }
+    auto& pending = stateOut.pendingMobileSurfaceFluid;
+    if (pendingCellCount > 0U) {
+        pending.cells.reserve(pendingCellCount);
+        pending.speciesEntryOffsets.reserve(static_cast<std::size_t>(pendingCellCount) + 1U);
+        for (std::uint32_t slot = 0U; slot < pendingCellCount; ++slot) {
+            if (cursor.size() < pendingMobileCellHeaderBytes) {
+                return std::unexpected("Truncated archived crustal pending mobile fluid cell record");
+            }
+            simulation::crustalSurface::PendingMobileSurfaceFluidCell cell{};
+            cell.cellIndex = number::take<std::uint32_t>(cursor);
+            const std::uint8_t speciesCount = number::take<std::uint8_t>(cursor);
+            cell.thicknessMeters = number::takeBinary64(cursor);
+            cell.temperatureKelvin = number::takeBinary64(cursor);
+            cell.sourceTemperatureKelvin = number::takeBinary64(cursor);
+            cell.remainingSpreadDurationSeconds = number::takeBinary64(cursor);
+            cell.solidusTemperatureKelvin = number::takeBinary64(cursor);
+            cell.liquidusTemperatureKelvin = number::takeBinary64(cursor);
+            cell.lockupCrystalFraction = number::takeBinary64(cursor);
+            cell.fluidDensityKilogramsPerCubicMeter = number::takeBinary64(cursor);
+            cell.naturalLogLiquidViscosityPascalSeconds = number::takeBinary64(cursor);
+            cell.specificHeatCapacityJoulesPerKilogramKelvin = number::takeBinary64(cursor);
+            cell.latentHeatOfFusionJoulesPerKilogram = number::takeBinary64(cursor);
+            cell.thermalEmissivity = number::takeBinary64(cursor);
+            cell.appliedAiryElevationOffsetMeters = number::takeBinary64(cursor);
+            if (!isValidPendingMobileFluidCell(cell, stateOut.cellCount) ||
+                (slot > 0U && cell.cellIndex <= pending.cells.back().cellIndex) || speciesCount == 0U ||
+                speciesCount > simulation::crustalSurface::maximumIndexedSpeciesKey) {
+                return std::unexpected("Archived crustal pending mobile fluid cell metadata is invalid");
+            }
+            if (cursor.size() < static_cast<std::size_t>(speciesCount) * pendingMobileSpeciesEntryBytes) {
+                return std::unexpected("Truncated archived crustal pending mobile fluid species entries");
+            }
+            pending.cells.push_back(cell);
+            pending.speciesEntryOffsets.push_back(static_cast<std::uint32_t>(pending.speciesEntries.size()));
+            std::uint8_t previousKey = 0U;
+            for (std::uint8_t index = 0U; index < speciesCount; ++index) {
+                const std::uint8_t speciesKey = number::take<std::uint8_t>(cursor);
+                const double thicknessMeters = number::takeBinary64(cursor);
+                if (speciesKey == 0U || (index > 0U && speciesKey <= previousKey) || !std::isfinite(thicknessMeters) ||
+                    !(thicknessMeters > 0.0)) {
+                    return std::unexpected(
+                        "Archived crustal pending mobile fluid species entry contains invalid key or thickness");
+                }
+                previousKey = speciesKey;
+                pending.speciesEntries.push_back(simulation::crustalSurface::PendingMobileSurfaceFluidSpeciesEntry{
+                    .speciesKey = speciesKey,
+                    .thicknessMeters = thicknessMeters,
+                });
+            }
+        }
+        pending.speciesEntryOffsets.push_back(static_cast<std::uint32_t>(pending.speciesEntries.size()));
+    }
+    if (!cursor.empty()) {
+        return std::unexpected("Unexpected trailing bytes after archived crustal pending mobile fluid");
+    }
+    return {};
 }
 
 [[nodiscard]] std::size_t computeMultiSpeciesArchiveBytes(
@@ -123,10 +292,6 @@ void appendMultiSpeciesInventories(std::vector<std::byte>& bytes,
 
 [[nodiscard]] std::expected<void, std::string> takeMultiSpeciesInventories(
     std::span<const std::byte>& cursor, simulation::crustalSurface::CrustalSurfaceState& stateOut) {
-    if (cursor.empty()) {
-        // Legacy archive without multi-species block: cached top-2 layer fields remain authoritative.
-        return {};
-    }
     if (cursor.size() < sizeof(std::uint32_t)) {
         return std::unexpected("Truncated archived crustal multi-species stratigraphy header");
     }
@@ -181,9 +346,6 @@ void appendMultiSpeciesInventories(std::vector<std::byte>& bytes,
         }
         inventory.entryOffsets.push_back(static_cast<std::uint32_t>(inventory.speciesEntries.size()));
     }
-    if (!cursor.empty()) {
-        return std::unexpected("Unexpected trailing bytes after archived crustal multi-species stratigraphy");
-    }
     return {};
 }
 
@@ -234,7 +396,7 @@ std::expected<std::vector<std::byte>, std::string> encodeCrustalSurfaceState(
     const std::size_t totalBytes =
         crustalSurfaceHeaderBytes + static_cast<std::size_t>(crustalSurface.cellCount) * crustalSurfaceBytesPerCell +
         computeImpactCraterCatalogArchiveBytes(crustalSurface.impactCatalog, crustalSurface.cellCount) +
-        computeMultiSpeciesArchiveBytes(crustalSurface);
+        computeMultiSpeciesArchiveBytes(crustalSurface) + computePendingMobileFluidArchiveBytes(crustalSurface);
     if (totalBytes > maximumArchiveBytes) {
         return std::unexpected("Crustal surface continuation exceeds maximum archive size");
     }
@@ -274,6 +436,7 @@ std::expected<std::vector<std::byte>, std::string> encodeCrustalSurfaceState(
         return std::unexpected(std::move(impactEncoded.error()));
     }
     appendMultiSpeciesInventories(bytes, crustalSurface);
+    appendPendingMobileFluid(bytes, crustalSurface);
     return bytes;
 } catch (const std::exception& failure) {
     return std::unexpected(failure.what());
@@ -341,6 +504,9 @@ std::expected<simulation::crustalSurface::CrustalSurfaceState, std::string> deco
     state.impactCatalog = std::move(*decodedImpacts);
     if (auto multiSpecies = takeMultiSpeciesInventories(cursor, state); !multiSpecies) {
         return std::unexpected(std::move(multiSpecies.error()));
+    }
+    if (auto pendingMobile = takePendingMobileFluid(cursor, state); !pendingMobile) {
+        return std::unexpected(std::move(pendingMobile.error()));
     }
     return state;
 } catch (const std::exception& failure) {

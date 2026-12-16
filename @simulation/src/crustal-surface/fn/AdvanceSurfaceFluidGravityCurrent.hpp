@@ -72,8 +72,11 @@ struct SurfaceFluidTransportWorkspace {
     std::vector<double> sourceTemperatureKelvin;
     std::vector<SurfaceFluidRheologyParameters> cellRheology;
     std::size_t activeSpeciesCount = 0U;
+    std::vector<std::uint8_t> activeSpeciesKeys;
     std::vector<double> speciesThicknessMeters;
     std::vector<std::uint8_t> isActive;
+    std::vector<std::uint8_t> isPendingMobile;
+    std::vector<double> pendingRemainingTimeSeconds;
     std::vector<std::uint32_t> activeCells;
 };
 

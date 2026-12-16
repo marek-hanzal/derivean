@@ -60,15 +60,15 @@ SurfaceFluidTransportGeometry buildSurfaceFluidTransportGeometry(
                     (edge.firstCellIndex == cellIndex) ? edge.secondCellIndex : edge.firstCellIndex;
                 const double centerDistanceMeters = std::max(planetRadiusMeters * edge.centerArcRadians, 1.0);
                 const double edgeWidthMeters = planetRadiusMeters * edge.edgeArcRadians;
+                const std::uint8_t reverseNeighborCount =
+                    std::min<std::uint8_t>(surfaceGrid.cellPolygonVertexCounts[neighborIndex],
+                                           static_cast<std::uint8_t>(maximumSurfaceFluidNeighborSlots));
                 geometry.outflowNeighborEdges[baseSlot + slot] = SurfaceFluidOutflowNeighborEdge{
                     .neighborCellIndex = neighborIndex,
                     .edgeWidthMeters = edgeWidthMeters,
                     .edgeWidthOverCenterDistance = edgeWidthMeters / centerDistanceMeters,
                 };
 
-                const std::uint8_t reverseNeighborCount =
-                    std::min<std::uint8_t>(surfaceGrid.cellPolygonVertexCounts[neighborIndex],
-                                           static_cast<std::uint8_t>(maximumSurfaceFluidNeighborSlots));
                 std::uint32_t reverseSlot = 0U;
                 for (std::uint8_t candidateSlot = 0U; candidateSlot < reverseNeighborCount; ++candidateSlot) {
                     if (surfaceGrid.cellIncidentEdgeIndices[neighborIndex][candidateSlot] == edgeIndex) {
@@ -89,6 +89,11 @@ SurfaceFluidTransportGeometry buildSurfaceFluidTransportGeometry(
     } else {
         for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {
             buildChunk(chunkIndex);
+        }
+    }
+    for (const auto& pendingCell : preCommitState.pendingMobileSurfaceFluid.cells) {
+        if (pendingCell.cellIndex < cellCount) {
+            geometry.bedElevationMeters[pendingCell.cellIndex] -= pendingCell.appliedAiryElevationOffsetMeters;
         }
     }
     return geometry;

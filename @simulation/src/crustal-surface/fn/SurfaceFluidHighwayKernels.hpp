@@ -36,7 +36,9 @@ constexpr double surfaceFluidStefanBoltzmannConstant = 5.670374419e-8;
                                                              double headDropMeters,
                                                              const SurfaceFluidOutflowNeighborEdge& edge) noexcept {
     const double viscousDischarge = viscousMobility * headDropMeters * edge.edgeWidthOverCenterDistance;
-    const double inertialPrefix = thicknessMeters * edge.edgeWidthMeters;
+    // Continuous shallow-water inertial discharge bound: matches dam-break/downhill h * W * sqrt(g * max(h, dEta))
+    // when dEta >= h and linear gravity-wave flux dEta * W * sqrt(g * h) when dEta < h (zero jump at dEta -> 0+).
+    const double inertialPrefix = std::min(thicknessMeters, headDropMeters) * edge.edgeWidthMeters;
     if (viscousDischarge < 1.0e100 && inertialPrefix < 1.0e100) {
         const double inertialSquared =
             inertialPrefix * inertialPrefix * gravityMetersPerSecondSquared * std::max(thicknessMeters, headDropMeters);
@@ -47,14 +49,48 @@ constexpr double surfaceFluidStefanBoltzmannConstant = 5.670374419e-8;
     return std::min(viscousDischarge, inertialDischarge);
 }
 
+// Analytical monotone pairwise free-surface relaxation volume DeltaV = DeltaV_eq * (1 - exp(-Q * dt / DeltaV_eq)).
+// Recovers exact explicit flux Q * dt as dt -> 0 via -expm1(-x) and saturates smoothly at DeltaV_eq as dt -> infinity,
+// strictly preventing free-surface inversion or checkerboard oscillation at any substep size.
+[[nodiscard]] inline double computeSurfaceFluidMonotoneTransferVolume(double dischargeRateCubicMetersPerSecond,
+                                                                      double maximumEquilibriumVolumeCubicMeters,
+                                                                      double substepSeconds) noexcept {
+    if (!(dischargeRateCubicMetersPerSecond > 0.0) || !(maximumEquilibriumVolumeCubicMeters > 0.0) ||
+        !(substepSeconds > 0.0)) {
+        return 0.0;
+    }
+    const double relaxationExponent =
+        (dischargeRateCubicMetersPerSecond * substepSeconds) / maximumEquilibriumVolumeCubicMeters;
+    if (relaxationExponent >= 40.0) {
+        return maximumEquilibriumVolumeCubicMeters;
+    }
+    return maximumEquilibriumVolumeCubicMeters * (-std::expm1(-relaxationExponent));
+}
+
 inline void updateSurfaceFluidCellSubstepLimit(const SurfaceFluidRheologyParameters& rheology, double cellArea,
                                                double thicknessMeters, double temperatureKelvin,
                                                double ambientSkinFourthPower, double totalRate,
+                                               double totalEquilibriumVolumeCubicMeters,
                                                double significantCoolingThicknessFloor, double exposedCrustFraction,
                                                double& localMinimumSubstepSecondsInOut) noexcept {
-    if (totalRate > 0.0) {
-        localMinimumSubstepSecondsInOut =
-            std::min(localMinimumSubstepSecondsInOut, (0.25 * cellArea * thicknessMeters) / totalRate);
+    const double cellVolume = cellArea * thicknessMeters;
+    // Smooth monotone hydraulic substep limit paired with exact head-drop-weighted spectral conductance:
+    // Every advancing dry front (1..3+ dry neighbors) has r_eq in [0.50, 0.75] and steep slopes have r_eq > 0.75,
+    // while leveled pools / gentle shields have r_eq <= 0.10. Setting r_min = 0.25 cleanly resolves active bulk fronts
+    // while stretching smoothly (C^infinity) to +infinity as pools level, handing off to radiative cooling.
+    // Because the exponential edge limiter is unconditionally monotone and mass-conserving at any dt, thin apron
+    // films below significantCoolingThicknessFloor drain stably without trapping the bulk current's substep.
+    constexpr double equilibriumRatioFloor = 0.20;
+    constexpr double maximumHydraulicDrainFraction = 0.25;
+    if (thicknessMeters >= significantCoolingThicknessFloor && totalRate > 0.0 && cellVolume > 0.0) {
+        const double equilibriumRatio = totalEquilibriumVolumeCubicMeters / cellVolume;
+        if (equilibriumRatio > equilibriumRatioFloor) {
+            const double effectiveTransferVolume =
+                std::min(maximumHydraulicDrainFraction * cellVolume, totalEquilibriumVolumeCubicMeters);
+            const double smoothStretchFactor = 1.0 + (0.05 / (equilibriumRatio - equilibriumRatioFloor));
+            const double hydraulicSubstepSeconds = (effectiveTransferVolume / totalRate) * smoothStretchFactor;
+            localMinimumSubstepSecondsInOut = std::min(localMinimumSubstepSecondsInOut, hydraulicSubstepSeconds);
+        }
     }
     if (thicknessMeters >= significantCoolingThicknessFloor) {
         const double meltingBandKelvin =
@@ -67,8 +103,12 @@ inline void updateSurfaceFluidCellSubstepLimit(const SurfaceFluidRheologyParamet
                                          rheology.effectiveHeatCapacityJoulesPerKilogramKelvin * thicknessMeters,
                                      1.0);
         if (coolingRate > 0.0) {
+            // Above liquidus crystalFraction == 0 (viscosity is independent of temperature), so scale the cooling step
+            // smoothly with superheat above lockup while preserving tight mush-band resolution (0.25 * meltingBand).
+            const double temperatureStepScaleKelvin = std::max(
+                0.25 * meltingBandKelvin, 0.35 * std::max(temperatureKelvin - rheology.lockupTemperatureKelvin, 0.0));
             localMinimumSubstepSecondsInOut =
-                std::min(localMinimumSubstepSecondsInOut, (0.20 * meltingBandKelvin) / coolingRate);
+                std::min(localMinimumSubstepSecondsInOut, temperatureStepScaleKelvin / coolingRate);
         }
     }
 }

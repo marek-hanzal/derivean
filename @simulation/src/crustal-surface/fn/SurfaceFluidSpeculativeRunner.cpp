@@ -1,4 +1,4 @@
-// Cohesive L1-resident clustered surface-fluid speculative runner (~970 lines): back-links local
+// Cohesive L1-resident clustered surface-fluid speculative runner (~1095 lines): back-links local
 // neighbor indices and caches per-cell geometry once on acquisition (zero hash lookups or global geometry
 // reads inside the substep loop), compiles fixed-species (1..6 + dynamic) register-unrolled gather/writeback,
 // fast-paths uniform-rheology currents, and uses portable Google Highway SIMD radiative cooling (docs/credits.md).
@@ -53,8 +53,11 @@ void resetSpeculativeRunState(SpeculativeExecutionScratch& executionScratch,
     executionScratch.localNeighbors.clear();
     executionScratch.localOwned.clear();
     executionScratch.localIsMobile.clear();
+    executionScratch.localActiveHeadDropOverArea.clear();
+    executionScratch.localActiveHeadDropCells.clear();
     executionScratch.localOutflowRates.clear();
-    executionScratch.localSlotOutflowRates.clear();
+    executionScratch.localSlotOutflowStates.clear();
+    executionScratch.localSlotTransferVolumes.clear();
     executionScratch.localDonorScalars.clear();
     executionScratch.localUpdatedStamp.clear();
     executionScratch.localWatchlistMaximumFutureSeconds.clear();
@@ -63,6 +66,7 @@ void resetSpeculativeRunState(SpeculativeExecutionScratch& executionScratch,
     executionScratch.updatedLocalCells.clear();
 
     resultOut.aborted = true;
+    resultOut.abortedAtClusterStep = 0U;
     resultOut.minimumFinalRemainingTimeSeconds = 0.0;
     resultOut.maximumElapsedSpreadSeconds = 0.0;
     resultOut.unfinishedRetirements.clear();
@@ -75,6 +79,8 @@ void resetSpeculativeRunState(SpeculativeExecutionScratch& executionScratch,
     resultOut.cellRheology.clear();
     resultOut.localSpeciesThicknessMeters.clear();
     resultOut.retiredRemainingTimeSeconds.clear();
+    resultOut.isPendingMobile.clear();
+    resultOut.pendingRemainingTimeSeconds.clear();
 }
 
 void coolLocalRetiredCell(std::uint32_t localIndex, double targetRemainingTimeSeconds, double exposedCrustFraction,
@@ -188,23 +194,14 @@ void gatherSpeculativeSubstepCells(std::size_t runtimeSpeciesCount, bool workspa
     const LocalSurfaceFluidCellGeometry* updatedGeometryData = executionScratch.localCellGeometry.data();
     const LocalSurfaceFluidNeighborSlot* updatedNeighborsData = executionScratch.localNeighbors.data();
     const SurfaceFluidDonorScalarState* donorData = executionScratch.localDonorScalars.data();
-    const double* slotOutflowData = executionScratch.localSlotOutflowRates.data();
+    const double* slotTransferData = executionScratch.localSlotTransferVolumes.data();
     const double* speciesData = resultOut.localSpeciesThicknessMeters.data();
 
     for (std::size_t position = 0U; position < updatedCount; ++position) {
         const std::uint32_t localIndex = executionScratch.updatedLocalCells[position];
         const auto& cellGeometry = updatedGeometryData[localIndex];
         const std::size_t localSlotBase = static_cast<std::size_t>(localIndex) * maximumSurfaceFluidNeighborSlots;
-        double outflow = 0.0;
-        const double selfFactor = donorData[localIndex].scaledSubstepFactor;
-        if (selfFactor > 0.0) {
-            const double* ownRates = slotOutflowData + localSlotBase;
-            for (std::uint8_t slot = 0U; slot < cellGeometry.neighborCount; ++slot) {
-                if (ownRates[slot] > 0.0) {
-                    outflow += selfFactor * ownRates[slot];
-                }
-            }
-        }
+        const double outflow = donorData[localIndex].totalOutflowVolumeCubicMeters;
         const double oldVolume = resultOut.thicknessMeters[localIndex] * cellGeometry.cellAreaSquareMeters;
         const double retainedVolume = std::max(0.0, oldVolume - outflow);
 
@@ -231,16 +228,15 @@ void gatherSpeculativeSubstepCells(std::size_t runtimeSpeciesCount, bool workspa
                 continue;
             }
             const auto& neighborDonor = donorData[neighborLocal];
-            if (!(neighborDonor.scaledSubstepFactor > 0.0)) {
+            if (!(neighborDonor.totalOutflowVolumeCubicMeters > 0.0)) {
                 continue;
             }
-            const double discharge =
-                slotOutflowData[static_cast<std::size_t>(neighborLocal) * maximumSurfaceFluidNeighborSlots +
-                                neighbor.reverseNeighborSlot];
-            if (!(discharge > 0.0)) {
+            const double transferredVolume =
+                slotTransferData[static_cast<std::size_t>(neighborLocal) * maximumSurfaceFluidNeighborSlots +
+                                 neighbor.reverseNeighborSlot];
+            if (!(transferredVolume > 0.0)) {
                 continue;
             }
-            const double transferredVolume = neighborDonor.scaledSubstepFactor * discharge;
             inflow += transferredVolume;
             incomingEnthalpy += transferredVolume * neighborDonor.temperatureKelvin;
             incomingSourceEnthalpy += transferredVolume * neighborDonor.sourceTemperatureKelvin;
@@ -385,8 +381,10 @@ double commitSpeculativeSubstepCells(std::size_t runtimeSpeciesCount, bool works
                 resultOut.localSpeciesThicknessMeters.data() + static_cast<std::size_t>(localIndex) * speciesCount,
                 executionScratch.nextLocalSpecies.data() + position * speciesCount, speciesCount * sizeof(double));
         }
-        executionScratch.localDonorScalars[localIndex].scaledSubstepFactor = 0.0;
+        executionScratch.localDonorScalars[localIndex].totalOutflowVolumeCubicMeters = 0.0;
         executionScratch.localOutflowRates[localIndex] = 0.0;
+        resultOut.isPendingMobile[localIndex] = 0U;
+        resultOut.pendingRemainingTimeSeconds[localIndex] = 0.0;
 
         if (nextThickness > 1.0e-6 && nextTemperature > lockupTemperature) {
             executionScratch.localIsMobile[localIndex] = 1U;
@@ -543,11 +541,18 @@ void runClusteredSpeculativeInjections(
             }
         }
         resultOut.retiredRemainingTimeSeconds.push_back(committedRetiredRemainingTimeSeconds[globalCellIndex]);
+        resultOut.isPendingMobile.push_back(committedWorkspace.isPendingMobile[globalCellIndex]);
+        resultOut.pendingRemainingTimeSeconds.push_back(
+            committedWorkspace.pendingRemainingTimeSeconds[globalCellIndex]);
         executionScratch.localOwned.push_back(0U);
         executionScratch.localIsMobile.push_back(0U);
+        executionScratch.localActiveHeadDropOverArea.push_back(0.0);
         executionScratch.localOutflowRates.push_back(0.0);
-        executionScratch.localSlotOutflowRates.insert(executionScratch.localSlotOutflowRates.end(),
-                                                      maximumSurfaceFluidNeighborSlots, 0.0);
+        executionScratch.localSlotOutflowStates.insert(executionScratch.localSlotOutflowStates.end(),
+                                                       maximumSurfaceFluidNeighborSlots,
+                                                       SurfaceFluidOutflowSlotState{});
+        executionScratch.localSlotTransferVolumes.insert(executionScratch.localSlotTransferVolumes.end(),
+                                                         maximumSurfaceFluidNeighborSlots, 0.0);
         executionScratch.localDonorScalars.push_back(SurfaceFluidDonorScalarState{});
         executionScratch.localUpdatedStamp.push_back(0U);
         executionScratch.localWatchlistMaximumFutureSeconds.push_back(0.0);
@@ -568,6 +573,7 @@ void runClusteredSpeculativeInjections(
     bool hasExecutedAnyInjection = false;
 
     for (std::size_t stepInCluster = 0U; stepInCluster < clusterInjectionIndices.size(); ++stepInCluster) {
+        resultOut.abortedAtClusterStep = stepInCluster;
         const std::size_t injectionIndex = clusterInjectionIndices[stepInCluster];
         const auto& injection = positiveInjections[injectionIndex];
         if (hasExecutedAnyInjection) {
@@ -660,6 +666,8 @@ void runClusteredSpeculativeInjections(
             resultOut.thicknessMeters[localIndex] = updatedThickness;
             resultOut.freeSurfaceMeters[localIndex] =
                 executionScratch.localCellGeometry[localIndex].bedElevationMeters + updatedThickness;
+            resultOut.isPendingMobile[localIndex] = 0U;
+            resultOut.pendingRemainingTimeSeconds[localIndex] = 0.0;
             const bool newlyMobile =
                 updatedThickness > 1.0e-6 &&
                 resultOut.temperatureKelvin[localIndex] > resultOut.cellRheology[localIndex].lockupTemperatureKelvin;
@@ -717,14 +725,77 @@ void runClusteredSpeculativeInjections(
                 continue;
             }
 
-            const double significantCoolingThicknessFloor = std::max(0.05 * maximumMobileThicknessMeters, 0.25);
+            const double significantCoolingThicknessFloor = 0.15 * maximumMobileThicknessMeters;
             const double minimumProgressSeconds =
                 std::numeric_limits<double>::epsilon() * std::max(remainingTimeSeconds, 1.0);
-            double minimumSubstepSeconds = remainingDurationSeconds;
+
+            // Pass 1a: acquire any dry downhill neighbor cells and compute exact active incident head-drop sums in
+            // canonical Voronoi slot order (bit-exact with computeSparseActiveHeadDropSumsRange).
+            ++substepStamp;
+            executionScratch.localActiveHeadDropCells.clear();
+            for (const std::uint32_t localIndex : executionScratch.mobileLocalCells) {
+                if (executionScratch.localUpdatedStamp[localIndex] != substepStamp) {
+                    executionScratch.localUpdatedStamp[localIndex] = substepStamp;
+                    executionScratch.localActiveHeadDropCells.push_back(localIndex);
+                }
+                const double freeSurfaceMeters = resultOut.freeSurfaceMeters[localIndex];
+                const std::uint8_t neighborCount = executionScratch.localCellGeometry[localIndex].neighborCount;
+                const std::size_t localSlotBase =
+                    static_cast<std::size_t>(localIndex) * maximumSurfaceFluidNeighborSlots;
+                for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
+                    const auto& neighbor = executionScratch.localNeighbors[localSlotBase + slot];
+                    std::uint32_t neighborLocal = neighbor.neighborLocalIndex;
+                    const double neighborFreeSurface = (neighborLocal != speculativeInvalidLocalCell)
+                                                           ? resultOut.freeSurfaceMeters[neighborLocal]
+                                                           : neighbor.externalFreeSurfaceMeters;
+                    if (freeSurfaceMeters > neighborFreeSurface) {
+                        if (neighborLocal == speculativeInvalidLocalCell) {
+                            neighborLocal = acquireLocalCell(neighbor.neighborGlobalIndex);
+                            if (neighborLocal == speculativeInvalidLocalCell) {
+                                return;
+                            }
+                        }
+                        if (executionScratch.localUpdatedStamp[neighborLocal] != substepStamp) {
+                            executionScratch.localUpdatedStamp[neighborLocal] = substepStamp;
+                            executionScratch.localActiveHeadDropCells.push_back(neighborLocal);
+                        }
+                    }
+                }
+            }
 
             const double* freeSurfaceData = resultOut.freeSurfaceMeters.data();
             const LocalSurfaceFluidCellGeometry* cellGeometryData = executionScratch.localCellGeometry.data();
             const LocalSurfaceFluidNeighborSlot* neighborsData = executionScratch.localNeighbors.data();
+            const std::uint8_t* localMobileData = executionScratch.localIsMobile.data();
+            for (const std::uint32_t localIndex : executionScratch.localActiveHeadDropCells) {
+                const bool selfMobile = localMobileData[localIndex] != 0U;
+                const double selfFreeSurface = freeSurfaceData[localIndex];
+                const auto& cellGeometry = cellGeometryData[localIndex];
+                const LocalSurfaceFluidNeighborSlot* neighbors =
+                    neighborsData + static_cast<std::size_t>(localIndex) * maximumSurfaceFluidNeighborSlots;
+                double headDropSumMeters = 0.0;
+                for (std::uint8_t slot = 0U; slot < cellGeometry.neighborCount; ++slot) {
+                    const auto& neighbor = neighbors[slot];
+                    const std::uint32_t neighborLocal = neighbor.neighborLocalIndex;
+                    const double neighborFreeSurface = (neighborLocal != speculativeInvalidLocalCell)
+                                                           ? freeSurfaceData[neighborLocal]
+                                                           : neighbor.externalFreeSurfaceMeters;
+                    if (selfMobile && selfFreeSurface > neighborFreeSurface) {
+                        headDropSumMeters += selfFreeSurface - neighborFreeSurface;
+                    } else if (neighborLocal != speculativeInvalidLocalCell && localMobileData[neighborLocal] != 0U &&
+                               neighborFreeSurface > selfFreeSurface) {
+                        headDropSumMeters += neighborFreeSurface - selfFreeSurface;
+                    }
+                }
+                executionScratch.localActiveHeadDropOverArea[localIndex] =
+                    headDropSumMeters * cellGeometry.inverseCellAreaPerSquareMeter;
+            }
+
+            double minimumSubstepSeconds = remainingDurationSeconds;
+            double maximumHeadDropMeters = 0.0;
+            bool anyCellCanCoolOrAboveAmbient = false;
+
+            const double* activeHeadDropOverAreaData = executionScratch.localActiveHeadDropOverArea.data();
 
             for (const std::uint32_t localIndex : executionScratch.mobileLocalCells) {
                 const auto& cellGeometry = cellGeometryData[localIndex];
@@ -732,22 +803,31 @@ void runClusteredSpeculativeInjections(
                     workspaceHasUniformRheology ? uniformRheology : resultOut.cellRheology[localIndex];
                 const double thicknessMeters = resultOut.thicknessMeters[localIndex];
                 const double temperatureKelvin = resultOut.temperatureKelvin[localIndex];
+                if (cellGeometry.ambientSkinTemperatureKelvin <= rheology.lockupTemperatureKelvin ||
+                    temperatureKelvin > cellGeometry.ambientSkinTemperatureKelvin + 1.0e-2) {
+                    anyCellCanCoolOrAboveAmbient = true;
+                }
                 const double gravity = cellGeometry.clampedGravityMetersPerSecondSquared;
                 const double viscousMobility =
                     computeSurfaceFluidViscousMobility(rheology, thicknessMeters, temperatureKelvin, gravity);
                 const double freeSurfaceMeters = freeSurfaceData[localIndex];
+                const double selfHeadDropOverArea = activeHeadDropOverAreaData[localIndex];
                 const std::size_t localSlotBase =
                     static_cast<std::size_t>(localIndex) * maximumSurfaceFluidNeighborSlots;
                 const LocalSurfaceFluidNeighborSlot* neighbors = neighborsData + localSlotBase;
-                double* slotRates = executionScratch.localSlotOutflowRates.data() + localSlotBase;
+                SurfaceFluidOutflowSlotState* slotStates =
+                    executionScratch.localSlotOutflowStates.data() + localSlotBase;
                 double totalRate = 0.0;
+                double totalEquilibriumVolume = 0.0;
                 for (std::uint8_t slot = 0U; slot < cellGeometry.neighborCount; ++slot) {
                     const auto& neighbor = neighbors[slot];
-                    const double neighborFreeSurface = (neighbor.neighborLocalIndex != speculativeInvalidLocalCell)
-                                                           ? freeSurfaceData[neighbor.neighborLocalIndex]
+                    const std::uint32_t neighborLocal = neighbor.neighborLocalIndex;
+                    const double neighborFreeSurface = (neighborLocal != speculativeInvalidLocalCell)
+                                                           ? freeSurfaceData[neighborLocal]
                                                            : neighbor.externalFreeSurfaceMeters;
                     const double headDropMeters = freeSurfaceMeters - neighborFreeSurface;
                     if (headDropMeters > 0.0) {
+                        maximumHeadDropMeters = std::max(maximumHeadDropMeters, headDropMeters);
                         const SurfaceFluidOutflowNeighborEdge edge{
                             .neighborCellIndex = neighbor.neighborGlobalIndex,
                             .edgeWidthMeters = neighbor.edgeWidthMeters,
@@ -755,19 +835,37 @@ void runClusteredSpeculativeInjections(
                         };
                         const double discharge = computeSurfaceFluidEdgeDischarge(viscousMobility, thicknessMeters,
                                                                                   gravity, headDropMeters, edge);
-                        slotRates[slot] = discharge;
+                        const double denominator = selfHeadDropOverArea + activeHeadDropOverAreaData[neighborLocal];
+                        const double equilibriumVolume =
+                            (denominator > 0.0) ? ((headDropMeters * headDropMeters) / denominator) : 0.0;
+                        slotStates[slot] = SurfaceFluidOutflowSlotState{
+                            .dischargeRateCubicMetersPerSecond = discharge,
+                            .maximumEquilibriumVolumeCubicMeters = equilibriumVolume,
+                        };
                         totalRate += discharge;
+                        totalEquilibriumVolume += equilibriumVolume;
                     } else {
-                        slotRates[slot] = 0.0;
+                        slotStates[slot] = SurfaceFluidOutflowSlotState{};
                     }
                 }
                 executionScratch.localOutflowRates[localIndex] = totalRate;
                 updateSurfaceFluidCellSubstepLimit(rheology, cellGeometry.cellAreaSquareMeters, thicknessMeters,
                                                    temperatureKelvin, cellGeometry.ambientSkinFourthPower, totalRate,
-                                                   significantCoolingThicknessFloor, exposedCrustFraction,
-                                                   minimumSubstepSeconds);
+                                                   totalEquilibriumVolume, significantCoolingThicknessFloor,
+                                                   exposedCrustFraction, minimumSubstepSeconds);
             }
 
+            if (!anyCellCanCoolOrAboveAmbient && maximumHeadDropMeters <= 1.0e-3) {
+                for (const std::uint32_t localIndex : executionScratch.mobileLocalCells) {
+                    executionScratch.localIsMobile[localIndex] = 0U;
+                    executionScratch.localOwned[localIndex] = 0U;
+                    executionScratch.localOutflowRates[localIndex] = 0.0;
+                    executionScratch.localDonorScalars[localIndex].totalOutflowVolumeCubicMeters = 0.0;
+                    resultOut.retiredRemainingTimeSeconds[localIndex] = remainingTimeSeconds;
+                }
+                executionScratch.mobileLocalCells.clear();
+                break;
+            }
             if (!(minimumSubstepSeconds > 0.0)) {
                 break;
             }
@@ -779,31 +877,54 @@ void runClusteredSpeculativeInjections(
             for (const std::uint32_t localIndex : executionScratch.mobileLocalCells) {
                 const double totalRate = executionScratch.localOutflowRates[localIndex];
                 const double thicknessMeters = resultOut.thicknessMeters[localIndex];
+                const std::uint8_t neighborCount = executionScratch.localCellGeometry[localIndex].neighborCount;
+                const std::size_t localSlotBase =
+                    static_cast<std::size_t>(localIndex) * maximumSurfaceFluidNeighborSlots;
                 if (totalRate > 0.0 && thicknessMeters > 0.0) {
-                    const double cellVolume =
-                        executionScratch.localCellGeometry[localIndex].cellAreaSquareMeters * thicknessMeters;
-                    const double outflowScale = (totalRate * substepSeconds > 0.45 * cellVolume)
-                                                    ? ((0.45 * cellVolume) / (totalRate * substepSeconds))
-                                                    : 1.0;
-                    executionScratch.localDonorScalars[localIndex] = SurfaceFluidDonorScalarState{
-                        .scaledSubstepFactor = outflowScale * substepSeconds,
-                        .inverseThicknessPerMeter = 1.0 / thicknessMeters,
-                        .temperatureKelvin = resultOut.temperatureKelvin[localIndex],
-                        .sourceTemperatureKelvin = resultOut.sourceTemperatureKelvin[localIndex],
-                    };
+                    const SurfaceFluidOutflowSlotState* slotStates =
+                        executionScratch.localSlotOutflowStates.data() + localSlotBase;
+                    double* slotTransfers = executionScratch.localSlotTransferVolumes.data() + localSlotBase;
+                    double rawTotalTransferVolume = 0.0;
+                    for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
+                        const double rawTransfer = computeSurfaceFluidMonotoneTransferVolume(
+                            slotStates[slot].dischargeRateCubicMetersPerSecond,
+                            slotStates[slot].maximumEquilibriumVolumeCubicMeters, substepSeconds);
+                        slotTransfers[slot] = rawTransfer;
+                        rawTotalTransferVolume += rawTransfer;
+                    }
+                    if (rawTotalTransferVolume > 0.0) {
+                        const double cellVolume =
+                            executionScratch.localCellGeometry[localIndex].cellAreaSquareMeters * thicknessMeters;
+                        const double maximumCellOutflowVolume = 0.85 * cellVolume;
+                        double finalTotalOutflowVolume = rawTotalTransferVolume;
+                        if (rawTotalTransferVolume > maximumCellOutflowVolume) {
+                            const double outflowScale = maximumCellOutflowVolume / rawTotalTransferVolume;
+                            finalTotalOutflowVolume = 0.0;
+                            for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
+                                const double scaledTransfer = slotTransfers[slot] * outflowScale;
+                                slotTransfers[slot] = scaledTransfer;
+                                finalTotalOutflowVolume += scaledTransfer;
+                            }
+                        }
+                        executionScratch.localDonorScalars[localIndex] = SurfaceFluidDonorScalarState{
+                            .totalOutflowVolumeCubicMeters = finalTotalOutflowVolume,
+                            .inverseThicknessPerMeter = 1.0 / thicknessMeters,
+                            .temperatureKelvin = resultOut.temperatureKelvin[localIndex],
+                            .sourceTemperatureKelvin = resultOut.sourceTemperatureKelvin[localIndex],
+                        };
+                    } else {
+                        executionScratch.localDonorScalars[localIndex].totalOutflowVolumeCubicMeters = 0.0;
+                    }
                 } else {
-                    executionScratch.localDonorScalars[localIndex].scaledSubstepFactor = 0.0;
+                    executionScratch.localDonorScalars[localIndex].totalOutflowVolumeCubicMeters = 0.0;
                 }
                 if (executionScratch.localUpdatedStamp[localIndex] != substepStamp) {
                     executionScratch.localUpdatedStamp[localIndex] = substepStamp;
                     executionScratch.updatedLocalCells.push_back(localIndex);
                 }
-                if (executionScratch.localDonorScalars[localIndex].scaledSubstepFactor > 0.0) {
-                    const std::uint8_t neighborCount = executionScratch.localCellGeometry[localIndex].neighborCount;
-                    const std::size_t localSlotBase =
-                        static_cast<std::size_t>(localIndex) * maximumSurfaceFluidNeighborSlots;
+                if (executionScratch.localDonorScalars[localIndex].totalOutflowVolumeCubicMeters > 0.0) {
                     for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
-                        if (executionScratch.localSlotOutflowRates[localSlotBase + slot] > 0.0) {
+                        if (executionScratch.localSlotTransferVolumes[localSlotBase + slot] > 0.0) {
                             std::uint32_t neighborLocal =
                                 executionScratch.localNeighbors[localSlotBase + slot].neighborLocalIndex;
                             if (neighborLocal == speculativeInvalidLocalCell) {
@@ -944,6 +1065,8 @@ void runClusteredSpeculativeInjections(
                     world::accumulate(unfinishedVolume,
                                       resultOut.thicknessMeters[localIndex] *
                                           executionScratch.localCellGeometry[localIndex].cellAreaSquareMeters);
+                    resultOut.isPendingMobile[localIndex] = 1U;
+                    resultOut.pendingRemainingTimeSeconds[localIndex] = remainingTimeSeconds;
                 }
                 executionScratch.localIsMobile[localIndex] = 0U;
                 executionScratch.localOwned[localIndex] = 0U;

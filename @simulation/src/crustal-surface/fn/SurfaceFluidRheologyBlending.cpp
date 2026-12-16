@@ -67,6 +67,10 @@ void injectScheduledSurfaceFluidSource(const world::voronoiSphere::VoronoiSphere
             workspace.freeSurfaceMeters[cellIndex] = bedElevationMeters[cellIndex] + updatedThickness;
         }
         workspace.isActive[cellIndex] = 1U;
+        if (!workspace.isPendingMobile.empty()) {
+            workspace.isPendingMobile[cellIndex] = 0U;
+            workspace.pendingRemainingTimeSeconds[cellIndex] = 0.0;
+        }
         if (!isMobile.empty()) {
             const bool newlyMobile =
                 updatedThickness > 1.0e-6 &&

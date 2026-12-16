@@ -1,6 +1,9 @@
+#include "chronology/constant/JulianTime.hpp"
 #include "crustal-impacts/fn/EvolveCrustalImpacts.hpp"
+#include "crustal-surface/fn/AdvectCrustalStratigraphy.hpp"
 #include "crustal-surface/fn/CrustalStratigraphyHelpers.hpp"
 #include "crustal-surface/fn/EvolveCrustalSurface.hpp"
+#include "crustal-surface/fn/EvolveSurfaceFluidTransport.hpp"
 #include "crustal-surface/fn/InitializeCrustalSurface.hpp"
 #include "crustal-surface/fn/StratigraphyMultiSpeciesInventory.hpp"
 #include "planet-archive/fn/ArchiveCrustalSurface.hpp"
@@ -8,12 +11,14 @@
 #include "planet-initialization/fn/InitializePlanet.hpp"
 #include "planet-restoration/fn/PlanetRestoration.hpp"
 #include "sample-time/fn/SampleTimeOperations.hpp"
+#include "spherical-multigrid/fn/AcquireSphericalGridHierarchy.hpp"
 #include "thermal-evolution/fn/EvaluateSurfaceLidBalance.hpp"
 #include "thermal-evolution/fn/EvolveThermalState.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
 #include "voronoi-sphere/constant/PlanetaryGridResolution.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>
@@ -170,24 +175,32 @@ bool checkCrustalSurfaceMultiSpeciesRoundTripAndRestoration() {
         return false;
     }
 
-    // Legacy backward compatibility: trim trailing "CMSP" block and verify decode succeeds cleanly.
+    // Clean-slate canonical format: archives missing "CMSP" or missing "CMOB" must be rejected cleanly.
     std::size_t multiSpeciesSignatureOffset = encodedCrust->size();
+    std::size_t pendingMobileSignatureOffset = encodedCrust->size();
     for (std::size_t offset = 0U; offset + 4U <= encodedCrust->size(); ++offset) {
-        if ((*encodedCrust)[offset] == std::byte{'C'} && (*encodedCrust)[offset + 1U] == std::byte{'M'} &&
-            (*encodedCrust)[offset + 2U] == std::byte{'S'} && (*encodedCrust)[offset + 3U] == std::byte{'P'}) {
+        if (multiSpeciesSignatureOffset == encodedCrust->size() && (*encodedCrust)[offset] == std::byte{'C'} &&
+            (*encodedCrust)[offset + 1U] == std::byte{'M'} && (*encodedCrust)[offset + 2U] == std::byte{'S'} &&
+            (*encodedCrust)[offset + 3U] == std::byte{'P'}) {
             multiSpeciesSignatureOffset = offset;
-            break;
+        }
+        if (pendingMobileSignatureOffset == encodedCrust->size() && (*encodedCrust)[offset] == std::byte{'C'} &&
+            (*encodedCrust)[offset + 1U] == std::byte{'M'} && (*encodedCrust)[offset + 2U] == std::byte{'O'} &&
+            (*encodedCrust)[offset + 3U] == std::byte{'B'}) {
+            pendingMobileSignatureOffset = offset;
         }
     }
-    if (!requireArchiveCondition(multiSpeciesSignatureOffset < encodedCrust->size(),
-                                 "encoded crustal buffer contains CMSP trailer")) {
+    if (!requireArchiveCondition(multiSpeciesSignatureOffset < pendingMobileSignatureOffset &&
+                                     pendingMobileSignatureOffset < encodedCrust->size(),
+                                 "encoded crustal buffer contains canonical CMSP and CMOB sections")) {
         return false;
     }
-    auto decodedLegacyCrust = planetArchive::decodeCrustalSurfaceState(
+    auto decodedMissingMultiSpecies = planetArchive::decodeCrustalSurfaceState(
         std::span<const std::byte>(encodedCrust->data(), multiSpeciesSignatureOffset), fields.grid->subdivisionLevel);
-    if (!requireArchiveCondition(decodedLegacyCrust.has_value() &&
-                                     decodedLegacyCrust->layerThicknessMeters == state.layerThicknessMeters,
-                                 "legacy crustal surface archive without CMSP block decodes cleanly")) {
+    auto decodedMissingPendingMobile = planetArchive::decodeCrustalSurfaceState(
+        std::span<const std::byte>(encodedCrust->data(), pendingMobileSignatureOffset), fields.grid->subdivisionLevel);
+    if (!requireArchiveCondition(!decodedMissingMultiSpecies.has_value() && !decodedMissingPendingMobile.has_value(),
+                                 "clean-slate crustal decoder rejects truncated archives missing CMSP or CMOB")) {
         return false;
     }
 
@@ -263,14 +276,174 @@ bool checkCrustalSurfaceMultiSpeciesRoundTripAndRestoration() {
     const float expectedIronSkin = expectedSurfaceWithLookup.surfaceSkinTemperatureKelvin[2U];
     const float fallbackIronSkin = fallbackSurfaceNoLookup.surfaceSkinTemperatureKelvin[2U];
     const float restoredIronSkin = restoredSurface.surfaceSkinTemperatureKelvin[2U];
-    return requireArchiveCondition(restoredLedger == sharedTectonic->ledger,
-                                   "planetRestoration preserves all 7 extended TectonicsLedger fields") &&
-           requireArchiveCondition(restoredSurface == expectedSurfaceWithLookup,
-                                   "planetRestoration preserves full multi-species stratigraphy AND EOS skin "
-                                   "temperatures identically") &&
-           requireArchiveCondition(std::abs(expectedIronSkin - fallbackIronSkin) > 50.0F &&
-                                       restoredIronSkin == expectedIronSkin,
-                                   "planetRestoration uses exact EOS emissivity instead of 0.92 fallback");
+    if (!requireArchiveCondition(restoredLedger == sharedTectonic->ledger,
+                                 "planetRestoration preserves all 7 extended TectonicsLedger fields") ||
+        !requireArchiveCondition(restoredSurface == expectedSurfaceWithLookup,
+                                 "planetRestoration preserves full multi-species stratigraphy AND EOS skin "
+                                 "temperatures identically") ||
+        !requireArchiveCondition(std::abs(expectedIronSkin - fallbackIronSkin) > 50.0F &&
+                                     restoredIronSkin == expectedIronSkin,
+                                 "planetRestoration uses exact EOS emissivity instead of 0.92 fallback")) {
+        return false;
+    }
+
+    // Pause mid-flight (limit = 4) -> archive save/load via both PlanetArchive and PlanetRestoration -> resume (limit =
+    // 96): verify exact bit-identical pending mobile fluid restoration, < 1e-12 conservation, and convergence to
+    // reference.
+    const auto hierarchy = simulation::sphericalMultigrid::acquireSphericalGridHierarchy(state.subdivisionLevel);
+    const auto mapping = simulation::sphericalMultigrid::acquireMantleToSurfaceGridMapping(state.mantleSubdivisionLevel,
+                                                                                           state.subdivisionLevel);
+    if (!requireArchiveCondition(hierarchy && mapping && !hierarchy->gridsByLevel.empty(),
+                                 "archive pause-resume test acquires L_surface grid and mapping")) {
+        return false;
+    }
+    const auto& surfaceGrid = *hierarchy->gridsByLevel.back();
+    const auto* basalt = lookup.equations[thermo::basaltComponent];
+    const auto* felsic = lookup.equations[thermo::felsicComponent];
+    if (!requireArchiveCondition(basalt != nullptr && felsic != nullptr,
+                                 "archive pause-resume test resolves basalt and felsic EOS")) {
+        return false;
+    }
+    const std::uint32_t surfaceCellCount = surfaceGrid.totalCellCount;
+    const std::vector<double> gravity(surfaceCellCount, 9.81);
+    const double stepDurationSeconds = 0.5e6 * simulation::chronology::secondsPerJulianYear;
+    const double radiusSquared = state.planetRadiusMeters * state.planetRadiusMeters;
+
+    auto baseSurface = *crustal::initializeCrustalSurface(fields, initialized->material, laws, expectedColumnSkins);
+    for (std::uint32_t cellIndex = 0U; cellIndex < surfaceCellCount; ++cellIndex) {
+        baseSurface.layerThicknessMeters[crustal::surfaceCapLayerIndex][cellIndex] = 0.0F;
+        baseSurface.emplacedSurfaceFluidThicknessMeters[cellIndex] = 0.0F;
+        baseSurface.surfaceFluidHeatFluxWattsPerSquareMeter[cellIndex] = 0.0F;
+    }
+    baseSurface.layerMultiSpeciesInventories[crustal::surfaceCapLayerIndex] = {};
+    static_cast<void>(
+        crustal::refreshSurfaceSkinTemperaturesAndAggregateColumns(expectedColumnSkins, baseSurface, &lookup));
+
+    crustal::SurfaceFluidSourceRecord mixedSource{};
+    mixedSource.mantleColumnIndex = 0U;
+    mixedSource.dominantFluidComponent = thermo::basaltComponent;
+    mixedSource.emergingFluidVolumeCubicMeters = 1.0e16;
+    mixedSource.sourceFluidTemperatureKelvin = 1850.0;
+    mixedSource.solidusTemperatureKelvin = basalt->solidus.referenceTemperatureKelvin;
+    mixedSource.liquidusTemperatureKelvin = basalt->solidus.referenceTemperatureKelvin + basalt->meltingBandKelvin;
+    mixedSource.fluidDensityKilogramsPerCubicMeter = basalt->referenceDensityKilogramsPerCubicMeter;
+    mixedSource.liquidViscosityPascalSeconds = basalt->liquidViscosityPascalSeconds;
+    mixedSource.specificHeatCapacityJoulesPerKilogramKelvin = basalt->specificHeatCapacityJoulesPerKilogramKelvin;
+    mixedSource.latentHeatOfFusionJoulesPerKilogram = basalt->latentHeatOfFusionJoulesPerKilogram;
+    mixedSource.thermalEmissivity = basalt->surfaceThermalEmissivity;
+    mixedSource.remainingCoolingDurationSeconds = stepDurationSeconds;
+    mixedSource.refractorySpeciesCount = 2U;
+    mixedSource.refractorySpecies[0U] = {
+        .speciesKey = static_cast<std::uint8_t>(thermo::basaltComponent),
+        .volumeFraction = 0.65,
+    };
+    mixedSource.refractorySpecies[1U] = {
+        .speciesKey = static_cast<std::uint8_t>(thermo::felsicComponent),
+        .volumeFraction = 0.35,
+    };
+
+    auto referenceSurface = baseSurface;
+    crustal::CrustalSurfaceConfiguration referenceConfiguration{};
+    referenceConfiguration.maximumSurfaceFluidTransportSubsteps = 96U;
+    const auto referenceSummary =
+        crustal::evolveSurfaceFluidTransport(surfaceGrid, *mapping, lookup, std::span{&mixedSource, 1U}, gravity,
+                                             stepDurationSeconds, referenceConfiguration, referenceSurface, false);
+
+    auto pausedSurface = baseSurface;
+    crustal::CrustalSurfaceConfiguration pausedConfiguration{};
+    pausedConfiguration.maximumSurfaceFluidTransportSubsteps = 4U;
+    const auto pausedSummary =
+        crustal::evolveSurfaceFluidTransport(surfaceGrid, *mapping, lookup, std::span{&mixedSource, 1U}, gravity,
+                                             stepDurationSeconds, pausedConfiguration, pausedSurface, false);
+    if (!requireArchiveCondition(!pausedSurface.pendingMobileSurfaceFluid.cells.empty() &&
+                                     pausedSummary.unfinishedMobileFluidVolumeCubicMeters > 0.0 &&
+                                     pausedSummary.relativeVolumeConservationError < 1.0e-12,
+                                 "limit=4 produces persisted multi-species pending mobile fluid with <1e-12 error")) {
+        return false;
+    }
+
+    auto encodedPaused = planetArchive::encodeCrustalSurfaceState(pausedSurface);
+    if (!requireArchiveCondition(encodedPaused.has_value(), "encodeCrustalSurfaceState encodes pending mobile fluid")) {
+        return false;
+    }
+    auto decodedPaused = planetArchive::decodeCrustalSurfaceState(*encodedPaused, fields.grid->subdivisionLevel);
+    if (!requireArchiveCondition(decodedPaused.has_value() && *decodedPaused == pausedSurface,
+                                 "decodeCrustalSurfaceState restores pending mobile fluid bitwise identically")) {
+        return false;
+    }
+
+    // Round-trip paused state through full PlanetRestoration::encode / decode as well.
+    auto pausedSharedCrust = std::make_shared<const crustal::CrustalSurfaceState>(pausedSurface);
+    planetRun::ProductionContinuation pausedContinuation{};
+    pausedContinuation.crustalSurface = pausedSharedCrust;
+    auto pausedSample =
+        std::make_shared<const planetRun::PlanetSampleStore::Sample>(planetRun::PlanetSampleStore::Sample{
+            .matter = initialized->matter,
+            .time = *initialSampleTime,
+            .continuation = pausedContinuation,
+        });
+    auto pausedSnapshot = std::make_shared<const planetRun::Snapshot>(
+        8U, pausedSample, initialized->material, initialized->mechanics, initialized->matter->reference, 1U,
+        std::nullopt, sharedTectonic, pausedSharedCrust,
+        std::make_shared<const std::vector<double>>(expectedColumnSkins), initializationConfiguration.seed);
+    planetRun::Status pausedStatus{};
+    pausedStatus.runIdentity = 8U;
+    pausedStatus.configuration = runConfiguration;
+    pausedStatus.snapshot = pausedSnapshot;
+
+    auto pausedArchiveBytes = planetRestoration::encode(pausedStatus);
+    if (!requireArchiveCondition(pausedArchiveBytes.has_value(),
+                                 "planetRestoration::encode succeeds with pending mobile fluid")) {
+        return false;
+    }
+    auto restoredPaused = planetRestoration::decode(*pausedArchiveBytes, 1U, 4U);
+    if (!requireArchiveCondition(restoredPaused.has_value() && restoredPaused->snapshot &&
+                                     restoredPaused->snapshot->crustalSurface &&
+                                     restoredPaused->snapshot->crustalSurface->pendingMobileSurfaceFluid ==
+                                         pausedSurface.pendingMobileSurfaceFluid,
+                                 "planetRestoration::decode restores pending mobile fluid bitwise identically")) {
+        return false;
+    }
+
+    auto resumedSurface = *restoredPaused->snapshot->crustalSurface;
+    const auto resumedSummary = crustal::evolveSurfaceFluidTransport(
+        surfaceGrid, *mapping, lookup, {}, gravity, stepDurationSeconds, referenceConfiguration, resumedSurface, false);
+
+    double basaltVolume = 0.0;
+    double felsicVolume = 0.0;
+    double maximumDifferenceFromReferenceMeters = 0.0;
+    for (std::uint32_t cellIndex = 0U; cellIndex < surfaceCellCount; ++cellIndex) {
+        const double cellArea = radiusSquared * surfaceGrid.cellSolidAnglesSteradians[cellIndex];
+        const std::uint32_t speciesCount =
+            crustal::readLayerSpeciesThicknesses(resumedSurface, crustal::surfaceCapLayerIndex, cellIndex, entries);
+        for (std::uint32_t entryIndex = 0U; entryIndex < speciesCount; ++entryIndex) {
+            if (entries[entryIndex].speciesKey == thermo::basaltComponent) {
+                basaltVolume += entries[entryIndex].thicknessMeters * cellArea;
+            } else if (entries[entryIndex].speciesKey == thermo::felsicComponent) {
+                felsicVolume += entries[entryIndex].thicknessMeters * cellArea;
+            }
+        }
+        maximumDifferenceFromReferenceMeters =
+            std::max(maximumDifferenceFromReferenceMeters,
+                     std::abs(static_cast<double>(resumedSurface.emplacedSurfaceFluidThicknessMeters[cellIndex]) -
+                              static_cast<double>(referenceSurface.emplacedSurfaceFluidThicknessMeters[cellIndex])));
+    }
+    const double expectedBasalt = 0.65 * mixedSource.emergingFluidVolumeCubicMeters;
+    const double expectedFelsic = 0.35 * mixedSource.emergingFluidVolumeCubicMeters;
+    const double cumulativeVolumeError = std::abs((pausedSummary.totalEmplacedFluidVolumeCubicMeters +
+                                                   resumedSummary.totalEmplacedFluidVolumeCubicMeters) -
+                                                  mixedSource.emergingFluidVolumeCubicMeters) /
+                                         mixedSource.emergingFluidVolumeCubicMeters;
+    return requireArchiveCondition(
+        referenceSummary.relativeVolumeConservationError < 1.0e-12 &&
+            resumedSurface.pendingMobileSurfaceFluid.cells.empty() &&
+            resumedSummary.unfinishedMobileFluidVolumeCubicMeters == 0.0 &&
+            resumedSummary.relativeVolumeConservationError < 1.0e-12 && cumulativeVolumeError < 1.0e-12 &&
+            std::abs(basaltVolume - expectedBasalt) / expectedBasalt < 1.0e-5 &&
+            std::abs(felsicVolume - expectedFelsic) / expectedFelsic < 1.0e-5 &&
+            maximumDifferenceFromReferenceMeters < 1.0e-3,
+        "resuming archive-restored pending mobile fluid completes with <1e-12 conservation, exact basalt+felsic "
+        "conservation, and matches uninterrupted reference");
 }
 
 } // namespace
@@ -279,7 +452,8 @@ bool checkPlanetArchiveContinuation() {
     const bool passed = checkTectonicSurfaceLedgerRoundTripAndBackwardCompat() &&
                         checkCrustalSurfaceMultiSpeciesRoundTripAndRestoration();
     if (passed) {
-        std::puts("4G-3d2 | archive TectonicsLedger (7 fields), multi-species stratigraphy, and EOS restoration PASS");
+        std::puts("4G-3d3 | archive TectonicsLedger, clean-slate multi-species + pending mobile fluid save/load/"
+                  "resume PASS");
     }
     return passed;
 }

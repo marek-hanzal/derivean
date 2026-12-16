@@ -37,6 +37,49 @@ struct StratigraphyLayerMultiSpeciesInventory {
     bool operator==(const StratigraphyLayerMultiSpeciesInventory&) const = default;
 };
 
+// Exact double-precision per-species thickness entry inside a persisted unfinished mobile surface-fluid cell.
+struct PendingMobileSurfaceFluidSpeciesEntry {
+    std::uint8_t speciesKey = 0U;
+    double thicknessMeters = 0.0;
+
+    bool operator==(const PendingMobileSurfaceFluidSpeciesEntry&) const = default;
+};
+
+// Persisted unfinished mobile surface-fluid state for one Voronoi cell whose component hit the per-step substep budget
+// before solidifying or reaching hydrostatic equilibrium. Held outside solidified surfaceCap until finalized so
+// continuation and save/load preserve exact total mass, species fractions, temperature, rheology, and remaining time.
+struct PendingMobileSurfaceFluidCell {
+    std::uint32_t cellIndex = 0U;
+    double thicknessMeters = 0.0;
+    double temperatureKelvin = 0.0;
+    double sourceTemperatureKelvin = 0.0;
+    double remainingSpreadDurationSeconds = 0.0;
+    double solidusTemperatureKelvin = 1320.0;
+    double liquidusTemperatureKelvin = 1520.0;
+    double lockupCrystalFraction = 0.55;
+    double fluidDensityKilogramsPerCubicMeter = 2950.0;
+    double naturalLogLiquidViscosityPascalSeconds = 4.605170185988092;
+    double specificHeatCapacityJoulesPerKilogramKelvin = 1150.0;
+    double latentHeatOfFusionJoulesPerKilogram = 4.0e5;
+    double thermalEmissivity = 0.92;
+    double appliedAiryElevationOffsetMeters = 0.0;
+
+    bool operator==(const PendingMobileSurfaceFluidCell&) const = default;
+};
+
+// Compact canonical sparse inventory of unfinished mobile surface-fluid cells carried across step boundaries and
+// archive save/load. Empty (zero heap overhead) whenever all surface-fluid components finish within budget.
+struct PendingMobileSurfaceFluidInventory {
+    // Strictly ascending unique cell indices carrying active unfinished mobile fluid.
+    std::vector<PendingMobileSurfaceFluidCell> cells;
+    // CSR offsets into speciesEntries (empty when cells is empty, else cells.size() + 1).
+    std::vector<std::uint32_t> speciesEntryOffsets;
+    // Per-cell species entries sorted strictly ascending by speciesKey within each cell slice.
+    std::vector<PendingMobileSurfaceFluidSpeciesEntry> speciesEntries;
+
+    bool operator==(const PendingMobileSurfaceFluidInventory&) const = default;
+};
+
 // Authoritative 2D high-resolution crustal shell state on Voronoi level
 // L_surface = min(mantleSubdivisionLevel + 2, maximumPlanetarySubdivisionLevel).
 // At production L=5 3D mantle, L_surface = 7 (163,842 Voronoi cells, ~56 km spacing, ~60 bytes/cell = ~9.8 MiB).
@@ -77,6 +120,8 @@ struct CrustalSurfaceState {
     std::vector<float> emplacedSurfaceFluidThicknessMeters;
     // Area-averaged radiative surface heat flux [W/m^2] from emplaced/cooling surface fluid (0 when equilibrated).
     std::vector<float> surfaceFluidHeatFluxWattsPerSquareMeter;
+    // Persisted unfinished mobile surface-fluid state carried across step boundaries and archive save/load.
+    PendingMobileSurfaceFluidInventory pendingMobileSurfaceFluid{};
     // Authoritative physical impact crater catalog (macro basins 4-300 km + per-cell mesoscale bombardment state).
     crustalImpacts::ImpactCraterCatalog impactCatalog{};
 

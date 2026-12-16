@@ -57,6 +57,19 @@ void refreshCrustalAiryElevations(const world::voronoiSphere::VoronoiSphereGrid&
         }
     });
 
+    for (auto& pendingCell : stateInOut.pendingMobileSurfaceFluid.cells) {
+        if (pendingCell.cellIndex >= cellCount || !(pendingCell.thicknessMeters > 0.0)) {
+            pendingCell.appliedAiryElevationOffsetMeters = 0.0;
+            continue;
+        }
+        const double mantleDensity = std::max(upperMantleDensityKilogramsPerCubicMeter[pendingCell.cellIndex], 1.0);
+        const double pendingAiryDelta =
+            ((mantleDensity - pendingCell.fluidDensityKilogramsPerCubicMeter) / mantleDensity) *
+            pendingCell.thicknessMeters;
+        rawAiryElevations[pendingCell.cellIndex] += pendingAiryDelta;
+        pendingCell.appliedAiryElevationOffsetMeters = pendingAiryDelta;
+    }
+
     double airyAreaSum = 0.0;
     double solidAngleSum = 0.0;
     for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {

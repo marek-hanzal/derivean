@@ -1,5 +1,5 @@
-// Cohesive parallel dense/sparse gravity-current substep executor (~270 lines): runs fixed-chunk outflow CFL,
-// packed donor scaling, 2-ring collision synchronization, retired-cell cooling, and deterministic cell gather.
+// Cohesive parallel dense/sparse gravity-current substep executor (~460 lines): runs fixed-chunk head-drop conductance,
+// monotone outflow CFL, packed donor transfers, 2-ring collision synchronization, and deterministic cell gather.
 #include "crustal-surface/fn/SurfaceFluidSubstepExecution.hpp"
 
 #include "work-queue/service/WorkQueue.hpp"
@@ -28,7 +28,7 @@ void dispatchFixedChunks(std::size_t chunkCount, core::WorkQueue* workQueue, Cal
 
 void collectSparseUpdatedCells(const SurfaceFluidTransportGeometry& geometry,
                                std::span<const std::uint32_t> mobileCells,
-                               const SurfaceFluidDonorScalarState* donorScalars, const double* cellSlotOutflowRates,
+                               const SurfaceFluidDonorScalarState* donorScalars, const double* cellSlotTransferVolumes,
                                std::vector<std::uint32_t>& updatedStamp, std::uint32_t substepStampCounter,
                                std::vector<std::uint32_t>& updatedCellsOut) {
     updatedCellsOut.clear();
@@ -37,11 +37,11 @@ void collectSparseUpdatedCells(const SurfaceFluidTransportGeometry& geometry,
             updatedStamp[cellIndex] = substepStampCounter;
             updatedCellsOut.push_back(cellIndex);
         }
-        if (donorScalars[cellIndex].scaledSubstepFactor > 0.0) {
+        if (donorScalars[cellIndex].totalOutflowVolumeCubicMeters > 0.0) {
             const std::uint8_t neighborCount = geometry.neighborCounts[cellIndex];
             const std::size_t baseSlot = static_cast<std::size_t>(cellIndex) * maximumSurfaceFluidNeighborSlots;
             for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
-                if (cellSlotOutflowRates[baseSlot + slot] > 0.0) {
+                if (cellSlotTransferVolumes[baseSlot + slot] > 0.0) {
                     const std::uint32_t neighbor = geometry.outflowNeighborEdges[baseSlot + slot].neighborCellIndex;
                     if (updatedStamp[neighbor] != substepStampCounter) {
                         updatedStamp[neighbor] = substepStampCounter;
@@ -59,7 +59,7 @@ void resetSurfaceFluidDonorScratchForCells(std::span<const std::uint32_t> cells,
                                            std::vector<SurfaceFluidDonorScalarState>& donors,
                                            std::vector<double>& outflowRates) noexcept {
     for (const std::uint32_t cellIndex : cells) {
-        donors[cellIndex].scaledSubstepFactor = 0.0;
+        donors[cellIndex].totalOutflowVolumeCubicMeters = 0.0;
         outflowRates[cellIndex] = 0.0;
     }
 }
@@ -81,23 +81,47 @@ void executeDenseSurfaceFluidSubstep(std::uint32_t componentIndex, double segmen
     const std::uint32_t cellCount = static_cast<std::uint32_t>(geometry.neighborCounts.size());
     const std::size_t denseChunkCount =
         (static_cast<std::size_t>(cellCount) + denseCellChunkSize - 1U) / denseCellChunkSize;
-    const double significantCoolingThicknessFloor = std::max(0.05 * component.maximumMobileThicknessMeters, 0.25);
+    const double significantCoolingThicknessFloor = 0.15 * component.maximumMobileThicknessMeters;
     const double minimumProgressSeconds =
         std::numeric_limits<double>::epsilon() * std::max(component.remainingTimeSeconds, 1.0);
 
-    scratch.chunkMinimumSubsteps.assign(denseChunkCount, remainingDurationSeconds);
     dispatchFixedChunks(denseChunkCount, workQueue, [&](std::size_t chunkIndex) noexcept {
         const std::uint32_t beginCell = static_cast<std::uint32_t>(chunkIndex * denseCellChunkSize);
         const std::uint32_t endCell = static_cast<std::uint32_t>(
             std::min<std::size_t>(static_cast<std::size_t>(beginCell) + denseCellChunkSize, cellCount));
-        scratch.chunkMinimumSubsteps[chunkIndex] =
-            evaluateDenseOutflowRange(beginCell, endCell, geometry, workspace, scratch.isMobile.data(),
-                                      remainingDurationSeconds, significantCoolingThicknessFloor, exposedCrustFraction,
-                                      scratch.cellSlotOutflowRates.data(), scratch.outflowRates.data());
+        computeDenseActiveHeadDropSumsRange(beginCell, endCell, geometry, workspace, scratch.isMobile.data(),
+                                            scratch.activeHeadDropOverArea.data());
+    });
+
+    scratch.chunkOutflowSummaries.assign(denseChunkCount, {.minimumSubstepSeconds = remainingDurationSeconds});
+    dispatchFixedChunks(denseChunkCount, workQueue, [&](std::size_t chunkIndex) noexcept {
+        const std::uint32_t beginCell = static_cast<std::uint32_t>(chunkIndex * denseCellChunkSize);
+        const std::uint32_t endCell = static_cast<std::uint32_t>(
+            std::min<std::size_t>(static_cast<std::size_t>(beginCell) + denseCellChunkSize, cellCount));
+        scratch.chunkOutflowSummaries[chunkIndex] = evaluateDenseOutflowRange(
+            beginCell, endCell, geometry, workspace, scratch.isMobile.data(), scratch.activeHeadDropOverArea.data(),
+            remainingDurationSeconds, significantCoolingThicknessFloor, exposedCrustFraction,
+            scratch.cellSlotOutflowStates.data(), scratch.outflowRates.data());
     });
     double minimumSubstepSeconds = remainingDurationSeconds;
-    for (const double value : scratch.chunkMinimumSubsteps) {
-        minimumSubstepSeconds = std::min(minimumSubstepSeconds, value);
+    double maximumHeadDropMeters = 0.0;
+    bool anyCellCanCoolOrAboveAmbient = false;
+    for (const auto& chunkSummary : scratch.chunkOutflowSummaries) {
+        minimumSubstepSeconds = std::min(minimumSubstepSeconds, chunkSummary.minimumSubstepSeconds);
+        maximumHeadDropMeters = std::max(maximumHeadDropMeters, chunkSummary.maximumHeadDropMeters);
+        anyCellCanCoolOrAboveAmbient = anyCellCanCoolOrAboveAmbient || chunkSummary.anyCellCanCoolOrAboveAmbient;
+    }
+    if (!anyCellCanCoolOrAboveAmbient && maximumHeadDropMeters <= 1.0e-3) {
+        retireFluidComponent(componentIndex, geometry, workspace, components, scratch.isMobile,
+                             scratch.cellOwnerComponent, scratch.cellRetiredRemainingTimeSeconds,
+                             activeComponentCountInOut, outcomeInOut.unfinishedMobileFluidVolumeCubicMeters,
+                             outcomeInOut.unfinishedSpreadDurationSeconds, outcomeInOut.unfinishedFluidComponentCount,
+                             false);
+        for (auto& donor : scratch.donorScalars) {
+            donor.totalOutflowVolumeCubicMeters = 0.0;
+        }
+        std::ranges::fill(scratch.outflowRates, 0.0);
+        return;
     }
     if (!(minimumSubstepSeconds > 0.0)) {
         retireFluidComponent(componentIndex, geometry, workspace, components, scratch.isMobile,
@@ -114,7 +138,8 @@ void executeDenseSurfaceFluidSubstep(std::uint32_t componentIndex, double segmen
         const std::uint32_t endCell = static_cast<std::uint32_t>(
             std::min<std::size_t>(static_cast<std::size_t>(beginCell) + denseCellChunkSize, cellCount));
         computeDenseDonorScaleRange(beginCell, endCell, geometry, workspace, scratch.isMobile.data(),
-                                    scratch.outflowRates.data(), substepSeconds, scratch.donorScalars.data());
+                                    scratch.cellSlotOutflowStates.data(), scratch.outflowRates.data(), substepSeconds,
+                                    scratch.cellSlotTransferVolumes.data(), scratch.donorScalars.data());
     });
 
     scratch.chunkGatherSummaries.assign(denseChunkCount, {});
@@ -123,9 +148,9 @@ void executeDenseSurfaceFluidSubstep(std::uint32_t componentIndex, double segmen
         const std::uint32_t endCell = static_cast<std::uint32_t>(
             std::min<std::size_t>(static_cast<std::size_t>(beginCell) + denseCellChunkSize, cellCount));
         scratch.chunkGatherSummaries[chunkIndex] = gatherAndCoolDenseRange(
-            beginCell, endCell, geometry, workspace, scratch.isMobile.data(), scratch.cellSlotOutflowRates.data(),
+            beginCell, endCell, geometry, workspace, scratch.isMobile.data(), scratch.cellSlotTransferVolumes.data(),
             scratch.donorScalars.data(), exposedCrustFraction, substepSeconds, scratch.nextBuffers,
-            workspace.isActive.data());
+            workspace.isActive.data(), workspace.isPendingMobile.data(), workspace.pendingRemainingTimeSeconds.data());
     });
 
     workspace.thicknessMeters.swap(scratch.nextBuffers.thicknessMeters);
@@ -155,7 +180,7 @@ void executeDenseSurfaceFluidSubstep(std::uint32_t componentIndex, double segmen
 
     if (nextMobileCount <= denseThreshold) {
         for (auto& donor : scratch.donorScalars) {
-            donor.scaledSubstepFactor = 0.0;
+            donor.totalOutflowVolumeCubicMeters = 0.0;
         }
         std::ranges::fill(scratch.outflowRates, 0.0);
         component.mobileCells.clear();
@@ -195,24 +220,65 @@ void executeSparseSurfaceFluidSubstep(std::uint32_t componentIndex, double segme
     }
 
     const std::size_t activeSpeciesCount = workspace.activeSpeciesCount;
-    const double significantCoolingThicknessFloor = std::max(0.05 * component.maximumMobileThicknessMeters, 0.25);
+    const double significantCoolingThicknessFloor = 0.15 * component.maximumMobileThicknessMeters;
     const double minimumProgressSeconds =
         std::numeric_limits<double>::epsilon() * std::max(component.remainingTimeSeconds, 1.0);
     const auto& mobileCells = component.mobileCells;
     const std::size_t mobileChunkCount = (mobileCells.size() + sparseCellChunkSize - 1U) / sparseCellChunkSize;
 
-    scratch.chunkMinimumSubsteps.assign(mobileChunkCount, remainingDurationSeconds);
+    ++scratch.substepStampCounter;
+    scratch.activeHeadDropCells.clear();
+    for (const std::uint32_t cellIndex : mobileCells) {
+        if (scratch.updatedStamp[cellIndex] != scratch.substepStampCounter) {
+            scratch.updatedStamp[cellIndex] = scratch.substepStampCounter;
+            scratch.activeHeadDropCells.push_back(cellIndex);
+        }
+        const std::uint8_t neighborCount = geometry.neighborCounts[cellIndex];
+        const std::size_t baseSlot = static_cast<std::size_t>(cellIndex) * maximumSurfaceFluidNeighborSlots;
+        for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
+            const std::uint32_t neighbor = geometry.outflowNeighborEdges[baseSlot + slot].neighborCellIndex;
+            if (scratch.updatedStamp[neighbor] != scratch.substepStampCounter) {
+                scratch.updatedStamp[neighbor] = scratch.substepStampCounter;
+                scratch.activeHeadDropCells.push_back(neighbor);
+            }
+        }
+    }
+    const std::size_t activeHeadDropChunkCount =
+        (scratch.activeHeadDropCells.size() + sparseCellChunkSize - 1U) / sparseCellChunkSize;
+    dispatchFixedChunks(activeHeadDropChunkCount, workQueue, [&](std::size_t chunkIndex) noexcept {
+        const std::size_t begin = chunkIndex * sparseCellChunkSize;
+        const std::size_t count = std::min(sparseCellChunkSize, scratch.activeHeadDropCells.size() - begin);
+        computeSparseActiveHeadDropSumsRange(
+            std::span<const std::uint32_t>(scratch.activeHeadDropCells.data() + begin, count), geometry, workspace,
+            scratch.cellOwnerComponent.data(), static_cast<std::int32_t>(componentIndex),
+            scratch.activeHeadDropOverArea.data());
+    });
+
+    scratch.chunkOutflowSummaries.assign(mobileChunkCount, {.minimumSubstepSeconds = remainingDurationSeconds});
     dispatchFixedChunks(mobileChunkCount, workQueue, [&](std::size_t chunkIndex) noexcept {
         const std::size_t begin = chunkIndex * sparseCellChunkSize;
         const std::size_t count = std::min(sparseCellChunkSize, mobileCells.size() - begin);
-        scratch.chunkMinimumSubsteps[chunkIndex] = evaluateSparseOutflowRange(
+        scratch.chunkOutflowSummaries[chunkIndex] = evaluateSparseOutflowRange(
             std::span<const std::uint32_t>(mobileCells.data() + begin, count), geometry, workspace,
-            remainingDurationSeconds, significantCoolingThicknessFloor, exposedCrustFraction,
-            scratch.cellSlotOutflowRates.data(), scratch.outflowRates.data());
+            scratch.activeHeadDropOverArea.data(), remainingDurationSeconds, significantCoolingThicknessFloor,
+            exposedCrustFraction, scratch.cellSlotOutflowStates.data(), scratch.outflowRates.data());
     });
     double minimumSubstepSeconds = remainingDurationSeconds;
-    for (const double value : scratch.chunkMinimumSubsteps) {
-        minimumSubstepSeconds = std::min(minimumSubstepSeconds, value);
+    double maximumHeadDropMeters = 0.0;
+    bool anyCellCanCoolOrAboveAmbient = false;
+    for (const auto& chunkSummary : scratch.chunkOutflowSummaries) {
+        minimumSubstepSeconds = std::min(minimumSubstepSeconds, chunkSummary.minimumSubstepSeconds);
+        maximumHeadDropMeters = std::max(maximumHeadDropMeters, chunkSummary.maximumHeadDropMeters);
+        anyCellCanCoolOrAboveAmbient = anyCellCanCoolOrAboveAmbient || chunkSummary.anyCellCanCoolOrAboveAmbient;
+    }
+    if (!anyCellCanCoolOrAboveAmbient && maximumHeadDropMeters <= 1.0e-3) {
+        resetSurfaceFluidDonorScratchForCells(mobileCells, scratch.donorScalars, scratch.outflowRates);
+        retireFluidComponent(componentIndex, geometry, workspace, components, scratch.isMobile,
+                             scratch.cellOwnerComponent, scratch.cellRetiredRemainingTimeSeconds,
+                             activeComponentCountInOut, outcomeInOut.unfinishedMobileFluidVolumeCubicMeters,
+                             outcomeInOut.unfinishedSpreadDurationSeconds, outcomeInOut.unfinishedFluidComponentCount,
+                             false);
+        return;
     }
     if (!(minimumSubstepSeconds > 0.0)) {
         resetSurfaceFluidDonorScratchForCells(mobileCells, scratch.donorScalars, scratch.outflowRates);
@@ -228,13 +294,15 @@ void executeSparseSurfaceFluidSubstep(std::uint32_t componentIndex, double segme
         const std::size_t begin = chunkIndex * sparseCellChunkSize;
         const std::size_t count = std::min(sparseCellChunkSize, mobileCells.size() - begin);
         computeSparseDonorScaleRange(std::span<const std::uint32_t>(mobileCells.data() + begin, count), geometry,
-                                     workspace, scratch.outflowRates.data(), substepSeconds,
+                                     workspace, scratch.cellSlotOutflowStates.data(), scratch.outflowRates.data(),
+                                     substepSeconds, scratch.cellSlotTransferVolumes.data(),
                                      scratch.donorScalars.data());
     });
 
     ++scratch.substepStampCounter;
-    collectSparseUpdatedCells(geometry, mobileCells, scratch.donorScalars.data(), scratch.cellSlotOutflowRates.data(),
-                              scratch.updatedStamp, scratch.substepStampCounter, scratch.updatedCells);
+    collectSparseUpdatedCells(geometry, mobileCells, scratch.donorScalars.data(),
+                              scratch.cellSlotTransferVolumes.data(), scratch.updatedStamp, scratch.substepStampCounter,
+                              scratch.updatedCells);
 
     // Pre-gather 2-ring collision check: synchronize or merge before writing into any cell adjacent to another
     // live component so two meeting fronts share edge fluxes cleanly at matching timestamps.
@@ -275,12 +343,13 @@ void executeSparseSurfaceFluidSubstep(std::uint32_t componentIndex, double segme
             const std::size_t begin = chunkIndex * sparseCellChunkSize;
             const std::size_t count = std::min(sparseCellChunkSize, mobileCells.size() - begin);
             computeSparseDonorScaleRange(std::span<const std::uint32_t>(mobileCells.data() + begin, count), geometry,
-                                         workspace, scratch.outflowRates.data(), substepSeconds,
+                                         workspace, scratch.cellSlotOutflowStates.data(), scratch.outflowRates.data(),
+                                         substepSeconds, scratch.cellSlotTransferVolumes.data(),
                                          scratch.donorScalars.data());
         });
         ++scratch.substepStampCounter;
         collectSparseUpdatedCells(geometry, mobileCells, scratch.donorScalars.data(),
-                                  scratch.cellSlotOutflowRates.data(), scratch.updatedStamp,
+                                  scratch.cellSlotTransferVolumes.data(), scratch.updatedStamp,
                                   scratch.substepStampCounter, scratch.updatedCells);
     }
 
@@ -297,8 +366,9 @@ void executeSparseSurfaceFluidSubstep(std::uint32_t componentIndex, double segme
         const std::size_t count = std::min(sparseCellChunkSize, scratch.updatedCells.size() - begin);
         scratch.chunkGatherSummaries[chunkIndex] = gatherAndCoolSparseRange(
             std::span<const std::uint32_t>(scratch.updatedCells.data() + begin, count), geometry, workspace,
-            scratch.isMobile.data(), scratch.cellSlotOutflowRates.data(), scratch.donorScalars.data(),
-            exposedCrustFraction, substepSeconds, scratch.nextBuffers, workspace.isActive.data());
+            scratch.isMobile.data(), scratch.cellSlotTransferVolumes.data(), scratch.donorScalars.data(),
+            exposedCrustFraction, substepSeconds, scratch.nextBuffers, workspace.isActive.data(),
+            workspace.isPendingMobile.data(), workspace.pendingRemainingTimeSeconds.data());
     });
 
     dispatchFixedChunks(updatedChunkCount, workQueue, [&](std::size_t chunkIndex) noexcept {
@@ -316,7 +386,7 @@ void executeSparseSurfaceFluidSubstep(std::uint32_t componentIndex, double segme
                         scratch.nextBuffers.speciesThicknessMeters.data() + speciesOffset,
                         activeSpeciesCount * sizeof(double));
             scratch.isMobile[cellIndex] = scratch.nextBuffers.isMobile[cellIndex];
-            scratch.donorScalars[cellIndex].scaledSubstepFactor = 0.0;
+            scratch.donorScalars[cellIndex].totalOutflowVolumeCubicMeters = 0.0;
             scratch.outflowRates[cellIndex] = 0.0;
         }
     });

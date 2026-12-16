@@ -9,15 +9,22 @@
 #include "crustal-surface/fn/InitializeCrustalSurface.hpp"
 #include "crustal-surface/fn/StratigraphyMultiSpeciesInventory.hpp"
 #include "crustal-tectonics/fn/BuoyantMeltPetrologyHelpers.hpp"
+#include "crustal-tectonics/fn/EvolveConvectionAndTectonics.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-initialization/fn/InitializePlanet.hpp"
+#include "radial-mechanics/fn/EvolveRadialMechanics.hpp"
+#include "sample-time/schema/PhysicalInterval.hpp"
 #include "spherical-multigrid/fn/AcquireSphericalGridHierarchy.hpp"
+#include "thermal-evolution/fn/EvaluateSurfaceLidBalance.hpp"
+#include "thermal-evolution/fn/EvolveThermalState.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
+#include "vector/fn/Vector3DoubleOperations.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -1076,15 +1083,16 @@ void checkReauditP1DistantPairAndStaggeredSubstepBudget(int& failures) {
             summaryAlone.unspreadPositiveDurationSourceCount == 0U &&
             summaryStaggeredSingle.unspreadPositiveDurationSourceCount == 0U &&
             summarySimultaneous.unspreadPositiveDurationSourceCount == 0U &&
-            summaryStaggeredSingle.unfinishedMobileFluidVolumeCubicMeters > 0.0 &&
-            summaryStaggeredSingle.unfinishedSpreadDurationSeconds > 0.0 &&
+            summaryStaggeredSingle.unfinishedMobileFluidVolumeCubicMeters == 0.0 &&
+            summaryStaggeredSingle.unfinishedSpreadDurationSeconds == 0.0 &&
+            stateStaggeredSingle.pendingMobileSurfaceFluid.cells.empty() &&
             summaryStaggeredSingle.relativeVolumeConservationError < 1.0e-12 &&
             summarySimultaneous.relativeVolumeConservationError < 1.0e-12 &&
             stateStaggeredSingle == stateStaggeredEight &&
             summaryStaggeredSingle.unfinishedMobileFluidVolumeCubicMeters ==
                 summaryStaggeredEight.unfinishedMobileFluidVolumeCubicMeters,
         "Reaudit P1 #1: distant col 2595 (8,440 km away) causes <1e-6 m diff at col 7515 (cell 119581), zero "
-        "starvation, honest unfinished mobile volume reporting, <1e-12 conservation, and 1T == 8T bitwise parity");
+        "starvation, monotone completion within 96 substeps, <1e-12 conservation, and 1T == 8T bitwise parity");
 
     // 2. 61 staggered positive-duration sources + 10 zero-duration sources across 1 Myr on L=5 -> L=7:
     // 0% of positive-duration sources may be dumped unspread.
@@ -1416,6 +1424,380 @@ void checkReauditP1SulfurSurvivalAndP2SingleFluxCondensation(int& failures) {
     }
 }
 
+void checkAuditP1MonotoneConvergenceAndMobilePersistence(int& failures) {
+    const auto laws = thermodynamics::defaultComponentLaws();
+    const auto lookup = crustalSurface::buildSpeciesPropertyLookup(laws);
+    const auto* basalt = lookup.equations[thermodynamics::basaltComponent];
+    const auto* felsic = lookup.equations[thermodynamics::felsicComponent];
+    requireSimulationCondition(failures, basalt != nullptr && felsic != nullptr,
+                               "Audit P1 #2 resolves basalt and felsic EOS");
+    if (basalt == nullptr || felsic == nullptr) {
+        return;
+    }
+
+    // 1. Steep thick-fluid benchmark (L=2 -> L=4): verify strict monotone peak relaxation across substep budgets
+    // (zero checkerboard sloshing), exact 96 == 192 == 384 convergence, < 1e-12 conservation, and 1T == 8T == 10T.
+    {
+        const auto hierarchy = sphericalMultigrid::acquireSphericalGridHierarchy(4U);
+        const auto mapping = sphericalMultigrid::acquireMantleToSurfaceGridMapping(2U, 4U);
+        requireSimulationCondition(failures, hierarchy && mapping && hierarchy->gridsByLevel.size() >= 4U,
+                                   "Audit P1 #2 steep dome acquires L=2 -> L=4 mapping");
+        if (!hierarchy || !mapping || hierarchy->gridsByLevel.size() < 4U) {
+            return;
+        }
+        const auto& surfaceGrid = *hierarchy->gridsByLevel[3U];
+        const std::uint32_t cellCount = surfaceGrid.totalCellCount;
+        const std::vector<double> gravity(cellCount, 9.81);
+        const double radiusSquared = 6.371e6 * 6.371e6;
+        const double stepDurationSeconds = 0.5e6 * chronology::secondsPerJulianYear;
+
+        auto baseState = makeFlatAuditSurfaceState(2U, 4U, cellCount);
+        const core::Vector3Double summitDirection = surfaceGrid.cellDirections[0U];
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            const double dotProduct = core::computeDotProduct(summitDirection, surfaceGrid.cellDirections[cellIndex]);
+            baseState.surfaceElevationMeters[cellIndex] = static_cast<float>(1200.0 * dotProduct);
+        }
+
+        crustalSurface::SurfaceFluidSourceRecord thickMixedSource{};
+        thickMixedSource.mantleColumnIndex = 0U;
+        thickMixedSource.dominantFluidComponent = thermodynamics::basaltComponent;
+        thickMixedSource.emergingFluidVolumeCubicMeters = 1.2e16;
+        thickMixedSource.sourceFluidTemperatureKelvin = 1850.0;
+        thickMixedSource.solidusTemperatureKelvin = basalt->solidus.referenceTemperatureKelvin;
+        thickMixedSource.liquidusTemperatureKelvin =
+            basalt->solidus.referenceTemperatureKelvin + basalt->meltingBandKelvin;
+        thickMixedSource.fluidDensityKilogramsPerCubicMeter = basalt->referenceDensityKilogramsPerCubicMeter;
+        thickMixedSource.liquidViscosityPascalSeconds = basalt->liquidViscosityPascalSeconds;
+        thickMixedSource.specificHeatCapacityJoulesPerKilogramKelvin =
+            basalt->specificHeatCapacityJoulesPerKilogramKelvin;
+        thickMixedSource.latentHeatOfFusionJoulesPerKilogram = basalt->latentHeatOfFusionJoulesPerKilogram;
+        thickMixedSource.thermalEmissivity = basalt->surfaceThermalEmissivity;
+        thickMixedSource.remainingCoolingDurationSeconds = stepDurationSeconds;
+        thickMixedSource.refractorySpeciesCount = 2U;
+        thickMixedSource.refractorySpecies[0U] = {
+            .speciesKey = static_cast<std::uint8_t>(thermodynamics::basaltComponent),
+            .volumeFraction = 0.60,
+        };
+        thickMixedSource.refractorySpecies[1U] = {
+            .speciesKey = static_cast<std::uint8_t>(thermodynamics::felsicComponent),
+            .volumeFraction = 0.40,
+        };
+
+        auto measureTotalSurfaceThicknessMeters = [&](const crustalSurface::CrustalSurfaceState& state,
+                                                      std::uint32_t cellIndex) {
+            double totalThickness = static_cast<double>(state.emplacedSurfaceFluidThicknessMeters[cellIndex]);
+            const auto& pendingCells = state.pendingMobileSurfaceFluid.cells;
+            const auto iterator = std::ranges::lower_bound(pendingCells, cellIndex, {},
+                                                           &crustalSurface::PendingMobileSurfaceFluidCell::cellIndex);
+            if (iterator != pendingCells.end() && iterator->cellIndex == cellIndex) {
+                totalThickness += iterator->thicknessMeters;
+            }
+            return totalThickness;
+        };
+
+        constexpr std::array<std::uint32_t, 8U> monotoneBudgets{1U, 2U, 4U, 8U, 16U, 96U, 192U, 384U};
+        std::array<double, monotoneBudgets.size()> peakThicknesses{};
+        std::array<crustalSurface::CrustalSurfaceState, 3U> convergedStates{};
+        std::array<crustalSurface::SurfaceFluidTransportSummary, 3U> convergedSummaries{};
+        bool strictlyMonotonePeak = true;
+        bool allConserved = true;
+        for (std::size_t index = 0U; index < monotoneBudgets.size(); ++index) {
+            auto state = baseState;
+            crustalSurface::CrustalSurfaceConfiguration configuration{};
+            configuration.maximumSurfaceFluidTransportSubsteps = monotoneBudgets[index];
+            const auto summary = crustalSurface::evolveSurfaceFluidTransport(
+                surfaceGrid, *mapping, lookup, std::span{&thickMixedSource, 1U}, gravity, stepDurationSeconds,
+                configuration, state, false);
+            allConserved = allConserved && (summary.relativeVolumeConservationError < 1.0e-12);
+            double peak = 0.0;
+            for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+                peak = std::max(peak, measureTotalSurfaceThicknessMeters(state, cellIndex));
+            }
+            peakThicknesses[index] = peak;
+            if (index > 0U && peak > peakThicknesses[index - 1U] + 1.0e-6) {
+                strictlyMonotonePeak = false;
+            }
+            if (monotoneBudgets[index] == 96U) {
+                convergedStates[0U] = state;
+                convergedSummaries[0U] = summary;
+            } else if (monotoneBudgets[index] == 192U) {
+                convergedStates[1U] = state;
+                convergedSummaries[1U] = summary;
+            } else if (monotoneBudgets[index] == 384U) {
+                convergedStates[2U] = state;
+                convergedSummaries[2U] = summary;
+            }
+        }
+
+        auto stateEight = baseState;
+        auto stateTen = baseState;
+        crustalSurface::CrustalSurfaceConfiguration defaultConfiguration{};
+        defaultConfiguration.maximumSurfaceFluidTransportSubsteps = 96U;
+        core::WorkQueue eightQueue(8U);
+        core::WorkQueue tenQueue(10U);
+        static_cast<void>(crustalSurface::evolveSurfaceFluidTransport(
+            surfaceGrid, *mapping, lookup, std::span{&thickMixedSource, 1U}, gravity, stepDurationSeconds,
+            defaultConfiguration, stateEight, false, &eightQueue));
+        static_cast<void>(crustalSurface::evolveSurfaceFluidTransport(
+            surfaceGrid, *mapping, lookup, std::span{&thickMixedSource, 1U}, gravity, stepDurationSeconds,
+            defaultConfiguration, stateTen, false, &tenQueue));
+
+        if (currentTest.verbose) {
+            std::printf("[Audit P1 #2 steep dome] peaks=[%.1f, %.1f, %.1f, %.1f, %.1f, %.1f, %.1f, %.1f] m | "
+                        "96==192:%d 192==384:%d 1T==8T==10T:%d unfinished=(%.2e,%.2e,%.2e)\n",
+                        peakThicknesses[0U], peakThicknesses[1U], peakThicknesses[2U], peakThicknesses[3U],
+                        peakThicknesses[4U], peakThicknesses[5U], peakThicknesses[6U], peakThicknesses[7U],
+                        (convergedStates[0U] == convergedStates[1U]) ? 1 : 0,
+                        (convergedStates[1U] == convergedStates[2U]) ? 1 : 0,
+                        (convergedStates[0U] == stateEight && convergedStates[0U] == stateTen) ? 1 : 0,
+                        convergedSummaries[0U].unfinishedMobileFluidVolumeCubicMeters,
+                        convergedSummaries[1U].unfinishedMobileFluidVolumeCubicMeters,
+                        convergedSummaries[2U].unfinishedMobileFluidVolumeCubicMeters);
+        }
+        requireSimulationCondition(
+            failures,
+            strictlyMonotonePeak && allConserved && convergedStates[0U] == convergedStates[1U] &&
+                convergedStates[1U] == convergedStates[2U] && convergedStates[0U] == stateEight &&
+                convergedStates[0U] == stateTen &&
+                convergedSummaries[0U].unfinishedMobileFluidVolumeCubicMeters == 0.0 &&
+                convergedStates[0U].pendingMobileSurfaceFluid.cells.empty(),
+            "Audit P1 #2 steep dome: strictly monotone peak decay (zero checkerboard sloshing), exact 96 == 192 == "
+            "384 convergence, 0 unfinished mobile volume, <1e-12 conservation, and 1T == 8T == 10T bitwise parity");
+
+        // 2. Interruption (limit = 4) -> persisted pending mobile fluid + Airy coupling -> continuation (limit = 96):
+        // verify zero double-counting into surfaceCap, exact mass & per-species conservation, and convergence.
+        auto pausedStateSingle = baseState;
+        auto pausedStateEight = baseState;
+        crustalSurface::CrustalSurfaceConfiguration pausedConfiguration{};
+        pausedConfiguration.maximumSurfaceFluidTransportSubsteps = 4U;
+        const auto pausedSummary = crustalSurface::evolveSurfaceFluidTransport(
+            surfaceGrid, *mapping, lookup, std::span{&thickMixedSource, 1U}, gravity, stepDurationSeconds,
+            pausedConfiguration, pausedStateSingle, false);
+        static_cast<void>(crustalSurface::evolveSurfaceFluidTransport(
+            surfaceGrid, *mapping, lookup, std::span{&thickMixedSource, 1U}, gravity, stepDurationSeconds,
+            pausedConfiguration, pausedStateEight, false, &eightQueue));
+
+        const std::vector<double> mantleDensities(cellCount, 3300.0);
+        const std::vector<double> dynamicTopography(cellCount, 0.0);
+        crustalSurface::refreshCrustalAiryElevations(surfaceGrid, lookup, mantleDensities, dynamicTopography,
+                                                     pausedStateSingle);
+
+        bool hasPositiveAiryOffset = false;
+        double pendingVolumeAtPause = 0.0;
+        double capVolumeAtPause = 0.0;
+        for (const auto& pendingCell : pausedStateSingle.pendingMobileSurfaceFluid.cells) {
+            pendingVolumeAtPause += pendingCell.thicknessMeters * radiusSquared *
+                                    surfaceGrid.cellSolidAnglesSteradians[pendingCell.cellIndex];
+            if (pendingCell.appliedAiryElevationOffsetMeters > 0.0) {
+                hasPositiveAiryOffset = true;
+            }
+        }
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            capVolumeAtPause +=
+                static_cast<double>(
+                    pausedStateSingle.layerThicknessMeters[crustalSurface::surfaceCapLayerIndex][cellIndex]) *
+                radiusSquared * surfaceGrid.cellSolidAnglesSteradians[cellIndex];
+        }
+        const double pauseTotalVolumeRelativeError =
+            std::abs((pendingVolumeAtPause + capVolumeAtPause) - thickMixedSource.emergingFluidVolumeCubicMeters) /
+            thickMixedSource.emergingFluidVolumeCubicMeters;
+        const std::uint32_t samplePendingCell =
+            pausedStateSingle.pendingMobileSurfaceFluid.cells.empty()
+                ? 0U
+                : pausedStateSingle.pendingMobileSurfaceFluid.cells.front().cellIndex;
+        const double airyWithPending =
+            crustalSurface::computeCellAiryElevationMeters(pausedStateSingle, lookup, samplePendingCell, 3300.0);
+        auto strippedPendingCopy = pausedStateSingle;
+        strippedPendingCopy.pendingMobileSurfaceFluid = {};
+        const double airyWithoutPending =
+            crustalSurface::computeCellAiryElevationMeters(strippedPendingCopy, lookup, samplePendingCell, 3300.0);
+
+        crustalSurface::CrustalSurfaceConfiguration resumedConfiguration{};
+        resumedConfiguration.maximumSurfaceFluidTransportSubsteps = 96U;
+        const auto resumedSummary =
+            crustalSurface::evolveSurfaceFluidTransport(surfaceGrid, *mapping, lookup, {}, gravity, stepDurationSeconds,
+                                                        resumedConfiguration, pausedStateSingle, false);
+
+        double finalBasaltVolume = 0.0;
+        double finalFelsicVolume = 0.0;
+        std::array<crustalSurface::SpeciesThicknessContribution, crustalSurface::maximumIndexedSpeciesKey> entries{};
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            const double cellArea = radiusSquared * surfaceGrid.cellSolidAnglesSteradians[cellIndex];
+            const std::uint32_t speciesCount = crustalSurface::readLayerSpeciesThicknesses(
+                pausedStateSingle, crustalSurface::surfaceCapLayerIndex, cellIndex, entries);
+            for (std::uint32_t entryIndex = 0U; entryIndex < speciesCount; ++entryIndex) {
+                if (entries[entryIndex].speciesKey == thermodynamics::basaltComponent) {
+                    finalBasaltVolume += entries[entryIndex].thicknessMeters * cellArea;
+                } else if (entries[entryIndex].speciesKey == thermodynamics::felsicComponent) {
+                    finalFelsicVolume += entries[entryIndex].thicknessMeters * cellArea;
+                }
+            }
+        }
+        const double expectedBasaltVolume = 0.60 * thickMixedSource.emergingFluidVolumeCubicMeters;
+        const double expectedFelsicVolume = 0.40 * thickMixedSource.emergingFluidVolumeCubicMeters;
+        const double basaltRelativeError = std::abs(finalBasaltVolume - expectedBasaltVolume) / expectedBasaltVolume;
+        const double felsicRelativeError = std::abs(finalFelsicVolume - expectedFelsicVolume) / expectedFelsicVolume;
+        const double totalEmplacedAcrossBothCalls =
+            pausedSummary.totalEmplacedFluidVolumeCubicMeters + resumedSummary.totalEmplacedFluidVolumeCubicMeters;
+        const double cumulativeTransportError =
+            std::abs(totalEmplacedAcrossBothCalls - thickMixedSource.emergingFluidVolumeCubicMeters) /
+            thickMixedSource.emergingFluidVolumeCubicMeters;
+
+        // Also compare exact continuation against uninterrupted reference when Airy was not shifted mid-flight.
+        auto resumedUnshifted = pausedStateEight;
+        const auto resumedUnshiftedSummary =
+            crustalSurface::evolveSurfaceFluidTransport(surfaceGrid, *mapping, lookup, {}, gravity, stepDurationSeconds,
+                                                        resumedConfiguration, resumedUnshifted, false, &eightQueue);
+        double maximumContinuationDifferenceMeters = 0.0;
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            maximumContinuationDifferenceMeters = std::max(
+                maximumContinuationDifferenceMeters,
+                std::abs(static_cast<double>(resumedUnshifted.emplacedSurfaceFluidThicknessMeters[cellIndex]) -
+                         static_cast<double>(convergedStates[0U].emplacedSurfaceFluidThicknessMeters[cellIndex])));
+        }
+        if (currentTest.verbose) {
+            std::printf("[Audit P1 #2 pause->resume] pausePendingCells=%zu pauseRelErr=%.2e airyDelta=%.2f m | "
+                        "resumeRelErr=%.2e cumulErr=%.2e basaltErr=%.2e felsicErr=%.2e contDiff=%.3e m\n",
+                        pausedStateEight.pendingMobileSurfaceFluid.cells.size(),
+                        pausedSummary.relativeVolumeConservationError, airyWithPending - airyWithoutPending,
+                        resumedSummary.relativeVolumeConservationError, cumulativeTransportError, basaltRelativeError,
+                        felsicRelativeError, maximumContinuationDifferenceMeters);
+        }
+        requireSimulationCondition(
+            failures,
+            !pausedStateEight.pendingMobileSurfaceFluid.cells.empty() &&
+                pausedSummary.unfinishedMobileFluidVolumeCubicMeters > 0.0 &&
+                pausedSummary.unfinishedSpreadDurationSeconds > 0.0 &&
+                pausedSummary.relativeVolumeConservationError < 1.0e-12 && pauseTotalVolumeRelativeError < 1.0e-5 &&
+                hasPositiveAiryOffset && (airyWithPending - airyWithoutPending) > 10.0 &&
+                pausedStateSingle.pendingMobileSurfaceFluid.cells.empty() &&
+                resumedSummary.unfinishedMobileFluidVolumeCubicMeters == 0.0 &&
+                resumedSummary.relativeVolumeConservationError < 1.0e-12 &&
+                resumedUnshiftedSummary.relativeVolumeConservationError < 1.0e-12 &&
+                cumulativeTransportError < 1.0e-12 && basaltRelativeError < 1.0e-5 && felsicRelativeError < 1.0e-5 &&
+                maximumContinuationDifferenceMeters < 1.0e-3,
+            "Audit P1 #2 pause->resume: limit=4 persists unfinished mobile fluid outside surfaceCap with Airy "
+            "buoyancy, resumes to completion with <1e-12 cumulative conservation, exact basalt+felsic conservation, "
+            "and matches uninterrupted reference");
+    }
+
+    // 3. Seed 42 L=5/L=7 Step 1 real-planet convergence (96 vs 192 vs 384) + 1T == 8T == 10T bitwise parity:
+    // directly verifies closure of Audit P1 #2 at Cell 38497 and across all 163,842 Voronoi cells.
+    {
+        core::WorkQueue eightQueue(8U);
+        core::WorkQueue tenQueue(10U);
+        const auto thermalConfiguration = thermalEvolution::makeDefaultThermalStepConfiguration();
+        const auto radialConfiguration = radialMechanics::makeDefaultRadialMechanicsConfiguration();
+
+        planetInitialization::PlanetInitializationConfiguration initializationConfiguration{};
+        auto initialized = planetInitialization::initializePlanet(initializationConfiguration, {}, &eightQueue);
+        requireSimulationCondition(failures, initialized.has_value(), "Audit P1 #2 Seed 42 planet initializes");
+        if (!initialized) {
+            return;
+        }
+        auto fields = *initialized->matter->fields;
+        auto states = initialized->material;
+        const auto initialSkin = thermalEvolution::computeColumnRadiatingSurfaceTemperaturesKelvin(
+            fields, states, laws, time::ExactSeconds{0}, thermalConfiguration);
+        auto surfaceInitialized = crustalSurface::initializeCrustalSurface(fields, states, laws, initialSkin);
+        requireSimulationCondition(failures, surfaceInitialized.has_value(),
+                                   "Audit P1 #2 Seed 42 crustal surface initializes");
+        if (!surfaceInitialized) {
+            return;
+        }
+        const auto initialSurface = std::move(*surfaceInitialized);
+
+        const std::int64_t stepSeconds = static_cast<std::int64_t>(1.0e6 * chronology::secondsPerJulianYear);
+        const time::PhysicalInterval firstHalf{time::ExactSeconds{0}, time::ExactSeconds{stepSeconds / 2}};
+        const time::PhysicalInterval fullInterval{time::ExactSeconds{0}, time::ExactSeconds{stepSeconds}};
+
+        auto thermalOne = thermalEvolution::evolveThermalState(fields, states, firstHalf, laws, thermalConfiguration,
+                                                               {}, &eightQueue);
+        requireSimulationCondition(failures, thermalOne.has_value(), "Audit P1 #2 Seed 42 thermal step succeeds");
+        if (!thermalOne) {
+            return;
+        }
+        auto radial = radialMechanics::evolveRadialMechanics(thermalOne->fields, thermalOne->states, fullInterval, laws,
+                                                             radialConfiguration, {}, &eightQueue);
+        requireSimulationCondition(failures, radial.has_value(), "Audit P1 #2 Seed 42 radial step succeeds");
+        if (!radial) {
+            return;
+        }
+
+        constexpr std::array<std::uint32_t, 3U> limits{96U, 192U, 384U};
+        std::array<crustalSurface::CrustalSurfaceState, 3U> limitStates{};
+        std::array<double, 3U> limitMilliseconds{};
+        std::array<double, 3U> limitVolumeErrors{};
+        for (std::size_t index = 0U; index < limits.size(); ++index) {
+            auto tectonicsConfiguration = crustalTectonics::makeDefaultCrustalTectonicsConfiguration();
+            tectonicsConfiguration.crustalSurfaceConfiguration.maximumSurfaceFluidTransportSubsteps = limits[index];
+            const auto started = std::chrono::steady_clock::now();
+            auto tectonics = crustalTectonics::evolveConvectionAndTectonics(radial->fields, radial->states,
+                                                                            fullInterval, laws, tectonicsConfiguration,
+                                                                            {}, &eightQueue, nullptr, &initialSurface);
+            limitMilliseconds[index] =
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+            requireSimulationCondition(failures, tectonics.has_value(),
+                                       "Audit P1 #2 Seed 42 Step 1 tectonics succeeds");
+            if (!tectonics) {
+                return;
+            }
+            limitStates[index] = std::move(tectonics->crustalSurface);
+            limitVolumeErrors[index] = tectonics->ledger.surfaceFluidVolumeConservationRelativeError;
+        }
+
+        auto defaultConfiguration = crustalTectonics::makeDefaultCrustalTectonicsConfiguration();
+        auto singleThreadResult =
+            crustalTectonics::evolveConvectionAndTectonics(radial->fields, radial->states, fullInterval, laws,
+                                                           defaultConfiguration, {}, nullptr, nullptr, &initialSurface);
+        auto tenThreadResult = crustalTectonics::evolveConvectionAndTectonics(radial->fields, radial->states,
+                                                                              fullInterval, laws, defaultConfiguration,
+                                                                              {}, &tenQueue, nullptr, &initialSurface);
+
+        double maximumDifference96To192 = 0.0;
+        double maximumDifference192To384 = 0.0;
+        for (std::uint32_t cellIndex = 0U; cellIndex < limitStates[0U].cellCount; ++cellIndex) {
+            maximumDifference96To192 =
+                std::max(maximumDifference96To192,
+                         std::abs(static_cast<double>(limitStates[1U].emplacedSurfaceFluidThicknessMeters[cellIndex]) -
+                                  static_cast<double>(limitStates[0U].emplacedSurfaceFluidThicknessMeters[cellIndex])));
+            maximumDifference192To384 =
+                std::max(maximumDifference192To384,
+                         std::abs(static_cast<double>(limitStates[2U].emplacedSurfaceFluidThicknessMeters[cellIndex]) -
+                                  static_cast<double>(limitStates[1U].emplacedSurfaceFluidThicknessMeters[cellIndex])));
+        }
+        if (currentTest.verbose) {
+            std::printf(
+                "[Audit P1 #2 Seed 42 Step 1] cell38497=(%.2f, %.2f, %.2f) m | maxDiff=(%.2e, %.2e) m | "
+                "pending=(%zu, %zu, %zu) | volErr=(%.2e, %.2e, %.2e) | ms=(%.1f, %.1f, %.1f) | "
+                "1T==8T==10T:%d\n",
+                static_cast<double>(limitStates[0U].emplacedSurfaceFluidThicknessMeters[38497U]),
+                static_cast<double>(limitStates[1U].emplacedSurfaceFluidThicknessMeters[38497U]),
+                static_cast<double>(limitStates[2U].emplacedSurfaceFluidThicknessMeters[38497U]),
+                maximumDifference96To192, maximumDifference192To384,
+                limitStates[0U].pendingMobileSurfaceFluid.cells.size(),
+                limitStates[1U].pendingMobileSurfaceFluid.cells.size(),
+                limitStates[2U].pendingMobileSurfaceFluid.cells.size(), limitVolumeErrors[0U], limitVolumeErrors[1U],
+                limitVolumeErrors[2U], limitMilliseconds[0U], limitMilliseconds[1U], limitMilliseconds[2U],
+                (singleThreadResult && tenThreadResult && singleThreadResult->crustalSurface == limitStates[0U] &&
+                 tenThreadResult->crustalSurface == limitStates[0U])
+                    ? 1
+                    : 0);
+        }
+        requireSimulationCondition(
+            failures,
+            maximumDifference96To192 < 1.0e-6 && maximumDifference192To384 < 1.0e-6 &&
+                limitStates[0U].pendingMobileSurfaceFluid.cells.empty() &&
+                limitStates[1U].pendingMobileSurfaceFluid.cells.empty() &&
+                limitStates[2U].pendingMobileSurfaceFluid.cells.empty() && limitVolumeErrors[0U] < 1.0e-12 &&
+                limitVolumeErrors[1U] < 1.0e-12 && limitVolumeErrors[2U] < 1.0e-12 && singleThreadResult &&
+                tenThreadResult && singleThreadResult->crustalSurface == limitStates[0U] &&
+                tenThreadResult->crustalSurface == limitStates[0U],
+            "Audit P1 #2 Seed 42 Step 1: exact 96 == 192 == 384 convergence across all 163,842 cells (zero sloshing "
+            "at cell 38497), 0 unfinished cells, <1e-12 conservation, and 1T == 8T == 10T bitwise parity");
+    }
+}
+
 } // namespace
 
 void runCrustalSurfacePhysicsAuditTests(int& failures) {
@@ -1426,6 +1808,7 @@ void runCrustalSurfacePhysicsAuditTests(int& failures) {
     checkFixFiveUniformCompactionAndDelaminationLedger(failures);
     checkReauditP1DistantPairAndStaggeredSubstepBudget(failures);
     checkReauditP1SulfurSurvivalAndP2SingleFluxCondensation(failures);
+    checkAuditP1MonotoneConvergenceAndMobilePersistence(failures);
 }
 
 } // namespace derivean::simulation::test

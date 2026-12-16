@@ -1,5 +1,5 @@
-// Cohesive event-driven L_surface gravity-current scheduler (~375 lines): orchestrates per-component countdown
-// timestamps, spatial-clustered speculative parallel waves, dynamic merging on Voronoi contact, and emplacement.
+// Cohesive event-driven L_surface gravity-current scheduler (~477 lines): seeds persisted pending mobile cells,
+// orchestrates per-component countdown timestamps, spatial-clustered speculative waves, and dynamic edge merging.
 #include "crustal-surface/fn/AdvanceSurfaceFluidGravityCurrent.hpp"
 
 #include "crustal-surface/fn/SurfaceFluidComponentTracker.hpp"
@@ -65,7 +65,8 @@ SurfaceFluidGravityCurrentOutcome advanceSurfaceFluidGravityCurrent(
     const std::uint32_t maximumSubsteps =
         std::max<std::uint32_t>(configuration.maximumSurfaceFluidTransportSubsteps, 1U);
 
-    if (!(safeMaximumSpreadTimeSeconds > 0.0) || injections.empty()) {
+    if (!(safeMaximumSpreadTimeSeconds > 0.0) ||
+        (injections.empty() && preCommitState.pendingMobileSurfaceFluid.cells.empty())) {
         std::vector<std::uint8_t> unusedMobile;
         std::vector<std::uint32_t> unusedMobileCells;
         std::size_t unusedMobileCount = 0U;
@@ -116,10 +117,13 @@ SurfaceFluidGravityCurrentOutcome advanceSurfaceFluidGravityCurrent(
                     std::vector<double>(static_cast<std::size_t>(cellCount) * activeSpeciesCount, 0.0),
                 .isMobile = std::vector<std::uint8_t>(cellCount, 0U),
             },
-        .cellSlotOutflowRates =
+        .cellSlotOutflowStates = std::vector<SurfaceFluidOutflowSlotState>(static_cast<std::size_t>(cellCount) *
+                                                                           maximumSurfaceFluidNeighborSlots),
+        .cellSlotTransferVolumes =
             std::vector<double>(static_cast<std::size_t>(cellCount) * maximumSurfaceFluidNeighborSlots, 0.0),
         .outflowRates = std::vector<double>(cellCount, 0.0),
         .donorScalars = std::vector<SurfaceFluidDonorScalarState>(cellCount),
+        .activeHeadDropOverArea = std::vector<double>(cellCount, 0.0),
         .isMobile = std::vector<std::uint8_t>(cellCount, 0U),
         .cellOwnerComponent = std::vector<std::int32_t>(cellCount, -1),
         .cellRetiredRemainingTimeSeconds = std::vector<double>(cellCount, -1.0),
@@ -138,6 +142,107 @@ SurfaceFluidGravityCurrentOutcome advanceSurfaceFluidGravityCurrent(
     std::vector<std::uint32_t> scratchUnusedMobileList;
     SpeculativeFluidWaveScratch speculativeWaveScratch{};
     std::size_t speculativeBatchSize = 96U;
+
+    // Seed any carried-over unfinished mobile surface-fluid cells from the previous step or archive restoration
+    // before entering the chronological event loop so they resume cleanly with exact species, temperature, and time.
+    if (!preCommitState.pendingMobileSurfaceFluid.cells.empty()) {
+        struct PendingSeedEntry {
+            double remainingTimeSeconds = 0.0;
+            std::uint32_t cellIndex = 0U;
+        };
+
+        const auto& pendingInventory = preCommitState.pendingMobileSurfaceFluid;
+        std::vector<PendingSeedEntry> pendingSeedEntries;
+        pendingSeedEntries.reserve(pendingInventory.cells.size());
+        for (std::size_t slot = 0U; slot < pendingInventory.cells.size(); ++slot) {
+            const auto& pendingCell = pendingInventory.cells[slot];
+            if (pendingCell.cellIndex >= cellCount || !(pendingCell.thicknessMeters > 0.0) ||
+                slot + 1U >= pendingInventory.speciesEntryOffsets.size()) {
+                continue;
+            }
+            const std::uint32_t cellIndex = pendingCell.cellIndex;
+            const std::uint32_t beginOffset = pendingInventory.speciesEntryOffsets[slot];
+            const std::uint32_t endOffset = pendingInventory.speciesEntryOffsets[slot + 1U];
+            double* cellSpecies =
+                workspace.speciesThicknessMeters.data() + static_cast<std::size_t>(cellIndex) * activeSpeciesCount;
+            double reconstructedThickness = 0.0;
+            for (std::uint32_t entryIndex = beginOffset; entryIndex < endOffset; ++entryIndex) {
+                const auto& entry = pendingInventory.speciesEntries[entryIndex];
+                if (!(entry.thicknessMeters > 0.0)) {
+                    continue;
+                }
+                const auto keyIterator = std::ranges::lower_bound(workspace.activeSpeciesKeys, entry.speciesKey);
+                if (keyIterator != workspace.activeSpeciesKeys.end() && *keyIterator == entry.speciesKey) {
+                    const auto activeSlot =
+                        static_cast<std::size_t>(std::distance(workspace.activeSpeciesKeys.begin(), keyIterator));
+                    cellSpecies[activeSlot] += entry.thicknessMeters;
+                    reconstructedThickness += entry.thicknessMeters;
+                }
+            }
+            if (!(reconstructedThickness > 0.0)) {
+                continue;
+            }
+            SurfaceFluidRheologyParameters rheology{};
+            rheology.solidusTemperatureKelvin = pendingCell.solidusTemperatureKelvin;
+            rheology.liquidusTemperatureKelvin = pendingCell.liquidusTemperatureKelvin;
+            rheology.lockupCrystalFraction = pendingCell.lockupCrystalFraction;
+            rheology.fluidDensityKilogramsPerCubicMeter = pendingCell.fluidDensityKilogramsPerCubicMeter;
+            rheology.logLiquidViscosity = pendingCell.naturalLogLiquidViscosityPascalSeconds;
+            rheology.specificHeatJoulesPerKilogramKelvin = pendingCell.specificHeatCapacityJoulesPerKilogramKelvin;
+            rheology.latentHeatOfFusionJoulesPerKilogram = pendingCell.latentHeatOfFusionJoulesPerKilogram;
+            rheology.thermalEmissivity = pendingCell.thermalEmissivity;
+            finalizeSurfaceFluidRheology(rheology);
+
+            workspace.thicknessMeters[cellIndex] = reconstructedThickness;
+            workspace.freeSurfaceMeters[cellIndex] = geometry.bedElevationMeters[cellIndex] + reconstructedThickness;
+            workspace.temperatureKelvin[cellIndex] = pendingCell.temperatureKelvin;
+            workspace.sourceTemperatureKelvin[cellIndex] = pendingCell.sourceTemperatureKelvin;
+            workspace.cellRheology[cellIndex] = rheology;
+            workspace.isActive[cellIndex] = 1U;
+            workspace.isPendingMobile[cellIndex] = 0U;
+            workspace.pendingRemainingTimeSeconds[cellIndex] = 0.0;
+
+            if (reconstructedThickness > 1.0e-6 && pendingCell.temperatureKelvin > rheology.lockupTemperatureKelvin &&
+                pendingCell.remainingSpreadDurationSeconds > 0.0) {
+                scratch.isMobile[cellIndex] = 1U;
+                pendingSeedEntries.push_back(PendingSeedEntry{
+                    .remainingTimeSeconds = pendingCell.remainingSpreadDurationSeconds,
+                    .cellIndex = cellIndex,
+                });
+            } else {
+                scratch.cellRetiredRemainingTimeSeconds[cellIndex] =
+                    std::max(pendingCell.remainingSpreadDurationSeconds, 0.0);
+            }
+        }
+
+        if (!pendingSeedEntries.empty()) {
+            std::ranges::sort(
+                pendingSeedEntries, [](const PendingSeedEntry& left, const PendingSeedEntry& right) noexcept {
+                    if (!surfaceFluidRemainingTimesEqual(left.remainingTimeSeconds, right.remainingTimeSeconds)) {
+                        return left.remainingTimeSeconds > right.remainingTimeSeconds;
+                    }
+                    return left.cellIndex < right.cellIndex;
+                });
+            std::vector<std::uint32_t> groupCells;
+            std::size_t groupBegin = 0U;
+            while (groupBegin < pendingSeedEntries.size()) {
+                const double groupRemainingTime = pendingSeedEntries[groupBegin].remainingTimeSeconds;
+                groupCells.clear();
+                std::size_t groupEnd = groupBegin;
+                while (groupEnd < pendingSeedEntries.size() &&
+                       surfaceFluidRemainingTimesEqual(pendingSeedEntries[groupEnd].remainingTimeSeconds,
+                                                       groupRemainingTime)) {
+                    groupCells.push_back(pendingSeedEntries[groupEnd].cellIndex);
+                    ++groupEnd;
+                }
+                assignInjectedMobileCellsToComponents(
+                    groupCells, groupRemainingTime, maximumSubsteps, geometry, workspace, components,
+                    scratch.cellOwnerComponent, scratch.cellRetiredRemainingTimeSeconds,
+                    scratch.breadthFirstSearchStamp, scratch.breadthFirstSearchStampCounter, activeComponentCount);
+                groupBegin = groupEnd;
+            }
+        }
+    }
 
     const auto injectSelectedIndices = [&](std::span<const std::size_t> selectedIndices, double injectRemainingTime) {
         if (selectedIndices.empty()) {
@@ -235,16 +340,6 @@ SurfaceFluidGravityCurrentOutcome advanceSurfaceFluidGravityCurrent(
             injectPendingBatchAtTime(positiveInjections[nextPendingCursor].spreadDurationSeconds);
             continue;
         }
-        if (nextPendingCursor < positiveInjections.size()) {
-            const double nextInjectionRemaining = positiveInjections[nextPendingCursor].spreadDurationSeconds;
-            const double bestRemaining = components[bestComponentIndex].remainingTimeSeconds;
-            if (nextInjectionRemaining > bestRemaining ||
-                surfaceFluidRemainingTimesEqual(nextInjectionRemaining, bestRemaining)) {
-                injectPendingBatchAtTime(nextInjectionRemaining);
-                continue;
-            }
-        }
-
         auto& component = components[bestComponentIndex];
         if (!component.inDenseMode && component.mobileCells.empty()) {
             component.active = false;
@@ -261,11 +356,20 @@ SurfaceFluidGravityCurrentOutcome advanceSurfaceFluidGravityCurrent(
                                  outcome.unfinishedSpreadDurationSeconds, outcome.unfinishedFluidComponentCount);
             if (wasDenseMode) {
                 for (auto& donor : scratch.donorScalars) {
-                    donor.scaledSubstepFactor = 0.0;
+                    donor.totalOutflowVolumeCubicMeters = 0.0;
                 }
                 std::ranges::fill(scratch.outflowRates, 0.0);
             }
             continue;
+        }
+        if (nextPendingCursor < positiveInjections.size()) {
+            const double nextInjectionRemaining = positiveInjections[nextPendingCursor].spreadDurationSeconds;
+            const double bestRemaining = component.remainingTimeSeconds;
+            if (nextInjectionRemaining > bestRemaining ||
+                surfaceFluidRemainingTimesEqual(nextInjectionRemaining, bestRemaining)) {
+                injectPendingBatchAtTime(nextInjectionRemaining);
+                continue;
+            }
         }
         if (!component.inDenseMode && activeComponentCount == 1U && component.mobileCells.size() > denseThreshold) {
             component.inDenseMode = true;

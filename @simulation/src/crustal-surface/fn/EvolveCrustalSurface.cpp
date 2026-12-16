@@ -151,7 +151,7 @@ std::expected<CrustalSurfaceResult, std::string> evolveCrustalSurface(
             stepDepositedFluidThicknessMeters[cellIndex] = std::max(deltaMeters, 0.0F);
         }
         if (fluidSummary.wettedCellCount > 0U || fluidSummary.totalCondensedVolatileVolumeCubicMeters > 0.0 ||
-            fluidSummary.anySurfaceCapCompacted) {
+            fluidSummary.anySurfaceCapCompacted || !workingState.pendingMobileSurfaceFluid.cells.empty()) {
             refreshCrustalAiryElevations(surfaceGrid, lookup, upperMantleDensities, dynamicTopography, workingState,
                                          workQueue);
         }
