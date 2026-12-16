@@ -49,6 +49,7 @@ void PlanetControl::resetSurfaceState() {
         surfaceCollision_->invalidateTerrain();
     }
     surfaceFlowStore_.reset();
+    liveBolideSystem_.reset();
     lastVisibleChunkCount_ = 0U;
     lastMixedChunkCount_ = 0U;
     lastWallCount_ = 0U;
@@ -80,6 +81,7 @@ void PlanetControl::synchronizeSurfaceWithSnapshot(const engine::planetRun::Snap
         }
     }
     refreshLocalSurfaceFlowPatch(snapshot, baseChanged);
+    synchronizeLiveBolideState(snapshot);
     refreshSurfaceGroundReadings(surface_, radiusMeters);
     updateSurfaceChunkStream(surface_.chunkStream, surface_.explorer.chartMeters, surface_.explorer.altitudeMeters);
     surface_.playerMarker = buildSurfacePlayerMarker(surface_.explorer, radiusMeters);

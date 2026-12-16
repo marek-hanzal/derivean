@@ -7,6 +7,8 @@
 #include "planet-view/fn/PlanetView.hpp"
 #include "planet/schema/PlanetSurfaceFrame.hpp"
 #include "space-sky/schema/SpaceSkyLayout.hpp"
+#include "surface-bolides/schema/ExactBolideTimestamp.hpp"
+#include "surface-bolides/schema/UpcomingBolideForecast.hpp"
 
 #include <SDL3/SDL_rect.h>
 #include <memory>
@@ -26,6 +28,8 @@ struct PlanetFrame {
     std::optional<engine::planetStorage::Operation> storageOperation;
     std::shared_ptr<const render::world::PlanetSurfaceMap> surfaceMap;
     std::shared_ptr<const engine::planetPointOfInterest::PlanetPointOfInterestCatalog> pointOfInterestCatalog;
+    engine::surfaceBolides::ExactBolideTimestamp effectivePhysicalTimestamp{};
+    std::optional<engine::surfaceBolides::UpcomingBolideForecast> upcomingBolide{};
     render::world::SpaceSkyLayout spaceSky{};
     PlanetSurfaceFrame surface{};
 };

@@ -1,3 +1,5 @@
+// Cohesive DiagnosticHud desktop UI controller (~262 lines): owns RmlUi document lifecycle, pointer/keyboard
+// dispatch, orbital/map POI and incoming bolide overlays, inspector panels, and 3D surface HUD telemetry.
 #pragma once
 
 #include "planet-poi/schema/PlacedAtlasLabel.hpp"
@@ -6,6 +8,8 @@
 #include "planet-poi/schema/PointOfInterestFilter.hpp"
 #include "planet-storage/schema/Operation.hpp"
 #include "planet-view/schema/View.hpp"
+#include "surface-bolides/schema/ExactBolideTimestamp.hpp"
+#include "surface-bolides/schema/UpcomingBolideForecast.hpp"
 #include "surface-explorer/schema/SurfaceMotion.hpp"
 #include "ui/planet/fn/PlanetViewport.hpp"
 #include "ui/schema/InterfaceResourceFunctions.hpp"
@@ -110,6 +114,14 @@ class DiagnosticHud final : public Rml::EventListener {
         return !openPopoverPointIdentifier_.empty();
     }
 
+    [[nodiscard]] bool bolidePopoverVisible() const noexcept {
+        return bolidePopoverOpen_;
+    }
+
+    [[nodiscard]] bool incomingBolideMarkerVisible() const noexcept {
+        return incomingBolideMarkerVisible_;
+    }
+
     [[nodiscard]] std::size_t visiblePointOfInterestClusterCount() const noexcept {
         return visibleClusters_.size();
     }
@@ -170,6 +182,7 @@ class DiagnosticHud final : public Rml::EventListener {
     void toggleMapLayersPanel();
     void toggleAtlasLabels();
     void closePointOfInterestPopover();
+    void closeBolidePopover();
     void closeAllMapOverlays();
 
     bool interactive_ = false;
@@ -193,6 +206,11 @@ class DiagnosticHud final : public Rml::EventListener {
     std::string openPopoverPointIdentifier_;
     std::optional<std::size_t> lastFocusedPopoverCatalogIndex_;
     std::uint64_t lastFocusedPopoverNanoseconds_ = 0U;
+    std::optional<engine::surfaceBolides::UpcomingBolideForecast> lastUpcomingBolide_;
+    engine::surfaceBolides::ExactBolideTimestamp lastEffectiveBolideTimestamp_{};
+    bool incomingBolideMarkerVisible_ = false;
+    bool bolidePopoverOpen_ = false;
+    std::uint64_t lastBolidePinClickNanoseconds_ = 0U;
     bool dragging_ = false;
     std::optional<std::uint8_t> dragButton_;
     std::optional<SDL_FPoint> dragOrigin_;

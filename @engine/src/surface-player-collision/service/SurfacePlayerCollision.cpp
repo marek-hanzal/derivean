@@ -1,6 +1,7 @@
 #include "surface-player-collision/service/SurfacePlayerCollision.hpp"
 
 #include "jolt/service/JoltLibrary.hpp"
+#include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-collision-tile/fn/BuildSurfaceCollisionTile.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
@@ -45,6 +46,7 @@ struct SurfacePlayerCollision::Resources {
     std::uint64_t currentBaseRevision = 0U;
     std::uint64_t currentRevision = 0U;
     std::uint64_t currentLocalFlowRevision = 0U;
+    std::uint64_t currentLiveBolideLedgerRevision = 0U;
     glm::dvec3 chartUp{};
     glm::dvec3 chartEast{};
     double chartRadiusMeters = 0.0;
@@ -88,18 +90,25 @@ struct SurfacePlayerCollision::Resources {
             (relief && relief->localFlow && hasValidLocalSurfaceFlowSnapshot(*relief->localFlow))
                 ? relief->localFlow.get()
                 : nullptr;
+        const surfaceBolides::LiveBolideCraterLedger* activeBolideLedger =
+            (relief && relief->liveBolideCraters &&
+             surfaceBolides::hasActiveLiveBolideCraters(relief->liveBolideCraters.get()))
+                ? relief->liveBolideCraters.get()
+                : nullptr;
         const auto baseRevision = relief ? relief->baseRevision : 0U;
         const auto revision = relief ? relief->revision : 0U;
         const auto localFlowRevision = activeFlow ? activeFlow->patchRevision : 0U;
+        const auto bolideLedgerRevision = activeBolideLedger ? activeBolideLedger->ledgerRevision : 0U;
         const bool sameFrameAndBase = !invalidated && baseRevision == currentBaseRevision && explorer.up == chartUp &&
                                       explorer.east == chartEast && radiusMeters == chartRadiusMeters &&
                                       ((relief == nullptr) == (currentRelief == nullptr));
         const auto minimum = glm::ivec2(glm::floor(center / tileWidthMeters)) - SurfaceCollisionPatch::reach;
         if (sameFrameAndBase && revision == currentRevision && localFlowRevision == currentLocalFlowRevision &&
-            minimum == firstTile) {
+            bolideLedgerRevision == currentLiveBolideLedgerRevision && minimum == firstTile) {
             return;
         }
         const bool localFlowChanged = localFlowRevision != currentLocalFlowRevision;
+        const bool bolideLedgerChanged = bolideLedgerRevision != currentLiveBolideLedgerRevision;
         SurfaceCollisionPatch next;
         constexpr int width = SurfaceCollisionPatch::width;
         bool anyTileRebuilt = !sameFrameAndBase || minimum != firstTile;
@@ -110,13 +119,19 @@ struct SurfacePlayerCollision::Resources {
                 auto& tile = next.tiles[static_cast<std::size_t>(south)][static_cast<std::size_t>(east)];
                 const bool inPreviousWindow =
                     sameFrameAndBase && previous.x >= 0 && previous.x < width && previous.y >= 0 && previous.y < width;
+                const glm::dvec2 tileMinimumMeters = glm::dvec2(coordinates) * tileWidthMeters - 0.25;
+                const glm::dvec2 tileMaximumMeters =
+                    glm::dvec2(coordinates + glm::ivec2{1, 1}) * tileWidthMeters + 0.25;
                 const bool tileTouchedByFlowChange =
                     localFlowChanged &&
-                    (activeFlow == nullptr ||
-                     chartBoundsOverlapLocalSurfaceFlow(
-                         *activeFlow, explorer, radiusMeters, glm::dvec2(coordinates) * tileWidthMeters - 0.25,
-                         glm::dvec2(coordinates + glm::ivec2{1, 1}) * tileWidthMeters + 0.25));
-                if (inPreviousWindow && !tileTouchedByFlowChange) {
+                    (activeFlow == nullptr || chartBoundsOverlapLocalSurfaceFlow(*activeFlow, explorer, radiusMeters,
+                                                                                 tileMinimumMeters, tileMaximumMeters));
+                const bool tileTouchedByBolideChange =
+                    bolideLedgerChanged &&
+                    (activeBolideLedger == nullptr ||
+                     surfaceBolides::chartBoundsOverlapLiveBolideCraters(*activeBolideLedger, explorer, radiusMeters,
+                                                                         tileMinimumMeters, tileMaximumMeters));
+                if (inPreviousWindow && !tileTouchedByFlowChange && !tileTouchedByBolideChange) {
                     tile = patch.tiles[static_cast<std::size_t>(previous.y)][static_cast<std::size_t>(previous.x)];
                 } else {
                     tile = readSurfaceCollisionTile(explorer, relief, radiusMeters, tileWidthCells * coordinates);
@@ -128,6 +143,7 @@ struct SurfacePlayerCollision::Resources {
             currentRelief = relief;
             currentRevision = revision;
             currentLocalFlowRevision = localFlowRevision;
+            currentLiveBolideLedgerRevision = bolideLedgerRevision;
             return;
         }
         const auto shape = buildSurfaceCollisionPatch(next, allocator);
@@ -145,6 +161,7 @@ struct SurfacePlayerCollision::Resources {
         currentBaseRevision = baseRevision;
         currentRevision = revision;
         currentLocalFlowRevision = localFlowRevision;
+        currentLiveBolideLedgerRevision = bolideLedgerRevision;
         chartUp = explorer.up;
         chartEast = explorer.east;
         chartRadiusMeters = radiusMeters;

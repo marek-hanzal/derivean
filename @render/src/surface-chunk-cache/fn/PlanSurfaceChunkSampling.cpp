@@ -2,6 +2,7 @@
 
 #include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
 #include "regional-surface-geometry/fn/PackSurfaceAlbedo.hpp"
+#include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-relief/constant/SurfaceVoxelHeight.hpp"
@@ -73,6 +74,13 @@ SurfaceChunkSampling planSurfaceChunkSampling(glm::vec4 chunk, const SurfaceReli
         chartBoundsOverlapLocalSurfaceFlow(*relief.localFlow, explorer, radiusMeters,
                                            origin - glm::dvec2{borderPaddingMeters},
                                            origin + glm::dvec2{farEdgeMeters})) {
+        return {chunk, computeCornerTriangleHint(), std::nullopt};
+    }
+    if (relief.liveBolideCraters &&
+        engine::surfaceBolides::hasActiveLiveBolideCraters(relief.liveBolideCraters.get()) &&
+        engine::surfaceBolides::chartBoundsOverlapLiveBolideCraters(*relief.liveBolideCraters, explorer, radiusMeters,
+                                                                    origin - glm::dvec2{borderPaddingMeters},
+                                                                    origin + glm::dvec2{farEdgeMeters})) {
         return {chunk, computeCornerTriangleHint(), std::nullopt};
     }
 

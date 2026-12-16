@@ -71,6 +71,47 @@ bool DiagnosticHud::handleMapOverlayAction(const std::string& action) {
         closePointOfInterestPopover();
         return true;
     }
+    if (action == "closeBolidePopover") {
+        closeBolidePopover();
+        return true;
+    }
+    const auto triggerWatchUpcomingBolide = [this]() {
+        if (planet_ == nullptr || !lastUpcomingBolide_.has_value()) {
+            return;
+        }
+        auto outcome = planet_->watchUpcomingBolideImpact(*lastUpcomingBolide_);
+        if (outcome) {
+            surfaceModeActive_ = planet_->surfaceActive();
+            surfaceMapOverlayOpen_ = planet_->surfaceMapOverlayOpen();
+            closeAllMapOverlays();
+            updateLayout();
+        }
+        setFeedback(outcome ? std::string{} : outcome.error());
+    };
+    if (action == "watchBolideImpact") {
+        triggerWatchUpcomingBolide();
+        return true;
+    }
+    if (action == "incomingBolidePin") {
+        if (lastUpcomingBolide_.has_value()) {
+            const std::uint64_t nowNanoseconds = SDL_GetTicksNS();
+            constexpr std::uint64_t doubleClickWindowNanoseconds = 380'000'000U;
+            const bool isDoubleActivation =
+                lastBolidePinClickNanoseconds_ > 0U && nowNanoseconds >= lastBolidePinClickNanoseconds_ &&
+                (nowNanoseconds - lastBolidePinClickNanoseconds_) <= doubleClickWindowNanoseconds;
+            if (isDoubleActivation) {
+                lastBolidePinClickNanoseconds_ = 0U;
+                triggerWatchUpcomingBolide();
+            } else {
+                lastBolidePinClickNanoseconds_ = nowNanoseconds;
+                openPopoverPointIdentifier_.clear();
+                lastFocusedPopoverCatalogIndex_.reset();
+                bolidePopoverOpen_ = !bolidePopoverOpen_;
+                refreshMapOverlays();
+            }
+        }
+        return true;
+    }
     if (action == "poiFilterAll" || action == "poiFilterNone") {
         const bool enableAll = action == "poiFilterAll";
         for (const PointOfInterestCategory category : orderedPointOfInterestCategories) {
@@ -113,6 +154,7 @@ bool DiagnosticHud::handleMapOverlayAction(const std::string& action) {
                     openPopoverPointIdentifier_.clear();
                 } else {
                     openPopoverPointIdentifier_ = primaryPoint.stableIdentifier;
+                    bolidePopoverOpen_ = false;
                 }
                 refreshMapOverlays();
             }

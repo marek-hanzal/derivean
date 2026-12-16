@@ -165,17 +165,24 @@ std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare(bool all
                 cachedPointOfInterestRevision_ = revision;
             }
         }
+        refreshUpcomingBolideForecast(*status.snapshot, status.configuration.seed);
+    } else {
+        cachedUpcomingBolide_.reset();
     }
 
     const auto samePrepared = [&] {
         if (!prepared_) {
             return false;
         }
+        const bool sameBolideForecast =
+            (!prepared_->upcomingBolide && !cachedUpcomingBolide_) ||
+            (prepared_->upcomingBolide && cachedUpcomingBolide_ &&
+             prepared_->upcomingBolide->eventIdentifier == cachedUpcomingBolide_->eventIdentifier);
         return prepared_->status.runIdentity == status.runIdentity && prepared_->status.phase == status.phase &&
                prepared_->status.targetStep == status.targetStep && prepared_->status.error == status.error &&
                prepared_->status.snapshot == status.snapshot && prepared_->view == view_ &&
                prepared_->surfaceMap == cachedSurfaceMap_ &&
-               prepared_->pointOfInterestCatalog == cachedPointOfInterestCatalog_ &&
+               prepared_->pointOfInterestCatalog == cachedPointOfInterestCatalog_ && sameBolideForecast &&
                prepared_->surface.surfaceRevision == surfaceRevision_ && prepared_->viewport.x == viewport.x &&
                prepared_->viewport.y == viewport.y && prepared_->viewport.w == viewport.w &&
                prepared_->viewport.h == viewport.h && prepared_->pixelDensity == pixelDensity_ &&
@@ -200,6 +207,8 @@ std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare(bool all
         }
         frame->surfaceMap = cachedSurfaceMap_;
         frame->pointOfInterestCatalog = cachedPointOfInterestCatalog_;
+        frame->effectivePhysicalTimestamp = computeEffectiveBolideTimestamp(*status.snapshot);
+        frame->upcomingBolide = cachedUpcomingBolide_;
         frame->surface = surface_;
         frame->surface.surfaceRevision = surfaceRevision_;
         const std::uint64_t astronomySeed =

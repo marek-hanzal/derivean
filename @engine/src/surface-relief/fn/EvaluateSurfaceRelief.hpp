@@ -2,6 +2,7 @@
 // dual-stage planetary cascade sampling, and local surface-flow overlay composition.
 #pragma once
 
+#include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
 #include "surface-relief/constant/SurfaceVoxelHeight.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "surface-relief/fn/EvaluatePlanetaryCascadePoint.hpp"
@@ -262,6 +263,14 @@ struct DualStageSurfaceMaterialSample {
             sample.stratigraphy.valid = false;
         }
     }
+    if (relief.liveBolideCraters && surfaceBolides::hasActiveLiveBolideCraters(relief.liveBolideCraters.get())) {
+        if (surfaceBolides::applyLiveBolideCraterLedgerOverlay(*relief.liveBolideCraters, surfaceDirection,
+                                                               elevationMeters, sample.surfaceTemperatureKelvin,
+                                                               sample.matteAlbedoRgb)) {
+            sample.column = makeSurfaceVoxelColumn(elevationMeters);
+            sample.stratigraphy.valid = false;
+        }
+    }
     if (continuousElevationOut != nullptr) {
         *continuousElevationOut = elevationMeters;
     }
@@ -283,26 +292,37 @@ struct DualStageSurfaceMaterialSample {
         result.secondary = result.primary;
         result.secondaryElevationMeters = result.primaryElevationMeters;
     }
-    if (relief.localFlow && hasValidLocalSurfaceFlowSnapshot(*relief.localFlow)) {
-        const auto applyFlow = [&](SurfaceMaterialSample& stageSample, double& stageElevationMeters) noexcept {
-            stageSample.surfaceTemperatureKelvin =
-                evaluateAmbientQuiescentSkinTemperatureKelvin(*relief.localFlow, stageSample.surfaceTemperatureKelvin);
-            double blendedElevation = stageElevationMeters;
-            float blendedTemperature = stageSample.surfaceTemperatureKelvin;
-            glm::vec3 blendedAlbedo = stageSample.matteAlbedoRgb;
-            if (sampleLocalSurfaceFlowOverlay(*relief.localFlow, surfaceDirection, stageElevationMeters,
-                                              stageSample.surfaceTemperatureKelvin, stageSample.matteAlbedoRgb,
-                                              blendedElevation, blendedTemperature, blendedAlbedo)) {
-                stageElevationMeters = blendedElevation;
-                stageSample.column = makeSurfaceVoxelColumn(blendedElevation);
-                stageSample.surfaceTemperatureKelvin = blendedTemperature;
-                stageSample.matteAlbedoRgb = blendedAlbedo;
+    const bool hasFlow = relief.localFlow && hasValidLocalSurfaceFlowSnapshot(*relief.localFlow);
+    const bool hasLiveBolideCraters =
+        relief.liveBolideCraters && surfaceBolides::hasActiveLiveBolideCraters(relief.liveBolideCraters.get());
+    if (hasFlow || hasLiveBolideCraters) {
+        const auto applyOverlays = [&](SurfaceMaterialSample& stageSample, double& stageElevationMeters) noexcept {
+            if (hasFlow) {
+                stageSample.surfaceTemperatureKelvin = evaluateAmbientQuiescentSkinTemperatureKelvin(
+                    *relief.localFlow, stageSample.surfaceTemperatureKelvin);
+                double blendedElevation = stageElevationMeters;
+                float blendedTemperature = stageSample.surfaceTemperatureKelvin;
+                glm::vec3 blendedAlbedo = stageSample.matteAlbedoRgb;
+                if (sampleLocalSurfaceFlowOverlay(*relief.localFlow, surfaceDirection, stageElevationMeters,
+                                                  stageSample.surfaceTemperatureKelvin, stageSample.matteAlbedoRgb,
+                                                  blendedElevation, blendedTemperature, blendedAlbedo)) {
+                    stageElevationMeters = blendedElevation;
+                    stageSample.column = makeSurfaceVoxelColumn(blendedElevation);
+                    stageSample.surfaceTemperatureKelvin = blendedTemperature;
+                    stageSample.matteAlbedoRgb = blendedAlbedo;
+                    stageSample.stratigraphy.valid = false;
+                }
+            }
+            if (hasLiveBolideCraters && surfaceBolides::applyLiveBolideCraterLedgerOverlay(
+                                            *relief.liveBolideCraters, surfaceDirection, stageElevationMeters,
+                                            stageSample.surfaceTemperatureKelvin, stageSample.matteAlbedoRgb)) {
+                stageSample.column = makeSurfaceVoxelColumn(stageElevationMeters);
                 stageSample.stratigraphy.valid = false;
             }
         };
-        applyFlow(result.primary, result.primaryElevationMeters);
+        applyOverlays(result.primary, result.primaryElevationMeters);
         if (result.hasDistinctSecondary) {
-            applyFlow(result.secondary, result.secondaryElevationMeters);
+            applyOverlays(result.secondary, result.secondaryElevationMeters);
         } else {
             result.secondary = result.primary;
             result.secondaryElevationMeters = result.primaryElevationMeters;
@@ -313,7 +333,8 @@ struct DualStageSurfaceMaterialSample {
 
 [[nodiscard]] inline SurfaceVoxelColumn sampleSurfaceVoxelColumn(const SurfaceRelief& relief,
                                                                  glm::dvec3 surfaceDirection) noexcept {
-    if (relief.localFlow && hasValidLocalSurfaceFlowSnapshot(*relief.localFlow)) {
+    if ((relief.localFlow && hasValidLocalSurfaceFlowSnapshot(*relief.localFlow)) ||
+        (relief.liveBolideCraters && surfaceBolides::hasActiveLiveBolideCraters(relief.liveBolideCraters.get()))) {
         std::uint32_t hint = invalidDelaunayTriangleHint;
         return sampleSurfaceReliefWithHint(relief, surfaceDirection, hint).column;
     }

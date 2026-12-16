@@ -48,10 +48,13 @@ std::shared_ptr<const SurfaceRelief> prepareSurfaceRelief(const planetRun::Snaps
         fields.revision));
 
     const std::uint64_t nextBaseRevision = previous ? (previous->baseRevision + 1U) : 1U;
+    const auto preservedBolideCraters =
+        (previous && previous->sourceRunIdentity == snapshot.runIdentity) ? previous->liveBolideCraters : nullptr;
     return std::make_shared<const SurfaceRelief>(SurfaceRelief{
         .reference = {},
         .planetaryCells = std::move(planetary),
         .localFlow = nullptr,
+        .liveBolideCraters = preservedBolideCraters,
         .sourceRunIdentity = snapshot.runIdentity,
         .sourceMatterRevision = fields.revision,
         .baseRevision = nextBaseRevision,
@@ -71,6 +74,28 @@ std::shared_ptr<const SurfaceRelief> attachLocalSurfaceFlowSnapshot(
         .reference = baseRelief->reference,
         .planetaryCells = baseRelief->planetaryCells,
         .localFlow = std::move(localFlow),
+        .liveBolideCraters = baseRelief->liveBolideCraters,
+        .sourceRunIdentity = baseRelief->sourceRunIdentity,
+        .sourceMatterRevision = baseRelief->sourceMatterRevision,
+        .baseRevision = baseRelief->baseRevision,
+        .revision = baseRelief->revision + 1U,
+    });
+}
+
+std::shared_ptr<const SurfaceRelief> attachLiveBolideCraterLedger(
+    const std::shared_ptr<const SurfaceRelief>& baseRelief,
+    std::shared_ptr<const surfaceBolides::LiveBolideCraterLedger> liveBolideCraters) {
+    if (!baseRelief) {
+        return nullptr;
+    }
+    if (baseRelief->liveBolideCraters == liveBolideCraters) {
+        return baseRelief;
+    }
+    return std::make_shared<const SurfaceRelief>(SurfaceRelief{
+        .reference = baseRelief->reference,
+        .planetaryCells = baseRelief->planetaryCells,
+        .localFlow = baseRelief->localFlow,
+        .liveBolideCraters = std::move(liveBolideCraters),
         .sourceRunIdentity = baseRelief->sourceRunIdentity,
         .sourceMatterRevision = baseRelief->sourceMatterRevision,
         .baseRevision = baseRelief->baseRevision,

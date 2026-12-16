@@ -72,12 +72,13 @@ button.bannerClose {
 }
 #storageNotice.error button.bannerClose, #feedback button.bannerClose { color: #ffd3b3; }
 #stage { position: absolute; left: 0; z-index: 0; }
-#atlasLabelLayer, #poiLayer {
+#atlasLabelLayer, #poiLayer, #bolideOverlayLayer {
     position: absolute; top: 0; left: 0; right: 0; bottom: 0;
     pointer-events: none; overflow: hidden;
 }
 #atlasLabelLayer { z-index: 0; }
 #poiLayer { z-index: 1; }
+#bolideOverlayLayer { z-index: 2; }
 .atlasLabel {
     position: absolute; font-family: Inter; font-size: 11dp; font-weight: bold;
     letter-spacing: 1.4dp; line-height: 15dp; white-space: nowrap;
@@ -106,6 +107,22 @@ button.poiPin.poiBasin { border-color: #5dade2; color: #d2edff; }
 button.poiPin.poiAnomaly { border-color: #c39bd3; color: #f0dff7; }
 button.poiPin:hover { background-color: #203140f5; color: #ffffff; }
 button.poiPin.chosen { background-color: #1c3a37f5; border-color: #ffffff; color: #ffffff; }
+button.bolidePin {
+    position: absolute; pointer-events: auto;
+    display: block; text-align: center; padding: 0;
+    width: 24dp; height: 24dp; margin-left: -12dp; margin-top: -12dp;
+    border-radius: 12dp; border: 2dp #ff8c3a; background-color: #2a1408f2; color: #ffd9b3;
+    font-family: "JetBrains Mono"; font-size: 13dp; font-weight: bold; line-height: 20dp;
+}
+button.bolidePin:hover { background-color: #46210cf7; border-color: #ffbd7a; color: #ffffff; }
+button.bolidePin.chosen { background-color: #5a2a0ef7; border-color: #ffffff; color: #ffffff; }
+.bolideLabel {
+    position: absolute; pointer-events: none; white-space: nowrap;
+    padding: 2dp 7dp; border-radius: 4dp;
+    background-color: #1a1009e0; border: 1dp #ff8c3a99;
+    font-family: "JetBrains Mono"; font-size: 11dp; font-weight: bold; line-height: 16dp;
+    color: #ffd8b0;
+}
 #navigation {
     position: absolute; top: 10dp; left: 12dp; gap: 4dp; z-index: 2;
     pointer-events: none;
@@ -196,6 +213,20 @@ button.poiTravelButton {
     background-color: #193734; border: 1dp #4a9388; color: #9ff0dd;
 }
 button.poiTravelButton:hover { background-color: #26524d; color: #ffffff; }
+#bolidePopover { width: 292dp; display: block; z-index: 4; border-color: #6b4024; }
+.bolideTelemetryRow { display: flex; align-items: center; justify-content: space-between; gap: 8dp; margin-bottom: 5dp; font-size: 12dp; }
+button.bolideWatchButton {
+    display: block; width: 100%; height: 32dp; line-height: 30dp; margin-top: 9dp; padding: 0 10dp;
+    font-size: 13dp; font-weight: bold;
+    background-color: #ff9c54; border-color: #ffb87a; color: #1b0c04;
+}
+button.bolideWatchButton:hover { background-color: #ffb87a; color: #120802; }
+#bolideCountdownPill {
+    position: absolute; left: 50%; top: 14dp; margin-left: -210dp; width: 420dp;
+    text-align: center; padding: 5dp 12dp; white-space: nowrap; font-size: 13dp; font-weight: bold;
+    background-color: #1f1108d8; border: 1dp #ff8c3ab0; border-radius: 6dp;
+    color: #ffd6ae; pointer-events: none; z-index: 2;
+}
 #waiting { position: absolute; top: 40%; width: 100%; text-align: center; padding: 0 20dp; pointer-events: none; }
 #status { font-size: 26dp; margin: 6dp 0; }
 #legend {
@@ -374,6 +405,8 @@ button.poiTravelButton:hover { background-color: #26524d; color: #ffffff; }
 .narrow #legendPanel { left: 8dp; top: 38dp; width: 214dp; padding: 8dp; }
 .narrow #mapLayersPanel { left: 8dp; top: 38dp; width: 196dp; padding: 8dp; }
 .narrow #poiPopover { width: 230dp; padding: 8dp; }
+.narrow #bolidePopover { width: 240dp; padding: 8dp; }
+.narrow #bolideCountdownPill { margin-left: -165dp; width: 330dp; font-size: 11dp; padding: 4dp 8dp; }
 .narrow #feedback { top: 40dp; margin-left: -165dp; width: 330dp; }
 .narrow #timeline { height: 40dp; padding: 0 6dp; gap: 4dp; }
 .narrow #timelineLeft { gap: 4dp; }

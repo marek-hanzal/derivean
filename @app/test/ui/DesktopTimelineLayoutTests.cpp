@@ -1,4 +1,7 @@
+// Cohesive timeline layout anchor-invariance and unified compact planetary age formatting test (~312 lines).
+#include "chronology/constant/JulianTime.hpp"
 #include "ui/DesktopUiTestHelpers.hpp"
+#include "ui/planet/fn/PlanetForm.hpp"
 
 #include <SDL3/SDL.h>
 #include <cmath>
@@ -80,7 +83,7 @@ bool verifyDayTimeToggleInvariance(render::device::GraphicsDevice& graphics, ui:
     const std::string ageText = desktop.document()->GetElementById("age")->GetInnerRML();
     if (scene.planet.read().snapshot->sample->time.elapsedSeconds !=
             entered.snapshot->sample->time.elapsedSeconds + simulation::time::ExactSeconds{3600} ||
-        ageText.find("+1h 00m") == std::string::npos ||
+        ageText != "15 Myr +1h 00m" ||
         !anchorsMatchExactly(baseline, measureTimelineAnchors(desktop), "DayTimePlusHour")) {
         return false;
     }
@@ -213,7 +216,9 @@ bool verifyTimelineAtResolution(render::device::GraphicsDevice& graphics, int wi
         return false;
     }
     const TimelineAnchors stepFifteenAnchors = measureTimelineAnchors(desktop);
-    const bool stepFifteenPassed = anchorsMatchExactly(baseline, stepFifteenAnchors, "PausedStep15");
+    const std::string stepFifteenAgeText = desktop.document()->GetElementById("age")->GetInnerRML();
+    const bool stepFifteenPassed =
+        stepFifteenAgeText == "15 Myr" && anchorsMatchExactly(baseline, stepFifteenAnchors, "PausedStep15");
     const bool dayTimeTogglePassed = verifyDayTimeToggleInvariance(graphics, desktop, scene, baseline);
 
     if (captureComparison) {
@@ -240,9 +245,56 @@ bool verifyTimelineAtResolution(render::device::GraphicsDevice& graphics, int wi
     return resolutionPassed;
 }
 
+bool verifyCompactPlanetaryAgeFormatting() {
+    using engine::planetRun::ExactYears;
+    using simulation::chronology::secondsPerJulianDay;
+    using simulation::chronology::secondsPerJulianYear;
+    using simulation::time::ExactSeconds;
+    using simulation::time::SampleTime;
+    using simulation::time::TimeMode;
+
+    const auto checkText = [](const std::string& actual, const char* expected) {
+        if (actual != expected) {
+            std::fprintf(stderr, "[timeline-layout-test] Compact age mismatch: got='%s' expected='%s'\n",
+                         actual.c_str(), expected);
+            return false;
+        }
+        return true;
+    };
+
+    bool passed = true;
+    passed &= checkText(ui::ageLabel(ExactYears{0}), "0 yr");
+    passed &= checkText(ui::ageLabel(ExactYears{250}), "250 yr");
+    passed &= checkText(ui::ageLabel(ExactYears{1'000}), "1 kyr");
+    passed &= checkText(ui::ageLabel(ExactYears{12'500}), "12.5 kyr");
+    passed &= checkText(ui::ageLabel(ExactYears{250'000}), "250 kyr");
+    passed &= checkText(ui::ageLabel(ExactYears{1'250'000}), "1.25 Myr");
+    passed &= checkText(ui::ageLabel(ExactYears{5'000'000}), "5 Myr");
+    passed &= checkText(ui::ageLabel(ExactYears{149'250'000}), "149.25 Myr");
+    passed &= checkText(ui::ageLabel(ExactYears{1'000'000'000}), "1 Gyr");
+    passed &= checkText(ui::ageLabel(ExactYears{1'250'000'000}), "1.25 Gyr");
+    passed &= checkText(ui::ageLabel(ExactYears{std::int64_t{4'568'000'000}}), "4.57 Gyr");
+
+    const std::int64_t fiveMyrSeconds = 5'000'000LL * static_cast<std::int64_t>(secondsPerJulianYear);
+    SampleTime dayTimeDays{};
+    dayTimeDays.mode = TimeMode::DayTime;
+    dayTimeDays.elapsedSeconds =
+        ExactSeconds{fiveMyrSeconds + 2LL * static_cast<std::int64_t>(secondsPerJulianDay) + 4LL * 3600LL};
+    passed &= checkText(ui::timelineAgeLabel(dayTimeDays), "5 Myr +2d 4h");
+
+    SampleTime dayTimeSeconds{};
+    dayTimeSeconds.mode = TimeMode::DayTime;
+    dayTimeSeconds.elapsedSeconds = ExactSeconds{fiveMyrSeconds + 12LL};
+    passed &= checkText(ui::timelineAgeLabel(dayTimeSeconds), "5 Myr +12s");
+    return passed;
+}
+
 } // namespace
 
 bool verifyTimelineLayoutInvariance(render::device::GraphicsDevice& graphicsDevice) {
+    if (!verifyCompactPlanetaryAgeFormatting()) {
+        return false;
+    }
     bool desktopPassed = false;
     if (SDL_Window* hiddenDesktopWindow = SDL_CreateWindow("DeRivean Timeline Test", 1280, 720, SDL_WINDOW_HIDDEN)) {
         render::device::GraphicsDevice desktopGraphics;

@@ -103,6 +103,11 @@ void PlanetControl::resetView(std::uint64_t runIdentity) {
     cachedPointOfInterestRunIdentity_ = 0U;
     cachedPointOfInterestRevision_ = 0U;
     cachedPointOfInterestCatalog_.reset();
+    cachedBolideForecastRunIdentity_ = 0U;
+    cachedBolideForecastMatterRevision_ = 0U;
+    cachedBolideForecastTimestamp_ = {};
+    cachedUpcomingBolide_.reset();
+    liveBolideSystem_.reset();
     if (mapPreparationWorker_) {
         mapPreparationWorker_->cancelAndReset();
     }

@@ -1,6 +1,7 @@
 #include "planet-surface/fn/SelectVisibleSurfaceChunks.hpp"
 
 #include "planet-surface/fn/ComputeSurfaceChunkCullingBounds.hpp"
+#include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
 #include "surface-chunk-cache/fn/HashSurfaceChunkKeys.hpp"
 #include "surface-relief/constant/SurfaceVoxelHeight.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
@@ -116,6 +117,16 @@ void selectVisibleSurfaceChunks(const engine::surfaceExplorer::SurfaceChunkStrea
                     std::max(0.0, (localFlow->maximumElevationMeters + 1.0) - bounds.maximumElevationMeters);
                 effectiveBoundingRadius += std::max(lowerExpansion, upperExpansion);
             }
+        }
+
+        if (explorer != nullptr && relief != nullptr && relief->liveBolideCraters &&
+            engine::surfaceBolides::hasActiveLiveBolideCraters(relief->liveBolideCraters.get()) &&
+            chunk.edgeMeters < 65536) {
+            const double west = static_cast<double>(chunk.westMeters);
+            const double north = static_cast<double>(chunk.northMeters);
+            const double edge = static_cast<double>(chunk.edgeMeters);
+            effectiveBoundingRadius += engine::surfaceBolides::computeLiveBolideCraterVerticalExpansionMeters(
+                *relief->liveBolideCraters, *explorer, planetRadiusMeters, {west, north}, {west + edge, north + edge});
         }
 
         const glm::dvec3 relative = bounds.boundingCenterMeters - view.eyeMeters;

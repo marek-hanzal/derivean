@@ -3,6 +3,7 @@
 #include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
 #include "regional-surface-geometry/fn/PackSurfaceAlbedo.hpp"
 #include "regional-surface-walls/fn/MergeRegionalSurfaceWalls.hpp"
+#include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
 #include "surface-chunk-cache/fn/BakeContinuousHeightfieldChunk.hpp"
 #include "surface-chunk-cache/fn/BakeSurfaceChunkGeometry.hpp"
 #include "surface-chunk-cache/fn/PlanSurfaceChunkSampling.hpp"
@@ -51,6 +52,20 @@ void buildDynamicChunkBase(CachedDynamicChunkBase& baseOutput, glm::vec4 chunk, 
             elevationOut = surfaceVoxelColumnElevationMeters(relief.reference);
             cellOut = {relief.reference, 0.0f, defaultMatteSurfaceAlbedoRgb,
                        packSurfaceMatteAlbedoToSafeFloat(defaultMatteSurfaceAlbedoRgb)};
+        }
+        if (relief.liveBolideCraters &&
+            engine::surfaceBolides::hasActiveLiveBolideCraters(relief.liveBolideCraters.get())) {
+            float craterTemperatureKelvin = cellOut.surfaceTemperatureKelvin;
+            glm::vec3 craterAlbedoRgb = cellOut.matteAlbedoRgb;
+            if (engine::surfaceBolides::applyLiveBolideCraterLedgerOverlay(
+                    *relief.liveBolideCraters, direction, elevationOut, craterTemperatureKelvin, craterAlbedoRgb)) {
+                blendBaseTemperature = craterTemperatureKelvin;
+                cellOut.column = makeSurfaceVoxelColumn(elevationOut);
+                cellOut.surfaceTemperatureKelvin = craterTemperatureKelvin;
+                cellOut.matteAlbedoRgb = craterAlbedoRgb;
+                cellOut.packedMatteAlbedo = packSurfaceMatteAlbedoToSafeFloat(craterAlbedoRgb);
+                cellOut.stratigraphy = StratigraphicWallProfile{};
+            }
         }
         templateOut = buildDynamicFlowCellTemplate(localFlow, direction, elevationOut, blendBaseTemperature,
                                                    cellOut.matteAlbedoRgb, baseOutput.hasAnyBlendedCell);

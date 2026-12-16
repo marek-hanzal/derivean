@@ -6,6 +6,7 @@
 
 #include "camera/fn/CameraOperations.hpp"
 #include "crustal-impacts/fn/BuildImpactCraterSpatialIndex.hpp"
+#include "crustal-impacts/fn/GenerateBolideImpactStream.hpp"
 #include "crustal-impacts/schema/ImpactCraterCatalog.hpp"
 #include "crustal-surface/schema/CrustalSurfaceState.hpp"
 #include "hdr-bloom/fn/EvaluateHdrBloomPrefilter.hpp"
@@ -15,6 +16,8 @@
 #include "regional-crust-cascade/fn/RegionalCrossFaceBlending.hpp"
 #include "regional-crust-cascade/fn/RegionalCubeSphereAddressing.hpp"
 #include "regional-surface-geometry/fn/EvaluateHeightfieldChunkVertex.hpp"
+#include "surface-bolides/fn/BuildDynamicBolideVoxels.hpp"
+#include "surface-bolides/fn/ForecastUpcomingBolideImpacts.hpp"
 #include "surface-chart/fn/TerrainChart.hpp"
 #include "surface-chunk-cache/fn/BakeContinuousHeightfieldChunk.hpp"
 #include "surface-chunk-cache/fn/BlendHeightfieldChunkTransition.hpp"
@@ -29,6 +32,8 @@
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "surface-relief/fn/EvaluatePlanetaryCascadePoint.hpp"
+#include "surface-relief/fn/PrepareSurfaceRelief.hpp"
+#include "thermodynamics/fn/ComponentLaws.hpp"
 #include "voronoi-sphere/fn/BuildVoronoiSphereGrid.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 #include "world/fn/PhysicalCameraExposure.hpp"
@@ -289,8 +294,16 @@ struct SharedEdgeAuditMetrics {
                                    remeshedCount);
     const auto pass0Metrics =
         measureEqualSizeChunkBorderContinuity(resolvedEntries, cameraSurfacePoint, static_cast<float>(radiusMeters));
-    const float pass0LeftElevation = evaluateBakedHeightfieldElevationMeters(
-        resolvedEntries[0U]->heightfieldRoofWords, {0, 0}, cameraSurfacePoint, static_cast<float>(radiusMeters));
+    std::vector<float> pass0WestCornerElevations;
+    pass0WestCornerElevations.reserve(50U);
+    for (int row = 0; row < 10; ++row) {
+        for (int column = 0; column < 5; ++column) {
+            const std::size_t entryIndex = static_cast<std::size_t>(row * 10 + column);
+            pass0WestCornerElevations.push_back(
+                evaluateBakedHeightfieldElevationMeters(resolvedEntries[entryIndex]->heightfieldRoofWords, {8, 8},
+                                                        cameraSurfacePoint, static_cast<float>(radiusMeters)));
+        }
+    }
 
     // Pass 1: Warm ONLY the Stage B tile on the west side of the boundary (leaving the east side tile cold!).
     const auto sourceView = makeRegionalCrustSourceView(planetary);
@@ -304,9 +317,19 @@ struct SharedEdgeAuditMetrics {
                                    remeshedCount);
     const auto pass1Metrics =
         measureEqualSizeChunkBorderContinuity(resolvedEntries, cameraSurfacePoint, static_cast<float>(radiusMeters));
-    const float pass1LeftElevation = evaluateBakedHeightfieldElevationMeters(
-        resolvedEntries[0U]->heightfieldRoofWords, {0, 0}, cameraSurfacePoint, static_cast<float>(radiusMeters));
-    const double warmedReliefDeltaMeters = std::abs(static_cast<double>(pass1LeftElevation - pass0LeftElevation));
+    double warmedReliefDeltaMeters = 0.0;
+    std::size_t westSampleIndex = 0U;
+    for (int row = 0; row < 10; ++row) {
+        for (int column = 0; column < 5; ++column) {
+            const std::size_t entryIndex = static_cast<std::size_t>(row * 10 + column);
+            const float pass1Elevation =
+                evaluateBakedHeightfieldElevationMeters(resolvedEntries[entryIndex]->heightfieldRoofWords, {8, 8},
+                                                        cameraSurfacePoint, static_cast<float>(radiusMeters));
+            warmedReliefDeltaMeters =
+                std::max(warmedReliefDeltaMeters,
+                         std::abs(static_cast<double>(pass1Elevation - pass0WestCornerElevations[westSampleIndex++])));
+        }
+    }
 
     // Pass 2: Unchanged cache at 200 m/s -> 0 remeshes and 0.000 m seam.
     chunkCache.beginFrame();
@@ -463,26 +486,50 @@ struct SharedEdgeAuditMetrics {
         return (0.5 - 0.5 * normalizedY) * 1080.0;
     };
 
-    const glm::dvec3 nearTargetDirection = computeSurfaceChartDirection(
+    // Pick high-contrast Stage B vs Stage A (3 km band) and Stage A vs L7 (58-64 km band) crater features to verify
+    // non-vacuity independent of procedural crater placement shifts.
+    glm::dvec3 nearTargetDirection = computeSurfaceChartDirection(
         explorerBefore, explorerBefore.chartMeters + glm::dvec2{3'042.0, 0.0}, radiusMeters);
+    double stageBVsStageAContrastMeters = 0.0;
+    std::uint32_t stageHint = invalidDelaunayTriangleHint;
+    for (int eastStep = -3; eastStep <= 3; ++eastStep) {
+        for (int southStep = -8; southStep <= 8; ++southStep) {
+            const glm::dvec3 candidateDirection = computeSurfaceChartDirection(
+                explorerBefore,
+                explorerBefore.chartMeters +
+                    glm::dvec2{3'042.0 + 120.0 * static_cast<double>(eastStep), 120.0 * static_cast<double>(southStep)},
+                radiusMeters);
+            const auto candidateDual =
+                samplePlanetarySurfaceDualStageWithHint(planetary, candidateDirection, stageHint,
+                                                        PlanetaryCascadeEvaluationMode::StageBToStageA, false, nullptr);
+            const double contrastMeters =
+                std::abs(candidateDual.primaryElevationMeters - candidateDual.secondaryElevationMeters);
+            if (contrastMeters > stageBVsStageAContrastMeters) {
+                stageBVsStageAContrastMeters = contrastMeters;
+                nearTargetDirection = candidateDirection;
+            }
+        }
+    }
     const glm::dvec3 midBlendDirection = computeSurfaceChartDirection(
         explorerBefore, explorerBefore.chartMeters + glm::dvec2{4'750.0, 0.0}, radiusMeters);
-    // Pick a high-contrast mesoscale crater feature inside the 58-64 km Stage A -> L7 band to verify non-vacuity.
     glm::dvec3 farBlendDirection = computeSurfaceChartDirection(
         explorerBefore, explorerBefore.chartMeters + glm::dvec2{61'000.0, 0.0}, radiusMeters);
     double stageAVsBaseContrastMeters = 0.0;
-    std::uint32_t stageHint = invalidDelaunayTriangleHint;
-    for (int sampleIndex = 0; sampleIndex < 32; ++sampleIndex) {
-        const double offsetSouth = -8'000.0 + 500.0 * static_cast<double>(sampleIndex);
-        const glm::dvec3 candidateDirection = computeSurfaceChartDirection(
-            explorerBefore, explorerBefore.chartMeters + glm::dvec2{61'000.0, offsetSouth}, radiusMeters);
-        const auto candidateDual = samplePlanetarySurfaceDualStageWithHint(
-            planetary, candidateDirection, stageHint, PlanetaryCascadeEvaluationMode::StageAToBase, false, nullptr);
-        const double contrastMeters =
-            std::abs(candidateDual.primaryElevationMeters - candidateDual.secondaryElevationMeters);
-        if (contrastMeters > stageAVsBaseContrastMeters) {
-            stageAVsBaseContrastMeters = contrastMeters;
-            farBlendDirection = candidateDirection;
+    for (int eastStep = -3; eastStep <= 3; ++eastStep) {
+        for (int southStep = -24; southStep <= 24; ++southStep) {
+            const glm::dvec3 candidateDirection = computeSurfaceChartDirection(
+                explorerBefore,
+                explorerBefore.chartMeters + glm::dvec2{61'000.0 + 800.0 * static_cast<double>(eastStep),
+                                                        1'000.0 * static_cast<double>(southStep)},
+                radiusMeters);
+            const auto candidateDual = samplePlanetarySurfaceDualStageWithHint(
+                planetary, candidateDirection, stageHint, PlanetaryCascadeEvaluationMode::StageAToBase, false, nullptr);
+            const double contrastMeters =
+                std::abs(candidateDual.primaryElevationMeters - candidateDual.secondaryElevationMeters);
+            if (contrastMeters > stageAVsBaseContrastMeters) {
+                stageAVsBaseContrastMeters = contrastMeters;
+                farBlendDirection = candidateDirection;
+            }
         }
     }
 
@@ -520,12 +567,7 @@ struct SharedEdgeAuditMetrics {
     const auto normalMetrics =
         measureEqualSizeChunkBorderContinuity(normalEntries, normalCameraSurface, static_cast<float>(radiusMeters));
 
-    // Verify non-vacuity: Stage B vs Stage A at 3 km and Stage A vs L7 at 61 km actually differ significantly!
-    const auto nearDual = samplePlanetarySurfaceDualStageWithHint(
-        planetary, nearTargetDirection, stageHint, PlanetaryCascadeEvaluationMode::StageBToStageA, false, nullptr);
-    const double stageBVsStageAContrastMeters =
-        std::abs(nearDual.primaryElevationMeters - nearDual.secondaryElevationMeters);
-
+    // Non-vacuity already measured directly while selecting the Stage B vs Stage A and Stage A vs L7 probes.
     const bool rebasePassed = nearScreenDeltaPixels <= 1.0 && std::abs(nearAfterMeters - nearBeforeMeters) <= 2.0f &&
                               std::abs(midAfterMeters - midBeforeMeters) <= 2.0f &&
                               std::abs(farAfterMeters - farBeforeMeters) <= 5.0f &&
@@ -1167,6 +1209,85 @@ struct SharedEdgeAuditMetrics {
     return passed;
 }
 
+[[nodiscard]] bool verifyLiveBolideSelectiveChunkInvalidation(HighReliefCascadeFixture& fixture) {
+    SurfaceExplorer explorer = placeSurfaceExplorer(fixture.siteDirection);
+    alignTerrainChart(explorer, fixture.radiusMeters);
+
+    // Near chunk around impact origin (0, 0) plus a far chunk 400 m away outside the ~15 m crater footprint.
+    const std::array<glm::vec4, 2U> chunks{
+        glm::vec4{-8.0f, -8.0f, 16.0f, 0.0f},
+        glm::vec4{400.0f, 400.0f, 16.0f, 0.0f},
+    };
+    auto relief = std::make_shared<const SurfaceRelief>(fixture.relief);
+    SurfaceChunkGeometryCache cache;
+    std::vector<const CachedSurfaceChunkGeometry*> resolved;
+    std::size_t remeshedCount = 0U;
+
+    cache.beginFrame();
+    cache.resolveStaticChunks(chunks, explorer, fixture.radiusMeters, relief.get(), nullptr, resolved, remeshedCount);
+    if (remeshedCount != 2U || resolved.size() != 2U) {
+        return false;
+    }
+
+    // Excavate a live bolide crater right at explorer.up (chart origin (0, 0)).
+    const auto catalog =
+        simulation::crustalImpacts::resolveBolideSpeciesCatalog(simulation::thermodynamics::defaultComponentLaws());
+    engine::surfaceBolides::UpcomingBolideForecast forecast{};
+    forecast.eventIdentifier = 9001U;
+    forecast.impactTimestamp = engine::surfaceBolides::ExactBolideTimestamp{10'000, 0.0};
+    forecast.impactTimeSeconds = 10'000.0;
+    forecast.impactDirectionUnit = {fixture.siteDirection.x, fixture.siteDirection.y, fixture.siteDirection.z};
+    forecast.projectileDiameterMeters = 2.0;
+    forecast.projectileDensityKilogramsPerCubicMeter = 7870.0;
+    forecast.projectileMassKilograms = 32'966.0;
+    forecast.isMetallicIron = true;
+    forecast.impactSpeedMetersPerSecond = 18'000.0;
+    forecast.impactAngleRadians = 0.25 * std::numbers::pi;
+    forecast.predictedCrater.centerDirectionX = static_cast<float>(forecast.impactDirectionUnit.coordinateX);
+    forecast.predictedCrater.centerDirectionY = static_cast<float>(forecast.impactDirectionUnit.coordinateY);
+    forecast.predictedCrater.centerDirectionZ = static_cast<float>(forecast.impactDirectionUnit.coordinateZ);
+    forecast.predictedCrater.rimRadiusMeters = 14.0f;
+    forecast.predictedCrater.excavationDepthMeters = 4.2f;
+    forecast.predictedCrater.rimHeightMeters = 1.1f;
+    forecast.predictedCrater.impactAngleRadians = static_cast<float>(forecast.impactAngleRadians);
+    forecast.predictedPeakShockFloorTemperatureKelvin = 1950.0;
+
+    auto ledger = std::make_shared<engine::surfaceBolides::LiveBolideCraterLedger>();
+    ledger->ledgerRevision = 1U;
+    ledger->thermalBucketRevision = 1U;
+    ledger->currentTimestamp = forecast.impactTimestamp;
+    ledger->craters.push_back(engine::surfaceBolides::buildPersistentBolideCraterEdit(
+        forecast, fixture.radiusMeters, 290.0, {0.14f, 0.13f, 0.12f}, catalog));
+
+    relief = attachLiveBolideCraterLedger(relief, ledger);
+    cache.beginFrame();
+    cache.resolveStaticChunks(chunks, explorer, fixture.radiusMeters, relief.get(), nullptr, resolved, remeshedCount);
+    const std::size_t impactRemeshed = remeshedCount;
+
+    // Next unchanged frame must hit warm cache with 0 remeshes.
+    cache.beginFrame();
+    cache.resolveStaticChunks(chunks, explorer, fixture.radiusMeters, relief.get(), nullptr, resolved, remeshedCount);
+    const std::size_t steadyRemeshed = remeshedCount;
+
+    // Thermal cooling bucket tick must remesh ONLY the 1 overlapping incandescent crater chunk (not the 400 m far
+    // chunk).
+    auto cooledLedger = std::make_shared<engine::surfaceBolides::LiveBolideCraterLedger>(*ledger);
+    cooledLedger->thermalBucketRevision = 2U;
+    cooledLedger->currentTimestamp = engine::surfaceBolides::advanceBolideTimestamp(forecast.impactTimestamp, 60.0);
+    relief = attachLiveBolideCraterLedger(relief, cooledLedger);
+    cache.beginFrame();
+    cache.resolveStaticChunks(chunks, explorer, fixture.radiusMeters, relief.get(), nullptr, resolved, remeshedCount);
+    const std::size_t coolingRemeshed = remeshedCount;
+
+    const bool passed = impactRemeshed == 1U && steadyRemeshed == 0U && coolingRemeshed == 1U;
+    std::printf("  [bolide-cache] impactRemesh=%zu/2 | steadyRemesh=%zu/2 | coolingRemesh=%zu/2\n", impactRemeshed,
+                steadyRemeshed, coolingRemeshed);
+    if (!passed) {
+        std::fprintf(stderr, "[bolide-cache] Selective live bolide chunk invalidation FAILED.\n");
+    }
+    return passed;
+}
+
 } // namespace
 
 bool verifySelfHealingChunkCacheAndCullingBounds(render::device::GraphicsDevice& /*graphicsDevice*/) {
@@ -1297,13 +1418,14 @@ bool verifySelfHealingChunkCacheAndCullingBounds(render::device::GraphicsDevice&
                 resolvedBounds[0U].maximumElevationMeters - resolvedBounds[0U].minimumElevationMeters, remeshedCount,
                 incandescent1800KelvinBloom.r);
 
-    // 5. Run the 4G-5c/4G-5d flight/LOD continuity, standing-stream LRU footprint, lockstep temporal morph, and
-    //    4G-4f crisp dynamic-flow shoreline probes.
+    // 5. Run the 4G-5c/4G-5d flight/LOD continuity, standing-stream LRU footprint, lockstep temporal morph,
+    //    4G-4f crisp dynamic-flow shoreline, and live bolide selective invalidation probes.
     HighReliefCascadeFixture highReliefFixture = buildHighReliefCascadeFixture();
     return verifyAsyncPartialLoadSeamContinuity(highReliefFixture) &&
            verifyChartRebaseContinuityAndGhostBorderNormals(highReliefFixture) &&
            verifyStandingSurfaceCascadeWorkingSetAndCutoffContinuity(highReliefFixture) &&
-           verifyLockstepTemporalHeightfieldTransition(highReliefFixture) && verifyDynamicFlowCellCrispShoreline();
+           verifyLockstepTemporalHeightfieldTransition(highReliefFixture) && verifyDynamicFlowCellCrispShoreline() &&
+           verifyLiveBolideSelectiveChunkInvalidation(highReliefFixture);
 }
 
 } // namespace derivean::application::test

@@ -1,6 +1,8 @@
 #include "planet-poi/fn/LayoutAtlasLabels.hpp"
 #include "planet-poi/fn/ProjectPointsOfInterest.hpp"
 #include "planet/service/PlanetControl.hpp"
+#include "surface-bolides/fn/ProjectBolideMapMarker.hpp"
+#include "ui/planet/fn/BolideMapOverlay.hpp"
 #include "ui/planet/fn/Elements.hpp"
 #include "ui/planet/fn/MapOverlays.hpp"
 #include "ui/service/DiagnosticHud.hpp"
@@ -40,11 +42,19 @@ void DiagnosticHud::closePointOfInterestPopover() {
     }
 }
 
+void DiagnosticHud::closeBolidePopover() {
+    if (bolidePopoverOpen_) {
+        bolidePopoverOpen_ = false;
+        refreshMapOverlays();
+    }
+}
+
 void DiagnosticHud::closeAllMapOverlays() {
     legendPanelVisible_ = false;
     mapLayersPanelVisible_ = false;
     openPopoverPointIdentifier_.clear();
     lastFocusedPopoverCatalogIndex_.reset();
+    bolidePopoverOpen_ = false;
 }
 
 void DiagnosticHud::toggleLegendPanel() {
@@ -71,6 +81,11 @@ void DiagnosticHud::toggleAtlasLabels() {
 void DiagnosticHud::updateMapOverlays(const PlanetFrame& frame) {
     lastPointOfInterestCatalog_ = frame.pointOfInterestCatalog;
     lastOverlayView_ = frame.view;
+    lastUpcomingBolide_ = frame.upcomingBolide;
+    lastEffectiveBolideTimestamp_ = frame.effectivePhysicalTimestamp;
+    if (!lastUpcomingBolide_) {
+        bolidePopoverOpen_ = false;
+    }
     if (frame.selection && frame.selection->occupied && !frame.selection->isCentralCore) {
         lastSelectedColumnIndex_ = frame.selection->columnIndex;
     } else {
@@ -87,9 +102,12 @@ void DiagnosticHud::refreshMapOverlays() {
     if (!inMapOrOrbital) {
         visibleClusters_.clear();
         visibleAtlasLabels_.clear();
+        incomingBolideMarkerVisible_ = false;
         renderAtlasLabelLayer(*document_, {}, false);
         renderPointOfInterestLayer(*document_, {}, {}, false);
         renderPointOfInterestPopover(*document_, nullptr, nullptr, 0.0, 0.0, false);
+        renderIncomingBolideMarkerLayer(*document_, nullptr, nullptr, {}, 0.0, 0.0, false, false);
+        renderIncomingBolidePopover(*document_, nullptr, nullptr, {}, 0.0, 0.0, false);
         renderLegendPanel(*document_, nullptr, pointOfInterestFilter_, atlasLabelsVisible_, std::nullopt, false);
         renderMapLayersPanel(*document_, lastOverlayView_.layer, lastOverlayView_.flatMap, false);
         return;
@@ -137,6 +155,26 @@ void DiagnosticHud::refreshMapOverlays() {
                                activeCluster != nullptr ? activeCluster->stableIdentifier : std::string_view{}, true);
     renderPointOfInterestPopover(*document_, lastPointOfInterestCatalog_.get(), activeCluster, stageWidthLogical,
                                  stageHeightLogical, surfaceModeActive_);
+
+    std::optional<engine::surfaceBolides::ProjectedBolideMapMarker> projectedBolide{};
+    if (lastUpcomingBolide_.has_value()) {
+        projectedBolide = engine::surfaceBolides::projectBolideMapMarker(
+            lastUpcomingBolide_->impactDirectionUnit, lastUpcomingBolide_->latitudeDegrees,
+            lastUpcomingBolide_->longitudeDegrees, lastOverlayView_, stageWidthLogical, stageHeightLogical);
+    }
+    incomingBolideMarkerVisible_ = lastUpcomingBolide_.has_value() && projectedBolide.has_value();
+    if (!incomingBolideMarkerVisible_) {
+        bolidePopoverOpen_ = false;
+    }
+    renderIncomingBolideMarkerLayer(*document_, lastUpcomingBolide_ ? &*lastUpcomingBolide_ : nullptr,
+                                    projectedBolide ? &*projectedBolide : nullptr, lastEffectiveBolideTimestamp_,
+                                    stageWidthLogical, stageHeightLogical, bolidePopoverOpen_,
+                                    incomingBolideMarkerVisible_);
+    renderIncomingBolidePopover(*document_, lastUpcomingBolide_ ? &*lastUpcomingBolide_ : nullptr,
+                                projectedBolide ? &*projectedBolide : nullptr, lastEffectiveBolideTimestamp_,
+                                stageWidthLogical, stageHeightLogical,
+                                bolidePopoverOpen_ && incomingBolideMarkerVisible_);
+
     renderLegendPanel(*document_, lastPointOfInterestCatalog_.get(), pointOfInterestFilter_, atlasLabelsVisible_,
                       lastSelectedColumnIndex_, legendPanelVisible_);
     renderMapLayersPanel(*document_, lastOverlayView_.layer, lastOverlayView_.flatMap, mapLayersPanelVisible_);

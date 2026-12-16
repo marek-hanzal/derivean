@@ -33,6 +33,8 @@ void DiagnosticHud::handleKeyboard(const SDL_KeyboardEvent& event) {
             showHomeMenu(false);
         } else if (inField) {
             document_->Focus();
+        } else if (bolidePopoverOpen_) {
+            closeBolidePopover();
         } else if (!openPopoverPointIdentifier_.empty()) {
             closePointOfInterestPopover();
         } else if (legendPanelVisible_ || mapLayersPanelVisible_) {

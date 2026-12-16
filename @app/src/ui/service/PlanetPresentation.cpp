@@ -4,6 +4,7 @@
 #include "surface-destination/fn/SurfaceDestination.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "ui/constant/NoticeTimings.hpp"
+#include "ui/planet/fn/BolideMapOverlay.hpp"
 #include "ui/planet/fn/Elements.hpp"
 #include "ui/planet/fn/Inspector.hpp"
 #include "ui/planet/fn/PlanetForm.hpp"
@@ -42,7 +43,17 @@ void DiagnosticHud::updateSurfaceStatus(const PlanetFrame& frame) {
     auto& document = *document_;
     if (!frame.surface.active || frame.surface.mapOverlayOpen || !frame.status.snapshot) {
         label(document, "localTerrainStatus", "");
+        show(document, "bolideCountdownPill", false);
+        label(document, "bolideCountdownPill", "");
         return;
+    }
+
+    if (frame.surface.activeInboundBolide.has_value() && !setupVisible_) {
+        label(document, "bolideCountdownPill", formatInboundBolideHudSummary(*frame.surface.activeInboundBolide));
+        show(document, "bolideCountdownPill", true);
+    } else {
+        show(document, "bolideCountdownPill", false);
+        label(document, "bolideCountdownPill", "");
     }
 
     const auto& explorer = frame.surface.explorer;
@@ -109,6 +120,7 @@ void DiagnosticHud::updatePlanet(const PlanetFrame& frame) {
         closeAllMapOverlays();
         pointOfInterestFilter_ = {};
         lastPointOfInterestCatalog_.reset();
+        lastUpcomingBolide_.reset();
         showSetup(false);
     }
     const bool available = status.snapshot != nullptr;

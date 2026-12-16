@@ -18,4 +18,10 @@ namespace derivean::engine::surfaceExplorer {
 [[nodiscard]] std::shared_ptr<const SurfaceRelief> attachLocalSurfaceFlowSnapshot(
     const std::shared_ptr<const SurfaceRelief>& baseRelief, std::shared_ptr<const LocalSurfaceFlowSnapshot> localFlow);
 
+// Attaches an immutable permanent LiveBolideCraterLedger to an existing SurfaceRelief without copying
+// the underlying Voronoi PlanetarySurfaceRelief arrays, preserving baseRevision while bumping revision.
+[[nodiscard]] std::shared_ptr<const SurfaceRelief> attachLiveBolideCraterLedger(
+    const std::shared_ptr<const SurfaceRelief>& baseRelief,
+    std::shared_ptr<const surfaceBolides::LiveBolideCraterLedger> liveBolideCraters);
+
 } // namespace derivean::engine::surfaceExplorer

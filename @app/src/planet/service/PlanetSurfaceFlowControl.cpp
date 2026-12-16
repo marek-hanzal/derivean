@@ -316,6 +316,11 @@ PlanetControl::Result PlanetControl::stepSurfaceLiveTime(double deltaSeconds) {
             attachActiveFlowState(surface_, *surfaceFlowStore_, nullptr);
         }
     }
+    bool bolideCraterExcavated = false;
+    advanceLiveBolideStateForStep(snapshot, deltaSeconds, bolideCraterExcavated);
+    if (bolideCraterExcavated) {
+        needsStationaryAdvance = true;
+    }
     if (!motionSteppedAlready && !surface_.explorer.flying &&
         (needsStationaryAdvance || hasActiveSurfaceExplorerTransition(surface_.explorer))) {
         if (!surfaceCollision_) {

@@ -3,6 +3,7 @@
 #include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
 #include "regional-surface-geometry/fn/PackSurfaceAlbedo.hpp"
 #include "regional-surface-walls/fn/MergeRegionalSurfaceWalls.hpp"
+#include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
 #include "surface-chunk-cache/fn/BakeContinuousHeightfieldChunk.hpp"
 #include "surface-chunk-cache/fn/BakeSurfaceChunkGeometry.hpp"
 #include "surface-chunk-cache/fn/CheckWarmRegionalCascade.hpp"
@@ -37,12 +38,26 @@ void bakePlanetarySurfaceChunk(CachedSurfaceChunkGeometry& output, const Surface
         chartBoundsOverlapLocalSurfaceFlow(*relief.localFlow, explorer, radiusMeters,
                                            origin - glm::dvec2{borderPaddingMeters},
                                            origin + glm::dvec2{static_cast<double>(chunk.z) + borderPaddingMeters});
+    const bool touchesLiveBolideCraters =
+        relief.liveBolideCraters &&
+        engine::surfaceBolides::hasActiveLiveBolideCraters(relief.liveBolideCraters.get()) &&
+        engine::surfaceBolides::chartBoundsOverlapLiveBolideCraters(
+            *relief.liveBolideCraters, explorer, radiusMeters, origin - glm::dvec2{borderPaddingMeters},
+            origin + glm::dvec2{static_cast<double>(chunk.z) + borderPaddingMeters});
+    SurfaceRelief filteredRelief{};
+    const SurfaceRelief* activeRelief = &relief;
+    if (ignoreLocalFlow && relief.localFlow != nullptr && touchesLiveBolideCraters) {
+        filteredRelief = relief;
+        filteredRelief.localFlow.reset();
+        activeRelief = &filteredRelief;
+    }
+    const bool usesReliefOverlay = touchesLocalFlow || touchesLiveBolideCraters;
 
     // Only the finest chunk level renders discrete voxels; every coarser level renders a continuous stitched
     // heightfield.
     if (chunk.z >= continuousHeightfieldMinimumChunkMeters) {
-        bakeContinuousHeightfieldChunk(output, chunk, hintSeed, relief, planetary, explorer, radiusMeters,
-                                       touchesLocalFlow);
+        bakeContinuousHeightfieldChunk(output, chunk, hintSeed, *activeRelief, planetary, explorer, radiusMeters,
+                                       usesReliefOverlay);
         return;
     }
 
@@ -56,9 +71,9 @@ void bakePlanetarySurfaceChunk(CachedSurfaceChunkGeometry& output, const Surface
         if (bordersContinuousHeightfield) {
             for (const auto& descriptor : surfaceBorderSideDescriptors) {
                 if (surfaceBorderSideIsOwned(edgeFlags, descriptor.sideBit) && (edgeFlags & descriptor.sideBit) != 0U) {
-                    appendHeightfieldSeamSkirt(output.wallWords, chunk, descriptor, nullptr, &*uniformCell, relief,
-                                               planetary, explorer, radiusMeters, touchesLocalFlow, hintTriangleIndex,
-                                               nullptr, &tileFootprint);
+                    appendHeightfieldSeamSkirt(output.wallWords, chunk, descriptor, nullptr, &*uniformCell,
+                                               *activeRelief, planetary, explorer, radiusMeters, usesReliefOverlay,
+                                               hintTriangleIndex, nullptr, &tileFootprint);
                 }
             }
         }
@@ -74,12 +89,12 @@ void bakePlanetarySurfaceChunk(CachedSurfaceChunkGeometry& output, const Surface
         const glm::dvec2 chartPoint = origin + centerCell * spacingMeters;
         const glm::dvec3 direction = computeSurfaceChartDirection(explorer, chartPoint, radiusMeters);
         const auto dualSample =
-            touchesLocalFlow ? sampleSurfaceReliefDualStageWithHint(relief, direction, hintTriangleIndex,
-                                                                    PlanetaryCascadeEvaluationMode::StageCOnly,
-                                                                    highSpeedFlight, &tileFootprint)
-                             : samplePlanetarySurfaceDualStageWithHint(planetary, direction, hintTriangleIndex,
-                                                                       PlanetaryCascadeEvaluationMode::StageCOnly,
-                                                                       highSpeedFlight, &tileFootprint);
+            usesReliefOverlay ? sampleSurfaceReliefDualStageWithHint(*activeRelief, direction, hintTriangleIndex,
+                                                                     PlanetaryCascadeEvaluationMode::StageCOnly,
+                                                                     highSpeedFlight, &tileFootprint)
+                              : samplePlanetarySurfaceDualStageWithHint(planetary, direction, hintTriangleIndex,
+                                                                        PlanetaryCascadeEvaluationMode::StageCOnly,
+                                                                        highSpeedFlight, &tileFootprint);
         const auto& sample = dualSample.primary;
         return SampledSurfaceCell{
             .column = sample.column,
@@ -107,12 +122,12 @@ void bakePlanetarySurfaceChunk(CachedSurfaceChunkGeometry& output, const Surface
                                                               static_cast<double>(row) * spacingMeters};
             const glm::dvec3 direction = computeSurfaceChartDirection(explorer, chartPoint, radiusMeters);
             const auto dualSample =
-                touchesLocalFlow ? sampleSurfaceReliefDualStageWithHint(relief, direction, hintTriangleIndex,
-                                                                        PlanetaryCascadeEvaluationMode::StageCOnly,
-                                                                        highSpeedFlight, &tileFootprint)
-                                 : samplePlanetarySurfaceDualStageWithHint(planetary, direction, hintTriangleIndex,
-                                                                           PlanetaryCascadeEvaluationMode::StageCOnly,
-                                                                           highSpeedFlight, &tileFootprint);
+                usesReliefOverlay ? sampleSurfaceReliefDualStageWithHint(*activeRelief, direction, hintTriangleIndex,
+                                                                         PlanetaryCascadeEvaluationMode::StageCOnly,
+                                                                         highSpeedFlight, &tileFootprint)
+                                  : samplePlanetarySurfaceDualStageWithHint(planetary, direction, hintTriangleIndex,
+                                                                            PlanetaryCascadeEvaluationMode::StageCOnly,
+                                                                            highSpeedFlight, &tileFootprint);
             continuousGrid.cornerElevationsMeters[row * heightfieldVerticesPerSide + column] =
                 static_cast<float>(dualSample.primaryElevationMeters);
         }
@@ -131,9 +146,9 @@ void bakePlanetarySurfaceChunk(CachedSurfaceChunkGeometry& output, const Surface
     if (bordersContinuousHeightfield) {
         for (const auto& descriptor : surfaceBorderSideDescriptors) {
             if (surfaceBorderSideIsOwned(edgeFlags, descriptor.sideBit) && (edgeFlags & descriptor.sideBit) != 0U) {
-                appendHeightfieldSeamSkirt(output.wallWords, chunk, descriptor, &cells, nullptr, relief, planetary,
-                                           explorer, radiusMeters, touchesLocalFlow, hintTriangleIndex, &continuousGrid,
-                                           &tileFootprint);
+                appendHeightfieldSeamSkirt(output.wallWords, chunk, descriptor, &cells, nullptr, *activeRelief,
+                                           planetary, explorer, radiusMeters, usesReliefOverlay, hintTriangleIndex,
+                                           &continuousGrid, &tileFootprint);
             }
         }
     }

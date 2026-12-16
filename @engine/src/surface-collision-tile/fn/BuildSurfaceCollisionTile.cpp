@@ -1,5 +1,8 @@
+// Cohesive Jolt surface collision tile mesh builder (~274 lines): builds exact 0.25 m voxel top/wall collision
+// meshes aligned with SurfaceRelief (including live Day-Time bolide craters and local surface flow).
 #include "surface-collision-tile/fn/BuildSurfaceCollisionTile.hpp"
 
+#include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
@@ -67,18 +70,39 @@ using TileColumns = std::array<std::array<SurfaceVoxelColumn, width + 2>, width 
     if (!relief) {
         return SurfaceVoxelColumn{};
     }
+    const double inverseCellsPerMeter = 1.0 / static_cast<double>(surfaceCellsPerMeter);
+    const glm::dvec2 tileMinimumMeters = glm::dvec2(minimumCell - glm::ivec2{1, 1}) * inverseCellsPerMeter;
+    const glm::dvec2 tileMaximumMeters =
+        glm::dvec2(minimumCell + glm::ivec2{width + 1, width + 1}) * inverseCellsPerMeter;
+    const bool tileTouchesLiveBolideCraters =
+        relief->liveBolideCraters && surfaceBolides::hasActiveLiveBolideCraters(relief->liveBolideCraters.get()) &&
+        surfaceBolides::chartBoundsOverlapLiveBolideCraters(*relief->liveBolideCraters, explorer, radiusMeters,
+                                                            tileMinimumMeters, tileMaximumMeters);
     if (!relief->planetaryCells || !hasValidPlanetarySurfaceRelief(*relief->planetaryCells)) {
-        return relief->reference;
+        if (!tileTouchesLiveBolideCraters) {
+            return relief->reference;
+        }
+        bool uniform = true;
+        std::uint32_t triangleHint = invalidDelaunayTriangleHint;
+        for (int southOffset = 0; southOffset <= width + 1; ++southOffset) {
+            for (int eastOffset = 0; eastOffset <= width + 1; ++eastOffset) {
+                const auto center =
+                    readSurfaceVoxelCellCenterMeters(minimumCell + glm::ivec2{eastOffset - 1, southOffset - 1}) /
+                    radiusMeters;
+                const auto direction = glm::normalize(surfaceDirectionToWorld(explorer, {center.x, 1.0, center.y}));
+                auto& column = columns[static_cast<std::size_t>(southOffset)][static_cast<std::size_t>(eastOffset)];
+                column = sampleSurfaceReliefWithHint(*relief, direction, triangleHint).column;
+                uniform = uniform && column == columns.front().front();
+            }
+        }
+        return uniform ? std::optional<SurfaceVoxelColumn>{columns.front().front()} : std::nullopt;
     }
     const auto& planetary = *relief->planetaryCells;
-    const double inverseCellsPerMeter = 1.0 / static_cast<double>(surfaceCellsPerMeter);
-    const bool tileTouchesLocalFlow =
-        relief->localFlow && hasValidLocalSurfaceFlowSnapshot(*relief->localFlow) &&
-        chartBoundsOverlapLocalSurfaceFlow(*relief->localFlow, explorer, radiusMeters,
-                                           glm::dvec2(minimumCell - glm::ivec2{1, 1}) * inverseCellsPerMeter,
-                                           glm::dvec2(minimumCell + glm::ivec2{width + 1, width + 1}) *
-                                               inverseCellsPerMeter);
-    if (!tileTouchesLocalFlow) {
+    const bool tileTouchesLocalFlow = relief->localFlow && hasValidLocalSurfaceFlowSnapshot(*relief->localFlow) &&
+                                      chartBoundsOverlapLocalSurfaceFlow(*relief->localFlow, explorer, radiusMeters,
+                                                                         tileMinimumMeters, tileMaximumMeters);
+    const bool tileTouchesDynamicOverlay = tileTouchesLocalFlow || tileTouchesLiveBolideCraters;
+    if (!tileTouchesDynamicOverlay) {
         if (const auto uniform = findUniformPlanetaryColumn(explorer, planetary, radiusMeters, minimumCell)) {
             return uniform;
         }
@@ -92,8 +116,9 @@ using TileColumns = std::array<std::array<SurfaceVoxelColumn, width + 2>, width 
                 radiusMeters;
             const auto direction = glm::normalize(surfaceDirectionToWorld(explorer, {center.x, 1.0, center.y}));
             auto& column = columns[static_cast<std::size_t>(southOffset)][static_cast<std::size_t>(eastOffset)];
-            column = tileTouchesLocalFlow ? sampleSurfaceReliefWithHint(*relief, direction, triangleHint).column
-                                          : samplePlanetarySurfaceWithHint(planetary, direction, triangleHint).column;
+            column = tileTouchesDynamicOverlay
+                         ? sampleSurfaceReliefWithHint(*relief, direction, triangleHint).column
+                         : samplePlanetarySurfaceWithHint(planetary, direction, triangleHint).column;
             uniform = uniform && column == columns.front().front();
         }
     }

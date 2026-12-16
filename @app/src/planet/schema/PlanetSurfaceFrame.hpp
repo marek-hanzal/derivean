@@ -1,6 +1,8 @@
 #pragma once
 
 #include "planet-surface/schema/SurfaceFlashlightMode.hpp"
+#include "surface-bolides/schema/ActiveSurfaceBolideState.hpp"
+#include "surface-bolides/schema/DynamicSurfaceVoxelInstance.hpp"
 #include "surface-chunk-stream/schema/SurfaceChunkStream.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
@@ -10,6 +12,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <vector>
 
 namespace derivean::application {
 
@@ -31,6 +34,8 @@ struct PlanetSurfaceFrame {
     engine::surfaceExplorer::SurfaceChunkStream chunkStream{};
     std::shared_ptr<const engine::surfaceExplorer::SurfaceRelief> relief;
     std::optional<render::world::SurfaceLocationMarker> playerMarker{};
+    std::shared_ptr<const std::vector<engine::surfaceBolides::DynamicSurfaceVoxelInstance>> dynamicVoxels;
+    std::optional<engine::surfaceBolides::ActiveInboundBolideWarning> activeInboundBolide{};
 };
 
 } // namespace derivean::application

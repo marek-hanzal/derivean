@@ -81,6 +81,10 @@ bool drawOrbitalScene(render::device::GraphicsDevice& graphicsDevice, SDL_GPUCom
             .surfaceAtmosphericPressureScale = static_cast<float>(frame.surfaceMap->surfaceAtmosphericPressureScale),
             .atmosphericScaleHeightMeters = static_cast<float>(frame.surfaceMap->atmosphericScaleHeightMeters),
             .viewport = frame.viewport,
+            .dynamicVoxels =
+                frame.surface.dynamicVoxels
+                    ? std::span<const engine::surfaceBolides::DynamicSurfaceVoxelInstance>{*frame.surface.dynamicVoxels}
+                    : std::span<const engine::surfaceBolides::DynamicSurfaceVoxelInstance>{},
         };
         const bool drawn = scene.surfaceRenderer.draw(
             commands, screen, depthTarget, scene.skyTextures, frame.surface.explorer, frame.surface.chunkStream,

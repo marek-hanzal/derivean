@@ -30,6 +30,8 @@ class SurfaceChunkGeometryCache {
 
     void synchronizeBaseIdentity(const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
                                  const engine::surfaceExplorer::SurfaceRelief* relief) noexcept;
+    void synchronizeLiveBolideCraters(const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
+                                      const engine::surfaceExplorer::SurfaceRelief* relief) noexcept;
 
     // Pass non-negative monotonic displayTimeSeconds to drive lockstep temporal cross-fade even while paused.
     // Negative (default) disables temporal cross-fade for instant synchronous replacement checks.
@@ -95,6 +97,8 @@ class SurfaceChunkGeometryCache {
     std::size_t totalStaticEstimatedBytes_ = 0U;
     std::size_t lastFrameTransitionUpdatedCount_ = 0U;
     std::uint64_t lastDynamicPatchRevision_ = 0U;
+    std::uint64_t lastLiveBolideLedgerRevision_ = 0U;
+    std::uint64_t lastLiveBolideThermalRevision_ = 0U;
     bool hasDynamicBaked_ = false;
     std::vector<SurfaceChunkCacheKey> lastDynamicKeys_;
 

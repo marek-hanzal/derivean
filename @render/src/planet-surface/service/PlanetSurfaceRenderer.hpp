@@ -3,7 +3,9 @@
 #include "hdr-bloom/service/HdrBloomPostProcess.hpp"
 #include "planet-surface/schema/SurfaceFlashlightMode.hpp"
 #include "planet-surface/schema/SurfaceGeometryGpuBuffer.hpp"
+#include "planet-surface/service/DynamicSurfaceVoxelRenderer.hpp"
 #include "space-sky/service/SpaceSkyTextures.hpp"
+#include "surface-bolides/schema/DynamicSurfaceVoxelInstance.hpp"
 #include "surface-chunk-cache/schema/CachedSurfaceChunkGeometry.hpp"
 #include "surface-chunk-cache/schema/SurfaceChunkCullingCache.hpp"
 #include "surface-chunk-cache/service/SurfaceChunkGeometryCache.hpp"
@@ -22,6 +24,7 @@
 #include <glm/vec4.hpp>
 #include <memory>
 #include <optional>
+#include <span>
 #include <vector>
 
 namespace derivean::render {
@@ -44,6 +47,8 @@ struct PlanetSurfaceDrawOptions {
     // negative uses measured wall-clock frame intervals, zero snaps directly to target exposure,
     // and positive applies deterministic exponential adaptation for that exact duration.
     float exposureAdaptationDeltaSeconds = -1.0f;
+    // Active 3D physical dynamic voxels (incoming bolide clusters + flying/settled ballistic ejecta).
+    std::span<const engine::surfaceBolides::DynamicSurfaceVoxelInstance> dynamicVoxels{};
 };
 
 class PlanetSurfaceRenderer {
@@ -143,6 +148,7 @@ class PlanetSurfaceRenderer {
     SDL_GPUGraphicsPipeline* sdrSkyPipeline_ = nullptr;
     SDL_GPUBuffer* indices_ = nullptr;
     HdrBloomPostProcess hdrBloom_{};
+    DynamicSurfaceVoxelRenderer dynamicVoxelRenderer_{};
     SurfaceGeometryGpuBuffer staticBuffer_{};
     SurfaceGeometryGpuBuffer dynamicBuffer_{};
     std::unique_ptr<core::WorkQueue> workQueue_;

@@ -1,3 +1,4 @@
+// Cohesive map POI, atlas labels, layers panel, Tab In-Game Map, and Incoming Bolide Watch Impact UI test (~375 lines).
 #include "planet-poi/fn/ProjectPointsOfInterest.hpp"
 #include "ui/DesktopUiTestHelpers.hpp"
 
@@ -274,6 +275,81 @@ bool runMapPointOfInterestVerification(render::device::GraphicsDevice& graphics)
         helpMarkup.find("Globe") == std::string::npos) {
         return fail("F1 Help guide missing updated P/L/M/A/Tab documentation.");
     }
+    sendKeyDown(desktop, SDLK_F1, SDL_KMOD_NONE, SDL_SCANCODE_F1);
+
+    // 9. Incoming Bolide tracker on 2:1 Flat Map & Orbital Globe + popover + 1-click "Watch Impact (T-25s)" ->
+    //    Day-Time 3D lookout, live HUD countdown pill, 3D bolide voxel cluster, and permanent crater excavation!
+    sendKeyDown(desktop, SDLK_TAB, SDL_KMOD_NONE, SDL_SCANCODE_TAB);
+    sendKeyDown(desktop, SDLK_R, SDL_KMOD_NONE, SDL_SCANCODE_R);
+    if (!scene.planet.surfaceMapOverlayOpen() || !scene.planet.view().flatMap ||
+        !drawTestFrame(graphics, desktop, scene)) {
+        return fail("Failed to reopen 2:1 Flat Map for Incoming Bolide verification.");
+    }
+    if (!desktop.incomingBolideMarkerVisible() || !desktop.document()->GetElementById("incomingBolidePin") ||
+        !desktop.document()->GetElementById("incomingBolidePin")->IsVisible(true)) {
+        return fail("Expected visible Incoming Bolide pin and label on 2:1 Flat Map.");
+    }
+    const auto preparedBolideFrame = scene.planet.prepare();
+    if (!preparedBolideFrame || !(*preparedBolideFrame)->upcomingBolide.has_value()) {
+        return fail("Missing deterministic upcoming bolide forecast on PlanetFrame.");
+    }
+    const auto watchedBolide = *(*preparedBolideFrame)->upcomingBolide;
+
+    // Also verify Incoming Bolide pin renders cleanly on the front hemisphere of the Orbital Globe!
+    sendKeyDown(desktop, SDLK_P, SDL_KMOD_NONE, SDL_SCANCODE_P);
+    constexpr double radiansPerDegree = 3.14159265358979323846 / 180.0;
+    auto globeFacingBolideView = scene.planet.view();
+    globeFacingBolideView = engine::planetView::setViewSphericalAngles(
+        globeFacingBolideView, -watchedBolide.longitudeDegrees * radiansPerDegree,
+        watchedBolide.latitudeDegrees * radiansPerDegree);
+    if (!scene.planet.applyView(globeFacingBolideView) || !drawTestFrame(graphics, desktop, scene) ||
+        !desktop.incomingBolideMarkerVisible()) {
+        return fail("Expected visible Incoming Bolide pin on front hemisphere of Orbital Globe.");
+    }
+
+    // Click Incoming Bolide pin -> opens #bolidePopover -> click "Watch Impact (T-25s)"!
+    if (!clickElementByIdentifier(desktop, "incomingBolidePin") || !desktop.bolidePopoverVisible() ||
+        !desktop.document()->GetElementById("watchBolideImpact") ||
+        !desktop.document()->GetElementById("watchBolideImpact")->IsVisible(true)) {
+        return fail("Clicking #incomingBolidePin did not open #bolidePopover with Watch Impact button.");
+    }
+    if (!clickElementByIdentifier(desktop, "watchBolideImpact") || !drawTestFrame(graphics, desktop, scene)) {
+        return fail("Clicking #watchBolideImpact failed to transition to 3D lookout.");
+    }
+    const auto watchedStatus = scene.planet.read();
+    const auto& watchedSurface = scene.planet.surfaceState();
+    auto* countdownPill = desktop.document()->GetElementById("bolideCountdownPill");
+    if (!watchedStatus.snapshot || watchedStatus.snapshot->sample->time.mode != simulation::time::TimeMode::DayTime ||
+        !watchedSurface.active || watchedSurface.mapOverlayOpen || watchedSurface.explorer.flying ||
+        !watchedSurface.activeInboundBolide.has_value() || !watchedSurface.dynamicVoxels ||
+        watchedSurface.dynamicVoxels->empty() || countdownPill == nullptr || !countdownPill->IsVisible(true) ||
+        countdownPill->GetInnerRML().find("Bolide T-") == std::string::npos) {
+        return fail("Watch Impact (T-25s) did not land grounded in Day Time with HUD countdown pill and 3D bolide.");
+    }
+
+    // Step live surface time past T = 0 and confirm permanent crater excavation + ballistic ejecta voxels!
+    const double stepThroughSeconds = watchedSurface.activeInboundBolide->remainingSeconds + 1.5;
+    for (double elapsed = 0.0; elapsed < stepThroughSeconds; elapsed += 0.5) {
+        if (!scene.planet.stepSurfaceLiveTime(0.5)) {
+            return fail("stepSurfaceLiveTime failed during live bolide approach and impact.");
+        }
+    }
+    if (!drawTestFrame(graphics, desktop, scene)) {
+        return fail("Failed to render post-impact 3D surface frame with ballistic ejecta and live crater.");
+    }
+    const auto& postImpactSurface = scene.planet.surfaceState();
+    const bool craterCommitted = postImpactSurface.relief && postImpactSurface.relief->liveBolideCraters &&
+                                 !postImpactSurface.relief->liveBolideCraters->craters.empty();
+    const bool watchedWarningCleared =
+        !postImpactSurface.activeInboundBolide.has_value() ||
+        postImpactSurface.activeInboundBolide->forecast.eventIdentifier != watchedBolide.eventIdentifier;
+    if (!craterCommitted || !postImpactSurface.dynamicVoxels || postImpactSurface.dynamicVoxels->empty() ||
+        !watchedWarningCleared) {
+        return fail("Post-impact state missing permanent live crater, ballistic ejecta voxels, or cleared warning.");
+    }
+    std::printf("[map-poi-ui-test] bolide-watch=PASS craters=%zu ejectaVoxels=%zu pillCleared=%d\n",
+                postImpactSurface.relief->liveBolideCraters->craters.size(), postImpactSurface.dynamicVoxels->size(),
+                watchedWarningCleared ? 1 : 0);
 
     scene.releaseRenderResources();
     return true;

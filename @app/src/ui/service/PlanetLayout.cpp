@@ -78,6 +78,10 @@ void DiagnosticHud::updateLayout() {
     show(document, "crosshair",
          inThreeDimensionalSurface && globeAvailable_ && !setupVisible_ && !helpVisible_ && !homeMenuVisible_);
     show(document, "localTerrainStatus", inThreeDimensionalSurface && globeAvailable_ && !setupVisible_);
+    if (!inThreeDimensionalSurface || !globeAvailable_ || setupVisible_) {
+        show(document, "bolideCountdownPill", false);
+        label(document, "bolideCountdownPill", "");
+    }
     show(document, "navigation", globeAvailable_ && interactive_ && !hideChromeForSurface);
     show(document, "timeline", !setupVisible_ && displayedRun_ != 0U && !hideChromeForSurface);
     show(document, "transport", interactive_);

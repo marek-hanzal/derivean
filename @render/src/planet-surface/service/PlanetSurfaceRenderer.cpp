@@ -33,6 +33,7 @@ PlanetSurfaceRenderer::~PlanetSurfaceRenderer() {
 }
 
 void PlanetSurfaceRenderer::release() noexcept {
+    dynamicVoxelRenderer_.release();
     hdrBloom_.release();
     surfaceClipmap_.release();
     releaseSurfaceGeometryGpuBuffer(device_, dynamicBuffer_);
@@ -131,7 +132,7 @@ bool PlanetSurfaceRenderer::initialize(const device::GraphicsDevice& graphicsDev
     indices_ = device::uploadGpuBuffer(device_, SDL_GPU_BUFFERUSAGE_INDEX, std::as_bytes(std::span{indices}));
     if (surfacePipeline_ == nullptr || skyPipeline_ == nullptr || sdrSurfacePipeline_ == nullptr ||
         sdrSkyPipeline_ == nullptr || indices_ == nullptr || !surfaceClipmap_.initialize(graphicsDevice) ||
-        !hdrBloom_.initialize(graphicsDevice)) {
+        !hdrBloom_.initialize(graphicsDevice) || !dynamicVoxelRenderer_.initialize(graphicsDevice)) {
         release();
         return false;
     }
@@ -217,6 +218,9 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
         lastUploadedGeometryBytes_ += uploadedBytes;
         hasUploadedDynamicBuffer_ = true;
     }
+    if (!dynamicVoxelRenderer_.uploadInstances(commands, explorer, view, radiusMeters, options.dynamicVoxels)) {
+        return false;
+    }
 
     PlanetSurfaceSkyUniforms sky =
         buildPlanetSurfaceSkyUniforms(explorer, view, viewUp, radiusMeters, tangentHalfAngle, aspectRatio, skyLayout,
@@ -262,6 +266,9 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
         SDL_BindGPUIndexBuffer(pass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_16BIT);
         drawSurfaceGeometryGpuBuffer(pass, commands, withAmbientMoltenSkinUniforms(surface, relief), staticBuffer_);
         drawSurfaceGeometryGpuBuffer(pass, commands, surface, dynamicBuffer_);
+    }
+    if (dynamicVoxelRenderer_.uploadedInstanceCount() != 0U) {
+        dynamicVoxelRenderer_.draw(pass, commands, surface, useLinearHdrPipeline);
     }
 
     SDL_BindGPUGraphicsPipeline(pass, useLinearHdrPipeline ? skyPipeline_ : sdrSkyPipeline_);

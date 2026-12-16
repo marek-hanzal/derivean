@@ -36,6 +36,7 @@ void DiagnosticHud::selectPlace(float horizontal, float vertical) {
         return;
     }
     closePointOfInterestPopover();
+    closeBolidePopover();
     const double scaledX = static_cast<double>(horizontal) * static_cast<double>(displayDensityScale_);
     const double scaledY = static_cast<double>(vertical) * static_cast<double>(displayDensityScale_);
     auto outcome = planet_->pickPixel(scaledX, scaledY);
@@ -47,6 +48,7 @@ void DiagnosticHud::landOrTeleportAtPlace(float horizontal, float vertical) {
         return;
     }
     closePointOfInterestPopover();
+    closeBolidePopover();
     const double scaledX = static_cast<double>(horizontal) * static_cast<double>(displayDensityScale_);
     const double scaledY = static_cast<double>(vertical) * static_cast<double>(displayDensityScale_);
     auto outcome = planet_->surfaceMapOverlayOpen() ? planet_->teleportSurfacePixel(scaledX, scaledY)

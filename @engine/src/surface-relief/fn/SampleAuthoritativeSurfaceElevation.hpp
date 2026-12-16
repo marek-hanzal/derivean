@@ -10,6 +10,8 @@
 #include "regional-crust-cascade/schema/RegionalCrustSourceView.hpp"
 #include "regional-crust-cascade/service/RegionalCrustCascadeCache.hpp"
 #include "spherical-multigrid/fn/AcquireSphericalGridHierarchy.hpp"
+#include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
+#include "surface-bolides/schema/LiveBolideCraterLedger.hpp"
 #include "surface-relief/fn/BuildAuthoritativeCrustalReliefData.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "surface-relief/fn/EvaluateCrustalStratigraphyOptical.hpp"
@@ -38,6 +40,7 @@ struct UnifiedAuthoritativeElevationSampler {
     std::shared_ptr<const world::voronoiSphere::VoronoiSphereGrid> surfaceGrid;
     std::shared_ptr<const simulation::sphericalMultigrid::MantleToSurfaceGridMapping> mantleMapping;
     std::shared_ptr<const simulation::crustalImpacts::ImpactCraterSpatialIndex> impactSpatialIndex;
+    std::shared_ptr<const surfaceBolides::LiveBolideCraterLedger> liveBolideCraters;
     mutable std::shared_ptr<regionalCrustCascade::RegionalCrustCascadeCache> regionalCascadeCache;
     simulation::crustalSurface::SpeciesPropertyLookup speciesLookup{};
     SpeciesOpticalLookup opticalLookup{};
@@ -214,6 +217,19 @@ struct UnifiedAuthoritativeElevationSampler {
             return vertices;
         };
 
+        const auto applyLiveBolideEdits = [&](double elevationMeters, double& skinKelvinInOut,
+                                              glm::vec3& albedoInOut) noexcept -> double {
+            if (!liveBolideCraters || !surfaceBolides::hasActiveLiveBolideCraters(liveBolideCraters.get())) {
+                return elevationMeters;
+            }
+            float skinKelvinFloat = static_cast<float>(skinKelvinInOut);
+            if (surfaceBolides::applyLiveBolideCraterLedgerOverlay(*liveBolideCraters, unitDirection, elevationMeters,
+                                                                   skinKelvinFloat, albedoInOut)) {
+                skinKelvinInOut = static_cast<double>(skinKelvinFloat);
+            }
+            return elevationMeters;
+        };
+
         if (!isUniformElevation && regionalCascadeCache != nullptr) {
             const regionalCrustCascade::RegionalCrustSourceView sourceView{
                 .surfaceGrid = surfaceGrid.get(),
@@ -267,12 +283,15 @@ struct UnifiedAuthoritativeElevationSampler {
                         }
                         effectiveSkinKelvin =
                             std::max(skinKelvin, static_cast<double>(cascadeSample.radiantTemperatureOverrideKelvin));
-                        if (surfaceSkinTemperatureKelvinOut != nullptr) {
-                            *surfaceSkinTemperatureKelvinOut = effectiveSkinKelvin;
-                        }
-                        populateCascadeMoltenFluid(effectiveSkinKelvin);
                     }
-                    return cascadeSample.elevationMeters;
+                    glm::vec3 scratchAlbedo = defaultMatteSurfaceAlbedoRgb;
+                    const double finalElevationMeters =
+                        applyLiveBolideEdits(cascadeSample.elevationMeters, effectiveSkinKelvin, scratchAlbedo);
+                    if (surfaceSkinTemperatureKelvinOut != nullptr) {
+                        *surfaceSkinTemperatureKelvinOut = effectiveSkinKelvin;
+                    }
+                    populateCascadeMoltenFluid(effectiveSkinKelvin);
+                    return finalElevationMeters;
                 }
                 const TriangleVertexSamples vertices = loadTriangleVertices();
                 const double linearBaseElevation = location.barycentricWeights[0] * vertices.elevations[0] +
@@ -281,13 +300,16 @@ struct UnifiedAuthoritativeElevationSampler {
                 const auto evaluated = evaluateUnifiedCrustalSurfacePointFromCascade(
                     cascadeSample, linearBaseElevation, vertices.horizons, vertices.stratigraphy,
                     location.barycentricWeights, true, vertices.surfaceTemperatureKelvin, vertices.fallbackAlbedo);
-                const double effectiveSkinKelvin = static_cast<double>(evaluated.effectiveTemperatureKelvin);
+                double effectiveSkinKelvin = static_cast<double>(evaluated.effectiveTemperatureKelvin);
+                glm::vec3 effectiveAlbedo = evaluated.matteAlbedoRgb;
+                const double finalElevationMeters =
+                    applyLiveBolideEdits(evaluated.elevationMeters, effectiveSkinKelvin, effectiveAlbedo);
                 if (surfaceSkinTemperatureKelvinOut != nullptr) {
                     *surfaceSkinTemperatureKelvinOut = effectiveSkinKelvin;
                 }
                 populateCascadeMoltenFluid(effectiveSkinKelvin);
-                *matteAlbedoRgbOut = evaluated.matteAlbedoRgb;
-                return evaluated.elevationMeters;
+                *matteAlbedoRgbOut = effectiveAlbedo;
+                return finalElevationMeters;
             }
         }
 
@@ -298,13 +320,17 @@ struct UnifiedAuthoritativeElevationSampler {
             characteristicCellSpacingMeters, hasPlasticDamage, true, vertices.surfaceTemperatureKelvin,
             vertices.fallbackAlbedo, impactSpatialIndex ? &crustalSurface->impactCatalog : nullptr,
             impactSpatialIndex.get());
+        double effectiveSkinKelvin = static_cast<double>(evaluated.effectiveTemperatureKelvin);
+        glm::vec3 effectiveAlbedo = evaluated.matteAlbedoRgb;
+        const double finalElevationMeters =
+            applyLiveBolideEdits(evaluated.elevationMeters, effectiveSkinKelvin, effectiveAlbedo);
         if (surfaceSkinTemperatureKelvinOut != nullptr) {
-            *surfaceSkinTemperatureKelvinOut = static_cast<double>(evaluated.effectiveTemperatureKelvin);
+            *surfaceSkinTemperatureKelvinOut = effectiveSkinKelvin;
         }
         if (matteAlbedoRgbOut != nullptr) {
-            *matteAlbedoRgbOut = evaluated.matteAlbedoRgb;
+            *matteAlbedoRgbOut = effectiveAlbedo;
         }
-        return evaluated.elevationMeters;
+        return finalElevationMeters;
     }
 };
 

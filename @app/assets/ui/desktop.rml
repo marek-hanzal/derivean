@@ -31,6 +31,7 @@
         </div>
         <div id="atlasLabelLayer"></div>
         <div id="poiLayer"></div>
+        <div id="bolideOverlayLayer"></div>
         <div id="navigation" class="line">
             <button id="zoomOut" class="quiet">−</button>
             <button id="zoomIn" class="quiet">+</button>
@@ -83,10 +84,18 @@
             </div>
             <div id="poiPopoverList"></div>
         </div>
+        <div id="bolidePopover" class="floatingPanel">
+            <div id="bolidePopoverHeader" class="split panelHeader">
+                <div class="eyebrow warm">INCOMING BOLIDE</div>
+                <button id="closeBolidePopover" class="quiet bannerClose">×</button>
+            </div>
+            <div id="bolidePopoverBody"></div>
+        </div>
         <div id="crosshair">
             <div id="sightLeft"></div><div id="sightRight"></div>
             <div id="sightTop"></div><div id="sightBottom"></div>
         </div>
+        <div id="bolideCountdownPill" class="number"></div>
         <div id="localTerrainStatus" class="number"></div>
         <div id="legend">
             <div id="legendTitle" class="caption"></div>

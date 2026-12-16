@@ -40,7 +40,7 @@ namespace derivean::application::ui {
         if (identifier == "header" || identifier == "details" || identifier == "timeline" || identifier == "setup" ||
             identifier == "guide" || identifier == "pauseMenu" || identifier == "storageNotice" ||
             identifier == "feedback" || identifier == "legendPanel" || identifier == "mapLayersPanel" ||
-            identifier == "poiPopover") {
+            identifier == "poiPopover" || identifier == "bolidePopover") {
             return true;
         }
     }

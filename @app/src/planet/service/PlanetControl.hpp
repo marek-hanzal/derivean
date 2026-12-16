@@ -1,3 +1,5 @@
+// Cohesive PlanetControl application controller (~268 lines): declares authoritative planet run lifecycle,
+// orbital/flat-map navigation, 3D surface exploration, local surface flow, and live bolide watch operations.
 #pragma once
 
 #include "planet-poi/schema/PlanetPointOfInterestCatalog.hpp"
@@ -8,6 +10,9 @@
 #include "planet/schema/PendingSurfaceFlowSidecar.hpp"
 #include "planet/schema/PlanetFrame.hpp"
 #include "planet/service/PlanetMapPreparationWorker.hpp"
+#include "surface-bolides/schema/ActiveSurfaceBolideState.hpp"
+#include "surface-bolides/schema/ExactBolideTimestamp.hpp"
+#include "surface-bolides/schema/UpcomingBolideForecast.hpp"
 #include "surface-explorer/schema/SurfaceMotion.hpp"
 #include "surface-flow-patch/schema/PersistentSurfaceFlowStore.hpp"
 #include "surface-flow-patch/service/SurfaceFlowTileCatchUpWorker.hpp"
@@ -88,6 +93,7 @@ class PlanetControl final {
         const engine::planetPointOfInterest::PlanetPointOfInterest& pointOfInterest, bool zoomCloser = false);
     [[nodiscard]] Result travelToPointOfInterest(
         const engine::planetPointOfInterest::PlanetPointOfInterest& pointOfInterest);
+    [[nodiscard]] Result watchUpcomingBolideImpact(const engine::surfaceBolides::UpcomingBolideForecast& forecast);
     [[nodiscard]] Result applyView(engine::planetView::View nextView);
 
     // 3D surface landing, walking/flying navigation, and chunk streaming controls.
@@ -196,6 +202,13 @@ class PlanetControl final {
     void refreshLocalSurfaceFlowPatch(const engine::planetRun::Snapshot& snapshot, bool forceReinitialize);
     void synchronizeSurfaceWithSnapshot(const engine::planetRun::Snapshot& snapshot);
     void refreshSurfaceSelection(const engine::planetRun::Snapshot& snapshot);
+    [[nodiscard]] engine::surfaceBolides::ExactBolideTimestamp computeEffectiveBolideTimestamp(
+        const engine::planetRun::Snapshot& snapshot) const noexcept;
+    void refreshUpcomingBolideForecast(const engine::planetRun::Snapshot& snapshot, std::uint64_t configurationSeed);
+    void synchronizeLiveBolideState(const engine::planetRun::Snapshot& snapshot);
+    void advanceLiveBolideStateForStep(const engine::planetRun::Snapshot& snapshot, double deltaSeconds,
+                                       bool& craterExcavatedOut);
+    void refreshSurfaceDynamicBolidePresentation(const engine::planetRun::Snapshot& snapshot);
     [[nodiscard]] bool authorizePresentation(const Frame& frame, bool visible);
     [[nodiscard]] std::uint64_t recordSubmission(Frame frame, bool visible);
 
@@ -229,6 +242,11 @@ class PlanetControl final {
     std::unique_ptr<engine::surfaceFlowPatch::PersistentSurfaceFlowStore> surfaceFlowStore_;
     std::unique_ptr<core::WorkQueue> surfaceFlowWorkQueue_;
     std::unique_ptr<engine::surfaceFlowPatch::SurfaceFlowTileCatchUpWorker> surfaceFlowCatchUpWorker_;
+    std::unique_ptr<engine::surfaceBolides::LiveSurfaceBolideSystem> liveBolideSystem_;
+    std::uint64_t cachedBolideForecastRunIdentity_ = 0U;
+    std::uint64_t cachedBolideForecastMatterRevision_ = 0U;
+    engine::surfaceBolides::ExactBolideTimestamp cachedBolideForecastTimestamp_{};
+    std::optional<engine::surfaceBolides::UpcomingBolideForecast> cachedUpcomingBolide_;
     std::uint64_t surfaceRevision_ = 0U;
     std::size_t lastVisibleChunkCount_ = 0U;
     std::uint32_t lastMixedChunkCount_ = 0U;

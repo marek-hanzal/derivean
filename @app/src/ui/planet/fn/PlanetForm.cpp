@@ -12,35 +12,49 @@
 namespace derivean::application::ui {
 namespace {
 
-std::string compactYearLabel(std::uint64_t wholeYears) {
-    if (wholeYears >= 1'000'000U) {
-        const std::uint64_t megaYears = wholeYears / 1'000'000U;
-        const std::uint64_t remainderYears = wholeYears % 1'000'000U;
-        if (remainderYears == 0U) {
-            return std::format("{} Myr", megaYears);
+[[nodiscard]] std::string formatTrimmedDecimal(double value) {
+    std::string formatted = std::format("{:.2f}", value);
+    if (formatted.find('.') != std::string::npos) {
+        while (!formatted.empty() && formatted.back() == '0') {
+            formatted.pop_back();
         }
-        return std::format("{}M+{}y", megaYears, remainderYears);
+        if (!formatted.empty() && formatted.back() == '.') {
+            formatted.pop_back();
+        }
     }
-    return std::format("{} yr", wholeYears);
+    return formatted;
+}
+
+[[nodiscard]] std::string formatCompactYears(double years) {
+    if (!std::isfinite(years) || years <= 0.0) {
+        return "0 yr";
+    }
+    if (years >= 999'995'000.0) {
+        return std::format("{} Gyr", formatTrimmedDecimal(years * 1.0e-9));
+    }
+    if (years >= 999'995.0) {
+        return std::format("{} Myr", formatTrimmedDecimal(years * 1.0e-6));
+    }
+    if (years >= 999.995) {
+        return std::format("{} kyr", formatTrimmedDecimal(years * 1.0e-3));
+    }
+    if (years < 0.01) {
+        return std::format("{:.3g} yr", years);
+    }
+    return std::format("{} yr", formatTrimmedDecimal(years));
 }
 
 } // namespace
 
 std::string ageLabel(const engine::planetRun::ExactYears& years) {
+    const double exactYears = years.toDouble();
     if (years.fractionalNumerator != 0U) {
-        const double totalSeconds =
-            years.toDouble() * static_cast<double>(simulation::chronology::secondsPerJulianYear);
+        const double totalSeconds = exactYears * static_cast<double>(simulation::chronology::secondsPerJulianYear);
         if (totalSeconds < static_cast<double>(simulation::chronology::secondsPerJulianDay)) {
             return std::format("{:.3g} s", totalSeconds);
         }
-        const double rounded = years.toDouble();
-        return rounded < 0.001 ? std::format("≈ {:.3g} yr", rounded) : std::format("≈ {:.3f} yr", rounded);
     }
-    std::string digits = std::to_string(years.wholeSeconds);
-    for (auto position = digits.size(); position > 3U; position -= 3U) {
-        digits.insert(position - 3U, 1U, ' ');
-    }
-    return digits + " yr";
+    return formatCompactYears(exactYears);
 }
 
 std::string timelineAgeLabel(const simulation::time::SampleTime& time) {
@@ -58,7 +72,7 @@ std::string timelineAgeLabel(const simulation::time::SampleTime& time) {
         return ageLabel(engine::planetRun::ageYears(time));
     }
 
-    const std::string yearPart = compactYearLabel(wholeYears);
+    const std::string yearPart = formatCompactYears(static_cast<double>(wholeYears));
     const std::uint64_t days = remainderSeconds / secondsPerDay;
     const std::uint64_t afterDays = remainderSeconds % secondsPerDay;
     const std::uint64_t hours = afterDays / secondsPerHour;
@@ -75,7 +89,7 @@ std::string timelineAgeLabel(const simulation::time::SampleTime& time) {
         const double subMinuteSeconds =
             static_cast<double>(seconds) + static_cast<double>(time.elapsedSeconds.fractionalNumerator) /
                                                static_cast<double>(time.elapsedSeconds.fractionalDenominator);
-        return std::format("{} +{:.2g}s", yearPart, subMinuteSeconds);
+        return std::format("{} +{}s", yearPart, formatTrimmedDecimal(subMinuteSeconds));
     }
     return std::format("{} +0h 00m", yearPart);
 }

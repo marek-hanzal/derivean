@@ -1,0 +1,346 @@
+// Cohesive PlanetControl live bolide controller (~346 lines): owns deterministic upcoming bolide forecast caching,
+// live 3D bolide/ejecta stepping, crater ledger synchronization, and T-25s Watch Impact Day-Time lookout landing.
+#include "planet/service/PlanetControl.hpp"
+
+#include "crustal-impacts/fn/GenerateBolideImpactStream.hpp"
+#include "gravity/fn/Gravity.hpp"
+#include "planet/fn/SampleSurfaceExplorerSkinTemperature.hpp"
+#include "surface-bolides/fn/AdvanceLiveSurfaceBolides.hpp"
+#include "surface-bolides/fn/BuildDynamicBolideVoxels.hpp"
+#include "surface-bolides/fn/ForecastUpcomingBolideImpacts.hpp"
+#include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
+#include "surface-flow-patch/fn/InjectBolideImpactHeat.hpp"
+#include "surface-flow-patch/fn/PersistentSurfaceFlowStore.hpp"
+#include "surface-flow-patch/fn/PublishLocalSurfaceFlowSnapshot.hpp"
+#include "surface-relief/fn/PrepareSurfaceRelief.hpp"
+#include "thermodynamics/fn/ComponentLaws.hpp"
+#include "vector/fn/Vector3DoubleOperations.hpp"
+#include "voronoi-sphere/location/fn/LocateDelaunayCell.hpp"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <thread>
+#include <utility>
+
+namespace derivean::application {
+namespace {
+
+using namespace engine::surfaceBolides;
+using namespace engine::surfaceExplorer;
+
+[[nodiscard]] const simulation::crustalImpacts::BolideSpeciesCatalog& sharedBolideSpeciesCatalog() {
+    static const auto catalog =
+        simulation::crustalImpacts::resolveBolideSpeciesCatalog(simulation::thermodynamics::defaultComponentLaws());
+    return catalog;
+}
+
+[[nodiscard]] double resolvePlanetSurfaceGravityMetersPerSecondSquared(
+    const engine::planetRun::Snapshot& snapshot) noexcept {
+    const double radiusMeters = std::max(snapshot.reference.meanSurfaceRadiusMeters, 1.0);
+    if (snapshot.mechanics.field) {
+        if (const auto sample = simulation::gravity::gravityAt(snapshot.mechanics.field, {radiusMeters, 0.0, 0.0});
+            sample) {
+            const double magnitude = core::computeVectorLength(sample->accelerationMetersPerSecondSquared);
+            if (std::isfinite(magnitude) && magnitude > 0.05) {
+                return magnitude;
+            }
+        }
+    }
+    return 9.81;
+}
+
+[[nodiscard]] double computePlanetEscapeVelocityMetersPerSecond(double surfaceGravityMetersPerSecondSquared,
+                                                                double planetRadiusMeters) noexcept {
+    return std::sqrt(std::max(1.0, 2.0 * surfaceGravityMetersPerSecondSquared * std::max(planetRadiusMeters, 1.0)));
+}
+
+[[nodiscard]] simulation::crustalImpacts::LocalImpactTargetProperties sampleSnapshotImpactTargetProperties(
+    const engine::planetRun::Snapshot& snapshot, double surfaceGravityMetersPerSecondSquared,
+    double escapeVelocityMetersPerSecond, const core::Vector3Double& directionUnit) noexcept {
+    simulation::crustalImpacts::LocalImpactTargetProperties properties{};
+    properties.planetRadiusMeters = std::max(snapshot.reference.meanSurfaceRadiusMeters, 1.0);
+    properties.surfaceGravityMetersPerSecondSquared = surfaceGravityMetersPerSecondSquared;
+    properties.escapeVelocityMetersPerSecond = escapeVelocityMetersPerSecond;
+    if (snapshot.sample && snapshot.sample->matter && snapshot.sample->matter->grid &&
+        snapshot.sample->matter->grid->totalCellCount > 0U) {
+        const std::uint32_t columnIndex =
+            world::voronoiSphere::locateVoronoiCell(*snapshot.sample->matter->grid, directionUnit);
+        const double skinKelvin = snapshot.surfaceSkinTemperatureKelvin(columnIndex);
+        if (std::isfinite(skinKelvin) && skinKelvin > 10.0) {
+            properties.surfaceSkinTemperatureKelvin = skinKelvin;
+        }
+    }
+    return properties;
+}
+
+} // namespace
+
+ExactBolideTimestamp PlanetControl::computeEffectiveBolideTimestamp(
+    const engine::planetRun::Snapshot& snapshot) const noexcept {
+    const double localOffsetSeconds =
+        (surface_.active && std::isfinite(surface_.localElapsedSeconds) && surface_.localElapsedSeconds > 0.0)
+            ? surface_.localElapsedSeconds
+            : 0.0;
+    return makeBolideTimestampFromExactSeconds(snapshot.sample->time.elapsedSeconds, localOffsetSeconds);
+}
+
+void PlanetControl::refreshUpcomingBolideForecast(const engine::planetRun::Snapshot& snapshot,
+                                                  std::uint64_t configurationSeed) {
+    if (!snapshot.sample || !snapshot.sample->matter || !snapshot.sample->matter->fields) {
+        cachedUpcomingBolide_.reset();
+        return;
+    }
+    const std::uint64_t matterRevision = snapshot.sample->matter->fields->revision;
+    const ExactBolideTimestamp currentTimestamp = computeEffectiveBolideTimestamp(snapshot);
+    if (cachedBolideForecastRunIdentity_ == snapshot.runIdentity &&
+        cachedBolideForecastMatterRevision_ == matterRevision && cachedUpcomingBolide_.has_value() &&
+        currentTimestamp >= cachedBolideForecastTimestamp_ &&
+        bolideTimestampDifferenceSeconds(cachedUpcomingBolide_->impactTimestamp, currentTimestamp) > 0.0) {
+        return;
+    }
+
+    const std::uint64_t planetSeed = snapshot.planetSeed != 0U ? snapshot.planetSeed : configurationSeed;
+    const double radiusMeters = std::max(snapshot.reference.meanSurfaceRadiusMeters, 1.0);
+    const double gravityMetersPerSecondSquared = resolvePlanetSurfaceGravityMetersPerSecondSquared(snapshot);
+    const double escapeVelocityMetersPerSecond =
+        computePlanetEscapeVelocityMetersPerSecond(gravityMetersPerSecondSquared, radiusMeters);
+
+    BolideForecastQuery query{};
+    query.planetSeed = planetSeed;
+    query.startTimestamp = currentTimestamp;
+    query.lookaheadDurationSeconds = localBolideDefaultForecastHorizonSeconds;
+    query.maximumForecastCount = 1U;
+    query.planetRadiusMeters = radiusMeters;
+    query.surfaceGravityMetersPerSecondSquared = gravityMetersPerSecondSquared;
+    query.escapeVelocityMetersPerSecond = escapeVelocityMetersPerSecond;
+    query.speciesCatalog = sharedBolideSpeciesCatalog();
+    query.sampleTargetAtDirection = [&](const core::Vector3Double& directionUnit) {
+        return sampleSnapshotImpactTargetProperties(snapshot, gravityMetersPerSecondSquared,
+                                                    escapeVelocityMetersPerSecond, directionUnit);
+    };
+
+    const auto forecasts = forecastUpcomingBolideImpacts(query);
+    cachedBolideForecastRunIdentity_ = snapshot.runIdentity;
+    cachedBolideForecastMatterRevision_ = matterRevision;
+    cachedBolideForecastTimestamp_ = currentTimestamp;
+    cachedUpcomingBolide_ = forecasts.empty() ? std::nullopt : std::optional<UpcomingBolideForecast>{forecasts.front()};
+}
+
+void PlanetControl::synchronizeLiveBolideState(const engine::planetRun::Snapshot& snapshot) {
+    if (!surface_.active || !snapshot.sample || !snapshot.sample->matter || !snapshot.sample->matter->fields) {
+        return;
+    }
+    if (!liveBolideSystem_) {
+        liveBolideSystem_ = std::make_unique<LiveSurfaceBolideSystem>();
+    }
+    const auto status = read();
+    const std::uint64_t planetSeed = snapshot.planetSeed != 0U ? snapshot.planetSeed : status.configuration.seed;
+    const std::uint64_t matterRevision = snapshot.sample->matter->fields->revision;
+    const double radiusMeters = std::max(snapshot.reference.meanSurfaceRadiusMeters, 1.0);
+    const double gravityMetersPerSecondSquared = resolvePlanetSurfaceGravityMetersPerSecondSquared(snapshot);
+    const double escapeVelocityMetersPerSecond =
+        computePlanetEscapeVelocityMetersPerSecond(gravityMetersPerSecondSquared, radiusMeters);
+    const ExactBolideTimestamp currentTimestamp = computeEffectiveBolideTimestamp(snapshot);
+
+    synchronizeLiveSurfaceBolideSystem(*liveBolideSystem_, snapshot.runIdentity, matterRevision, planetSeed,
+                                       radiusMeters, gravityMetersPerSecondSquared, escapeVelocityMetersPerSecond,
+                                       currentTimestamp);
+    if (surface_.relief && liveBolideSystem_->craterLedger) {
+        surface_.relief = attachLiveBolideCraterLedger(surface_.relief, liveBolideSystem_->craterLedger);
+    }
+    refreshSurfaceDynamicBolidePresentation(snapshot);
+}
+
+void PlanetControl::advanceLiveBolideStateForStep(const engine::planetRun::Snapshot& snapshot, double deltaSeconds,
+                                                  bool& craterExcavatedOut) {
+    craterExcavatedOut = false;
+    if (!surface_.active || !surface_.relief || !(deltaSeconds > 0.0)) {
+        return;
+    }
+    if (!liveBolideSystem_) {
+        synchronizeLiveBolideState(snapshot);
+    }
+    const ExactBolideTimestamp targetTimestamp = computeEffectiveBolideTimestamp(snapshot);
+    const double atmosphericPressureScale =
+        cachedSurfaceMap_ ? cachedSurfaceMap_->surfaceAtmosphericPressureScale : 0.0;
+    const auto outcome = advanceLiveSurfaceBolideSystem(*liveBolideSystem_, targetTimestamp, *surface_.relief,
+                                                        simulation::crustalImpacts::LocalImpactTargetProperties{},
+                                                        sharedBolideSpeciesCatalog(), atmosphericPressureScale);
+
+    if (outcome.craterLedgerChanged || outcome.thermalCoolingBucketChanged) {
+        const auto previousRelief = surface_.relief;
+        surface_.relief = attachLiveBolideCraterLedger(surface_.relief, liveBolideSystem_->craterLedger);
+        if (outcome.craterLedgerChanged) {
+            craterExcavatedOut = true;
+            if (!surface_.explorer.flying && previousRelief && surface_.relief) {
+                reconcileSurfaceSupport(surface_.explorer, snapshot.reference.meanSurfaceRadiusMeters, *previousRelief,
+                                        *surface_.relief);
+            }
+            if (surfaceFlowStore_) {
+                if (auto* activePatch = engine::surfaceFlowPatch::activePersistentSurfaceFlowTile(*surfaceFlowStore_);
+                    activePatch != nullptr && activePatch->hasActiveMobileFlow) {
+                    bool heatedAnyCell = false;
+                    for (const auto& newCrater : outcome.newlyImpactedCraters) {
+                        heatedAnyCell |= engine::surfaceFlowPatch::injectBolideImpactHeatIntoSurfaceFlowPatch(
+                            *activePatch, newCrater);
+                    }
+                    if (heatedAnyCell) {
+                        activePatch->snapshot = engine::surfaceFlowPatch::publishLocalSurfaceFlowSnapshot(*activePatch);
+                        surface_.relief = attachLocalSurfaceFlowSnapshot(surface_.relief, activePatch->snapshot);
+                    }
+                }
+            }
+        }
+    }
+    refreshSurfaceDynamicBolidePresentation(snapshot);
+}
+
+void PlanetControl::refreshSurfaceDynamicBolidePresentation(const engine::planetRun::Snapshot& snapshot) {
+    if (!surface_.active || !liveBolideSystem_) {
+        surface_.dynamicVoxels.reset();
+        surface_.activeInboundBolide.reset();
+        return;
+    }
+    const double radiusMeters = snapshot.reference.meanSurfaceRadiusMeters;
+    const auto surfaceView = readSurfaceExplorerView(surface_.explorer, radiusMeters, surface_.relief.get());
+    const glm::dvec3 observerWorld =
+        surfaceDirectionToWorld(surface_.explorer, surfaceView.eyeMeters + glm::dvec3{0.0, radiusMeters, 0.0});
+    auto instances = std::make_shared<std::vector<DynamicSurfaceVoxelInstance>>();
+    collectDynamicSurfaceVoxelInstances(*liveBolideSystem_, observerWorld, *instances);
+    surface_.dynamicVoxels = instances->empty() ? nullptr : std::move(instances);
+
+    const glm::dvec3 observerDirectionUnit = surfaceGroundDirection(surface_.explorer, radiusMeters);
+    surface_.activeInboundBolide = findNearbyInboundBolideWarning(*liveBolideSystem_, observerDirectionUnit);
+}
+
+PlanetControl::Result PlanetControl::watchUpcomingBolideImpact(const UpcomingBolideForecast& forecast) {
+    auto status = read();
+    if (!status.snapshot || !status.snapshot->sample || !status.snapshot->sample->matter) {
+        return std::unexpected("No planet available.");
+    }
+
+    const auto waitUntilIdle = [&](std::chrono::milliseconds timeout) -> engine::planetRun::Status {
+        const auto deadline = std::chrono::steady_clock::now() + timeout;
+        auto current = read();
+        while (current.phase == engine::planetRun::Phase::running && std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            current = read();
+        }
+        return current;
+    };
+
+    if (status.phase == engine::planetRun::Phase::running) {
+        static_cast<void>(pause());
+        status = waitUntilIdle(std::chrono::milliseconds(3000));
+        if (status.phase == engine::planetRun::Phase::running) {
+            return std::unexpected("Could not pause planet calculation before watching impact.");
+        }
+    }
+
+    if (status.snapshot->sample->time.mode != simulation::time::TimeMode::DayTime) {
+        if (auto entered = enterDayTime(); !entered) {
+            return entered;
+        }
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(3000);
+        do {
+            status = read();
+            if (status.snapshot && status.snapshot->sample->time.mode == simulation::time::TimeMode::DayTime &&
+                status.phase != engine::planetRun::Phase::running) {
+                break;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        } while (std::chrono::steady_clock::now() < deadline);
+        if (!status.snapshot || status.snapshot->sample->time.mode != simulation::time::TimeMode::DayTime) {
+            return std::unexpected("Timed out entering Day Time for bolide watch.");
+        }
+    }
+
+    const ExactBolideTimestamp snapshotTimestamp =
+        makeBolideTimestampFromExactSeconds(status.snapshot->sample->time.elapsedSeconds);
+    const ExactBolideTimestamp currentEffectiveTimestamp =
+        surface_.active ? advanceBolideTimestamp(snapshotTimestamp, surface_.localElapsedSeconds) : snapshotTimestamp;
+    const double leadTimeSeconds =
+        bolideTimestampDifferenceSeconds(forecast.impactTimestamp, currentEffectiveTimestamp);
+    if (leadTimeSeconds <= 0.25) {
+        cachedUpcomingBolide_.reset();
+        return std::unexpected("This bolide has already impacted.");
+    }
+
+    double targetSubSecondRemainder = surface_.active ? surface_.localElapsedSeconds : 0.0;
+    if (leadTimeSeconds > 25.0) {
+        const ExactBolideTimestamp targetTimestamp = advanceBolideTimestamp(forecast.impactTimestamp, -25.0);
+        const double jumpFromSnapshotSeconds = bolideTimestampDifferenceSeconds(targetTimestamp, snapshotTimestamp);
+        const auto wholeJumpSeconds = static_cast<std::int64_t>(std::floor(jumpFromSnapshotSeconds));
+        targetSubSecondRemainder =
+            std::clamp(jumpFromSnapshotSeconds - static_cast<double>(wholeJumpSeconds), 0.0, 0.999999);
+        if (wholeJumpSeconds >= 1) {
+            const std::uint64_t previousRevision = status.snapshot->sample->matter->fields->revision;
+            if (auto jumped = advanceDayTime(simulation::time::ExactSeconds{wholeJumpSeconds}); !jumped) {
+                return jumped;
+            }
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(12000);
+            do {
+                status = read();
+                if (status.phase == engine::planetRun::Phase::failed) {
+                    return std::unexpected(status.error.empty() ? "Failed advancing Day Time to bolide approach."
+                                                                : status.error);
+                }
+                if (status.phase != engine::planetRun::Phase::running && status.snapshot &&
+                    status.snapshot->sample->matter->fields->revision != previousRevision) {
+                    break;
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            } while (std::chrono::steady_clock::now() < deadline);
+            if (!status.snapshot || status.phase == engine::planetRun::Phase::running) {
+                return std::unexpected("Timed out advancing Day Time to T-25s.");
+            }
+        }
+    }
+
+    Result landingResult{};
+    if (!surface_.active) {
+        if (surfaceFlowStore_) {
+            surfaceFlowStore_->sessionElapsedSeconds = targetSubSecondRemainder;
+        }
+        landingResult =
+            enterLocalSurface(forecast.safeLookoutDirectionUnit, false, 0.0, forecast.recommendedLookoutYawRadians,
+                              forecast.recommendedLookoutPitchRadians);
+    } else {
+        landingResult = teleportSurface(forecast.safeLookoutDirectionUnit);
+        if (landingResult) {
+            landingResult = setSurfaceFlying(false);
+        }
+        if (landingResult) {
+            landingResult =
+                setSurfaceOrientation(forecast.recommendedLookoutYawRadians, forecast.recommendedLookoutPitchRadians);
+        }
+    }
+    if (!landingResult) {
+        return landingResult;
+    }
+
+    surface_.liveTimePlaying = true;
+    surface_.localElapsedSeconds = targetSubSecondRemainder;
+    if (surfaceFlowStore_) {
+        surfaceFlowStore_->sessionElapsedSeconds = targetSubSecondRemainder;
+    }
+
+    status = read();
+    if (status.snapshot && surface_.relief) {
+        synchronizeLiveBolideState(*status.snapshot);
+        if (liveBolideSystem_) {
+            const double atmosphericPressureScale =
+                cachedSurfaceMap_ ? cachedSurfaceMap_->surfaceAtmosphericPressureScale : 0.0;
+            activateIncomingBolideForForecast(*liveBolideSystem_, forecast, *surface_.relief, atmosphericPressureScale);
+        }
+        refreshUpcomingBolideForecast(*status.snapshot, status.configuration.seed);
+        refreshSurfaceDynamicBolidePresentation(*status.snapshot);
+        refreshSurfaceGroundReadings(surface_, status.snapshot->reference.meanSurfaceRadiusMeters);
+    }
+    surface_.surfaceRevision = ++surfaceRevision_;
+    prepared_.reset();
+    return {};
+}
+
+} // namespace derivean::application
