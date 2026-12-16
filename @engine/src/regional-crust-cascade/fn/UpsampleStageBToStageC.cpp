@@ -152,6 +152,7 @@ StageCUpsampleOutputs upsampleStageBToStageC(const RegionalCrustSourceView& sour
             corners[cornerIndex].impactFluencePerSquareKilometer;
         tileOut.cornerThermalContractionRatio[cornerIndex] = corners[cornerIndex].thermalContractionRatio;
         tileOut.cornerSurfaceGenerationId[cornerIndex] = corners[cornerIndex].surfaceGenerationId;
+        tileOut.cornerRockCohesionPascals[cornerIndex] = corners[cornerIndex].rockCohesionPascals;
     }
     std::sort(outputs.touchedVoronoiCells.begin(), outputs.touchedVoronoiCells.end());
     outputs.touchedVoronoiCells.erase(

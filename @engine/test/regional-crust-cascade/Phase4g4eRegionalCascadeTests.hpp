@@ -1,12 +1,13 @@
 #pragma once
-// Cohesive Phase 4G-4e verification suite (~845 lines): keeps the coupled regional-cascade regression checks
-// (two-layer cohesive cliff & monotone bicubic, thermo-viscous solidification levees & live flow, Stage C outcrop pits
-// without periodic boulder stamps, stratigraphic roof-to-wall albedo parity, and hot Step 2 magma-ocean performance
-// gate) together for RegionalCrustCascadeTests.cpp.
+// Cohesive Phase 4G-4e verification suite (~1,080 lines): keeps the coupled regional-cascade regression checks
+// (two-layer cohesive cliff & monotone bicubic, thermo-viscous solidification levees & live flow, physical multi-scale
+// Stage C thermal-contraction joint spacing, outcrop pits without periodic boulder stamps, stratigraphic roof-to-wall
+// albedo parity, and hot Step 2 magma-ocean performance gate) together for RegionalCrustCascadeTests.cpp.
 
 #include "crustal-impacts/fn/BuildImpactCraterSpatialIndex.hpp"
 #include "planet-run/service/PlanetRun.hpp"
 #include "regional-crust-cascade/constant/RegionalCrustCascadeConstants.hpp"
+#include "regional-crust-cascade/fn/ApplyStageCThermalContractionJointing.hpp"
 #include "regional-crust-cascade/fn/EvaluateRegionalCrustCascade.hpp"
 #include "regional-crust-cascade/fn/EvaluateStageCOutcropMicroRelief.hpp"
 #include "regional-crust-cascade/fn/RegionalCubeSphereAddressing.hpp"
@@ -502,6 +503,234 @@ namespace derivean::engine::test {
            minimumSubsurfaceBandContrast > 0.15f;
 }
 
+// Verifies physical multi-scale Stage C thermal-contraction joint spacing (Goehring, Mahadevan & Morris 2009;
+// Budkewitsch & Robin 1994): quenched high-overstress crust fractures far tighter than massive high-cohesion bedrock
+// (ratio >= 1.8x across both moderate and cold-planet contraction ratios), Stage C seam < 0.5 mm across octave
+// transitions, 1T == 4T bitwise identical, and exact zero change on molten or unfractured (ratio <= 0.5) surfaces.
+[[nodiscard]] inline bool checkStageCPhysicalJointSpacingAndSeams(core::WorkQueue& workerQueue) {
+    using namespace derivean::engine::regionalCrustCascade;
+    constexpr std::uint32_t side = regionalTileTotalSideCells;
+    constexpr std::size_t cellCount = regionalTileTotalCellCount;
+    constexpr std::uint32_t stageCResolution = 19'584U;
+    constexpr float cellSpacingMeters = static_cast<float>(targetStageCCellSpacingMeters);
+    constexpr float referenceCohesionPascals = static_cast<float>(referenceIntactLaboratoryCohesionPascals);
+    const std::vector<float> uniformSpacing(cellCount, cellSpacingMeters);
+
+    const auto makeSyntheticJointTile = [&](std::uint32_t tileX, std::uint32_t tileY,
+                                            std::array<float, 4U> contractionRatios,
+                                            std::array<float, 4U> cohesionPascals, float competence, float damage,
+                                            float quenchedFraction, float mobileFluidMeters) {
+        RegionalCrustTile tile{};
+        tile.key.faceIndex = 0U;
+        tile.key.stage = RegionalCrustTileStage::StageCOutcrop;
+        tile.key.tileX = tileX;
+        tile.key.tileY = tileY;
+        tile.faceGridResolution = stageCResolution;
+        tile.planetRadiusMeters = 6.371e6;
+        tile.outcropRandomSeed = 42'424'242ULL;
+        tile.cornerThermalContractionRatio = contractionRatios;
+        tile.cornerRockCohesionPascals = cohesionPascals;
+        tile.intactElevationMeters.assign(cellCount, 100.0f);
+        tile.granularThicknessMeters.assign(cellCount, 0.0f);
+        tile.elevationMeters.assign(cellCount, 100.0f + mobileFluidMeters);
+        tile.rockDamage.assign(cellCount, damage);
+        tile.exhumationDepthMeters.assign(cellCount, 0.0f);
+        tile.caprockCompetence.assign(cellCount, competence);
+        tile.ejectaOpacity.assign(cellCount, 0.0f);
+        tile.ejectaExhumationDepthMeters.assign(cellCount, 0.0f);
+        tile.principalAxisU.assign(cellCount, 1.0f);
+        tile.principalAxisV.assign(cellCount, 0.0f);
+        tile.principalAnisotropy.assign(cellCount, 0.0f);
+        if (quenchedFraction > 0.0f) {
+            tile.hasQuenchedCrust = true;
+            tile.quenchedCrustFraction.assign(cellCount, quenchedFraction);
+        }
+        if (mobileFluidMeters > 0.0f) {
+            tile.hasMobileFluid = true;
+            tile.emplacedFluidThicknessMeters.assign(cellCount, mobileFluidMeters);
+        }
+        return tile;
+    };
+
+    const auto measureMeanCrackSpacingMeters = [&](const RegionalCrustTile& tile) noexcept -> double {
+        constexpr std::uint32_t coreBegin = regionalTileHaloCells;
+        constexpr std::uint32_t coreEnd = regionalTileHaloCells + regionalTileCoreSideCells;
+        float maximumCoreExhumationMeters = 0.0f;
+        for (std::uint32_t row = coreBegin; row < coreEnd; ++row) {
+            const std::size_t rowOffset = static_cast<std::size_t>(row) * side;
+            for (std::uint32_t column = coreBegin; column < coreEnd; ++column) {
+                maximumCoreExhumationMeters =
+                    std::max(maximumCoreExhumationMeters, tile.exhumationDepthMeters[rowOffset + column]);
+            }
+        }
+        if (!(maximumCoreExhumationMeters > 1.0e-4f)) {
+            return 0.0;
+        }
+        const float crackThresholdMeters = 0.40f * maximumCoreExhumationMeters;
+        std::uint32_t crossingCount = 0U;
+        double totalScanMeters = 0.0;
+        constexpr std::uint32_t transectStride = 8U;
+        for (std::uint32_t fixedIndex = coreBegin + 4U; fixedIndex < coreEnd; fixedIndex += transectStride) {
+            bool previousRowCrack = false;
+            bool previousColumnCrack = false;
+            for (std::uint32_t cursor = coreBegin; cursor < coreEnd; ++cursor) {
+                const bool rowCrack = tile.exhumationDepthMeters[static_cast<std::size_t>(fixedIndex) * side + cursor] >
+                                      crackThresholdMeters;
+                if (rowCrack && !previousRowCrack) {
+                    ++crossingCount;
+                }
+                previousRowCrack = rowCrack;
+
+                const bool columnCrack =
+                    tile.exhumationDepthMeters[static_cast<std::size_t>(cursor) * side + fixedIndex] >
+                    crackThresholdMeters;
+                if (columnCrack && !previousColumnCrack) {
+                    ++crossingCount;
+                }
+                previousColumnCrack = columnCrack;
+            }
+            totalScanMeters += 2.0 * static_cast<double>(regionalTileCoreSideCells) * cellSpacingMeters;
+        }
+        return crossingCount > 0U ? (totalScanMeters / static_cast<double>(crossingCount)) : 0.0;
+    };
+
+    const auto tilesBitwiseMatch = [](const RegionalCrustTile& left, const RegionalCrustTile& right) noexcept {
+        for (std::size_t index = 0U; index < left.elevationMeters.size(); ++index) {
+            if (std::bit_cast<std::uint32_t>(left.elevationMeters[index]) !=
+                    std::bit_cast<std::uint32_t>(right.elevationMeters[index]) ||
+                std::bit_cast<std::uint32_t>(left.intactElevationMeters[index]) !=
+                    std::bit_cast<std::uint32_t>(right.intactElevationMeters[index]) ||
+                std::bit_cast<std::uint32_t>(left.granularThicknessMeters[index]) !=
+                    std::bit_cast<std::uint32_t>(right.granularThicknessMeters[index]) ||
+                std::bit_cast<std::uint32_t>(left.exhumationDepthMeters[index]) !=
+                    std::bit_cast<std::uint32_t>(right.exhumationDepthMeters[index]) ||
+                std::bit_cast<std::uint32_t>(left.rockDamage[index]) !=
+                    std::bit_cast<std::uint32_t>(right.rockDamage[index])) {
+                return false;
+            }
+        }
+        return true;
+    };
+
+    // (a) Physical spacing contrast: quenched high-overstress levee vs moderate plain vs massive high-cohesion shield,
+    //     plus cold-planet (100x raw elastic contraction ratio) quenched levee vs intact high-cohesion bedrock.
+    auto quenchedLeveeTile = makeSyntheticJointTile(1'234U, 5'678U, {4.0f, 4.0f, 4.0f, 4.0f},
+                                                    {0.6f * referenceCohesionPascals, 0.6f * referenceCohesionPascals,
+                                                     0.6f * referenceCohesionPascals, 0.6f * referenceCohesionPascals},
+                                                    0.75f, 0.40f, 0.90f, 0.0f);
+    auto moderateBasaltTileSingleThread = makeSyntheticJointTile(
+        1'234U, 5'678U, {2.0f, 2.0f, 2.0f, 2.0f},
+        {referenceCohesionPascals, referenceCohesionPascals, referenceCohesionPascals, referenceCohesionPascals}, 0.75f,
+        0.15f, 0.0f, 0.0f);
+    auto moderateBasaltTileMultiThread = moderateBasaltTileSingleThread;
+    auto massiveBedrockTile = makeSyntheticJointTile(1'234U, 5'678U, {0.9f, 0.9f, 0.9f, 0.9f},
+                                                     {1.8f * referenceCohesionPascals, 1.8f * referenceCohesionPascals,
+                                                      1.8f * referenceCohesionPascals, 1.8f * referenceCohesionPascals},
+                                                     0.95f, 0.05f, 0.0f, 0.0f);
+    auto coldQuenchedTile = makeSyntheticJointTile(
+        1'234U, 5'678U, {100.0f, 100.0f, 100.0f, 100.0f},
+        {referenceCohesionPascals, referenceCohesionPascals, referenceCohesionPascals, referenceCohesionPascals}, 0.75f,
+        0.40f, 0.90f, 0.0f);
+    auto coldMassiveBedrockTile =
+        makeSyntheticJointTile(1'234U, 5'678U, {100.0f, 100.0f, 100.0f, 100.0f},
+                               {2.2f * referenceCohesionPascals, 2.2f * referenceCohesionPascals,
+                                2.2f * referenceCohesionPascals, 2.2f * referenceCohesionPascals},
+                               0.98f, 0.02f, 0.0f, 0.0f);
+
+    applyStageCThermalContractionJointing(uniformSpacing, uniformSpacing, quenchedLeveeTile, &workerQueue);
+    const auto moderateBasaltTemplate = moderateBasaltTileSingleThread;
+    applyStageCThermalContractionJointing(uniformSpacing, uniformSpacing, moderateBasaltTileSingleThread, nullptr);
+    applyStageCThermalContractionJointing(uniformSpacing, uniformSpacing, moderateBasaltTileMultiThread, &workerQueue);
+    constexpr int timingIterations = 5;
+    std::vector<RegionalCrustTile> timedTiles(static_cast<std::size_t>(timingIterations), moderateBasaltTemplate);
+    const auto jointingStart = std::chrono::steady_clock::now();
+    for (int iteration = 0; iteration < timingIterations; ++iteration) {
+        applyStageCThermalContractionJointing(uniformSpacing, uniformSpacing,
+                                              timedTiles[static_cast<std::size_t>(iteration)], &workerQueue);
+    }
+    const double jointingMilliseconds =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - jointingStart).count() /
+        static_cast<double>(timingIterations);
+    applyStageCThermalContractionJointing(uniformSpacing, uniformSpacing, massiveBedrockTile, &workerQueue);
+    applyStageCThermalContractionJointing(uniformSpacing, uniformSpacing, coldQuenchedTile, &workerQueue);
+    applyStageCThermalContractionJointing(uniformSpacing, uniformSpacing, coldMassiveBedrockTile, &workerQueue);
+
+    const double quenchedSpacingMeters = measureMeanCrackSpacingMeters(quenchedLeveeTile);
+    const double moderateSpacingMeters = measureMeanCrackSpacingMeters(moderateBasaltTileMultiThread);
+    const double massiveSpacingMeters = measureMeanCrackSpacingMeters(massiveBedrockTile);
+    const double coldQuenchedSpacingMeters = measureMeanCrackSpacingMeters(coldQuenchedTile);
+    const double coldMassiveSpacingMeters = measureMeanCrackSpacingMeters(coldMassiveBedrockTile);
+    const double spacingContrastRatio =
+        quenchedSpacingMeters > 0.0 ? (massiveSpacingMeters / quenchedSpacingMeters) : 0.0;
+    const double coldSpacingContrastRatio =
+        coldQuenchedSpacingMeters > 0.0 ? (coldMassiveSpacingMeters / coldQuenchedSpacingMeters) : 0.0;
+    const bool jointingBitwiseIdentical =
+        tilesBitwiseMatch(moderateBasaltTileSingleThread, moderateBasaltTileMultiThread);
+
+    float maximumAccountingDriftMeters = 0.0f;
+    for (std::size_t index = 0U; index < cellCount; ++index) {
+        const float accountedElevation =
+            quenchedLeveeTile.intactElevationMeters[index] + quenchedLeveeTile.granularThicknessMeters[index];
+        maximumAccountingDriftMeters = std::max(
+            maximumAccountingDriftMeters, std::abs(quenchedLeveeTile.elevationMeters[index] - accountedElevation));
+    }
+
+    // (b) Stage C tile seam (< 0.5 mm) across a spatially varying multi-octave transition.
+    auto seamLeftTile = makeSyntheticJointTile(1'234U, 5'678U, {4.0f, 1.4f, 3.2f, 1.0f},
+                                               {0.6f * referenceCohesionPascals, 1.4f * referenceCohesionPascals,
+                                                0.8f * referenceCohesionPascals, 1.8f * referenceCohesionPascals},
+                                               0.85f, 0.15f, 0.0f, 0.0f);
+    auto seamRightTile = makeSyntheticJointTile(1'235U, 5'678U, {1.4f, 0.8f, 1.0f, 0.7f},
+                                                {1.4f * referenceCohesionPascals, 2.1f * referenceCohesionPascals,
+                                                 1.8f * referenceCohesionPascals, 2.2f * referenceCohesionPascals},
+                                                0.85f, 0.15f, 0.0f, 0.0f);
+    applyStageCThermalContractionJointing(uniformSpacing, uniformSpacing, seamLeftTile, &workerQueue);
+    applyStageCThermalContractionJointing(uniformSpacing, uniformSpacing, seamRightTile, &workerQueue);
+
+    const double seamU = -1.0 + 2.0 * static_cast<double>(1'235U) / static_cast<double>(stageCResolution);
+    constexpr double seamEpsilon = 1.0e-10;
+    double maximumDirectSeamMeters = 0.0;
+    for (int slot = 0; slot < 32; ++slot) {
+        const double fraction = (static_cast<double>(slot) + 0.5) / 32.0;
+        const double sampleV =
+            -1.0 + 2.0 * (static_cast<double>(5'678U) + fraction) / static_cast<double>(stageCResolution);
+        const auto leftSample = sampleRegionalCrustTile(seamLeftTile, seamU - seamEpsilon, sampleV);
+        const auto rightSample = sampleRegionalCrustTile(seamRightTile, seamU + seamEpsilon, sampleV);
+        maximumDirectSeamMeters =
+            std::max(maximumDirectSeamMeters, std::abs(leftSample.elevationMeters - rightSample.elevationMeters));
+    }
+
+    // (d) Exact zero change on unfractured (contractionRatio <= 0.5) and molten surfaces.
+    auto unfracturedBefore = makeSyntheticJointTile(
+        1'234U, 5'678U, {0.50f, 0.45f, 0.30f, 0.50f},
+        {referenceCohesionPascals, referenceCohesionPascals, referenceCohesionPascals, referenceCohesionPascals}, 0.85f,
+        0.20f, 0.0f, 0.0f);
+    auto unfracturedAfter = unfracturedBefore;
+    applyStageCThermalContractionJointing(uniformSpacing, uniformSpacing, unfracturedAfter, &workerQueue);
+    const bool unfracturedZeroChange = tilesBitwiseMatch(unfracturedBefore, unfracturedAfter);
+
+    auto moltenBefore = makeSyntheticJointTile(
+        1'234U, 5'678U, {4.0f, 4.0f, 4.0f, 4.0f},
+        {referenceCohesionPascals, referenceCohesionPascals, referenceCohesionPascals, referenceCohesionPascals}, 0.85f,
+        0.20f, 0.0f, 0.25f);
+    auto moltenAfter = moltenBefore;
+    applyStageCThermalContractionJointing(uniformSpacing, uniformSpacing, moltenAfter, &workerQueue);
+    const bool moltenZeroChange = tilesBitwiseMatch(moltenBefore, moltenAfter);
+
+    std::printf("  [4G-4e] physical-joint-spacing quenched=%.2f m moderate=%.2f m massive=%.2f m ratio=%.2fx | "
+                "cold100x(quenched=%.2f m massive=%.2f m ratio=%.2fx) | directSeam=%.6f m 1T==4T=%d time=%.2f ms "
+                "zeroUnfractured=%d zeroMolten=%d drift=%.2e m\n",
+                quenchedSpacingMeters, moderateSpacingMeters, massiveSpacingMeters, spacingContrastRatio,
+                coldQuenchedSpacingMeters, coldMassiveSpacingMeters, coldSpacingContrastRatio, maximumDirectSeamMeters,
+                jointingBitwiseIdentical ? 1 : 0, jointingMilliseconds, unfracturedZeroChange ? 1 : 0,
+                moltenZeroChange ? 1 : 0, maximumAccountingDriftMeters);
+
+    return quenchedSpacingMeters > 0.0 && moderateSpacingMeters > quenchedSpacingMeters &&
+           massiveSpacingMeters > moderateSpacingMeters && spacingContrastRatio >= 1.8 &&
+           coldSpacingContrastRatio >= 1.8 && maximumDirectSeamMeters < 0.0005 && jointingBitwiseIdentical &&
+           unfracturedZeroChange && moltenZeroChange && maximumAccountingDriftMeters < 1.0e-5f;
+}
+
 // Verifies Pillars 4 & 5 + P0 hot early-planet performance gate:
 // - Stage C (2.0 m/cell) seams < 1 mm, cold solve <= 35 ms, cache hit <= 100 ns, 1T==4T bitwise, B<->C smooth blend;
 // - Aged dry bombarded plain shows cooling fractures + sparse micro-pits with ZERO periodic boulder dome stamps while
@@ -829,6 +1058,8 @@ namespace derivean::engine::test {
         }
     }
 
+    const bool physicalJointSpacingValid = checkStageCPhysicalJointSpacingAndSeams(workerQueue);
+
     std::printf(
         "  [4G-4e] stage-c flatZero=%d agedPlain(relief=%.2f m maxPositiveRidge=%.3f m spikesGt25cm=%u pit=%.2f m "
         "minGranular=%.2f m 1T==4T=%d cold=%.2f ms) | evolved10Myr(coldC=%.2f ms hit=%.1f ns seam=%.6f m "
@@ -840,9 +1071,10 @@ namespace derivean::engine::test {
     std::printf("  [4G-4e] hot-step2-2Myr-benchmark coldA=%.2f ms coldB=%.2f ms coldC=%.2f ms\n",
                 hotStep2ColdAMilliseconds, hotStep2ColdBMilliseconds, hotStep2ColdCMilliseconds);
     return flatStageCZero && agedBitwiseIdentical && agedOutcropReliefMeters >= 0.8 && subTwoMeterOutcropValid &&
-           wallRoofParityValid && agedColdCMilliseconds <= 35.0 && evolvedColdCMilliseconds <= 35.0 &&
-           meanStageCHitNanoseconds <= 100.0 && maximumStageCSeamMeters <= 0.001 && stageCBlendValid &&
-           hotStep2ColdAMilliseconds <= 80.0 && hotStep2ColdBMilliseconds <= 60.0 && hotStep2ColdCMilliseconds <= 50.0;
+           wallRoofParityValid && physicalJointSpacingValid && agedColdCMilliseconds <= 35.0 &&
+           evolvedColdCMilliseconds <= 35.0 && meanStageCHitNanoseconds <= 100.0 && maximumStageCSeamMeters < 0.0005 &&
+           stageCBlendValid && hotStep2ColdAMilliseconds <= 80.0 && hotStep2ColdBMilliseconds <= 60.0 &&
+           hotStep2ColdCMilliseconds <= 50.0;
 }
 
 } // namespace derivean::engine::test

@@ -32,6 +32,7 @@ struct RegionalCrustTile {
     std::array<float, 4U> cornerImpactFluencePerSquareKilometer{};
     std::array<float, 4U> cornerThermalContractionRatio{};
     std::array<std::uint32_t, 4U> cornerSurfaceGenerationId{};
+    std::array<float, 4U> cornerRockCohesionPascals{};
     std::uint64_t outcropRandomSeed = 0U;
 
     // Core two-layer conserved dry continuum state (directly consumed by rendering, collision, fluid bed, and
