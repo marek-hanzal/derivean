@@ -1,4 +1,4 @@
-// Cohesive planet-view camera & Voronoi inspection module (~302 lines): owns free 360-degree trackball orbital
+// Cohesive planet-view camera & Voronoi inspection module (311 lines): owns free 360-degree trackball orbital
 // framing, 2:1 flat-map clamping and 1:1 pan/zoom, screen raycasting, and radial column inspection.
 #include "planet-view/fn/PlanetView.hpp"
 
@@ -8,6 +8,7 @@
 #include "gravity/fn/Gravity.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
+#include "thermodynamics/fn/ComponentLaws.hpp"
 #include "vector/fn/SphericalGeometry.hpp"
 
 #include <algorithm>
@@ -162,8 +163,13 @@ Reading inspectPosition(const planetRun::Snapshot& snapshot, const core::Vector3
 
     if (query.occupied && query.cellIndex < snapshot.material.size()) {
         const auto& state = snapshot.material.at(query.cellIndex);
+        const auto componentLaws = simulation::thermodynamics::defaultComponentLaws();
         const double cellMass = world::cellMassKilograms(fields, query.cellIndex);
-        reading.temperatureKelvin = state.temperatureKelvin;
+        // Surface queries (depth ~ 0) report the authoritative outer radiating skin temperature (Stefan conductive
+        // lid + active lava), while subsurface/core queries report the interior cell bulk temperature.
+        const bool isOuterSurfaceQuery = !reading.isCentralCore && query.depthBelowSurfaceMeters <= 1.0e-3;
+        reading.temperatureKelvin =
+            isOuterSurfaceQuery ? snapshot.surfaceSkinTemperatureKelvin(query.columnIndex) : state.temperatureKelvin;
         reading.pressurePascals = state.pressurePascals;
         reading.densityKilogramsPerCubicMeter = state.densityKilogramsPerCubicMeter;
         reading.massKilograms = cellMass;
@@ -177,7 +183,10 @@ Reading inspectPosition(const planetRun::Snapshot& snapshot, const core::Vector3
             const double speciesMass = phase.solidMassKilograms + phase.liquidMassKilograms;
             if (phase.component == simulation::thermodynamics::ironComponent) {
                 ironMass += speciesMass;
-            } else if (phase.component == simulation::thermodynamics::forsteriteComponent) {
+            } else if (const auto* equation =
+                           simulation::thermodynamics::findMaterialEquationOfState(componentLaws, phase.component);
+                       equation != nullptr &&
+                       equation->conservedChemicalFamily == simulation::thermodynamics::silicateChemicalFamily) {
                 silicateMass += speciesMass;
             }
             liquidMass += phase.liquidMassKilograms;

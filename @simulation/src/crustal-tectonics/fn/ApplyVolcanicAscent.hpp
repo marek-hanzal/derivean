@@ -1,5 +1,6 @@
 #pragma once
 
+#include "crustal-tectonics/fn/AdvanceVolcanicColumn.hpp"
 #include "crustal-tectonics/fn/EvaluateLithosphericStress.hpp"
 #include "crustal-tectonics/schema/CrustalTectonicsConfiguration.hpp"
 #include "crustal-tectonics/schema/PlanetaryMorphologyMemory.hpp"
@@ -12,6 +13,7 @@
 #include <span>
 #include <stop_token>
 #include <string>
+#include <vector>
 
 namespace derivean::simulation::crustalTectonics {
 
@@ -20,6 +22,7 @@ struct VolcanicAscentSummary {
     double advectionEnergyResidualJoules = 0.0;
     double clippedVolcanicVolumeCubicMeters = 0.0;
     std::uint32_t activeVolcanicColumnCount = 0U;
+    std::vector<VolcanicColumnEruptionRecord> eruptions;
     bool massTransferred = false;
 };
 

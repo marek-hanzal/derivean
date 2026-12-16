@@ -26,7 +26,14 @@ template <const MaterialEquationOfState& equation> [[nodiscard]] constexpr Compo
 
 [[nodiscard]] ComponentLaw ironLaw();
 [[nodiscard]] ComponentLaw forsteriteLaw();
+[[nodiscard]] ComponentLaw basaltLaw();
+[[nodiscard]] ComponentLaw felsicLaw();
+[[nodiscard]] ComponentLaw eclogiteLaw();
+[[nodiscard]] ComponentLaw sulfurLaw();
 [[nodiscard]] std::span<const ComponentLaw> defaultComponentLaws() noexcept;
 [[nodiscard]] const MaterialEquationOfState* findMaterialEquationOfState(std::span<const ComponentLaw> laws,
                                                                          std::uint32_t component) noexcept;
+// Maps a component key to its conserved chemical family bucket (or a unique per-component bucket when family == 0).
+[[nodiscard]] std::uint64_t conservedChemicalFamilyBucket(std::span<const ComponentLaw> laws,
+                                                          std::uint32_t component) noexcept;
 } // namespace derivean::simulation::thermodynamics

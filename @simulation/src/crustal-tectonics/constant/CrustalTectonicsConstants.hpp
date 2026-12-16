@@ -23,7 +23,7 @@ inline constexpr std::uint32_t defaultMaximumCrustalSubsteps = 512U;
 // accounting for 1-3 mm mantle olivine grain scale vs. magma-ocean droplet diameter and localized conduit area.
 // See docs/credits.md#mantle-convection-and-crustal-tectonics-v6.
 inline constexpr double defaultKozenyCarmanPermeabilityDenominator = 1000.0;
-inline constexpr double defaultLithosphericDikeResistanceFactor = 1.0e5;
+inline constexpr double defaultLithosphericDikeResistanceFactor = 8.0e5;
 
 // Per-substep stability bounds on conservative volcanic melt ascent; basal return derives from local Airy isostasy.
 inline constexpr double defaultMaximumVolcanicSurfaceExchangeFraction = 0.45;

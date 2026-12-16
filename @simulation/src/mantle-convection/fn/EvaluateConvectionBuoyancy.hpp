@@ -12,6 +12,10 @@
 
 #include <vector>
 
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
+
 namespace derivean::simulation::mantleConvection {
 
 struct CellThermalTransportProfiles {
@@ -19,13 +23,17 @@ struct CellThermalTransportProfiles {
     std::vector<double> thermalDiffusivitiesSquareMetersPerSecond;
 };
 
+// Computes radial shell masses and enclosed cumulative masses below each shell.
+void computeEnclosedRadialShellMasses(const world::MaterialFields& fields, std::vector<double>& shellMassesOut,
+                                      std::vector<double>& enclosedMassBelowLayerOut);
+
 // Populates enclosed-mass gravity, volume-weighted shell-mean density and temperature,
 // thermal-compositional radial buoyancy forces (Anelastic Liquid Approximation), and
 // data-driven creeping shear viscosities from MaterialEquationOfState and @simulation/src/rheology/.
 [[nodiscard]] std::expected<void, std::string> populateCellBuoyancyAndRheology(
     const world::MaterialFields& fields, std::span<const thermodynamics::ThermodynamicState> states,
     std::span<const thermodynamics::ComponentLaw> laws, const MantleConvectionConfiguration& configuration,
-    ConvectionNetwork& network);
+    ConvectionNetwork& network, core::WorkQueue* workQueue = nullptr);
 
 // Computes per-cell volume-weighted thermal expansion and diffusivity from data-driven equations of state.
 [[nodiscard]] CellThermalTransportProfiles computeCellThermalTransportProfiles(

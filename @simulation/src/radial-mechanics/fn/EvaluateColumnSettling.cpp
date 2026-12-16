@@ -215,12 +215,16 @@ ColumnSettlingOutcome advanceColumnSettlingSubstep(const ColumnSettlingContext& 
 
     for (std::uint32_t layerIndex = 0U; layerIndex < radialLayerCount; ++layerIndex) {
         const std::size_t cellIndex = world::columnCellIndex(columnIndex, layerIndex, radialLayerCount);
+        bool cellChanged = layerEnergyDeltas[layerIndex] != 0.0;
         for (std::size_t index = 0U; index < speciesCount; ++index) {
-            speciesMassesKilograms[cellIndex * speciesCount + index] +=
-                layerMassDeltas[static_cast<std::size_t>(layerIndex) * speciesCount + index];
+            const double delta = layerMassDeltas[static_cast<std::size_t>(layerIndex) * speciesCount + index];
+            if (delta != 0.0) {
+                speciesMassesKilograms[cellIndex * speciesCount + index] += delta;
+                cellChanged = true;
+            }
         }
         cellEnergiesJoules[cellIndex] += layerEnergyDeltas[layerIndex];
-        if (updateMobilityAfterSubstep) {
+        if (updateMobilityAfterSubstep && cellChanged) {
             const auto cellSlice =
                 std::span<const double>{speciesMassesKilograms}.subspan(cellIndex * speciesCount, speciesCount);
             const double updatedTemperature = solveCellTemperatureFromSpeciesEnergy(

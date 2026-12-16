@@ -8,11 +8,14 @@
 namespace derivean::simulation::thermodynamics {
 // Murnaghan (1944) compression with Simon-Glatzel (1929) melting band, thermal transport,
 // radiative surface parameters, component-bound long-lived radiogenic isotopes, mechanical
-// phase-mobility rheology parameters, and Byerlee (1978) brittle failure parameters.
+// phase-mobility rheology parameters, Byerlee (1978) brittle failure parameters, optical
+// matte diffuse RGB reflectance albedo, and data-driven petrologic differentiation /
+// metamorphic / volcanic volatile exsolution laws.
 // See docs/credits.md#universal-multi-material-equation-of-state, #planetary-thermal-evolution-v6,
-// #radial-differentiation-and-isostasy-v6, and #mantle-convection-and-crustal-tectonics-v6.
+// #radial-differentiation-and-isostasy-v6, #mantle-convection-and-crustal-tectonics-v6,
+// and #six-species-dry-planetary-geology-and-plate-tectonics-v6.
 struct MaterialEquationOfState {
-    std::uint32_t component = 0;
+    std::uint32_t component = 0U;
     SimonGlatzelCurve solidus{};
     std::optional<SimonGlatzelCurve> liquidus{};
     double meltingBandKelvin = 50.0;
@@ -42,5 +45,32 @@ struct MaterialEquationOfState {
     double characteristicDropletDiameterMeters = 0.0;
     double internalFrictionCoefficient = 0.0;
     double cohesionPascals = 0.0;
+
+    // Linear-RGB matte diffuse optical albedo in [0, 1] (USGS Spectral Library v7; Kokaly et al. 2017).
+    double matteAlbedoRed = 0.14;
+    double matteAlbedoGreen = 0.125;
+    double matteAlbedoBlue = 0.105;
+
+    // Conserved chemical family identifier (0 = individually conserved species).
+    std::uint32_t conservedChemicalFamily = 0U;
+
+    // Data-driven igneous partial-melt differentiation reaction (0 = no product).
+    std::uint32_t partialMeltProductComponent = 0U;
+    double partialMeltDifferentiationFraction = 0.0;
+    double minimumDifferentiationPressurePascals = 0.0;
+    double maximumDifferentiationPressurePascals = 1.0e12;
+
+    // Data-driven solid-state high-pressure / retrograde metamorphic reaction (0 = no product).
+    std::uint32_t metamorphicProductComponent = 0U;
+    double metamorphicTransitionPressurePascals = 0.0;
+    double metamorphicTransitionTemperatureKelvin = 1000.0;
+    double metamorphicClapeyronSlopePascalsPerKelvin = 0.0;
+    double metamorphicMinimumReactionTemperatureKelvin = 650.0;
+    double metamorphicTimescaleSeconds = 0.0;
+    bool metamorphicConvertsAbovePressure = true;
+
+    // Data-driven volcanic volatile exsolution and surface condensation (0 = refractory non-volatile).
+    double volatileCondensationTemperatureKelvin = 0.0;
+    double volcanicExsolutionPartitionFactor = 0.0;
 };
 } // namespace derivean::simulation::thermodynamics

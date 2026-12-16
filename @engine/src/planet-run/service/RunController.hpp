@@ -2,6 +2,7 @@
 #include "planet-run/fn/CheckConfiguration.hpp"
 #include "planet-run/fn/ComputeBoundary.hpp"
 #include "planet-run/schema/StepInput.hpp"
+#include <algorithm>
 #include <condition_variable>
 #include <mutex>
 #include <thread>
@@ -235,7 +236,7 @@ template <class Model> class RunController final {
     }
 
     Model model;
-    core::WorkQueue queue{4};
+    core::WorkQueue queue{std::clamp<std::size_t>(std::thread::hardware_concurrency(), 4U, 8U)};
     mutable std::mutex mutex;
     std::condition_variable changed;
     RunStatus<State> status;

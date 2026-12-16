@@ -37,6 +37,7 @@ struct PlanetBindings {
     std::shared_ptr<const simulation::crustalTectonics::TectonicsLedger> tectonicsLedger{};
     std::shared_ptr<const simulation::crustalTectonics::TectonicSurfaceState> tectonicSurface{};
     std::shared_ptr<const simulation::crustalTectonics::PlanetaryMorphologyMemory> morphologyMemory{};
+    std::shared_ptr<const simulation::crustalSurface::CrustalSurfaceState> crustalSurface{};
     std::shared_ptr<const simulation::surfaceFlow::SurfaceFlowLedger> surfaceFlowLedger{};
 
     template <class Continuation>
@@ -64,6 +65,13 @@ struct PlanetBindings {
                                                                const execution::WorkingState<Continuation>& state,
                                                                const execution::Occurrence&) const {
         return CommittedMorphologyMemory{state.continuation.morphologyMemory};
+    }
+
+    template <class Continuation>
+    std::expected<CommittedCrustalSurface, std::string> read(std::type_identity<CommittedCrustalSurface>,
+                                                             const execution::WorkingState<Continuation>& state,
+                                                             const execution::Occurrence&) const {
+        return CommittedCrustalSurface{state.continuation.crustalSurface};
     }
 
     template <class Continuation>
@@ -164,6 +172,12 @@ struct PlanetBindings {
             }
             morphologyMemory = output.value;
             candidate.continuation.morphologyMemory = output.value;
+        } else if constexpr (std::same_as<Output, ComputedCrustalSurface>) {
+            if (!output.value) {
+                return std::unexpected("Missing authoritative 2D crustal surface state");
+            }
+            crustalSurface = output.value;
+            candidate.continuation.crustalSurface = output.value;
         } else if constexpr (std::same_as<Output, ComputedSurfaceFlowLedger>) {
             if (!output.value) {
                 return std::unexpected("Missing surface-flow ledger");

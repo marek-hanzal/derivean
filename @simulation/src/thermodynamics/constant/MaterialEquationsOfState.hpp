@@ -2,6 +2,7 @@
 #include "chronology/constant/JulianTime.hpp"
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
+#include "thermodynamics/constant/CrustalMaterialEquationsOfState.hpp"
 #include "thermodynamics/schema/MaterialEquationOfState.hpp"
 #include <array>
 
@@ -59,6 +60,23 @@ inline constexpr MaterialEquationOfState ironEquationOfState{
     .characteristicDropletDiameterMeters = 0.01,
     .internalFrictionCoefficient = 0.30,
     .cohesionPascals = 50.0e6,
+    .matteAlbedoRed = 0.18,
+    .matteAlbedoGreen = 0.19,
+    .matteAlbedoBlue = 0.21,
+    .conservedChemicalFamily = metallicChemicalFamily,
+    .partialMeltProductComponent = noComponentKey,
+    .partialMeltDifferentiationFraction = 0.0,
+    .minimumDifferentiationPressurePascals = 0.0,
+    .maximumDifferentiationPressurePascals = 1.0e12,
+    .metamorphicProductComponent = noComponentKey,
+    .metamorphicTransitionPressurePascals = 0.0,
+    .metamorphicTransitionTemperatureKelvin = 1000.0,
+    .metamorphicClapeyronSlopePascalsPerKelvin = 0.0,
+    .metamorphicMinimumReactionTemperatureKelvin = 650.0,
+    .metamorphicTimescaleSeconds = 0.0,
+    .metamorphicConvertsAbovePressure = true,
+    .volatileCondensationTemperatureKelvin = 0.0,
+    .volcanicExsolutionPartitionFactor = 0.0,
 };
 
 inline constexpr MaterialEquationOfState forsteriteEquationOfState{
@@ -81,20 +99,7 @@ inline constexpr MaterialEquationOfState forsteriteEquationOfState{
     .surfaceThermalEmissivity = 0.92,
     .surfaceBondAlbedo = 0.12,
     .radiogenicReferenceAgeSeconds = chronology::planetGenerationEnd.epochSeconds,
-    .radiogenicIsotopes = {{
-        // 238U: H = 9.46e-5 W/kg, C = 30.8e-9 kg/kg, half-life = 4.47 Gyr
-        {.presentHeatProductionWattsPerKilogram = 9.46e-5 * 30.8e-9,
-         .halfLifeSeconds = 4.47e9 * chronology::secondsPerJulianYear},
-        // 235U: H = 5.69e-4 W/kg, C = 0.22e-9 kg/kg, half-life = 0.704 Gyr
-        {.presentHeatProductionWattsPerKilogram = 5.69e-4 * 0.22e-9,
-         .halfLifeSeconds = 7.04e8 * chronology::secondsPerJulianYear},
-        // 232Th: H = 2.64e-5 W/kg, C = 124.0e-9 kg/kg, half-life = 14.0 Gyr
-        {.presentHeatProductionWattsPerKilogram = 2.64e-5 * 124.0e-9,
-         .halfLifeSeconds = 1.40e10 * chronology::secondsPerJulianYear},
-        // 40K: H = 2.92e-5 W/kg, C = 36.9e-9 kg/kg, half-life = 1.25 Gyr
-        {.presentHeatProductionWattsPerKilogram = 2.92e-5 * 36.9e-9,
-         .halfLifeSeconds = 1.25e9 * chronology::secondsPerJulianYear},
-    }},
+    .radiogenicIsotopes = scaledBulkSilicateRadiogenicIsotopes(1.0),
     .liquidViscosityPascalSeconds = 1.0,
     .solidReferenceViscosityPascalSeconds = 1.0e21,
     .solidActivationEnergyJoulesPerMole = 3.0e5,
@@ -106,7 +111,27 @@ inline constexpr MaterialEquationOfState forsteriteEquationOfState{
     .characteristicDropletDiameterMeters = 0.01,
     .internalFrictionCoefficient = 0.60,
     .cohesionPascals = 20.0e6,
+    .matteAlbedoRed = 0.13,
+    .matteAlbedoGreen = 0.16,
+    .matteAlbedoBlue = 0.10,
+    .conservedChemicalFamily = silicateChemicalFamily,
+    .partialMeltProductComponent = basaltComponent,
+    .partialMeltDifferentiationFraction = 0.85,
+    .minimumDifferentiationPressurePascals = 0.0,
+    .maximumDifferentiationPressurePascals = 12.0e9,
+    .metamorphicProductComponent = noComponentKey,
+    .metamorphicTransitionPressurePascals = 0.0,
+    .metamorphicTransitionTemperatureKelvin = 1000.0,
+    .metamorphicClapeyronSlopePascalsPerKelvin = 0.0,
+    .metamorphicMinimumReactionTemperatureKelvin = 650.0,
+    .metamorphicTimescaleSeconds = 0.0,
+    .metamorphicConvertsAbovePressure = true,
+    .volatileCondensationTemperatureKelvin = 0.0,
+    .volcanicExsolutionPartitionFactor = 0.0,
 };
 
-inline constexpr std::array defaultMaterialEquationsOfState{ironEquationOfState, forsteriteEquationOfState};
+inline constexpr std::array defaultMaterialEquationsOfState{
+    ironEquationOfState,   forsteriteEquationOfState, basaltEquationOfState,
+    felsicEquationOfState, eclogiteEquationOfState,   sulfurEquationOfState,
+};
 } // namespace derivean::simulation::thermodynamics

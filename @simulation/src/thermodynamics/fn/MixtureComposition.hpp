@@ -24,9 +24,18 @@ namespace derivean::simulation::thermodynamics {
 [[nodiscard]] double solveTemperatureForInternalEnergy(const BoundComposition& composition, double pressurePascals,
                                                        double internalEnergyJoules);
 
+struct VolumeTemperatureDerivative {
+    double volumeCubicMeters = 0.0;
+    double temperatureKelvin = 0.0;
+    double volumePressureDerivativeCubicMetersPerPascal = 0.0;
+};
+
 [[nodiscard]] std::pair<double, double> evaluateVolumeAndTemperatureAtPressure(const BoundComposition& composition,
                                                                                double pressurePascals,
                                                                                double internalEnergyJoules);
+
+[[nodiscard]] VolumeTemperatureDerivative evaluateVolumeTemperatureAndDerivativeAtPressure(
+    const BoundComposition& composition, double pressurePascals, double internalEnergyJoules);
 
 [[nodiscard]] std::expected<ThermodynamicState, ThermodynamicError> buildThermodynamicState(
     const BoundComposition& composition, double pressurePascals, double temperatureKelvin, EvaluationPurpose purpose);

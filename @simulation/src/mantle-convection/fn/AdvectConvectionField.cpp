@@ -83,14 +83,6 @@ std::expected<ConvectionAdvectionSummary, std::string> advectConvectionField(
     const double maximumSubstepCourant = maximumCellOutflowRate * substepDurationSeconds;
     const double globalCourantScale = (maximumSubstepCourant > courantCap) ? (courantCap / maximumSubstepCourant) : 1.0;
 
-    // Over coarse outer steps exceeding one convective overturn (totalCourant >> 1), a frozen t=0 buoyancy field
-    // would otherwise pump perpetual-motion viscous heating across hundreds of overturns; weight per-substep
-    // dissipation by the exact exponential overturn-decay factor (1 - exp(-2 * C_total)) / (2 * C_total), which
-    // reduces identically to 1.0 for normal resolved steps (C_total << 1).
-    const double totalOverturnCourant = maximumCellOutflowRate * durationSeconds;
-    const double viscousOverturnDecayFactor =
-        totalOverturnCourant > 1.0e-6 ? (-std::expm1(-2.0 * totalOverturnCourant) / (2.0 * totalOverturnCourant)) : 1.0;
-
     std::vector<double> workingEnergiesJoules = fields.internalEnergyJoules;
     std::vector<world::CompensatedSum> cellEnergyDeltas(totalCells);
     std::vector<double> previousSpeciesMasses(inventory.cellSpeciesMassesKilograms.size(), 0.0);
@@ -185,10 +177,17 @@ std::expected<ConvectionAdvectionSummary, std::string> advectConvectionField(
             const double massAreaFactor = face.referenceDensityKilogramsPerCubicMeter * face.faceAreaSquareMeters;
             if (configuration.enableViscousDissipationHeating && massAreaFactor > 0.0 &&
                 face.centerDistanceMeters > 0.0 && face.faceViscosityPascalSeconds > 0.0) {
+                // Strictly local per-face overturn decay factor so a fast core cell never damps solid-mantle viscous
+                // dissipation across different outer step sizes dt (reduces identically to 1.0 for resolved faces).
+                const double localOverturnCourant = (std::abs(massFlux) * durationSeconds) / donorMass;
+                const double localOverturnDecayFactor =
+                    localOverturnCourant > 1.0e-6
+                        ? (-std::expm1(-2.0 * localOverturnCourant) / (2.0 * localOverturnCourant))
+                        : 1.0;
                 const double realizedVelocity = (realizedMass / substepDurationSeconds) / massAreaFactor;
                 const double strainRate = realizedVelocity / face.centerDistanceMeters;
                 const double dualFaceVolume = (1.0 / 3.0) * face.faceAreaSquareMeters * face.centerDistanceMeters;
-                const double viscousEnergy = viscousOverturnDecayFactor * face.faceViscosityPascalSeconds * strainRate *
+                const double viscousEnergy = localOverturnDecayFactor * face.faceViscosityPascalSeconds * strainRate *
                                              strainRate * dualFaceVolume * substepDurationSeconds;
                 if (std::isfinite(viscousEnergy) && viscousEnergy > 0.0) {
                     world::accumulate(cellEnergyDeltas[face.firstCellIndex], 0.5 * viscousEnergy);

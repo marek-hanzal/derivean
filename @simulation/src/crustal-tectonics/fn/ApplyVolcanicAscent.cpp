@@ -31,6 +31,7 @@ std::expected<VolcanicAscentSummary, std::string> applyVolcanicAscent(
     world::CompensatedSum energyResidualSum{};
     world::CompensatedSum clippedVolumeSum{};
     std::uint32_t activeVolcanicColumns = 0U;
+    std::vector<VolcanicColumnEruptionRecord> eruptions;
     bool anyMassTransferred = false;
 
     const bool trackMorphology = morphologyMemory != nullptr && morphologyMemory->columns.size() == columnCount;
@@ -55,17 +56,23 @@ std::expected<VolcanicAscentSummary, std::string> applyVolcanicAscent(
                                                          ? stressField.surfaceSkinTemperaturesKelvin[column]
                                                          : states[surfaceCell].temperatureKelvin;
 
+        const double surfaceSolidFraction = std::clamp(1.0 - surfaceFluidMobility, 0.0, 1.0);
+        const double surfaceOuterRadius = fields.outerRadiusMeters[surfaceCell];
+        const double surfaceCentroidRadius =
+            world::columnCellCentroidRadiusMeters(fields.innerRadiusMeters[surfaceCell], surfaceOuterRadius);
+        const double halfLithosphereThickness = std::max(surfaceOuterRadius - surfaceCentroidRadius, 1.0);
         const double conductiveCrustThickness = column < stressField.conductiveCrustThicknessesMeters.size()
                                                     ? stressField.conductiveCrustThicknessesMeters[column]
-                                                    : 0.0;
+                                                    : (halfLithosphereThickness * surfaceSolidFraction);
         const double peakStrength = (column < stressField.peakLithosphericStrengthsPascals.size() &&
                                      stressField.peakLithosphericStrengthsPascals[column] > 0.0)
                                         ? stressField.peakLithosphericStrengthsPascals[column]
                                         : stressField.columns[column].yieldStressPascals;
 
-        // 100% local physical conduit eruption: zero global temperature statistics, zero global mean-volume fences.
+        // 100% local smooth physical conduit eruption modulated continuously by solid fraction (1 - fluidMobility)
+        // and Stefan solid lid thickness, with zero hard mobility cutoff cliff and zero FaultRegime branching.
         VolcanicColumnOutcome outcome{};
-        if (surfaceFluidMobility < 0.5) {
+        if (surfaceSolidFraction > 1.0e-4 && conductiveCrustThickness > 0.0) {
             const VolcanicColumnContext columnContext{
                 .columnIndex = column,
                 .surfaceCellIndex = surfaceCell,
@@ -74,7 +81,7 @@ std::expected<VolcanicAscentSummary, std::string> applyVolcanicAscent(
                 .sourceViscosityPascalSeconds = sourceViscosity,
                 .drivingStressPascals = drivingStress,
                 .conductiveCrustThicknessMeters = conductiveCrustThickness,
-                .surfaceSolidFraction = std::clamp(1.0 - surfaceFluidMobility, 0.0, 1.0),
+                .surfaceSolidFraction = surfaceSolidFraction,
                 .peakLithosphericStrengthPascals = peakStrength,
                 .cohesionPascals = std::max(stressField.surfaceCohesionPascals[column], 1.0e5),
                 .accumulatedPlasticStrain = accumulatedStrain,
@@ -101,6 +108,9 @@ std::expected<VolcanicAscentSummary, std::string> applyVolcanicAscent(
         world::accumulate(totalEruptedMassSum, outcome.eruptedMassKilograms);
         stressField.columns[column].volcanicEruptionRateMetersPerSecond =
             surfaceArea > 0.0 ? (outcome.eruptedVolumeCubicMeters / (surfaceArea * durationSeconds)) : 0.0;
+        if (outcome.eruptionRecord.eruptedVolumeCubicMeters > 0.0) {
+            eruptions.push_back(outcome.eruptionRecord);
+        }
         ++activeVolcanicColumns;
         anyMassTransferred = true;
     }
@@ -110,6 +120,7 @@ std::expected<VolcanicAscentSummary, std::string> applyVolcanicAscent(
         .advectionEnergyResidualJoules = world::combined(energyResidualSum),
         .clippedVolcanicVolumeCubicMeters = world::combined(clippedVolumeSum),
         .activeVolcanicColumnCount = activeVolcanicColumns,
+        .eruptions = std::move(eruptions),
         .massTransferred = anyMassTransferred,
     };
 }

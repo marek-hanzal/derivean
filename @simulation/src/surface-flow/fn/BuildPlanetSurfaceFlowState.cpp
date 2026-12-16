@@ -152,11 +152,11 @@ std::expected<void, std::string> verifySurfaceFlowSpeciesConservation(const worl
                                                                       double relativeTolerance) {
     std::map<std::uint32_t, world::CompensatedSum> speciesBefore;
     std::map<std::uint32_t, world::CompensatedSum> speciesAfter;
-    for (std::size_t index = 0U; index < initialFields.components.size(); ++index) {
-        world::accumulate(speciesBefore[initialFields.components[index].component],
-                          initialFields.components[index].kilograms);
-        world::accumulate(speciesAfter[workingFields.components[index].component],
-                          workingFields.components[index].kilograms);
+    for (const auto& entry : initialFields.components) {
+        world::accumulate(speciesBefore[entry.component], entry.kilograms);
+    }
+    for (const auto& entry : workingFields.components) {
+        world::accumulate(speciesAfter[entry.component], entry.kilograms);
     }
     for (const auto& [componentKey, sumBefore] : speciesBefore) {
         const double beforeMass = world::combined(sumBefore);

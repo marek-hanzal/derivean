@@ -7,7 +7,7 @@ body {
 div, label { display: block; }
 .line, .split, .strip { display: flex; align-items: center; gap: 8dp; }
 .split, .strip { justify-content: space-between; }
-.number, .eyebrow, .endpoints, #guide span, #resolution button, input { font-family: "JetBrains Mono"; }
+.number, .eyebrow, .endpoints, #guide span, input { font-family: "JetBrains Mono"; }
 .note, .caption { color: #9eb1c0; font-size: 13dp; }
 .eyebrow { color: #88e0ce; font-size: 12dp; letter-spacing: 1.8dp; }
 .accent { color: #8addca; }
@@ -240,11 +240,9 @@ button.poiTravelButton:hover { background-color: #26524d; color: #ffffff; }
 .endpoints { color: #8ca3b3; font-size: 12dp; margin-bottom: 38dp; }
 .formRow { align-items: flex-start; margin-bottom: 28dp; }
 .field { width: 47%; }
-.field input, #resolution, #resolution button, #start { height: 46dp; }
+.field input, #start { height: 46dp; }
 .field input { display: block; margin-top: 9dp; padding: 10dp 14dp; font-size: 17dp; line-height: 24dp; }
 .field .note { margin-top: 8dp; }
-#resolution { margin-top: 9dp; }
-#resolution button { flex: 1; line-height: 44dp; padding: 0; font-size: 16dp; }
 #confirmation { border-top: 1dp #293643; padding-top: 23dp; margin-top: 38dp; }
 #validation { flex: 1; word-break: break-word; }
 #validation.error { color: #ffba83; }
@@ -365,7 +363,7 @@ button.poiTravelButton:hover { background-color: #26524d; color: #ffffff; }
 .narrow #guide.setupDetails, .narrow #details.setupDetails, .narrow #guide.fullHeight, .narrow #details.fullHeight {
     top: 0; bottom: 0;
 }
-.narrow .field input, .narrow #resolution button { font-size: 14dp; padding-left: 5dp; padding-right: 5dp; }
+.narrow .field input { font-size: 14dp; padding-left: 5dp; padding-right: 5dp; }
 .narrow #track, .narrow #confirmation { margin-top: 16dp; }
 .narrow .endpoints, .narrow .formRow { margin-bottom: 18dp; }
 .narrow #start { padding: 0 13dp; }
@@ -401,9 +399,8 @@ button.poiTravelButton:hover { background-color: #26524d; color: #ffffff; }
 .compact .endpoints, .compact .formRow { margin-bottom: 9dp; }
 .compact .field .note, .compact #form .eyebrow { display: none; }
 .compact #confirmation { padding-top: 9dp; margin-top: 9dp; }
-.compact .field input, .compact #resolution { height: 36dp; margin-top: 3dp; }
-.compact .field input { padding: 5dp 8dp; }
-.compact #resolution button, .compact #start { height: 36dp; line-height: 34dp; }
+.compact .field input { height: 36dp; margin-top: 3dp; padding: 5dp 8dp; }
+.compact #start { height: 36dp; line-height: 34dp; }
 .compact .field, .compact #start { font-size: 14dp; }
 .compact #legend { bottom: 6dp; }
 .compact #navigation { top: 6dp; }

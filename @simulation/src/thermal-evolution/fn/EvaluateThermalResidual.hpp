@@ -13,6 +13,10 @@
 #include <string>
 #include <vector>
 
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
+
 namespace derivean::simulation::thermalEvolution {
 
 struct ResidualEvaluation {
@@ -30,7 +34,7 @@ struct ResidualEvaluation {
     std::span<const double> initialEnergiesJoules, std::span<const double> radiogenicEnergiesJoules,
     std::span<const double> solarPowersWatts, std::span<const double> cellEnergyScalesJoules,
     std::span<const double> temperaturesKelvin, double substepSeconds, double spaceTemperatureFourth,
-    std::vector<double>& residualOut, std::vector<double>* diagonalBaseOut) noexcept;
+    std::vector<double>& residualOut, std::vector<double>* diagonalBaseOut, core::WorkQueue* workQueue = nullptr);
 
 // Selects the next deterministic adaptive substep duration bounded by the maximum fractional
 // temperature change rate and guaranteed geometric coverage of the remaining interval budget.
@@ -38,7 +42,7 @@ struct ResidualEvaluation {
     const ConductanceNetwork& network, const CellCaloricTable& caloricTable, const SurfaceLidModel& surfaceLidModel,
     std::span<const double> radiogenicPowersWatts, std::span<const double> solarPowersWatts,
     std::span<const double> temperaturesKelvin, double spaceTemperatureFourth, double remainingSeconds,
-    std::uint32_t substepsRemaining, double maximumRelativeTemperatureChange) noexcept;
+    std::uint32_t substepsRemaining, double maximumRelativeTemperatureChange, core::WorkQueue* workQueue = nullptr);
 
 [[nodiscard]] std::expected<ThermalEnergyLedger, std::string> verifyAndAssembleThermalLedger(
     std::span<const double> initialEnergiesJoules, std::span<const double> finalEnergiesJoules,

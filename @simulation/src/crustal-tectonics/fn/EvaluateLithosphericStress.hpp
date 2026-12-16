@@ -15,6 +15,10 @@
 #include <string>
 #include <vector>
 
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
+
 namespace derivean::simulation::crustalTectonics {
 
 struct LithosphericStressField {
@@ -27,6 +31,9 @@ struct LithosphericStressField {
     std::vector<double> peakLithosphericStrengthsPascals;
     std::vector<double> surfaceSkinTemperaturesKelvin;
     std::vector<double> upperMantleViscositiesPascalSeconds;
+    std::vector<double> intactYieldStressPascals;
+    std::vector<double> lithosphereCreepViscositiesPascalSeconds;
+    std::vector<double> basalShearThicknessesMeters;
     std::vector<double> accumulatedPlasticStrains;
     std::uint32_t activeFaultColumnCount = 0U;
     std::uint32_t activeThrustFaultColumnCount = 0U;
@@ -44,6 +51,6 @@ struct LithosphericStressField {
     std::span<const double> cellCreepingViscositiesPascalSeconds,
     std::span<const double> columnConvectiveHeatFluxWattsPerSquareMeter,
     const CrustalTectonicsConfiguration& configuration,
-    const PlanetaryMorphologyMemory* priorMorphologyMemory = nullptr);
+    const PlanetaryMorphologyMemory* priorMorphologyMemory = nullptr, core::WorkQueue* workQueue = nullptr);
 
 } // namespace derivean::simulation::crustalTectonics

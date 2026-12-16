@@ -103,7 +103,7 @@ std::expected<RadialMechanicsResult, std::string> evolveRadialMechanics(
         return std::unexpected("Radial mechanics requires a positive finite physical interval");
     }
 
-    auto mobilitiesResult = computeCellMobilities(initialStates, laws);
+    auto mobilitiesResult = computeCellMobilities(initialStates, laws, workQueue);
     if (!mobilitiesResult) {
         return std::unexpected(std::move(mobilitiesResult.error()));
     }

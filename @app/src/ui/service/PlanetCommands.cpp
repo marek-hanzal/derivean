@@ -88,21 +88,6 @@ void DiagnosticHud::activate(const std::string& action) {
         }
         return;
     }
-    if (action == "coarse") {
-        chooseResolution(*document_, 3U);
-        refreshForm(*document_, displayedRun_ != 0U);
-        return;
-    }
-    if (action == "standard") {
-        chooseResolution(*document_, 4U);
-        refreshForm(*document_, displayedRun_ != 0U);
-        return;
-    }
-    if (action == "fine") {
-        chooseResolution(*document_, 5U);
-        refreshForm(*document_, displayedRun_ != 0U);
-        return;
-    }
     if (!planet_) {
         return;
     }

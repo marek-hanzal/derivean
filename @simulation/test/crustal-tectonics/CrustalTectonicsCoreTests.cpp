@@ -252,13 +252,20 @@ void checkVolcanicMeltAscentAndZeroMeltControl(int& failures) {
     auto postEruptionStates = thermodynamics::recoverMaterialStates(fields, laws);
     requireSimulationCondition(failures, postEruptionStates.has_value(), "Post-eruption state recovers EOS");
     if (postEruptionStates) {
+        const double initialColdTemperature = (*coldStates)[world::surfaceCellIndex(0U, layerCount)].temperatureKelvin;
         const double eruptedSurfaceTemperature =
             (*postEruptionStates)[world::surfaceCellIndex(0U, layerCount)].temperatureKelvin;
-        requireSimulationCondition(failures, eruptedSurfaceTemperature > 1400.0,
-                                   "Volcanic eruption heats rift surface cell above solidus (> 1400 K)");
+        const double deliveredMagmaTemperature = (hotEruption && !hotEruption->eruptions.empty())
+                                                     ? hotEruption->eruptions.front().eruptedMagmaTemperatureKelvin
+                                                     : 0.0;
+        requireSimulationCondition(
+            failures, eruptedSurfaceTemperature > initialColdTemperature + 200.0 && deliveredMagmaTemperature > 1900.0,
+            "Volcanic eruption delivers molten magma (> 1900 K) and substantially heats rift surface cell (+200 K)");
         if (currentTest.verbose) {
-            std::printf("[crustalTectonics] rift volcano T_surf=%.1f K | 1x1Myr=%.3e kg | 10x100kyr=%.3e kg\n",
-                        eruptedSurfaceTemperature, hotEruption->eruptedVolcanicMassKilograms, subdividedEruptedMass);
+            std::printf("[crustalTectonics] rift volcano T_surf=%.1f K (magma=%.1f K) | 1x1Myr=%.3e kg | "
+                        "10x100kyr=%.3e kg\n",
+                        eruptedSurfaceTemperature, deliveredMagmaTemperature, hotEruption->eruptedVolcanicMassKilograms,
+                        subdividedEruptedMass);
         }
     }
 }

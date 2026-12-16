@@ -6,6 +6,7 @@
 #include "planet-poi/fn/ProjectPointsOfInterest.hpp"
 #include "planet-run/service/PlanetRun.hpp"
 #include "planet-view/fn/PlanetView.hpp"
+#include "surface-relief/fn/ReadSurfaceColumnProperties.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -162,6 +163,19 @@ bool checkPlanetPointsOfInterest() {
             break;
         case PointOfInterestCategory::Volcano:
             ++volcanoCount;
+            if (point.detailSummary.starts_with("Active") &&
+                evolvedStatus.snapshot->sample->continuation.morphologyMemory) {
+                const auto& memoryColumns = evolvedStatus.snapshot->sample->continuation.morphologyMemory->columns;
+                const double ventTemperature = point.columnIndex < memoryColumns.size()
+                                                   ? memoryColumns[point.columnIndex].volcanicVentTemperatureKelvin
+                                                   : 0.0;
+                const double columnSkinTemperature =
+                    surfaceExplorer::readSurfaceColumnProperties(*evolvedStatus.snapshot, point.columnIndex)
+                        .temperatureKelvin;
+                passed &=
+                    verifyCondition(std::max(ventTemperature, columnSkinTemperature) >= 700.0,
+                                    "Audit #4: Atlas Active volcano label requires vent or skin temperature >= 700 K");
+            }
             break;
         case PointOfInterestCategory::Fault:
             ++faultCount;

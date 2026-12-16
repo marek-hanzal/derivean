@@ -45,83 +45,56 @@ double estimateInitialPressurePascals(const BoundComposition& composition, doubl
     return std::clamp(guessPascals, std::min(1.0, maximumPressure), maximumPressure);
 }
 
-// Brent (1971) safeguarded root finder, docs/credits.md#equilibrium-of-condensed-mixtures.
-double solveBracketedPressurePascals(double lowerPressure, double lowerResidual, double upperPressure,
-                                     double upperResidual, double targetVolumeCubicMeters,
-                                     const auto& evaluateResidual) {
-    double previousPoint = lowerPressure;
-    double previousValue = lowerResidual;
-    double currentPoint = upperPressure;
-    double currentValue = upperResidual;
-    double oppositePoint = previousPoint;
-    double oppositeValue = previousValue;
-    double stepSize = currentPoint - previousPoint;
-    double priorStepSize = stepSize;
+// Safeguarded analytical Newton-Raphson with strict bracket maintenance (quadratic convergence in ~3-4 evaluations,
+// unconditionally safeguarded by bisection if a phase-boundary kink slows residual reduction).
+std::pair<double, double> solveBracketedPressureAndTemperature(double lowerPressure, double upperPressure,
+                                                               double initialPressure,
+                                                               const VolumeTemperatureDerivative& initialEval,
+                                                               double targetVolumeCubicMeters,
+                                                               const auto& evaluateAtPressure) {
     const double volumeTolerance = 2.0 * machineEpsilon * targetVolumeCubicMeters;
+    double currentPressure = initialPressure;
+    VolumeTemperatureDerivative currentEval = initialEval;
+    double previousAbsResidual = std::numeric_limits<double>::infinity();
+    bool previousWasNewton = false;
 
-    for (unsigned iteration = 0; iteration < 80; ++iteration) {
-        if ((currentValue > 0.0 && oppositeValue > 0.0) || (currentValue < 0.0 && oppositeValue < 0.0)) {
-            oppositePoint = previousPoint;
-            oppositeValue = previousValue;
-            stepSize = currentPoint - previousPoint;
-            priorStepSize = stepSize;
+    for (unsigned iteration = 0U; iteration < 64U; ++iteration) {
+        const double residual = currentEval.volumeCubicMeters - targetVolumeCubicMeters;
+        const double absResidual = std::abs(residual);
+        if (absResidual <= volumeTolerance) {
+            return {currentPressure, currentEval.temperatureKelvin};
         }
-        if (std::abs(oppositeValue) < std::abs(currentValue)) {
-            previousPoint = currentPoint;
-            currentPoint = oppositePoint;
-            oppositePoint = previousPoint;
-            previousValue = currentValue;
-            currentValue = oppositeValue;
-            oppositeValue = previousValue;
-        }
-        const double pressureTolerance = 2.0 * machineEpsilon * std::abs(currentPoint) + 1.0e-12;
-        const double midpointOffset = 0.5 * (oppositePoint - currentPoint);
-        if (std::abs(currentValue) <= volumeTolerance || std::abs(midpointOffset) <= pressureTolerance ||
-            currentPoint == oppositePoint) {
-            return currentPoint;
-        }
-        if (std::abs(priorStepSize) >= pressureTolerance && std::abs(previousValue) > std::abs(currentValue)) {
-            const double ratio = currentValue / previousValue;
-            double numerator = 0.0;
-            double denominator = 0.0;
-            if (previousPoint == oppositePoint) {
-                numerator = 2.0 * midpointOffset * ratio;
-                denominator = 1.0 - ratio;
-            } else {
-                const double inverseRatio = previousValue / oppositeValue;
-                const double currentRatio = currentValue / oppositeValue;
-                numerator = ratio * (2.0 * midpointOffset * inverseRatio * (inverseRatio - currentRatio) -
-                                     (currentPoint - previousPoint) * (currentRatio - 1.0));
-                denominator = (inverseRatio - 1.0) * (currentRatio - 1.0) * (ratio - 1.0);
-            }
-            if (numerator > 0.0) {
-                denominator = -denominator;
-            }
-            numerator = std::abs(numerator);
-            const double bound =
-                std::min(3.0 * midpointOffset * denominator - std::abs(pressureTolerance * denominator),
-                         std::abs(priorStepSize * denominator));
-            if (2.0 * numerator < bound) {
-                priorStepSize = stepSize;
-                stepSize = numerator / denominator;
-            } else {
-                stepSize = midpointOffset;
-                priorStepSize = stepSize;
-            }
+        if (residual > 0.0) {
+            lowerPressure = std::max(lowerPressure, currentPressure);
         } else {
-            stepSize = midpointOffset;
-            priorStepSize = stepSize;
+            upperPressure = std::min(upperPressure, currentPressure);
         }
-        previousPoint = currentPoint;
-        previousValue = currentValue;
-        if (std::abs(stepSize) > pressureTolerance) {
-            currentPoint += stepSize;
-        } else {
-            currentPoint += std::copysign(pressureTolerance, midpointOffset);
+        const double span = upperPressure - lowerPressure;
+        const double pressureTolerance = 2.0 * machineEpsilon * std::abs(currentPressure) + 1.0e-12;
+        if (span <= pressureTolerance) {
+            return {currentPressure, currentEval.temperatureKelvin};
         }
-        currentValue = evaluateResidual(currentPoint);
+
+        double nextPressure = 0.5 * (lowerPressure + upperPressure);
+        bool usedNewton = false;
+        const double derivative = currentEval.volumePressureDerivativeCubicMetersPerPascal;
+        const bool newtonProgressing = !previousWasNewton || (absResidual <= 0.5 * previousAbsResidual);
+        if (newtonProgressing && std::isfinite(derivative) && derivative < 0.0) {
+            const double newtonCandidate = currentPressure - residual / derivative;
+            if (std::isfinite(newtonCandidate) && newtonCandidate > lowerPressure && newtonCandidate < upperPressure) {
+                nextPressure = newtonCandidate;
+                usedNewton = true;
+            }
+        }
+        if (nextPressure == currentPressure) {
+            return {currentPressure, currentEval.temperatureKelvin};
+        }
+        previousAbsResidual = absResidual;
+        previousWasNewton = usedNewton;
+        currentPressure = nextPressure;
+        currentEval = evaluateAtPressure(currentPressure);
     }
-    return currentPoint;
+    return {currentPressure, currentEval.temperatureKelvin};
 }
 } // namespace
 
@@ -164,29 +137,28 @@ std::expected<ThermodynamicState, ThermodynamicError> recoverFromVolumeAndEnergy
                                                volumeCubicMeters, maximumPressure),
                                    pressureLimitingComponents(*composition, beyondLimit)});
         }
-        const auto residualAtPressure = [&](double pressurePascals) {
-            return evaluateVolumeAndTemperatureAtPressure(*composition, pressurePascals, internalEnergyJoules).first -
-                   volumeCubicMeters;
+        const auto evaluateAtPressure = [&](double pressurePascals) {
+            return evaluateVolumeTemperatureAndDerivativeAtPressure(*composition, pressurePascals,
+                                                                    internalEnergyJoules);
         };
 
         double lowerPressure = 0.0;
-        double lowerResidual = volumeAtZero - volumeCubicMeters;
         double upperPressure =
             estimateInitialPressurePascals(*composition, temperatureAtZero, volumeAtZero, volumeCubicMeters);
-        double upperResidual = residualAtPressure(upperPressure);
+        VolumeTemperatureDerivative guessEvaluation = evaluateAtPressure(upperPressure);
+        double guessResidual = guessEvaluation.volumeCubicMeters - volumeCubicMeters;
 
-        if (upperResidual > 0.0) {
+        if (guessResidual > 0.0) {
             lowerPressure = upperPressure;
-            lowerResidual = upperResidual;
-            while (upperResidual > 0.0 && upperPressure < maximumPressure) {
+            while (guessResidual > 0.0 && upperPressure < maximumPressure) {
                 upperPressure = std::min(maximumPressure, upperPressure * 2.0);
-                upperResidual = residualAtPressure(upperPressure);
-                if (upperResidual > 0.0) {
+                guessEvaluation = evaluateAtPressure(upperPressure);
+                guessResidual = guessEvaluation.volumeCubicMeters - volumeCubicMeters;
+                if (guessResidual > 0.0) {
                     lowerPressure = upperPressure;
-                    lowerResidual = upperResidual;
                 }
             }
-            if (upperResidual > 0.0) {
+            if (guessResidual > 0.0) {
                 const double beyondLimit = std::nextafter(maximumPressure, std::numeric_limits<double>::infinity());
                 return std::unexpected(
                     ThermodynamicError{unsupportedState,
@@ -194,26 +166,17 @@ std::expected<ThermodynamicState, ThermodynamicError> recoverFromVolumeAndEnergy
                                                    volumeCubicMeters, maximumPressure),
                                        pressureLimitingComponents(*composition, beyondLimit)});
             }
-        } else if (upperResidual < 0.0 && upperPressure > 0.0) {
-            const double tightenedLower = 0.9 * upperPressure;
-            const double tightenedResidual = residualAtPressure(tightenedLower);
-            if (tightenedResidual > 0.0) {
-                lowerPressure = tightenedLower;
-                lowerResidual = tightenedResidual;
-            } else {
-                upperPressure = tightenedLower;
-                upperResidual = tightenedResidual;
-            }
         }
 
-        if (upperResidual == 0.0) {
+        if (guessResidual == 0.0) {
             solvedPressurePascals = upperPressure;
+            solvedTemperatureKelvin = guessEvaluation.temperatureKelvin;
         } else {
-            solvedPressurePascals = solveBracketedPressurePascals(lowerPressure, lowerResidual, upperPressure,
-                                                                  upperResidual, volumeCubicMeters, residualAtPressure);
+            const auto [pressure, temperature] = solveBracketedPressureAndTemperature(
+                lowerPressure, upperPressure, upperPressure, guessEvaluation, volumeCubicMeters, evaluateAtPressure);
+            solvedPressurePascals = pressure;
+            solvedTemperatureKelvin = temperature;
         }
-        solvedTemperatureKelvin =
-            solveTemperatureForInternalEnergy(*composition, solvedPressurePascals, internalEnergyJoules);
     }
 
     if (solvedPressurePascals < composition->minimumPressurePascals ||

@@ -46,6 +46,10 @@ struct TectonicsLedger;
 struct TectonicSurfaceState;
 } // namespace derivean::simulation::crustalTectonics
 
+namespace derivean::simulation::crustalSurface {
+struct CrustalSurfaceState;
+} // namespace derivean::simulation::crustalSurface
+
 namespace derivean::simulation::surfaceFlow {
 struct SurfaceFlowLedger;
 } // namespace derivean::simulation::surfaceFlow
@@ -120,6 +124,9 @@ template <> struct QuantityTraits<simulation::graph::Quantity> {
         } else if constexpr (quantity == Quantity::planetaryMorphologyMemory) {
             return Measurement<std::shared_ptr<const simulation::crustalTectonics::PlanetaryMorphologyMemory>,
                                ShapeType>{"m^3, m, K, rad, 1", ShapeType::planetaryMorphologyMemory};
+        } else if constexpr (quantity == Quantity::crustalSurfaceState) {
+            return Measurement<std::shared_ptr<const simulation::crustalSurface::CrustalSurfaceState>, ShapeType>{
+                "m, m/s, 1/s, K, 1", ShapeType::crustalSurfaceState};
         } else if constexpr (quantity == Quantity::surfaceFlowLedger) {
             return Measurement<std::shared_ptr<const simulation::surfaceFlow::SurfaceFlowLedger>, ShapeType>{
                 "m^3, kg, J", ShapeType::surfaceFlowLedger};

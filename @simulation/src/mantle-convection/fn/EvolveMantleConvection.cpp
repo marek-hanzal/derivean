@@ -66,7 +66,7 @@ std::expected<MantleConvectionResult, std::string> evolveMantleConvection(
         return std::unexpected("Mantle convection requires a positive finite physical interval");
     }
 
-    auto networkResult = buildConvectionNetwork(fields, initialStates, laws, configuration);
+    auto networkResult = buildConvectionNetwork(fields, initialStates, laws, configuration, workQueue);
     if (!networkResult) {
         return std::unexpected(std::move(networkResult.error()));
     }

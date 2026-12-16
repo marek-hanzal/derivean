@@ -6,8 +6,33 @@
 #include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <utility>
 
 namespace derivean::simulation::rheology {
+
+namespace {
+
+[[nodiscard]] std::pair<double, double> computeMobilityErrorFunctionBounds(double clampedThreshold,
+                                                                           double inverseWidth) noexcept {
+    if (clampedThreshold == 0.40) {
+        static const double lower = std::erf(-0.40 * inverseWidth);
+        static const double upper = std::erf(0.60 * inverseWidth);
+        return {lower, upper};
+    }
+    if (clampedThreshold == 0.30) {
+        static const double lower = std::erf(-0.30 * inverseWidth);
+        static const double upper = std::erf(0.70 * inverseWidth);
+        return {lower, upper};
+    }
+    if (clampedThreshold == 0.50) {
+        static const double lower = std::erf(-0.50 * inverseWidth);
+        static const double upper = std::erf(0.50 * inverseWidth);
+        return {lower, upper};
+    }
+    return {std::erf(-clampedThreshold * inverseWidth), std::erf((1.0 - clampedThreshold) * inverseWidth)};
+}
+
+} // namespace
 
 double computeSmoothFluidMobilityFactor(double liquidFraction, double percolationThreshold) noexcept {
     const double clampedFraction = std::clamp(liquidFraction, 0.0, 1.0);
@@ -19,8 +44,7 @@ double computeSmoothFluidMobilityFactor(double liquidFraction, double percolatio
     }
     const double clampedThreshold = std::clamp(percolationThreshold, 0.0, 1.0);
     const double inverseWidth = 1.0 / defaultRheologicalTransitionWidth;
-    const double lowerBound = std::erf(-clampedThreshold * inverseWidth);
-    const double upperBound = std::erf((1.0 - clampedThreshold) * inverseWidth);
+    const auto [lowerBound, upperBound] = computeMobilityErrorFunctionBounds(clampedThreshold, inverseWidth);
     const double span = upperBound - lowerBound;
     if (!(span > 0.0)) {
         return clampedFraction;
@@ -35,8 +59,7 @@ double computeSmoothFluidMobilityDerivative(double liquidFraction, double percol
     }
     const double clampedThreshold = std::clamp(percolationThreshold, 0.0, 1.0);
     const double inverseWidth = 1.0 / defaultRheologicalTransitionWidth;
-    const double lowerBound = std::erf(-clampedThreshold * inverseWidth);
-    const double upperBound = std::erf((1.0 - clampedThreshold) * inverseWidth);
+    const auto [lowerBound, upperBound] = computeMobilityErrorFunctionBounds(clampedThreshold, inverseWidth);
     const double span = upperBound - lowerBound;
     if (!(span > 0.0)) {
         return 1.0;
@@ -134,6 +157,11 @@ double computeEffectiveShearViscosityPascalSeconds(const ShearViscosityInputs& i
     const double liquidViscosity = computeArrheniusScaledViscosityPascalSeconds(
         inputs.liquidViscosityPascalSeconds, inputs.temperatureKelvin, liquidReferenceTemperature,
         defaultLiquidArrheniusActivationRatio, minimumLiquidArrheniusExponent, maximumLiquidArrheniusExponent);
+    const double fluidMobility =
+        computeSmoothFluidMobilityFactor(inputs.liquidFraction, inputs.meltPercolationThreshold);
+    if (fluidMobility >= 1.0) {
+        return std::min(liquidViscosity, maximumShearViscosityPascalSeconds);
+    }
     const double rawSolidViscosity =
         inputs.solidActivationEnergyJoulesPerMole > 0.0
             ? computePressureTemperatureCreepViscosityPascalSeconds(
@@ -144,9 +172,10 @@ double computeEffectiveShearViscosityPascalSeconds(const ShearViscosityInputs& i
                   inputs.solidReferenceViscosityPascalSeconds, inputs.temperatureKelvin, solidReferenceTemperature,
                   defaultSolidArrheniusActivationRatio, minimumSolidArrheniusExponent, maximumSolidArrheniusExponent);
     const double solidViscosity = std::max(liquidViscosity, rawSolidViscosity);
+    if (fluidMobility <= 0.0) {
+        return std::min(solidViscosity, maximumShearViscosityPascalSeconds);
+    }
 
-    const double fluidMobility =
-        computeSmoothFluidMobilityFactor(inputs.liquidFraction, inputs.meltPercolationThreshold);
     const double logViscosity =
         (1.0 - fluidMobility) * std::log(solidViscosity) + fluidMobility * std::log(liquidViscosity);
     const double effective = std::exp(logViscosity);
@@ -160,10 +189,12 @@ double computeEffectiveShearViscosityFromEquationOfState(const thermodynamics::M
                                                          double pressurePascals, double temperatureKelvin,
                                                          double liquidFraction) noexcept {
     const double clampedPressure = std::max(0.0, pressurePascals);
+    const auto [solidusTemperature, liquidusTemperature] =
+        thermodynamics::solidusAndLiquidusTemperaturesKelvin(equation, clampedPressure);
     return computeEffectiveShearViscosityPascalSeconds(ShearViscosityInputs{
         .temperatureKelvin = temperatureKelvin,
-        .solidusTemperatureKelvin = thermodynamics::solidusTemperatureKelvin(equation, clampedPressure),
-        .liquidusTemperatureKelvin = thermodynamics::liquidusTemperatureKelvin(equation, clampedPressure),
+        .solidusTemperatureKelvin = solidusTemperature,
+        .liquidusTemperatureKelvin = liquidusTemperature,
         .liquidFraction = liquidFraction,
         .liquidViscosityPascalSeconds = equation.liquidViscosityPascalSeconds,
         .solidReferenceViscosityPascalSeconds = equation.solidReferenceViscosityPascalSeconds,

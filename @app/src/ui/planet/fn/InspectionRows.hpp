@@ -18,6 +18,14 @@ inline std::string componentName(std::uint32_t component) {
         return "Iron";
     case simulation::thermodynamics::forsteriteComponent:
         return "Forsterite";
+    case simulation::thermodynamics::basaltComponent:
+        return "Basalt";
+    case simulation::thermodynamics::felsicComponent:
+        return "Felsic granite";
+    case simulation::thermodynamics::eclogiteComponent:
+        return "Eclogite";
+    case simulation::thermodynamics::sulfurComponent:
+        return "Sulfur";
     default:
         return std::format("Component {}", component);
     }

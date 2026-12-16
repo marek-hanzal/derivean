@@ -312,7 +312,9 @@ bool checkRotatedCubeFaceSeamPulseConservationAndCameraInvariance(const planetRu
                                                                   core::WorkQueue& workQueue) {
     const double radiusMeters = world.reference.meanSurfaceRadiusMeters;
     const auto initialClock = world.sample->time.elapsedSeconds.toSimulationClock();
-    const double faceOffsetRadians = 40.0 / radiusMeters;
+    // Place probes 0.5 mm inside each cube face so both quantize to the outermost +/-maximumIndex seam tiles
+    // regardless of the planet's exact radius modulo the 128 m world tile stride.
+    const double faceOffsetRadians = 1.0e-3 / radiusMeters;
 
     // 1. +X (face 0) <-> +Z (face 4): West border of face 0 <-> East border of face 4, both directions.
     const glm::dvec3 faceZeroWestSite = glm::normalize(glm::dvec3{1.0, 0.0, 1.0 - faceOffsetRadians});

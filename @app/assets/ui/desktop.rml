@@ -191,11 +191,9 @@
                     <div class="note">Repeat a seed to revisit its starting conditions.</div>
                 </div>
                 <div class="field">
-                    <div>Voronoi columns</div>
-                    <div id="resolution" class="line">
-                        <button id="coarse">642</button><button id="standard">2 562</button><button id="fine">10 242</button>
-                    </div>
-                    <div class="note">Spherical Voronoi columns × 8 radial shells + inner core.</div>
+                    <label for="mixingAmplitude">Mixing amplitude</label>
+                    <input id="mixingAmplitude" type="text"/>
+                    <div class="note">Choose 0 for a spherically symmetric planet. Range 0 to 1.</div>
                 </div>
             </div>
             <div class="formRow split">
@@ -208,13 +206,6 @@
                     <label for="targetStep">Target step</label>
                     <input id="targetStep" type="text"/>
                     <div class="note">Choose 0 to explore from formation.</div>
-                </div>
-            </div>
-            <div class="formRow split">
-                <div class="field">
-                    <label for="mixingAmplitude">Mixing amplitude</label>
-                    <input id="mixingAmplitude" type="text"/>
-                    <div class="note">Choose 0 for a spherically symmetric planet. Range 0 to 1.</div>
                 </div>
             </div>
             <div id="confirmation" class="split">

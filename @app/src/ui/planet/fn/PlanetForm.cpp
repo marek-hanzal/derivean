@@ -3,26 +3,14 @@
 #include "chronology/constant/JulianTime.hpp"
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
 #include "ui/planet/fn/Elements.hpp"
+#include "voronoi-sphere/constant/PlanetaryGridResolution.hpp"
 
-#include <array>
 #include <charconv>
 #include <cmath>
 #include <format>
 
 namespace derivean::application::ui {
 namespace {
-
-constexpr std::array<const char*, 3> resolutionIds{"coarse", "standard", "fine"};
-constexpr std::array<unsigned, 3> resolutionLevels{3U, 4U, 5U};
-
-unsigned selectedResolutionLevel(Rml::ElementDocument& document) {
-    for (std::size_t index = 0U; index < resolutionIds.size(); ++index) {
-        if (element(document, resolutionIds[index]).IsClassSet("chosen")) {
-            return resolutionLevels[index];
-        }
-    }
-    return 4U;
-}
 
 std::string compactYearLabel(std::uint64_t wholeYears) {
     if (wholeYears >= 1'000'000U) {
@@ -142,17 +130,11 @@ std::expected<engine::planetRun::Configuration, std::string> readForm(Rml::Eleme
     }
     engine::planetRun::Configuration configuration{};
     configuration.seed = *seed;
-    configuration.surfaceRefinements = selectedResolutionLevel(document);
+    configuration.surfaceRefinements = world::voronoiSphere::highDetailPlanetarySubdivisionLevel;
     configuration.stepCount = *steps;
     configuration.targetStep = *target;
     configuration.mixingAmplitude = amplitude;
     return configuration;
-}
-
-void chooseResolution(Rml::ElementDocument& document, unsigned level) {
-    for (std::size_t index = 0U; index < resolutionIds.size(); ++index) {
-        element(document, resolutionIds[index]).SetClass("chosen", resolutionLevels[index] == level);
-    }
 }
 
 void refreshForm(Rml::ElementDocument& document, bool replacing) {
@@ -184,7 +166,6 @@ void openForm(Rml::ElementDocument& document, const engine::planetRun::Configura
     field(document, "stepCount").SetValue(std::to_string(configuration.stepCount));
     field(document, "targetStep").SetValue(std::to_string(configuration.targetStep));
     field(document, "mixingAmplitude").SetValue(std::format("{:g}", configuration.mixingAmplitude));
-    chooseResolution(document, configuration.surfaceRefinements);
     show(document, "cancel", true);
     refreshForm(document, replacing);
 }

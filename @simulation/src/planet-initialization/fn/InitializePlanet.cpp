@@ -1,4 +1,4 @@
-// Cohesive 1D radial hydrostatic EOS fixed-point solver and conservative 3D Voronoi column initializer (461 lines).
+// Cohesive 1D radial hydrostatic EOS fixed-point solver and conservative 3D Voronoi column initializer (510 lines).
 #include "planet-initialization/fn/InitializePlanet.hpp"
 
 #include "gravity/constant/NewtonianGravitationalConstant.hpp"
@@ -29,11 +29,27 @@ struct RadialZoneProfile {
     double outerRadiusMeters = 0.0;
     double ironMassKilograms = 0.0;
     double silicateMassKilograms = 0.0;
+    double sulfurMassKilograms = 0.0;
     double pressurePascals = 0.0;
     double temperatureKelvin = 0.0;
     double densityKilogramsPerCubicMeter = 0.0;
     double internalEnergyJoules = 0.0;
 };
+
+[[nodiscard]] std::size_t fillCellMixture(std::array<world::ComponentMass, 3>& mixtureOut, double ironKilograms,
+                                          double silicateKilograms, double sulfurKilograms) noexcept {
+    std::size_t count = 0U;
+    if (ironKilograms > 0.0) {
+        mixtureOut[count++] = {thermodynamics::ironComponent, ironKilograms};
+    }
+    if (silicateKilograms > 0.0) {
+        mixtureOut[count++] = {thermodynamics::forsteriteComponent, silicateKilograms};
+    }
+    if (sulfurKilograms > 0.0) {
+        mixtureOut[count++] = {thermodynamics::sulfurComponent, sulfurKilograms};
+    }
+    return count;
+}
 
 [[nodiscard]] std::vector<double> buildNormalizedRadialBoundaries(std::uint32_t radialLayerCount) {
     // Inner core occupies [0, 0.16 R], outer core [0.16, 0.54 R], mantle and thin surface lid [0.54, 1.0 R].
@@ -86,21 +102,26 @@ struct RadialZoneProfile {
 
     const double totalIronKilograms = configuration.massKilograms * configuration.ironMassFraction;
     const double totalSilicateKilograms = configuration.massKilograms * configuration.silicateMassFraction;
+    const double totalSulfurKilograms = configuration.massKilograms * configuration.sulfurMassFraction;
 
     std::vector<RadialZoneProfile> zones(zoneCount);
     double runningRadiusCubed = 0.0;
     for (std::size_t zone = 0U; zone < zoneCount; ++zone) {
         zones[zone].ironMassKilograms = totalIronKilograms * (ironWeights[zone] / ironWeightSum);
         zones[zone].silicateMassKilograms = totalSilicateKilograms * (silicateWeights[zone] / silicateWeightSum);
+        zones[zone].sulfurMassKilograms = totalSulfurKilograms * (silicateWeights[zone] / silicateWeightSum);
         const double approximateVolume =
             zones[zone].ironMassKilograms / thermodynamics::ironEquationOfState.referenceDensityKilogramsPerCubicMeter +
             zones[zone].silicateMassKilograms /
-                thermodynamics::forsteriteEquationOfState.referenceDensityKilogramsPerCubicMeter;
+                thermodynamics::forsteriteEquationOfState.referenceDensityKilogramsPerCubicMeter +
+            zones[zone].sulfurMassKilograms /
+                thermodynamics::sulfurEquationOfState.referenceDensityKilogramsPerCubicMeter;
         zones[zone].innerRadiusMeters = std::cbrt(runningRadiusCubed);
         runningRadiusCubed += (3.0 * approximateVolume) / (4.0 * std::numbers::pi);
         zones[zone].outerRadiusMeters = std::cbrt(runningRadiusCubed);
         zones[zone].densityKilogramsPerCubicMeter =
-            (zones[zone].ironMassKilograms + zones[zone].silicateMassKilograms) / approximateVolume;
+            (zones[zone].ironMassKilograms + zones[zone].silicateMassKilograms + zones[zone].sulfurMassKilograms) /
+            approximateVolume;
     }
 
     // Post-giant-impact adiabatic magma ocean with a shallow outer-shell radiative boundary drop
@@ -115,14 +136,14 @@ struct RadialZoneProfile {
     for (int iteration = 0; iteration < maximumHydrostaticIterations; ++iteration) {
         std::vector<double> enclosedMass(zoneCount + 1U, 0.0);
         for (std::size_t zone = 0U; zone < zoneCount; ++zone) {
-            enclosedMass[zone + 1U] =
-                enclosedMass[zone] + zones[zone].ironMassKilograms + zones[zone].silicateMassKilograms;
+            enclosedMass[zone + 1U] = enclosedMass[zone] + zones[zone].ironMassKilograms +
+                                      zones[zone].silicateMassKilograms + zones[zone].sulfurMassKilograms;
         }
 
         double topPressurePascals = 0.0;
         for (std::size_t reverseIndex = zoneCount; reverseIndex-- > 0U;) {
             auto& zone = zones[reverseIndex];
-            const double zoneMass = zone.ironMassKilograms + zone.silicateMassKilograms;
+            const double zoneMass = zone.ironMassKilograms + zone.silicateMassKilograms + zone.sulfurMassKilograms;
             double deltaPressurePascals = 0.0;
             if (reverseIndex == 0U) {
                 const double rOuter = zone.outerRadiusMeters;
@@ -155,12 +176,11 @@ struct RadialZoneProfile {
                                                                     : std::clamp(adiabaticTemperature, 300.0, 15000.0);
             current.temperatureKelvin = zoneTemperature;
 
-            const std::array<world::ComponentMass, 2> mixture{
-                world::ComponentMass{thermodynamics::ironComponent, current.ironMassKilograms},
-                world::ComponentMass{thermodynamics::forsteriteComponent, current.silicateMassKilograms},
-            };
-            const auto state = thermodynamics::evaluateAtPressureAndTemperature(mixture, laws, current.pressurePascals,
-                                                                                zoneTemperature);
+            std::array<world::ComponentMass, 3> mixtureBuffer{};
+            const std::size_t mixtureCount = fillCellMixture(
+                mixtureBuffer, current.ironMassKilograms, current.silicateMassKilograms, current.sulfurMassKilograms);
+            const auto state = thermodynamics::evaluateAtPressureAndTemperature(
+                std::span{mixtureBuffer.data(), mixtureCount}, laws, current.pressurePascals, zoneTemperature);
             if (!state) {
                 return std::unexpected("1D hydrostatic EOS evaluation failed in zone " + std::to_string(zone) + ": " +
                                        state.error().reason);
@@ -222,9 +242,13 @@ std::expected<void, std::string> validateInitializationConfiguration(
         return std::unexpected("Planetary mass must be finite and within terrestrial bounds");
     }
     if (!std::isfinite(configuration.ironMassFraction) || !std::isfinite(configuration.silicateMassFraction) ||
-        !(configuration.ironMassFraction > 0.01) || !(configuration.silicateMassFraction > 0.01) ||
-        std::abs((configuration.ironMassFraction + configuration.silicateMassFraction) - 1.0) > 1.0e-9) {
-        return std::unexpected("Iron and silicate mass fractions must be positive and sum to 1");
+        !std::isfinite(configuration.sulfurMassFraction) || !(configuration.ironMassFraction > 0.01) ||
+        !(configuration.silicateMassFraction > 0.01) || configuration.sulfurMassFraction < 0.0 ||
+        configuration.sulfurMassFraction > 0.05 ||
+        std::abs(
+            (configuration.ironMassFraction + configuration.silicateMassFraction + configuration.sulfurMassFraction) -
+            1.0) > 1.0e-9) {
+        return std::unexpected("Iron, silicate, and sulfur mass fractions must be valid and sum to 1");
     }
     if (!std::isfinite(configuration.potentialTemperatureKelvin) ||
         !(configuration.potentialTemperatureKelvin >= 400.0) || !(configuration.potentialTemperatureKelvin <= 6000.0)) {
@@ -247,7 +271,7 @@ std::expected<InitializedPlanet, std::string> initializePlanet(const PlanetIniti
         return std::unexpected("Planet initialization cancelled");
     }
 
-    const std::array<thermodynamics::ComponentLaw, 2> laws{thermodynamics::ironLaw(), thermodynamics::forsteriteLaw()};
+    const auto laws = thermodynamics::defaultComponentLaws();
     auto zonesResult = solveOneDimensionalHydrostaticProfile(configuration, laws);
     if (!zonesResult) {
         return std::unexpected(std::move(zonesResult.error()));
@@ -265,6 +289,8 @@ std::expected<InitializedPlanet, std::string> initializePlanet(const PlanetIniti
     const std::uint32_t columnCount = grid->totalCellCount;
     const std::uint32_t radialLayerCount = configuration.radialLayerCount;
     const std::size_t totalCells = world::totalColumnCellCount(columnCount, radialLayerCount);
+    const bool includeSulfur = configuration.sulfurMassFraction > 0.0;
+    const std::size_t componentsPerCell = includeSulfur ? 3U : 2U;
 
     double totalSolidAngle = 0.0;
     for (double solidAngle : grid->cellSolidAnglesSteradians) {
@@ -301,7 +327,7 @@ std::expected<InitializedPlanet, std::string> initializePlanet(const PlanetIniti
     fields.internalEnergyJoules.resize(totalCells, 0.0);
     fields.momentumKilogramMetersPerSecond.resize(totalCells, {});
     fields.componentOffsets.resize(totalCells + 1U, 0U);
-    fields.components.resize(totalCells * 2U);
+    fields.components.resize(totalCells * componentsPerCell);
 
     // Cell 0: central spherical inner core ball.
     fields.columnIndexByCell[0] = world::centralCoreColumnSentinel;
@@ -314,33 +340,44 @@ std::expected<InitializedPlanet, std::string> initializePlanet(const PlanetIniti
     fields.componentOffsets[0] = 0U;
     fields.components[0] = {thermodynamics::ironComponent, zones[0].ironMassKilograms};
     fields.components[1] = {thermodynamics::forsteriteComponent, zones[0].silicateMassKilograms};
+    if (includeSulfur) {
+        fields.components[2] = {thermodynamics::sulfurComponent, zones[0].sulfurMassKilograms};
+    }
 
-    // Precompute exact per-shell iron & silicate distributions conserving total mass per species.
+    // Precompute exact per-shell iron, silicate, and sulfur distributions conserving total mass per species.
     std::vector<double> shellIronMass(static_cast<std::size_t>(columnCount) * radialLayerCount, 0.0);
     std::vector<double> shellSilicateMass(static_cast<std::size_t>(columnCount) * radialLayerCount, 0.0);
+    std::vector<double> shellSulfurMass(static_cast<std::size_t>(columnCount) * radialLayerCount, 0.0);
     for (std::uint32_t layer = 0U; layer < radialLayerCount; ++layer) {
         const auto& zone = zones[layer + 1U];
         const double depthFactor = static_cast<double>(layer + 1U) / static_cast<double>(radialLayerCount);
         const double compositionSwing = std::clamp(configuration.mixingAmplitude * 0.75 * depthFactor, 0.0, 0.45);
         double ironSum = 0.0;
         double silicateSum = 0.0;
+        double sulfurSum = 0.0;
         for (std::uint32_t column = 0U; column < columnCount; ++column) {
             const double share = grid->cellSolidAnglesSteradians[column] / totalSolidAngle;
             const double variation = compositionSwing * compositionPattern[column];
             const std::size_t flatIndex = static_cast<std::size_t>(column) * radialLayerCount + layer;
             const double rawIron = zone.ironMassKilograms * share * (1.0 + variation);
             const double rawSilicate = zone.silicateMassKilograms * share * (1.0 - variation * 0.5);
+            const double rawSulfur = zone.sulfurMassKilograms * share * (1.0 - variation * 0.5);
             shellIronMass[flatIndex] = rawIron;
             shellSilicateMass[flatIndex] = rawSilicate;
+            shellSulfurMass[flatIndex] = rawSulfur;
             ironSum += rawIron;
             silicateSum += rawSilicate;
+            sulfurSum += rawSulfur;
         }
         const double ironCorrection = zone.ironMassKilograms / ironSum;
         const double silicateCorrection = zone.silicateMassKilograms / silicateSum;
+        const double sulfurCorrection =
+            (includeSulfur && sulfurSum > 0.0) ? (zone.sulfurMassKilograms / sulfurSum) : 0.0;
         for (std::uint32_t column = 0U; column < columnCount; ++column) {
             const std::size_t flatIndex = static_cast<std::size_t>(column) * radialLayerCount + layer;
             shellIronMass[flatIndex] *= ironCorrection;
             shellSilicateMass[flatIndex] *= silicateCorrection;
+            shellSulfurMass[flatIndex] *= sulfurCorrection;
         }
     }
 
@@ -352,9 +389,9 @@ std::expected<InitializedPlanet, std::string> initializePlanet(const PlanetIniti
     std::vector<thermodynamics::ThermodynamicState> materialStates;
     materialStates.reserve(totalCells);
     {
-        const std::array<world::ComponentMass, 2> coreMixture{fields.components[0], fields.components[1]};
-        auto coreState = thermodynamics::recoverFromVolumeAndEnergy(coreMixture, laws, fields.volumeCubicMeters[0],
-                                                                    fields.internalEnergyJoules[0]);
+        auto coreState =
+            thermodynamics::recoverFromVolumeAndEnergy(std::span{fields.components.data(), componentsPerCell}, laws,
+                                                       fields.volumeCubicMeters[0], fields.internalEnergyJoules[0]);
         if (!coreState) {
             return std::unexpected("Central core thermodynamic recovery failed: " + coreState.error().reason);
         }
@@ -377,6 +414,7 @@ std::expected<InitializedPlanet, std::string> initializePlanet(const PlanetIniti
 
             const double ironMass = shellIronMass[flatIndex];
             const double silicateMass = shellSilicateMass[flatIndex];
+            const double sulfurMass = shellSulfurMass[flatIndex];
             const double depthRatio = static_cast<double>(layer + 1U) / static_cast<double>(radialLayerCount);
             const double thermalDelta =
                 (layer == radialLayerCount - 1U)
@@ -384,12 +422,10 @@ std::expected<InitializedPlanet, std::string> initializePlanet(const PlanetIniti
                     : (surfaceThermalAmplitudeKelvin * 0.35 * depthRatio * depthRatio * thermalPattern[column]);
             const double cellTemperature = std::clamp(zone.temperatureKelvin + thermalDelta, 350.0, 15000.0);
 
-            const std::array<world::ComponentMass, 2> mixture{
-                world::ComponentMass{thermodynamics::ironComponent, ironMass},
-                world::ComponentMass{thermodynamics::forsteriteComponent, silicateMass},
-            };
-            auto state =
-                thermodynamics::evaluateAtPressureAndTemperature(mixture, laws, zone.pressurePascals, cellTemperature);
+            std::array<world::ComponentMass, 3> mixtureBuffer{};
+            const std::size_t mixtureCount = fillCellMixture(mixtureBuffer, ironMass, silicateMass, sulfurMass);
+            auto state = thermodynamics::evaluateAtPressureAndTemperature(std::span{mixtureBuffer.data(), mixtureCount},
+                                                                          laws, zone.pressurePascals, cellTemperature);
             if (!state) {
                 return std::unexpected("Column EOS evaluation failed: " + state.error().reason);
             }
@@ -407,18 +443,20 @@ std::expected<InitializedPlanet, std::string> initializePlanet(const PlanetIniti
             fields.volumeCubicMeters[cellIndex] = exactVolume;
             fields.centroidMeters[cellIndex] = core::scaleVector(direction, centroidRadius);
             fields.internalEnergyJoules[cellIndex] = state->internalEnergyJoules;
-            fields.componentOffsets[cellIndex] = static_cast<std::size_t>(cellIndex) * 2U;
-            fields.components[static_cast<std::size_t>(cellIndex) * 2U] = mixture[0];
-            fields.components[static_cast<std::size_t>(cellIndex) * 2U + 1U] = mixture[1];
+            const std::size_t componentBase = static_cast<std::size_t>(cellIndex) * componentsPerCell;
+            fields.componentOffsets[cellIndex] = componentBase;
+            for (std::size_t speciesIndex = 0U; speciesIndex < componentsPerCell; ++speciesIndex) {
+                fields.components[componentBase + speciesIndex] = mixtureBuffer[speciesIndex];
+            }
 
             state->volumeCubicMeters = exactVolume;
-            state->densityKilogramsPerCubicMeter = (ironMass + silicateMass) / exactVolume;
+            state->densityKilogramsPerCubicMeter = (ironMass + silicateMass + sulfurMass) / exactVolume;
             materialStates.push_back(std::move(*state));
             runningRadius = outerRadius;
         }
         fields.surfaceRadiusMeters[column] = runningRadius;
     }
-    fields.componentOffsets[totalCells] = totalCells * 2U;
+    fields.componentOffsets[totalCells] = totalCells * componentsPerCell;
 
     auto matter = world::makeMatterView(std::move(fields));
     if (!matter) {
@@ -435,26 +473,35 @@ std::expected<InitializedPlanet, std::string> initializePlanet(const PlanetIniti
 
     world::CompensatedSum ironTotal{};
     world::CompensatedSum silicateTotal{};
+    world::CompensatedSum sulfurTotal{};
     for (std::size_t cell = 0U; cell < totalCells; ++cell) {
         for (const auto& entry : world::componentsAt(*(*matter)->fields, cell)) {
-            if (entry.component == thermodynamics::ironComponent) {
+            const auto* equation = thermodynamics::findMaterialEquationOfState(laws, entry.component);
+            if (equation == nullptr) {
+                continue;
+            }
+            if (equation->conservedChemicalFamily == thermodynamics::metallicChemicalFamily) {
                 world::accumulate(ironTotal, entry.kilograms);
-            } else if (entry.component == thermodynamics::forsteriteComponent) {
+            } else if (equation->conservedChemicalFamily == thermodynamics::silicateChemicalFamily) {
                 world::accumulate(silicateTotal, entry.kilograms);
+            } else if (equation->conservedChemicalFamily == thermodynamics::volatileChemicalFamily) {
+                world::accumulate(sulfurTotal, entry.kilograms);
             }
         }
     }
 
     const double totalIron = world::combined(ironTotal);
     const double totalSilicate = world::combined(silicateTotal);
+    const double totalSulfur = world::combined(sulfurTotal);
     const double referenceRadius = (*matter)->reference.meanSurfaceRadiusMeters;
     return InitializedPlanet{
         .matter = std::move(*matter),
         .material = std::move(materialStates),
         .mechanics = std::move(*mechanics),
-        .totalMassKilograms = totalIron + totalSilicate,
+        .totalMassKilograms = totalIron + totalSilicate + totalSulfur,
         .totalIronMassKilograms = totalIron,
         .totalSilicateMassKilograms = totalSilicate,
+        .totalSulfurMassKilograms = totalSulfur,
         .surfaceRadiusMeters = referenceRadius,
         .centralPressurePascals = zones[0].pressurePascals,
         .centralTemperatureKelvin = zones[0].temperatureKelvin,

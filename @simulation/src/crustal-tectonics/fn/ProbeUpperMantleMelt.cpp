@@ -2,6 +2,7 @@
 
 #include "matter/fn/ColumnGeometry.hpp"
 #include "matter/fn/MaterialFields.hpp"
+#include "matter/fn/SpeciesInventoryOperations.hpp"
 #include "radial-mechanics/fn/SolveCellTemperature.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
 #include "thermodynamics/fn/MaterialEvaluation.hpp"
@@ -162,31 +163,7 @@ void restackVolcanicColumnVolumes(world::MaterialFields& fields, std::uint32_t c
 
 bool transferVolcanicComponentMass(world::MaterialFields& fields, std::uint32_t donorCell, std::uint32_t receiverCell,
                                    std::uint32_t componentKey, double massDelta) noexcept {
-    const std::size_t donorBegin = fields.componentOffsets[donorCell];
-    const std::size_t donorEnd = fields.componentOffsets[donorCell + 1U];
-    const std::size_t receiverBegin = fields.componentOffsets[receiverCell];
-    const std::size_t receiverEnd = fields.componentOffsets[receiverCell + 1U];
-    std::size_t donorSlot = donorEnd;
-    std::size_t receiverSlot = receiverEnd;
-    for (std::size_t slot = donorBegin; slot < donorEnd; ++slot) {
-        if (fields.components[slot].component == componentKey) {
-            donorSlot = slot;
-            break;
-        }
-    }
-    for (std::size_t slot = receiverBegin; slot < receiverEnd; ++slot) {
-        if (fields.components[slot].component == componentKey) {
-            receiverSlot = slot;
-            break;
-        }
-    }
-    if (donorSlot == donorEnd || receiverSlot == receiverEnd || !(massDelta > 0.0) ||
-        massDelta >= fields.components[donorSlot].kilograms) {
-        return false;
-    }
-    fields.components[donorSlot].kilograms -= massDelta;
-    fields.components[receiverSlot].kilograms += massDelta;
-    return true;
+    return matter::transferCellComponentMass(fields, donorCell, receiverCell, componentKey, massDelta);
 }
 
 } // namespace derivean::simulation::crustalTectonics

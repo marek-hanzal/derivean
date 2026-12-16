@@ -64,6 +64,9 @@ void checkThreeDimensionalPlumeAndObliqueDownwelling(int& failures) {
     initializationConfiguration.seed = 42U;
     initializationConfiguration.subdivisionLevel = 2U; // 162 columns x 6 layers
     initializationConfiguration.radialLayerCount = 6U;
+    // Archean solid-state creeping mantle potential temperature (1,800 K; Herzberg et al. 2010) so solid silicate
+    // mantle cells are genuinely solid while any 100%-liquid core/magma cells receive true liquid-phase rheology.
+    initializationConfiguration.potentialTemperatureKelvin = 1800.0;
     initializationConfiguration.mixingAmplitude = 0.0;
 
     auto initialized = planetInitialization::initializePlanet(initializationConfiguration);

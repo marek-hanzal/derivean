@@ -7,8 +7,17 @@
 #include <cmath>
 #include <format>
 #include <limits>
+#include <vector>
 
 namespace derivean::simulation::surfaceFlow {
+namespace {
+
+struct SpeciesSolidusVolumeEntry {
+    double solidusTemperatureKelvin = 0.0;
+    double volumeCubicMeters = 0.0;
+};
+
+} // namespace
 
 std::expected<SurfaceFlowMixtureProperties, std::string> evaluateSurfaceFlowMixture(
     const thermodynamics::ThermodynamicState& state, std::span<const thermodynamics::ComponentLaw> laws) {
@@ -30,6 +39,8 @@ std::expected<SurfaceFlowMixtureProperties, std::string> evaluateSurfaceFlowMixt
     double weightedLogLiquidViscosity = 0.0;
     double weightedLogSolidViscosity = 0.0;
     double weightedPercolation = 0.0;
+    std::vector<SpeciesSolidusVolumeEntry> solidusEntries;
+    solidusEntries.reserve(state.components.size());
 
     for (const auto& phase : state.components) {
         const auto* equation = thermodynamics::findMaterialEquationOfState(laws, phase.component);
@@ -43,14 +54,14 @@ std::expected<SurfaceFlowMixtureProperties, std::string> evaluateSurfaceFlowMixt
         liquidMass += phase.liquidMassKilograms;
         liquidVolume += phase.liquidVolumeCubicMeters;
 
-        const double speciesSolidus = thermodynamics::solidusTemperatureKelvin(*equation, pressurePascals);
-        const double speciesLiquidus = thermodynamics::liquidusTemperatureKelvin(*equation, pressurePascals);
+        const auto [speciesSolidus, speciesLiquidus] =
+            thermodynamics::solidusAndLiquidusTemperaturesKelvin(*equation, pressurePascals);
         weightedDensity += speciesVolume * equation->referenceDensityKilogramsPerCubicMeter;
         weightedHeatCapacity += speciesMass * equation->specificHeatCapacityJoulesPerKilogramKelvin;
         weightedLatentHeat += speciesMass * equation->latentHeatOfFusionJoulesPerKilogram;
         if (speciesMass > 0.0) {
-            // First-melt onset solidus of a multi-component mechanical mixture is the lowest-melting phase solidus.
             minimumSolidus = std::min(minimumSolidus, speciesSolidus);
+            solidusEntries.push_back({speciesSolidus, speciesVolume});
             weightedSolidus += speciesMass * speciesSolidus;
             weightedLiquidus += speciesMass * speciesLiquidus;
         }
@@ -74,8 +85,22 @@ std::expected<SurfaceFlowMixtureProperties, std::string> evaluateSurfaceFlowMixt
     if (totalMass > 0.0) {
         properties.specificHeatCapacityJoulesPerKilogramKelvin = weightedHeatCapacity / totalMass;
         properties.latentHeatOfFusionJoulesPerKilogram = weightedLatentHeat / totalMass;
-        properties.firstMeltSolidusTemperatureKelvin =
-            minimumSolidus < std::numeric_limits<double>::max() ? minimumSolidus : 1400.0;
+        // Matrix first-melt solidus: lowest solidus where cumulative phase volume reaches non-trace structural
+        // continuity (>= 1%), preventing sub-percent trace volatiles from shifting bulk silicate solidification.
+        double matrixFirstMeltSolidus = minimumSolidus < std::numeric_limits<double>::max() ? minimumSolidus : 1400.0;
+        if (totalVolume > 0.0 && !solidusEntries.empty()) {
+            std::ranges::sort(solidusEntries, {}, &SpeciesSolidusVolumeEntry::solidusTemperatureKelvin);
+            const double structuralVolumeThreshold = 0.01 * totalVolume;
+            double cumulativeVolume = 0.0;
+            for (const auto& entry : solidusEntries) {
+                cumulativeVolume += entry.volumeCubicMeters;
+                if (cumulativeVolume >= structuralVolumeThreshold) {
+                    matrixFirstMeltSolidus = entry.solidusTemperatureKelvin;
+                    break;
+                }
+            }
+        }
+        properties.firstMeltSolidusTemperatureKelvin = matrixFirstMeltSolidus;
         properties.massWeightedSolidusTemperatureKelvin = weightedSolidus / totalMass;
         properties.liquidusTemperatureKelvin =
             std::max(weightedLiquidus / totalMass, properties.firstMeltSolidusTemperatureKelvin + 50.0);

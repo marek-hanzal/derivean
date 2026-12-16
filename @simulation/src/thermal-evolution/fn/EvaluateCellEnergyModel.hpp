@@ -10,6 +10,10 @@
 #include <utility>
 #include <vector>
 
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
+
 namespace derivean::simulation::thermalEvolution {
 
 // Per-component piecewise-linear melting band term at a fixed cell pressure.
@@ -33,7 +37,7 @@ struct CellCaloricTable {
 
 [[nodiscard]] std::expected<CellCaloricTable, std::string> buildCellCaloricTable(
     const world::MaterialFields& fields, std::span<const double> pressuresPascals,
-    std::span<const thermodynamics::ComponentLaw> laws);
+    std::span<const thermodynamics::ComponentLaw> laws, core::WorkQueue* workQueue = nullptr);
 
 // Updates one cell's melting bands after its pressure changes (e.g., while crossing a melting band).
 void updateCellCaloricBandsForPressure(CellCaloricTable& table, std::size_t cellIndex,

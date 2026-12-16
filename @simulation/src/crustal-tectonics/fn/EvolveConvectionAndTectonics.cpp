@@ -2,11 +2,16 @@
 
 #include "astronomy/fn/MakeInitialOrbitConfiguration.hpp"
 #include "crustal-tectonics/fn/ApplyCrustalDeformation.hpp"
+#include "crustal-tectonics/fn/ApplyPetrologicReactions.hpp"
 #include "crustal-tectonics/fn/ApplyVolcanicAscent.hpp"
+#include "crustal-tectonics/fn/AssembleTectonicsResult.hpp"
 #include "crustal-tectonics/fn/EvaluateLithosphericStress.hpp"
 #include "crustal-tectonics/fn/UpdateMorphologyMemory.hpp"
 #include "crustal-tectonics/fn/VerifyTectonicsConservation.hpp"
+#include "mantle-convection/fn/AdvectConvectionField.hpp"
+#include "mantle-convection/fn/BuildConvectionNetwork.hpp"
 #include "mantle-convection/fn/EvolveMantleConvection.hpp"
+#include "mantle-convection/fn/SolveConvectionPressure.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "radial-mechanics/fn/ComputeCellMobility.hpp"
 #include "radial-mechanics/fn/ComputeTidalPotential.hpp"
@@ -14,24 +19,12 @@
 #include "thermodynamics/fn/ComponentLaws.hpp"
 #include "thermodynamics/fn/RecoverMaterialStates.hpp"
 
-#include <algorithm>
 #include <cmath>
 #include <format>
 #include <utility>
 #include <vector>
 
 namespace derivean::simulation::crustalTectonics {
-namespace {
-
-[[nodiscard]] double computeSurfaceReliefMeters(std::span<const double> surfaceRadiiMeters) noexcept {
-    if (surfaceRadiiMeters.empty()) {
-        return 0.0;
-    }
-    const auto [minimumIterator, maximumIterator] = std::ranges::minmax_element(surfaceRadiiMeters);
-    return std::max(0.0, *maximumIterator - *minimumIterator);
-}
-
-} // namespace
 
 CrustalTectonicsConfiguration makeDefaultCrustalTectonicsConfiguration() noexcept {
     CrustalTectonicsConfiguration configuration{};
@@ -43,7 +36,8 @@ std::expected<CrustalTectonicsResult, std::string> evolveConvectionAndTectonics(
     const world::MaterialFields& fields, std::span<const thermodynamics::ThermodynamicState> initialStates,
     const time::PhysicalInterval& interval, std::span<const thermodynamics::ComponentLaw> laws,
     const CrustalTectonicsConfiguration& configuration, std::stop_token cancellation, core::WorkQueue* workQueue,
-    const PlanetaryMorphologyMemory* priorMorphologyMemory) {
+    const PlanetaryMorphologyMemory* priorMorphologyMemory,
+    const crustalSurface::CrustalSurfaceState* priorCrustalSurface) {
     if (cancellation.stop_requested()) {
         return std::unexpected("Convection and crustal tectonics cancelled");
     }
@@ -61,44 +55,75 @@ std::expected<CrustalTectonicsResult, std::string> evolveConvectionAndTectonics(
     const std::uint32_t columnCount = grid.totalCellCount;
     world::MaterialFields workingFields = fields;
 
-    // 1. 3D Quasi-Static Mantle Convection (buoyancy + div v = 0 pressure projection + advection + S11 viscous
-    // heating).
     mantleConvection::MantleConvectionLedger convectionLedger{};
+    mantleConvection::ConvectionNetwork convectionNetwork{};
+    bool hasNonZeroConvectionFlow = false;
     std::vector<double> upperMantleEdgeVelocities(grid.edges.size(), 0.0);
     std::vector<double> upperMantleRadialVelocities(columnCount, 0.0);
     std::vector<double> columnConvectiveHeatFluxes(columnCount, 0.0);
     std::vector<double> cellCreepingViscosities(
         totalCells, configuration.convectionConfiguration.maximumCreepingViscosityPascalSeconds);
 
+    // 1. Solve the divergence-free convective velocity field at t without mutating workingFields yet,
+    // so lithospheric stress, crustal deformation, volcanism, and petrology all see the exact consistent t state.
     if (configuration.enableMantleConvection) {
-        auto convected =
-            mantleConvection::evolveMantleConvection(workingFields, initialStates, interval, laws,
-                                                     configuration.convectionConfiguration, cancellation, workQueue);
-        if (!convected) {
-            return std::unexpected(std::move(convected.error()));
+        auto networkResult = mantleConvection::buildConvectionNetwork(workingFields, initialStates, laws,
+                                                                      configuration.convectionConfiguration, workQueue);
+        if (!networkResult) {
+            return std::unexpected(std::move(networkResult.error()));
         }
-        workingFields = std::move(convected->fields);
-        upperMantleEdgeVelocities = std::move(convected->upperMantleEdgeVelocitiesMetersPerSecond);
-        upperMantleRadialVelocities = std::move(convected->upperMantleRadialVelocitiesMetersPerSecond);
-        columnConvectiveHeatFluxes = std::move(convected->columnConvectiveHeatFluxWattsPerSquareMeter);
-        cellCreepingViscosities = std::move(convected->cellCreepingViscositiesPascalSeconds);
-        convectionLedger = convected->ledger;
+        convectionNetwork = std::move(*networkResult);
+        auto projectionResult = mantleConvection::solveConvectionPressureProjection(
+            convectionNetwork, configuration.convectionConfiguration, cancellation, workQueue);
+        if (!projectionResult) {
+            return std::unexpected(std::move(projectionResult.error()));
+        }
+        hasNonZeroConvectionFlow = projectionResult->hasNonZeroFlow;
+        cellCreepingViscosities = convectionNetwork.cellCreepingViscositiesPascalSeconds;
+        convectionLedger.maximumDivergenceRelativeResidual = projectionResult->relativeDivergenceResidual;
+        convectionLedger.maximumConvectiveVelocityMetersPerSecond =
+            projectionResult->maximumFaceVelocityMetersPerSecond;
+        convectionLedger.meanUpperMantleVelocityMetersPerSecond =
+            projectionResult->meanUpperMantleVelocityMetersPerSecond;
+        convectionLedger.viscosityBelowFloorCellCount = convectionNetwork.viscosityBelowFloorCellCount;
+        convectionLedger.viscosityInteriorCellCount = convectionNetwork.viscosityInteriorCellCount;
+        convectionLedger.viscosityAboveCeilingCellCount = convectionNetwork.viscosityAboveCeilingCellCount;
+        convectionLedger.pressureSolverIterations = projectionResult->solverIterations;
+
+        for (std::size_t edgeIndex = 0U; edgeIndex < grid.edges.size(); ++edgeIndex) {
+            const std::uint32_t faceIndex = convectionNetwork.upperMantleLateralFaceByVoronoiEdge[edgeIndex];
+            if (faceIndex != mantleConvection::invalidVoronoiEdgeIndex && faceIndex < convectionNetwork.faces.size()) {
+                const auto& face = convectionNetwork.faces[faceIndex];
+                const double massAreaFactor = face.referenceDensityKilogramsPerCubicMeter * face.faceAreaSquareMeters;
+                if (massAreaFactor > 0.0) {
+                    upperMantleEdgeVelocities[edgeIndex] = face.projectedMassFluxKilogramsPerSecond / massAreaFactor;
+                }
+            }
+        }
+        for (std::uint32_t columnIndex = 0U; columnIndex < columnCount; ++columnIndex) {
+            const std::uint32_t faceIndex = convectionNetwork.upperMantleBottomRadialFaceByColumn[columnIndex];
+            if (faceIndex != mantleConvection::invalidVoronoiEdgeIndex && faceIndex < convectionNetwork.faces.size()) {
+                const auto& face = convectionNetwork.faces[faceIndex];
+                const double massAreaFactor = face.referenceDensityKilogramsPerCubicMeter * face.faceAreaSquareMeters;
+                if (massAreaFactor > 0.0) {
+                    upperMantleRadialVelocities[columnIndex] =
+                        face.projectedMassFluxKilogramsPerSecond / massAreaFactor;
+                }
+            }
+        }
     }
 
     PlanetaryMorphologyMemory workingMorphology =
         initializeWorkingMorphologyMemory(grid, priorMorphologyMemory, workingFields.revision);
 
-    // 2. Basal convection traction -> 2D lithospheric strain-rate tensor -> strain-weakened Byerlee yield & Anderson
-    // faults.
     auto stressResult = evaluateLithosphericStress(workingFields, initialStates, laws, upperMantleEdgeVelocities,
                                                    cellCreepingViscosities, columnConvectiveHeatFluxes, configuration,
-                                                   &workingMorphology);
+                                                   &workingMorphology, workQueue);
     if (!stressResult) {
         return std::unexpected(std::move(stressResult.error()));
     }
     LithosphericStressField& stressField = *stressResult;
 
-    // 3. Conservative crustal thickening (mountains) & thinning (rifts/trenches) + thin-plate flexural spreading.
     CrustalDeformationSummary crustalSummary{};
     if (configuration.enableCrustalDeformation) {
         auto deformed =
@@ -110,7 +135,6 @@ std::expected<CrustalTectonicsResult, std::string> evolveConvectionAndTectonics(
         crustalSummary = *deformed;
     }
 
-    // 4. Buoyant Darcy partial-melt magma ascent & volcanism (McKenzie 1984).
     VolcanicAscentSummary volcanicSummary{};
     if (configuration.enableVolcanism) {
         auto erupted = applyVolcanicAscent(workingFields, initialStates, laws, upperMantleRadialVelocities, stressField,
@@ -121,14 +145,37 @@ std::expected<CrustalTectonicsResult, std::string> evolveConvectionAndTectonics(
         volcanicSummary = *erupted;
     }
 
-    const bool anyMatterChanged =
-        convectionLedger.massTransferred || crustalSummary.massTransferred || volcanicSummary.massTransferred;
+    PetrologicReactionSummary petrologicSummary{};
+    if (configuration.enablePetrologicReactions) {
+        auto reacted = applyPetrologicReactions(workingFields, initialStates, laws, durationSeconds, workQueue);
+        if (!reacted) {
+            return std::unexpected(std::move(reacted.error()));
+        }
+        petrologicSummary = *reacted;
+    }
 
-    // 5. ALE radial hydrostatic re-equilibration so surfaceRadiusMeters reflects mountains, rifts, and volcanic
-    // shields.
+    // 2. Conservatively advect the divergence-free mantle convective flux field across all internal faces.
+    if (configuration.enableMantleConvection && hasNonZeroConvectionFlow) {
+        auto advectionResult = mantleConvection::advectConvectionField(
+            workingFields, convectionNetwork, durationSeconds, configuration.convectionConfiguration, cancellation);
+        if (!advectionResult) {
+            return std::unexpected(std::move(advectionResult.error()));
+        }
+        convectionLedger.viscousDissipationEnergyJoules = advectionResult->viscousDissipationEnergyJoules;
+        convectionLedger.advectionEnergyResidualJoules = advectionResult->advectionEnergyResidualJoules;
+        convectionLedger.convectiveHeatTransportWatts = advectionResult->convectiveHeatTransportWatts;
+        convectionLedger.realizedVelocityScaleFactor = advectionResult->realizedVelocityScaleFactor;
+        convectionLedger.clippedMassTransferKilograms = advectionResult->clippedMassTransferKilograms;
+        convectionLedger.advectionSubstepCount = advectionResult->substepCount;
+        convectionLedger.massTransferred = advectionResult->massTransferred;
+    }
+
+    const bool anyMatterChanged = convectionLedger.massTransferred || crustalSummary.massTransferred ||
+                                  volcanicSummary.massTransferred || petrologicSummary.compositionChanged;
+
     radialMechanics::HydrostaticRelaxationSummary hydrostaticSummary{};
     if (configuration.enableHydrostaticEquilibrium && anyMatterChanged) {
-        auto mobilities = radialMechanics::computeCellMobilities(initialStates, laws);
+        auto mobilities = radialMechanics::computeCellMobilities(initialStates, laws, workQueue);
         if (!mobilities) {
             return std::unexpected(std::move(mobilities.error()));
         }
@@ -176,66 +223,26 @@ std::expected<CrustalTectonicsResult, std::string> evolveConvectionAndTectonics(
     const double fluxScale = std::abs(convectionLedger.viscousDissipationEnergyJoules) +
                              std::abs(hydrostaticSummary.pressureVolumeWorkJoules);
     auto conservation = verifyTectonicsConservation(
-        "Convection and tectonics", fields, workingFields, expectedEnergyChange, fluxScale,
+        "Convection and tectonics", fields, workingFields, laws, expectedEnergyChange, fluxScale,
         configuration.speciesMassConservationRelativeTolerance, configuration.energyBalanceRelativeTolerance);
     if (!conservation) {
         return std::unexpected(std::move(conservation.error()));
     }
 
-    const TectonicsLedger ledger{
-        .totalSpeciesMassRelativeError = conservation->maximumSpeciesMassRelativeError,
-        .advectionEnergyResidualJoules = convectionLedger.advectionEnergyResidualJoules +
-                                         crustalSummary.advectionEnergyResidualJoules +
-                                         volcanicSummary.advectionEnergyResidualJoules,
-        .viscousDissipationEnergyJoules = convectionLedger.viscousDissipationEnergyJoules,
-        .pressureVolumeWorkJoules = hydrostaticSummary.pressureVolumeWorkJoules,
-        .netInternalEnergyChangeJoules = conservation->netInternalEnergyChangeJoules,
-        .balanceResidualJoules = conservation->energyBalanceResidualJoules,
-        .convectiveHeatTransportWatts = convectionLedger.convectiveHeatTransportWatts,
-        .eruptedVolcanicMassKilograms = volcanicSummary.eruptedVolcanicMassKilograms,
-        .peakMountainToRiftReliefMeters = computeSurfaceReliefMeters(workingFields.surfaceRadiusMeters),
-        .maximumConvectiveVelocityMetersPerSecond = convectionLedger.maximumConvectiveVelocityMetersPerSecond,
-        .maximumDivergenceRelativeResidual = convectionLedger.maximumDivergenceRelativeResidual,
-        .clippedConvectionMassKilograms = convectionLedger.clippedMassTransferKilograms,
-        .clippedCrustalVolumeCubicMeters = crustalSummary.clippedVolumeCubicMeters,
-        .clippedVolcanicVolumeCubicMeters = volcanicSummary.clippedVolcanicVolumeCubicMeters,
-        .viscosityBelowFloorCellCount = convectionLedger.viscosityBelowFloorCellCount,
-        .viscosityInteriorCellCount = convectionLedger.viscosityInteriorCellCount,
-        .viscosityAboveCeilingCellCount = convectionLedger.viscosityAboveCeilingCellCount,
-        .hydrostaticPressureClampCount = hydrostaticSummary.pressureCeilingClampCount,
-        .hydrostaticGravityClampCount = hydrostaticSummary.gravityFloorClampCount,
-        .activeFaultColumnCount = stressField.activeFaultColumnCount,
-        .activeThrustFaultColumnCount = stressField.activeThrustFaultColumnCount,
-        .activeNormalFaultColumnCount = stressField.activeNormalFaultColumnCount,
-        .activeStrikeSlipFaultColumnCount = stressField.activeStrikeSlipFaultColumnCount,
-        .activeVolcanicColumnCount = volcanicSummary.activeVolcanicColumnCount,
-        .convectionSubstepCount = convectionLedger.advectionSubstepCount,
-        .crustalDeformationSubstepCount = crustalSummary.substepCount,
-        .pressureSolverIterations = convectionLedger.pressureSolverIterations,
-    };
-
-    TectonicSurfaceState surfaceState{
-        .revision = workingFields.revision,
-        .columns = std::move(stressField.columns),
-        .ledger = ledger,
-    };
-
-    return CrustalTectonicsResult{
-        .fields = std::move(workingFields),
-        .states = std::move(finalStates),
-        .surfaceState = std::move(surfaceState),
-        .morphologyMemory = std::move(workingMorphology),
-        .ledger = ledger,
-    };
+    return finalizeTectonicsStepAndCrustalSurface(
+        std::move(workingFields), std::move(finalStates), std::move(workingMorphology), std::move(stressField),
+        convectionLedger, crustalSummary, volcanicSummary, petrologicSummary, hydrostaticSummary, *conservation,
+        interval, durationSeconds, laws, configuration, priorCrustalSurface, std::move(cancellation), workQueue);
 }
 
 std::expected<CrustalTectonicsResult, std::string> evolveConvectionAndTectonics(
     const world::MaterialFields& fields, std::span<const thermodynamics::ThermodynamicState> initialStates,
     const time::PhysicalInterval& interval, std::stop_token cancellation, core::WorkQueue* workQueue,
-    const PlanetaryMorphologyMemory* priorMorphologyMemory) {
+    const PlanetaryMorphologyMemory* priorMorphologyMemory,
+    const crustalSurface::CrustalSurfaceState* priorCrustalSurface) {
     return evolveConvectionAndTectonics(fields, initialStates, interval, thermodynamics::defaultComponentLaws(),
                                         makeDefaultCrustalTectonicsConfiguration(), std::move(cancellation), workQueue,
-                                        priorMorphologyMemory);
+                                        priorMorphologyMemory, priorCrustalSurface);
 }
 
 } // namespace derivean::simulation::crustalTectonics

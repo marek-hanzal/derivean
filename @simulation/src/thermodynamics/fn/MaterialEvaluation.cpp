@@ -5,12 +5,6 @@
 
 namespace derivean::simulation::thermodynamics {
 namespace {
-bool isValidCurve(const SimonGlatzelCurve& curve) {
-    return std::isfinite(curve.referenceTemperatureKelvin) && curve.referenceTemperatureKelvin > 0.0 &&
-           std::isfinite(curve.pressureScalePascals) && curve.pressureScalePascals >= 0.0 &&
-           std::isfinite(curve.exponent) && curve.exponent >= 0.0;
-}
-
 double evaluateSimonGlatzelCurve(const SimonGlatzelCurve& curve, double pressurePascals) {
     if (curve.pressureScalePascals > 0.0 && curve.exponent > 0.0 && pressurePascals > 0.0) {
         return curve.referenceTemperatureKelvin *
@@ -45,61 +39,15 @@ std::expected<void, ThermodynamicError> validatePressure(const MaterialEquationO
 }
 } // namespace
 
-bool isValidMaterialEquationOfState(const MaterialEquationOfState& equation) {
-    const bool liquidusValid = !equation.liquidus || isValidCurve(*equation.liquidus);
-    const bool thermalValid =
-        std::isfinite(equation.thermalConductivityWattsPerMeterKelvin) &&
-        equation.thermalConductivityWattsPerMeterKelvin >= 0.0 && std::isfinite(equation.surfaceThermalEmissivity) &&
-        equation.surfaceThermalEmissivity >= 0.0 && equation.surfaceThermalEmissivity <= 1.0 &&
-        std::isfinite(equation.surfaceBondAlbedo) && equation.surfaceBondAlbedo >= 0.0 &&
-        equation.surfaceBondAlbedo <= 1.0 && std::isfinite(equation.radiogenicReferenceAgeSeconds) &&
-        equation.radiogenicReferenceAgeSeconds >= 0.0;
-    const bool mobilityValid =
-        std::isfinite(equation.liquidViscosityPascalSeconds) && equation.liquidViscosityPascalSeconds >= 0.0 &&
-        std::isfinite(equation.solidReferenceViscosityPascalSeconds) &&
-        equation.solidReferenceViscosityPascalSeconds >= 0.0 &&
-        std::isfinite(equation.solidActivationEnergyJoulesPerMole) &&
-        equation.solidActivationEnergyJoulesPerMole >= 0.0 &&
-        std::isfinite(equation.activationVolumeCubicMetersPerMole) &&
-        equation.activationVolumeCubicMetersPerMole >= 0.0 && std::isfinite(equation.solidReferenceTemperatureKelvin) &&
-        equation.solidReferenceTemperatureKelvin >= 0.0 && std::isfinite(equation.solidReferencePressurePascals) &&
-        equation.solidReferencePressurePascals >= 0.0 &&
-        (!(equation.liquidViscosityPascalSeconds > 0.0 && equation.solidReferenceViscosityPascalSeconds > 0.0) ||
-         equation.solidReferenceViscosityPascalSeconds >= equation.liquidViscosityPascalSeconds) &&
-        std::isfinite(equation.meltPercolationThreshold) && equation.meltPercolationThreshold >= 0.0 &&
-        equation.meltPercolationThreshold <= 1.0 && std::isfinite(equation.characteristicDropletDiameterMeters) &&
-        equation.characteristicDropletDiameterMeters >= 0.0;
-    const bool brittleValid = std::isfinite(equation.internalFrictionCoefficient) &&
-                              equation.internalFrictionCoefficient >= 0.0 && std::isfinite(equation.cohesionPascals) &&
-                              equation.cohesionPascals >= 0.0;
-    if (!thermalValid || !mobilityValid || !brittleValid) {
-        return false;
+std::pair<double, double> solidusAndLiquidusTemperaturesKelvin(const MaterialEquationOfState& equation,
+                                                               double pressurePascals) {
+    const double solidusKelvin = evaluateSimonGlatzelCurve(equation.solidus, pressurePascals);
+    const double minimumLiquidusKelvin = solidusKelvin + equation.meltingBandKelvin;
+    if (equation.liquidus) {
+        return {solidusKelvin,
+                std::max(evaluateSimonGlatzelCurve(*equation.liquidus, pressurePascals), minimumLiquidusKelvin)};
     }
-    for (const auto& isotope : equation.radiogenicIsotopes) {
-        if (!std::isfinite(isotope.presentHeatProductionWattsPerKilogram) ||
-            isotope.presentHeatProductionWattsPerKilogram < 0.0 || !std::isfinite(isotope.halfLifeSeconds) ||
-            isotope.halfLifeSeconds < 0.0) {
-            return false;
-        }
-        if (isotope.presentHeatProductionWattsPerKilogram > 0.0 && !(isotope.halfLifeSeconds > 0.0)) {
-            return false;
-        }
-    }
-    return isValidCurve(equation.solidus) && liquidusValid && std::isfinite(equation.meltingBandKelvin) &&
-           equation.meltingBandKelvin > 0.0 && std::isfinite(equation.specificHeatCapacityJoulesPerKilogramKelvin) &&
-           equation.specificHeatCapacityJoulesPerKilogramKelvin > 0.0 &&
-           std::isfinite(equation.latentHeatOfFusionJoulesPerKilogram) &&
-           equation.latentHeatOfFusionJoulesPerKilogram >= 0.0 &&
-           std::isfinite(equation.referenceDensityKilogramsPerCubicMeter) &&
-           equation.referenceDensityKilogramsPerCubicMeter > 0.0 &&
-           std::isfinite(equation.referenceBulkModulusPascals) && equation.referenceBulkModulusPascals >= 0.0 &&
-           std::isfinite(equation.bulkModulusPressureDerivative) && equation.bulkModulusPressureDerivative >= 0.0 &&
-           std::isfinite(equation.thermalExpansionCoefficientPerKelvin) &&
-           equation.thermalExpansionCoefficientPerKelvin >= 0.0 && std::isfinite(equation.meltingExpansionFraction) &&
-           equation.meltingExpansionFraction >= 0.0 && std::isfinite(equation.referenceTemperatureKelvin) &&
-           equation.referenceTemperatureKelvin > 0.0 && std::isfinite(equation.maximumPressurePascals) &&
-           equation.maximumPressurePascals >= 0.0 && std::isfinite(equation.maximumTemperatureKelvin) &&
-           equation.maximumTemperatureKelvin > 0.0;
+    return {solidusKelvin, minimumLiquidusKelvin};
 }
 
 double solidusTemperatureKelvin(const MaterialEquationOfState& equation, double pressurePascals) {
@@ -107,12 +55,7 @@ double solidusTemperatureKelvin(const MaterialEquationOfState& equation, double 
 }
 
 double liquidusTemperatureKelvin(const MaterialEquationOfState& equation, double pressurePascals) {
-    const double solidusKelvin = solidusTemperatureKelvin(equation, pressurePascals);
-    const double minimumLiquidusKelvin = solidusKelvin + equation.meltingBandKelvin;
-    if (equation.liquidus) {
-        return std::max(evaluateSimonGlatzelCurve(*equation.liquidus, pressurePascals), minimumLiquidusKelvin);
-    }
-    return minimumLiquidusKelvin;
+    return solidusAndLiquidusTemperaturesKelvin(equation, pressurePascals).second;
 }
 
 double liquidMassFraction(double temperatureKelvin, double solidusKelvin, double liquidusKelvin) {
@@ -163,8 +106,7 @@ double specificEntropyJoulesPerKilogramKelvin(const MaterialEquationOfState& equ
 
 PhaseProperties evaluateMaterialProperties(const MaterialEquationOfState& equation, double pressurePascals,
                                            double temperatureKelvin) {
-    const double solidusKelvin = solidusTemperatureKelvin(equation, pressurePascals);
-    const double liquidusKelvin = liquidusTemperatureKelvin(equation, pressurePascals);
+    const auto [solidusKelvin, liquidusKelvin] = solidusAndLiquidusTemperaturesKelvin(equation, pressurePascals);
     const double liquidFraction = liquidMassFraction(temperatureKelvin, solidusKelvin, liquidusKelvin);
     const double density = densityKilogramsPerCubicMeter(equation, pressurePascals, temperatureKelvin, liquidFraction);
     const double specificVolume = 1.0 / density;

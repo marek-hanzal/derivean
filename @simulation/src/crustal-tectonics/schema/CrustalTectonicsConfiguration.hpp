@@ -1,6 +1,7 @@
 #pragma once
 
 #include "astronomy/schema/PlanetaryOrbitConfiguration.hpp"
+#include "crustal-surface/schema/CrustalSurfaceConfiguration.hpp"
 #include "crustal-tectonics/constant/CrustalTectonicsConstants.hpp"
 #include "mantle-convection/schema/MantleConvectionConfiguration.hpp"
 
@@ -12,9 +13,12 @@ struct CrustalTectonicsConfiguration {
     bool enableMantleConvection = true;
     bool enableCrustalDeformation = true;
     bool enableVolcanism = true;
+    bool enablePetrologicReactions = true;
+    bool enableCrustalSurface = true;
     bool enableHydrostaticEquilibrium = true;
     bool enableTidalPotential = true;
     mantleConvection::MantleConvectionConfiguration convectionConfiguration{};
+    crustalSurface::CrustalSurfaceConfiguration crustalSurfaceConfiguration{};
     astronomy::PlanetaryOrbitConfiguration orbitConfiguration{};
     double minimumTectonicStrainRatePerSecond = defaultMinimumTectonicStrainRatePerSecond;
     double andersonDivergenceToShearRatio = defaultAndersonDivergenceToShearRatio;

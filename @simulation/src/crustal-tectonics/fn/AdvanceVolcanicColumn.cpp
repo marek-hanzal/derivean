@@ -3,18 +3,21 @@
 #include "crustal-tectonics/constant/CrustalTectonicsConstants.hpp"
 #include "crustal-tectonics/fn/EvaluateVolcanicColumnRate.hpp"
 #include "crustal-tectonics/fn/ProbeUpperMantleMelt.hpp"
+#include "crustal-tectonics/fn/VolcanicPetrologyHelpers.hpp"
 #include "matter/fn/ColumnGeometry.hpp"
 #include "matter/fn/MaterialFields.hpp"
+#include "thermodynamics/fn/ComponentLaws.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <map>
 #include <vector>
 
 namespace derivean::simulation::crustalTectonics {
 namespace {
 
-constexpr std::uint32_t maximumVolcanicColumnSubsteps = 256U;
+constexpr std::uint32_t maximumVolcanicColumnSubsteps = 512U;
 
 } // namespace
 
@@ -32,7 +35,7 @@ VolcanicColumnOutcome advanceVolcanicColumn(world::MaterialFields& fields,
     const double minimumLocalSourceVolume = defaultMinimumLocalCellVolumeRetentionFraction * initialSourceVolume;
 
     const auto initialSample = evaluateVolcanicColumnRate(fields, states, laws, columnDiagnostics, context,
-                                                          configuration, minimumLocalSourceVolume, false);
+                                                          configuration, minimumLocalSourceVolume, true);
     if (!(initialSample.darcyEruptionSpeedMetersPerSecond > 0.0) ||
         !(initialSample.excessMeltVolumeCubicMeters > 0.0)) {
         return outcome;
@@ -68,8 +71,11 @@ VolcanicColumnOutcome advanceVolcanicColumn(world::MaterialFields& fields,
         std::clamp(configuration.maximumVolcanicSurfaceExchangeFraction, 0.01, 0.49);
     const double maximumSourceMeltFraction =
         std::clamp(configuration.maximumVolcanicSourceMeltExtractionFraction, 0.01, 0.90);
+    const double sourcePressurePascals = std::max(0.0, states[sourceCell].pressurePascals);
 
+    std::map<std::uint32_t, double> depositedMassBySpecies;
     double weightedMagmaTemperatureSum = 0.0;
+    double netExtrusiveVolumeCubicMeters = 0.0;
     double lastTransferEndSeconds = 0.0;
     for (std::uint32_t substep = 0U; substep < substepCount; ++substep) {
         const auto sample = (substep == 0U)
@@ -90,8 +96,6 @@ VolcanicColumnOutcome advanceVolcanicColumn(world::MaterialFields& fields,
         const double extractionFraction = -std::expm1(-drainageRatePerSecond * substepDurationSeconds);
         const double requestedSubstepVolume = sample.excessMeltVolumeCubicMeters * extractionFraction;
 
-        // Coupled mass-volume-energy stability bound using explicit CrustalTectonicsConfiguration fields:
-        // ensures extracted energy always equals exact extracted mass * liquid specific energy without decoupling.
         const double sourceBeforeEnergy = fields.internalEnergyJoules[sourceCell];
         const double surfaceBeforeEnergy = fields.internalEnergyJoules[surfaceCell];
         double totalLiquidEnergy = 0.0;
@@ -122,20 +126,28 @@ VolcanicColumnOutcome advanceVolcanicColumn(world::MaterialFields& fields,
         double eruptedMass = 0.0;
         double eruptedEnergy = 0.0;
         for (std::size_t index = 0U; index < sample.meltProbe.componentKeys.size(); ++index) {
-            const double deltaMeltMass = meltFractionOfLiquid * sample.meltProbe.speciesLiquidMassesKilograms[index];
-            if (transferVolcanicComponentMass(fields, sourceCell, surfaceCell, sample.meltProbe.componentKeys[index],
-                                              deltaMeltMass)) {
-                eruptedMass += deltaMeltMass;
-                eruptedEnergy += deltaMeltMass * sample.meltProbe.speciesLiquidSpecificEnergiesJoulesPerKilogram[index];
+            const std::uint32_t componentKey = sample.meltProbe.componentKeys[index];
+            const auto* equation = thermodynamics::findMaterialEquationOfState(laws, componentKey);
+            double exsolutionBoost = 1.0;
+            if (equation != nullptr && equation->volcanicExsolutionPartitionFactor > 1.0) {
+                exsolutionBoost = equation->volcanicExsolutionPartitionFactor;
+            }
+            const double rawDeltaMass =
+                exsolutionBoost * meltFractionOfLiquid * sample.meltProbe.speciesLiquidMassesKilograms[index];
+            const double cappedDeltaMass =
+                std::min(rawDeltaMass, 0.5 * sample.meltProbe.speciesLiquidMassesKilograms[index]);
+            if (cappedDeltaMass > 0.0) {
+                depositExtractedMeltWithDifferentiation(fields, laws, sourceCell, surfaceCell, componentKey,
+                                                        cappedDeltaMass, sourcePressurePascals, depositedMassBySpecies);
+                eruptedMass += cappedDeltaMass;
+                eruptedEnergy +=
+                    cappedDeltaMass * sample.meltProbe.speciesLiquidSpecificEnergiesJoulesPerKilogram[index];
             }
         }
         if (!(eruptedMass > 0.0)) {
             break;
         }
 
-        // Local Airy isostatic basal subsidence return (Turcotte & Schubert 2014 Ch. 2):
-        // erupted basaltic crust of density rho_crust displaces basal mantle of density rho_mantle in ratio
-        // rho_crust / rho_mantle, leaving realistic emergent volcanic freeboard (1 - rho_crust / rho_mantle).
         const double crustalDensity = std::max(states[surfaceCell].densityKilogramsPerCubicMeter, 1.0);
         const double sourceDensity = std::max(sample.meltProbe.sourceBulkDensityKilogramsPerCubicMeter, crustalDensity);
         const double airyReturnRatio = std::clamp(crustalDensity / sourceDensity, 0.0, 1.0);
@@ -163,15 +175,17 @@ VolcanicColumnOutcome advanceVolcanicColumn(world::MaterialFields& fields,
         }
         const double returnedEnergy = returnedMass * basalCrustSpecificEnergy;
 
+        const double netSubstepExtrusiveVolume =
+            std::max(0.0, substepEruptVolume - returnFraction * currentSurfaceVolume);
         fields.internalEnergyJoules[sourceCell] += returnedEnergy - eruptedEnergy;
         fields.internalEnergyJoules[surfaceCell] += eruptedEnergy - returnedEnergy;
-        restackVolcanicColumnVolumes(fields, context.columnIndex, sourceCell, surfaceCell,
-                                     substepEruptVolume - returnFraction * currentSurfaceVolume);
+        restackVolcanicColumnVolumes(fields, context.columnIndex, sourceCell, surfaceCell, netSubstepExtrusiveVolume);
 
         outcome.energyResidualJoules += (fields.internalEnergyJoules[sourceCell] - sourceBeforeEnergy) +
                                         (fields.internalEnergyJoules[surfaceCell] - surfaceBeforeEnergy);
         outcome.eruptedMassKilograms += eruptedMass;
         outcome.eruptedVolumeCubicMeters += substepEruptVolume;
+        netExtrusiveVolumeCubicMeters += netSubstepExtrusiveVolume;
         weightedMagmaTemperatureSum += substepEruptVolume * sample.meltProbe.sourceTemperatureKelvin;
         lastTransferEndSeconds = static_cast<double>(substep + 1U) * substepDurationSeconds;
         outcome.massTransferred = true;
@@ -180,6 +194,13 @@ VolcanicColumnOutcome advanceVolcanicColumn(world::MaterialFields& fields,
     if (outcome.eruptedVolumeCubicMeters > 0.0) {
         outcome.eruptedMagmaTemperatureKelvin = weightedMagmaTemperatureSum / outcome.eruptedVolumeCubicMeters;
         outcome.remainingCoolingDurationSeconds = std::max(0.0, context.durationSeconds - lastTransferEndSeconds);
+        // Emplace the exact net extrusive volume added to the 3D surface shell (matching restackVolcanicColumnVolumes)
+        // so 3D surface radius growth and 2D L_surface lava emplacement conserve extruded volume identically.
+        if (netExtrusiveVolumeCubicMeters > 0.0) {
+            populateVolcanicEruptionRecord(outcome.eruptionRecord, context.columnIndex, depositedMassBySpecies, laws,
+                                           netExtrusiveVolumeCubicMeters, outcome.eruptedMagmaTemperatureKelvin,
+                                           outcome.remainingCoolingDurationSeconds);
+        }
     }
     return outcome;
 }

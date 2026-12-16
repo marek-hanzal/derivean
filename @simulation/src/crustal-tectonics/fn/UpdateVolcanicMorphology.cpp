@@ -14,12 +14,26 @@ void updateVolcanicColumnMorphology(ColumnMorphologyState& columnMemory, const c
                                     double surfaceFluidMobilityFactor, double eruptedVolumeCubicMeters,
                                     double eruptedMagmaTemperatureKelvin, double durationSeconds,
                                     double remainingCoolingDurationSeconds) noexcept {
-    if (surfaceFluidMobilityFactor >= 0.5) {
-        columnMemory.cumulativeVolcanicVolumeCubicMeters = 0.0;
-        columnMemory.cumulativeVolcanicDepositMeters = 0.0;
-        columnMemory.volcanicVentDirectionUnit = {};
-        columnMemory.volcanicVentTemperatureKelvin = 0.0;
-        return;
+    // Continuous C^1 viscous remelting relaxation above crystal-framework disaggregation (mobility > 0.25):
+    // strictly zero decay for solid extinct edifices on rigid lithosphere, smooth ramp into liquid magma oceans
+    // with zero discontinuous history wipe cliff at mobility == 0.5.
+    const double remeltExcess = std::clamp((surfaceFluidMobilityFactor - 0.25) / 0.75, 0.0, 1.0);
+    constexpr double moltenRemeltingTimescaleSeconds = 1.0e5 * chronology::secondsPerJulianYear;
+    if (remeltExcess > 0.0 && durationSeconds > 0.0 && std::isfinite(durationSeconds)) {
+        const double remeltDecay = std::exp(
+            -std::min((durationSeconds * remeltExcess * remeltExcess) / moltenRemeltingTimescaleSeconds, 60.0));
+        columnMemory.cumulativeVolcanicVolumeCubicMeters *= remeltDecay;
+        columnMemory.cumulativeVolcanicDepositMeters *= remeltDecay;
+        if (columnMemory.cumulativeVolcanicDepositMeters < 1.0e-3) {
+            columnMemory.cumulativeVolcanicVolumeCubicMeters = 0.0;
+            columnMemory.cumulativeVolcanicDepositMeters = 0.0;
+            columnMemory.volcanicVentDirectionUnit = {};
+            columnMemory.volcanicVentTemperatureKelvin = 0.0;
+        } else if (columnMemory.volcanicVentTemperatureKelvin > 0.0) {
+            columnMemory.volcanicVentTemperatureKelvin =
+                ambientSurfaceTemperatureKelvin +
+                (columnMemory.volcanicVentTemperatureKelvin - ambientSurfaceTemperatureKelvin) * remeltDecay;
+        }
     }
 
     const double coolingTimescaleSeconds = defaultVolcanicVentCoolingTimescaleYears * chronology::secondsPerJulianYear;

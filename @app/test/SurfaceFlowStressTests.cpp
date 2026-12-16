@@ -13,6 +13,8 @@
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-flow-patch/fn/InterpolateAuthoritativeFlowColumn.hpp"
 #include "surface-flow-patch/fn/ReadAuthoritativeFlowColumn.hpp"
+#include "surface-flow-patch/fn/WorldSurfaceFlowDomain.hpp"
+#include "surface-flow-patch/fn/WorldSurfaceFlowTileFrame.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "ui/DesktopUiTestHelpers.hpp"
 #include "ui/service/DiagnosticHud.hpp"
@@ -421,7 +423,21 @@ bool verifySurfaceFlowStress(render::device::GraphicsDevice&) {
         }
         const auto sunVector = (*preparedOrbital)->spaceSky.sunDirectionAndIrradianceScale;
         const glm::dvec3 sunDirectionUnit = glm::normalize(glm::dvec3{sunVector.x, sunVector.y, sunVector.z});
-        const core::Vector3Double moltenSite = findSunlitSiteByTemperature(*snapshot, sunDirectionUnit, true);
+        core::Vector3Double moltenSite = findSunlitSiteByTemperature(*snapshot, sunDirectionUnit, true);
+        // Anchor on the center tile of the enclosing canonical 3 x 3 domain (<= 181 m shift inside the same Voronoi
+        // column) so perimeter continuity and single-tile east flight are independent of planet radius mod 384 m.
+        {
+            const double radiusMeters = snapshot->reference.meanSurfaceRadiusMeters;
+            const auto initialKey = engine::surfaceFlowPatch::quantizeWorldSurfaceFlowTileKey(
+                snapshot->runIdentity, snapshot->sample->matter->fields->revision,
+                glm::dvec3{moltenSite.coordinateX, moltenSite.coordinateY, moltenSite.coordinateZ}, radiusMeters);
+            const auto domainKeys = engine::surfaceFlowPatch::resolveCanonicalDomainTileKeys(initialKey, radiusMeters);
+            if (domainKeys.size() == 9U) {
+                const glm::dvec3 centerUnit =
+                    engine::surfaceFlowPatch::computeWorldSurfaceFlowTileCenterDirection(domainKeys[4U], radiusMeters);
+                moltenSite = {centerUnit.x, centerUnit.y, centerUnit.z};
+            }
+        }
 
         const auto checkStep = [&](bool condition, const char* label) {
             if (!condition) {
@@ -860,15 +876,15 @@ bool verifySurfaceFlowStress(render::device::GraphicsDevice&) {
             const auto sampleBefore = engine::surfaceExplorer::sampleSurfaceReliefWithHint(
                 *scene.planet.surfaceState().relief, probeDirection, hintBefore, &elevationBefore);
 
-            // Fly 150 m strictly east (> tile stride + hysteresis) without advancing live flow clock, then stop to
-            // hover.
+            // Fly one exact canonical world-tile stride (128 m) strictly east so any starting position inside tile A
+            // lands in immediately adjacent tile B without skipping across two tiles past the probe's overlap window.
             checkStep(scene.planet.setSurfaceOrientation(0.5 * std::numbers::pi, 0.0).has_value(), "face east");
-            checkStep(scene.planet.setSurfaceCruiseSpeed(150.0).has_value(), "set 150 m/s cruise");
+            checkStep(scene.planet.setSurfaceCruiseSpeed(128.0).has_value(), "set 128 m/s single-tile cruise");
             engine::surfaceExplorer::SurfaceMotion flyEast{};
             flyEast.forward = 1.0;
-            checkStep(scene.planet.stepSurfaceMotion(flyEast, 1.0).has_value(), "fly 150 m east");
+            checkStep(scene.planet.stepSurfaceMotion(flyEast, 1.0).has_value(), "fly 128 m east");
             checkStep(scene.planet.stepSurfaceMotion(engine::surfaceExplorer::SurfaceMotion{}, 0.0).has_value(),
-                      "stop hover after 150 m east flight");
+                      "stop hover after 128 m east flight");
             checkStep(waitForSurfaceFlowCatchUp(scene.planet), "wait for adjacent world-fixed tile async catch-up");
 
             const auto afterFlow = scene.planet.surfaceState().relief->localFlow;

@@ -440,9 +440,9 @@ bool checkPlanetEngine() {
                            "Archive v3 rejects legacy v2 tetrahedral format cleanly");
 
         auto legacySchema = *encoded;
-        legacySchema[20] = std::byte{11}; // productionGraphSchema version 11 (pre-tectonicSurface archive parity)
+        legacySchema[20] = std::byte{12}; // productionGraphSchema version 12 (pre-crustalSurface archive parity)
         ok &= checkFailure(!planetRestoration::decode(legacySchema, 99U).has_value(),
-                           "Archive rejects legacy productionGraphSchema v11 cleanly");
+                           "Archive rejects legacy productionGraphSchema v12 cleanly");
 
         const auto restored = planetRestoration::decode(*encoded, 99U);
         ok &= checkFailure(
@@ -454,8 +454,11 @@ bool checkPlanetEngine() {
                 restored->snapshot->sample->continuation.morphologyMemory != nullptr &&
                 restored->snapshot->sample->continuation == stepOne.snapshot->sample->continuation &&
                 restored->snapshot->tectonicSurface != nullptr && stepOne.snapshot->tectonicSurface != nullptr &&
-                *restored->snapshot->tectonicSurface == *stepOne.snapshot->tectonicSurface,
-            "PlanetRestoration::decode round-trips cooled Voronoi snapshot, morphology, and tectonicSurface bitwise");
+                *restored->snapshot->tectonicSurface == *stepOne.snapshot->tectonicSurface &&
+                restored->snapshot->crustalSurface != nullptr && stepOne.snapshot->crustalSurface != nullptr &&
+                *restored->snapshot->crustalSurface == *stepOne.snapshot->crustalSurface,
+            "PlanetRestoration::decode round-trips cooled Voronoi snapshot, morphology, tectonicSurface, and "
+            "crustalSurface bitwise");
     }
 
     // 4. Test bidirectional Deep Time <-> Day Time at intermediate step 1, archive roundtrip, and final step.
@@ -564,16 +567,18 @@ bool checkPlanetEngine() {
                                 const auto& restored = *decodedStatus->snapshot;
                                 const auto& grid = *original.sample->matter->grid;
                                 const double radiusMeters = original.sample->matter->reference.meanSurfaceRadiusMeters;
-                                bool parityOk = original.sample->matter->fields->internalEnergyJoules ==
-                                                    restored.sample->matter->fields->internalEnergyJoules &&
-                                                original.sample->matter->fields->surfaceRadiusMeters ==
-                                                    restored.sample->matter->fields->surfaceRadiusMeters &&
-                                                original.sample->matter->fields->components ==
-                                                    restored.sample->matter->fields->components &&
-                                                original.sample->continuation == restored.sample->continuation &&
-                                                original.tectonicSurface != nullptr &&
-                                                restored.tectonicSurface != nullptr &&
-                                                *original.tectonicSurface == *restored.tectonicSurface;
+                                bool parityOk =
+                                    original.sample->matter->fields->internalEnergyJoules ==
+                                        restored.sample->matter->fields->internalEnergyJoules &&
+                                    original.sample->matter->fields->surfaceRadiusMeters ==
+                                        restored.sample->matter->fields->surfaceRadiusMeters &&
+                                    original.sample->matter->fields->components ==
+                                        restored.sample->matter->fields->components &&
+                                    original.sample->continuation == restored.sample->continuation &&
+                                    original.tectonicSurface != nullptr && restored.tectonicSurface != nullptr &&
+                                    *original.tectonicSurface == *restored.tectonicSurface &&
+                                    original.crustalSurface != nullptr && restored.crustalSurface != nullptr &&
+                                    *original.crustalSurface == *restored.crustalSurface;
                                 double maximumHeatFluxDifference = 0.0;
                                 double maximumTemperatureDifference = 0.0;
                                 std::uint32_t faultColumn = 0U;
@@ -650,7 +655,10 @@ bool checkPlanetEngine() {
                                             (*steppedTwo)->sample->continuation &&
                                         (*restoredStepTwo)->tectonicSurface != nullptr &&
                                         (*steppedTwo)->tectonicSurface != nullptr &&
-                                        *(*restoredStepTwo)->tectonicSurface == *(*steppedTwo)->tectonicSurface,
+                                        *(*restoredStepTwo)->tectonicSurface == *(*steppedTwo)->tectonicSurface &&
+                                        (*restoredStepTwo)->crustalSurface != nullptr &&
+                                        (*steppedTwo)->crustalSurface != nullptr &&
+                                        *(*restoredStepTwo)->crustalSurface == *(*steppedTwo)->crustalSurface,
                                     "Restored 1 Myr Seed 42 advances 1 Myr -> 2 Myr bitwise identically to live run");
                                 std::printf("  [Save/Load parity 1 Myr L=4] maxHeatFluxDiff=%.3e W/m^2 | "
                                             "maxTempDiff=%.3e K | maxGroundDiff=%.3e m | 1->2 Myr bitwise=OK\n",
@@ -669,10 +677,11 @@ bool checkPlanetEngine() {
         }
     }
 
-    // 6. Verify A12 grid resolution unlock (L=6 and L=7 accepted; L=8 rejected; default remains L=4).
+    // 6. Verify production L=5 default and A12 grid resolution unlock (L=6 and L=7 accepted; L=8 rejected).
     {
         planetRun::Configuration defaultConfiguration{};
-        ok &= checkFailure(defaultConfiguration.surfaceRefinements == 4U, "Default planetary subdivision remains L=4");
+        ok &= checkFailure(defaultConfiguration.surfaceRefinements == 5U,
+                           "Default planetary subdivision is production L=5 (10,242 3D cols + L=7 2D crust)");
         planetRun::Configuration levelSixConfiguration = defaultConfiguration;
         levelSixConfiguration.surfaceRefinements = 6U;
         ok &= checkFailure(planetRun::checkConfiguration(levelSixConfiguration).has_value(),

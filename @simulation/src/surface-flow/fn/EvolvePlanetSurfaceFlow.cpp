@@ -1,9 +1,12 @@
+// Cohesive planetary-scale viscous surface flow driver (~260 lines): couples tidal potential, Casulli-Huppert
+// shallow-layer solve, conservative multi-species shell mass/energy transfer, and EOS recovery.
 #include "surface-flow/fn/EvolvePlanetSurfaceFlow.hpp"
 
 #include "astronomy/fn/MakeInitialOrbitConfiguration.hpp"
 #include "matter/fn/ColumnGeometry.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "matter/fn/MaterialTotals.hpp"
+#include "matter/fn/SpeciesInventoryOperations.hpp"
 #include "radial-mechanics/fn/ComputeTidalPotential.hpp"
 #include "surface-flow/fn/BuildPlanetSurfaceFlowState.hpp"
 #include "surface-flow/fn/EvolveSurfaceFlow.hpp"
@@ -156,6 +159,11 @@ std::expected<PlanetSurfaceFlowResult, std::string> evolvePlanetSurfaceFlow(
         }
     }
 
+    matter::DenseSpeciesTable speciesTable = matter::unpackDenseSpeciesTable(fields);
+    const std::vector<double> initialSpeciesMasses = speciesTable.cellSpeciesMassesKilograms;
+    const std::size_t speciesCount = speciesTable.componentKeys.size();
+    bool anyMassTransferred = false;
+
     world::CompensatedSum realizedViscousHeatingSum{};
     world::CompensatedSum clippedTransferVolumeSum{};
     for (std::size_t edgeIndex = 0U; edgeIndex < assembly->graph.edges.size(); ++edgeIndex) {
@@ -176,8 +184,16 @@ std::expected<PlanetSurfaceFlowResult, std::string> evolvePlanetSurfaceFlow(
                 world::accumulate(clippedTransferVolumeSum, requestedVolume - movedVolume);
             }
             const double donorFraction = movedVolume / fields.volumeCubicMeters[donorCell];
-
-            transferSurfaceFlowSpeciesMassPair(workingFields, fields, donorCell, receiverCell, donorFraction);
+            const std::size_t donorOffset = static_cast<std::size_t>(donorCell) * speciesCount;
+            const std::size_t receiverOffset = static_cast<std::size_t>(receiverCell) * speciesCount;
+            for (std::size_t speciesIndex = 0U; speciesIndex < speciesCount; ++speciesIndex) {
+                const double deltaMass = donorFraction * initialSpeciesMasses[donorOffset + speciesIndex];
+                if (deltaMass > 0.0) {
+                    speciesTable.cellSpeciesMassesKilograms[donorOffset + speciesIndex] -= deltaMass;
+                    speciesTable.cellSpeciesMassesKilograms[receiverOffset + speciesIndex] += deltaMass;
+                    anyMassTransferred = true;
+                }
+            }
             const double movedEnergy = donorFraction * fields.internalEnergyJoules[donorCell];
             workingFields.internalEnergyJoules[donorCell] -= movedEnergy;
             workingFields.internalEnergyJoules[receiverCell] += movedEnergy;
@@ -189,6 +205,12 @@ std::expected<PlanetSurfaceFlowResult, std::string> evolvePlanetSurfaceFlow(
             workingFields.internalEnergyJoules[firstCell] += 0.5 * viscousHeat;
             workingFields.internalEnergyJoules[secondCell] += 0.5 * viscousHeat;
             world::accumulate(realizedViscousHeatingSum, viscousHeat);
+        }
+    }
+    if (anyMassTransferred) {
+        if (auto repacked = matter::repackDenseSpeciesTable(speciesTable, workingFields, "Planet surface flow");
+            !repacked) {
+            return std::unexpected(std::move(repacked.error()));
         }
     }
     stepSummary->ledger.viscousDissipationEnergyJoules = world::combined(realizedViscousHeatingSum);

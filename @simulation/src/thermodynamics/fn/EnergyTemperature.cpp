@@ -3,6 +3,7 @@
 #include "thermodynamics/fn/MixtureComposition.hpp"
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <vector>
 
 namespace derivean::simulation::thermodynamics {
@@ -10,7 +11,91 @@ namespace {
 struct MeltingInterval {
     double solidusKelvin;
     double liquidusKelvin;
+    double solidusPressureSlopeKelvinPerPascal;
+    double liquidusPressureSlopeKelvinPerPascal;
 };
+
+[[nodiscard]] double simonGlatzelPressureSlope(const SimonGlatzelCurve& curve, double curveTemperatureKelvin,
+                                               double pressurePascals) noexcept {
+    if (curve.pressureScalePascals > 0.0 && curve.exponent > 0.0 && pressurePascals >= 0.0) {
+        return (curve.exponent * curveTemperatureKelvin) / (curve.pressureScalePascals + pressurePascals);
+    }
+    return 0.0;
+}
+
+[[nodiscard]] MeltingInterval computeMeltingInterval(const MaterialEquationOfState& equation,
+                                                     double pressurePascals) noexcept {
+    const auto [solidusKelvin, liquidusKelvin] = solidusAndLiquidusTemperaturesKelvin(equation, pressurePascals);
+    const double solidusSlope = simonGlatzelPressureSlope(equation.solidus, solidusKelvin, pressurePascals);
+    const double minimumLiquidusKelvin = solidusKelvin + equation.meltingBandKelvin;
+    if (equation.liquidus && liquidusKelvin > minimumLiquidusKelvin) {
+        return {solidusKelvin, liquidusKelvin, solidusSlope,
+                simonGlatzelPressureSlope(*equation.liquidus, liquidusKelvin, pressurePascals)};
+    }
+    return {solidusKelvin, liquidusKelvin, solidusSlope, solidusSlope};
+}
+
+[[nodiscard]] std::pair<double, double> evaluateVolumeAndPressureDerivativeAtTemperature(
+    std::span<const BoundComponent> items, std::span<const MeltingInterval> intervals, double pressurePascals,
+    double temperatureKelvin) noexcept {
+    double energyPressureNumerator = 0.0;
+    double effectiveHeatCapacity = 0.0;
+    for (std::size_t index = 0U; index < items.size(); ++index) {
+        const auto& equation = *items[index].equation;
+        const double mass = items[index].massKilograms;
+        effectiveHeatCapacity += mass * equation.specificHeatCapacityJoulesPerKilogramKelvin;
+        const auto& interval = intervals[index];
+        if (temperatureKelvin > interval.solidusKelvin && temperatureKelvin < interval.liquidusKelvin) {
+            const double bandWidth = interval.liquidusKelvin - interval.solidusKelvin;
+            const double liquidFraction = (temperatureKelvin - interval.solidusKelvin) / bandWidth;
+            const double liquidFractionPressureDerivative =
+                -((1.0 - liquidFraction) * interval.solidusPressureSlopeKelvinPerPascal +
+                  liquidFraction * interval.liquidusPressureSlopeKelvinPerPascal) /
+                bandWidth;
+            energyPressureNumerator +=
+                mass * equation.latentHeatOfFusionJoulesPerKilogram * liquidFractionPressureDerivative;
+            effectiveHeatCapacity += (mass * equation.latentHeatOfFusionJoulesPerKilogram) / bandWidth;
+        }
+    }
+    const double temperaturePressureSlope =
+        effectiveHeatCapacity > 0.0 ? (-energyPressureNumerator / effectiveHeatCapacity) : 0.0;
+
+    world::CompensatedSum volume;
+    double volumePressureDerivative = 0.0;
+    for (std::size_t index = 0U; index < items.size(); ++index) {
+        const auto& item = items[index];
+        const auto& equation = *item.equation;
+        const auto& interval = intervals[index];
+        const double liquidFraction =
+            liquidMassFraction(temperatureKelvin, interval.solidusKelvin, interval.liquidusKelvin);
+        const double density =
+            densityKilogramsPerCubicMeter(equation, pressurePascals, temperatureKelvin, liquidFraction);
+        const double componentVolume = item.massKilograms / density;
+        world::accumulate(volume, componentVolume);
+
+        double compressionSlope = 0.0;
+        if (equation.referenceBulkModulusPascals > 0.0 && pressurePascals >= 0.0) {
+            const double modulusAtPressure = equation.referenceBulkModulusPascals +
+                                             std::max(0.0, equation.bulkModulusPressureDerivative) * pressurePascals;
+            if (modulusAtPressure > 0.0) {
+                compressionSlope = 1.0 / modulusAtPressure;
+            }
+        }
+        double totalLiquidFractionSlope = 0.0;
+        if (temperatureKelvin > interval.solidusKelvin && temperatureKelvin < interval.liquidusKelvin) {
+            const double bandWidth = interval.liquidusKelvin - interval.solidusKelvin;
+            const double partialPressure = -((1.0 - liquidFraction) * interval.solidusPressureSlopeKelvinPerPascal +
+                                             liquidFraction * interval.liquidusPressureSlopeKelvinPerPascal) /
+                                           bandWidth;
+            totalLiquidFractionSlope = partialPressure + temperaturePressureSlope / bandWidth;
+        }
+        const double logDensitySlope = compressionSlope -
+                                       equation.thermalExpansionCoefficientPerKelvin * temperaturePressureSlope -
+                                       equation.meltingExpansionFraction * totalLiquidFractionSlope;
+        volumePressureDerivative -= componentVolume * logDensitySlope;
+    }
+    return {world::combined(volume), volumePressureDerivative};
+}
 
 double evaluateEnergyAtTemperature(std::span<const BoundComponent> items, std::span<const MeltingInterval> intervals,
                                    double temperatureKelvin) {
@@ -24,21 +109,6 @@ double evaluateEnergyAtTemperature(std::span<const BoundComponent> items, std::s
                                                            *item.equation, temperatureKelvin, liquidFraction));
     }
     return world::combined(energy);
-}
-
-double evaluateVolumeAtTemperature(std::span<const BoundComponent> items, std::span<const MeltingInterval> intervals,
-                                   double pressurePascals, double temperatureKelvin) {
-    world::CompensatedSum volume;
-    for (std::size_t index = 0; index < items.size(); ++index) {
-        const auto& item = items[index];
-        const auto& interval = intervals[index];
-        const double liquidFraction =
-            liquidMassFraction(temperatureKelvin, interval.solidusKelvin, interval.liquidusKelvin);
-        const double density =
-            densityKilogramsPerCubicMeter(*item.equation, pressurePascals, temperatureKelvin, liquidFraction);
-        world::accumulate(volume, item.massKilograms / density);
-    }
-    return world::combined(volume);
 }
 
 double solveMultiComponentTemperature(std::span<const BoundComponent> items, std::span<const MeltingInterval> intervals,
@@ -97,35 +167,35 @@ double solveMultiComponentTemperature(std::span<const BoundComponent> items, std
 }
 } // namespace
 
-std::pair<double, double> evaluateVolumeAndTemperatureAtPressure(const BoundComposition& composition,
-                                                                 double pressurePascals, double internalEnergyJoules) {
+VolumeTemperatureDerivative evaluateVolumeTemperatureAndDerivativeAtPressure(const BoundComposition& composition,
+                                                                             double pressurePascals,
+                                                                             double internalEnergyJoules) {
     const auto items = activeComponents(composition);
-    if (items.size() == 1) {
+    if (items.size() == 1U) {
         const auto& item = items.front();
         const auto& equation = *item.equation;
-        const double solidusKelvin = solidusTemperatureKelvin(equation, pressurePascals);
-        const double liquidusKelvin = liquidusTemperatureKelvin(equation, pressurePascals);
+        const MeltingInterval interval = computeMeltingInterval(equation, pressurePascals);
         double temperatureKelvin = 0.0;
         if (internalEnergyJoules > 0.0) {
             const double specificEnergy = internalEnergyJoules / item.massKilograms;
             const double heatCapacity = equation.specificHeatCapacityJoulesPerKilogramKelvin;
             const double latentHeat = equation.latentHeatOfFusionJoulesPerKilogram;
-            const double solidusEnergy = heatCapacity * solidusKelvin;
-            const double liquidusEnergy = heatCapacity * liquidusKelvin + latentHeat;
+            const double solidusEnergy = heatCapacity * interval.solidusKelvin;
+            const double liquidusEnergy = heatCapacity * interval.liquidusKelvin + latentHeat;
             if (specificEnergy <= solidusEnergy) {
                 temperatureKelvin = specificEnergy / heatCapacity;
             } else if (specificEnergy >= liquidusEnergy) {
                 temperatureKelvin = (specificEnergy - latentHeat) / heatCapacity;
             } else {
-                const double slope = heatCapacity + latentHeat / (liquidusKelvin - solidusKelvin);
-                temperatureKelvin =
-                    std::clamp(solidusKelvin + (specificEnergy - solidusEnergy) / slope, solidusKelvin, liquidusKelvin);
+                const double slope = heatCapacity + latentHeat / (interval.liquidusKelvin - interval.solidusKelvin);
+                temperatureKelvin = std::clamp(interval.solidusKelvin + (specificEnergy - solidusEnergy) / slope,
+                                               interval.solidusKelvin, interval.liquidusKelvin);
             }
         }
-        const double liquidFraction = liquidMassFraction(temperatureKelvin, solidusKelvin, liquidusKelvin);
-        const double density =
-            densityKilogramsPerCubicMeter(equation, pressurePascals, temperatureKelvin, liquidFraction);
-        return {item.massKilograms / density, temperatureKelvin};
+        const std::array<MeltingInterval, 1> singleInterval{interval};
+        const auto [volumeCubicMeters, volumeDerivative] =
+            evaluateVolumeAndPressureDerivativeAtTemperature(items, singleInterval, pressurePascals, temperatureKelvin);
+        return {volumeCubicMeters, temperatureKelvin, volumeDerivative};
     }
 
     std::array<MeltingInterval, inlineCompositionCapacity> inlineIntervals{};
@@ -144,13 +214,11 @@ std::pair<double, double> evaluateVolumeAndTemperatureAtPressure(const BoundComp
 
     world::CompensatedSum totalHeatCapacity;
     world::CompensatedSum totalLatentHeat;
-    for (std::size_t index = 0; index < items.size(); ++index) {
+    for (std::size_t index = 0U; index < items.size(); ++index) {
         const auto& item = items[index];
-        const double solidusKelvin = solidusTemperatureKelvin(*item.equation, pressurePascals);
-        const double liquidusKelvin = liquidusTemperatureKelvin(*item.equation, pressurePascals);
-        intervals[index] = {solidusKelvin, liquidusKelvin};
-        breakpoints[2 * index] = solidusKelvin;
-        breakpoints[2 * index + 1] = liquidusKelvin;
+        intervals[index] = computeMeltingInterval(*item.equation, pressurePascals);
+        breakpoints[2 * index] = intervals[index].solidusKelvin;
+        breakpoints[2 * index + 1] = intervals[index].liquidusKelvin;
         world::accumulate(totalHeatCapacity,
                           item.massKilograms * item.equation->specificHeatCapacityJoulesPerKilogramKelvin);
         world::accumulate(totalLatentHeat, item.massKilograms * item.equation->latentHeatOfFusionJoulesPerKilogram);
@@ -159,8 +227,16 @@ std::pair<double, double> evaluateVolumeAndTemperatureAtPressure(const BoundComp
     const double temperatureKelvin =
         solveMultiComponentTemperature(items, intervals, breakpoints, world::combined(totalHeatCapacity),
                                        world::combined(totalLatentHeat), internalEnergyJoules);
-    const double volumeCubicMeters = evaluateVolumeAtTemperature(items, intervals, pressurePascals, temperatureKelvin);
-    return {volumeCubicMeters, temperatureKelvin};
+    const auto [volumeCubicMeters, volumeDerivative] =
+        evaluateVolumeAndPressureDerivativeAtTemperature(items, intervals, pressurePascals, temperatureKelvin);
+    return {volumeCubicMeters, temperatureKelvin, volumeDerivative};
+}
+
+std::pair<double, double> evaluateVolumeAndTemperatureAtPressure(const BoundComposition& composition,
+                                                                 double pressurePascals, double internalEnergyJoules) {
+    const auto evaluated =
+        evaluateVolumeTemperatureAndDerivativeAtPressure(composition, pressurePascals, internalEnergyJoules);
+    return {evaluated.volumeCubicMeters, evaluated.temperatureKelvin};
 }
 
 double solveTemperatureForInternalEnergy(const BoundComposition& composition, double pressurePascals,

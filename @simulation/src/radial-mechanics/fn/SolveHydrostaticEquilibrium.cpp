@@ -1,5 +1,4 @@
 #include "radial-mechanics/fn/SolveHydrostaticEquilibrium.hpp"
-
 #include "gravity/constant/NewtonianGravitationalConstant.hpp"
 #include "matter/fn/ColumnGeometry.hpp"
 #include "matter/fn/MaterialFields.hpp"
@@ -10,9 +9,12 @@
 #include "thermodynamics/fn/MixtureComposition.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <format>
+#include <mutex>
 #include <numbers>
+#include <optional>
 #include <vector>
 
 namespace derivean::simulation::radialMechanics {
@@ -33,19 +35,35 @@ std::expected<HydrostaticRelaxationSummary, std::string> solveHydrostaticEquilib
     const std::uint32_t columnCount = grid.totalCellCount;
     const std::uint32_t radialLayerCount = fields.radialLayerCount;
 
-    std::vector<thermodynamics::BoundComposition> compositions;
-    compositions.reserve(totalCells);
+    std::vector<thermodynamics::BoundComposition> compositions(totalCells);
     std::vector<double> cellMasses(totalCells, 0.0);
     std::vector<double> previousPressures(totalCells, 0.0);
-    for (std::size_t cellIndex = 0U; cellIndex < totalCells; ++cellIndex) {
+    std::atomic<std::size_t> firstFailedCell{totalCells};
+    std::mutex bindErrorMutex;
+    std::optional<std::string> bindError;
+    const auto bindCell = [&](std::size_t cellIndex) {
         auto bound = thermodynamics::bindComposition(world::componentsAt(fields, cellIndex), laws);
         if (!bound) {
-            return std::unexpected(
-                std::format("Hydrostatic composition bind failed at cell {}: {}", cellIndex, bound.error().reason));
+            const std::lock_guard lock{bindErrorMutex};
+            if (cellIndex < firstFailedCell.load(std::memory_order_relaxed)) {
+                firstFailedCell.store(cellIndex, std::memory_order_relaxed);
+                bindError =
+                    std::format("Hydrostatic composition bind failed at cell {}: {}", cellIndex, bound.error().reason);
+            }
+            return;
         }
         cellMasses[cellIndex] = bound->totalMassKilograms;
         previousPressures[cellIndex] = initialStates[cellIndex].pressurePascals;
-        compositions.push_back(std::move(*bound));
+        compositions[cellIndex] = std::move(*bound);
+    };
+    bindCell(0U);
+    dispatchColumnWork(columnCount, workQueue, [&](std::uint32_t columnIndex) {
+        for (std::uint32_t layerIndex = 0U; layerIndex < radialLayerCount; ++layerIndex) {
+            bindCell(world::columnCellIndex(columnIndex, layerIndex, radialLayerCount));
+        }
+    });
+    if (bindError) {
+        return std::unexpected(std::move(*bindError));
     }
 
     const std::vector<double> previousVolumes = fields.volumeCubicMeters;
@@ -82,6 +100,7 @@ std::expected<HydrostaticRelaxationSummary, std::string> solveHydrostaticEquilib
     std::vector<double> workingVolumes = fields.volumeCubicMeters;
     std::vector<double> nextVolumes = fields.volumeCubicMeters;
     std::vector<double> workingTargetPressures = previousPressures;
+    std::vector<double> lastSolvedPressures(totalCells, -1.0);
     std::vector<double> columnBottomPressures(columnCount, 0.0);
     std::vector<double> columnMaximumRelativeChanges(columnCount, 0.0);
     std::vector<std::uint64_t> columnPressureClampCounts(columnCount, 0U);
@@ -92,6 +111,8 @@ std::expected<HydrostaticRelaxationSummary, std::string> solveHydrostaticEquilib
     constexpr double gravitationalConstant = gravity::newtonianGravitationalConstantCubicMetersPerKilogramSecondSquared;
     const std::uint32_t maximumIterations = std::max<std::uint32_t>(1U, configuration.maximumHydrostaticIterations);
     std::uint32_t iterationCount = 0U;
+    std::vector<std::uint8_t> columnConverged(columnCount, 0U);
+    bool centralCoreConverged = false;
 
     for (std::uint32_t iteration = 0U; iteration < maximumIterations; ++iteration) {
         if (cancellation.stop_requested()) {
@@ -100,6 +121,9 @@ std::expected<HydrostaticRelaxationSummary, std::string> solveHydrostaticEquilib
 
         // 1. Parallel column overburden integration from free outer surface (P = 0) inward + local EOS solve.
         dispatchColumnWork(columnCount, workQueue, [&](std::uint32_t columnIndex) {
+            if (centralCoreConverged && columnConverged[columnIndex] != 0U) {
+                return;
+            }
             const double tidalCoefficient = columnTidalCoefficientsPerSecondSquared[columnIndex];
             double overburdenPressure = 0.0;
             std::uint64_t pressureClamps = 0U;
@@ -132,10 +156,15 @@ std::expected<HydrostaticRelaxationSummary, std::string> solveHydrostaticEquilib
                 overburdenPressure += deltaPressure;
 
                 workingTargetPressures[cellIndex] = cellPressure;
-                const auto solution =
-                    solveCellAdiabaticVolume(compositions[cellIndex], previousVolumes[cellIndex],
-                                             previousPressures[cellIndex], previousEnergies[cellIndex], cellPressure);
-                nextVolumes[cellIndex] = solution.volumeCubicMeters;
+                const double previousSolvedPressure = lastSolvedPressures[cellIndex];
+                if (previousSolvedPressure < 0.0 ||
+                    std::abs(cellPressure - previousSolvedPressure) > 1.0e-11 * std::max(cellPressure, 1.0)) {
+                    const auto solution = solveCellAdiabaticVolume(compositions[cellIndex], previousVolumes[cellIndex],
+                                                                   previousPressures[cellIndex],
+                                                                   previousEnergies[cellIndex], cellPressure);
+                    nextVolumes[cellIndex] = solution.volumeCubicMeters;
+                    lastSolvedPressures[cellIndex] = cellPressure;
+                }
             }
             columnBottomPressures[columnIndex] = overburdenPressure;
             columnPressureClampCounts[columnIndex] = pressureClamps;
@@ -168,7 +197,10 @@ std::expected<HydrostaticRelaxationSummary, std::string> solveHydrostaticEquilib
         workingOuterRadii[0] = nextCentralRadius;
         workingVolumes[0] = world::centralCoreVolumeCubicMeters(nextCentralRadius);
 
-        // 3. Parallel exact spherical shell re-stacking outward from workingCentralRadius.
+        // 3. Parallel exact spherical shell re-stacking outward from workingCentralRadius (always keeps exact core
+        // contiguity).
+        const bool nextCentralConverged =
+            centralRelativeChange <= 0.1 * configuration.hydrostaticRelativeRadiusTolerance;
         dispatchColumnWork(columnCount, workQueue, [&](std::uint32_t columnIndex) {
             const double solidAngle = grid.cellSolidAnglesSteradians[columnIndex];
             double runningRadius = workingCentralRadius;
@@ -187,7 +219,10 @@ std::expected<HydrostaticRelaxationSummary, std::string> solveHydrostaticEquilib
                 runningRadius = newOuter;
             }
             columnMaximumRelativeChanges[columnIndex] = columnMaximumChange;
+            columnConverged[columnIndex] =
+                (columnMaximumChange <= configuration.hydrostaticRelativeRadiusTolerance) ? 1U : 0U;
         });
+        centralCoreConverged = nextCentralConverged;
 
         ++iterationCount;
         const double maximumRelativeChange =
@@ -201,14 +236,12 @@ std::expected<HydrostaticRelaxationSummary, std::string> solveHydrostaticEquilib
     fields.innerRadiusMeters = std::move(workingInnerRadii);
     fields.outerRadiusMeters = std::move(workingOuterRadii);
     fields.volumeCubicMeters = std::move(workingVolumes);
-
     std::uint64_t pressureCeilingClampCount = centralPressureClampCount;
     std::uint64_t gravityFloorClampCount = 0U;
     for (std::uint32_t columnIndex = 0U; columnIndex < columnCount; ++columnIndex) {
         pressureCeilingClampCount += columnPressureClampCounts[columnIndex];
         gravityFloorClampCount += columnGravityClampCounts[columnIndex];
     }
-
     return finalizeHydrostaticFields(fields, previousVolumes, previousPressures, previousEnergies, previousSurfaceRadii,
                                      workingTargetPressures, meanSurfaceRadiusBefore, iterationCount,
                                      pressureCeilingClampCount, gravityFloorClampCount);

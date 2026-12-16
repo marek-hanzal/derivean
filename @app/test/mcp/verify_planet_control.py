@@ -85,7 +85,7 @@ def verify_queries(client, state):
     assert reading["occupied"] and abs(reading["depthMeters"]) <= 1.0e-3
     assert reading["heightZero"] == "equalVolumeSphere"
     components = reading["components"]
-    assert [row["component"] for row in components] == [2, 3], components
+    assert [row["component"] for row in components] == [2, 3, 7], components
     assert abs(math.fsum(row["massKilograms"] for row in components) - reading["massKilograms"]) <= (
         4.0 * math.ulp(reading["massKilograms"])
     ), reading

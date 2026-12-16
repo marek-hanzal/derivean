@@ -1,6 +1,7 @@
 #pragma once
 
 #include "matter/schema/MaterialFields.hpp"
+#include "sample-time/schema/ExactSeconds.hpp"
 #include "thermal-evolution/schema/CellThermalProperties.hpp"
 #include "thermal-evolution/schema/SurfaceLidModel.hpp"
 #include "thermal-evolution/schema/ThermalStepConfiguration.hpp"
@@ -9,6 +10,7 @@
 
 #include <cstddef>
 #include <span>
+#include <vector>
 
 namespace derivean::simulation::thermalEvolution {
 
@@ -45,5 +47,13 @@ struct SurfaceLidObservableSummary {
 [[nodiscard]] SurfaceLidObservableSummary summarizeSurfaceLidObservables(
     const world::MaterialFields& fields, std::span<const thermodynamics::ThermodynamicState> states,
     const SurfaceLidModel& model, std::span<const double> solarPowersWatts, double spaceTemperatureFourth) noexcept;
+
+// Computes authoritative per-column outer radiating surface temperatures [K] from the Stefan conductive lid balance
+// smoothly coupled via Costa et al. (2009) fluid mobility so molten magma oceans expose ~2040-2360 K liquid magma
+// while solidified crust radiates at its true cool outer skin (~250-290 K) despite a hot subsurface shell bulk.
+[[nodiscard]] std::vector<double> computeColumnRadiatingSurfaceTemperaturesKelvin(
+    const world::MaterialFields& fields, std::span<const thermodynamics::ThermodynamicState> states,
+    std::span<const thermodynamics::ComponentLaw> laws, time::ExactSeconds elapsedSeconds,
+    const ThermalStepConfiguration& configuration);
 
 } // namespace derivean::simulation::thermalEvolution

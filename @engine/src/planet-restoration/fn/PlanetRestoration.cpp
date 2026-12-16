@@ -1,21 +1,48 @@
+// Cohesive planet-archive encode/decode & restoration module (~262 lines): owns full PlanetRun status
+// serialization, length-prefixed continuation blocks (morphology, tectonic surface, crustal surface), and
+// skin-temperature recovery on load.
 #include "planet-restoration/fn/PlanetRestoration.hpp"
 
+#include "crustal-surface/fn/EvolveCrustalSurface.hpp"
+#include "crustal-surface/fn/InitializeCrustalSurface.hpp"
 #include "gravity/fn/Gravity.hpp"
 #include "matter/fn/MaterialFields.hpp"
+#include "planet-archive/fn/ArchiveCrustalSurface.hpp"
 #include "planet-archive/fn/ArchiveMorphologyMemory.hpp"
 #include "planet-archive/fn/ArchiveNumbers.hpp"
 #include "planet-archive/fn/ArchiveTectonicSurface.hpp"
 #include "planet-archive/fn/PlanetArchive.hpp"
 #include "planet-run/fn/CheckConfiguration.hpp"
 #include "planet-run/fn/RestoredRunIdentity.hpp"
+#include "thermal-evolution/fn/EvaluateSurfaceLidBalance.hpp"
+#include "thermal-evolution/fn/EvolveThermalState.hpp"
+#include "thermodynamics/fn/ComponentLaws.hpp"
 #include "thermodynamics/fn/RecoverMaterialStates.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
 #include <format>
 #include <utility>
+#include <vector>
 
 namespace derivean::engine::planetRestoration {
+namespace {
+
+std::expected<std::span<const std::byte>, std::string> takeLengthPrefixedBlock(std::span<const std::byte>& cursor,
+                                                                               const char* blockName) {
+    if (cursor.size() < sizeof(std::uint32_t)) {
+        return std::unexpected(std::format("Truncated planetary continuation {} header", blockName));
+    }
+    const std::uint32_t byteCount = planetArchive::number::take<std::uint32_t>(cursor);
+    if (cursor.size() < byteCount) {
+        return std::unexpected(std::format("Truncated planetary continuation {} payload", blockName));
+    }
+    const auto block = cursor.first(byteCount);
+    cursor = cursor.subspan(byteCount);
+    return block;
+}
+
+} // namespace
 
 std::expected<std::vector<std::byte>, std::string> encode(const planetRun::Status& status) {
     if (!status.snapshot || !status.snapshot->sample || !status.snapshot->sample->matter ||
@@ -33,8 +60,11 @@ std::expected<std::vector<std::byte>, std::string> encode(const planetRun::Statu
         .ironMassFraction = status.configuration.ironMassFraction,
         .potentialTemperatureKelvin = status.configuration.potentialTemperatureKelvin,
     };
+
+    const auto& crustalSurfacePointer =
+        snapshot.crustalSurface ? snapshot.crustalSurface : snapshot.sample->continuation.crustalSurface;
     std::vector<std::byte> continuationBytes;
-    if (snapshot.sample->continuation.morphologyMemory || snapshot.tectonicSurface) {
+    if (snapshot.sample->continuation.morphologyMemory || snapshot.tectonicSurface || crustalSurfacePointer) {
         std::vector<std::byte> morphologyBytes;
         if (snapshot.sample->continuation.morphologyMemory) {
             auto encodedMorphology =
@@ -52,11 +82,22 @@ std::expected<std::vector<std::byte>, std::string> encode(const planetRun::Statu
             }
             tectonicSurfaceBytes = std::move(*encodedTectonicSurface);
         }
-        continuationBytes.reserve(sizeof(std::uint32_t) * 2U + morphologyBytes.size() + tectonicSurfaceBytes.size());
+        std::vector<std::byte> crustalSurfaceBytes;
+        if (crustalSurfacePointer) {
+            auto encodedCrustalSurface = planetArchive::encodeCrustalSurfaceState(*crustalSurfacePointer);
+            if (!encodedCrustalSurface) {
+                return std::unexpected(std::move(encodedCrustalSurface.error()));
+            }
+            crustalSurfaceBytes = std::move(*encodedCrustalSurface);
+        }
+        continuationBytes.reserve(sizeof(std::uint32_t) * 3U + morphologyBytes.size() + tectonicSurfaceBytes.size() +
+                                  crustalSurfaceBytes.size());
         planetArchive::number::append(continuationBytes, static_cast<std::uint32_t>(morphologyBytes.size()));
         continuationBytes.insert(continuationBytes.end(), morphologyBytes.begin(), morphologyBytes.end());
         planetArchive::number::append(continuationBytes, static_cast<std::uint32_t>(tectonicSurfaceBytes.size()));
         continuationBytes.insert(continuationBytes.end(), tectonicSurfaceBytes.begin(), tectonicSurfaceBytes.end());
+        planetArchive::number::append(continuationBytes, static_cast<std::uint32_t>(crustalSurfaceBytes.size()));
+        continuationBytes.insert(continuationBytes.end(), crustalSurfaceBytes.begin(), crustalSurfaceBytes.end());
     }
     return planetArchive::encodeArchive(
         {metadata, snapshot.sample->matter->fields, snapshot.sample->time, std::move(continuationBytes)},
@@ -130,24 +171,25 @@ std::expected<planetRun::Status, std::string> decode(std::span<const std::byte> 
     std::shared_ptr<const simulation::crustalTectonics::TectonicSurfaceState> restoredTectonicSurface;
     if (!decoded->continuation.empty()) {
         std::span<const std::byte> cursor = decoded->continuation;
-        if (cursor.size() < sizeof(std::uint32_t)) {
-            return std::unexpected("Truncated planetary continuation morphology header");
+        auto morphologySpan = takeLengthPrefixedBlock(cursor, "morphology");
+        if (!morphologySpan) {
+            return std::unexpected(std::move(morphologySpan.error()));
         }
-        const std::uint32_t morphologyByteCount = planetArchive::number::take<std::uint32_t>(cursor);
-        if (cursor.size() < morphologyByteCount + sizeof(std::uint32_t)) {
-            return std::unexpected("Truncated planetary continuation payload");
+        auto tectonicSurfaceSpan = takeLengthPrefixedBlock(cursor, "tectonic surface");
+        if (!tectonicSurfaceSpan) {
+            return std::unexpected(std::move(tectonicSurfaceSpan.error()));
         }
-        const auto morphologySpan = cursor.first(morphologyByteCount);
-        cursor = cursor.subspan(morphologyByteCount);
-        const std::uint32_t tectonicSurfaceByteCount = planetArchive::number::take<std::uint32_t>(cursor);
-        if (cursor.size() != tectonicSurfaceByteCount) {
-            return std::unexpected("Trailing or truncated tectonic surface continuation payload");
+        auto crustalSurfaceSpan = takeLengthPrefixedBlock(cursor, "crustal surface");
+        if (!crustalSurfaceSpan) {
+            return std::unexpected(std::move(crustalSurfaceSpan.error()));
         }
-        const auto tectonicSurfaceSpan = cursor.first(tectonicSurfaceByteCount);
+        if (!cursor.empty()) {
+            return std::unexpected("Trailing bytes in planetary continuation payload");
+        }
 
-        if (!morphologySpan.empty()) {
+        if (!morphologySpan->empty()) {
             auto decodedMorphology = planetArchive::decodeMorphologyMemory(
-                morphologySpan, fields->grid->totalCellCount, static_cast<std::uint32_t>(fields->grid->edges.size()));
+                *morphologySpan, fields->grid->totalCellCount, static_cast<std::uint32_t>(fields->grid->edges.size()));
             if (!decodedMorphology) {
                 return std::unexpected("Restored morphology continuation failed: " + decodedMorphology.error());
             }
@@ -155,9 +197,9 @@ std::expected<planetRun::Status, std::string> decode(std::span<const std::byte> 
                 std::make_shared<const simulation::crustalTectonics::PlanetaryMorphologyMemory>(
                     std::move(*decodedMorphology));
         }
-        if (!tectonicSurfaceSpan.empty()) {
+        if (!tectonicSurfaceSpan->empty()) {
             auto decodedTectonicSurface =
-                planetArchive::decodeTectonicSurfaceState(tectonicSurfaceSpan, fields->grid->totalCellCount);
+                planetArchive::decodeTectonicSurfaceState(*tectonicSurfaceSpan, fields->grid->totalCellCount);
             if (!decodedTectonicSurface) {
                 return std::unexpected("Restored tectonic surface continuation failed: " +
                                        decodedTectonicSurface.error());
@@ -165,14 +207,48 @@ std::expected<planetRun::Status, std::string> decode(std::span<const std::byte> 
             restoredTectonicSurface = std::make_shared<const simulation::crustalTectonics::TectonicSurfaceState>(
                 std::move(*decodedTectonicSurface));
         }
+        if (!crustalSurfaceSpan->empty()) {
+            auto decodedCrustalSurface =
+                planetArchive::decodeCrustalSurfaceState(*crustalSurfaceSpan, fields->grid->subdivisionLevel);
+            if (!decodedCrustalSurface) {
+                return std::unexpected("Restored crustal surface continuation failed: " +
+                                       decodedCrustalSurface.error());
+            }
+            restoredContinuation.crustalSurface =
+                std::make_shared<const simulation::crustalSurface::CrustalSurfaceState>(
+                    std::move(*decodedCrustalSurface));
+        }
     }
+
+    const auto componentLaws = simulation::thermodynamics::defaultComponentLaws();
+    const auto thermalConfiguration = simulation::thermalEvolution::makeDefaultThermalStepConfiguration();
+    auto columnSkinTemperatures = simulation::thermalEvolution::computeColumnRadiatingSurfaceTemperaturesKelvin(
+        *fields, *materialStates, componentLaws, clock.elapsedSeconds, thermalConfiguration);
+    if (!restoredContinuation.crustalSurface) {
+        auto initializedSurface = simulation::crustalSurface::initializeCrustalSurface(
+            *fields, *materialStates, componentLaws, columnSkinTemperatures);
+        if (!initializedSurface) {
+            return std::unexpected(std::move(initializedSurface.error()));
+        }
+        restoredContinuation.crustalSurface =
+            std::make_shared<const simulation::crustalSurface::CrustalSurfaceState>(std::move(*initializedSurface));
+    } else {
+        auto mutableSurface = *restoredContinuation.crustalSurface;
+        columnSkinTemperatures = simulation::crustalSurface::refreshSurfaceSkinTemperaturesAndAggregateColumns(
+            columnSkinTemperatures, mutableSurface);
+        restoredContinuation.crustalSurface =
+            std::make_shared<const simulation::crustalSurface::CrustalSurfaceState>(std::move(mutableSurface));
+    }
+    auto sharedCrustalSurface = restoredContinuation.crustalSurface;
+    auto sharedColumnSkinTemperatures = std::make_shared<const std::vector<double>>(std::move(columnSkinTemperatures));
 
     const auto reference = (*matter)->reference;
     auto sample = std::make_shared<const planetRun::PlanetSampleStore::Sample>(
         planetRun::PlanetSampleStore::Sample{std::move(*matter), clock, std::move(restoredContinuation)});
     auto snapshot = std::make_shared<const planetRun::Snapshot>(
         *runIdentity, std::move(sample), std::move(*materialStates), std::move(*mechanics), reference,
-        metadata.initializationVersion, std::nullopt, std::move(restoredTectonicSurface));
+        metadata.initializationVersion, std::nullopt, std::move(restoredTectonicSurface),
+        std::move(sharedCrustalSurface), std::move(sharedColumnSkinTemperatures));
     return planetRun::Status{
         *runIdentity,
         configuration,

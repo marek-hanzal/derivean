@@ -6,9 +6,9 @@ namespace derivean::engine::planetRun {
 
 struct Configuration {
     std::uint64_t seed = 42U;
-    // Geodesic icosahedral subdivision level: 3 -> 642 cols, 4 -> 2,562 cols (default), 5 -> 10,242 cols (1 -> 42 for
-    // tests).
-    unsigned surfaceRefinements = 4U;
+    // Geodesic icosahedral subdivision level: 3 -> 642 cols, 4 -> 2,562 cols, 5 -> 10,242 cols (production default,
+    // paired with L=7 = 163,842 2D crustal surface cells; 1 -> 42 for fast tests).
+    unsigned surfaceRefinements = 5U;
     // Deep Time spans 4 568 000 000 Julian years. Each default interval covers 1 000 000 Julian years.
     std::uint64_t stepCount = 4568U;
     std::uint64_t targetStep = 0U;

@@ -15,6 +15,7 @@ struct InitializedPlanet {
     double totalMassKilograms = 0.0;
     double totalIronMassKilograms = 0.0;
     double totalSilicateMassKilograms = 0.0;
+    double totalSulfurMassKilograms = 0.0;
     double surfaceRadiusMeters = 0.0;
     double centralPressurePascals = 0.0;
     double centralTemperatureKelvin = 0.0;

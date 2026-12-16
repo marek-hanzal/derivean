@@ -121,12 +121,16 @@ std::expected<LithosphericStrengthProfile, std::string> evaluateLithosphericStre
     const double latentHeat = weightedLatentHeat / totalMass;
     const double lockupTemperature = weightedLockupTemperature / totalMass;
     const double fluidMobility = rheology::computeSmoothFluidMobilityFactor(liquidFraction, percolationThreshold);
-    const bool isMolten = liquidFraction >= percolationThreshold;
+    const double solidFraction = std::clamp(1.0 - fluidMobility, 0.0, 1.0);
+    const bool isMolten = fluidMobility >= 0.5;
 
+    // Smoothly blend outer radiating skin temperature and conductive lid across Costa (2009) solid fraction
+    // (1 - fluidMobility) so there is zero discontinuous jump at liquidFraction == percolationThreshold.
+    const double solidSkinTemperature =
+        std::min(surfaceState.temperatureKelvin, nominalRadiativeEquilibriumTemperatureKelvin);
     const double skinTemperature =
-        isMolten ? surfaceState.temperatureKelvin
-                 : std::min(surfaceState.temperatureKelvin, nominalRadiativeEquilibriumTemperatureKelvin);
-    if (isMolten) {
+        solidSkinTemperature + fluidMobility * (surfaceState.temperatureKelvin - solidSkinTemperature);
+    if (!(solidFraction > 1.0e-6)) {
         return LithosphericStrengthProfile{
             .frictionCoefficient = frictionCoefficient,
             .cohesionPascals = cohesionPascals,
@@ -135,14 +139,16 @@ std::expected<LithosphericStrengthProfile, std::string> evaluateLithosphericStre
             .brittleDuctileTransitionDepthMeters = 0.0,
             .intactYieldStressPascals = cohesionPascals,
             .peakLithosphericStrengthPascals = cohesionPascals,
+            .depthAveragedCreepViscosityPascalSeconds = 0.0,
             .estimatedSurfaceSkinTemperatureKelvin = skinTemperature,
             .isMolten = true,
         };
     }
 
-    const double conductiveCrustThickness = computeLocalConductiveCrustThicknessMeters(
+    const double rawConductiveCrustThickness = computeLocalConductiveCrustThicknessMeters(
         cellThickness, surfaceState.temperatureKelvin, liquidFraction, percolationThreshold, lockupTemperature,
         specificHeat, latentHeat, skinTemperature);
+    const double conductiveCrustThickness = rawConductiveCrustThickness * solidFraction;
     const double referenceStrainRate = std::max(strainRateInvariantPerSecond, referenceDuctileStrainRatePerSecond);
     const double density = std::max(surfaceState.densityKilogramsPerCubicMeter, 1.0);
     const double gravity = std::max(surfaceGravityMetersPerSecondSquared, 0.0);
@@ -211,19 +217,22 @@ std::expected<LithosphericStrengthProfile, std::string> evaluateLithosphericStre
         }
     }
 
-    const double depthAveragedYieldStress = std::max(1.0e5, integratedStrengthPascalsMeters / cellThickness);
+    const double rawDepthAveragedYieldStress = std::max(1.0e5, integratedStrengthPascalsMeters / cellThickness);
+    const double depthAveragedYieldStress =
+        cohesionPascals + solidFraction * (rawDepthAveragedYieldStress - cohesionPascals);
+    const double blendedPeakStrength = cohesionPascals + solidFraction * (peakStrengthPascals - cohesionPascals);
     const double depthAveragedCreepViscosity = integratedCreepViscosityMeters / cellThickness;
     return LithosphericStrengthProfile{
         .frictionCoefficient = frictionCoefficient,
         .cohesionPascals = cohesionPascals,
         .fluidMobilityFactor = fluidMobility,
         .conductiveCrustThicknessMeters = conductiveCrustThickness,
-        .brittleDuctileTransitionDepthMeters = brittleTransitionDepthMeters,
-        .intactYieldStressPascals = depthAveragedYieldStress,
-        .peakLithosphericStrengthPascals = peakStrengthPascals,
+        .brittleDuctileTransitionDepthMeters = brittleTransitionDepthMeters * solidFraction,
+        .intactYieldStressPascals = std::max(1.0e5, depthAveragedYieldStress),
+        .peakLithosphericStrengthPascals = std::max(1.0e5, blendedPeakStrength),
         .depthAveragedCreepViscosityPascalSeconds = depthAveragedCreepViscosity,
         .estimatedSurfaceSkinTemperatureKelvin = skinTemperature,
-        .isMolten = false,
+        .isMolten = isMolten,
     };
 }
 

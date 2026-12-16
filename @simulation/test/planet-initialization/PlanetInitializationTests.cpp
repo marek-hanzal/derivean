@@ -21,7 +21,8 @@ int runPlanetInitializationTests() {
     configuration.radialLayerCount = 8U;
     configuration.massKilograms = 5.97217e24;
     configuration.ironMassFraction = 0.30;
-    configuration.silicateMassFraction = 0.70;
+    configuration.silicateMassFraction = 0.699;
+    configuration.sulfurMassFraction = 0.001;
     configuration.potentialTemperatureKelvin = 2400.0;
     configuration.mixingAmplitude = 0.05;
 
@@ -45,6 +46,9 @@ int runPlanetInitializationTests() {
                           1.0e-12 * configuration.massKilograms, "kg");
     requireSimulationNear(failures, "silicate mass conservation", planet->totalSilicateMassKilograms,
                           configuration.massKilograms * configuration.silicateMassFraction,
+                          1.0e-12 * configuration.massKilograms, "kg");
+    requireSimulationNear(failures, "sulfur mass conservation", planet->totalSulfurMassKilograms,
+                          configuration.massKilograms * configuration.sulfurMassFraction,
                           1.0e-12 * configuration.massKilograms, "kg");
 
     // Earth-mass compressed forsterite+iron planet at 2400 K emerges at ~6.94 Mm from Universal EOS self-compression.

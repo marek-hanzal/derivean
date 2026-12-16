@@ -1,6 +1,8 @@
 #include "planet-run/schema/PlanetModel.hpp"
 
 #include "calculation-execution/fn/ExecuteSample.hpp"
+#include "crustal-surface/fn/EvolveCrustalSurface.hpp"
+#include "crustal-surface/fn/InitializeCrustalSurface.hpp"
 #include "gravity/fn/Gravity.hpp"
 #include "interval/fn/Intervals.hpp"
 #include "matter/fn/MaterialFields.hpp"
@@ -11,10 +13,14 @@
 #include "planet-run/schema/PlanetBindings.hpp"
 #include "planet-run/schema/PlanetQueue.hpp"
 #include "sample-time/fn/SampleTimeOperations.hpp"
+#include "thermal-evolution/fn/EvaluateSurfaceLidBalance.hpp"
+#include "thermal-evolution/fn/EvolveThermalState.hpp"
+#include "thermodynamics/fn/ComponentLaws.hpp"
 
 #include <format>
 #include <optional>
 #include <utility>
+#include <vector>
 
 namespace derivean::engine::planetRun {
 namespace {
@@ -57,9 +63,34 @@ PlanetModel::Result publishStep(const Snapshot& base, PlanetSampleStore::View sa
     if (!mechanics) {
         return std::unexpected(std::move(mechanics.error().reason));
     }
-    const auto reference = sample->matter->reference;
-    return describe({base.runIdentity, std::move(sample), *bindings.material, std::move(*mechanics), reference,
-                     base.version, base.initialPointCount, bindings.tectonicSurface},
+
+    // Compute authoritative outer radiating surface skin temperatures from finalized post-second-half-thermal states
+    // and combine with active cooling lava flows on L_surface.
+    const auto componentLaws = simulation::thermodynamics::defaultComponentLaws();
+    const auto thermalConfiguration = simulation::thermalEvolution::makeDefaultThermalStepConfiguration();
+    auto columnSkinTemperatures = simulation::thermalEvolution::computeColumnRadiatingSurfaceTemperaturesKelvin(
+        *sample->matter->fields, *bindings.material, componentLaws, sample->time.elapsedSeconds, thermalConfiguration);
+
+    std::shared_ptr<const simulation::crustalSurface::CrustalSurfaceState> finalizedCrustalSurface =
+        bindings.crustalSurface;
+    PlanetSampleStore::View finalizedSample = std::move(sample);
+    if (finalizedCrustalSurface) {
+        auto mutableSurface = *finalizedCrustalSurface;
+        columnSkinTemperatures = simulation::crustalSurface::refreshSurfaceSkinTemperaturesAndAggregateColumns(
+            columnSkinTemperatures, mutableSurface);
+        finalizedCrustalSurface =
+            std::make_shared<const simulation::crustalSurface::CrustalSurfaceState>(std::move(mutableSurface));
+        auto updatedContinuation = finalizedSample->continuation;
+        updatedContinuation.crustalSurface = finalizedCrustalSurface;
+        finalizedSample = std::make_shared<const PlanetSampleStore::Sample>(
+            PlanetSampleStore::Sample{finalizedSample->matter, finalizedSample->time, std::move(updatedContinuation)});
+    }
+    auto sharedColumnSkinTemperatures = std::make_shared<const std::vector<double>>(std::move(columnSkinTemperatures));
+
+    const auto reference = finalizedSample->matter->reference;
+    return describe({base.runIdentity, std::move(finalizedSample), *bindings.material, std::move(*mechanics), reference,
+                     base.version, base.initialPointCount, bindings.tectonicSurface, std::move(finalizedCrustalSurface),
+                     std::move(sharedColumnSkinTemperatures)},
                     &base, counts);
 }
 
@@ -80,7 +111,9 @@ PlanetModel::Result PlanetModel::initialize(Configuration configuration, std::ui
         .radialLayerCount = defaultRadialLayerCount,
         .massKilograms = configuration.massKilograms,
         .ironMassFraction = configuration.ironMassFraction,
-        .silicateMassFraction = 1.0 - configuration.ironMassFraction,
+        .silicateMassFraction =
+            1.0 - configuration.ironMassFraction - simulation::planetInitialization::defaultPlanetarySulfurMassFraction,
+        .sulfurMassFraction = simulation::planetInitialization::defaultPlanetarySulfurMassFraction,
         .potentialTemperatureKelvin = configuration.potentialTemperatureKelvin,
         .mixingAmplitude = configuration.mixingAmplitude,
     };
@@ -88,12 +121,32 @@ PlanetModel::Result PlanetModel::initialize(Configuration configuration, std::ui
     if (!initialized) {
         return std::unexpected(std::move(initialized.error()));
     }
+
+    const auto componentLaws = simulation::thermodynamics::defaultComponentLaws();
+    const auto thermalConfiguration = simulation::thermalEvolution::makeDefaultThermalStepConfiguration();
+    auto columnSkinTemperatures = simulation::thermalEvolution::computeColumnRadiatingSurfaceTemperaturesKelvin(
+        *initialized->matter->fields, initialized->material, componentLaws, boundary->elapsedSeconds,
+        thermalConfiguration);
+    auto initialCrustalSurface = simulation::crustalSurface::initializeCrustalSurface(
+        *initialized->matter->fields, initialized->material, componentLaws, columnSkinTemperatures);
+    if (!initialCrustalSurface) {
+        return std::unexpected(std::move(initialCrustalSurface.error()));
+    }
+    auto sharedCrustalSurface =
+        std::make_shared<const simulation::crustalSurface::CrustalSurfaceState>(std::move(*initialCrustalSurface));
+    auto sharedColumnSkinTemperatures = std::make_shared<const std::vector<double>>(std::move(columnSkinTemperatures));
+
     const auto reference = initialized->matter->reference;
+    ProductionContinuation initialContinuation{
+        .morphologyMemory = nullptr,
+        .crustalSurface = sharedCrustalSurface,
+    };
     auto sample = std::make_shared<const PlanetSampleStore::Sample>(
-        PlanetSampleStore::Sample{std::move(initialized->matter), *boundary, ProductionContinuation{}});
+        PlanetSampleStore::Sample{std::move(initialized->matter), *boundary, std::move(initialContinuation)});
     return describe({runIdentity, std::move(sample), std::move(initialized->material),
                      std::move(initialized->mechanics), reference,
-                     simulation::planetInitialization::initializationAlgorithmVersion});
+                     simulation::planetInitialization::initializationAlgorithmVersion, std::nullopt, nullptr,
+                     std::move(sharedCrustalSurface), std::move(sharedColumnSkinTemperatures)});
 } catch (const std::exception& failure) {
     return std::unexpected(failure.what());
 }

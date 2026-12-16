@@ -11,6 +11,7 @@
 namespace derivean::engine::planetArchive::number {
 
 static_assert(sizeof(double) == sizeof(std::uint64_t) && std::numeric_limits<double>::is_iec559);
+static_assert(sizeof(float) == sizeof(std::uint32_t) && std::numeric_limits<float>::is_iec559);
 
 template <std::unsigned_integral Integer> void append(std::vector<std::byte>& bytes, Integer value) {
     const auto unsignedValue = static_cast<std::uint64_t>(value);
@@ -27,6 +28,14 @@ template <std::unsigned_integral Integer> Integer take(std::span<const std::byte
     }
     bytes = bytes.subspan(sizeof(Integer));
     return static_cast<Integer>(value);
+}
+
+inline void appendBinary32(std::vector<std::byte>& bytes, float value) {
+    append(bytes, std::bit_cast<std::uint32_t>(value));
+}
+
+inline float takeBinary32(std::span<const std::byte>& bytes) {
+    return std::bit_cast<float>(take<std::uint32_t>(bytes));
 }
 
 inline void appendBinary64(std::vector<std::byte>& bytes, double value) {

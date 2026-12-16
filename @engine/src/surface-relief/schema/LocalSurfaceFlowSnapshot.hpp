@@ -62,9 +62,12 @@ struct LocalSurfaceFlowSnapshot {
                        (snapshot.ambientSkinLiquidusKelvin - snapshot.ambientSkinSolidusKelvin),
                    0.0, 1.0);
     const double meltWeight = normalized * normalized * (3.0 - 2.0 * normalized);
-    const double skinRatio =
-        std::min(1.0, snapshot.ambientSkinTemperatureKelvin / snapshot.ambientSkinReferenceBulkKelvin);
-    return static_cast<float>(static_cast<double>(bulkTemperatureKelvin) * (1.0 - meltWeight * (1.0 - skinRatio)));
+    const double surfaceTemperature = static_cast<double>(bulkTemperatureKelvin);
+    const double cooledTargetKelvin =
+        (surfaceTemperature > snapshot.ambientSkinReferenceBulkKelvin)
+            ? (surfaceTemperature * (snapshot.ambientSkinTemperatureKelvin / snapshot.ambientSkinReferenceBulkKelvin))
+            : std::min(surfaceTemperature, snapshot.ambientSkinTemperatureKelvin);
+    return static_cast<float>(surfaceTemperature + meltWeight * (cooledTargetKelvin - surfaceTemperature));
 }
 
 } // namespace derivean::engine::surfaceExplorer

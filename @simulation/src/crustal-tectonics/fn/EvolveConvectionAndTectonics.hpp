@@ -1,5 +1,6 @@
 #pragma once
 
+#include "crustal-surface/schema/CrustalSurfaceState.hpp"
 #include "crustal-tectonics/schema/CrustalTectonicsConfiguration.hpp"
 #include "crustal-tectonics/schema/CrustalTectonicsResult.hpp"
 #include "crustal-tectonics/schema/PlanetaryMorphologyMemory.hpp"
@@ -21,21 +22,24 @@ namespace derivean::simulation::crustalTectonics {
 
 [[nodiscard]] CrustalTectonicsConfiguration makeDefaultCrustalTectonicsConfiguration() noexcept;
 
-// Evolves coupled 3D quasi-static mantle convection, Anderson/Byerlee lithospheric faulting,
-// conservative mountain building & rifting with thin-plate flexural spreading, McKenzie Darcy
-// buoyant magma ascent & volcanism, and ALE radial hydrostatic re-equilibration across one
-// physical interval. Strictly conserves every species mass (< 1e-13), linear momentum, and
-// coupled first-law internal energy, and is bitwise identical across WorkQueue thread counts.
+// Evolves coupled 3D quasi-static mantle convection, data-driven 6-rock petrologic differentiation and
+// metamorphism, lithospheric stress evaluation, conservative crustal thickening & rifting, McKenzie Darcy
+// buoyant magma ascent & volcanism, authoritative L_surface 2D visco-plastic plate tectonics / 4-layer
+// stratigraphy / viscous lava emplacement, and ALE radial hydrostatic re-equilibration across one interval.
+// Strictly conserves chemical-family & total mass (< 1e-13) and coupled first-law internal energy, and is
+// bitwise identical across WorkQueue thread counts.
 [[nodiscard]] std::expected<CrustalTectonicsResult, std::string> evolveConvectionAndTectonics(
     const world::MaterialFields& fields, std::span<const thermodynamics::ThermodynamicState> initialStates,
     const time::PhysicalInterval& interval, std::span<const thermodynamics::ComponentLaw> laws,
     const CrustalTectonicsConfiguration& configuration, std::stop_token cancellation = {},
-    core::WorkQueue* workQueue = nullptr, const PlanetaryMorphologyMemory* priorMorphologyMemory = nullptr);
+    core::WorkQueue* workQueue = nullptr, const PlanetaryMorphologyMemory* priorMorphologyMemory = nullptr,
+    const crustalSurface::CrustalSurfaceState* priorCrustalSurface = nullptr);
 
 // Convenience overload using the default planetary equations of state and orbit configuration.
 [[nodiscard]] std::expected<CrustalTectonicsResult, std::string> evolveConvectionAndTectonics(
     const world::MaterialFields& fields, std::span<const thermodynamics::ThermodynamicState> initialStates,
     const time::PhysicalInterval& interval, std::stop_token cancellation = {}, core::WorkQueue* workQueue = nullptr,
-    const PlanetaryMorphologyMemory* priorMorphologyMemory = nullptr);
+    const PlanetaryMorphologyMemory* priorMorphologyMemory = nullptr,
+    const crustalSurface::CrustalSurfaceState* priorCrustalSurface = nullptr);
 
 } // namespace derivean::simulation::crustalTectonics

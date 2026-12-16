@@ -14,7 +14,7 @@ constexpr std::uint32_t tectonicSurfaceRecordSignature = 0x54434554U; // "TECT" 
 constexpr std::size_t tectonicSurfaceHeaderBytes = sizeof(std::uint32_t) * 2U + sizeof(std::uint64_t);
 constexpr std::size_t columnDiagnosticRecordBytes = sizeof(std::uint8_t) + sizeof(double) * 11U;
 constexpr std::size_t tectonicsLedgerRecordBytes =
-    sizeof(double) * 14U + sizeof(std::uint64_t) * 5U + sizeof(std::uint32_t) * 8U;
+    sizeof(double) * 18U + sizeof(std::uint64_t) * 5U + sizeof(std::uint32_t) * 8U;
 
 [[nodiscard]] bool isValidColumnDiagnostic(
     const simulation::crustalTectonics::TectonicColumnDiagnostics& column) noexcept {
@@ -39,6 +39,10 @@ void appendLedger(std::vector<std::byte>& bytes, const simulation::crustalTecton
     number::appendBinary64(bytes, ledger.balanceResidualJoules);
     number::appendBinary64(bytes, ledger.convectiveHeatTransportWatts);
     number::appendBinary64(bytes, ledger.eruptedVolcanicMassKilograms);
+    number::appendBinary64(bytes, ledger.petrologicDifferentiatedMassKilograms);
+    number::appendBinary64(bytes, ledger.petrologicMetamorphosedMassKilograms);
+    number::appendBinary64(bytes, ledger.crustalPlatenessMetric);
+    number::appendBinary64(bytes, ledger.crustalRigidInteriorAreaFraction);
     number::appendBinary64(bytes, ledger.peakMountainToRiftReliefMeters);
     number::appendBinary64(bytes, ledger.maximumConvectiveVelocityMetersPerSecond);
     number::appendBinary64(bytes, ledger.maximumDivergenceRelativeResidual);
@@ -70,6 +74,10 @@ void appendLedger(std::vector<std::byte>& bytes, const simulation::crustalTecton
     ledger.balanceResidualJoules = number::takeBinary64(cursor);
     ledger.convectiveHeatTransportWatts = number::takeBinary64(cursor);
     ledger.eruptedVolcanicMassKilograms = number::takeBinary64(cursor);
+    ledger.petrologicDifferentiatedMassKilograms = number::takeBinary64(cursor);
+    ledger.petrologicMetamorphosedMassKilograms = number::takeBinary64(cursor);
+    ledger.crustalPlatenessMetric = number::takeBinary64(cursor);
+    ledger.crustalRigidInteriorAreaFraction = number::takeBinary64(cursor);
     ledger.peakMountainToRiftReliefMeters = number::takeBinary64(cursor);
     ledger.maximumConvectiveVelocityMetersPerSecond = number::takeBinary64(cursor);
     ledger.maximumDivergenceRelativeResidual = number::takeBinary64(cursor);

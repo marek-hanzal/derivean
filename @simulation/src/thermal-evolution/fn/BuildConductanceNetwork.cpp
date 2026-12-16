@@ -104,6 +104,9 @@ std::expected<ConductanceNetwork, std::string> buildConductanceNetwork(
 
     ConductanceNetwork network{};
     network.cellCount = totalCells;
+    network.subdivisionLevel = grid.subdivisionLevel;
+    network.columnCount = columnCount;
+    network.radialLayerCount = radialLayerCount;
     const std::size_t estimatedEdges = static_cast<std::size_t>(columnCount) * radialLayerCount +
                                        grid.edges.size() * (static_cast<std::size_t>(radialLayerCount) + 2U);
     network.edges.reserve(estimatedEdges);

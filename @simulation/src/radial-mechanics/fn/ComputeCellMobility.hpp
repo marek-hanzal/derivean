@@ -10,6 +10,10 @@
 #include <string>
 #include <vector>
 
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
+
 namespace derivean::simulation::radialMechanics {
 
 // Smooth Costa et al. (2009) error-function rheological transition in [0, 1] across melt fraction.
@@ -25,6 +29,7 @@ namespace derivean::simulation::radialMechanics {
 
 // Computes data-driven effective viscosity and tidal yield factor for every cell from recovered states.
 [[nodiscard]] std::expected<std::vector<CellMechanicalMobility>, std::string> computeCellMobilities(
-    std::span<const thermodynamics::ThermodynamicState> states, std::span<const thermodynamics::ComponentLaw> laws);
+    std::span<const thermodynamics::ThermodynamicState> states, std::span<const thermodynamics::ComponentLaw> laws,
+    core::WorkQueue* workQueue = nullptr);
 
 } // namespace derivean::simulation::radialMechanics

@@ -94,8 +94,9 @@ bool checkSingleClickAndDrag(render::device::GraphicsDevice& graphics) {
     sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, customBounds.left + customBounds.width * 0.5f,
                     customBounds.top + customBounds.height * 0.5f);
     if (!desktop.document()->GetElementById("form")->IsVisible(true) ||
-        !desktop.document()->GetElementById("cancel")->IsVisible(true)) {
-        return fail("Single-click #customPlanet did not open custom setup form with Cancel.");
+        !desktop.document()->GetElementById("cancel")->IsVisible(true) ||
+        desktop.document()->GetElementById("resolution") != nullptr) {
+        return fail("Single-click #customPlanet did not open custom setup form cleanly without #resolution selector.");
     }
     sendKeyDown(desktop, SDLK_ESCAPE);
     if (!desktop.document()->GetElementById("home")->IsVisible(true)) {

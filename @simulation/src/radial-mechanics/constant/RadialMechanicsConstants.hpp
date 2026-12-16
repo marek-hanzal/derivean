@@ -16,7 +16,7 @@ inline constexpr double solidElasticTidalYieldFactor = 0.316;
 // positivity of mass and internal energy across simultaneous inner and outer radial faces).
 inline constexpr double defaultMaximumSettlingFractionPerSubstep = 0.45;
 
-inline constexpr std::uint32_t defaultMaximumSettlingSubsteps = 24U;
+inline constexpr std::uint32_t defaultMaximumSettlingSubsteps = 36U;
 inline constexpr std::uint32_t defaultMaximumHydrostaticIterations = 24U;
 inline constexpr double defaultHydrostaticRelativeRadiusTolerance = 1.0e-10;
 inline constexpr double defaultSpeciesMassConservationRelativeTolerance = 1.0e-13;

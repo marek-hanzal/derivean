@@ -5,10 +5,14 @@
 #include "rheology/fn/ShearViscosity.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
 #include "thermodynamics/fn/MaterialEvaluation.hpp"
+#include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <format>
+#include <mutex>
+#include <optional>
 
 namespace derivean::simulation::radialMechanics {
 namespace {
@@ -108,23 +112,50 @@ CellMechanicalMobility evaluateCellMobilityFromSpecies(
 }
 
 std::expected<std::vector<CellMechanicalMobility>, std::string> computeCellMobilities(
-    std::span<const thermodynamics::ThermodynamicState> states, std::span<const thermodynamics::ComponentLaw> laws) {
-    std::vector<CellMechanicalMobility> mobilities;
-    mobilities.reserve(states.size());
+    std::span<const thermodynamics::ThermodynamicState> states, std::span<const thermodynamics::ComponentLaw> laws,
+    core::WorkQueue* workQueue) {
+    const std::size_t cellCount = states.size();
+    std::vector<CellMechanicalMobility> mobilities(cellCount);
+    std::atomic<std::size_t> firstFailedCell{cellCount};
+    std::mutex errorMutex;
+    std::optional<std::string> errorMessage;
 
-    for (std::size_t cellIndex = 0U; cellIndex < states.size(); ++cellIndex) {
-        MobilityAccumulator accumulator{};
-        const auto& state = states[cellIndex];
-        for (const auto& phase : state.components) {
-            const auto* equation = thermodynamics::findMaterialEquationOfState(laws, phase.component);
-            if (equation == nullptr) {
-                return std::unexpected(std::format("Missing material equation of state for component {} at cell {}",
-                                                   phase.component, cellIndex));
+    const auto evaluateRange = [&](std::size_t beginCell, std::size_t endCell) {
+        for (std::size_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
+            MobilityAccumulator accumulator{};
+            const auto& state = states[cellIndex];
+            for (const auto& phase : state.components) {
+                const auto* equation = thermodynamics::findMaterialEquationOfState(laws, phase.component);
+                if (equation == nullptr) {
+                    const std::lock_guard lock{errorMutex};
+                    if (cellIndex < firstFailedCell.load(std::memory_order_relaxed)) {
+                        firstFailedCell.store(cellIndex, std::memory_order_relaxed);
+                        errorMessage = std::format("Missing material equation of state for component {} at cell {}",
+                                                   phase.component, cellIndex);
+                    }
+                    return;
+                }
+                accumulateSpeciesMobility(accumulator, *equation, state.pressurePascals, state.temperatureKelvin,
+                                          phase.solidVolumeCubicMeters, phase.liquidVolumeCubicMeters);
             }
-            accumulateSpeciesMobility(accumulator, *equation, state.pressurePascals, state.temperatureKelvin,
-                                      phase.solidVolumeCubicMeters, phase.liquidVolumeCubicMeters);
+            mobilities[cellIndex] = finalizeMobility(accumulator);
         }
-        mobilities.push_back(finalizeMobility(accumulator));
+    };
+
+    constexpr std::size_t mobilityChunkSize = 2048U;
+    if (workQueue != nullptr && cellCount >= 2U * mobilityChunkSize) {
+        const std::size_t chunkCount = (cellCount + mobilityChunkSize - 1U) / mobilityChunkSize;
+        workQueue->runBatch(chunkCount, [&](std::size_t chunkIndex) {
+            const std::size_t beginCell = chunkIndex * mobilityChunkSize;
+            const std::size_t endCell = std::min(beginCell + mobilityChunkSize, cellCount);
+            evaluateRange(beginCell, endCell);
+        });
+    } else {
+        evaluateRange(0U, cellCount);
+    }
+
+    if (errorMessage) {
+        return std::unexpected(std::move(*errorMessage));
     }
     return mobilities;
 }

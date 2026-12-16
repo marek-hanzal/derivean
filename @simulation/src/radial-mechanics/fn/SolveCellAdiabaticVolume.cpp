@@ -167,8 +167,8 @@ AdiabaticCellSolution solveCellAdiabaticVolume(const thermodynamics::BoundCompos
     for (std::size_t index = 0U; index < count; ++index) {
         const auto& equation = *items[index].equation;
         const double mass = items[index].massKilograms;
-        const double solidusKelvin = thermodynamics::solidusTemperatureKelvin(equation, clampedTargetPressure);
-        const double liquidusKelvin = thermodynamics::liquidusTemperatureKelvin(equation, clampedTargetPressure);
+        const auto [solidusKelvin, liquidusKelvin] =
+            thermodynamics::solidusAndLiquidusTemperaturesKelvin(equation, clampedTargetPressure);
         const double bandWidth = liquidusKelvin - solidusKelvin;
         components[index] = PrecomputedPressureComponent{
             .equation = &equation,

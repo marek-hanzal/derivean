@@ -10,6 +10,9 @@ namespace derivean::simulation::mantleConvection {
 
 struct ConvectionNetwork {
     std::size_t cellCount = 0U;
+    std::uint32_t subdivisionLevel = 0U;
+    std::uint32_t columnCount = 0U;
+    std::uint32_t radialLayerCount = 0U;
     double characteristicLengthMeters = 0.0;
     std::vector<ConvectionFace> faces;
 

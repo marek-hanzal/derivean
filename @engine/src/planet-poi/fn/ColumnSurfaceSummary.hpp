@@ -1,14 +1,14 @@
 #pragma once
-
+#include "crustal-surface/schema/CrustalSurfaceState.hpp"
 #include "crustal-tectonics/schema/FaultRegime.hpp"
 #include "matter/fn/ColumnGeometry.hpp"
 #include "planet-run/schema/Snapshot.hpp"
+#include "spherical-multigrid/fn/AcquireSphericalGridHierarchy.hpp"
 #include "surface-relief/fn/ReadSurfaceColumnProperties.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
 #include "thermodynamics/fn/MaterialEvaluation.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 #include "vector/schema/Vector3Double.hpp"
-
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -16,6 +16,17 @@
 #include <vector>
 
 namespace derivean::engine::planetPointOfInterest {
+
+[[nodiscard]] inline std::uint8_t readExposedCrustalSpeciesKey(
+    const simulation::crustalSurface::CrustalSurfaceState& crustalSurface, std::uint32_t cell) noexcept {
+    using namespace simulation::crustalSurface;
+    for (std::uint32_t layer : {surfaceCapLayerIndex, upperCrustLayerIndex, lowerCrustLayerIndex}) {
+        if (crustalSurface.layerThicknessMeters[layer][cell] > 1.0F) {
+            return crustalSurface.layerPrimarySpeciesKeys[layer][cell];
+        }
+    }
+    return crustalSurface.layerPrimarySpeciesKeys[basementLayerIndex][cell];
+}
 
 struct ColumnSurfaceSample {
     core::Vector3Double unitDirection{};
@@ -37,12 +48,19 @@ struct ColumnSurfaceSample {
     double cumulativeThrustUpliftMeters = 0.0;
     double cumulativeRiftSubsidenceMeters = 0.0;
     double accumulatedPlasticStrain = 0.0;
+    double crustalSurfacePeakElevationMeters = 0.0;
+    double crustalThicknessMeters = 0.0;
+    double crustalSurfaceLavaThicknessMeters = 0.0;
+    std::uint8_t dominantCrustalSpeciesKey = 0U;
 };
 
 struct ColumnSurfaceStatistics {
     std::vector<ColumnSurfaceSample> samples;
     bool hasTectonics = false;
     bool hasMorphologyMemory = false;
+    bool hasCrustalSurface = false;
+    double crustalPlatenessMetric = 0.0;
+    double crustalRigidInteriorAreaFraction = 0.0;
     double meanElevationMeters = 0.0;
     double elevationStandardDeviationMeters = 0.0;
     double elevationSpanMeters = 0.0;
@@ -71,6 +89,19 @@ struct ColumnSurfaceStatistics {
     statistics.hasTectonics = snapshot.tectonicSurface && snapshot.tectonicSurface->columns.size() == columnCount;
     const auto* morphology = snapshot.sample->continuation.morphologyMemory.get();
     statistics.hasMorphologyMemory = morphology != nullptr && morphology->columns.size() == columnCount;
+    const auto* crustalSurface =
+        snapshot.crustalSurface ? snapshot.crustalSurface.get() : snapshot.sample->continuation.crustalSurface.get();
+    std::shared_ptr<const simulation::sphericalMultigrid::MantleToSurfaceGridMapping> surfaceMapping;
+    if (crustalSurface != nullptr && crustalSurface->cellCount > 0U &&
+        crustalSurface->mantleSubdivisionLevel == grid.subdivisionLevel) {
+        surfaceMapping = simulation::sphericalMultigrid::acquireMantleToSurfaceGridMapping(
+            crustalSurface->mantleSubdivisionLevel, crustalSurface->subdivisionLevel);
+        if (surfaceMapping && surfaceMapping->mantleColumnCount == columnCount) {
+            statistics.hasCrustalSurface = true;
+            statistics.crustalPlatenessMetric = crustalSurface->platenessMetric;
+            statistics.crustalRigidInteriorAreaFraction = crustalSurface->rigidInteriorAreaFraction;
+        }
+    }
 
     double elevationSum = 0.0;
     double temperatureSum = 0.0;
@@ -137,6 +168,34 @@ struct ColumnSurfaceStatistics {
         } else {
             sample.volcanicVentDirectionUnit = sample.unitDirection;
         }
+        if (statistics.hasCrustalSurface && crustalSurface != nullptr && surfaceMapping) {
+            const std::uint32_t childBegin = surfaceMapping->surfaceChildrenOffsetsByMantleColumn[column];
+            const std::uint32_t childEnd = surfaceMapping->surfaceChildrenOffsetsByMantleColumn[column + 1U];
+            double peakChildElevation = -std::numeric_limits<double>::infinity();
+            double thicknessAccumulator = 0.0;
+            double maxLavaThickness = 0.0;
+            double bestThickness = -1.0;
+            for (std::uint32_t slot = childBegin; slot < childEnd; ++slot) {
+                const std::uint32_t childCell = surfaceMapping->surfaceChildrenByMantleColumn[slot];
+                peakChildElevation = std::max(peakChildElevation,
+                                              static_cast<double>(crustalSurface->surfaceElevationMeters[childCell]));
+                maxLavaThickness = std::max(
+                    maxLavaThickness, static_cast<double>(crustalSurface->volcanicLavaThicknessMeters[childCell]));
+                const double childCrust = static_cast<double>(crustalSurface->layerThicknessMeters[1][childCell]) +
+                                          static_cast<double>(crustalSurface->layerThicknessMeters[2][childCell]) +
+                                          static_cast<double>(crustalSurface->layerThicknessMeters[3][childCell]);
+                thicknessAccumulator += childCrust;
+                if (childCrust > bestThickness) {
+                    bestThickness = childCrust;
+                    sample.dominantCrustalSpeciesKey = readExposedCrustalSpeciesKey(*crustalSurface, childCell);
+                }
+            }
+            if (childEnd > childBegin) {
+                sample.crustalSurfacePeakElevationMeters = peakChildElevation;
+                sample.crustalThicknessMeters = thicknessAccumulator / static_cast<double>(childEnd - childBegin);
+                sample.crustalSurfaceLavaThicknessMeters = maxLavaThickness;
+            }
+        }
         elevationSum += sample.elevationMeters;
         temperatureSum += sample.temperatureKelvin;
         minimumElevation = std::min(minimumElevation, sample.elevationMeters);
@@ -179,14 +238,13 @@ struct ColumnSurfaceStatistics {
     double elevationVariance = 0.0;
     double temperatureVariance = 0.0;
     for (const auto& sample : statistics.samples) {
-        const double deltaElevation = sample.elevationMeters - statistics.meanElevationMeters;
-        const double deltaTemperature = sample.temperatureKelvin - statistics.meanTemperatureKelvin;
-        elevationVariance += deltaElevation * deltaElevation;
-        temperatureVariance += deltaTemperature * deltaTemperature;
+        elevationVariance += (sample.elevationMeters - statistics.meanElevationMeters) *
+                             (sample.elevationMeters - statistics.meanElevationMeters);
+        temperatureVariance += (sample.temperatureKelvin - statistics.meanTemperatureKelvin) *
+                               (sample.temperatureKelvin - statistics.meanTemperatureKelvin);
     }
     statistics.elevationStandardDeviationMeters = std::sqrt(elevationVariance / divisor);
     statistics.temperatureStandardDeviationKelvin = std::sqrt(temperatureVariance / divisor);
     return statistics;
 }
-
 } // namespace derivean::engine::planetPointOfInterest

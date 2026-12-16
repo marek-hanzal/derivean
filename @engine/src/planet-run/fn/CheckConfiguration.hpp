@@ -26,7 +26,9 @@ using CommandResult = std::expected<void, std::string>;
         .radialLayerCount = defaultRadialLayerCount,
         .massKilograms = configuration.massKilograms,
         .ironMassFraction = configuration.ironMassFraction,
-        .silicateMassFraction = 1.0 - configuration.ironMassFraction,
+        .silicateMassFraction =
+            1.0 - configuration.ironMassFraction - simulation::planetInitialization::defaultPlanetarySulfurMassFraction,
+        .sulfurMassFraction = simulation::planetInitialization::defaultPlanetarySulfurMassFraction,
         .potentialTemperatureKelvin = configuration.potentialTemperatureKelvin,
         .mixingAmplitude = configuration.mixingAmplitude,
     };

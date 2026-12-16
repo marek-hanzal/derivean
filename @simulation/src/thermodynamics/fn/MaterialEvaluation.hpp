@@ -6,6 +6,7 @@
 #include "thermodynamics/schema/TemperatureRange.hpp"
 #include "thermodynamics/schema/ThermodynamicError.hpp"
 #include <expected>
+#include <utility>
 
 namespace derivean::simulation::thermodynamics {
 [[nodiscard]] bool isValidMaterialEquationOfState(const MaterialEquationOfState& equation);
@@ -13,6 +14,9 @@ namespace derivean::simulation::thermodynamics {
 [[nodiscard]] double solidusTemperatureKelvin(const MaterialEquationOfState& equation, double pressurePascals);
 
 [[nodiscard]] double liquidusTemperatureKelvin(const MaterialEquationOfState& equation, double pressurePascals);
+
+[[nodiscard]] std::pair<double, double> solidusAndLiquidusTemperaturesKelvin(const MaterialEquationOfState& equation,
+                                                                             double pressurePascals);
 
 [[nodiscard]] double liquidMassFraction(double temperatureKelvin, double solidusKelvin, double liquidusKelvin);
 

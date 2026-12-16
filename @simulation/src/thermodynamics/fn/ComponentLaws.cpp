@@ -11,8 +11,26 @@ ComponentLaw forsteriteLaw() {
     return makeMaterialComponentLaw<forsteriteEquationOfState>();
 }
 
+ComponentLaw basaltLaw() {
+    return makeMaterialComponentLaw<basaltEquationOfState>();
+}
+
+ComponentLaw felsicLaw() {
+    return makeMaterialComponentLaw<felsicEquationOfState>();
+}
+
+ComponentLaw eclogiteLaw() {
+    return makeMaterialComponentLaw<eclogiteEquationOfState>();
+}
+
+ComponentLaw sulfurLaw() {
+    return makeMaterialComponentLaw<sulfurEquationOfState>();
+}
+
 std::span<const ComponentLaw> defaultComponentLaws() noexcept {
-    static const std::array<ComponentLaw, 2> laws{ironLaw(), forsteriteLaw()};
+    static const std::array<ComponentLaw, 6> laws{
+        ironLaw(), forsteriteLaw(), basaltLaw(), felsicLaw(), eclogiteLaw(), sulfurLaw(),
+    };
     return laws;
 }
 
@@ -24,5 +42,13 @@ const MaterialEquationOfState* findMaterialEquationOfState(std::span<const Compo
         }
     }
     return nullptr;
+}
+
+std::uint64_t conservedChemicalFamilyBucket(std::span<const ComponentLaw> laws, std::uint32_t component) noexcept {
+    const auto* equation = findMaterialEquationOfState(laws, component);
+    if (equation != nullptr && equation->conservedChemicalFamily != 0U) {
+        return static_cast<std::uint64_t>(equation->conservedChemicalFamily);
+    }
+    return (1ULL << 32U) | static_cast<std::uint64_t>(component);
 }
 } // namespace derivean::simulation::thermodynamics

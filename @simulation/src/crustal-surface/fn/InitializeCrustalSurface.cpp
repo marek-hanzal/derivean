@@ -1,0 +1,236 @@
+#include "crustal-surface/fn/InitializeCrustalSurface.hpp"
+
+#include "crustal-surface/fn/CrustalStratigraphyHelpers.hpp"
+#include "matter/fn/ColumnGeometry.hpp"
+#include "matter/fn/MaterialFields.hpp"
+#include "spherical-multigrid/fn/AcquireSphericalGridHierarchy.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <vector>
+
+namespace derivean::simulation::crustalSurface {
+namespace {
+
+constexpr double defaultBasementThicknessMeters = 20000.0;
+
+struct LayerSpeciesAccumulator {
+    double totalThickness = 0.0;
+    double primaryThickness = 0.0;
+    double secondaryThickness = 0.0;
+    std::uint8_t primaryKey = 0U;
+    std::uint8_t secondaryKey = 0U;
+
+    void add(std::uint8_t key, double thickness) noexcept {
+        totalThickness += thickness;
+        if (thickness > primaryThickness) {
+            secondaryThickness = primaryThickness;
+            secondaryKey = primaryKey;
+            primaryThickness = thickness;
+            primaryKey = key;
+        } else if (thickness > secondaryThickness) {
+            secondaryThickness = thickness;
+            secondaryKey = key;
+        }
+    }
+
+    [[nodiscard]] double secondaryFraction() const noexcept {
+        return totalThickness > 0.0 ? std::clamp(secondaryThickness / totalThickness, 0.0, 0.5) : 0.0;
+    }
+};
+
+struct ColumnCrustalInventory {
+    std::uint8_t basementSpecies = 0U;
+    double mantleDensity = 3300.0;
+    LayerSpeciesAccumulator lower{};
+    LayerSpeciesAccumulator upper{};
+    LayerSpeciesAccumulator surfaceCap{};
+};
+
+[[nodiscard]] ColumnCrustalInventory extractColumnInventory(const world::MaterialFields& fields,
+                                                            std::span<const thermodynamics::ThermodynamicState> states,
+                                                            const SpeciesPropertyLookup& lookup,
+                                                            std::uint32_t columnIndex) noexcept {
+    ColumnCrustalInventory inventory{};
+    const std::uint32_t layerCount = fields.radialLayerCount;
+    const std::uint32_t surfaceCell = world::surfaceCellIndex(columnIndex, layerCount);
+    const std::uint32_t upperMantleLayer = layerCount >= 2U ? (layerCount - 2U) : 0U;
+    const std::uint32_t mantleCell = world::columnCellIndex(columnIndex, upperMantleLayer, layerCount);
+
+    inventory.basementSpecies = lookup.defaultMantleSpeciesKey;
+    inventory.mantleDensity = std::max(states[mantleCell].densityKilogramsPerCubicMeter, 1.0);
+
+    double bestMantleVolume = 0.0;
+    for (const auto& phase : states[mantleCell].components) {
+        const double volume = phase.solidVolumeCubicMeters + phase.liquidVolumeCubicMeters;
+        if (volume > bestMantleVolume && phase.component < maximumIndexedSpeciesKey) {
+            bestMantleVolume = volume;
+            inventory.basementSpecies = static_cast<std::uint8_t>(phase.component);
+        }
+    }
+
+    const double surfaceShellThickness =
+        std::max(fields.outerRadiusMeters[surfaceCell] - fields.innerRadiusMeters[surfaceCell], 1.0);
+    double totalSurfaceVolume = 0.0;
+    for (const auto& phase : states[surfaceCell].components) {
+        totalSurfaceVolume += phase.solidVolumeCubicMeters + phase.liquidVolumeCubicMeters;
+    }
+    if (!(totalSurfaceVolume > 0.0)) {
+        return inventory;
+    }
+
+    // Partition differentiated crustal species strictly by data-driven EOS properties (zero species-name checks):
+    // - Refractory species lighter than mantle with no further melt product -> Upper Crust (buoyant differentiated
+    // rock)
+    // - Refractory species lighter than mantle with a melt product or dense metamorphic species -> Lower Crust
+    // - Volatile condensing species -> Surface Cap
+    const double basementReferenceDensity = speciesReferenceDensity(lookup, inventory.basementSpecies);
+    for (const auto& phase : states[surfaceCell].components) {
+        const double speciesVolume = phase.solidVolumeCubicMeters + phase.liquidVolumeCubicMeters;
+        if (!(speciesVolume > 0.0) || phase.component >= maximumIndexedSpeciesKey) {
+            continue;
+        }
+        const auto* equation = lookup.equations[phase.component];
+        if (equation == nullptr) {
+            continue;
+        }
+        const double equivalentThickness = surfaceShellThickness * (speciesVolume / totalSurfaceVolume);
+        const std::uint8_t key = static_cast<std::uint8_t>(phase.component);
+
+        if (equation->volatileCondensationTemperatureKelvin > 0.0 &&
+            equation->volcanicExsolutionPartitionFactor > 0.0) {
+            inventory.surfaceCap.add(key, equivalentThickness);
+            continue;
+        }
+        if (key == inventory.basementSpecies) {
+            continue;
+        }
+        const double speciesDensity = equation->referenceDensityKilogramsPerCubicMeter;
+        const bool isBuoyantEndmember = speciesDensity < basementReferenceDensity &&
+                                        equation->partialMeltProductComponent == 0U &&
+                                        equation->metamorphicProductComponent == 0U;
+        if (isBuoyantEndmember) {
+            inventory.upper.add(key, equivalentThickness);
+        } else if (speciesDensity < basementReferenceDensity || equation->metamorphicProductComponent != 0U) {
+            inventory.lower.add(key, equivalentThickness);
+        }
+    }
+    return inventory;
+}
+
+} // namespace
+
+std::expected<CrustalSurfaceState, std::string> initializeCrustalSurface(
+    const world::MaterialFields& fields, std::span<const thermodynamics::ThermodynamicState> states,
+    std::span<const thermodynamics::ComponentLaw> laws,
+    std::span<const double> columnRadiatingSurfaceTemperaturesKelvin) {
+    if (!fields.grid || fields.radialLayerCount == 0U || states.size() != world::cellCount(fields)) {
+        return std::unexpected("Crustal surface initialization requires consistent material fields and states");
+    }
+    const auto& mantleGrid = *fields.grid;
+    const std::uint32_t mantleColumnCount = mantleGrid.totalCellCount;
+    if (columnRadiatingSurfaceTemperaturesKelvin.size() != mantleColumnCount) {
+        return std::unexpected("Crustal surface initialization received mismatched skin temperature count");
+    }
+
+    const std::uint32_t mantleLevel = mantleGrid.subdivisionLevel;
+    const std::uint32_t surfaceLevel = computeCrustalSurfaceSubdivisionLevel(mantleLevel);
+    const auto hierarchy = sphericalMultigrid::acquireSphericalGridHierarchy(surfaceLevel);
+    const auto mapping = sphericalMultigrid::acquireMantleToSurfaceGridMapping(mantleLevel, surfaceLevel);
+    if (!hierarchy || !mapping || hierarchy->gridsByLevel.empty()) {
+        return std::unexpected("Crustal surface initialization failed to acquire Voronoi surface hierarchy");
+    }
+
+    const auto& surfaceGrid = *hierarchy->gridsByLevel.back();
+    const std::uint32_t surfaceCellCount = surfaceGrid.totalCellCount;
+    const SpeciesPropertyLookup lookup = buildSpeciesPropertyLookup(laws);
+
+    double meanPlanetRadiusMeters = 0.0;
+    double totalMantleSolidAngle = 0.0;
+    for (std::uint32_t columnIndex = 0U; columnIndex < mantleColumnCount; ++columnIndex) {
+        const double solidAngle = mantleGrid.cellSolidAnglesSteradians[columnIndex];
+        meanPlanetRadiusMeters += solidAngle * fields.surfaceRadiusMeters[columnIndex];
+        totalMantleSolidAngle += solidAngle;
+    }
+    meanPlanetRadiusMeters =
+        totalMantleSolidAngle > 0.0 ? (meanPlanetRadiusMeters / totalMantleSolidAngle) : mantleGrid.planetRadiusMeters;
+
+    std::vector<ColumnCrustalInventory> inventories(mantleColumnCount);
+    for (std::uint32_t columnIndex = 0U; columnIndex < mantleColumnCount; ++columnIndex) {
+        inventories[columnIndex] = extractColumnInventory(fields, states, lookup, columnIndex);
+    }
+
+    CrustalSurfaceState state{};
+    state.subdivisionLevel = surfaceLevel;
+    state.mantleSubdivisionLevel = mantleLevel;
+    state.cellCount = surfaceCellCount;
+    state.revision = fields.revision;
+    state.planetRadiusMeters = meanPlanetRadiusMeters;
+
+    for (std::uint32_t layerIndex = 0U; layerIndex < crustalStratigraphyLayerCount; ++layerIndex) {
+        state.layerThicknessMeters[layerIndex].assign(surfaceCellCount, 0.0F);
+        state.layerPrimarySpeciesKeys[layerIndex].assign(surfaceCellCount, lookup.defaultMantleSpeciesKey);
+        state.layerSecondarySpeciesKeys[layerIndex].assign(surfaceCellCount, 0U);
+        state.layerSecondaryFractionBytes[layerIndex].assign(surfaceCellCount, 0U);
+    }
+    state.surfaceElevationMeters.assign(surfaceCellCount, 0.0F);
+    state.plateVelocityEastMetersPerSecond.assign(surfaceCellCount, 0.0F);
+    state.plateVelocityNorthMetersPerSecond.assign(surfaceCellCount, 0.0F);
+    state.plasticDamage.assign(surfaceCellCount, 0.0F);
+    state.strainRateInvariantPerSecond.assign(surfaceCellCount, 0.0F);
+    state.surfaceSkinTemperatureKelvin.assign(surfaceCellCount, 260.0F);
+    state.volcanicLavaThicknessMeters.assign(surfaceCellCount, 0.0F);
+    state.activeLavaTemperatureKelvin.assign(surfaceCellCount, 0.0F);
+
+    std::vector<double> rawAiryElevations(surfaceCellCount, 0.0);
+    double airyAreaSum = 0.0;
+    double surfaceSolidAngleSum = 0.0;
+
+    const auto applyInitialLayer = [&](std::uint32_t layerIndex, std::uint32_t cellIndex,
+                                       const LayerSpeciesAccumulator& layer, std::uint8_t fallbackSpecies) noexcept {
+        if (layer.totalThickness > 0.0 && layer.primaryKey != 0U) {
+            mixLayerComposition(state, layerIndex, cellIndex, 0.0, layer.totalThickness, layer.primaryKey,
+                                layer.secondaryKey, layer.secondaryFraction());
+        } else {
+            state.layerPrimarySpeciesKeys[layerIndex][cellIndex] = fallbackSpecies;
+        }
+    };
+
+    for (std::uint32_t cellIndex = 0U; cellIndex < surfaceCellCount; ++cellIndex) {
+        const std::uint32_t parentColumn = mapping->parentMantleColumnBySurfaceCell[cellIndex];
+        const auto& inventory = inventories[parentColumn];
+        state.layerThicknessMeters[basementLayerIndex][cellIndex] = static_cast<float>(defaultBasementThicknessMeters);
+        state.layerPrimarySpeciesKeys[basementLayerIndex][cellIndex] = inventory.basementSpecies;
+        applyInitialLayer(lowerCrustLayerIndex, cellIndex, inventory.lower, inventory.basementSpecies);
+        applyInitialLayer(upperCrustLayerIndex, cellIndex, inventory.upper, inventory.basementSpecies);
+        applyInitialLayer(surfaceCapLayerIndex, cellIndex, inventory.surfaceCap, inventory.basementSpecies);
+
+        const auto& stencilColumns = mapping->barycentricMantleColumns[cellIndex];
+        const auto& stencilWeights = mapping->barycentricMantleWeights[cellIndex];
+        double interpolatedSkinTemperature = 0.0;
+        double interpolatedMantleDensity = 0.0;
+        for (std::size_t corner = 0U; corner < 3U; ++corner) {
+            const std::uint32_t mantleColumn = stencilColumns[corner];
+            const double weight = stencilWeights[corner];
+            interpolatedSkinTemperature += weight * columnRadiatingSurfaceTemperaturesKelvin[mantleColumn];
+            interpolatedMantleDensity += weight * inventories[mantleColumn].mantleDensity;
+        }
+
+        state.surfaceSkinTemperatureKelvin[cellIndex] = static_cast<float>(std::max(interpolatedSkinTemperature, 1.0));
+        rawAiryElevations[cellIndex] =
+            computeCellAiryElevationMeters(state, lookup, cellIndex, interpolatedMantleDensity);
+
+        const double solidAngle = surfaceGrid.cellSolidAnglesSteradians[cellIndex];
+        airyAreaSum += solidAngle * rawAiryElevations[cellIndex];
+        surfaceSolidAngleSum += solidAngle;
+    }
+
+    const double meanAiryElevation = surfaceSolidAngleSum > 0.0 ? (airyAreaSum / surfaceSolidAngleSum) : 0.0;
+    for (std::uint32_t cellIndex = 0U; cellIndex < surfaceCellCount; ++cellIndex) {
+        state.surfaceElevationMeters[cellIndex] = static_cast<float>(rawAiryElevations[cellIndex] - meanAiryElevation);
+    }
+
+    return state;
+}
+
+} // namespace derivean::simulation::crustalSurface

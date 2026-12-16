@@ -13,7 +13,6 @@ namespace derivean::application::ui {
 [[nodiscard]] std::expected<engine::planetRun::Configuration, std::string> readForm(Rml::ElementDocument& document);
 void openForm(Rml::ElementDocument& document, const engine::planetRun::Configuration& configuration, bool replacing);
 void refreshForm(Rml::ElementDocument& document, bool replacing);
-void chooseResolution(Rml::ElementDocument& document, unsigned refinement);
 void updateRunToButtonState(Rml::ElementDocument& document, const engine::planetRun::Status& status);
 void updateDepthButtonState(Rml::ElementDocument& document);
 } // namespace derivean::application::ui

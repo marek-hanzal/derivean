@@ -1,0 +1,21 @@
+#pragma once
+
+#include "crustal-surface/schema/CrustalSurfaceState.hpp"
+
+#include <cstdint>
+
+namespace derivean::simulation::crustalSurface {
+
+struct CrustalSurfaceResult {
+    CrustalSurfaceState state;
+    double platenessMetric = 0.0;
+    double rigidInteriorAreaFraction = 0.0;
+    double maximumPlateSpeedMetersPerSecond = 0.0;
+    double totalEmplacedLavaVolumeCubicMeters = 0.0;
+    double lavaVolumeConservationRelativeError = 0.0;
+    double peakSurfaceReliefMeters = 0.0;
+    std::uint32_t picardIterationsCompleted = 0U;
+    std::uint32_t totalLinearSolverIterations = 0U;
+};
+
+} // namespace derivean::simulation::crustalSurface

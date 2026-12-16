@@ -53,7 +53,7 @@ std::expected<ThermalStepResult, std::string> evolveThermalState(
         return std::unexpected("Thermal evolution requires a finite positive physical interval");
     }
 
-    auto cellProperties = computeCellThermalProperties(fields, laws);
+    auto cellProperties = computeCellThermalProperties(fields, laws, workQueue);
     if (!cellProperties) {
         return std::unexpected(std::move(cellProperties.error()));
     }
@@ -100,7 +100,7 @@ std::expected<ThermalStepResult, std::string> evolveThermalState(
         world::accumulate(initialEnergyTotal, workingEnergiesJoules[cellIndex]);
     }
 
-    auto caloricTable = buildCellCaloricTable(fields, pressuresPascals, laws);
+    auto caloricTable = buildCellCaloricTable(fields, pressuresPascals, laws, workQueue);
     if (!caloricTable) {
         return std::unexpected(std::move(caloricTable.error()));
     }
@@ -128,7 +128,7 @@ std::expected<ThermalStepResult, std::string> evolveThermalState(
         std::vector<double> instantaneousRadiogenicPowers;
         if (substepsRemaining > 1U && configuration.enableRadiogenicHeating) {
             auto computedPowers =
-                computeCellRadiogenicPowersWatts(fields, laws, intervalBeginSeconds + elapsedInStepSeconds);
+                computeCellRadiogenicPowersWatts(fields, laws, intervalBeginSeconds + elapsedInStepSeconds, workQueue);
             if (!computedPowers) {
                 return std::unexpected(std::move(computedPowers.error()));
             }
@@ -140,13 +140,13 @@ std::expected<ThermalStepResult, std::string> evolveThermalState(
         const double substepSeconds = computeAdaptiveSubstepSeconds(
             network, *caloricTable, surfaceLidModel, radiogenicPowersView, solarPowersWatts, temperaturesKelvin,
             spaceTemperatureFourth, remainingSeconds, substepsRemaining,
-            configuration.maximumRelativeTemperatureChangePerSubstep);
+            configuration.maximumRelativeTemperatureChangePerSubstep, workQueue);
         const bool isFinalSubstep = substepSeconds >= remainingSeconds;
 
         std::vector<double> substepRadiogenicEnergies;
         if (configuration.enableRadiogenicHeating) {
             auto computedRadiogenic = computeCellRadiogenicEnergiesJoules(
-                fields, laws, intervalBeginSeconds + elapsedInStepSeconds, substepSeconds);
+                fields, laws, intervalBeginSeconds + elapsedInStepSeconds, substepSeconds, workQueue);
             if (!computedRadiogenic) {
                 return std::unexpected(std::move(computedRadiogenic.error()));
             }
@@ -156,9 +156,10 @@ std::expected<ThermalStepResult, std::string> evolveThermalState(
                                                                    ? std::span<const double>{zeroCellVector}
                                                                    : std::span<const double>{substepRadiogenicEnergies};
 
-        auto substepLedger = solveThermalSubstep(
-            fields, laws, network, surfaceLidModel, radiogenicEnergiesView, solarPowersWatts, substepSeconds,
-            configuration, *caloricTable, pressuresPascals, temperaturesKelvin, workingEnergiesJoules, workspace);
+        auto substepLedger =
+            solveThermalSubstep(fields, laws, network, surfaceLidModel, radiogenicEnergiesView, solarPowersWatts,
+                                substepSeconds, configuration, *caloricTable, pressuresPascals, temperaturesKelvin,
+                                workingEnergiesJoules, workspace, workQueue);
         if (!substepLedger) {
             return std::unexpected(std::move(substepLedger.error()));
         }

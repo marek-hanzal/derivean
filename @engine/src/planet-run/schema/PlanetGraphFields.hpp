@@ -13,6 +13,9 @@ using CommittedMaterial =
 using CommittedMorphologyMemory =
     simulation::graph::Field<"committedMorphologyMemory", simulation::graph::Quantity::planetaryMorphologyMemory,
                              simulation::graph::Scope::region, simulation::graph::Origin::committed>;
+using CommittedCrustalSurface =
+    simulation::graph::Field<"committedCrustalSurface", simulation::graph::Quantity::crustalSurfaceState,
+                             simulation::graph::Scope::region, simulation::graph::Origin::committed>;
 using StepContext = simulation::graph::Field<"stepContext", simulation::graph::Quantity::context,
                                              simulation::graph::Scope::interval, simulation::graph::Origin::committed>;
 using StepCancellation =
@@ -55,6 +58,9 @@ using ComputedTectonicSurfaceState =
                              simulation::graph::Scope::region>;
 using ComputedMorphologyMemory =
     simulation::graph::Field<"computedMorphologyMemory", simulation::graph::Quantity::planetaryMorphologyMemory,
+                             simulation::graph::Scope::region>;
+using ComputedCrustalSurface =
+    simulation::graph::Field<"computedCrustalSurface", simulation::graph::Quantity::crustalSurfaceState,
                              simulation::graph::Scope::region>;
 using ConvectionTectonicsDecision =
     simulation::graph::Field<"convectionTectonicsDecision", simulation::graph::Quantity::decision,

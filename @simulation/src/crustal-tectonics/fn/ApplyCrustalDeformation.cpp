@@ -6,6 +6,7 @@
 #include "matter/fn/ColumnGeometry.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "matter/fn/MaterialTotals.hpp"
+#include "matter/fn/SpeciesInventoryOperations.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 
 #include <algorithm>
@@ -82,11 +83,13 @@ std::expected<CrustalDeformationSummary, std::string> applyCrustalDeformation(
         rawSubsteps, 1.0, static_cast<double>(std::max<std::uint32_t>(1U, configuration.maximumCrustalSubsteps))));
     const double substepDurationSeconds = durationSeconds / static_cast<double>(substepCount);
 
+    matter::DenseSpeciesTable speciesTable = matter::unpackDenseSpeciesTable(fields);
+    const std::size_t speciesCount = speciesTable.componentKeys.size();
     std::vector<double> plannedEdgeVolumes(network.edges.size(), 0.0);
     std::vector<double> columnPlannedOutflow(columnCount, 0.0);
     std::vector<double> donorScale(columnCount, 1.0);
     std::vector<double> snapshotVolumes(columnCount, 0.0);
-    std::vector<double> snapshotComponentMasses(fields.components.size(), 0.0);
+    std::vector<double> snapshotSurfaceSpeciesMasses(static_cast<std::size_t>(columnCount) * speciesCount, 0.0);
     std::vector<double> snapshotSurfaceEnergies(columnCount, 0.0);
     world::CompensatedSum transferredMassSum{};
     world::CompensatedSum clippedVolumeSum{};
@@ -119,11 +122,14 @@ std::expected<CrustalDeformationSummary, std::string> applyCrustalDeformation(
             donorScale[column] = (columnPlannedOutflow[column] > limit && columnPlannedOutflow[column] > 0.0)
                                      ? (limit / columnPlannedOutflow[column])
                                      : 1.0;
-            snapshotSurfaceEnergies[column] =
-                fields.internalEnergyJoules[world::surfaceCellIndex(column, radialLayerCount)];
-        }
-        for (std::size_t slot = 0U; slot < fields.components.size(); ++slot) {
-            snapshotComponentMasses[slot] = fields.components[slot].kilograms;
+            const std::uint32_t surfaceCell = world::surfaceCellIndex(column, radialLayerCount);
+            snapshotSurfaceEnergies[column] = fields.internalEnergyJoules[surfaceCell];
+            const std::size_t cellOffset = static_cast<std::size_t>(surfaceCell) * speciesCount;
+            const std::size_t columnOffset = static_cast<std::size_t>(column) * speciesCount;
+            for (std::size_t speciesIndex = 0U; speciesIndex < speciesCount; ++speciesIndex) {
+                snapshotSurfaceSpeciesMasses[columnOffset + speciesIndex] =
+                    speciesTable.cellSpeciesMassesKilograms[cellOffset + speciesIndex];
+            }
         }
 
         for (std::size_t edgeIndex = 0U; edgeIndex < network.edges.size(); ++edgeIndex) {
@@ -154,10 +160,21 @@ std::expected<CrustalDeformationSummary, std::string> applyCrustalDeformation(
             }
             const std::uint32_t donorCell = world::surfaceCellIndex(donorColumn, radialLayerCount);
             const std::uint32_t receiverCell = world::surfaceCellIndex(receiverColumn, radialLayerCount);
+            const std::size_t donorOffset = static_cast<std::size_t>(donorCell) * speciesCount;
+            const std::size_t donorSnapshotOffset = static_cast<std::size_t>(donorColumn) * speciesCount;
+            const std::size_t receiverOffset = static_cast<std::size_t>(receiverCell) * speciesCount;
             double donorTotalMass = 0.0;
             double edgeMovedMass = 0.0;
-            transferSurfaceSpeciesPair(fields, snapshotComponentMasses, donorCell, receiverCell, donorFraction,
-                                       donorTotalMass, edgeMovedMass);
+            for (std::size_t speciesIndex = 0U; speciesIndex < speciesCount; ++speciesIndex) {
+                const double sourceMass = snapshotSurfaceSpeciesMasses[donorSnapshotOffset + speciesIndex];
+                donorTotalMass += sourceMass;
+                const double deltaMass = donorFraction * sourceMass;
+                if (deltaMass > 0.0) {
+                    speciesTable.cellSpeciesMassesKilograms[donorOffset + speciesIndex] -= deltaMass;
+                    speciesTable.cellSpeciesMassesKilograms[receiverOffset + speciesIndex] += deltaMass;
+                    edgeMovedMass += deltaMass;
+                }
+            }
             if (edgeMovedMass > 0.0 && donorTotalMass > 0.0) {
                 anyTransfer = true;
                 world::accumulate(transferredMassSum, edgeMovedMass);
@@ -175,6 +192,9 @@ std::expected<CrustalDeformationSummary, std::string> applyCrustalDeformation(
     }
 
     if (anyTransfer) {
+        if (auto repacked = matter::repackDenseSpeciesTable(speciesTable, fields, "Crustal deformation"); !repacked) {
+            return std::unexpected(std::move(repacked.error()));
+        }
         for (std::uint32_t column = 0U; column < columnCount; ++column) {
             const std::uint32_t surfaceCell = world::surfaceCellIndex(column, radialLayerCount);
             const double solidAngle = grid.cellSolidAnglesSteradians[column];

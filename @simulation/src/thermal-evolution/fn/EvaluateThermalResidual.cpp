@@ -1,13 +1,20 @@
 #include "thermal-evolution/fn/EvaluateThermalResidual.hpp"
 
 #include "matter/fn/MaterialTotals.hpp"
+#include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <format>
 #include <limits>
+#include <vector>
 
 namespace derivean::simulation::thermalEvolution {
+namespace {
+
+constexpr std::size_t thermalResidualChunkSize = 1024U;
+
+} // namespace
 
 std::expected<void, std::string> validateThermalStepConfiguration(const ThermalStepConfiguration& configuration) {
     if (!std::isfinite(configuration.spaceTemperatureKelvin) || !(configuration.spaceTemperatureKelvin > 0.0)) {
@@ -38,49 +45,72 @@ ResidualEvaluation evaluateBackwardEulerResidual(
     std::span<const double> initialEnergiesJoules, std::span<const double> radiogenicEnergiesJoules,
     std::span<const double> solarPowersWatts, std::span<const double> cellEnergyScalesJoules,
     std::span<const double> temperaturesKelvin, double substepSeconds, double spaceTemperatureFourth,
-    std::vector<double>& residualOut, std::vector<double>* diagonalBaseOut) noexcept {
+    std::vector<double>& residualOut, std::vector<double>* diagonalBaseOut, core::WorkQueue* workQueue) {
     const std::size_t totalCells = network.cellCount;
-    double maximumScaledResidual = 0.0;
-    world::CompensatedSum meritNormSquared{};
+    const std::size_t chunkCount = (totalCells + thermalResidualChunkSize - 1U) / thermalResidualChunkSize;
+    std::vector<double> chunkMaximums(chunkCount, 0.0);
+    std::vector<double> chunkMeritSums(chunkCount, 0.0);
 
-    for (std::size_t cellIndex = 0U; cellIndex < totalCells; ++cellIndex) {
-        const double temperature = temperaturesKelvin[cellIndex];
-        const auto [equationOfStateEnergyJoules, heatCapacity] =
-            evaluateCellEnergyAndHeatCapacity(caloricTable, cellIndex, temperature);
-        const double solarPowerWatts = solarPowersWatts[cellIndex];
-        const double solarEnergyJoules = substepSeconds * solarPowerWatts;
-        SurfaceLidBalance surfaceBalance{};
-        if (surfaceLidModel.radiationCoefficientsWattsPerKelvinFourth[cellIndex] > 0.0) {
-            const auto [liquidFraction, liquidDerivative] =
-                evaluateCellLiquidFractionAndDerivative(caloricTable, cellIndex, temperature);
-            surfaceBalance = evaluateSurfaceLidBalance(surfaceLidModel, cellIndex, temperature, liquidFraction,
-                                                       liquidDerivative, solarPowerWatts, spaceTemperatureFourth);
+    const auto evaluateChunk = [&](std::size_t chunkIndex) noexcept {
+        const std::size_t begin = chunkIndex * thermalResidualChunkSize;
+        const std::size_t end = std::min(begin + thermalResidualChunkSize, totalCells);
+        double localMaximum = 0.0;
+        world::CompensatedSum localMerit{};
+        for (std::size_t cellIndex = begin; cellIndex < end; ++cellIndex) {
+            const double temperature = temperaturesKelvin[cellIndex];
+            const auto [equationOfStateEnergyJoules, heatCapacity] =
+                evaluateCellEnergyAndHeatCapacity(caloricTable, cellIndex, temperature);
+            const double solarPowerWatts = solarPowersWatts[cellIndex];
+            const double solarEnergyJoules = substepSeconds * solarPowerWatts;
+            SurfaceLidBalance surfaceBalance{};
+            if (surfaceLidModel.radiationCoefficientsWattsPerKelvinFourth[cellIndex] > 0.0) {
+                const auto [liquidFraction, liquidDerivative] =
+                    evaluateCellLiquidFractionAndDerivative(caloricTable, cellIndex, temperature);
+                surfaceBalance = evaluateSurfaceLidBalance(surfaceLidModel, cellIndex, temperature, liquidFraction,
+                                                           liquidDerivative, solarPowerWatts, spaceTemperatureFourth);
+            }
+            const double emissionJoules = substepSeconds * surfaceBalance.emittedPowerWatts;
+
+            double conductionPowerWatts = 0.0;
+            const std::size_t rowBegin = network.rowOffsets[cellIndex];
+            const std::size_t rowEnd = network.rowOffsets[cellIndex + 1U];
+            for (std::size_t entry = rowBegin; entry < rowEnd; ++entry) {
+                conductionPowerWatts += network.neighborConductancesWattsPerKelvin[entry] *
+                                        (temperature - temperaturesKelvin[network.neighborCells[entry]]);
+            }
+
+            const double residual = equationOfStateEnergyJoules - initialEnergiesJoules[cellIndex] -
+                                    radiogenicEnergiesJoules[cellIndex] - solarEnergyJoules + emissionJoules +
+                                    substepSeconds * conductionPowerWatts;
+            residualOut[cellIndex] = residual;
+
+            if (diagonalBaseOut != nullptr) {
+                (*diagonalBaseOut)[cellIndex] =
+                    heatCapacity + substepSeconds * surfaceBalance.emittedPowerDerivativeWattsPerKelvin;
+            }
+
+            const double scaled = residual / cellEnergyScalesJoules[cellIndex];
+            localMaximum = std::max(localMaximum, std::abs(scaled));
+            world::accumulate(localMerit, scaled * scaled);
         }
-        const double emissionJoules = substepSeconds * surfaceBalance.emittedPowerWatts;
+        chunkMaximums[chunkIndex] = localMaximum;
+        chunkMeritSums[chunkIndex] = world::combined(localMerit);
+    };
 
-        double conductionPowerWatts = 0.0;
-        const std::size_t begin = network.rowOffsets[cellIndex];
-        const std::size_t end = network.rowOffsets[cellIndex + 1U];
-        for (std::size_t entry = begin; entry < end; ++entry) {
-            conductionPowerWatts += network.neighborConductancesWattsPerKelvin[entry] *
-                                    (temperature - temperaturesKelvin[network.neighborCells[entry]]);
+    if (workQueue != nullptr && chunkCount >= 2U) {
+        workQueue->runBatch(chunkCount, evaluateChunk);
+    } else {
+        for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {
+            evaluateChunk(chunkIndex);
         }
-
-        const double residual = equationOfStateEnergyJoules - initialEnergiesJoules[cellIndex] -
-                                radiogenicEnergiesJoules[cellIndex] - solarEnergyJoules + emissionJoules +
-                                substepSeconds * conductionPowerWatts;
-        residualOut[cellIndex] = residual;
-
-        if (diagonalBaseOut != nullptr) {
-            (*diagonalBaseOut)[cellIndex] =
-                heatCapacity + substepSeconds * surfaceBalance.emittedPowerDerivativeWattsPerKelvin;
-        }
-
-        const double scaled = residual / cellEnergyScalesJoules[cellIndex];
-        maximumScaledResidual = std::max(maximumScaledResidual, std::abs(scaled));
-        world::accumulate(meritNormSquared, scaled * scaled);
     }
 
+    double maximumScaledResidual = 0.0;
+    world::CompensatedSum meritNormSquared{};
+    for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {
+        maximumScaledResidual = std::max(maximumScaledResidual, chunkMaximums[chunkIndex]);
+        world::accumulate(meritNormSquared, chunkMeritSums[chunkIndex]);
+    }
     return ResidualEvaluation{maximumScaledResidual, world::combined(meritNormSquared)};
 }
 
@@ -90,43 +120,62 @@ double computeAdaptiveSubstepSeconds(const ConductanceNetwork& network, const Ce
                                      std::span<const double> solarPowersWatts,
                                      std::span<const double> temperaturesKelvin, double spaceTemperatureFourth,
                                      double remainingSeconds, std::uint32_t substepsRemaining,
-                                     double maximumRelativeTemperatureChange) noexcept {
+                                     double maximumRelativeTemperatureChange, core::WorkQueue* workQueue) {
     if (substepsRemaining <= 1U) {
         return remainingSeconds;
     }
     const std::size_t totalCells = network.cellCount;
-    double characteristicSeconds = remainingSeconds;
-    for (std::size_t cellIndex = 0U; cellIndex < totalCells; ++cellIndex) {
-        const double temperature = temperaturesKelvin[cellIndex];
-        const auto [unusedEnergy, heatCapacity] =
-            evaluateCellEnergyAndHeatCapacity(caloricTable, cellIndex, temperature);
-        const double solarPowerWatts = solarPowersWatts[cellIndex];
-        double emittedWatts = 0.0;
-        if (surfaceLidModel.radiationCoefficientsWattsPerKelvinFourth[cellIndex] > 0.0) {
-            const auto [liquidFraction, liquidDerivative] =
-                evaluateCellLiquidFractionAndDerivative(caloricTable, cellIndex, temperature);
-            emittedWatts = evaluateSurfaceLidBalance(surfaceLidModel, cellIndex, temperature, liquidFraction,
-                                                     liquidDerivative, solarPowerWatts, spaceTemperatureFourth)
-                               .emittedPowerWatts;
+    const std::size_t chunkCount = (totalCells + thermalResidualChunkSize - 1U) / thermalResidualChunkSize;
+    std::vector<double> chunkMinimums(chunkCount, remainingSeconds);
+
+    const auto probeChunk = [&](std::size_t chunkIndex) noexcept {
+        const std::size_t begin = chunkIndex * thermalResidualChunkSize;
+        const std::size_t end = std::min(begin + thermalResidualChunkSize, totalCells);
+        double localMinimum = remainingSeconds;
+        for (std::size_t cellIndex = begin; cellIndex < end; ++cellIndex) {
+            const double temperature = temperaturesKelvin[cellIndex];
+            const auto [unusedEnergy, heatCapacity] =
+                evaluateCellEnergyAndHeatCapacity(caloricTable, cellIndex, temperature);
+            const double solarPowerWatts = solarPowersWatts[cellIndex];
+            double emittedWatts = 0.0;
+            if (surfaceLidModel.radiationCoefficientsWattsPerKelvinFourth[cellIndex] > 0.0) {
+                const auto [liquidFraction, liquidDerivative] =
+                    evaluateCellLiquidFractionAndDerivative(caloricTable, cellIndex, temperature);
+                emittedWatts = evaluateSurfaceLidBalance(surfaceLidModel, cellIndex, temperature, liquidFraction,
+                                                         liquidDerivative, solarPowerWatts, spaceTemperatureFourth)
+                                   .emittedPowerWatts;
+            }
+            double conductionWatts = 0.0;
+            const std::size_t rowBegin = network.rowOffsets[cellIndex];
+            const std::size_t rowEnd = network.rowOffsets[cellIndex + 1U];
+            for (std::size_t entry = rowBegin; entry < rowEnd; ++entry) {
+                conductionWatts += network.neighborConductancesWattsPerKelvin[entry] *
+                                   (temperature - temperaturesKelvin[network.neighborCells[entry]]);
+            }
+            const double netPowerWatts =
+                radiogenicPowersWatts[cellIndex] + solarPowerWatts - emittedWatts - conductionWatts;
+            const double temperatureRateKelvinPerSecond = std::abs(netPowerWatts) / heatCapacity;
+            if (temperatureRateKelvinPerSecond > 1.0e-30) {
+                const double allowedDeltaKelvin = maximumRelativeTemperatureChange * std::max(temperature, 100.0);
+                localMinimum = std::min(localMinimum, allowedDeltaKelvin / temperatureRateKelvinPerSecond);
+            }
         }
-        double conductionWatts = 0.0;
-        const std::size_t begin = network.rowOffsets[cellIndex];
-        const std::size_t end = network.rowOffsets[cellIndex + 1U];
-        for (std::size_t entry = begin; entry < end; ++entry) {
-            conductionWatts += network.neighborConductancesWattsPerKelvin[entry] *
-                               (temperature - temperaturesKelvin[network.neighborCells[entry]]);
-        }
-        const double netPowerWatts =
-            radiogenicPowersWatts[cellIndex] + solarPowerWatts - emittedWatts - conductionWatts;
-        const double temperatureRateKelvinPerSecond = std::abs(netPowerWatts) / heatCapacity;
-        if (temperatureRateKelvinPerSecond > 1.0e-30) {
-            const double allowedDeltaKelvin = maximumRelativeTemperatureChange * std::max(temperature, 100.0);
-            characteristicSeconds =
-                std::min(characteristicSeconds, allowedDeltaKelvin / temperatureRateKelvinPerSecond);
+        chunkMinimums[chunkIndex] = localMinimum;
+    };
+
+    if (workQueue != nullptr && chunkCount >= 2U) {
+        workQueue->runBatch(chunkCount, probeChunk);
+    } else {
+        for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {
+            probeChunk(chunkIndex);
         }
     }
 
-    // Ensure geometric growth covers remainingSeconds within the deterministic substep budget.
+    double characteristicSeconds = remainingSeconds;
+    for (double value : chunkMinimums) {
+        characteristicSeconds = std::min(characteristicSeconds, value);
+    }
+
     const double exponent = std::min(static_cast<double>(substepsRemaining - 1U), 40.0);
     const double geometricFloorSeconds = remainingSeconds / std::pow(2.5, exponent);
     const double selectedSeconds = std::clamp(characteristicSeconds, geometricFloorSeconds, remainingSeconds);

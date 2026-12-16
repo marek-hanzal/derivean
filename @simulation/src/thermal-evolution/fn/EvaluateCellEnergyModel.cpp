@@ -2,6 +2,7 @@
 
 #include "matter/fn/MaterialFields.hpp"
 #include "matter/fn/MaterialTotals.hpp"
+#include "thermal-evolution/fn/ThermalCellDispatch.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
 #include "thermodynamics/fn/MaterialEvaluation.hpp"
 
@@ -15,8 +16,8 @@ namespace {
 
 ComponentCaloricBand makeBand(const thermodynamics::MaterialEquationOfState& equation, double massKilograms,
                               double totalCellMassKilograms, double pressurePascals) noexcept {
-    const double solidusKelvin = thermodynamics::solidusTemperatureKelvin(equation, pressurePascals);
-    const double liquidusKelvin = thermodynamics::liquidusTemperatureKelvin(equation, pressurePascals);
+    const auto [solidusKelvin, liquidusKelvin] =
+        thermodynamics::solidusAndLiquidusTemperaturesKelvin(equation, pressurePascals);
     const double latentHeatJoules = massKilograms * equation.latentHeatOfFusionJoulesPerKilogram;
     const double bandWidthKelvin = liquidusKelvin - solidusKelvin;
     const double latentSlope =
@@ -37,7 +38,8 @@ ComponentCaloricBand makeBand(const thermodynamics::MaterialEquationOfState& equ
 
 std::expected<CellCaloricTable, std::string> buildCellCaloricTable(const world::MaterialFields& fields,
                                                                    std::span<const double> pressuresPascals,
-                                                                   std::span<const thermodynamics::ComponentLaw> laws) {
+                                                                   std::span<const thermodynamics::ComponentLaw> laws,
+                                                                   core::WorkQueue* workQueue) {
     const std::size_t totalCells = world::cellCount(fields);
     if (totalCells == 0U || pressuresPascals.size() != totalCells ||
         fields.componentOffsets.size() != totalCells + 1U) {
@@ -48,39 +50,56 @@ std::expected<CellCaloricTable, std::string> buildCellCaloricTable(const world::
     table.baseHeatCapacityJoulesPerKelvin.resize(totalCells, 0.0);
     table.maximumSupportedTemperatureKelvin.resize(totalCells, std::numeric_limits<double>::infinity());
     table.bandOffsets.resize(totalCells + 1U, 0U);
-    table.bands.reserve(fields.components.size());
-
     for (std::size_t cellIndex = 0U; cellIndex < totalCells; ++cellIndex) {
-        table.bandOffsets[cellIndex] = table.bands.size();
-        const double pressurePascals = std::max(0.0, pressuresPascals[cellIndex]);
-        world::CompensatedSum baseHeatCapacity{};
-        double cellMaximumTemperature = std::numeric_limits<double>::infinity();
-
-        const auto components = world::componentsAt(fields, cellIndex);
-        const double totalCellMass = world::componentMassKilograms(components);
-        for (const auto& entry : components) {
-            if (entry.kilograms == 0.0) {
-                continue;
+        std::size_t activeBands = 0U;
+        for (const auto& entry : world::componentsAt(fields, cellIndex)) {
+            if (entry.kilograms != 0.0) {
+                ++activeBands;
             }
-            const auto* equation = thermodynamics::findMaterialEquationOfState(laws, entry.component);
-            if (!equation) {
-                return std::unexpected(
-                    std::format("Missing component law {} while building caloric table", entry.component));
-            }
-            world::accumulate(baseHeatCapacity,
-                              entry.kilograms * equation->specificHeatCapacityJoulesPerKilogramKelvin);
-            cellMaximumTemperature = std::min(cellMaximumTemperature, equation->maximumTemperatureKelvin);
-            table.bands.push_back(makeBand(*equation, entry.kilograms, totalCellMass, pressurePascals));
         }
-
-        const double capacity = world::combined(baseHeatCapacity);
-        if (!(capacity > 0.0) || !std::isfinite(capacity)) {
-            return std::unexpected(std::format("Cell {} has non-positive heat capacity", cellIndex));
-        }
-        table.baseHeatCapacityJoulesPerKelvin[cellIndex] = capacity;
-        table.maximumSupportedTemperatureKelvin[cellIndex] = cellMaximumTemperature;
+        table.bandOffsets[cellIndex + 1U] = table.bandOffsets[cellIndex] + activeBands;
     }
-    table.bandOffsets[totalCells] = table.bands.size();
+    table.bands.resize(table.bandOffsets[totalCells]);
+
+    FirstCellErrorRecorder errorRecorder{totalCells};
+    dispatchThermalCellRanges(totalCells, workQueue, [&](std::size_t beginCell, std::size_t endCell) {
+        for (std::size_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
+            std::size_t bandCursor = table.bandOffsets[cellIndex];
+            const double pressurePascals = std::max(0.0, pressuresPascals[cellIndex]);
+            world::CompensatedSum baseHeatCapacity{};
+            double cellMaximumTemperature = std::numeric_limits<double>::infinity();
+
+            const auto components = world::componentsAt(fields, cellIndex);
+            const double totalCellMass = world::componentMassKilograms(components);
+            for (const auto& entry : components) {
+                if (entry.kilograms == 0.0) {
+                    continue;
+                }
+                const auto* equation = thermodynamics::findMaterialEquationOfState(laws, entry.component);
+                if (!equation) {
+                    errorRecorder.record(cellIndex, std::format("Missing component law {} while building caloric table",
+                                                                entry.component));
+                    return;
+                }
+                world::accumulate(baseHeatCapacity,
+                                  entry.kilograms * equation->specificHeatCapacityJoulesPerKilogramKelvin);
+                cellMaximumTemperature = std::min(cellMaximumTemperature, equation->maximumTemperatureKelvin);
+                table.bands[bandCursor++] = makeBand(*equation, entry.kilograms, totalCellMass, pressurePascals);
+            }
+
+            const double capacity = world::combined(baseHeatCapacity);
+            if (!(capacity > 0.0) || !std::isfinite(capacity)) {
+                errorRecorder.record(cellIndex, std::format("Cell {} has non-positive heat capacity", cellIndex));
+                return;
+            }
+            table.baseHeatCapacityJoulesPerKelvin[cellIndex] = capacity;
+            table.maximumSupportedTemperatureKelvin[cellIndex] = cellMaximumTemperature;
+        }
+    });
+
+    if (errorRecorder.message) {
+        return std::unexpected(std::move(*errorRecorder.message));
+    }
     return table;
 }
 

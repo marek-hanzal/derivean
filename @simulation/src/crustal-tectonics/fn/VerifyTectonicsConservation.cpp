@@ -2,47 +2,23 @@
 
 #include "matter/fn/MaterialFields.hpp"
 #include "matter/fn/MaterialTotals.hpp"
+#include "matter/fn/SpeciesInventoryOperations.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <format>
 #include <limits>
-#include <map>
 
 namespace derivean::simulation::crustalTectonics {
 
 std::expected<TectonicsConservationAudit, std::string> verifyTectonicsConservation(
     std::string_view stageName, const world::MaterialFields& beforeFields, const world::MaterialFields& afterFields,
-    double expectedEnergyChangeJoules, double energyFluxScaleJoules, double speciesRelativeTolerance,
-    double energyRelativeTolerance) {
-    std::map<std::uint32_t, world::CompensatedSum> beforeSpecies;
-    std::map<std::uint32_t, world::CompensatedSum> afterSpecies;
-    for (const auto& entry : beforeFields.components) {
-        world::accumulate(beforeSpecies[entry.component], entry.kilograms);
-    }
-    for (const auto& entry : afterFields.components) {
-        world::accumulate(afterSpecies[entry.component], entry.kilograms);
-    }
-    if (beforeSpecies.size() != afterSpecies.size()) {
-        return std::unexpected(std::format("{} altered conserved species inventory", stageName));
-    }
-
-    double maximumSpeciesError = 0.0;
-    for (const auto& [componentKey, beforeSum] : beforeSpecies) {
-        const auto match = afterSpecies.find(componentKey);
-        if (match == afterSpecies.end()) {
-            return std::unexpected(std::format("{} lost conserved species {}", stageName, componentKey));
-        }
-        const double beforeMass = world::combined(beforeSum);
-        const double afterMass = world::combined(match->second);
-        const double relativeError =
-            std::abs(afterMass - beforeMass) / std::max({std::abs(beforeMass), std::abs(afterMass), 1.0});
-        if (!std::isfinite(relativeError) || relativeError > speciesRelativeTolerance) {
-            return std::unexpected(
-                std::format("{} violated mass conservation for species {} (relativeError {:.3e} > {:.3e})", stageName,
-                            componentKey, relativeError, speciesRelativeTolerance));
-        }
-        maximumSpeciesError = std::max(maximumSpeciesError, relativeError);
+    std::span<const thermodynamics::ComponentLaw> laws, double expectedEnergyChangeJoules, double energyFluxScaleJoules,
+    double speciesRelativeTolerance, double energyRelativeTolerance) {
+    auto massAudit = matter::verifyChemicalFamilyMassConservation(stageName, beforeFields, afterFields, laws,
+                                                                  speciesRelativeTolerance);
+    if (!massAudit) {
+        return std::unexpected(std::move(massAudit.error()));
     }
 
     const std::size_t totalCells = world::cellCount(afterFields);
@@ -66,7 +42,8 @@ std::expected<TectonicsConservationAudit, std::string> verifyTectonicsConservati
     }
 
     return TectonicsConservationAudit{
-        .maximumSpeciesMassRelativeError = maximumSpeciesError,
+        .maximumSpeciesMassRelativeError =
+            std::max(massAudit->maximumFamilyMassRelativeError, massAudit->totalMassRelativeError),
         .netInternalEnergyChangeJoules = netInternalEnergyChange,
         .energyBalanceResidualJoules = balanceResidual,
     };

@@ -10,6 +10,10 @@
 #include <span>
 #include <string>
 
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
+
 namespace derivean::simulation::mantleConvection {
 
 // Constructs the 3D quasi-static Stokes/Darcy face network across central-core radial faces,
@@ -17,6 +21,7 @@ namespace derivean::simulation::mantleConvection {
 // dominant SPD pressure-projection sparse operator.
 [[nodiscard]] std::expected<ConvectionNetwork, std::string> buildConvectionNetwork(
     const world::MaterialFields& fields, std::span<const thermodynamics::ThermodynamicState> states,
-    std::span<const thermodynamics::ComponentLaw> laws, const MantleConvectionConfiguration& configuration);
+    std::span<const thermodynamics::ComponentLaw> laws, const MantleConvectionConfiguration& configuration,
+    core::WorkQueue* workQueue = nullptr);
 
 } // namespace derivean::simulation::mantleConvection

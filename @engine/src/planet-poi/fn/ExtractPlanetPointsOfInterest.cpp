@@ -1,3 +1,6 @@
+// Cohesive planetary point-of-interest extraction module (~259 lines): mines separated volcanoes (gated on current
+// thermal state >= 700 K for Active), tectonic faults, peaks, basins, and planetary anomalies with deterministic
+// naming.
 #include "planet-poi/fn/ExtractPlanetPointsOfInterest.hpp"
 
 #include "geography/fn/GeographicCoordinates.hpp"
@@ -38,6 +41,12 @@ PlanetPointOfInterestCatalog extractPlanetPointsOfInterest(const planetRun::Snap
     std::vector<LandmarkNamingMetadata> namingMetadata;
     const auto addEntry = [&](PointOfInterestCategory category, std::uint32_t column, std::string detailSummary,
                               double primaryMetric, double prominenceScore, LandmarkNamingMetadata hint) {
+        const std::string identifier = std::format("{}-{}", pointOfInterestCategoryKey(category), column);
+        for (const auto& existing : catalog.pointsOfInterest) {
+            if (existing.stableIdentifier == identifier) {
+                return;
+            }
+        }
         const auto& direction =
             (category == PointOfInterestCategory::Volcano && samples[column].cumulativeVolcanicVolumeCubicMeters > 0.0)
                 ? samples[column].volcanicVentDirectionUnit
@@ -45,7 +54,7 @@ PlanetPointOfInterestCatalog extractPlanetPointsOfInterest(const planetRun::Snap
         const auto geographic = simulation::sphere::computeGeographicCoordinatesDegrees(
             {direction.coordinateX, direction.coordinateY, direction.coordinateZ});
         catalog.pointsOfInterest.push_back(PlanetPointOfInterest{
-            .stableIdentifier = std::format("{}-{}", pointOfInterestCategoryKey(category), column),
+            .stableIdentifier = identifier,
             .category = category,
             .title = {},
             .detailSummary = std::move(detailSummary),
@@ -60,18 +69,24 @@ PlanetPointOfInterestCatalog extractPlanetPointsOfInterest(const planetRun::Snap
         namingMetadata.push_back(hint);
     };
 
-    // 1. Volcanoes (strictly actively erupting vents and persistent dormant/extinct edifices from morphology memory;
-    // hot spots without real eruptions belong under Anomaly as Thermal Anomaly, guaranteeing 0 Volcano POIs at Year 0).
+    // 1. Volcanoes: distinguish currently hot/active erupting vents (vent temperature >= 700 K) from cooled
+    // recent/dormant/extinct volcanic edifices so cooled vents are never mislabeled Active.
     constexpr double minimumVolcanicPointOfInterestVolumeCubicMeters = 5.0e10;
+    constexpr double activeVentThermalThresholdKelvin = 700.0;
     std::vector<ScoredColumnCandidate> eruptingCandidates;
     std::vector<ScoredColumnCandidate> dormantVolcanoCandidates;
     std::vector<ScoredColumnCandidate> thermalAnomalyCandidates;
     for (std::uint32_t column = 0U; column < columnCount; ++column) {
-        if (samples[column].volcanicEruptionRateMetersPerSecond > 0.0) {
+        const double ventTemperatureKelvin =
+            std::max(samples[column].temperatureKelvin, samples[column].volcanicVentTemperatureKelvin);
+        if (samples[column].volcanicEruptionRateMetersPerSecond > 0.0 &&
+            ventTemperatureKelvin >= activeVentThermalThresholdKelvin) {
             eruptingCandidates.push_back({column, samples[column].volcanicEruptionRateMetersPerSecond});
-        } else if (samples[column].cumulativeVolcanicVolumeCubicMeters >=
-                   minimumVolcanicPointOfInterestVolumeCubicMeters) {
-            dormantVolcanoCandidates.push_back({column, samples[column].cumulativeVolcanicVolumeCubicMeters});
+        } else if (samples[column].volcanicEruptionRateMetersPerSecond > 0.0 ||
+                   samples[column].cumulativeVolcanicVolumeCubicMeters >=
+                       minimumVolcanicPointOfInterestVolumeCubicMeters) {
+            dormantVolcanoCandidates.push_back({column, std::max(samples[column].cumulativeVolcanicVolumeCubicMeters,
+                                                                 minimumVolcanicPointOfInterestVolumeCubicMeters)});
         } else if (samples[column].surfaceSolidusTemperatureKelvin > 0.0 &&
                    samples[column].temperatureKelvin > samples[column].surfaceSolidusTemperatureKelvin &&
                    statistics.temperatureSpanKelvin > 5.0 &&
@@ -88,22 +103,21 @@ PlanetPointOfInterestCatalog extractPlanetPointsOfInterest(const planetRun::Snap
                              sample.volcanicEruptionRateMetersPerSecond),
                  sample.volcanicEruptionRateMetersPerSecond, 2.2, LandmarkNamingMetadata{.isActiveVolcanicVent = true});
     }
-    if (selectedVolcanoColumns.size() < 10U) {
-        for (const std::uint32_t column :
-             selectSeparatedColumns(std::move(dormantVolcanoCandidates), samples, 10U - selectedVolcanoColumns.size(),
-                                    separationCosine, selectedVolcanoColumns)) {
-            const auto& sample = samples[column];
-            const bool isCoolingDormant = sample.volcanicVentTemperatureKelvin > 700.0;
-            const double displayTemperatureKelvin =
-                std::max(sample.temperatureKelvin, sample.volcanicVentTemperatureKelvin);
-            addEntry(PointOfInterestCategory::Volcano, column,
-                     std::format("{} · {} K · {:.0f} km³", isCoolingDormant ? "Dormant" : "Extinct",
-                                 formatGroupedInteger(displayTemperatureKelvin),
-                                 sample.cumulativeVolcanicVolumeCubicMeters * 1.0e-9),
-                     sample.cumulativeVolcanicVolumeCubicMeters, isCoolingDormant ? 1.75 : 1.45,
-                     LandmarkNamingMetadata{.isActiveVolcanicVent = false});
-            selectedVolcanoColumns.push_back(column);
-        }
+    for (const std::uint32_t column :
+         selectSeparatedColumns(std::move(dormantVolcanoCandidates), samples,
+                                selectedVolcanoColumns.size() < 10U ? (10U - selectedVolcanoColumns.size()) : 0U,
+                                separationCosine, selectedVolcanoColumns)) {
+        const auto& sample = samples[column];
+        const bool isCoolingDormant = sample.volcanicVentTemperatureKelvin > activeVentThermalThresholdKelvin;
+        const double displayTemperatureKelvin =
+            std::max(sample.temperatureKelvin, sample.volcanicVentTemperatureKelvin);
+        addEntry(PointOfInterestCategory::Volcano, column,
+                 std::format("{} · {} K · {:.0f} km³", isCoolingDormant ? "Dormant" : "Extinct",
+                             formatGroupedInteger(displayTemperatureKelvin),
+                             sample.cumulativeVolcanicVolumeCubicMeters * 1.0e-9),
+                 sample.cumulativeVolcanicVolumeCubicMeters, isCoolingDormant ? 1.75 : 1.45,
+                 LandmarkNamingMetadata{.isActiveVolcanicVent = false});
+        selectedVolcanoColumns.push_back(column);
     }
 
     // 2. Tectonic Faults (active Anderson faults first, then mature persistent fault sutures from morphology memory).

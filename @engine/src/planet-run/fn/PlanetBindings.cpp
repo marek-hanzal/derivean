@@ -2,14 +2,15 @@
 
 #include "matter/fn/MaterialFields.hpp"
 #include "matter/fn/MaterialTotals.hpp"
+#include "matter/fn/SpeciesInventoryOperations.hpp"
 #include "radial-mechanics/constant/RadialMechanicsConstants.hpp"
 #include "thermal-evolution/constant/ThermalEvolutionConstants.hpp"
+#include "thermodynamics/fn/ComponentLaws.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <format>
 #include <limits>
-#include <map>
 #include <utility>
 
 namespace derivean::engine::planetRun {
@@ -68,9 +69,10 @@ std::expected<void, std::string> PlanetBindings::validatePlanetStep(const world:
         return std::unexpected("Planet step lost its material inventory");
     }
     if (!material || !firstHalfThermalLedger || !secondHalfThermalLedger || !thermalLedger || !radialLedger ||
-        !tectonicsLedger || !tectonicSurface || !morphologyMemory || !surfaceFlowLedger) {
+        !tectonicsLedger || !tectonicSurface || !morphologyMemory || !crustalSurface || !surfaceFlowLedger) {
         return std::unexpected(
-            "Planet step did not populate thermal, radial, tectonics, surface-flow, and thermodynamic state");
+            "Planet step did not populate thermal, radial, tectonics, crustal-surface, surface-flow, and "
+            "thermodynamic state");
     }
     const auto& beforeFields = *beforeMatter->fields;
     const auto& afterFields = *afterMatter->fields;
@@ -82,32 +84,13 @@ std::expected<void, std::string> PlanetBindings::validatePlanetStep(const world:
         return std::unexpected("Planet step did not advance material revision by exactly one");
     }
 
-    // Global per-species mass conservation across all conserved constituents (|Delta m_c| / m_c < 1e-13).
-    std::map<std::uint32_t, world::CompensatedSum> beforeSpeciesMasses;
-    std::map<std::uint32_t, world::CompensatedSum> afterSpeciesMasses;
-    for (const auto& entry : beforeFields.components) {
-        world::accumulate(beforeSpeciesMasses[entry.component], entry.kilograms);
-    }
-    for (const auto& entry : afterFields.components) {
-        world::accumulate(afterSpeciesMasses[entry.component], entry.kilograms);
-    }
-    if (beforeSpeciesMasses.size() != afterSpeciesMasses.size()) {
-        return std::unexpected("Planet step altered conserved species set");
-    }
-    for (const auto& [componentKey, beforeSum] : beforeSpeciesMasses) {
-        const auto found = afterSpeciesMasses.find(componentKey);
-        if (found == afterSpeciesMasses.end()) {
-            return std::unexpected(std::format("Planet step lost conserved species {}", componentKey));
-        }
-        const double beforeMass = world::combined(beforeSum);
-        const double afterMass = world::combined(found->second);
-        const double massScale = std::max({std::abs(beforeMass), std::abs(afterMass), 1.0});
-        const double relativeError = std::abs(afterMass - beforeMass) / massScale;
-        if (!std::isfinite(relativeError) ||
-            relativeError > simulation::radialMechanics::defaultSpeciesMassConservationRelativeTolerance) {
-            return std::unexpected(std::format("Planet step violated species {} mass conservation (relError {:.3e})",
-                                               componentKey, relativeError));
-        }
+    // Global conserved chemical-family & total mass conservation (|Delta m| / m < 1e-13) across 6-rock reactions.
+    const auto componentLaws = simulation::thermodynamics::defaultComponentLaws();
+    if (auto massConservation = simulation::matter::verifyChemicalFamilyMassConservation(
+            "Planet step", beforeFields, afterFields, componentLaws,
+            simulation::radialMechanics::defaultSpeciesMassConservationRelativeTolerance);
+        !massConservation) {
+        return std::unexpected(std::move(massConservation.error()));
     }
 
     // Exact linear momentum conservation (zero drift across every cell).

@@ -27,7 +27,8 @@ namespace {
 
 std::expected<ConvectionNetwork, std::string> buildConvectionNetwork(
     const world::MaterialFields& fields, std::span<const thermodynamics::ThermodynamicState> states,
-    std::span<const thermodynamics::ComponentLaw> laws, const MantleConvectionConfiguration& configuration) {
+    std::span<const thermodynamics::ComponentLaw> laws, const MantleConvectionConfiguration& configuration,
+    core::WorkQueue* workQueue) {
     const std::size_t totalCells = world::cellCount(fields);
     if (!fields.grid || fields.radialLayerCount == 0U ||
         totalCells != world::totalColumnCellCount(fields.grid->totalCellCount, fields.radialLayerCount) ||
@@ -37,7 +38,11 @@ std::expected<ConvectionNetwork, std::string> buildConvectionNetwork(
 
     ConvectionNetwork network{};
     network.cellCount = totalCells;
-    if (auto populated = populateCellBuoyancyAndRheology(fields, states, laws, configuration, network); !populated) {
+    network.subdivisionLevel = fields.grid->subdivisionLevel;
+    network.columnCount = fields.grid->totalCellCount;
+    network.radialLayerCount = fields.radialLayerCount;
+    if (auto populated = populateCellBuoyancyAndRheology(fields, states, laws, configuration, network, workQueue);
+        !populated) {
         return std::unexpected(std::move(populated.error()));
     }
 

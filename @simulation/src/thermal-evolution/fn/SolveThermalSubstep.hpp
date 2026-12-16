@@ -50,6 +50,6 @@ struct ThermalSubstepLedger {
     std::span<const double> radiogenicEnergiesJoules, std::span<const double> solarPowersWatts, double substepSeconds,
     const ThermalStepConfiguration& configuration, CellCaloricTable& caloricTable,
     std::vector<double>& pressuresPascals, std::vector<double>& temperaturesKelvin, std::vector<double>& energiesJoules,
-    ThermalSubstepWorkspace& workspace);
+    ThermalSubstepWorkspace& workspace, core::WorkQueue* workQueue = nullptr);
 
 } // namespace derivean::simulation::thermalEvolution

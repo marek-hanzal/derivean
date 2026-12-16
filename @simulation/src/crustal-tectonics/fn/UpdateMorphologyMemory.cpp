@@ -89,20 +89,21 @@ void updateCrustalMorphologyMemory(PlanetaryMorphologyMemory& morphologyMemory,
     const double strainHealingFactor = std::exp(-durationSeconds / strainHealingTimescaleSeconds);
     const double isostaticRelaxationFactor = std::exp(-durationSeconds / isostaticRelaxationTimescaleSeconds);
 
+    constexpr double moltenRemeltingTimescaleSeconds = 1.0e5 * chronology::secondsPerJulianYear;
     for (std::uint32_t columnIndex = 0U; columnIndex < columnCount; ++columnIndex) {
         auto& columnMemory = morphologyMemory.columns[columnIndex];
         const double mobility = std::clamp(stressField.surfaceFluidMobilityFactors[columnIndex], 0.0, 1.0);
-        if (mobility >= 0.5) {
-            columnMemory.accumulatedPlasticStrain = 0.0;
-            columnMemory.cumulativeThrustUpliftMeters = 0.0;
-            columnMemory.cumulativeRiftSubsidenceMeters = 0.0;
+        const double solidFactor = 1.0 - mobility;
+        const double remeltExcess = std::clamp((mobility - 0.25) / 0.75, 0.0, 1.0);
+        const double remeltDecay = std::exp(
+            -std::min((durationSeconds * remeltExcess * remeltExcess) / moltenRemeltingTimescaleSeconds, 60.0));
+
+        columnMemory.accumulatedPlasticStrain *= strainHealingFactor * remeltDecay;
+        columnMemory.cumulativeThrustUpliftMeters *= isostaticRelaxationFactor * remeltDecay;
+        columnMemory.cumulativeRiftSubsidenceMeters *= isostaticRelaxationFactor * remeltDecay;
+        if (solidFactor <= 1.0e-4) {
             continue;
         }
-
-        const double solidFactor = 1.0 - mobility;
-        columnMemory.accumulatedPlasticStrain *= strainHealingFactor;
-        columnMemory.cumulativeThrustUpliftMeters *= isostaticRelaxationFactor;
-        columnMemory.cumulativeRiftSubsidenceMeters *= isostaticRelaxationFactor;
 
         const auto& diagnostic = stressField.columns[columnIndex];
         const double drivingStress = stressField.unconstrainedViscousStressPascals[columnIndex];
@@ -143,14 +144,16 @@ void updateCrustalMorphologyMemory(PlanetaryMorphologyMemory& morphologyMemory,
         const double meanMobility = 0.5 * (std::clamp(stressField.surfaceFluidMobilityFactors[firstColumn], 0.0, 1.0) +
                                            std::clamp(stressField.surfaceFluidMobilityFactors[secondColumn], 0.0, 1.0));
         const double solidFactor = 1.0 - meanMobility;
-        if (solidFactor <= 0.25) {
-            edgeMemory = EdgeMorphologyState{};
+        const double edgeRemeltExcess = std::clamp((meanMobility - 0.25) / 0.75, 0.0, 1.0);
+        const double edgeRemeltDecay = std::exp(
+            -std::min((durationSeconds * edgeRemeltExcess * edgeRemeltExcess) / moltenRemeltingTimescaleSeconds, 60.0));
+
+        edgeMemory.cumulativeThrustShorteningMeters *= isostaticRelaxationFactor * edgeRemeltDecay;
+        edgeMemory.cumulativeRiftExtensionMeters *= isostaticRelaxationFactor * edgeRemeltDecay;
+        edgeMemory.cumulativeStrikeSlipOffsetMeters *= isostaticRelaxationFactor * edgeRemeltDecay;
+        if (solidFactor <= 1.0e-4) {
             continue;
         }
-
-        edgeMemory.cumulativeThrustShorteningMeters *= isostaticRelaxationFactor;
-        edgeMemory.cumulativeRiftExtensionMeters *= isostaticRelaxationFactor;
-        edgeMemory.cumulativeStrikeSlipOffsetMeters *= isostaticRelaxationFactor;
 
         const auto& firstDiagnostic = stressField.columns[firstColumn];
         const auto& secondDiagnostic = stressField.columns[secondColumn];

@@ -20,14 +20,6 @@ constexpr std::size_t inlineSpeciesCapacity = 16U;
     return thermodynamics::specificInternalEnergyJoulesPerKilogram(equation, temperatureKelvin, liquidFraction);
 }
 
-[[nodiscard]] double evaluateSpeciesDensity(const thermodynamics::MaterialEquationOfState& equation,
-                                            double pressurePascals, double temperatureKelvin) noexcept {
-    const double solidusKelvin = thermodynamics::solidusTemperatureKelvin(equation, pressurePascals);
-    const double liquidusKelvin = thermodynamics::liquidusTemperatureKelvin(equation, pressurePascals);
-    const double liquidFraction = thermodynamics::liquidMassFraction(temperatureKelvin, solidusKelvin, liquidusKelvin);
-    return thermodynamics::densityKilogramsPerCubicMeter(equation, pressurePascals, temperatureKelvin, liquidFraction);
-}
-
 } // namespace
 
 RadialInterfaceExchange evaluateRadialInterfaceExchange(const RadialInterfaceInputs& inputs,
@@ -60,6 +52,8 @@ RadialInterfaceExchange evaluateRadialInterfaceExchange(const RadialInterfaceInp
         std::max(1.0, 0.5 * (inputs.innerTemperatureKelvin + inputs.outerTemperatureKelvin));
 
     std::array<double, inlineSpeciesCapacity> inlineDensities{};
+    std::array<double, inlineSpeciesCapacity> inlineEffectiveDensities{};
+    std::array<double, inlineSpeciesCapacity> inlineLiquidFractions{};
     std::array<double, inlineSpeciesCapacity> inlineInnerVolumes{};
     std::array<double, inlineSpeciesCapacity> inlineOuterVolumes{};
     std::array<double, inlineSpeciesCapacity> inlineDesiredInward{};
@@ -67,23 +61,29 @@ RadialInterfaceExchange evaluateRadialInterfaceExchange(const RadialInterfaceInp
     std::vector<double> overflowBuffer;
 
     std::span<double> densities;
+    std::span<double> effectiveDensities;
+    std::span<double> liquidFractions;
     std::span<double> innerVolumes;
     std::span<double> outerVolumes;
     std::span<double> desiredInward;
     std::span<double> desiredOutward;
     if (speciesCount <= inlineSpeciesCapacity) {
         densities = std::span{inlineDensities.data(), speciesCount};
+        effectiveDensities = std::span{inlineEffectiveDensities.data(), speciesCount};
+        liquidFractions = std::span{inlineLiquidFractions.data(), speciesCount};
         innerVolumes = std::span{inlineInnerVolumes.data(), speciesCount};
         outerVolumes = std::span{inlineOuterVolumes.data(), speciesCount};
         desiredInward = std::span{inlineDesiredInward.data(), speciesCount};
         desiredOutward = std::span{inlineDesiredOutward.data(), speciesCount};
     } else {
-        overflowBuffer.assign(speciesCount * 5U, 0.0);
+        overflowBuffer.assign(speciesCount * 7U, 0.0);
         densities = std::span{overflowBuffer.data(), speciesCount};
-        innerVolumes = std::span{overflowBuffer.data() + speciesCount, speciesCount};
-        outerVolumes = std::span{overflowBuffer.data() + speciesCount * 2U, speciesCount};
-        desiredInward = std::span{overflowBuffer.data() + speciesCount * 3U, speciesCount};
-        desiredOutward = std::span{overflowBuffer.data() + speciesCount * 4U, speciesCount};
+        effectiveDensities = std::span{overflowBuffer.data() + speciesCount, speciesCount};
+        liquidFractions = std::span{overflowBuffer.data() + speciesCount * 2U, speciesCount};
+        innerVolumes = std::span{overflowBuffer.data() + speciesCount * 3U, speciesCount};
+        outerVolumes = std::span{overflowBuffer.data() + speciesCount * 4U, speciesCount};
+        desiredInward = std::span{overflowBuffer.data() + speciesCount * 5U, speciesCount};
+        desiredOutward = std::span{overflowBuffer.data() + speciesCount * 6U, speciesCount};
     }
 
     double totalInnerVolume = 0.0;
@@ -93,11 +93,18 @@ RadialInterfaceExchange evaluateRadialInterfaceExchange(const RadialInterfaceInp
         if (equation == nullptr) {
             return {};
         }
-        const double density = evaluateSpeciesDensity(*equation, interfacePressure, interfaceTemperature);
+        const double solidusKelvin = thermodynamics::solidusTemperatureKelvin(*equation, interfacePressure);
+        const double liquidusKelvin = thermodynamics::liquidusTemperatureKelvin(*equation, interfacePressure);
+        const double liquidFraction =
+            thermodynamics::liquidMassFraction(interfaceTemperature, solidusKelvin, liquidusKelvin);
+        const double density = thermodynamics::densityKilogramsPerCubicMeter(*equation, interfacePressure,
+                                                                             interfaceTemperature, liquidFraction);
         if (!(density > 0.0) || !std::isfinite(density)) {
             return {};
         }
         densities[index] = density;
+        effectiveDensities[index] = density;
+        liquidFractions[index] = liquidFraction;
         innerVolumes[index] = std::max(0.0, inputs.innerSpeciesMassesKilograms[index]) / density;
         outerVolumes[index] = std::max(0.0, inputs.outerSpeciesMassesKilograms[index]) / density;
         totalInnerVolume += innerVolumes[index];
@@ -107,11 +114,34 @@ RadialInterfaceExchange evaluateRadialInterfaceExchange(const RadialInterfaceInp
         return {};
     }
 
+    // Miscible liquid species sharing the same conserved chemical family (e.g. molten silicate melts) form one
+    // homogeneous liquid phase and do not separate as immiscible droplets from each other, whereas immiscible
+    // chemical families (e.g. metallic liquid iron vs silicate magma) and solid crystals retain full buoyancy contrast.
+    for (std::size_t index = 0U; index < speciesCount; ++index) {
+        const std::uint32_t family = inputs.speciesEquations[index]->conservedChemicalFamily;
+        if (family == 0U || liquidFractions[index] < 0.5) {
+            continue;
+        }
+        double familyLiquidMass = 0.0;
+        double familyLiquidVolume = 0.0;
+        for (std::size_t other = 0U; other < speciesCount; ++other) {
+            if (inputs.speciesEquations[other]->conservedChemicalFamily == family && liquidFractions[other] >= 0.5) {
+                const double meanVolume =
+                    0.5 * (innerVolumes[other] / totalInnerVolume + outerVolumes[other] / totalOuterVolume);
+                familyLiquidVolume += meanVolume;
+                familyLiquidMass += meanVolume * densities[other];
+            }
+        }
+        if (familyLiquidVolume > 0.0) {
+            effectiveDensities[index] = familyLiquidMass / familyLiquidVolume;
+        }
+    }
+
     double interfaceMeanDensity = 0.0;
     for (std::size_t index = 0U; index < speciesCount; ++index) {
         const double meanVolumeFraction =
             0.5 * (innerVolumes[index] / totalInnerVolume + outerVolumes[index] / totalOuterVolume);
-        interfaceMeanDensity += meanVolumeFraction * densities[index];
+        interfaceMeanDensity += meanVolumeFraction * effectiveDensities[index];
     }
 
     const double stokesPrefactor = inputs.interfaceGravityMetersPerSecondSquared / (18.0 * interfaceViscosity);
@@ -127,7 +157,7 @@ RadialInterfaceExchange evaluateRadialInterfaceExchange(const RadialInterfaceInp
         if (!(diameter > 0.0)) {
             continue;
         }
-        const double densityContrast = densities[index] - interfaceMeanDensity;
+        const double densityContrast = effectiveDensities[index] - interfaceMeanDensity;
         const double squaredDiameter = diameter * diameter;
         if (densityContrast > 0.0 && outerVolumes[index] > 0.0) {
             const double settlingVelocity = stokesPrefactor * densityContrast * squaredDiameter;
