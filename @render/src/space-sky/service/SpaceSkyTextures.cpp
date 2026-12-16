@@ -2,6 +2,7 @@
 
 #include "coronal-density-texture/fn/LoadEmbeddedCoronalDensityTexture.hpp"
 #include "device/service/GraphicsDevice.hpp"
+#include "space-sky/fn/BakeComputedMilkyWayTexture.hpp"
 #include "space-sky/fn/LoadEmbeddedSkyTexture.hpp"
 
 namespace derivean::render::world {
@@ -19,7 +20,10 @@ bool SpaceSkyTextures::initialize(const device::GraphicsDevice& graphicsDevice) 
         return SDL_SetError("Space sky textures require a graphics device");
     }
 
-    moon_ = loadEmbeddedSkyTexture(graphicsDevice, "image/space/moon.webp", 2048);
+    computedMilkyWay_ = bakeComputedMilkyWayTexture(graphicsDevice);
+    if (computedMilkyWay_ != nullptr) {
+        moon_ = loadEmbeddedSkyTexture(graphicsDevice, "image/space/moon.webp", 2048);
+    }
     if (moon_ != nullptr) {
         corona_ = loadEmbeddedCoronalDensityTexture(gpuDevice_);
     }
@@ -45,8 +49,12 @@ bool SpaceSkyTextures::initialize(const device::GraphicsDevice& graphicsDevice) 
 }
 
 void SpaceSkyTextures::bind(SDL_GPURenderPass* renderPass) const noexcept {
-    const SDL_GPUTextureSamplerBinding bindings[]{{moon_, sampler_}, {corona_, coronaSampler_}};
-    SDL_BindGPUFragmentSamplers(renderPass, 0U, bindings, 2U);
+    const SDL_GPUTextureSamplerBinding bindings[]{
+        {computedMilkyWay_, sampler_},
+        {moon_, sampler_},
+        {corona_, coronaSampler_},
+    };
+    SDL_BindGPUFragmentSamplers(renderPass, 0U, bindings, 3U);
 }
 
 void SpaceSkyTextures::release() noexcept {
@@ -65,6 +73,10 @@ void SpaceSkyTextures::release() noexcept {
     if (moon_ != nullptr) {
         SDL_ReleaseGPUTexture(gpuDevice_, moon_);
         moon_ = nullptr;
+    }
+    if (computedMilkyWay_ != nullptr) {
+        SDL_ReleaseGPUTexture(gpuDevice_, computedMilkyWay_);
+        computedMilkyWay_ = nullptr;
     }
     gpuDevice_ = nullptr;
 }

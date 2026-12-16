@@ -3,15 +3,15 @@
 #include "thermal-globe/ThermalGlobeUniforms.slang"
 
 // SDL_GPU fragment shader resource layout (SDL3 SDL_CreateGPUShader specification):
-// - DXIL (D3D12): sampled textures t0..t1 in space2, raw read-only storage buffers at t2..t6 in space2, uniform b0 in space3.
+// - DXIL (D3D12): sampled textures t0..t2 in space2, raw read-only storage buffers at t3..t7 in space2, uniform b0 in space3.
 // - Metal: uniform buffer at [[buffer(0)]], followed by storage buffers at [[buffer(1..5)]].
 #ifdef DERIVEAN_DXIL
 ConstantBuffer<ThermalGlobeUniforms> uniforms : register(b0, space3);
-ByteAddressBuffer globeCellTopology : register(t2, space2);
-ByteAddressBuffer globeDelaunayTriangles : register(t3, space2);
-ByteAddressBuffer globeHierarchyNodes : register(t4, space2);
-ByteAddressBuffer globeCellVisuals : register(t5, space2);
-ByteAddressBuffer globeEdgeOverlays : register(t6, space2);
+ByteAddressBuffer globeCellTopology : register(t3, space2);
+ByteAddressBuffer globeDelaunayTriangles : register(t4, space2);
+ByteAddressBuffer globeHierarchyNodes : register(t5, space2);
+ByteAddressBuffer globeCellVisuals : register(t6, space2);
+ByteAddressBuffer globeEdgeOverlays : register(t7, space2);
 
 GlobeVoronoiCellRecord loadGlobeCellTopology(uint cellIndex) {
     return globeCellTopology.Load<GlobeVoronoiCellRecord>(cellIndex * 80u);

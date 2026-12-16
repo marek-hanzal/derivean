@@ -1,6 +1,5 @@
 #pragma once
 
-#include "space-sky/ComputedMilkyWay.slang"
 #include "space-sky/DeepSkyObjects.slang"
 #include "space-sky/SolarAngularRadius.slang"
 #include "space-sky/SolarCorona.slang"
@@ -9,9 +8,16 @@
 #include "space-sky/ZodiacalLightAndComet.slang"
 #include "world/SiderealStarfield.slang"
 
-[[vk::binding(0, 2)]] Sampler2D moonTexture : register(t0, space2) : register(s0, space2);
+[[vk::binding(0, 2)]] Sampler2D computedMilkyWayTexture : register(t0, space2) : register(s0, space2);
+[[vk::binding(1, 2)]] Sampler2D moonTexture : register(t1, space2) : register(s1, space2);
 
 static const float skyPi = 3.14159265359;
+
+struct BakedMilkyWaySample {
+    float3 radiance;
+    float dustTransmittance;
+    float galacticStarDensityWeight;
+};
 
 float3 decodeSrgbToLinear(float3 encodedColor) {
     return select(encodedColor <= 0.04045, encodedColor / 12.92, pow((encodedColor + 0.055) / 1.055, 2.4));
@@ -20,6 +26,28 @@ float3 decodeSrgbToLinear(float3 encodedColor) {
 float3 projectSkyDirectionToGalactic(float3 direction, SpaceSkyLayout layout) {
     return float3(dot(direction, layout.galacticAxisCenter.xyz),
         dot(direction, layout.galacticAxisEast.xyz), dot(direction, layout.galacticAxisNorth.xyz));
+}
+
+BakedMilkyWaySample sampleComputedMilkyWay(float3 galacticDirection) {
+    BakedMilkyWaySample sample = {};
+    sample.dustTransmittance = 1.0;
+    const float directionLengthSquared = dot(galacticDirection, galacticDirection);
+    if (directionLengthSquared < 1.0e-6) {
+        return sample;
+    }
+    const float3 unitDirection = galacticDirection * rsqrt(directionLengthSquared);
+    const float longitudeRadians = atan2(unitDirection.y, unitDirection.x);
+    const float latitudeRadians = asin(clamp(unitDirection.z, -1.0, 1.0));
+    const float2 textureCoordinate = float2(
+        0.5 + longitudeRadians / (2.0 * skyPi),
+        0.5 - latitudeRadians / skyPi);
+    const float4 bakedSample = computedMilkyWayTexture.SampleLevel(textureCoordinate, 0.0);
+    sample.radiance = bakedSample.rgb;
+    sample.dustTransmittance = saturate(bakedSample.a);
+    const float absoluteSineLatitude = max(abs(unitDirection.z), 1.0e-5);
+    sample.galacticStarDensityWeight = saturate(
+        exp(-pow(absoluteSineLatitude / 0.22, 1.35)) * (0.45 + 0.55 * saturate(0.5 + 0.5 * unitDirection.x)));
+    return sample;
 }
 
 float computeDiscCoverage(float chordDistance, float discRadius, float pixelAngle) {
@@ -88,7 +116,7 @@ float3 compositeSpaceSky(float3 unnormalizedRay, float3 rightRayStep, float3 dow
     float3 horizonUpDirection = float3(0.0)) {
     const float3 direction = normalize(unnormalizedRay);
     const float3 galacticDirection = projectSkyDirectionToGalactic(direction, layout);
-    const MilkyWaySample milkyWay = evaluateComputedMilkyWay(galacticDirection);
+    const BakedMilkyWaySample milkyWay = sampleComputedMilkyWay(galacticDirection);
     float3 background = float3(0.0014, 0.0018, 0.0026) + milkyWay.radiance;
     background += evaluateDeepSkyObjects(galacticDirection, pixelAngle);
     background += 0.68 * evaluateSiderealStarfield(
@@ -101,21 +129,34 @@ float3 compositeSpaceSky(float3 unnormalizedRay, float3 rightRayStep, float3 dow
     background += evaluatePeriodicGreatComet(direction, pixelAngle, layout.solarSystem);
     background += evaluateSolarSystemPlanets(direction, pixelAngle, layout.solarSystem);
 
-    const DisplayedSolarVisibility visibility =
-        evaluateDisplayedSolarVisibility(layout, sunHeightAboveHorizonRadians, horizonUpDirection);
     float3 photosphereRadiance = float3(0.0);
     float3 glareRadiance = float3(0.0);
-    if (layout.solarDiscAndEclipseModes.x > 0.0) {
-        const SolarPhotosphereSample photosphere = evaluateSolarPhotosphere(
-            unnormalizedRay, rightRayStep, downRayStep, pixelAngle, moon.coverage, layout);
-        photosphereRadiance = photosphere.radiance;
-        glareRadiance = evaluateSolarOpticalGlare(direction, moon.coverage, layout, visibility);
-    } else {
-        photosphereRadiance = (1.0 - moon.coverage) * layout.sunDirectionAndIrradianceScale.w *
-            drawPreviewSun(direction, layout.sunDirectionAndIrradianceScale.xyz, pixelAngle);
+    float3 corona = float3(0.0);
+    const float solarIrradianceScale = layout.sunDirectionAndIrradianceScale.w;
+    if (solarIrradianceScale > 0.0) {
+        const float sunAlignment = dot(direction, layout.sunDirectionAndIrradianceScale.xyz);
+        const float solarSineRadius = layout.solarDiscAndEclipseModes.x;
+        const float maximumCoronaRadius = layout.solarOptics.maximumCoronaRadiusAndSolarRadiusMeters.x;
+        const float maximumSolarAngleRadians =
+            max(0.25, maximumCoronaRadius * max(solarSineRadius, kSolarAngularRadiusRadians) + 0.04 + 0.5 * pixelAngle);
+        if (sunAlignment > cos(min(maximumSolarAngleRadians, 1.55))) {
+            const DisplayedSolarVisibility visibility =
+                evaluateDisplayedSolarVisibility(layout, sunHeightAboveHorizonRadians, horizonUpDirection);
+            if (solarSineRadius > 0.0) {
+                const SolarPhotosphereSample photosphere = evaluateSolarPhotosphere(
+                    unnormalizedRay, rightRayStep, downRayStep, pixelAngle, moon.coverage, layout);
+                photosphereRadiance = photosphere.radiance;
+                glareRadiance = evaluateSolarOpticalGlare(direction, moon.coverage, layout, visibility);
+            } else {
+                photosphereRadiance = (1.0 - moon.coverage) * solarIrradianceScale *
+                    drawPreviewSun(direction, layout.sunDirectionAndIrradianceScale.xyz, pixelAngle);
+            }
+            if (visibility.lunarVisibleFraction < 0.999) {
+                corona = evaluateSolarCorona(unnormalizedRay, rightRayStep, downRayStep, pixelAngle, moon.coverage,
+                    visibility.lunarVisibleFraction, layout);
+            }
+        }
     }
-    const float3 corona = evaluateSolarCorona(
-        unnormalizedRay, rightRayStep, downRayStep, pixelAngle, moon.coverage, visibility.lunarVisibleFraction, layout);
     return lerp(background, moon.radiance, moon.coverage) + photosphereRadiance + glareRadiance + corona;
 }
 

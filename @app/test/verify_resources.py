@@ -40,6 +40,7 @@ if __name__ == "__main__":
             "planet-surface/PlanetSurface.frag",
             "planet-surface/PlanetSurfaceSky.vert",
             "planet-surface/PlanetSurfaceSky.frag",
+            "space-sky/BakeComputedMilkyWay.comp",
             "ui/InterfaceOverlay.vert",
             "ui/InterfaceOverlay.frag",
             "thermal-globe/ThermalGlobe.vert",

@@ -28,7 +28,7 @@ SDL_GPUGraphicsPipeline* acquireThermalGlobePipeline(const device::GraphicsDevic
             SDL_GPUShader* fragmentShader = graphicsDevice.createEmbeddedShader({
                 .resourcePath = "shader/thermal-globe/ThermalGlobe.frag",
                 .shaderStage = SDL_GPU_SHADERSTAGE_FRAGMENT,
-                .samplerCount = 2U,
+                .samplerCount = 3U,
                 .storageBufferCount = 5U,
                 .uniformBufferCount = 1U,
             });

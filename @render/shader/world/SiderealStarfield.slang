@@ -68,12 +68,10 @@ float3 reconstructStarDirection(uint faceIdentifier, float2 equalAngleCoordinate
 }
 
 float3 evaluatePlanckianStarTint(float spectralSample, float hotStarFraction) {
-    if (spectralSample < hotStarFraction) {
+    if (spectralSample < hotStarFraction)
         return lerp(float3(0.56, 0.77, 1.16), float3(0.88, 0.94, 1.04), spectralSample / max(hotStarFraction, 0.01));
-    }
-    if (spectralSample > 0.66) {
+    if (spectralSample > 0.66)
         return lerp(float3(1.06, 0.92, 0.72), float3(1.14, 0.62, 0.36), (spectralSample - 0.66) / 0.34);
-    }
     return float3(0.97, 0.97, 1.00);
 }
 
@@ -83,15 +81,13 @@ float2 cumulativeStarTentArea(float2 edge, float2 halfWidthPixels) {
     return 0.5 + 0.5 * sign(normalizedEdge) * (1.0 - remainingWidth * remainingWidth);
 }
 
-void computeCubeFaceSearchBounds(
-    float3 faceDirection, float directionChord, out float2 lowerFaceCoordinates, out float2 upperFaceCoordinates
-) {
-    const float2 projectedLengthSquared = faceDirection.xy * faceDirection.xy + faceDirection.z * faceDirection.z;
-    const float2 gapSquared = projectedLengthSquared - directionChord * directionChord;
-    const float2 angle = atan2(faceDirection.xy, faceDirection.z);
-    const float2 angleReach = select(gapSquared > 1.0e-8, directionChord * rsqrt(max(gapSquared, 1.0e-8)), 3.141592654);
-    lowerFaceCoordinates = (angle - angleReach) * radiansToCubeFaceCoordinate + 0.5;
-    upperFaceCoordinates = (angle + angleReach) * radiansToCubeFaceCoordinate + 0.5;
+float computeSearchChordFromRatio(float changeRatio) {
+    return changeRatio < 1.0 ? changeRatio * sqrt(2.0 / (1.0 + sqrt(1.0 - changeRatio * changeRatio))) : 2.0;
+}
+
+float2 computeCubeFaceAngleReach(float2 projectedLengthSquared, float chordDistance) {
+    const float2 gapSquared = projectedLengthSquared - chordDistance * chordDistance;
+    return select(gapSquared > 1.0e-8, chordDistance * rsqrt(max(gapSquared, 1.0e-8)), 3.141592654);
 }
 
 float3 evaluateSiderealStarLayer(
@@ -109,6 +105,7 @@ float3 evaluateSiderealStarLayer(
             const float3 primaryHash = hashStarCellToUnitTriple(float3(cell, faceAndSeed));
             if (primaryHash.x >= cellOccupancyProbability) continue;
             const float2 starCoordinates = (cell + 0.22 + 0.56 * primaryHash.yz) / float(cellsPerCubeFace);
+            if (any(starCoordinates < lowerFaceCoordinates) || any(starCoordinates > upperFaceCoordinates)) continue;
             const float3 starDirection = reconstructStarDirection(faceIdentifier, starCoordinates);
             const float denominator = dot(starDirection, pixel.projectionDenominator);
             if (denominator <= 0.0) continue;
@@ -144,6 +141,7 @@ float3 evaluateBrightBeaconStarLayer(
             const float3 primaryHash = hashStarCellToUnitTriple(float3(cell, faceAndSeed));
             if (primaryHash.x >= cellOccupancyProbability) continue;
             const float2 starCoordinates = (cell + 0.22 + 0.56 * primaryHash.yz) / float(beaconCellsPerCubeFace);
+            if (any(starCoordinates < lowerFaceCoordinates) || any(starCoordinates > upperFaceCoordinates)) continue;
             const float3 starDirection = reconstructStarDirection(faceIdentifier, starCoordinates);
             const float denominator = dot(starDirection, pixel.projectionDenominator);
             if (denominator <= 0.0) continue;
@@ -176,75 +174,74 @@ float3 evaluateBrightBeaconStarLayer(
     return radiance;
 }
 
-float3 evaluateSiderealStarfield(
-    float3 celestialRay, float3 rayRightPerPixel, float3 rayDownPerPixel,
-    float galacticStarDensityWeight = 0.0, float galacticDustTransmittance = 1.0
-) {
+float3 evaluateSiderealStarfield(float3 celestialRay, float3 rayRightPerPixel, float3 rayDownPerPixel,
+    float galacticStarDensityWeight = 0.0, float galacticDustTransmittance = 1.0) {
     const float3 projectionNormal = cross(rayRightPerPixel, rayDownPerPixel);
     const float projectionArea = length(projectionNormal);
     const float determinant = dot(projectionNormal, celestialRay);
     if (projectionArea <= 0.0 || determinant == 0.0) return float3(0.0, 0.0, 0.0);
 
     const float orientation = sign(determinant);
-    const float planeDepth = abs(determinant) / projectionArea;
     const float2 rayLengthPerPixel = float2(length(rayRightPerPixel), length(rayDownPerPixel));
     const float rayLength = length(celestialRay);
     const float pixelAngleRadians = max(rayLengthPerPixel.x, rayLengthPerPixel.y) / rayLength;
-    SiderealStarPixel pixel;
-    pixel.rightProjectionNumerator = cross(rayDownPerPixel, celestialRay) * orientation;
-    pixel.downProjectionNumerator = cross(celestialRay, rayRightPerPixel) * orientation;
-    pixel.projectionDenominator = projectionNormal * orientation;
-    pixel.profileHalfWidthPixels = max(0.5, starAngularHalfWidthRadians * planeDepth / rayLengthPerPixel);
-    pixel.pixelAngleRadians = pixelAngleRadians;
-
-    const float rayChangeRatio = dot(rayLengthPerPixel, pixel.profileHalfWidthPixels + 0.5) / rayLength;
-    const float directionChord = rayChangeRatio < 1.0
-        ? rayChangeRatio * sqrt(2.0 / (1.0 + sqrt(1.0 - rayChangeRatio * rayChangeRatio))) : 2.0;
-    const float haloCutoffPixels = clamp(0.0052 / max(pixelAngleRadians, 1.0e-5), 3.5, 9.0);
-    const float beaconChangeRatio = dot(rayLengthPerPixel, float2(haloCutoffPixels, haloCutoffPixels)) / rayLength;
-    const float beaconChord = beaconChangeRatio < 1.0
-        ? beaconChangeRatio * sqrt(2.0 / (1.0 + sqrt(1.0 - beaconChangeRatio * beaconChangeRatio))) : 2.0;
+    const SiderealStarPixel pixel = {
+        cross(rayDownPerPixel, celestialRay) * orientation, cross(celestialRay, rayRightPerPixel) * orientation,
+        projectionNormal * orientation,
+        max(0.5, starAngularHalfWidthRadians * (abs(determinant) / projectionArea) / rayLengthPerPixel), pixelAngleRadians};
+    const float directionChord = computeSearchChordFromRatio(dot(rayLengthPerPixel, pixel.profileHalfWidthPixels + 0.5) / rayLength);
+    const float haloCutoffPixels = clamp(0.0038 / max(pixelAngleRadians, 1.0e-5), 2.8, 5.5);
+    const float beaconChord = computeSearchChordFromRatio(dot(rayLengthPerPixel, float2(haloCutoffPixels, haloCutoffPixels)) / rayLength);
 
     const float3 celestialDirection = celestialRay / rayLength;
-    const float dominantDirection = max(max(abs(celestialDirection.x), abs(celestialDirection.y)), abs(celestialDirection.z));
+    const float3 absoluteDirection = abs(celestialDirection);
+    const float dominantDirection = max(max(absoluteDirection.x, absoluteDirection.y), absoluteDirection.z);
+    const float secondDominantDirection = absoluteDirection.x + absoluteDirection.y + absoluteDirection.z -
+        dominantDirection - min(min(absoluteDirection.x, absoluteDirection.y), absoluteDirection.z);
+    const uint primaryFaceIdentifier = (absoluteDirection.x >= absoluteDirection.y && absoluteDirection.x >= absoluteDirection.z)
+        ? (celestialDirection.x >= 0.0 ? 0u : 1u)
+        : (absoluteDirection.y >= absoluteDirection.z ? (celestialDirection.y >= 0.0 ? 2u : 3u)
+                                                      : (celestialDirection.z >= 0.0 ? 4u : 5u));
     const float clampedGalacticWeight = saturate(galacticStarDensityWeight);
     const float clampedDustTransmittance = saturate(galacticDustTransmittance);
     const float foregroundTransmission = lerp(0.55, 1.0, clampedDustTransmittance);
     const float galacticCloudTransmission = lerp(0.14, 1.0, clampedDustTransmittance);
-    const float beaconOccupancy = 0.036 + 0.032 * clampedGalacticWeight;
-    const float denseBandOccupancy = 0.050 + 0.34 * clampedGalacticWeight;
-    const float fineBandOccupancy = 0.025 + 0.30 * clampedGalacticWeight * clampedGalacticWeight;
 
     float3 integratedStarRadiance = float3(0.0, 0.0, 0.0);
     float3 beaconRadiance = float3(0.0, 0.0, 0.0);
-    for (uint faceIdentifier = 0u; faceIdentifier < 6u; ++faceIdentifier) {
+    const bool nearCubeEdge = (dominantDirection - secondDominantDirection) <= 2.0 * max(beaconChord, directionChord);
+    const uint faceLoopCount = nearCubeEdge ? 6u : 1u;
+    for (uint iterationIndex = 0u; iterationIndex < faceLoopCount; ++iterationIndex) {
+        const uint faceIdentifier = nearCubeEdge ? iterationIndex : primaryFaceIdentifier;
         const float3 faceDirection = projectOntoStarCubeFace(celestialDirection, faceIdentifier);
-        if (dominantDirection - faceDirection.z <= 2.0 * beaconChord) {
-            float2 beaconLower;
-            float2 beaconUpper;
-            computeCubeFaceSearchBounds(faceDirection, beaconChord, beaconLower, beaconUpper);
-            beaconRadiance += evaluateBrightBeaconStarLayer(
-                pixel, faceIdentifier, beaconLower, beaconUpper, beaconOccupancy, foregroundTransmission, haloCutoffPixels);
+        const bool checkBeacons = !nearCubeEdge || (dominantDirection - faceDirection.z <= 2.0 * beaconChord);
+        const bool checkPinpoints = !nearCubeEdge || (dominantDirection - faceDirection.z <= 2.0 * directionChord);
+        if (!checkBeacons && !checkPinpoints) continue;
+        const float2 projectedLengthSquared = faceDirection.xy * faceDirection.xy + faceDirection.z * faceDirection.z;
+        const float2 faceAngle = atan2(faceDirection.xy, faceDirection.z);
+        if (checkBeacons) {
+            const float2 beaconReach = computeCubeFaceAngleReach(projectedLengthSquared, beaconChord);
+            beaconRadiance += evaluateBrightBeaconStarLayer(pixel, faceIdentifier,
+                (faceAngle - beaconReach) * radiansToCubeFaceCoordinate + 0.5,
+                (faceAngle + beaconReach) * radiansToCubeFaceCoordinate + 0.5,
+                0.036 + 0.032 * clampedGalacticWeight, foregroundTransmission, haloCutoffPixels);
         }
-        if (dominantDirection - faceDirection.z > 2.0 * directionChord) continue;
-        float2 lowerFaceCoordinates;
-        float2 upperFaceCoordinates;
-        computeCubeFaceSearchBounds(faceDirection, directionChord, lowerFaceCoordinates, upperFaceCoordinates);
+        if (!checkPinpoints) continue;
+        const float2 pinpointReach = computeCubeFaceAngleReach(projectedLengthSquared, directionChord);
+        const float2 lowerFaceCoordinates = (faceAngle - pinpointReach) * radiansToCubeFaceCoordinate + 0.5;
+        const float2 upperFaceCoordinates = (faceAngle + pinpointReach) * radiansToCubeFaceCoordinate + 0.5;
         integratedStarRadiance += evaluateSiderealStarLayer(pixel, faceIdentifier, lowerFaceCoordinates, upperFaceCoordinates,
             92, 0.058, 1.95 * foregroundTransmission, 0.0, 0.28, 2.25);
         integratedStarRadiance += evaluateSiderealStarLayer(pixel, faceIdentifier, lowerFaceCoordinates, upperFaceCoordinates,
             172, 0.052, 0.52 * foregroundTransmission, 37.0, 0.26, 2.50);
         if (clampedGalacticWeight > 0.02) {
             integratedStarRadiance += evaluateSiderealStarLayer(pixel, faceIdentifier, lowerFaceCoordinates, upperFaceCoordinates,
-                236, denseBandOccupancy, 0.44 * galacticCloudTransmission, 79.0, 0.36, 2.40);
-            integratedStarRadiance += evaluateSiderealStarLayer(pixel, faceIdentifier, lowerFaceCoordinates, upperFaceCoordinates,
-                340, fineBandOccupancy, 0.21 * galacticCloudTransmission, 131.0, 0.38, 2.55);
+                248, 0.065 + 0.48 * clampedGalacticWeight, 0.50 * galacticCloudTransmission, 79.0, 0.37, 2.45);
         }
     }
-    float3 totalRadiance = beaconRadiance;
     if (any(integratedStarRadiance > 0.0)) {
         const float pixelSolidAngle = projectedStarPixelSolidAngle(celestialRay, rayRightPerPixel, rayDownPerPixel, abs(determinant));
-        totalRadiance += integratedStarRadiance * (starRadianceSolidAngle / pixelSolidAngle);
+        beaconRadiance += integratedStarRadiance * (starRadianceSolidAngle / pixelSolidAngle);
     }
-    return totalRadiance;
+    return beaconRadiance;
 }

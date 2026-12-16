@@ -2,7 +2,7 @@
 
 #include "space-sky/SpaceSkyLayout.slang"
 
-[[vk::binding(1, 2)]] Sampler3D coronalElectronDensityTexture : register(t1, space2) : register(s1, space2);
+[[vk::binding(2, 2)]] Sampler3D coronalElectronDensityTexture : register(t2, space2) : register(s2, space2);
 
 float3 toCoronalDensityFrame(float3 sunCenteredDisplacement, SolarOpticsLayout optics) {
     return float3(dot(sunCenteredDisplacement, optics.coronaPrimeAndVolumeEnabled.xyz),
