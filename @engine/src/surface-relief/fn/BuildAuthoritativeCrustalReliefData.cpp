@@ -100,6 +100,7 @@ AuthoritativeCrustalReliefData buildAuthoritativeCrustalReliefData(const planetR
 
             data.surfaceGrid = surfaceGrid;
             data.mantleMapping = mapping;
+            data.crustalSurface = sharedCrustalOwner;
             data.characteristicCellSpacingMeters = computeCharacteristicCellSpacingMeters(meanRadiusMeters, cellCount);
             data.sourceCrustalSurfaceRevision = crustalSurface.revision;
             data.usesCrustalSurfaceGrid = true;

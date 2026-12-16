@@ -46,10 +46,20 @@ void selectVisibleSurfaceChunks(const engine::surfaceExplorer::SurfaceChunkStrea
         if (relief->planetaryCells &&
             engine::surfaceExplorer::hasValidPlanetarySurfaceRelief(*relief->planetaryCells)) {
             planetary = &*relief->planetaryCells;
+            const double craterAndCascadeLowerMargin =
+                (planetary->hasImpactCraters || (planetary->usesCrustalSurfaceGrid && !planetary->isUniformElevation))
+                    ? 4'000.0
+                    : 0.0;
+            const double craterAndCascadeUpperMargin =
+                (planetary->hasImpactCraters || (planetary->usesCrustalSurfaceGrid && !planetary->isUniformElevation))
+                    ? 2'500.0
+                    : 0.0;
             staticGlobalMinimumElevation =
-                std::min(staticGlobalMinimumElevation, planetary->minimumTopLayer * surfaceVoxelHeightMeters);
+                std::min(staticGlobalMinimumElevation,
+                         planetary->minimumTopLayer * surfaceVoxelHeightMeters - craterAndCascadeLowerMargin);
             staticGlobalMaximumElevation =
-                std::max(staticGlobalMaximumElevation, planetary->maximumTopLayer * surfaceVoxelHeightMeters);
+                std::max(staticGlobalMaximumElevation,
+                         planetary->maximumTopLayer * surfaceVoxelHeightMeters + craterAndCascadeUpperMargin);
         }
         if (relief->localFlow && engine::surfaceExplorer::hasValidLocalSurfaceFlowSnapshot(*relief->localFlow)) {
             localFlow = relief->localFlow.get();

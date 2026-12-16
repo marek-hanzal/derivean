@@ -61,11 +61,21 @@ void bakePlanetarySurfaceChunk(CachedSurfaceChunkGeometry& output, const Surface
         return;
     }
 
+    const bool highSpeedFlight =
+        explorer.flying && std::hypot(explorer.lastObservedFlightVelocityMetersPerSecond.x,
+                                      explorer.lastObservedFlightVelocityMetersPerSecond.y) > 150.0;
     const auto readSurfaceCell = [&](glm::dvec2 centerCell) {
-        const glm::dvec3 direction =
-            computeSurfaceChartDirection(explorer, origin + centerCell * spacingMeters, radiusMeters);
-        const auto sample = touchesLocalFlow ? sampleSurfaceReliefWithHint(relief, direction, hintTriangleIndex)
-                                             : samplePlanetarySurfaceWithHint(planetary, direction, hintTriangleIndex);
+        const glm::dvec2 chartPoint = origin + centerCell * spacingMeters;
+        const glm::dvec3 direction = computeSurfaceChartDirection(explorer, chartPoint, radiusMeters);
+        const engine::regionalCrustCascade::RegionalCascadeSamplingOptions cascadeOptions{
+            .anchorDistanceMeters = std::hypot(chartPoint.x, chartPoint.y),
+            .forceAuthoritativeStageB = false,
+            .allowNonBlockingVisualFallback = highSpeedFlight,
+        };
+        const auto sample =
+            touchesLocalFlow
+                ? sampleSurfaceReliefWithHint(relief, direction, hintTriangleIndex, nullptr, &cascadeOptions)
+                : samplePlanetarySurfaceWithHint(planetary, direction, hintTriangleIndex, nullptr, &cascadeOptions);
         return SampledSurfaceCell{
             .column = sample.column,
             .surfaceTemperatureKelvin = sample.surfaceTemperatureKelvin,

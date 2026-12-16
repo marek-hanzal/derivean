@@ -8,6 +8,7 @@
 #include "planet-surface/fn/EvaluatePlanetSurfaceExposure.hpp"
 #include "planet-surface/fn/SelectVisibleSurfaceChunks.hpp"
 #include "planet-surface/fn/SurfaceGeometryBufferOperations.hpp"
+#include "planet-surface/fn/WarmRegionalCrustCascade.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-relief/fn/SampleLocalSurfaceFlow.hpp"
@@ -38,18 +39,13 @@ void PlanetSurfaceRenderer::release() noexcept {
         indices_ = nullptr;
     }
     device_ = nullptr;
-    surfacePipeline_ = nullptr;
-    skyPipeline_ = nullptr;
-    cullingCache_.entries.clear();
-    cullingCache_.hasIdentity = false;
+    surfacePipeline_ = skyPipeline_ = nullptr;
+    cullingCache_ = {};
     chunkCache_.clear();
     lastUploadedStaticChunks_.clear();
-    hasUploadedStaticBuffer_ = false;
-    hasUploadedDynamicBuffer_ = false;
+    hasUploadedStaticBuffer_ = hasUploadedDynamicBuffer_ = hasExposureFrameTimestamp_ = false;
     exposureAdaptationState_ = {};
-    hasExposureFrameTimestamp_ = false;
-    lastTargetCameraExposureScale_ = nominalCameraExposureScale;
-    lastCameraExposureScale_ = nominalCameraExposureScale;
+    lastTargetCameraExposureScale_ = lastCameraExposureScale_ = nominalCameraExposureScale;
 }
 
 void PlanetSurfaceRenderer::prepareSurfaceGeometry(const SurfaceExplorer& explorer, double radiusMeters,
@@ -148,6 +144,7 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
     }
     constexpr float verticalFieldOfView = 62.0f * std::numbers::pi_v<float> / 180.0f;
     const float tangentHalfAngle = std::tan(0.5f * verticalFieldOfView);
+    warmRegionalCrustCascadeForExplorer(relief, explorer, radiusMeters, workQueue_.get());
     const auto view = readSurfaceExplorerView(explorer, radiusMeters, relief);
     selectVisibleSurfaceChunks(stream, view, radiusMeters, tangentHalfAngle, aspectRatio, visibleChunks_, relief,
                                &explorer, &cullingCache_, workQueue_.get());
@@ -217,14 +214,15 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
         return false;
     }
     if (options.viewport && options.viewport->w > 0 && options.viewport->h > 0) {
-        const SDL_GPUViewport gpuViewport{static_cast<float>(options.viewport->x),
-                                          static_cast<float>(options.viewport->y),
-                                          static_cast<float>(options.viewport->w),
-                                          static_cast<float>(options.viewport->h),
+        const auto& rect = *options.viewport;
+        const SDL_GPUViewport gpuViewport{static_cast<float>(rect.x),
+                                          static_cast<float>(rect.y),
+                                          static_cast<float>(rect.w),
+                                          static_cast<float>(rect.h),
                                           0.0f,
                                           1.0f};
         SDL_SetGPUViewport(pass, &gpuViewport);
-        SDL_SetGPUScissor(pass, &*options.viewport);
+        SDL_SetGPUScissor(pass, &rect);
     }
 
     if (staticBuffer_.drawCounts.totalWordCount != 0U || dynamicBuffer_.drawCounts.totalWordCount != 0U) {

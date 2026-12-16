@@ -61,7 +61,19 @@ namespace derivean::engine::surfaceExplorer {
             const glm::dvec2 sampleChart = explorer.chartMeters + projectedVelocity * (freeAirStep * fraction);
             const glm::dvec3 sampleDirection = glm::normalize(
                 surfaceDirectionToWorld(explorer, {sampleChart.x / radiusMeters, 1.0, sampleChart.y / radiusMeters}));
-            const double sampleGround = sampleSurfaceReliefElevationMeters(*relief, sampleDirection, radiusMeters);
+            double sampleGround = 0.0;
+            if (horizontalSpeed > 150.0) {
+                std::uint32_t triangleHint = invalidDelaunayTriangleHint;
+                const regionalCrustCascade::RegionalCascadeSamplingOptions flightOptions{
+                    .anchorDistanceMeters = 0.0,
+                    .forceAuthoritativeStageB = false,
+                    .allowNonBlockingVisualFallback = true,
+                };
+                static_cast<void>(
+                    sampleSurfaceReliefWithHint(*relief, sampleDirection, triangleHint, &sampleGround, &flightOptions));
+            } else {
+                sampleGround = sampleSurfaceReliefElevationMeters(*relief, sampleDirection, radiusMeters);
+            }
             const double sampleFeet = feetElevationMeters + totalVerticalVelocity * (freeAirStep * fraction);
             return sampleFeet >= sampleGround + 4.0;
         };

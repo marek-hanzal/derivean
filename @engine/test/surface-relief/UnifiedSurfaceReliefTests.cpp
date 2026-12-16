@@ -171,14 +171,18 @@ using namespace derivean::engine::surfaceFlowPatch;
     double maximumAlbedoDifference = 0.0;
     std::uint32_t baselineHint = invalidDelaunayTriangleHint;
     std::uint32_t scrambledHint = invalidDelaunayTriangleHint;
+    const regionalCrustCascade::RegionalCascadeSamplingOptions planetaryOptions{
+        .anchorDistanceMeters = 100'000.0,
+        .forceAuthoritativeStageB = false,
+    };
     for (std::uint32_t probeIndex = 0U; probeIndex < probeCount; ++probeIndex) {
         const glm::dvec3 direction = fibonacciSphereDirection(probeIndex, probeCount);
         double baselineElevation = 0.0;
         double scrambledElevation = 0.0;
-        const auto baselineSample =
-            sampleSurfaceReliefWithHint(*baselineRelief, direction, baselineHint, &baselineElevation);
-        const auto scrambledSample =
-            sampleSurfaceReliefWithHint(*scrambledRelief, direction, scrambledHint, &scrambledElevation);
+        const auto baselineSample = sampleSurfaceReliefWithHint(*baselineRelief, direction, baselineHint,
+                                                                &baselineElevation, &planetaryOptions);
+        const auto scrambledSample = sampleSurfaceReliefWithHint(*scrambledRelief, direction, scrambledHint,
+                                                                 &scrambledElevation, &planetaryOptions);
         maximumElevationDifferenceMeters =
             std::max(maximumElevationDifferenceMeters, std::abs(baselineElevation - scrambledElevation));
         maximumTemperatureDifferenceKelvin =
@@ -188,6 +192,35 @@ using namespace derivean::engine::surfaceFlowPatch;
         const glm::vec3 albedoDelta = glm::abs(baselineSample.matteAlbedoRgb - scrambledSample.matteAlbedoRgb);
         maximumAlbedoDifference =
             std::max<double>(maximumAlbedoDifference, std::max({albedoDelta.x, albedoDelta.y, albedoDelta.z}));
+    }
+    // Also verify full Stage A + Stage B invariance across a local 4 km x 4 km region.
+    const glm::dvec3 localOrigin = fibonacciSphereDirection(probeCount / 3U, probeCount);
+    const glm::dvec3 localReference =
+        std::abs(localOrigin.y) < 0.9 ? glm::dvec3{0.0, 1.0, 0.0} : glm::dvec3{1.0, 0.0, 0.0};
+    const glm::dvec3 localEast = glm::normalize(glm::cross(localReference, localOrigin));
+    const glm::dvec3 localNorth = glm::normalize(glm::cross(localOrigin, localEast));
+    const double radiusMeters = baselineRelief->planetaryCells->referenceRadiusMeters;
+    for (int row = -4; row < 4; ++row) {
+        for (int column = -4; column < 4; ++column) {
+            const glm::dvec3 direction =
+                glm::normalize(localOrigin + localEast * ((static_cast<double>(column) * 500.0) / radiusMeters) +
+                               localNorth * ((static_cast<double>(row) * 500.0) / radiusMeters));
+            double baselineElevation = 0.0;
+            double scrambledElevation = 0.0;
+            const auto baselineSample =
+                sampleSurfaceReliefWithHint(*baselineRelief, direction, baselineHint, &baselineElevation);
+            const auto scrambledSample =
+                sampleSurfaceReliefWithHint(*scrambledRelief, direction, scrambledHint, &scrambledElevation);
+            maximumElevationDifferenceMeters =
+                std::max(maximumElevationDifferenceMeters, std::abs(baselineElevation - scrambledElevation));
+            maximumTemperatureDifferenceKelvin =
+                std::max(maximumTemperatureDifferenceKelvin,
+                         std::abs(static_cast<double>(baselineSample.surfaceTemperatureKelvin) -
+                                  static_cast<double>(scrambledSample.surfaceTemperatureKelvin)));
+            const glm::vec3 albedoDelta = glm::abs(baselineSample.matteAlbedoRgb - scrambledSample.matteAlbedoRgb);
+            maximumAlbedoDifference =
+                std::max<double>(maximumAlbedoDifference, std::max({albedoDelta.x, albedoDelta.y, albedoDelta.z}));
+        }
     }
     std::printf("  [unified-relief] fault-regime-invariance cells=%u maxHeightDiff=%.9f m maxTempDiff=%.9f K "
                 "maxAlbedoDiff=%.9f\n",
@@ -252,6 +285,10 @@ using namespace derivean::engine::surfaceFlowPatch;
     std::uint32_t heightHint = invalidDelaunayTriangleHint;
     std::uint32_t damageHint = invalidDelaunayTriangleHint;
     constexpr int gridSide = 32;
+    const regionalCrustCascade::RegionalCascadeSamplingOptions stageAOptions{
+        .anchorDistanceMeters = 10'000.0,
+        .forceAuthoritativeStageB = false,
+    };
     for (int row = 0; row < gridSide; ++row) {
         for (int column = 0; column < gridSide; ++column) {
             const double offsetEastMeters = (static_cast<double>(column) - 15.5) * 4'000.0;
@@ -259,6 +296,27 @@ using namespace derivean::engine::surfaceFlowPatch;
             const glm::dvec3 direction =
                 glm::normalize(targetDirection + tangentEast * (offsetEastMeters / radiusMeters) +
                                tangentNorth * (offsetNorthMeters / radiusMeters));
+            double baselineHeight = 0.0;
+            double perturbedHeight = 0.0;
+            double damagedHeight = 0.0;
+            static_cast<void>(
+                sampleSurfaceReliefWithHint(*baselineRelief, direction, baseHint, &baselineHeight, &stageAOptions));
+            static_cast<void>(sampleSurfaceReliefWithHint(perturbedElevation, direction, heightHint, &perturbedHeight,
+                                                          &stageAOptions));
+            static_cast<void>(
+                sampleSurfaceReliefWithHint(perturbedDamage, direction, damageHint, &damagedHeight, &stageAOptions));
+            maximumElevationPerturbationMeters =
+                std::max(maximumElevationPerturbationMeters, std::abs(perturbedHeight - baselineHeight));
+            maximumDamagePerturbationMeters =
+                std::max(maximumDamagePerturbationMeters, std::abs(damagedHeight - baselineHeight));
+        }
+    }
+    // Also verify Lipschitz continuity through Stage B (16 m) over a local 4 km x 4 km region.
+    for (int row = -4; row < 4; ++row) {
+        for (int column = -4; column < 4; ++column) {
+            const glm::dvec3 direction =
+                glm::normalize(targetDirection + tangentEast * ((static_cast<double>(column) * 500.0) / radiusMeters) +
+                               tangentNorth * ((static_cast<double>(row) * 500.0) / radiusMeters));
             double baselineHeight = 0.0;
             double perturbedHeight = 0.0;
             double damagedHeight = 0.0;

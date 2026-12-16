@@ -1,5 +1,6 @@
 #pragma once
 
+#include "regional-crust-cascade/service/RegionalCrustCascadeCache.hpp"
 #include "surface-relief/constant/SurfaceVoxelHeight.hpp"
 #include "surface-relief/fn/SurfaceVoxelColumn.hpp"
 #include "surface-relief/schema/PlanetarySurfaceRelief.hpp"
@@ -95,6 +96,12 @@ inline void refreshPlanetarySurfaceReliefBounds(PlanetarySurfaceRelief& relief) 
             return value == firstAlbedo;
         });
     }
+
+    if (relief.usesCrustalSurfaceGrid && relief.interpolateDelaunay && !relief.isUniformElevation) {
+        relief.regionalCascadeCache = std::make_shared<regionalCrustCascade::RegionalCrustCascadeCache>();
+    } else {
+        relief.regionalCascadeCache.reset();
+    }
 }
 
 [[nodiscard]] inline PlanetarySurfaceRelief buildPlanetarySurfaceRelief(
@@ -105,7 +112,9 @@ inline void refreshPlanetarySurfaceReliefBounds(PlanetarySurfaceRelief& relief) 
     std::span<const CellStratigraphySummary> cellStratigraphy = {}, bool usesCrustalSurfaceGrid = false,
     std::uint64_t sourceCrustalSurfaceRevision = 0U, std::span<const float> cellSlopeMagnitudes = {},
     std::shared_ptr<const simulation::crustalImpacts::ImpactCraterCatalog> impactCatalog = nullptr,
-    std::shared_ptr<const simulation::crustalImpacts::ImpactCraterSpatialIndex> impactSpatialIndex = nullptr) {
+    std::shared_ptr<const simulation::crustalImpacts::ImpactCraterSpatialIndex> impactSpatialIndex = nullptr,
+    std::shared_ptr<const simulation::crustalSurface::CrustalSurfaceState> crustalSurface = nullptr,
+    std::uint64_t sourceRunIdentity = 0U, std::uint64_t sourceMatterRevision = 0U) {
     PlanetarySurfaceRelief relief{};
     if (grid == nullptr || grid->totalCellCount == 0U) {
         return relief;
@@ -118,7 +127,10 @@ inline void refreshPlanetarySurfaceReliefBounds(PlanetarySurfaceRelief& relief) 
         relief.referenceRadiusMeters > 0.0
             ? relief.referenceRadiusMeters * std::sqrt((4.0 * std::numbers::pi) / static_cast<double>(cellCount))
             : 0.0;
+    relief.sourceRunIdentity = sourceRunIdentity;
+    relief.sourceMatterRevision = sourceMatterRevision;
     relief.sourceCrustalSurfaceRevision = sourceCrustalSurfaceRevision;
+    relief.crustalSurface = std::move(crustalSurface);
     relief.usesCrustalSurfaceGrid = usesCrustalSurfaceGrid;
     relief.interpolateDelaunay = interpolateDelaunay;
     relief.cellElevationsMeters.assign(cellCount, 0.0);

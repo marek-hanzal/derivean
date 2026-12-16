@@ -4,8 +4,12 @@
 #include "crustal-impacts/schema/ImpactCraterSpatialIndex.hpp"
 #include "crustal-surface/fn/CrustalStratigraphyHelpers.hpp"
 #include "planet-run/schema/Snapshot.hpp"
+#include "regional-crust-cascade/fn/EvaluateRegionalCrustCascade.hpp"
+#include "regional-crust-cascade/schema/RegionalCrustSourceView.hpp"
+#include "regional-crust-cascade/service/RegionalCrustCascadeCache.hpp"
 #include "spherical-multigrid/fn/AcquireSphericalGridHierarchy.hpp"
 #include "surface-relief/fn/BuildAuthoritativeCrustalReliefData.hpp"
+#include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "surface-relief/fn/EvaluateCrustalStratigraphyOptical.hpp"
 #include "surface-relief/fn/EvaluateUnifiedCrustalPoint.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
@@ -23,19 +27,23 @@
 namespace derivean::engine::surfaceExplorer {
 
 // Zero-drift single-point evaluator returning the BITWISE EXACT SAME continuous elevation as
-// samplePlanetarySurfaceWithHint(PlanetarySurfaceRelief, ...) for a committed Snapshot.
-// Used by LocalSurfaceFlowPatch initialization, neighborhood base overlays, and Atlas POIs so 3D rendering,
-// GPU clipmaps, explorer, Jolt collision, local fluid beds, and Atlas sample identical terrain everywhere.
+// samplePlanetarySurfaceWithHint(PlanetarySurfaceRelief, ...) for a committed Snapshot (including Stage A + Stage B
+// regional continuum cascade). Used by LocalSurfaceFlowPatch, neighborhood overlays, and Atlas POIs (0.000000 m unity).
 struct UnifiedAuthoritativeElevationSampler {
     const planetRun::Snapshot* snapshot = nullptr;
     const simulation::crustalSurface::CrustalSurfaceState* crustalSurface = nullptr;
     std::shared_ptr<const world::voronoiSphere::VoronoiSphereGrid> surfaceGrid;
     std::shared_ptr<const simulation::sphericalMultigrid::MantleToSurfaceGridMapping> mantleMapping;
     std::shared_ptr<const simulation::crustalImpacts::ImpactCraterSpatialIndex> impactSpatialIndex;
+    mutable std::shared_ptr<regionalCrustCascade::RegionalCrustCascadeCache> regionalCascadeCache;
     simulation::crustalSurface::SpeciesPropertyLookup speciesLookup{};
     SpeciesOpticalLookup opticalLookup{};
     double meanSurfaceRadiusMeters = 0.0;
     double characteristicCellSpacingMeters = 0.0;
+    std::uint64_t sourceRunIdentity = 0U;
+    std::uint64_t sourceMatterRevision = 0U;
+    bool hasPlasticDamage = false;
+    bool isUniformElevation = true;
     bool active = false;
 
     [[nodiscard]] static UnifiedAuthoritativeElevationSampler create(const planetRun::Snapshot& planetSnapshot) {
@@ -65,11 +73,35 @@ struct UnifiedAuthoritativeElevationSampler {
         sampler.characteristicCellSpacingMeters =
             sampler.meanSurfaceRadiusMeters *
             std::sqrt((4.0 * std::numbers::pi) / static_cast<double>(crustal->cellCount));
+        sampler.sourceRunIdentity = planetSnapshot.runIdentity;
+        sampler.sourceMatterRevision = matter.fields ? matter.fields->revision : 0U;
+
         auto builtIndex = std::make_shared<const simulation::crustalImpacts::ImpactCraterSpatialIndex>(
             simulation::crustalImpacts::buildImpactCraterSpatialIndex(
                 *sampler.surfaceGrid, sampler.meanSurfaceRadiusMeters, crustal->impactCatalog));
         if (builtIndex->hasAnyActiveCraters) {
             sampler.impactSpatialIndex = std::move(builtIndex);
+        }
+
+        // Match refreshPlanetarySurfaceReliefBounds flags identically so uniform/damage branches align bitwise.
+        sampler.hasPlasticDamage = std::ranges::any_of(crustal->plasticDamage, [](float damage) noexcept {
+            return std::isfinite(damage) && damage > 0.0f;
+        });
+        std::int32_t firstLayer = 0;
+        bool uniformLayers = !sampler.impactSpatialIndex;
+        for (std::uint32_t cellIndex = 0U; uniformLayers && cellIndex < crustal->cellCount; ++cellIndex) {
+            const float rawElevation = crustal->surfaceElevationMeters[cellIndex];
+            const std::int32_t layer =
+                makeSurfaceVoxelColumn(std::isfinite(rawElevation) ? static_cast<double>(rawElevation) : 0.0).topLayer;
+            if (cellIndex == 0U) {
+                firstLayer = layer;
+            } else if (layer != firstLayer) {
+                uniformLayers = false;
+            }
+        }
+        sampler.isUniformElevation = uniformLayers;
+        if (!sampler.isUniformElevation) {
+            sampler.regionalCascadeCache = std::make_shared<regionalCrustCascade::RegionalCrustCascadeCache>();
         }
         sampler.active = true;
         return sampler;
@@ -83,6 +115,31 @@ struct UnifiedAuthoritativeElevationSampler {
         const core::Vector3Double direction{unitDirection.x, unitDirection.y, unitDirection.z};
         const auto location =
             world::voronoiSphere::locateDelaunayBarycentricWithHint(*surfaceGrid, direction, triangleHintInOut);
+
+        if (!isUniformElevation && regionalCascadeCache != nullptr) {
+            const regionalCrustCascade::RegionalCrustSourceView sourceView{
+                .surfaceGrid = surfaceGrid.get(),
+                .crustalSurface = crustalSurface,
+                .impactCatalog = impactSpatialIndex ? &crustalSurface->impactCatalog : nullptr,
+                .impactSpatialIndex = impactSpatialIndex.get(),
+                .speciesLookup = &speciesLookup,
+                .opticalLookup = &opticalLookup,
+                .planetRadiusMeters = meanSurfaceRadiusMeters,
+                .characteristicCellSpacingMeters = characteristicCellSpacingMeters,
+                .sourceRunIdentity = sourceRunIdentity,
+                .sourceMatterRevision = sourceMatterRevision,
+                .sourceCrustalSurfaceRevision = crustalSurface->revision,
+                .hasPlasticDamage = hasPlasticDamage,
+                .hasStratigraphy = true,
+                .usesCrustalSurfaceGrid = true,
+            };
+            const auto cascadeSample = regionalCrustCascade::sampleRegionalCascadeStage(
+                *regionalCascadeCache, sourceView, direction,
+                regionalCrustCascade::RegionalCrustTileStage::StageBMicro);
+            if (cascadeSample.valid && !cascadeSample.isTriviallyFlat) {
+                return cascadeSample.elevationMeters;
+            }
+        }
 
         std::array<double, 3U> vertexElevations{};
         std::array<double, 3U> vertexDamages{};
@@ -105,9 +162,10 @@ struct UnifiedAuthoritativeElevationSampler {
 
         const auto evaluated = evaluateUnifiedCrustalSurfacePoint(
             *surfaceGrid, direction, location.nearestCellIndex, vertexElevations, vertexDamages, vertexHorizons,
-            vertexSlopes, vertexStratigraphy, location.barycentricWeights, characteristicCellSpacingMeters, true, true,
-            static_cast<float>(interpolatedTemperatureKelvin), opticalLookup.fallbackMatteAlbedoRgb,
-            impactSpatialIndex ? &crustalSurface->impactCatalog : nullptr, impactSpatialIndex.get());
+            vertexSlopes, vertexStratigraphy, location.barycentricWeights, characteristicCellSpacingMeters,
+            hasPlasticDamage, true, static_cast<float>(interpolatedTemperatureKelvin),
+            opticalLookup.fallbackMatteAlbedoRgb, impactSpatialIndex ? &crustalSurface->impactCatalog : nullptr,
+            impactSpatialIndex.get());
         return evaluated.elevationMeters;
     }
 };

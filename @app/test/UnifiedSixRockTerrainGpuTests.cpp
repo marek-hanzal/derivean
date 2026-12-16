@@ -428,12 +428,16 @@ void logCrustalSurfaceDiagnostics(const engine::planetRun::Snapshot& snapshot) {
             glm::dvec3 bestContactPoint = midpointUnit;
             int bestVisibleContacts = 0;
             double bestLocalSlope = 0.0;
+            const engine::regionalCrustCascade::RegionalCascadeSamplingOptions scoutOptions{
+                .anchorDistanceMeters = 10'000.0,
+                .forceAuthoritativeStageB = false,
+            };
             for (int stepIndex = 1; stepIndex <= 31; ++stepIndex) {
                 const double fraction = static_cast<double>(stepIndex) / 32.0;
                 const glm::dvec3 probeUnit = glm::normalize(lowUnit * (1.0 - fraction) + highUnit * fraction);
                 double probeElevation = 0.0;
                 const auto probeSample = engine::surfaceExplorer::sampleSurfaceReliefWithHint(
-                    *relief, probeUnit, probeHint, &probeElevation);
+                    *relief, probeUnit, probeHint, &probeElevation, &scoutOptions);
                 if (!probeSample.stratigraphy.valid || probeSample.surfaceTemperatureKelvin > 450.0f) {
                     continue;
                 }
@@ -441,7 +445,7 @@ void logCrustalSurfaceDiagnostics(const engine::planetRun::Snapshot& snapshot) {
                     glm::normalize(probeUnit + uphillNormalUnit * (85.0 / cells.referenceRadiusMeters));
                 double uphillElevation = 0.0;
                 const auto uphillSample = engine::surfaceExplorer::sampleSurfaceReliefWithHint(
-                    *relief, uphillProbe, probeHint, &uphillElevation);
+                    *relief, uphillProbe, probeHint, &uphillElevation, &scoutOptions);
                 const double localSlope = (uphillElevation - probeElevation) / 85.0;
                 if (localSlope < 0.16) {
                     continue;
@@ -830,6 +834,217 @@ void logCrustalSurfaceDiagnostics(const engine::planetRun::Snapshot& snapshot) {
     return passed;
 }
 
+[[nodiscard]] bool capturePhase4g4Proofs(render::device::GraphicsDevice& headless, ui::DiagnosticHud& desktop,
+                                         DesktopScene& scene, PresentedFrame& frame,
+                                         const std::filesystem::path& proofDirectory) {
+    bool passed = true;
+    const auto renderSettledFrames = [&](int count) {
+        for (int index = 0; index < count; ++index) {
+            passed &= (drawDesktop(headless, desktop, &frame, &scene) == DesktopFrameResult::Complete);
+        }
+    };
+
+    // 1. Seed 42 L=5/L=7 at Step 4 (4 Myr): Proof 03 — generic mid-plate Hadean crater field + Stage B 16 m talus.
+    engine::planetRun::Configuration configuration{};
+    configuration.seed = 42U;
+    configuration.surfaceRefinements = 5U;
+    configuration.stepCount = 4568U;
+    configuration.targetStep = 4U;
+    configuration.potentialTemperatureKelvin = 2400.0;
+    configuration.mixingAmplitude = 0.05;
+    passed &= scene.planet.start(configuration) && waitPlanetReadyWithTimeout(scene.planet, 180);
+    const auto preparedFourMyr = scene.planet.prepare();
+    const auto snapshotFourMyr = scene.planet.read().snapshot;
+    if (!passed || !preparedFourMyr || !snapshotFourMyr || !snapshotFourMyr->crustalSurface) {
+        return false;
+    }
+    logCrustalSurfaceDiagnostics(*snapshotFourMyr);
+
+    const auto sunFour = (*preparedFourMyr)->spaceSky.sunDirectionAndIrradianceScale;
+    const glm::dvec3 sunUnitFour = glm::normalize(glm::dvec3{sunFour.x, sunFour.y, sunFour.z});
+    const double radiusFour = snapshotFourMyr->reference.meanSurfaceRadiusMeters;
+    const auto reliefFour = engine::surfaceExplorer::prepareSurfaceRelief(*snapshotFourMyr);
+    if (!reliefFour || !reliefFour->planetaryCells || !reliefFour->planetaryCells->grid) {
+        return false;
+    }
+
+    glm::dvec3 fourMyrSiteUnit = geographicDegreesToUnitDirection(-1.25, 54.34);
+    const double userSiteSunDot = glm::dot(fourMyrSiteUnit, sunUnitFour);
+    if (userSiteSunDot < 0.18 || userSiteSunDot > 0.55) {
+        double bestMidPlateScore = -1.0e9;
+        std::uint32_t probeHint = engine::surfaceExplorer::invalidDelaunayTriangleHint;
+        const engine::regionalCrustCascade::RegionalCascadeSamplingOptions scoutOptions{
+            .anchorDistanceMeters = 10'000.0,
+            .forceAuthoritativeStageB = false,
+        };
+        for (int longitudeStep = -180; longitudeStep < 180; longitudeStep += 3) {
+            const glm::dvec3 candidate = geographicDegreesToUnitDirection(-1.25, static_cast<double>(longitudeStep));
+            const double sunDot = glm::dot(candidate, sunUnitFour);
+            if (sunDot < 0.20 || sunDot > 0.42) {
+                continue;
+            }
+            const auto probe = engine::surfaceExplorer::sampleSurfaceReliefWithHint(*reliefFour, candidate, probeHint,
+                                                                                    nullptr, &scoutOptions);
+            const std::uint32_t cell = probe.nearestColumnIndex;
+            if (probe.surfaceTemperatureKelvin > 450.0f || cell >= snapshotFourMyr->crustalSurface->cellCount) {
+                continue;
+            }
+            const float damage = snapshotFourMyr->crustalSurface->plasticDamage[cell];
+            const float fluence =
+                snapshotFourMyr->crustalSurface->impactCatalog.cellImpactFluencePerSquareKilometer[cell];
+            if (damage > 0.08f || !(fluence > 0.01f)) {
+                continue;
+            }
+            const glm::dvec3 eastAxis = glm::normalize(glm::cross(glm::dvec3{0.0, 1.0, 0.0}, candidate));
+            const glm::dvec3 northAxis = glm::normalize(glm::cross(candidate, eastAxis));
+            double minimumHeight = 1.0e9;
+            double maximumHeight = -1.0e9;
+            for (int sampleY = -2; sampleY <= 2; ++sampleY) {
+                for (int sampleX = -2; sampleX <= 2; ++sampleX) {
+                    const glm::dvec3 offsetDirection =
+                        glm::normalize(candidate + eastAxis * ((static_cast<double>(sampleX) * 450.0) / radiusFour) +
+                                       northAxis * ((static_cast<double>(sampleY) * 450.0) / radiusFour));
+                    double elevationMeters = 0.0;
+                    static_cast<void>(engine::surfaceExplorer::sampleSurfaceReliefWithHint(
+                        *reliefFour, offsetDirection, probeHint, &elevationMeters, &scoutOptions));
+                    minimumHeight = std::min(minimumHeight, elevationMeters);
+                    maximumHeight = std::max(maximumHeight, elevationMeters);
+                }
+            }
+            const double score = std::min(maximumHeight - minimumHeight, 180.0) - std::abs(sunDot - 0.28) * 180.0 -
+                                 static_cast<double>(damage) * 400.0;
+            if (score > bestMidPlateScore) {
+                bestMidPlateScore = score;
+                fourMyrSiteUnit = candidate;
+            }
+        }
+    }
+
+    const core::Vector3Double fourMyrCamera{fourMyrSiteUnit.x, fourMyrSiteUnit.y, fourMyrSiteUnit.z};
+    passed &= scene.planet.setDaylight(true).has_value();
+    passed &= scene.planet.enterLocalSurface(fourMyrCamera, true, 30.0, 0.0, -0.10).has_value();
+    {
+        const auto& explorer = scene.planet.surfaceState().explorer;
+        const glm::dvec3 sunTangent =
+            glm::normalize(sunUnitFour - fourMyrSiteUnit * glm::dot(sunUnitFour, fourMyrSiteUnit));
+        const glm::dvec3 crossSunLook = glm::normalize(glm::cross(fourMyrSiteUnit, sunTangent));
+        const double crossSunYaw =
+            std::atan2(glm::dot(crossSunLook, explorer.east), -glm::dot(crossSunLook, explorer.south));
+        passed &= scene.planet.setSurfaceOrientation(crossSunYaw, -0.10).has_value();
+        renderSettledFrames(4);
+        saveProofPng(frame.download(), proofDirectory, "03_4myr_eyelevel_hadean_craters_and_talus_cascade.png", passed);
+        passed &= scene.planet.leaveLocalSurface().has_value();
+    }
+
+    // 2. Continue Seed 42 L=5/L=7 seamlessly from Step 4 -> Step 150 (150 Myr) for proofs 01, 02, and 04.
+    passed &= scene.planet.runTo(150U).has_value();
+    if (passed) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(900);
+        std::uint64_t lastLoggedStep = 4U;
+        bool reached = false;
+        while (std::chrono::steady_clock::now() < deadline) {
+            static_cast<void>(scene.planet.pumpStorage());
+            const auto status = scene.planet.read();
+            if (status.snapshot && status.snapshot->sample) {
+                const std::uint64_t currentStep = status.snapshot->sample->time.step;
+                if (currentStep >= lastLoggedStep + 25U || currentStep == 150U) {
+                    std::printf("[unified-terrain] phase4g4 evolving step=%llu/150\n",
+                                static_cast<unsigned long long>(currentStep));
+                    std::fflush(stdout);
+                    lastLoggedStep = currentStep;
+                }
+            }
+            if (status.phase == engine::planetRun::Phase::paused && status.snapshot) {
+                reached = true;
+                break;
+            }
+            if (status.phase == engine::planetRun::Phase::failed) {
+                break;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        passed &= reached;
+    }
+
+    const auto prepared150 = scene.planet.prepare();
+    const auto snapshot150 = scene.planet.read().snapshot;
+    if (!passed || !prepared150 || !snapshot150 || !snapshot150->crustalSurface) {
+        return false;
+    }
+    logCrustalSurfaceDiagnostics(*snapshot150);
+    const auto sun150 = (*prepared150)->spaceSky.sunDirectionAndIrradianceScale;
+    const glm::dvec3 sunUnit150 = glm::normalize(glm::dvec3{sun150.x, sun150.y, sun150.z});
+
+    // Proof 01: Alt 14 km Krusne Hory-scale tectonic fault mountain range (Stage A 256 m ridges, valleys, craters).
+    const auto rangeSite150 = findSunlitEscarpmentSite(*snapshot150, sunUnit150, false, false);
+    passed &= rangeSite150.found;
+    if (rangeSite150.found) {
+        const glm::dvec3 cameraUnit = glm::normalize(
+            rangeSite150.midpointUnit - rangeSite150.uphillNormalUnit * (32'000.0 / rangeSite150.radiusMeters) -
+            rangeSite150.strikeTangentUnit * (18'000.0 / rangeSite150.radiusMeters));
+        const core::Vector3Double cameraDirection{cameraUnit.x, cameraUnit.y, cameraUnit.z};
+        passed &= scene.planet.setDaylight(true).has_value();
+        passed &= scene.planet.enterLocalSurface(cameraDirection, true, 14'000.0, 0.0, -0.34).has_value();
+        const glm::dvec3 lookDirection = glm::normalize(rangeSite150.midpointUnit - cameraUnit);
+        const auto& explorer = scene.planet.surfaceState().explorer;
+        const double rangeYaw =
+            std::atan2(glm::dot(lookDirection, explorer.east), -glm::dot(lookDirection, explorer.south));
+        passed &= scene.planet.setSurfaceOrientation(rangeYaw, -0.34).has_value();
+        std::printf("[unified-terrain] phase4g4-150myr-range jump=%.0f m damage=%.3f\n", rangeSite150.heightJumpMeters,
+                    rangeSite150.damage);
+        renderSettledFrames(4);
+        saveProofPng(frame.download(), proofDirectory, "01_150myr_alt14km_krusne_hory_ridge_cascade.png", passed);
+        passed &= scene.planet.leaveLocalSurface().has_value();
+    }
+
+    // Proof 02: Eye-level (Alt 16 m) Adrspach-scale Stage B 16 m fractured cliffs, stratified ledges & concave talus.
+    const auto cliffSite150 = findSunlitEscarpmentSite(*snapshot150, sunUnit150, false, true);
+    passed &= cliffSite150.found;
+    if (cliffSite150.found) {
+        const glm::dvec3 cameraUnit = glm::normalize(
+            cliffSite150.midpointUnit - cliffSite150.uphillNormalUnit * (175.0 / cliffSite150.radiusMeters) +
+            cliffSite150.strikeTangentUnit * (120.0 / cliffSite150.radiusMeters));
+        const glm::dvec3 lookTargetUnit = glm::normalize(
+            cliffSite150.midpointUnit + cliffSite150.uphillNormalUnit * (75.0 / cliffSite150.radiusMeters));
+        const core::Vector3Double cameraDirection{cameraUnit.x, cameraUnit.y, cameraUnit.z};
+        passed &= scene.planet.setDaylight(true).has_value();
+        passed &= scene.planet.enterLocalSurface(cameraDirection, true, 16.0, 0.0, 0.04).has_value();
+        const glm::dvec3 lookDirection = glm::normalize(lookTargetUnit - cameraUnit);
+        const auto& explorer = scene.planet.surfaceState().explorer;
+        const double cliffYaw =
+            std::atan2(glm::dot(lookDirection, explorer.east), -glm::dot(lookDirection, explorer.south));
+        passed &= scene.planet.setSurfaceOrientation(cliffYaw, 0.04).has_value();
+        std::printf("[unified-terrain] phase4g4-150myr-cliff jump=%.0f m damage=%.3f contacts=%d slope=%.2f\n",
+                    cliffSite150.heightJumpMeters, cliffSite150.damage, cliffSite150.visibleContacts,
+                    cliffSite150.localSlope);
+        renderSettledFrames(4);
+        saveProofPng(frame.download(), proofDirectory, "02_150myr_eyelevel_adrspach_fractured_cliffs_and_talus.png",
+                     passed);
+        passed &= scene.planet.leaveLocalSurface().has_value();
+
+        // Proof 04: Alt 500 m canyon/valley panorama proving seamless Stage B (16 m) -> Stage A (256 m) -> horizon.
+        const glm::dvec3 panoramaCameraUnit = glm::normalize(
+            cliffSite150.midpointUnit - cliffSite150.uphillNormalUnit * (1'600.0 / cliffSite150.radiusMeters) -
+            cliffSite150.strikeTangentUnit * (1'400.0 / cliffSite150.radiusMeters));
+        const glm::dvec3 panoramaLookTarget = glm::normalize(
+            cliffSite150.midpointUnit + cliffSite150.uphillNormalUnit * (3'500.0 / cliffSite150.radiusMeters) +
+            cliffSite150.strikeTangentUnit * (2'500.0 / cliffSite150.radiusMeters));
+        const core::Vector3Double panoramaDirection{panoramaCameraUnit.x, panoramaCameraUnit.y, panoramaCameraUnit.z};
+        passed &= scene.planet.setDaylight(true).has_value();
+        passed &= scene.planet.enterLocalSurface(panoramaDirection, true, 500.0, 0.0, -0.14).has_value();
+        const glm::dvec3 panoramaLook = glm::normalize(panoramaLookTarget - panoramaCameraUnit);
+        const auto& panoramaExplorer = scene.planet.surfaceState().explorer;
+        const double panoramaYaw =
+            std::atan2(glm::dot(panoramaLook, panoramaExplorer.east), -glm::dot(panoramaLook, panoramaExplorer.south));
+        passed &= scene.planet.setSurfaceOrientation(panoramaYaw, -0.14).has_value();
+        renderSettledFrames(4);
+        saveProofPng(frame.download(), proofDirectory, "04_150myr_alt500m_canyon_valley_panorama.png", passed);
+        passed &= scene.planet.leaveLocalSurface().has_value();
+    }
+
+    return passed;
+}
+
 } // namespace
 
 bool verifyUnifiedSixRockTerrainGpu(render::device::GraphicsDevice&) {
@@ -868,6 +1083,15 @@ bool verifyUnifiedSixRockTerrainGpu(render::device::GraphicsDevice&) {
     }
     const bool generatePhase4g3bProofs = !phase4g3bProofDirectory.empty();
 
+    std::filesystem::path phase4g4ProofDirectory{};
+    if (const char* environmentPath = std::getenv("DERIVEAN_PHASE4G4_PROOF_DIR");
+        environmentPath != nullptr && environmentPath[0] != '\0') {
+        phase4g4ProofDirectory = environmentPath;
+        std::error_code directoryError;
+        std::filesystem::create_directories(phase4g4ProofDirectory, directoryError);
+    }
+    const bool generatePhase4g4Proofs = !phase4g4ProofDirectory.empty();
+
     {
         ui::DiagnosticHud desktop;
         if (desktop.initialize(headless, 1280, 720, 1.0f, false, false)) {
@@ -875,7 +1099,9 @@ bool verifyUnifiedSixRockTerrainGpu(render::device::GraphicsDevice&) {
             desktop.bindPlanet(scene.planet);
             PresentedFrame frame;
 
-            if (generatePhase4g3bProofs) {
+            if (generatePhase4g4Proofs) {
+                passed &= capturePhase4g4Proofs(headless, desktop, scene, frame, phase4g4ProofDirectory);
+            } else if (generatePhase4g3bProofs) {
                 passed &= capturePhase4g3bProofs(headless, desktop, scene, frame, phase4g3bProofDirectory);
             } else {
 

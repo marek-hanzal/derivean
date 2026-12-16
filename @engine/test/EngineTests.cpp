@@ -6,6 +6,7 @@
 #include "planet-poi/PlanetPointOfInterestTests.hpp"
 #include "planet-run/PlanetEngineTests.hpp"
 #include "planet-view/fn/PlanetView.hpp"
+#include "regional-crust-cascade/RegionalCrustCascadeTests.hpp"
 #include "surface-explorer/SurfaceExplorerTests.hpp"
 #include "surface-flow/LocalSurfaceFlowPatchTests.hpp"
 #include "surface-relief/UnifiedSurfaceReliefTests.hpp"
@@ -214,13 +215,16 @@ int main(int argumentCount, char** argumentValues) {
                                : (!shouldRunSuite("localFlow") || derivean::engine::test::checkLocalSurfaceFlowPatch());
     const bool unifiedRelief = !shouldRunSuite("unifiedRelief") || derivean::engine::test::checkUnifiedSurfaceRelief();
     const bool pointsOfInterest = !shouldRunSuite("poi") || derivean::engine::test::checkPlanetPointsOfInterest();
+    const bool regionalCascade =
+        !shouldRunSuite("regionalCascade") || derivean::engine::test::checkRegionalCrustCascade();
     std::printf("Engine tests | camera=%s jolt=%s queue=%s file=%s planet=%s surface=%s localFlow=%s "
-                "unifiedRelief=%s poi=%s\n",
+                "unifiedRelief=%s poi=%s regionalCascade=%s\n",
                 camera ? "PASS" : "FAIL", registration ? "PASS" : "FAIL", queue ? "PASS" : "FAIL",
                 planetFile ? "PASS" : "FAIL", planetEngine ? "PASS" : "FAIL", surface ? "PASS" : "FAIL",
-                localFlow ? "PASS" : "FAIL", unifiedRelief ? "PASS" : "FAIL", pointsOfInterest ? "PASS" : "FAIL");
+                localFlow ? "PASS" : "FAIL", unifiedRelief ? "PASS" : "FAIL", pointsOfInterest ? "PASS" : "FAIL",
+                regionalCascade ? "PASS" : "FAIL");
     return (camera && registration && queue && planetFile && planetEngine && surface && localFlow && unifiedRelief &&
-            pointsOfInterest)
+            pointsOfInterest && regionalCascade)
                ? 0
                : 1;
 }

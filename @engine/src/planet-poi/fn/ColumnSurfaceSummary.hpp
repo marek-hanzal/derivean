@@ -1,7 +1,9 @@
 #pragma once
+#include "crustal-surface/fn/CrustalStratigraphyHelpers.hpp"
 #include "crustal-surface/schema/CrustalSurfaceState.hpp"
 #include "crustal-tectonics/schema/FaultRegime.hpp"
 #include "matter/fn/ColumnGeometry.hpp"
+#include "planet-poi/fn/AggregateCrustalColumnSummary.hpp"
 #include "planet-run/schema/Snapshot.hpp"
 #include "spherical-multigrid/fn/AcquireSphericalGridHierarchy.hpp"
 #include "surface-relief/fn/ReadSurfaceColumnProperties.hpp"
@@ -16,17 +18,6 @@
 #include <vector>
 
 namespace derivean::engine::planetPointOfInterest {
-
-[[nodiscard]] inline std::uint8_t readExposedCrustalSpeciesKey(
-    const simulation::crustalSurface::CrustalSurfaceState& crustalSurface, std::uint32_t cell) noexcept {
-    using namespace simulation::crustalSurface;
-    for (std::uint32_t layer : {surfaceCapLayerIndex, upperCrustLayerIndex, lowerCrustLayerIndex}) {
-        if (crustalSurface.layerThicknessMeters[layer][cell] > 1.0F) {
-            return crustalSurface.layerPrimarySpeciesKeys[layer][cell];
-        }
-    }
-    return crustalSurface.layerPrimarySpeciesKeys[basementLayerIndex][cell];
-}
 
 struct ColumnSurfaceSample {
     core::Vector3Double unitDirection{};
@@ -43,14 +34,16 @@ struct ColumnSurfaceSample {
     double volcanicEruptionRateMetersPerSecond = 0.0;
     double convectiveHeatFluxWattsPerSquareMeter = 0.0;
     double cumulativeVolcanicVolumeCubicMeters = 0.0;
-    double volcanicVentTemperatureKelvin = 0.0;
-    core::Vector3Double volcanicVentDirectionUnit{};
+    core::Vector3Double activeConduitDirectionUnit{};
     double cumulativeThrustUpliftMeters = 0.0;
     double cumulativeRiftSubsidenceMeters = 0.0;
     double accumulatedPlasticStrain = 0.0;
     double crustalSurfacePeakElevationMeters = 0.0;
     double crustalThicknessMeters = 0.0;
-    double crustalSurfaceLavaThicknessMeters = 0.0;
+    double crustalSurfaceEmplacedFluidThicknessMeters = 0.0;
+    double crustalSurfaceSkinTemperatureKelvin = 0.0;
+    double crustalSurfaceFluidHeatFluxWattsPerSquareMeter = 0.0;
+    double crustalSurfaceActiveConduitTemperatureKelvin = 0.0;
     std::uint8_t dominantCrustalSpeciesKey = 0U;
 };
 
@@ -92,10 +85,14 @@ struct ColumnSurfaceStatistics {
     const auto* crustalSurface =
         snapshot.crustalSurface ? snapshot.crustalSurface.get() : snapshot.sample->continuation.crustalSurface.get();
     std::shared_ptr<const simulation::sphericalMultigrid::MantleToSurfaceGridMapping> surfaceMapping;
+    std::shared_ptr<const world::voronoiSphere::VoronoiSphereGrid> surfaceGrid;
     if (crustalSurface != nullptr && crustalSurface->cellCount > 0U &&
         crustalSurface->mantleSubdivisionLevel == grid.subdivisionLevel) {
         surfaceMapping = simulation::sphericalMultigrid::acquireMantleToSurfaceGridMapping(
             crustalSurface->mantleSubdivisionLevel, crustalSurface->subdivisionLevel);
+        const auto hierarchy =
+            simulation::sphericalMultigrid::acquireSphericalGridHierarchy(crustalSurface->subdivisionLevel);
+        surfaceGrid = (hierarchy && !hierarchy->gridsByLevel.empty()) ? hierarchy->gridsByLevel.back() : nullptr;
         if (surfaceMapping && surfaceMapping->mantleColumnCount == columnCount) {
             statistics.hasCrustalSurface = true;
             statistics.crustalPlatenessMetric = crustalSurface->platenessMetric;
@@ -115,6 +112,7 @@ struct ColumnSurfaceStatistics {
     double maximumIron = -std::numeric_limits<double>::infinity();
 
     const auto componentLaws = simulation::thermodynamics::defaultComponentLaws();
+    const auto speciesPropertyLookup = simulation::crustalSurface::buildSpeciesPropertyLookup(componentLaws);
     const std::uint32_t radialLayerCount = matter.fields->radialLayerCount;
     for (std::uint32_t column = 0U; column < columnCount; ++column) {
         const auto properties = surfaceExplorer::readSurfaceColumnProperties(snapshot, column);
@@ -155,46 +153,28 @@ struct ColumnSurfaceStatistics {
             sample.volcanicEruptionRateMetersPerSecond = diagnostic.volcanicEruptionRateMetersPerSecond;
             sample.convectiveHeatFluxWattsPerSquareMeter = diagnostic.convectiveHeatFluxWattsPerSquareMeter;
         }
+        sample.activeConduitDirectionUnit = sample.unitDirection;
         if (statistics.hasMorphologyMemory && morphology != nullptr) {
             const auto& memory = morphology->columns[column];
             sample.cumulativeVolcanicVolumeCubicMeters = memory.cumulativeVolcanicVolumeCubicMeters;
-            sample.volcanicVentTemperatureKelvin = memory.volcanicVentTemperatureKelvin;
-            sample.volcanicVentDirectionUnit = core::computeVectorLength(memory.volcanicVentDirectionUnit) > 0.5
-                                                   ? memory.volcanicVentDirectionUnit
-                                                   : sample.unitDirection;
             sample.cumulativeThrustUpliftMeters = memory.cumulativeThrustUpliftMeters;
             sample.cumulativeRiftSubsidenceMeters = memory.cumulativeRiftSubsidenceMeters;
             sample.accumulatedPlasticStrain = memory.accumulatedPlasticStrain;
-        } else {
-            sample.volcanicVentDirectionUnit = sample.unitDirection;
         }
         if (statistics.hasCrustalSurface && crustalSurface != nullptr && surfaceMapping) {
-            const std::uint32_t childBegin = surfaceMapping->surfaceChildrenOffsetsByMantleColumn[column];
-            const std::uint32_t childEnd = surfaceMapping->surfaceChildrenOffsetsByMantleColumn[column + 1U];
-            double peakChildElevation = -std::numeric_limits<double>::infinity();
-            double thicknessAccumulator = 0.0;
-            double maxLavaThickness = 0.0;
-            double bestThickness = -1.0;
-            for (std::uint32_t slot = childBegin; slot < childEnd; ++slot) {
-                const std::uint32_t childCell = surfaceMapping->surfaceChildrenByMantleColumn[slot];
-                peakChildElevation = std::max(peakChildElevation,
-                                              static_cast<double>(crustalSurface->surfaceElevationMeters[childCell]));
-                maxLavaThickness =
-                    std::max(maxLavaThickness,
-                             static_cast<double>(crustalSurface->emplacedSurfaceFluidThicknessMeters[childCell]));
-                const double childCrust = static_cast<double>(crustalSurface->layerThicknessMeters[1][childCell]) +
-                                          static_cast<double>(crustalSurface->layerThicknessMeters[2][childCell]) +
-                                          static_cast<double>(crustalSurface->layerThicknessMeters[3][childCell]);
-                thicknessAccumulator += childCrust;
-                if (childCrust > bestThickness) {
-                    bestThickness = childCrust;
-                    sample.dominantCrustalSpeciesKey = readExposedCrustalSpeciesKey(*crustalSurface, childCell);
-                }
-            }
-            if (childEnd > childBegin) {
-                sample.crustalSurfacePeakElevationMeters = peakChildElevation;
-                sample.crustalThicknessMeters = thicknessAccumulator / static_cast<double>(childEnd - childBegin);
-                sample.crustalSurfaceLavaThicknessMeters = maxLavaThickness;
+            const auto aggregated = aggregateCrustalColumnSummary(*crustalSurface, *surfaceMapping, surfaceGrid.get(),
+                                                                  speciesPropertyLookup, column,
+                                                                  sample.temperatureKelvin, sample.unitDirection);
+            if (aggregated.valid) {
+                sample.crustalSurfacePeakElevationMeters = aggregated.peakElevationMeters;
+                sample.crustalThicknessMeters = aggregated.meanCrustalThicknessMeters;
+                sample.crustalSurfaceEmplacedFluidThicknessMeters = aggregated.maximumEmplacedFluidThicknessMeters;
+                sample.crustalSurfaceSkinTemperatureKelvin = aggregated.maximumSkinTemperatureKelvin;
+                sample.crustalSurfaceFluidHeatFluxWattsPerSquareMeter =
+                    aggregated.maximumFluidHeatFluxWattsPerSquareMeter;
+                sample.crustalSurfaceActiveConduitTemperatureKelvin = aggregated.maximumActiveConduitTemperatureKelvin;
+                sample.activeConduitDirectionUnit = aggregated.activeConduitDirectionUnit;
+                sample.dominantCrustalSpeciesKey = aggregated.dominantCrustalSpeciesKey;
             }
         }
         elevationSum += sample.elevationMeters;

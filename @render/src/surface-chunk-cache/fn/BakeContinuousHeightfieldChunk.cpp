@@ -37,17 +37,27 @@ void bakeContinuousHeightfieldChunk(CachedSurfaceChunkGeometry& output, glm::vec
     const double spacingMeters = static_cast<double>(chunk.z) / cellsPerSide;
     const glm::dvec2 origin(chunk.x, chunk.y);
     std::uint32_t hintTriangleIndex = hintSeed;
+    const bool highSpeedFlight =
+        explorer.flying && std::hypot(explorer.lastObservedFlightVelocityMetersPerSecond.x,
+                                      explorer.lastObservedFlightVelocityMetersPerSecond.y) > 150.0;
     for (std::size_t row = 0U; row < heightfieldVerticesPerSide; ++row) {
         for (std::size_t column = 0U; column < heightfieldVerticesPerSide; ++column) {
             const std::size_t index = row * heightfieldVerticesPerSide + column;
             const glm::dvec2 offset{static_cast<double>(column) * spacingMeters,
                                     static_cast<double>(row) * spacingMeters};
-            const glm::dvec3 direction = computeSurfaceChartDirection(explorer, origin + offset, radiusMeters);
+            const glm::dvec2 chartPoint = origin + offset;
+            const glm::dvec3 direction = computeSurfaceChartDirection(explorer, chartPoint, radiusMeters);
+            const engine::regionalCrustCascade::RegionalCascadeSamplingOptions cascadeOptions{
+                .anchorDistanceMeters = std::hypot(chartPoint.x, chartPoint.y),
+                .forceAuthoritativeStageB = false,
+                .allowNonBlockingVisualFallback = highSpeedFlight,
+            };
             double continuousElevationMeters = 0.0;
-            const auto sample = usesLocalFlow ? sampleSurfaceReliefWithHint(relief, direction, hintTriangleIndex,
-                                                                            &continuousElevationMeters)
-                                              : samplePlanetarySurfaceWithHint(planetary, direction, hintTriangleIndex,
-                                                                               &continuousElevationMeters);
+            const auto sample = usesLocalFlow
+                                    ? sampleSurfaceReliefWithHint(relief, direction, hintTriangleIndex,
+                                                                  &continuousElevationMeters, &cascadeOptions)
+                                    : samplePlanetarySurfaceWithHint(planetary, direction, hintTriangleIndex,
+                                                                     &continuousElevationMeters, &cascadeOptions);
             elevations[index] = static_cast<float>(continuousElevationMeters);
             temperatures[index] = sample.surfaceTemperatureKelvin;
             packedAlbedos[index] = packSurfaceMatteAlbedoToSafeFloat(sample.matteAlbedoRgb);
@@ -78,14 +88,22 @@ void appendHeightfieldSeamSkirt(std::vector<glm::vec4>& wallWords, glm::vec4 chu
                                 double radiusMeters, bool usesLocalFlow, std::uint32_t& hintTriangleIndex) {
     const double spacingMeters = static_cast<double>(chunk.z) / cellsPerSide;
     const glm::dvec2 origin(chunk.x, chunk.y);
+    const bool highSpeedFlight =
+        explorer.flying && std::hypot(explorer.lastObservedFlightVelocityMetersPerSecond.x,
+                                      explorer.lastObservedFlightVelocityMetersPerSecond.y) > 150.0;
     const auto sampleVertex = [&](glm::ivec2 vertex, float& temperatureOut, float& packedAlbedoOut) {
-        const glm::dvec3 direction =
-            computeSurfaceChartDirection(explorer, origin + glm::dvec2(vertex) * spacingMeters, radiusMeters);
+        const glm::dvec2 chartPoint = origin + glm::dvec2(vertex) * spacingMeters;
+        const glm::dvec3 direction = computeSurfaceChartDirection(explorer, chartPoint, radiusMeters);
+        const engine::regionalCrustCascade::RegionalCascadeSamplingOptions cascadeOptions{
+            .anchorDistanceMeters = std::hypot(chartPoint.x, chartPoint.y),
+            .forceAuthoritativeStageB = false,
+            .allowNonBlockingVisualFallback = highSpeedFlight,
+        };
         double continuousElevation = 0.0;
-        const auto sample =
-            usesLocalFlow
-                ? sampleSurfaceReliefWithHint(relief, direction, hintTriangleIndex, &continuousElevation)
-                : samplePlanetarySurfaceWithHint(planetary, direction, hintTriangleIndex, &continuousElevation);
+        const auto sample = usesLocalFlow ? sampleSurfaceReliefWithHint(relief, direction, hintTriangleIndex,
+                                                                        &continuousElevation, &cascadeOptions)
+                                          : samplePlanetarySurfaceWithHint(planetary, direction, hintTriangleIndex,
+                                                                           &continuousElevation, &cascadeOptions);
         temperatureOut = sample.surfaceTemperatureKelvin;
         packedAlbedoOut = packSurfaceMatteAlbedoToSafeFloat(sample.matteAlbedoRgb);
         return static_cast<float>(continuousElevation);

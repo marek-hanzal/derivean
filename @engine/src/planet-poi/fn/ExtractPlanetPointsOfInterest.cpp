@@ -45,10 +45,10 @@ PlanetPointOfInterestCatalog extractPlanetPointsOfInterest(const planetRun::Snap
                 return;
             }
         }
-        const auto& direction =
-            (category == PointOfInterestCategory::Volcano && samples[column].cumulativeVolcanicVolumeCubicMeters > 0.0)
-                ? samples[column].volcanicVentDirectionUnit
-                : samples[column].unitDirection;
+        const auto& direction = (category == PointOfInterestCategory::Volcano &&
+                                 samples[column].crustalSurfaceFluidHeatFluxWattsPerSquareMeter > 0.05)
+                                    ? samples[column].activeConduitDirectionUnit
+                                    : samples[column].unitDirection;
         const auto geographic = simulation::sphere::computeGeographicCoordinatesDegrees(
             {direction.coordinateX, direction.coordinateY, direction.coordinateZ});
         catalog.pointsOfInterest.push_back(PlanetPointOfInterest{
@@ -67,54 +67,74 @@ PlanetPointOfInterestCatalog extractPlanetPointsOfInterest(const planetRun::Snap
         namingMetadata.push_back(hint);
     };
 
-    // 1. Volcanoes: distinguish currently hot/active erupting vents (vent temperature >= 700 K) from cooled
-    // recent/dormant/extinct volcanic edifices so cooled vents are never mislabeled Active.
-    constexpr double minimumVolcanicPointOfInterestVolumeCubicMeters = 5.0e10;
+    // 1. Surface fluid conduits: derive Active/Dormant/Extinct strictly from CrustalSurfaceState (zero legacy vents).
+    constexpr double minimumVolcanicVolumeCubicMeters = 5.0e10;
+    constexpr double minimumEmplacedFluidThicknessMeters = 15.0;
+    constexpr double activeFluidHeatFluxThreshold = 0.05;
     constexpr double activeVentThermalThresholdKelvin = 700.0;
+    const auto authoritativeTemperatureKelvin = [&](const ColumnSurfaceSample& sample) noexcept {
+        return statistics.hasCrustalSurface ? std::max(sample.crustalSurfaceSkinTemperatureKelvin,
+                                                       sample.crustalSurfaceActiveConduitTemperatureKelvin)
+                                            : sample.temperatureKelvin;
+    };
+    const auto hasActiveThermalConduit = [&](const ColumnSurfaceSample& sample) noexcept {
+        return statistics.hasCrustalSurface
+                   ? (sample.crustalSurfaceFluidHeatFluxWattsPerSquareMeter > activeFluidHeatFluxThreshold &&
+                      authoritativeTemperatureKelvin(sample) >= activeVentThermalThresholdKelvin)
+                   : (sample.volcanicEruptionRateMetersPerSecond > 0.0 &&
+                      sample.temperatureKelvin >= activeVentThermalThresholdKelvin);
+    };
+
     std::vector<ScoredColumnCandidate> eruptingCandidates;
     std::vector<ScoredColumnCandidate> dormantVolcanoCandidates;
     std::vector<ScoredColumnCandidate> thermalAnomalyCandidates;
     for (std::uint32_t column = 0U; column < columnCount; ++column) {
-        const double ventTemperatureKelvin =
-            std::max(samples[column].temperatureKelvin, samples[column].volcanicVentTemperatureKelvin);
-        if (samples[column].volcanicEruptionRateMetersPerSecond > 0.0 &&
-            ventTemperatureKelvin >= activeVentThermalThresholdKelvin) {
-            eruptingCandidates.push_back({column, samples[column].volcanicEruptionRateMetersPerSecond});
-        } else if (samples[column].volcanicEruptionRateMetersPerSecond > 0.0 ||
-                   samples[column].cumulativeVolcanicVolumeCubicMeters >=
-                       minimumVolcanicPointOfInterestVolumeCubicMeters) {
-            dormantVolcanoCandidates.push_back({column, std::max(samples[column].cumulativeVolcanicVolumeCubicMeters,
-                                                                 minimumVolcanicPointOfInterestVolumeCubicMeters)});
-        } else if (samples[column].surfaceSolidusTemperatureKelvin > 0.0 &&
-                   samples[column].temperatureKelvin > samples[column].surfaceSolidusTemperatureKelvin &&
+        const auto& sample = samples[column];
+        if (hasActiveThermalConduit(sample)) {
+            eruptingCandidates.push_back({column, statistics.hasCrustalSurface
+                                                      ? sample.crustalSurfaceFluidHeatFluxWattsPerSquareMeter
+                                                      : sample.volcanicEruptionRateMetersPerSecond});
+        } else if (sample.crustalSurfaceEmplacedFluidThicknessMeters >= minimumEmplacedFluidThicknessMeters ||
+                   sample.cumulativeVolcanicVolumeCubicMeters >= minimumVolcanicVolumeCubicMeters) {
+            dormantVolcanoCandidates.push_back(
+                {column, std::max(sample.cumulativeVolcanicVolumeCubicMeters,
+                                  sample.crustalSurfaceEmplacedFluidThicknessMeters * 1.0e10)});
+        } else if (sample.surfaceSolidusTemperatureKelvin > 0.0 &&
+                   sample.temperatureKelvin > sample.surfaceSolidusTemperatureKelvin &&
                    statistics.temperatureSpanKelvin > 5.0 &&
                    isLocalColumnExtremum(grid, samples, column, &ColumnSurfaceSample::temperatureKelvin, true)) {
-            thermalAnomalyCandidates.push_back({column, samples[column].temperatureKelvin});
+            thermalAnomalyCandidates.push_back({column, sample.temperatureKelvin});
         }
     }
     auto selectedVolcanoColumns = selectSeparatedColumns(std::move(eruptingCandidates), samples, 10U, separationCosine);
     for (const std::uint32_t column : selectedVolcanoColumns) {
         const auto& sample = samples[column];
-        const double ventTemperatureKelvin = std::max(sample.temperatureKelvin, sample.volcanicVentTemperatureKelvin);
-        addEntry(PointOfInterestCategory::Volcano, column,
-                 std::format("Active · {} K · {:.2e} m/s", formatGroupedInteger(ventTemperatureKelvin),
-                             sample.volcanicEruptionRateMetersPerSecond),
-                 sample.volcanicEruptionRateMetersPerSecond, 2.2, LandmarkNamingMetadata{.isActiveVolcanicVent = true});
+        const double ventTemperatureKelvin = authoritativeTemperatureKelvin(sample);
+        const std::string detail =
+            statistics.hasCrustalSurface
+                ? std::format("Active · {} K · {:.2f} W/m²", formatGroupedInteger(ventTemperatureKelvin),
+                              sample.crustalSurfaceFluidHeatFluxWattsPerSquareMeter)
+                : std::format("Active · {} K · {:.2e} m/s", formatGroupedInteger(ventTemperatureKelvin),
+                              sample.volcanicEruptionRateMetersPerSecond);
+        addEntry(PointOfInterestCategory::Volcano, column, detail,
+                 statistics.hasCrustalSurface ? sample.crustalSurfaceFluidHeatFluxWattsPerSquareMeter
+                                              : sample.volcanicEruptionRateMetersPerSecond,
+                 2.2, LandmarkNamingMetadata{.isActiveVolcanicVent = true});
     }
     for (const std::uint32_t column :
          selectSeparatedColumns(std::move(dormantVolcanoCandidates), samples,
                                 selectedVolcanoColumns.size() < 10U ? (10U - selectedVolcanoColumns.size()) : 0U,
                                 separationCosine, selectedVolcanoColumns)) {
         const auto& sample = samples[column];
-        const bool isCoolingDormant = sample.volcanicVentTemperatureKelvin > activeVentThermalThresholdKelvin;
-        const double displayTemperatureKelvin =
-            std::max(sample.temperatureKelvin, sample.volcanicVentTemperatureKelvin);
+        const double skinTemperatureKelvin =
+            statistics.hasCrustalSurface ? sample.crustalSurfaceSkinTemperatureKelvin : sample.temperatureKelvin;
+        const bool isCoolingDormant = skinTemperatureKelvin >= activeVentThermalThresholdKelvin;
+        const double edificeMetric = std::max(sample.crustalSurfaceEmplacedFluidThicknessMeters,
+                                              sample.cumulativeVolcanicVolumeCubicMeters * 1.0e-10);
         addEntry(PointOfInterestCategory::Volcano, column,
-                 std::format("{} · {} K · {:.0f} km³", isCoolingDormant ? "Dormant" : "Extinct",
-                             formatGroupedInteger(displayTemperatureKelvin),
-                             sample.cumulativeVolcanicVolumeCubicMeters * 1.0e-9),
-                 sample.cumulativeVolcanicVolumeCubicMeters, isCoolingDormant ? 1.75 : 1.45,
-                 LandmarkNamingMetadata{.isActiveVolcanicVent = false});
+                 std::format("{} · {} K · {:.0f} m", isCoolingDormant ? "Dormant" : "Extinct",
+                             formatGroupedInteger(skinTemperatureKelvin), edificeMetric),
+                 edificeMetric, isCoolingDormant ? 1.75 : 1.45, LandmarkNamingMetadata{.isActiveVolcanicVent = false});
         selectedVolcanoColumns.push_back(column);
     }
 

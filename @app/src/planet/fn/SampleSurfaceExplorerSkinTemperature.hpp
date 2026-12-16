@@ -19,8 +19,17 @@ inline void refreshSurfaceGroundReadings(PlanetSurfaceFrame& surface, double rad
         return;
     }
     std::uint32_t triangleHint = engine::surfaceExplorer::invalidDelaunayTriangleHint;
+    const bool highSpeedFlight =
+        surface.explorer.flying && std::hypot(surface.explorer.lastObservedFlightVelocityMetersPerSecond.x,
+                                              surface.explorer.lastObservedFlightVelocityMetersPerSecond.y) > 150.0;
+    const engine::regionalCrustCascade::RegionalCascadeSamplingOptions cascadeOptions{
+        .anchorDistanceMeters = 0.0,
+        .forceAuthoritativeStageB = !highSpeedFlight,
+        .allowNonBlockingVisualFallback = highSpeedFlight,
+    };
     const auto surfaceSample = engine::surfaceExplorer::sampleSurfaceReliefWithHint(
-        *surface.relief, engine::surfaceExplorer::surfaceGroundDirection(surface.explorer, radiusMeters), triangleHint);
+        *surface.relief, engine::surfaceExplorer::surfaceGroundDirection(surface.explorer, radiusMeters), triangleHint,
+        nullptr, &cascadeOptions);
     surface.surfaceSkinTemperatureKelvin =
         (std::isfinite(surfaceSample.surfaceTemperatureKelvin) && surfaceSample.surfaceTemperatureKelvin > 0.0f)
             ? static_cast<double>(surfaceSample.surfaceTemperatureKelvin)

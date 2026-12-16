@@ -1,0 +1,107 @@
+#pragma once
+
+#include "regional-crust-cascade/fn/EvaluateRegionalCrustCascade.hpp"
+#include "surface-chunk-cache/fn/PlanSurfaceChunkSampling.hpp"
+#include "surface-explorer/schema/SurfaceExplorer.hpp"
+#include "surface-relief/fn/EvaluatePlanetaryCascadePoint.hpp"
+#include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
+#include "surface-relief/schema/SurfaceRelief.hpp"
+#include "work-queue/service/WorkQueue.hpp"
+
+#include <array>
+#include <cmath>
+#include <glm/geometric.hpp>
+#include <glm/vec2.hpp>
+#include <glm/vec3.hpp>
+#include <span>
+#include <vector>
+
+namespace derivean::render::world {
+
+[[nodiscard]] inline bool isHighSpeedCascadeFlight(const engine::surfaceExplorer::SurfaceExplorer& explorer) noexcept {
+    return explorer.flying && glm::length(explorer.lastObservedFlightVelocityMetersPerSecond) > 150.0;
+}
+
+// Pre-warms the active Stage A (65.5 km) and Stage B (4.1 km) regional continuum cascade tiles in parallel on
+// workQueue before concurrent chunk-culling, clipmap, and chunk-baking batches start sampling.
+// During supersonic flight (>150 m/s), dispatches forward-trajectory and peripheral tiles asynchronously onto the
+// cache's background worker so frame times stay well below 15 ms with zero main-thread stalls.
+inline void warmRegionalCrustCascadeForExplorer(const engine::surfaceExplorer::SurfaceRelief* relief,
+                                                const engine::surfaceExplorer::SurfaceExplorer& explorer,
+                                                double radiusMeters, core::WorkQueue* workQueue) {
+    using namespace engine::surfaceExplorer;
+    using namespace engine::regionalCrustCascade;
+    if (relief == nullptr || !relief->planetaryCells || !hasValidPlanetarySurfaceRelief(*relief->planetaryCells)) {
+        return;
+    }
+    const auto& planetary = *relief->planetaryCells;
+    if (!planetary.usesCrustalSurfaceGrid || !planetary.interpolateDelaunay || planetary.isUniformElevation ||
+        planetary.regionalCascadeCache == nullptr) {
+        return;
+    }
+
+    const auto toUnitDirection = [&](glm::dvec2 chartMeters) noexcept -> core::Vector3Double {
+        const glm::dvec3 direction = computeSurfaceChartDirection(explorer, chartMeters, radiusMeters);
+        return {direction.x, direction.y, direction.z};
+    };
+
+    const glm::dvec2 center = explorer.chartMeters;
+    constexpr std::array<double, 3U> stageAOffsets{-58'000.0, 0.0, 58'000.0};
+    constexpr std::array<double, 3U> stageBOffsets{-4'500.0, 0.0, 4'500.0};
+    std::vector<core::Vector3Double> stageADirections;
+    std::vector<core::Vector3Double> stageBDirections;
+    stageADirections.reserve(16U);
+    stageBDirections.reserve(16U);
+
+    const bool warmStageA = explorer.altitudeMeters < 120'000.0;
+    const bool warmStageB = explorer.altitudeMeters < 18'000.0;
+    if (!warmStageA) {
+        return;
+    }
+
+    const auto sourceView = makeRegionalCrustSourceView(planetary);
+    if (isHighSpeedCascadeFlight(explorer)) {
+        const double speed = glm::length(explorer.lastObservedFlightVelocityMetersPerSecond);
+        const glm::dvec2 forwardUnit = explorer.lastObservedFlightVelocityMetersPerSecond / speed;
+        const glm::dvec2 rightUnit{-forwardUnit.y, forwardUnit.x};
+        // Prioritize forward trajectory tiles first so explorer grounding & foreground chunks always hit warm cache.
+        for (const double aheadMeters : {0.0, 40'000.0, 80'000.0}) {
+            stageADirections.push_back(toUnitDirection(center + forwardUnit * aheadMeters));
+        }
+        for (const double sideMeters : {-58'000.0, 58'000.0}) {
+            stageADirections.push_back(toUnitDirection(center + rightUnit * sideMeters));
+            stageADirections.push_back(toUnitDirection(center + forwardUnit * 45'000.0 + rightUnit * sideMeters));
+        }
+        if (warmStageB) {
+            for (const double aheadMeters : {0.0, 4'000.0, 8'000.0, 12'000.0, 16'000.0}) {
+                stageBDirections.push_back(toUnitDirection(center + forwardUnit * aheadMeters));
+            }
+            for (const double aheadMeters : {0.0, 4'000.0, 8'000.0}) {
+                for (const double sideMeters : {-4'200.0, 4'200.0}) {
+                    stageBDirections.push_back(
+                        toUnitDirection(center + forwardUnit * aheadMeters + rightUnit * sideMeters));
+                }
+            }
+        }
+        enqueueBackgroundRegionalCascadeDirections(*planetary.regionalCascadeCache, relief->planetaryCells, sourceView,
+                                                   stageADirections, stageBDirections);
+        return;
+    }
+
+    for (const double offsetY : stageAOffsets) {
+        for (const double offsetX : stageAOffsets) {
+            stageADirections.push_back(toUnitDirection(center + glm::dvec2{offsetX, offsetY}));
+        }
+    }
+    if (warmStageB) {
+        for (const double offsetY : stageBOffsets) {
+            for (const double offsetX : stageBOffsets) {
+                stageBDirections.push_back(toUnitDirection(center + glm::dvec2{offsetX, offsetY}));
+            }
+        }
+    }
+    warmRegionalCascadeDirections(*planetary.regionalCascadeCache, sourceView, stageADirections, stageBDirections,
+                                  workQueue);
+}
+
+} // namespace derivean::render::world

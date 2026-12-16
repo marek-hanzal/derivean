@@ -2,7 +2,7 @@
 
 #include "surface-relief/constant/SurfaceVoxelHeight.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
-#include "surface-relief/fn/EvaluateUnifiedCrustalPoint.hpp"
+#include "surface-relief/fn/EvaluatePlanetaryCascadePoint.hpp"
 #include "surface-relief/fn/SampleLocalSurfaceFlow.hpp"
 #include "surface-relief/schema/SurfaceMaterialSample.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
@@ -36,12 +36,12 @@ inline constexpr std::uint32_t invalidDelaunayTriangleHint = std::numeric_limits
                                                         : defaultMatteSurfaceAlbedoRgb;
 }
 
-// Samples unified authoritative Voronoi/Delaunay surface elevation, radiating skin temperature, physical impact
-// craters (40 m - 300 km), dry nonlinear hillslope relief, and 4-layer 6-rock optical matte diffuse stratigraphy.
-// Zero FaultRegime branching, zero procedural noise, zero cosmetic albedo ceiling.
+// Samples unified authoritative surface elevation, radiating skin temperature, two-stage regional continuum cascade
+// (65.5 km @ 256 m Stage A -> 4.1 km @ 16 m Stage B), physical impact craters, and 4-layer optical stratigraphy.
 [[nodiscard]] inline SurfaceMaterialSample samplePlanetarySurfaceWithHint(
     const PlanetarySurfaceRelief& relief, glm::dvec3 surfaceDirection, std::uint32_t& hintTriangleIndex,
-    double* continuousElevationOut = nullptr) noexcept {
+    double* continuousElevationOut = nullptr,
+    const regionalCrustCascade::RegionalCascadeSamplingOptions* cascadeOptions = nullptr) noexcept {
     SurfaceMaterialSample sample{};
     if (!hasValidPlanetarySurfaceRelief(relief)) {
         if (continuousElevationOut != nullptr) {
@@ -108,7 +108,6 @@ inline constexpr std::uint32_t invalidDelaunayTriangleHint = std::numeric_limits
             secondWeight * static_cast<double>(relief.cellSurfaceTemperaturesKelvin[secondVertexIndex]) +
             thirdWeight * static_cast<double>(relief.cellSurfaceTemperaturesKelvin[thirdVertexIndex]));
     }
-
     const glm::vec3 fallbackAlbedo =
         !relief.cellMatteAlbedoRgb.empty()
             ? (static_cast<float>(firstWeight) * relief.cellMatteAlbedoRgb[firstVertexIndex] +
@@ -116,17 +115,15 @@ inline constexpr std::uint32_t invalidDelaunayTriangleHint = std::numeric_limits
                static_cast<float>(thirdWeight) * relief.cellMatteAlbedoRgb[thirdVertexIndex])
             : defaultMatteSurfaceAlbedoRgb;
 
-    const auto evaluated = evaluateUnifiedCrustalSurfacePoint(
-        *relief.grid, direction, location.nearestCellIndex, vertexElevations, vertexDamages, vertexHorizons,
-        vertexSlopes, vertexStratigraphy, location.barycentricWeights, relief.characteristicCellSpacingMeters,
-        relief.hasPlasticDamage, relief.hasStratigraphy, surfaceTemperatureKelvin, fallbackAlbedo,
-        relief.impactCatalog.get(), relief.impactSpatialIndex.get());
+    const auto evaluated = evaluatePlanetarySurfacePointWithCascade(
+        relief, direction, location.nearestCellIndex, vertexElevations, vertexDamages, vertexHorizons, vertexSlopes,
+        vertexStratigraphy, location.barycentricWeights, surfaceTemperatureKelvin, fallbackAlbedo, cascadeOptions);
 
     if (continuousElevationOut != nullptr) {
         *continuousElevationOut = evaluated.elevationMeters;
     }
     sample.column = makeSurfaceVoxelColumn(evaluated.elevationMeters);
-    sample.surfaceTemperatureKelvin = surfaceTemperatureKelvin;
+    sample.surfaceTemperatureKelvin = evaluated.effectiveTemperatureKelvin;
     sample.matteAlbedoRgb = evaluated.matteAlbedoRgb;
     sample.stratigraphy = evaluated.stratigraphy;
 
@@ -159,7 +156,8 @@ inline constexpr std::uint32_t invalidDelaunayTriangleHint = std::numeric_limits
 
 [[nodiscard]] inline SurfaceMaterialSample sampleSurfaceReliefWithHint(
     const SurfaceRelief& relief, glm::dvec3 surfaceDirection, std::uint32_t& hintTriangleIndex,
-    double* continuousElevationOut = nullptr) noexcept {
+    double* continuousElevationOut = nullptr,
+    const regionalCrustCascade::RegionalCascadeSamplingOptions* cascadeOptions = nullptr) noexcept {
     double elevationMeters = surfaceVoxelColumnElevationMeters(relief.reference);
     SurfaceMaterialSample sample{
         .column = relief.reference,
@@ -168,7 +166,7 @@ inline constexpr std::uint32_t invalidDelaunayTriangleHint = std::numeric_limits
     };
     if (relief.planetaryCells && hasValidPlanetarySurfaceRelief(*relief.planetaryCells)) {
         sample = samplePlanetarySurfaceWithHint(*relief.planetaryCells, surfaceDirection, hintTriangleIndex,
-                                                &elevationMeters);
+                                                &elevationMeters, cascadeOptions);
     }
     if (relief.localFlow && hasValidLocalSurfaceFlowSnapshot(*relief.localFlow)) {
         sample.surfaceTemperatureKelvin =

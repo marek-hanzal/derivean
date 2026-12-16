@@ -136,8 +136,13 @@ double readSurfaceExplorerGroundElevationMeters(const SurfaceExplorer& explorer,
     if (!relief) {
         return 0.0;
     }
-    const auto column = sampleSurfaceVoxelColumn(*relief, surfaceGroundDirection(explorer, radiusMeters));
-    return supportMeters(column, explorer.insideSurfaceGap);
+    const glm::dvec3 direction = surfaceGroundDirection(explorer, radiusMeters);
+    const bool highSpeedFlight =
+        explorer.flying && glm::length(explorer.lastObservedFlightVelocityMetersPerSecond) > 150.0;
+    std::uint32_t triangleHint = invalidDelaunayTriangleHint;
+    const regionalCrustCascade::RegionalCascadeSamplingOptions options{0.0, !highSpeedFlight, highSpeedFlight};
+    return supportMeters(sampleSurfaceReliefWithHint(*relief, direction, triangleHint, nullptr, &options).column,
+                         explorer.insideSurfaceGap);
 }
 
 void settleSurfaceLanding(SurfaceExplorer& explorer, double radiusMeters, const SurfaceRelief& relief) noexcept {

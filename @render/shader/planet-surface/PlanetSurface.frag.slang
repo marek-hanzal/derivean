@@ -107,8 +107,13 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
         unifiedBounceIrradiance
     );
 
+    const float eyeDistanceMeters = length(input.surfaceOffsetFromEyeMeters);
+    // Smoothly fade voxel-riser contrast and voxel grid overlay before the 128 m <-> 256 m heightfield transition
+    // (preserving full close-range 0.125 m riser legibility with zero L-shaped LOD ring seam).
+    const float closeRiserDetailWeight = 1.0 - smoothstep(140.0, 380.0, eyeDistanceMeters);
     const float upwardFacing = 0.5 + 0.5 * dot(surfaceNormal, radialUp);
-    const float verticalFaceContrast = lerp(0.70, 1.0, smoothstep(0.45, 0.95, upwardFacing));
+    const float verticalFaceContrast =
+        lerp(1.0, lerp(0.70, 1.0, smoothstep(0.45, 0.95, upwardFacing)), closeRiserDetailWeight);
     const float effectiveAmbientOcclusion = lerp(0.18, 1.0, terrainSkyVisibility);
     const float baseAmbientIrradiance =
         (0.020 + 0.016 * upwardFacing) * verticalFaceContrast * effectiveAmbientOcclusion * (1.0 - 0.35 * roofOcclusion);
@@ -134,7 +139,8 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
         matteAlbedo * (directAndSkyIrradiance + unifiedBounceIrradiance + flashlightIrradiance);
     // Authoritative Planck blackbody emission directly from committed physical temperature (zero fabricated jitter);
     // grazing vertical riser contrast reflects silicate dielectric directional Fresnel emissivity drop.
-    const float thermalStepRelief = lerp(0.68, 1.0, smoothstep(0.45, 0.95, upwardFacing));
+    const float thermalStepRelief =
+        lerp(1.0, lerp(0.68, 1.0, smoothstep(0.45, 0.95, upwardFacing)), closeRiserDetailWeight);
     const float3 emissionRadiance = input.emissionRadianceAndTemperature.xyz * thermalStepRelief;
     float3 surfaceRadiance = reflectedRadiance + emissionRadiance;
 
@@ -164,8 +170,8 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
     const float cameraExposure = uniforms.cameraExposureScale > 0.0 ? uniforms.cameraExposureScale : 0.94;
     const float3 displayLinear = applyAgxToneMapping(surfaceRadiance, cameraExposure);
     float3 color = encodeLinearToSrgb(displayLinear);
-    if (uniforms.voxelGridVisible != 0u) {
-        color *= 1.0 - 0.22 * evaluateSurfaceVoxelGrid(faceCoordinates);
+    if (uniforms.voxelGridVisible != 0u && closeRiserDetailWeight > 0.001) {
+        color *= 1.0 - 0.22 * closeRiserDetailWeight * evaluateSurfaceVoxelGrid(faceCoordinates);
     }
     return float4(color, 1.0);
 }

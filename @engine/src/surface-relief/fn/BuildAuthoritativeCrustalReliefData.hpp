@@ -2,6 +2,7 @@
 
 #include "crustal-impacts/schema/ImpactCraterCatalog.hpp"
 #include "crustal-impacts/schema/ImpactCraterSpatialIndex.hpp"
+#include "crustal-surface/schema/CrustalSurfaceState.hpp"
 #include "planet-run/schema/Snapshot.hpp"
 #include "spherical-multigrid/schema/SphericalGridHierarchy.hpp"
 #include "surface-relief/schema/SurfaceStratigraphyColumn.hpp"
@@ -33,6 +34,7 @@ struct AuthoritativeCrustalReliefData {
     std::vector<float> cellSlopeMagnitudes;
     std::vector<glm::vec3> cellTopMatteAlbedosRgb;
     std::vector<CellStratigraphySummary> cellStratigraphy;
+    std::shared_ptr<const simulation::crustalSurface::CrustalSurfaceState> crustalSurface;
     std::shared_ptr<const simulation::crustalImpacts::ImpactCraterCatalog> impactCatalog;
     std::shared_ptr<const simulation::crustalImpacts::ImpactCraterSpatialIndex> impactSpatialIndex;
 };

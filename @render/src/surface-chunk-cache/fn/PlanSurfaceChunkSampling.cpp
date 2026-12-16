@@ -36,20 +36,34 @@ SurfaceChunkSampling planSurfaceChunkSampling(glm::vec4 chunk, const SurfaceReli
     const glm::dvec2 origin(chunk.x, chunk.y);
     const double borderPaddingMeters = 2.0 * spacingMeters;
     const double farEdgeMeters = static_cast<double>(chunk.z) + borderPaddingMeters;
+    const std::array<glm::dvec2, 4U> cornerCharts{
+        origin + glm::dvec2{-borderPaddingMeters, -borderPaddingMeters},
+        origin + glm::dvec2{farEdgeMeters, -borderPaddingMeters},
+        origin + glm::dvec2{-borderPaddingMeters, farEdgeMeters},
+        origin + glm::dvec2{farEdgeMeters, farEdgeMeters},
+    };
     const std::array corners{
-        computeSurfaceChartDirection(explorer, origin + glm::dvec2{-borderPaddingMeters, -borderPaddingMeters},
-                                     radiusMeters),
-        computeSurfaceChartDirection(explorer, origin + glm::dvec2{farEdgeMeters, -borderPaddingMeters}, radiusMeters),
-        computeSurfaceChartDirection(explorer, origin + glm::dvec2{-borderPaddingMeters, farEdgeMeters}, radiusMeters),
-        computeSurfaceChartDirection(explorer, origin + glm::dvec2{farEdgeMeters, farEdgeMeters}, radiusMeters),
+        computeSurfaceChartDirection(explorer, cornerCharts[0U], radiusMeters),
+        computeSurfaceChartDirection(explorer, cornerCharts[1U], radiusMeters),
+        computeSurfaceChartDirection(explorer, cornerCharts[2U], radiusMeters),
+        computeSurfaceChartDirection(explorer, cornerCharts[3U], radiusMeters),
     };
 
+    const bool highSpeedFlight =
+        explorer.flying && std::hypot(explorer.lastObservedFlightVelocityMetersPerSecond.x,
+                                      explorer.lastObservedFlightVelocityMetersPerSecond.y) > 150.0;
     std::uint32_t hintTriangleIndex = invalidDelaunayTriangleHint;
     double firstElevationMeters = 0.0;
-    const auto firstSample =
-        samplePlanetarySurfaceWithHint(planetary, corners.front(), hintTriangleIndex, &firstElevationMeters);
+    const engine::regionalCrustCascade::RegionalCascadeSamplingOptions firstCascadeOptions{
+        .anchorDistanceMeters = std::hypot(cornerCharts[0U].x, cornerCharts[0U].y),
+        .forceAuthoritativeStageB = false,
+        .allowNonBlockingVisualFallback = highSpeedFlight,
+    };
+    const auto firstSample = samplePlanetarySurfaceWithHint(planetary, corners.front(), hintTriangleIndex,
+                                                            &firstElevationMeters, &firstCascadeOptions);
     if (planetary.hasSurfaceGaps || chunk.z >= continuousHeightfieldMinimumChunkMeters ||
-        (planetary.hasImpactCraters && chunk.z >= 4.0f)) {
+        ((planetary.hasImpactCraters || (planetary.usesCrustalSurfaceGrid && !planetary.isUniformElevation)) &&
+         chunk.z >= 4.0f)) {
         return {chunk, firstSample.triangleIndex, std::nullopt};
     }
     if (!ignoreLocalFlow && relief.localFlow && hasValidLocalSurfaceFlowSnapshot(*relief.localFlow) &&
@@ -72,8 +86,13 @@ SurfaceChunkSampling planSurfaceChunkSampling(glm::vec4 chunk, const SurfaceReli
 
     for (std::size_t cornerIndex = 1U; cornerIndex < corners.size(); ++cornerIndex) {
         double cornerElevationMeters = 0.0;
-        const auto sample =
-            samplePlanetarySurfaceWithHint(planetary, corners[cornerIndex], hintTriangleIndex, &cornerElevationMeters);
+        const engine::regionalCrustCascade::RegionalCascadeSamplingOptions cornerCascadeOptions{
+            .anchorDistanceMeters = std::hypot(cornerCharts[cornerIndex].x, cornerCharts[cornerIndex].y),
+            .forceAuthoritativeStageB = false,
+            .allowNonBlockingVisualFallback = highSpeedFlight,
+        };
+        const auto sample = samplePlanetarySurfaceWithHint(planetary, corners[cornerIndex], hintTriangleIndex,
+                                                           &cornerElevationMeters, &cornerCascadeOptions);
         if (sample.triangleIndex != firstSample.triangleIndex || sample.column != firstSample.column) {
             sameTriangleAndColumn = false;
             break;

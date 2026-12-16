@@ -73,17 +73,43 @@ SurfaceChunkCullingBounds computeChunkStaticCullingBounds(
     if (explorer != nullptr && planetary != nullptr && chunk.edgeMeters < 65536) {
         double localMinimum = std::numeric_limits<double>::max();
         double localMaximum = std::numeric_limits<double>::lowest();
-        for (const auto& direction : sampleDirections) {
+        const bool highSpeedFlight =
+            explorer->flying && std::hypot(explorer->lastObservedFlightVelocityMetersPerSecond.x,
+                                           explorer->lastObservedFlightVelocityMetersPerSecond.y) > 150.0;
+        const auto sampleElevationAtChart = [&](glm::dvec2 chartPoint, const glm::dvec3& localDirection) noexcept {
             const glm::dvec3 worldDirection =
-                glm::normalize(engine::surfaceExplorer::surfaceDirectionToWorld(*explorer, direction));
+                glm::normalize(engine::surfaceExplorer::surfaceDirectionToWorld(*explorer, localDirection));
+            const engine::regionalCrustCascade::RegionalCascadeSamplingOptions cascadeOptions{
+                .anchorDistanceMeters = std::hypot(chartPoint.x, chartPoint.y),
+                .forceAuthoritativeStageB = false,
+                .allowNonBlockingVisualFallback = highSpeedFlight,
+            };
             double sampledElevation = 0.0;
-            static_cast<void>(engine::surfaceExplorer::samplePlanetarySurfaceWithHint(*planetary, worldDirection,
-                                                                                      triangleHint, &sampledElevation));
+            static_cast<void>(engine::surfaceExplorer::samplePlanetarySurfaceWithHint(
+                *planetary, worldDirection, triangleHint, &sampledElevation, &cascadeOptions));
             localMinimum = std::min(localMinimum, sampledElevation);
             localMaximum = std::max(localMaximum, sampledElevation);
+        };
+        for (std::size_t sampleIndex = 0U; sampleIndex < sampleDirections.size(); ++sampleIndex) {
+            sampleElevationAtChart(chartPoints[sampleIndex], sampleDirections[sampleIndex]);
+        }
+        const bool hasRegionalRelief =
+            planetary->hasImpactCraters || (planetary->usesCrustalSurfaceGrid && !planetary->isUniformElevation);
+        if (hasRegionalRelief && chunk.edgeMeters >= 16) {
+            const std::array<glm::dvec2, 4U> edgeMidpoints{{
+                {west + halfEdge, north},
+                {west + halfEdge, north + edge},
+                {west, north + halfEdge},
+                {west + edge, north + halfEdge},
+            }};
+            for (const glm::dvec2 midpoint : edgeMidpoints) {
+                sampleElevationAtChart(midpoint, chartRadialDirection(midpoint, planetRadiusMeters));
+            }
         }
         const double gapPadding = planetary->hasSurfaceGaps ? overhangGapVerticalPaddingMeters : 0.0;
-        const double verticalMargin = std::max(4.0, 0.15 * (localMaximum - localMinimum)) + gapPadding;
+        const double interiorReliefPadding = hasRegionalRelief ? std::clamp(0.22 * edge, 14.0, 720.0) : 4.0;
+        const double verticalMargin =
+            std::max(interiorReliefPadding, 0.25 * (localMaximum - localMinimum)) + gapPadding;
         chunkMinimumElevation = std::max(globalMinimumElevation, localMinimum - verticalMargin);
         chunkMaximumElevation = std::min(globalMaximumElevation, localMaximum + verticalMargin);
     }

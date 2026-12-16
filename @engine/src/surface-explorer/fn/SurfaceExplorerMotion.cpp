@@ -148,6 +148,7 @@ void advanceSurfaceExplorer(SurfacePlayerCollision& collision, SurfaceExplorer& 
             explorer.altitudeMeters = std::min(explorer.altitudeMeters, maximumAltitudeMeters);
             explorer.grounded = false;
             resetSurfaceExplorerMotionState(explorer);
+            explorer.lastObservedFlightVelocityMetersPerSecond = projectedVelocity;
             motion.jump = false;
             continue;
         }
@@ -211,7 +212,9 @@ void advanceSurfaceExplorer(SurfacePlayerCollision& collision, SurfaceExplorer& 
         explorer.grounded = !explorer.flying && resolved.onGround;
         if (explorer.flying) {
             resetSurfaceExplorerMotionState(explorer);
+            explorer.lastObservedFlightVelocityMetersPerSecond = projectedVelocity;
         } else {
+            explorer.lastObservedFlightVelocityMetersPerSecond = {0.0, 0.0};
             const double newFeetElevationMeters =
                 readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, relief) + explorer.altitudeMeters;
             const double stepDeltaMeters = newFeetElevationMeters - feet.y;

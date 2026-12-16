@@ -49,8 +49,16 @@ inline void sampleSurfaceClipmapTexel(const engine::surfaceExplorer::SurfaceReli
             skinTemperatureKelvin = readPlanetaryCellTemperatureKelvin(*planetary, 0U);
         } else {
             const glm::dvec3 direction = computeSurfaceChartDirection(explorer, chartMeters, radiusMeters);
-            const auto sample =
-                samplePlanetarySurfaceWithHint(*planetary, direction, hintTriangleIndex, &elevationMeters);
+            const bool highSpeedFlight =
+                explorer.flying && std::hypot(explorer.lastObservedFlightVelocityMetersPerSecond.x,
+                                              explorer.lastObservedFlightVelocityMetersPerSecond.y) > 150.0;
+            const engine::regionalCrustCascade::RegionalCascadeSamplingOptions cascadeOptions{
+                .anchorDistanceMeters = std::hypot(chartMeters.x, chartMeters.y),
+                .forceAuthoritativeStageB = false,
+                .allowNonBlockingVisualFallback = highSpeedFlight,
+            };
+            const auto sample = samplePlanetarySurfaceWithHint(*planetary, direction, hintTriangleIndex,
+                                                               &elevationMeters, &cascadeOptions);
             skinTemperatureKelvin = sample.surfaceTemperatureKelvin;
             matteAlbedo = sample.matteAlbedoRgb;
         }

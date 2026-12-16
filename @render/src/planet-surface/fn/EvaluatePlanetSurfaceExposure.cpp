@@ -53,9 +53,14 @@ float evaluatePlanetSurfaceCameraExposure(const engine::surfaceExplorer::Surface
 
     std::uint32_t triangleHint = engine::surfaceExplorer::invalidDelaunayTriangleHint;
     const glm::dvec3 nadirWorldDirection = engine::surfaceExplorer::surfaceDirectionToWorld(explorer, radialUpUnit);
+    const engine::regionalCrustCascade::RegionalCascadeSamplingOptions nadirCascadeOptions{
+        .anchorDistanceMeters = std::hypot(explorer.chartMeters.x, explorer.chartMeters.y),
+        .forceAuthoritativeStageB = false,
+        .allowNonBlockingVisualFallback = true,
+    };
     double referenceGroundElevationMeters = 0.0;
-    static_cast<void>(engine::surfaceExplorer::sampleSurfaceReliefWithHint(*relief, nadirWorldDirection, triangleHint,
-                                                                           &referenceGroundElevationMeters));
+    static_cast<void>(engine::surfaceExplorer::sampleSurfaceReliefWithHint(
+        *relief, nadirWorldDirection, triangleHint, &referenceGroundElevationMeters, &nadirCascadeOptions));
     const double referenceSphereRadiusMeters =
         std::min(planetRadiusMeters + referenceGroundElevationMeters, observerRadiusMeters - 0.05);
     const double radiusRatio = std::clamp(referenceSphereRadiusMeters / observerRadiusMeters, 0.0, 1.0);
@@ -80,16 +85,22 @@ float evaluatePlanetSurfaceCameraExposure(const engine::surfaceExplorer::Surface
         glm::dvec3 hitWorldDirection = engine::surfaceExplorer::surfaceDirectionToWorld(
             explorer, glm::normalize(observerFromCenter + localRay * hitDistanceMeters));
         double sampledElevationMeters = referenceGroundElevationMeters;
+        engine::regionalCrustCascade::RegionalCascadeSamplingOptions rayCascadeOptions{
+            .anchorDistanceMeters = std::max(0.0, hitDistanceMeters),
+            .forceAuthoritativeStageB = false,
+            .allowNonBlockingVisualFallback = true,
+        };
         auto sample = engine::surfaceExplorer::sampleSurfaceReliefWithHint(*relief, hitWorldDirection, triangleHint,
-                                                                           &sampledElevationMeters);
+                                                                           &sampledElevationMeters, &rayCascadeOptions);
         const double refinedRadiusMeters =
             std::min(planetRadiusMeters + sampledElevationMeters, observerRadiusMeters - 0.05);
         if (std::abs(refinedRadiusMeters - referenceSphereRadiusMeters) > 2.0 &&
             intersectOriginCenteredSphere(observerFromCenter, localRay, refinedRadiusMeters, hitDistanceMeters)) {
             hitWorldDirection = engine::surfaceExplorer::surfaceDirectionToWorld(
                 explorer, glm::normalize(observerFromCenter + localRay * hitDistanceMeters));
+            rayCascadeOptions.anchorDistanceMeters = std::max(0.0, hitDistanceMeters);
             sample = engine::surfaceExplorer::sampleSurfaceReliefWithHint(*relief, hitWorldDirection, triangleHint,
-                                                                          &sampledElevationMeters);
+                                                                          &sampledElevationMeters, &rayCascadeOptions);
         }
 
         const double renderedTemperatureKelvin = static_cast<double>(sample.surfaceTemperatureKelvin);

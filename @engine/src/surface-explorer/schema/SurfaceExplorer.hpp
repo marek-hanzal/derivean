@@ -17,6 +17,8 @@ struct SurfaceExplorer {
     double altitudeMeters = 0.0;
     double radialVelocityMetersPerSecond = 0.0;
     glm::dvec2 horizontalVelocityMetersPerSecond{0.0, 0.0};
+    // Streaming hint carrying the active chart flight velocity while flying (never alters physics or walking inertia).
+    glm::dvec2 lastObservedFlightVelocityMetersPerSecond{0.0, 0.0};
     // Visual-only vertical eye offsets along local radial up; never alter physical feet or collision.
     double stepSmoothingOffsetMeters = 0.0;
     double landingDipOffsetMeters = 0.0;
