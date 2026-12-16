@@ -47,10 +47,12 @@ struct FieldFluidQuadratureResult {
     double planetRadiusMeters, double cellSpacingMeters, double blendRadiusMeters, double inverseBlendRadiusSquared,
     double minimumDotProduct, double conduitFeatureWidthMeters, double baselineFloor, double focusExponent,
     std::vector<VoronoiBrittleFieldSample>& localSamplesScratch) {
-    constexpr int quadratureGridResolution = 36;
+    constexpr int quadratureGridResolution = 16;
     const double quadratureStepMeters = (2.0 * blendRadiusMeters) / static_cast<double>(quadratureGridResolution);
     const double quadratureCellArea = quadratureStepMeters * quadratureStepMeters;
-    const double neighborFilterChordSquared = (2.05 * blendRadiusMeters) * (2.05 * blendRadiusMeters);
+    const double neighborFilterRadiusMeters = 2.05 * blendRadiusMeters;
+    const double neighborFilterRatio = std::min(neighborFilterRadiusMeters / planetRadiusMeters, 2.0);
+    const double minimumNeighborDotProduct = 1.0 - 0.5 * neighborFilterRatio * neighborFilterRatio;
 
     core::Vector3Double eastUnit{};
     core::Vector3Double northUnit{};
@@ -58,11 +60,12 @@ struct FieldFluidQuadratureResult {
 
     localSamplesScratch.clear();
     for (const auto& sample : allSamples) {
-        const core::Vector3Double chord =
-            core::scaleVector(core::subtractVectors(sample.unitDirection, cellDirection), planetRadiusMeters);
-        if (core::computeDotProduct(chord, chord) <= neighborFilterChordSquared) {
+        if (core::computeDotProduct(sample.unitDirection, cellDirection) >= minimumNeighborDotProduct) {
             localSamplesScratch.push_back(sample);
         }
+    }
+    if (localSamplesScratch.empty()) {
+        return {};
     }
 
     double partitionIntegral = 0.0;

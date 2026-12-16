@@ -1703,6 +1703,256 @@ void printSeed42PlateAndSteepReliefDiagnostics(const planetRun::Snapshot& evolve
            kareliaExtrema <= 2U && ownerExpiredWithoutCrash;
 }
 
+[[nodiscard]] bool checkSeed42Step2HotMagmaOceanTimingAndCorrectness() {
+    planetRun::PlanetRun run{};
+    planetRun::Configuration configuration{};
+    configuration.seed = 42U;
+    configuration.surfaceRefinements = 4U;
+    configuration.stepCount = 4568U;
+    configuration.targetStep = 2U;
+    configuration.mixingAmplitude = 0.05;
+    if (!run.start(configuration)) {
+        return false;
+    }
+    std::shared_ptr<const planetRun::Snapshot> step2Snapshot;
+    for (int iteration = 0; iteration < 18'000; ++iteration) {
+        const auto status = run.read();
+        if (status.phase == planetRun::Phase::paused && status.snapshot && status.snapshot->sample) {
+            step2Snapshot = status.snapshot;
+            break;
+        }
+        if (status.phase == planetRun::Phase::failed) {
+            std::fprintf(stderr, "[regional-cascade] Failed building Seed 42 Step 2 snapshot: %s\n",
+                         status.error.c_str());
+            return false;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    if (!step2Snapshot) {
+        return false;
+    }
+
+    const auto relief = prepareSurfaceRelief(*step2Snapshot);
+    if (!relief || !relief->planetaryCells || !relief->planetaryCells->grid) {
+        return false;
+    }
+    const auto& planetary = *relief->planetaryCells;
+    const auto& grid = *planetary.grid;
+    const auto sourceView = makeRegionalCrustSourceView(planetary);
+    const std::uint32_t stageAResolution = computeStageAGridResolution(planetary.referenceRadiusMeters);
+    const std::uint32_t stageBResolution = computeStageBGridResolution(planetary.referenceRadiusMeters);
+
+    std::size_t hotCellCount = 0U;
+    std::uint32_t hottestCellIndex = 0U;
+    double highestHotScore = -1.0;
+    float probedHeatFlux = 0.0f;
+    float probedSkinKelvin = 0.0f;
+    float probedFluidMeters = 0.0f;
+    if (step2Snapshot->crustalSurface) {
+        const auto& crustal = *step2Snapshot->crustalSurface;
+        for (std::uint32_t cellIndex = 0U; cellIndex < crustal.cellCount; ++cellIndex) {
+            const float heatFlux = crustal.surfaceFluidHeatFluxWattsPerSquareMeter[cellIndex];
+            const float fluidMeters = crustal.emplacedSurfaceFluidThicknessMeters[cellIndex];
+            const float skinKelvin = crustal.surfaceSkinTemperatureKelvin[cellIndex];
+            if (std::isfinite(heatFlux) && heatFlux > 0.0f) {
+                ++hotCellCount;
+            }
+            const double score = (std::isfinite(heatFlux) ? static_cast<double>(heatFlux) : 0.0) +
+                                 0.01 * (std::isfinite(fluidMeters) ? static_cast<double>(fluidMeters) : 0.0);
+            if (score > highestHotScore) {
+                highestHotScore = score;
+                hottestCellIndex = cellIndex;
+                probedHeatFlux = heatFlux;
+                probedSkinKelvin = skinKelvin;
+                probedFluidMeters = fluidMeters;
+            }
+        }
+    }
+
+    const core::Vector3Double probeDirection = grid.cellDirections[hottestCellIndex];
+    const auto faceTileA =
+        simulation::crustalImpacts::projectUnitDirectionToCubeSphereTile(probeDirection, stageAResolution);
+    const std::uint32_t tileAX = std::clamp(faceTileA.tileX, 1U, stageAResolution - 2U);
+    const std::uint32_t tileAY = std::clamp(faceTileA.tileY, 1U, stageAResolution - 2U);
+    const std::uint32_t tileBX = tileAX * stageBSubdivisionsPerStageA + 8U;
+    const std::uint32_t tileBY = tileAY * stageBSubdivisionsPerStageA + 8U;
+
+    const RegionalCrustTileKey keyA{
+        .sourceRunIdentity = sourceView.sourceRunIdentity,
+        .sourceMatterRevision = sourceView.sourceMatterRevision,
+        .sourceCrustalSurfaceRevision = sourceView.sourceCrustalSurfaceRevision,
+        .faceIndex = faceTileA.faceIndex,
+        .stage = RegionalCrustTileStage::StageAMacro,
+        .tileX = tileAX,
+        .tileY = tileAY,
+    };
+    const RegionalCrustTileKey keyB{
+        .sourceRunIdentity = sourceView.sourceRunIdentity,
+        .sourceMatterRevision = sourceView.sourceMatterRevision,
+        .sourceCrustalSurfaceRevision = sourceView.sourceCrustalSurfaceRevision,
+        .faceIndex = faceTileA.faceIndex,
+        .stage = RegionalCrustTileStage::StageBMicro,
+        .tileX = tileBX,
+        .tileY = tileBY,
+    };
+
+    core::WorkQueue workerQueue(4U);
+    const auto startA = std::chrono::steady_clock::now();
+    const auto tileA4T = solveStageAMacroTile(sourceView, keyA, stageAResolution, &workerQueue);
+    const double coldStageAMilliseconds =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - startA).count();
+
+    const auto startB = std::chrono::steady_clock::now();
+    const auto tileB4T = solveStageBMicroTile(sourceView, tileA4T, keyB, stageBResolution, &workerQueue);
+    const double coldStageBMilliseconds =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - startB).count();
+
+    const auto tileA1T = solveStageAMacroTile(sourceView, keyA, stageAResolution, nullptr);
+    const auto tileB1T = solveStageBMicroTile(sourceView, tileA1T, keyB, stageBResolution, nullptr);
+
+    bool allFiniteAndDeterministic = tileA4T.elevationMeters.size() == regionalTileTotalCellCount &&
+                                     tileB4T.elevationMeters.size() == regionalTileTotalCellCount &&
+                                     tileA1T.elevationMeters.size() == regionalTileTotalCellCount &&
+                                     tileB1T.elevationMeters.size() == regionalTileTotalCellCount;
+    if (allFiniteAndDeterministic) {
+        for (std::size_t cellIndex = 0U; cellIndex < regionalTileTotalCellCount; ++cellIndex) {
+            if (!std::isfinite(tileA4T.elevationMeters[cellIndex]) ||
+                !std::isfinite(tileB4T.elevationMeters[cellIndex]) ||
+                std::bit_cast<std::uint32_t>(tileA1T.elevationMeters[cellIndex]) !=
+                    std::bit_cast<std::uint32_t>(tileA4T.elevationMeters[cellIndex]) ||
+                std::bit_cast<std::uint32_t>(tileB1T.elevationMeters[cellIndex]) !=
+                    std::bit_cast<std::uint32_t>(tileB4T.elevationMeters[cellIndex])) {
+                allFiniteAndDeterministic = false;
+                break;
+            }
+        }
+    }
+
+    std::printf("  [regional-cascade] seed42-step2-magma-ocean hotCells=%zu probe(flux=%.1f W/m^2 skin=%.1f K "
+                "fluid=%.1f m) coldStageA=%.2f ms coldStageB=%.2f ms finite1T==4T=%d\n",
+                hotCellCount, probedHeatFlux, probedSkinKelvin, probedFluidMeters, coldStageAMilliseconds,
+                coldStageBMilliseconds, allFiniteAndDeterministic ? 1 : 0);
+
+    // Dense L=7-equivalent (~55.8 km Voronoi spacing) 100%-hot magma ocean stress check covering BOTH global molten
+    // bypass (idealAreaFraction >= 0.85) and wide cooling-ocean conduits (idealAreaFraction ~ 0.35) + excess fluid.
+    constexpr double l7EquivalentRadiusMeters = 796'375.0;
+    const auto denseGrid = world::voronoiSphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(4U, 1.0);
+    if (!denseGrid || denseGrid->totalCellCount == 0U) {
+        return false;
+    }
+    const std::uint32_t denseCellCount = denseGrid->totalCellCount;
+    const std::uint8_t basaltKey = static_cast<std::uint8_t>(simulation::thermodynamics::basaltComponent);
+    const auto measureDenseMagmaOceanCase = [&](float heatFluxWattsPerSquareMeter, double& stageAMillisecondsOut,
+                                                double& stageBMillisecondsOut, bool& deterministicOut) {
+        simulation::crustalSurface::CrustalSurfaceState state{};
+        state.subdivisionLevel = 4U;
+        state.mantleSubdivisionLevel = 2U;
+        state.cellCount = denseCellCount;
+        state.revision = 61U;
+        state.planetRadiusMeters = l7EquivalentRadiusMeters;
+        state.surfaceElevationMeters.resize(denseCellCount);
+        state.plateVelocityEastMetersPerSecond.assign(denseCellCount, 0.0f);
+        state.plateVelocityNorthMetersPerSecond.assign(denseCellCount, 0.0f);
+        state.plasticDamage.resize(denseCellCount);
+        state.strainRateInvariantPerSecond.assign(denseCellCount, 1.0e-15f);
+        state.surfaceSkinTemperatureKelvin.assign(denseCellCount, 1'420.0f);
+        state.emplacedSurfaceFluidThicknessMeters.resize(denseCellCount);
+        state.surfaceFluidHeatFluxWattsPerSquareMeter.assign(denseCellCount, heatFluxWattsPerSquareMeter);
+        for (std::uint32_t layer = 0U; layer < simulation::crustalSurface::crustalStratigraphyLayerCount; ++layer) {
+            state.layerThicknessMeters[layer].assign(denseCellCount, 4'500.0f);
+            state.layerPrimarySpeciesKeys[layer].assign(denseCellCount, basaltKey);
+            state.layerSecondarySpeciesKeys[layer].assign(denseCellCount, 0U);
+            state.layerSecondaryFractionBytes[layer].assign(denseCellCount, 0U);
+        }
+        for (std::uint32_t index = 0U; index < denseCellCount; ++index) {
+            const auto& direction = denseGrid->cellDirections[index];
+            const double latitude = std::asin(std::clamp(direction.coordinateY, -1.0, 1.0));
+            state.surfaceElevationMeters[index] = static_cast<float>(220.0 * std::sin(3.0 * latitude));
+            state.plasticDamage[index] = static_cast<float>(0.35 + 0.35 * std::cos(2.0 * latitude));
+            state.emplacedSurfaceFluidThicknessMeters[index] =
+                static_cast<float>(120.0 + 180.0 * static_cast<double>((index * 17U) % 7U) / 6.0);
+        }
+        const std::vector<double> elevations(state.surfaceElevationMeters.begin(), state.surfaceElevationMeters.end());
+        const std::vector<double> temperatures(state.surfaceSkinTemperatureKelvin.begin(),
+                                               state.surfaceSkinTemperatureKelvin.end());
+        const std::vector<glm::vec3> albedos(denseCellCount, {0.10f, 0.10f, 0.10f});
+        const std::vector<CellStratigraphySummary> stratigraphy(denseCellCount);
+        auto densePlanetary =
+            buildPlanetarySurfaceRelief(denseGrid, l7EquivalentRadiusMeters, elevations, temperatures, albedos, true,
+                                        elevations, state.plasticDamage, stratigraphy, true, 61U);
+        densePlanetary.crustalSurface = std::make_shared<const simulation::crustalSurface::CrustalSurfaceState>(state);
+        const auto denseSourceView = makeRegionalCrustSourceView(densePlanetary);
+        const std::uint32_t denseStageAResolution = computeStageAGridResolution(l7EquivalentRadiusMeters);
+        const std::uint32_t denseStageBResolution = computeStageBGridResolution(l7EquivalentRadiusMeters);
+        const auto denseFaceA = simulation::crustalImpacts::projectUnitDirectionToCubeSphereTile(
+            core::Vector3Double{1.0, 0.0, 0.0}, denseStageAResolution);
+        const std::uint32_t denseTileAX = std::clamp(denseFaceA.tileX, 1U, denseStageAResolution - 2U);
+        const std::uint32_t denseTileAY = std::clamp(denseFaceA.tileY, 1U, denseStageAResolution - 2U);
+        const RegionalCrustTileKey denseKeyA{.sourceRunIdentity = denseSourceView.sourceRunIdentity,
+                                             .sourceMatterRevision = denseSourceView.sourceMatterRevision,
+                                             .sourceCrustalSurfaceRevision =
+                                                 denseSourceView.sourceCrustalSurfaceRevision,
+                                             .faceIndex = denseFaceA.faceIndex,
+                                             .stage = RegionalCrustTileStage::StageAMacro,
+                                             .tileX = denseTileAX,
+                                             .tileY = denseTileAY};
+        const RegionalCrustTileKey denseKeyB{.sourceRunIdentity = denseSourceView.sourceRunIdentity,
+                                             .sourceMatterRevision = denseSourceView.sourceMatterRevision,
+                                             .sourceCrustalSurfaceRevision =
+                                                 denseSourceView.sourceCrustalSurfaceRevision,
+                                             .faceIndex = denseFaceA.faceIndex,
+                                             .stage = RegionalCrustTileStage::StageBMicro,
+                                             .tileX = denseTileAX * stageBSubdivisionsPerStageA + 8U,
+                                             .tileY = denseTileAY * stageBSubdivisionsPerStageA + 8U};
+        const auto denseStartA = std::chrono::steady_clock::now();
+        const auto denseTileA4T = solveStageAMacroTile(denseSourceView, denseKeyA, denseStageAResolution, &workerQueue);
+        stageAMillisecondsOut =
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - denseStartA).count();
+        const auto denseStartB = std::chrono::steady_clock::now();
+        const auto denseTileB4T =
+            solveStageBMicroTile(denseSourceView, denseTileA4T, denseKeyB, denseStageBResolution, &workerQueue);
+        stageBMillisecondsOut =
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - denseStartB).count();
+        const auto denseTileA1T = solveStageAMacroTile(denseSourceView, denseKeyA, denseStageAResolution, nullptr);
+        deterministicOut = denseTileA4T.elevationMeters.size() == regionalTileTotalCellCount &&
+                           denseTileB4T.elevationMeters.size() == regionalTileTotalCellCount;
+        if (deterministicOut) {
+            for (std::size_t cellIndex = 0U; cellIndex < regionalTileTotalCellCount; ++cellIndex) {
+                if (!std::isfinite(denseTileA4T.elevationMeters[cellIndex]) ||
+                    !std::isfinite(denseTileB4T.elevationMeters[cellIndex]) ||
+                    std::bit_cast<std::uint32_t>(denseTileA1T.elevationMeters[cellIndex]) !=
+                        std::bit_cast<std::uint32_t>(denseTileA4T.elevationMeters[cellIndex])) {
+                    deterministicOut = false;
+                    break;
+                }
+            }
+        }
+    };
+
+    double globalMagmaStageAMilliseconds = 0.0;
+    double globalMagmaStageBMilliseconds = 0.0;
+    bool globalMagmaDeterministic = false;
+    measureDenseMagmaOceanCase(180'000.0f, globalMagmaStageAMilliseconds, globalMagmaStageBMilliseconds,
+                               globalMagmaDeterministic);
+
+    double transitionMagmaStageAMilliseconds = 0.0;
+    double transitionMagmaStageBMilliseconds = 0.0;
+    bool transitionMagmaDeterministic = false;
+    measureDenseMagmaOceanCase(20'000.0f, transitionMagmaStageAMilliseconds, transitionMagmaStageBMilliseconds,
+                               transitionMagmaDeterministic);
+
+    std::printf("  [regional-cascade] dense-l7-magma-ocean global(A=%.2f ms B=%.2f ms det=%d) "
+                "transition(A=%.2f ms B=%.2f ms det=%d)\n",
+                globalMagmaStageAMilliseconds, globalMagmaStageBMilliseconds, globalMagmaDeterministic ? 1 : 0,
+                transitionMagmaStageAMilliseconds, transitionMagmaStageBMilliseconds,
+                transitionMagmaDeterministic ? 1 : 0);
+
+    return allFiniteAndDeterministic && hotCellCount > 0U && coldStageAMilliseconds <= 80.0 &&
+           coldStageBMilliseconds <= 60.0 && globalMagmaDeterministic && globalMagmaStageAMilliseconds <= 80.0 &&
+           globalMagmaStageBMilliseconds <= 60.0 && transitionMagmaDeterministic &&
+           transitionMagmaStageAMilliseconds <= 80.0 && transitionMagmaStageBMilliseconds <= 60.0;
+}
+
 } // namespace
 
 bool checkRegionalCrustCascade() {
@@ -1714,6 +1964,7 @@ bool checkRegionalCrustCascade() {
     const bool backgroundWarm = checkBackgroundWarmNonStarvationAndCacheVersion();
     const bool auditFixes = checkAuditThermalConduitAndMultiSpeciesColdFluid();
     const bool phase4g4dChecks = checkZeroStampsCoolingCliffMountKareliaThermalSeamAndCrashFix();
+    const bool step2HotMagmaOcean = checkSeed42Step2HotMagmaOceanTimingAndCorrectness();
     const auto evolved15Myr = acquireSharedSeed42EvolvedSnapshot();
     if (!evolved15Myr) {
         std::fprintf(stderr, "[regional-cascade] Failed building 15 Myr snapshot.\n");
@@ -1724,7 +1975,8 @@ bool checkRegionalCrustCascade() {
     const bool seamsAndUnity = checkSeamsDeterminismTimingsAndUnity(*evolved15Myr);
     const bool conduitAndPoi = checkActiveConduitStefanBoltzmannAndPoiCoherence(*evolved15Myr);
     return flatZero && massConserved && steepGeology && antiCorrugation && fluidEdifice && backgroundWarm &&
-           auditFixes && phase4g4dChecks && faultRegimeInvariant && seamsAndUnity && conduitAndPoi;
+           auditFixes && phase4g4dChecks && step2HotMagmaOcean && faultRegimeInvariant && seamsAndUnity &&
+           conduitAndPoi;
 }
 
 } // namespace derivean::engine::test
