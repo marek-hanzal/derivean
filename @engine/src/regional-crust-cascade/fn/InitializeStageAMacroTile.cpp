@@ -147,19 +147,16 @@ StageAInitializationSummary initializeStageAMacroTile(const RegionalCrustSourceV
                                                 weightThird * third.horizonElevationMeters;
                 const double planetRadiusSquared =
                     std::max(sourceView.planetRadiusMeters, 1'000.0) * std::max(sourceView.planetRadiusMeters, 1'000.0);
-                const float emplacedFluid =
-                    blendFloat(computeLocalizedFluidMeanThicknessMeters(
-                                   first.emplacedFluidThicknessMeters, planetRadiusSquared,
-                                   surfaceGrid.cellSolidAnglesSteradians[location.vertexCellIndices[0U]],
-                                   first.surfaceFluidViscosityPascalSeconds),
-                               computeLocalizedFluidMeanThicknessMeters(
-                                   second.emplacedFluidThicknessMeters, planetRadiusSquared,
-                                   surfaceGrid.cellSolidAnglesSteradians[location.vertexCellIndices[1U]],
-                                   second.surfaceFluidViscosityPascalSeconds),
-                               computeLocalizedFluidMeanThicknessMeters(
-                                   third.emplacedFluidThicknessMeters, planetRadiusSquared,
-                                   surfaceGrid.cellSolidAnglesSteradians[location.vertexCellIndices[2U]],
-                                   third.surfaceFluidViscosityPascalSeconds));
+                const float emplacedFluid = blendFloat(
+                    computeLocalizedExcessFluidMeanThicknessMeters(
+                        surfaceGrid, sourceView.crustalSurface, ownedSpeciesLookup, location.vertexCellIndices[0U],
+                        planetRadiusSquared, first.surfaceFluidViscosityPascalSeconds),
+                    computeLocalizedExcessFluidMeanThicknessMeters(
+                        surfaceGrid, sourceView.crustalSurface, ownedSpeciesLookup, location.vertexCellIndices[1U],
+                        planetRadiusSquared, second.surfaceFluidViscosityPascalSeconds),
+                    computeLocalizedExcessFluidMeanThicknessMeters(
+                        surfaceGrid, sourceView.crustalSurface, ownedSpeciesLookup, location.vertexCellIndices[2U],
+                        planetRadiusSquared, third.surfaceFluidViscosityPascalSeconds));
                 const float strainRate =
                     blendFloat(first.strainRateInvariantPerSecond, second.strainRateInvariantPerSecond,
                                third.strainRateInvariantPerSecond);

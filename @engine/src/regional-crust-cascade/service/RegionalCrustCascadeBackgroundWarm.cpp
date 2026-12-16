@@ -12,6 +12,8 @@ RegionalCrustCascadeCache::~RegionalCrustCascadeCache() {
         std::lock_guard lock(backgroundMutex_);
         stopBackgroundWorker_ = true;
         pendingBackgroundBatch_ = {};
+        activeBatchKeys_.clear();
+        activeBatchCursor_ = 0U;
         hasPendingBackgroundBatch_ = false;
     }
     backgroundCondition_.notify_all();
@@ -43,6 +45,37 @@ void RegionalCrustCascadeCache::enqueueBackgroundWarm(std::shared_ptr<const void
         if (stopBackgroundWorker_) {
             return;
         }
+        if (hasPendingBackgroundBatch_ && pendingBackgroundBatch_.keys == missingKeys) {
+            return;
+        }
+        if (!hasPendingBackgroundBatch_ && activeBatchCursor_ < activeBatchKeys_.size()) {
+            // Do not interrupt the active background batch when the top-priority missing key is already the current or
+            // immediately next active key and every missing key is scheduled in priority order (prevents per-frame warm
+            // calls from starving tiles #2..N while still preempting promptly when a higher-priority key jumps ahead).
+            const bool topPriorityMatches = activeBatchKeys_[activeBatchCursor_] == missingKeys.front() ||
+                                            (activeBatchCursor_ + 1U < activeBatchKeys_.size() &&
+                                             activeBatchKeys_[activeBatchCursor_ + 1U] == missingKeys.front());
+            std::size_t scanIndex = activeBatchCursor_;
+            bool allCoveredInOrder = topPriorityMatches;
+            for (const auto& missingKey : missingKeys) {
+                if (!allCoveredInOrder) {
+                    break;
+                }
+                bool found = false;
+                while (scanIndex < activeBatchKeys_.size()) {
+                    if (activeBatchKeys_[scanIndex++] == missingKey) {
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found) {
+                    allCoveredInOrder = false;
+                }
+            }
+            if (allCoveredInOrder) {
+                return;
+            }
+        }
         if (!backgroundWorker_.joinable()) {
             backgroundWorker_ = std::thread([this]() {
                 runBackgroundWarmLoop();
@@ -60,6 +93,8 @@ void RegionalCrustCascadeCache::runBackgroundWarmLoop() {
         BackgroundWarmBatch batch{};
         {
             std::unique_lock lock(backgroundMutex_);
+            activeBatchKeys_.clear();
+            activeBatchCursor_ = 0U;
             backgroundCondition_.wait(lock, [&]() noexcept {
                 return stopBackgroundWorker_ || hasPendingBackgroundBatch_;
             });
@@ -67,15 +102,19 @@ void RegionalCrustCascadeCache::runBackgroundWarmLoop() {
                 return;
             }
             batch = std::move(pendingBackgroundBatch_);
+            activeBatchKeys_ = batch.keys;
+            activeBatchCursor_ = 0U;
             hasPendingBackgroundBatch_ = false;
         }
-        for (const auto& key : batch.keys) {
+        for (std::size_t keyIndex = 0U; keyIndex < batch.keys.size(); ++keyIndex) {
             {
                 std::lock_guard lock(backgroundMutex_);
                 if (stopBackgroundWorker_ || hasPendingBackgroundBatch_) {
                     break;
                 }
+                activeBatchCursor_ = keyIndex;
             }
+            const auto& key = batch.keys[keyIndex];
             if (key.stage == RegionalCrustTileStage::StageBMicro) {
                 static_cast<void>(acquireStageBTile(batch.sourceView, key.faceIndex, key.tileX, key.tileY, nullptr));
             } else {

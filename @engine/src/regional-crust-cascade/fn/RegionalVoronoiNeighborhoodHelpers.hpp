@@ -1,5 +1,6 @@
 #pragma once
 
+#include "crustal-surface/fn/CrustalStratigraphyHelpers.hpp"
 #include "crustal-surface/schema/CrustalSurfaceState.hpp"
 #include "regional-crust-cascade/constant/RegionalCrustCascadeConstants.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
@@ -7,6 +8,7 @@
 #include "voronoi-sphere/schema/VoronoiSphereGrid.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <glm/vec3.hpp>
@@ -103,35 +105,122 @@ namespace derivean::engine::regionalCrustCascade {
     return 0.28 + 0.30 * logViscosityFactor;
 }
 
-// Smoothly separates localized sub-cell constructible fluid edifice volume from deep merged regional flood plateaus
-// (C-infinity smooth saturation at the isostatic edifice height/radius envelope; total volume V_plateau + V_localized
-// equals V_total identically).
-[[nodiscard]] inline double computeConstructibleLocalizedFluidVolumeCubicMeters(
-    double totalFluidThicknessMeters, double cellAreaSquareMeters, double viscosityPascalSeconds) noexcept {
-    if (!(totalFluidThicknessMeters > 1.0e-4) || !(cellAreaSquareMeters > 1.0)) {
-        return 0.0;
+// Returns true strictly when a cell's surface fluid is physically active/mobile (positive radiative fluid heat flux or
+// skin temperature at/above surface-cap EOS solidus). Cold solidified historical rock NEVER re-flows on Stage A/B.
+[[nodiscard]] inline bool isRegionalSurfaceFluidMobile(
+    const simulation::crustalSurface::CrustalSurfaceState* crustalSurface,
+    const simulation::crustalSurface::SpeciesPropertyLookup& speciesLookup, std::uint32_t cellIndex) noexcept {
+    if (crustalSurface == nullptr || cellIndex >= crustalSurface->cellCount) {
+        return false;
     }
-    const double totalVolumeCubicMeters = totalFluidThicknessMeters * cellAreaSquareMeters;
-    const double targetSlope = computeTargetEdificeSlopeFromViscosity(viscosityPascalSeconds);
-    constexpr double maximumEdificeRadiusMeters = 10'500.0;
-    constexpr double maximumEdificeHeightMeters = 3'000.0;
-    const double effectiveRadiusCapMeters =
-        std::min(maximumEdificeRadiusMeters, maximumEdificeHeightMeters / targetSlope);
-    const double maximumConstructibleVolume = std::numbers::pi * 0.24 * targetSlope * effectiveRadiusCapMeters *
-                                              effectiveRadiusCapMeters * effectiveRadiusCapMeters;
-    return maximumConstructibleVolume * std::tanh(totalVolumeCubicMeters / std::max(maximumConstructibleVolume, 1.0));
+    if (cellIndex < crustalSurface->surfaceFluidHeatFluxWattsPerSquareMeter.size()) {
+        const float heatFlux = crustalSurface->surfaceFluidHeatFluxWattsPerSquareMeter[cellIndex];
+        if (std::isfinite(heatFlux) && heatFlux > 0.0f) {
+            return true;
+        }
+    }
+    if (cellIndex < crustalSurface->surfaceSkinTemperatureKelvin.size()) {
+        const float skinKelvin = crustalSurface->surfaceSkinTemperatureKelvin[cellIndex];
+        if (std::isfinite(skinKelvin)) {
+            double solidusKelvin = 1'200.0;
+            const std::uint32_t capLayer = simulation::crustalSurface::surfaceCapLayerIndex;
+            if (cellIndex < crustalSurface->layerPrimarySpeciesKeys[capLayer].size()) {
+                const std::uint8_t primaryKey = crustalSurface->layerPrimarySpeciesKeys[capLayer][cellIndex];
+                if (primaryKey < simulation::crustalSurface::maximumIndexedSpeciesKey &&
+                    speciesLookup.equations[primaryKey] != nullptr &&
+                    speciesLookup.equations[primaryKey]->solidus.referenceTemperatureKelvin > 100.0) {
+                    solidusKelvin = speciesLookup.equations[primaryKey]->solidus.referenceTemperatureKelvin;
+                }
+            }
+            if (static_cast<double>(skinKelvin) >= solidusKelvin) {
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
-[[nodiscard]] inline float computeLocalizedFluidMeanThicknessMeters(float totalFluidThicknessMeters,
-                                                                    double planetRadiusSquared,
-                                                                    double cellSolidAngleSteradians,
-                                                                    float viscosityPascalSeconds) noexcept {
-    const double area = planetRadiusSquared * cellSolidAngleSteradians;
-    if (!(area > 1.0) || !(totalFluidThicknessMeters > 1.0e-4f)) {
+[[nodiscard]] inline double readMobileSurfaceFluidThicknessMeters(
+    const simulation::crustalSurface::CrustalSurfaceState* crustalSurface,
+    const simulation::crustalSurface::SpeciesPropertyLookup& speciesLookup, std::uint32_t cellIndex) noexcept {
+    if (crustalSurface == nullptr || cellIndex >= crustalSurface->emplacedSurfaceFluidThicknessMeters.size() ||
+        !isRegionalSurfaceFluidMobile(crustalSurface, speciesLookup, cellIndex)) {
+        return 0.0;
+    }
+    const float rawThickness = crustalSurface->emplacedSurfaceFluidThicknessMeters[cellIndex];
+    return (std::isfinite(rawThickness) && rawThickness > 1.0e-4f) ? static_cast<double>(rawThickness) : 0.0;
+}
+
+// Separates regional flood-sheet baselines (median of 1-ring Voronoi neighbors) from actual localized eruptive excess,
+// strictly restricted to physically mobile fluid (cold solidified historical rock returns exact 0.0 m).
+[[nodiscard]] inline double computeLocalizedExcessFluidThicknessMeters(
+    const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid,
+    const simulation::crustalSurface::CrustalSurfaceState* crustalSurface,
+    const simulation::crustalSurface::SpeciesPropertyLookup& speciesLookup, std::uint32_t cellIndex) noexcept {
+    if (crustalSurface == nullptr || cellIndex >= surfaceGrid.totalCellCount ||
+        crustalSurface->emplacedSurfaceFluidThicknessMeters.size() != surfaceGrid.totalCellCount) {
+        return 0.0;
+    }
+    const double centerFluid = readMobileSurfaceFluidThicknessMeters(crustalSurface, speciesLookup, cellIndex);
+    if (!(centerFluid > 1.0e-4)) {
+        return 0.0;
+    }
+    std::array<double, 6U> neighborFluids{};
+    std::uint32_t neighborSampleCount = 0U;
+    const std::uint8_t neighborCount = std::min<std::uint8_t>(surfaceGrid.cellPolygonVertexCounts[cellIndex], 6U);
+    for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
+        const std::uint32_t neighborIndex = surfaceGrid.cellNeighborIndices[cellIndex][slot];
+        if (neighborIndex >= surfaceGrid.totalCellCount) {
+            continue;
+        }
+        neighborFluids[neighborSampleCount++] =
+            readMobileSurfaceFluidThicknessMeters(crustalSurface, speciesLookup, neighborIndex);
+    }
+    if (neighborSampleCount == 0U) {
+        return centerFluid;
+    }
+    std::sort(neighborFluids.begin(), neighborFluids.begin() + static_cast<std::ptrdiff_t>(neighborSampleCount));
+    const double medianBaseline =
+        (neighborSampleCount % 2U == 1U)
+            ? neighborFluids[neighborSampleCount / 2U]
+            : 0.5 * (neighborFluids[neighborSampleCount / 2U - 1U] + neighborFluids[neighborSampleCount / 2U]);
+    return std::max(0.0, centerFluid - medianBaseline);
+}
+
+// Smoothly bounds localized sub-cell constructible eruptive excess volume so regional flood plateaus remain flat while
+// genuine fissure vents receive conserved eruptive volume ready for downhill gravity-current solidification.
+[[nodiscard]] inline double computeConstructibleLocalizedFluidVolumeCubicMeters(
+    double localizedExcessThicknessMeters, double cellAreaSquareMeters, double viscosityPascalSeconds) noexcept {
+    if (!(localizedExcessThicknessMeters > 1.0e-4) || !(cellAreaSquareMeters > 1.0)) {
+        return 0.0;
+    }
+    const double excessVolumeCubicMeters = localizedExcessThicknessMeters * cellAreaSquareMeters;
+    const double targetSlope = computeTargetEdificeSlopeFromViscosity(viscosityPascalSeconds);
+    constexpr double maximumConduitRadiusMeters = 4'200.0;
+    constexpr double maximumConduitHeightMeters = 950.0;
+    const double effectiveRadiusCapMeters =
+        std::min(maximumConduitRadiusMeters, maximumConduitHeightMeters / targetSlope);
+    const double maximumConstructibleVolume = std::numbers::pi * 0.24 * targetSlope * effectiveRadiusCapMeters *
+                                              effectiveRadiusCapMeters * effectiveRadiusCapMeters;
+    return maximumConstructibleVolume * std::tanh(excessVolumeCubicMeters / std::max(maximumConstructibleVolume, 1.0));
+}
+
+[[nodiscard]] inline float computeLocalizedExcessFluidMeanThicknessMeters(
+    const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid,
+    const simulation::crustalSurface::CrustalSurfaceState* crustalSurface,
+    const simulation::crustalSurface::SpeciesPropertyLookup& speciesLookup, std::uint32_t cellIndex,
+    double planetRadiusSquared, float viscosityPascalSeconds) noexcept {
+    if (cellIndex >= surfaceGrid.totalCellCount) {
+        return 0.0f;
+    }
+    const double excessThicknessMeters =
+        computeLocalizedExcessFluidThicknessMeters(surfaceGrid, crustalSurface, speciesLookup, cellIndex);
+    const double area = planetRadiusSquared * surfaceGrid.cellSolidAnglesSteradians[cellIndex];
+    if (!(area > 1.0) || !(excessThicknessMeters > 1.0e-4)) {
         return 0.0f;
     }
     const double localizedVolume = computeConstructibleLocalizedFluidVolumeCubicMeters(
-        static_cast<double>(totalFluidThicknessMeters), area, static_cast<double>(viscosityPascalSeconds));
+        excessThicknessMeters, area, static_cast<double>(viscosityPascalSeconds));
     return static_cast<float>(localizedVolume / area);
 }
 
@@ -149,8 +238,9 @@ inline void computeStageAFlexuralParameters(double crustalThicknessMeters, doubl
         std::clamp(2.0 * std::numbers::pi *
                        std::pow(flexuralRigidity / referenceBuoyancyRestoringGradientNewtonsPerCubicMeter, 0.25),
                    2'800.0, 12'000.0);
-    const double wavenumber = (2.0 * std::numbers::pi * std::sqrt(cellSpacingSquaredMeters)) / flexuralWavelength;
-    wavenumberSquaredOut = static_cast<float>(wavenumber * wavenumber);
+    const double flexuralWaveFactor =
+        (2.0 * std::numbers::pi * std::sqrt(cellSpacingSquaredMeters)) / flexuralWavelength;
+    wavenumberSquaredOut = static_cast<float>(flexuralWaveFactor * flexuralWaveFactor);
     yieldScaleOut = static_cast<float>(std::clamp(0.18 * effectiveElasticThickness * competence, 90.0, 460.0));
 }
 

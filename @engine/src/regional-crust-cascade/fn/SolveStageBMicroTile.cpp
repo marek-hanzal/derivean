@@ -124,10 +124,10 @@ RegionalCrustTile solveStageBMicroTile(const RegionalCrustSourceView& sourceView
 
     const ConservativeHillslopeParameters hillslopeParameters{
         .sideCells = sideCells,
-        .baseDiffusivityStepSquareMeters = 22.0f,
+        .baseDiffusivityStepSquareMeters = 42.0f,
         .talusReferenceThicknessMeters = 1.6f,
-        .intactSlopeHeadroom = 1.15f,
-        .jointAnisotropyStrength = 0.72f,
+        .intactSlopeHeadroom = 1.35f,
+        .jointAnisotropyStrength = 0.85f,
         .zeroExteriorBoundaryFlux = false,
     };
 
@@ -174,7 +174,7 @@ RegionalCrustTile solveStageBMicroTile(const RegionalCrustSourceView& sourceView
 
     applyActiveFluidConduitLocalization(sourceView, upsampled.unitDirections, upsampled.touchedVoronoiCells,
                                         upsampled.spacingU, upsampled.spacingV, upsampled.principalAxisU,
-                                        upsampled.principalAxisV, tile, false);
+                                        upsampled.principalAxisV, tile);
 
     auto [minimumIterator, maximumIterator] = std::ranges::minmax_element(tile.elevationMeters);
     tile.minimumElevationMeters = *minimumIterator;

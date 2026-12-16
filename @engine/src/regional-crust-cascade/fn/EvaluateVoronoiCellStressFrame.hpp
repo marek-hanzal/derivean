@@ -188,14 +188,17 @@ struct VoronoiCellStressFrame {
     const double cellStrainDimensionless =
         std::max(std::hypot(rawConvergence, rawShear),
                  static_cast<double>(centerFields.strainRateInvariantPerSecond) * inverseReferenceRate);
-    const double strainDrive = cellStrainDimensionless / (0.35 + cellStrainDimensionless);
-    const double tectonicMask = std::max(damage, 0.85 * strainDrive);
-    const double elevationSlope = std::sqrt(elevationSlopeSquared);
-    const double reliefContext = 0.55 + 0.45 * (elevationSlope / (elevationSlope + 0.012));
+    // Supralinear quiet-interior gate paired with strictly increasing high-strain/high-damage response (zero flat
+    // clipping at ridge/rift crests, >300:1 contrast between active plate boundaries and calm rigid plate interiors).
+    const double scaledStrain = cellStrainDimensionless / 2.0;
+    const double strainCubed = scaledStrain * scaledStrain * scaledStrain;
+    const double quietStrainGate = strainCubed / (1.0 + strainCubed);
+    const double strainMagnitude = std::log1p(cellStrainDimensionless) / std::log1p(14.0);
+    const double strainDrive = quietStrainGate * strainMagnitude;
+    const double damageDrive = damage * (damage / (damage + 0.12));
+    const double rawBrittle = 0.45 * damageDrive + 0.65 * strainDrive;
     const double brittleActivity =
-        tectonicMask > 1.0e-5
-            ? std::clamp(tectonicMask * (0.45 + 0.55 * (0.5 * damage + 0.5 * strainDrive)) * reliefContext, 0.0, 1.0)
-            : 0.0;
+        rawBrittle > 1.0e-5 ? std::clamp(rawBrittle / (1.0 + 0.18 * rawBrittle), 0.0, 1.0) : 0.0;
     const double throwCapacityMeters =
         std::clamp(0.055 * crustalThickness * (0.45 + 0.55 * competence), 360.0, 1'050.0);
 

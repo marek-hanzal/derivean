@@ -1,8 +1,11 @@
+// Cohesive single-owner Stage A non-periodic brittle localization pass (~316 lines): combines the 2x2 Hessian ridge
+// offset estimator, the three conservative flux terms (escarpment shock-sharpening, rift graben, thrust ridge), flux
+// divergence application, and scarp damage/exhumation update in one self-contained unit.
 #include "regional-crust-cascade/fn/ApplyStageABrittleShearLocalization.hpp"
 
 #include "crustal-surface/fn/CrustalStratigraphyHelpers.hpp"
 #include "regional-crust-cascade/constant/RegionalCrustCascadeConstants.hpp"
-#include "regional-crust-cascade/fn/EvaluateVoronoiCellStressFrame.hpp"
+#include "regional-crust-cascade/fn/EvaluateSmoothVoronoiScalarField.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 
@@ -17,6 +20,7 @@ namespace {
 
 constexpr std::uint32_t sideCellsConstant = regionalTileTotalSideCells;
 constexpr std::size_t totalCellsConstant = regionalTileTotalCellCount;
+constexpr double squareRootOfEulerConstant = 1.6487212707001282;
 
 template <typename Body> void runBrittleRowBands(std::uint32_t rowCount, core::WorkQueue* workQueue, Body&& body) {
     constexpr std::uint32_t rowsPerBatch = 16U;
@@ -32,44 +36,172 @@ template <typename Body> void runBrittleRowBands(std::uint32_t rowCount, core::W
     }
 }
 
-[[nodiscard]] inline float evaluateConvergentThrustFlux(float phaseRadians, float asymmetryPolarity) noexcept {
-    constexpr float thrustSkewParameter = 0.64f;
-    constexpr float thrustNormalization = 1.0f - thrustSkewParameter * thrustSkewParameter;
-    constexpr float onePlusSkewSquared = 1.0f + thrustSkewParameter * thrustSkewParameter;
-    constexpr float twoSkew = 2.0f * thrustSkewParameter;
-    const float cosinePhase = std::cos(phaseRadians);
-    const float sinePhase = std::sin(phaseRadians);
-    const float asymmetricFlux =
-        -asymmetryPolarity * thrustNormalization * std::log(onePlusSkewSquared - twoSkew * cosinePhase) / twoSkew;
-    const float symmetricFlux = -sinePhase / std::sqrt(1.0f + 2.4f * sinePhase * sinePhase);
-    return asymmetricFlux + (1.0f - asymmetryPolarity * asymmetryPolarity) * symmetricFlux;
-}
-
-[[nodiscard]] inline float evaluateExtensionalGrabenFlux(float phaseRadians) noexcept {
-    constexpr float grabenWallSharpness = 0.91f;
-    constexpr float inverseSharpness = 1.0f / grabenWallSharpness;
-    return -inverseSharpness * std::asin(grabenWallSharpness * std::sin(phaseRadians));
-}
-
-[[nodiscard]] inline float evaluateConjugateShearFlux(float phaseRadians) noexcept {
-    const float sinePhase = std::sin(phaseRadians);
-    return -sinePhase / std::sqrt(1.0f + 3.0f * sinePhase * sinePhase);
-}
-
-struct CompactBrittleCellKernel {
-    glm::vec3 unitDirection{1.0f, 0.0f, 0.0f};
-    glm::vec3 principalNormalUnit{0.0f, 1.0f, 0.0f};
-    glm::vec3 principalStrikeUnit{0.0f, 0.0f, 1.0f};
-    glm::vec3 conjugatePlusNormalUnit{0.0f, 1.0f, 0.0f};
-    glm::vec3 conjugateMinusNormalUnit{0.0f, 1.0f, 0.0f};
-    float compressionWeight = 0.5f;
-    float extensionWeight = 0.5f;
-    float asymmetryPolarity = 0.0f;
-    float conjugateWeight = 0.0f;
-    float wavenumber = 0.0f;
-    float fluxScaleSquareMeters = 0.0f;
+struct RidgeOffsetEstimate {
+    double offsetFromCrestAxisA = 0.0;
+    double offsetFromCrestAxisB = 0.0;
+    double crestActivation = 0.0;
+    double dimensionNormalization = 1.0;
     bool active = false;
 };
+
+// Computes singularity-free signed perpendicular offset in meters from a continuous 1D ridge or 2D peak of a smooth
+// tectonic activity field via 2x2 Hessian eigen-projection (zero periodic functions, exact zero on constant or linear
+// fields, zero pinch-off at along-strike saddles).
+[[nodiscard]] inline RidgeOffsetEstimate evaluateRidgeOffsetEstimate(const SmoothScalarJet2D& activityJet,
+                                                                     double planetRadiusMeters) noexcept {
+    RidgeOffsetEstimate estimate{};
+    if (!(activityJet.value > 1.0e-4)) {
+        return estimate;
+    }
+
+    const double trace = activityJet.hessianAxisAA + activityJet.hessianAxisBB;
+    const double halfDifference = 0.5 * (activityJet.hessianAxisAA - activityJet.hessianAxisBB);
+    const double eigenvalueRadius = std::hypot(halfDifference, activityJet.hessianAxisAB);
+    const double minimumEigenvalue = 0.5 * trace - eigenvalueRadius;
+    const double maximumEigenvalue = 0.5 * trace + eigenvalueRadius;
+
+    const double acrossCrestCurvature = std::max(0.0, -minimumEigenvalue);
+    const double alongCrestCurvature = std::max(0.0, -maximumEigenvalue);
+    // Reject spherical-metric / uniform-field roundoff (<~ 2 / R^2) while keeping planet-scale and L=7 sutures at 100%.
+    const double curvatureFloor = 2.0 * activityJet.value / (planetRadiusMeters * planetRadiusMeters);
+    if (!(acrossCrestCurvature > 0.05 * curvatureFloor)) {
+        return estimate;
+    }
+
+    double minimumEigenvectorA = 1.0;
+    double minimumEigenvectorB = 0.0;
+    if (eigenvalueRadius > 1.0e-18) {
+        if (halfDifference >= 0.0) {
+            minimumEigenvectorA = -activityJet.hessianAxisAB;
+            minimumEigenvectorB = eigenvalueRadius + halfDifference;
+        } else {
+            minimumEigenvectorA = eigenvalueRadius - halfDifference;
+            minimumEigenvectorB = -activityJet.hessianAxisAB;
+        }
+        const double vectorLength = std::hypot(minimumEigenvectorA, minimumEigenvectorB);
+        if (vectorLength > 1.0e-18) {
+            minimumEigenvectorA /= vectorLength;
+            minimumEigenvectorB /= vectorLength;
+        }
+    }
+
+    const double isotropicRatio = std::clamp(alongCrestCurvature / acrossCrestCurvature, 0.0, 1.0);
+    const double isotropicBlend = isotropicRatio * isotropicRatio;
+    const double gradientAlongMinimum =
+        activityJet.gradientAxisA * minimumEigenvectorA + activityJet.gradientAxisB * minimumEigenvectorB;
+    const double projectedGradientA = (1.0 - isotropicBlend) * gradientAlongMinimum * minimumEigenvectorA +
+                                      isotropicBlend * activityJet.gradientAxisA;
+    const double projectedGradientB = (1.0 - isotropicBlend) * gradientAlongMinimum * minimumEigenvectorB +
+                                      isotropicBlend * activityJet.gradientAxisB;
+    const double inverseCurvature = 1.0 / acrossCrestCurvature;
+
+    const double curvatureRatio = acrossCrestCurvature / (2.0 * curvatureFloor);
+    const double curvatureRatioSquared = curvatureRatio * curvatureRatio;
+    const double curvatureRatioFourth = curvatureRatioSquared * curvatureRatioSquared;
+    estimate.offsetFromCrestAxisA = -projectedGradientA * inverseCurvature;
+    estimate.offsetFromCrestAxisB = -projectedGradientB * inverseCurvature;
+    estimate.crestActivation = curvatureRatioFourth / (1.0 + curvatureRatioFourth);
+    estimate.dimensionNormalization = 1.0 + isotropicBlend;
+    estimate.active = true;
+    return estimate;
+}
+
+struct TangentFluxVector2D {
+    double fluxSquareMetersA = 0.0;
+    double fluxSquareMetersB = 0.0;
+};
+
+[[nodiscard]] inline TangentFluxVector2D evaluateNonPeriodicBrittleFlux2D(
+    const SmoothVoronoiBrittleFieldEvaluation& evaluation, double cellSpacingMeters,
+    double planetRadiusMeters) noexcept {
+    TangentFluxVector2D totalFlux{};
+    const double featureHalfWidthMeters = std::clamp(0.30 * evaluation.flexuralSpacingMeters, 1'050.0, 1'850.0);
+    // Physical rock cliff stability envelope scaling smoothly from dry Coulomb repose (tan 34 deg) to competent rock.
+    const double maximumScarpSlope = dryCoulombReposeSlope * (0.95 + 0.45 * evaluation.caprockCompetence);
+
+    // A) Non-periodic brittle escarpment shock-sharpening strictly along real L_surface elevation ramp inflections.
+    const double elevationSlopeMagnitude =
+        std::hypot(evaluation.elevation.gradientAxisA, evaluation.elevation.gradientAxisB);
+    const double localElevationJumpMeters = elevationSlopeMagnitude * cellSpacingMeters;
+    if (localElevationJumpMeters > 5.0 && evaluation.escarpmentActivity > 1.0e-4) {
+        const double uphillUnitA = evaluation.elevation.gradientAxisA / elevationSlopeMagnitude;
+        const double uphillUnitB = evaluation.elevation.gradientAxisB / elevationSlopeMagnitude;
+        const double curvatureAlongSlope = uphillUnitA * uphillUnitA * evaluation.elevation.hessianAxisAA +
+                                           2.0 * uphillUnitA * uphillUnitB * evaluation.elevation.hessianAxisAB +
+                                           uphillUnitB * uphillUnitB * evaluation.elevation.hessianAxisBB;
+        const double scarpHalfWidthMeters = 0.76 * featureHalfWidthMeters;
+        const double focusScaleMeters = (2.5 * cellSpacingMeters * cellSpacingMeters) / (2.0 * scarpHalfWidthMeters);
+        const double inflectionRatio = (focusScaleMeters * curvatureAlongSlope) / elevationSlopeMagnitude;
+        const double inflectionRatioSquared = inflectionRatio * inflectionRatio;
+        if (inflectionRatioSquared < 24.0) {
+            const double inflectionEnvelope = std::exp(-0.5 * inflectionRatioSquared);
+            const double reliefActivation = localElevationJumpMeters / (localElevationJumpMeters + 140.0);
+            const double rawHalfStepMeters =
+                0.52 * localElevationJumpMeters * evaluation.escarpmentActivity * reliefActivation;
+            const double cappedHalfStepMeters =
+                std::min({rawHalfStepMeters, 0.85 * evaluation.throwCapacityMeters * evaluation.escarpmentActivity,
+                          (maximumScarpSlope / squareRootOfEulerConstant) * scarpHalfWidthMeters});
+            const double fluxMagnitude =
+                cappedHalfStepMeters * scarpHalfWidthMeters * squareRootOfEulerConstant * inflectionEnvelope;
+            totalFlux.fluxSquareMetersA += fluxMagnitude * uphillUnitA;
+            totalFlux.fluxSquareMetersB += fluxMagnitude * uphillUnitB;
+        }
+    }
+
+    // B) Non-periodic rift-axis graben subsidence pushing mass strictly outward onto flanking rift shoulders.
+    const auto riftEstimate = evaluateRidgeOffsetEstimate(evaluation.riftActivity, planetRadiusMeters);
+    if (riftEstimate.active) {
+        const double grabenHalfWidthMeters = 1.12 * featureHalfWidthMeters;
+        const double distanceSquared = riftEstimate.offsetFromCrestAxisA * riftEstimate.offsetFromCrestAxisA +
+                                       riftEstimate.offsetFromCrestAxisB * riftEstimate.offsetFromCrestAxisB;
+        const double normalizedSquared = distanceSquared / (grabenHalfWidthMeters * grabenHalfWidthMeters);
+        if (normalizedSquared < 16.0) {
+            const double grabenEnvelope =
+                std::exp(-0.35 * normalizedSquared - 0.15 * normalizedSquared * normalizedSquared);
+            const double rawAmplitudeMeters =
+                0.92 * evaluation.throwCapacityMeters * evaluation.riftActivity.value * riftEstimate.crestActivation;
+            const double amplitudeMeters =
+                std::min(rawAmplitudeMeters, (maximumScarpSlope / 2.09) * grabenHalfWidthMeters) /
+                riftEstimate.dimensionNormalization;
+            totalFlux.fluxSquareMetersA += amplitudeMeters * grabenEnvelope * riftEstimate.offsetFromCrestAxisA;
+            totalFlux.fluxSquareMetersB += amplitudeMeters * grabenEnvelope * riftEstimate.offsetFromCrestAxisB;
+        }
+    }
+
+    // C) Non-periodic convergent suture compression pushing mass strictly inward into an asymmetric thrust ridge.
+    const auto compressionEstimate = evaluateRidgeOffsetEstimate(evaluation.compressionActivity, planetRadiusMeters);
+    if (compressionEstimate.active) {
+        const double ridgeHalfWidthMeters = 0.92 * featureHalfWidthMeters;
+        const double distanceSquared =
+            compressionEstimate.offsetFromCrestAxisA * compressionEstimate.offsetFromCrestAxisA +
+            compressionEstimate.offsetFromCrestAxisB * compressionEstimate.offsetFromCrestAxisB;
+        const double polarityA = evaluation.elevation.gradientAxisA + 0.15 * evaluation.crustalThicknessGradientAxisA;
+        const double polarityB = evaluation.elevation.gradientAxisB + 0.15 * evaluation.crustalThicknessGradientAxisB;
+        const double polarityNorm = std::hypot(polarityA, polarityB);
+        double asymmetryWidthScale = 1.0;
+        if (polarityNorm > 1.0e-6) {
+            const double signedSide = (compressionEstimate.offsetFromCrestAxisA * polarityA +
+                                       compressionEstimate.offsetFromCrestAxisB * polarityB) /
+                                      (polarityNorm * (std::sqrt(distanceSquared) + ridgeHalfWidthMeters));
+            asymmetryWidthScale = 1.0 + 0.30 * signedSide;
+        }
+        const double effectiveHalfWidthMeters = ridgeHalfWidthMeters * asymmetryWidthScale;
+        const double normalizedSquared = distanceSquared / (effectiveHalfWidthMeters * effectiveHalfWidthMeters);
+        if (normalizedSquared < 20.0) {
+            const double ridgeEnvelope = std::exp(-0.5 * normalizedSquared);
+            const double rawAmplitudeMeters = 1.08 * evaluation.throwCapacityMeters *
+                                              evaluation.compressionActivity.value *
+                                              compressionEstimate.crestActivation;
+            const double amplitudeMeters =
+                std::min(rawAmplitudeMeters, (maximumScarpSlope / 1.62) * ridgeHalfWidthMeters) /
+                compressionEstimate.dimensionNormalization;
+            totalFlux.fluxSquareMetersA -= amplitudeMeters * ridgeEnvelope * compressionEstimate.offsetFromCrestAxisA;
+            totalFlux.fluxSquareMetersB -= amplitudeMeters * ridgeEnvelope * compressionEstimate.offsetFromCrestAxisB;
+        }
+    }
+
+    return totalFlux;
+}
 
 } // namespace
 
@@ -83,55 +215,27 @@ void applyStageABrittleShearLocalization(const RegionalCrustSourceView& sourceVi
         return;
     }
 
-    const auto& surfaceGrid = *sourceView.surfaceGrid;
-    const auto candidateCells = collectExpandedVoronoiNeighborhood(surfaceGrid, touchedVoronoiCells);
-    if (candidateCells.empty()) {
-        return;
-    }
-
     const simulation::crustalSurface::SpeciesPropertyLookup ownedSpeciesLookup =
         sourceView.speciesLookup != nullptr ? *sourceView.speciesLookup
                                             : simulation::crustalSurface::buildSpeciesPropertyLookup(
                                                   simulation::thermodynamics::defaultComponentLaws());
 
-    std::vector<CompactBrittleCellKernel> kernels;
-    kernels.reserve(candidateCells.size());
-    bool anyActiveBrittleCell = false;
-    for (const std::uint32_t candidateIndex : candidateCells) {
-        const auto frame = evaluateVoronoiCellIntrinsicStressFrame(sourceView, ownedSpeciesLookup, candidateIndex);
-        const bool isActive = frame.targetHalfReliefMeters > 1.0e-3;
-        anyActiveBrittleCell = anyActiveBrittleCell || isActive;
-        const double wavenumber = (2.0 * std::numbers::pi) / frame.faultSpacingMeters;
-        kernels.push_back(CompactBrittleCellKernel{
-            .unitDirection = toFloatVector3(frame.unitDirection),
-            .principalNormalUnit = toFloatVector3(frame.principalNormalUnit),
-            .principalStrikeUnit = toFloatVector3(frame.principalStrikeUnit),
-            .conjugatePlusNormalUnit = toFloatVector3(frame.conjugatePlusNormalUnit),
-            .conjugateMinusNormalUnit = toFloatVector3(frame.conjugateMinusNormalUnit),
-            .compressionWeight = static_cast<float>(0.5 * (1.0 + frame.smoothConvergence)),
-            .extensionWeight = static_cast<float>(0.5 * (1.0 - frame.smoothConvergence)),
-            .asymmetryPolarity = static_cast<float>(frame.asymmetryPolarity),
-            .conjugateWeight = static_cast<float>((0.16 + 0.50 * frame.smoothShear) * 0.42),
-            .wavenumber = static_cast<float>(wavenumber),
-            .fluxScaleSquareMeters = static_cast<float>(frame.targetHalfReliefMeters / wavenumber),
-            .active = isActive,
-        });
-    }
-    if (!anyActiveBrittleCell) {
+    const auto sampleBuild = buildVoronoiBrittleFieldSamples(sourceView, ownedSpeciesLookup, touchedVoronoiCells);
+    if (!sampleBuild.anyActiveBrittleCell || sampleBuild.samples.empty()) {
         return;
     }
 
+    const auto& surfaceGrid = *sourceView.surfaceGrid;
     const double radiusMeters = std::max(sourceView.planetRadiusMeters, 1'000.0);
     const double cellSpacingMeters =
         sourceView.characteristicCellSpacingMeters > 1'000.0
             ? sourceView.characteristicCellSpacingMeters
             : radiusMeters *
                   std::sqrt((4.0 * std::numbers::pi) / static_cast<double>(std::max(surfaceGrid.totalCellCount, 1U)));
-    const double blendRadiusMeters = 1.45 * cellSpacingMeters;
-    const float radiusFloat = static_cast<float>(radiusMeters);
-    const float inverseBlendRadiusSquared = static_cast<float>(1.0 / (blendRadiusMeters * blendRadiusMeters));
+    const double blendRadiusMeters = 1.42 * cellSpacingMeters;
+    const double inverseBlendRadiusSquared = 1.0 / (blendRadiusMeters * blendRadiusMeters);
     const double blendRatio = std::min(blendRadiusMeters / radiusMeters, 1.4);
-    const float minimumDotProduct = static_cast<float>(1.0 - 0.52 * blendRatio * blendRatio);
+    const double minimumDotProduct = 1.0 - 0.52 * blendRatio * blendRatio;
 
     std::vector<glm::vec3> brittleFluxVectors(totalCellsConstant, glm::vec3{0.0f});
     runBrittleRowBands(sideCellsConstant, workQueue, [&](std::uint32_t beginRow, std::uint32_t endRow) noexcept {
@@ -139,70 +243,34 @@ void applyStageABrittleShearLocalization(const RegionalCrustSourceView& sourceVi
             const std::size_t rowOffset = static_cast<std::size_t>(row) * sideCellsConstant;
             for (std::uint32_t column = 0U; column < sideCellsConstant; ++column) {
                 const std::size_t cellIndex = rowOffset + column;
-                const auto& rawPoint = cellUnitDirections[cellIndex];
-                const glm::vec3 pointDirection{static_cast<float>(rawPoint.coordinateX),
-                                               static_cast<float>(rawPoint.coordinateY),
-                                               static_cast<float>(rawPoint.coordinateZ)};
-                float totalWeight = 0.0f;
-                glm::vec3 weightedFlux{0.0f};
+                const core::Vector3Double pointDirection = cellUnitDirections[cellIndex];
+                const glm::vec3 rawTangent = kinematic.tangentUnitU[cellIndex];
+                core::Vector3Double tangentBasisA{static_cast<double>(rawTangent.x), static_cast<double>(rawTangent.y),
+                                                  static_cast<double>(rawTangent.z)};
+                tangentBasisA = core::subtractVectors(
+                    tangentBasisA,
+                    core::scaleVector(pointDirection, core::computeDotProduct(tangentBasisA, pointDirection)));
+                const double basisLength = core::computeVectorLength(tangentBasisA);
+                if (!(basisLength > 1.0e-12)) {
+                    continue;
+                }
+                tangentBasisA = core::scaleVector(tangentBasisA, 1.0 / basisLength);
+                const core::Vector3Double tangentBasisB = core::computeCrossProduct(pointDirection, tangentBasisA);
 
-                for (const auto& kernel : kernels) {
-                    const float dotProduct = pointDirection.x * kernel.unitDirection.x +
-                                             pointDirection.y * kernel.unitDirection.y +
-                                             pointDirection.z * kernel.unitDirection.z;
-                    if (dotProduct < minimumDotProduct) {
-                        continue;
-                    }
-                    const glm::vec3 chordMeters = (pointDirection - kernel.unitDirection) * radiusFloat;
-                    const float distanceSquared =
-                        chordMeters.x * chordMeters.x + chordMeters.y * chordMeters.y + chordMeters.z * chordMeters.z;
-                    const float normalizedRadiusSquared = distanceSquared * inverseBlendRadiusSquared;
-                    if (!(normalizedRadiusSquared < 1.0f)) {
-                        continue;
-                    }
-                    const float compactEnvelope = 1.0f - normalizedRadiusSquared;
-                    const float envelopeSquared = compactEnvelope * compactEnvelope;
-                    const float blendWeight = envelopeSquared * envelopeSquared;
-                    totalWeight += blendWeight;
-                    if (!kernel.active) {
-                        continue;
-                    }
-
-                    const float acrossStrikeMeters = chordMeters.x * kernel.principalNormalUnit.x +
-                                                     chordMeters.y * kernel.principalNormalUnit.y +
-                                                     chordMeters.z * kernel.principalNormalUnit.z;
-                    const float alongStrikeMeters = chordMeters.x * kernel.principalStrikeUnit.x +
-                                                    chordMeters.y * kernel.principalStrikeUnit.y +
-                                                    chordMeters.z * kernel.principalStrikeUnit.z;
-                    const float primaryPhase = kernel.wavenumber * acrossStrikeMeters +
-                                               0.28f * std::sin(0.37f * kernel.wavenumber * alongStrikeMeters);
-                    const float primaryFluxScalar =
-                        kernel.compressionWeight *
-                            evaluateConvergentThrustFlux(primaryPhase, kernel.asymmetryPolarity) +
-                        kernel.extensionWeight * evaluateExtensionalGrabenFlux(primaryPhase);
-
-                    const float conjugateWavenumber = 1.15f * kernel.wavenumber;
-                    const float plusDot = chordMeters.x * kernel.conjugatePlusNormalUnit.x +
-                                          chordMeters.y * kernel.conjugatePlusNormalUnit.y +
-                                          chordMeters.z * kernel.conjugatePlusNormalUnit.z;
-                    const float minusDot = chordMeters.x * kernel.conjugateMinusNormalUnit.x +
-                                           chordMeters.y * kernel.conjugateMinusNormalUnit.y +
-                                           chordMeters.z * kernel.conjugateMinusNormalUnit.z;
-                    const float plusFluxScalar =
-                        kernel.conjugateWeight * evaluateConjugateShearFlux(conjugateWavenumber * plusDot);
-                    const float minusFluxScalar =
-                        kernel.conjugateWeight * evaluateConjugateShearFlux(conjugateWavenumber * minusDot);
-
-                    const glm::vec3 cellFlux =
-                        kernel.fluxScaleSquareMeters * (primaryFluxScalar * kernel.principalNormalUnit +
-                                                        plusFluxScalar * kernel.conjugatePlusNormalUnit +
-                                                        minusFluxScalar * kernel.conjugateMinusNormalUnit);
-                    weightedFlux += blendWeight * cellFlux;
+                const auto evaluation = evaluateSmoothVoronoiBrittleFields(
+                    sampleBuild.samples, pointDirection, tangentBasisA, tangentBasisB, radiusMeters,
+                    inverseBlendRadiusSquared, minimumDotProduct);
+                if (!evaluation.valid) {
+                    continue;
                 }
 
-                if (totalWeight > 1.0e-12f) {
-                    brittleFluxVectors[cellIndex] = weightedFlux * (1.0f / totalWeight);
-                }
+                const auto flux2D = evaluateNonPeriodicBrittleFlux2D(evaluation, cellSpacingMeters, radiusMeters);
+                const core::Vector3Double fluxVector3D =
+                    core::addVectors(core::scaleVector(tangentBasisA, flux2D.fluxSquareMetersA),
+                                     core::scaleVector(tangentBasisB, flux2D.fluxSquareMetersB));
+                brittleFluxVectors[cellIndex] = glm::vec3{static_cast<float>(fluxVector3D.coordinateX),
+                                                          static_cast<float>(fluxVector3D.coordinateY),
+                                                          static_cast<float>(fluxVector3D.coordinateZ)};
             }
         }
     });
@@ -231,12 +299,12 @@ void applyStageABrittleShearLocalization(const RegionalCrustSourceView& sourceVi
                                          (tileInOut.elevationMeters[center + sideCellsConstant] -
                                           tileInOut.elevationMeters[center - sideCellsConstant]) /
                                          std::max(kinematic.spacingV[center], 1.0f);
-                    const float scarpFactor = std::clamp((std::hypot(slopeU, slopeV) - 0.20f) / 0.55f, 0.0f, 1.0f);
+                    const float scarpFactor = std::clamp((std::hypot(slopeU, slopeV) - 0.18f) / 0.50f, 0.0f, 1.0f);
                     if (scarpFactor > 0.0f) {
                         const float currentDamage = tileInOut.rockDamage[center];
                         tileInOut.rockDamage[center] =
-                            std::clamp(currentDamage + (1.0f - currentDamage) * 0.42f * scarpFactor, 0.0f, 1.0f);
-                        exhumation = std::max(exhumation, 0.85f * std::abs(deltaThrow) * scarpFactor);
+                            std::clamp(currentDamage + (1.0f - currentDamage) * 0.48f * scarpFactor, 0.0f, 1.0f);
+                        exhumation = std::max(exhumation, 0.90f * std::abs(deltaThrow) * scarpFactor);
                     }
                 }
                 tileInOut.exhumationDepthMeters[center] = exhumation;

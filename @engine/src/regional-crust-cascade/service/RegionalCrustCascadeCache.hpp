@@ -69,6 +69,11 @@ class RegionalCrustCascadeCache final {
                                std::span<const RegionalCrustTileKey> requestedKeys);
 
     void clear();
+
+    [[nodiscard]] std::uint64_t cacheVersion() const noexcept {
+        return cacheVersion_.load(std::memory_order_acquire);
+    }
+
     [[nodiscard]] RegionalCrustCascadeCacheStatistics readStatistics() const;
 
   private:
@@ -119,6 +124,8 @@ class RegionalCrustCascadeCache final {
     std::mutex backgroundMutex_;
     std::condition_variable backgroundCondition_;
     BackgroundWarmBatch pendingBackgroundBatch_{};
+    std::vector<RegionalCrustTileKey> activeBatchKeys_;
+    std::size_t activeBatchCursor_ = 0U;
     bool hasPendingBackgroundBatch_ = false;
     bool stopBackgroundWorker_ = false;
     std::thread backgroundWorker_;

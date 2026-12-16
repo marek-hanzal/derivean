@@ -100,8 +100,9 @@ void stepStageBConjugateJointingAndStratigraphy(
                                         (elevationMeters[north + 1U] - elevationMeters[north - 1U])) *
                                        (inverseU * inverseV);
 
-                // Tensile bending along conjugate planes & cliff brows nucleates brittle rock joints (Pollard & Aydin
-                // 1988). Exposed bedrock fractures sharply; talus cover damps bedrock jointing.
+                // Tensile bending along conjugate planes & steep-wall chute vs buttress localization (Pollard & Aydin
+                // 1988). Exposed bedrock above 18 deg concentrates fractures into concave chutes while convex rock ribs
+                // shed debris and stand as angular buttresses; talus cover damps bedrock jointing.
                 const float curvaturePlus =
                     area * (plusU * plusU * heightUU + 2.0f * plusU * plusV * heightUV + plusV * plusV * heightVV);
                 const float curvatureMinus = area * (minusU * minusU * heightUU + 2.0f * minusU * minusV * heightUV +
@@ -110,14 +111,32 @@ void stepStageBConjugateJointingAndStratigraphy(
                 const float slopePlus = slopeU * plusU + slopeV * plusV;
                 const float slopeMinus = slopeU * minusU + slopeV * minusV;
                 const float conjugateSlopeAlignment =
-                    (slopePlus * slopePlus + slopeMinus * slopeMinus) / (slopeSquared + 0.04f);
+                    (slopePlus * slopePlus + slopeMinus * slopeMinus) / (slopeSquared + 0.03f);
+
+                // Planform contour curvature: positive in concave couloir chutes, negative on convex rock ribs.
+                float contourCurvature = 0.0f;
+                if (slopeSquared > 0.04f) {
+                    const float inverseSlopeSquared = 1.0f / slopeSquared;
+                    contourCurvature =
+                        area *
+                        (slopeV * slopeV * heightUU - 2.0f * slopeU * slopeV * heightUV + slopeU * slopeU * heightVV) *
+                        inverseSlopeSquared;
+                }
+                const float concaveChuteDrive =
+                    std::max(0.0f, contourCurvature) / (std::max(0.0f, contourCurvature) + 0.65f);
+                const float convexButtressResistance =
+                    std::max(0.0f, -contourCurvature) / (std::max(0.0f, -contourCurvature) + 0.85f);
 
                 const float bedrockExposure = 1.0f / (1.0f + 0.65f * std::max(talusThicknessMeters[center], 0.0f));
-                const float steepCliffFactor = slopeSquared / (slopeSquared + 0.18f);
-                const float stressDrive = bedrockExposure * (0.35f + 0.65f * principalAnisotropy[center]) *
-                                          (0.42f * (convexBending / (convexBending + 1.4f)) +
-                                           0.58f * steepCliffFactor * conjugateSlopeAlignment) *
-                                          (0.25f + 0.75f * initialDamage[center]);
+                const float steepExcess = std::max(0.0f, slopeSquared - 0.09f);
+                const float steepCliffFactor = steepExcess / (steepExcess + 0.14f);
+                const float weakStratumDrive = 1.0f + 0.55f * (1.0f - stratumCompetence);
+                const float stressDrive = bedrockExposure * weakStratumDrive *
+                                          (0.35f + 0.65f * principalAnisotropy[center]) *
+                                          (0.32f * (convexBending / (convexBending + 1.1f)) +
+                                           0.42f * steepCliffFactor * conjugateSlopeAlignment +
+                                           0.45f * steepCliffFactor * concaveChuteDrive) *
+                                          (0.28f + 0.72f * initialDamage[center]);
 
                 const float jointNow = jointDamageIn[center];
                 const float jointUU =
@@ -133,16 +152,18 @@ void stepStageBConjugateJointingAndStratigraphy(
                 const float jointAlongMinus =
                     minusU * minusU * jointUU + 2.0f * minusU * minusV * jointUV + minusV * minusV * jointVV;
                 const float jointAnisotropicLaplacian =
-                    0.46f * (jointAlongPlus + jointAlongMinus) + 0.08f * (jointUU + jointVV);
+                    0.48f * (jointAlongPlus + jointAlongMinus) + 0.04f * (jointUU + jointVV);
 
-                const float updatedJoint = std::clamp(jointNow + 0.15f * area * jointAnisotropicLaplacian +
-                                                          0.20f * stressDrive * (1.0f - jointNow) - 0.025f * jointNow,
-                                                      0.0f, 1.0f);
+                const float buttressPreservation = 0.14f * steepCliffFactor * convexButtressResistance * jointNow;
+                const float updatedJoint =
+                    std::clamp(jointNow + 0.15f * area * jointAnisotropicLaplacian +
+                                   0.28f * stressDrive * (1.0f - jointNow) - 0.025f * jointNow - buttressPreservation,
+                               0.0f, 1.0f);
                 nextJointDamageOut[center] = updatedJoint;
                 effectiveCompetenceOut[center] =
-                    std::clamp(stratumCompetence * (1.0f - 0.72f * updatedJoint), 0.10f, 1.0f);
+                    std::clamp(stratumCompetence * (1.0f - 0.78f * updatedJoint), 0.10f, 1.0f);
                 effectiveRockDamageOut[center] = std::clamp(
-                    initialDamage[center] + (1.0f - initialDamage[center]) * 0.58f * updatedJoint, 0.0f, 1.0f);
+                    initialDamage[center] + (1.0f - initialDamage[center]) * 0.68f * updatedJoint, 0.0f, 1.0f);
             }
         }
     });

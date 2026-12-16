@@ -82,10 +82,10 @@ RegionalCrustTile solveStageAMacroTile(const RegionalCrustSourceView& sourceView
     const bool hasLocalizedFluid = redistributeSurfaceFluidEdifices(
         sourceView, initialization.unitDirections, initialization.touchedVoronoiCells, kinematic, tile, workQueue);
 
-    // Exact Stefan-Boltzmann glowing thermal conduit focusing without double-counting fluid topography.
+    // Exact continuous Stefan-Boltzmann glowing thermal conduit focusing (thermal-only, never alters elevation).
     applyActiveFluidConduitLocalization(sourceView, initialization.unitDirections, initialization.touchedVoronoiCells,
                                         kinematic.spacingU, kinematic.spacingV, tile.principalAxisU,
-                                        tile.principalAxisV, tile, false);
+                                        tile.principalAxisV, tile);
 
     if (craters.appliedCraterCount > 0U) {
         tile.hasAnyEjecta = craters.hasAnyEjecta;
@@ -107,8 +107,8 @@ RegionalCrustTile solveStageAMacroTile(const RegionalCrustSourceView& sourceView
         });
     }
 
-    // Synchronous 12-iteration continuum solve + 3 conservative gravity-current steps (total stencil radius
-    // = 1 + 1 + 12 + 3 = 17 <= 20 -> exact < 1 mm tile seams across Stage A and parent-child Stage B).
+    // Synchronous 12-iteration continuum solve + 6 conservative gravity-current steps (total stencil radius
+    // = 1 + 1 + 12 + 6 = 20 <= 21 -> exact < 1 mm tile seams across Stage A and parent-child Stage B).
     std::vector<float> deflection(totalCells, 0.0f);
     std::vector<float> bendingMoment(totalCells, 0.0f);
     std::vector<float> nextDamage(totalCells, 0.0f);
@@ -156,9 +156,9 @@ RegionalCrustTile solveStageAMacroTile(const RegionalCrustSourceView& sourceView
                 }
             });
         }
-        if (hasFluid && (iteration == 2U || iteration == 6U || iteration == 10U)) {
+        if (hasFluid && (iteration % 2U == 1U)) {
             stepConservativeSurfaceFluidGravityCurrent(
-                sideCells, gravityMetersPerSecondSquared, 420.0, kinematic.spacingU, kinematic.spacingV,
+                sideCells, gravityMetersPerSecondSquared, 540.0, kinematic.spacingU, kinematic.spacingV,
                 kinematic.cellArea, kinematic.fluidDensityKilogramsPerCubicMeter, kinematic.fluidViscosityPascalSeconds,
                 tile.elevationMeters, tile.emplacedFluidThicknessMeters, hillslopeScratch, workQueue);
         }

@@ -1,9 +1,12 @@
+// Cohesive single-owner excess-only strike-aligned fissure conduit injector (~263 lines): computes compact fissure
+// integrals, filters localized mobile excess above regional flood-sheet baselines, and updates tile fluid state.
 #include "regional-crust-cascade/fn/RedistributeSurfaceFluidEdifices.hpp"
 
 #include "crustal-surface/fn/CrustalStratigraphyHelpers.hpp"
 #include "regional-crust-cascade/constant/RegionalCrustCascadeConstants.hpp"
 #include "regional-crust-cascade/fn/EvaluateVoronoiCellStressFrame.hpp"
 #include "regional-crust-cascade/fn/ReadRegionalCrustSourceCell.hpp"
+#include "regional-crust-cascade/fn/RegionalVoronoiNeighborhoodHelpers.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 
@@ -18,10 +21,10 @@ namespace {
 
 constexpr std::uint32_t sideCellsConstant = regionalTileTotalSideCells;
 constexpr std::size_t totalCellsConstant = regionalTileTotalCellCount;
-constexpr double summitDepressionRadiusRatio = 0.24;
-constexpr double summitDepressionDecayRate = 1.0 / (summitDepressionRadiusRatio * summitDepressionRadiusRatio);
+constexpr double axialCleftDecayRate = 10.0;
+constexpr double strikeProfileIntegral = 16.0 / 15.0;
 
-struct LocalizedFluidEdificeRecord {
+struct LocalizedFissureConduitRecord {
     core::Vector3Double conduitDirection{1.0, 0.0, 0.0};
     core::Vector3Double strikeUnit{0.0, 1.0, 0.0};
     core::Vector3Double normalUnit{0.0, 0.0, 1.0};
@@ -29,13 +32,13 @@ struct LocalizedFluidEdificeRecord {
     double inverseSemiAxisStrike = 1.0;
     double inverseSemiAxisNormal = 1.0;
     double peakHeightScaleMeters = 0.0;
-    double summitCollapseFraction = 0.0;
+    double axialCleftFraction = 0.0;
     double densityKilogramsPerCubicMeter = 2'950.0;
     double viscosityPascalSeconds = 100.0;
     double logViscosityPascalSeconds = 4.605170185988092;
 };
 
-template <typename Body> void runEdificeRowBands(std::uint32_t rowCount, core::WorkQueue* workQueue, Body&& body) {
+template <typename Body> void runFissureRowBands(std::uint32_t rowCount, core::WorkQueue* workQueue, Body&& body) {
     constexpr std::uint32_t rowsPerBatch = 16U;
     const std::size_t batchCount = (static_cast<std::size_t>(rowCount) + rowsPerBatch - 1U) / rowsPerBatch;
     if (workQueue != nullptr && batchCount > 1U) {
@@ -49,29 +52,40 @@ template <typename Body> void runEdificeRowBands(std::uint32_t rowCount, core::W
     }
 }
 
-} // namespace
-
-double evaluateCompactEdificeRadialKernel(double normalizedRadiusSquared, double summitCollapseFraction) noexcept {
-    if (!(normalizedRadiusSquared < 1.0)) {
-        return 0.0;
+[[nodiscard]] double computeAxialCleftGaussianIntegral() noexcept {
+    constexpr int sampleCount = 64;
+    constexpr double step = 1.0 / static_cast<double>(sampleCount);
+    double sum = 0.0;
+    for (int index = 0; index < sampleCount; ++index) {
+        const double coordinate = (static_cast<double>(index) + 0.5) * step;
+        const double coordinateSquared = coordinate * coordinate;
+        const double envelope = 1.0 - coordinateSquared;
+        sum += envelope * envelope * std::exp(-axialCleftDecayRate * coordinateSquared);
     }
-    const double safeRadiusSquared = std::max(normalizedRadiusSquared, 0.0);
-    const double envelope = 1.0 - safeRadiusSquared;
-    const double domeProfile = envelope * envelope * envelope;
-    const double clampedCollapse = std::clamp(summitCollapseFraction, 0.0, 0.45);
-    const double collapseFactor = 1.0 - clampedCollapse * std::exp(-safeRadiusSquared * summitDepressionDecayRate);
-    return domeProfile * collapseFactor;
+    return 2.0 * step * sum;
 }
 
-double computeCompactEdificeDiskIntegral(double summitCollapseFraction) noexcept {
-    constexpr double alpha = summitDepressionDecayRate;
-    const double inverseAlpha = 1.0 / alpha;
-    const double inverseAlphaSquared = inverseAlpha * inverseAlpha;
-    const double inverseAlphaCubed = inverseAlphaSquared * inverseAlpha;
-    const double inverseAlphaFourth = inverseAlphaCubed * inverseAlpha;
-    const double collapseIntegral = inverseAlpha - 3.0 * inverseAlphaSquared + 6.0 * inverseAlphaCubed -
-                                    6.0 * (1.0 - std::exp(-alpha)) * inverseAlphaFourth;
-    return 0.25 - std::clamp(summitCollapseFraction, 0.0, 0.45) * collapseIntegral;
+} // namespace
+
+double evaluateCompactFissureConduitKernel(double normalizedStrike, double normalizedNormal,
+                                           double axialCleftFraction) noexcept {
+    const double strikeSquared = normalizedStrike * normalizedStrike;
+    const double normalSquared = normalizedNormal * normalizedNormal;
+    if (!(strikeSquared < 1.0) || !(normalSquared < 1.0)) {
+        return 0.0;
+    }
+    const double strikeEnvelope = 1.0 - strikeSquared;
+    const double normalEnvelope = 1.0 - normalSquared;
+    const double clampedCleft = std::clamp(axialCleftFraction, 0.0, 0.45);
+    const double cleftFactor = 1.0 - clampedCleft * std::exp(-axialCleftDecayRate * normalSquared);
+    return (strikeEnvelope * strikeEnvelope) * (normalEnvelope * normalEnvelope) * cleftFactor;
+}
+
+double computeCompactFissureConduitIntegral(double axialCleftFraction) noexcept {
+    static const double cachedGaussianIntegral = computeAxialCleftGaussianIntegral();
+    const double clampedCleft = std::clamp(axialCleftFraction, 0.0, 0.45);
+    const double normalIntegral = strikeProfileIntegral - clampedCleft * cachedGaussianIntegral;
+    return strikeProfileIntegral * normalIntegral;
 }
 
 bool redistributeSurfaceFluidEdifices(const RegionalCrustSourceView& sourceView,
@@ -88,35 +102,36 @@ bool redistributeSurfaceFluidEdifices(const RegionalCrustSourceView& sourceView,
         return false;
     }
 
-    const auto candidateCells = collectExpandedVoronoiNeighborhood(*surfaceGrid, touchedVoronoiCells);
-    std::vector<std::uint32_t> activeFluidCells;
-    activeFluidCells.reserve(candidateCells.size());
-    for (const std::uint32_t candidateIndex : candidateCells) {
-        const float fluidThickness = crustalSurface->emplacedSurfaceFluidThicknessMeters[candidateIndex];
-        if (std::isfinite(fluidThickness) && fluidThickness > 1.0e-4f) {
-            activeFluidCells.push_back(candidateIndex);
-        }
-    }
-    if (activeFluidCells.empty()) {
-        return false;
-    }
-
     const simulation::crustalSurface::SpeciesPropertyLookup ownedSpeciesLookup =
         sourceView.speciesLookup != nullptr ? *sourceView.speciesLookup
                                             : simulation::crustalSurface::buildSpeciesPropertyLookup(
                                                   simulation::thermodynamics::defaultComponentLaws());
+
+    const auto candidateCells = collectExpandedVoronoiNeighborhood(*surfaceGrid, touchedVoronoiCells);
+    std::vector<std::pair<std::uint32_t, double>> excessFluidCells;
+    excessFluidCells.reserve(candidateCells.size());
+    for (const std::uint32_t candidateIndex : candidateCells) {
+        const double excessThicknessMeters = computeLocalizedExcessFluidThicknessMeters(
+            *surfaceGrid, crustalSurface, ownedSpeciesLookup, candidateIndex);
+        if (excessThicknessMeters > 1.0e-4) {
+            excessFluidCells.emplace_back(candidateIndex, excessThicknessMeters);
+        }
+    }
+    if (excessFluidCells.empty()) {
+        return false;
+    }
+
     const double radiusMeters = std::max(sourceView.planetRadiusMeters, 1'000.0);
     const double radiusSquared = radiusMeters * radiusMeters;
 
-    std::vector<LocalizedFluidEdificeRecord> edifices;
-    edifices.reserve(activeFluidCells.size());
-    for (const std::uint32_t voronoiCell : activeFluidCells) {
+    std::vector<LocalizedFissureConduitRecord> conduits;
+    conduits.reserve(excessFluidCells.size());
+    for (const auto& [voronoiCell, excessThicknessMeters] : excessFluidCells) {
         const auto cellFields = readRegionalCrustSourceCell(sourceView, ownedSpeciesLookup, voronoiCell);
-        const double totalThicknessMeters = std::max(static_cast<double>(cellFields.emplacedFluidThicknessMeters), 0.0);
         const double cellAreaSquareMeters = radiusSquared * surfaceGrid->cellSolidAnglesSteradians[voronoiCell];
         const double viscosity = std::max(static_cast<double>(cellFields.surfaceFluidViscosityPascalSeconds), 1.0e-3);
         const double localizedVolumeCubicMeters =
-            computeConstructibleLocalizedFluidVolumeCubicMeters(totalThicknessMeters, cellAreaSquareMeters, viscosity);
+            computeConstructibleLocalizedFluidVolumeCubicMeters(excessThicknessMeters, cellAreaSquareMeters, viscosity);
         if (!(localizedVolumeCubicMeters > 1.0)) {
             continue;
         }
@@ -140,25 +155,35 @@ bool redistributeSurfaceFluidEdifices(const RegionalCrustSourceView& sourceView,
         }
         const core::Vector3Double projectedNormal = core::computeCrossProduct(conduitDirection, projectedStrike);
 
+        // Inject conserved excess volume along a narrow stress-aligned fracture fissure (NOT a broad oval pillow), so
+        // subsequent conservative gravity-current steps flow lava downhill along real valleys & fault scarps.
         const double targetSlope = computeTargetEdificeSlopeFromViscosity(viscosity);
-        const double preliminaryRadiusMeters = std::clamp(
-            std::cbrt(localizedVolumeCubicMeters / (std::numbers::pi * 0.24 * targetSlope)), 1'400.0, 10'500.0);
+        const double preliminaryRadiusMeters =
+            std::clamp(std::cbrt(localizedVolumeCubicMeters / (strikeProfileIntegral * targetSlope)), 750.0, 4'800.0);
         const double preliminaryPeakMeters =
-            localizedVolumeCubicMeters / (std::numbers::pi * 0.24 * preliminaryRadiusMeters * preliminaryRadiusMeters);
-        const double summitCollapseFraction = 0.34 * (preliminaryPeakMeters / (preliminaryPeakMeters + 240.0));
-        const double exactDiskIntegral = computeCompactEdificeDiskIntegral(summitCollapseFraction);
+            localizedVolumeCubicMeters / (strikeProfileIntegral * preliminaryRadiusMeters * preliminaryRadiusMeters);
+        const double axialCleftFraction = 0.36 * (preliminaryPeakMeters / (preliminaryPeakMeters + 180.0));
+        const double exactIntegral = computeCompactFissureConduitIntegral(axialCleftFraction);
         const double equivalentRadiusMeters =
-            std::clamp(std::cbrt(localizedVolumeCubicMeters / (std::numbers::pi * exactDiskIntegral * targetSlope)),
-                       1'400.0, 10'500.0);
-        const double elongationRatio = 1.0 + 0.65 * stressFrame.principalAnisotropy;
+            std::clamp(std::cbrt(localizedVolumeCubicMeters / (exactIntegral * targetSlope)), 750.0, 4'800.0);
+        const double elongationRatio = 3.2 + 2.0 * stressFrame.principalAnisotropy;
         const double sqrtElongation = std::sqrt(elongationRatio);
-        const double semiAxisStrikeMeters = equivalentRadiusMeters * sqrtElongation;
-        const double semiAxisNormalMeters = equivalentRadiusMeters / sqrtElongation;
-        const double peakHeightScaleMeters = localizedVolumeCubicMeters / (std::numbers::pi * semiAxisStrikeMeters *
-                                                                           semiAxisNormalMeters * exactDiskIntegral);
+        double semiAxisStrikeMeters = std::clamp(equivalentRadiusMeters * sqrtElongation, 1'600.0, 5'800.0);
+        double semiAxisNormalMeters = std::clamp(equivalentRadiusMeters / sqrtElongation, 620.0, 2'200.0);
+        double peakHeightScaleMeters =
+            localizedVolumeCubicMeters / (semiAxisStrikeMeters * semiAxisNormalMeters * exactIntegral);
+        constexpr double maximumConduitPeakMeters = 1'050.0;
+        if (peakHeightScaleMeters > maximumConduitPeakMeters) {
+            const double widthExpansion = std::sqrt(peakHeightScaleMeters / maximumConduitPeakMeters);
+            semiAxisStrikeMeters *= widthExpansion;
+            semiAxisNormalMeters *= widthExpansion;
+            peakHeightScaleMeters =
+                localizedVolumeCubicMeters / (semiAxisStrikeMeters * semiAxisNormalMeters * exactIntegral);
+        }
 
-        const double maximumChordRatio = std::min((semiAxisStrikeMeters * 1.05) / radiusMeters, 1.4);
-        edifices.push_back(LocalizedFluidEdificeRecord{
+        const double boundingRadiusMeters = std::hypot(semiAxisStrikeMeters, semiAxisNormalMeters);
+        const double maximumChordRatio = std::min((boundingRadiusMeters * 1.05) / radiusMeters, 1.4);
+        conduits.push_back(LocalizedFissureConduitRecord{
             .conduitDirection = conduitDirection,
             .strikeUnit = projectedStrike,
             .normalUnit = projectedNormal,
@@ -166,18 +191,18 @@ bool redistributeSurfaceFluidEdifices(const RegionalCrustSourceView& sourceView,
             .inverseSemiAxisStrike = 1.0 / semiAxisStrikeMeters,
             .inverseSemiAxisNormal = 1.0 / semiAxisNormalMeters,
             .peakHeightScaleMeters = peakHeightScaleMeters,
-            .summitCollapseFraction = summitCollapseFraction,
+            .axialCleftFraction = axialCleftFraction,
             .densityKilogramsPerCubicMeter =
                 std::max(static_cast<double>(cellFields.surfaceFluidDensityKilogramsPerCubicMeter), 100.0),
             .viscosityPascalSeconds = viscosity,
             .logViscosityPascalSeconds = std::log(viscosity),
         });
     }
-    if (edifices.empty()) {
+    if (conduits.empty()) {
         return false;
     }
 
-    runEdificeRowBands(sideCellsConstant, workQueue, [&](std::uint32_t beginRow, std::uint32_t endRow) noexcept {
+    runFissureRowBands(sideCellsConstant, workQueue, [&](std::uint32_t beginRow, std::uint32_t endRow) noexcept {
         for (std::uint32_t row = beginRow; row < endRow; ++row) {
             const std::size_t rowOffset = static_cast<std::size_t>(row) * sideCellsConstant;
             for (std::uint32_t column = 0U; column < sideCellsConstant; ++column) {
@@ -191,29 +216,30 @@ bool redistributeSurfaceFluidEdifices(const RegionalCrustSourceView& sourceView,
                 double weightedLogViscositySum = 0.0;
                 double lastViscosity = 100.0;
                 std::uint32_t contributorCount = 0U;
-                for (const auto& edifice : edifices) {
-                    if (core::computeDotProduct(pointDirection, edifice.conduitDirection) < edifice.minimumDotProduct) {
+                for (const auto& conduit : conduits) {
+                    if (core::computeDotProduct(pointDirection, conduit.conduitDirection) < conduit.minimumDotProduct) {
                         continue;
                     }
                     const core::Vector3Double chordMeters = core::scaleVector(
-                        core::subtractVectors(pointDirection, edifice.conduitDirection), radiusMeters);
+                        core::subtractVectors(pointDirection, conduit.conduitDirection), radiusMeters);
                     const double normalizedStrike =
-                        core::computeDotProduct(chordMeters, edifice.strikeUnit) * edifice.inverseSemiAxisStrike;
-                    const double normalizedNormal =
-                        core::computeDotProduct(chordMeters, edifice.normalUnit) * edifice.inverseSemiAxisNormal;
-                    const double normalizedRadiusSquared =
-                        normalizedStrike * normalizedStrike + normalizedNormal * normalizedNormal;
-                    if (!(normalizedRadiusSquared < 1.0)) {
+                        core::computeDotProduct(chordMeters, conduit.strikeUnit) * conduit.inverseSemiAxisStrike;
+                    if (!(normalizedStrike * normalizedStrike < 1.0)) {
                         continue;
                     }
-                    const double thicknessMeters =
-                        edifice.peakHeightScaleMeters *
-                        evaluateCompactEdificeRadialKernel(normalizedRadiusSquared, edifice.summitCollapseFraction);
+                    const double normalizedNormal =
+                        core::computeDotProduct(chordMeters, conduit.normalUnit) * conduit.inverseSemiAxisNormal;
+                    if (!(normalizedNormal * normalizedNormal < 1.0)) {
+                        continue;
+                    }
+                    const double thicknessMeters = conduit.peakHeightScaleMeters *
+                                                   evaluateCompactFissureConduitKernel(
+                                                       normalizedStrike, normalizedNormal, conduit.axialCleftFraction);
                     if (thicknessMeters > 0.0) {
                         localizedFluidMeters += thicknessMeters;
-                        weightedDensitySum += thicknessMeters * edifice.densityKilogramsPerCubicMeter;
-                        weightedLogViscositySum += thicknessMeters * edifice.logViscosityPascalSeconds;
-                        lastViscosity = edifice.viscosityPascalSeconds;
+                        weightedDensitySum += thicknessMeters * conduit.densityKilogramsPerCubicMeter;
+                        weightedLogViscositySum += thicknessMeters * conduit.logViscosityPascalSeconds;
+                        lastViscosity = conduit.viscosityPascalSeconds;
                         ++contributorCount;
                     }
                 }

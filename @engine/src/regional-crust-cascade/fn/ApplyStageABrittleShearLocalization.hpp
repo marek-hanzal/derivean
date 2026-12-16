@@ -24,10 +24,11 @@ void applyConservativeVectorFluxDivergence(std::uint32_t sideCells, std::span<co
                                            bool zeroExteriorBoundaryFlux, std::vector<float>& elevationMetersInOut,
                                            std::vector<float>& deltaElevationOut, core::WorkQueue* workQueue = nullptr);
 
-// Solves finite-displacement brittle shear localization & elastic-brittle fault-block escarpments on Stage A (256 m)
-// directly from L_surface deformation state (Anderson 1951; Suppe 1983; Lavier et al. 2000; Turcotte & Schubert 2014).
-// Strictly mass/volume conserving via finite-volume flux divergence, zero procedural noise, zero FaultRegime branching,
-// and exact 0.000000000 m on uniform spheres.
+// Solves non-periodic brittle fault-step shock sharpening, rift-axis graben subsidence, and asymmetric convergent
+// thrust-ridge compression on Stage A (256 m) strictly from irregular L_surface elevation, damage, and plate strain
+// fields (Anderson 1951; Suppe 1983; Lavier et al. 2000; Turcotte & Schubert 2014). Strictly mass/volume conserving via
+// finite-volume flux divergence, zero periodic waves, zero procedural noise, zero FaultRegime branching, and exact
+// 0.000000000 m on uniform spheres and constant-damage plains.
 void applyStageABrittleShearLocalization(const RegionalCrustSourceView& sourceView,
                                          std::span<const core::Vector3Double> cellUnitDirections,
                                          std::span<const std::uint32_t> touchedVoronoiCells,
