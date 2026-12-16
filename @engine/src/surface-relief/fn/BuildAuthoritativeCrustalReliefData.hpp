@@ -13,6 +13,10 @@
 #include <memory>
 #include <vector>
 
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
+
 namespace derivean::engine::surfaceExplorer {
 
 // Unified authoritative surface fields extracted once from Snapshot's CrustalSurfaceState (L_surface) when present,
@@ -44,6 +48,12 @@ struct AuthoritativeCrustalReliefData {
 [[nodiscard]] const simulation::crustalSurface::CrustalSurfaceState* findAuthoritativeCrustalSurfaceState(
     const planetRun::Snapshot& snapshot) noexcept;
 
-[[nodiscard]] AuthoritativeCrustalReliefData buildAuthoritativeCrustalReliefData(const planetRun::Snapshot& snapshot);
+[[nodiscard]] AuthoritativeCrustalReliefData buildAuthoritativeCrustalReliefData(const planetRun::Snapshot& snapshot,
+                                                                                 core::WorkQueue* workQueue = nullptr);
+
+// Acquires (building in parallel once and caching by immutable Snapshot owners & revisions) the unified
+// AuthoritativeCrustalReliefData shared across PlanetSurfaceMap, PlanetarySurfaceRelief, POIs, and local flow.
+[[nodiscard]] std::shared_ptr<const AuthoritativeCrustalReliefData> acquireAuthoritativeCrustalReliefData(
+    const planetRun::Snapshot& snapshot, core::WorkQueue* workQueue = nullptr);
 
 } // namespace derivean::engine::surfaceExplorer

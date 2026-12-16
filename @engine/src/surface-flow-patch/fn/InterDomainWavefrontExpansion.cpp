@@ -2,9 +2,11 @@
 
 #include "surface-flow-patch/fn/BuildCoupledSurfaceFlowDomain.hpp"
 #include "surface-flow-patch/fn/WorldSurfaceFlowDomain.hpp"
+#include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bit>
 #include <cmath>
 #include <cstddef>
@@ -30,16 +32,47 @@ inline void mixDigestDouble(std::uint64_t& digestInOut, double value) noexcept {
 } // namespace
 
 std::uint64_t computeTileHydrodynamicStateDigest(const LocalSurfaceFlowPatch& patch) noexcept {
-    std::uint64_t digest = 14695981039346656037ULL;
+    constexpr std::uint64_t prime = 1099511628211ULL;
+    // Four independent FNV-1a lanes break the serial 64-bit multiply latency chain portably in ISO C++23.
+    std::uint64_t laneBed = 14695981039346656037ULL;
+    std::uint64_t laneDepth = 14695981039346656037ULL ^ 0x9e3779b97f4a7c15ULL;
+    std::uint64_t laneAccreted = 14695981039346656037ULL ^ 0xbf58476d1ce4e5b9ULL;
+    std::uint64_t laneTemperature = 14695981039346656037ULL ^ 0x94d049bb133111ebULL;
     for (const auto& cell : patch.state.cells) {
-        mixDigestDouble(digest, cell.bedElevationMeters);
-        mixDigestDouble(digest, cell.mobileDepthMeters);
-        mixDigestDouble(digest, cell.accretedBedThicknessMeters);
-        mixDigestDouble(digest, cell.temperatureKelvin);
+        mixDigestDouble(laneBed, cell.bedElevationMeters);
+        mixDigestDouble(laneDepth, cell.mobileDepthMeters);
+        mixDigestDouble(laneAccreted, cell.accretedBedThicknessMeters);
+        mixDigestDouble(laneTemperature, cell.temperatureKelvin);
     }
-    for (const double discharge : patch.state.edgeUnitDischargesSquareMetersPerSecond) {
-        mixDigestDouble(digest, discharge);
+    const auto& skinTemperatures = patch.cellSkinTemperaturesKelvin;
+    std::size_t skinIndex = 0U;
+    for (; skinIndex + 4U <= skinTemperatures.size(); skinIndex += 4U) {
+        mixDigestDouble(laneBed, skinTemperatures[skinIndex]);
+        mixDigestDouble(laneDepth, skinTemperatures[skinIndex + 1U]);
+        mixDigestDouble(laneAccreted, skinTemperatures[skinIndex + 2U]);
+        mixDigestDouble(laneTemperature, skinTemperatures[skinIndex + 3U]);
     }
+    for (; skinIndex < skinTemperatures.size(); ++skinIndex) {
+        mixDigestDouble(laneTemperature, skinTemperatures[skinIndex]);
+    }
+    const auto& discharges = patch.state.edgeUnitDischargesSquareMetersPerSecond;
+    std::size_t edgeIndex = 0U;
+    for (; edgeIndex + 4U <= discharges.size(); edgeIndex += 4U) {
+        mixDigestDouble(laneBed, discharges[edgeIndex]);
+        mixDigestDouble(laneDepth, discharges[edgeIndex + 1U]);
+        mixDigestDouble(laneAccreted, discharges[edgeIndex + 2U]);
+        mixDigestDouble(laneTemperature, discharges[edgeIndex + 3U]);
+    }
+    for (; edgeIndex < discharges.size(); ++edgeIndex) {
+        mixDigestDouble(laneBed, discharges[edgeIndex]);
+    }
+    std::uint64_t digest = laneBed;
+    digest ^= laneDepth;
+    digest *= prime;
+    digest ^= laneAccreted;
+    digest *= prime;
+    digest ^= laneTemperature;
+    digest *= prime;
     return digest == 0U ? 1U : digest;
 }
 
@@ -49,23 +82,53 @@ void markCommittedTileStateDigest(LocalSurfaceFlowPatch& patch) noexcept {
     }
 }
 
-void detectExternalPhysicalInputsInStore(PersistentSurfaceFlowStore& store) noexcept {
-    for (auto& [tileKey, entry] : store.tiles) {
-        static_cast<void>(tileKey);
-        auto& patch = entry.patch;
-        if (!patch.hasActiveMobileFlow || patch.lastCommittedStateDigest == 0U) {
-            continue;
-        }
+void detectExternalPhysicalInputsInStore(PersistentSurfaceFlowStore& store, core::WorkQueue* workQueue) noexcept {
+    constexpr std::size_t inlineTileBatchCapacity = 64U;
+    std::array<LocalSurfaceFlowPatch*, inlineTileBatchCapacity> candidateBatch{};
+    std::size_t batchCount = 0U;
+    std::atomic<bool> anyExternalMutation{false};
+    const auto inspectTile = [&](LocalSurfaceFlowPatch& patch) noexcept {
         const std::uint64_t currentDigest = computeTileHydrodynamicStateDigest(patch);
         if (currentDigest != patch.lastCommittedStateDigest) {
             patch.hasExternalPhysicalInput = true;
             patch.lastCommittedStateDigest = currentDigest;
+            anyExternalMutation.store(true, std::memory_order_relaxed);
         }
+    };
+    const auto flushBatch = [&]() noexcept {
+        if (batchCount == 0U) {
+            return;
+        }
+        if (workQueue == nullptr || batchCount <= 1U) {
+            for (std::size_t index = 0U; index < batchCount; ++index) {
+                inspectTile(*candidateBatch[index]);
+            }
+        } else {
+            workQueue->runBatch(batchCount, [&](std::size_t index) noexcept {
+                inspectTile(*candidateBatch[index]);
+            });
+        }
+        batchCount = 0U;
+    };
+    for (auto& [tileKey, entry] : store.tiles) {
+        static_cast<void>(tileKey);
+        if (!entry.patch.hasActiveMobileFlow || entry.patch.lastCommittedStateDigest == 0U) {
+            continue;
+        }
+        candidateBatch[batchCount++] = &entry.patch;
+        if (batchCount == inlineTileBatchCapacity) {
+            flushBatch();
+        }
+    }
+    flushBatch();
+    if (anyExternalMutation.load(std::memory_order_relaxed)) {
+        store.coupledStateBufferResident = false;
     }
 }
 
-void expandCoupledWavefrontGroup(PersistentSurfaceFlowStore& store, std::vector<LocalSurfaceFlowPatch*>& groupInOut) {
-    detectExternalPhysicalInputsInStore(store);
+void expandCoupledWavefrontGroup(PersistentSurfaceFlowStore& store, std::vector<LocalSurfaceFlowPatch*>& groupInOut,
+                                 core::WorkQueue* workQueue) {
+    detectExternalPhysicalInputsInStore(store, workQueue);
     if (groupInOut.empty()) {
         return;
     }

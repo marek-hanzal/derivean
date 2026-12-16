@@ -9,8 +9,12 @@
 #include "surface-collision-tile/fn/BuildSurfaceCollisionTile.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
+#include "surface-flow-patch/fn/AdvanceSurfaceFlowThermalSkin.hpp"
 #include "surface-flow-patch/fn/BuildLocalSurfaceFlowPatch.hpp"
+#include "surface-flow-patch/fn/InlineCellThermodynamics.hpp"
 #include "surface-flow-patch/fn/PersistentSurfaceFlowStore.hpp"
+#include "surface-flow-patch/fn/PublishLocalSurfaceFlowSnapshot.hpp"
+#include "surface-flow-patch/fn/SolveTwoLayerThermalCell.hpp"
 #include "surface-flow-patch/fn/WorldSurfaceFlowTileFrame.hpp"
 #include "surface-player-collision/service/SurfacePlayerCollision.hpp"
 #include "surface-relief/constant/SurfaceVoxelHeight.hpp"
@@ -23,6 +27,7 @@
 #include "thermodynamics/constant/ComponentKeys.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
 #include "voronoi-sphere/fn/BuildVoronoiSphereGrid.hpp"
+#include "work-queue/service/WorkQueue.hpp"
 
 #include <Jolt/Jolt.h>
 #include <Jolt/Physics/Collision/CastResult.h>
@@ -487,6 +492,185 @@ using namespace derivean::engine::surfaceFlowPatch;
     return std::isfinite(snapshot.ambientSkinTemperatureKelvin) && maximumCornerDeviationKelvin < 250.0;
 }
 
+[[nodiscard]] bool checkPartiallyMoltenFortyFourPercentAmbientContinuity(const planetRun::Snapshot& moltenSnapshot) {
+    // Regression for live 44%-melt hopping dark-circle bug (41.09S 154.21W: T_bulk ~ 1780 K, T_static_skin = 1523 K,
+    // solidus = 1475.2 K, liquidus = 2047.6 K, liquidMassFraction = 0.444).
+    constexpr double staticInitialSkinKelvin = 1523.0;
+    constexpr double bulkTemperatureKelvin = 1780.0;
+    constexpr double solidusKelvin = 1475.2;
+    constexpr double liquidusKelvin = 2047.6;
+    constexpr double mobileDepthMeters = 19'392.7;
+    constexpr double canonicalSubstepSeconds = defaultLocalFlowMaximumSubstepSeconds;
+
+    simulation::surfaceFlow::SurfaceFlowCellState cell{};
+    cell.bedElevationMeters = -mobileDepthMeters;
+    cell.mobileDepthMeters = mobileDepthMeters;
+    cell.temperatureKelvin = bulkTemperatureKelvin;
+    cell.liquidMassFraction = 0.444;
+    cell.densityKilogramsPerCubicMeter = 2850.0;
+    cell.specificHeatCapacityJoulesPerKilogramKelvin = 1200.0;
+    cell.thermalConductivityWattsPerMeterKelvin = 4.0;
+    cell.latentHeatOfFusionJoulesPerKilogram = 4.0e5;
+    cell.solidusTemperatureKelvin = solidusKelvin;
+    cell.liquidusTemperatureKelvin = liquidusKelvin;
+    cell.meltPercolationThreshold = 0.40;
+    cell.surfaceEmissivity = 0.92;
+    cell.surfaceAlbedo = 0.08;
+    cell.solarIrradianceWattsPerSquareMeter = 340.0;
+    cell.substrateConductanceWattsPerSquareMeterKelvin = 0.25;
+    cell.substrateTemperatureKelvin = bulkTemperatureKelvin;
+
+    LocalSurfaceFlowPatch patch{};
+    patch.hasActiveMobileFlow = true;
+    patch.gridSideCells = 2U;
+    patch.cellSpacingMeters = defaultLocalFlowCellSpacingMeters;
+    patch.planetRadiusMeters = 6.371e6;
+    patch.enableAstronomicalForcing = false;
+    patch.solverConfiguration.spaceTemperatureKelvin = 2.725;
+    patch.solverConfiguration.enablePhaseExchange = false;
+    patch.state.cells.assign(4U, cell);
+    patch.cellBaseElevationsMeters.assign(4U, 0.0);
+    patch.cellSkinTemperaturesKelvin.assign(4U, staticInitialSkinKelvin);
+    patch.cellIronFractions.assign(4U, 0.11f);
+    patch.quiescentAmbientReference = buildQuiescentAmbientOceanReference(patch);
+    if (!patch.quiescentAmbientReference.valid ||
+        std::abs(patch.quiescentAmbientReference.referenceInitialSkinTemperatureKelvin - staticInitialSkinKelvin) >
+            1.0e-6) {
+        std::fprintf(stderr, "[unified-relief] 44%%-melt ambient reference failed to initialize from static skin.\n");
+        return false;
+    }
+
+    // Mirror exact PlanetSurface.vert.slang resolveSurfaceEmissionRadiance shader ambient scaling formula.
+    const auto evaluateShaderAmbientTemperature = [](const LocalSurfaceFlowSnapshot& snapshot,
+                                                     float staticChunkTemperatureKelvin) noexcept -> float {
+        const float referenceKelvin = static_cast<float>(resolveAmbientMoltenSkinReferenceTemperatureKelvin(snapshot));
+        const float ambientSkinKelvin = static_cast<float>(snapshot.ambientSkinTemperatureKelvin);
+        double meltGateStartKelvin = 0.0;
+        double meltGateEndKelvin = 0.0;
+        computeAmbientMoltenSkinGateKelvin(snapshot, meltGateStartKelvin, meltGateEndKelvin);
+        const float gateStart = static_cast<float>(meltGateStartKelvin);
+        const float gateEnd = static_cast<float>(meltGateEndKelvin);
+        if (referenceKelvin > 1.0f && ambientSkinKelvin > 1.0f && ambientSkinKelvin < referenceKelvin &&
+            gateEnd > gateStart && staticChunkTemperatureKelvin > gateStart) {
+            const float meltSpan = std::max(1.0f, gateEnd - gateStart);
+            const float meltProgress = std::clamp((staticChunkTemperatureKelvin - gateStart) / meltSpan, 0.0f, 1.0f);
+            const float meltWeight = meltProgress * meltProgress * (3.0f - 2.0f * meltProgress);
+            const float cooledScale = std::clamp(ambientSkinKelvin / referenceKelvin, 0.15f, 1.0f);
+            return staticChunkTemperatureKelvin * (1.0f + (cooledScale - 1.0f) * meltWeight);
+        }
+        return staticChunkTemperatureKelvin;
+    };
+
+    constexpr std::array<double, 4U> checkpointSeconds{0.0, 22.0, 47.0, 120.0};
+    constexpr std::array<float, 5U> coldSolidRockKelvin{260.0f, 700.0f, 1100.0f, 1200.0f, 1400.0f};
+    std::array<double, 4U> observedBoundarySkinKelvin{};
+    double maximumBoundaryDeviationKelvin = 0.0;
+    double maximumShaderParityDeviationKelvin = 0.0;
+    double maximumColdRockChangeKelvin = 0.0;
+
+    simulation::surfaceFlow::SurfaceFlowCellState boundaryCell = cell;
+    double boundarySkinTemperatureKelvin = staticInitialSkinKelvin;
+    std::uint64_t currentSubstep = 0U;
+    for (std::size_t checkpointIndex = 0U; checkpointIndex < checkpointSeconds.size(); ++checkpointIndex) {
+        const std::uint64_t targetSubstep =
+            static_cast<std::uint64_t>(std::llround(checkpointSeconds[checkpointIndex] / canonicalSubstepSeconds));
+        while (currentSubstep < targetSubstep) {
+            const double skinThickness = computeRadiativeSkinThicknessMetersInline(boundaryCell.mobileDepthMeters);
+            const double skinMass = boundaryCell.densityKilogramsPerCubicMeter * skinThickness;
+            const double carriedSkinAnomalyJoules =
+                skinMass * (computeCellSpecificInternalEnergyInline(boundaryCell, boundarySkinTemperatureKelvin) -
+                            computeCellSpecificInternalEnergyInline(boundaryCell, boundaryCell.temperatureKelvin));
+            (void)advanceSingleCellRadiativeSurfaceSkin(boundaryCell, boundarySkinTemperatureKelvin, 1.0,
+                                                        carriedSkinAnomalyJoules, 0.0, canonicalSubstepSeconds,
+                                                        patch.solverConfiguration);
+            ++currentSubstep;
+        }
+        patch.completedCanonicalSubsteps = currentSubstep;
+        patch.localElapsedSeconds = static_cast<double>(currentSubstep) * canonicalSubstepSeconds;
+        patch.state.cells.assign(4U, boundaryCell);
+        patch.cellSkinTemperaturesKelvin.assign(4U, boundarySkinTemperatureKelvin);
+        const auto snapshot = publishLocalSurfaceFlowSnapshot(patch);
+        if (!snapshot) {
+            return false;
+        }
+
+        const float hostAmbientKelvin =
+            evaluateAmbientQuiescentSkinTemperatureKelvin(*snapshot, static_cast<float>(staticInitialSkinKelvin));
+        const float shaderAmbientKelvin =
+            evaluateShaderAmbientTemperature(*snapshot, static_cast<float>(staticInitialSkinKelvin));
+        const double boundaryDeviation =
+            std::abs(static_cast<double>(hostAmbientKelvin) - boundarySkinTemperatureKelvin);
+        const double shaderParityDeviation = std::abs(static_cast<double>(shaderAmbientKelvin - hostAmbientKelvin));
+        observedBoundarySkinKelvin[checkpointIndex] = boundarySkinTemperatureKelvin;
+        maximumBoundaryDeviationKelvin = std::max(maximumBoundaryDeviationKelvin, boundaryDeviation);
+        maximumShaderParityDeviationKelvin = std::max(maximumShaderParityDeviationKelvin, shaderParityDeviation);
+
+        for (const float rockTemperature : coldSolidRockKelvin) {
+            const float hostRock = evaluateAmbientQuiescentSkinTemperatureKelvin(*snapshot, rockTemperature);
+            const float shaderRock = evaluateShaderAmbientTemperature(*snapshot, rockTemperature);
+            maximumColdRockChangeKelvin =
+                std::max({maximumColdRockChangeKelvin, std::abs(static_cast<double>(hostRock - rockTemperature)),
+                          std::abs(static_cast<double>(shaderRock - rockTemperature))});
+        }
+    }
+
+    const bool cooledMonotonically = observedBoundarySkinKelvin[0U] == staticInitialSkinKelvin &&
+                                     observedBoundarySkinKelvin[1U] < observedBoundarySkinKelvin[0U] - 10.0 &&
+                                     observedBoundarySkinKelvin[2U] < observedBoundarySkinKelvin[1U] - 10.0 &&
+                                     observedBoundarySkinKelvin[3U] < observedBoundarySkinKelvin[2U] - 20.0;
+
+    // Verify zero spawn step and 128 m tile-hop continuity on an authoritative molten planet snapshot.
+    const auto relief = prepareSurfaceRelief(moltenSnapshot);
+    if (!relief) {
+        return false;
+    }
+    const auto& grid = *moltenSnapshot.sample->matter->grid;
+    const glm::dvec3 site =
+        glm::normalize(glm::dvec3{grid.cellDirections.front().coordinateX, grid.cellDirections.front().coordinateY,
+                                  grid.cellDirections.front().coordinateZ});
+    core::WorkQueue workQueue(4U);
+    PersistentSurfaceFlowStore store{};
+    auto firstTile = selectOrAcquirePersistentSurfaceFlowTile(store, moltenSnapshot, site, 0.0, true, &workQueue);
+    if (!firstTile || *firstTile == nullptr || !(*firstTile)->snapshot) {
+        return false;
+    }
+    std::uint32_t hint = invalidDelaunayTriangleHint;
+    const auto reliefAtCenter = sampleSurfaceReliefWithHint(*relief, (*firstTile)->centerDirectionUnit, hint);
+    const std::size_t centerCell =
+        static_cast<std::size_t>((*firstTile)->gridSideCells / 2U) * (*firstTile)->gridSideCells +
+        ((*firstTile)->gridSideCells / 2U);
+    const double initialSpawnDifferenceKelvin = std::abs((*firstTile)->cellSkinTemperaturesKelvin[centerCell] -
+                                                         static_cast<double>(reliefAtCenter.surfaceTemperatureKelvin));
+
+    const auto clock = moltenSnapshot.sample->time.elapsedSeconds.toSimulationClock();
+    if (!stepActivePersistentSurfaceFlowTile(store, clock, 1.0, &workQueue)) {
+        return false;
+    }
+    const double tileStrideRadians =
+        (static_cast<double>(defaultLocalFlowGridSideCells) * defaultLocalFlowCellSpacingMeters) /
+        std::max(moltenSnapshot.reference.meanSurfaceRadiusMeters, 1.0);
+    const glm::dvec3 hoppedSite = glm::normalize(site + (*firstTile)->eastAxisUnit * tileStrideRadians);
+    auto hoppedTile = selectOrAcquirePersistentSurfaceFlowTile(store, moltenSnapshot, hoppedSite,
+                                                               store.sessionElapsedSeconds, true, &workQueue);
+    if (!hoppedTile || *hoppedTile == nullptr || !(*hoppedTile)->snapshot) {
+        return false;
+    }
+    const auto hoppedRelief = sampleSurfaceReliefWithHint(*relief, (*hoppedTile)->centerDirectionUnit, hint);
+    const float hoppedAmbientKelvin =
+        evaluateAmbientQuiescentSkinTemperatureKelvin(*(*hoppedTile)->snapshot, hoppedRelief.surfaceTemperatureKelvin);
+    const double hoppedCenterDifferenceKelvin =
+        std::abs((*hoppedTile)->cellSkinTemperaturesKelvin[centerCell] - static_cast<double>(hoppedAmbientKelvin));
+
+    std::printf("  [unified-relief] 44%%-melt ambient continuity T(0/22/47/120s)=(%.1f/%.1f/%.1f/%.1f K) "
+                "max|amb-edge|=%.4f K shaderParity=%.4f K coldRockDiff=%.6f K spawnDiff=%.3f K hop128mDiff=%.3f K\n",
+                observedBoundarySkinKelvin[0U], observedBoundarySkinKelvin[1U], observedBoundarySkinKelvin[2U],
+                observedBoundarySkinKelvin[3U], maximumBoundaryDeviationKelvin, maximumShaderParityDeviationKelvin,
+                maximumColdRockChangeKelvin, initialSpawnDifferenceKelvin, hoppedCenterDifferenceKelvin);
+    return cooledMonotonically && maximumBoundaryDeviationKelvin < 2.0 && maximumShaderParityDeviationKelvin < 0.05 &&
+           maximumColdRockChangeKelvin == 0.0 && initialSpawnDifferenceKelvin < 2.0 &&
+           hoppedCenterDifferenceKelvin < 2.0;
+}
+
 } // namespace
 
 bool checkUnifiedSurfaceRelief() {
@@ -504,8 +688,9 @@ bool checkUnifiedSurfaceRelief() {
     const bool unified40Myr = checkExactCrossSystemUnification(*evolved40Myr);
     const bool unified1Myr = checkExactCrossSystemUnification(*evolved1Myr);
     const bool cornerContinuity = checkCornerTileAmbientSkinTemperatureContinuity(*moltenYear0);
+    const bool partiallyMoltenAmbientContinuity = checkPartiallyMoltenFortyFourPercentAmbientContinuity(*moltenYear0);
     return smoothSphere && sixRockOptical && faultRegimeInvariant && lipschitzContinuous && unified40Myr &&
-           unified1Myr && cornerContinuity;
+           unified1Myr && cornerContinuity && partiallyMoltenAmbientContinuity;
 }
 
 } // namespace derivean::engine::test

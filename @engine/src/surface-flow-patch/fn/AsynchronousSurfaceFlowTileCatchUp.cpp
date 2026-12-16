@@ -177,6 +177,7 @@ std::expected<LocalSurfaceFlowPatch*, std::string> commitPreparedPersistentSurfa
     std::vector<LocalSurfaceFlowPatch*> activeDomainTiles;
     activeDomainTiles.reserve(preparedDomain.tiles.size());
 
+    store.coupledStateBufferResident = false;
     for (auto& preparedTile : preparedDomain.tiles) {
         const WorldSurfaceFlowTileKey memberKey = preparedTile.tileKey;
         if (preparedTile.planetRadiusMeters > 0.0) {
@@ -227,7 +228,7 @@ std::expected<LocalSurfaceFlowPatch*, std::string> commitPreparedPersistentSurfa
             store.lastAmbientOceanReference = activePatch.quiescentAmbientReference;
         }
         static_cast<void>(
-            publishPersistentSurfaceFlowNeighborhoodSnapshot(store, activePatch, ++store.nextPatchRevision));
+            publishPersistentSurfaceFlowNeighborhoodSnapshot(store, activePatch, ++store.nextPatchRevision, workQueue));
     } else {
         store.completedCanonicalSubsteps = targetSubsteps;
     }

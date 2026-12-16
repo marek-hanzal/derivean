@@ -19,7 +19,7 @@ namespace derivean::engine::surfaceFlowPatch {
 // Collects ALL synchronized active tiles belonging to activePatch's canonical world-fixed coupled domain
 // currently present in store.tiles, sorted deterministically by WorldSurfaceFlowTileKey.
 [[nodiscard]] std::vector<LocalSurfaceFlowPatch*> collectSynchronizedCoupledTileGroup(
-    PersistentSurfaceFlowStore& store, LocalSurfaceFlowPatch& activePatch);
+    PersistentSurfaceFlowStore& store, LocalSurfaceFlowPatch& activePatch, core::WorkQueue* workQueue = nullptr);
 
 // Advances a sorted group of synchronized non-overlapping canonical tiles jointly inside one conservative
 // finite-volume SurfaceFlowGraph (including rotated cross-cube-face seams), evaluating every shared seam
@@ -27,6 +27,7 @@ namespace derivean::engine::surfaceFlowPatch {
 // fluxes, accounting exact per-tile cumulative ledgers, and recording bounded per-tick seam flux histories.
 [[nodiscard]] std::expected<simulation::surfaceFlow::SurfaceFlowLedger, std::string> stepCoupledSurfaceFlowTiles(
     PersistentSurfaceFlowStore& store, std::span<LocalSurfaceFlowPatch* const> coupledTiles,
-    const simulation::time::SimulationClock& startClock, double deltaSeconds, core::WorkQueue* workQueue = nullptr);
+    const simulation::time::SimulationClock& startClock, double deltaSeconds, core::WorkQueue* workQueue = nullptr,
+    bool externalInputsAlreadyChecked = false);
 
 } // namespace derivean::engine::surfaceFlowPatch

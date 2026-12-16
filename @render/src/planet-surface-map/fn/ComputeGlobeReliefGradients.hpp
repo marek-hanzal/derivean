@@ -6,6 +6,10 @@
 #include <span>
 #include <vector>
 
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
+
 namespace derivean::render::world {
 
 // Computes per-cell world-space tangent elevation gradients (xyz) and surface elevations in meters (w)
@@ -13,6 +17,6 @@ namespace derivean::render::world {
 // (Horn 1981, see docs/credits.md). Zero relief yields strictly zero gradient.
 [[nodiscard]] std::vector<glm::vec4> computeGlobeReliefGradients(
     const derivean::world::voronoiSphere::VoronoiSphereGrid& grid, double meanSurfaceRadiusMeters,
-    std::span<const double> surfaceElevationsMeters);
+    std::span<const double> surfaceElevationsMeters, core::WorkQueue* workQueue = nullptr);
 
 } // namespace derivean::render::world

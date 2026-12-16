@@ -125,7 +125,7 @@ evolvePlanetConvectionAndTectonics(const RadialFields& fields, const RadialMater
         {std::make_shared<const simulation::crustalTectonics::TectonicSurfaceState>(std::move(evolved->surfaceState))},
         {std::make_shared<const simulation::crustalTectonics::PlanetaryMorphologyMemory>(
             std::move(evolved->morphologyMemory))},
-        {std::make_shared<const simulation::crustalSurface::CrustalSurfaceState>(std::move(evolved->crustalSurface))},
+        {std::make_shared<simulation::crustalSurface::CrustalSurfaceState>(std::move(evolved->crustalSurface))},
         {{simulation::graph::CalculationAction::accept}},
     };
 }

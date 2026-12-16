@@ -34,6 +34,7 @@ AuthoritativeFlowColumnData interpolateAuthoritativeFlowColumnData(
         const double weight = barycentricWeights[index];
         result.elevationMeters += weight * vertex.elevationMeters;
         result.temperatureKelvin += weight * vertex.temperatureKelvin;
+        result.surfaceSkinTemperatureKelvin += weight * vertex.surfaceSkinTemperatureKelvin;
         result.pressurePascals += weight * vertex.pressurePascals;
         result.ironFraction += weight * vertex.ironFraction;
         result.liquidMassFraction += weight * vertex.liquidMassFraction;
@@ -72,6 +73,8 @@ AuthoritativeFlowColumnData interpolateAuthoritativeFlowColumnData(
                      vertices[2]->elevationMeters);
     preserveConstant(result.temperatureKelvin, vertices[0]->temperatureKelvin, vertices[1]->temperatureKelvin,
                      vertices[2]->temperatureKelvin);
+    preserveConstant(result.surfaceSkinTemperatureKelvin, vertices[0]->surfaceSkinTemperatureKelvin,
+                     vertices[1]->surfaceSkinTemperatureKelvin, vertices[2]->surfaceSkinTemperatureKelvin);
     preserveConstant(result.gravityMetersPerSecondSquared, vertices[0]->gravityMetersPerSecondSquared,
                      vertices[1]->gravityMetersPerSecondSquared, vertices[2]->gravityMetersPerSecondSquared);
     preserveConstant(result.thermalExpansivityPerKelvin, vertices[0]->thermalExpansivityPerKelvin,

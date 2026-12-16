@@ -12,29 +12,74 @@
 #include <glm/geometric.hpp>
 #include <limits>
 #include <span>
+#include <vector>
 
 namespace derivean::engine::surfaceFlowPatch {
 namespace {
 
-[[nodiscard]] double computeDomainBoussinesqReferenceTemperatureKelvin(
-    const simulation::surfaceFlow::SurfaceFlowState& coupledState) noexcept {
+struct TileTemperatureStats {
     double minimumTemperature = std::numeric_limits<double>::max();
     double maximumTemperature = 0.0;
-    world::CompensatedSum temperatureSum{};
+    double temperatureSum = 0.0;
     std::size_t wetCount = 0U;
-    for (const auto& cell : coupledState.cells) {
-        if (cell.mobileDepthMeters > simulation::surfaceFlow::defaultWettingThresholdMeters &&
-            std::isfinite(cell.temperatureKelvin) && cell.temperatureKelvin > 0.0) {
-            minimumTemperature = std::min(minimumTemperature, cell.temperatureKelvin);
-            maximumTemperature = std::max(maximumTemperature, cell.temperatureKelvin);
-            world::accumulate(temperatureSum, cell.temperatureKelvin);
-            ++wetCount;
-        }
-    }
-    if (wetCount == 0U || minimumTemperature == maximumTemperature) {
+};
+
+[[nodiscard]] double computeDomainBoussinesqReferenceTemperatureKelvin(
+    const simulation::surfaceFlow::SurfaceFlowState& coupledState, std::size_t tileCount, std::size_t cellsPerTile,
+    core::WorkQueue* workQueue) noexcept {
+    if (tileCount == 0U || cellsPerTile == 0U) {
         return 0.0;
     }
-    return world::combined(temperatureSum) / static_cast<double>(wetCount);
+    std::vector<TileTemperatureStats> tileStats(tileCount);
+    const auto scanTile = [&](std::size_t tileIndex) noexcept {
+        const std::size_t beginCell = tileIndex * cellsPerTile;
+        const std::size_t endCell = std::min(beginCell + cellsPerTile, coupledState.cells.size());
+        double minimumTemperature = std::numeric_limits<double>::max();
+        double maximumTemperature = 0.0;
+        world::CompensatedSum temperatureSum{};
+        std::size_t wetCount = 0U;
+        for (std::size_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
+            const auto& cell = coupledState.cells[cellIndex];
+            if (cell.mobileDepthMeters > simulation::surfaceFlow::defaultWettingThresholdMeters &&
+                std::isfinite(cell.temperatureKelvin) && cell.temperatureKelvin > 0.0) {
+                minimumTemperature = std::min(minimumTemperature, cell.temperatureKelvin);
+                maximumTemperature = std::max(maximumTemperature, cell.temperatureKelvin);
+                world::accumulate(temperatureSum, cell.temperatureKelvin);
+                ++wetCount;
+            }
+        }
+        tileStats[tileIndex] = TileTemperatureStats{
+            .minimumTemperature = minimumTemperature,
+            .maximumTemperature = maximumTemperature,
+            .temperatureSum = world::combined(temperatureSum),
+            .wetCount = wetCount,
+        };
+    };
+    if (workQueue == nullptr || tileCount <= 1U) {
+        for (std::size_t tileIndex = 0U; tileIndex < tileCount; ++tileIndex) {
+            scanTile(tileIndex);
+        }
+    } else {
+        workQueue->runBatch(tileCount, scanTile);
+    }
+
+    double minimumTemperature = std::numeric_limits<double>::max();
+    double maximumTemperature = 0.0;
+    world::CompensatedSum totalTemperatureSum{};
+    std::size_t totalWetCount = 0U;
+    for (const auto& stats : tileStats) {
+        if (stats.wetCount == 0U) {
+            continue;
+        }
+        minimumTemperature = std::min(minimumTemperature, stats.minimumTemperature);
+        maximumTemperature = std::max(maximumTemperature, stats.maximumTemperature);
+        world::accumulate(totalTemperatureSum, stats.temperatureSum);
+        totalWetCount += stats.wetCount;
+    }
+    if (totalWetCount == 0U || minimumTemperature == maximumTemperature) {
+        return 0.0;
+    }
+    return world::combined(totalTemperatureSum) / static_cast<double>(totalWetCount);
 }
 
 } // namespace
@@ -51,16 +96,24 @@ void applyCoupledDomainAstronomicalForcing(std::span<LocalSurfaceFlowPatch* cons
     }
     const std::size_t tileCount = coupledTiles.size();
     const std::uint32_t side = layout.gridSideCells;
-    const double referenceTemperatureKelvin = computeDomainBoussinesqReferenceTemperatureKelvin(coupledState);
+    const double referenceTemperatureKelvin =
+        computeDomainBoussinesqReferenceTemperatureKelvin(coupledState, tileCount, layout.cellsPerTile, workQueue);
 
-    const auto evaluateTile = [&](std::size_t tileIndex) noexcept {
+    constexpr std::size_t forcingStripsPerTile = 4U;
+    const std::size_t stripsPerTile = side >= forcingStripsPerTile ? forcingStripsPerTile : 1U;
+    const std::size_t totalStrips = tileCount * stripsPerTile;
+    const auto evaluateStrip = [&](std::size_t stripTaskIndex) noexcept {
+        const std::size_t tileIndex = stripTaskIndex / stripsPerTile;
+        const std::size_t stripIndex = stripTaskIndex % stripsPerTile;
+        const std::uint32_t beginRow = static_cast<std::uint32_t>((stripIndex * side) / stripsPerTile);
+        const std::uint32_t endRow = static_cast<std::uint32_t>(((stripIndex + 1U) * side) / stripsPerTile);
         const auto& tile = *coupledTiles[tileIndex];
         const std::size_t cellOffset = tileIndex * layout.cellsPerTile;
         const std::size_t edgeOffset = tileIndex * layout.internalEdgesPerTile;
         const std::span<const double> liveInternalDischarges(
             coupledState.edgeUnitDischargesSquareMetersPerSecond.data() + edgeOffset, layout.internalEdgesPerTile);
 
-        for (std::uint32_t row = 0U; row < side; ++row) {
+        for (std::uint32_t row = beginRow; row < endRow; ++row) {
             for (std::uint32_t column = 0U; column < side; ++column) {
                 const std::size_t localIndex = static_cast<std::size_t>(row) * side + column;
                 const std::size_t globalIndex = cellOffset + localIndex;
@@ -110,12 +163,12 @@ void applyCoupledDomainAstronomicalForcing(std::span<LocalSurfaceFlowPatch* cons
         }
     };
 
-    if (workQueue == nullptr || tileCount <= 1U) {
-        for (std::size_t tileIndex = 0U; tileIndex < tileCount; ++tileIndex) {
-            evaluateTile(tileIndex);
+    if (workQueue == nullptr || totalStrips <= 1U) {
+        for (std::size_t stripTaskIndex = 0U; stripTaskIndex < totalStrips; ++stripTaskIndex) {
+            evaluateStrip(stripTaskIndex);
         }
     } else {
-        workQueue->runBatch(tileCount, evaluateTile);
+        workQueue->runBatch(totalStrips, evaluateStrip);
     }
 }
 

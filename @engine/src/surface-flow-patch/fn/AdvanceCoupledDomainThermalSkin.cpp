@@ -1,10 +1,13 @@
+// Cohesive coupled-domain thermal-skin and ledger evaluator (~375 lines): balances 4 row strips per tile
+// (36 strips across a 3 x 3 domain) across WorkQueue with precomputed tile axis velocities and exact 1T == NT
+// deterministic strip-ordered compensated summation for volume, energy, and seam-flux ledgers.
 #include "surface-flow-patch/fn/AdvanceCoupledDomainThermalSkin.hpp"
 
 #include "matter/fn/MaterialTotals.hpp"
 #include "surface-flow-patch/fn/AdvanceSurfaceFlowThermalSkin.hpp"
+#include "surface-flow-patch/fn/InlineCellThermodynamics.hpp"
 #include "surface-flow-patch/fn/SolveTwoLayerThermalCell.hpp"
 #include "surface-flow-patch/fn/WorldSurfaceFlowDomain.hpp"
-#include "surface-flow/fn/CellSurfaceThermodynamics.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
@@ -12,8 +15,29 @@
 #include <cstddef>
 
 namespace derivean::engine::surfaceFlowPatch {
+namespace {
 
 using namespace simulation::surfaceFlow;
+
+constexpr std::size_t parallelRowStripsPerTile = 4U;
+
+struct StripVolumeAccumulators {
+    double mobileVolumeCubicMeters = 0.0;
+    double totalVolumeCubicMeters = 0.0;
+};
+
+struct StripThermalLedgerAccumulators {
+    double finalMobileVolumeCubicMeters = 0.0;
+    double finalTotalVolumeCubicMeters = 0.0;
+    double outerBoundaryVolumeCubicMeters = 0.0;
+    double viscousHeatingJoules = 0.0;
+    double radiatedEnergyJoules = 0.0;
+    double absorbedSolarEnergyJoules = 0.0;
+    double substrateConductionEnergyJoules = 0.0;
+    double netSolidifiedVolumeCubicMeters = 0.0;
+};
+
+} // namespace
 
 void captureCoupledDomainThermalSkinSnapshot(const SurfaceFlowGraph& coupledGraph, const SurfaceFlowState& coupledState,
                                              std::span<const double> coupledSkinTemperaturesKelvin,
@@ -24,17 +48,29 @@ void captureCoupledDomainThermalSkinSnapshot(const SurfaceFlowGraph& coupledGrap
                                              core::WorkQueue* workQueue) {
     const std::size_t cellCount = coupledState.cells.size();
     const std::size_t tileCount = layout.tileKeys.size();
+    const std::uint32_t side = layout.gridSideCells;
     snapshotOut.surfaceElevationsMeters.resize(cellCount);
     snapshotOut.mobileVolumesCubicMeters.resize(cellCount);
     snapshotOut.densitiesKilogramsPerCubicMeter.resize(cellCount);
     snapshotOut.skinEnergyAnomaliesJoules.resize(cellCount);
     initialTileTotalsOut.resize(tileCount);
 
-    const auto captureTile = [&](std::size_t tileIndex) noexcept {
+    const std::size_t stripsPerTile = side >= parallelRowStripsPerTile ? parallelRowStripsPerTile : 1U;
+    const std::size_t totalStrips = tileCount * stripsPerTile;
+    std::vector<StripVolumeAccumulators> stripTotals(totalStrips);
+
+    const auto captureStrip = [&](std::size_t stripTaskIndex) noexcept {
+        const std::size_t tileIndex = stripTaskIndex / stripsPerTile;
+        const std::size_t stripIndex = stripTaskIndex % stripsPerTile;
+        const std::uint32_t beginRow = static_cast<std::uint32_t>((stripIndex * side) / stripsPerTile);
+        const std::uint32_t endRow = static_cast<std::uint32_t>(((stripIndex + 1U) * side) / stripsPerTile);
         const std::size_t cellOffset = tileIndex * layout.cellsPerTile;
+        const std::size_t beginLocal = static_cast<std::size_t>(beginRow) * side;
+        const std::size_t endLocal = static_cast<std::size_t>(endRow) * side;
+
         world::CompensatedSum mobileVolumeSum{};
         world::CompensatedSum totalVolumeSum{};
-        for (std::size_t localIndex = 0U; localIndex < layout.cellsPerTile; ++localIndex) {
+        for (std::size_t localIndex = beginLocal; localIndex < endLocal; ++localIndex) {
             const std::size_t globalIndex = cellOffset + localIndex;
             const auto& cell = coupledState.cells[globalIndex];
             const double area = coupledGraph.cellAreasSquareMeters[globalIndex];
@@ -47,30 +83,43 @@ void captureCoupledDomainThermalSkinSnapshot(const SurfaceFlowGraph& coupledGrap
             snapshotOut.densitiesKilogramsPerCubicMeter[globalIndex] = cell.densityKilogramsPerCubicMeter;
             if (cell.mobileDepthMeters > configuration.wettingThresholdMeters &&
                 globalIndex < coupledSkinTemperaturesKelvin.size()) {
-                const double skinThickness = computeRadiativeSkinThicknessMeters(cell.mobileDepthMeters);
+                const double skinThickness = computeRadiativeSkinThicknessMetersInline(cell.mobileDepthMeters);
                 const double skinMass = cell.densityKilogramsPerCubicMeter * skinThickness * area;
-                const double bulkSpecificEnergy =
-                    computeCellSpecificInternalEnergyJoulesPerKilogram(cell, cell.temperatureKelvin);
-                const double skinSpecificEnergy = computeCellSpecificInternalEnergyJoulesPerKilogram(
-                    cell, coupledSkinTemperaturesKelvin[globalIndex]);
+                const double bulkSpecificEnergy = computeCellSpecificInternalEnergyInline(cell, cell.temperatureKelvin);
+                const double skinSpecificEnergy =
+                    computeCellSpecificInternalEnergyInline(cell, coupledSkinTemperaturesKelvin[globalIndex]);
                 snapshotOut.skinEnergyAnomaliesJoules[globalIndex] =
                     skinMass * (skinSpecificEnergy - bulkSpecificEnergy);
             } else {
                 snapshotOut.skinEnergyAnomaliesJoules[globalIndex] = 0.0;
             }
         }
-        initialTileTotalsOut[tileIndex] = TileVolumeTotals{
+        stripTotals[stripTaskIndex] = StripVolumeAccumulators{
             .mobileVolumeCubicMeters = world::combined(mobileVolumeSum),
             .totalVolumeCubicMeters = world::combined(totalVolumeSum),
         };
     };
 
-    if (workQueue == nullptr || tileCount <= 1U) {
-        for (std::size_t tileIndex = 0U; tileIndex < tileCount; ++tileIndex) {
-            captureTile(tileIndex);
+    if (workQueue == nullptr || totalStrips <= 1U) {
+        for (std::size_t stripTaskIndex = 0U; stripTaskIndex < totalStrips; ++stripTaskIndex) {
+            captureStrip(stripTaskIndex);
         }
     } else {
-        workQueue->runBatch(tileCount, captureTile);
+        workQueue->runBatch(totalStrips, captureStrip);
+    }
+
+    for (std::size_t tileIndex = 0U; tileIndex < tileCount; ++tileIndex) {
+        world::CompensatedSum tileMobileSum{};
+        world::CompensatedSum tileTotalSum{};
+        for (std::size_t stripIndex = 0U; stripIndex < stripsPerTile; ++stripIndex) {
+            const auto& strip = stripTotals[tileIndex * stripsPerTile + stripIndex];
+            world::accumulate(tileMobileSum, strip.mobileVolumeCubicMeters);
+            world::accumulate(tileTotalSum, strip.totalVolumeCubicMeters);
+        }
+        initialTileTotalsOut[tileIndex] = TileVolumeTotals{
+            .mobileVolumeCubicMeters = world::combined(tileMobileSum),
+            .totalVolumeCubicMeters = world::combined(tileTotalSum),
+        };
     }
 }
 
@@ -92,7 +141,7 @@ void advanceCoupledDomainRadiativeSkinAndLedgers(
                 *coupledTiles[tileIndex], runningElapsedSeconds, canonicalSubstepIndex);
         }
         advectSkinEnergyAnomaliesConservatively(coupledGraph, workspace, preStepSnapshot, coupledState.cells,
-                                                tileAmbientSkinRatios, layout.cellsPerTile);
+                                                tileAmbientSkinRatios, layout.cellsPerTile, workQueue);
     }
 
     std::vector<world::CompensatedSum> tileSeamBoundaryFluxes(tileCount);
@@ -142,14 +191,124 @@ void advanceCoupledDomainRadiativeSkinAndLedgers(
         }
     }
 
-    tileLedgersOut.resize(tileCount);
-    const auto evaluateTile = [&](std::size_t tileIndex) noexcept {
+    const std::size_t stripsPerTile = side >= parallelRowStripsPerTile ? parallelRowStripsPerTile : 1U;
+    const std::size_t totalStrips = tileCount * stripsPerTile;
+    if (useCoupledRadiativeSkin) {
+        const std::size_t totalCells = tileCount * layout.cellsPerTile;
+        preStepSnapshot.cellEastVelocitiesMetersPerSecond.resize(totalCells);
+        preStepSnapshot.cellSouthVelocitiesMetersPerSecond.resize(totalCells);
+        const auto computeVelocityStrip = [&](std::size_t stripTaskIndex) noexcept {
+            const std::size_t tileIndex = stripTaskIndex / stripsPerTile;
+            const std::size_t stripIndex = stripTaskIndex % stripsPerTile;
+            const std::uint32_t beginRow = static_cast<std::uint32_t>((stripIndex * side) / stripsPerTile);
+            const std::uint32_t endRow = static_cast<std::uint32_t>(((stripIndex + 1U) * side) / stripsPerTile);
+            const std::size_t cellOffset = tileIndex * layout.cellsPerTile;
+            const std::size_t edgeOffset = tileIndex * layout.internalEdgesPerTile;
+            precomputeTileRowStripAxisVelocitiesMetersPerSecond(
+                std::span<const SurfaceFlowCellState>(coupledState.cells.data() + cellOffset, layout.cellsPerTile),
+                std::span<const double>(coupledState.edgeUnitDischargesSquareMetersPerSecond.data() + edgeOffset,
+                                        layout.internalEdgesPerTile),
+                side, beginRow, endRow,
+                std::span<double>(preStepSnapshot.cellEastVelocitiesMetersPerSecond.data() + cellOffset,
+                                  layout.cellsPerTile),
+                std::span<double>(preStepSnapshot.cellSouthVelocitiesMetersPerSecond.data() + cellOffset,
+                                  layout.cellsPerTile));
+        };
+        if (workQueue == nullptr || totalStrips <= 1U) {
+            for (std::size_t stripTaskIndex = 0U; stripTaskIndex < totalStrips; ++stripTaskIndex) {
+                computeVelocityStrip(stripTaskIndex);
+            }
+        } else {
+            workQueue->runBatch(totalStrips, computeVelocityStrip);
+        }
+    }
+
+    std::vector<StripThermalLedgerAccumulators> stripAccumulators(totalStrips);
+    const auto evaluateThermalStrip = [&](std::size_t stripTaskIndex) noexcept {
+        const std::size_t tileIndex = stripTaskIndex / stripsPerTile;
+        const std::size_t stripIndex = stripTaskIndex % stripsPerTile;
+        const std::uint32_t beginRow = static_cast<std::uint32_t>((stripIndex * side) / stripsPerTile);
+        const std::uint32_t endRow = static_cast<std::uint32_t>(((stripIndex + 1U) * side) / stripsPerTile);
         const auto& tile = *coupledTiles[tileIndex];
         const auto& configuration = tile.solverConfiguration;
         const std::size_t cellOffset = tileIndex * layout.cellsPerTile;
         const std::size_t edgeOffset = tileIndex * layout.internalEdgesPerTile;
         const std::span<const SurfaceFlowCellState> tileCells(coupledState.cells.data() + cellOffset,
                                                               layout.cellsPerTile);
+        const std::span<const double> tileDischarges(
+            coupledState.edgeUnitDischargesSquareMetersPerSecond.data() + edgeOffset, layout.internalEdgesPerTile);
+        const std::span<const double> tileEastVelocities =
+            useCoupledRadiativeSkin
+                ? std::span<const double>(preStepSnapshot.cellEastVelocitiesMetersPerSecond.data() + cellOffset,
+                                          layout.cellsPerTile)
+                : std::span<const double>{};
+        const std::span<const double> tileSouthVelocities =
+            useCoupledRadiativeSkin
+                ? std::span<const double>(preStepSnapshot.cellSouthVelocitiesMetersPerSecond.data() + cellOffset,
+                                          layout.cellsPerTile)
+                : std::span<const double>{};
+
+        world::CompensatedSum finalMobileSum{};
+        world::CompensatedSum finalTotalSum{};
+        world::CompensatedSum outerBoundarySum{};
+        world::CompensatedSum viscousSum{};
+        world::CompensatedSum radiatedSum{};
+        world::CompensatedSum solarSum{};
+        world::CompensatedSum conductionSum{};
+        world::CompensatedSum solidifiedSum{};
+
+        for (std::uint32_t row = beginRow; row < endRow; ++row) {
+            const std::size_t rowOffset = static_cast<std::size_t>(row) * side;
+            for (std::uint32_t column = 0U; column < side; ++column) {
+                const std::size_t globalIndex = cellOffset + rowOffset + column;
+                auto& cell = coupledState.cells[globalIndex];
+                const double area = coupledGraph.cellAreasSquareMeters[globalIndex];
+                if (useCoupledRadiativeSkin) {
+                    const double renewalRate = evaluateTileCellKinematicSkinRenewalRateFromPrecomputedVelocities(
+                        tileCells, tileDischarges, tileEastVelocities, tileSouthVelocities, side,
+                        tile.cellSpacingMeters, row, column, preStepSnapshot.surfaceElevationsMeters[globalIndex],
+                        substepSeconds);
+                    const CellRadiativeSkinOutcome cellOutcome =
+                        advanceSingleCellRadiativeSurfaceSkin(cell, coupledSkinTemperaturesKelvin[globalIndex], area,
+                                                              preStepSnapshot.advectedSkinAnomaliesJoules[globalIndex],
+                                                              renewalRate, substepSeconds, configuration);
+                    world::accumulate(radiatedSum, cellOutcome.radiatedEnergyJoules);
+                    world::accumulate(solarSum, cellOutcome.absorbedSolarEnergyJoules);
+                    world::accumulate(conductionSum, cellOutcome.substrateConductionEnergyJoules);
+                    world::accumulate(solidifiedSum, cellOutcome.netSolidifiedVolumeCubicMeters);
+                } else {
+                    coupledSkinTemperaturesKelvin[globalIndex] = cell.temperatureKelvin;
+                }
+                world::accumulate(finalMobileSum, cell.mobileDepthMeters * area);
+                world::accumulate(finalTotalSum, (cell.mobileDepthMeters + cell.accretedBedThicknessMeters) * area);
+                world::accumulate(outerBoundarySum, workspace.boundaryVolumeFluxesCubicMeters[globalIndex]);
+                world::accumulate(viscousSum, workspace.cellViscousHeatingJoules[globalIndex]);
+            }
+        }
+        stripAccumulators[stripTaskIndex] = StripThermalLedgerAccumulators{
+            .finalMobileVolumeCubicMeters = world::combined(finalMobileSum),
+            .finalTotalVolumeCubicMeters = world::combined(finalTotalSum),
+            .outerBoundaryVolumeCubicMeters = world::combined(outerBoundarySum),
+            .viscousHeatingJoules = world::combined(viscousSum),
+            .radiatedEnergyJoules = world::combined(radiatedSum),
+            .absorbedSolarEnergyJoules = world::combined(solarSum),
+            .substrateConductionEnergyJoules = world::combined(conductionSum),
+            .netSolidifiedVolumeCubicMeters = world::combined(solidifiedSum),
+        };
+    };
+
+    if (workQueue == nullptr || totalStrips <= 1U) {
+        for (std::size_t stripTaskIndex = 0U; stripTaskIndex < totalStrips; ++stripTaskIndex) {
+            evaluateThermalStrip(stripTaskIndex);
+        }
+    } else {
+        workQueue->runBatch(totalStrips, evaluateThermalStrip);
+    }
+
+    tileLedgersOut.resize(tileCount);
+    for (std::size_t tileIndex = 0U; tileIndex < tileCount; ++tileIndex) {
+        const auto& tile = *coupledTiles[tileIndex];
+        const std::size_t edgeOffset = tileIndex * layout.internalEdgesPerTile;
         const std::span<const double> tileDischarges(
             coupledState.edgeUnitDischargesSquareMetersPerSecond.data() + edgeOffset, layout.internalEdgesPerTile);
 
@@ -161,34 +320,16 @@ void advanceCoupledDomainRadiativeSkinAndLedgers(
         world::CompensatedSum solarSum{};
         world::CompensatedSum conductionSum{};
         world::CompensatedSum solidifiedSum{};
-
-        for (std::size_t localIndex = 0U; localIndex < layout.cellsPerTile; ++localIndex) {
-            const std::size_t globalIndex = cellOffset + localIndex;
-            auto& cell = coupledState.cells[globalIndex];
-            const double area = coupledGraph.cellAreasSquareMeters[globalIndex];
-
-            if (useCoupledRadiativeSkin) {
-                const auto row = static_cast<std::uint32_t>(localIndex / side);
-                const auto column = static_cast<std::uint32_t>(localIndex % side);
-                const double renewalRate = evaluateTileCellKinematicSkinRenewalRatePerSecond(
-                    tileCells, tileDischarges, side, tile.cellSpacingMeters, row, column,
-                    preStepSnapshot.surfaceElevationsMeters[globalIndex], substepSeconds);
-                const CellRadiativeSkinOutcome cellOutcome =
-                    advanceSingleCellRadiativeSurfaceSkin(cell, coupledSkinTemperaturesKelvin[globalIndex], area,
-                                                          preStepSnapshot.advectedSkinAnomaliesJoules[globalIndex],
-                                                          renewalRate, substepSeconds, configuration);
-                world::accumulate(radiatedSum, cellOutcome.radiatedEnergyJoules);
-                world::accumulate(solarSum, cellOutcome.absorbedSolarEnergyJoules);
-                world::accumulate(conductionSum, cellOutcome.substrateConductionEnergyJoules);
-                world::accumulate(solidifiedSum, cellOutcome.netSolidifiedVolumeCubicMeters);
-            } else {
-                coupledSkinTemperaturesKelvin[globalIndex] = cell.temperatureKelvin;
-            }
-
-            world::accumulate(finalMobileSum, cell.mobileDepthMeters * area);
-            world::accumulate(finalTotalSum, (cell.mobileDepthMeters + cell.accretedBedThicknessMeters) * area);
-            world::accumulate(outerBoundarySum, workspace.boundaryVolumeFluxesCubicMeters[globalIndex]);
-            world::accumulate(viscousSum, workspace.cellViscousHeatingJoules[globalIndex]);
+        for (std::size_t stripIndex = 0U; stripIndex < stripsPerTile; ++stripIndex) {
+            const auto& strip = stripAccumulators[tileIndex * stripsPerTile + stripIndex];
+            world::accumulate(finalMobileSum, strip.finalMobileVolumeCubicMeters);
+            world::accumulate(finalTotalSum, strip.finalTotalVolumeCubicMeters);
+            world::accumulate(outerBoundarySum, strip.outerBoundaryVolumeCubicMeters);
+            world::accumulate(viscousSum, strip.viscousHeatingJoules);
+            world::accumulate(radiatedSum, strip.radiatedEnergyJoules);
+            world::accumulate(solarSum, strip.absorbedSolarEnergyJoules);
+            world::accumulate(conductionSum, strip.substrateConductionEnergyJoules);
+            world::accumulate(solidifiedSum, strip.netSolidifiedVolumeCubicMeters);
         }
 
         double maximumUnitDischarge = tileSeamMaximumDischarges[tileIndex];
@@ -225,14 +366,6 @@ void advanceCoupledDomainRadiativeSkinAndLedgers(
             .substepCount = 1U,
             .linearSolverIterations = linearSolverIterations,
         };
-    };
-
-    if (workQueue == nullptr || tileCount <= 1U) {
-        for (std::size_t tileIndex = 0U; tileIndex < tileCount; ++tileIndex) {
-            evaluateTile(tileIndex);
-        }
-    } else {
-        workQueue->runBatch(tileCount, evaluateTile);
     }
 }
 

@@ -72,18 +72,36 @@ PlanetModel::Result publishStep(const Snapshot& base, PlanetSampleStore::View sa
         *sample->matter->fields, *bindings.material, componentLaws, sample->time.elapsedSeconds, thermalConfiguration);
 
     std::shared_ptr<const simulation::crustalSurface::CrustalSurfaceState> finalizedCrustalSurface =
-        bindings.crustalSurface;
+        std::move(bindings.crustalSurface);
     PlanetSampleStore::View finalizedSample = std::move(sample);
     if (finalizedCrustalSurface) {
-        auto mutableSurface = *finalizedCrustalSurface;
-        columnSkinTemperatures = simulation::crustalSurface::refreshSurfaceSkinTemperaturesAndAggregateColumns(
-            columnSkinTemperatures, mutableSurface);
-        finalizedCrustalSurface =
-            std::make_shared<const simulation::crustalSurface::CrustalSurfaceState>(std::move(mutableSurface));
         auto updatedContinuation = finalizedSample->continuation;
+        // Release the temporary sample's alias so sole-owned post-tectonics CrustalSurfaceState (~10 MB)
+        // can be refreshed in-place with zero deep copy (PlanetGraph allocates a non-const pointee).
+        const auto sampleMatter = finalizedSample->matter;
+        const auto sampleTime = finalizedSample->time;
+        updatedContinuation.crustalSurface.reset();
+        finalizedSample.reset();
+
+        const bool distinctFromBase =
+            finalizedCrustalSurface.get() != base.crustalSurface.get() &&
+            (!base.sample || finalizedCrustalSurface.get() != base.sample->continuation.crustalSurface.get());
+        if (distinctFromBase && finalizedCrustalSurface.use_count() == 1) {
+            auto mutableSurface =
+                std::const_pointer_cast<simulation::crustalSurface::CrustalSurfaceState>(finalizedCrustalSurface);
+            columnSkinTemperatures = simulation::crustalSurface::refreshSurfaceSkinTemperaturesAndAggregateColumns(
+                columnSkinTemperatures, *mutableSurface);
+            finalizedCrustalSurface = std::move(mutableSurface);
+        } else {
+            auto copiedSurface = *finalizedCrustalSurface;
+            columnSkinTemperatures = simulation::crustalSurface::refreshSurfaceSkinTemperaturesAndAggregateColumns(
+                columnSkinTemperatures, copiedSurface);
+            finalizedCrustalSurface =
+                std::make_shared<const simulation::crustalSurface::CrustalSurfaceState>(std::move(copiedSurface));
+        }
         updatedContinuation.crustalSurface = finalizedCrustalSurface;
         finalizedSample = std::make_shared<const PlanetSampleStore::Sample>(
-            PlanetSampleStore::Sample{finalizedSample->matter, finalizedSample->time, std::move(updatedContinuation)});
+            PlanetSampleStore::Sample{sampleMatter, sampleTime, std::move(updatedContinuation)});
     }
     auto sharedColumnSkinTemperatures = std::make_shared<const std::vector<double>>(std::move(columnSkinTemperatures));
 
@@ -159,23 +177,31 @@ PlanetModel::Result PlanetModel::advance(const Snapshot& base, const simulation:
     if (!base.material.belongsTo(base.sample->matter->fields)) {
         return std::unexpected("Planet step requires matching committed thermodynamic states");
     }
-    PlanetSampleStore store(*base.sample);
-    PlanetBindings bindings{cancellation, prepared.physical, base.material.values, &queue};
-    PlanetQueue workers{queue, cancellation};
-    const auto root = simulation::interval::rootInterval(base.sample->matter->fields->revision);
-    const std::vector<execution::Activation> activations{
-        {1U, "planet", 0U, root},
-    };
-    auto attempt = execution::beginSample<PlanetGraph>(store, store.read(), prepared, std::move(bindings), activations);
-    const auto outcome = execution::executeSample(attempt, workers);
-    if (!outcome) {
-        return std::unexpected(describeFailure(outcome.error(), prepared.physical));
+    PlanetSampleStore::View committed;
+    PlanetBindings finalBindings{};
+    execution::ExecutionCounts counts{};
+    {
+        PlanetSampleStore store(*base.sample);
+        PlanetBindings bindings{cancellation, prepared.physical, base.material.values, &queue};
+        PlanetQueue workers{queue, cancellation};
+        const auto root = simulation::interval::rootInterval(base.sample->matter->fields->revision);
+        const std::vector<execution::Activation> activations{
+            {1U, "planet", 0U, root},
+        };
+        auto attempt =
+            execution::beginSample<PlanetGraph>(store, store.read(), prepared, std::move(bindings), activations);
+        const auto outcome = execution::executeSample(attempt, workers);
+        if (!outcome) {
+            return std::unexpected(describeFailure(outcome.error(), prepared.physical));
+        }
+        committed = store.read();
+        finalBindings = std::move(attempt.bindings);
+        counts = attempt.counts;
     }
-    auto committed = store.read();
     if (!committed || committed->matter->fields->revision != base.sample->matter->fields->revision + 1U) {
         return std::unexpected("Planet step did not publish a new revision");
     }
-    return publishStep(base, std::move(committed), attempt.bindings, attempt.counts, cancellation, queue);
+    return publishStep(base, std::move(committed), finalBindings, counts, cancellation, queue);
 } catch (const std::exception& failure) {
     return std::unexpected(failure.what());
 }

@@ -15,6 +15,10 @@
 #include <utility>
 #include <vector>
 
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
+
 namespace derivean::engine::surfaceFlowPatch {
 
 // Computes a deterministic 64-bit hydrodynamic state digest to detect external physical inputs
@@ -25,11 +29,13 @@ namespace derivean::engine::surfaceFlowPatch {
 void markCommittedTileStateDigest(LocalSurfaceFlowPatch& patch) noexcept;
 
 // Scans hot store tiles for any external physical state input since the last committed tick.
-void detectExternalPhysicalInputsInStore(PersistentSurfaceFlowStore& store) noexcept;
+void detectExternalPhysicalInputsInStore(PersistentSurfaceFlowStore& store,
+                                         core::WorkQueue* workQueue = nullptr) noexcept;
 
 // When any tile in groupInOut (or a directly adjacent synchronized permeable neighbor) carries an external
 // physical input, expands groupInOut deterministically across permeable wet seams up to the hot tile budget.
-void expandCoupledWavefrontGroup(PersistentSurfaceFlowStore& store, std::vector<LocalSurfaceFlowPatch*>& groupInOut);
+void expandCoupledWavefrontGroup(PersistentSurfaceFlowStore& store, std::vector<LocalSurfaceFlowPatch*>& groupInOut,
+                                 core::WorkQueue* workQueue = nullptr);
 
 // Consumes any committed deferred outer-seam flux records matching runningCanonicalSubstep with exact opposite
 // sign (+Q for secondTile, -Q for firstTile), masking out consumed border sides from Flather open boundaries.

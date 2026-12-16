@@ -2,7 +2,9 @@
 
 #include "surface-flow-patch/constant/SurfaceFlowPatchSettings.hpp"
 #include "surface-flow-patch/schema/LocalSurfaceFlowBaseOverlayCache.hpp"
+#include "surface-flow-patch/schema/NeighborhoodSnapshotGatherTable.hpp"
 #include "surface-flow-patch/schema/QuiescentAmbientOceanReference.hpp"
+#include "surface-flow-patch/schema/TileCoriolisRotationCache.hpp"
 #include "surface-flow-patch/schema/WorldSurfaceFlowTileKey.hpp"
 #include "surface-flow/schema/SurfaceFlowConfiguration.hpp"
 #include "surface-flow/schema/SurfaceFlowGraph.hpp"
@@ -66,6 +68,8 @@ struct LocalSurfaceFlowPatch {
     simulation::surfaceFlow::SurfaceFlowConfiguration solverConfiguration{};
     simulation::surfaceFlow::SurfaceFlowLedger cumulativeLedger{};
     LocalSurfaceFlowBaseOverlayCache neighborhoodBaseOverlay{};
+    NeighborhoodSnapshotGatherTable neighborhoodGatherTable{};
+    TileCoriolisRotationCache coriolisRotationCache{};
     std::shared_ptr<const surfaceExplorer::LocalSurfaceFlowSnapshot> snapshot{};
 };
 

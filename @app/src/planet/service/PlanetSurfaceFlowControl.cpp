@@ -30,7 +30,7 @@ using namespace engine::surfaceFlowPatch;
 [[nodiscard]] core::WorkQueue* ensureSurfaceFlowWorkQueue(std::unique_ptr<core::WorkQueue>& workQueue) {
     if (!workQueue) {
         workQueue = std::make_unique<core::WorkQueue>(
-            std::clamp<std::size_t>(std::thread::hardware_concurrency() / 2U, 1U, 4U));
+            std::clamp<std::size_t>(std::thread::hardware_concurrency() / 2U, 1U, 6U));
     }
     return workQueue.get();
 }

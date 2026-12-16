@@ -3,6 +3,7 @@
 #include "material/constant/ThermodynamicConstants.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "surface-flow-patch/constant/SurfaceFlowPatchSettings.hpp"
+#include "surface-flow-patch/fn/InlineCellThermodynamics.hpp"
 #include "surface-flow-patch/fn/SolveTwoLayerThermalCell.hpp"
 #include "surface-flow/constant/SurfaceFlowConstants.hpp"
 #include "surface-flow/fn/CellSurfaceThermodynamics.hpp"
@@ -44,14 +45,14 @@ CellRadiativeSkinOutcome advanceSingleCellRadiativeSurfaceSkin(SurfaceFlowCellSt
         cellInOut.densityKilogramsPerCubicMeter * cellInOut.mobileDepthMeters * cellAreaSquareMeters;
 
     if (cellInOut.mobileDepthMeters > configuration.wettingThresholdMeters && nextMass > 0.0) {
-        const double skinThickness = computeRadiativeSkinThicknessMeters(cellInOut.mobileDepthMeters);
+        const double skinThickness = computeRadiativeSkinThicknessMetersInline(cellInOut.mobileDepthMeters);
         const double skinMass = cellInOut.densityKilogramsPerCubicMeter * skinThickness * cellAreaSquareMeters;
         const double bulkMass = std::max(0.0, nextMass - skinMass);
         const double advectedBulkSpecificEnergy =
-            computeCellSpecificInternalEnergyJoulesPerKilogram(cellInOut, cellInOut.temperatureKelvin);
+            computeCellSpecificInternalEnergyInline(cellInOut, cellInOut.temperatureKelvin);
         const double totalColumnEnergy = nextMass * advectedBulkSpecificEnergy + advectedSkinAnomalyJoules;
         const double minimumSpecificEnergy =
-            computeCellSpecificInternalEnergyJoulesPerKilogram(cellInOut, configuration.spaceTemperatureKelvin);
+            computeCellSpecificInternalEnergyInline(cellInOut, configuration.spaceTemperatureKelvin);
         const double rawSkinSpecificEnergy = skinMass > 0.0
                                                  ? (advectedBulkSpecificEnergy + advectedSkinAnomalyJoules / skinMass)
                                                  : advectedBulkSpecificEnergy;
@@ -63,11 +64,11 @@ CellRadiativeSkinOutcome advanceSingleCellRadiativeSurfaceSkin(SurfaceFlowCellSt
         double initialSkinTemperature = cellInOut.temperatureKelvin;
         double initialBulkTemperature = cellInOut.temperatureKelvin;
         double unusedLiquidFraction = 0.0;
-        recoverCellTemperatureAndLiquidFraction(cellInOut, clampedSkinSpecificEnergy, initialSkinTemperature,
-                                                unusedLiquidFraction);
+        recoverCellTemperatureAndLiquidFractionInline(cellInOut, clampedSkinSpecificEnergy, initialSkinTemperature,
+                                                      unusedLiquidFraction);
         if (bulkMass > 0.0) {
-            recoverCellTemperatureAndLiquidFraction(cellInOut, preBulkEnergy / bulkMass, initialBulkTemperature,
-                                                    unusedLiquidFraction);
+            recoverCellTemperatureAndLiquidFractionInline(cellInOut, preBulkEnergy / bulkMass, initialBulkTemperature,
+                                                          unusedLiquidFraction);
         }
 
         const double conductiveLayerMeters =
@@ -83,7 +84,7 @@ CellRadiativeSkinOutcome advanceSingleCellRadiativeSurfaceSkin(SurfaceFlowCellSt
             cellInOut, bulkMass, skinMass, cellAreaSquareMeters, substepSeconds, preBulkEnergy, preSkinEnergy,
             exchangeConductance, configuration.spaceTemperatureKelvin, initialBulkTemperature, initialSkinTemperature);
         cellInOut.temperatureKelvin = solved.bulkTemperatureKelvin;
-        cellInOut.liquidMassFraction = evaluateCellLiquidFraction(
+        cellInOut.liquidMassFraction = evaluateCellLiquidFractionInline(
             cellInOut.temperatureKelvin, cellInOut.solidusTemperatureKelvin, cellInOut.liquidusTemperatureKelvin);
         skinTemperatureKelvinInOut = solved.skinTemperatureKelvin;
 
@@ -103,25 +104,32 @@ CellRadiativeSkinOutcome advanceSingleCellRadiativeSurfaceSkin(SurfaceFlowCellSt
                                              ? configuration.minimumSurfaceThermalSkinMeters
                                              : defaultSolidBedThermalSkinMeters;
             const double drySkinMass = cellInOut.densityKilogramsPerCubicMeter * drySkinMeters * cellAreaSquareMeters;
-            const double initialDryEnergy = drySkinMass * computeCellSpecificInternalEnergyJoulesPerKilogram(
-                                                              cellInOut, cellInOut.temperatureKelvin);
+            const double initialDryEnergy =
+                drySkinMass * computeCellSpecificInternalEnergyInline(cellInOut, cellInOut.temperatureKelvin);
             cellInOut.temperatureKelvin = solveImplicitCellTemperatureKelvin(
                 cellInOut, drySkinMass, cellAreaSquareMeters, substepSeconds, initialDryEnergy,
                 configuration.spaceTemperatureKelvin, cellInOut.temperatureKelvin);
-            cellInOut.liquidMassFraction = evaluateCellLiquidFraction(
+            cellInOut.liquidMassFraction = evaluateCellLiquidFractionInline(
                 cellInOut.temperatureKelvin, cellInOut.solidusTemperatureKelvin, cellInOut.liquidusTemperatureKelvin);
         }
         skinTemperatureKelvinInOut = cellInOut.temperatureKelvin;
     }
 
     if (configuration.enablePhaseExchange) {
-        double solidifiedVolume = 0.0;
-        applyConservativePhaseTransfer(cellInOut, cellAreaSquareMeters, substepSeconds, configuration,
-                                       solidifiedVolume);
-        if (cellInOut.mobileDepthMeters <= configuration.wettingThresholdMeters) {
-            skinTemperatureKelvinInOut = cellInOut.temperatureKelvin;
+        const double percolationThreshold = std::clamp(cellInOut.meltPercolationThreshold, 1.0e-6, 0.999);
+        const bool needsFreeze =
+            cellInOut.mobileDepthMeters > 0.0 && cellInOut.liquidMassFraction < percolationThreshold;
+        const bool needsRemelt =
+            cellInOut.accretedBedThicknessMeters > 0.0 && cellInOut.liquidMassFraction > percolationThreshold;
+        if (needsFreeze || needsRemelt) {
+            double solidifiedVolume = 0.0;
+            applyConservativePhaseTransfer(cellInOut, cellAreaSquareMeters, substepSeconds, configuration,
+                                           solidifiedVolume);
+            if (cellInOut.mobileDepthMeters <= configuration.wettingThresholdMeters) {
+                skinTemperatureKelvinInOut = cellInOut.temperatureKelvin;
+            }
+            outcome.netSolidifiedVolumeCubicMeters = solidifiedVolume;
         }
-        outcome.netSolidifiedVolumeCubicMeters = solidifiedVolume;
     }
     return outcome;
 }
@@ -146,7 +154,7 @@ void advancePatchRadiativeSurfaceSkin(LocalSurfaceFlowPatch& patch, PreStepTherm
     const double ambientSkinRatio =
         evaluateQuiescentAmbientSkinRatio(patch, patch.localElapsedSeconds, patch.completedCanonicalSubsteps);
     advectSkinEnergyAnomaliesConservatively(graph, workspace, preStepSnapshot, patch.state.cells,
-                                            std::span<const double>(&ambientSkinRatio, 1U), cellCount);
+                                            std::span<const double>(&ambientSkinRatio, 1U), cellCount, workQueue);
 
     const std::size_t chunkCount = (cellCount + parallelCellChunkSize - 1U) / parallelCellChunkSize;
     std::vector<ChunkThermalSkinAccumulators> chunkResults(chunkCount);

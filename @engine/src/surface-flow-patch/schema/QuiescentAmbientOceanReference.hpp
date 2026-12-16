@@ -13,6 +13,7 @@ struct QuiescentAmbientOceanReference {
     bool valid = false;
     simulation::surfaceFlow::SurfaceFlowCellState referenceCell{};
     double referenceBulkTemperatureKelvin = 0.0;
+    double referenceInitialSkinTemperatureKelvin = 0.0;
     double referenceDepthMeters = 0.0;
     double spaceTemperatureKelvin = 2.725;
     std::uint64_t cachedCanonicalSubsteps = 0U;

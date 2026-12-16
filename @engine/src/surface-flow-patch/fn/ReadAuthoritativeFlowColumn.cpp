@@ -190,6 +190,10 @@ AuthoritativeFlowColumnData readAuthoritativeFlowColumnData(const planetRun::Sna
 
     columnData.elevationMeters = fields.surfaceRadiusMeters[columnIndex] - matter.reference.meanSurfaceRadiusMeters;
     columnData.temperatureKelvin = topState.temperatureKelvin;
+    const double rawSkinTemperature = planetSnapshot.surfaceSkinTemperatureKelvin(columnIndex);
+    columnData.surfaceSkinTemperatureKelvin = (std::isfinite(rawSkinTemperature) && rawSkinTemperature > 0.0)
+                                                  ? std::clamp(rawSkinTemperature, 1.0, topState.temperatureKelvin)
+                                                  : topState.temperatureKelvin;
     columnData.pressurePascals = std::max(0.0, topState.pressurePascals);
     columnData.ironFraction =
         totalMassKilograms > 0.0 ? std::clamp(ironMassKilograms / totalMassKilograms, 0.0, 1.0) : 0.0;

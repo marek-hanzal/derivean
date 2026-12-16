@@ -27,7 +27,8 @@ struct PlanetSurfaceUniforms {
     uint gapOffset;
     uint heightfieldOffset;
     float cameraExposureScale;
-    // x: reference bulk temperature (K), y: quiescent ambient skin temperature (K), z: solidus (K), w: liquidus (K).
+    // x: reference initial skin/bulk temperature (K), y: quiescent ambient skin temperature (K),
+    // z: skin cooling gate start (K), w: skin cooling gate end (K).
     float4 ambientMoltenSkinParameters;
     // xyz: local Moon unit direction (east, up, south), w: physical dark-adapted lunar irradiance scale.
     float4 localMoonDirectionAndIrradianceScale;

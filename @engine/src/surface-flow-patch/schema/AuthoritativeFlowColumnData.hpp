@@ -11,6 +11,7 @@ namespace derivean::engine::surfaceFlowPatch {
 struct AuthoritativeFlowColumnData {
     double elevationMeters = 0.0;
     double temperatureKelvin = 0.0;
+    double surfaceSkinTemperatureKelvin = 0.0;
     double pressurePascals = 0.0;
     double ironFraction = 0.0;
     double liquidMassFraction = 0.0;

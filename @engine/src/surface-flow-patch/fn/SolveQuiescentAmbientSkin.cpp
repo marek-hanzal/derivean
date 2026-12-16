@@ -1,3 +1,5 @@
+// Cohesive 0D quiescent radiative-conductive magma-skin ODE solver (~255 lines): extracts t = 0 molten ocean
+// column properties and integrates deterministic ambient cooling curves for surrounding ocean chunks and inflow.
 #include "surface-flow-patch/fn/SolveTwoLayerThermalCell.hpp"
 
 #include "surface-flow-patch/constant/SurfaceFlowPatchSettings.hpp"
@@ -76,14 +78,34 @@ QuiescentAmbientOceanReference buildQuiescentAmbientOceanReference(const LocalSu
         return {};
     }
     SurfaceFlowCellState averageCell{};
+    averageCell.densityKilogramsPerCubicMeter = 0.0;
+    averageCell.specificHeatCapacityJoulesPerKilogramKelvin = 0.0;
+    averageCell.thermalConductivityWattsPerMeterKelvin = 0.0;
+    averageCell.latentHeatOfFusionJoulesPerKilogram = 0.0;
+    averageCell.solidusTemperatureKelvin = 0.0;
+    averageCell.liquidusTemperatureKelvin = 0.0;
+    averageCell.surfaceEmissivity = 0.0;
+    averageCell.surfaceAlbedo = 0.0;
+    averageCell.solarIrradianceWattsPerSquareMeter = 0.0;
+    averageCell.substrateConductanceWattsPerSquareMeterKelvin = 0.0;
+    averageCell.substrateTemperatureKelvin = 0.0;
     std::size_t wetCount = 0U;
     double meanBulkTemperatureKelvin = 0.0;
+    double meanInitialSkinTemperatureKelvin = 0.0;
     double meanDepthMeters = 0.0;
-    for (const auto& cell : patch.state.cells) {
+    const bool hasInitialSkinTemperatures = patch.cellSkinTemperaturesKelvin.size() == patch.state.cells.size();
+    for (std::size_t cellIndex = 0U; cellIndex < patch.state.cells.size(); ++cellIndex) {
+        const auto& cell = patch.state.cells[cellIndex];
         if (cell.mobileDepthMeters <= 0.05 || cell.liquidMassFraction <= 0.1) {
             continue;
         }
+        const double cellInitialSkinTemperatureKelvin =
+            (hasInitialSkinTemperatures && std::isfinite(patch.cellSkinTemperaturesKelvin[cellIndex]) &&
+             patch.cellSkinTemperaturesKelvin[cellIndex] > 0.0)
+                ? std::clamp(patch.cellSkinTemperaturesKelvin[cellIndex], 1.0, cell.temperatureKelvin)
+                : cell.temperatureKelvin;
         meanBulkTemperatureKelvin += cell.temperatureKelvin;
+        meanInitialSkinTemperatureKelvin += cellInitialSkinTemperatureKelvin;
         meanDepthMeters += cell.mobileDepthMeters;
         averageCell.densityKilogramsPerCubicMeter += cell.densityKilogramsPerCubicMeter;
         averageCell.specificHeatCapacityJoulesPerKilogramKelvin += cell.specificHeatCapacityJoulesPerKilogramKelvin;
@@ -103,6 +125,7 @@ QuiescentAmbientOceanReference buildQuiescentAmbientOceanReference(const LocalSu
     }
     const double inverseCount = 1.0 / static_cast<double>(wetCount);
     meanBulkTemperatureKelvin *= inverseCount;
+    meanInitialSkinTemperatureKelvin *= inverseCount;
     meanDepthMeters *= inverseCount;
     averageCell.densityKilogramsPerCubicMeter *= inverseCount;
     averageCell.specificHeatCapacityJoulesPerKilogramKelvin *= inverseCount;
@@ -120,16 +143,19 @@ QuiescentAmbientOceanReference buildQuiescentAmbientOceanReference(const LocalSu
         return {};
     }
 
+    const double clampedInitialSkinTemperatureKelvin =
+        std::clamp(meanInitialSkinTemperatureKelvin, 1.0, meanBulkTemperatureKelvin);
     return QuiescentAmbientOceanReference{
         .valid = true,
         .referenceCell = averageCell,
         .referenceBulkTemperatureKelvin = meanBulkTemperatureKelvin,
+        .referenceInitialSkinTemperatureKelvin = clampedInitialSkinTemperatureKelvin,
         .referenceDepthMeters = meanDepthMeters,
         .spaceTemperatureKelvin = std::max(0.0, patch.solverConfiguration.spaceTemperatureKelvin),
         .cachedCanonicalSubsteps = 0U,
         .cachedElapsedSeconds = 0.0,
         .cachedBulkTemperatureKelvin = meanBulkTemperatureKelvin,
-        .cachedSkinTemperatureKelvin = meanBulkTemperatureKelvin,
+        .cachedSkinTemperatureKelvin = clampedInitialSkinTemperatureKelvin,
     };
 }
 
@@ -148,11 +174,15 @@ AmbientQuiescentSkinState solveQuiescentAmbientSkinStateIncremental(QuiescentAmb
         return {};
     }
 
+    const double initialSkinTemperatureKelvin =
+        (reference.referenceInitialSkinTemperatureKelvin > 0.0)
+            ? std::clamp(reference.referenceInitialSkinTemperatureKelvin, 1.0, reference.referenceBulkTemperatureKelvin)
+            : reference.referenceBulkTemperatureKelvin;
     if (reference.cachedElapsedSeconds > effectiveElapsed + 1.0e-12 || !(reference.cachedSkinTemperatureKelvin > 0.0)) {
         reference.cachedCanonicalSubsteps = 0U;
         reference.cachedElapsedSeconds = 0.0;
         reference.cachedBulkTemperatureKelvin = reference.referenceBulkTemperatureKelvin;
-        reference.cachedSkinTemperatureKelvin = reference.referenceBulkTemperatureKelvin;
+        reference.cachedSkinTemperatureKelvin = initialSkinTemperatureKelvin;
     }
 
     const QuiescentColumnParameters parameters = buildColumnParameters(reference);
@@ -183,6 +213,7 @@ AmbientQuiescentSkinState solveQuiescentAmbientSkinStateIncremental(QuiescentAmb
 
     return AmbientQuiescentSkinState{
         .referenceBulkTemperatureKelvin = reference.referenceBulkTemperatureKelvin,
+        .referenceInitialSkinTemperatureKelvin = initialSkinTemperatureKelvin,
         .quiescentSkinTemperatureKelvin =
             std::clamp(finalSkinTemperature, 1.0, reference.referenceBulkTemperatureKelvin),
         .solidusTemperatureKelvin = reference.referenceCell.solidusTemperatureKelvin,

@@ -7,6 +7,10 @@
 #include <cstdint>
 #include <memory>
 
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
+
 namespace derivean::engine::surfaceFlowPatch {
 
 // Allocates and initializes the header metadata and cell arrays for a LocalSurfaceFlowSnapshot.
@@ -42,6 +46,7 @@ void blendUnvisitedNeighborhoodApronCell(const LocalSurfaceFlowPatch& activePatc
 [[nodiscard]] std::shared_ptr<const surfaceExplorer::LocalSurfaceFlowSnapshot>
 publishPersistentSurfaceFlowNeighborhoodSnapshot(const PersistentSurfaceFlowStore& store,
                                                  LocalSurfaceFlowPatch& activePatch,
-                                                 std::uint64_t explicitPatchRevision = 0U);
+                                                 std::uint64_t explicitPatchRevision = 0U,
+                                                 core::WorkQueue* workQueue = nullptr);
 
 } // namespace derivean::engine::surfaceFlowPatch

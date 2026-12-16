@@ -1,3 +1,5 @@
+// Cohesive single-tile LocalSurfaceFlowPatch initializer (~260 lines): binds authoritative mantle column properties,
+// unified L_surface elevation and radiating skin temperature, open-boundary geometry, and initial tidal discharges.
 #include "surface-flow-patch/fn/BuildLocalSurfaceFlowPatch.hpp"
 
 #include "matter/fn/MaterialTotals.hpp"
@@ -51,6 +53,8 @@ void resetPatchToInactive(LocalSurfaceFlowPatch& patch) noexcept {
     patch.state = {};
     patch.cumulativeLedger = {};
     patch.neighborhoodBaseOverlay = {};
+    patch.neighborhoodGatherTable = {};
+    patch.coriolisRotationCache = {};
     patch.snapshot.reset();
 }
 
@@ -179,11 +183,20 @@ void initializeLocalSurfaceFlowPatch(LocalSurfaceFlowPatch& patch, const planetR
                 return;
             }
             if (authoritativeElevation.active) {
-                interpolated.elevationMeters =
-                    authoritativeElevation.sampleElevationMeters(direction, authoritativeElevationHint);
+                double authoritativeSkinKelvin = 0.0;
+                interpolated.elevationMeters = authoritativeElevation.sampleElevationMeters(
+                    direction, authoritativeElevationHint, &authoritativeSkinKelvin);
+                if (std::isfinite(authoritativeSkinKelvin) && authoritativeSkinKelvin > 0.0) {
+                    interpolated.surfaceSkinTemperatureKelvin = authoritativeSkinKelvin;
+                }
             }
             const InitialMobileLayerSample mobileLayer = evaluateInitialMobileLayerSample(interpolated);
             const double bedElevation = interpolated.elevationMeters - mobileLayer.mobileDepthMeters;
+            const double initialSkinTemperatureKelvin =
+                (std::isfinite(interpolated.surfaceSkinTemperatureKelvin) &&
+                 interpolated.surfaceSkinTemperatureKelvin > 0.0)
+                    ? std::clamp(interpolated.surfaceSkinTemperatureKelvin, 1.0, mobileLayer.temperatureKelvin)
+                    : mobileLayer.temperatureKelvin;
 
             patch.cellBaseElevationsMeters[index] = interpolated.elevationMeters;
             patch.cellAvailableLiquidDepthsMeters[index] = interpolated.availableLiquidDepthMeters;
@@ -208,7 +221,7 @@ void initializeLocalSurfaceFlowPatch(LocalSurfaceFlowPatch& patch, const planetR
             patch.state.cells[index] =
                 buildInitialSurfaceFlowCellState(interpolated, bedElevation, mobileLayer.mobileDepthMeters,
                                                  mobileLayer.temperatureKelvin, mobileLayer.liquidMassFraction, 0.0);
-            patch.cellSkinTemperaturesKelvin[index] = mobileLayer.temperatureKelvin;
+            patch.cellSkinTemperaturesKelvin[index] = initialSkinTemperatureKelvin;
 
             maximumMobileDepth = std::max(maximumMobileDepth, mobileLayer.mobileDepthMeters);
             maximumLiquidFraction = std::max(maximumLiquidFraction, mobileLayer.liquidMassFraction);

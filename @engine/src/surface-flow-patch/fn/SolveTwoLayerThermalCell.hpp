@@ -16,6 +16,7 @@ struct CoupledTwoLayerThermalResult {
 
 struct AmbientQuiescentSkinState {
     double referenceBulkTemperatureKelvin = 0.0;
+    double referenceInitialSkinTemperatureKelvin = 0.0;
     double quiescentSkinTemperatureKelvin = 0.0;
     double solidusTemperatureKelvin = 0.0;
     double liquidusTemperatureKelvin = 0.0;
@@ -23,6 +24,20 @@ struct AmbientQuiescentSkinState {
 
 // Returns the active radiative surface skin layer thickness [m] bounded smoothly to at most half the mobile depth.
 [[nodiscard]] double computeRadiativeSkinThicknessMeters(double mobileDepthMeters) noexcept;
+
+// Precomputes per-cell centered east and south velocities [m/s] across [beginRow, endRow) for one tile
+// so kinematic shear-strain evaluation avoids redundant per-neighbor discharge averages and depth divisions.
+void precomputeTileRowStripAxisVelocitiesMetersPerSecond(
+    std::span<const simulation::surfaceFlow::SurfaceFlowCellState> tileCells,
+    std::span<const double> tileDischargesSquareMetersPerSecond, std::uint32_t gridSideCells, std::uint32_t beginRow,
+    std::uint32_t endRow, std::span<double> eastVelocitiesOut, std::span<double> southVelocitiesOut) noexcept;
+
+// Evaluates local physical crust-tearing upwelling renewal rate [1/s] using precomputed tile axis velocities.
+[[nodiscard]] double evaluateTileCellKinematicSkinRenewalRateFromPrecomputedVelocities(
+    std::span<const simulation::surfaceFlow::SurfaceFlowCellState> tileCells,
+    std::span<const double> tileDischargesSquareMetersPerSecond, std::span<const double> tileEastVelocities,
+    std::span<const double> tileSouthVelocities, std::uint32_t gridSideCells, double cellSpacingMeters,
+    std::uint32_t row, std::uint32_t column, double preStepSurfaceElevationMeters, double substepSeconds) noexcept;
 
 // Evaluates local physical crust-tearing upwelling renewal rate [1/s] from explicit tile cell and edge buffers.
 [[nodiscard]] double evaluateTileCellKinematicSkinRenewalRatePerSecond(

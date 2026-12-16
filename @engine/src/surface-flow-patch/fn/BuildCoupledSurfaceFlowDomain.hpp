@@ -11,6 +11,10 @@
 #include <string>
 #include <vector>
 
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
+
 namespace derivean::engine::surfaceFlowPatch {
 
 // Computes the unit tangent vector pointing from firstCell toward secondCell along a shared seam edge,
@@ -44,6 +48,6 @@ void appendCoupledSeamEdges(const LocalSurfaceFlowPatch& firstTile, const LocalS
 // and store.coupledSkinTemperaturesBuffer with exact persisted or physically initialized seam discharges.
 [[nodiscard]] std::expected<void, std::string> assembleCoupledSurfaceFlowDomain(
     PersistentSurfaceFlowStore& store, std::span<LocalSurfaceFlowPatch* const> coupledTiles,
-    const simulation::time::SimulationClock& initialClock);
+    const simulation::time::SimulationClock& initialClock, core::WorkQueue* workQueue = nullptr);
 
 } // namespace derivean::engine::surfaceFlowPatch

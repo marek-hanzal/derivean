@@ -93,6 +93,24 @@ struct TileFourBorderDischarges {
     TileBorderDischargeView south{};
 };
 
+// Populates or reuses the per-tile cached Arakawa C-grid Coriolis cosine/sine tables for the given spin and substep.
+void ensureTileCoriolisRotationCache(std::span<const glm::dvec3> cellDirectionsUnit, std::uint32_t gridSideCells,
+                                     std::size_t internalEdgeCount, double planetSpinAngularVelocityRadiansPerSecond,
+                                     double substepSeconds, TileCoriolisRotationCache& cacheInOut);
+
+// Advances staggered internal edge discharges across rows [beginRow, endRow) of one tile slice through Arakawa
+// C-grid Coriolis rotation (using optional cached trig factors) and Courant-bounded upwind momentum advection.
+void advanceTileRowStripMomentumOperators(std::span<const simulation::surfaceFlow::SurfaceFlowCellState> tileCells,
+                                          std::span<const glm::dvec3> cellDirectionsUnit,
+                                          std::span<const simulation::surfaceFlow::SurfaceFlowEdge> tileInternalEdges,
+                                          std::span<const double> readInternalDischarges,
+                                          std::span<double> writeInternalDischarges,
+                                          const TileFourBorderDischarges& borderDischarges, std::uint32_t gridSideCells,
+                                          std::uint32_t beginRow, std::uint32_t endRow, bool applyCoriolis,
+                                          double planetSpinAngularVelocityRadiansPerSecond, double substepSeconds,
+                                          bool runCoriolisPhase,
+                                          const TileCoriolisRotationCache* coriolisCache = nullptr) noexcept;
+
 // Advances staggered internal edge discharges of one tile slice (single patch or tile within a coupled domain)
 // through Arakawa C-grid Coriolis rotation and Courant-bounded upwind momentum advection using optional live
 // border seam discharges.
@@ -103,7 +121,8 @@ void advanceTileSliceMomentumOperators(std::span<const simulation::surfaceFlow::
                                        std::span<double> writeInternalDischarges,
                                        const TileFourBorderDischarges& borderDischarges, std::uint32_t gridSideCells,
                                        bool applyCoriolis, double planetSpinAngularVelocityRadiansPerSecond,
-                                       double substepSeconds, bool runCoriolisPhase) noexcept;
+                                       double substepSeconds, bool runCoriolisPhase,
+                                       const TileCoriolisRotationCache* coriolisCache = nullptr) noexcept;
 
 // Advances staggered edge unit discharges through exact Arakawa C-grid orthogonal Coriolis rotation
 // (Sadourny 1975; Gill 1982 §4.3) and conservative Courant-bounded upwind momentum advection (Casulli 1990).

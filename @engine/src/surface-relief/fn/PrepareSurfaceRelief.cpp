@@ -34,18 +34,18 @@ std::shared_ptr<const SurfaceRelief> prepareSurfaceRelief(const planetRun::Snaps
         return previous;
     }
 
-    auto extracted = buildAuthoritativeCrustalReliefData(snapshot);
-    if (!extracted.surfaceGrid || extracted.surfaceGrid->totalCellCount == 0U) {
+    const auto extracted = acquireAuthoritativeCrustalReliefData(snapshot);
+    if (!extracted || !extracted->surfaceGrid || extracted->surfaceGrid->totalCellCount == 0U) {
         return nullptr;
     }
 
     auto planetary = std::make_shared<const PlanetarySurfaceRelief>(buildPlanetarySurfaceRelief(
-        std::move(extracted.surfaceGrid), extracted.meanSurfaceRadiusMeters, extracted.cellElevationsMeters,
-        extracted.cellSurfaceTemperaturesKelvin, extracted.cellTopMatteAlbedosRgb, true,
-        extracted.cellHorizonElevationsMeters, extracted.cellPlasticDamages, extracted.cellStratigraphy,
-        extracted.usesCrustalSurfaceGrid, extracted.sourceCrustalSurfaceRevision, extracted.cellSlopeMagnitudes,
-        std::move(extracted.impactCatalog), std::move(extracted.impactSpatialIndex),
-        std::move(extracted.crustalSurface), snapshot.runIdentity, fields.revision));
+        extracted->surfaceGrid, extracted->meanSurfaceRadiusMeters, extracted->cellElevationsMeters,
+        extracted->cellSurfaceTemperaturesKelvin, extracted->cellTopMatteAlbedosRgb, true,
+        extracted->cellHorizonElevationsMeters, extracted->cellPlasticDamages, extracted->cellStratigraphy,
+        extracted->usesCrustalSurfaceGrid, extracted->sourceCrustalSurfaceRevision, extracted->cellSlopeMagnitudes,
+        extracted->impactCatalog, extracted->impactSpatialIndex, extracted->crustalSurface, snapshot.runIdentity,
+        fields.revision));
 
     const std::uint64_t nextBaseRevision = previous ? (previous->baseRevision + 1U) : 1U;
     return std::make_shared<const SurfaceRelief>(SurfaceRelief{

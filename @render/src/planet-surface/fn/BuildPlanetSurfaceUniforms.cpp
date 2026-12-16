@@ -96,11 +96,17 @@ PlanetSurfaceUniforms withAmbientMoltenSkinUniforms(PlanetSurfaceUniforms unifor
                                                     const engine::surfaceExplorer::SurfaceRelief* relief) noexcept {
     if (relief != nullptr && relief->localFlow &&
         engine::surfaceExplorer::hasValidAmbientMoltenSkinParameters(*relief->localFlow)) {
+        const auto& localFlow = *relief->localFlow;
+        double meltGateStartKelvin = 0.0;
+        double meltGateEndKelvin = 0.0;
+        engine::surfaceExplorer::computeAmbientMoltenSkinGateKelvin(localFlow, meltGateStartKelvin, meltGateEndKelvin);
+        const double referenceTemperatureKelvin =
+            engine::surfaceExplorer::resolveAmbientMoltenSkinReferenceTemperatureKelvin(localFlow);
         uniforms.ambientMoltenSkinParameters = {
-            static_cast<float>(relief->localFlow->ambientSkinReferenceBulkKelvin),
-            static_cast<float>(relief->localFlow->ambientSkinTemperatureKelvin),
-            static_cast<float>(relief->localFlow->ambientSkinSolidusKelvin),
-            static_cast<float>(relief->localFlow->ambientSkinLiquidusKelvin),
+            static_cast<float>(referenceTemperatureKelvin),
+            static_cast<float>(localFlow.ambientSkinTemperatureKelvin),
+            static_cast<float>(meltGateStartKelvin),
+            static_cast<float>(meltGateEndKelvin),
         };
     }
     return uniforms;

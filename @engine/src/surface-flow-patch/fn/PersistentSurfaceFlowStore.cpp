@@ -1,3 +1,5 @@
+// Cohesive persistent world-space surface-flow tile store (~255 lines): manages tile selection, catch-up,
+// LRU residency, wavefront stepping, and neighborhood snapshot publication.
 #include "surface-flow-patch/fn/PersistentSurfaceFlowStore.hpp"
 
 #include "surface-flow-patch/fn/ArchiveSurfaceFlowTileState.hpp"
@@ -66,6 +68,11 @@ void clearPersistentSurfaceFlowStore(PersistentSurfaceFlowStore& store) noexcept
     store.lastAmbientOceanReference = {};
     store.cachedCoupledDomainLayout = {};
     store.cachedCoupledDomainGraph = {};
+    store.coupledStateBufferResident = false;
+    store.residentCoupledTilePointers.clear();
+    store.residentCoupledTileDigests.clear();
+    store.residentCoupledTileSubsteps.clear();
+    store.residentCoupledTileElapsedSeconds.clear();
     store.tiles.clear();
     store.archivedTiles.clear();
     store.seamEdgeDischargesSquareMetersPerSecond.clear();
@@ -180,8 +187,10 @@ std::expected<LocalSurfaceFlowPatch*, std::string> selectOrAcquirePersistentSurf
     if (activePatch.quiescentAmbientReference.valid) {
         store.lastAmbientOceanReference = activePatch.quiescentAmbientReference;
     }
-    static_cast<void>(publishPersistentSurfaceFlowNeighborhoodSnapshot(store, activePatch, ++store.nextPatchRevision));
+    static_cast<void>(
+        publishPersistentSurfaceFlowNeighborhoodSnapshot(store, activePatch, ++store.nextPatchRevision, workQueue));
     if (newlyInserted) {
+        store.coupledStateBufferResident = false;
         evictAndArchiveOldestTilesAboveLimit(store, true, std::max<std::size_t>(1U, store.maximumCachedActiveTiles),
                                              selectedKey, radiusMeters);
     }
@@ -216,9 +225,9 @@ std::expected<simulation::surfaceFlow::SurfaceFlowLedger, std::string> stepActiv
     const std::uint64_t ticksToRun = targetSubsteps - activePatch->completedCanonicalSubsteps;
     const double canonicalDeltaSeconds = static_cast<double>(ticksToRun) * defaultLocalFlowMaximumSubstepSeconds;
     const simulation::time::SimulationClock canonicalStartClock = activePatch->lastSimulationClock;
-    auto coupledGroup = collectSynchronizedCoupledTileGroup(store, *activePatch);
+    auto coupledGroup = collectSynchronizedCoupledTileGroup(store, *activePatch, workQueue);
     auto ledger =
-        stepCoupledSurfaceFlowTiles(store, coupledGroup, canonicalStartClock, canonicalDeltaSeconds, workQueue);
+        stepCoupledSurfaceFlowTiles(store, coupledGroup, canonicalStartClock, canonicalDeltaSeconds, workQueue, true);
     if (!ledger) {
         return std::unexpected(std::move(ledger.error()));
     }
@@ -229,7 +238,8 @@ std::expected<simulation::surfaceFlow::SurfaceFlowLedger, std::string> stepActiv
             iterator->second.lastAccessSequence = accessStamp;
         }
     }
-    static_cast<void>(publishPersistentSurfaceFlowNeighborhoodSnapshot(store, *activePatch, ++store.nextPatchRevision));
+    static_cast<void>(
+        publishPersistentSurfaceFlowNeighborhoodSnapshot(store, *activePatch, ++store.nextPatchRevision, workQueue));
     return ledger;
 }
 

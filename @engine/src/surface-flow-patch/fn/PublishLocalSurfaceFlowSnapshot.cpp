@@ -64,6 +64,7 @@ void populateActiveSurfaceFlowSnapshotTelemetry(const LocalSurfaceFlowPatch& pat
     snapshot.totalSolidifiedVolumeCubicMeters = totalSolidifiedVolume;
     const AmbientQuiescentSkinState ambientSkin = solveQuiescentAmbientSkinState(patch);
     snapshot.ambientSkinReferenceBulkKelvin = ambientSkin.referenceBulkTemperatureKelvin;
+    snapshot.ambientSkinReferenceInitialKelvin = ambientSkin.referenceInitialSkinTemperatureKelvin;
     snapshot.ambientSkinTemperatureKelvin = ambientSkin.quiescentSkinTemperatureKelvin;
     snapshot.ambientSkinSolidusKelvin = ambientSkin.solidusTemperatureKelvin;
     snapshot.ambientSkinLiquidusKelvin = ambientSkin.liquidusTemperatureKelvin;
@@ -176,6 +177,7 @@ std::shared_ptr<const surfaceExplorer::LocalSurfaceFlowSnapshot> publishAmbientO
     snapshot->minimumElevationMeters = 1.0e9;
     snapshot->maximumElevationMeters = -1.0e9;
     snapshot->ambientSkinReferenceBulkKelvin = ambientSkin.referenceBulkTemperatureKelvin;
+    snapshot->ambientSkinReferenceInitialKelvin = ambientSkin.referenceInitialSkinTemperatureKelvin;
     snapshot->ambientSkinTemperatureKelvin = ambientSkin.quiescentSkinTemperatureKelvin;
     snapshot->ambientSkinSolidusKelvin = ambientSkin.solidusTemperatureKelvin;
     snapshot->ambientSkinLiquidusKelvin = ambientSkin.liquidusTemperatureKelvin;

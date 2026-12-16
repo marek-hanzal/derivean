@@ -25,7 +25,8 @@ struct alignas(16) PlanetSurfaceUniforms {
     std::uint32_t gapOffset = 0U;
     std::uint32_t heightfieldOffset = 0U;
     float cameraExposureScale = 0.94f;
-    // x: reference bulk temperature (kelvin), y: quiescent ambient skin temperature (kelvin), z: solidus, w: liquidus.
+    // x: reference initial skin/bulk temperature (kelvin), y: quiescent ambient skin temperature (kelvin),
+    // z: skin cooling gate start (kelvin), w: skin cooling gate end (kelvin).
     glm::vec4 ambientMoltenSkinParameters{};
     // xyz: local Moon unit direction (east, up, south), w: dark-adapted lunar irradiance scale.
     glm::vec4 localMoonDirectionAndIrradianceScale{};

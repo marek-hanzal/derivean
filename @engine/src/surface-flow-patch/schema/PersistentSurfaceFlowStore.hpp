@@ -54,6 +54,11 @@ struct PersistentSurfaceFlowStore {
     std::vector<double> coupledSkinTemperaturesBuffer{};
     std::vector<double> coupledMomentumScratchDischarges{};
     PreStepThermalSkinSnapshot coupledThermalSkinSnapshot{};
+    bool coupledStateBufferResident = false;
+    std::vector<const LocalSurfaceFlowPatch*> residentCoupledTilePointers{};
+    std::vector<std::uint64_t> residentCoupledTileDigests{};
+    std::vector<std::uint64_t> residentCoupledTileSubsteps{};
+    std::vector<double> residentCoupledTileElapsedSeconds{};
     std::map<WorldSurfaceFlowTileKey, PersistentSurfaceFlowTileEntry> tiles{};
     std::map<WorldSurfaceFlowTileKey, ArchivedSurfaceFlowTileState> archivedTiles{};
     std::map<WorldSurfaceFlowSeamKey, std::vector<double>> seamEdgeDischargesSquareMetersPerSecond{};

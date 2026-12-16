@@ -1,3 +1,5 @@
+// Cohesive coupled-domain momentum pre-step dispatcher (~280 lines): ensures per-tile Coriolis caches,
+// dispatches 4 row strips per tile across WorkQueue, and advances cross-tile seam edges deterministically.
 #include "surface-flow-patch/fn/AdvanceCoupledDomainOperators.hpp"
 
 #include "surface-flow-patch/constant/SurfaceFlowPatchSettings.hpp"
@@ -190,31 +192,77 @@ void advanceCoupledDomainMomentumPreStep(std::span<LocalSurfaceFlowPatch* const>
     }
 
     const std::size_t tileCount = coupledTiles.size();
+    const std::uint32_t side = layout.gridSideCells;
     const bool applyCoriolis = coupledTiles.front()->enableAstronomicalForcing &&
                                std::abs(forcing.planetSpinAngularVelocityRadiansPerSecond) > 0.0;
+    constexpr std::size_t momentumStripsPerTile = 4U;
+    const std::size_t stripsPerTile = side >= momentumStripsPerTile ? momentumStripsPerTile : 1U;
+    const std::size_t totalStrips = tileCount * stripsPerTile;
+
+    if (applyCoriolis) {
+        bool anyCacheNeedsRebuild = false;
+        for (std::size_t tileIndex = 0U; tileIndex < tileCount; ++tileIndex) {
+            const auto& tile = *coupledTiles[tileIndex];
+            if (!tile.enableAstronomicalForcing) {
+                continue;
+            }
+            const auto& cache = tile.coriolisRotationCache;
+            if (cache.gridSideCells != side ||
+                cache.spinAngularVelocityRadiansPerSecond != forcing.planetSpinAngularVelocityRadiansPerSecond ||
+                cache.substepSeconds != substepSeconds ||
+                cache.edgeCosineFactors.size() != layout.internalEdgesPerTile ||
+                cache.edgeSineFactors.size() != layout.internalEdgesPerTile) {
+                anyCacheNeedsRebuild = true;
+                break;
+            }
+        }
+        if (anyCacheNeedsRebuild) {
+            const auto buildCacheForTile = [&](std::size_t tileIndex) {
+                auto& tile = *coupledTiles[tileIndex];
+                if (!tile.enableAstronomicalForcing) {
+                    return;
+                }
+                ensureTileCoriolisRotationCache(tile.cellDirectionsUnit, side, layout.internalEdgesPerTile,
+                                                forcing.planetSpinAngularVelocityRadiansPerSecond, substepSeconds,
+                                                tile.coriolisRotationCache);
+            };
+            if (workQueue == nullptr || tileCount <= 1U) {
+                for (std::size_t tileIndex = 0U; tileIndex < tileCount; ++tileIndex) {
+                    buildCacheForTile(tileIndex);
+                }
+            } else {
+                workQueue->runBatch(tileCount, buildCacheForTile);
+            }
+        }
+    }
 
     const auto runPhase = [&](bool coriolisPhase) {
-        scratchDischarges = discharges;
+        scratchDischarges.assign(discharges.begin(), discharges.end());
         const auto tileBorders = buildTileBorderDischargeViews(layout, tileCount, scratchDischarges);
-        const auto runTile = [&](std::size_t tileIndex) noexcept {
+        const auto runStrip = [&](std::size_t stripTaskIndex) noexcept {
+            const std::size_t tileIndex = stripTaskIndex / stripsPerTile;
+            const std::size_t stripIndex = stripTaskIndex % stripsPerTile;
+            const std::uint32_t beginRow = static_cast<std::uint32_t>((stripIndex * side) / stripsPerTile);
+            const std::uint32_t endRow = static_cast<std::uint32_t>(((stripIndex + 1U) * side) / stripsPerTile);
             const auto& tile = *coupledTiles[tileIndex];
             const std::size_t cellOffset = tileIndex * layout.cellsPerTile;
             const std::size_t edgeOffset = tileIndex * layout.internalEdgesPerTile;
-            advanceTileSliceMomentumOperators(
+            advanceTileRowStripMomentumOperators(
                 std::span<const simulation::surfaceFlow::SurfaceFlowCellState>(coupledState.cells.data() + cellOffset,
                                                                                layout.cellsPerTile),
                 tile.cellDirectionsUnit, tile.sharedGraph->edges,
                 std::span<const double>(scratchDischarges.data() + edgeOffset, layout.internalEdgesPerTile),
                 std::span<double>(discharges.data() + edgeOffset, layout.internalEdgesPerTile), tileBorders[tileIndex],
-                layout.gridSideCells, applyCoriolis && tile.enableAstronomicalForcing,
-                forcing.planetSpinAngularVelocityRadiansPerSecond, substepSeconds, coriolisPhase);
+                side, beginRow, endRow, applyCoriolis && tile.enableAstronomicalForcing,
+                forcing.planetSpinAngularVelocityRadiansPerSecond, substepSeconds, coriolisPhase,
+                coriolisPhase ? &tile.coriolisRotationCache : nullptr);
         };
-        if (workQueue == nullptr || tileCount <= 1U) {
-            for (std::size_t tileIndex = 0U; tileIndex < tileCount; ++tileIndex) {
-                runTile(tileIndex);
+        if (workQueue == nullptr || totalStrips <= 1U) {
+            for (std::size_t stripTaskIndex = 0U; stripTaskIndex < totalStrips; ++stripTaskIndex) {
+                runStrip(stripTaskIndex);
             }
         } else {
-            workQueue->runBatch(tileCount, runTile);
+            workQueue->runBatch(totalStrips, runStrip);
         }
         advanceSeamEdgeMomentum(coupledTiles, layout, coupledGraph, coupledState, scratchDischarges, discharges,
                                 applyCoriolis, forcing.planetSpinAngularVelocityRadiansPerSecond, substepSeconds,

@@ -5,6 +5,8 @@
 #include "surface-relief/fn/ComputeMatteSurfaceAlbedo.hpp"
 #include "surface-relief/fn/SampleAuthoritativeSurfaceElevation.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <glm/geometric.hpp>
 #include <limits>
@@ -51,17 +53,26 @@ bool populateNeighborhoodBaseOverlay(LocalSurfaceFlowPatch& patch, const planetR
                 return false;
             }
             if (authoritativeElevation.active) {
-                interpolated.elevationMeters =
-                    authoritativeElevation.sampleElevationMeters(direction, authoritativeElevationHint);
+                double authoritativeSkinKelvin = 0.0;
+                interpolated.elevationMeters = authoritativeElevation.sampleElevationMeters(
+                    direction, authoritativeElevationHint, &authoritativeSkinKelvin);
+                if (std::isfinite(authoritativeSkinKelvin) && authoritativeSkinKelvin > 0.0) {
+                    interpolated.surfaceSkinTemperatureKelvin = authoritativeSkinKelvin;
+                }
             }
             const InitialMobileLayerSample mobileLayer = evaluateInitialMobileLayerSample(interpolated);
+            const double initialSkinTemperatureKelvin =
+                (std::isfinite(interpolated.surfaceSkinTemperatureKelvin) &&
+                 interpolated.surfaceSkinTemperatureKelvin > 0.0)
+                    ? std::clamp(interpolated.surfaceSkinTemperatureKelvin, 1.0, mobileLayer.temperatureKelvin)
+                    : mobileLayer.temperatureKelvin;
 
             overlay.surfaceElevationMeters[index] = interpolated.elevationMeters;
-            overlay.temperatureKelvin[index] = static_cast<float>(mobileLayer.temperatureKelvin);
+            overlay.temperatureKelvin[index] = static_cast<float>(initialSkinTemperatureKelvin);
             overlay.liquidMassFraction[index] = static_cast<float>(mobileLayer.liquidMassFraction);
             overlay.mobileDepthMeters[index] = static_cast<float>(mobileLayer.mobileDepthMeters);
             overlay.matteAlbedoRgb[index] = surfaceExplorer::computeMatteSurfaceAlbedoRgb(
-                interpolated.ironFraction, mobileLayer.liquidMassFraction, mobileLayer.temperatureKelvin);
+                interpolated.ironFraction, mobileLayer.liquidMassFraction, initialSkinTemperatureKelvin);
         }
     }
     return true;

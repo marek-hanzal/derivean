@@ -1,3 +1,5 @@
+// Cohesive deep-time PlanetRun worker controller (~260 lines): owns background simulation thread lifecycle,
+// WorkQueue headroom policy, pause/step/seek coordination, and atomic snapshot publication.
 #pragma once
 #include "planet-run/fn/CheckConfiguration.hpp"
 #include "planet-run/fn/ComputeBoundary.hpp"
@@ -235,8 +237,15 @@ template <class Model> class RunController final {
         }
     }
 
+    [[nodiscard]] static std::size_t computeWorkerThreadCount() noexcept {
+        const auto hardwareConcurrency = static_cast<std::size_t>(std::thread::hardware_concurrency());
+        // Reserve two hardware threads for the UI and Metal/render main loop while scaling Deep Time cleanly.
+        const std::size_t reservedCount = hardwareConcurrency > 2U ? (hardwareConcurrency - 2U) : 1U;
+        return std::clamp<std::size_t>(reservedCount, 2U, 10U);
+    }
+
     Model model;
-    core::WorkQueue queue{std::clamp<std::size_t>(std::thread::hardware_concurrency(), 4U, 8U)};
+    core::WorkQueue queue{computeWorkerThreadCount()};
     mutable std::mutex mutex;
     std::condition_variable changed;
     RunStatus<State> status;

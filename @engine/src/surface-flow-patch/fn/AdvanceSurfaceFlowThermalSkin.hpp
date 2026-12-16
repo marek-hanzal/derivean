@@ -42,7 +42,7 @@ void advectSkinEnergyAnomaliesConservatively(const simulation::surfaceFlow::Surf
                                              PreStepThermalSkinSnapshot& snapshot,
                                              std::span<const simulation::surfaceFlow::SurfaceFlowCellState> cells = {},
                                              std::span<const double> perTileAmbientSkinRatios = {},
-                                             std::size_t cellsPerTile = 0U);
+                                             std::size_t cellsPerTile = 0U, core::WorkQueue* workQueue = nullptr);
 
 // Computes total two-layer column thermal energy [J] (bulk interior + upper radiative skin) across all wet cells.
 [[nodiscard]] double computePatchTotalTwoLayerThermalEnergyJoules(const LocalSurfaceFlowPatch& patch) noexcept;

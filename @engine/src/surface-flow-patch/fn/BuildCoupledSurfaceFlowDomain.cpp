@@ -4,6 +4,7 @@
 #include "surface-flow-patch/fn/EvaluateLocalSurfaceTides.hpp"
 #include "surface-flow-patch/fn/WorldSurfaceFlowDomain.hpp"
 #include "surface-flow/fn/SurfaceFlowGraph.hpp"
+#include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -31,11 +32,37 @@ namespace {
     return true;
 }
 
+[[nodiscard]] bool canReuseResidentCoupledStateBuffer(const PersistentSurfaceFlowStore& store,
+                                                      std::span<LocalSurfaceFlowPatch* const> coupledTiles,
+                                                      std::size_t cellsPerTile) noexcept {
+    const std::size_t tileCount = coupledTiles.size();
+    if (!store.coupledStateBufferResident || store.residentCoupledTilePointers.size() != tileCount ||
+        store.residentCoupledTileDigests.size() != tileCount || store.residentCoupledTileSubsteps.size() != tileCount ||
+        store.residentCoupledTileElapsedSeconds.size() != tileCount ||
+        store.coupledStateBuffer.cells.size() != tileCount * cellsPerTile ||
+        store.coupledStateBuffer.edgeUnitDischargesSquareMetersPerSecond.size() !=
+            store.cachedCoupledDomainGraph.edges.size() ||
+        store.coupledSkinTemperaturesBuffer.size() != tileCount * cellsPerTile) {
+        return false;
+    }
+    for (std::size_t tileIndex = 0U; tileIndex < tileCount; ++tileIndex) {
+        const LocalSurfaceFlowPatch* tile = coupledTiles[tileIndex];
+        if (store.residentCoupledTilePointers[tileIndex] != tile || tile->lastCommittedStateDigest == 0U ||
+            store.residentCoupledTileDigests[tileIndex] != tile->lastCommittedStateDigest ||
+            store.residentCoupledTileSubsteps[tileIndex] != tile->completedCanonicalSubsteps ||
+            store.residentCoupledTileElapsedSeconds[tileIndex] != tile->localElapsedSeconds) {
+            return false;
+        }
+    }
+    return true;
+}
+
 } // namespace
 
-std::expected<void, std::string> assembleCoupledSurfaceFlowDomain(
-    PersistentSurfaceFlowStore& store, std::span<LocalSurfaceFlowPatch* const> coupledTiles,
-    const simulation::time::SimulationClock& initialClock) {
+std::expected<void, std::string> assembleCoupledSurfaceFlowDomain(PersistentSurfaceFlowStore& store,
+                                                                  std::span<LocalSurfaceFlowPatch* const> coupledTiles,
+                                                                  const simulation::time::SimulationClock& initialClock,
+                                                                  core::WorkQueue* workQueue) {
     if (coupledTiles.empty()) {
         return std::unexpected("Coupled surface-flow domain requires at least one active tile");
     }
@@ -55,7 +82,9 @@ std::expected<void, std::string> assembleCoupledSurfaceFlowDomain(
 
     auto& layout = store.cachedCoupledDomainLayout;
     auto& graph = store.cachedCoupledDomainGraph;
-    if (!cachedLayoutMatchesTiles(layout, graph, coupledTiles, side)) {
+    const bool layoutReused = cachedLayoutMatchesTiles(layout, graph, coupledTiles, side);
+    if (!layoutReused) {
+        store.coupledStateBufferResident = false;
         const std::size_t tileCount = coupledTiles.size();
         const double radiusMeters = coupledTiles.front()->planetRadiusMeters;
         const double tileStrideMeters = static_cast<double>(side) * coupledTiles.front()->cellSpacingMeters;
@@ -151,6 +180,10 @@ std::expected<void, std::string> assembleCoupledSurfaceFlowDomain(
         }
     }
 
+    if (layoutReused && canReuseResidentCoupledStateBuffer(store, coupledTiles, cellsPerTile)) {
+        return {};
+    }
+
     auto& state = store.coupledStateBuffer;
     auto& skinTemperatures = store.coupledSkinTemperaturesBuffer;
     const std::size_t tileCount = coupledTiles.size();
@@ -158,7 +191,7 @@ std::expected<void, std::string> assembleCoupledSurfaceFlowDomain(
     state.edgeUnitDischargesSquareMetersPerSecond.resize(graph.edges.size());
     skinTemperatures.resize(tileCount * cellsPerTile);
 
-    for (std::size_t tileIndex = 0U; tileIndex < tileCount; ++tileIndex) {
+    const auto packTile = [&](std::size_t tileIndex) noexcept {
         const auto& tile = *coupledTiles[tileIndex];
         const std::size_t cellOffset = tileIndex * cellsPerTile;
         const std::size_t edgeOffset = tileIndex * internalEdgesPerTile;
@@ -174,6 +207,13 @@ std::expected<void, std::string> assembleCoupledSurfaceFlowDomain(
                 skinTemperatures[cellOffset + localIndex] = tile.state.cells[localIndex].temperatureKelvin;
             }
         }
+    };
+    if (workQueue == nullptr || tileCount <= 1U) {
+        for (std::size_t tileIndex = 0U; tileIndex < tileCount; ++tileIndex) {
+            packTile(tileIndex);
+        }
+    } else {
+        workQueue->runBatch(tileCount, packTile);
     }
 
     const LocalAstronomicalTidalForcing initialForcing =

@@ -283,7 +283,7 @@ std::expected<PersistentSurfaceFlowStore, std::string> decodePersistentSurfaceFl
         if (const auto iterator = store.tiles.find(*store.activeTileKey);
             iterator != store.tiles.end() && iterator->second.patch.hasActiveMobileFlow) {
             static_cast<void>(publishPersistentSurfaceFlowNeighborhoodSnapshot(store, iterator->second.patch,
-                                                                               store.nextPatchRevision));
+                                                                               store.nextPatchRevision, workQueue));
         }
     }
     return store;
