@@ -25,12 +25,15 @@ void stepStageBConjugateJointingAndStratigraphy(
     std::span<const float> granularThicknessMeters, std::span<const float> initialDamage,
     const StageBStratigraphicProfileGrid& stratigraphy, std::span<const float> jointDamageIn,
     std::vector<float>& nextJointDamageOut, std::vector<float>& effectiveRockDamageOut,
-    std::vector<float>& effectiveCompetenceOut, core::WorkQueue* workQueue) {
+    std::vector<float>& effectiveCompetenceOut, core::WorkQueue* workQueue,
+    std::span<const float> rockCohesionPascals) {
     nextJointDamageOut.resize(totalCells);
     effectiveRockDamageOut.resize(totalCells);
     effectiveCompetenceOut.resize(totalCells);
 
     const bool hasStratigraphy = stratigraphy.horizonElevationMeters.size() == totalCells;
+    const bool hasPerCellCohesion = rockCohesionPascals.size() == totalCells;
+    const float referenceCohesionPascals = static_cast<float>(referenceIntactLaboratoryCohesionPascals);
 
     runRegionalTileRowBatches(sideCells, workQueue, [&](std::uint32_t beginRow, std::uint32_t endRow) noexcept {
         for (std::uint32_t row = beginRow; row < endRow; ++row) {
@@ -115,7 +118,12 @@ void stepStageBConjugateJointingAndStratigraphy(
                 const float steepExcess = std::max(0.0f, slopeSquared - 0.09f);
                 const float steepCliffFactor = steepExcess / (steepExcess + 0.14f);
                 const float weakStratumDrive = 1.0f + 0.55f * (1.0f - stratumCompetence);
-                const float stressDrive = bedrockExposure * weakStratumDrive *
+                const float cohesionYieldSensitivity =
+                    hasPerCellCohesion
+                        ? (1.0f /
+                           std::sqrt(std::clamp(rockCohesionPascals[center] / referenceCohesionPascals, 0.35f, 2.5f)))
+                        : 1.0f;
+                const float stressDrive = bedrockExposure * weakStratumDrive * cohesionYieldSensitivity *
                                           (0.35f + 0.65f * principalAnisotropy[center]) *
                                           (0.32f * (convexBending / (convexBending + 1.1f)) +
                                            0.42f * steepCliffFactor * conjugateSlopeAlignment +

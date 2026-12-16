@@ -39,13 +39,17 @@ std::shared_ptr<const SurfaceRelief> prepareSurfaceRelief(const planetRun::Snaps
         return nullptr;
     }
 
-    auto planetary = std::make_shared<const PlanetarySurfaceRelief>(buildPlanetarySurfaceRelief(
+    PlanetarySurfaceRelief builtPlanetary = buildPlanetarySurfaceRelief(
         extracted->surfaceGrid, extracted->meanSurfaceRadiusMeters, extracted->cellElevationsMeters,
         extracted->cellSurfaceTemperaturesKelvin, extracted->cellTopMatteAlbedosRgb, true,
         extracted->cellHorizonElevationsMeters, extracted->cellPlasticDamages, extracted->cellStratigraphy,
         extracted->usesCrustalSurfaceGrid, extracted->sourceCrustalSurfaceRevision, extracted->cellSlopeMagnitudes,
         extracted->impactCatalog, extracted->impactSpatialIndex, extracted->crustalSurface, snapshot.runIdentity,
-        fields.revision));
+        fields.revision);
+    if (builtPlanetary.regionalCascadeCache != nullptr) {
+        builtPlanetary.hasSurfaceGaps = true;
+    }
+    auto planetary = std::make_shared<const PlanetarySurfaceRelief>(std::move(builtPlanetary));
 
     const std::uint64_t nextBaseRevision = previous ? (previous->baseRevision + 1U) : 1U;
     const auto preservedBolideCraters =

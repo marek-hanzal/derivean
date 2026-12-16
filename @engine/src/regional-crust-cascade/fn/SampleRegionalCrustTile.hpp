@@ -1,3 +1,5 @@
+// Cohesive regional-crust tile sampler (~265 lines): Fritsch & Carlson (1980) monotone cubic Hermite elevation
+// reconstruction, crisp fluid/thermal shoreline masks, Stage C outcrop micro-relief, and optional 3D overhang cavities.
 #pragma once
 
 #include "regional-crust-cascade/constant/RegionalCrustCascadeConstants.hpp"
@@ -183,6 +185,24 @@ namespace derivean::engine::regionalCrustCascade {
     }
     if (tile.key.stage == RegionalCrustTileStage::StageCOutcrop) {
         applyStageCSubMeterOutcropDetail(tile, scaledU, scaledV, sample);
+        if (tile.hasOverhangCavities) [[unlikely]] {
+            if (tile.overhangCeilingElevationMeters.size() == regionalTileTotalCellCount &&
+                tile.overhangFloorElevationMeters.size() == regionalTileTotalCellCount &&
+                tile.overhangRoofElevationMeters.size() == regionalTileTotalCellCount) {
+                const int nearestX = std::clamp(baseX + (fractionX >= 0.5f ? 1 : 0), 0, maxIndex);
+                const int nearestY = std::clamp(baseY + (fractionY >= 0.5f ? 1 : 0), 0, maxIndex);
+                const std::size_t nearestIndex =
+                    static_cast<std::size_t>(nearestY) * side + static_cast<std::size_t>(nearestX);
+                const float ceilingMeters = tile.overhangCeilingElevationMeters[nearestIndex];
+                const float floorMeters = tile.overhangFloorElevationMeters[nearestIndex];
+                if (ceilingMeters > floorMeters) {
+                    sample.hasOverhangGap = true;
+                    sample.overhangFloorElevationMeters = floorMeters;
+                    sample.overhangCeilingElevationMeters = ceilingMeters;
+                    sample.overhangRoofElevationMeters = tile.overhangRoofElevationMeters[nearestIndex];
+                }
+            }
+        }
     }
     return sample;
 }
@@ -194,6 +214,27 @@ namespace derivean::engine::regionalCrustCascade {
     const double weightA = 1.0 - weightB;
     const float floatA = static_cast<float>(weightA);
     const float floatB = static_cast<float>(weightB);
+    bool blendedHasOverhang = false;
+    float blendedFloorMeters = 0.0f;
+    float blendedCeilingMeters = 0.0f;
+    float blendedRoofMeters = 0.0f;
+    if (first.hasOverhangGap && second.hasOverhangGap) {
+        blendedHasOverhang = true;
+        blendedFloorMeters = floatA * first.overhangFloorElevationMeters + floatB * second.overhangFloorElevationMeters;
+        blendedCeilingMeters =
+            floatA * first.overhangCeilingElevationMeters + floatB * second.overhangCeilingElevationMeters;
+        blendedRoofMeters = floatA * first.overhangRoofElevationMeters + floatB * second.overhangRoofElevationMeters;
+    } else if (first.hasOverhangGap && weightB < 0.15) {
+        blendedHasOverhang = true;
+        blendedFloorMeters = first.overhangFloorElevationMeters;
+        blendedCeilingMeters = first.overhangCeilingElevationMeters;
+        blendedRoofMeters = first.overhangRoofElevationMeters;
+    } else if (second.hasOverhangGap && weightB > 0.85) {
+        blendedHasOverhang = true;
+        blendedFloorMeters = second.overhangFloorElevationMeters;
+        blendedCeilingMeters = second.overhangCeilingElevationMeters;
+        blendedRoofMeters = second.overhangRoofElevationMeters;
+    }
     return RegionalCrustTileSample{
         .elevationMeters = weightA * first.elevationMeters + weightB * second.elevationMeters,
         .rockDamage = floatA * first.rockDamage + floatB * second.rockDamage,
@@ -208,6 +249,10 @@ namespace derivean::engine::regionalCrustCascade {
             floatA * first.mobileFluidThicknessMeters + floatB * second.mobileFluidThicknessMeters,
         .radiantTemperatureOverrideKelvin =
             floatA * first.radiantTemperatureOverrideKelvin + floatB * second.radiantTemperatureOverrideKelvin,
+        .overhangFloorElevationMeters = blendedFloorMeters,
+        .overhangCeilingElevationMeters = blendedCeilingMeters,
+        .overhangRoofElevationMeters = blendedRoofMeters,
+        .hasOverhangGap = blendedHasOverhang && (blendedCeilingMeters > blendedFloorMeters),
         .valid = first.valid || second.valid,
         .isTriviallyFlat = first.isTriviallyFlat && second.isTriviallyFlat,
     };

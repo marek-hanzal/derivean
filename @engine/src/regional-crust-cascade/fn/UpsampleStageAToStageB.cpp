@@ -2,6 +2,7 @@
 
 #include "regional-crust-cascade/constant/RegionalCrustCascadeConstants.hpp"
 #include "regional-crust-cascade/fn/BuildStageBCoarseStratigraphyLattice.hpp"
+#include "regional-crust-cascade/fn/EvaluateCrustalFabricHeterogeneity.hpp"
 #include "regional-crust-cascade/fn/RegionalCubeSphereAddressing.hpp"
 #include "regional-crust-cascade/fn/RegionalTileSolverHelpers.hpp"
 #include "regional-crust-cascade/fn/SampleRegionalCrustTile.hpp"
@@ -71,6 +72,9 @@ StageBUpsampleOutputs upsampleStageAToStageB(const RegionalCrustSourceView& sour
     const std::vector<float>& parentIntactGrid =
         capabilities.parentHasIntact ? parentStageATile.intactElevationMeters : parentStageATile.elevationMeters;
 
+    const CrustalFabricBasisSet fabricBasis = buildCrustalFabricBasisSet(resolveRegionalCrustFabricSeed(sourceView));
+    const double planetRadiusMeters = std::max(sourceView.planetRadiusMeters, 1'000.0);
+
     const auto upsampleBatch = [&](std::size_t batchIndex) {
         const std::uint32_t beginRow = static_cast<std::uint32_t>(batchIndex * rowsPerBatch);
         const std::uint32_t endRow = std::min(beginRow + rowsPerBatch, sideCells);
@@ -119,9 +123,12 @@ StageBUpsampleOutputs upsampleStageAToStageB(const RegionalCrustSourceView& sour
                     const float latticeWeight10 = latticeFractionX * (1.0f - latticeFractionY);
                     const float latticeWeight01 = (1.0f - latticeFractionX) * latticeFractionY;
                     const float latticeWeight11 = latticeFractionX * latticeFractionY;
+                    const float fabricCohesionMultiplier = static_cast<float>(evaluateStageBCrustalCohesionMultiplier(
+                        fabricBasis, outputs.unitDirections[cellIndex], planetRadiusMeters));
                     outputs.rockCohesionPascals[cellIndex] =
-                        latticeWeight00 * node00.rockCohesionPascals + latticeWeight10 * node10.rockCohesionPascals +
-                        latticeWeight01 * node01.rockCohesionPascals + latticeWeight11 * node11.rockCohesionPascals;
+                        (latticeWeight00 * node00.rockCohesionPascals + latticeWeight10 * node10.rockCohesionPascals +
+                         latticeWeight01 * node01.rockCohesionPascals + latticeWeight11 * node11.rockCohesionPascals) *
+                        fabricCohesionMultiplier;
                     if (capabilities.parentHasFluid) {
                         outputs.fluidDensityKilogramsPerCubicMeter[cellIndex] =
                             latticeWeight00 * node00.fluidDensityKilogramsPerCubicMeter +

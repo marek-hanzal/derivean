@@ -3,6 +3,7 @@
 #include "regional-crust-cascade/constant/RegionalCrustCascadeConstants.hpp"
 #include "regional-crust-cascade/fn/ApplyStageABrittleShearLocalization.hpp"
 #include "regional-crust-cascade/fn/ApplyTwoLayerCraterDelta.hpp"
+#include "regional-crust-cascade/fn/EvaluateCrustalFabricHeterogeneity.hpp"
 #include "regional-crust-cascade/fn/FocusActiveFluidConduits.hpp"
 #include "regional-crust-cascade/fn/InitializeStageAMacroTile.hpp"
 #include "regional-crust-cascade/fn/RedistributeSurfaceFluidEdifices.hpp"
@@ -57,6 +58,22 @@ RegionalCrustTile solveStageAMacroTile(const RegionalCrustSourceView& sourceView
         tile.tectonicConvergence.assign(totalCells, 0.0f);
         return tile;
     }
+
+    // Modulate input rock-mass cohesion and flexural yield scale with world-fixed pre-existing crustal fabric
+    // heterogeneity (+/- 31%) BEFORE running brittle localization, flexure, and Culmann cliff stability.
+    const CrustalFabricBasisSet fabricBasis = buildCrustalFabricBasisSet(resolveRegionalCrustFabricSeed(sourceView));
+    runRegionalTileRowBatches(sideCells, workQueue, [&](std::uint32_t beginRow, std::uint32_t endRow) noexcept {
+        for (std::uint32_t row = beginRow; row < endRow; ++row) {
+            const std::size_t rowOffset = static_cast<std::size_t>(row) * sideCells;
+            for (std::uint32_t column = 0U; column < sideCells; ++column) {
+                const std::size_t cellIndex = rowOffset + column;
+                const float cohesionMultiplier = static_cast<float>(evaluateStageACrustalCohesionMultiplier(
+                    fabricBasis, initialization.unitDirections[cellIndex], sourceView.planetRadiusMeters));
+                kinematic.rockCohesionPascals[cellIndex] *= cohesionMultiplier;
+                kinematic.flexuralYieldScale[cellIndex] *= (0.85f + 0.15f * cohesionMultiplier);
+            }
+        }
+    });
 
     // Compute regional tectonic stress orientation on pre-crater L_surface topography (stencil radius 1).
     computeStageATectonicStressField(tile.elevationMeters, kinematic, tile.principalAxisU, tile.principalAxisV,

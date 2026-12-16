@@ -51,6 +51,7 @@ RegionalCrustTileSample sampleRegionalCascadeStage(RegionalCrustCascadeCache& ca
 
     RegionalCrustTileSample blended{};
     double accumulatedWeight = 0.0;
+    double dominantOverhangWeight = 0.0;
     bool allTriviallyFlat = true;
     for (std::uint32_t index = 0U; index < candidateCount; ++index) {
         const auto& candidate = candidates[index];
@@ -79,6 +80,13 @@ RegionalCrustTileSample sampleRegionalCascadeStage(RegionalCrustCascadeCache& ca
         blended.quenchedCrustFraction += weightFloat * part.quenchedCrustFraction;
         blended.mobileFluidThicknessMeters += weightFloat * part.mobileFluidThicknessMeters;
         blended.radiantTemperatureOverrideKelvin += weightFloat * part.radiantTemperatureOverrideKelvin;
+        if (part.hasOverhangGap && weight > dominantOverhangWeight) {
+            dominantOverhangWeight = weight;
+            blended.hasOverhangGap = true;
+            blended.overhangFloorElevationMeters = part.overhangFloorElevationMeters;
+            blended.overhangCeilingElevationMeters = part.overhangCeilingElevationMeters;
+            blended.overhangRoofElevationMeters = part.overhangRoofElevationMeters;
+        }
         allTriviallyFlat = allTriviallyFlat && part.isTriviallyFlat;
         accumulatedWeight += weight;
     }

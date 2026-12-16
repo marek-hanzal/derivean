@@ -31,6 +31,10 @@ struct UnifiedCrustalPointEvaluation {
     float effectiveTemperatureKelvin = 0.0f;
     glm::vec3 matteAlbedoRgb{0.14f, 0.125f, 0.105f};
     StratigraphicColumnSample stratigraphy{};
+    float overhangFloorElevationMeters = 0.0f;
+    float overhangCeilingElevationMeters = 0.0f;
+    float overhangRoofElevationMeters = 0.0f;
+    bool hasOverhangGap = false;
 };
 
 // Builds a vertical stratigraphic wall column anchored to `surfaceElevationMeters + exhumationDepthMeters` so that
@@ -135,6 +139,13 @@ struct UnifiedCrustalPointEvaluation {
     static_cast<void>(vertexHorizonElevationsMeters);
     UnifiedCrustalPointEvaluation result{};
     result.elevationMeters = cascadeSample.isTriviallyFlat ? baseElevationMeters : cascadeSample.elevationMeters;
+    if (!cascadeSample.isTriviallyFlat && cascadeSample.hasOverhangGap &&
+        cascadeSample.overhangCeilingElevationMeters > cascadeSample.overhangFloorElevationMeters) {
+        result.hasOverhangGap = true;
+        result.overhangFloorElevationMeters = cascadeSample.overhangFloorElevationMeters;
+        result.overhangCeilingElevationMeters = cascadeSample.overhangCeilingElevationMeters;
+        result.overhangRoofElevationMeters = cascadeSample.overhangRoofElevationMeters;
+    }
     const float effectiveTemperature =
         std::max(surfaceTemperatureKelvin, cascadeSample.radiantTemperatureOverrideKelvin);
     result.effectiveTemperatureKelvin = effectiveTemperature;

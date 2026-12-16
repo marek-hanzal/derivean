@@ -368,6 +368,9 @@ struct PlanetaryCascadeTileFootprint {
                 evaluated.effectiveTemperatureKelvin =
                     glm::mix(farEvaluated.effectiveTemperatureKelvin, evaluated.effectiveTemperatureKelvin, blendFloat);
                 evaluated.matteAlbedoRgb = glm::mix(farEvaluated.matteAlbedoRgb, evaluated.matteAlbedoRgb, blendFloat);
+                if (cascadeWeight < 0.85) {
+                    evaluated.hasOverhangGap = false;
+                }
             }
             return evaluated;
         }

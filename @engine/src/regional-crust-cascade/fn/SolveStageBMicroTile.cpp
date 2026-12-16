@@ -2,6 +2,7 @@
 
 #include "crustal-impacts/constant/ImpactScalingConstants.hpp"
 #include "regional-crust-cascade/constant/RegionalCrustCascadeConstants.hpp"
+#include "regional-crust-cascade/fn/ApplyStageBBrittleScarpSharpening.hpp"
 #include "regional-crust-cascade/fn/ApplyTwoLayerCraterDelta.hpp"
 #include "regional-crust-cascade/fn/FocusActiveFluidConduits.hpp"
 #include "regional-crust-cascade/fn/RegionalTileSolverHelpers.hpp"
@@ -61,6 +62,11 @@ RegionalCrustTile solveStageBMicroTile(const RegionalCrustSourceView& sourceView
 
     applyTwoLayerCraterSplatToTile(craters, tile, true, workQueue);
 
+    // Strictly conservative finite-volume brittle scarp localization sharpening band-limited Stage A ramps into crisp
+    // intact bedrock cliffs (stencil radius 2; total Stage B radius = 2 + 14 + 4 = 20 <= 22 -> exact < 0.5 mm seams).
+    applyStageBBrittleScarpSharpening(sourceView, upsampled.unitDirections, upsampled.spacingU, upsampled.spacingV,
+                                      upsampled.cellArea, upsampled.rockCohesionPascals, tile, workQueue);
+
     // Synchronous 14-iteration micro-scale brittle jointing + differential stratigraphic cliff benches + strictly
     // mass-conserving two-layer Culmann/Roering + optional 4-step thermo-viscous gravity-current crusting
     // (total stencil radius <= 18 <= 22 -> exact < 1 mm tile seams).
@@ -103,7 +109,8 @@ RegionalCrustTile solveStageBMicroTile(const RegionalCrustSourceView& sourceView
         stepStageBConjugateJointingAndStratigraphy(
             upsampled.spacingU, upsampled.spacingV, upsampled.cellArea, tile.principalAxisU, tile.principalAxisV,
             tile.principalAnisotropy, tile.elevationMeters, tile.granularThicknessMeters, initialDamage,
-            upsampled.stratigraphy, jointDamage, nextJointDamage, effectiveDamage, effectiveCompetence, workQueue);
+            upsampled.stratigraphy, jointDamage, nextJointDamage, effectiveDamage, effectiveCompetence, workQueue,
+            upsampled.rockCohesionPascals);
         stepConservativeRoeringDryHillslope(
             hillslopeParameters, upsampled.spacingU, upsampled.spacingV, upsampled.cellArea, tile.rockDamage,
             tile.caprockCompetence, tile.principalAxisU, tile.principalAxisV, tile.principalAnisotropy,

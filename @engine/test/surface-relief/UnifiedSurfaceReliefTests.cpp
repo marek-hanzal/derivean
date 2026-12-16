@@ -11,6 +11,7 @@
 #include "surface-collision-tile/fn/BuildSurfaceCollisionTile.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
+#include "surface-explorer/fn/SurfaceSupport.hpp"
 #include "surface-flow-patch/fn/AdvanceSurfaceFlowThermalSkin.hpp"
 #include "surface-flow-patch/fn/BuildLocalSurfaceFlowPatch.hpp"
 #include "surface-flow-patch/fn/InlineCellThermodynamics.hpp"
@@ -745,6 +746,109 @@ using namespace derivean::engine::surfaceFlowPatch;
     return allFinite && elevationHasRelief && motionSignaturesValid && strainSignaturesValid;
 }
 
+[[nodiscard]] bool checkStageCOverhangPropagationAndJoltWalkUnderParity(const planetRun::Snapshot& evolvedSnapshot) {
+    // 1. Verify PrepareSurfaceRelief enables hasSurfaceGaps whenever regional cascade is active.
+    const auto evolvedRelief = prepareSurfaceRelief(evolvedSnapshot);
+    if (!evolvedRelief || !evolvedRelief->planetaryCells || !evolvedRelief->planetaryCells->hasSurfaceGaps) {
+        return false;
+    }
+
+    // 2. Verify UnifiedCrustalPointEvaluation -> buildPlanetaryMaterialSample quantizes floorLayer/ceilingLayer and
+    //    clamps roof slab thickness >= 4 layers (1.0 m) cleanly.
+    const auto& planetary = *evolvedRelief->planetaryCells;
+    regionalCrustCascade::RegionalCrustTileSample syntheticGapSample{};
+    syntheticGapSample.valid = true;
+    syntheticGapSample.elevationMeters = 102.0;
+    syntheticGapSample.hasOverhangGap = true;
+    syntheticGapSample.overhangFloorElevationMeters = 100.0f;
+    syntheticGapSample.overhangCeilingElevationMeters = 102.75f;
+    syntheticGapSample.overhangRoofElevationMeters = 104.25f;
+    const std::array<double, 3U> uniformWeights{1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0};
+    const std::array<double, 3U> horizons{104.0, 104.0, 104.0};
+    const std::array<CellStratigraphySummary, 3U> stratigraphy{};
+    const auto evaluatedGap = evaluateUnifiedCrustalSurfacePointFromCascade(
+        syntheticGapSample, 102.0, horizons, stratigraphy, uniformWeights, false, 280.0f, defaultMatteSurfaceAlbedoRgb);
+    const auto materialSample = buildPlanetaryMaterialSample(planetary, evaluatedGap, 0U, 0U);
+    const bool propagationValid = evaluatedGap.hasOverhangGap && hasSurfaceGap(materialSample.column) &&
+                                  materialSample.column.floorLayer == makeSurfaceVoxelColumn(100.0).topLayer &&
+                                  materialSample.column.ceilingLayer == makeSurfaceVoxelColumn(102.75).topLayer &&
+                                  (materialSample.column.topLayer - materialSample.column.ceilingLayer) >= 4;
+
+    // 3. Verify Jolt collision & SurfaceExplorer walk-under clearance + ceiling blocking on a real 2.75 m overhang.
+    constexpr double radiusMeters = 6.371e6;
+    const auto grid = world::voronoiSphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(2U, radiusMeters);
+    if (!grid || grid->totalCellCount == 0U) {
+        return false;
+    }
+    const std::uint32_t outsideCell = 0U;
+    const std::uint32_t overhangCell = grid->cellNeighborIndices[outsideCell][0U];
+    std::vector<double> elevations(grid->totalCellCount, 100.0);
+    PlanetarySurfaceRelief testPlanetary = buildPlanetarySurfaceRelief(grid, radiusMeters, elevations, {}, {}, false);
+    testPlanetary.cellColumns[outsideCell] = makeSurfaceVoxelColumn(100.0);
+    testPlanetary.cellColumns[overhangCell] = materialSample.column;
+    refreshPlanetarySurfaceReliefBounds(testPlanetary);
+    const SurfaceRelief overhangRelief{
+        .reference = {},
+        .planetaryCells = std::make_shared<const PlanetarySurfaceRelief>(std::move(testPlanetary)),
+        .revision = 1U,
+    };
+
+    const auto& overhangDirectionRaw = grid->cellDirections[overhangCell];
+    const glm::dvec3 overhangDirection = glm::normalize(glm::dvec3{
+        overhangDirectionRaw.coordinateX, overhangDirectionRaw.coordinateY, overhangDirectionRaw.coordinateZ});
+    SurfaceExplorer explorer = placeSurfaceExplorer(overhangDirection);
+    const jolt::JoltLibrary joltLibrary{};
+    const auto collisionShape = buildSurfaceCollisionTile(explorer, &overhangRelief, radiusMeters, glm::ivec2{0, 0});
+    if (!collisionShape) {
+        return false;
+    }
+
+    const glm::dvec2 cellCenter = readSurfaceVoxelCellCenterMeters({0, 0});
+    const double expectedFloorMeters = materialSample.column.floorLayer * surfaceVoxelHeightMeters;
+    const double expectedCeilingMeters = materialSample.column.ceilingLayer * surfaceVoxelHeightMeters;
+    const double expectedTopMeters = materialSample.column.topLayer * surfaceVoxelHeightMeters;
+
+    const auto castVerticalRay = [&](float startY, float deltaY, double& hitYOut) noexcept -> bool {
+        const JPH::RayCast ray{JPH::Vec3{static_cast<float>(cellCenter.x), startY, static_cast<float>(cellCenter.y)},
+                               JPH::Vec3{0.0f, deltaY, 0.0f}};
+        JPH::RayCastResult hit{};
+        if (!collisionShape->CastRay(ray, JPH::SubShapeIDCreator{}, hit)) {
+            return false;
+        }
+        hitYOut = static_cast<double>(startY) + static_cast<double>(deltaY) * static_cast<double>(hit.mFraction);
+        return true;
+    };
+
+    double joltRoofHitMeters = 0.0;
+    double joltFloorHitMeters = 0.0;
+    double joltCeilingHitMeters = 0.0;
+    const bool hitRoof = castVerticalRay(static_cast<float>(expectedTopMeters + 10.0), -20.0f, joltRoofHitMeters);
+    const bool hitFloor = castVerticalRay(static_cast<float>(expectedFloorMeters + 1.0), -4.0f, joltFloorHitMeters);
+    const bool hitCeiling = castVerticalRay(static_cast<float>(expectedFloorMeters + 1.0), +6.0f, joltCeilingHitMeters);
+
+    const bool walkUnderFits = fitsSurfaceFootprint(explorer, radiusMeters, overhangRelief, expectedFloorMeters);
+    applySurfaceContact(explorer, radiusMeters, &overhangRelief, expectedFloorMeters, true);
+    const bool explorerInsideGap = explorer.insideSurfaceGap;
+    const double explorerUnderGroundMeters =
+        readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, &overhangRelief);
+    const double blockedHeadFeetMeters =
+        fitSurfaceFootprintMeters(explorer, radiusMeters, overhangRelief, expectedCeilingMeters - 0.5);
+    const bool headBlockedBelowCeiling =
+        blockedHeadFeetMeters <= expectedCeilingMeters - surfacePlayerClearanceMeters + 1.0e-3;
+
+    const double roofError = std::abs(joltRoofHitMeters - expectedTopMeters);
+    const double floorError = std::abs(joltFloorHitMeters - expectedFloorMeters);
+    const double ceilingError = std::abs(joltCeilingHitMeters - expectedCeilingMeters);
+    std::printf("  [unified-relief] 3d-overhang-parity hasGaps=%d prop=%d jolt(roofErr=%.5f floorErr=%.5f "
+                "ceilErr=%.5f) walkUnder=%d insideGap=%d underGroundErr=%.6f headBlocked=%d\n",
+                evolvedRelief->planetaryCells->hasSurfaceGaps ? 1 : 0, propagationValid ? 1 : 0, roofError, floorError,
+                ceilingError, walkUnderFits ? 1 : 0, explorerInsideGap ? 1 : 0,
+                std::abs(explorerUnderGroundMeters - expectedFloorMeters), headBlockedBelowCeiling ? 1 : 0);
+    return propagationValid && hitRoof && hitFloor && hitCeiling && roofError < 1.0e-3 && floorError < 1.0e-3 &&
+           ceilingError < 1.0e-3 && walkUnderFits && explorerInsideGap &&
+           std::abs(explorerUnderGroundMeters - expectedFloorMeters) < 1.0e-6 && headBlockedBelowCeiling;
+}
+
 } // namespace
 
 bool checkUnifiedSurfaceRelief() {
@@ -764,8 +868,9 @@ bool checkUnifiedSurfaceRelief() {
     const bool unified1Myr = checkExactCrossSystemUnification(*evolved1Myr);
     const bool cornerContinuity = checkCornerTileAmbientSkinTemperatureContinuity(*moltenYear0);
     const bool partiallyMoltenAmbientContinuity = checkPartiallyMoltenFortyFourPercentAmbientContinuity(*moltenYear0);
+    const bool overhangParity = checkStageCOverhangPropagationAndJoltWalkUnderParity(*evolved15Myr);
     return smoothSphere && sixRockOptical && mapLayersValid && faultRegimeInvariant && lipschitzContinuous &&
-           unified15Myr && unified1Myr && cornerContinuity && partiallyMoltenAmbientContinuity;
+           unified15Myr && unified1Myr && cornerContinuity && partiallyMoltenAmbientContinuity && overhangParity;
 }
 
 } // namespace derivean::engine::test

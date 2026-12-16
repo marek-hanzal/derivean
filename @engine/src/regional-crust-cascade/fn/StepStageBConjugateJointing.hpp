@@ -28,6 +28,7 @@ void stepStageBConjugateJointingAndStratigraphy(
     std::span<const float> granularThicknessMeters, std::span<const float> initialDamage,
     const StageBStratigraphicProfileGrid& stratigraphy, std::span<const float> jointDamageIn,
     std::vector<float>& nextJointDamageOut, std::vector<float>& effectiveRockDamageOut,
-    std::vector<float>& effectiveCompetenceOut, core::WorkQueue* workQueue = nullptr);
+    std::vector<float>& effectiveCompetenceOut, core::WorkQueue* workQueue = nullptr,
+    std::span<const float> rockCohesionPascals = {});
 
 } // namespace derivean::engine::regionalCrustCascade

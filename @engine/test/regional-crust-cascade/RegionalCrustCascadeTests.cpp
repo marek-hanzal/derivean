@@ -1,5 +1,6 @@
 #include "regional-crust-cascade/RegionalCrustCascadeTests.hpp"
 #include "regional-crust-cascade/Phase4g4eRegionalCascadeTests.hpp"
+#include "regional-crust-cascade/Phase4g6b2TectonicBeltsAndOverhangsTests.hpp"
 
 #include "crustal-surface/fn/CrustalStratigraphyHelpers.hpp"
 #include "jolt/service/JoltLibrary.hpp"
@@ -717,8 +718,8 @@ struct TileSlopeReliefStats {
 
     const auto convergentStats = measureTileCoreSlopeAndRelief(tileConvergent, targetStageACellSpacingMeters);
     const auto divergentStats = measureTileCoreSlopeAndRelief(tileDivergent, targetStageACellSpacingMeters);
-    const std::uint32_t convergentExtrema = countSignificantCrossSectionExtrema(tileConvergent, 20.0);
-    const std::uint32_t divergentExtrema = countSignificantCrossSectionExtrema(tileDivergent, 20.0);
+    const std::uint32_t convergentExtrema = countSignificantCrossSectionExtrema(tileConvergent, 20.0, false);
+    const std::uint32_t divergentExtrema = countSignificantCrossSectionExtrema(tileDivergent, 20.0, false);
 
     // Closed-domain finite-volume mean-elevation conservation check for brittle flux divergence.
     constexpr std::uint32_t side = 64U;
@@ -756,9 +757,9 @@ struct TileSlopeReliefStats {
         tileDivergent.minimumElevationMeters, tileDivergent.maximumElevationMeters,
         tileCalmPole.isTriviallyFlat ? 1 : 0, meanElevationDriftMeters);
     return convergentStats.maximumSlopeDegrees >= 20.0 && convergentStats.coreReliefMeters >= 250.0 &&
-           convergentExtrema <= 3U && divergentStats.maximumSlopeDegrees >= 20.0 &&
-           divergentStats.coreReliefMeters >= 250.0 && divergentExtrema <= 3U && tileCalmPole.isTriviallyFlat &&
-           meanElevationDriftMeters < 1.0e-4;
+           convergentExtrema >= 3U && convergentExtrema <= 12U && divergentStats.maximumSlopeDegrees >= 20.0 &&
+           divergentStats.coreReliefMeters >= 250.0 && divergentExtrema >= 3U && divergentExtrema <= 12U &&
+           tileCalmPole.isTriviallyFlat && meanElevationDriftMeters < 1.0e-4;
 }
 
 [[nodiscard]] bool checkAntiCorrugationAndUniformFloodZeroMolehills() {
@@ -1807,10 +1808,11 @@ bool checkRegionalCrustCascade() {
     const bool phase4g4eThermoLeveesAndFlow = checkPhase4g4eThermoViscousLeveesAndLiveFlow(*evolved15Myr);
     const bool phase4g4eStageCAndHotStep2 = checkPhase4g4eStageCOutcropAndHotEarlyPlanetBenchmark(*evolved15Myr);
     const bool phase4g4fLavaLakesAndShorelines = checkPhase4g4fHydrostaticMeltPoolAndCrispShoreline(*evolved15Myr);
+    const bool phase4g6b2BeltsAndOverhangs = checkPhase4g6b2WideBeltsStrikeCurvatureAnd3DOverhangs();
     return flatZero && massConserved && steepGeology && antiCorrugation && fluidEdifice && backgroundWarm &&
            auditFixes && phase4g4dChecks && faultRegimeInvariant && seamsAndUnity && conduitAndPoi &&
            phase4g4eCliffAndMonotone && phase4g4eThermoLeveesAndFlow && phase4g4eStageCAndHotStep2 &&
-           phase4g4fLavaLakesAndShorelines;
+           phase4g4fLavaLakesAndShorelines && phase4g6b2BeltsAndOverhangs;
 }
 
 } // namespace derivean::engine::test

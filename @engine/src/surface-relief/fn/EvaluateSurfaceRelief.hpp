@@ -125,7 +125,22 @@ struct LocatedPlanetaryDelaunayTriangle {
     sample.surfaceTemperatureKelvin = evaluated.effectiveTemperatureKelvin;
     sample.matteAlbedoRgb = evaluated.matteAlbedoRgb;
     sample.stratigraphy = evaluated.stratigraphy;
-    if (relief.hasSurfaceGaps) {
+    if (evaluated.hasOverhangGap && evaluated.overhangCeilingElevationMeters > evaluated.overhangFloorElevationMeters) {
+        constexpr std::int32_t minimumRoofSlabLayers = 4; // >= 1.0 m solid intact bedrock roof slab
+        const std::int32_t floorLayer =
+            makeSurfaceVoxelColumn(static_cast<double>(evaluated.overhangFloorElevationMeters)).topLayer;
+        const std::int32_t rawCeilingLayer =
+            makeSurfaceVoxelColumn(static_cast<double>(evaluated.overhangCeilingElevationMeters)).topLayer;
+        const std::int32_t roofTopLayer =
+            std::max(sample.column.topLayer,
+                     makeSurfaceVoxelColumn(static_cast<double>(evaluated.overhangRoofElevationMeters)).topLayer);
+        const std::int32_t clampedCeilingLayer = std::min(rawCeilingLayer, roofTopLayer - minimumRoofSlabLayers);
+        if (clampedCeilingLayer > floorLayer) {
+            sample.column.topLayer = roofTopLayer;
+            sample.column.floorLayer = floorLayer;
+            sample.column.ceilingLayer = clampedCeilingLayer;
+        }
+    } else if (relief.hasSurfaceGaps) {
         const auto& nearestColumn = relief.cellColumns[nearestCellIndex];
         if (hasSurfaceGap(nearestColumn) && nearestColumn.ceilingLayer < sample.column.topLayer) {
             sample.column.floorLayer = nearestColumn.floorLayer;

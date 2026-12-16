@@ -26,6 +26,7 @@ struct RegionalCrustTile {
     bool hasActiveFluidConduit = false;
     bool hasQuenchedCrust = false;
     bool hasMobileFluid = false;
+    bool hasOverhangCavities = false;
     float minimumElevationMeters = 0.0f;
     float maximumElevationMeters = 0.0f;
     // Exact shared tile core-corner metadata (u0v0, u1v0, u0v1, u1v1) for zero-seam Stage C sub-2m outcrop physics.
@@ -49,6 +50,11 @@ struct RegionalCrustTile {
     std::vector<float> quenchedCrustFraction;
     // Empty unless hasActiveFluidConduit == true (exact Stefan-Boltzmann localized radiant skin temperature [K]).
     std::vector<float> radiantTemperatureOverrideKelvin;
+    // Empty unless hasOverhangCavities == true (Stage C 2.0 m anchored intact bedrock fault overhangs & fissures).
+    // Non-cavity cells hold overhangCeilingElevationMeters <= overhangFloorElevationMeters (0.0f / 0.0f).
+    std::vector<float> overhangFloorElevationMeters;
+    std::vector<float> overhangCeilingElevationMeters;
+    std::vector<float> overhangRoofElevationMeters;
 
     // Stress-tensor orientation & active mobile fluid state inherited cleanly across Stage A -> Stage B -> Stage C.
     std::vector<float> principalAxisU;
@@ -70,6 +76,10 @@ struct RegionalCrustTileSample {
     float quenchedCrustFraction = 0.0f;
     float mobileFluidThicknessMeters = 0.0f;
     float radiantTemperatureOverrideKelvin = 0.0f;
+    float overhangFloorElevationMeters = 0.0f;
+    float overhangCeilingElevationMeters = 0.0f;
+    float overhangRoofElevationMeters = 0.0f;
+    bool hasOverhangGap = false;
     bool valid = false;
     bool isTriviallyFlat = false;
 };

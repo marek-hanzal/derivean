@@ -1409,6 +1409,7 @@ namespace derivean::engine::test {
                 std::uint32_t shoreColumn = regionalTileTotalSideCells / 2U;
                 bool foundStageBShore = false;
                 float bestFluid = 0.0f;
+                float bestShoreFluid = 0.0f;
                 for (std::uint32_t row = regionalTileHaloCells + 2U;
                      row < regionalTileHaloCells + regionalTileCoreSideCells - 2U; ++row) {
                     for (std::uint32_t column = regionalTileHaloCells + 2U;
@@ -1420,7 +1421,7 @@ namespace derivean::engine::test {
                             hotRow = row;
                             hotColumn = column;
                         }
-                        if (!foundStageBShore && fluidMeters > 0.25f &&
+                        if (fluidMeters > bestShoreFluid && fluidMeters > 0.25f &&
                             tileB->radiantTemperatureOverrideKelvin[index] > 1'300.0f) {
                             const bool bordersDry =
                                 tileB->emplacedFluidThicknessMeters[index + 1U] <= 0.005f ||
@@ -1428,6 +1429,7 @@ namespace derivean::engine::test {
                                 tileB->emplacedFluidThicknessMeters[index + regionalTileTotalSideCells] <= 0.005f ||
                                 tileB->emplacedFluidThicknessMeters[index - regionalTileTotalSideCells] <= 0.005f;
                             if (bordersDry) {
+                                bestShoreFluid = fluidMeters;
                                 shoreRow = row;
                                 shoreColumn = column;
                                 foundStageBShore = true;

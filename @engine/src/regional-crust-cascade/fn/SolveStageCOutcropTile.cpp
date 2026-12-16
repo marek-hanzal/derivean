@@ -7,6 +7,7 @@
 #include "regional-crust-cascade/fn/FocusLocalThermalMicroChannels.hpp"
 #include "regional-crust-cascade/fn/RegionalTileSolverHelpers.hpp"
 #include "regional-crust-cascade/fn/SampleRegionalCrustTile.hpp"
+#include "regional-crust-cascade/fn/SolveStageCOverhangCavities.hpp"
 #include "regional-crust-cascade/fn/SplatTileImpactCraters.hpp"
 #include "regional-crust-cascade/fn/StepConservativeDryHillslope.hpp"
 #include "regional-crust-cascade/fn/StepConservativeGravityCurrent.hpp"
@@ -218,10 +219,19 @@ RegionalCrustTile solveStageCOutcropTile(const RegionalCrustSourceView& sourceVi
         }
     }
 
+    // 5. Physically anchored 3D voxel fault overhangs (inclined Anderson thrust undercuts & open conjugate fissures)
+    //    strictly on steep damaged dry intact bedrock cliffs (zero floating roofs, zero allocation on smooth tiles).
+    solveStageCOverhangCavities(sourceView, upsampled.unitDirections, upsampled.spacingU, upsampled.spacingV, tile,
+                                workQueue);
+
     // Include conservative +/- 3.0 m envelope for Stage C sub-2m outcrop pits & angular boulders.
     auto [minimumIterator, maximumIterator] = std::ranges::minmax_element(tile.elevationMeters);
     tile.minimumElevationMeters = *minimumIterator - 3.0f;
     tile.maximumElevationMeters = *maximumIterator + 3.0f;
+    if (tile.hasOverhangCavities && tile.overhangRoofElevationMeters.size() == totalCells) {
+        const auto roofMaximumIterator = std::ranges::max_element(tile.overhangRoofElevationMeters);
+        tile.maximumElevationMeters = std::max(tile.maximumElevationMeters, *roofMaximumIterator + 3.0f);
+    }
     return tile;
 }
 

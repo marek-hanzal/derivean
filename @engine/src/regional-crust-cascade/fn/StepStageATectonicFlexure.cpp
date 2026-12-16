@@ -166,8 +166,12 @@ void stepStageAFlexuralAndDamageLocalization(const StageAKinematicFields& fields
                     projectDirectionalCurvature(strikeU, strikeV, damageUU, damageVV, damageUV);
                 const float damageNow = damage[center];
                 const float conjugateSlopeSquared = slopePlus * slopePlus + slopeMinus * slopeMinus;
+                const float normalizedCohesion = std::clamp(
+                    fields.rockCohesionPascals[center] / static_cast<float>(referenceIntactLaboratoryCohesionPascals),
+                    0.35f, 2.5f);
+                const float yieldSensitivity = 1.0f / std::sqrt(normalizedCohesion);
                 const float shearBandSource =
-                    activity *
+                    activity * yieldSensitivity *
                     (slopeAxis * slopeAxis / (0.06f * 0.06f + slopeAxis * slopeAxis) +
                      0.55f * conjugateSlopeSquared / (0.08f * 0.08f + conjugateSlopeSquared)) *
                     (1.0f - damageNow);
