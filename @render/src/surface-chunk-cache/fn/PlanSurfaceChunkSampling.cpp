@@ -3,7 +3,6 @@
 #include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
 #include "regional-surface-geometry/fn/PackSurfaceAlbedo.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
-#include "surface-explorer/fn/ProjectSurfaceChart.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-relief/constant/SurfaceVoxelHeight.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
@@ -51,40 +50,44 @@ SurfaceChunkSampling planSurfaceChunkSampling(glm::vec4 chunk, const SurfaceReli
         computeSurfaceChartDirection(explorer, cornerCharts[3U], radiusMeters),
     };
 
-    std::uint32_t hintTriangleIndex = invalidDelaunayTriangleHint;
+    const auto computeCornerTriangleHint = [&]() noexcept -> std::uint32_t {
+        if (planetary.grid == nullptr || !planetary.interpolateDelaunay) {
+            return invalidDelaunayTriangleHint;
+        }
+        std::uint32_t localHint = invalidDelaunayTriangleHint;
+        const glm::dvec3 unit = corners.front();
+        const auto location = ::derivean::world::voronoiSphere::locateDelaunayBarycentricWithHint(
+            *planetary.grid, {unit.x, unit.y, unit.z}, localHint);
+        return location.triangleIndex;
+    };
+
+    // Short-circuit BEFORE sampling the regional cascade whenever uniform-chunk collapsing is impossible (heightfield
+    // chunks, non-uniform crustal planets, craters, gaps, or local flow) so distant chunks never trigger wasted Stage
+    // A/B/C tile solves only to discard the sample and keep the Delaunay triangle hint.
     if (planetary.hasSurfaceGaps || chunk.z >= continuousHeightfieldMinimumChunkMeters ||
         ((planetary.hasImpactCraters || (planetary.usesCrustalSurfaceGrid && !planetary.isUniformElevation)) &&
          chunk.z >= static_cast<float>(smallestSurfaceChunkMeters))) {
-        if (hasValidPlanetarySurfaceRelief(planetary) && planetary.grid != nullptr && planetary.interpolateDelaunay) {
-            const glm::dvec3 frontCorner = corners.front();
-            const auto location = derivean::world::voronoiSphere::locateDelaunayBarycentricWithHint(
-                *planetary.grid, {frontCorner.x, frontCorner.y, frontCorner.z}, hintTriangleIndex);
-            return {chunk, location.triangleIndex, std::nullopt};
-        }
-        return {chunk, invalidDelaunayTriangleHint, std::nullopt};
+        return {chunk, computeCornerTriangleHint(), std::nullopt};
+    }
+    if (!ignoreLocalFlow && relief.localFlow && hasValidLocalSurfaceFlowSnapshot(*relief.localFlow) &&
+        chartBoundsOverlapLocalSurfaceFlow(*relief.localFlow, explorer, radiusMeters,
+                                           origin - glm::dvec2{borderPaddingMeters},
+                                           origin + glm::dvec2{farEdgeMeters})) {
+        return {chunk, computeCornerTriangleHint(), std::nullopt};
     }
 
     const bool highSpeedFlight =
         explorer.flying && std::hypot(explorer.lastObservedFlightVelocityMetersPerSecond.x,
                                       explorer.lastObservedFlightVelocityMetersPerSecond.y) > 150.0;
-    const glm::dvec3 observerSurfacePoint = projectSurfaceChart(explorer.chartMeters, radiusMeters);
-    const auto computeAnchorDistanceMeters = [&](glm::dvec2 chartPoint) noexcept -> double {
-        return glm::length(projectSurfaceChart(chartPoint, radiusMeters) - observerSurfacePoint);
-    };
+    std::uint32_t hintTriangleIndex = invalidDelaunayTriangleHint;
     double firstElevationMeters = 0.0;
     const engine::regionalCrustCascade::RegionalCascadeSamplingOptions firstCascadeOptions{
-        .anchorDistanceMeters = computeAnchorDistanceMeters(cornerCharts.front()),
+        .anchorDistanceMeters = 0.0,
         .forceAuthoritativeStageB = false,
         .allowNonBlockingVisualFallback = highSpeedFlight,
     };
     const auto firstSample = samplePlanetarySurfaceWithHint(planetary, corners.front(), hintTriangleIndex,
                                                             &firstElevationMeters, &firstCascadeOptions);
-    if (!ignoreLocalFlow && relief.localFlow && hasValidLocalSurfaceFlowSnapshot(*relief.localFlow) &&
-        chartBoundsOverlapLocalSurfaceFlow(*relief.localFlow, explorer, radiusMeters,
-                                           origin - glm::dvec2{borderPaddingMeters},
-                                           origin + glm::dvec2{farEdgeMeters})) {
-        return {chunk, firstSample.triangleIndex, std::nullopt};
-    }
 
     double minimumElevation = firstElevationMeters;
     double maximumElevation = firstElevationMeters;
@@ -100,7 +103,7 @@ SurfaceChunkSampling planSurfaceChunkSampling(glm::vec4 chunk, const SurfaceReli
     for (std::size_t cornerIndex = 1U; cornerIndex < corners.size(); ++cornerIndex) {
         double cornerElevationMeters = 0.0;
         const engine::regionalCrustCascade::RegionalCascadeSamplingOptions cornerCascadeOptions{
-            .anchorDistanceMeters = computeAnchorDistanceMeters(cornerCharts[cornerIndex]),
+            .anchorDistanceMeters = 0.0,
             .forceAuthoritativeStageB = false,
             .allowNonBlockingVisualFallback = highSpeedFlight,
         };

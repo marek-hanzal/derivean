@@ -1,3 +1,5 @@
+// Cohesive single-owner regional cascade evaluator (~275 lines): routes Stage A/B/C tile lookups, cross-face
+// tangent blending, Stage C sub-2m outcrop micro-relief, and shared Stage B/C radiant conduit composition.
 #include "regional-crust-cascade/fn/EvaluateRegionalCrustCascade.hpp"
 
 #include "regional-crust-cascade/constant/RegionalCrustCascadeConstants.hpp"
@@ -32,9 +34,7 @@ RegionalCrustTileSample sampleRegionalCascadeStage(RegionalCrustCascadeCache& ca
                                                    const core::Vector3Double& unitDirection,
                                                    RegionalCrustTileStage stage, core::WorkQueue* workQueue,
                                                    bool cacheOnlyNonBlocking) {
-    const std::uint32_t gridResolution = stage == RegionalCrustTileStage::StageBMicro
-                                             ? computeStageBGridResolution(sourceView.planetRadiusMeters)
-                                             : computeStageAGridResolution(sourceView.planetRadiusMeters);
+    const std::uint32_t gridResolution = computeStageGridResolution(stage, sourceView.planetRadiusMeters);
     std::array<CrossFaceBlendCandidate, 3U> candidates{};
     const std::uint32_t candidateCount = collectCrossFaceBlendCandidates(unitDirection, gridResolution, candidates);
     if (candidateCount == 0U) {
@@ -71,11 +71,13 @@ RegionalCrustTileSample sampleRegionalCascadeStage(RegionalCrustCascadeCache& ca
         const float weightFloat = static_cast<float>(weight);
         blended.elevationMeters += weight * part.elevationMeters;
         blended.rockDamage += weightFloat * part.rockDamage;
-        blended.talusThicknessMeters += weightFloat * part.talusThicknessMeters;
+        blended.granularThicknessMeters += weightFloat * part.granularThicknessMeters;
         blended.exhumationDepthMeters += weightFloat * part.exhumationDepthMeters;
         blended.caprockCompetence += weightFloat * part.caprockCompetence;
         blended.ejectaOpacity += weightFloat * part.ejectaOpacity;
         blended.ejectaExhumationDepthMeters += weightFloat * part.ejectaExhumationDepthMeters;
+        blended.quenchedCrustFraction += weightFloat * part.quenchedCrustFraction;
+        blended.mobileFluidThicknessMeters += weightFloat * part.mobileFluidThicknessMeters;
         blended.radiantTemperatureOverrideKelvin += weightFloat * part.radiantTemperatureOverrideKelvin;
         allTriviallyFlat = allTriviallyFlat && part.isTriviallyFlat;
         accumulatedWeight += weight;
@@ -85,11 +87,13 @@ RegionalCrustTileSample sampleRegionalCascadeStage(RegionalCrustCascadeCache& ca
         const float inverseFloat = static_cast<float>(inverseWeight);
         blended.elevationMeters *= inverseWeight;
         blended.rockDamage *= inverseFloat;
-        blended.talusThicknessMeters *= inverseFloat;
+        blended.granularThicknessMeters *= inverseFloat;
         blended.exhumationDepthMeters *= inverseFloat;
         blended.caprockCompetence *= inverseFloat;
         blended.ejectaOpacity *= inverseFloat;
         blended.ejectaExhumationDepthMeters *= inverseFloat;
+        blended.quenchedCrustFraction *= inverseFloat;
+        blended.mobileFluidThicknessMeters *= inverseFloat;
         blended.radiantTemperatureOverrideKelvin *= inverseFloat;
         blended.valid = true;
         blended.isTriviallyFlat = allTriviallyFlat;
@@ -103,7 +107,7 @@ RegionalCrustTileSample sampleRegionalCascadeBlended(RegionalCrustCascadeCache& 
                                                      const RegionalCascadeSamplingOptions& options,
                                                      double& cascadeWeightOut, core::WorkQueue* workQueue) {
     const bool nonBlocking = options.allowNonBlockingVisualFallback && !options.forceAuthoritativeStageB;
-    if (options.forceAuthoritativeStageB || options.anchorDistanceMeters <= stageBVisualFullRadiusMeters) {
+    const auto resolveStageBOrFallback = [&]() -> RegionalCrustTileSample {
         const auto stageB = sampleRegionalCascadeStage(cache, sourceView, unitDirection,
                                                        RegionalCrustTileStage::StageBMicro, workQueue, nonBlocking);
         if (stageB.valid) {
@@ -118,8 +122,44 @@ RegionalCrustTileSample sampleRegionalCascadeBlended(RegionalCrustCascadeCache& 
         }
         cascadeWeightOut = 0.0;
         return {};
+    };
+
+    if (options.forceAuthoritativeStageB ||
+        (options.allowStageCVisualDetail && options.anchorDistanceMeters <= stageCVisualFullRadiusMeters)) {
+        const auto stageC = sampleRegionalCascadeStage(cache, sourceView, unitDirection,
+                                                       RegionalCrustTileStage::StageCOutcrop, workQueue, nonBlocking);
+        if (stageC.valid) {
+            cascadeWeightOut = 1.0;
+            return stageC;
+        }
+        if (nonBlocking) {
+            return resolveStageBOrFallback();
+        }
+        cascadeWeightOut = 0.0;
+        return {};
     }
     const double distance = options.anchorDistanceMeters;
+    if (options.allowStageCVisualDetail && distance < stageCVisualFadeEndRadiusMeters) {
+        const double stageBFraction =
+            smoothstepZeroOne((distance - stageCVisualFullRadiusMeters) /
+                              (stageCVisualFadeEndRadiusMeters - stageCVisualFullRadiusMeters));
+        const auto stageCSample = sampleRegionalCascadeStage(
+            cache, sourceView, unitDirection, RegionalCrustTileStage::StageCOutcrop, workQueue, nonBlocking);
+        const auto stageBSample = sampleRegionalCascadeStage(
+            cache, sourceView, unitDirection, RegionalCrustTileStage::StageBMicro, workQueue, nonBlocking);
+        if (stageCSample.valid && stageBSample.valid) {
+            cascadeWeightOut = 1.0;
+            return blendRegionalCrustTileSamples(stageCSample, stageBSample, stageBFraction);
+        }
+        if (stageBSample.valid) {
+            cascadeWeightOut = 1.0;
+            return stageBSample;
+        }
+        return resolveStageBOrFallback();
+    }
+    if (distance <= stageBVisualFullRadiusMeters) {
+        return resolveStageBOrFallback();
+    }
     if (distance < stageBVisualFadeEndRadiusMeters) {
         const double stageAFraction =
             smoothstepZeroOne((distance - stageBVisualFullRadiusMeters) /
@@ -163,9 +203,11 @@ RegionalCrustTileSample sampleRegionalCascadeBlended(RegionalCrustCascadeCache& 
 
 void warmRegionalCascadeDirections(RegionalCrustCascadeCache& cache, const RegionalCrustSourceView& sourceView,
                                    std::span<const core::Vector3Double> stageADirections,
-                                   std::span<const core::Vector3Double> stageBDirections, core::WorkQueue* workQueue) {
+                                   std::span<const core::Vector3Double> stageBDirections, core::WorkQueue* workQueue,
+                                   std::span<const core::Vector3Double> stageCDirections) {
     const std::uint32_t stageAResolution = computeStageAGridResolution(sourceView.planetRadiusMeters);
     const std::uint32_t stageBResolution = computeStageBGridResolution(sourceView.planetRadiusMeters);
+    const std::uint32_t stageCResolution = computeStageCGridResolution(sourceView.planetRadiusMeters);
     std::array<CrossFaceBlendCandidate, 3U> candidates{};
 
     for (const auto& direction : stageADirections) {
@@ -182,18 +224,26 @@ void warmRegionalCascadeDirections(RegionalCrustCascadeCache& cache, const Regio
                                                       candidates[index].tileY, workQueue));
         }
     }
+    for (const auto& direction : stageCDirections) {
+        const std::uint32_t count = collectCrossFaceBlendCandidates(direction, stageCResolution, candidates);
+        for (std::uint32_t index = 0U; index < count; ++index) {
+            static_cast<void>(cache.acquireStageCTile(sourceView, candidates[index].faceIndex, candidates[index].tileX,
+                                                      candidates[index].tileY, workQueue));
+        }
+    }
 }
 
 void enqueueBackgroundRegionalCascadeDirections(RegionalCrustCascadeCache& cache,
-                                                std::shared_ptr<const void> ownerKeepAlive,
                                                 const RegionalCrustSourceView& sourceView,
                                                 std::span<const core::Vector3Double> stageADirections,
-                                                std::span<const core::Vector3Double> stageBDirections) {
+                                                std::span<const core::Vector3Double> stageBDirections,
+                                                std::span<const core::Vector3Double> stageCDirections) {
     const std::uint32_t stageAResolution = computeStageAGridResolution(sourceView.planetRadiusMeters);
     const std::uint32_t stageBResolution = computeStageBGridResolution(sourceView.planetRadiusMeters);
+    const std::uint32_t stageCResolution = computeStageCGridResolution(sourceView.planetRadiusMeters);
     std::array<CrossFaceBlendCandidate, 3U> candidates{};
     std::vector<RegionalCrustTileKey> uniqueKeys;
-    uniqueKeys.reserve(stageADirections.size() + stageBDirections.size());
+    uniqueKeys.reserve(stageADirections.size() + stageBDirections.size() + stageCDirections.size());
 
     const auto appendStage = [&](std::span<const core::Vector3Double> directions, RegionalCrustTileStage stage,
                                  std::uint32_t resolution) {
@@ -215,10 +265,11 @@ void enqueueBackgroundRegionalCascadeDirections(RegionalCrustCascadeCache& cache
             }
         }
     };
-    // Prioritize Stage B forward trajectory tiles first (each automatically acquires its parent Stage A tile).
+    // Prioritize Stage C -> Stage B -> Stage A (child acquisitions warm parents automatically).
+    appendStage(stageCDirections, RegionalCrustTileStage::StageCOutcrop, stageCResolution);
     appendStage(stageBDirections, RegionalCrustTileStage::StageBMicro, stageBResolution);
     appendStage(stageADirections, RegionalCrustTileStage::StageAMacro, stageAResolution);
-    cache.enqueueBackgroundWarm(std::move(ownerKeepAlive), sourceView, uniqueKeys);
+    cache.enqueueBackgroundWarm(sourceView, uniqueKeys);
 }
 
 } // namespace derivean::engine::regionalCrustCascade

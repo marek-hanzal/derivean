@@ -1,6 +1,7 @@
-// Cohesive CPU contract verification suite (~825 lines): covers cold->warm self-healing cache & culling bounds,
+// Cohesive CPU contract verification suite (~855 lines): covers cold->warm self-healing cache & culling bounds,
 // async partial-load seam invariance (seams.log), alignTerrainChart rebase continuity (target.log), symmetric
-// 19x19 ghost-border normal continuity (normals.log), and standing-surface cascade working-set & cutoff bounds.
+// 19x19 ghost-border normal continuity (normals.log), and standing SurfaceChunkStream Stage A/B/C working-set &
+// Stage B/A cutoff normal-continuity bounds.
 #include "GpuContractTests.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
@@ -20,6 +21,7 @@
 #include "surface-chunk-cache/service/SurfaceChunkGeometryCache.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-chunk-stream/fn/UpdateSurfaceChunkStream.hpp"
+#include "surface-chunk-stream/schema/SurfaceChunkStream.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
 #include "surface-explorer/fn/ProjectSurfaceChart.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
@@ -40,6 +42,7 @@
 #include <memory>
 #include <numbers>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace derivean::application::test {
@@ -544,6 +547,10 @@ struct SharedEdgeAuditMetrics {
     return true;
 }
 
+// Verifies that a full standing SurfaceChunkStream (highSpeedFlight = false, including 16,384 m origin-touching chunks)
+// stays strictly within bounded Stage A/B/C LRU capacities with zero eviction thrashing or rebuild livelock on Frame 2,
+// and preserves equal-size chunk border & ghost-normal continuity across Stage B (~9.2 km) and Stage A (~68.2 km)
+// cutoffs.
 [[nodiscard]] bool verifyStandingSurfaceCascadeWorkingSetAndCutoffContinuity(HighReliefCascadeFixture& fixture) {
     const auto& planetary = *fixture.relief.planetaryCells;
     const double radiusMeters = fixture.radiusMeters;
@@ -553,8 +560,7 @@ struct SharedEdgeAuditMetrics {
     explorer.altitudeMeters = 0.0;
     explorer.lastObservedFlightVelocityMetersPerSecond = {0.0, 0.0};
 
-    // Build realistic multi-LOD standing stream (4 m .. 32,768 m) plus quadtree-aligned 16,384 m chunks touching
-    // origin.
+    // Build complete standing stream (4 m .. 4,194 km) plus quadtree-aligned 16,384 m chunks touching origin.
     SurfaceChunkStream stream{};
     updateSurfaceChunkStream(stream, explorer.chartMeters, explorer.altitudeMeters);
     std::vector<SurfaceChunk> standingStreamChunks;
@@ -562,12 +568,11 @@ struct SharedEdgeAuditMetrics {
     standingStreamChunks.reserve(stream.chunks.size() + 4U);
     standingStaticChunks.reserve(stream.chunks.size() + 4U);
     for (const SurfaceChunk& chunk : stream.chunks) {
-        if (chunk.edgeMeters > 32'768) {
-            continue;
-        }
         standingStreamChunks.push_back(chunk);
         standingStaticChunks.emplace_back(static_cast<float>(chunk.westMeters), static_cast<float>(chunk.northMeters),
-                                          static_cast<float>(chunk.edgeMeters), static_cast<float>(chunk.coarseEdges));
+                                          static_cast<float>(chunk.edgeMeters),
+                                          static_cast<float>(static_cast<unsigned>(chunk.coarseEdges) |
+                                                             (static_cast<unsigned>(chunk.fineEdges) << 4U)));
     }
     constexpr std::array<glm::ivec2, 4U> coarseOriginOffsets{{
         {-16'384, -16'384},
@@ -581,6 +586,7 @@ struct SharedEdgeAuditMetrics {
     }
 
     planetary.regionalCascadeCache->clear();
+    const auto statsBeforeFrame1 = planetary.regionalCascadeCache->readStatistics();
     core::WorkQueue workerPool(4U);
     SurfaceChunkCullingCache cullingCache{};
     cullingCache.frameCounter = 1U;
@@ -594,11 +600,43 @@ struct SharedEdgeAuditMetrics {
     chunkCache.beginFrame();
     chunkCache.resolveStaticChunks(standingStaticChunks, explorer, radiusMeters, &fixture.relief, &workerPool,
                                    resolvedEntries, frame1RemeshedCount);
-    const auto frame1Statistics = planetary.regionalCascadeCache->readStatistics();
+    const auto statsAfterFrame1 = planetary.regionalCascadeCache->readStatistics();
+    const std::uint64_t frame1StageAMisses = statsAfterFrame1.stageAMisses - statsBeforeFrame1.stageAMisses;
+    const std::uint64_t frame1StageBMisses = statsAfterFrame1.stageBMisses - statsBeforeFrame1.stageBMisses;
+    const std::uint64_t frame1StageCMisses = statsAfterFrame1.stageCMisses - statsBeforeFrame1.stageCMisses;
+
+    std::unordered_set<std::uint64_t> uniqueStageATiles;
+    std::unordered_set<std::uint64_t> uniqueStageBTiles;
+    std::unordered_set<std::uint64_t> uniqueStageCTiles;
+    const auto recordTileKeys = [&](std::span<const std::uint64_t> keys) {
+        for (const std::uint64_t packedKey : keys) {
+            RegionalCrustTileStage stage{};
+            std::uint8_t faceIndex = 0U;
+            std::uint32_t tileX = 0U;
+            std::uint32_t tileY = 0U;
+            unpackRegionalCascadeTileKey(packedKey, stage, faceIndex, tileX, tileY);
+            if (stage == RegionalCrustTileStage::StageAMacro) {
+                uniqueStageATiles.insert(packedKey);
+            } else if (stage == RegionalCrustTileStage::StageBMicro) {
+                uniqueStageBTiles.insert(packedKey);
+            } else if (stage == RegionalCrustTileStage::StageCOutcrop) {
+                uniqueStageCTiles.insert(packedKey);
+            }
+        }
+    };
+    for (const SurfaceChunkCullingBounds& bounds : resolvedBounds) {
+        recordTileKeys(bounds.touchedCascadeTileKeys);
+    }
+    for (const CachedSurfaceChunkGeometry* entry : resolvedEntries) {
+        if (entry != nullptr) {
+            recordTileKeys(entry->touchedCascadeTileKeys);
+        }
+    }
 
     // Simulate worst-case bounded cascade LRU eviction while standing: cached authoritative chunks & bounds must hold
-    // with 0 remeshes and 0 additional Stage A / Stage B misses on the next frame.
+    // with 0 remeshes and 0 additional Stage A / Stage B / Stage C misses on the next frame.
     planetary.regionalCascadeCache->clear();
+    const auto statsBeforeFrame2 = planetary.regionalCascadeCache->readStatistics();
     ++cullingCache.frameCounter;
     resolveStreamChunkCullingBounds(standingStreamChunks, radiusMeters, -10'000.0, 10'000.0, &planetary, &explorer,
                                     &cullingCache, &workerPool, resolvedBounds);
@@ -606,7 +644,10 @@ struct SharedEdgeAuditMetrics {
     chunkCache.beginFrame();
     chunkCache.resolveStaticChunks(standingStaticChunks, explorer, radiusMeters, &fixture.relief, &workerPool,
                                    resolvedEntries, frame2RemeshedCount);
-    const auto frame2Statistics = planetary.regionalCascadeCache->readStatistics();
+    const auto statsAfterFrame2 = planetary.regionalCascadeCache->readStatistics();
+    const std::uint64_t frame2StageAMisses = statsAfterFrame2.stageAMisses - statsBeforeFrame2.stageAMisses;
+    const std::uint64_t frame2StageBMisses = statsAfterFrame2.stageBMisses - statsBeforeFrame2.stageBMisses;
+    const std::uint64_t frame2StageCMisses = statsAfterFrame2.stageCMisses - statsBeforeFrame2.stageCMisses;
 
     // Equal-size chunk border & normal continuity across StageBToStageA -> StageAOnly (~9.2 km) and
     // StageAToBase -> BaseOnly (~68.2 km), checked at both standing camera and an extreme chart corner.
@@ -661,18 +702,23 @@ struct SharedEdgeAuditMetrics {
     const bool stageACutoffPassed = verifyCutoffGrid(4'096, 15, 4, -2, 4, PlanetaryCascadeEvaluationMode::StageAToBase,
                                                      PlanetaryCascadeEvaluationMode::BaseOnly, stageACutoffMetrics);
 
-    const bool workingSetPassed = frame1Statistics.stageBMisses > 0U && frame1Statistics.stageBMisses <= 36U &&
-                                  frame1Statistics.stageAMisses > 0U && frame1Statistics.stageAMisses <= 24U &&
-                                  frame2RemeshedCount == 0U && frame2Statistics.stageBMisses == 0U &&
-                                  frame2Statistics.stageAMisses == 0U;
+    const bool workingSetPassed = uniqueStageATiles.size() <= stageALeastRecentlyUsedCapacity &&
+                                  uniqueStageBTiles.size() <= stageBLeastRecentlyUsedCapacity &&
+                                  uniqueStageCTiles.size() <= stageCLeastRecentlyUsedCapacity &&
+                                  frame1StageAMisses > 0U && frame1StageAMisses <= 24U && frame1StageBMisses > 0U &&
+                                  frame1StageBMisses <= 36U && frame1StageCMisses > 0U && frame1StageCMisses <= 24U &&
+                                  frame2RemeshedCount == 0U && frame2StageAMisses == 0U && frame2StageBMisses == 0U &&
+                                  frame2StageCMisses == 0U;
     std::printf(
-        "  [standing-cascade] chunks=%zu | frame1StageBMisses=%llu frame1StageAMisses=%llu | frame2Remesh=%zu "
-        "frame2StageBMisses=%llu frame2StageAMisses=%llu | stageBCutoffSeam=%.6f m (normal=%.4f deg) | "
-        "stageACutoffSeam=%.6f m (normal=%.4f deg)\n",
-        standingStaticChunks.size(), static_cast<unsigned long long>(frame1Statistics.stageBMisses),
-        static_cast<unsigned long long>(frame1Statistics.stageAMisses), frame2RemeshedCount,
-        static_cast<unsigned long long>(frame2Statistics.stageBMisses),
-        static_cast<unsigned long long>(frame2Statistics.stageAMisses),
+        "  [standing-cascade] chunks=%zu uniqueTiles(A=%zu/%zu B=%zu/%zu C=%zu/%zu) | "
+        "frame1Misses(A=%llu B=%llu C=%llu) | frame2(remesh=%zu misses=%llu/%llu/%llu) | "
+        "stageBCutoffSeam=%.6f m (normal=%.4f deg) | stageACutoffSeam=%.6f m (normal=%.4f deg)\n",
+        standingStaticChunks.size(), uniqueStageATiles.size(), stageALeastRecentlyUsedCapacity,
+        uniqueStageBTiles.size(), stageBLeastRecentlyUsedCapacity, uniqueStageCTiles.size(),
+        stageCLeastRecentlyUsedCapacity, static_cast<unsigned long long>(frame1StageAMisses),
+        static_cast<unsigned long long>(frame1StageBMisses), static_cast<unsigned long long>(frame1StageCMisses),
+        frame2RemeshedCount, static_cast<unsigned long long>(frame2StageAMisses),
+        static_cast<unsigned long long>(frame2StageBMisses), static_cast<unsigned long long>(frame2StageCMisses),
         stageBCutoffMetrics.maximumElevationDifferenceMeters, stageBCutoffMetrics.maximumNormalAngleDifferenceDegrees,
         stageACutoffMetrics.maximumElevationDifferenceMeters, stageACutoffMetrics.maximumNormalAngleDifferenceDegrees);
     if (!workingSetPassed || !stageBCutoffPassed || !stageACutoffPassed) {
@@ -813,8 +859,7 @@ bool verifySelfHealingChunkCacheAndCullingBounds(render::device::GraphicsDevice&
                 resolvedBounds[0U].maximumElevationMeters - resolvedBounds[0U].minimumElevationMeters, remeshedCount,
                 incandescent1800KelvinBloom.r);
 
-    // 5. Run the 4G-5c flight/LOD continuity probes: async partial-load seams, rebase blend continuity, & ghost
-    // normals.
+    // 5. Run the 4G-5c flight/LOD continuity probes & standing-stream LRU tile footprint check.
     HighReliefCascadeFixture highReliefFixture = buildHighReliefCascadeFixture();
     return verifyAsyncPartialLoadSeamContinuity(highReliefFixture) &&
            verifyChartRebaseContinuityAndGhostBorderNormals(highReliefFixture) &&

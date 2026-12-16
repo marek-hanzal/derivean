@@ -18,6 +18,11 @@ struct StageAInitializationSummary {
     float maximumPlasticDamage = 0.0f;
     float maximumStrainRatePerSecond = 0.0f;
     float maximumEmplacedFluidMeters = 0.0f;
+    float referenceRockCohesionPascals = static_cast<float>(referenceIntactLaboratoryCohesionPascals);
+    float referenceSolidusKelvin = 1'320.0f;
+    float referenceLiquidusKelvin = 1'520.0f;
+    float referenceAmbientSkinKelvin = 280.0f;
+    float referenceThermalEmissivity = 0.92f;
     std::vector<core::Vector3Double> unitDirections;
     std::vector<std::uint32_t> touchedVoronoiCells;
 };

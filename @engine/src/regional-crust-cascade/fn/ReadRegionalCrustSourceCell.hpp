@@ -24,6 +24,12 @@ struct ExtractedSourceCellFields {
     float emplacedFluidThicknessMeters = 0.0f;
     float surfaceFluidDensityKilogramsPerCubicMeter = 2'950.0f;
     float surfaceFluidViscosityPascalSeconds = 100.0f;
+    float surfaceRockCohesionPascals = 20.0e6f;
+    float surfaceThermalExpansionPerKelvin = 3.0e-5f;
+    float surfaceBulkModulusPascals = 75.0e9f;
+    float surfaceSolidusKelvin = 1'320.0f;
+    float surfaceLiquidusKelvin = 1'520.0f;
+    float surfaceThermalEmissivity = 0.92f;
     float totalCrustalThicknessMeters = 12'000.0f;
     core::Vector3Double plateVelocity3DMetersPerSecond{0.0, 0.0, 0.0};
     surfaceExplorer::CellStratigraphySummary stratigraphy{};
@@ -150,6 +156,30 @@ struct ExtractedSourceCellFields {
             } else {
                 fields.surfaceFluidDensityKilogramsPerCubicMeter = static_cast<float>(primaryDensity);
                 fields.surfaceFluidViscosityPascalSeconds = static_cast<float>(primaryViscosity);
+            }
+        }
+
+        const auto meltingWindow = readSurfaceCapMeltingWindowKelvin(&crustal, speciesLookup, cellIndex);
+        fields.surfaceSolidusKelvin = static_cast<float>(meltingWindow.solidusKelvin);
+        fields.surfaceLiquidusKelvin = static_cast<float>(meltingWindow.liquidusKelvin);
+        const auto thermalProperties =
+            simulation::crustalSurface::computeLayerThermalProperties(crustal, speciesLookup, capLayer, cellIndex);
+        fields.surfaceThermalEmissivity = static_cast<float>(std::clamp(thermalProperties.thermalEmissivity, 0.2, 1.0));
+        if (cellIndex < crustal.layerPrimarySpeciesKeys[capLayer].size()) {
+            const std::uint8_t primaryKey = crustal.layerPrimarySpeciesKeys[capLayer][cellIndex];
+            if (primaryKey < simulation::crustalSurface::maximumIndexedSpeciesKey &&
+                speciesLookup.equations[primaryKey] != nullptr) {
+                const auto& equation = *speciesLookup.equations[primaryKey];
+                if (equation.cohesionPascals > 1.0e4) {
+                    fields.surfaceRockCohesionPascals = static_cast<float>(equation.cohesionPascals);
+                }
+                if (equation.thermalExpansionCoefficientPerKelvin > 0.0) {
+                    fields.surfaceThermalExpansionPerKelvin =
+                        static_cast<float>(equation.thermalExpansionCoefficientPerKelvin);
+                }
+                if (equation.referenceBulkModulusPascals > 1.0e8) {
+                    fields.surfaceBulkModulusPascals = static_cast<float>(equation.referenceBulkModulusPascals);
+                }
             }
         }
 

@@ -22,8 +22,8 @@ namespace derivean::render::world {
     return explorer.flying && glm::length(explorer.lastObservedFlightVelocityMetersPerSecond) > 150.0;
 }
 
-// Pre-warms the active Stage A (65.5 km) and Stage B (4.1 km) regional continuum cascade tiles in parallel on
-// workQueue before concurrent chunk-culling, clipmap, and chunk-baking batches start sampling.
+// Pre-warms the active Stage A (65.5 km), Stage B (4.1 km), and Stage C (512 m, below 1.5 km altitude) regional
+// continuum cascade tiles in parallel on workQueue before concurrent culling, clipmap, and chunk-baking batches start.
 // During supersonic flight (>150 m/s), dispatches forward-trajectory and peripheral tiles asynchronously onto the
 // cache's background worker so frame times stay well below 15 ms with zero main-thread stalls.
 inline void warmRegionalCrustCascadeForExplorer(const engine::surfaceExplorer::SurfaceRelief* relief,
@@ -48,13 +48,17 @@ inline void warmRegionalCrustCascadeForExplorer(const engine::surfaceExplorer::S
     const glm::dvec2 center = explorer.chartMeters;
     constexpr std::array<double, 3U> stageAOffsets{-58'000.0, 0.0, 58'000.0};
     constexpr std::array<double, 3U> stageBOffsets{-4'500.0, 0.0, 4'500.0};
+    constexpr std::array<double, 3U> stageCOffsets{-480.0, 0.0, 480.0};
     std::vector<core::Vector3Double> stageADirections;
     std::vector<core::Vector3Double> stageBDirections;
+    std::vector<core::Vector3Double> stageCDirections;
     stageADirections.reserve(16U);
     stageBDirections.reserve(16U);
+    stageCDirections.reserve(16U);
 
     const bool warmStageA = explorer.altitudeMeters < 120'000.0;
     const bool warmStageB = explorer.altitudeMeters < 18'000.0;
+    const bool warmStageC = explorer.altitudeMeters < stageCActivationMaximumAltitudeMeters;
     if (!warmStageA) {
         return;
     }
@@ -94,8 +98,18 @@ inline void warmRegionalCrustCascadeForExplorer(const engine::surfaceExplorer::S
                 }
             }
         }
-        enqueueBackgroundRegionalCascadeDirections(*planetary.regionalCascadeCache, relief->planetaryCells, sourceView,
-                                                   stageADirections, stageBDirections);
+        if (warmStageC) {
+            for (const double aheadMeters : {0.0, 480.0, 960.0}) {
+                stageCDirections.push_back(toUnitDirection(center + forwardUnit * aheadMeters));
+            }
+            for (const double offsetY : stageCOffsets) {
+                for (const double offsetX : stageCOffsets) {
+                    stageCDirections.push_back(toUnitDirection(center + glm::dvec2{offsetX, offsetY}));
+                }
+            }
+        }
+        enqueueBackgroundRegionalCascadeDirections(*planetary.regionalCascadeCache, sourceView, stageADirections,
+                                                   stageBDirections, stageCDirections);
         return;
     }
 
@@ -111,8 +125,15 @@ inline void warmRegionalCrustCascadeForExplorer(const engine::surfaceExplorer::S
             }
         }
     }
+    if (warmStageC) {
+        for (const double offsetY : stageCOffsets) {
+            for (const double offsetX : stageCOffsets) {
+                stageCDirections.push_back(toUnitDirection(center + glm::dvec2{offsetX, offsetY}));
+            }
+        }
+    }
     warmRegionalCascadeDirections(*planetary.regionalCascadeCache, sourceView, stageADirections, stageBDirections,
-                                  workQueue);
+                                  workQueue, stageCDirections);
 }
 
 } // namespace derivean::render::world

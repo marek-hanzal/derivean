@@ -7,6 +7,8 @@
 #include "regional-crust-cascade/constant/RegionalCrustCascadeConstants.hpp"
 #include "regional-crust-cascade/fn/EvaluateFieldConduitAffinity.hpp"
 #include "regional-crust-cascade/fn/EvaluateSmoothVoronoiScalarField.hpp"
+#include "regional-crust-cascade/fn/FilterLocalVoronoiSamples.hpp"
+#include "regional-crust-cascade/fn/RegionalTileSolverHelpers.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 
@@ -22,20 +24,6 @@ namespace {
 constexpr std::uint32_t sideCellsConstant = regionalTileTotalSideCells;
 constexpr std::size_t totalCellsConstant = regionalTileTotalCellCount;
 constexpr double squareRootOfEulerConstant = 1.6487212707001282;
-
-template <typename Body> void runBrittleRowBands(std::uint32_t rowCount, core::WorkQueue* workQueue, Body&& body) {
-    constexpr std::uint32_t rowsPerBatch = 16U;
-    const std::size_t batchCount = (static_cast<std::size_t>(rowCount) + rowsPerBatch - 1U) / rowsPerBatch;
-    if (workQueue != nullptr && batchCount > 1U) {
-        workQueue->runBatch(batchCount, [&](std::size_t batchIndex) noexcept {
-            const std::uint32_t beginRow = static_cast<std::uint32_t>(batchIndex * rowsPerBatch);
-            const std::uint32_t endRow = std::min(beginRow + rowsPerBatch, rowCount);
-            body(beginRow, endRow);
-        });
-    } else {
-        body(0U, rowCount);
-    }
-}
 
 struct TangentFluxVector2D {
     double fluxSquareMetersA = 0.0;
@@ -202,8 +190,18 @@ void applyStageABrittleShearLocalization(const RegionalCrustSourceView& sourceVi
     const double blendRatio = std::min(blendRadiusMeters / radiusMeters, 1.4);
     const double minimumDotProduct = 1.0 - 0.52 * blendRatio * blendRatio;
 
+    core::Vector3Double tileCenterDirection{};
+    double tileBoundingChordMeters = 0.0;
+    computeTileBoundingChord(cellUnitDirections, radiusMeters, tileCenterDirection, tileBoundingChordMeters);
+    std::vector<VoronoiBrittleFieldSample> tileLocalSamples;
+    filterVoronoiBrittleSamplesByChord(sampleBuild.samples, tileCenterDirection, radiusMeters,
+                                       tileBoundingChordMeters + 1.05 * blendRadiusMeters, tileLocalSamples);
+    if (tileLocalSamples.empty()) {
+        return;
+    }
+
     std::vector<glm::vec3> brittleFluxVectors(totalCellsConstant, glm::vec3{0.0f});
-    runBrittleRowBands(sideCellsConstant, workQueue, [&](std::uint32_t beginRow, std::uint32_t endRow) noexcept {
+    runRegionalTileRowBatches(sideCellsConstant, workQueue, [&](std::uint32_t beginRow, std::uint32_t endRow) noexcept {
         for (std::uint32_t row = beginRow; row < endRow; ++row) {
             const std::size_t rowOffset = static_cast<std::size_t>(row) * sideCellsConstant;
             for (std::uint32_t column = 0U; column < sideCellsConstant; ++column) {
@@ -221,9 +219,9 @@ void applyStageABrittleShearLocalization(const RegionalCrustSourceView& sourceVi
                 }
                 tangentBasisA = core::scaleVector(tangentBasisA, 1.0 / basisLength);
                 const core::Vector3Double tangentBasisB = core::computeCrossProduct(pointDirection, tangentBasisA);
-                const auto evaluation = evaluateSmoothVoronoiBrittleFields(
-                    sampleBuild.samples, pointDirection, tangentBasisA, tangentBasisB, radiusMeters,
-                    inverseBlendRadiusSquared, minimumDotProduct);
+                const auto evaluation =
+                    evaluateSmoothVoronoiBrittleFields(tileLocalSamples, pointDirection, tangentBasisA, tangentBasisB,
+                                                       radiusMeters, inverseBlendRadiusSquared, minimumDotProduct);
                 if (!evaluation.valid) {
                     continue;
                 }
@@ -243,12 +241,16 @@ void applyStageABrittleShearLocalization(const RegionalCrustSourceView& sourceVi
                                           kinematic.tangentUnitU, kinematic.tangentUnitV, brittleFluxVectors, false,
                                           tileInOut.elevationMeters, deltaElevationMeters, workQueue);
 
-    runBrittleRowBands(sideCellsConstant, workQueue, [&](std::uint32_t beginRow, std::uint32_t endRow) noexcept {
+    const bool hasIntactLayer = tileInOut.intactElevationMeters.size() == totalCellsConstant;
+    runRegionalTileRowBatches(sideCellsConstant, workQueue, [&](std::uint32_t beginRow, std::uint32_t endRow) noexcept {
         for (std::uint32_t row = beginRow; row < endRow; ++row) {
             const std::size_t rowOffset = static_cast<std::size_t>(row) * sideCellsConstant;
             for (std::uint32_t column = 0U; column < sideCellsConstant; ++column) {
                 const std::size_t center = rowOffset + column;
                 const float deltaThrow = deltaElevationMeters[center];
+                if (hasIntactLayer) {
+                    tileInOut.intactElevationMeters[center] += deltaThrow;
+                }
                 const float horizonCut =
                     std::max(0.0f, kinematic.horizonElevationMeters[center] - tileInOut.elevationMeters[center]);
                 float exhumation =

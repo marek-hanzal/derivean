@@ -1,3 +1,6 @@
+// Cohesive single-owner unified crustal surface point evaluator (~255 lines): combines regional cascade elevation,
+// exposed-bedrock vs. granular optical stratigraphy, dark quenched-crust albedo, and effective radiative skin
+// temperature.
 #pragma once
 
 #include "crustal-impacts/fn/EvaluateImpactCraterCatalog.hpp"
@@ -28,8 +31,8 @@ struct UnifiedCrustalPointEvaluation {
     StratigraphicColumnSample stratigraphy{};
 };
 
-// Evaluates unified optical stratigraphy, conserved talus scree draping, and crater ejecta from a solved Stage A /
-// Stage B regional continuum cascade sample (zero per-voxel crater loops, zero procedural noise).
+// Evaluates unified optical stratigraphy, exposed unweathered bedrock vs. comminuted granular regolith contrast,
+// crater ejecta, and dark quenched-crust fluid levees from a solved Stage A / Stage B / Stage C cascade sample.
 [[nodiscard]] inline UnifiedCrustalPointEvaluation evaluateUnifiedCrustalSurfacePointFromCascade(
     const regionalCrustCascade::RegionalCrustTileSample& cascadeSample, double baseElevationMeters,
     const std::array<double, 3U>& vertexHorizonElevationsMeters,
@@ -41,18 +44,35 @@ struct UnifiedCrustalPointEvaluation {
         std::max(surfaceTemperatureKelvin, cascadeSample.radiantTemperatureOverrideKelvin);
     result.effectiveTemperatureKelvin = effectiveTemperature;
 
-    const double talusThickness = std::max(static_cast<double>(cascadeSample.talusThicknessMeters), 0.0);
-    const double talusScreeFraction = talusThickness > 0.0 ? -std::expm1(-std::min(talusThickness / 2.2, 24.0)) : 0.0;
-    const float combinedDamageFloat = static_cast<float>(
+    const double granularThickness = std::max(static_cast<double>(cascadeSample.granularThicknessMeters), 0.0);
+    const double granularCoverFraction =
+        granularThickness > 0.0 ? -std::expm1(-std::min(granularThickness / 1.4, 24.0)) : 0.0;
+    const float granularCoverFloat = static_cast<float>(granularCoverFraction);
+    // Steep bare intact bedrock cliffs (thin/absent granular cover) expose fresh unweathered subsurface EOS rock
+    // instead of averaging into dusty comminuted regolith; thick granular aprons blend toward comminuted mixed scree.
+    const float intactBedrockDamageFloat = static_cast<float>(
+        std::clamp(static_cast<double>(cascadeSample.rockDamage) * (0.20 + 0.80 * granularCoverFraction), 0.0, 1.0));
+    const float granularRegolithDamageFloat = static_cast<float>(
         std::clamp(static_cast<double>(cascadeSample.rockDamage) +
-                       (1.0 - static_cast<double>(cascadeSample.rockDamage)) * 0.50 * talusScreeFraction,
+                       (1.0 - static_cast<double>(cascadeSample.rockDamage)) * 0.55 * granularCoverFraction,
                    0.0, 1.0));
+    const float quenchedFraction = std::clamp(cascadeSample.quenchedCrustFraction, 0.0f, 1.0f);
+    const auto applyQuenchedCrustDarkening = [&](const glm::vec3& albedoRgb) noexcept -> glm::vec3 {
+        if (!(quenchedFraction > 1.0e-4f)) {
+            return albedoRgb;
+        }
+        // Quenched glassy/basaltic solidified fluid banks/levees (EOS low-reflectance chill margin ~0.04-0.06).
+        const glm::vec3 quenchedAlbedo =
+            glm::clamp(albedoRgb * 0.42f, glm::vec3{0.040f, 0.038f, 0.036f}, glm::vec3{0.062f, 0.058f, 0.054f});
+        return glm::mix(albedoRgb, quenchedAlbedo, quenchedFraction);
+    };
 
     if (!hasStratigraphy) {
-        result.matteAlbedoRgb =
-            (combinedDamageFloat > 0.0f || effectiveTemperature > 900.0f)
-                ? modulateStratumMatteAlbedoRgb(fallbackMatteAlbedoRgb, combinedDamageFloat, effectiveTemperature)
+        const glm::vec3 baseAlbedo =
+            (intactBedrockDamageFloat > 0.0f || effectiveTemperature > 900.0f)
+                ? modulateStratumMatteAlbedoRgb(fallbackMatteAlbedoRgb, intactBedrockDamageFloat, effectiveTemperature)
                 : fallbackMatteAlbedoRgb;
+        result.matteAlbedoRgb = applyQuenchedCrustDarkening(baseAlbedo);
         return result;
     }
 
@@ -70,30 +90,34 @@ struct UnifiedCrustalPointEvaluation {
                                  weightThird * vertexStratigraphy[2].upperLayerThicknessesMeters[layerSlot];
     }
 
-    std::array<glm::vec3, surfaceStratigraphyLayerCount> modulatedBands{};
+    std::array<glm::vec3, surfaceStratigraphyLayerCount> intactBands{};
+    std::array<glm::vec3, surfaceStratigraphyLayerCount> regolithBands{};
     for (std::size_t bandSlot = 0U; bandSlot < surfaceStratigraphyLayerCount; ++bandSlot) {
         const glm::vec3 mineralAlbedo = weightFirst * vertexStratigraphy[0].layerMatteAlbedosRgb[bandSlot] +
                                         weightSecond * vertexStratigraphy[1].layerMatteAlbedosRgb[bandSlot] +
                                         weightThird * vertexStratigraphy[2].layerMatteAlbedosRgb[bandSlot];
-        modulatedBands[bandSlot] =
-            modulateStratumMatteAlbedoRgb(mineralAlbedo, combinedDamageFloat, effectiveTemperature);
+        intactBands[bandSlot] =
+            modulateStratumMatteAlbedoRgb(mineralAlbedo, intactBedrockDamageFloat, effectiveTemperature);
+        regolithBands[bandSlot] =
+            modulateStratumMatteAlbedoRgb(mineralAlbedo, granularRegolithDamageFloat, effectiveTemperature);
     }
 
     const double exhumationDepthMeters = std::max(static_cast<double>(cascadeSample.exhumationDepthMeters), 0.0);
     glm::vec3 surfaceAlbedo =
-        evaluateStratigraphicAlbedoAtExhumationDepth(thicknesses, modulatedBands, exhumationDepthMeters);
-    // Conserved slumped talus scree drapes rock sourced from higher up the cliff across lower stratigraphic contacts.
-    if (talusScreeFraction > 1.0e-4) {
-        const double sourceScreeDepth = std::max(0.0, exhumationDepthMeters - 2.5 * talusThickness - 18.0);
+        evaluateStratigraphicAlbedoAtExhumationDepth(thicknesses, intactBands, exhumationDepthMeters);
+    // Conserved granular regolith/talus drapes comminuted rock sourced from higher up the cliff across lower contacts.
+    if (granularCoverFraction > 1.0e-4) {
+        const double sourceScreeDepth = std::max(0.0, exhumationDepthMeters - 2.5 * granularThickness - 18.0);
         const glm::vec3 screeAlbedo =
-            evaluateStratigraphicAlbedoAtExhumationDepth(thicknesses, modulatedBands, sourceScreeDepth);
-        surfaceAlbedo = glm::mix(surfaceAlbedo, screeAlbedo, static_cast<float>(0.78 * talusScreeFraction));
+            evaluateStratigraphicAlbedoAtExhumationDepth(thicknesses, regolithBands, sourceScreeDepth);
+        surfaceAlbedo = glm::mix(surfaceAlbedo, screeAlbedo, 0.82f * granularCoverFloat);
     }
     if (cascadeSample.ejectaOpacity > 0.0f) {
         const glm::vec3 ejectaAlbedo = evaluateStratigraphicAlbedoAtExhumationDepth(
-            thicknesses, modulatedBands, static_cast<double>(cascadeSample.ejectaExhumationDepthMeters));
+            thicknesses, regolithBands, static_cast<double>(cascadeSample.ejectaExhumationDepthMeters));
         surfaceAlbedo = glm::mix(surfaceAlbedo, ejectaAlbedo, std::clamp(cascadeSample.ejectaOpacity, 0.0f, 1.0f));
     }
+    surfaceAlbedo = applyQuenchedCrustDarkening(surfaceAlbedo);
 
     const float effectiveHorizonFloat = static_cast<float>(horizonElevationMeters);
     const float capContact = effectiveHorizonFloat - thicknesses[0];
@@ -103,7 +127,7 @@ struct UnifiedCrustalPointEvaluation {
     result.stratigraphy = StratigraphicColumnSample{
         .horizonElevationMeters = effectiveHorizonFloat,
         .contactElevationsMeters = {capContact, upperContact, lowerContact},
-        .bandMatteAlbedosRgb = modulatedBands,
+        .bandMatteAlbedosRgb = intactBands,
         .valid = true,
     };
     return result;

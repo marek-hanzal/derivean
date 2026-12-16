@@ -25,11 +25,15 @@ struct RegionalCrustCascadeCacheStatistics {
     std::uint64_t stageAMisses = 0U;
     std::uint64_t stageBHits = 0U;
     std::uint64_t stageBMisses = 0U;
+    std::uint64_t stageCHits = 0U;
+    std::uint64_t stageCMisses = 0U;
     std::size_t cachedStageATiles = 0U;
     std::size_t cachedStageBTiles = 0U;
+    std::size_t cachedStageCTiles = 0U;
 };
 
-// Thread-safe bounded two-stage least-recently-used tile cache (Stage A 65.5 km @ 256 m + Stage B 4.1 km @ 16 m).
+// Thread-safe bounded three-stage least-recently-used tile cache:
+// Stage A (65.5 km @ 256 m) + Stage B (4.1 km @ 16 m) + Stage C (512 m @ 2.0 m).
 // Keyed strictly by world-fixed (sourceRunIdentity, sourceMatterRevision, sourceCrustalSurfaceRevision, face, tileX,
 // tileY, stage) for exact camera-route independence and 0.000000 m cross-system unity.
 // Provides lock-free thread-local borrowed reads (eliminating cross-core atomic contention during chunk baking) and an
@@ -51,6 +55,11 @@ class RegionalCrustCascadeCache final {
                                                                              std::uint32_t tileX, std::uint32_t tileY,
                                                                              core::WorkQueue* workQueue = nullptr);
 
+    [[nodiscard]] std::shared_ptr<const RegionalCrustTile> acquireStageCTile(const RegionalCrustSourceView& sourceView,
+                                                                             std::uint8_t faceIndex,
+                                                                             std::uint32_t tileX, std::uint32_t tileY,
+                                                                             core::WorkQueue* workQueue = nullptr);
+
     // Zero-contention thread-local borrowed pointer (valid until the next borrowed acquisition on the same thread).
     [[nodiscard]] const RegionalCrustTile* acquireTileBorrowed(const RegionalCrustSourceView& sourceView,
                                                                RegionalCrustTileStage stage, std::uint8_t faceIndex,
@@ -66,9 +75,8 @@ class RegionalCrustCascadeCache final {
     // Enqueues missing tiles for deterministic background solving on a single low-contention prefetch thread.
     // RAII invariant: PlanetarySurfaceRelief declares regionalCascadeCache AFTER all sourceView buffers so
     // ~PlanetarySurfaceRelief() always destroys RegionalCrustCascadeCache (stopping & joining backgroundWorker_) BEFORE
-    // any sourceView buffer is freed. RegionalCrustCascadeCache NEVER retains a strong reference back to its owner
-    // (ownerKeepAlive is validated non-null on the caller thread only and never stored in the background batch).
-    void enqueueBackgroundWarm(std::shared_ptr<const void> ownerKeepAlive, const RegionalCrustSourceView& sourceView,
+    // any sourceView buffer is freed. RegionalCrustCascadeCache NEVER retains a strong reference back to its owner.
+    void enqueueBackgroundWarm(const RegionalCrustSourceView& sourceView,
                                std::span<const RegionalCrustTileKey> requestedKeys);
 
     void clear();
@@ -115,6 +123,13 @@ class RegionalCrustCascadeCache final {
     [[nodiscard]] std::shared_ptr<const RegionalCrustTile> findCachedInStorage(StageStorage& storage,
                                                                                const RegionalCrustTileKey& key);
 
+    [[nodiscard]] StageStorage& storageForStage(RegionalCrustTileStage stage) noexcept {
+        if (stage == RegionalCrustTileStage::StageCOutcrop) {
+            return stageC_;
+        }
+        return stage == RegionalCrustTileStage::StageBMicro ? stageB_ : stageA_;
+    }
+
     static void evictLeastRecentlyUsedLocked(StageStorage& storage);
     void runBackgroundWarmLoop();
 
@@ -122,6 +137,7 @@ class RegionalCrustCascadeCache final {
     std::atomic<std::uint64_t> cacheVersion_{1U};
     StageStorage stageA_{.maximumEntries = stageALeastRecentlyUsedCapacity};
     StageStorage stageB_{.maximumEntries = stageBLeastRecentlyUsedCapacity};
+    StageStorage stageC_{.maximumEntries = stageCLeastRecentlyUsedCapacity};
 
     std::mutex backgroundMutex_;
     std::condition_variable backgroundCondition_;

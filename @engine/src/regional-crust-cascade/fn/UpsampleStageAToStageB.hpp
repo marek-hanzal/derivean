@@ -17,19 +17,21 @@ struct StageBUpsampleOutputs {
     std::vector<float> spacingU;
     std::vector<float> spacingV;
     std::vector<float> cellArea;
-    std::vector<float> principalAxisU;
-    std::vector<float> principalAxisV;
-    std::vector<float> principalAnisotropy;
-    std::vector<float> emplacedFluidThicknessMeters;
     std::vector<float> fluidDensityKilogramsPerCubicMeter;
     std::vector<float> fluidViscosityPascalSeconds;
+    std::vector<float> rockCohesionPascals;
+    float referenceRockCohesionPascals = static_cast<float>(referenceIntactLaboratoryCohesionPascals);
+    float referenceSolidusKelvin = 1'320.0f;
+    float referenceLiquidusKelvin = 1'520.0f;
+    float referenceAmbientSkinKelvin = 280.0f;
+    float referenceThermalEmissivity = 0.92f;
     bool hasEmplacedFluid = false;
     StageBStratigraphicProfileGrid stratigraphy;
     std::vector<std::uint32_t> touchedVoronoiCells;
 };
 
-// Exact 16:1 Catmull-Rom bicubic elevation upsample and positivity-preserving bilinear state upsample from a solved
-// parent Stage A tile onto a child Stage B 304 x 304 grid, plus L_surface stratigraphic profile lookup.
+// Exact 16:1 Fritsch-Carlson monotone bicubic intact-bedrock upsample and positivity-preserving bilinear state upsample
+// from a solved parent Stage A tile onto a child Stage B 304 x 304 grid, plus L_surface stratigraphic profile lookup.
 [[nodiscard]] StageBUpsampleOutputs upsampleStageAToStageB(const RegionalCrustSourceView& sourceView,
                                                            const RegionalCrustTile& parentStageATile,
                                                            const RegionalCrustTileKey& tileKey,

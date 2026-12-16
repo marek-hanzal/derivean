@@ -75,14 +75,15 @@ void bakeContinuousHeightfieldChunk(CachedSurfaceChunkGeometry& output, glm::vec
             }
             const glm::dvec2 chartPoint = origin + glm::dvec2{static_cast<double>(gridColumn) * spacingMeters,
                                                               static_cast<double>(gridRow) * spacingMeters};
+            const PlanetaryCascadeEvaluationMode vertexEvaluationMode =
+                refineCascadeEvaluationModeForVertex(evaluationMode, chartPoint, spacingMeters, radiusMeters);
             const glm::dvec3 direction = computeSurfaceChartDirection(explorer, chartPoint, radiusMeters);
-            const PlanetaryCascadeEvaluationMode vertexMode =
-                refineCascadeEvaluationModeForChartPoint(evaluationMode, chartPoint, spacingMeters, radiusMeters);
             const auto sample =
-                usesLocalFlow ? sampleSurfaceReliefDualStageWithHint(relief, direction, hintTriangleIndex, vertexMode,
-                                                                     highSpeedFlight, &tileFootprint)
-                              : samplePlanetarySurfaceDualStageWithHint(planetary, direction, hintTriangleIndex,
-                                                                        vertexMode, highSpeedFlight, &tileFootprint);
+                usesLocalFlow
+                    ? sampleSurfaceReliefDualStageWithHint(relief, direction, hintTriangleIndex, vertexEvaluationMode,
+                                                           highSpeedFlight, &tileFootprint)
+                    : samplePlanetarySurfaceDualStageWithHint(planetary, direction, hintTriangleIndex,
+                                                              vertexEvaluationMode, highSpeedFlight, &tileFootprint);
             const std::size_t paddedIndex = paddedRow * heightfieldPaddedVerticesPerSide + paddedColumn;
             primaryElevations[paddedIndex] = static_cast<float>(sample.primaryElevationMeters);
             if (storeSecondaryStage) {
@@ -117,15 +118,16 @@ void bakeContinuousHeightfieldChunk(CachedSurfaceChunkGeometry& output, glm::vec
             for (int column = 0; column < cellsPerSide; ++column) {
                 const glm::dvec2 chartPoint =
                     origin + (glm::dvec2{static_cast<double>(column), static_cast<double>(row)} + 0.5) * spacingMeters;
+                const PlanetaryCascadeEvaluationMode vertexEvaluationMode =
+                    refineCascadeEvaluationModeForVertex(evaluationMode, chartPoint, spacingMeters, radiusMeters);
                 const glm::dvec3 direction = computeSurfaceChartDirection(explorer, chartPoint, radiusMeters);
-                const PlanetaryCascadeEvaluationMode vertexMode =
-                    refineCascadeEvaluationModeForChartPoint(evaluationMode, chartPoint, spacingMeters, radiusMeters);
                 const auto sample =
                     usesLocalFlow
-                        ? sampleSurfaceReliefDualStageWithHint(relief, direction, hintTriangleIndex, vertexMode,
-                                                               highSpeedFlight, &tileFootprint)
-                        : samplePlanetarySurfaceDualStageWithHint(planetary, direction, hintTriangleIndex, vertexMode,
-                                                                  highSpeedFlight, &tileFootprint);
+                        ? sampleSurfaceReliefDualStageWithHint(relief, direction, hintTriangleIndex,
+                                                               vertexEvaluationMode, highSpeedFlight, &tileFootprint)
+                        : samplePlanetarySurfaceDualStageWithHint(planetary, direction, hintTriangleIndex,
+                                                                  vertexEvaluationMode, highSpeedFlight,
+                                                                  &tileFootprint);
                 if (hasSurfaceGap(sample.primary.column)) {
                     const std::size_t cellIndex =
                         static_cast<std::size_t>(row) * cellsPerSurfaceChunkSide + static_cast<std::size_t>(column);
@@ -162,10 +164,10 @@ void appendHeightfieldSeamSkirt(std::vector<glm::vec4>& wallWords, glm::vec4 chu
         const glm::dvec3 direction = computeSurfaceChartDirection(explorer, chartPoint, radiusMeters);
         const auto sample = usesLocalFlow
                                 ? sampleSurfaceReliefDualStageWithHint(relief, direction, hintTriangleIndex,
-                                                                       PlanetaryCascadeEvaluationMode::StageBOnly,
+                                                                       PlanetaryCascadeEvaluationMode::StageCOnly,
                                                                        highSpeedFlight, tileFootprint)
                                 : samplePlanetarySurfaceDualStageWithHint(planetary, direction, hintTriangleIndex,
-                                                                          PlanetaryCascadeEvaluationMode::StageBOnly,
+                                                                          PlanetaryCascadeEvaluationMode::StageCOnly,
                                                                           highSpeedFlight, tileFootprint);
         temperatureOut = sample.primary.surfaceTemperatureKelvin;
         packedAlbedoOut = packSurfaceMatteAlbedoToSafeFloat(sample.primary.matteAlbedoRgb);

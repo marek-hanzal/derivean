@@ -1,28 +1,13 @@
 #include "regional-crust-cascade/fn/ApplyStageABrittleShearLocalization.hpp"
 
+#include "regional-crust-cascade/fn/RegionalTileSolverHelpers.hpp"
+
 #include <algorithm>
 #include <cstddef>
 #include <glm/geometric.hpp>
 #include <vector>
 
 namespace derivean::engine::regionalCrustCascade {
-namespace {
-
-template <typename Body> void runDivergenceRowBands(std::uint32_t rowCount, core::WorkQueue* workQueue, Body&& body) {
-    constexpr std::uint32_t rowsPerBatch = 16U;
-    const std::size_t batchCount = (static_cast<std::size_t>(rowCount) + rowsPerBatch - 1U) / rowsPerBatch;
-    if (workQueue != nullptr && batchCount > 1U) {
-        workQueue->runBatch(batchCount, [&](std::size_t batchIndex) noexcept {
-            const std::uint32_t beginRow = static_cast<std::uint32_t>(batchIndex * rowsPerBatch);
-            const std::uint32_t endRow = std::min(beginRow + rowsPerBatch, rowCount);
-            body(beginRow, endRow);
-        });
-    } else {
-        body(0U, rowCount);
-    }
-}
-
-} // namespace
 
 void applyConservativeVectorFluxDivergence(std::uint32_t sideCells, std::span<const float> cellSpacingMetersU,
                                            std::span<const float> cellSpacingMetersV,
@@ -44,7 +29,7 @@ void applyConservativeVectorFluxDivergence(std::uint32_t sideCells, std::span<co
     deltaElevationOut.assign(cellCount, 0.0f);
 
     // Pass 1: antisymmetric staggered face mass-transfer volumes [m^3] (identical magnitude for both sharing cells).
-    runDivergenceRowBands(sideCells, workQueue, [&](std::uint32_t beginRow, std::uint32_t endRow) noexcept {
+    runRegionalTileRowBatches(sideCells, workQueue, [&](std::uint32_t beginRow, std::uint32_t endRow) noexcept {
         for (std::uint32_t row = beginRow; row < endRow; ++row) {
             const std::size_t rowOffset = static_cast<std::size_t>(row) * sideCells;
             const bool hasSouthNeighbor = (row + 1U) < sideCells;
@@ -76,7 +61,7 @@ void applyConservativeVectorFluxDivergence(std::uint32_t sideCells, std::span<co
     });
 
     // Pass 2: exact finite-volume flux divergence conserving solid mass/volume across all interior faces.
-    runDivergenceRowBands(sideCells, workQueue, [&](std::uint32_t beginRow, std::uint32_t endRow) noexcept {
+    runRegionalTileRowBatches(sideCells, workQueue, [&](std::uint32_t beginRow, std::uint32_t endRow) noexcept {
         for (std::uint32_t row = beginRow; row < endRow; ++row) {
             const std::size_t rowOffset = static_cast<std::size_t>(row) * sideCells;
             for (std::uint32_t column = 0U; column < sideCells; ++column) {

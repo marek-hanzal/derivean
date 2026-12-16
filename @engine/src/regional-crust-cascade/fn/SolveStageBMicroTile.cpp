@@ -2,7 +2,9 @@
 
 #include "crustal-impacts/constant/ImpactScalingConstants.hpp"
 #include "regional-crust-cascade/constant/RegionalCrustCascadeConstants.hpp"
+#include "regional-crust-cascade/fn/ApplyTwoLayerCraterDelta.hpp"
 #include "regional-crust-cascade/fn/FocusActiveFluidConduits.hpp"
+#include "regional-crust-cascade/fn/RegionalTileSolverHelpers.hpp"
 #include "regional-crust-cascade/fn/SplatTileImpactCraters.hpp"
 #include "regional-crust-cascade/fn/StepConservativeDryHillslope.hpp"
 #include "regional-crust-cascade/fn/StepConservativeGravityCurrent.hpp"
@@ -18,20 +20,6 @@ namespace {
 
 constexpr std::uint32_t sideCells = regionalTileTotalSideCells;
 constexpr std::size_t totalCells = regionalTileTotalCellCount;
-
-template <typename Body> void runStageBRowBatches(core::WorkQueue* workQueue, Body&& body) {
-    constexpr std::uint32_t rowsPerBatch = 16U;
-    const std::size_t batchCount = (static_cast<std::size_t>(sideCells) + rowsPerBatch - 1U) / rowsPerBatch;
-    if (workQueue != nullptr && batchCount > 1U) {
-        workQueue->runBatch(batchCount, [&](std::size_t batchIndex) noexcept {
-            const std::uint32_t beginRow = static_cast<std::uint32_t>(batchIndex * rowsPerBatch);
-            const std::uint32_t endRow = std::min(beginRow + rowsPerBatch, sideCells);
-            body(beginRow, endRow);
-        });
-    } else {
-        body(0U, sideCells);
-    }
-}
 
 } // namespace
 
@@ -53,16 +41,7 @@ RegionalCrustTile solveStageBMicroTile(const RegionalCrustSourceView& sourceView
         sourceView.impactSpatialIndex->hasAnyActiveCraters &&
         sourceView.impactCatalog->cellImpactFluencePerSquareKilometer.size() == sourceView.surfaceGrid->totalCellCount;
     if (parentStageATile.isTriviallyFlat && !hasPotentialMesoscaleCraters) {
-        tile.isTriviallyFlat = true;
-        tile.minimumElevationMeters = parentStageATile.minimumElevationMeters;
-        tile.maximumElevationMeters = parentStageATile.maximumElevationMeters;
-        tile.elevationMeters.assign(totalCells, parentStageATile.minimumElevationMeters);
-        tile.rockDamage.assign(totalCells, 0.0f);
-        tile.talusThicknessMeters.assign(totalCells, 0.0f);
-        tile.exhumationDepthMeters.assign(totalCells, 0.0f);
-        tile.caprockCompetence.assign(totalCells, 0.75f);
-        tile.ejectaOpacity.assign(totalCells, 0.0f);
-        tile.ejectaExhumationDepthMeters.assign(totalCells, 0.0f);
+        populateTriviallyFlatChildTile(parentStageATile, tile);
         return tile;
     }
 
@@ -80,37 +59,10 @@ RegionalCrustTile solveStageBMicroTile(const RegionalCrustSourceView& sourceView
         return tile;
     }
 
-    if (craters.appliedCraterCount > 0U) {
-        tile.hasAnyEjecta = tile.hasAnyEjecta || craters.hasAnyEjecta;
-        runStageBRowBatches(workQueue, [&](std::uint32_t beginRow, std::uint32_t endRow) noexcept {
-            for (std::uint32_t row = beginRow; row < endRow; ++row) {
-                const std::size_t rowOffset = static_cast<std::size_t>(row) * sideCells;
-                for (std::uint32_t column = 0U; column < sideCells; ++column) {
-                    const std::size_t cellIndex = rowOffset + column;
-                    tile.elevationMeters[cellIndex] += craters.elevationDeltaMeters[cellIndex];
-                    tile.exhumationDepthMeters[cellIndex] += craters.excavationDepthMeters[cellIndex];
-                    const float baseDamage = tile.rockDamage[cellIndex];
-                    tile.rockDamage[cellIndex] = std::clamp(
-                        baseDamage + (1.0f - baseDamage) * craters.brecciaDamageBoost[cellIndex], 0.0f, 1.0f);
-                    const float newEjecta = craters.ejectaOpacity[cellIndex];
-                    if (newEjecta > 0.0f) {
-                        const float oldEjecta = tile.ejectaOpacity[cellIndex];
-                        const float combinedOpacity =
-                            std::clamp(oldEjecta + (1.0f - oldEjecta) * newEjecta, 0.0f, 1.0f);
-                        const float newDepth =
-                            tile.exhumationDepthMeters[cellIndex] + craters.excavatedEjectaStrataDepthMeters[cellIndex];
-                        const float blendWeight = newEjecta / std::max(oldEjecta + newEjecta, 1.0e-5f);
-                        tile.ejectaExhumationDepthMeters[cellIndex] =
-                            tile.ejectaExhumationDepthMeters[cellIndex] * (1.0f - blendWeight) + newDepth * blendWeight;
-                        tile.ejectaOpacity[cellIndex] = combinedOpacity;
-                    }
-                }
-            }
-        });
-    }
+    applyTwoLayerCraterSplatToTile(craters, tile, true, workQueue);
 
     // Synchronous 14-iteration micro-scale brittle jointing + differential stratigraphic cliff benches + strictly
-    // mass-conserving Roering (1999) dry rockfall + optional 4-step gravity-current lobe evolution
+    // mass-conserving two-layer Culmann/Roering + optional 4-step thermo-viscous gravity-current crusting
     // (total stencil radius <= 18 <= 22 -> exact < 1 mm tile seams).
     const std::vector<float> initialDamage = tile.rockDamage;
     std::vector<float> jointDamage(totalCells, 0.0f);
@@ -122,30 +74,41 @@ RegionalCrustTile solveStageBMicroTile(const RegionalCrustSourceView& sourceView
     std::vector<float> effectiveCompetence = tile.caprockCompetence;
     ConservativeHillslopeScratch hillslopeScratch{};
 
-    const ConservativeHillslopeParameters hillslopeParameters{
-        .sideCells = sideCells,
-        .baseDiffusivityStepSquareMeters = 42.0f,
-        .talusReferenceThicknessMeters = 1.6f,
-        .intactSlopeHeadroom = 1.35f,
-        .jointAnisotropyStrength = 0.85f,
-        .zeroExteriorBoundaryFlux = false,
-    };
-
     const double gravityMetersPerSecondSquared =
         (sourceView.impactCatalog != nullptr && sourceView.impactCatalog->referenceGravityMetersPerSecondSquared > 0.1)
             ? std::clamp(sourceView.impactCatalog->referenceGravityMetersPerSecondSquared, 0.1, 100.0)
             : 9.81;
 
+    const ConservativeHillslopeParameters hillslopeParameters{
+        .sideCells = sideCells,
+        .baseDiffusivityStepSquareMeters = 42.0f,
+        .granularReferenceThicknessMeters = 1.6f,
+        .intactSlopeHeadroom = 1.35f,
+        .jointAnisotropyStrength = 0.85f,
+        .gravityMetersPerSecondSquared = static_cast<float>(gravityMetersPerSecondSquared),
+        .rockDensityKilogramsPerCubicMeter = static_cast<float>(referenceIntactRockDensityKilogramsPerCubicMeter),
+        .referenceLaboratoryCohesionPascals = upsampled.referenceRockCohesionPascals,
+        .zeroExteriorBoundaryFlux = false,
+    };
+
+    std::vector<float> fluidTemperatureKelvin;
+    ThermoViscousSolidificationState solidification{};
+    if (upsampled.hasEmplacedFluid) {
+        solidification = prepareTileThermoViscousSolidification(
+            tile, upsampled.referenceAmbientSkinKelvin, upsampled.referenceSolidusKelvin,
+            upsampled.referenceLiquidusKelvin, upsampled.referenceThermalEmissivity, 180.0, fluidTemperatureKelvin);
+    }
+
     for (std::uint32_t iteration = 0U; iteration < stageBSolverIterationCount; ++iteration) {
         stepStageBConjugateJointingAndStratigraphy(
-            upsampled.spacingU, upsampled.spacingV, upsampled.cellArea, upsampled.principalAxisU,
-            upsampled.principalAxisV, upsampled.principalAnisotropy, tile.elevationMeters, tile.talusThicknessMeters,
-            initialDamage, upsampled.stratigraphy, jointDamage, nextJointDamage, effectiveDamage, effectiveCompetence,
-            workQueue);
+            upsampled.spacingU, upsampled.spacingV, upsampled.cellArea, tile.principalAxisU, tile.principalAxisV,
+            tile.principalAnisotropy, tile.elevationMeters, tile.granularThicknessMeters, initialDamage,
+            upsampled.stratigraphy, jointDamage, nextJointDamage, effectiveDamage, effectiveCompetence, workQueue);
         stepConservativeRoeringDryHillslope(
             hillslopeParameters, upsampled.spacingU, upsampled.spacingV, upsampled.cellArea, tile.rockDamage,
-            tile.caprockCompetence, upsampled.principalAxisU, upsampled.principalAxisV, upsampled.principalAnisotropy,
-            tile.elevationMeters, tile.talusThicknessMeters, tile.exhumationDepthMeters, hillslopeScratch, workQueue);
+            tile.caprockCompetence, tile.principalAxisU, tile.principalAxisV, tile.principalAnisotropy,
+            tile.intactElevationMeters, tile.granularThicknessMeters, tile.elevationMeters, tile.exhumationDepthMeters,
+            hillslopeScratch, workQueue, upsampled.rockCohesionPascals);
         jointDamage.swap(nextJointDamage);
         tile.rockDamage.swap(effectiveDamage);
         tile.caprockCompetence.swap(effectiveCompetence);
@@ -154,18 +117,22 @@ RegionalCrustTile solveStageBMicroTile(const RegionalCrustSourceView& sourceView
             stepConservativeSurfaceFluidGravityCurrent(
                 sideCells, gravityMetersPerSecondSquared, 45.0, upsampled.spacingU, upsampled.spacingV,
                 upsampled.cellArea, upsampled.fluidDensityKilogramsPerCubicMeter, upsampled.fluidViscosityPascalSeconds,
-                tile.elevationMeters, upsampled.emplacedFluidThicknessMeters, hillslopeScratch, workQueue);
+                tile.elevationMeters, tile.emplacedFluidThicknessMeters, hillslopeScratch, workQueue, &solidification);
         }
     }
 
+    if (upsampled.hasEmplacedFluid) {
+        finalizeTileFluidAndQuenchedFlags(tile, true);
+    }
+
     if (upsampled.stratigraphy.horizonElevationMeters.size() == totalCells) {
-        runStageBRowBatches(workQueue, [&](std::uint32_t beginRow, std::uint32_t endRow) noexcept {
+        runRegionalTileRowBatches(sideCells, workQueue, [&](std::uint32_t beginRow, std::uint32_t endRow) noexcept {
             for (std::uint32_t row = beginRow; row < endRow; ++row) {
                 const std::size_t rowOffset = static_cast<std::size_t>(row) * sideCells;
                 for (std::uint32_t column = 0U; column < sideCells; ++column) {
                     const std::size_t cellIndex = rowOffset + column;
                     const float horizonCut = std::max(0.0f, upsampled.stratigraphy.horizonElevationMeters[cellIndex] -
-                                                                tile.elevationMeters[cellIndex]);
+                                                                tile.intactElevationMeters[cellIndex]);
                     tile.exhumationDepthMeters[cellIndex] = std::max(tile.exhumationDepthMeters[cellIndex], horizonCut);
                 }
             }
@@ -173,8 +140,8 @@ RegionalCrustTile solveStageBMicroTile(const RegionalCrustSourceView& sourceView
     }
 
     applyActiveFluidConduitLocalization(sourceView, upsampled.unitDirections, upsampled.touchedVoronoiCells,
-                                        upsampled.spacingU, upsampled.spacingV, upsampled.principalAxisU,
-                                        upsampled.principalAxisV, tile, &parentStageATile);
+                                        upsampled.spacingU, upsampled.spacingV, tile.principalAxisU,
+                                        tile.principalAxisV, tile, &parentStageATile);
 
     auto [minimumIterator, maximumIterator] = std::ranges::minmax_element(tile.elevationMeters);
     tile.minimumElevationMeters = *minimumIterator;

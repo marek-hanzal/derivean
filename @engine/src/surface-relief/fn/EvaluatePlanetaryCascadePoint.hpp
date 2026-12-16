@@ -1,4 +1,4 @@
-// Cohesive planetary cascade point evaluator (~345 lines): owns tile-key footprint tracking, live cache presence
+// Cohesive planetary cascade point evaluator (~387 lines): owns tile-key footprint tracking, live cache presence
 // hashing, tracked cross-face stage sampling, and single-/dual-stage crustal point dispatch.
 #pragma once
 
@@ -28,6 +28,8 @@ enum class PlanetaryCascadeEvaluationMode : std::uint8_t {
     StageAOnly = 2U,
     StageBToStageA = 3U,
     StageAToBase = 4U,
+    StageCOnly = 5U,
+    StageCToStageB = 6U,
 };
 
 struct DualStagePlanetaryPointEvaluation {
@@ -140,9 +142,7 @@ struct PlanetaryCascadeTileFootprint {
     regionalCrustCascade::RegionalCrustTileStage stage, bool cacheOnlyNonBlocking,
     PlanetaryCascadeTileFootprint* footprint) {
     using namespace regionalCrustCascade;
-    const std::uint32_t gridResolution = stage == RegionalCrustTileStage::StageBMicro
-                                             ? computeStageBGridResolution(sourceView.planetRadiusMeters)
-                                             : computeStageAGridResolution(sourceView.planetRadiusMeters);
+    const std::uint32_t gridResolution = computeStageGridResolution(stage, sourceView.planetRadiusMeters);
     std::array<CrossFaceBlendCandidate, 3U> candidates{};
     const std::uint32_t candidateCount = collectCrossFaceBlendCandidates(unitDirection, gridResolution, candidates);
     RegionalCrustTileSample accumulated{};
@@ -245,6 +245,49 @@ struct PlanetaryCascadeTileFootprint {
             surfaceTemperatureKelvin, fallbackAlbedo);
     };
 
+    if (evaluationMode == PlanetaryCascadeEvaluationMode::StageCOnly) {
+        const auto stageC =
+            sampleRegionalCascadeStageTracked(*relief.regionalCascadeCache, sourceView, direction,
+                                              RegionalCrustTileStage::StageCOutcrop, cacheOnlyNonBlocking, footprint);
+        if (stageC.valid) {
+            result.primary = resolveStage(stageC);
+        } else if (cacheOnlyNonBlocking) {
+            const auto stageB = sampleRegionalCascadeStageTracked(*relief.regionalCascadeCache, sourceView, direction,
+                                                                  RegionalCrustTileStage::StageBMicro, true, footprint);
+            if (stageB.valid) {
+                result.primary = resolveStage(stageB);
+            } else {
+                const auto stageA =
+                    sampleRegionalCascadeStageTracked(*relief.regionalCascadeCache, sourceView, direction,
+                                                      RegionalCrustTileStage::StageAMacro, true, footprint);
+                result.primary = stageA.valid ? resolveStage(stageA) : evaluateBaseLayer();
+            }
+        } else {
+            result.primary = evaluateBaseLayer();
+        }
+        result.secondary = result.primary;
+        return result;
+    }
+    if (evaluationMode == PlanetaryCascadeEvaluationMode::StageCToStageB) {
+        const auto stageC =
+            sampleRegionalCascadeStageTracked(*relief.regionalCascadeCache, sourceView, direction,
+                                              RegionalCrustTileStage::StageCOutcrop, cacheOnlyNonBlocking, footprint);
+        const auto stageB =
+            sampleRegionalCascadeStageTracked(*relief.regionalCascadeCache, sourceView, direction,
+                                              RegionalCrustTileStage::StageBMicro, cacheOnlyNonBlocking, footprint);
+        if (stageB.valid) {
+            result.secondary = resolveStage(stageB);
+        } else if (cacheOnlyNonBlocking) {
+            const auto stageA = sampleRegionalCascadeStageTracked(*relief.regionalCascadeCache, sourceView, direction,
+                                                                  RegionalCrustTileStage::StageAMacro, true, footprint);
+            result.secondary = stageA.valid ? resolveStage(stageA) : evaluateBaseLayer();
+        } else {
+            result.secondary = evaluateBaseLayer();
+        }
+        result.primary = stageC.valid ? resolveStage(stageC) : result.secondary;
+        result.hasDistinctSecondary = true;
+        return result;
+    }
     if (evaluationMode == PlanetaryCascadeEvaluationMode::StageAOnly) {
         const auto stageA =
             sampleRegionalCascadeStageTracked(*relief.regionalCascadeCache, sourceView, direction,

@@ -17,15 +17,16 @@ TileCraterSplatResult splatTileImpactCraters(const RegionalCrustSourceView& sour
                                              std::span<const core::Vector3Double> cellUnitDirections,
                                              std::span<const std::uint32_t> touchedVoronoiCells,
                                              bool includeMacroCraters, std::uint32_t beginMesoscaleBand,
-                                             std::uint32_t endMesoscaleBand, core::WorkQueue* workQueue) {
+                                             std::uint32_t endMesoscaleBand, core::WorkQueue* workQueue,
+                                             bool includeStageCMicroBands) {
     TileCraterSplatResult result{};
     if (sourceView.impactSpatialIndex == nullptr || cellUnitDirections.size() != regionalTileTotalCellCount) {
         return result;
     }
 
-    const auto activeCraters =
-        collectBoundedTileImpactCraters(sourceView, tileFaceIndex, tileX, tileY, faceGridResolution,
-                                        touchedVoronoiCells, includeMacroCraters, beginMesoscaleBand, endMesoscaleBand);
+    const auto activeCraters = collectBoundedTileImpactCraters(
+        sourceView, tileFaceIndex, tileX, tileY, faceGridResolution, touchedVoronoiCells, includeMacroCraters,
+        beginMesoscaleBand, endMesoscaleBand, includeStageCMicroBands);
     result.appliedCraterCount = static_cast<std::uint32_t>(activeCraters.size());
     if (activeCraters.empty()) {
         return result;

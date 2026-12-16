@@ -27,6 +27,6 @@ struct TileCraterSplatResult {
     const RegionalCrustSourceView& sourceView, std::uint8_t tileFaceIndex, std::uint32_t tileX, std::uint32_t tileY,
     std::uint32_t faceGridResolution, std::span<const core::Vector3Double> cellUnitDirections,
     std::span<const std::uint32_t> touchedVoronoiCells, bool includeMacroCraters, std::uint32_t beginMesoscaleBand,
-    std::uint32_t endMesoscaleBand, core::WorkQueue* workQueue = nullptr);
+    std::uint32_t endMesoscaleBand, core::WorkQueue* workQueue = nullptr, bool includeStageCMicroBands = false);
 
 } // namespace derivean::engine::regionalCrustCascade

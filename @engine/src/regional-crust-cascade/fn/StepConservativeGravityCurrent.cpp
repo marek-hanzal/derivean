@@ -1,4 +1,10 @@
+// Cohesive thermo-viscous solidifying gravity current operator (~289 lines): evaluates Huppert (1982) lubrication +
+// Roscoe (1952) Einstein-Roscoe crystal-fraction viscosity lockup, advects fluid temperature conservatively, and
+// solidifies thin Stefan-Boltzmann-cooled margins conservatively into intactElevationMeters as dark quenched levees.
 #include "regional-crust-cascade/fn/StepConservativeGravityCurrent.hpp"
+
+#include "regional-crust-cascade/constant/RegionalCrustCascadeConstants.hpp"
+#include "regional-crust-cascade/fn/RegionalTileSolverHelpers.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -7,27 +13,33 @@
 namespace derivean::engine::regionalCrustCascade {
 namespace {
 
-template <typename Body>
-void runGravityCurrentRowBands(std::uint32_t rowCount, core::WorkQueue* workQueue, Body&& body) {
-    constexpr std::uint32_t rowsPerBatch = 16U;
-    const std::size_t batchCount = (static_cast<std::size_t>(rowCount) + rowsPerBatch - 1U) / rowsPerBatch;
-    if (workQueue != nullptr && batchCount > 1U) {
-        workQueue->runBatch(batchCount, [&](std::size_t batchIndex) noexcept {
-            const std::uint32_t beginRow = static_cast<std::uint32_t>(batchIndex * rowsPerBatch);
-            const std::uint32_t endRow = std::min(beginRow + rowsPerBatch, rowCount);
-            body(beginRow, endRow);
-        });
-    } else {
-        body(0U, rowCount);
+[[nodiscard]] inline double smoothstepUnit(double value, double edgeStart, double edgeEnd) noexcept {
+    if (!(edgeEnd > edgeStart)) {
+        return value >= edgeEnd ? 1.0 : 0.0;
     }
+    const double fraction = std::clamp((value - edgeStart) / (edgeEnd - edgeStart), 0.0, 1.0);
+    return fraction * fraction * (3.0 - 2.0 * fraction);
+}
+
+[[nodiscard]] inline double computeCrystalFraction(double temperatureKelvin, double solidusKelvin,
+                                                   double liquidusKelvin) noexcept {
+    const double meltingSpan = std::max(liquidusKelvin - solidusKelvin, 20.0);
+    return std::clamp((liquidusKelvin - temperatureKelvin) / meltingSpan, 0.0, 1.0);
+}
+
+[[nodiscard]] inline double computeEinsteinRoscoeViscosity(double baseViscosityPascalSeconds,
+                                                           double crystalFraction) noexcept {
+    // Roscoe (1952) suspension viscosity mu(phi) = mu_0 * (1 - phi / phi_m)^(-2.5), smoothly capped near phi_m = 0.60
+    // so chilled margins stiffen sharply into self-confining levees while hot channel cores remain mobile.
+    const double cappedCrystal = std::min(std::max(crystalFraction, 0.0), 0.96 * maximumCrystalPackingFraction);
+    const double liquidClearance = std::max(1.0 - cappedCrystal / maximumCrystalPackingFraction, 0.04);
+    return std::max(baseViscosityPascalSeconds, 1.0e-6) * std::pow(liquidClearance, -einsteinRoscoeViscosityExponent);
 }
 
 [[nodiscard]] inline double computeCoolingMarginLockedViscosity(double baseViscosityPascalSeconds,
                                                                 double donorThicknessMeters,
                                                                 double faceSpacingMeters) noexcept {
-    // Griffiths & Fink (1992) / Huppert (1982) chilled-margin solidification lockup: thin advancing flow fronts lose
-    // heat rapidly (t_cool ~ h^2 / kappa), increasing effective viscosity steeply at thin toes to arrest spreading
-    // into overlapping solidified flow lobes with steep chilled margins while thick cores continue flowing downhill.
+    // Griffiths & Fink (1992) / Huppert (1982) chilled-margin solidification lockup at thin advancing flow toes.
     const double chillThicknessMeters = std::clamp(0.08 * faceSpacingMeters, 1.2, 22.0);
     const double coolingRatio = chillThicknessMeters / (donorThicknessMeters + 0.22 * chillThicknessMeters);
     const double lockupExponent = std::min(5.2 * coolingRatio, 14.0);
@@ -35,18 +47,14 @@ void runGravityCurrentRowBands(std::uint32_t rowCount, core::WorkQueue* workQueu
 }
 
 [[nodiscard]] inline double computeGravityCurrentFaceDischarge(double fluidDensityKilogramsPerCubicMeter,
-                                                               double effectiveViscosityPascalSeconds,
+                                                               double lockedViscosityPascalSeconds,
                                                                double gravityMetersPerSecondSquared,
                                                                double donorThicknessMeters, double headDropMeters,
                                                                double faceSpacingMeters,
                                                                double faceLengthMeters) noexcept {
-    // Huppert (1982) viscous gravity current q_v = (rho * g * h^3 / (3 * eta)) * (dh / ds) * L, capped by
-    // shallow-water inertial discharge q_i = h * sqrt(g * max(h, dh)) * L.
-    const double lockedViscosity =
-        computeCoolingMarginLockedViscosity(effectiveViscosityPascalSeconds, donorThicknessMeters, faceSpacingMeters);
     const double viscousMobility = (fluidDensityKilogramsPerCubicMeter * gravityMetersPerSecondSquared *
                                     donorThicknessMeters * donorThicknessMeters * donorThicknessMeters) /
-                                   (3.0 * lockedViscosity);
+                                   (3.0 * std::max(lockedViscosityPascalSeconds, 1.0e-6));
     const double viscousDischarge = viscousMobility * (headDropMeters / faceSpacingMeters) * faceLengthMeters;
     const double inertialDischarge =
         donorThicknessMeters *
@@ -56,15 +64,13 @@ void runGravityCurrentRowBands(std::uint32_t rowCount, core::WorkQueue* workQueu
 
 } // namespace
 
-void stepConservativeSurfaceFluidGravityCurrent(std::uint32_t sideCells, double gravityMetersPerSecondSquared,
-                                                double stepDurationSeconds, std::span<const float> cellSpacingMetersU,
-                                                std::span<const float> cellSpacingMetersV,
-                                                std::span<const float> cellAreaSquareMeters,
-                                                std::span<const float> fluidDensityKilogramsPerCubicMeter,
-                                                std::span<const float> effectiveViscosityPascalSeconds,
-                                                std::vector<float>& elevationMetersInOut,
-                                                std::vector<float>& emplacedFluidThicknessMetersInOut,
-                                                ConservativeHillslopeScratch& scratch, core::WorkQueue* workQueue) {
+void stepConservativeSurfaceFluidGravityCurrent(
+    std::uint32_t sideCells, double gravityMetersPerSecondSquared, double stepDurationSeconds,
+    std::span<const float> cellSpacingMetersU, std::span<const float> cellSpacingMetersV,
+    std::span<const float> cellAreaSquareMeters, std::span<const float> fluidDensityKilogramsPerCubicMeter,
+    std::span<const float> effectiveViscosityPascalSeconds, std::vector<float>& elevationMetersInOut,
+    std::vector<float>& emplacedFluidThicknessMetersInOut, ConservativeHillslopeScratch& scratch,
+    core::WorkQueue* workQueue, ThermoViscousSolidificationState* solidification) {
     const std::size_t totalCells = static_cast<std::size_t>(sideCells) * sideCells;
     if (sideCells < 3U || elevationMetersInOut.size() != totalCells ||
         emplacedFluidThicknessMetersInOut.size() != totalCells ||
@@ -74,12 +80,30 @@ void stepConservativeSurfaceFluidGravityCurrent(std::uint32_t sideCells, double 
         return;
     }
 
+    const bool useSolidification = solidification != nullptr && solidification->intactElevationMetersInOut != nullptr &&
+                                   solidification->fluidTemperatureKelvinInOut != nullptr &&
+                                   solidification->quenchedCrustFractionInOut != nullptr &&
+                                   solidification->intactElevationMetersInOut->size() == totalCells &&
+                                   solidification->fluidTemperatureKelvinInOut->size() == totalCells &&
+                                   solidification->quenchedCrustFractionInOut->size() == totalCells;
+
     scratch.faceFluxEastCubicMeters.assign(totalCells, 0.0f);
     scratch.faceFluxSouthCubicMeters.assign(totalCells, 0.0f);
     scratch.nextElevationMeters.resize(totalCells);
     scratch.nextFluidThicknessMeters.resize(totalCells);
+    if (useSolidification) {
+        scratch.nextFluidTemperatureKelvin.resize(totalCells);
+    }
 
-    runGravityCurrentRowBands(sideCells, workQueue, [&](std::uint32_t beginRow, std::uint32_t endRow) noexcept {
+    const double solidusKelvin = useSolidification ? solidification->solidusTemperatureKelvin : 1'320.0;
+    const double liquidusKelvin =
+        useSolidification ? std::max(solidification->liquidusTemperatureKelvin, solidusKelvin + 20.0) : 1'520.0;
+    const double ambientKelvin = useSolidification ? std::max(solidification->ambientTemperatureKelvin, 50.0) : 280.0;
+    const double emissivity = useSolidification ? std::clamp(solidification->thermalEmissivity, 0.2, 1.0) : 0.92;
+    const double coolingSeconds =
+        useSolidification ? std::max(solidification->radiativeCoolingDurationSeconds, 0.0) : 0.0;
+
+    runRegionalTileRowBatches(sideCells, workQueue, [&](std::uint32_t beginRow, std::uint32_t endRow) noexcept {
         for (std::uint32_t row = beginRow; row < endRow; ++row) {
             const std::size_t rowOffset = static_cast<std::size_t>(row) * sideCells;
             const bool computeSouth = (row + 1U) < sideCells;
@@ -107,10 +131,18 @@ void stepConservativeSurfaceFluidGravityCurrent(std::uint32_t sideCells, double 
                     const double headDrop = std::abs(deltaSurface);
                     const double density =
                         std::max(static_cast<double>(fluidDensityKilogramsPerCubicMeter[donor]), 1.0);
-                    const double viscosity =
+                    const double baseViscosity =
                         std::max(static_cast<double>(effectiveViscosityPascalSeconds[donor]), 1.0e-6);
+                    double lockedViscosity =
+                        computeCoolingMarginLockedViscosity(baseViscosity, donorThickness, faceSpacing);
+                    if (useSolidification) {
+                        const double donorTemp =
+                            static_cast<double>((*solidification->fluidTemperatureKelvinInOut)[donor]);
+                        const double crystalFraction = computeCrystalFraction(donorTemp, solidusKelvin, liquidusKelvin);
+                        lockedViscosity = computeEinsteinRoscoeViscosity(lockedViscosity, crystalFraction);
+                    }
                     const double dischargeRate =
-                        computeGravityCurrentFaceDischarge(density, viscosity, gravityMetersPerSecondSquared,
+                        computeGravityCurrentFaceDischarge(density, lockedViscosity, gravityMetersPerSecondSquared,
                                                            donorThickness, headDrop, faceSpacing, faceLength);
                     const double donorArea = static_cast<double>(cellAreaSquareMeters[donor]);
                     const double maximumPositiveVolume =
@@ -135,7 +167,12 @@ void stepConservativeSurfaceFluidGravityCurrent(std::uint32_t sideCells, double 
         }
     });
 
-    runGravityCurrentRowBands(sideCells, workQueue, [&](std::uint32_t beginRow, std::uint32_t endRow) noexcept {
+    const double ambientFourthPower = ambientKelvin * ambientKelvin * ambientKelvin * ambientKelvin;
+    const double effectiveHeatCapacity =
+        referenceSilicateSpecificHeatJoulesPerKilogramKelvin +
+        referenceSilicateLatentHeatOfFusionJoulesPerKilogram / std::max(liquidusKelvin - solidusKelvin, 40.0);
+
+    runRegionalTileRowBatches(sideCells, workQueue, [&](std::uint32_t beginRow, std::uint32_t endRow) noexcept {
         for (std::uint32_t row = beginRow; row < endRow; ++row) {
             const std::size_t rowOffset = static_cast<std::size_t>(row) * sideCells;
             for (std::uint32_t column = 0U; column < sideCells; ++column) {
@@ -143,21 +180,109 @@ void stepConservativeSurfaceFluidGravityCurrent(std::uint32_t sideCells, double 
                 if (row == 0U || row + 1U == sideCells || column == 0U || column + 1U == sideCells) {
                     scratch.nextElevationMeters[center] = elevationMetersInOut[center];
                     scratch.nextFluidThicknessMeters[center] = emplacedFluidThicknessMetersInOut[center];
+                    if (useSolidification) {
+                        scratch.nextFluidTemperatureKelvin[center] =
+                            (*solidification->fluidTemperatureKelvinInOut)[center];
+                    }
                     continue;
                 }
-                const float netVolume =
-                    (scratch.faceFluxEastCubicMeters[center - 1U] - scratch.faceFluxEastCubicMeters[center]) +
-                    (scratch.faceFluxSouthCubicMeters[center - sideCells] - scratch.faceFluxSouthCubicMeters[center]);
-                const float deltaMeters = netVolume / std::max(cellAreaSquareMeters[center], 1.0f);
+                const float fluxWest = scratch.faceFluxEastCubicMeters[center - 1U];
+                const float fluxEast = scratch.faceFluxEastCubicMeters[center];
+                const float fluxNorth = scratch.faceFluxSouthCubicMeters[center - sideCells];
+                const float fluxSouth = scratch.faceFluxSouthCubicMeters[center];
+                const float netVolume = (fluxWest - fluxEast) + (fluxNorth - fluxSouth);
+                const float area = std::max(cellAreaSquareMeters[center], 1.0f);
+                const float deltaMeters = netVolume / area;
+                const float oldFluid = emplacedFluidThicknessMetersInOut[center];
+                float updatedFluid = std::max(0.0f, oldFluid + deltaMeters);
                 scratch.nextElevationMeters[center] = elevationMetersInOut[center] + deltaMeters;
-                scratch.nextFluidThicknessMeters[center] =
-                    std::max(0.0f, emplacedFluidThicknessMetersInOut[center] + deltaMeters);
+
+                if (useSolidification) {
+                    const auto& temperatures = *solidification->fluidTemperatureKelvinInOut;
+                    double cellTemperature = static_cast<double>(temperatures[center]);
+                    if (updatedFluid > 1.0e-4f) {
+                        // Conservative upwind thermal enthalpy mixing across incoming fluid fluxes.
+                        double volumeSum = static_cast<double>(oldFluid) * static_cast<double>(area);
+                        double thermalSum = volumeSum * std::max(cellTemperature, ambientKelvin);
+                        const auto mixFace = [&](float signedFluxIntoCenter, std::size_t neighbor) noexcept {
+                            if (signedFluxIntoCenter > 0.0f) {
+                                const double incoming = static_cast<double>(signedFluxIntoCenter);
+                                const double donorTemp =
+                                    std::max(static_cast<double>(temperatures[neighbor]), ambientKelvin);
+                                volumeSum += incoming;
+                                thermalSum += incoming * donorTemp;
+                            } else if (signedFluxIntoCenter < 0.0f) {
+                                const double outgoing = std::min(volumeSum, static_cast<double>(-signedFluxIntoCenter));
+                                thermalSum -= outgoing * std::max(cellTemperature, ambientKelvin);
+                                volumeSum = std::max(volumeSum - outgoing, 0.0);
+                            }
+                        };
+                        mixFace(fluxWest, center - 1U);
+                        mixFace(-fluxEast, center + 1U);
+                        mixFace(fluxNorth, center - sideCells);
+                        mixFace(-fluxSouth, center + sideCells);
+                        if (volumeSum > 1.0e-6) {
+                            cellTemperature = std::clamp(thermalSum / volumeSum, ambientKelvin, liquidusKelvin + 200.0);
+                        }
+
+                        // Stefan-Boltzmann radiative cooling q = eps * sigma * (T^4 - T_amb^4) inversely scaled by h_f:
+                        // thin lateral margins chill fast and solidify into raised dark intact levees while thick cores
+                        // remain molten (>= solidus) and keep flowing between their own solidified banks.
+                        if (coolingSeconds > 0.0 && cellTemperature > ambientKelvin) {
+                            const double tempSquared = cellTemperature * cellTemperature;
+                            const double radiantFlux = emissivity *
+                                                       stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth *
+                                                       std::max(tempSquared * tempSquared - ambientFourthPower, 0.0);
+                            const double density =
+                                std::max(static_cast<double>(fluidDensityKilogramsPerCubicMeter[center]), 500.0);
+                            const double thermalDrop =
+                                (radiantFlux * coolingSeconds) /
+                                (density * effectiveHeatCapacity * std::max(static_cast<double>(updatedFluid), 0.25));
+                            const double temperatureExcess = cellTemperature - ambientKelvin;
+                            // Smooth implicit damping avoids overshooting below ambient on sub-centimeter thin toes.
+                            const double cooledExcess =
+                                temperatureExcess / (1.0 + thermalDrop / std::max(temperatureExcess, 1.0));
+                            cellTemperature = ambientKelvin + cooledExcess;
+
+                            const double crystalFraction =
+                                computeCrystalFraction(cellTemperature, solidusKelvin, liquidusKelvin);
+                            const double crustGrowthActivation = smoothstepUnit(crystalFraction, 0.35, 0.85);
+                            if (crustGrowthActivation > 0.0) {
+                                const double radiativeCrustMeters =
+                                    (radiantFlux * coolingSeconds) /
+                                    (density * referenceSilicateLatentHeatOfFusionJoulesPerKilogram);
+                                const double lockupFraction = smoothstepUnit(crystalFraction, 0.55, 0.95);
+                                const double solidifyMeters =
+                                    std::min<double>(static_cast<double>(updatedFluid),
+                                                     std::max(crustGrowthActivation * radiativeCrustMeters,
+                                                              lockupFraction * static_cast<double>(updatedFluid)));
+                                if (solidifyMeters > 0.0) {
+                                    (*solidification->intactElevationMetersInOut)[center] +=
+                                        static_cast<float>(solidifyMeters);
+                                    updatedFluid = std::max(0.0f, updatedFluid - static_cast<float>(solidifyMeters));
+                                    const float oldCrust = (*solidification->quenchedCrustFractionInOut)[center];
+                                    const float addedOpacity =
+                                        static_cast<float>(1.0 - std::exp(-std::min(solidifyMeters / 0.45, 20.0)));
+                                    (*solidification->quenchedCrustFractionInOut)[center] =
+                                        std::clamp(oldCrust + (1.0f - oldCrust) * addedOpacity, 0.0f, 1.0f);
+                                }
+                            }
+                        }
+                    } else {
+                        cellTemperature = static_cast<double>(ambientKelvin);
+                    }
+                    scratch.nextFluidTemperatureKelvin[center] = static_cast<float>(cellTemperature);
+                }
+                scratch.nextFluidThicknessMeters[center] = updatedFluid;
             }
         }
     });
 
     elevationMetersInOut.swap(scratch.nextElevationMeters);
     emplacedFluidThicknessMetersInOut.swap(scratch.nextFluidThicknessMeters);
+    if (useSolidification) {
+        solidification->fluidTemperatureKelvinInOut->swap(scratch.nextFluidTemperatureKelvin);
+    }
 }
 
 } // namespace derivean::engine::regionalCrustCascade

@@ -25,7 +25,7 @@ void stepStageBConjugateJointingAndStratigraphy(
     std::span<const float> spacingU, std::span<const float> spacingV, std::span<const float> cellArea,
     std::span<const float> principalAxisU, std::span<const float> principalAxisV,
     std::span<const float> principalAnisotropy, std::span<const float> elevationMeters,
-    std::span<const float> talusThicknessMeters, std::span<const float> initialDamage,
+    std::span<const float> granularThicknessMeters, std::span<const float> initialDamage,
     const StageBStratigraphicProfileGrid& stratigraphy, std::span<const float> jointDamageIn,
     std::vector<float>& nextJointDamageOut, std::vector<float>& effectiveRockDamageOut,
     std::vector<float>& effectiveCompetenceOut, core::WorkQueue* workQueue = nullptr);

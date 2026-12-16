@@ -2,9 +2,11 @@
 
 #include "regional-crust-cascade/constant/RegionalCrustCascadeConstants.hpp"
 #include "regional-crust-cascade/fn/ApplyStageABrittleShearLocalization.hpp"
+#include "regional-crust-cascade/fn/ApplyTwoLayerCraterDelta.hpp"
 #include "regional-crust-cascade/fn/FocusActiveFluidConduits.hpp"
 #include "regional-crust-cascade/fn/InitializeStageAMacroTile.hpp"
 #include "regional-crust-cascade/fn/RedistributeSurfaceFluidEdifices.hpp"
+#include "regional-crust-cascade/fn/RegionalTileSolverHelpers.hpp"
 #include "regional-crust-cascade/fn/SplatTileImpactCraters.hpp"
 #include "regional-crust-cascade/fn/StepConservativeDryHillslope.hpp"
 #include "regional-crust-cascade/fn/StepConservativeGravityCurrent.hpp"
@@ -19,20 +21,6 @@ namespace {
 
 constexpr std::uint32_t sideCells = regionalTileTotalSideCells;
 constexpr std::size_t totalCells = regionalTileTotalCellCount;
-
-template <typename Body> void runRowBatches(core::WorkQueue* workQueue, Body&& body) {
-    constexpr std::uint32_t rowsPerBatch = 16U;
-    const std::size_t batchCount = (static_cast<std::size_t>(sideCells) + rowsPerBatch - 1U) / rowsPerBatch;
-    if (workQueue != nullptr && batchCount > 1U) {
-        workQueue->runBatch(batchCount, [&](std::size_t batchIndex) noexcept {
-            const std::uint32_t beginRow = static_cast<std::uint32_t>(batchIndex * rowsPerBatch);
-            const std::uint32_t endRow = std::min(beginRow + rowsPerBatch, sideCells);
-            body(beginRow, endRow);
-        });
-    } else {
-        body(0U, sideCells);
-    }
-}
 
 } // namespace
 
@@ -82,28 +70,10 @@ RegionalCrustTile solveStageAMacroTile(const RegionalCrustSourceView& sourceView
     const bool hasLocalizedFluid = redistributeSurfaceFluidEdifices(
         sourceView, initialization.unitDirections, initialization.touchedVoronoiCells, kinematic, tile, workQueue);
 
-    if (craters.appliedCraterCount > 0U) {
-        tile.hasAnyEjecta = craters.hasAnyEjecta;
-        runRowBatches(workQueue, [&](std::uint32_t beginRow, std::uint32_t endRow) noexcept {
-            for (std::uint32_t row = beginRow; row < endRow; ++row) {
-                const std::size_t rowOffset = static_cast<std::size_t>(row) * sideCells;
-                for (std::uint32_t column = 0U; column < sideCells; ++column) {
-                    const std::size_t cellIndex = rowOffset + column;
-                    tile.elevationMeters[cellIndex] += craters.elevationDeltaMeters[cellIndex];
-                    tile.exhumationDepthMeters[cellIndex] += craters.excavationDepthMeters[cellIndex];
-                    const float baseDamage = tile.rockDamage[cellIndex];
-                    tile.rockDamage[cellIndex] = std::clamp(
-                        baseDamage + (1.0f - baseDamage) * craters.brecciaDamageBoost[cellIndex], 0.0f, 1.0f);
-                    tile.ejectaOpacity[cellIndex] = craters.ejectaOpacity[cellIndex];
-                    tile.ejectaExhumationDepthMeters[cellIndex] =
-                        tile.exhumationDepthMeters[cellIndex] + craters.excavatedEjectaStrataDepthMeters[cellIndex];
-                }
-            }
-        });
-    }
+    applyTwoLayerCraterSplatToTile(craters, tile, false, workQueue);
 
-    // Synchronous 12-iteration continuum solve + 6 conservative gravity-current steps (total stencil radius
-    // = 1 + 1 + 12 + 6 = 20 <= 21 -> exact < 1 mm tile seams across Stage A and parent-child Stage B).
+    // Synchronous 12-iteration two-layer continuum solve + 6 thermo-viscous gravity-current steps (total stencil
+    // radius = 1 + 1 + 12 + 6 = 20 <= 21 -> exact < 1 mm tile seams across Stage A and child Stage B).
     std::vector<float> deflection(totalCells, 0.0f);
     std::vector<float> bendingMoment(totalCells, 0.0f);
     std::vector<float> nextDamage(totalCells, 0.0f);
@@ -115,19 +85,31 @@ RegionalCrustTile solveStageAMacroTile(const RegionalCrustSourceView& sourceView
         initialization.maximumPlasticDamage > 0.0f || initialization.maximumStrainRatePerSecond > 0.0f;
     const bool hasFluid = hasLocalizedFluid || initialization.maximumEmplacedFluidMeters > 0.1f;
 
-    const ConservativeHillslopeParameters hillslopeParameters{
-        .sideCells = sideCells,
-        .baseDiffusivityStepSquareMeters = 1'600.0f,
-        .talusReferenceThicknessMeters = 4.0f,
-        .intactSlopeHeadroom = 0.72f,
-        .jointAnisotropyStrength = 0.45f,
-        .zeroExteriorBoundaryFlux = false,
-    };
-
     const double gravityMetersPerSecondSquared =
         (sourceView.impactCatalog != nullptr && sourceView.impactCatalog->referenceGravityMetersPerSecondSquared > 0.1)
             ? std::clamp(sourceView.impactCatalog->referenceGravityMetersPerSecondSquared, 0.1, 100.0)
             : 9.81;
+
+    const ConservativeHillslopeParameters hillslopeParameters{
+        .sideCells = sideCells,
+        .baseDiffusivityStepSquareMeters = 1'600.0f,
+        .granularReferenceThicknessMeters = 4.0f,
+        .intactSlopeHeadroom = 0.72f,
+        .jointAnisotropyStrength = 0.45f,
+        .gravityMetersPerSecondSquared = static_cast<float>(gravityMetersPerSecondSquared),
+        .rockDensityKilogramsPerCubicMeter = static_cast<float>(referenceIntactRockDensityKilogramsPerCubicMeter),
+        .referenceLaboratoryCohesionPascals = initialization.referenceRockCohesionPascals,
+        .zeroExteriorBoundaryFlux = false,
+    };
+
+    std::vector<float> fluidTemperatureKelvin;
+    ThermoViscousSolidificationState solidification{};
+    if (hasFluid) {
+        solidification = prepareTileThermoViscousSolidification(
+            tile, initialization.referenceAmbientSkinKelvin, initialization.referenceSolidusKelvin,
+            initialization.referenceLiquidusKelvin, initialization.referenceThermalEmissivity, 240.0,
+            fluidTemperatureKelvin);
+    }
 
     for (std::uint32_t iteration = 0U; iteration < stageASolverIterationCount; ++iteration) {
         if (hasDamage) {
@@ -139,14 +121,17 @@ RegionalCrustTile solveStageAMacroTile(const RegionalCrustSourceView& sourceView
         stepConservativeRoeringDryHillslope(
             hillslopeParameters, kinematic.spacingU, kinematic.spacingV, kinematic.cellArea, tile.rockDamage,
             tile.caprockCompetence, tile.principalAxisU, tile.principalAxisV, tile.principalAnisotropy,
-            tile.elevationMeters, tile.talusThicknessMeters, tile.exhumationDepthMeters, hillslopeScratch, workQueue);
+            tile.intactElevationMeters, tile.granularThicknessMeters, tile.elevationMeters, tile.exhumationDepthMeters,
+            hillslopeScratch, workQueue, kinematic.rockCohesionPascals);
         if (hasDamage) {
             tile.rockDamage.swap(nextDamage);
-            runRowBatches(workQueue, [&](std::uint32_t beginRow, std::uint32_t endRow) noexcept {
+            runRegionalTileRowBatches(sideCells, workQueue, [&](std::uint32_t beginRow, std::uint32_t endRow) noexcept {
                 for (std::uint32_t row = beginRow; row < endRow; ++row) {
                     const std::size_t rowOffset = static_cast<std::size_t>(row) * sideCells;
                     for (std::uint32_t column = 0U; column < sideCells; ++column) {
-                        tile.elevationMeters[rowOffset + column] += deltaDeflection[rowOffset + column];
+                        const float delta = deltaDeflection[rowOffset + column];
+                        tile.intactElevationMeters[rowOffset + column] += delta;
+                        tile.elevationMeters[rowOffset + column] += delta;
                     }
                 }
             });
@@ -155,8 +140,12 @@ RegionalCrustTile solveStageAMacroTile(const RegionalCrustSourceView& sourceView
             stepConservativeSurfaceFluidGravityCurrent(
                 sideCells, gravityMetersPerSecondSquared, 540.0, kinematic.spacingU, kinematic.spacingV,
                 kinematic.cellArea, kinematic.fluidDensityKilogramsPerCubicMeter, kinematic.fluidViscosityPascalSeconds,
-                tile.elevationMeters, tile.emplacedFluidThicknessMeters, hillslopeScratch, workQueue);
+                tile.elevationMeters, tile.emplacedFluidThicknessMeters, hillslopeScratch, workQueue, &solidification);
         }
+    }
+
+    if (hasFluid) {
+        finalizeTileFluidAndQuenchedFlags(tile, false);
     }
 
     // Exact continuous Stefan-Boltzmann glowing thermal conduit focusing (thermal-only, never alters elevation).

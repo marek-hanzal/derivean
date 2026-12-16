@@ -126,7 +126,13 @@ void initializeLocalSurfaceFlowPatch(
         }
         anyOverlappingLiquid = anyOverlappingLiquid || (iterator->second.availableLiquidDepthMeters > 0.0);
     }
-    if (!anyOverlappingLiquid && overlappingColumns.size() == 3U) {
+    surfaceExplorer::UnifiedAuthoritativeElevationSampler ownedElevationSampler{};
+    const auto& authoritativeElevation =
+        sharedElevationSampler != nullptr
+            ? *sharedElevationSampler
+            : (ownedElevationSampler = surfaceExplorer::UnifiedAuthoritativeElevationSampler::create(planetSnapshot));
+    if (!anyOverlappingLiquid && !authoritativeElevation.hasAnyPotentialCascadeMobileFluid &&
+        overlappingColumns.size() == 3U) {
         return;
     }
 
@@ -161,11 +167,6 @@ void initializeLocalSurfaceFlowPatch(
     patch.state.cells.resize(cellCount);
     patch.state.edgeUnitDischargesSquareMetersPerSecond.assign(patch.sharedGraph->edges.size(), 0.0);
 
-    surfaceExplorer::UnifiedAuthoritativeElevationSampler ownedElevationSampler{};
-    const auto& authoritativeElevation =
-        sharedElevationSampler != nullptr
-            ? *sharedElevationSampler
-            : (ownedElevationSampler = surfaceExplorer::UnifiedAuthoritativeElevationSampler::create(planetSnapshot));
     std::uint32_t hint = std::numeric_limits<std::uint32_t>::max();
     std::uint32_t authoritativeElevationHint = std::numeric_limits<std::uint32_t>::max();
     double maximumMobileDepth = 0.0;
@@ -191,16 +192,8 @@ void initializeLocalSurfaceFlowPatch(
                 resetPatchToInactive(patch);
                 return;
             }
-            if (authoritativeElevation.active) {
-                double authoritativeSkinKelvin = 0.0;
-                glm::vec3 authoritativeAlbedoRgb{};
-                interpolated.elevationMeters = authoritativeElevation.sampleElevationMeters(
-                    direction, authoritativeElevationHint, &authoritativeSkinKelvin, &authoritativeAlbedoRgb);
-                if (std::isfinite(authoritativeSkinKelvin) && authoritativeSkinKelvin > 0.0) {
-                    interpolated.surfaceSkinTemperatureKelvin = authoritativeSkinKelvin;
-                }
-                interpolated.matteAlbedoRgb = authoritativeAlbedoRgb;
-            }
+            applyAuthoritativeElevationAndCascadeMeltToFlowColumn(authoritativeElevation, direction,
+                                                                  authoritativeElevationHint, interpolated);
             const InitialMobileLayerSample mobileLayer = evaluateInitialMobileLayerSample(interpolated);
             const double bedElevation = interpolated.elevationMeters - mobileLayer.mobileDepthMeters;
             const double initialSkinTemperatureKelvin =

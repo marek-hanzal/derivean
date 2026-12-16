@@ -22,19 +22,17 @@ RegionalCrustCascadeCache::~RegionalCrustCascadeCache() {
     }
 }
 
-void RegionalCrustCascadeCache::enqueueBackgroundWarm(std::shared_ptr<const void> ownerKeepAlive,
-                                                      const RegionalCrustSourceView& sourceView,
+void RegionalCrustCascadeCache::enqueueBackgroundWarm(const RegionalCrustSourceView& sourceView,
                                                       std::span<const RegionalCrustTileKey> requestedKeys) {
-    // Validate owner presence on caller thread only — NEVER retain ownerKeepAlive inside pendingBackgroundBatch_ or on
-    // backgroundWorker_, which would form an owning cycle back to PlanetarySurfaceRelief and risk self-joining on
-    // worker exit. PlanetarySurfaceRelief destroys regionalCascadeCache before any sourceView buffer is freed.
-    if (!ownerKeepAlive || requestedKeys.empty()) {
+    // RAII invariant: PlanetarySurfaceRelief destroys regionalCascadeCache (stopping & joining backgroundWorker_)
+    // BEFORE any sourceView buffer is freed. Never retain a strong reference back to PlanetarySurfaceRelief.
+    if (sourceView.surfaceGrid == nullptr || requestedKeys.empty()) {
         return;
     }
     std::vector<RegionalCrustTileKey> missingKeys;
     missingKeys.reserve(requestedKeys.size());
     for (const auto& key : requestedKeys) {
-        StageStorage& storage = key.stage == RegionalCrustTileStage::StageBMicro ? stageB_ : stageA_;
+        StageStorage& storage = storageForStage(key.stage);
         std::shared_lock readLock(storage.mutex);
         if (!storage.entries.contains(key) && !storage.inFlight.contains(key)) {
             missingKeys.push_back(key);
@@ -118,7 +116,9 @@ void RegionalCrustCascadeCache::runBackgroundWarmLoop() {
                 activeBatchCursor_ = keyIndex;
             }
             const auto& key = batch.keys[keyIndex];
-            if (key.stage == RegionalCrustTileStage::StageBMicro) {
+            if (key.stage == RegionalCrustTileStage::StageCOutcrop) {
+                static_cast<void>(acquireStageCTile(batch.sourceView, key.faceIndex, key.tileX, key.tileY, nullptr));
+            } else if (key.stage == RegionalCrustTileStage::StageBMicro) {
                 static_cast<void>(acquireStageBTile(batch.sourceView, key.faceIndex, key.tileX, key.tileY, nullptr));
             } else {
                 static_cast<void>(acquireStageATile(batch.sourceView, key.faceIndex, key.tileX, key.tileY, nullptr));

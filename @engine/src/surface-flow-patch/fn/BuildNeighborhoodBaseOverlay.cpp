@@ -57,16 +57,8 @@ bool populateNeighborhoodBaseOverlay(
                 overlay = {};
                 return false;
             }
-            if (authoritativeElevation.active) {
-                double authoritativeSkinKelvin = 0.0;
-                glm::vec3 authoritativeAlbedoRgb{};
-                interpolated.elevationMeters = authoritativeElevation.sampleElevationMeters(
-                    direction, authoritativeElevationHint, &authoritativeSkinKelvin, &authoritativeAlbedoRgb);
-                if (std::isfinite(authoritativeSkinKelvin) && authoritativeSkinKelvin > 0.0) {
-                    interpolated.surfaceSkinTemperatureKelvin = authoritativeSkinKelvin;
-                }
-                interpolated.matteAlbedoRgb = authoritativeAlbedoRgb;
-            }
+            applyAuthoritativeElevationAndCascadeMeltToFlowColumn(authoritativeElevation, direction,
+                                                                  authoritativeElevationHint, interpolated);
             const InitialMobileLayerSample mobileLayer = evaluateInitialMobileLayerSample(interpolated);
             const double initialSkinTemperatureKelvin =
                 (std::isfinite(interpolated.surfaceSkinTemperatureKelvin) &&

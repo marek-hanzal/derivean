@@ -1,6 +1,7 @@
 #include "regional-crust-cascade/fn/StepStageATectonicFlexure.hpp"
 
 #include "regional-crust-cascade/constant/RegionalCrustCascadeConstants.hpp"
+#include "regional-crust-cascade/fn/RegionalTileSolverHelpers.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -13,20 +14,6 @@ constexpr std::uint32_t sideCells = regionalTileTotalSideCells;
 constexpr std::size_t totalCells = regionalTileTotalCellCount;
 constexpr float conjugateCosineFloat = static_cast<float>(andersonConjugateCosine);
 constexpr float conjugateSineFloat = static_cast<float>(andersonConjugateSine);
-
-template <typename Body> void runStageARowBands(core::WorkQueue* workQueue, Body&& body) {
-    constexpr std::uint32_t rowsPerBatch = 16U;
-    const std::size_t batchCount = (static_cast<std::size_t>(sideCells) + rowsPerBatch - 1U) / rowsPerBatch;
-    if (workQueue != nullptr && batchCount > 1U) {
-        workQueue->runBatch(batchCount, [&](std::size_t batchIndex) noexcept {
-            const std::uint32_t beginRow = static_cast<std::uint32_t>(batchIndex * rowsPerBatch);
-            const std::uint32_t endRow = std::min(beginRow + rowsPerBatch, sideCells);
-            body(beginRow, endRow);
-        });
-    } else {
-        body(0U, sideCells);
-    }
-}
 
 [[nodiscard]] inline float projectDirectionalCurvature(float directionU, float directionV, float secondDerivativeUU,
                                                        float secondDerivativeVV, float secondDerivativeUV) noexcept {
@@ -48,7 +35,7 @@ void computeStageATectonicStressField(std::span<const float> baseElevationMeters
     fields.shearMagnitude.assign(totalCells, 0.0f);
 
     const float inverseReferenceRate = static_cast<float>(1.0 / referenceTectonicStrainRatePerSecond);
-    runStageARowBands(workQueue, [&](std::uint32_t beginRow, std::uint32_t endRow) noexcept {
+    runRegionalTileRowBatches(sideCells, workQueue, [&](std::uint32_t beginRow, std::uint32_t endRow) noexcept {
         for (std::uint32_t row = beginRow; row < endRow; ++row) {
             const std::uint32_t northRow = row > 0U ? (row - 1U) : 0U;
             const std::uint32_t southRow = (row + 1U < sideCells) ? (row + 1U) : (sideCells - 1U);
@@ -120,7 +107,7 @@ void stepStageAFlexuralAndDamageLocalization(const StageAKinematicFields& fields
     nextMomentScratch.resize(totalCells);
     deltaDeflectionOut.assign(totalCells, 0.0f);
 
-    runStageARowBands(workQueue, [&](std::uint32_t beginRow, std::uint32_t endRow) noexcept {
+    runRegionalTileRowBatches(sideCells, workQueue, [&](std::uint32_t beginRow, std::uint32_t endRow) noexcept {
         for (std::uint32_t row = beginRow; row < endRow; ++row) {
             const std::size_t rowOffset = static_cast<std::size_t>(row) * sideCells;
             for (std::uint32_t column = 0U; column < sideCells; ++column) {
@@ -219,16 +206,20 @@ void stepStageAFlexuralAndDamageLocalization(const StageAKinematicFields& fields
                 const float localConvergence = convergence[center];
                 const float localShear = fields.shearMagnitude[center];
                 const float asymmetricRamp = (0.55f + 0.45f * localConvergence) * std::tanh(slopeAxis / 0.08f) *
-                                             std::abs(damageGradientAxis) * 48.0f;
-                const float curvatureDrive = -(1.25f + 0.45f * localConvergence) * curvatureAxis -
-                                             (0.60f + 0.55f * localShear) * curvatureConjugate;
-                const float tectonicForcing = activity * std::clamp(curvatureDrive + asymmetricRamp, -30.0f, 30.0f);
+                                             std::abs(damageGradientAxis) * 32.0f;
+                const float boundedCurvatureAxis = 12.0f * std::tanh(curvatureAxis / 12.0f);
+                const float boundedCurvatureConjugate = 12.0f * std::tanh(curvatureConjugate / 12.0f);
+                const float curvatureDrive = -0.10f * (1.25f + 0.45f * localConvergence) * boundedCurvatureAxis -
+                                             0.10f * (0.60f + 0.55f * localShear) * boundedCurvatureConjugate;
+                const float tectonicForcing = activity * std::clamp(curvatureDrive + asymmetricRamp, -20.0f, 20.0f);
 
                 const float yieldScale = fields.flexuralYieldScale[center];
-                const float cubicSaturation = 0.12f * (deflectionNow * deflectionNow * deflectionNow) /
+                const float cubicSaturation = 0.14f * (deflectionNow * deflectionNow * deflectionNow) /
                                               (yieldScale * yieldScale + deflectionNow * deflectionNow);
-                const float deltaDeflection =
-                    0.28f * (tectonicForcing - 0.16f * momentNow - 0.10f * deflectionNow - cubicSaturation);
+                // Viscoelastic flexural Laplacian damping suppresses high-wavenumber biharmonic side-lobes when intact
+                // cohesive bedrock is preserved without Roering diffusion (Turcotte & Schubert 2014).
+                const float deltaDeflection = 0.22f * (tectonicForcing + 0.35f * anisotropicFlexure -
+                                                       0.24f * momentNow - 0.16f * deflectionNow - cubicSaturation);
                 const float updatedDeflection =
                     std::clamp(deflectionNow + deltaDeflection, -2.0f * yieldScale, 2.0f * yieldScale);
                 nextDeflectionScratch[center] = updatedDeflection;

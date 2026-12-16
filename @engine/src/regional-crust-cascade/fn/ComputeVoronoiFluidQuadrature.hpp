@@ -2,6 +2,7 @@
 
 #include "regional-crust-cascade/fn/EvaluateFieldConduitAffinity.hpp"
 #include "regional-crust-cascade/fn/EvaluateSmoothVoronoiScalarField.hpp"
+#include "regional-crust-cascade/fn/FilterLocalVoronoiSamples.hpp"
 #include "vector/fn/GeographicTangents.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 #include "vector/schema/Vector3Double.hpp"
@@ -47,26 +48,18 @@ struct FieldFluidQuadratureResult {
     double planetRadiusMeters, double cellSpacingMeters, double blendRadiusMeters, double inverseBlendRadiusSquared,
     double minimumDotProduct, double conduitFeatureWidthMeters, double baselineFloor, double focusExponent,
     std::vector<VoronoiBrittleFieldSample>& localSamplesScratch) {
-    constexpr int quadratureGridResolution = 16;
+    // 12x12 local tangent-plane quadrature over only the ~7-19 neighbor samples within 2.05 * blendRadiusMeters
+    // integrates the smooth (1 - r^2/R^2)^3 partition bump cleanly while preventing O(N^2) hot-planet freezes.
+    constexpr int quadratureGridResolution = 12;
     const double quadratureStepMeters = (2.0 * blendRadiusMeters) / static_cast<double>(quadratureGridResolution);
     const double quadratureCellArea = quadratureStepMeters * quadratureStepMeters;
-    const double neighborFilterRadiusMeters = 2.05 * blendRadiusMeters;
-    const double neighborFilterRatio = std::min(neighborFilterRadiusMeters / planetRadiusMeters, 2.0);
-    const double minimumNeighborDotProduct = 1.0 - 0.5 * neighborFilterRatio * neighborFilterRatio;
 
     core::Vector3Double eastUnit{};
     core::Vector3Double northUnit{};
     core::computeGeographicEastNorthTangents(cellDirection, eastUnit, northUnit);
 
-    localSamplesScratch.clear();
-    for (const auto& sample : allSamples) {
-        if (core::computeDotProduct(sample.unitDirection, cellDirection) >= minimumNeighborDotProduct) {
-            localSamplesScratch.push_back(sample);
-        }
-    }
-    if (localSamplesScratch.empty()) {
-        return {};
-    }
+    filterVoronoiBrittleSamplesByChord(allSamples, cellDirection, planetRadiusMeters, 2.05 * blendRadiusMeters,
+                                       localSamplesScratch);
 
     double partitionIntegral = 0.0;
     double weightedIntegral = 0.0;

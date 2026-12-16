@@ -8,6 +8,7 @@ namespace derivean::engine::regionalCrustCascade {
 enum class RegionalCrustTileStage : std::uint8_t {
     StageAMacro = 0U,
     StageBMicro = 1U,
+    StageCOutcrop = 2U,
 };
 
 // Deterministic world-fixed cube-sphere tile key (zero camera-route dependence).
@@ -44,11 +45,13 @@ struct RegionalCrustTileKeyHash {
 struct RegionalCascadeSamplingOptions {
     // Radial distance from the current local chart anchor in meters (used strictly for visual far-horizon LOD).
     double anchorDistanceMeters = 0.0;
-    // Authoritative physics queries (Explorer, Jolt, FluidBed, POIs, near chunks) always evaluate Stage B truth.
+    // Authoritative physics queries (Explorer, Jolt, FluidBed, POIs, near chunks) always evaluate finest Stage C truth.
     bool forceAuthoritativeStageB = true;
     // Set strictly for visual chunk/clipmap sampling during supersonic flight (>150 m/s) while the background
     // pre-warmer resolves forward tiles, avoiding main-thread frame stalls on uncached peripheral corner tiles.
     bool allowNonBlockingVisualFallback = false;
+    // Enables Stage C outcrop evaluation inside [0, 480] m for visual sampling (false above 1,500 m altitude).
+    bool allowStageCVisualDetail = true;
 };
 
 } // namespace derivean::engine::regionalCrustCascade

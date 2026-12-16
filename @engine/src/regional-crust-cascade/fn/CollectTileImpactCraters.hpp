@@ -17,11 +17,12 @@ struct BoundedSplatCrater {
     std::uint32_t maximumRow = 0U;
 };
 
-// Deterministically collects all authoritative macro and/or mesoscale impact craters whose outer ejecta disk overlaps
-// the 304 x 304 regional tile grid, sorted identically regardless of thread count or camera route.
+// Deterministically collects all authoritative macro, mesoscale, and optional Stage C micro-scale (4.5-40 m) impact
+// craters whose outer ejecta disk overlaps the 304 x 304 regional tile grid, sorted identically regardless of thread
+// count or camera route.
 [[nodiscard]] std::vector<BoundedSplatCrater> collectBoundedTileImpactCraters(
     const RegionalCrustSourceView& sourceView, std::uint8_t tileFaceIndex, std::uint32_t tileX, std::uint32_t tileY,
     std::uint32_t faceGridResolution, std::span<const std::uint32_t> touchedVoronoiCells, bool includeMacroCraters,
-    std::uint32_t beginMesoscaleBand, std::uint32_t endMesoscaleBand);
+    std::uint32_t beginMesoscaleBand, std::uint32_t endMesoscaleBand, bool includeStageCMicroBands = false);
 
 } // namespace derivean::engine::regionalCrustCascade

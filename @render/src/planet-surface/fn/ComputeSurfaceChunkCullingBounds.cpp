@@ -1,11 +1,10 @@
-// Cohesive surface chunk culling bounds evaluator (~260 lines): owns dual-stage elevation envelope bounds,
+// Cohesive surface chunk culling bounds evaluator (~255 lines): owns dual-stage elevation envelope bounds,
 // regional cascade tile-footprint self-healing invalidation, and parallel LRU-cached culling resolution.
 #include "planet-surface/fn/ComputeSurfaceChunkCullingBounds.hpp"
 
 #include "surface-chunk-cache/fn/CheckWarmRegionalCascade.hpp"
 #include "surface-chunk-cache/fn/EvictLeastRecentlyUsed.hpp"
 #include "surface-chunk-cache/fn/HashSurfaceChunkKeys.hpp"
-#include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-explorer/fn/ProjectSurfaceChart.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
@@ -91,12 +90,12 @@ SurfaceChunkCullingBounds computeChunkStaticCullingBounds(
         const double spacingMeters = edge / static_cast<double>(engine::surfaceExplorer::cellsPerSurfaceChunkSide);
         engine::surfaceExplorer::PlanetaryCascadeTileFootprint tileFootprint{};
         const auto sampleElevationAtChart = [&](glm::dvec2 chartPoint, const glm::dvec3& localDirection) noexcept {
+            const auto vertexEvaluationMode =
+                refineCascadeEvaluationModeForVertex(evaluationMode, chartPoint, spacingMeters, planetRadiusMeters);
             const glm::dvec3 worldDirection =
                 glm::normalize(engine::surfaceExplorer::surfaceDirectionToWorld(*explorer, localDirection));
-            const auto vertexMode =
-                refineCascadeEvaluationModeForChartPoint(evaluationMode, chartPoint, spacingMeters, planetRadiusMeters);
             const auto dualSample = engine::surfaceExplorer::samplePlanetarySurfaceDualStageWithHint(
-                *planetary, worldDirection, triangleHint, vertexMode, highSpeedFlight, &tileFootprint);
+                *planetary, worldDirection, triangleHint, vertexEvaluationMode, highSpeedFlight, &tileFootprint);
             localMinimum = std::min(localMinimum, dualSample.primaryElevationMeters);
             localMaximum = std::max(localMaximum, dualSample.primaryElevationMeters);
             if (dualSample.hasDistinctSecondary) {

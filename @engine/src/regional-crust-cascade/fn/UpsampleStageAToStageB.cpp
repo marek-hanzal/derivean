@@ -3,6 +3,7 @@
 #include "regional-crust-cascade/constant/RegionalCrustCascadeConstants.hpp"
 #include "regional-crust-cascade/fn/BuildStageBCoarseStratigraphyLattice.hpp"
 #include "regional-crust-cascade/fn/RegionalCubeSphereAddressing.hpp"
+#include "regional-crust-cascade/fn/RegionalTileSolverHelpers.hpp"
 #include "regional-crust-cascade/fn/SampleRegionalCrustTile.hpp"
 
 #include <algorithm>
@@ -17,23 +18,6 @@ namespace {
 constexpr std::uint32_t sideCells = regionalTileTotalSideCells;
 constexpr std::size_t totalCells = regionalTileTotalCellCount;
 
-[[nodiscard]] inline float sampleParentCatmullRom(const std::vector<float>& grid, int baseX, int baseY, float fractionX,
-                                                  float fractionY) noexcept {
-    constexpr int maximumIndex = static_cast<int>(sideCells) - 1;
-    std::array<float, 4U> rowValues{};
-    for (int offsetY = -1; offsetY <= 2; ++offsetY) {
-        const std::size_t rowOffset =
-            static_cast<std::size_t>(std::clamp(baseY + offsetY, 0, maximumIndex)) * sideCells;
-        const float value0 = grid[rowOffset + static_cast<std::size_t>(std::clamp(baseX - 1, 0, maximumIndex))];
-        const float value1 = grid[rowOffset + static_cast<std::size_t>(std::clamp(baseX, 0, maximumIndex))];
-        const float value2 = grid[rowOffset + static_cast<std::size_t>(std::clamp(baseX + 1, 0, maximumIndex))];
-        const float value3 = grid[rowOffset + static_cast<std::size_t>(std::clamp(baseX + 2, 0, maximumIndex))];
-        rowValues[static_cast<std::size_t>(offsetY + 1)] =
-            evaluateBicubicKernel(value0, value1, value2, value3, fractionX);
-    }
-    return evaluateBicubicKernel(rowValues[0U], rowValues[1U], rowValues[2U], rowValues[3U], fractionY);
-}
-
 } // namespace
 
 StageBUpsampleOutputs upsampleStageAToStageB(const RegionalCrustSourceView& sourceView,
@@ -47,28 +31,17 @@ StageBUpsampleOutputs upsampleStageAToStageB(const RegionalCrustSourceView& sour
     const std::uint32_t childOffsetX = tileKey.tileX % stageBSubdivisionsPerStageA;
     const std::uint32_t childOffsetY = tileKey.tileY % stageBSubdivisionsPerStageA;
 
-    tileOut.elevationMeters.resize(totalCells);
-    tileOut.rockDamage.resize(totalCells);
-    tileOut.talusThicknessMeters.resize(totalCells);
-    tileOut.exhumationDepthMeters.resize(totalCells);
-    tileOut.caprockCompetence.resize(totalCells);
-    tileOut.ejectaOpacity.resize(totalCells);
-    tileOut.ejectaExhumationDepthMeters.resize(totalCells);
-    tileOut.hasAnyEjecta = parentStageATile.hasAnyEjecta;
+    const auto capabilities = allocateChildTileUpsampleBuffers(parentStageATile, tileOut);
+    if (capabilities.parentHasFluid) {
+        outputs.fluidDensityKilogramsPerCubicMeter.assign(totalCells, 2'950.0f);
+        outputs.fluidViscosityPascalSeconds.assign(totalCells, 100.0f);
+    }
 
     outputs.unitDirections.resize(totalCells);
     outputs.spacingU.resize(totalCells);
     outputs.spacingV.resize(totalCells);
     outputs.cellArea.resize(totalCells);
-    outputs.principalAxisU.resize(totalCells);
-    outputs.principalAxisV.resize(totalCells);
-    outputs.principalAnisotropy.resize(totalCells);
-    const bool parentHasFluid = parentStageATile.emplacedFluidThicknessMeters.size() == totalCells;
-    if (parentHasFluid) {
-        outputs.emplacedFluidThicknessMeters.resize(totalCells);
-        outputs.fluidDensityKilogramsPerCubicMeter.assign(totalCells, 2'950.0f);
-        outputs.fluidViscosityPascalSeconds.assign(totalCells, 100.0f);
-    }
+    outputs.rockCohesionPascals.assign(totalCells, static_cast<float>(referenceIntactLaboratoryCohesionPascals));
     if (sourceView.hasStratigraphy) {
         outputs.stratigraphy.horizonElevationMeters.resize(totalCells);
         outputs.stratigraphy.upperLayerThicknessesMeters.resize(totalCells);
@@ -76,9 +49,16 @@ StageBUpsampleOutputs upsampleStageAToStageB(const RegionalCrustSourceView& sour
     }
 
     const auto axisTangents = precomputeTileAxisTangents(tileKey.tileX, tileKey.tileY, stageBGridResolution);
-    const auto lattice = buildStageBCoarseStratigraphyLattice(sourceView, tileKey, axisTangents, coordinateStep,
-                                                              needVoronoiLookupForCraters || parentHasFluid);
+    const auto lattice = buildStageBCoarseStratigraphyLattice(
+        sourceView, tileKey, axisTangents, coordinateStep,
+        needVoronoiLookupForCraters || capabilities.parentHasFluid || sourceView.crustalSurface != nullptr);
     outputs.touchedVoronoiCells = lattice.touchedVoronoiCells;
+    const auto& centerNode = lattice.nodes[(coarseLatticeCount / 2U) * coarseLatticeCount + (coarseLatticeCount / 2U)];
+    outputs.referenceRockCohesionPascals = centerNode.rockCohesionPascals;
+    outputs.referenceSolidusKelvin = centerNode.solidusKelvin;
+    outputs.referenceLiquidusKelvin = centerNode.liquidusKelvin;
+    outputs.referenceAmbientSkinKelvin = centerNode.ambientSkinKelvin;
+    outputs.referenceThermalEmissivity = centerNode.thermalEmissivity;
 
     constexpr std::uint32_t rowsPerBatch = 16U;
     const std::size_t batchCount = (static_cast<std::size_t>(sideCells) + rowsPerBatch - 1U) / rowsPerBatch;
@@ -88,6 +68,8 @@ StageBUpsampleOutputs upsampleStageAToStageB(const RegionalCrustSourceView& sour
     const double parentBaseOffsetY =
         static_cast<double>(regionalTileHaloCells) + static_cast<double>(childOffsetY * 16U) - 0.5;
     constexpr int maximumIndex = static_cast<int>(sideCells) - 1;
+    const std::vector<float>& parentIntactGrid =
+        capabilities.parentHasIntact ? parentStageATile.intactElevationMeters : parentStageATile.elevationMeters;
 
     const auto upsampleBatch = [&](std::size_t batchIndex) {
         const std::uint32_t beginRow = static_cast<std::uint32_t>(batchIndex * rowsPerBatch);
@@ -111,100 +93,66 @@ StageBUpsampleOutputs upsampleStageAToStageB(const RegionalCrustSourceView& sour
                 const double parentX =
                     parentBaseOffsetX +
                     (static_cast<double>(column) - static_cast<double>(regionalTileHaloCells) + 0.5) / 16.0;
-                const auto geometry = computeCubeSphereCellGeometryFromTangents(
-                    tileKey.faceIndex, axisTangents.tangentU[column], axisTangents.derivativeU[column],
-                    axisTangents.tangentV[row], axisTangents.derivativeV[row], coordinateStep,
-                    sourceView.planetRadiusMeters);
                 const std::size_t cellIndex = rowOffset + column;
-                outputs.unitDirections[cellIndex] = geometry.unitDirection;
-                outputs.spacingU[cellIndex] = static_cast<float>(geometry.spacingMetersU);
-                outputs.spacingV[cellIndex] = static_cast<float>(geometry.spacingMetersV);
-                outputs.cellArea[cellIndex] = static_cast<float>(geometry.spacingMetersU * geometry.spacingMetersV);
-
-                const int baseX = static_cast<int>(std::floor(parentX));
-                const float fractionX = static_cast<float>(parentX - static_cast<double>(baseX));
-                const int indexX0 = std::clamp(baseX, 0, maximumIndex);
-                const int indexX1 = std::min(indexX0 + 1, maximumIndex);
-                const float bilinearX = std::clamp(fractionX, 0.0f, 1.0f);
-                const std::size_t i00 = parentRow0 + static_cast<std::size_t>(indexX0);
-                const std::size_t i10 = parentRow0 + static_cast<std::size_t>(indexX1);
-                const std::size_t i01 = parentRow1 + static_cast<std::size_t>(indexX0);
-                const std::size_t i11 = parentRow1 + static_cast<std::size_t>(indexX1);
-                const float w00 = (1.0f - bilinearX) * (1.0f - bilinearY);
-                const float w10 = bilinearX * (1.0f - bilinearY);
-                const float w01 = (1.0f - bilinearX) * bilinearY;
-                const float w11 = bilinearX * bilinearY;
-                const auto readBilinear = [&](const std::vector<float>& grid) noexcept {
-                    return w00 * grid[i00] + w10 * grid[i10] + w01 * grid[i01] + w11 * grid[i11];
-                };
-
-                tileOut.elevationMeters[cellIndex] =
-                    sampleParentCatmullRom(parentStageATile.elevationMeters, baseX, baseY, fractionX, fractionY);
-                tileOut.rockDamage[cellIndex] = std::clamp(readBilinear(parentStageATile.rockDamage), 0.0f, 1.0f);
-                tileOut.talusThicknessMeters[cellIndex] =
-                    std::max(0.0f, readBilinear(parentStageATile.talusThicknessMeters));
-                tileOut.exhumationDepthMeters[cellIndex] =
-                    std::max(0.0f, readBilinear(parentStageATile.exhumationDepthMeters));
-                tileOut.caprockCompetence[cellIndex] =
-                    std::clamp(readBilinear(parentStageATile.caprockCompetence), 0.10f, 1.0f);
-                tileOut.ejectaOpacity[cellIndex] = std::clamp(readBilinear(parentStageATile.ejectaOpacity), 0.0f, 1.0f);
-                tileOut.ejectaExhumationDepthMeters[cellIndex] =
-                    std::max(0.0f, readBilinear(parentStageATile.ejectaExhumationDepthMeters));
-
-                const float rawAxisU = readBilinear(parentStageATile.principalAxisU);
-                const float rawAxisV = readBilinear(parentStageATile.principalAxisV);
-                const float axisLength = std::hypot(rawAxisU, rawAxisV);
-                outputs.principalAxisU[cellIndex] = axisLength > 1.0e-5f ? (rawAxisU / axisLength) : 1.0f;
-                outputs.principalAxisV[cellIndex] = axisLength > 1.0e-5f ? (rawAxisV / axisLength) : 0.0f;
-                outputs.principalAnisotropy[cellIndex] =
-                    std::clamp(readBilinear(parentStageATile.principalAnisotropy), 0.0f, 1.0f);
-                if (parentHasFluid) {
-                    const float fluidThickness =
-                        std::max(0.0f, readBilinear(parentStageATile.emplacedFluidThicknessMeters));
-                    outputs.emplacedFluidThicknessMeters[cellIndex] = fluidThickness;
-                    batchMaximumFluid[batchIndex] = std::max(batchMaximumFluid[batchIndex], fluidThickness);
+                const auto upsampled = upsampleChildCellStateFromParent(
+                    parentStageATile, parentIntactGrid, capabilities, axisTangents, tileKey.faceIndex, coordinateStep,
+                    sourceView.planetRadiusMeters, row, column, parentX, baseY, fractionY, bilinearY, parentRow0,
+                    parentRow1, maximumIndex, cellIndex, outputs.unitDirections, outputs.spacingU, outputs.spacingV,
+                    outputs.cellArea, tileOut);
+                if (capabilities.parentHasFluid) {
+                    batchMaximumFluid[batchIndex] =
+                        std::max(batchMaximumFluid[batchIndex], upsampled.mobileFluidMeters);
                 }
 
-                if (sourceView.hasStratigraphy || parentHasFluid) {
-                    const std::uint32_t latticeCol0 = lattice.bracketIndex[column];
+                if (sourceView.hasStratigraphy || capabilities.parentHasFluid || sourceView.crustalSurface != nullptr) {
+                    const std::uint32_t latticeColumn0 = lattice.bracketIndex[column];
                     const float latticeFractionX = lattice.bracketFraction[column];
-                    const auto& n00 =
-                        lattice.nodes[static_cast<std::size_t>(latticeRow0) * coarseLatticeCount + latticeCol0];
-                    const auto& n10 =
-                        lattice.nodes[static_cast<std::size_t>(latticeRow0) * coarseLatticeCount + latticeCol0 + 1U];
-                    const auto& n01 =
-                        lattice.nodes[static_cast<std::size_t>(latticeRow0 + 1U) * coarseLatticeCount + latticeCol0];
-                    const auto& n11 =
-                        lattice
-                            .nodes[static_cast<std::size_t>(latticeRow0 + 1U) * coarseLatticeCount + latticeCol0 + 1U];
-                    const float s00 = (1.0f - latticeFractionX) * (1.0f - latticeFractionY);
-                    const float s10 = latticeFractionX * (1.0f - latticeFractionY);
-                    const float s01 = (1.0f - latticeFractionX) * latticeFractionY;
-                    const float s11 = latticeFractionX * latticeFractionY;
-                    if (parentHasFluid) {
+                    const auto& node00 =
+                        lattice.nodes[static_cast<std::size_t>(latticeRow0) * coarseLatticeCount + latticeColumn0];
+                    const auto& node10 =
+                        lattice.nodes[static_cast<std::size_t>(latticeRow0) * coarseLatticeCount + latticeColumn0 + 1U];
+                    const auto& node01 =
+                        lattice.nodes[static_cast<std::size_t>(latticeRow0 + 1U) * coarseLatticeCount + latticeColumn0];
+                    const auto& node11 = lattice.nodes[static_cast<std::size_t>(latticeRow0 + 1U) * coarseLatticeCount +
+                                                       latticeColumn0 + 1U];
+                    const float latticeWeight00 = (1.0f - latticeFractionX) * (1.0f - latticeFractionY);
+                    const float latticeWeight10 = latticeFractionX * (1.0f - latticeFractionY);
+                    const float latticeWeight01 = (1.0f - latticeFractionX) * latticeFractionY;
+                    const float latticeWeight11 = latticeFractionX * latticeFractionY;
+                    outputs.rockCohesionPascals[cellIndex] =
+                        latticeWeight00 * node00.rockCohesionPascals + latticeWeight10 * node10.rockCohesionPascals +
+                        latticeWeight01 * node01.rockCohesionPascals + latticeWeight11 * node11.rockCohesionPascals;
+                    if (capabilities.parentHasFluid) {
                         outputs.fluidDensityKilogramsPerCubicMeter[cellIndex] =
-                            s00 * n00.fluidDensityKilogramsPerCubicMeter +
-                            s10 * n10.fluidDensityKilogramsPerCubicMeter +
-                            s01 * n01.fluidDensityKilogramsPerCubicMeter + s11 * n11.fluidDensityKilogramsPerCubicMeter;
+                            latticeWeight00 * node00.fluidDensityKilogramsPerCubicMeter +
+                            latticeWeight10 * node10.fluidDensityKilogramsPerCubicMeter +
+                            latticeWeight01 * node01.fluidDensityKilogramsPerCubicMeter +
+                            latticeWeight11 * node11.fluidDensityKilogramsPerCubicMeter;
                         outputs.fluidViscosityPascalSeconds[cellIndex] =
-                            s00 * n00.fluidViscosityPascalSeconds + s10 * n10.fluidViscosityPascalSeconds +
-                            s01 * n01.fluidViscosityPascalSeconds + s11 * n11.fluidViscosityPascalSeconds;
+                            latticeWeight00 * node00.fluidViscosityPascalSeconds +
+                            latticeWeight10 * node10.fluidViscosityPascalSeconds +
+                            latticeWeight01 * node01.fluidViscosityPascalSeconds +
+                            latticeWeight11 * node11.fluidViscosityPascalSeconds;
                     }
                     if (sourceView.hasStratigraphy) {
                         outputs.stratigraphy.horizonElevationMeters[cellIndex] =
-                            s00 * n00.horizonElevationMeters + s10 * n10.horizonElevationMeters +
-                            s01 * n01.horizonElevationMeters + s11 * n11.horizonElevationMeters;
+                            latticeWeight00 * node00.horizonElevationMeters +
+                            latticeWeight10 * node10.horizonElevationMeters +
+                            latticeWeight01 * node01.horizonElevationMeters +
+                            latticeWeight11 * node11.horizonElevationMeters;
                         for (std::size_t slot = 0U; slot < 3U; ++slot) {
                             outputs.stratigraphy.upperLayerThicknessesMeters[cellIndex][slot] =
-                                s00 * n00.upperLayerThicknessesMeters[slot] +
-                                s10 * n10.upperLayerThicknessesMeters[slot] +
-                                s01 * n01.upperLayerThicknessesMeters[slot] +
-                                s11 * n11.upperLayerThicknessesMeters[slot];
+                                latticeWeight00 * node00.upperLayerThicknessesMeters[slot] +
+                                latticeWeight10 * node10.upperLayerThicknessesMeters[slot] +
+                                latticeWeight01 * node01.upperLayerThicknessesMeters[slot] +
+                                latticeWeight11 * node11.upperLayerThicknessesMeters[slot];
                         }
                         for (std::size_t slot = 0U; slot < surfaceExplorer::surfaceStratigraphyLayerCount; ++slot) {
                             outputs.stratigraphy.layerCompetence[cellIndex][slot] =
-                                s00 * n00.layerCompetence[slot] + s10 * n10.layerCompetence[slot] +
-                                s01 * n01.layerCompetence[slot] + s11 * n11.layerCompetence[slot];
+                                latticeWeight00 * node00.layerCompetence[slot] +
+                                latticeWeight10 * node10.layerCompetence[slot] +
+                                latticeWeight01 * node01.layerCompetence[slot] +
+                                latticeWeight11 * node11.layerCompetence[slot];
                         }
                     }
                 }
@@ -219,7 +167,7 @@ StageBUpsampleOutputs upsampleStageAToStageB(const RegionalCrustSourceView& sour
             upsampleBatch(batchIndex);
         }
     }
-    if (parentHasFluid) {
+    if (capabilities.parentHasFluid) {
         for (const float maximumFluid : batchMaximumFluid) {
             if (maximumFluid > 0.1f) {
                 outputs.hasEmplacedFluid = true;

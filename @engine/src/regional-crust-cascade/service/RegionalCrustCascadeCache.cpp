@@ -1,8 +1,11 @@
+// Cohesive single-owner regional cascade LRU tile cache (~276 lines): synchronizes Stage A/B/C tile ownership,
+// bounded LRU eviction, revision invalidation, and Stage C -> Stage B -> Stage A parent acquisition.
 #include "regional-crust-cascade/service/RegionalCrustCascadeCache.hpp"
 
 #include "regional-crust-cascade/fn/RegionalCubeSphereAddressing.hpp"
 #include "regional-crust-cascade/fn/SolveStageAMacroTile.hpp"
 #include "regional-crust-cascade/fn/SolveStageBMicroTile.hpp"
+#include "regional-crust-cascade/fn/SolveStageCOutcropTile.hpp"
 
 #include <array>
 #include <limits>
@@ -175,6 +178,22 @@ std::shared_ptr<const RegionalCrustTile> RegionalCrustCascadeCache::acquireStage
     });
 }
 
+std::shared_ptr<const RegionalCrustTile> RegionalCrustCascadeCache::acquireStageCTile(
+    const RegionalCrustSourceView& sourceView, std::uint8_t faceIndex, std::uint32_t tileX, std::uint32_t tileY,
+    core::WorkQueue* workQueue) {
+    const std::uint32_t stageCResolution = computeStageCGridResolution(sourceView.planetRadiusMeters);
+    const auto key = makeStageKey(sourceView, RegionalCrustTileStage::StageCOutcrop, faceIndex, tileX, tileY);
+    return acquireFromStorage(stageC_, key, [&]() {
+        const auto parentTile = acquireStageBTile(sourceView, faceIndex, tileX / stageCSubdivisionsPerStageB,
+                                                  tileY / stageCSubdivisionsPerStageB, workQueue);
+        if (!parentTile) {
+            return std::shared_ptr<const RegionalCrustTile>{};
+        }
+        return std::make_shared<const RegionalCrustTile>(
+            solveStageCOutcropTile(sourceView, *parentTile, key, stageCResolution, workQueue));
+    });
+}
+
 const RegionalCrustTile* RegionalCrustCascadeCache::acquireTileBorrowed(const RegionalCrustSourceView& sourceView,
                                                                         RegionalCrustTileStage stage,
                                                                         std::uint8_t faceIndex, std::uint32_t tileX,
@@ -186,9 +205,14 @@ const RegionalCrustTile* RegionalCrustCascadeCache::acquireTileBorrowed(const Re
     if (slot.cacheIdentity == identity && slot.key == key && slot.tile != nullptr) {
         return slot.tile.get();
     }
-    auto acquired = stage == RegionalCrustTileStage::StageBMicro
-                        ? acquireStageBTile(sourceView, faceIndex, tileX, tileY, workQueue)
-                        : acquireStageATile(sourceView, faceIndex, tileX, tileY, workQueue);
+    std::shared_ptr<const RegionalCrustTile> acquired;
+    if (stage == RegionalCrustTileStage::StageCOutcrop) {
+        acquired = acquireStageCTile(sourceView, faceIndex, tileX, tileY, workQueue);
+    } else if (stage == RegionalCrustTileStage::StageBMicro) {
+        acquired = acquireStageBTile(sourceView, faceIndex, tileX, tileY, workQueue);
+    } else {
+        acquired = acquireStageATile(sourceView, faceIndex, tileX, tileY, workQueue);
+    }
     slot = {identity, 0U, key, std::move(acquired)};
     return slot.tile.get();
 }
@@ -210,7 +234,7 @@ const RegionalCrustTile* RegionalCrustCascadeCache::tryFindCachedTileBorrowed(co
             return nullptr;
         }
     }
-    auto cached = findCachedInStorage(stage == RegionalCrustTileStage::StageBMicro ? stageB_ : stageA_, key);
+    auto cached = findCachedInStorage(storageForStage(stage), key);
     slot = {identity, cached == nullptr ? version : 0U, key, std::move(cached)};
     return slot.tile.get();
 }
@@ -218,7 +242,7 @@ const RegionalCrustTile* RegionalCrustCascadeCache::tryFindCachedTileBorrowed(co
 void RegionalCrustCascadeCache::clear() {
     cacheIdentity_.fetch_add(1U, std::memory_order_acq_rel);
     cacheVersion_.fetch_add(1U, std::memory_order_release);
-    for (StageStorage* storage : {&stageA_, &stageB_}) {
+    for (StageStorage* storage : {&stageA_, &stageB_, &stageC_}) {
         std::unique_lock lock(storage->mutex);
         storage->entries.clear();
         storage->hitCount.store(0U, std::memory_order_relaxed);
@@ -236,10 +260,16 @@ RegionalCrustCascadeCacheStatistics RegionalCrustCascadeCache::readStatistics() 
         std::shared_lock lockB(stageB_.mutex);
         statistics.cachedStageBTiles = stageB_.entries.size();
     }
+    {
+        std::shared_lock lockC(stageC_.mutex);
+        statistics.cachedStageCTiles = stageC_.entries.size();
+    }
     statistics.stageAHits = stageA_.hitCount.load(std::memory_order_relaxed);
     statistics.stageAMisses = stageA_.missCount.load(std::memory_order_relaxed);
     statistics.stageBHits = stageB_.hitCount.load(std::memory_order_relaxed);
     statistics.stageBMisses = stageB_.missCount.load(std::memory_order_relaxed);
+    statistics.stageCHits = stageC_.hitCount.load(std::memory_order_relaxed);
+    statistics.stageCMisses = stageC_.missCount.load(std::memory_order_relaxed);
     return statistics;
 }
 

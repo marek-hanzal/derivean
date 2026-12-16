@@ -23,6 +23,11 @@ struct CoarseStratigraphyNode {
     float horizonElevationMeters = 0.0f;
     float fluidDensityKilogramsPerCubicMeter = 2'950.0f;
     float fluidViscosityPascalSeconds = 100.0f;
+    float rockCohesionPascals = 20.0e6f;
+    float solidusKelvin = 1'320.0f;
+    float liquidusKelvin = 1'520.0f;
+    float ambientSkinKelvin = 280.0f;
+    float thermalEmissivity = 0.92f;
     std::array<float, 3U> upperLayerThicknessesMeters{};
     std::array<float, surfaceExplorer::surfaceStratigraphyLayerCount> layerCompetence{};
 };
@@ -95,6 +100,23 @@ struct StageBCoarseStratigraphyLattice {
                 node.fluidViscosityPascalSeconds = weightFirst * first.surfaceFluidViscosityPascalSeconds +
                                                    weightSecond * second.surfaceFluidViscosityPascalSeconds +
                                                    weightThird * third.surfaceFluidViscosityPascalSeconds;
+                node.rockCohesionPascals = weightFirst * first.surfaceRockCohesionPascals +
+                                           weightSecond * second.surfaceRockCohesionPascals +
+                                           weightThird * third.surfaceRockCohesionPascals;
+                node.solidusKelvin = weightFirst * first.surfaceSolidusKelvin +
+                                     weightSecond * second.surfaceSolidusKelvin +
+                                     weightThird * third.surfaceSolidusKelvin;
+                node.liquidusKelvin = weightFirst * first.surfaceLiquidusKelvin +
+                                      weightSecond * second.surfaceLiquidusKelvin +
+                                      weightThird * third.surfaceLiquidusKelvin;
+                node.thermalEmissivity = weightFirst * first.surfaceThermalEmissivity +
+                                         weightSecond * second.surfaceThermalEmissivity +
+                                         weightThird * third.surfaceThermalEmissivity;
+                const float skinA = first.skinTemperatureKelvin > 50.0f ? first.skinTemperatureKelvin : 280.0f;
+                const float skinB = second.skinTemperatureKelvin > 50.0f ? second.skinTemperatureKelvin : 280.0f;
+                const float skinC = third.skinTemperatureKelvin > 50.0f ? third.skinTemperatureKelvin : 280.0f;
+                node.ambientSkinKelvin =
+                    std::clamp(weightFirst * skinA + weightSecond * skinB + weightThird * skinC, 50.0f, 900.0f);
                 if (!sourceView.hasStratigraphy) {
                     continue;
                 }

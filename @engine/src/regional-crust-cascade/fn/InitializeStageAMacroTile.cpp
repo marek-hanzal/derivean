@@ -1,3 +1,5 @@
+// Cohesive single-owner Stage A tile initializer (~275 lines): evaluates equal-angle cube-sphere cell geometry,
+// barycentric L_surface stratigraphy/kinematics/damage/fluid extraction, flexural parameters, and EOS summary averages.
 #include "regional-crust-cascade/fn/InitializeStageAMacroTile.hpp"
 
 #include "regional-crust-cascade/constant/RegionalCrustCascadeConstants.hpp"
@@ -37,8 +39,9 @@ StageAInitializationSummary initializeStageAMacroTile(const RegionalCrustSourceV
         2.0 / (static_cast<double>(faceGridResolution) * static_cast<double>(regionalTileCoreSideCells));
 
     tileOut.elevationMeters.assign(totalCells, 0.0f);
+    tileOut.intactElevationMeters.assign(totalCells, 0.0f);
+    tileOut.granularThicknessMeters.assign(totalCells, 0.0f);
     tileOut.rockDamage.assign(totalCells, 0.0f);
-    tileOut.talusThicknessMeters.assign(totalCells, 0.0f);
     tileOut.exhumationDepthMeters.assign(totalCells, 0.0f);
     tileOut.caprockCompetence.assign(totalCells, 0.75f);
     tileOut.ejectaOpacity.assign(totalCells, 0.0f);
@@ -59,6 +62,7 @@ StageAInitializationSummary initializeStageAMacroTile(const RegionalCrustSourceV
     kinematicOut.flexuralYieldScale.assign(totalCells, 220.0f);
     kinematicOut.fluidDensityKilogramsPerCubicMeter.assign(totalCells, 2'950.0f);
     kinematicOut.fluidViscosityPascalSeconds.assign(totalCells, 100.0f);
+    kinematicOut.rockCohesionPascals.assign(totalCells, static_cast<float>(referenceIntactLaboratoryCohesionPascals));
 
     const simulation::crustalSurface::SpeciesPropertyLookup ownedSpeciesLookup =
         sourceView.speciesLookup != nullptr ? *sourceView.speciesLookup
@@ -185,6 +189,7 @@ StageAInitializationSummary initializeStageAMacroTile(const RegionalCrustSourceV
                     core::scaleVector(third.plateVelocity3DMetersPerSecond, weightThird));
 
                 tileOut.elevationMeters[cellIndex] = static_cast<float>(baseElevation);
+                tileOut.intactElevationMeters[cellIndex] = static_cast<float>(baseElevation) - emplacedFluid;
                 tileOut.rockDamage[cellIndex] = static_cast<float>(interpolatedDamage);
                 tileOut.exhumationDepthMeters[cellIndex] = static_cast<float>(exhumation);
                 tileOut.caprockCompetence[cellIndex] = competence;
@@ -202,6 +207,9 @@ StageAInitializationSummary initializeStageAMacroTile(const RegionalCrustSourceV
                 kinematicOut.fluidViscosityPascalSeconds[cellIndex] =
                     blendFloat(first.surfaceFluidViscosityPascalSeconds, second.surfaceFluidViscosityPascalSeconds,
                                third.surfaceFluidViscosityPascalSeconds);
+                kinematicOut.rockCohesionPascals[cellIndex] =
+                    blendFloat(first.surfaceRockCohesionPascals, second.surfaceRockCohesionPascals,
+                               third.surfaceRockCohesionPascals);
 
                 computeStageAFlexuralParameters(static_cast<double>(crustalThickness), static_cast<double>(competence),
                                                 interpolatedDamage, geometry.spacingMetersU * geometry.spacingMetersV,
@@ -244,6 +252,28 @@ StageAInitializationSummary initializeStageAMacroTile(const RegionalCrustSourceV
     summary.touchedVoronoiCells.erase(
         std::unique(summary.touchedVoronoiCells.begin(), summary.touchedVoronoiCells.end()),
         summary.touchedVoronoiCells.end());
+    if (!summary.touchedVoronoiCells.empty()) {
+        double cohesionSum = 0.0;
+        double solidusSum = 0.0;
+        double liquidusSum = 0.0;
+        double emissivitySum = 0.0;
+        double ambientSkinSum = 0.0;
+        for (const std::uint32_t cellIdentifier : summary.touchedVoronoiCells) {
+            const auto cell = readRegionalCrustSourceCell(sourceView, ownedSpeciesLookup, cellIdentifier);
+            cohesionSum += static_cast<double>(cell.surfaceRockCohesionPascals);
+            solidusSum += static_cast<double>(cell.surfaceSolidusKelvin);
+            liquidusSum += static_cast<double>(cell.surfaceLiquidusKelvin);
+            emissivitySum += static_cast<double>(cell.surfaceThermalEmissivity);
+            ambientSkinSum +=
+                cell.skinTemperatureKelvin > 50.0f ? static_cast<double>(cell.skinTemperatureKelvin) : 280.0;
+        }
+        const double inverseCount = 1.0 / static_cast<double>(summary.touchedVoronoiCells.size());
+        summary.referenceRockCohesionPascals = static_cast<float>(cohesionSum * inverseCount);
+        summary.referenceSolidusKelvin = static_cast<float>(solidusSum * inverseCount);
+        summary.referenceLiquidusKelvin = static_cast<float>(liquidusSum * inverseCount);
+        summary.referenceThermalEmissivity = static_cast<float>(emissivitySum * inverseCount);
+        summary.referenceAmbientSkinKelvin = static_cast<float>(std::clamp(ambientSkinSum * inverseCount, 50.0, 900.0));
+    }
     return summary;
 }
 

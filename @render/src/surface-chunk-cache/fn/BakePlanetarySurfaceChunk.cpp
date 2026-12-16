@@ -75,10 +75,10 @@ void bakePlanetarySurfaceChunk(CachedSurfaceChunkGeometry& output, const Surface
         const glm::dvec3 direction = computeSurfaceChartDirection(explorer, chartPoint, radiusMeters);
         const auto dualSample =
             touchesLocalFlow ? sampleSurfaceReliefDualStageWithHint(relief, direction, hintTriangleIndex,
-                                                                    PlanetaryCascadeEvaluationMode::StageBOnly,
+                                                                    PlanetaryCascadeEvaluationMode::StageCOnly,
                                                                     highSpeedFlight, &tileFootprint)
                              : samplePlanetarySurfaceDualStageWithHint(planetary, direction, hintTriangleIndex,
-                                                                       PlanetaryCascadeEvaluationMode::StageBOnly,
+                                                                       PlanetaryCascadeEvaluationMode::StageCOnly,
                                                                        highSpeedFlight, &tileFootprint);
         const auto& sample = dualSample.primary;
         return SampledSurfaceCell{
@@ -108,10 +108,10 @@ void bakePlanetarySurfaceChunk(CachedSurfaceChunkGeometry& output, const Surface
             const glm::dvec3 direction = computeSurfaceChartDirection(explorer, chartPoint, radiusMeters);
             const auto dualSample =
                 touchesLocalFlow ? sampleSurfaceReliefDualStageWithHint(relief, direction, hintTriangleIndex,
-                                                                        PlanetaryCascadeEvaluationMode::StageBOnly,
+                                                                        PlanetaryCascadeEvaluationMode::StageCOnly,
                                                                         highSpeedFlight, &tileFootprint)
                                  : samplePlanetarySurfaceDualStageWithHint(planetary, direction, hintTriangleIndex,
-                                                                           PlanetaryCascadeEvaluationMode::StageBOnly,
+                                                                           PlanetaryCascadeEvaluationMode::StageCOnly,
                                                                            highSpeedFlight, &tileFootprint);
             continuousGrid.cornerElevationsMeters[row * heightfieldVerticesPerSide + column] =
                 static_cast<float>(dualSample.primaryElevationMeters);

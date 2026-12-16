@@ -2,6 +2,7 @@
 
 #include "regional-crust-cascade/constant/RegionalCrustCascadeConstants.hpp"
 #include "regional-crust-cascade/fn/ReadRegionalCrustSourceCell.hpp"
+#include "regional-crust-cascade/fn/RegionalTileSolverHelpers.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -15,27 +16,13 @@ constexpr std::size_t totalCells = regionalTileTotalCellCount;
 constexpr float conjugateCosineFloat = static_cast<float>(andersonConjugateCosine);
 constexpr float conjugateSineFloat = static_cast<float>(andersonConjugateSine);
 
-template <typename Body> void runStageBRowBands(core::WorkQueue* workQueue, Body&& body) {
-    constexpr std::uint32_t rowsPerBatch = 16U;
-    const std::size_t batchCount = (static_cast<std::size_t>(sideCells) + rowsPerBatch - 1U) / rowsPerBatch;
-    if (workQueue != nullptr && batchCount > 1U) {
-        workQueue->runBatch(batchCount, [&](std::size_t batchIndex) noexcept {
-            const std::uint32_t beginRow = static_cast<std::uint32_t>(batchIndex * rowsPerBatch);
-            const std::uint32_t endRow = std::min(beginRow + rowsPerBatch, sideCells);
-            body(beginRow, endRow);
-        });
-    } else {
-        body(0U, sideCells);
-    }
-}
-
 } // namespace
 
 void stepStageBConjugateJointingAndStratigraphy(
     std::span<const float> spacingU, std::span<const float> spacingV, std::span<const float> cellArea,
     std::span<const float> principalAxisU, std::span<const float> principalAxisV,
     std::span<const float> principalAnisotropy, std::span<const float> elevationMeters,
-    std::span<const float> talusThicknessMeters, std::span<const float> initialDamage,
+    std::span<const float> granularThicknessMeters, std::span<const float> initialDamage,
     const StageBStratigraphicProfileGrid& stratigraphy, std::span<const float> jointDamageIn,
     std::vector<float>& nextJointDamageOut, std::vector<float>& effectiveRockDamageOut,
     std::vector<float>& effectiveCompetenceOut, core::WorkQueue* workQueue) {
@@ -45,7 +32,7 @@ void stepStageBConjugateJointingAndStratigraphy(
 
     const bool hasStratigraphy = stratigraphy.horizonElevationMeters.size() == totalCells;
 
-    runStageBRowBands(workQueue, [&](std::uint32_t beginRow, std::uint32_t endRow) noexcept {
+    runRegionalTileRowBatches(sideCells, workQueue, [&](std::uint32_t beginRow, std::uint32_t endRow) noexcept {
         for (std::uint32_t row = beginRow; row < endRow; ++row) {
             const std::size_t rowOffset = static_cast<std::size_t>(row) * sideCells;
             for (std::uint32_t column = 0U; column < sideCells; ++column) {
@@ -124,7 +111,7 @@ void stepStageBConjugateJointingAndStratigraphy(
                 const float convexButtressResistance =
                     std::max(0.0f, -contourCurvature) / (std::max(0.0f, -contourCurvature) + 0.85f);
 
-                const float bedrockExposure = 1.0f / (1.0f + 0.65f * std::max(talusThicknessMeters[center], 0.0f));
+                const float bedrockExposure = 1.0f / (1.0f + 0.65f * std::max(granularThicknessMeters[center], 0.0f));
                 const float steepExcess = std::max(0.0f, slopeSquared - 0.09f);
                 const float steepCliffFactor = steepExcess / (steepExcess + 0.14f);
                 const float weakStratumDrive = 1.0f + 0.55f * (1.0f - stratumCompetence);

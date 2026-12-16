@@ -25,6 +25,7 @@ struct StageAKinematicFields {
     std::vector<float> shearMagnitude;
     std::vector<float> fluidDensityKilogramsPerCubicMeter;
     std::vector<float> fluidViscosityPascalSeconds;
+    std::vector<float> rockCohesionPascals;
 };
 
 // Computes continuous 2D plate strain-rate tensor E = 0.5*(grad(v) + grad(v)^T) combined smoothly with Artyushkov

@@ -1,4 +1,4 @@
-// Cohesive zero-drift single-point authoritative elevation, skin temperature, and EOS albedo sampler (~259 lines).
+// Cohesive zero-drift single-point authoritative elevation, skin temperature, and EOS albedo sampler (~325 lines).
 #pragma once
 
 #include "crustal-impacts/fn/BuildImpactCraterSpatialIndex.hpp"
@@ -6,6 +6,7 @@
 #include "crustal-surface/fn/CrustalStratigraphyHelpers.hpp"
 #include "planet-run/schema/Snapshot.hpp"
 #include "regional-crust-cascade/fn/EvaluateRegionalCrustCascade.hpp"
+#include "regional-crust-cascade/fn/ReadSurfaceCapMeltingWindow.hpp"
 #include "regional-crust-cascade/schema/RegionalCrustSourceView.hpp"
 #include "regional-crust-cascade/service/RegionalCrustCascadeCache.hpp"
 #include "spherical-multigrid/fn/AcquireSphericalGridHierarchy.hpp"
@@ -46,6 +47,7 @@ struct UnifiedAuthoritativeElevationSampler {
     std::uint64_t sourceMatterRevision = 0U;
     bool hasPlasticDamage = false;
     bool isUniformElevation = true;
+    bool hasAnyPotentialCascadeMobileFluid = false;
     bool active = false;
 
     [[nodiscard]] static UnifiedAuthoritativeElevationSampler create(const planetRun::Snapshot& planetSnapshot) {
@@ -109,6 +111,23 @@ struct UnifiedAuthoritativeElevationSampler {
             }
         }
         sampler.isUniformElevation = uniformLayers;
+        for (std::uint32_t cellIndex = 0U; cellIndex < crustal->cellCount; ++cellIndex) {
+            const float heatFlux = cellIndex < crustal->surfaceFluidHeatFluxWattsPerSquareMeter.size()
+                                       ? crustal->surfaceFluidHeatFluxWattsPerSquareMeter[cellIndex]
+                                       : 0.0f;
+            const float fluidThickness = cellIndex < crustal->emplacedSurfaceFluidThicknessMeters.size()
+                                             ? crustal->emplacedSurfaceFluidThicknessMeters[cellIndex]
+                                             : 0.0f;
+            const float skinKelvin = cellIndex < crustal->surfaceSkinTemperatureKelvin.size()
+                                         ? crustal->surfaceSkinTemperatureKelvin[cellIndex]
+                                         : 0.0f;
+            if ((std::isfinite(heatFlux) && heatFlux > 0.0f) ||
+                (std::isfinite(fluidThickness) && fluidThickness > 0.01f && std::isfinite(skinKelvin) &&
+                 skinKelvin >= 900.0f)) {
+                sampler.hasAnyPotentialCascadeMobileFluid = true;
+                break;
+            }
+        }
         if (!sampler.isUniformElevation) {
             sampler.regionalCascadeCache = std::make_shared<regionalCrustCascade::RegionalCrustCascadeCache>();
         }
@@ -116,9 +135,19 @@ struct UnifiedAuthoritativeElevationSampler {
         return sampler;
     }
 
-    [[nodiscard]] double sampleElevationMeters(glm::dvec3 unitDirection, std::uint32_t& triangleHintInOut,
-                                               double* surfaceSkinTemperatureKelvinOut = nullptr,
-                                               glm::vec3* matteAlbedoRgbOut = nullptr) const noexcept {
+    struct CascadeMoltenFluidSample {
+        double mobileDepthMeters = 0.0;
+        double solidusTemperatureKelvin = 0.0;
+        double liquidusTemperatureKelvin = 0.0;
+    };
+
+    [[nodiscard]] double sampleElevationMeters(
+        glm::dvec3 unitDirection, std::uint32_t& triangleHintInOut, double* surfaceSkinTemperatureKelvinOut = nullptr,
+        glm::vec3* matteAlbedoRgbOut = nullptr,
+        CascadeMoltenFluidSample* cascadeMoltenFluidOut = nullptr) const noexcept {
+        if (cascadeMoltenFluidOut != nullptr) {
+            *cascadeMoltenFluidOut = {};
+        }
         if (!active) {
             if (surfaceSkinTemperatureKelvinOut != nullptr) {
                 *surfaceSkinTemperatureKelvinOut = 0.0;
@@ -204,10 +233,28 @@ struct UnifiedAuthoritativeElevationSampler {
             };
             const auto cascadeSample = regionalCrustCascade::sampleRegionalCascadeStage(
                 *regionalCascadeCache, sourceView, direction,
-                regionalCrustCascade::RegionalCrustTileStage::StageBMicro);
+                regionalCrustCascade::RegionalCrustTileStage::StageCOutcrop);
             if (cascadeSample.valid && !cascadeSample.isTriviallyFlat) {
+                const auto populateCascadeMoltenFluid = [&](double effectiveSkinKelvin) noexcept {
+                    // Couple live SurfaceFlow strictly to genuine liquid mobile fluid present in the regional cascade
+                    // (mobileFluidThicknessMeters > 1 mm at T_skin >= surface-cap solidus), never synthesizing fluid
+                    // from solidified crustal deposits and remaining a strict no-op on cold or solidified rock.
+                    if (cascadeMoltenFluidOut == nullptr || !(cascadeSample.mobileFluidThicknessMeters > 1.0e-3f)) {
+                        return;
+                    }
+                    const auto meltingWindow = regionalCrustCascade::readSurfaceCapMeltingWindowKelvin(
+                        crustalSurface, speciesLookup, location.nearestCellIndex);
+                    if (effectiveSkinKelvin >= meltingWindow.solidusKelvin &&
+                        meltingWindow.liquidusKelvin > meltingWindow.solidusKelvin) {
+                        cascadeMoltenFluidOut->mobileDepthMeters =
+                            static_cast<double>(cascadeSample.mobileFluidThicknessMeters);
+                        cascadeMoltenFluidOut->solidusTemperatureKelvin = meltingWindow.solidusKelvin;
+                        cascadeMoltenFluidOut->liquidusTemperatureKelvin = meltingWindow.liquidusKelvin;
+                    }
+                };
                 if (matteAlbedoRgbOut == nullptr) {
-                    if (surfaceSkinTemperatureKelvinOut != nullptr) {
+                    double effectiveSkinKelvin = 0.0;
+                    if (surfaceSkinTemperatureKelvinOut != nullptr || cascadeMoltenFluidOut != nullptr) {
                         double skinKelvin = 0.0;
                         for (std::size_t corner = 0U; corner < 3U; ++corner) {
                             const std::uint32_t cellIndex = location.vertexCellIndices[corner];
@@ -218,8 +265,12 @@ struct UnifiedAuthoritativeElevationSampler {
                                 location.barycentricWeights[corner] *
                                 ((std::isfinite(rawSkin) && rawSkin > 0.0f) ? static_cast<double>(rawSkin) : 0.0);
                         }
-                        *surfaceSkinTemperatureKelvinOut =
+                        effectiveSkinKelvin =
                             std::max(skinKelvin, static_cast<double>(cascadeSample.radiantTemperatureOverrideKelvin));
+                        if (surfaceSkinTemperatureKelvinOut != nullptr) {
+                            *surfaceSkinTemperatureKelvinOut = effectiveSkinKelvin;
+                        }
+                        populateCascadeMoltenFluid(effectiveSkinKelvin);
                     }
                     return cascadeSample.elevationMeters;
                 }
@@ -230,9 +281,11 @@ struct UnifiedAuthoritativeElevationSampler {
                 const auto evaluated = evaluateUnifiedCrustalSurfacePointFromCascade(
                     cascadeSample, linearBaseElevation, vertices.horizons, vertices.stratigraphy,
                     location.barycentricWeights, true, vertices.surfaceTemperatureKelvin, vertices.fallbackAlbedo);
+                const double effectiveSkinKelvin = static_cast<double>(evaluated.effectiveTemperatureKelvin);
                 if (surfaceSkinTemperatureKelvinOut != nullptr) {
-                    *surfaceSkinTemperatureKelvinOut = static_cast<double>(evaluated.effectiveTemperatureKelvin);
+                    *surfaceSkinTemperatureKelvinOut = effectiveSkinKelvin;
                 }
+                populateCascadeMoltenFluid(effectiveSkinKelvin);
                 *matteAlbedoRgbOut = evaluated.matteAlbedoRgb;
                 return evaluated.elevationMeters;
             }

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "regional-crust-cascade/constant/RegionalCrustCascadeConstants.hpp"
+#include "regional-crust-cascade/fn/EvaluateStageCOutcropMicroRelief.hpp"
 #include "regional-crust-cascade/schema/RegionalCrustTile.hpp"
 #include "surface-relief/fn/EvaluateCrustalStratigraphyOptical.hpp"
 #include "surface-relief/schema/SurfaceStratigraphyColumn.hpp"
@@ -11,21 +12,76 @@
 #include <cstddef>
 #include <glm/common.hpp>
 #include <glm/vec3.hpp>
+#include <vector>
 
 namespace derivean::engine::regionalCrustCascade {
 
-[[nodiscard]] inline float evaluateBicubicKernel(float value0, float value1, float value2, float value3,
-                                                 float fraction) noexcept {
-    const float fractionSquared = fraction * fraction;
-    const float fractionCubed = fractionSquared * fraction;
-    return 0.5f * ((2.0f * value1) + (-value0 + value2) * fraction +
-                   (2.0f * value0 - 5.0f * value1 + 4.0f * value2 - value3) * fractionSquared +
-                   (-value0 + 3.0f * value1 - 3.0f * value2 + value3) * fractionCubed);
+// Fritsch & Carlson (1980) / Brodlie weighted harmonic-mean slope limiter for uniform-grid monotone cubic Hermite
+// interpolation: globally C^1 across cell boundaries, third-order smooth on gentle terrain, strictly bounded inside
+// [min(value1, value2), max(value1, value2)] with ZERO Gibbs ringing, overshoot, or cliff-edge plasticine rounding.
+[[nodiscard]] inline float computeMonotoneHermiteTangent(float leftDelta, float rightDelta) noexcept {
+    if (!((leftDelta > 0.0f && rightDelta > 0.0f) || (leftDelta < 0.0f && rightDelta < 0.0f))) {
+        return 0.0f;
+    }
+    return (2.0f * leftDelta * rightDelta) / (leftDelta + rightDelta);
 }
 
-// Fast O(1) continuous readout from a solved 304 x 304 Stage A or Stage B tile at exact face coordinates (u, v).
-// Uses C^1 Catmull-Rom bicubic interpolation for elevation (eliminating 16 m / 256 m bilinear grid facets!) and
-// positivity-preserving bilinear interpolation for damage, talus, exhumation, competence, and ejecta fields.
+[[nodiscard]] inline float evaluateMonotoneCubicHermiteWithBasis(float value0, float value1, float value2, float value3,
+                                                                 float basis00, float basis10, float basis01,
+                                                                 float basis11) noexcept {
+    const float delta1 = value2 - value1;
+    if (delta1 == 0.0f) {
+        return value1;
+    }
+    const float tangent1 = computeMonotoneHermiteTangent(value1 - value0, delta1);
+    const float tangent2 = computeMonotoneHermiteTangent(delta1, value3 - value2);
+    return basis00 * value1 + basis10 * tangent1 + basis01 * value2 + basis11 * tangent2;
+}
+
+[[nodiscard]] inline float evaluateMonotoneCubicHermiteKernel(float value0, float value1, float value2, float value3,
+                                                              float fraction) noexcept {
+    const float clampedFraction = std::clamp(fraction, 0.0f, 1.0f);
+    const float fractionSquared = clampedFraction * clampedFraction;
+    const float fractionCubed = fractionSquared * clampedFraction;
+    return evaluateMonotoneCubicHermiteWithBasis(
+        value0, value1, value2, value3, 2.0f * fractionCubed - 3.0f * fractionSquared + 1.0f,
+        fractionCubed - 2.0f * fractionSquared + clampedFraction, -2.0f * fractionCubed + 3.0f * fractionSquared,
+        fractionCubed - fractionSquared);
+}
+
+[[nodiscard]] inline float sampleMonotoneBicubicGrid(const std::vector<float>& grid, int baseX, int baseY,
+                                                     float fractionX, float fractionY) noexcept {
+    constexpr int side = static_cast<int>(regionalTileTotalSideCells);
+    constexpr int maximumIndex = side - 1;
+    const std::size_t column0 = static_cast<std::size_t>(std::clamp(baseX - 1, 0, maximumIndex));
+    const std::size_t column1 = static_cast<std::size_t>(std::clamp(baseX, 0, maximumIndex));
+    const std::size_t column2 = static_cast<std::size_t>(std::clamp(baseX + 1, 0, maximumIndex));
+    const std::size_t column3 = static_cast<std::size_t>(std::clamp(baseX + 2, 0, maximumIndex));
+
+    const float clampedX = std::clamp(fractionX, 0.0f, 1.0f);
+    const float fractionXSquared = clampedX * clampedX;
+    const float fractionXCubed = fractionXSquared * clampedX;
+    const float basisX00 = 2.0f * fractionXCubed - 3.0f * fractionXSquared + 1.0f;
+    const float basisX10 = fractionXCubed - 2.0f * fractionXSquared + clampedX;
+    const float basisX01 = -2.0f * fractionXCubed + 3.0f * fractionXSquared;
+    const float basisX11 = fractionXCubed - fractionXSquared;
+
+    const float* const rawData = grid.data();
+    std::array<float, 4U> rowValues{};
+    for (int offsetY = -1; offsetY <= 2; ++offsetY) {
+        const float* const rowPointer =
+            rawData + static_cast<std::size_t>(std::clamp(baseY + offsetY, 0, maximumIndex)) * side;
+        rowValues[static_cast<std::size_t>(offsetY + 1)] =
+            evaluateMonotoneCubicHermiteWithBasis(rowPointer[column0], rowPointer[column1], rowPointer[column2],
+                                                  rowPointer[column3], basisX00, basisX10, basisX01, basisX11);
+    }
+    return evaluateMonotoneCubicHermiteKernel(rowValues[0U], rowValues[1U], rowValues[2U], rowValues[3U], fractionY);
+}
+
+// Fast O(1) continuous readout from a solved 304 x 304 Stage A, Stage B, or Stage C tile at exact face coordinates
+// (u, v). Uses Fritsch-Carlson (1980) edge-preserving monotone bicubic Hermite interpolation for elevation (zero Gibbs
+// ringing across steep bedrock cliff lips, fault ridges, cooling fissures, crater rims, and solidified levees) and
+// positivity-preserving bilinear interpolation for damage, granular regolith, exhumation, competence, crust, and fluid.
 [[nodiscard]] inline RegionalCrustTileSample sampleRegionalCrustTile(const RegionalCrustTile& tile, double coordinateU,
                                                                      double coordinateV) noexcept {
     RegionalCrustTileSample sample{};
@@ -53,22 +109,8 @@ namespace derivean::engine::regionalCrustCascade {
     const float fractionX = static_cast<float>(localGridX - static_cast<double>(baseX));
     const float fractionY = static_cast<float>(localGridY - static_cast<double>(baseY));
 
-    // Catmull-Rom bicubic interpolation for elevation (strictly within uncontaminated [22..281] zone).
-    std::array<float, 4U> bicubicRows{};
-    for (int offsetY = -1; offsetY <= 2; ++offsetY) {
-        const std::size_t rowOffset = static_cast<std::size_t>(std::clamp(baseY + offsetY, 0, maxIndex)) * side;
-        const float value0 =
-            tile.elevationMeters[rowOffset + static_cast<std::size_t>(std::clamp(baseX - 1, 0, maxIndex))];
-        const float value1 = tile.elevationMeters[rowOffset + static_cast<std::size_t>(std::clamp(baseX, 0, maxIndex))];
-        const float value2 =
-            tile.elevationMeters[rowOffset + static_cast<std::size_t>(std::clamp(baseX + 1, 0, maxIndex))];
-        const float value3 =
-            tile.elevationMeters[rowOffset + static_cast<std::size_t>(std::clamp(baseX + 2, 0, maxIndex))];
-        bicubicRows[static_cast<std::size_t>(offsetY + 1)] =
-            evaluateBicubicKernel(value0, value1, value2, value3, fractionX);
-    }
-    sample.elevationMeters = static_cast<double>(
-        evaluateBicubicKernel(bicubicRows[0U], bicubicRows[1U], bicubicRows[2U], bicubicRows[3U], fractionY));
+    sample.elevationMeters =
+        static_cast<double>(sampleMonotoneBicubicGrid(tile.elevationMeters, baseX, baseY, fractionX, fractionY));
 
     const int clampedX0 = std::clamp(baseX, 0, maxIndex);
     const int clampedY0 = std::clamp(baseY, 0, maxIndex);
@@ -92,15 +134,24 @@ namespace derivean::engine::regionalCrustCascade {
                weight11 * grid[index11];
     };
     sample.rockDamage = std::clamp(bilinearRead(tile.rockDamage), 0.0f, 1.0f);
-    sample.talusThicknessMeters = std::max(0.0f, bilinearRead(tile.talusThicknessMeters));
+    sample.granularThicknessMeters = std::max(0.0f, bilinearRead(tile.granularThicknessMeters));
     sample.exhumationDepthMeters = std::max(0.0f, bilinearRead(tile.exhumationDepthMeters));
     sample.caprockCompetence = std::clamp(bilinearRead(tile.caprockCompetence), 0.10f, 1.0f);
     if (tile.hasAnyEjecta) {
         sample.ejectaOpacity = std::clamp(bilinearRead(tile.ejectaOpacity), 0.0f, 1.0f);
         sample.ejectaExhumationDepthMeters = std::max(0.0f, bilinearRead(tile.ejectaExhumationDepthMeters));
     }
+    if (tile.hasQuenchedCrust && tile.quenchedCrustFraction.size() == regionalTileTotalCellCount) {
+        sample.quenchedCrustFraction = std::clamp(bilinearRead(tile.quenchedCrustFraction), 0.0f, 1.0f);
+    }
+    if (tile.hasMobileFluid && tile.emplacedFluidThicknessMeters.size() == regionalTileTotalCellCount) {
+        sample.mobileFluidThicknessMeters = std::max(0.0f, bilinearRead(tile.emplacedFluidThicknessMeters));
+    }
     if (tile.hasActiveFluidConduit && tile.radiantTemperatureOverrideKelvin.size() == regionalTileTotalCellCount) {
         sample.radiantTemperatureOverrideKelvin = std::max(0.0f, bilinearRead(tile.radiantTemperatureOverrideKelvin));
+    }
+    if (tile.key.stage == RegionalCrustTileStage::StageCOutcrop) {
+        applyStageCSubMeterOutcropDetail(tile, scaledU, scaledV, sample);
     }
     return sample;
 }
@@ -115,12 +166,15 @@ namespace derivean::engine::regionalCrustCascade {
     return RegionalCrustTileSample{
         .elevationMeters = weightA * first.elevationMeters + weightB * second.elevationMeters,
         .rockDamage = floatA * first.rockDamage + floatB * second.rockDamage,
-        .talusThicknessMeters = floatA * first.talusThicknessMeters + floatB * second.talusThicknessMeters,
+        .granularThicknessMeters = floatA * first.granularThicknessMeters + floatB * second.granularThicknessMeters,
         .exhumationDepthMeters = floatA * first.exhumationDepthMeters + floatB * second.exhumationDepthMeters,
         .caprockCompetence = floatA * first.caprockCompetence + floatB * second.caprockCompetence,
         .ejectaOpacity = floatA * first.ejectaOpacity + floatB * second.ejectaOpacity,
         .ejectaExhumationDepthMeters =
             floatA * first.ejectaExhumationDepthMeters + floatB * second.ejectaExhumationDepthMeters,
+        .quenchedCrustFraction = floatA * first.quenchedCrustFraction + floatB * second.quenchedCrustFraction,
+        .mobileFluidThicknessMeters =
+            floatA * first.mobileFluidThicknessMeters + floatB * second.mobileFluidThicknessMeters,
         .radiantTemperatureOverrideKelvin =
             floatA * first.radiantTemperatureOverrideKelvin + floatB * second.radiantTemperatureOverrideKelvin,
         .valid = first.valid || second.valid,

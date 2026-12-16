@@ -1,6 +1,7 @@
 #pragma once
 
 #include "regional-crust-cascade/constant/RegionalCrustCascadeConstants.hpp"
+#include "regional-crust-cascade/schema/RegionalCrustTileKey.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 #include "vector/schema/Vector3Double.hpp"
 
@@ -29,6 +30,21 @@ struct CubeSphereCellGeometry {
 
 [[nodiscard]] inline std::uint32_t computeStageBGridResolution(double planetRadiusMeters) noexcept {
     return computeStageAGridResolution(planetRadiusMeters) * stageBSubdivisionsPerStageA;
+}
+
+[[nodiscard]] inline std::uint32_t computeStageCGridResolution(double planetRadiusMeters) noexcept {
+    return computeStageBGridResolution(planetRadiusMeters) * stageCSubdivisionsPerStageB;
+}
+
+[[nodiscard]] inline std::uint32_t computeStageGridResolution(RegionalCrustTileStage stage,
+                                                              double planetRadiusMeters) noexcept {
+    if (stage == RegionalCrustTileStage::StageCOutcrop) {
+        return computeStageCGridResolution(planetRadiusMeters);
+    }
+    if (stage == RegionalCrustTileStage::StageBMicro) {
+        return computeStageBGridResolution(planetRadiusMeters);
+    }
+    return computeStageAGridResolution(planetRadiusMeters);
 }
 
 [[nodiscard]] inline double computeTileCellCoordinate(std::uint32_t tileIndex, std::uint32_t gridResolution,
