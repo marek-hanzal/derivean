@@ -1,4 +1,4 @@
-// Cohesive single-owner Voronoi neighborhood sample builder (~294 lines): collects the 3-ring stress frames, fits
+// Cohesive single-owner Voronoi neighborhood sample builder (~302 lines): collects the 3-ring stress frames, fits
 // 1-ring weighted least-squares tangent gradients and symmetric tangent Hessians for quadratic-exact Shepard fields.
 #include "regional-crust-cascade/fn/EvaluateSmoothVoronoiScalarField.hpp"
 
@@ -23,6 +23,8 @@ struct CachedVoronoiCellSummary {
     double crustalThicknessMeters = 12'000.0;
     double compressionActivity = 0.0;
     double riftActivity = 0.0;
+    double compressionThrowActivity = 0.0;
+    double riftThrowActivity = 0.0;
     double plasticDamage = 0.0;
     double escarpmentActivity = 0.0;
     double throwCapacityMeters = 0.0;
@@ -129,8 +131,12 @@ VoronoiBrittleSampleBuildResult buildVoronoiBrittleFieldSamples(
             .cellIndex = cellIndex,
             .elevationMeters = cellFields.elevationMeters,
             .crustalThicknessMeters = stressFrame.totalCrustalThicknessMeters,
-            .compressionActivity = stressFrame.brittleActivity * compressionFraction,
-            .riftActivity = stressFrame.brittleActivity * extensionFraction,
+            // Purely kinematic non-clipping convergence/extension jets locate plate sutures & rift axes without
+            // amplifying local micro-damage perturbations through Hessian inversion; brittleActivity scales throw.
+            .compressionActivity = stressFrame.kinematicStrainDrive * compressionFraction,
+            .riftActivity = stressFrame.kinematicStrainDrive * extensionFraction,
+            .compressionThrowActivity = stressFrame.brittleActivity * compressionFraction,
+            .riftThrowActivity = stressFrame.brittleActivity * extensionFraction,
             .plasticDamage = stressFrame.plasticDamage,
             .escarpmentActivity = stressFrame.brittleActivity,
             .throwCapacityMeters = throwCapacityMeters,
@@ -281,6 +287,8 @@ VoronoiBrittleSampleBuildResult buildVoronoiBrittleFieldSamples(
             .riftActivityHessian = fitHessian([](const CachedVoronoiCellSummary& entry) noexcept {
                 return entry.riftActivityGradient;
             }),
+            .compressionThrowActivity = center->compressionThrowActivity,
+            .riftThrowActivity = center->riftThrowActivity,
             .plasticDamage = center->plasticDamage,
             .escarpmentActivity = center->escarpmentActivity,
             .throwCapacityMeters = center->throwCapacityMeters,

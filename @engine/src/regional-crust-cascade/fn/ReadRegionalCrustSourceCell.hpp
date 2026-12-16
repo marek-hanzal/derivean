@@ -207,9 +207,13 @@ struct ExtractedSourceCellFields {
     float contactTransitionHalfWidthMeters = 4.0f) noexcept {
     const float safeDepth = static_cast<float>(std::max(depthBelowHorizonMeters, 0.0));
     const float capEnd = std::max(upperLayerThicknessesMeters[0U], 0.0f);
+    const float safeHalfWidth = std::max(contactTransitionHalfWidthMeters, 0.5f);
+    if (capEnd > 0.1f && safeDepth <= capEnd - safeHalfWidth) {
+        return std::clamp(layerCompetence[0U], 0.10f, 1.0f);
+    }
     const float upperEnd = capEnd + std::max(upperLayerThicknessesMeters[1U], 0.0f);
     const float lowerEnd = upperEnd + std::max(upperLayerThicknessesMeters[2U], 0.0f);
-    const float inverseSpan = 0.5f / std::max(contactTransitionHalfWidthMeters, 0.5f);
+    const float inverseSpan = 0.5f / safeHalfWidth;
 
     const auto smoothBlend = [&](float contactDepth) noexcept {
         const float ratio = std::clamp((safeDepth - contactDepth) * inverseSpan + 0.5f, 0.0f, 1.0f);

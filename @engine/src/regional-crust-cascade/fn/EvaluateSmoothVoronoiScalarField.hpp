@@ -36,6 +36,8 @@ struct VoronoiBrittleFieldSample {
     double riftActivity = 0.0;
     core::Vector3Double riftActivityGradient{0.0, 0.0, 0.0};
     VoronoiTangentHessian2D riftActivityHessian{};
+    double compressionThrowActivity = 0.0;
+    double riftThrowActivity = 0.0;
     double plasticDamage = 0.0;
     double escarpmentActivity = 0.0;
     double throwCapacityMeters = 0.0;
@@ -59,6 +61,8 @@ struct SmoothVoronoiBrittleFieldEvaluation {
     SmoothScalarJet2D riftActivity{};
     double crustalThicknessGradientAxisA = 0.0;
     double crustalThicknessGradientAxisB = 0.0;
+    double compressionThrowActivity = 0.0;
+    double riftThrowActivity = 0.0;
     double plasticDamage = 0.0;
     double escarpmentActivity = 0.0;
     double throwCapacityMeters = 0.0;

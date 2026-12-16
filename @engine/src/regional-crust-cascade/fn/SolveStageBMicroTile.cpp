@@ -105,12 +105,15 @@ RegionalCrustTile solveStageBMicroTile(const RegionalCrustSourceView& sourceView
             upsampled.referenceLiquidusKelvin, upsampled.referenceThermalEmissivity, 180.0, fluidTemperatureKelvin);
     }
 
+    const auto precomputedJointing = buildStageBJointingPrecomputedFactors(upsampled.spacingU, upsampled.spacingV,
+                                                                           upsampled.rockCohesionPascals, workQueue);
+
     for (std::uint32_t iteration = 0U; iteration < stageBSolverIterationCount; ++iteration) {
         stepStageBConjugateJointingAndStratigraphy(
             upsampled.spacingU, upsampled.spacingV, upsampled.cellArea, tile.principalAxisU, tile.principalAxisV,
             tile.principalAnisotropy, tile.elevationMeters, tile.granularThicknessMeters, initialDamage,
             upsampled.stratigraphy, jointDamage, nextJointDamage, effectiveDamage, effectiveCompetence, workQueue,
-            upsampled.rockCohesionPascals);
+            upsampled.rockCohesionPascals, &precomputedJointing);
         stepConservativeRoeringDryHillslope(
             hillslopeParameters, upsampled.spacingU, upsampled.spacingV, upsampled.cellArea, tile.rockDamage,
             tile.caprockCompetence, tile.principalAxisU, tile.principalAxisV, tile.principalAnisotropy,

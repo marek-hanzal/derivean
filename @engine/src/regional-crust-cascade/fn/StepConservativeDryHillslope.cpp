@@ -1,4 +1,4 @@
-// Cohesive single-owner two-layer finite-volume dry hillslope solver (~280 lines): combines Culmann (1866) / Hoek &
+// Cohesive single-owner two-layer finite-volume dry hillslope solver (~304 lines): combines Culmann (1866) / Hoek &
 // Brown (1997) / Schmidt & Montgomery (1995) cohesive cliff failure (intact -> granular) with strictly antisymmetric
 // Roering (1999) cohesionless granular transport while never diffusing intact cohesive bedrock.
 #include "regional-crust-cascade/fn/StepConservativeDryHillslope.hpp"
@@ -14,10 +14,12 @@ namespace derivean::engine::regionalCrustCascade {
 namespace {
 
 constexpr float maximumRoeringSlopeRatioSquared = 0.84f;
+constexpr float inverseMaximumRoeringSlopeRatioSquared = 1.0f / maximumRoeringSlopeRatioSquared;
 constexpr float maximumStableFaceTransferFraction = 0.18f;
 constexpr float maximumDonorGranularFaceFraction = 0.22f;
 constexpr float maximumSpallFractionPerStep = 0.14f;
 constexpr float dryReposeSlopeFloat = static_cast<float>(dryCoulombReposeSlope);
+constexpr float inverseDryReposeSlopeSquared = 1.0f / (dryReposeSlopeFloat * dryReposeSlopeFloat);
 constexpr float intactFrictionSlopeFloat = static_cast<float>(intactBedrockFrictionSlope);
 constexpr float intactFrictionCosineFloat = 0.8191520442889918f; // cos(35 deg)
 constexpr float intactFrictionSineFloat = 0.5735764363510460f;   // sin(35 deg)
@@ -93,9 +95,9 @@ void stepConservativeRoeringDryHillslope(
         return;
     }
 
-    scratch.faceFluxEastCubicMeters.assign(totalCells, 0.0f);
-    scratch.faceFluxSouthCubicMeters.assign(totalCells, 0.0f);
-    scratch.spallMeters.assign(totalCells, 0.0f);
+    scratch.faceFluxEastCubicMeters.resize(totalCells);
+    scratch.faceFluxSouthCubicMeters.resize(totalCells);
+    scratch.spallMeters.resize(totalCells);
     scratch.nextIntactElevationMeters.resize(totalCells);
     scratch.nextGranularThicknessMeters.resize(totalCells);
     scratch.nextElevationMeters.resize(totalCells);
@@ -112,6 +114,17 @@ void stepConservativeRoeringDryHillslope(
     const float baseRockMassCohesionPascals = std::max(parameters.referenceLaboratoryCohesionPascals, 1.0e5f) *
                                               static_cast<float>(intactBedrockRockMassCohesionScale);
     const bool closedDomain = parameters.zeroExteriorBoundaryFlux;
+    constexpr float steepPrecheckSlopeThreshold = 0.999f * intactFrictionSlopeFloat;
+
+    const float* const spacingUData = cellSpacingMetersU.data();
+    const float* const spacingVData = cellSpacingMetersV.data();
+    const float* const cellAreaData = cellAreaSquareMeters.data();
+    const float* const intactData = intactElevationMetersInOut.data();
+    const float* const granularData = granularThicknessMetersInOut.data();
+    const float* const elevationData = elevationMetersInOut.data();
+    float* const faceFluxEastData = scratch.faceFluxEastCubicMeters.data();
+    float* const faceFluxSouthData = scratch.faceFluxSouthCubicMeters.data();
+    float* const spallData = scratch.spallMeters.data();
 
     // Pass 1 (strictly synchronous radius-1 read of step n):
     // A) Culmann / Hoek-Brown cohesive bedrock failure spall from intactElevationMeters -> granularThicknessMeters.
@@ -120,113 +133,128 @@ void stepConservativeRoeringDryHillslope(
         for (std::uint32_t row = beginRow; row < endRow; ++row) {
             const std::size_t rowOffset = static_cast<std::size_t>(row) * side;
             const bool computeSouthRow = (row + 1U) < side;
+            const bool onRowRim = (row == 0U || !computeSouthRow);
             for (std::uint32_t column = 0U; column < side; ++column) {
                 const std::size_t center = rowOffset + column;
-                const float centerElevation = elevationMetersInOut[center];
-                const float centerIntact = intactElevationMetersInOut[center];
-                const float centerGranular = std::max(granularThicknessMetersInOut[center], 0.0f);
-                const float centerCompetence = std::clamp(localRockCompetence[center], 0.10f, 1.0f);
-                const float centerDamage = std::clamp(rockDamage[center], 0.0f, 1.0f);
+                const float centerElevation = elevationData[center];
+                const float centerIntact = intactData[center];
+                const float centerGranular = std::max(granularData[center], 0.0f);
+                const float centerSpacingU = spacingUData[center];
+                const float centerSpacingV = spacingVData[center];
 
                 // A) Cohesive cliff stability check against 4 neighbors (never diffuses gentle or sub-H_c bedrock!).
-                const bool onOuterRim = (row == 0U || row + 1U == side || column == 0U || column + 1U == side);
+                // Fast pre-check against internal friction slope (~35 deg) skips >95% of cells before cohesion math.
+                float spalledMeters = 0.0f;
+                const bool onOuterRim = onRowRim || column == 0U || (column + 1U == side);
                 if (closedDomain || !onOuterRim) {
-                    const float cellRockMassCohesion = hasPerCellCohesion
-                                                           ? (std::max(cellCohesionPascals[center], 1.0e5f) *
-                                                              static_cast<float>(intactBedrockRockMassCohesionScale))
-                                                           : baseRockMassCohesionPascals;
-                    const float competenceStrength = 0.20f + 0.80f * centerCompetence * centerCompetence;
-                    const float effectiveCohesion =
-                        cellRockMassCohesion * competenceStrength * (1.0f - 0.85f * centerDamage);
-                    float maximumUnstableExcess = 0.0f;
-                    const auto checkIntactCliffFace = [&](std::size_t neighbor, float spacingMeters, float dirU,
-                                                          float dirV) noexcept {
-                        // Free unsupported subaerial bedrock face height above neighbor surface (talus aprons and
-                        // overlying hydrostatic fluid columns physically buttress the submerged lower cliff face).
-                        const float dropMeters = centerIntact - elevationMetersInOut[neighbor];
-                        if (!(dropMeters > 0.0f)) {
-                            return;
+                    const float westSpacing = column > 0U ? 0.5f * (centerSpacingU + spacingUData[center - 1U]) : 0.0f;
+                    const float eastSpacing =
+                        (column + 1U < side) ? 0.5f * (centerSpacingU + spacingUData[center + 1U]) : 0.0f;
+                    const float northSpacing = row > 0U ? 0.5f * (centerSpacingV + spacingVData[center - side]) : 0.0f;
+                    const float southSpacing =
+                        computeSouthRow ? 0.5f * (centerSpacingV + spacingVData[center + side]) : 0.0f;
+
+                    const float westDrop = column > 0U ? (centerIntact - elevationData[center - 1U]) : 0.0f;
+                    const float eastDrop = (column + 1U < side) ? (centerIntact - elevationData[center + 1U]) : 0.0f;
+                    const float northDrop = row > 0U ? (centerIntact - elevationData[center - side]) : 0.0f;
+                    const float southDrop = computeSouthRow ? (centerIntact - elevationData[center + side]) : 0.0f;
+
+                    const bool westSteep = westDrop > steepPrecheckSlopeThreshold * westSpacing;
+                    const bool eastSteep = eastDrop > steepPrecheckSlopeThreshold * eastSpacing;
+                    const bool northSteep = northDrop > steepPrecheckSlopeThreshold * northSpacing;
+                    const bool southSteep = southDrop > steepPrecheckSlopeThreshold * southSpacing;
+                    if (westSteep || eastSteep || northSteep || southSteep) {
+                        const float centerCompetence = std::clamp(localRockCompetence[center], 0.10f, 1.0f);
+                        const float centerDamage = std::clamp(rockDamage[center], 0.0f, 1.0f);
+                        const float cellRockMassCohesion =
+                            hasPerCellCohesion ? (std::max(cellCohesionPascals[center], 1.0e5f) *
+                                                  static_cast<float>(intactBedrockRockMassCohesionScale))
+                                               : baseRockMassCohesionPascals;
+                        const float competenceStrength = 0.20f + 0.80f * centerCompetence * centerCompetence;
+                        const float effectiveCohesion =
+                            cellRockMassCohesion * competenceStrength * (1.0f - 0.85f * centerDamage);
+                        float maximumUnstableExcess = 0.0f;
+                        const auto evaluateFaceExcess = [&](float dropMeters, float spacingMeters, float directionU,
+                                                            float directionV) noexcept {
+                            float faceCohesion = effectiveCohesion;
+                            if (hasJointAxes) {
+                                faceCohesion *= evaluateJointCohesionScale(
+                                    directionU, directionV, principalAxisU[center], principalAxisV[center],
+                                    principalAnisotropy[center], jointStrength);
+                            }
+                            maximumUnstableExcess = std::max(
+                                maximumUnstableExcess, evaluateCulmannUnstableExcessMeters(dropMeters, spacingMeters,
+                                                                                           faceCohesion, unitWeight));
+                        };
+                        if (westSteep) {
+                            evaluateFaceExcess(westDrop, westSpacing, -1.0f, 0.0f);
                         }
-                        float faceCohesion = effectiveCohesion;
-                        if (hasJointAxes) {
-                            faceCohesion *=
-                                evaluateJointCohesionScale(dirU, dirV, principalAxisU[center], principalAxisV[center],
-                                                           principalAnisotropy[center], jointStrength);
+                        if (eastSteep) {
+                            evaluateFaceExcess(eastDrop, eastSpacing, 1.0f, 0.0f);
                         }
-                        maximumUnstableExcess = std::max(
-                            maximumUnstableExcess,
-                            evaluateCulmannUnstableExcessMeters(dropMeters, spacingMeters, faceCohesion, unitWeight));
-                    };
-                    if (column > 0U) {
-                        const std::size_t west = center - 1U;
-                        checkIntactCliffFace(west, 0.5f * (cellSpacingMetersU[center] + cellSpacingMetersU[west]),
-                                             -1.0f, 0.0f);
-                    }
-                    if (column + 1U < side) {
-                        const std::size_t east = center + 1U;
-                        checkIntactCliffFace(east, 0.5f * (cellSpacingMetersU[center] + cellSpacingMetersU[east]), 1.0f,
-                                             0.0f);
-                    }
-                    if (row > 0U) {
-                        const std::size_t north = center - side;
-                        checkIntactCliffFace(north, 0.5f * (cellSpacingMetersV[center] + cellSpacingMetersV[north]),
-                                             0.0f, -1.0f);
-                    }
-                    if (computeSouthRow) {
-                        const std::size_t south = center + side;
-                        checkIntactCliffFace(south, 0.5f * (cellSpacingMetersV[center] + cellSpacingMetersV[south]),
-                                             0.0f, 1.0f);
-                    }
-                    if (maximumUnstableExcess > 0.0f) {
-                        scratch.spallMeters[center] = maximumSpallFractionPerStep * maximumUnstableExcess;
+                        if (northSteep) {
+                            evaluateFaceExcess(northDrop, northSpacing, 0.0f, -1.0f);
+                        }
+                        if (southSteep) {
+                            evaluateFaceExcess(southDrop, southSpacing, 0.0f, 1.0f);
+                        }
+                        if (maximumUnstableExcess > 0.0f) {
+                            spalledMeters = maximumSpallFractionPerStep * maximumUnstableExcess;
+                        }
                     }
                 }
+                spallData[center] = spalledMeters;
 
                 // B) Cohesionless granular Roering (1999) nonlinear transport (strictly zero flux when
                 // donorGranular==0).
                 const auto computeGranularRoeringFaceFlux = [&](std::size_t neighbor, float faceSpacing,
                                                                 float faceLength) noexcept -> float {
-                    const float deltaElevation = elevationMetersInOut[neighbor] - centerElevation;
+                    const float neighborGranular = granularData[neighbor];
+                    if (!(centerGranular > 1.0e-5f) && !(neighborGranular > 1.0e-5f)) {
+                        return 0.0f;
+                    }
+                    const float deltaElevation = elevationData[neighbor] - centerElevation;
                     if (deltaElevation == 0.0f) {
                         return 0.0f;
                     }
                     const bool flowsFromCenter = deltaElevation < 0.0f;
                     const std::size_t donor = flowsFromCenter ? center : neighbor;
-                    const float donorGranular =
-                        flowsFromCenter ? centerGranular : std::max(granularThicknessMetersInOut[neighbor], 0.0f);
+                    const float donorGranular = flowsFromCenter ? centerGranular : std::max(neighborGranular, 0.0f);
                     if (!(donorGranular > 1.0e-5f)) {
                         return 0.0f;
                     }
                     const float slope = deltaElevation / faceSpacing;
-                    const float slopeRatioSquared =
-                        (slope * slope) / std::max(dryReposeSlopeFloat * dryReposeSlopeFloat, 1.0e-4f);
-                    const float normalizedRatio = slopeRatioSquared / maximumRoeringSlopeRatioSquared;
+                    const float slopeRatioSquared = (slope * slope) * inverseDryReposeSlopeSquared;
+                    const float normalizedRatio = slopeRatioSquared * inverseMaximumRoeringSlopeRatioSquared;
                     const float boundedSlopeRatioSquared =
                         slopeRatioSquared / std::sqrt(1.0f + normalizedRatio * normalizedRatio);
                     const float nonlinearBoost = 1.0f / (1.0f - boundedSlopeRatioSquared);
                     const float granularMobility = donorGranular / (donorGranular + granularReference);
                     const float rawVolumeFlux =
                         -baseDiffusivity * granularMobility * nonlinearBoost * slope * faceLength;
-                    const float minimumCellArea =
-                        std::min(cellAreaSquareMeters[center], cellAreaSquareMeters[neighbor]);
+                    const float minimumCellArea = std::min(cellAreaData[center], cellAreaData[neighbor]);
                     const float maximumStableVolume =
                         std::min(maximumStableFaceTransferFraction * minimumCellArea * std::abs(deltaElevation),
-                                 maximumDonorGranularFaceFraction * cellAreaSquareMeters[donor] * donorGranular);
+                                 maximumDonorGranularFaceFraction * cellAreaData[donor] * donorGranular);
                     const float fluxRatio = rawVolumeFlux / std::max(maximumStableVolume, 1.0e-6f);
                     return rawVolumeFlux / std::sqrt(1.0f + fluxRatio * fluxRatio);
                 };
 
                 if (column + 1U < side) {
                     const std::size_t east = center + 1U;
-                    scratch.faceFluxEastCubicMeters[center] = computeGranularRoeringFaceFlux(
-                        east, 0.5f * (cellSpacingMetersU[center] + cellSpacingMetersU[east]),
-                        0.5f * (cellSpacingMetersV[center] + cellSpacingMetersV[east]));
+                    faceFluxEastData[center] =
+                        computeGranularRoeringFaceFlux(east, 0.5f * (centerSpacingU + spacingUData[east]),
+                                                       0.5f * (centerSpacingV + spacingVData[east]));
+                } else {
+                    faceFluxEastData[center] = 0.0f;
                 }
                 if (computeSouthRow) {
                     const std::size_t south = center + side;
-                    scratch.faceFluxSouthCubicMeters[center] = computeGranularRoeringFaceFlux(
-                        south, 0.5f * (cellSpacingMetersV[center] + cellSpacingMetersV[south]),
-                        0.5f * (cellSpacingMetersU[center] + cellSpacingMetersU[south]));
+                    faceFluxSouthData[center] =
+                        computeGranularRoeringFaceFlux(south, 0.5f * (centerSpacingV + spacingVData[south]),
+                                                       0.5f * (centerSpacingU + spacingUData[south]));
+                } else {
+                    faceFluxSouthData[center] = 0.0f;
                 }
             }
         }

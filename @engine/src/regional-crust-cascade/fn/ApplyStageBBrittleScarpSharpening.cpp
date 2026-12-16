@@ -71,14 +71,14 @@ void applyStageBBrittleScarpSharpening(const RegionalCrustSourceView& sourceView
                 const std::size_t center = rowOffset + column;
                 const float damage = tileInOut.rockDamage[center];
                 const float damageGate = smoothRampZeroOne(damage, 0.04f, 0.26f);
-                if (!(damageGate > 1.0e-4f)) {
+                if (!(damageGate > 0.0f)) {
                     continue;
                 }
                 const float dryGate =
                     hasFluidGrid
                         ? (1.0f - smoothRampZeroOne(tileInOut.emplacedFluidThicknessMeters[center], 0.005f, 0.08f))
                         : 1.0f;
-                if (!(dryGate > 1.0e-4f)) {
+                if (!(dryGate > 0.0f)) {
                     continue;
                 }
 
@@ -97,11 +97,11 @@ void applyStageBBrittleScarpSharpening(const RegionalCrustSourceView& sourceView
                 const float slopeV = 0.5f * (southIntact - northIntact) * inverseV;
                 const float slopeMagnitude = std::hypot(slopeU, slopeV);
                 const float slopeGate = smoothRampZeroOne(slopeMagnitude, 0.16f, 0.42f);
-                if (!(slopeGate > 1.0e-4f)) {
+                if (!(slopeGate > 0.0f)) {
                     continue;
                 }
                 const float ceilingGate = 1.0f - smoothRampZeroOne(slopeMagnitude, 1.15f, 2.05f);
-                if (!(ceilingGate > 1.0e-4f)) {
+                if (!(ceilingGate > 0.0f)) {
                     continue;
                 }
 
@@ -124,15 +124,16 @@ void applyStageBBrittleScarpSharpening(const RegionalCrustSourceView& sourceView
                 constexpr float focusScaleMeters = 4'200.0f;
                 const float baseInflectionRatio =
                     (focusScaleMeters * curvatureAlongSlope) / std::hypot(slopeMagnitude, 0.24f);
-                // Early-out before 3D fabric noise whenever |baseInflectionRatio| exceeds sqrt(18) + 0.38 = 4.623.
-                if (std::abs(baseInflectionRatio) > 4.63f) {
+                // Early-out before 3D fabric noise whenever |baseInflectionRatio| exceeds sqrt(40) + 0.38 = 6.705
+                // (where exp(-20) = 2e-9 -> < 1e-7 m, eliminating Gaussian-tail truncation steps).
+                if (std::abs(baseInflectionRatio) > 6.71f) {
                     continue;
                 }
                 const float spurField = static_cast<float>(
                     evaluateOutcropSpurCompetenceField(fabricBasis, cellUnitDirections[center], planetRadiusMeters));
                 const float inflectionRatio = baseInflectionRatio + 0.38f * spurField;
                 const float inflectionSquared = inflectionRatio * inflectionRatio;
-                if (!(inflectionSquared < 18.0f)) {
+                if (!(inflectionSquared < 40.0f)) {
                     continue;
                 }
 

@@ -67,7 +67,7 @@ void applyStageABrittleShearLocalization(const RegionalCrustSourceView& sourceVi
 
     const CrustalFabricBasisSet fabricBasis = buildCrustalFabricBasisSet(resolveRegionalCrustFabricSeed(sourceView));
 
-    std::vector<glm::vec3> brittleFluxVectors(totalCellsConstant, glm::vec3{0.0f});
+    std::vector<core::Vector3Double> brittleFluxVectors(totalCellsConstant, core::Vector3Double{0.0, 0.0, 0.0});
     runRegionalTileRowBatches(sideCellsConstant, workQueue, [&](std::uint32_t beginRow, std::uint32_t endRow) noexcept {
         for (std::uint32_t row = beginRow; row < endRow; ++row) {
             const std::size_t rowOffset = static_cast<std::size_t>(row) * sideCellsConstant;
@@ -107,12 +107,9 @@ void applyStageABrittleShearLocalization(const RegionalCrustSourceView& sourceVi
                 const auto flux2D = evaluateStageABrittleTectonicFlux2D(
                     evaluation, fabricSample, macroFabricGradientA, macroFabricGradientB, relayFabricGradientA,
                     relayFabricGradientB, cellSpacingMeters, radiusMeters);
-                const core::Vector3Double fluxVector3D =
+                brittleFluxVectors[cellIndex] =
                     core::addVectors(core::scaleVector(tangentBasisA, flux2D.fluxSquareMetersA),
                                      core::scaleVector(tangentBasisB, flux2D.fluxSquareMetersB));
-                brittleFluxVectors[cellIndex] = glm::vec3{static_cast<float>(fluxVector3D.coordinateX),
-                                                          static_cast<float>(fluxVector3D.coordinateY),
-                                                          static_cast<float>(fluxVector3D.coordinateZ)};
             }
         }
     });

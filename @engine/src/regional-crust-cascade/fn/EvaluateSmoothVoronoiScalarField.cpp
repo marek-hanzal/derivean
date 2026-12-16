@@ -92,6 +92,8 @@ SmoothVoronoiBrittleFieldEvaluation evaluateSmoothVoronoiBrittleFields(
     JetAccumulator riftAccumulator{};
     double thicknessGradientSumA = 0.0;
     double thicknessGradientSumB = 0.0;
+    double compressionThrowSum = 0.0;
+    double riftThrowSum = 0.0;
     double plasticDamageSum = 0.0;
     double escarpmentActivitySum = 0.0;
     double throwCapacitySum = 0.0;
@@ -172,6 +174,8 @@ SmoothVoronoiBrittleFieldEvaluation evaluateSmoothVoronoiBrittleFields(
 
         thicknessGradientSumA += weight * core::computeDotProduct(sample.crustalThicknessGradient, tangentBasisA);
         thicknessGradientSumB += weight * core::computeDotProduct(sample.crustalThicknessGradient, tangentBasisB);
+        compressionThrowSum += weight * sample.compressionThrowActivity;
+        riftThrowSum += weight * sample.riftThrowActivity;
         plasticDamageSum += weight * sample.plasticDamage;
         escarpmentActivitySum += weight * sample.escarpmentActivity;
         throwCapacitySum += weight * sample.throwCapacityMeters;
@@ -195,6 +199,8 @@ SmoothVoronoiBrittleFieldEvaluation evaluateSmoothVoronoiBrittleFields(
                                                        weightHessianBB, weightHessianAB);
     evaluation.crustalThicknessGradientAxisA = thicknessGradientSumA * inverseWeight;
     evaluation.crustalThicknessGradientAxisB = thicknessGradientSumB * inverseWeight;
+    evaluation.compressionThrowActivity = std::clamp(compressionThrowSum * inverseWeight, 0.0, 1.0);
+    evaluation.riftThrowActivity = std::clamp(riftThrowSum * inverseWeight, 0.0, 1.0);
     evaluation.plasticDamage = std::clamp(plasticDamageSum * inverseWeight, 0.0, 1.0);
     evaluation.escarpmentActivity = std::clamp(escarpmentActivitySum * inverseWeight, 0.0, 1.0);
     evaluation.throwCapacityMeters = std::max(throwCapacitySum * inverseWeight, 0.0);

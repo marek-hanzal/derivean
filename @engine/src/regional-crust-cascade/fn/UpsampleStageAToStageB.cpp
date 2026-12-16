@@ -3,6 +3,7 @@
 #include "regional-crust-cascade/constant/RegionalCrustCascadeConstants.hpp"
 #include "regional-crust-cascade/fn/BuildStageBCoarseStratigraphyLattice.hpp"
 #include "regional-crust-cascade/fn/EvaluateCrustalFabricHeterogeneity.hpp"
+#include "regional-crust-cascade/fn/FilterLocalVoronoiSamples.hpp"
 #include "regional-crust-cascade/fn/RegionalCubeSphereAddressing.hpp"
 #include "regional-crust-cascade/fn/RegionalTileSolverHelpers.hpp"
 #include "regional-crust-cascade/fn/SampleRegionalCrustTile.hpp"
@@ -74,6 +75,32 @@ StageBUpsampleOutputs upsampleStageAToStageB(const RegionalCrustSourceView& sour
 
     const CrustalFabricBasisSet fabricBasis = buildCrustalFabricBasisSet(resolveRegionalCrustFabricSeed(sourceView));
     const double planetRadiusMeters = std::max(sourceView.planetRadiusMeters, 1'000.0);
+    // Evaluate Stage B 6.5 km / 900 m fabric cohesion heterogeneity on a world-aligned stride-8 (~128 m = 7 samples
+    // per 900 m correlation length) coarse lattice for exact cross-tile seam alignment and ~60x fewer 3D noise evals.
+    const bool evaluateCohesionFabric =
+        sourceView.hasStratigraphy || capabilities.parentHasFluid || sourceView.crustalSurface != nullptr;
+    AlignedTileCoarseLatticeLayout fabricLatticeLayout{};
+    std::uint32_t fabricLatticeSide = 0U;
+    std::vector<float> fabricCohesionLattice;
+    if (evaluateCohesionFabric) {
+        fabricLatticeLayout = buildAlignedTileCoarseLatticeLayout(8U);
+        fabricLatticeSide = static_cast<std::uint32_t>(fabricLatticeLayout.nodeIndices.size());
+        fabricCohesionLattice.resize(static_cast<std::size_t>(fabricLatticeSide) * fabricLatticeSide);
+        for (std::uint32_t latticeRow = 0U; latticeRow < fabricLatticeSide; ++latticeRow) {
+            const std::uint32_t cellRow = fabricLatticeLayout.nodeIndices[latticeRow];
+            const std::size_t latticeRowOffset = static_cast<std::size_t>(latticeRow) * fabricLatticeSide;
+            for (std::uint32_t latticeColumn = 0U; latticeColumn < fabricLatticeSide; ++latticeColumn) {
+                const std::uint32_t cellColumn = fabricLatticeLayout.nodeIndices[latticeColumn];
+                const auto nodeGeometry = computeCubeSphereCellGeometryFromTangents(
+                    tileKey.faceIndex, axisTangents.tangentU[cellColumn], axisTangents.derivativeU[cellColumn],
+                    axisTangents.tangentV[cellRow], axisTangents.derivativeV[cellRow], coordinateStep,
+                    planetRadiusMeters);
+                fabricCohesionLattice[latticeRowOffset + latticeColumn] =
+                    static_cast<float>(evaluateStageBCrustalCohesionMultiplier(fabricBasis, nodeGeometry.unitDirection,
+                                                                               planetRadiusMeters));
+            }
+        }
+    }
 
     const auto upsampleBatch = [&](std::size_t batchIndex) {
         const std::uint32_t beginRow = static_cast<std::uint32_t>(batchIndex * rowsPerBatch);
@@ -108,7 +135,7 @@ StageBUpsampleOutputs upsampleStageAToStageB(const RegionalCrustSourceView& sour
                         std::max(batchMaximumFluid[batchIndex], upsampled.mobileFluidMeters);
                 }
 
-                if (sourceView.hasStratigraphy || capabilities.parentHasFluid || sourceView.crustalSurface != nullptr) {
+                if (evaluateCohesionFabric) {
                     const std::uint32_t latticeColumn0 = lattice.bracketIndex[column];
                     const float latticeFractionX = lattice.bracketFraction[column];
                     const auto& node00 =
@@ -123,8 +150,21 @@ StageBUpsampleOutputs upsampleStageAToStageB(const RegionalCrustSourceView& sour
                     const float latticeWeight10 = latticeFractionX * (1.0f - latticeFractionY);
                     const float latticeWeight01 = (1.0f - latticeFractionX) * latticeFractionY;
                     const float latticeWeight11 = latticeFractionX * latticeFractionY;
-                    const float fabricCohesionMultiplier = static_cast<float>(evaluateStageBCrustalCohesionMultiplier(
-                        fabricBasis, outputs.unitDirections[cellIndex], planetRadiusMeters));
+                    const std::uint32_t fabricColumn0 = fabricLatticeLayout.bracketIndex[column];
+                    const std::uint32_t fabricRow0 = fabricLatticeLayout.bracketIndex[row];
+                    const float fabricFractionX = fabricLatticeLayout.bracketFraction[column];
+                    const float fabricFractionY = fabricLatticeLayout.bracketFraction[row];
+                    const std::size_t fabricRowOffset0 = static_cast<std::size_t>(fabricRow0) * fabricLatticeSide;
+                    const std::size_t fabricRowOffset1 = static_cast<std::size_t>(fabricRow0 + 1U) * fabricLatticeSide;
+                    const float fabricCohesionMultiplier =
+                        (1.0f - fabricFractionX) * (1.0f - fabricFractionY) *
+                            fabricCohesionLattice[fabricRowOffset0 + fabricColumn0] +
+                        fabricFractionX * (1.0f - fabricFractionY) *
+                            fabricCohesionLattice[fabricRowOffset0 + fabricColumn0 + 1U] +
+                        (1.0f - fabricFractionX) * fabricFractionY *
+                            fabricCohesionLattice[fabricRowOffset1 + fabricColumn0] +
+                        fabricFractionX * fabricFractionY *
+                            fabricCohesionLattice[fabricRowOffset1 + fabricColumn0 + 1U];
                     outputs.rockCohesionPascals[cellIndex] =
                         (latticeWeight00 * node00.rockCohesionPascals + latticeWeight10 * node10.rockCohesionPascals +
                          latticeWeight01 * node01.rockCohesionPascals + latticeWeight11 * node11.rockCohesionPascals) *

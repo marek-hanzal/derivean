@@ -49,7 +49,7 @@ struct BeltCrossStrikeFrame2D {
     const double acrossCrestCurvature = std::max(0.0, -minimumEigenvalue);
     const double alongCrestCurvature = std::max(0.0, -maximumEigenvalue);
     const double curvatureFloor = 2.0 * activityJet.value / (planetRadiusMeters * planetRadiusMeters);
-    if (!(acrossCrestCurvature > 0.05 * curvatureFloor)) {
+    if (!(acrossCrestCurvature > 1.0e-3 * curvatureFloor)) {
         return frame;
     }
 

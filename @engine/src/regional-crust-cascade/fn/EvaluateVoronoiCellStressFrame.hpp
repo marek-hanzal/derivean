@@ -29,6 +29,7 @@ struct VoronoiCellStressFrame {
     double asymmetryPolarity = 0.0;
     double principalAnisotropy = 0.0;
     double plasticDamage = 0.0;
+    double kinematicStrainDrive = 0.0;
     double brittleActivity = 0.0;
     double faultSpacingMeters = 4'800.0;
     double targetHalfReliefMeters = 0.0;
@@ -215,6 +216,7 @@ struct VoronoiCellStressFrame {
     frame.asymmetryPolarity = asymmetryPolarity;
     frame.principalAnisotropy = deviatoricRadius / std::sqrt(deviatoricRadius * deviatoricRadius + 0.03 * 0.03);
     frame.plasticDamage = damage;
+    frame.kinematicStrainDrive = strainDrive;
     frame.brittleActivity = brittleActivity;
     frame.faultSpacingMeters = faultSpacingMeters;
     frame.targetHalfReliefMeters = throwCapacityMeters * brittleActivity;

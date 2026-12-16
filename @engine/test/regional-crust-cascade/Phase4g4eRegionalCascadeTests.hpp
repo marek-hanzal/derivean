@@ -12,6 +12,7 @@
 #include "regional-crust-cascade/fn/EvaluateStageCOutcropMicroRelief.hpp"
 #include "regional-crust-cascade/fn/FocusActiveFluidConduits.hpp"
 #include "regional-crust-cascade/fn/RegionalCubeSphereAddressing.hpp"
+#include "regional-crust-cascade/fn/RegionalVoronoiNeighborhoodHelpers.hpp"
 #include "regional-crust-cascade/fn/SampleRegionalCrustTile.hpp"
 #include "regional-crust-cascade/fn/SolveStageAMacroTile.hpp"
 #include "regional-crust-cascade/fn/SolveStageBMicroTile.hpp"
@@ -1395,9 +1396,10 @@ namespace derivean::engine::test {
             const auto liveSource = makeRegionalCrustSourceView(*liveRelief->planetaryCells);
             const std::uint32_t liveStageBResolution = computeStageBGridResolution(liveSource.planetRadiusMeters);
             const std::uint32_t liveStageCResolution = computeStageCGridResolution(liveSource.planetRadiusMeters);
-            const auto& cellDirection = realGrid.cellDirections[liveTargetCell];
-            const auto faceB =
-                simulation::crustalImpacts::projectUnitDirectionToCubeSphereTile(cellDirection, liveStageBResolution);
+            const core::Vector3Double conduitDirection =
+                computePermeabilityWeightedConduitDirection(realGrid, liveCrustal.get(), liveTargetCell);
+            const auto faceB = simulation::crustalImpacts::projectUnitDirectionToCubeSphereTile(conduitDirection,
+                                                                                                liveStageBResolution);
             RegionalCrustCascadeCache liveCache{};
             core::WorkQueue workerQueue(4U);
             const auto tileB =

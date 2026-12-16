@@ -18,6 +18,19 @@ struct StageBStratigraphicProfileGrid {
     std::vector<std::array<float, surfaceExplorer::surfaceStratigraphyLayerCount>> layerCompetence;
 };
 
+// Invariant per-cell inverse spacings and cohesion-yield sensitivity precomputed once before the Stage B iteration
+// loop so repeated 14-step jointing evaluations avoid redundant divisions and square roots (bit-exact with inline
+// evaluation).
+struct StageBJointingPrecomputedFactors {
+    std::vector<float> inverseSpacingU;
+    std::vector<float> inverseSpacingV;
+    std::vector<float> cohesionYieldSensitivity;
+};
+
+[[nodiscard]] StageBJointingPrecomputedFactors buildStageBJointingPrecomputedFactors(
+    std::span<const float> spacingU, std::span<const float> spacingV, std::span<const float> rockCohesionPascals,
+    core::WorkQueue* workQueue = nullptr);
+
 // Synchronous single-stencil-radius step of Pollard & Aydin (1988) / Anderson (1951) conjugate brittle fracture &
 // jointing localization on 16 m bedrock, updating effective stratigraphic competence and rockDamage without modifying
 // elevation (strict mass conservation is enforced by the paired Roering finite-volume step).
@@ -29,6 +42,6 @@ void stepStageBConjugateJointingAndStratigraphy(
     const StageBStratigraphicProfileGrid& stratigraphy, std::span<const float> jointDamageIn,
     std::vector<float>& nextJointDamageOut, std::vector<float>& effectiveRockDamageOut,
     std::vector<float>& effectiveCompetenceOut, core::WorkQueue* workQueue = nullptr,
-    std::span<const float> rockCohesionPascals = {});
+    std::span<const float> rockCohesionPascals = {}, const StageBJointingPrecomputedFactors* precomputed = nullptr);
 
 } // namespace derivean::engine::regionalCrustCascade

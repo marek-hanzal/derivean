@@ -168,9 +168,11 @@ struct RidgeOffsetEstimate {
         const double distanceSquared = riftEstimate.offsetFromCrestAxisA * riftEstimate.offsetFromCrestAxisA +
                                        riftEstimate.offsetFromCrestAxisB * riftEstimate.offsetFromCrestAxisB;
         const double normalizedSquared = distanceSquared * inverseWidthSquared;
-        if (normalizedSquared < 18.0) {
-            riftAffinity = std::clamp(evaluation.riftActivity.value, 0.0, 1.0) * riftEstimate.crestActivation *
-                           std::exp(-0.5 * normalizedSquared);
+        if (normalizedSquared < 40.0) {
+            const double locatorRamp = std::clamp((evaluation.riftActivity.value - 1.0e-4) / 2.0e-3, 0.0, 1.0);
+            const double smoothLocatorGate = locatorRamp * locatorRamp * (3.0 - 2.0 * locatorRamp);
+            riftAffinity = std::clamp(evaluation.riftThrowActivity, 0.0, 1.0) * smoothLocatorGate *
+                           riftEstimate.crestActivation * std::exp(-0.5 * normalizedSquared);
         }
     }
 
@@ -181,8 +183,10 @@ struct RidgeOffsetEstimate {
             compressionEstimate.offsetFromCrestAxisA * compressionEstimate.offsetFromCrestAxisA +
             compressionEstimate.offsetFromCrestAxisB * compressionEstimate.offsetFromCrestAxisB;
         const double normalizedSquared = distanceSquared * inverseWidthSquared;
-        if (normalizedSquared < 18.0) {
-            sutureAffinity = std::clamp(evaluation.compressionActivity.value, 0.0, 1.0) *
+        if (normalizedSquared < 40.0) {
+            const double locatorRamp = std::clamp((evaluation.compressionActivity.value - 1.0e-4) / 2.0e-3, 0.0, 1.0);
+            const double smoothLocatorGate = locatorRamp * locatorRamp * (3.0 - 2.0 * locatorRamp);
+            sutureAffinity = std::clamp(evaluation.compressionThrowActivity, 0.0, 1.0) * smoothLocatorGate *
                              compressionEstimate.crestActivation * std::exp(-0.5 * normalizedSquared);
         }
     }
@@ -203,7 +207,7 @@ struct RidgeOffsetEstimate {
             const double focusScaleMeters = (0.30 * cellSpacingMeters * cellSpacingMeters) / safeWidth;
             const double inflectionRatio = (focusScaleMeters * curvatureAlongSlope) / elevationSlopeMagnitude;
             const double inflectionRatioSquared = inflectionRatio * inflectionRatio;
-            if (inflectionRatioSquared < 18.0) {
+            if (inflectionRatioSquared < 40.0) {
                 const double reliefActivation = localElevationJumpMeters / (localElevationJumpMeters + 90.0);
                 scarpAffinity = effectiveActivity * reliefActivation * std::exp(-0.5 * inflectionRatioSquared);
             }
@@ -217,7 +221,7 @@ struct RidgeOffsetEstimate {
                                        valleyEstimate.offsetFromCrestAxisB * valleyEstimate.offsetFromCrestAxisB;
         const double valleyWidth = std::max(safeWidth * 1.25, 0.05 * cellSpacingMeters);
         const double normalizedSquared = distanceSquared / (valleyWidth * valleyWidth);
-        if (normalizedSquared < 18.0) {
+        if (normalizedSquared < 40.0) {
             valleyAffinity = valleyEstimate.crestActivation * std::exp(-0.5 * normalizedSquared);
         }
     }

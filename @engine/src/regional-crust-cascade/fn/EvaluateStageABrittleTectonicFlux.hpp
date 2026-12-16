@@ -24,11 +24,11 @@ inline void accumulateStageAEscarpmentFlux2D(const SmoothVoronoiBrittleFieldEval
         std::hypot(evaluation.elevation.gradientAxisA, evaluation.elevation.gradientAxisB);
     const double localElevationJumpMeters = elevationSlopeMagnitude * cellSpacingMeters;
     const double activeBeltDrive =
-        std::max(std::max(evaluation.riftActivity.value, 0.0), std::max(evaluation.compressionActivity.value, 0.0));
+        std::max(std::max(evaluation.riftThrowActivity, 0.0), std::max(evaluation.compressionThrowActivity, 0.0));
     const double beltSuppression = 1.0 - 0.96 * std::clamp(2.5 * activeBeltDrive, 0.0, 1.0);
     const double effectiveEscarpmentActivity =
         beltSuppression * evaluateStructuralEscarpmentActivity(evaluation, localElevationJumpMeters, cellSpacingMeters);
-    if (!(localElevationJumpMeters > 10.0) || !(effectiveEscarpmentActivity > 1.0e-4)) {
+    if (!(localElevationJumpMeters > 1.0e-2) || !(effectiveEscarpmentActivity > 1.0e-8)) {
         return;
     }
 
@@ -67,7 +67,7 @@ inline void accumulateStageAEscarpmentFlux2D(const SmoothVoronoiBrittleFieldEval
     const double inflectionRatio =
         (focusScaleMeters * locatorCurvature) / regularizedSlopeDenominator + 0.22 * fabric.macroFabricValue;
     const double inflectionRatioSquared = inflectionRatio * inflectionRatio;
-    if (!(inflectionRatioSquared < 24.0)) {
+    if (!(inflectionRatioSquared < 64.0)) {
         return;
     }
 
@@ -92,9 +92,11 @@ inline void accumulateStageASteppedRiftFlux2D(const SmoothVoronoiBrittleFieldEva
                                               double maximumScarpSlope, double planetRadiusMeters,
                                               TangentFluxVector2D& totalFluxInOut) noexcept {
     const auto riftFrame = evaluateBeltCrossStrikeFrame2D(evaluation.riftActivity, planetRadiusMeters);
-    if (!riftFrame.active) {
+    if (!riftFrame.active || !(evaluation.riftThrowActivity > 1.0e-5)) {
         return;
     }
+    const double locatorRamp = std::clamp((evaluation.riftActivity.value - 1.0e-4) / 2.0e-3, 0.0, 1.0);
+    const double smoothLocatorGate = locatorRamp * locatorRamp * (3.0 - 2.0 * locatorRamp);
 
     double macroBendA = 0.0;
     double macroBendB = 0.0;
@@ -107,11 +109,11 @@ inline void accumulateStageASteppedRiftFlux2D(const SmoothVoronoiBrittleFieldEva
         1.18 * evaluation.flexuralSpacingMeters * (0.92 + 0.08 * fabric.cohesionStrengthMultiplier), 4'000.0, 8'400.0);
     const double riftHalfWidthMeters = std::clamp(
         2.30 * blockSpacingMeters *
-            (0.78 + 0.42 * evaluation.plasticDamage + 0.16 * std::clamp(evaluation.riftActivity.value, 0.0, 1.0)),
+            (0.78 + 0.42 * evaluation.plasticDamage + 0.16 * std::clamp(evaluation.riftThrowActivity, 0.0, 1.0)),
         8'000.0, 23'000.0);
-    const double baseRiftThrowMeters =
-        (evaluation.throwCapacityMeters * evaluation.riftActivity.value * riftFrame.crestActivation) /
-        riftFrame.dimensionNormalization;
+    const double baseRiftThrowMeters = (evaluation.throwCapacityMeters * evaluation.riftThrowActivity *
+                                        smoothLocatorGate * riftFrame.crestActivation) /
+                                       riftFrame.dimensionNormalization;
     const double competenceThrowScale = 0.84 + 0.24 * fabric.cohesionStrengthMultiplier;
 
     // B1. Wide flat-floored central axial rift graben pushing mass outward onto flanking border-fault shoulders.
@@ -155,7 +157,7 @@ inline void accumulateStageASteppedRiftFlux2D(const SmoothVoronoiBrittleFieldEva
             halfWidthDifference * (signedShiftMeters / std::hypot(signedShiftMeters, 2.0 * scarpHalfWidthMeters));
         const double normalizedSquared =
             (signedShiftMeters * signedShiftMeters) / (effectiveWidthMeters * effectiveWidthMeters);
-        if (!(normalizedSquared < 18.0)) {
+        if (!(normalizedSquared < 64.0)) {
             continue;
         }
         const double originGateRadius = 0.45 * targetRadiusMeters;
@@ -167,7 +169,7 @@ inline void accumulateStageASteppedRiftFlux2D(const SmoothVoronoiBrittleFieldEva
         const double outerEnEchelonRamp = rawOuterRamp * rawOuterRamp * (3.0 - 2.0 * rawOuterRamp);
         const double relaySegmentation =
             tierIndex == 0 ? (0.64 + 0.36 * (0.5 + 0.5 * fabric.mesoFabricValue)) : outerEnEchelonRamp;
-        if (!(relaySegmentation > 1.0e-4)) {
+        if (!(relaySegmentation > 0.0)) {
             continue;
         }
         const double rawTierMeters =
@@ -189,9 +191,11 @@ inline void accumulateStageACriticalTaperThrustBeltFlux2D(const SmoothVoronoiBri
                                                           double maximumScarpSlope, double planetRadiusMeters,
                                                           TangentFluxVector2D& totalFluxInOut) noexcept {
     const auto compressionFrame = evaluateBeltCrossStrikeFrame2D(evaluation.compressionActivity, planetRadiusMeters);
-    if (!compressionFrame.active) {
+    if (!compressionFrame.active || !(evaluation.compressionThrowActivity > 1.0e-5)) {
         return;
     }
+    const double locatorRamp = std::clamp((evaluation.compressionActivity.value - 1.0e-4) / 2.0e-3, 0.0, 1.0);
+    const double smoothLocatorGate = locatorRamp * locatorRamp * (3.0 - 2.0 * locatorRamp);
 
     double macroBendA = 0.0;
     double macroBendB = 0.0;
@@ -204,14 +208,13 @@ inline void accumulateStageACriticalTaperThrustBeltFlux2D(const SmoothVoronoiBri
 
     const double imbricateSpacingMeters = std::clamp(
         1.32 * evaluation.flexuralSpacingMeters * (0.92 + 0.08 * fabric.cohesionStrengthMultiplier), 4'600.0, 10'200.0);
-    const double beltHalfWidthMeters =
-        std::clamp(2.45 * imbricateSpacingMeters *
-                       (0.78 + 0.42 * evaluation.plasticDamage +
-                        0.16 * std::clamp(evaluation.compressionActivity.value, 0.0, 1.0)),
-                   9'500.0, 28'500.0);
-    const double baseCompressionThrowMeters =
-        (evaluation.throwCapacityMeters * evaluation.compressionActivity.value * compressionFrame.crestActivation) /
-        compressionFrame.dimensionNormalization;
+    const double beltHalfWidthMeters = std::clamp(
+        2.45 * imbricateSpacingMeters *
+            (0.78 + 0.42 * evaluation.plasticDamage + 0.16 * std::clamp(evaluation.compressionThrowActivity, 0.0, 1.0)),
+        9'500.0, 28'500.0);
+    const double baseCompressionThrowMeters = (evaluation.throwCapacityMeters * evaluation.compressionThrowActivity *
+                                               smoothLocatorGate * compressionFrame.crestActivation) /
+                                              compressionFrame.dimensionNormalization;
     const double competenceThrowScale = 0.84 + 0.24 * fabric.cohesionStrengthMultiplier;
 
     // C-infinity slope-regularized regional polarity (zero step jump when regional slope crosses zero at belt crest).
@@ -235,7 +238,7 @@ inline void accumulateStageACriticalTaperThrustBeltFlux2D(const SmoothVoronoiBri
 
     const double wedgeHalfWidthMeters = 0.86 * beltHalfWidthMeters * axialAsymmetryScale;
     const double wedgeNormalizedSquared = axialDistanceSquared / (wedgeHalfWidthMeters * wedgeHalfWidthMeters);
-    if (wedgeNormalizedSquared < 18.0) {
+    if (wedgeNormalizedSquared < 64.0) {
         const double rawWedgeMeters = 0.38 * baseCompressionThrowMeters * (0.88 + 0.16 * fabric.macroFabricValue);
         const double wedgeAmplitudeMeters =
             std::min(rawWedgeMeters, (0.36 * maximumScarpSlope / 1.40) * wedgeHalfWidthMeters);
@@ -249,7 +252,7 @@ inline void accumulateStageACriticalTaperThrustBeltFlux2D(const SmoothVoronoiBri
         std::clamp(0.38 * imbricateSpacingMeters, 1'900.0, 3'000.0) * axialAsymmetryScale;
     const double primaryNormalizedSquared =
         axialDistanceSquared / (primaryRidgeHalfWidthMeters * primaryRidgeHalfWidthMeters);
-    if (primaryNormalizedSquared < 20.0) {
+    if (primaryNormalizedSquared < 64.0) {
         const double rawPrimaryMeters = 0.56 * baseCompressionThrowMeters * competenceThrowScale;
         const double primaryAmplitudeMeters =
             std::min(rawPrimaryMeters, (0.44 * maximumScarpSlope / 1.40) * primaryRidgeHalfWidthMeters);
@@ -278,7 +281,7 @@ inline void accumulateStageACriticalTaperThrustBeltFlux2D(const SmoothVoronoiBri
                                (signedShiftMeters / std::hypot(signedShiftMeters, 2.0 * forelandScarpHalfWidthMeters));
         const double normalizedSquared =
             (signedShiftMeters * signedShiftMeters) / (effectiveWidthMeters * effectiveWidthMeters);
-        if (normalizedSquared < 18.0) {
+        if (normalizedSquared < 64.0) {
             const double originGateRadius = 0.45 * targetRadiusMeters;
             const double originGate =
                 (radialMeters * radialMeters) / (radialMeters * radialMeters + originGateRadius * originGateRadius);

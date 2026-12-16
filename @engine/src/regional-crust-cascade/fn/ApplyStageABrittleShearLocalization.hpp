@@ -14,7 +14,17 @@
 namespace derivean::engine::regionalCrustCascade {
 
 // Evaluates exact finite-volume divergence of a cell-centered horizontal tectonic mass-transfer flux vector Q [m^2]
-// onto elevationMetersInOut. When zeroExteriorBoundaryFlux is true, conserves total volume strictly to float precision.
+// onto elevationMetersInOut in double precision (eliminating float32 cancellation across 20-55 km regional belts).
+// When zeroExteriorBoundaryFlux is true, conserves total volume strictly to floating-point precision.
+void applyConservativeVectorFluxDivergence(std::uint32_t sideCells, std::span<const float> cellSpacingMetersU,
+                                           std::span<const float> cellSpacingMetersV,
+                                           std::span<const float> cellAreaSquareMeters,
+                                           std::span<const glm::vec3> tangentUnitU,
+                                           std::span<const glm::vec3> tangentUnitV,
+                                           std::span<const core::Vector3Double> massTransferFluxVectorsSquareMeters,
+                                           bool zeroExteriorBoundaryFlux, std::vector<float>& elevationMetersInOut,
+                                           std::vector<float>& deltaElevationOut, core::WorkQueue* workQueue = nullptr);
+
 void applyConservativeVectorFluxDivergence(std::uint32_t sideCells, std::span<const float> cellSpacingMetersU,
                                            std::span<const float> cellSpacingMetersV,
                                            std::span<const float> cellAreaSquareMeters,
