@@ -77,10 +77,6 @@ std::expected<BuoyantMeltAscentSummary, std::string> applyBuoyantMeltAscent(
             const double accumulatedStrain = column < stressField.accumulatedPlasticStrains.size()
                                                  ? stressField.accumulatedPlasticStrains[column]
                                                  : 0.0;
-            const double ambientSurfaceSkinTemperature = (column < stressField.surfaceSkinTemperaturesKelvin.size() &&
-                                                          stressField.surfaceSkinTemperaturesKelvin[column] > 0.0)
-                                                             ? stressField.surfaceSkinTemperaturesKelvin[column]
-                                                             : states[surfaceCell].temperatureKelvin;
 
             const double surfaceSolidFraction = std::clamp(1.0 - surfaceFluidMobility, 0.0, 1.0);
             const double surfaceOuterRadius = fields.outerRadiusMeters[surfaceCell];
@@ -123,11 +119,9 @@ std::expected<BuoyantMeltAscentSummary, std::string> applyBuoyantMeltAscent(
             }
 
             if (trackMorphology) {
-                updateVolcanicColumnMorphology(morphologyMemory->columns[column], grid.cellDirections[column],
-                                               surfaceArea, ambientSurfaceSkinTemperature, surfaceFluidMobility,
-                                               outcome.massTransferred ? outcome.eruptedVolumeCubicMeters : 0.0,
-                                               outcome.eruptedMagmaTemperatureKelvin, durationSeconds,
-                                               outcome.remainingCoolingDurationSeconds);
+                updateColumnSurfaceEmplacementMemory(
+                    morphologyMemory->columns[column], grid.cellDirections[column], surfaceArea, surfaceFluidMobility,
+                    outcome.massTransferred ? outcome.eruptedVolumeCubicMeters : 0.0, durationSeconds);
             }
             if (outcome.massTransferred) {
                 stressField.columns[column].volcanicEruptionRateMetersPerSecond =

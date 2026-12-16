@@ -97,6 +97,10 @@ Sha256Digest computePlanetStateDigest(const planetRun::Snapshot& planetSnapshot)
         updateSha256Double(hashState, impacts.elapsedBombardmentSeconds);
         updateSha256Unsigned64(hashState, impacts.completedStepCount);
         updateSha256Double(hashState, impacts.referenceGravityMetersPerSecondSquared);
+        updateSha256Unsigned64(hashState, impacts.cumulativeBolideCount);
+        updateSha256Double(hashState, impacts.cumulativeImpactorAccretedMassKilograms);
+        updateSha256Double(hashState, impacts.cumulativeImpactorDeliveredKineticEnergyJoules);
+        updateSha256Double(hashState, impacts.cumulativeImpactMeltVolumeCubicMeters);
         updateSha256Unsigned64(hashState, impacts.macroCraters.size());
         for (const auto& crater : impacts.macroCraters) {
             updateSha256Float(hashState, crater.centerDirectionX);
@@ -111,6 +115,18 @@ Sha256Digest computePlanetStateDigest(const planetRun::Snapshot& planetSnapshot)
         updateSha256Floats(hashState, impacts.cellImpactFluencePerSquareKilometer);
         updateSha256Unsigned64(hashState, impacts.cellImpactBurialDepthMeters.size());
         updateSha256Floats(hashState, impacts.cellImpactBurialDepthMeters);
+        updateSha256Unsigned64(hashState, impacts.cellImpactBurialFluenceFloor.size());
+        updateSha256Floats(hashState, impacts.cellImpactBurialFluenceFloor);
+        updateSha256Unsigned64(hashState, impacts.cellBakedImpactReliefMeters.size());
+        updateSha256Floats(hashState, impacts.cellBakedImpactReliefMeters);
+        updateSha256Unsigned64(hashState, impacts.cellSurfaceGenerationId.size());
+        for (const std::uint32_t generation : impacts.cellSurfaceGenerationId) {
+            updateSha256Unsigned32(hashState, generation);
+        }
+        updateSha256Unsigned64(hashState, impacts.cellMaterialOriginX.size());
+        updateSha256Floats(hashState, impacts.cellMaterialOriginX);
+        updateSha256Floats(hashState, impacts.cellMaterialOriginY);
+        updateSha256Floats(hashState, impacts.cellMaterialOriginZ);
     } else {
         updateSha256Unsigned32(hashState, 0U);
     }

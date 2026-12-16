@@ -3,6 +3,7 @@
 #include "regional-crust-cascade/fn/UpsampleStageBToStageC.hpp"
 
 #include "crustal-impacts/fn/CubeSphereTileProjection.hpp"
+#include "crustal-impacts/fn/MaterialCoordinateMapping.hpp"
 #include "regional-crust-cascade/constant/RegionalCrustCascadeConstants.hpp"
 #include "regional-crust-cascade/fn/ReadRegionalCrustSourceCell.hpp"
 #include "regional-crust-cascade/fn/RegionalCubeSphereAddressing.hpp"
@@ -27,6 +28,7 @@ constexpr std::uint32_t parentCellsPerChildCore = regionalTileCoreSideCells / st
 struct StageCCornerMetadata {
     float impactFluencePerSquareKilometer = 0.0f;
     float thermalContractionRatio = 0.0f;
+    std::uint32_t surfaceGenerationId = 0U;
     float rockCohesionPascals = static_cast<float>(referenceIntactLaboratoryCohesionPascals);
     float fluidDensityKilogramsPerCubicMeter = 2'950.0f;
     float fluidViscosityPascalSeconds = 100.0f;
@@ -108,6 +110,8 @@ struct StageCCornerMetadata {
             blend(fluences[location.vertexCellIndices[0U]], fluences[location.vertexCellIndices[1U]],
                   fluences[location.vertexCellIndices[2U]]);
         result.impactFluencePerSquareKilometer = std::max(0.0f, rawFluence);
+        result.surfaceGenerationId = simulation::crustalImpacts::readCellSurfaceGenerationId(*sourceView.impactCatalog,
+                                                                                             location.nearestCellIndex);
     }
     return result;
 }
@@ -147,6 +151,7 @@ StageCUpsampleOutputs upsampleStageBToStageC(const RegionalCrustSourceView& sour
         tileOut.cornerImpactFluencePerSquareKilometer[cornerIndex] =
             corners[cornerIndex].impactFluencePerSquareKilometer;
         tileOut.cornerThermalContractionRatio[cornerIndex] = corners[cornerIndex].thermalContractionRatio;
+        tileOut.cornerSurfaceGenerationId[cornerIndex] = corners[cornerIndex].surfaceGenerationId;
     }
     std::sort(outputs.touchedVoronoiCells.begin(), outputs.touchedVoronoiCells.end());
     outputs.touchedVoronoiCells.erase(

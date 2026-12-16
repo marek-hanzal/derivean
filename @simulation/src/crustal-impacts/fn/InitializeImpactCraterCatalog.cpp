@@ -45,7 +45,9 @@ std::uint64_t deriveDeterministicBombardmentSeed(const world::MaterialFields& fi
     return hash != 0U ? hash : fallbackNonZeroBombardmentSeed;
 }
 
-ImpactCraterCatalog initializeImpactCraterCatalog(const world::MaterialFields& fields, std::uint32_t surfaceCellCount) {
+ImpactCraterCatalog initializeImpactCraterCatalog(const world::MaterialFields& fields,
+                                                  const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid) {
+    const std::uint32_t surfaceCellCount = surfaceGrid.totalCellCount;
     ImpactCraterCatalog catalog{};
     catalog.bombardmentSeed = deriveDeterministicBombardmentSeed(fields);
     catalog.elapsedBombardmentSeconds = 0.0;
@@ -53,8 +55,20 @@ ImpactCraterCatalog initializeImpactCraterCatalog(const world::MaterialFields& f
     catalog.referenceGravityMetersPerSecondSquared = earthReferenceSurfaceGravityMetersPerSecondSquared;
     catalog.cellImpactFluencePerSquareKilometer.assign(surfaceCellCount, 0.0F);
     catalog.cellImpactBurialDepthMeters.assign(surfaceCellCount, 0.0F);
+    catalog.cellImpactBurialFluenceFloor.assign(surfaceCellCount, 0.0F);
     catalog.cellImpactBurialFluenceCeiling.assign(surfaceCellCount, 0.0F);
     catalog.cellImpactDegradation.assign(surfaceCellCount, 0.0F);
+    catalog.cellBakedImpactReliefMeters.assign(surfaceCellCount, 0.0F);
+    catalog.cellSurfaceGenerationId.assign(surfaceCellCount, 0U);
+    catalog.cellMaterialOriginX.resize(surfaceCellCount);
+    catalog.cellMaterialOriginY.resize(surfaceCellCount);
+    catalog.cellMaterialOriginZ.resize(surfaceCellCount);
+    for (std::uint32_t cellIndex = 0U; cellIndex < surfaceCellCount; ++cellIndex) {
+        const auto& direction = surfaceGrid.cellDirections[cellIndex];
+        catalog.cellMaterialOriginX[cellIndex] = static_cast<float>(direction.coordinateX);
+        catalog.cellMaterialOriginY[cellIndex] = static_cast<float>(direction.coordinateY);
+        catalog.cellMaterialOriginZ[cellIndex] = static_cast<float>(direction.coordinateZ);
+    }
     return catalog;
 }
 

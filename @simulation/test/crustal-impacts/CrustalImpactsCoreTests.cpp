@@ -1,4 +1,5 @@
 #include "SimulationTestSupport.hpp"
+#include "crustal-impacts/CrustalImpactsAuditTests.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
 #include "crustal-impacts/constant/ImpactScalingConstants.hpp"
@@ -225,19 +226,25 @@ void checkBombardmentChronologyRetentionBurialAndSeeds(int& failures) {
         failures, floodedFloor > freshFloor + 20.0 && floodedFloor < 0.0 && floodedRim > 5.0 && erasedRim == 0.0,
         "Lava burial creates flat mare-flooded crater floors and erases fully buried craters");
 
-    // Deep flood-basalt resurfacing (>150 m) buries pre-existing craters while allowing fresh post-cooling impacts
-    // to accumulate cleanly on top of the solidified plain (never permanently silencing post-lava cratering).
+    // Deep flood-basalt resurfacing (800 m) monotonically buries older craters (never resets burial to 0 or shrinks
+    // fluence!) while subsequent fresh post-cooling impacts accumulate cleanly with 0 burial on top of the plain.
     std::vector<float> heavyFloodMeters(cellCount, 800.0F);
     CrustalImpactEvolutionInputs floodInputs = solidInputs;
     floodInputs.stepDepositedSurfaceFluidThicknessMeters = heavyFloodMeters;
     const float preFloodFluence = solidSeedA.cellImpactFluencePerSquareKilometer.front();
     static_cast<void>(evolveCrustalImpacts(grid, floodInputs, solidSeedA));
     const float postFloodFluence = solidSeedA.cellImpactFluencePerSquareKilometer.front();
+    const double preFloodCraterBurial =
+        evaluateBurialFillForArrivalFluence(solidSeedA, 0U, 0.5 * static_cast<double>(preFloodFluence));
+    static_cast<void>(evolveCrustalImpacts(grid, solidInputs, solidSeedA));
+    const double postFloodFreshCraterBurial =
+        evaluateBurialFillForArrivalFluence(solidSeedA, 0U, static_cast<double>(postFloodFluence) + 0.001);
     requireSimulationCondition(failures,
-                               postFloodFluence > 0.005F && postFloodFluence < preFloodFluence &&
-                                   solidSeedA.cellImpactBurialDepthMeters.front() == 0.0F,
-                               "Deep flood basalt buries older craters while retaining fresh post-cooling surface "
-                               "impacts on the solidified flow");
+                               postFloodFluence > preFloodFluence &&
+                                   std::abs(solidSeedA.cellImpactBurialDepthMeters.front() - 800.0F) < 1.0e-3F &&
+                                   std::abs(preFloodCraterBurial - 800.0) < 1.0e-3 && postFloodFreshCraterBurial == 0.0,
+                               "Deep flood basalt monotonically buries older craters (800 m) while fresh post-cooling "
+                               "impacts remain completely unburied (0 m) on top of the solidified flow");
 
     // Remelting a solid crust completely erases all surviving craters.
     static_cast<void>(evolveCrustalImpacts(grid, magmaInputs, solidSeedA));
@@ -318,6 +325,8 @@ int runCrustalImpactsCoreTests() {
     checkVolumeConservationAndGravityScaling(failures);
     checkBombardmentChronologyRetentionBurialAndSeeds(failures);
     checkCubeSphereAndVoronoiContinuity(failures);
+    checkPhysicalBolideStreamAndDtInvariance(failures);
+    checkPlateDriftRemeltResurfacingCapacityAndBuriedProfile(failures);
     return failures;
 }
 

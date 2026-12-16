@@ -17,6 +17,8 @@ struct ImpactCraterSpatialIndex {
     std::vector<std::uint32_t> macroIndicesByCell;
     std::vector<float> cellMaximumOneRingFluence;
     bool hasAnyActiveCraters = false;
+    bool hasAnyMaterialOriginDrift = false;
+    bool hasAnyBakedImpactRelief = false;
 };
 
 } // namespace derivean::simulation::crustalImpacts

@@ -425,7 +425,7 @@ using namespace derivean::engine::surfaceExplorer;
         return false;
     }
 
-    // 1. Verify legacy morphologyMemory volcanicVentTemperatureKelvin NEVER fabricates an Active POI on cold crust.
+    // 1. Verify morphologyMemory volume alone NEVER fabricates an Active POI on cold crust.
     auto coldLegacySnapshot = std::make_shared<planetRun::Snapshot>(evolvedSnapshot);
     auto coldCrustal =
         std::make_shared<simulation::crustalSurface::CrustalSurfaceState>(*evolvedSnapshot.crustalSurface);
@@ -439,7 +439,6 @@ using namespace derivean::engine::surfaceExplorer;
     fakeHotMemory->columns.resize(evolvedSnapshot.sample->matter->grid->totalCellCount);
     for (auto& column : fakeHotMemory->columns) {
         column.cumulativeVolcanicVolumeCubicMeters = 8.0e14;
-        column.volcanicVentTemperatureKelvin = 1'650.0;
     }
     auto coldContinuation = evolvedSnapshot.sample->continuation;
     coldContinuation.morphologyMemory = fakeHotMemory;

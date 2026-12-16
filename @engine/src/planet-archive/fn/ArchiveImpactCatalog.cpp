@@ -12,9 +12,9 @@ namespace {
 
 constexpr std::uint32_t impactCatalogRecordSignature = 0x504D4943U; // "CIMP" little-endian
 constexpr std::size_t impactCatalogHeaderBytes =
-    sizeof(std::uint32_t) * 2U + sizeof(std::uint64_t) * 2U + sizeof(double) * 2U;
+    sizeof(std::uint32_t) * 2U + sizeof(std::uint64_t) * 3U + sizeof(double) * 5U;
 constexpr std::size_t impactCraterRecordBytes = sizeof(float) * 10U + sizeof(std::uint32_t);
-constexpr std::size_t impactCatalogPerCellBytes = sizeof(float) * 4U;
+constexpr std::size_t impactCatalogPerCellBytes = sizeof(float) * 9U + sizeof(std::uint32_t);
 
 [[nodiscard]] bool appendFiniteFloatSpan(std::vector<std::byte>& bytes, std::span<const float> values) {
     for (float value : values) {
@@ -39,6 +39,19 @@ constexpr std::size_t impactCatalogPerCellBytes = sizeof(float) * 4U;
     return true;
 }
 
+void appendUnsigned32Span(std::vector<std::byte>& bytes, std::span<const std::uint32_t> values) {
+    for (std::uint32_t value : values) {
+        number::append(bytes, value);
+    }
+}
+
+void takeUnsigned32Vector(std::span<const std::byte>& cursor, std::vector<std::uint32_t>& output, std::uint32_t count) {
+    output.resize(count);
+    for (std::uint32_t index = 0U; index < count; ++index) {
+        output[index] = number::take<std::uint32_t>(cursor);
+    }
+}
+
 } // namespace
 
 std::size_t computeImpactCraterCatalogArchiveBytes(const simulation::crustalImpacts::ImpactCraterCatalog& catalog,
@@ -52,7 +65,13 @@ std::expected<void, std::string> appendImpactCraterCatalog(
     std::uint32_t expectedCellCount) {
     if (!std::isfinite(catalog.elapsedBombardmentSeconds) || catalog.elapsedBombardmentSeconds < 0.0 ||
         !std::isfinite(catalog.referenceGravityMetersPerSecondSquared) ||
-        !(catalog.referenceGravityMetersPerSecondSquared > 0.0)) {
+        !(catalog.referenceGravityMetersPerSecondSquared > 0.0) ||
+        !std::isfinite(catalog.cumulativeImpactorAccretedMassKilograms) ||
+        catalog.cumulativeImpactorAccretedMassKilograms < 0.0 ||
+        !std::isfinite(catalog.cumulativeImpactorDeliveredKineticEnergyJoules) ||
+        catalog.cumulativeImpactorDeliveredKineticEnergyJoules < 0.0 ||
+        !std::isfinite(catalog.cumulativeImpactMeltVolumeCubicMeters) ||
+        catalog.cumulativeImpactMeltVolumeCubicMeters < 0.0) {
         return std::unexpected("Impact crater catalog header contains invalid or non-finite values");
     }
     if (catalog.macroCraters.size() > simulation::crustalImpacts::maximumSurvivingMacroCraterCount) {
@@ -60,8 +79,11 @@ std::expected<void, std::string> appendImpactCraterCatalog(
     }
     const std::size_t count = expectedCellCount;
     if (catalog.cellImpactFluencePerSquareKilometer.size() != count ||
-        catalog.cellImpactBurialDepthMeters.size() != count || catalog.cellImpactBurialFluenceCeiling.size() != count ||
-        catalog.cellImpactDegradation.size() != count) {
+        catalog.cellImpactBurialDepthMeters.size() != count || catalog.cellImpactBurialFluenceFloor.size() != count ||
+        catalog.cellImpactBurialFluenceCeiling.size() != count || catalog.cellImpactDegradation.size() != count ||
+        catalog.cellBakedImpactReliefMeters.size() != count || catalog.cellSurfaceGenerationId.size() != count ||
+        catalog.cellMaterialOriginX.size() != count || catalog.cellMaterialOriginY.size() != count ||
+        catalog.cellMaterialOriginZ.size() != count) {
         return std::unexpected("Impact crater catalog per-cell arrays do not match crustal surface cell count");
     }
 
@@ -70,6 +92,10 @@ std::expected<void, std::string> appendImpactCraterCatalog(
     number::appendBinary64(bytes, catalog.elapsedBombardmentSeconds);
     number::append(bytes, catalog.completedStepCount);
     number::appendBinary64(bytes, catalog.referenceGravityMetersPerSecondSquared);
+    number::append(bytes, catalog.cumulativeBolideCount);
+    number::appendBinary64(bytes, catalog.cumulativeImpactorAccretedMassKilograms);
+    number::appendBinary64(bytes, catalog.cumulativeImpactorDeliveredKineticEnergyJoules);
+    number::appendBinary64(bytes, catalog.cumulativeImpactMeltVolumeCubicMeters);
     number::append(bytes, static_cast<std::uint32_t>(catalog.macroCraters.size()));
 
     for (const auto& crater : catalog.macroCraters) {
@@ -96,10 +122,16 @@ std::expected<void, std::string> appendImpactCraterCatalog(
 
     if (!appendFiniteFloatSpan(bytes, catalog.cellImpactFluencePerSquareKilometer) ||
         !appendFiniteFloatSpan(bytes, catalog.cellImpactBurialDepthMeters) ||
+        !appendFiniteFloatSpan(bytes, catalog.cellImpactBurialFluenceFloor) ||
         !appendFiniteFloatSpan(bytes, catalog.cellImpactBurialFluenceCeiling) ||
-        !appendFiniteFloatSpan(bytes, catalog.cellImpactDegradation)) {
+        !appendFiniteFloatSpan(bytes, catalog.cellImpactDegradation) ||
+        !appendFiniteFloatSpan(bytes, catalog.cellBakedImpactReliefMeters) ||
+        !appendFiniteFloatSpan(bytes, catalog.cellMaterialOriginX) ||
+        !appendFiniteFloatSpan(bytes, catalog.cellMaterialOriginY) ||
+        !appendFiniteFloatSpan(bytes, catalog.cellMaterialOriginZ)) {
         return std::unexpected("Impact crater per-cell array contains non-finite values");
     }
+    appendUnsigned32Span(bytes, catalog.cellSurfaceGenerationId);
     return {};
 }
 
@@ -117,11 +149,21 @@ std::expected<simulation::crustalImpacts::ImpactCraterCatalog, std::string> take
     catalog.elapsedBombardmentSeconds = number::takeBinary64(cursor);
     catalog.completedStepCount = number::take<std::uint64_t>(cursor);
     catalog.referenceGravityMetersPerSecondSquared = number::takeBinary64(cursor);
+    catalog.cumulativeBolideCount = number::take<std::uint64_t>(cursor);
+    catalog.cumulativeImpactorAccretedMassKilograms = number::takeBinary64(cursor);
+    catalog.cumulativeImpactorDeliveredKineticEnergyJoules = number::takeBinary64(cursor);
+    catalog.cumulativeImpactMeltVolumeCubicMeters = number::takeBinary64(cursor);
     const std::uint32_t macroCraterCount = number::take<std::uint32_t>(cursor);
 
     if (!std::isfinite(catalog.elapsedBombardmentSeconds) || catalog.elapsedBombardmentSeconds < 0.0 ||
         !std::isfinite(catalog.referenceGravityMetersPerSecondSquared) ||
         !(catalog.referenceGravityMetersPerSecondSquared > 0.0) ||
+        !std::isfinite(catalog.cumulativeImpactorAccretedMassKilograms) ||
+        catalog.cumulativeImpactorAccretedMassKilograms < 0.0 ||
+        !std::isfinite(catalog.cumulativeImpactorDeliveredKineticEnergyJoules) ||
+        catalog.cumulativeImpactorDeliveredKineticEnergyJoules < 0.0 ||
+        !std::isfinite(catalog.cumulativeImpactMeltVolumeCubicMeters) ||
+        catalog.cumulativeImpactMeltVolumeCubicMeters < 0.0 ||
         macroCraterCount > simulation::crustalImpacts::maximumSurvivingMacroCraterCount) {
         return std::unexpected("Archived impact crater catalog header contains invalid values");
     }
@@ -158,10 +200,16 @@ std::expected<simulation::crustalImpacts::ImpactCraterCatalog, std::string> take
 
     if (!takeFiniteFloatVector(cursor, catalog.cellImpactFluencePerSquareKilometer, expectedCellCount) ||
         !takeFiniteFloatVector(cursor, catalog.cellImpactBurialDepthMeters, expectedCellCount) ||
+        !takeFiniteFloatVector(cursor, catalog.cellImpactBurialFluenceFloor, expectedCellCount) ||
         !takeFiniteFloatVector(cursor, catalog.cellImpactBurialFluenceCeiling, expectedCellCount) ||
-        !takeFiniteFloatVector(cursor, catalog.cellImpactDegradation, expectedCellCount)) {
+        !takeFiniteFloatVector(cursor, catalog.cellImpactDegradation, expectedCellCount) ||
+        !takeFiniteFloatVector(cursor, catalog.cellBakedImpactReliefMeters, expectedCellCount) ||
+        !takeFiniteFloatVector(cursor, catalog.cellMaterialOriginX, expectedCellCount) ||
+        !takeFiniteFloatVector(cursor, catalog.cellMaterialOriginY, expectedCellCount) ||
+        !takeFiniteFloatVector(cursor, catalog.cellMaterialOriginZ, expectedCellCount)) {
         return std::unexpected("Archived impact crater per-cell arrays contain non-finite values");
     }
+    takeUnsigned32Vector(cursor, catalog.cellSurfaceGenerationId, expectedCellCount);
     return catalog;
 }
 

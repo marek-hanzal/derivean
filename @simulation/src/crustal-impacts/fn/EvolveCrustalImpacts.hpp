@@ -1,6 +1,8 @@
 #pragma once
 
+#include "crustal-impacts/constant/ImpactScalingConstants.hpp"
 #include "crustal-impacts/schema/ImpactCraterCatalog.hpp"
+#include "crustal-impacts/schema/PhysicalBolideImpactEvent.hpp"
 #include "matter/schema/MaterialFields.hpp"
 #include "voronoi-sphere/schema/VoronoiSphereGrid.hpp"
 
@@ -9,23 +11,44 @@
 
 namespace derivean::simulation::crustalImpacts {
 
-// Purely continuous physical inputs coupling crustal impact bombardment, retention, advection, burial, and relaxation.
+// Purely continuous physical inputs coupling absolute-time bolide flux, Pi-group cratering, mass/energy accretion,
+// giant-impact lithospheric cracking, material-bound advection, continuous burial, and super-solidus remelting.
 struct CrustalImpactEvolutionInputs {
     double planetRadiusMeters = 6.371e6;
     double stepDurationSeconds = 0.0;
+    double escapeVelocityMetersPerSecond = 0.0;
+    BolideSpeciesCatalog bolideSpeciesCatalog{};
     std::span<const float> surfaceSkinTemperatureKelvin;
     std::span<const double> structuralCrustSolidusTemperatureKelvin;
+    std::span<const double> structuralCrustLiquidusTemperatureKelvin;
     std::span<const double> surfaceGravityMetersPerSecondSquared;
+    std::span<const double> targetRockDensityKilogramsPerCubicMeter;
+    std::span<const double> targetSpecificHeatJoulesPerKilogramKelvin;
+    std::span<const double> targetLatentHeatJoulesPerKilogram;
+    std::span<const double> targetCohesionPascals;
+    std::span<const double> lithosphereThicknessMeters;
     std::span<const float> plateVelocityEastMetersPerSecond;
     std::span<const float> plateVelocityNorthMetersPerSecond;
     std::span<const float> strainRateInvariantPerSecond;
     std::span<const float> plasticDamage;
     std::span<const float> stepDepositedSurfaceFluidThicknessMeters;
+    // Optional explicit physical bolide injections (empty in normal evolution; supports deterministic controlled
+    // tests).
+    std::span<const PhysicalBolideImpactEvent> explicitInjectedBolides;
+    bool enableBackgroundBolideFlux = true;
+    std::uint32_t maximumMacroCraterRetentionCount = maximumSurvivingMacroCraterCount;
+    double bakedResolutionDiameterFactor = defaultBakedResolutionDiameterFactor;
 };
 
 struct CrustalImpactEvolutionSummary {
     std::uint32_t newlyFormedMacroCraterCount = 0U;
+    std::uint32_t newlyBakedBasinCount = 0U;
+    std::uint32_t evictedAndBakedMacroCraterCount = 0U;
     std::uint32_t survivingMacroCraterCount = 0U;
+    std::uint32_t stepBolideCount = 0U;
+    double stepImpactorAccretedMassKilograms = 0.0;
+    double stepImpactorDeliveredKineticEnergyJoules = 0.0;
+    double stepImpactMeltVolumeCubicMeters = 0.0;
     double stepSolidCrustAreaFraction = 0.0;
     double meanImpactFluencePerSquareKilometer = 0.0;
 };
@@ -33,17 +56,19 @@ struct CrustalImpactEvolutionSummary {
 // Derives a deterministic non-zero bombardment seed strictly from committed initial MaterialFields state.
 [[nodiscard]] std::uint64_t deriveDeterministicBombardmentSeed(const world::MaterialFields& fields) noexcept;
 
-// Initializes a clean zero-crater catalog at planetary t = 0 with deterministic bombardment seed.
-[[nodiscard]] ImpactCraterCatalog initializeImpactCraterCatalog(const world::MaterialFields& fields,
-                                                                std::uint32_t surfaceCellCount);
+// Initializes a clean zero-crater catalog at planetary t = 0 with deterministic bombardment seed and Lagrangian
+// origins.
+[[nodiscard]] ImpactCraterCatalog initializeImpactCraterCatalog(
+    const world::MaterialFields& fields, const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid);
 
-// Advances authoritative impact bombardment over [elapsed, elapsed + stepDurationSeconds]:
-// - Advects existing macro craters with local plate velocity, accumulates volcanic burial fill, degrades with
-//   tectonic strain, and erases craters remelted above local structural solidus.
-// - Emits new deterministic Neukum-Marchi macro basins (4-300 km) strictly on solidified crust (T_skin < T_solidus).
-// - Updates per-cell solid-crust mesoscale bombardment fluence, burial ceiling/depth, and tectonic degradation.
+// Advances authoritative physical bolide bombardment and material-bound impact history over [elapsed, elapsed + dt):
+// - Advects Lagrangian material origins, surface remelt generations, baked relief, and explicit macro craters.
+// - Applies continuous monotonic burial ramps (zero 150 m cliff) and dt-invariant remelt generation bumps.
+// - Enumerates absolute-time dt-invariant physical bolides, accounts for accreted mass & kinetic energy on BOTH solid
+//   crust and molten oceans, scales craters via Holsapple/Collins Pi-groups, bakes resolved basins (>= 2x cell spacing)
+//   and any evicted macro craters directly into the L_surface grid, and emits O'Neill radial/annular cracking feedback.
 [[nodiscard]] CrustalImpactEvolutionSummary evolveCrustalImpacts(
     const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid, const CrustalImpactEvolutionInputs& inputs,
-    ImpactCraterCatalog& catalogInOut);
+    ImpactCraterCatalog& catalogInOut, CrustalImpactSurfaceFeedback* surfaceFeedbackOut = nullptr);
 
 } // namespace derivean::simulation::crustalImpacts

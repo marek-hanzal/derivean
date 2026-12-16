@@ -369,44 +369,36 @@ void checkStrainWeakeningAndMorphologyMemoryPersistence(int& failures) {
                               intactYield * expectedFactor, 1.0e-12 * intactYield, "Pa");
     }
 
-    // Verify volcanic vent locking, cumulative volume persistence, and exponential conductive cooling when dormant.
+    // Verify surface emplacement conduit locking, cumulative volume persistence, and continuous remelt decay.
     crustalTectonics::ColumnMorphologyState ventState{};
     const core::Vector3Double lockedDirection{0.0, 1.0, 0.0};
     const core::Vector3Double alternateDirection{1.0, 0.0, 0.0};
     const double oneMegayearSeconds = 1.0e6 * chronology::secondsPerJulianYear;
-    crustalTectonics::updateVolcanicColumnMorphology(ventState, lockedDirection, 1.0e11, 280.0, 0.0, 2.5e13, 1650.0,
-                                                     oneMegayearSeconds);
-    crustalTectonics::updateVolcanicColumnMorphology(ventState, alternateDirection, 1.0e11, 280.0, 0.0, 1.5e13, 1600.0,
-                                                     oneMegayearSeconds);
+    crustalTectonics::updateColumnSurfaceEmplacementMemory(ventState, lockedDirection, 1.0e11, 0.0, 2.5e13,
+                                                           oneMegayearSeconds);
+    crustalTectonics::updateColumnSurfaceEmplacementMemory(ventState, alternateDirection, 1.0e11, 0.0, 1.5e13,
+                                                           oneMegayearSeconds);
     requireSimulationCondition(failures,
                                ventState.volcanicVentDirectionUnit == lockedDirection &&
-                                   std::abs(ventState.cumulativeVolcanicVolumeCubicMeters - 4.0e13) < 1.0e4 &&
-                                   ventState.volcanicVentTemperatureKelvin >= 1599.0,
-                               "Volcanic vent locks world direction on first eruption and accumulates volume");
-    crustalTectonics::updateVolcanicColumnMorphology(ventState, alternateDirection, 1.0e11, 280.0, 0.0, 0.0, 0.0,
-                                                     oneMegayearSeconds);
+                                   std::abs(ventState.cumulativeVolcanicVolumeCubicMeters - 4.0e13) < 1.0e4,
+                               "Surface emplacement memory locks conduit direction and accumulates volume");
+    crustalTectonics::updateColumnSurfaceEmplacementMemory(ventState, alternateDirection, 1.0e11, 0.0, 0.0,
+                                                           oneMegayearSeconds);
     requireSimulationCondition(failures,
                                ventState.volcanicVentDirectionUnit == lockedDirection &&
-                                   std::abs(ventState.cumulativeVolcanicVolumeCubicMeters - 4.0e13) < 1.0e4 &&
-                                   ventState.volcanicVentTemperatureKelvin < 300.0,
-                               "Dormant volcano cools physically toward ambient while retaining full edifice volume");
+                                   std::abs(ventState.cumulativeVolcanicVolumeCubicMeters - 4.0e13) < 1.0e4,
+                               "Dormant solid edifice retains full cumulative volume without decay");
+    crustalTectonics::updateColumnSurfaceEmplacementMemory(ventState, alternateDirection, 1.0e11, 1.0, 0.0,
+                                                           oneMegayearSeconds);
+    requireSimulationCondition(failures, ventState.cumulativeVolcanicVolumeCubicMeters < 1.0e10,
+                               "Molten magma ocean smoothly relaxes prior emplaced surface volume");
 
-    // Addendum Section 4 & #4: negligible eruption flux produces smooth near-ambient temperature without vent locking,
-    // and early-terminated eruption inside a long step physically cools over the remaining quiet duration.
     crustalTectonics::ColumnMorphologyState negligibleVent{};
     const double tinyFluxVolume = 1.0e-24 * 1.0e11 * oneMegayearSeconds;
-    crustalTectonics::updateVolcanicColumnMorphology(negligibleVent, lockedDirection, 1.0e11, 270.0, 0.0,
-                                                     tinyFluxVolume, 2688.0, oneMegayearSeconds);
-    requireSimulationCondition(failures,
-                               negligibleVent.volcanicVentTemperatureKelvin < 270.001 &&
-                                   core::computeVectorLength(negligibleVent.volcanicVentDirectionUnit) < 0.5,
-                               "Negligible 1e-24 m/s volcanic flux triggers zero discontinuous vent glow or locking");
-
-    crustalTectonics::ColumnMorphologyState briefBurstVent{};
-    crustalTectonics::updateVolcanicColumnMorphology(briefBurstVent, lockedDirection, 1.0e11, 270.0, 0.0, 5.0e12,
-                                                     2688.0, oneMegayearSeconds, 0.95 * oneMegayearSeconds);
-    requireSimulationCondition(failures, briefBurstVent.volcanicVentTemperatureKelvin < 271.0,
-                               "Early-substep volcanic burst cools toward ambient over remaining 950 kyr of step");
+    crustalTectonics::updateColumnSurfaceEmplacementMemory(negligibleVent, lockedDirection, 1.0e11, 0.0, tinyFluxVolume,
+                                                           oneMegayearSeconds);
+    requireSimulationCondition(failures, core::computeVectorLength(negligibleVent.volcanicVentDirectionUnit) < 0.5,
+                               "Negligible 1e-24 m/s emplacement flux does not lock conduit direction");
 }
 
 void checkLocalVolcanismIndependenceAndFaultRegimeInvariance(int& failures) {

@@ -25,6 +25,11 @@ struct CrustalSurfaceResult {
     double peakSurfaceReliefMeters = 0.0;
     double meanImpactFluencePerSquareKilometer = 0.0;
     std::uint32_t survivingMacroCraterCount = 0U;
+    std::uint32_t newlyBakedBasinCount = 0U;
+    std::uint32_t stepBolideCount = 0U;
+    double stepImpactorAccretedMassKilograms = 0.0;
+    double stepImpactorDeliveredKineticEnergyJoules = 0.0;
+    double stepImpactMeltVolumeCubicMeters = 0.0;
     std::uint32_t picardIterationsCompleted = 0U;
     std::uint32_t totalLinearSolverIterations = 0U;
 };

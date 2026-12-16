@@ -1,0 +1,198 @@
+#include "crustal-impacts/fn/BolideImpactPhysics.hpp"
+
+#include "crustal-impacts/constant/ImpactScalingConstants.hpp"
+#include "crustal-impacts/fn/EvaluateFreshCraterShape.hpp"
+#include "crustal-impacts/fn/ImpactCraterScaling.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <numbers>
+
+namespace derivean::simulation::crustalImpacts {
+
+BolideImpactSurfaceResponse computeBolideImpactResponse(const PhysicalBolideImpactEvent& bolide,
+                                                        const LocalImpactTargetProperties& target) noexcept {
+    BolideImpactSurfaceResponse response{};
+    if (!(bolide.projectileMassKilograms > 0.0) || !(bolide.projectileDensityKilogramsPerCubicMeter > 0.0) ||
+        !(bolide.impactSpeedMetersPerSecond > 0.0)) {
+        return response;
+    }
+
+    const double projectileVolumeCubicMeters =
+        bolide.projectileMassKilograms / bolide.projectileDensityKilogramsPerCubicMeter;
+    const double projectileDiameterMeters = std::cbrt((6.0 * projectileVolumeCubicMeters) / std::numbers::pi);
+    const double sineAngle = std::clamp(std::sin(bolide.impactAngleRadians), 1.0e-3, 1.0);
+    const double verticalSpeedMetersPerSecond = bolide.impactSpeedMetersPerSecond * sineAngle;
+    const double kineticEnergyJoules = bolide.kineticEnergyJoules > 0.0
+                                           ? bolide.kineticEnergyJoules
+                                           : (0.5 * bolide.projectileMassKilograms * bolide.impactSpeedMetersPerSecond *
+                                              bolide.impactSpeedMetersPerSecond);
+
+    // Smooth impact-ejecta escape fraction (Melosh & Vickery 1989): near zero when v_i <= v_esc, rising smoothly
+    // for hypervelocity impacts on low-escape-speed bodies.
+    const double safeEscapeSpeed = std::max(target.escapeVelocityMetersPerSecond, 100.0);
+    const double speedToEscapeRatio = bolide.impactSpeedMetersPerSecond / safeEscapeSpeed;
+    const double escapeRamp = evaluateCubicSmoothstep(1.0, 4.0, speedToEscapeRatio);
+    const double rawEscapeFactor = 0.02 * speedToEscapeRatio * speedToEscapeRatio;
+    const double escapeMassFraction = std::clamp((rawEscapeFactor / (1.0 + rawEscapeFactor)) * escapeRamp, 0.0, 0.50);
+
+    const double accretedMassKilograms = (1.0 - escapeMassFraction) * bolide.projectileMassKilograms;
+    const double accretedVolumeCubicMeters = accretedMassKilograms / bolide.projectileDensityKilogramsPerCubicMeter;
+
+    // Planar-impact impedance-match shock pressure P_0 = rho_t * u_p * (c_0 + s * u_p) (Melosh 1989 Ch. 4).
+    const double targetDensity = std::max(target.targetDensityKilogramsPerCubicMeter, 500.0);
+    const double particleSpeedMetersPerSecond =
+        verticalSpeedMetersPerSecond /
+        (1.0 + std::sqrt(targetDensity / bolide.projectileDensityKilogramsPerCubicMeter));
+    const double peakShockPressurePascals =
+        targetDensity * particleSpeedMetersPerSecond *
+        (silicateShockSoundSpeedMetersPerSecond + silicateShockHugoniotSlope * particleSpeedMetersPerSecond);
+
+    // Shock waste-heat coupling (O'Keefe & Ahrens 1977; Pierazzo & Melosh 2000; Abramov et al. 2012):
+    // applies identically on both solid crust and molten magma oceans so impact thermal energy is always accounted.
+    const double thermalCouplingFraction = 0.35 * (0.40 + 0.60 * sineAngle);
+    const double shockThermalEnergyJoules = thermalCouplingFraction * kineticEnergyJoules;
+
+    response.projectileDiameterMeters = projectileDiameterMeters;
+    response.escapeMassFraction = escapeMassFraction;
+    response.accretedMassKilograms = accretedMassKilograms;
+    response.accretedVolumeCubicMeters = accretedVolumeCubicMeters;
+    response.deliveredKineticEnergyJoules = kineticEnergyJoules;
+    response.shockThermalEnergyJoules = shockThermalEnergyJoules;
+    response.peakShockPressurePascals = peakShockPressurePascals;
+    response.hitSolidCrust = (target.surfaceSkinTemperatureKelvin < target.structuralSolidusTemperatureKelvin);
+
+    if (!response.hitSolidCrust) {
+        // Molten magma ocean: full accreted mass & shock thermal energy are absorbed over the splash footprint,
+        // while zero solid crater topography or brittle plate cracking survives.
+        response.dispersalRadiusMeters = std::max(10.0 * projectileDiameterMeters, 5'000.0);
+        return response;
+    }
+
+    // Holsapple (1993) / Schmidt & Housen (1987) / Collins, Melosh & Marcus (2005) Eq. 21 unified gravity-strength
+    // Pi-group transient crater diameter scaling.
+    const double safeGravity = std::clamp(target.surfaceGravityMetersPerSecondSquared, 0.1, 100.0);
+    const double speedSquared = bolide.impactSpeedMetersPerSecond * bolide.impactSpeedMetersPerSecond;
+    const double effectiveTargetStrengthPascals =
+        std::max(target.targetCohesionPascals * (1.0 - 0.85 * std::clamp(target.localPlasticDamage, 0.0, 1.0)), 1.0e5);
+    const double gravityParameterPi2 = (1.61 * safeGravity * projectileDiameterMeters) / speedSquared;
+    const double strengthParameterPi3 = effectiveTargetStrengthPascals / (targetDensity * speedSquared);
+    const double strengthExponent = 0.5 * (2.0 + piGroupCouplingExponentMu);
+    const double combinedPiParameter =
+        gravityParameterPi2 + piGroupStrengthCouplingCoefficient * std::pow(strengthParameterPi3, strengthExponent);
+
+    const double densityFactor = std::cbrt(bolide.projectileDensityKilogramsPerCubicMeter / targetDensity);
+    const double angleFactor = std::cbrt(sineAngle);
+    const double transientCraterDiameterMeters =
+        piGroupTransientDiameterCoefficient * projectileDiameterMeters * densityFactor * angleFactor *
+        std::pow(std::max(combinedPiParameter, 1.0e-18), -piGroupGravityExponentBeta);
+
+    // Collins, Melosh & Marcus (2005) Eqs. 22 & 27 smooth simple-to-complex final rim diameter.
+    const double transitionDiameterMeters = computeSimpleToComplexTransitionDiameterMeters(safeGravity);
+    const double simpleFinalDiameterMeters = simpleRimToTransientDiameterRatio * transientCraterDiameterMeters;
+    const double complexFinalDiameterMeters =
+        complexRimToTransientDiameterCoefficient * transientCraterDiameterMeters *
+        std::pow(std::max(transientCraterDiameterMeters / transitionDiameterMeters, 1.0),
+                 complexRimTransientDiameterExponent - 1.0);
+    const double complexityBlend = computeCraterComplexityBlend(simpleFinalDiameterMeters, safeGravity);
+    const double rawFinalRimDiameterMeters =
+        (1.0 - complexityBlend) * simpleFinalDiameterMeters +
+        complexityBlend * std::max(complexFinalDiameterMeters, simpleFinalDiameterMeters);
+    const double maximumPlanetaryBasinDiameterMeters =
+        std::min(maximumMacroCraterDiameterMeters, 0.45 * std::max(target.planetRadiusMeters, 10'000.0));
+    const double finalRimDiameterMeters =
+        std::clamp(rawFinalRimDiameterMeters, 1.0, std::max(maximumPlanetaryBasinDiameterMeters, 1.0));
+
+    // Pierazzo & Melosh (2000) / Abramov et al. (2012) shock-induced impact melt sheet volume on solid rock.
+    const double specificMeltingEnergyJoulesPerKilogram =
+        std::max(target.targetSpecificHeatJoulesPerKilogramKelvin, 100.0) *
+            std::max(target.structuralLiquidusTemperatureKelvin - target.surfaceSkinTemperatureKelvin, 0.0) +
+        std::max(target.targetLatentHeatJoulesPerKilogram, 1.0e4);
+    const double meltOnsetFactor =
+        evaluateCubicSmoothstep(shockMeltingOnsetVerticalSpeedMetersPerSecond,
+                                shockMeltingFullVerticalSpeedMetersPerSecond, verticalSpeedMetersPerSecond);
+    const double meltEnergyAllocation = 0.65 * meltOnsetFactor * shockThermalEnergyJoules;
+    const double transientBowlVolumeCubicMeters =
+        0.0884 * transientCraterDiameterMeters * transientCraterDiameterMeters * transientCraterDiameterMeters;
+    const double rawMeltVolumeCubicMeters =
+        meltEnergyAllocation / (targetDensity * std::max(specificMeltingEnergyJoulesPerKilogram, 1.0e5));
+    const double impactMeltVolumeCubicMeters =
+        std::min(rawMeltVolumeCubicMeters, 0.60 * transientBowlVolumeCubicMeters);
+
+    const double outerMultiple = computeEjectaOuterRadiusMultiple(complexityBlend);
+    response.transientCraterDiameterMeters = transientCraterDiameterMeters;
+    response.finalRimDiameterMeters = finalRimDiameterMeters;
+    response.impactMeltVolumeCubicMeters = impactMeltVolumeCubicMeters;
+    response.dispersalRadiusMeters = 0.5 * finalRimDiameterMeters * outerMultiple;
+    response.triggersLithosphericPlateCracking =
+        finalRimDiameterMeters >= giantImpactPlateCrackingMinimumDiameterMeters ||
+        (finalRimDiameterMeters >= 0.65 * std::max(target.lithosphereThicknessMeters, 10'000.0) &&
+         peakShockPressurePascals > 2.0e9);
+    return response;
+}
+
+double evaluateGiantImpactCookieCrackDamage(double radialDistanceMeters, double azimuthRadians, double rimRadiusMeters,
+                                            double projectileDiameterMeters, double peakShockPressurePascals,
+                                            double targetYieldStressPascals,
+                                            std::uint64_t impactFractureSeed) noexcept {
+    if (!(rimRadiusMeters > 0.0) || !(radialDistanceMeters >= 0.0)) {
+        return 0.0;
+    }
+    const double normalizedRadius = radialDistanceMeters / rimRadiusMeters;
+    if (normalizedRadius >= giantImpactFractureOuterRadiusMultiple) {
+        return 0.0;
+    }
+
+    // Melosh (1989) spherical shock-wave pressure attenuation outside the isobaric core (r_0 ~= 0.5 * L_p).
+    const double isobaricCoreRadiusMeters = std::max(0.5 * projectileDiameterMeters, 500.0);
+    const double shockPressureAtRadiusPascals =
+        peakShockPressurePascals *
+        std::pow(isobaricCoreRadiusMeters / std::max(radialDistanceMeters, isobaricCoreRadiusMeters), 1.87);
+    const double safeYieldStress = std::max(targetYieldStressPascals, 1.0e6);
+    const double shockStressRatio = shockPressureAtRadiusPascals / safeYieldStress;
+    const double shockDrivingScale = evaluateCubicSmoothstep(0.60, 3.0, shockStressRatio);
+    const double sizeScale =
+        evaluateCubicSmoothstep(0.5 * giantImpactPlateCrackingMinimumDiameterMeters,
+                                1.5 * giantImpactPlateCrackingMinimumDiameterMeters, 2.0 * rimRadiusMeters);
+    const double amplitude = std::max(shockDrivingScale, 0.85 * sizeScale);
+    if (!(amplitude > 1.0e-4)) {
+        return 0.0;
+    }
+
+    const double outerRadialTaper = evaluateQuinticTaper(
+        std::clamp((normalizedRadius - 0.85) / (giantImpactFractureOuterRadiusMultiple - 0.85), 0.0, 1.0));
+
+    // 1. Concentric annular ring-fault damage around the crater rim (u ~= 1.0) and outer basin scarp (u ~= 1.8).
+    const double primaryRimDistance = (normalizedRadius - 1.0) / 0.38;
+    const double outerRingDistance = (normalizedRadius - 1.85) / 0.32;
+    const double annularDamage = 0.92 * std::exp(-0.5 * primaryRimDistance * primaryRimDistance) +
+                                 0.58 * std::exp(-0.5 * outerRingDistance * outerRingDistance);
+    const double basinFloorFracture = 0.85 * (1.0 - evaluateCubicSmoothstep(0.55, 1.05, normalizedRadius));
+
+    // 2. O'Neill et al. (2017) asymmetric radial lithospheric cracks ("efekt sušenky"): 4 deterministic fracture rays
+    //    propagating through the surrounding rigid plate out to ~3.4 R_rim so the visco-plastic thin-shell solver
+    //    spontaneously breaks and mobilizes the surrounding lithosphere.
+    constexpr std::uint32_t radialCrackCount = 4U;
+    std::uint64_t hashState = advanceDeterministicImpactHash(impactFractureSeed);
+    const double baseAzimuth = 2.0 * std::numbers::pi * hashToUnitOpenClosedDouble(hashState);
+    double maximumRadialRay = 0.0;
+    constexpr double crackHalfWidthRadians = 0.24;
+    for (std::uint32_t rayIndex = 0U; rayIndex < radialCrackCount; ++rayIndex) {
+        hashState = advanceDeterministicImpactHash(hashState);
+        const double jitter = (hashToUnitOpenClosedDouble(hashState) - 0.5) * 0.62;
+        const double rayAngle =
+            baseAzimuth +
+            (2.0 * std::numbers::pi * static_cast<double>(rayIndex)) / static_cast<double>(radialCrackCount) + jitter;
+        const double angularDelta = std::remainder(azimuthRadians - rayAngle, 2.0 * std::numbers::pi);
+        const double rayProfile =
+            std::exp(-0.5 * (angularDelta * angularDelta) / (crackHalfWidthRadians * crackHalfWidthRadians));
+        maximumRadialRay = std::max(maximumRadialRay, rayProfile);
+    }
+    const double radialCrackDamage = 0.90 * maximumRadialRay * outerRadialTaper;
+
+    return std::clamp(amplitude * std::max({basinFloorFracture, annularDamage * outerRadialTaper, radialCrackDamage}),
+                      0.0, 0.96);
+}
+
+} // namespace derivean::simulation::crustalImpacts

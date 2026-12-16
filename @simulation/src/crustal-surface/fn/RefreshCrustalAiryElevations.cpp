@@ -53,7 +53,11 @@ void refreshCrustalAiryElevations(const world::voronoiSphere::VoronoiSphereGrid&
                     stateInOut, lookup, layerIndex, cellId, slot, true);
                 airyElevationMeters += ((mantleDensity - layerDensity) / mantleDensity) * thickness;
             }
-            rawAiryElevations[cellIndex] = airyElevationMeters;
+            const double bakedImpactReliefMeters =
+                cellId < stateInOut.impactCatalog.cellBakedImpactReliefMeters.size()
+                    ? static_cast<double>(stateInOut.impactCatalog.cellBakedImpactReliefMeters[cellId])
+                    : 0.0;
+            rawAiryElevations[cellIndex] = airyElevationMeters + bakedImpactReliefMeters;
         }
     });
 

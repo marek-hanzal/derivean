@@ -24,12 +24,11 @@ void updateCrustalMorphologyMemory(PlanetaryMorphologyMemory& morphologyMemory,
                                    std::span<const double> columnHeightChangeMeters, double durationSeconds,
                                    const CrustalTectonicsConfiguration& configuration) noexcept;
 
-// Updates persistent per-column volcanic volume, locked world-space vent coordinate, and conductive vent cooling
-// (including post-transfer cooling when magma supply ends early inside a subdivided geological step).
-void updateVolcanicColumnMorphology(ColumnMorphologyState& columnMemory, const core::Vector3Double& columnDirectionUnit,
-                                    double surfaceAreaSquareMeters, double ambientSurfaceTemperatureKelvin,
-                                    double surfaceFluidMobilityFactor, double eruptedVolumeCubicMeters,
-                                    double eruptedMagmaTemperatureKelvin, double durationSeconds,
-                                    double remainingCoolingDurationSeconds = 0.0) noexcept;
+// Updates persistent per-column emplaced fluid volume and locked world-space conduit direction with continuous
+// viscous remelting relaxation on molten magma oceans (active surface temperatures live solely in CrustalSurfaceState).
+void updateColumnSurfaceEmplacementMemory(ColumnMorphologyState& columnMemory,
+                                          const core::Vector3Double& columnDirectionUnit,
+                                          double surfaceAreaSquareMeters, double surfaceFluidMobilityFactor,
+                                          double emplacedVolumeCubicMeters, double durationSeconds) noexcept;
 
 } // namespace derivean::simulation::crustalTectonics

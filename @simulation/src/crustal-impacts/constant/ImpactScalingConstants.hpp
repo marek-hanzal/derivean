@@ -29,8 +29,11 @@ inline constexpr double maximumMesoscaleCraterDiameterMeters = 4000.0;
 inline constexpr double minimumMacroCraterDiameterMeters = 4000.0;
 inline constexpr double maximumMacroCraterDiameterMeters = 300'000.0;
 
-// Early inner Solar System bombardment chronology and size-frequency slope (Neukum, Ivanov & Hartmann 2001;
-// Marchi et al. 2014). Exponential e-folding timescale tau = 1 / (6.93 Ga^-1) ~= 144 Myr.
+// Fixed absolute physical time bucket width for exact dt-invariant bolide flux enumeration (25 kyr).
+inline constexpr double bolideFluxTimeBucketSeconds = 25'000.0 * chronology::secondsPerJulianYear;
+
+// Physical incoming bolide population parameters (Neukum, Ivanov & Hartmann 2001; Marchi et al. 2014;
+// Shoemaker 1962; Collins, Melosh & Marcus 2005).
 inline constexpr double earlyBombardmentDecayTimescaleSeconds = 144.0e6 * chronology::secondsPerJulianYear;
 inline constexpr double hadeanToPresentFluxContrastRatio = 2.0e4;
 inline constexpr double initialHadeanOneKilometerFluxPerSquareKilometerPerMegayear = 0.010;
@@ -38,7 +41,38 @@ inline constexpr double initialHadeanMacroImpactsPerMegayearAtEarthArea = 260.0;
 inline constexpr double earthReferenceSurfaceAreaSquareMeters = 5.100644719e14;
 inline constexpr double differentialSizeFrequencyExponent = 3.0;
 
-// Archive-safe upper bound on explicitly tracked planetary macro basins (D = 4 km .. 300 km).
+// Physical projectile diameter range [220 m, 30 km] and differential slope producing D = 4..300 km craters on Earth.
+inline constexpr double minimumExplicitBolideDiameterMeters = 220.0;
+inline constexpr double maximumExplicitBolideDiameterMeters = 30'000.0;
+inline constexpr double bolideDiameterDifferentialSlope = 2.75;
+// Rayleigh approach-velocity scale [m/s] yielding median v_infinity ~= 12.4 km/s and Earth impact speed ~= 17 km/s.
+inline constexpr double bolideHyperbolicApproachSpeedScaleMetersPerSecond = 10'500.0;
+inline constexpr double minimumBolideHyperbolicApproachSpeedMetersPerSecond = 1'000.0;
+inline constexpr double maximumBolideHyperbolicApproachSpeedMetersPerSecond = 40'000.0;
+// Metallic iron-nickel fraction of incoming planetary bolide flux (~8%; chondritic silicate ~92%).
+inline constexpr double metallicBolidePopulationFraction = 0.08;
+
+// Holsapple (1993) / Schmidt & Housen (1987) / Collins, Melosh & Marcus (2005) competent-rock Pi-group scaling.
+inline constexpr double piGroupCouplingExponentMu = 0.55;
+inline constexpr double piGroupGravityExponentBeta = 0.22;
+inline constexpr double piGroupTransientDiameterCoefficient = 1.28926; // 1.161 * 1.61^0.22 (Collins et al. 2005 Eq. 21)
+inline constexpr double piGroupStrengthCouplingCoefficient = 0.25;
+inline constexpr double simpleRimToTransientDiameterRatio = 1.25;
+inline constexpr double complexRimToTransientDiameterCoefficient = 1.17;
+inline constexpr double complexRimTransientDiameterExponent = 1.13;
+
+// Shock heating, Pierazzo & Melosh (2000) impact melting, and O'Neill et al. (2017) lithospheric cracking thresholds.
+inline constexpr double silicateShockSoundSpeedMetersPerSecond = 5'000.0;
+inline constexpr double silicateShockHugoniotSlope = 1.30;
+inline constexpr double shockMeltingOnsetVerticalSpeedMetersPerSecond = 5'000.0;
+inline constexpr double shockMeltingFullVerticalSpeedMetersPerSecond = 14'000.0;
+inline constexpr double giantImpactPlateCrackingMinimumDiameterMeters = 25'000.0;
+inline constexpr double giantImpactFractureOuterRadiusMultiple = 3.4;
+
+// Resolved basin baking threshold factor relative to local Voronoi characteristic cell spacing.
+inline constexpr double defaultBakedResolutionDiameterFactor = 2.0;
+
+// Archive-safe upper bound on explicitly tracked sub-resolution macro craters.
 inline constexpr std::uint32_t maximumSurvivingMacroCraterCount = 8192U;
 
 // Mesoscale logarithmic diameter octaves (Band 0: 1.2-4 km, Band 1: 400-1200 m, Band 2: 130-400 m, Band 3: 40-130 m).
@@ -48,5 +82,6 @@ inline constexpr std::uint32_t mesoscaleSlotsPerTile = 8U;
 // Tectonic and visco-plastic relaxation timescale parameters.
 inline constexpr double craterTectonicDegradationStrainScale = 0.08;
 inline constexpr double maximumCraterDegradationFraction = 0.92;
+inline constexpr double maximumCumulativeBurialDepthMeters = 20'000.0;
 
 } // namespace derivean::simulation::crustalImpacts

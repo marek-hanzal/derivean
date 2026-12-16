@@ -58,6 +58,29 @@ ImpactCraterSpatialIndex buildImpactCraterSpatialIndex(const world::voronoiSpher
         return index;
     }
 
+    if (catalog.cellMaterialOriginX.size() == cellCount && catalog.cellMaterialOriginY.size() == cellCount &&
+        catalog.cellMaterialOriginZ.size() == cellCount) {
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            const auto& direction = surfaceGrid.cellDirections[cellIndex];
+            const double deltaX = static_cast<double>(catalog.cellMaterialOriginX[cellIndex]) - direction.coordinateX;
+            const double deltaY = static_cast<double>(catalog.cellMaterialOriginY[cellIndex]) - direction.coordinateY;
+            const double deltaZ = static_cast<double>(catalog.cellMaterialOriginZ[cellIndex]) - direction.coordinateZ;
+            if ((deltaX * deltaX + deltaY * deltaY + deltaZ * deltaZ) > 1.0e-10) {
+                index.hasAnyMaterialOriginDrift = true;
+                break;
+            }
+        }
+    }
+
+    if (catalog.cellBakedImpactReliefMeters.size() == cellCount) {
+        for (const float bakedRelief : catalog.cellBakedImpactReliefMeters) {
+            if (bakedRelief != 0.0F) {
+                index.hasAnyBakedImpactRelief = true;
+                break;
+            }
+        }
+    }
+
     bool anyFluence = false;
     if (catalog.cellImpactFluencePerSquareKilometer.size() == cellCount) {
         for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {

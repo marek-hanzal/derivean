@@ -18,8 +18,37 @@ struct CraterProfileEvaluation {
     double wallTalusFraction = 0.0;
 };
 
-// Evaluates full physical crater contribution including tectonic degradation, volcanic mare burial fill, stratigraphic
-// excavation depth, continuous ejecta thickness, shocked breccia optical boost, and inner-wall talus fraction.
+// Compact-support C^2 polynomial smooth-max(valueA, valueB) with half-width filletHalfWidth >= 0.
+// Guarantees exact equality to max(valueA, valueB) whenever |valueA - valueB| >= filletHalfWidth,
+// continuous C^2 shoreline transitions, and zero artificial elevation offset outside the transition band.
+inline void evaluateCompactSmoothMaximum(double valueA, double derivativeA, double valueB, double filletHalfWidth,
+                                         double& maximumOut, double& derivativeOut) noexcept {
+    const double difference = valueA - valueB;
+    if (!(filletHalfWidth > 0.0) || difference >= filletHalfWidth) {
+        if (valueA >= valueB) {
+            maximumOut = valueA;
+            derivativeOut = derivativeA;
+        } else {
+            maximumOut = valueB;
+            derivativeOut = 0.0;
+        }
+        return;
+    }
+    if (difference <= -filletHalfWidth) {
+        maximumOut = valueB;
+        derivativeOut = 0.0;
+        return;
+    }
+    const double fraction = (difference + filletHalfWidth) / (2.0 * filletHalfWidth);
+    const double squared = fraction * fraction;
+    const double cubed = squared * fraction;
+    maximumOut = valueB + (2.0 * filletHalfWidth) * cubed * (1.0 - 0.5 * fraction);
+    const double weight = squared * (3.0 - 2.0 * fraction);
+    derivativeOut = derivativeA * weight;
+}
+
+// Evaluates full physical crater contribution including tectonic degradation, C^1 continuous mare/flood burial fill,
+// stratigraphic excavation depth, continuous ejecta thickness, shocked breccia optical boost, and inner-wall talus.
 [[nodiscard]] inline CraterProfileEvaluation evaluateImpactCraterProfile(const ImpactCraterRecord& crater,
                                                                          double radialDistanceMeters) noexcept {
     CraterProfileEvaluation evaluation{};
@@ -53,24 +82,32 @@ struct CraterProfileEvaluation {
     double finalHeight = freshHeight;
     double finalSlope = freshDerivativeByNormalized / rimRadius;
 
-    // Lava embayment / mare flooding: fills bowl flat from bottom upward, then submerges rim if fill > excavation.
+    // C^1 continuous flood/mare embayment:
+    // Stage 1 fills only the interior bowl (r < R_rim) from the floor upward with fillet vanishing linearly as
+    // burialFill -> 0 and strictly bounded below the rim crest so r >= R_rim is C^2 untouched (zero outer-edge jump).
+    // Stage 2 submerges the rim & ejecta smoothly below excessSheetAboveDatum with compact-support smooth-max whose
+    // half-width is strictly < excessSheetAboveDatum so height and slope vanish identically near r == outerMultiple.
     if (burialFill > 0.0) {
+        const double totalRelief = effectiveExcavation + effectiveRim;
+        const double baseFilletScale = 0.025 * totalRelief;
         const double floodedFloorElevation = std::min(0.0, -effectiveExcavation + burialFill);
         const double excessSheetAboveDatum = std::max(0.0, burialFill - effectiveExcavation);
-        const double filletScale = std::max(0.025 * (effectiveExcavation + effectiveRim), 0.25);
 
-        const double deltaFloor = freshHeight - floodedFloorElevation;
-        const double floorHypotenuse = std::sqrt(deltaFloor * deltaFloor + filletScale * filletScale);
-        const double smoothStepWeight = 0.5 * (1.0 + deltaFloor / floorHypotenuse);
-        const double filledHeight = 0.5 * (freshHeight + floodedFloorElevation + floorHypotenuse);
-        const double filledSlope = finalSlope * smoothStepWeight;
+        double filledHeight = finalHeight;
+        double filledSlope = finalSlope;
+        if (normalizedRadius < 1.0) {
+            const double floorFillet =
+                std::min({baseFilletScale, 0.35 * burialFill, std::max(0.35 * effectiveRim, 0.0)});
+            evaluateCompactSmoothMaximum(finalHeight, finalSlope, floodedFloorElevation, floorFillet, filledHeight,
+                                         filledSlope);
+        }
 
         if (excessSheetAboveDatum > 0.0) {
-            const double submerged = filledHeight - excessSheetAboveDatum;
-            const double submergedHypotenuse = std::sqrt(submerged * submerged + filletScale * filletScale);
-            const double smoothPositiveWeight = 0.5 * (1.0 + submerged / submergedHypotenuse);
-            finalHeight = 0.5 * (submerged + submergedHypotenuse);
-            finalSlope = filledSlope * smoothPositiveWeight;
+            const double remainingProtrusion = std::max(0.0, effectiveRim - excessSheetAboveDatum);
+            const double submergenceFillet =
+                std::min({baseFilletScale, 0.35 * excessSheetAboveDatum, 0.45 * remainingProtrusion});
+            evaluateCompactSmoothMaximum(filledHeight - excessSheetAboveDatum, filledSlope, 0.0, submergenceFillet,
+                                         finalHeight, finalSlope);
         } else {
             finalHeight = filledHeight;
             finalSlope = filledSlope;

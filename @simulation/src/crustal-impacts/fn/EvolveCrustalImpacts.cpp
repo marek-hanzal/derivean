@@ -1,15 +1,24 @@
+// Cohesive crustal impact evolution orchestrator (~360 lines): coordinates material-bound advection, remelt
+// generation transitions, continuous burial ramps, absolute-time physical bolide impacts, and bounded global baking.
 #include "crustal-impacts/fn/EvolveCrustalImpacts.hpp"
 
 #include "crustal-impacts/constant/ImpactScalingConstants.hpp"
+#include "crustal-impacts/fn/AdvectImpactCatalogState.hpp"
+#include "crustal-impacts/fn/BakeImpactCraterOnGrid.hpp"
+#include "crustal-impacts/fn/BolideImpactPhysics.hpp"
+#include "crustal-impacts/fn/EmitBolideSurfaceFeedback.hpp"
+#include "crustal-impacts/fn/GenerateBolideImpactStream.hpp"
 #include "crustal-impacts/fn/ImpactCraterScaling.hpp"
 #include "crustal-impacts/fn/UpdateSurvivingMacroCraters.hpp"
 #include "voronoi-sphere/location/fn/LocateDelaunayCell.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <limits>
 #include <numbers>
+#include <tuple>
 #include <vector>
 
 namespace derivean::simulation::crustalImpacts {
@@ -17,48 +26,17 @@ namespace {
 
 constexpr std::uint64_t fallbackNonZeroBombardmentSeed = 0x517CC1B727220A95ULL;
 
-[[nodiscard]] core::Vector3Double sampleUniformSphereDirection(std::uint64_t hashA, std::uint64_t hashB) noexcept {
-    const double cosinePolar = 1.0 - 2.0 * hashToUnitOpenClosedDouble(hashA);
-    const double sinePolar = std::sqrt(std::max(0.0, 1.0 - cosinePolar * cosinePolar));
-    const double azimuthRadians = 2.0 * std::numbers::pi * hashToUnitOpenClosedDouble(hashB);
-    return {sinePolar * std::cos(azimuthRadians), cosinePolar, sinePolar * std::sin(azimuthRadians)};
-}
-
-// Seeded stochastic Poisson count draw (Knuth exact for mean < 32, Box-Muller normal for larger means).
-[[nodiscard]] std::uint32_t sampleDeterministicPoissonCount(double expectedMean, std::uint64_t& streamState) noexcept {
-    if (!(expectedMean > 0.0)) {
-        return 0U;
-    }
-    if (expectedMean < 32.0) {
-        const double threshold = std::exp(-expectedMean);
-        double product = 1.0;
-        std::uint32_t count = 0U;
-        while (count < 256U) {
-            streamState = advanceDeterministicImpactHash(streamState);
-            product *= hashToUnitOpenClosedDouble(streamState);
-            if (product <= threshold) {
-                break;
-            }
-            ++count;
-        }
-        return count;
-    }
-    streamState = advanceDeterministicImpactHash(streamState);
-    const double uniformFirst = std::max(hashToUnitOpenClosedDouble(streamState), 1.0e-12);
-    streamState = advanceDeterministicImpactHash(streamState);
-    const double uniformSecond = hashToUnitOpenClosedDouble(streamState);
-    const double standardNormal =
-        std::sqrt(-2.0 * std::log(uniformFirst)) * std::cos(2.0 * std::numbers::pi * uniformSecond);
-    const double sampled = std::round(expectedMean + std::sqrt(expectedMean) * standardNormal);
-    return static_cast<std::uint32_t>(std::clamp(sampled, 0.0, 4096.0));
-}
-
-void ensureCatalogArraysSized(ImpactCraterCatalog& catalog, std::uint32_t cellCount) {
+void ensureCatalogArraysSized(const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid,
+                              ImpactCraterCatalog& catalog) {
+    const std::uint32_t cellCount = surfaceGrid.totalCellCount;
     if (catalog.cellImpactFluencePerSquareKilometer.size() != cellCount) {
         catalog.cellImpactFluencePerSquareKilometer.assign(cellCount, 0.0F);
     }
     if (catalog.cellImpactBurialDepthMeters.size() != cellCount) {
         catalog.cellImpactBurialDepthMeters.assign(cellCount, 0.0F);
+    }
+    if (catalog.cellImpactBurialFluenceFloor.size() != cellCount) {
+        catalog.cellImpactBurialFluenceFloor.assign(cellCount, 0.0F);
     }
     if (catalog.cellImpactBurialFluenceCeiling.size() != cellCount) {
         catalog.cellImpactBurialFluenceCeiling.assign(cellCount, 0.0F);
@@ -66,27 +44,80 @@ void ensureCatalogArraysSized(ImpactCraterCatalog& catalog, std::uint32_t cellCo
     if (catalog.cellImpactDegradation.size() != cellCount) {
         catalog.cellImpactDegradation.assign(cellCount, 0.0F);
     }
+    if (catalog.cellBakedImpactReliefMeters.size() != cellCount) {
+        catalog.cellBakedImpactReliefMeters.assign(cellCount, 0.0F);
+    }
+    if (catalog.cellSurfaceGenerationId.size() != cellCount) {
+        catalog.cellSurfaceGenerationId.assign(cellCount, 0U);
+    }
+    if (catalog.cellMaterialOriginX.size() != cellCount || catalog.cellMaterialOriginY.size() != cellCount ||
+        catalog.cellMaterialOriginZ.size() != cellCount) {
+        catalog.cellMaterialOriginX.resize(cellCount);
+        catalog.cellMaterialOriginY.resize(cellCount);
+        catalog.cellMaterialOriginZ.resize(cellCount);
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            const auto& direction = surfaceGrid.cellDirections[cellIndex];
+            catalog.cellMaterialOriginX[cellIndex] = static_cast<float>(direction.coordinateX);
+            catalog.cellMaterialOriginY[cellIndex] = static_cast<float>(direction.coordinateY);
+            catalog.cellMaterialOriginZ[cellIndex] = static_cast<float>(direction.coordinateZ);
+        }
+    }
+}
+
+[[nodiscard]] BolideSpeciesCatalog resolveEffectiveSpeciesCatalog(const BolideSpeciesCatalog& supplied) noexcept {
+    BolideSpeciesCatalog resolved = supplied;
+    if (resolved.silicateChondriticSpeciesKey == 0U && resolved.metallicIronSpeciesKey == 0U) {
+        resolved.silicateChondriticSpeciesKey = 2U;
+        resolved.silicateChondriticDensityKilogramsPerCubicMeter = 3300.0;
+        resolved.metallicIronSpeciesKey = 1U;
+        resolved.metallicIronDensityKilogramsPerCubicMeter = 7874.0;
+    }
+    return resolved;
+}
+
+[[nodiscard]] std::uint64_t computeImpactFractureSeed(std::uint64_t bombardmentSeed,
+                                                      const PhysicalBolideImpactEvent& bolide) noexcept {
+    std::uint64_t hash =
+        advanceDeterministicImpactHash(bombardmentSeed ^ std::bit_cast<std::uint64_t>(bolide.impactTimeSeconds));
+    hash = advanceDeterministicImpactHash(hash ^ std::bit_cast<std::uint64_t>(bolide.impactDirectionUnit.coordinateX));
+    hash = advanceDeterministicImpactHash(hash ^ std::bit_cast<std::uint64_t>(bolide.impactDirectionUnit.coordinateY));
+    return advanceDeterministicImpactHash(hash ^ std::bit_cast<std::uint64_t>(bolide.projectileMassKilograms));
 }
 
 } // namespace
 
 CrustalImpactEvolutionSummary evolveCrustalImpacts(const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid,
                                                    const CrustalImpactEvolutionInputs& inputs,
-                                                   ImpactCraterCatalog& catalogInOut) {
+                                                   ImpactCraterCatalog& catalogInOut,
+                                                   CrustalImpactSurfaceFeedback* surfaceFeedbackOut) {
     CrustalImpactEvolutionSummary summary{};
     const std::uint32_t cellCount = surfaceGrid.totalCellCount;
     if (cellCount == 0U || !(inputs.stepDurationSeconds > 0.0) || !(inputs.planetRadiusMeters > 0.0)) {
         return summary;
     }
-    ensureCatalogArraysSized(catalogInOut, cellCount);
+    ensureCatalogArraysSized(surfaceGrid, catalogInOut);
     if (catalogInOut.bombardmentSeed == 0U) {
         catalogInOut.bombardmentSeed = fallbackNonZeroBombardmentSeed;
+    }
+    if (surfaceFeedbackOut != nullptr) {
+        *surfaceFeedbackOut = CrustalImpactSurfaceFeedback{};
+        surfaceFeedbackOut->cellPlasticDamageBoost.assign(cellCount, 0.0F);
+        surfaceFeedbackOut->cellImpactMeltThicknessMeters.assign(cellCount, 0.0F);
+        surfaceFeedbackOut->cellShockHeatFluxWattsPerSquareMeter.assign(cellCount, 0.0F);
     }
 
     const double beginSeconds = std::max(catalogInOut.elapsedBombardmentSeconds, 0.0);
     const double endSeconds = beginSeconds + inputs.stepDurationSeconds;
-    const double stepFluence = integrateBombardmentFluencePerSquareKilometer(beginSeconds, endSeconds);
+    const double stepFluence = inputs.enableBackgroundBolideFlux
+                                   ? integrateBombardmentFluencePerSquareKilometer(beginSeconds, endSeconds)
+                                   : 0.0;
 
+    // 1. Advect material-bound per-cell impact state (Lagrangian origins, remelt generations, baked relief, fluence).
+    advectImpactCatalogPerCellState(surfaceGrid, inputs.planetRadiusMeters, inputs.stepDurationSeconds,
+                                    inputs.plateVelocityEastMetersPerSecond, inputs.plateVelocityNorthMetersPerSecond,
+                                    catalogInOut);
+
+    // 2. Update per-cell solid/molten generation transitions, continuous monotonic burial ramp, and tectonic strain.
     double weightedGravitySum = 0.0;
     double solidAngleSum = 0.0;
     double solidCrustAngleSum = 0.0;
@@ -109,32 +140,50 @@ CrustalImpactEvolutionSummary evolveCrustalImpacts(const world::voronoiSphere::V
         if (!(skinKelvin < solidusKelvin)) {
             catalogInOut.cellImpactFluencePerSquareKilometer[cellIndex] = 0.0F;
             catalogInOut.cellImpactBurialDepthMeters[cellIndex] = 0.0F;
+            catalogInOut.cellImpactBurialFluenceFloor[cellIndex] = 0.0F;
             catalogInOut.cellImpactBurialFluenceCeiling[cellIndex] = 0.0F;
             catalogInOut.cellImpactDegradation[cellIndex] = 0.0F;
+            catalogInOut.cellBakedImpactReliefMeters[cellIndex] = 0.0F;
+            const auto& direction = surfaceGrid.cellDirections[cellIndex];
+            catalogInOut.cellMaterialOriginX[cellIndex] = static_cast<float>(direction.coordinateX);
+            catalogInOut.cellMaterialOriginY[cellIndex] = static_cast<float>(direction.coordinateY);
+            catalogInOut.cellMaterialOriginZ[cellIndex] = static_cast<float>(direction.coordinateZ);
+            if ((catalogInOut.cellSurfaceGenerationId[cellIndex] & 1U) == 0U) {
+                catalogInOut.cellSurfaceGenerationId[cellIndex] += 1U;
+            }
             continue;
+        }
+        if ((catalogInOut.cellSurfaceGenerationId[cellIndex] & 1U) == 1U) {
+            catalogInOut.cellSurfaceGenerationId[cellIndex] += 1U;
         }
         solidCrustAngleSum += solidAngle;
 
+        const double priorFluence = static_cast<double>(catalogInOut.cellImpactFluencePerSquareKilometer[cellIndex]);
+        const double updatedFluence = priorFluence + stepFluence;
         const double depositedFluidMeters =
             cellIndex < inputs.stepDepositedSurfaceFluidThicknessMeters.size()
                 ? std::max(static_cast<double>(inputs.stepDepositedSurfaceFluidThicknessMeters[cellIndex]), 0.0)
                 : 0.0;
-        const double priorFluence = static_cast<double>(catalogInOut.cellImpactFluencePerSquareKilometer[cellIndex]);
-        double retainedFluence = priorFluence;
         if (depositedFluidMeters > 0.0) {
-            // Volcanic flood resurfacing exponentially buries pre-eruption craters (Marchi et al. 2014): thin flows
-            // partially embay older bowls, while deep flood sheets (>150 m) reset the exposed surface so fresh
-            // post-solidification impacts accumulate cleanly on top of the new basalt plain.
-            const double survivalFraction = std::exp(-std::min(depositedFluidMeters / 150.0, 40.0));
-            retainedFluence = priorFluence * survivalFraction;
-            if (depositedFluidMeters >= 150.0) {
-                catalogInOut.cellImpactBurialDepthMeters[cellIndex] = 0.0F;
-                catalogInOut.cellImpactBurialFluenceCeiling[cellIndex] = 0.0F;
-                catalogInOut.cellImpactDegradation[cellIndex] = 0.0F;
+            const double priorBurial =
+                std::max(static_cast<double>(catalogInOut.cellImpactBurialDepthMeters[cellIndex]), 0.0);
+            const double priorFloor = static_cast<double>(catalogInOut.cellImpactBurialFluenceFloor[cellIndex]);
+            const double priorCeiling = static_cast<double>(catalogInOut.cellImpactBurialFluenceCeiling[cellIndex]);
+            const double updatedBurial =
+                std::min(priorBurial + depositedFluidMeters, maximumCumulativeBurialDepthMeters);
+            if (!(priorBurial > 0.0)) {
+                catalogInOut.cellImpactBurialFluenceFloor[cellIndex] = static_cast<float>(priorFluence);
+                catalogInOut.cellImpactBurialFluenceCeiling[cellIndex] = static_cast<float>(updatedFluence);
             } else {
-                catalogInOut.cellImpactBurialDepthMeters[cellIndex] += static_cast<float>(depositedFluidMeters);
-                catalogInOut.cellImpactBurialFluenceCeiling[cellIndex] = static_cast<float>(retainedFluence);
+                const double dryGap = std::max(0.0, priorFluence - priorCeiling);
+                const double updatedFloor =
+                    priorFloor +
+                    (depositedFluidMeters / std::max(priorBurial + depositedFluidMeters, 1.0e-12)) * dryGap;
+                catalogInOut.cellImpactBurialFluenceFloor[cellIndex] =
+                    static_cast<float>(std::clamp(updatedFloor, 0.0, updatedFluence));
+                catalogInOut.cellImpactBurialFluenceCeiling[cellIndex] = static_cast<float>(updatedFluence);
             }
+            catalogInOut.cellImpactBurialDepthMeters[cellIndex] = static_cast<float>(updatedBurial);
         }
 
         const double strainRate =
@@ -150,8 +199,12 @@ CrustalImpactEvolutionSummary evolveCrustalImpacts(const world::voronoiSphere::V
             std::clamp(static_cast<double>(catalogInOut.cellImpactDegradation[cellIndex]) + finiteStrainIncrement, 0.0,
                        maximumCraterDegradationFraction);
         catalogInOut.cellImpactDegradation[cellIndex] = static_cast<float>(updatedDegradation);
+        if (finiteStrainIncrement > 0.0 && catalogInOut.cellBakedImpactReliefMeters[cellIndex] != 0.0F) {
+            catalogInOut.cellBakedImpactReliefMeters[cellIndex] =
+                static_cast<float>(static_cast<double>(catalogInOut.cellBakedImpactReliefMeters[cellIndex]) *
+                                   std::exp(-std::min(0.5 * finiteStrainIncrement, 40.0)));
+        }
 
-        const double updatedFluence = retainedFluence + stepFluence;
         catalogInOut.cellImpactFluencePerSquareKilometer[cellIndex] = static_cast<float>(updatedFluence);
         weightedFluenceSum += solidAngle * updatedFluence;
     }
@@ -165,51 +218,111 @@ CrustalImpactEvolutionSummary evolveCrustalImpacts(const world::voronoiSphere::V
     std::vector<ImpactCraterRecord> retainedMacroCraters =
         updateSurvivingMacroCraters(surfaceGrid, inputs, catalogInOut.macroCraters);
 
-    // Emit stochastic Poisson macro impacts (D = 4..300 km) strictly where solid crust exists (T_skin < T_solidus).
-    std::uint64_t stepStream = advanceDeterministicImpactHash(
-        catalogInOut.bombardmentSeed ^ ((catalogInOut.completedStepCount + 1U) * 0x9E3779B97F4A7C15ULL));
-    const double expectedMacroCount =
-        integrateExpectedMacroImpactCount(beginSeconds, endSeconds, inputs.planetRadiusMeters);
-    const std::uint32_t candidateMacroCount = sampleDeterministicPoissonCount(expectedMacroCount, stepStream);
+    // 3. Enumerate absolute-time dt-invariant physical bolide stream over [beginSeconds, endSeconds).
+    const double resolvedEscapeVelocity =
+        inputs.escapeVelocityMetersPerSecond > 0.0
+            ? inputs.escapeVelocityMetersPerSecond
+            : std::sqrt(2.0 * std::max(catalogInOut.referenceGravityMetersPerSecondSquared, 0.1) *
+                        inputs.planetRadiusMeters);
+    const BolideSpeciesCatalog speciesCatalog = resolveEffectiveSpeciesCatalog(inputs.bolideSpeciesCatalog);
+
+    std::vector<PhysicalBolideImpactEvent> incomingBolides;
+    if (inputs.enableBackgroundBolideFlux) {
+        incomingBolides = generateBolideImpactStream(catalogInOut.bombardmentSeed, beginSeconds, endSeconds,
+                                                     inputs.planetRadiusMeters, resolvedEscapeVelocity, speciesCatalog);
+    }
+    if (!inputs.explicitInjectedBolides.empty()) {
+        incomingBolides.insert(incomingBolides.end(), inputs.explicitInjectedBolides.begin(),
+                               inputs.explicitInjectedBolides.end());
+        std::ranges::sort(incomingBolides,
+                          [](const PhysicalBolideImpactEvent& left, const PhysicalBolideImpactEvent& right) noexcept {
+                              return std::tie(left.impactTimeSeconds, left.impactDirectionUnit.coordinateX,
+                                              left.projectileMassKilograms) <
+                                     std::tie(right.impactTimeSeconds, right.impactDirectionUnit.coordinateX,
+                                              right.projectileMassKilograms);
+                          });
+    }
+
+    const double characteristicCellSpacingMeters =
+        inputs.planetRadiusMeters * std::sqrt((4.0 * std::numbers::pi) / static_cast<double>(cellCount));
+    const double bakedResolutionDiameterMeters =
+        std::max(inputs.bakedResolutionDiameterFactor, 0.5) * characteristicCellSpacingMeters;
 
     std::uint32_t locationHint = std::numeric_limits<std::uint32_t>::max();
-    for (std::uint32_t impactIndex = 0U; impactIndex < candidateMacroCount; ++impactIndex) {
-        stepStream = advanceDeterministicImpactHash(stepStream);
-        const std::uint64_t hashA = stepStream;
-        stepStream = advanceDeterministicImpactHash(stepStream);
-        const std::uint64_t hashB = stepStream;
-        stepStream = advanceDeterministicImpactHash(stepStream);
-        const std::uint64_t hashDiameter = stepStream;
-
-        const core::Vector3Double direction = sampleUniformSphereDirection(hashA, hashB);
-        const double diameterMeters = samplePowerLawCraterDiameterMeters(
-            hashToUnitOpenClosedDouble(hashDiameter), minimumMacroCraterDiameterMeters,
-            maximumMacroCraterDiameterMeters, differentialSizeFrequencyExponent);
-
-        const auto location =
-            world::voronoiSphere::locateDelaunayBarycentricWithHint(surfaceGrid, direction, locationHint);
+    for (const PhysicalBolideImpactEvent& bolide : incomingBolides) {
+        const auto location = world::voronoiSphere::locateDelaunayBarycentricWithHint(
+            surfaceGrid, bolide.impactDirectionUnit, locationHint);
         const std::uint32_t hostCell = location.nearestCellIndex;
         if (hostCell >= cellCount) {
             continue;
         }
+        const double localGravity = hostCell < inputs.surfaceGravityMetersPerSecondSquared.size()
+                                        ? std::clamp(inputs.surfaceGravityMetersPerSecondSquared[hostCell], 0.1, 100.0)
+                                        : catalogInOut.referenceGravityMetersPerSecondSquared;
         const double skinKelvin = hostCell < inputs.surfaceSkinTemperatureKelvin.size()
                                       ? static_cast<double>(inputs.surfaceSkinTemperatureKelvin[hostCell])
                                       : 300.0;
         const double solidusKelvin = hostCell < inputs.structuralCrustSolidusTemperatureKelvin.size()
                                          ? std::max(inputs.structuralCrustSolidusTemperatureKelvin[hostCell], 500.0)
                                          : 1320.0;
-        if (!(skinKelvin < solidusKelvin)) {
-            continue;
+        const double liquidusKelvin =
+            hostCell < inputs.structuralCrustLiquidusTemperatureKelvin.size()
+                ? std::max(inputs.structuralCrustLiquidusTemperatureKelvin[hostCell], solidusKelvin)
+                : (solidusKelvin + 200.0);
+        const LocalImpactTargetProperties target{
+            .surfaceGravityMetersPerSecondSquared = localGravity,
+            .escapeVelocityMetersPerSecond = resolvedEscapeVelocity,
+            .planetRadiusMeters = inputs.planetRadiusMeters,
+            .targetDensityKilogramsPerCubicMeter =
+                hostCell < inputs.targetRockDensityKilogramsPerCubicMeter.size()
+                    ? std::max(inputs.targetRockDensityKilogramsPerCubicMeter[hostCell], 500.0)
+                    : 2950.0,
+            .surfaceSkinTemperatureKelvin = skinKelvin,
+            .structuralSolidusTemperatureKelvin = solidusKelvin,
+            .structuralLiquidusTemperatureKelvin = liquidusKelvin,
+            .targetSpecificHeatJoulesPerKilogramKelvin =
+                hostCell < inputs.targetSpecificHeatJoulesPerKilogramKelvin.size()
+                    ? std::max(inputs.targetSpecificHeatJoulesPerKilogramKelvin[hostCell], 100.0)
+                    : 1250.0,
+            .targetLatentHeatJoulesPerKilogram = hostCell < inputs.targetLatentHeatJoulesPerKilogram.size()
+                                                     ? std::max(inputs.targetLatentHeatJoulesPerKilogram[hostCell], 0.0)
+                                                     : 5.5e5,
+            .targetCohesionPascals = hostCell < inputs.targetCohesionPascals.size()
+                                         ? std::max(inputs.targetCohesionPascals[hostCell], 1.0e5)
+                                         : 20.0e6,
+            .localPlasticDamage = hostCell < inputs.plasticDamage.size()
+                                      ? std::clamp(static_cast<double>(inputs.plasticDamage[hostCell]), 0.0, 1.0)
+                                      : 0.0,
+            .lithosphereThicknessMeters = hostCell < inputs.lithosphereThicknessMeters.size()
+                                              ? std::max(inputs.lithosphereThicknessMeters[hostCell], 1000.0)
+                                              : 40'000.0,
+        };
+
+        const BolideImpactSurfaceResponse response = computeBolideImpactResponse(bolide, target);
+        ++summary.stepBolideCount;
+        summary.stepImpactorAccretedMassKilograms += response.accretedMassKilograms;
+        summary.stepImpactorDeliveredKineticEnergyJoules += response.deliveredKineticEnergyJoules;
+        summary.stepImpactMeltVolumeCubicMeters += response.impactMeltVolumeCubicMeters;
+        ++catalogInOut.cumulativeBolideCount;
+        catalogInOut.cumulativeImpactorAccretedMassKilograms += response.accretedMassKilograms;
+        catalogInOut.cumulativeImpactorDeliveredKineticEnergyJoules += response.deliveredKineticEnergyJoules;
+        catalogInOut.cumulativeImpactMeltVolumeCubicMeters += response.impactMeltVolumeCubicMeters;
+
+        if (surfaceFeedbackOut != nullptr) {
+            const std::uint64_t fractureSeed = computeImpactFractureSeed(catalogInOut.bombardmentSeed, bolide);
+            emitBolidePhysicalSurfaceFeedback(surfaceGrid, inputs.planetRadiusMeters, inputs.stepDurationSeconds,
+                                              hostCell, bolide, response, target.targetCohesionPascals, fractureSeed,
+                                              *surfaceFeedbackOut);
         }
 
-        const double localGravity = hostCell < inputs.surfaceGravityMetersPerSecondSquared.size()
-                                        ? std::clamp(inputs.surfaceGravityMetersPerSecondSquared[hostCell], 0.1, 100.0)
-                                        : catalogInOut.referenceGravityMetersPerSecondSquared;
-        const auto dimensions = computeVolumeConservingCraterDimensions(diameterMeters, localGravity);
-        retainedMacroCraters.push_back(ImpactCraterRecord{
-            .centerDirectionX = static_cast<float>(direction.coordinateX),
-            .centerDirectionY = static_cast<float>(direction.coordinateY),
-            .centerDirectionZ = static_cast<float>(direction.coordinateZ),
+        if (!response.hitSolidCrust || !(response.finalRimDiameterMeters >= minimumMacroCraterDiameterMeters)) {
+            continue;
+        }
+        const auto dimensions = computeVolumeConservingCraterDimensions(response.finalRimDiameterMeters, localGravity);
+        const ImpactCraterRecord record{
+            .centerDirectionX = static_cast<float>(bolide.impactDirectionUnit.coordinateX),
+            .centerDirectionY = static_cast<float>(bolide.impactDirectionUnit.coordinateY),
+            .centerDirectionZ = static_cast<float>(bolide.impactDirectionUnit.coordinateZ),
             .rimRadiusMeters = static_cast<float>(dimensions.rimRadiusMeters),
             .excavationDepthMeters = static_cast<float>(dimensions.excavationDepthMeters),
             .rimHeightMeters = static_cast<float>(dimensions.rimHeightMeters),
@@ -218,11 +331,29 @@ CrustalImpactEvolutionSummary evolveCrustalImpacts(const world::voronoiSphere::V
             .degradationFraction = 0.0F,
             .complexityBlend = static_cast<float>(dimensions.complexityBlend),
             .hostCellIndex = hostCell,
-        });
-        ++summary.newlyFormedMacroCraterCount;
+        };
+
+        if (response.finalRimDiameterMeters >= bakedResolutionDiameterMeters) {
+            bakeImpactCraterIntoSurfaceGrid(surfaceGrid, inputs.planetRadiusMeters, record, catalogInOut,
+                                            surfaceFeedbackOut);
+            ++summary.newlyBakedBasinCount;
+        } else {
+            retainedMacroCraters.push_back(record);
+            ++summary.newlyFormedMacroCraterCount;
+        }
     }
 
-    pruneMacroCratersToRetentionBound(retainedMacroCraters);
+    // 4. Enforce bounded catalog retention by baking every evicted crater into L_surface cells BEFORE removal.
+    const std::uint32_t retentionLimit =
+        std::min(inputs.maximumMacroCraterRetentionCount, maximumSurvivingMacroCraterCount);
+    const std::vector<ImpactCraterRecord> evictedCraters =
+        extractExcessMacroCratersForBaking(retainedMacroCraters, retentionLimit, characteristicCellSpacingMeters);
+    for (const ImpactCraterRecord& evictedCrater : evictedCraters) {
+        bakeImpactCraterIntoSurfaceGrid(surfaceGrid, inputs.planetRadiusMeters, evictedCrater, catalogInOut,
+                                        surfaceFeedbackOut);
+        ++summary.evictedAndBakedMacroCraterCount;
+    }
+
     catalogInOut.macroCraters = std::move(retainedMacroCraters);
     catalogInOut.elapsedBombardmentSeconds = endSeconds;
     ++catalogInOut.completedStepCount;

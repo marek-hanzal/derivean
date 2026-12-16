@@ -383,7 +383,6 @@ bool checkZeroVisualToPhysicsContamination() {
     scrambledMemory->columns[0U].cumulativeVolcanicVolumeCubicMeters = 1.0e16;
     scrambledMemory->columns[0U].cumulativeVolcanicDepositMeters = 20'000.0;
     scrambledMemory->columns[0U].volcanicVentDirectionUnit = grid.cellDirections[0U];
-    scrambledMemory->columns[0U].volcanicVentTemperatureKelvin = 1'650.0;
     auto updatedContinuation = fixture->snapshot->sample->continuation;
     updatedContinuation.morphologyMemory = scrambledMemory;
     scrambledSnapshot->sample =

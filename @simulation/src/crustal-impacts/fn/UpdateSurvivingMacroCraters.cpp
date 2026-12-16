@@ -9,6 +9,18 @@
 #include <cstdint>
 
 namespace derivean::simulation::crustalImpacts {
+namespace {
+
+[[nodiscard]] double computeResidualCraterReliefMeters(const ImpactCraterRecord& record) noexcept {
+    const double retentionScale =
+        std::max(1.0 - 0.85 * std::clamp(static_cast<double>(record.degradationFraction), 0.0, 1.0), 0.0);
+    const double totalRelief =
+        (static_cast<double>(record.excavationDepthMeters) + static_cast<double>(record.rimHeightMeters)) *
+        retentionScale;
+    return std::max(0.0, totalRelief - std::max(static_cast<double>(record.burialFillMeters), 0.0));
+}
+
+} // namespace
 
 std::vector<ImpactCraterRecord> updateSurvivingMacroCraters(const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid,
                                                             const CrustalImpactEvolutionInputs& inputs,
@@ -76,30 +88,46 @@ std::vector<ImpactCraterRecord> updateSurvivingMacroCraters(const world::voronoi
         crater.degradationFraction = static_cast<float>(std::clamp(
             static_cast<double>(crater.degradationFraction) + degradationDelta, 0.0, maximumCraterDegradationFraction));
 
-        const double retentionScale = std::max(1.0 - 0.85 * static_cast<double>(crater.degradationFraction), 0.0);
-        const double survivingRelief =
-            (static_cast<double>(crater.excavationDepthMeters) + static_cast<double>(crater.rimHeightMeters)) *
-            retentionScale;
-        if (static_cast<double>(crater.burialFillMeters) < survivingRelief) {
+        if (computeResidualCraterReliefMeters(crater) > 0.0) {
             retainedMacroCraters.push_back(crater);
         }
     }
     return retainedMacroCraters;
 }
 
-void pruneMacroCratersToRetentionBound(std::vector<ImpactCraterRecord>& macroCratersInOut) {
-    if (macroCratersInOut.size() <= maximumSurvivingMacroCraterCount) {
-        return;
+std::vector<ImpactCraterRecord> extractExcessMacroCratersForBaking(std::vector<ImpactCraterRecord>& macroCratersInOut,
+                                                                   std::uint32_t maximumRetentionCount,
+                                                                   double characteristicCellSpacingMeters) {
+    std::vector<ImpactCraterRecord> evictedCraters;
+    if (macroCratersInOut.size() <= maximumRetentionCount) {
+        return evictedCraters;
     }
-    const auto retentionScore = [](const ImpactCraterRecord& record) noexcept {
-        const double freshness = std::max(1.0 - 0.85 * static_cast<double>(record.degradationFraction), 0.05);
-        return static_cast<double>(record.rimRadiusMeters) * freshness;
+
+    // Eviction priority puts craters that bake with lowest geometric residual into the tail first:
+    // 1. Heavily buried/degraded craters (residual relief < 30 m)
+    // 2. Grid-resolvable craters (D >= 0.75 * cellSpacing, largest first so Voronoi cells capture bowl + rim cleanly)
+    // 3. Remaining sub-grid craters with lowest residual relief.
+    const double gridResolvableDiameterMeters = std::max(0.75 * characteristicCellSpacingMeters, 1.0);
+    const auto keepPriority = [&](const ImpactCraterRecord& record) noexcept -> double {
+        const double residualReliefMeters = computeResidualCraterReliefMeters(record);
+        if (residualReliefMeters < 30.0) {
+            return residualReliefMeters;
+        }
+        const double diameterMeters = 2.0 * static_cast<double>(record.rimRadiusMeters);
+        if (diameterMeters >= gridResolvableDiameterMeters) {
+            return 100.0 + (1.0e9 / std::max(diameterMeters, 1.0));
+        }
+        return 1.0e6 + residualReliefMeters + 0.05 * diameterMeters;
     };
+
     std::ranges::stable_sort(macroCratersInOut,
                              [&](const ImpactCraterRecord& left, const ImpactCraterRecord& right) noexcept {
-                                 return retentionScore(left) > retentionScore(right);
+                                 return keepPriority(left) > keepPriority(right);
                              });
-    macroCratersInOut.resize(maximumSurvivingMacroCraterCount);
+    evictedCraters.assign(macroCratersInOut.begin() + static_cast<std::ptrdiff_t>(maximumRetentionCount),
+                          macroCratersInOut.end());
+    macroCratersInOut.resize(maximumRetentionCount);
+    return evictedCraters;
 }
 
 } // namespace derivean::simulation::crustalImpacts

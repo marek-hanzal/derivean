@@ -200,4 +200,34 @@ void updateCrustalMorphologyMemory(PlanetaryMorphologyMemory& morphologyMemory,
     }
 }
 
+void updateColumnSurfaceEmplacementMemory(ColumnMorphologyState& columnMemory,
+                                          const core::Vector3Double& columnDirectionUnit,
+                                          double surfaceAreaSquareMeters, double surfaceFluidMobilityFactor,
+                                          double emplacedVolumeCubicMeters, double durationSeconds) noexcept {
+    const double remeltExcess = std::clamp((surfaceFluidMobilityFactor - 0.25) / 0.75, 0.0, 1.0);
+    constexpr double moltenRemeltingTimescaleSeconds = 1.0e5 * chronology::secondsPerJulianYear;
+    if (remeltExcess > 0.0 && durationSeconds > 0.0 && std::isfinite(durationSeconds)) {
+        const double remeltDecay = std::exp(
+            -std::min((durationSeconds * remeltExcess * remeltExcess) / moltenRemeltingTimescaleSeconds, 60.0));
+        columnMemory.cumulativeVolcanicVolumeCubicMeters *= remeltDecay;
+        columnMemory.cumulativeVolcanicDepositMeters *= remeltDecay;
+        if (columnMemory.cumulativeVolcanicDepositMeters < 1.0e-3) {
+            columnMemory.cumulativeVolcanicVolumeCubicMeters = 0.0;
+            columnMemory.cumulativeVolcanicDepositMeters = 0.0;
+            columnMemory.volcanicVentDirectionUnit = {};
+        }
+    }
+    if (emplacedVolumeCubicMeters > 0.0 && std::isfinite(emplacedVolumeCubicMeters)) {
+        columnMemory.cumulativeVolcanicVolumeCubicMeters += emplacedVolumeCubicMeters;
+        if (surfaceAreaSquareMeters > 0.0) {
+            columnMemory.cumulativeVolcanicDepositMeters =
+                columnMemory.cumulativeVolcanicVolumeCubicMeters / surfaceAreaSquareMeters;
+        }
+        if (columnMemory.cumulativeVolcanicDepositMeters > defaultMinimumThermalVentDepositMeters &&
+            core::computeVectorLength(columnMemory.volcanicVentDirectionUnit) < 0.5) {
+            columnMemory.volcanicVentDirectionUnit = core::normalizeVector(columnDirectionUnit);
+        }
+    }
+}
+
 } // namespace derivean::simulation::crustalTectonics

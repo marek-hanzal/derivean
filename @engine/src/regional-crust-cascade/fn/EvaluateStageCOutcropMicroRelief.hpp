@@ -4,6 +4,7 @@
 #include "regional-crust-cascade/schema/RegionalCrustTile.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 
@@ -35,9 +36,10 @@ namespace derivean::engine::regionalCrustCascade {
 inline void accumulateSimpleImpactPitScale(double globalMetersX, double globalMetersY, double blockStrideMeters,
                                            double phaseOffsetX, double phaseOffsetY, std::uint64_t scaleSeed,
                                            float minimumDiameterMeters, float maximumDiameterMeters, float pitThreshold,
-                                           double& totalElevationDeltaMetersInOut, float& extraExhumationMetersInOut,
+                                           float amplitudeScale, double& totalElevationDeltaMetersInOut,
+                                           float& extraExhumationMetersInOut,
                                            float& extraGranularMetersInOut) noexcept {
-    if (!(pitThreshold > 0.0f)) {
+    if (!(pitThreshold > 0.0f) || !(amplitudeScale > 0.0f)) {
         return;
     }
 
@@ -85,7 +87,7 @@ inline void accumulateSimpleImpactPitScale(double globalMetersX, double globalMe
             }
 
             const float radialRatio = std::sqrt(distanceSquared) / rimRadiusMeters;
-            const float smoothActivation = smoothRampZeroOne(pitThreshold - pitArrival, 0.0f, 0.04f);
+            const float smoothActivation = amplitudeScale * smoothRampZeroOne(pitThreshold - pitArrival, 0.0f, 0.04f);
             const float bowlDepthMeters = 0.20f * diameterMeters * smoothActivation;
             const float rimHeightMeters = 0.042f * diameterMeters * smoothActivation;
             if (radialRatio < 1.0f) {
@@ -110,7 +112,8 @@ inline void accumulateSimpleImpactPitScale(double globalMetersX, double globalMe
 // Deterministic world-fixed sub-2m fluence-driven simple impact micro-pits (0.6-3.6 m; Neukum, Ivanov & Hartmann 2001;
 // Pike 1977) evaluated inside Stage C point readout so Explorer, Jolt, FluidBed, 0.25 m voxel chunks, and near
 // heightfields share exact 0.000000 m unity and < 1 mm tile seams. Strictly 0.000000000 m on unbombarded (t = 0) or
-// freshly molten surfaces; uses dual-scale incommensurate sparse Poisson blocks with zero periodic boulder stamps.
+// freshly molten surfaces; generation-aware across remelt episodes with dual-scale sparse Poisson blocks and zero
+// periodic boulder stamps.
 inline void applyStageCSubMeterOutcropDetail(const RegionalCrustTile& tile, double scaledU, double scaledV,
                                              RegionalCrustTileSample& sampleInOut) noexcept {
     if (tile.key.stage != RegionalCrustTileStage::StageCOutcrop || tile.isTriviallyFlat || !sampleInOut.valid ||
@@ -147,6 +150,33 @@ inline void applyStageCSubMeterOutcropDetail(const RegionalCrustTile& tile, doub
         return;
     }
 
+    // Collect distinct remelt surface generations weighted bilinearly across the 4 shared tile corners (exact C^0
+    // continuity across remelt boundaries and tile seams; fast single-entry path on homogeneous plates).
+    std::array<std::uint32_t, 4U> uniqueGenerations{};
+    std::array<float, 4U> uniqueGenerationWeights{};
+    std::uint32_t uniqueGenerationCount = 0U;
+    const std::array<float, 4U> cornerWeights{cornerWeight00, cornerWeight10, cornerWeight01, cornerWeight11};
+    for (std::size_t cornerSlot = 0U; cornerSlot < 4U; ++cornerSlot) {
+        const float weight = cornerWeights[cornerSlot];
+        if (!(weight > 1.0e-5f)) {
+            continue;
+        }
+        const std::uint32_t generation = tile.cornerSurfaceGenerationId[cornerSlot];
+        bool merged = false;
+        for (std::uint32_t existing = 0U; existing < uniqueGenerationCount; ++existing) {
+            if (uniqueGenerations[existing] == generation) {
+                uniqueGenerationWeights[existing] += weight;
+                merged = true;
+                break;
+            }
+        }
+        if (!merged) {
+            uniqueGenerations[uniqueGenerationCount] = generation;
+            uniqueGenerationWeights[uniqueGenerationCount] = weight;
+            ++uniqueGenerationCount;
+        }
+    }
+
     const double globalMetersX =
         scaledU * static_cast<double>(regionalTileCoreSideCells) * targetStageCCellSpacingMeters;
     const double globalMetersY =
@@ -158,14 +188,22 @@ inline void applyStageCSubMeterOutcropDetail(const RegionalCrustTile& tile, doub
     float extraExhumationMeters = 0.0f;
     float extraGranularMeters = 0.0f;
 
-    // Coarse sparse Poisson scale: 1.6-3.6 m simple impact pits (support <= 2.61 m < 0.58 * 7.2 m = 4.18 m).
-    accumulateSimpleImpactPitScale(globalMetersX, globalMetersY, 7.2, 0.0, 0.0, faceSeed, 1.6f, 3.6f,
-                                   0.14f * pitActivity, totalElevationDeltaMeters, extraExhumationMeters,
-                                   extraGranularMeters);
-    // Fine shifted incommensurate scale: 0.6-1.6 m simple impact pits (support <= 1.16 m < 0.58 * 3.1 m = 1.80 m).
-    accumulateSimpleImpactPitScale(globalMetersX, globalMetersY, 3.1, 0.37, 0.61, faceSeed ^ 0xA24BAED4963EE407ULL,
-                                   0.6f, 1.6f, 0.16f * pitActivity, totalElevationDeltaMeters, extraExhumationMeters,
-                                   extraGranularMeters);
+    for (std::uint32_t generationSlot = 0U; generationSlot < uniqueGenerationCount; ++generationSlot) {
+        const std::uint32_t generation = uniqueGenerations[generationSlot];
+        const float generationWeight = uniqueGenerationWeights[generationSlot];
+        const std::uint64_t generationSeed =
+            generation == 0U ? faceSeed : (faceSeed ^ (static_cast<std::uint64_t>(generation) * 0xBF58476D1CE4E5B9ULL));
+
+        // Coarse sparse Poisson scale: 1.6-3.6 m simple impact pits (support <= 2.61 m < 0.58 * 7.2 m = 4.18 m).
+        accumulateSimpleImpactPitScale(globalMetersX, globalMetersY, 7.2, 0.0, 0.0, generationSeed, 1.6f, 3.6f,
+                                       0.14f * pitActivity, generationWeight, totalElevationDeltaMeters,
+                                       extraExhumationMeters, extraGranularMeters);
+        // Fine shifted incommensurate scale: 0.6-1.6 m simple impact pits (support <= 1.16 m < 0.58 * 3.1 m = 1.80 m).
+        accumulateSimpleImpactPitScale(globalMetersX, globalMetersY, 3.1, 0.37, 0.61,
+                                       generationSeed ^ 0xA24BAED4963EE407ULL, 0.6f, 1.6f, 0.16f * pitActivity,
+                                       generationWeight, totalElevationDeltaMeters, extraExhumationMeters,
+                                       extraGranularMeters);
+    }
 
     const double solidFactorDouble = static_cast<double>(solidSurfaceFactor);
     sampleInOut.elevationMeters += solidFactorDouble * totalElevationDeltaMeters;

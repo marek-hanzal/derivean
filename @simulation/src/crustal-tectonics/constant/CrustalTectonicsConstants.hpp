@@ -42,7 +42,6 @@ inline constexpr double defaultMaximumPlasticWeakeningFraction = 0.40;
 inline constexpr double defaultMaximumAccumulatedPlasticStrain = 10.0;
 inline constexpr double defaultPlasticStrainHealingTimescaleYears = 500.0e6;
 inline constexpr double defaultMorphologyIsostaticRelaxationTimescaleYears = 1'500.0e6;
-inline constexpr double defaultVolcanicVentCoolingTimescaleYears = 50.0e3;
 
 // Strict conservation tolerances matching planetary simulation contracts.
 inline constexpr double defaultTectonicsSpeciesMassRelativeTolerance = 1.0e-13;

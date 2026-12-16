@@ -1,9 +1,12 @@
+// Cohesive impact crater catalog point evaluator (~270 lines): combines explicit macro craters with material-bound,
+// multi-generation Neukum-Ivanov-Hartmann (2001) mesoscale bands (40 m-4 km) using continuous burial ramps.
 #pragma once
 
 #include "crustal-impacts/constant/ImpactScalingConstants.hpp"
 #include "crustal-impacts/fn/AccumulateImpactCraterSample.hpp"
 #include "crustal-impacts/fn/CubeSphereTileProjection.hpp"
 #include "crustal-impacts/fn/ImpactCraterScaling.hpp"
+#include "crustal-impacts/fn/MaterialCoordinateMapping.hpp"
 #include "crustal-impacts/schema/ImpactCraterCatalog.hpp"
 #include "crustal-impacts/schema/ImpactCraterSample.hpp"
 #include "crustal-impacts/schema/ImpactCraterSpatialIndex.hpp"
@@ -21,8 +24,7 @@ inline constexpr std::array<double, mesoscaleBandCount> mesoscaleBandMaximumDiam
                                                                                            130.0};
 inline constexpr std::array<double, mesoscaleBandCount> mesoscaleBandSaturationFluence{0.022, 0.014, 0.009, 0.006};
 
-// Evaluates ONLY explicit planetary macro craters (D = 4..300 km) overlapping nearestCellIndex (used for orbital globe
-// maps as well as part of full surface evaluation).
+// Evaluates ONLY explicit planetary sub-resolution macro craters overlapping nearestCellIndex.
 [[nodiscard]] inline ImpactCraterSample evaluateMacroImpactCratersAtDirection(
     const ImpactCraterCatalog& catalog, const ImpactCraterSpatialIndex& spatialIndex,
     const core::Vector3Double& unitDirection, std::uint32_t nearestCellIndex,
@@ -53,44 +55,41 @@ inline constexpr std::array<double, mesoscaleBandCount> mesoscaleBandSaturationF
     return sample;
 }
 
-// Evaluates the COMPLETE authoritative impact crater field (explicit macro craters 4-300 km + deterministic
-// fluence-driven mesoscale craters 40 m - 4 km) with exact C^1 continuity across Voronoi cells and cube faces.
-[[nodiscard]] inline ImpactCraterSample evaluateImpactCraterCatalogAtDirection(
-    const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid, const ImpactCraterCatalog& catalog,
-    const ImpactCraterSpatialIndex& spatialIndex, const core::Vector3Double& unitDirection,
-    std::uint32_t nearestCellIndex) noexcept {
-    ImpactCraterSample sample{};
-    if (!spatialIndex.hasAnyActiveCraters || nearestCellIndex >= surfaceGrid.totalCellCount) {
-        return sample;
+// Accumulates material-bound, generation-aware deterministic mesoscale crater bands [beginBandIndex, endBandIndex).
+inline void accumulateMesoscaleImpactBandsAtDirection(const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid,
+                                                      const ImpactCraterCatalog& catalog,
+                                                      const ImpactCraterSpatialIndex& spatialIndex,
+                                                      const core::Vector3Double& unitDirection,
+                                                      std::uint32_t nearestCellIndex, std::uint32_t beginBandIndex,
+                                                      std::uint32_t endBandIndex, ImpactCraterSample& sampleInOut,
+                                                      double& weightedEjectaDepthNumeratorInOut) noexcept {
+    const std::uint32_t clampedEndBand = std::min(endBandIndex, mesoscaleBandCount);
+    if (beginBandIndex >= clampedEndBand || nearestCellIndex >= spatialIndex.cellMaximumOneRingFluence.size() ||
+        !(spatialIndex.cellMaximumOneRingFluence[nearestCellIndex] > 0.0F) ||
+        catalog.cellImpactFluencePerSquareKilometer.size() != surfaceGrid.totalCellCount) {
+        return;
     }
 
-    double weightedEjectaDepthNumerator = 0.0;
-    if (!catalog.macroCraters.empty() && nearestCellIndex + 1U < spatialIndex.macroCellOffsets.size()) {
-        const std::uint32_t beginOffset = spatialIndex.macroCellOffsets[nearestCellIndex];
-        const std::uint32_t endOffset = spatialIndex.macroCellOffsets[nearestCellIndex + 1U];
-        for (std::uint32_t slot = beginOffset; slot < endOffset; ++slot) {
-            const std::uint32_t craterIndex = spatialIndex.macroIndicesByCell[slot];
-            if (craterIndex < catalog.macroCraters.size()) {
-                accumulateSingleCraterContribution(catalog.macroCraters[craterIndex], unitDirection,
-                                                   spatialIndex.planetRadiusMeters, sample,
-                                                   weightedEjectaDepthNumerator);
-            }
-        }
-    }
+    const double maximumLocalFluence = static_cast<double>(spatialIndex.cellMaximumOneRingFluence[nearestCellIndex]);
+    const double planetRadiusMeters = spatialIndex.planetRadiusMeters;
+    const double gravityMetersPerSecondSquared = std::clamp(catalog.referenceGravityMetersPerSecondSquared, 0.1, 100.0);
+    const double chordPaddingFactor = spatialIndex.hasAnyMaterialOriginDrift ? 1.18 : 1.02;
 
-    const bool hasCellFluence = nearestCellIndex < spatialIndex.cellMaximumOneRingFluence.size() &&
-                                spatialIndex.cellMaximumOneRingFluence[nearestCellIndex] > 0.0F &&
-                                catalog.cellImpactFluencePerSquareKilometer.size() == surfaceGrid.totalCellCount;
-    if (hasCellFluence) {
-        const double maximumLocalFluence =
-            static_cast<double>(spatialIndex.cellMaximumOneRingFluence[nearestCellIndex]);
-        const double planetRadiusMeters = spatialIndex.planetRadiusMeters;
-        const double gravityMetersPerSecondSquared =
-            std::clamp(catalog.referenceGravityMetersPerSecondSquared, 0.1, 100.0);
+    std::array<std::uint32_t, 8U> activeGenerations{};
+    const std::uint32_t generationCount =
+        collectOneRingActiveSurfaceGenerations(surfaceGrid, catalog, nearestCellIndex, activeGenerations);
+    std::array<CubeSphereTileKey, 9U> neighborTiles{};
 
-        const CubeSphereFaceCoordinate faceCoordinate = projectUnitDirectionToCubeSphereFace(unitDirection);
-        std::array<CubeSphereTileKey, 9U> neighborTiles{};
-        for (std::uint32_t bandIndex = 0U; bandIndex < mesoscaleBandCount; ++bandIndex) {
+    for (std::uint32_t generationSlot = 0U; generationSlot < generationCount; ++generationSlot) {
+        const std::uint32_t generationId = activeGenerations[generationSlot];
+        const core::Vector3Double materialDirection =
+            evaluateWorldToMaterialDirectionForGeneration(surfaceGrid, catalog, unitDirection, nearestCellIndex,
+                                                          generationId, spatialIndex.hasAnyMaterialOriginDrift);
+        const CubeSphereFaceCoordinate faceCoordinate = projectUnitDirectionToCubeSphereFace(materialDirection);
+        const std::uint64_t generationSeed =
+            catalog.bombardmentSeed ^ (static_cast<std::uint64_t>(generationId) * 0xBF58476D1CE4E5B9ULL);
+
+        for (std::uint32_t bandIndex = beginBandIndex; bandIndex < clampedEndBand; ++bandIndex) {
             const std::uint32_t gridResolution = spatialIndex.mesoscaleBandGridResolutions[bandIndex];
             if (gridResolution == 0U) {
                 continue;
@@ -108,8 +107,8 @@ inline constexpr std::array<double, mesoscaleBandCount> mesoscaleBandSaturationF
             const double inverseDiameterSquaredSpan = inverseMaximumDiameterSquared - inverseMinimumDiameterSquared;
             const double conservativeTileWidthMeters = 0.92 * planetRadiusMeters * inverseResolution;
             const double inverseConservativeTileWidth = 1.0 / conservativeTileWidthMeters;
-            const double bandMaximumTileSpan =
-                (0.5 * maximumDiameter * simpleEjectaOuterRadiusMultiple) * inverseConservativeTileWidth;
+            const double bandMaximumTileSpan = (0.5 * maximumDiameter * simpleEjectaOuterRadiusMultiple) *
+                                               inverseConservativeTileWidth * chordPaddingFactor;
             const double bandMaximumTileSpanSquared = bandMaximumTileSpan * bandMaximumTileSpan;
             const double queryScaledU = static_cast<double>(tileCoordinate.tileX) + tileCoordinate.localFractionX;
             const double queryScaledV = static_cast<double>(tileCoordinate.tileY) + tileCoordinate.localFractionY;
@@ -118,7 +117,7 @@ inline constexpr std::array<double, mesoscaleBandCount> mesoscaleBandSaturationF
                 const auto& tile = neighborTiles[tileCursor];
                 const bool sameFaceAsQuery = (tile.faceIndex == tileCoordinate.faceIndex);
                 const std::uint64_t tileKeySeed =
-                    catalog.bombardmentSeed ^ (static_cast<std::uint64_t>(bandIndex + 1U) * 0x9E3779B97F4A7C15ULL) ^
+                    generationSeed ^ (static_cast<std::uint64_t>(bandIndex + 1U) * 0x9E3779B97F4A7C15ULL) ^
                     (static_cast<std::uint64_t>(tile.faceIndex) << 48U) ^
                     (static_cast<std::uint64_t>(tile.tileX) << 24U) ^ static_cast<std::uint64_t>(tile.tileY);
 
@@ -152,9 +151,8 @@ inline constexpr std::array<double, mesoscaleBandCount> mesoscaleBandSaturationF
                     const double maximumOuterRadiusMeters = 0.5 * diameterMeters * simpleEjectaOuterRadiusMultiple;
 
                     if (sameFaceAsQuery) {
-                        // Equal-angle cube-sphere metric minimum eigenvalue is 4/9 (arc >= pi/3 * invRes * hypot),
-                        // so 0.92 * R * invRes is strictly conservative for both circular and axis bounds.
-                        const double maximumTileSpan = maximumOuterRadiusMeters * inverseConservativeTileWidth;
+                        const double maximumTileSpan =
+                            maximumOuterRadiusMeters * inverseConservativeTileWidth * chordPaddingFactor;
                         if (deltaTileSquared >= maximumTileSpan * maximumTileSpan) {
                             continue;
                         }
@@ -162,22 +160,28 @@ inline constexpr std::array<double, mesoscaleBandCount> mesoscaleBandSaturationF
 
                     const double centerU = -1.0 + 2.0 * craterScaledU * inverseResolution;
                     const double centerV = -1.0 + 2.0 * craterScaledV * inverseResolution;
-                    const core::Vector3Double craterCenter =
+                    const core::Vector3Double craterMaterialCenter =
                         cubeSphereCoordinateToUnitDirection(tile.faceIndex, centerU, centerV);
 
-                    const double deltaX = unitDirection.coordinateX - craterCenter.coordinateX;
-                    const double deltaY = unitDirection.coordinateY - craterCenter.coordinateY;
-                    const double deltaZ = unitDirection.coordinateZ - craterCenter.coordinateZ;
+                    const double deltaX = materialDirection.coordinateX - craterMaterialCenter.coordinateX;
+                    const double deltaY = materialDirection.coordinateY - craterMaterialCenter.coordinateY;
+                    const double deltaZ = materialDirection.coordinateZ - craterMaterialCenter.coordinateZ;
                     const double chordSquared = deltaX * deltaX + deltaY * deltaY + deltaZ * deltaZ;
-                    const double maximumChord = (maximumOuterRadiusMeters / planetRadiusMeters) * 1.02;
+                    const double maximumChord = (maximumOuterRadiusMeters / planetRadiusMeters) * chordPaddingFactor;
                     if (chordSquared >= maximumChord * maximumChord) {
                         continue;
                     }
 
+                    const core::Vector3Double craterWorldCenter =
+                        mapMaterialDirectionToWorldDirection(surfaceGrid, catalog, craterMaterialCenter, generationId,
+                                                             nearestCellIndex, spatialIndex.hasAnyMaterialOriginDrift);
                     const double arrivalFluence =
                         -saturationFluence * std::log(std::max(1.0 - uniformArrival, 1.0e-12));
                     const std::uint32_t ownerCell =
-                        locateNearestVoronoiCellFromHint(surfaceGrid, craterCenter, nearestCellIndex);
+                        locateNearestVoronoiCellFromHint(surfaceGrid, craterWorldCenter, nearestCellIndex);
+                    if (readCellSurfaceGenerationId(catalog, ownerCell) != generationId) {
+                        continue;
+                    }
                     const double ownerFluence =
                         static_cast<double>(catalog.cellImpactFluencePerSquareKilometer[ownerCell]);
                     if (ownerFluence <= arrivalFluence) {
@@ -185,26 +189,81 @@ inline constexpr std::array<double, mesoscaleBandCount> mesoscaleBandSaturationF
                     }
 
                     const double burialFillMeters =
-                        (ownerCell < catalog.cellImpactBurialFluenceCeiling.size() &&
-                         ownerCell < catalog.cellImpactBurialDepthMeters.size() &&
-                         arrivalFluence <= static_cast<double>(catalog.cellImpactBurialFluenceCeiling[ownerCell]))
-                            ? static_cast<double>(catalog.cellImpactBurialDepthMeters[ownerCell])
-                            : 0.0;
+                        evaluateBurialFillForArrivalFluence(catalog, ownerCell, arrivalFluence);
                     const double degradationFraction =
                         ownerCell < catalog.cellImpactDegradation.size()
                             ? static_cast<double>(catalog.cellImpactDegradation[ownerCell])
                             : 0.0;
 
-                    const ImpactCraterRecord synthesized =
-                        synthesizeMesoscaleCraterRecord(craterCenter, diameterMeters, gravityMetersPerSecondSquared,
-                                                        burialFillMeters, degradationFraction, ownerCell);
-                    accumulateSingleCraterContribution(synthesized, unitDirection, planetRadiusMeters, sample,
-                                                       weightedEjectaDepthNumerator);
+                    const ImpactCraterRecord synthesized = synthesizeMesoscaleCraterRecord(
+                        craterWorldCenter, diameterMeters, gravityMetersPerSecondSquared, burialFillMeters,
+                        degradationFraction, ownerCell);
+                    accumulateSingleCraterContribution(synthesized, unitDirection, planetRadiusMeters, sampleInOut,
+                                                       weightedEjectaDepthNumeratorInOut);
                 }
             }
         }
     }
+}
 
+// Evaluates explicit macro craters plus Band 0 (1.2-4 km) mesoscale craters for far Base LOD (>64 km) so Stage A
+// cross-fades seamlessly into the planetary horizon without a 64 km polka-dot spotlight cutoff.
+[[nodiscard]] inline ImpactCraterSample evaluateMacroAndBandZeroImpactCratersAtDirection(
+    const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid, const ImpactCraterCatalog& catalog,
+    const ImpactCraterSpatialIndex& spatialIndex, const core::Vector3Double& unitDirection,
+    std::uint32_t nearestCellIndex) noexcept {
+    ImpactCraterSample sample{};
+    if (!spatialIndex.hasAnyActiveCraters || nearestCellIndex >= surfaceGrid.totalCellCount) {
+        return sample;
+    }
+    double weightedEjectaDepthNumerator = 0.0;
+    if (!catalog.macroCraters.empty() && nearestCellIndex + 1U < spatialIndex.macroCellOffsets.size()) {
+        const std::uint32_t beginOffset = spatialIndex.macroCellOffsets[nearestCellIndex];
+        const std::uint32_t endOffset = spatialIndex.macroCellOffsets[nearestCellIndex + 1U];
+        for (std::uint32_t slot = beginOffset; slot < endOffset; ++slot) {
+            const std::uint32_t craterIndex = spatialIndex.macroIndicesByCell[slot];
+            if (craterIndex < catalog.macroCraters.size()) {
+                accumulateSingleCraterContribution(catalog.macroCraters[craterIndex], unitDirection,
+                                                   spatialIndex.planetRadiusMeters, sample,
+                                                   weightedEjectaDepthNumerator);
+            }
+        }
+    }
+    accumulateMesoscaleImpactBandsAtDirection(surfaceGrid, catalog, spatialIndex, unitDirection, nearestCellIndex, 0U,
+                                              1U, sample, weightedEjectaDepthNumerator);
+    if (sample.ejectaThicknessMeters > 0.0) {
+        sample.excavatedEjectaStrataDepthMeters = weightedEjectaDepthNumerator / sample.ejectaThicknessMeters;
+    }
+    return sample;
+}
+
+// Evaluates the COMPLETE authoritative impact crater field (explicit macro craters + all 4 material-bound mesoscale
+// bands 40 m - 4 km) with exact C^1 continuity across Voronoi cells, remelt boundaries, and cube faces.
+[[nodiscard]] inline ImpactCraterSample evaluateImpactCraterCatalogAtDirection(
+    const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid, const ImpactCraterCatalog& catalog,
+    const ImpactCraterSpatialIndex& spatialIndex, const core::Vector3Double& unitDirection,
+    std::uint32_t nearestCellIndex) noexcept {
+    ImpactCraterSample sample{};
+    if (!spatialIndex.hasAnyActiveCraters || nearestCellIndex >= surfaceGrid.totalCellCount) {
+        return sample;
+    }
+
+    double weightedEjectaDepthNumerator = 0.0;
+    if (!catalog.macroCraters.empty() && nearestCellIndex + 1U < spatialIndex.macroCellOffsets.size()) {
+        const std::uint32_t beginOffset = spatialIndex.macroCellOffsets[nearestCellIndex];
+        const std::uint32_t endOffset = spatialIndex.macroCellOffsets[nearestCellIndex + 1U];
+        for (std::uint32_t slot = beginOffset; slot < endOffset; ++slot) {
+            const std::uint32_t craterIndex = spatialIndex.macroIndicesByCell[slot];
+            if (craterIndex < catalog.macroCraters.size()) {
+                accumulateSingleCraterContribution(catalog.macroCraters[craterIndex], unitDirection,
+                                                   spatialIndex.planetRadiusMeters, sample,
+                                                   weightedEjectaDepthNumerator);
+            }
+        }
+    }
+
+    accumulateMesoscaleImpactBandsAtDirection(surfaceGrid, catalog, spatialIndex, unitDirection, nearestCellIndex, 0U,
+                                              mesoscaleBandCount, sample, weightedEjectaDepthNumerator);
     if (sample.ejectaThicknessMeters > 0.0) {
         sample.excavatedEjectaStrataDepthMeters = weightedEjectaDepthNumerator / sample.ejectaThicknessMeters;
     }

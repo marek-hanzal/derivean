@@ -12,7 +12,7 @@ namespace {
 
 constexpr std::uint32_t morphologyRecordSignature = 0x50524F4DU; // "MORP" little-endian
 constexpr std::size_t morphologyHeaderBytes = sizeof(std::uint32_t) * 3U + sizeof(std::uint64_t);
-constexpr std::size_t columnMorphologyRecordBytes = sizeof(double) * 9U;
+constexpr std::size_t columnMorphologyRecordBytes = sizeof(double) * 8U;
 constexpr std::size_t edgeMorphologyRecordBytes = sizeof(double) * 4U;
 
 [[nodiscard]] bool isFiniteNonNegative(double value) noexcept {
@@ -25,7 +25,6 @@ constexpr std::size_t edgeMorphologyRecordBytes = sizeof(double) * 4U;
            std::isfinite(column.volcanicVentDirectionUnit.coordinateX) &&
            std::isfinite(column.volcanicVentDirectionUnit.coordinateY) &&
            std::isfinite(column.volcanicVentDirectionUnit.coordinateZ) &&
-           isFiniteNonNegative(column.volcanicVentTemperatureKelvin) &&
            isFiniteNonNegative(column.cumulativeThrustUpliftMeters) &&
            isFiniteNonNegative(column.cumulativeRiftSubsidenceMeters) &&
            isFiniteNonNegative(column.accumulatedPlasticStrain);
@@ -62,7 +61,6 @@ std::expected<std::vector<std::byte>, std::string> encodeMorphologyMemory(
         number::appendBinary64(bytes, column.cumulativeVolcanicVolumeCubicMeters);
         number::appendBinary64(bytes, column.cumulativeVolcanicDepositMeters);
         number::appendVector(bytes, column.volcanicVentDirectionUnit);
-        number::appendBinary64(bytes, column.volcanicVentTemperatureKelvin);
         number::appendBinary64(bytes, column.cumulativeThrustUpliftMeters);
         number::appendBinary64(bytes, column.cumulativeRiftSubsidenceMeters);
         number::appendBinary64(bytes, column.accumulatedPlasticStrain);
@@ -112,7 +110,6 @@ std::expected<simulation::crustalTectonics::PlanetaryMorphologyMemory, std::stri
         column.cumulativeVolcanicVolumeCubicMeters = number::takeBinary64(cursor);
         column.cumulativeVolcanicDepositMeters = number::takeBinary64(cursor);
         column.volcanicVentDirectionUnit = number::takeVector(cursor);
-        column.volcanicVentTemperatureKelvin = number::takeBinary64(cursor);
         column.cumulativeThrustUpliftMeters = number::takeBinary64(cursor);
         column.cumulativeRiftSubsidenceMeters = number::takeBinary64(cursor);
         column.accumulatedPlasticStrain = number::takeBinary64(cursor);

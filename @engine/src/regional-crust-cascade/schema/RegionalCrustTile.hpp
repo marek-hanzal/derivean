@@ -31,6 +31,7 @@ struct RegionalCrustTile {
     // Exact shared tile core-corner metadata (u0v0, u1v0, u0v1, u1v1) for zero-seam Stage C sub-2m outcrop physics.
     std::array<float, 4U> cornerImpactFluencePerSquareKilometer{};
     std::array<float, 4U> cornerThermalContractionRatio{};
+    std::array<std::uint32_t, 4U> cornerSurfaceGenerationId{};
     std::uint64_t outcropRandomSeed = 0U;
 
     // Core two-layer conserved dry continuum state (directly consumed by rendering, collision, fluid bed, and

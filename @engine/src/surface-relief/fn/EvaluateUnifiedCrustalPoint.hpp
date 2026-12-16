@@ -253,8 +253,8 @@ struct UnifiedCrustalPointEvaluation {
     simulation::crustalImpacts::ImpactCraterSample impactSample{};
     if (impactCatalog != nullptr && impactSpatialIndex != nullptr && impactSpatialIndex->hasAnyActiveCraters) {
         impactSample = macroCratersOnly
-                           ? simulation::crustalImpacts::evaluateMacroImpactCratersAtDirection(
-                                 *impactCatalog, *impactSpatialIndex, unitDirection, nearestCellIndex)
+                           ? simulation::crustalImpacts::evaluateMacroAndBandZeroImpactCratersAtDirection(
+                                 surfaceGrid, *impactCatalog, *impactSpatialIndex, unitDirection, nearestCellIndex)
                            : simulation::crustalImpacts::evaluateImpactCraterCatalogAtDirection(
                                  surfaceGrid, *impactCatalog, *impactSpatialIndex, unitDirection, nearestCellIndex);
     }

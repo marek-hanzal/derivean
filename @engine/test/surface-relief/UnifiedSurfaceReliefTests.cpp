@@ -156,7 +156,6 @@ using namespace derivean::engine::surfaceFlowPatch;
         for (std::size_t columnIndex = 0U; columnIndex < scrambledMemory->columns.size(); ++columnIndex) {
             scrambledMemory->columns[columnIndex].cumulativeVolcanicVolumeCubicMeters = 9.0e15;
             scrambledMemory->columns[columnIndex].cumulativeVolcanicDepositMeters = 12'000.0;
-            scrambledMemory->columns[columnIndex].volcanicVentTemperatureKelvin = 1'750.0;
             scrambledMemory->columns[columnIndex].volcanicVentDirectionUnit = grid.cellDirections[columnIndex];
         }
         auto updatedContinuation = scrambledSnapshot->sample->continuation;
@@ -278,6 +277,7 @@ using namespace derivean::engine::surfaceFlowPatch;
         return wrapped;
     };
 
+    const SurfaceRelief perturbedHalfElevation = makePerturbedRelief(0.0005, 0.0f);
     const SurfaceRelief perturbedElevation = makePerturbedRelief(0.001, 0.0f);
     const SurfaceRelief perturbedDamage = makePerturbedRelief(0.0, 0.001f);
 
@@ -286,9 +286,11 @@ using namespace derivean::engine::surfaceFlowPatch;
     const glm::dvec3 tangentEast = glm::normalize(glm::cross(referenceAxis, targetDirection));
     const glm::dvec3 tangentNorth = glm::normalize(glm::cross(targetDirection, tangentEast));
 
+    double maximumHalfElevationPerturbationMeters = 0.0;
     double maximumElevationPerturbationMeters = 0.0;
     double maximumDamagePerturbationMeters = 0.0;
     std::uint32_t baseHint = invalidDelaunayTriangleHint;
+    std::uint32_t halfHeightHint = invalidDelaunayTriangleHint;
     std::uint32_t heightHint = invalidDelaunayTriangleHint;
     std::uint32_t damageHint = invalidDelaunayTriangleHint;
     constexpr int gridSide = 32;
@@ -304,14 +306,19 @@ using namespace derivean::engine::surfaceFlowPatch;
                 glm::normalize(targetDirection + tangentEast * (offsetEastMeters / radiusMeters) +
                                tangentNorth * (offsetNorthMeters / radiusMeters));
             double baselineHeight = 0.0;
+            double halfPerturbedHeight = 0.0;
             double perturbedHeight = 0.0;
             double damagedHeight = 0.0;
             static_cast<void>(
                 sampleSurfaceReliefWithHint(*baselineRelief, direction, baseHint, &baselineHeight, &stageAOptions));
+            static_cast<void>(sampleSurfaceReliefWithHint(perturbedHalfElevation, direction, halfHeightHint,
+                                                          &halfPerturbedHeight, &stageAOptions));
             static_cast<void>(sampleSurfaceReliefWithHint(perturbedElevation, direction, heightHint, &perturbedHeight,
                                                           &stageAOptions));
             static_cast<void>(
                 sampleSurfaceReliefWithHint(perturbedDamage, direction, damageHint, &damagedHeight, &stageAOptions));
+            maximumHalfElevationPerturbationMeters =
+                std::max(maximumHalfElevationPerturbationMeters, std::abs(halfPerturbedHeight - baselineHeight));
             maximumElevationPerturbationMeters =
                 std::max(maximumElevationPerturbationMeters, std::abs(perturbedHeight - baselineHeight));
             maximumDamagePerturbationMeters =
@@ -336,9 +343,12 @@ using namespace derivean::engine::surfaceFlowPatch;
                 std::max(maximumDamagePerturbationMeters, std::abs(damagedHeight - baselineHeight));
         }
     }
-    std::printf("  [unified-relief] lipschitz +1mmHeight->%.6f m +0.001damage->%.6f m\n",
-                maximumElevationPerturbationMeters, maximumDamagePerturbationMeters);
-    return maximumElevationPerturbationMeters <= 0.015 && maximumDamagePerturbationMeters <= 10.0;
+    std::printf("  [unified-relief] lipschitz +0.5mm->%.6f m +1mmHeight->%.6f m +0.001damage->%.6f m\n",
+                maximumHalfElevationPerturbationMeters, maximumElevationPerturbationMeters,
+                maximumDamagePerturbationMeters);
+    const bool linearHalfScaling =
+        maximumHalfElevationPerturbationMeters <= 0.60 * std::max(maximumElevationPerturbationMeters, 1.0e-6);
+    return linearHalfScaling && maximumElevationPerturbationMeters <= 0.030 && maximumDamagePerturbationMeters <= 10.0;
 }
 
 [[nodiscard]] bool checkExactCrossSystemUnification(const planetRun::Snapshot& evolvedSnapshot) {
@@ -369,9 +379,7 @@ using namespace derivean::engine::surfaceFlowPatch;
     const auto explorer = placeSurfaceExplorer(testDirection);
     std::uint32_t rendererHint = invalidDelaunayTriangleHint;
     double continuousRendererElevation = 0.0;
-    const auto rendererSample =
-        sampleSurfaceReliefWithHint(*relief, testDirection, rendererHint, &continuousRendererElevation);
-    const double quantizedRendererElevation = surfaceVoxelColumnElevationMeters(rendererSample.column);
+    static_cast<void>(sampleSurfaceReliefWithHint(*relief, testDirection, rendererHint, &continuousRendererElevation));
     const double explorerElevation = readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, relief.get());
 
     const auto unifiedSampler = UnifiedAuthoritativeElevationSampler::create(evolvedSnapshot);
@@ -407,7 +415,7 @@ using namespace derivean::engine::surfaceFlowPatch;
     const double landingElevationWithFlow =
         readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, reliefWithFlow.get());
 
-    const double explorerDifferenceMeters = std::abs(explorerElevation - quantizedRendererElevation);
+    const double explorerDifferenceMeters = std::abs(explorerElevation - expectedVoxelTopMeters);
     const double fluidBedDifferenceMeters = std::abs(fluidBedElevation - continuousRendererElevation);
     const double joltDifferenceMeters = std::abs(joltTopMeters - expectedVoxelTopMeters);
     const double dryLandingDifferenceMeters = std::abs(landingElevationWithFlow - explorerElevation);

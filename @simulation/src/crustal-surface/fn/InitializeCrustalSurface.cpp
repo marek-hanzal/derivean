@@ -186,7 +186,7 @@ std::expected<CrustalSurfaceState, std::string> initializeCrustalSurface(
     state.surfaceSkinTemperatureKelvin.assign(surfaceCellCount, 260.0F);
     state.emplacedSurfaceFluidThicknessMeters.assign(surfaceCellCount, 0.0F);
     state.surfaceFluidHeatFluxWattsPerSquareMeter.assign(surfaceCellCount, 0.0F);
-    state.impactCatalog = crustalImpacts::initializeImpactCraterCatalog(fields, surfaceCellCount);
+    state.impactCatalog = crustalImpacts::initializeImpactCraterCatalog(fields, surfaceGrid);
 
     std::vector<double> rawAiryElevations(surfaceCellCount, 0.0);
     double airyAreaSum = 0.0;
