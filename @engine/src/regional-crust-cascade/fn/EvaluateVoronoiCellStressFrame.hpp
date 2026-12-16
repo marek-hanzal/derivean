@@ -189,14 +189,14 @@ struct VoronoiCellStressFrame {
         std::max(std::hypot(rawConvergence, rawShear),
                  static_cast<double>(centerFields.strainRateInvariantPerSecond) * inverseReferenceRate);
     // Supralinear quiet-interior gate paired with strictly increasing high-strain/high-damage response (zero flat
-    // clipping at ridge/rift crests, >300:1 contrast between active plate boundaries and calm rigid plate interiors).
-    const double scaledStrain = cellStrainDimensionless / 2.0;
+    // clipping at ridge/rift crests, >100:1 contrast between active dry-planet boundaries and calm rigid interiors).
+    const double scaledStrain = cellStrainDimensionless / 1.15;
     const double strainCubed = scaledStrain * scaledStrain * scaledStrain;
     const double quietStrainGate = strainCubed / (1.0 + strainCubed);
-    const double strainMagnitude = std::log1p(cellStrainDimensionless) / std::log1p(14.0);
+    const double strainMagnitude = std::log1p(cellStrainDimensionless) / std::log1p(12.0);
     const double strainDrive = quietStrainGate * strainMagnitude;
-    const double damageDrive = damage * (damage / (damage + 0.12));
-    const double rawBrittle = 0.45 * damageDrive + 0.65 * strainDrive;
+    const double damageDrive = damage * (damage / (damage + 0.10));
+    const double rawBrittle = 0.45 * damageDrive + 0.72 * strainDrive;
     const double brittleActivity =
         rawBrittle > 1.0e-5 ? std::clamp(rawBrittle / (1.0 + 0.18 * rawBrittle), 0.0, 1.0) : 0.0;
     const double throwCapacityMeters =

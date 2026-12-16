@@ -64,7 +64,10 @@ class RegionalCrustCascadeCache final {
                                                                      std::uint32_t tileY);
 
     // Enqueues missing tiles for deterministic background solving on a single low-contention prefetch thread.
-    // ownerKeepAlive must keep all pointers inside sourceView alive until the background request finishes.
+    // RAII invariant: PlanetarySurfaceRelief declares regionalCascadeCache AFTER all sourceView buffers so
+    // ~PlanetarySurfaceRelief() always destroys RegionalCrustCascadeCache (stopping & joining backgroundWorker_) BEFORE
+    // any sourceView buffer is freed. RegionalCrustCascadeCache NEVER retains a strong reference back to its owner
+    // (ownerKeepAlive is validated non-null on the caller thread only and never stored in the background batch).
     void enqueueBackgroundWarm(std::shared_ptr<const void> ownerKeepAlive, const RegionalCrustSourceView& sourceView,
                                std::span<const RegionalCrustTileKey> requestedKeys);
 
@@ -100,7 +103,6 @@ class RegionalCrustCascadeCache final {
     };
 
     struct BackgroundWarmBatch {
-        std::shared_ptr<const void> ownerKeepAlive;
         RegionalCrustSourceView sourceView{};
         std::vector<RegionalCrustTileKey> keys;
     };

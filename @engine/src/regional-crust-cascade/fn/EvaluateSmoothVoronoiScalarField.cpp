@@ -87,10 +87,12 @@ SmoothVoronoiBrittleFieldEvaluation evaluateSmoothVoronoiBrittleFields(
     double weightHessianAB = 0.0;
 
     JetAccumulator elevationAccumulator{};
+    JetAccumulator crustalThicknessAccumulator{};
     JetAccumulator compressionAccumulator{};
     JetAccumulator riftAccumulator{};
     double thicknessGradientSumA = 0.0;
     double thicknessGradientSumB = 0.0;
+    double plasticDamageSum = 0.0;
     double escarpmentActivitySum = 0.0;
     double throwCapacitySum = 0.0;
     double flexuralSpacingSum = 0.0;
@@ -144,6 +146,14 @@ SmoothVoronoiBrittleFieldEvaluation evaluateSmoothVoronoiBrittleFields(
                                                  core::computeDotProduct(sample.elevationGradient, tangentBasisB),
                                                  localHessianAA, localHessianBB, localHessianAB, offsetA, offsetB);
 
+        projectHessianToBasis(sample.crustalThicknessHessian, basisAEast, basisANorth, basisBEast, basisBNorth,
+                              localHessianAA, localHessianBB, localHessianAB);
+        crustalThicknessAccumulator.accumulateQuadratic(
+            weight, kernelGradientA, kernelGradientB, kernelHessianAA, kernelHessianBB, kernelHessianAB,
+            sample.crustalThicknessMeters, core::computeDotProduct(sample.crustalThicknessGradient, tangentBasisA),
+            core::computeDotProduct(sample.crustalThicknessGradient, tangentBasisB), localHessianAA, localHessianBB,
+            localHessianAB, offsetA, offsetB);
+
         projectHessianToBasis(sample.compressionActivityHessian, basisAEast, basisANorth, basisBEast, basisBNorth,
                               localHessianAA, localHessianBB, localHessianAB);
         compressionAccumulator.accumulateQuadratic(
@@ -162,6 +172,7 @@ SmoothVoronoiBrittleFieldEvaluation evaluateSmoothVoronoiBrittleFields(
 
         thicknessGradientSumA += weight * core::computeDotProduct(sample.crustalThicknessGradient, tangentBasisA);
         thicknessGradientSumB += weight * core::computeDotProduct(sample.crustalThicknessGradient, tangentBasisB);
+        plasticDamageSum += weight * sample.plasticDamage;
         escarpmentActivitySum += weight * sample.escarpmentActivity;
         throwCapacitySum += weight * sample.throwCapacityMeters;
         flexuralSpacingSum += weight * sample.flexuralSpacingMeters;
@@ -176,16 +187,20 @@ SmoothVoronoiBrittleFieldEvaluation evaluateSmoothVoronoiBrittleFields(
     const double inverseWeight = 1.0 / totalWeight;
     evaluation.elevation = elevationAccumulator.finalize(totalWeight, weightGradientA, weightGradientB, weightHessianAA,
                                                          weightHessianBB, weightHessianAB);
+    evaluation.crustalThickness = crustalThicknessAccumulator.finalize(
+        totalWeight, weightGradientA, weightGradientB, weightHessianAA, weightHessianBB, weightHessianAB);
     evaluation.compressionActivity = compressionAccumulator.finalize(totalWeight, weightGradientA, weightGradientB,
                                                                      weightHessianAA, weightHessianBB, weightHessianAB);
     evaluation.riftActivity = riftAccumulator.finalize(totalWeight, weightGradientA, weightGradientB, weightHessianAA,
                                                        weightHessianBB, weightHessianAB);
     evaluation.crustalThicknessGradientAxisA = thicknessGradientSumA * inverseWeight;
     evaluation.crustalThicknessGradientAxisB = thicknessGradientSumB * inverseWeight;
+    evaluation.plasticDamage = std::clamp(plasticDamageSum * inverseWeight, 0.0, 1.0);
     evaluation.escarpmentActivity = std::clamp(escarpmentActivitySum * inverseWeight, 0.0, 1.0);
     evaluation.throwCapacityMeters = std::max(throwCapacitySum * inverseWeight, 0.0);
     evaluation.flexuralSpacingMeters = std::clamp(flexuralSpacingSum * inverseWeight, 3'200.0, 7'000.0);
     evaluation.caprockCompetence = std::clamp(caprockCompetenceSum * inverseWeight, 0.15, 1.0);
+    evaluation.totalPartitionWeight = totalWeight;
     evaluation.valid = true;
     return evaluation;
 }

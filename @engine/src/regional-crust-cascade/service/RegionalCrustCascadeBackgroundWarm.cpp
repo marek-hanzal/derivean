@@ -17,7 +17,7 @@ RegionalCrustCascadeCache::~RegionalCrustCascadeCache() {
         hasPendingBackgroundBatch_ = false;
     }
     backgroundCondition_.notify_all();
-    if (backgroundWorker_.joinable()) {
+    if (backgroundWorker_.joinable() && backgroundWorker_.get_id() != std::this_thread::get_id()) {
         backgroundWorker_.join();
     }
 }
@@ -25,6 +25,9 @@ RegionalCrustCascadeCache::~RegionalCrustCascadeCache() {
 void RegionalCrustCascadeCache::enqueueBackgroundWarm(std::shared_ptr<const void> ownerKeepAlive,
                                                       const RegionalCrustSourceView& sourceView,
                                                       std::span<const RegionalCrustTileKey> requestedKeys) {
+    // Validate owner presence on caller thread only — NEVER retain ownerKeepAlive inside pendingBackgroundBatch_ or on
+    // backgroundWorker_, which would form an owning cycle back to PlanetarySurfaceRelief and risk self-joining on
+    // worker exit. PlanetarySurfaceRelief destroys regionalCascadeCache before any sourceView buffer is freed.
     if (!ownerKeepAlive || requestedKeys.empty()) {
         return;
     }
@@ -81,7 +84,7 @@ void RegionalCrustCascadeCache::enqueueBackgroundWarm(std::shared_ptr<const void
                 runBackgroundWarmLoop();
             });
         }
-        pendingBackgroundBatch_ = {std::move(ownerKeepAlive), sourceView, std::move(missingKeys)};
+        pendingBackgroundBatch_ = {sourceView, std::move(missingKeys)};
         hasPendingBackgroundBatch_ = true;
     }
     backgroundCondition_.notify_one();

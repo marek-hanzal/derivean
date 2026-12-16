@@ -3,6 +3,7 @@
 #include "crustal-surface/fn/CrustalStratigraphyHelpers.hpp"
 #include "crustal-surface/schema/CrustalSurfaceState.hpp"
 #include "regional-crust-cascade/constant/RegionalCrustCascadeConstants.hpp"
+#include "regional-crust-cascade/fn/ReadSurfaceCapMeltingWindow.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 #include "vector/schema/Vector3Double.hpp"
 #include "voronoi-sphere/schema/VoronoiSphereGrid.hpp"
@@ -105,50 +106,21 @@ namespace derivean::engine::regionalCrustCascade {
     return 0.28 + 0.30 * logViscosityFactor;
 }
 
-// Returns true strictly when a cell's surface fluid is physically active/mobile (positive radiative fluid heat flux or
-// skin temperature at/above surface-cap EOS solidus). Cold solidified historical rock NEVER re-flows on Stage A/B.
-[[nodiscard]] inline bool isRegionalSurfaceFluidMobile(
-    const simulation::crustalSurface::CrustalSurfaceState* crustalSurface,
-    const simulation::crustalSurface::SpeciesPropertyLookup& speciesLookup, std::uint32_t cellIndex) noexcept {
-    if (crustalSurface == nullptr || cellIndex >= crustalSurface->cellCount) {
-        return false;
-    }
-    if (cellIndex < crustalSurface->surfaceFluidHeatFluxWattsPerSquareMeter.size()) {
-        const float heatFlux = crustalSurface->surfaceFluidHeatFluxWattsPerSquareMeter[cellIndex];
-        if (std::isfinite(heatFlux) && heatFlux > 0.0f) {
-            return true;
-        }
-    }
-    if (cellIndex < crustalSurface->surfaceSkinTemperatureKelvin.size()) {
-        const float skinKelvin = crustalSurface->surfaceSkinTemperatureKelvin[cellIndex];
-        if (std::isfinite(skinKelvin)) {
-            double solidusKelvin = 1'200.0;
-            const std::uint32_t capLayer = simulation::crustalSurface::surfaceCapLayerIndex;
-            if (cellIndex < crustalSurface->layerPrimarySpeciesKeys[capLayer].size()) {
-                const std::uint8_t primaryKey = crustalSurface->layerPrimarySpeciesKeys[capLayer][cellIndex];
-                if (primaryKey < simulation::crustalSurface::maximumIndexedSpeciesKey &&
-                    speciesLookup.equations[primaryKey] != nullptr &&
-                    speciesLookup.equations[primaryKey]->solidus.referenceTemperatureKelvin > 100.0) {
-                    solidusKelvin = speciesLookup.equations[primaryKey]->solidus.referenceTemperatureKelvin;
-                }
-            }
-            if (static_cast<double>(skinKelvin) >= solidusKelvin) {
-                return true;
-            }
-        }
-    }
-    return false;
-}
-
 [[nodiscard]] inline double readMobileSurfaceFluidThicknessMeters(
     const simulation::crustalSurface::CrustalSurfaceState* crustalSurface,
     const simulation::crustalSurface::SpeciesPropertyLookup& speciesLookup, std::uint32_t cellIndex) noexcept {
-    if (crustalSurface == nullptr || cellIndex >= crustalSurface->emplacedSurfaceFluidThicknessMeters.size() ||
-        !isRegionalSurfaceFluidMobile(crustalSurface, speciesLookup, cellIndex)) {
+    if (crustalSurface == nullptr || cellIndex >= crustalSurface->emplacedSurfaceFluidThicknessMeters.size()) {
+        return 0.0;
+    }
+    const double mobilityFraction =
+        computeRegionalSurfaceFluidMobilityFraction(crustalSurface, speciesLookup, cellIndex);
+    if (!(mobilityFraction > 0.0)) {
         return 0.0;
     }
     const float rawThickness = crustalSurface->emplacedSurfaceFluidThicknessMeters[cellIndex];
-    return (std::isfinite(rawThickness) && rawThickness > 1.0e-4f) ? static_cast<double>(rawThickness) : 0.0;
+    return (std::isfinite(rawThickness) && rawThickness > 1.0e-4f)
+               ? (mobilityFraction * static_cast<double>(rawThickness))
+               : 0.0;
 }
 
 // Separates regional flood-sheet baselines (median of 1-ring Voronoi neighbors) from actual localized eruptive excess,

@@ -12,17 +12,12 @@
 
 namespace derivean::engine::regionalCrustCascade {
 
-// Compact C^1 strike-aligned fracture-fissure injection kernel with recessed axial vent cleft (zero for |s|>=1 or
-// |n|>=1), paired with its exact normalized 2D integral over [-1, 1] x [-1, 1].
-[[nodiscard]] double evaluateCompactFissureConduitKernel(double normalizedStrike, double normalizedNormal,
-                                                         double axialCleftFraction) noexcept;
-
-[[nodiscard]] double computeCompactFissureConduitIntegral(double axialCleftFraction) noexcept;
-
-// Separates regional flood-sheet baselines from genuine localized eruptive excess on L_surface and injects only the
-// conserved excess volume into narrow stress-aligned fracture fissures on Stage A (256 m), so subsequent
-// StepConservativeGravityCurrent steps flow and solidify lava downhill across real topography (Huppert 1982;
-// Griffiths & Fink 1992). Returns true when any localized excess fluid volume is present in the tile neighborhood.
+// Separates regional flood-sheet baselines from genuine thermodynamically mobile eruptive excess on L_surface and
+// redistributes only the conserved excess volume strictly along continuous field-driven curved fractures, fault scarps,
+// rift troughs, and topographic valleys via smooth Voronoi partition-of-unity weighting (zero analytical boxes, ovals,
+// or pillow stamps; exact zero perturbation on uniform fields and cold solidified rock). Subsequent
+// StepConservativeGravityCurrent steps flow and solidify the fluid downhill across real Stage A/B topography
+// (Huppert 1982; Griffiths & Fink 1992). Returns true when any mobile excess fluid volume is present in the tile.
 [[nodiscard]] bool redistributeSurfaceFluidEdifices(const RegionalCrustSourceView& sourceView,
                                                     std::span<const core::Vector3Double> cellUnitDirections,
                                                     std::span<const std::uint32_t> touchedVoronoiCells,

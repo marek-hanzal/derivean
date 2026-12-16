@@ -1,4 +1,4 @@
-// Cohesive single-owner Voronoi neighborhood sample builder (~278 lines): collects the 3-ring stress frames, fits
+// Cohesive single-owner Voronoi neighborhood sample builder (~294 lines): collects the 3-ring stress frames, fits
 // 1-ring weighted least-squares tangent gradients and symmetric tangent Hessians for quadratic-exact Shepard fields.
 #include "regional-crust-cascade/fn/EvaluateSmoothVoronoiScalarField.hpp"
 
@@ -12,6 +12,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <numbers>
 
 namespace derivean::engine::regionalCrustCascade {
 namespace {
@@ -22,6 +23,7 @@ struct CachedVoronoiCellSummary {
     double crustalThicknessMeters = 12'000.0;
     double compressionActivity = 0.0;
     double riftActivity = 0.0;
+    double plasticDamage = 0.0;
     double escarpmentActivity = 0.0;
     double throwCapacityMeters = 0.0;
     double flexuralSpacingMeters = 4'800.0;
@@ -129,6 +131,7 @@ VoronoiBrittleSampleBuildResult buildVoronoiBrittleFieldSamples(
             .crustalThicknessMeters = stressFrame.totalCrustalThicknessMeters,
             .compressionActivity = stressFrame.brittleActivity * compressionFraction,
             .riftActivity = stressFrame.brittleActivity * extensionFraction,
+            .plasticDamage = stressFrame.plasticDamage,
             .escarpmentActivity = stressFrame.brittleActivity,
             .throwCapacityMeters = throwCapacityMeters,
             .flexuralSpacingMeters = stressFrame.faultSpacingMeters,
@@ -205,7 +208,15 @@ VoronoiBrittleSampleBuildResult buildVoronoiBrittleFieldSamples(
         if (center == nullptr) {
             continue;
         }
-        result.anyActiveBrittleCell = result.anyActiveBrittleCell || (center->escarpmentActivity > 1.0e-5);
+        const double elevationGradientMagnitude = core::computeVectorLength(center->elevationGradient);
+        const double elevationStepEstimateMeters =
+            elevationGradientMagnitude *
+            (sourceView.characteristicCellSpacingMeters > 1'000.0
+                 ? sourceView.characteristicCellSpacingMeters
+                 : radiusMeters * std::sqrt((4.0 * std::numbers::pi) /
+                                            static_cast<double>(std::max(surfaceGrid.totalCellCount, 1U))));
+        result.anyActiveBrittleCell = result.anyActiveBrittleCell || (center->escarpmentActivity > 1.0e-5) ||
+                                      (elevationStepEstimateMeters > 30.0);
         const auto system =
             buildLocalGramSystem(surfaceGrid, cellIndex, center->eastUnit, center->northUnit, radiusMeters);
 
@@ -246,6 +257,7 @@ VoronoiBrittleSampleBuildResult buildVoronoiBrittleFieldSamples(
         };
 
         result.samples.push_back(VoronoiBrittleFieldSample{
+            .cellIndex = cellIndex,
             .unitDirection = surfaceGrid.cellDirections[cellIndex],
             .eastUnit = center->eastUnit,
             .northUnit = center->northUnit,
@@ -256,6 +268,9 @@ VoronoiBrittleSampleBuildResult buildVoronoiBrittleFieldSamples(
             }),
             .crustalThicknessMeters = center->crustalThicknessMeters,
             .crustalThicknessGradient = center->crustalThicknessGradient,
+            .crustalThicknessHessian = fitHessian([](const CachedVoronoiCellSummary& entry) noexcept {
+                return entry.crustalThicknessGradient;
+            }),
             .compressionActivity = center->compressionActivity,
             .compressionActivityGradient = center->compressionActivityGradient,
             .compressionActivityHessian = fitHessian([](const CachedVoronoiCellSummary& entry) noexcept {
@@ -266,6 +281,7 @@ VoronoiBrittleSampleBuildResult buildVoronoiBrittleFieldSamples(
             .riftActivityHessian = fitHessian([](const CachedVoronoiCellSummary& entry) noexcept {
                 return entry.riftActivityGradient;
             }),
+            .plasticDamage = center->plasticDamage,
             .escarpmentActivity = center->escarpmentActivity,
             .throwCapacityMeters = center->throwCapacityMeters,
             .flexuralSpacingMeters = center->flexuralSpacingMeters,

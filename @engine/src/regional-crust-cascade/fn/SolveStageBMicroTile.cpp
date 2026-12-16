@@ -174,7 +174,7 @@ RegionalCrustTile solveStageBMicroTile(const RegionalCrustSourceView& sourceView
 
     applyActiveFluidConduitLocalization(sourceView, upsampled.unitDirections, upsampled.touchedVoronoiCells,
                                         upsampled.spacingU, upsampled.spacingV, upsampled.principalAxisU,
-                                        upsampled.principalAxisV, tile);
+                                        upsampled.principalAxisV, tile, &parentStageATile);
 
     auto [minimumIterator, maximumIterator] = std::ranges::minmax_element(tile.elevationMeters);
     tile.minimumElevationMeters = *minimumIterator;

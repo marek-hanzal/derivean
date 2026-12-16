@@ -1,13 +1,12 @@
-// Cohesive single-owner excess-only strike-aligned fissure conduit injector (~263 lines): computes compact fissure
-// integrals, filters localized mobile excess above regional flood-sheet baselines, and updates tile fluid state.
 #include "regional-crust-cascade/fn/RedistributeSurfaceFluidEdifices.hpp"
 
 #include "crustal-surface/fn/CrustalStratigraphyHelpers.hpp"
 #include "regional-crust-cascade/constant/RegionalCrustCascadeConstants.hpp"
-#include "regional-crust-cascade/fn/EvaluateVoronoiCellStressFrame.hpp"
+#include "regional-crust-cascade/fn/ComputeVoronoiFluidQuadrature.hpp"
 #include "regional-crust-cascade/fn/ReadRegionalCrustSourceCell.hpp"
 #include "regional-crust-cascade/fn/RegionalVoronoiNeighborhoodHelpers.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
+#include "vector/fn/GeographicTangents.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 
 #include <algorithm>
@@ -21,24 +20,21 @@ namespace {
 
 constexpr std::uint32_t sideCellsConstant = regionalTileTotalSideCells;
 constexpr std::size_t totalCellsConstant = regionalTileTotalCellCount;
-constexpr double axialCleftDecayRate = 10.0;
-constexpr double strikeProfileIntegral = 16.0 / 15.0;
 
-struct LocalizedFissureConduitRecord {
-    core::Vector3Double conduitDirection{1.0, 0.0, 0.0};
-    core::Vector3Double strikeUnit{0.0, 1.0, 0.0};
-    core::Vector3Double normalUnit{0.0, 0.0, 1.0};
-    double minimumDotProduct = 1.0;
-    double inverseSemiAxisStrike = 1.0;
-    double inverseSemiAxisNormal = 1.0;
-    double peakHeightScaleMeters = 0.0;
-    double axialCleftFraction = 0.0;
+struct FieldFluidRedistributionRecord {
+    core::Vector3Double cellDirection{1.0, 0.0, 0.0};
+    double localizedVolumeCubicMeters = 0.0;
+    double partitionIntegralSquareMeters = 1.0;
+    double weightedIntegralSquareMeters = 1.0;
+    double focusExponent = 1.6;
+    double baselineFloor = 0.08;
     double densityKilogramsPerCubicMeter = 2'950.0;
     double viscosityPascalSeconds = 100.0;
     double logViscosityPascalSeconds = 4.605170185988092;
+    bool hasSpatialContrast = false;
 };
 
-template <typename Body> void runFissureRowBands(std::uint32_t rowCount, core::WorkQueue* workQueue, Body&& body) {
+template <typename Body> void runFluidRowBands(std::uint32_t rowCount, core::WorkQueue* workQueue, Body&& body) {
     constexpr std::uint32_t rowsPerBatch = 16U;
     const std::size_t batchCount = (static_cast<std::size_t>(rowCount) + rowsPerBatch - 1U) / rowsPerBatch;
     if (workQueue != nullptr && batchCount > 1U) {
@@ -52,41 +48,7 @@ template <typename Body> void runFissureRowBands(std::uint32_t rowCount, core::W
     }
 }
 
-[[nodiscard]] double computeAxialCleftGaussianIntegral() noexcept {
-    constexpr int sampleCount = 64;
-    constexpr double step = 1.0 / static_cast<double>(sampleCount);
-    double sum = 0.0;
-    for (int index = 0; index < sampleCount; ++index) {
-        const double coordinate = (static_cast<double>(index) + 0.5) * step;
-        const double coordinateSquared = coordinate * coordinate;
-        const double envelope = 1.0 - coordinateSquared;
-        sum += envelope * envelope * std::exp(-axialCleftDecayRate * coordinateSquared);
-    }
-    return 2.0 * step * sum;
-}
-
 } // namespace
-
-double evaluateCompactFissureConduitKernel(double normalizedStrike, double normalizedNormal,
-                                           double axialCleftFraction) noexcept {
-    const double strikeSquared = normalizedStrike * normalizedStrike;
-    const double normalSquared = normalizedNormal * normalizedNormal;
-    if (!(strikeSquared < 1.0) || !(normalSquared < 1.0)) {
-        return 0.0;
-    }
-    const double strikeEnvelope = 1.0 - strikeSquared;
-    const double normalEnvelope = 1.0 - normalSquared;
-    const double clampedCleft = std::clamp(axialCleftFraction, 0.0, 0.45);
-    const double cleftFactor = 1.0 - clampedCleft * std::exp(-axialCleftDecayRate * normalSquared);
-    return (strikeEnvelope * strikeEnvelope) * (normalEnvelope * normalEnvelope) * cleftFactor;
-}
-
-double computeCompactFissureConduitIntegral(double axialCleftFraction) noexcept {
-    static const double cachedGaussianIntegral = computeAxialCleftGaussianIntegral();
-    const double clampedCleft = std::clamp(axialCleftFraction, 0.0, 0.45);
-    const double normalIntegral = strikeProfileIntegral - clampedCleft * cachedGaussianIntegral;
-    return strikeProfileIntegral * normalIntegral;
-}
 
 bool redistributeSurfaceFluidEdifices(const RegionalCrustSourceView& sourceView,
                                       std::span<const core::Vector3Double> cellUnitDirections,
@@ -123,9 +85,31 @@ bool redistributeSurfaceFluidEdifices(const RegionalCrustSourceView& sourceView,
 
     const double radiusMeters = std::max(sourceView.planetRadiusMeters, 1'000.0);
     const double radiusSquared = radiusMeters * radiusMeters;
+    const double cellSpacingMeters =
+        sourceView.characteristicCellSpacingMeters > 1'000.0
+            ? sourceView.characteristicCellSpacingMeters
+            : radiusMeters *
+                  std::sqrt((4.0 * std::numbers::pi) / static_cast<double>(std::max(surfaceGrid->totalCellCount, 1U)));
+    const double blendRadiusMeters = 1.25 * cellSpacingMeters;
+    const double inverseBlendRadiusSquared = 1.0 / (blendRadiusMeters * blendRadiusMeters);
+    const double blendRatio = std::min(blendRadiusMeters / radiusMeters, 1.4);
+    const double minimumDotProduct = 1.0 - 0.52 * blendRatio * blendRatio;
+    const double conduitFeatureWidthMeters = std::clamp(0.06 * cellSpacingMeters, 2'600.0, 5'500.0);
 
-    std::vector<LocalizedFissureConduitRecord> conduits;
-    conduits.reserve(excessFluidCells.size());
+    std::vector<std::uint32_t> excessIndices;
+    excessIndices.reserve(excessFluidCells.size());
+    for (const auto& [cellIndex, unused] : excessFluidCells) {
+        excessIndices.push_back(cellIndex);
+    }
+    const auto fieldNeighborhood = collectExpandedVoronoiNeighborhood(*surfaceGrid, excessIndices);
+    const auto sampleBuild = buildVoronoiBrittleFieldSamples(sourceView, ownedSpeciesLookup, fieldNeighborhood);
+    if (sampleBuild.samples.empty()) {
+        return false;
+    }
+
+    std::vector<FieldFluidRedistributionRecord> records;
+    records.reserve(excessFluidCells.size());
+    std::vector<VoronoiBrittleFieldSample> localSamplesScratch;
     for (const auto& [voronoiCell, excessThicknessMeters] : excessFluidCells) {
         const auto cellFields = readRegionalCrustSourceCell(sourceView, ownedSpeciesLookup, voronoiCell);
         const double cellAreaSquareMeters = radiusSquared * surfaceGrid->cellSolidAnglesSteradians[voronoiCell];
@@ -135,124 +119,107 @@ bool redistributeSurfaceFluidEdifices(const RegionalCrustSourceView& sourceView,
         if (!(localizedVolumeCubicMeters > 1.0)) {
             continue;
         }
-
-        const auto stressFrame = evaluateVoronoiCellIntrinsicStressFrame(sourceView, ownedSpeciesLookup, voronoiCell);
-        const core::Vector3Double conduitDirection =
-            computePermeabilityWeightedConduitDirection(*surfaceGrid, crustalSurface, voronoiCell);
-
-        core::Vector3Double projectedStrike = core::subtractVectors(
-            stressFrame.principalStrikeUnit,
-            core::scaleVector(conduitDirection,
-                              core::computeDotProduct(stressFrame.principalStrikeUnit, conduitDirection)));
-        const double strikeLength = core::computeVectorLength(projectedStrike);
-        if (strikeLength > 1.0e-8) {
-            projectedStrike = core::scaleVector(projectedStrike, 1.0 / strikeLength);
-        } else {
-            core::Vector3Double eastUnit{};
-            core::Vector3Double northUnit{};
-            core::computeGeographicEastNorthTangents(conduitDirection, eastUnit, northUnit);
-            projectedStrike = eastUnit;
+        const double logViscosityFraction = std::clamp((std::log10(viscosity) - 2.0) / 4.0, 0.0, 1.0);
+        const double focusExponent = 1.6 + 2.2 * logViscosityFraction;
+        const double baselineFloor = 0.08 - 0.06 * logViscosityFraction;
+        const core::Vector3Double cellDirection = surfaceGrid->cellDirections[voronoiCell];
+        const auto quadrature = integrateVoronoiFluidPermeabilitySupport(
+            cellDirection, sampleBuild.samples, radiusMeters, cellSpacingMeters, blendRadiusMeters,
+            inverseBlendRadiusSquared, minimumDotProduct, conduitFeatureWidthMeters, baselineFloor, focusExponent,
+            localSamplesScratch);
+        if (!(quadrature.partitionIntegralSquareMeters > 1.0) || !(quadrature.weightedIntegralSquareMeters > 0.0)) {
+            continue;
         }
-        const core::Vector3Double projectedNormal = core::computeCrossProduct(conduitDirection, projectedStrike);
-
-        // Inject conserved excess volume along a narrow stress-aligned fracture fissure (NOT a broad oval pillow), so
-        // subsequent conservative gravity-current steps flow lava downhill along real valleys & fault scarps.
-        const double targetSlope = computeTargetEdificeSlopeFromViscosity(viscosity);
-        const double preliminaryRadiusMeters =
-            std::clamp(std::cbrt(localizedVolumeCubicMeters / (strikeProfileIntegral * targetSlope)), 750.0, 4'800.0);
-        const double preliminaryPeakMeters =
-            localizedVolumeCubicMeters / (strikeProfileIntegral * preliminaryRadiusMeters * preliminaryRadiusMeters);
-        const double axialCleftFraction = 0.36 * (preliminaryPeakMeters / (preliminaryPeakMeters + 180.0));
-        const double exactIntegral = computeCompactFissureConduitIntegral(axialCleftFraction);
-        const double equivalentRadiusMeters =
-            std::clamp(std::cbrt(localizedVolumeCubicMeters / (exactIntegral * targetSlope)), 750.0, 4'800.0);
-        const double elongationRatio = 3.2 + 2.0 * stressFrame.principalAnisotropy;
-        const double sqrtElongation = std::sqrt(elongationRatio);
-        double semiAxisStrikeMeters = std::clamp(equivalentRadiusMeters * sqrtElongation, 1'600.0, 5'800.0);
-        double semiAxisNormalMeters = std::clamp(equivalentRadiusMeters / sqrtElongation, 620.0, 2'200.0);
-        double peakHeightScaleMeters =
-            localizedVolumeCubicMeters / (semiAxisStrikeMeters * semiAxisNormalMeters * exactIntegral);
-        constexpr double maximumConduitPeakMeters = 1'050.0;
-        if (peakHeightScaleMeters > maximumConduitPeakMeters) {
-            const double widthExpansion = std::sqrt(peakHeightScaleMeters / maximumConduitPeakMeters);
-            semiAxisStrikeMeters *= widthExpansion;
-            semiAxisNormalMeters *= widthExpansion;
-            peakHeightScaleMeters =
-                localizedVolumeCubicMeters / (semiAxisStrikeMeters * semiAxisNormalMeters * exactIntegral);
-        }
-
-        const double boundingRadiusMeters = std::hypot(semiAxisStrikeMeters, semiAxisNormalMeters);
-        const double maximumChordRatio = std::min((boundingRadiusMeters * 1.05) / radiusMeters, 1.4);
-        conduits.push_back(LocalizedFissureConduitRecord{
-            .conduitDirection = conduitDirection,
-            .strikeUnit = projectedStrike,
-            .normalUnit = projectedNormal,
-            .minimumDotProduct = 1.0 - 0.52 * maximumChordRatio * maximumChordRatio,
-            .inverseSemiAxisStrike = 1.0 / semiAxisStrikeMeters,
-            .inverseSemiAxisNormal = 1.0 / semiAxisNormalMeters,
-            .peakHeightScaleMeters = peakHeightScaleMeters,
-            .axialCleftFraction = axialCleftFraction,
+        records.push_back(FieldFluidRedistributionRecord{
+            .cellDirection = cellDirection,
+            .localizedVolumeCubicMeters = localizedVolumeCubicMeters,
+            .partitionIntegralSquareMeters = quadrature.partitionIntegralSquareMeters,
+            .weightedIntegralSquareMeters = quadrature.weightedIntegralSquareMeters,
+            .focusExponent = focusExponent,
+            .baselineFloor = baselineFloor,
             .densityKilogramsPerCubicMeter =
                 std::max(static_cast<double>(cellFields.surfaceFluidDensityKilogramsPerCubicMeter), 100.0),
             .viscosityPascalSeconds = viscosity,
             .logViscosityPascalSeconds = std::log(viscosity),
+            .hasSpatialContrast = quadrature.hasSpatialContrast,
         });
     }
-    if (conduits.empty()) {
+    if (records.empty()) {
         return false;
     }
 
-    runFissureRowBands(sideCellsConstant, workQueue, [&](std::uint32_t beginRow, std::uint32_t endRow) noexcept {
+    runFluidRowBands(sideCellsConstant, workQueue, [&](std::uint32_t beginRow, std::uint32_t endRow) noexcept {
         for (std::uint32_t row = beginRow; row < endRow; ++row) {
             const std::size_t rowOffset = static_cast<std::size_t>(row) * sideCellsConstant;
             for (std::uint32_t column = 0U; column < sideCellsConstant; ++column) {
                 const std::size_t cellIndex = rowOffset + column;
                 const core::Vector3Double pointDirection = cellUnitDirections[cellIndex];
-                const double smearedLocalizedMeters =
-                    std::max(static_cast<double>(tileInOut.emplacedFluidThicknessMeters[cellIndex]), 0.0);
+                bool touchesAnyRecord = false;
+                for (const auto& record : records) {
+                    if (core::computeDotProduct(pointDirection, record.cellDirection) >= minimumDotProduct) {
+                        touchesAnyRecord = true;
+                        break;
+                    }
+                }
+                if (!touchesAnyRecord) {
+                    continue;
+                }
 
-                double localizedFluidMeters = 0.0;
+                core::Vector3Double localEast{};
+                core::Vector3Double localNorth{};
+                core::computeGeographicEastNorthTangents(pointDirection, localEast, localNorth);
+                const auto evaluation =
+                    evaluateSmoothVoronoiBrittleFields(sampleBuild.samples, pointDirection, localEast, localNorth,
+                                                       radiusMeters, inverseBlendRadiusSquared, minimumDotProduct);
+                if (!evaluation.valid || !(evaluation.totalPartitionWeight > 1.0e-12)) {
+                    continue;
+                }
+                const double geologyAffinity = evaluateContinuousFieldConduitAffinity(
+                    evaluation, cellSpacingMeters, radiusMeters, conduitFeatureWidthMeters);
+
+                double baselineFluidMeters = 0.0;
+                double focusedFluidMeters = 0.0;
                 double weightedDensitySum = 0.0;
                 double weightedLogViscositySum = 0.0;
                 double lastViscosity = 100.0;
                 std::uint32_t contributorCount = 0U;
-                for (const auto& conduit : conduits) {
-                    if (core::computeDotProduct(pointDirection, conduit.conduitDirection) < conduit.minimumDotProduct) {
+                for (const auto& record : records) {
+                    if (core::computeDotProduct(pointDirection, record.cellDirection) < minimumDotProduct) {
                         continue;
                     }
-                    const core::Vector3Double chordMeters = core::scaleVector(
-                        core::subtractVectors(pointDirection, conduit.conduitDirection), radiusMeters);
-                    const double normalizedStrike =
-                        core::computeDotProduct(chordMeters, conduit.strikeUnit) * conduit.inverseSemiAxisStrike;
-                    if (!(normalizedStrike * normalizedStrike < 1.0)) {
+                    const double rawBump = evaluateCompactPartitionBump(pointDirection, record.cellDirection,
+                                                                        radiusMeters, inverseBlendRadiusSquared);
+                    if (!(rawBump > 0.0)) {
                         continue;
                     }
-                    const double normalizedNormal =
-                        core::computeDotProduct(chordMeters, conduit.normalUnit) * conduit.inverseSemiAxisNormal;
-                    if (!(normalizedNormal * normalizedNormal < 1.0)) {
-                        continue;
+                    const double partitionWeight = rawBump / evaluation.totalPartitionWeight;
+                    const double baselineThickness =
+                        record.localizedVolumeCubicMeters * (partitionWeight / record.partitionIntegralSquareMeters);
+                    double focusedThickness = baselineThickness;
+                    if (record.hasSpatialContrast) {
+                        const double permeabilityWeight = evaluateFluidPermeabilityWeight(
+                            geologyAffinity, evaluation.plasticDamage, record.baselineFloor, record.focusExponent);
+                        focusedThickness = record.localizedVolumeCubicMeters * ((partitionWeight * permeabilityWeight) /
+                                                                                record.weightedIntegralSquareMeters);
                     }
-                    const double thicknessMeters = conduit.peakHeightScaleMeters *
-                                                   evaluateCompactFissureConduitKernel(
-                                                       normalizedStrike, normalizedNormal, conduit.axialCleftFraction);
-                    if (thicknessMeters > 0.0) {
-                        localizedFluidMeters += thicknessMeters;
-                        weightedDensitySum += thicknessMeters * conduit.densityKilogramsPerCubicMeter;
-                        weightedLogViscositySum += thicknessMeters * conduit.logViscosityPascalSeconds;
-                        lastViscosity = conduit.viscosityPascalSeconds;
+                    baselineFluidMeters += baselineThickness;
+                    focusedFluidMeters += focusedThickness;
+                    if (focusedThickness > 0.0) {
+                        weightedDensitySum += focusedThickness * record.densityKilogramsPerCubicMeter;
+                        weightedLogViscositySum += focusedThickness * record.logViscosityPascalSeconds;
+                        lastViscosity = record.viscosityPascalSeconds;
                         ++contributorCount;
                     }
                 }
 
-                tileInOut.elevationMeters[cellIndex] +=
-                    static_cast<float>(localizedFluidMeters - smearedLocalizedMeters);
-                tileInOut.emplacedFluidThicknessMeters[cellIndex] = static_cast<float>(localizedFluidMeters);
-                if (localizedFluidMeters > 1.0e-4) {
+                tileInOut.elevationMeters[cellIndex] += static_cast<float>(focusedFluidMeters - baselineFluidMeters);
+                tileInOut.emplacedFluidThicknessMeters[cellIndex] = static_cast<float>(focusedFluidMeters);
+                if (focusedFluidMeters > 1.0e-4) {
                     kinematicInOut.fluidDensityKilogramsPerCubicMeter[cellIndex] =
-                        static_cast<float>(weightedDensitySum / localizedFluidMeters);
+                        static_cast<float>(weightedDensitySum / focusedFluidMeters);
                     kinematicInOut.fluidViscosityPascalSeconds[cellIndex] = static_cast<float>(
                         contributorCount == 1U ? lastViscosity
-                                               : std::exp(weightedLogViscositySum / localizedFluidMeters));
+                                               : std::exp(weightedLogViscositySum / focusedFluidMeters));
                 }
             }
         }

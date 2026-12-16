@@ -1,5 +1,6 @@
 #pragma once
 
+#include "regional-crust-cascade/fn/ReadSurfaceCapMeltingWindow.hpp"
 #include "regional-crust-cascade/schema/RegionalCrustSourceView.hpp"
 #include "surface-relief/fn/ExtractSingleCrustalCellRelief.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
@@ -109,41 +110,25 @@ struct ExtractedSourceCellFields {
         };
 
         bool resolvedFromMultiSpeciesInventory = false;
-        const auto& capInventory = crustal.layerMultiSpeciesInventories[capLayer];
-        if (!capInventory.cellIndices.empty() &&
-            capInventory.entryOffsets.size() == capInventory.cellIndices.size() + 1U) {
-            const auto iterator =
-                std::lower_bound(capInventory.cellIndices.begin(), capInventory.cellIndices.end(), cellIndex);
-            if (iterator != capInventory.cellIndices.end() && *iterator == cellIndex) {
-                const std::size_t cellSlot =
-                    static_cast<std::size_t>(std::distance(capInventory.cellIndices.begin(), iterator));
-                const std::size_t beginEntry = capInventory.entryOffsets[cellSlot];
-                const std::size_t endEntry =
-                    std::min<std::size_t>(capInventory.entryOffsets[cellSlot + 1U], capInventory.speciesEntries.size());
-                double totalThickness = 0.0;
-                double weightedDensitySum = 0.0;
-                double weightedLogViscositySum = 0.0;
-                for (std::size_t entryIndex = beginEntry; entryIndex < endEntry; ++entryIndex) {
-                    const auto& entry = capInventory.speciesEntries[entryIndex];
-                    if (!std::isfinite(entry.thicknessMeters) || !(entry.thicknessMeters > 0.0f)) {
-                        continue;
-                    }
-                    double entryDensity = 0.0;
-                    double entryViscosity = 0.0;
-                    readSpeciesFluidProperties(entry.speciesKey, entryDensity, entryViscosity);
-                    const double thickness = static_cast<double>(entry.thicknessMeters);
-                    totalThickness += thickness;
-                    weightedDensitySum += thickness * entryDensity;
-                    weightedLogViscositySum += thickness * std::log(entryViscosity);
-                }
-                if (totalThickness > 0.0) {
-                    fields.surfaceFluidDensityKilogramsPerCubicMeter =
-                        static_cast<float>(weightedDensitySum / totalThickness);
-                    fields.surfaceFluidViscosityPascalSeconds =
-                        static_cast<float>(std::exp(weightedLogViscositySum / totalThickness));
-                    resolvedFromMultiSpeciesInventory = true;
-                }
-            }
+        double totalThickness = 0.0;
+        double weightedDensitySum = 0.0;
+        double weightedLogViscositySum = 0.0;
+        if (visitSurfaceCapMultiSpeciesInventory(crustal, cellIndex,
+                                                 [&](std::uint8_t speciesKey, double thicknessMeters) noexcept {
+                                                     double entryDensity = 0.0;
+                                                     double entryViscosity = 0.0;
+                                                     readSpeciesFluidProperties(speciesKey, entryDensity,
+                                                                                entryViscosity);
+                                                     totalThickness += thicknessMeters;
+                                                     weightedDensitySum += thicknessMeters * entryDensity;
+                                                     weightedLogViscositySum +=
+                                                         thicknessMeters * std::log(entryViscosity);
+                                                 }) &&
+            totalThickness > 0.0) {
+            fields.surfaceFluidDensityKilogramsPerCubicMeter = static_cast<float>(weightedDensitySum / totalThickness);
+            fields.surfaceFluidViscosityPascalSeconds =
+                static_cast<float>(std::exp(weightedLogViscositySum / totalThickness));
+            resolvedFromMultiSpeciesInventory = true;
         }
         if (!resolvedFromMultiSpeciesInventory && cellIndex < crustal.layerPrimarySpeciesKeys[capLayer].size()) {
             const std::uint8_t primaryKey = crustal.layerPrimarySpeciesKeys[capLayer][cellIndex];

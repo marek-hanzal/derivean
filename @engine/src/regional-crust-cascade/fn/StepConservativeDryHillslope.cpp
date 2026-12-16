@@ -9,7 +9,7 @@
 namespace derivean::engine::regionalCrustCascade {
 namespace {
 
-constexpr float maximumRoeringSlopeRatioSquared = 0.95f;
+constexpr float maximumRoeringSlopeRatioSquared = 0.84f;
 constexpr float maximumStableFaceTransferFraction = 0.18f;
 constexpr float dryReposeSlopeFloat = static_cast<float>(dryCoulombReposeSlope);
 constexpr float conjugateCosineFloat = static_cast<float>(andersonConjugateCosine);
@@ -135,8 +135,12 @@ void stepConservativeRoeringDryHillslope(
                     }
                     const float slopeRatioSquared =
                         (slope * slope) / std::max(faceCriticalSlope * faceCriticalSlope, 1.0e-4f);
-                    const float nonlinearBoost =
-                        1.0f / (1.0f - std::min(maximumRoeringSlopeRatioSquared, slopeRatioSquared));
+                    // Smooth C-infinity Roering (1999) critical-slope regularization and harmonic CFL limiter keep the
+                    // tangent diffusivity strictly contractive (zero exponential perturbation amplification near S_c).
+                    const float normalizedRatio = slopeRatioSquared / maximumRoeringSlopeRatioSquared;
+                    const float boundedSlopeRatioSquared =
+                        slopeRatioSquared / std::sqrt(1.0f + normalizedRatio * normalizedRatio);
+                    const float nonlinearBoost = 1.0f / (1.0f - boundedSlopeRatioSquared);
                     const float mobility = 0.14f + 0.86f * (0.5f * (centerDamage + neighborDamage)) +
                                            0.55f * (0.5f * (centerTalusFraction + neighborTalusFraction));
                     const float rawVolumeFlux = -baseDiffusivity * mobility * nonlinearBoost * slope * faceLength;
@@ -144,7 +148,8 @@ void stepConservativeRoeringDryHillslope(
                         std::min(cellAreaSquareMeters[center], cellAreaSquareMeters[neighbor]);
                     const float maximumStableVolume =
                         maximumStableFaceTransferFraction * minimumCellArea * std::abs(deltaElevation);
-                    return std::clamp(rawVolumeFlux, -maximumStableVolume, maximumStableVolume);
+                    const float fluxRatio = rawVolumeFlux / std::max(maximumStableVolume, 1.0e-6f);
+                    return rawVolumeFlux / std::sqrt(1.0f + fluxRatio * fluxRatio);
                 };
 
                 if (column + 1U < side) {

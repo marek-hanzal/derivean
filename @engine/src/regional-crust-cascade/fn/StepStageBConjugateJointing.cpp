@@ -114,14 +114,11 @@ void stepStageBConjugateJointingAndStratigraphy(
                     (slopePlus * slopePlus + slopeMinus * slopeMinus) / (slopeSquared + 0.03f);
 
                 // Planform contour curvature: positive in concave couloir chutes, negative on convex rock ribs.
-                float contourCurvature = 0.0f;
-                if (slopeSquared > 0.04f) {
-                    const float inverseSlopeSquared = 1.0f / slopeSquared;
-                    contourCurvature =
-                        area *
-                        (slopeV * slopeV * heightUU - 2.0f * slopeU * slopeV * heightUV + slopeU * slopeU * heightVV) *
-                        inverseSlopeSquared;
-                }
+                const float contourGate = slopeSquared / (slopeSquared + 0.04f);
+                const float contourCurvature =
+                    contourGate * area *
+                    (slopeV * slopeV * heightUU - 2.0f * slopeU * slopeV * heightUV + slopeU * slopeU * heightVV) /
+                    (slopeSquared + 0.01f);
                 const float concaveChuteDrive =
                     std::max(0.0f, contourCurvature) / (std::max(0.0f, contourCurvature) + 0.65f);
                 const float convexButtressResistance =

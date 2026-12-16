@@ -78,14 +78,9 @@ RegionalCrustTile solveStageAMacroTile(const RegionalCrustSourceView& sourceView
     applyStageABrittleShearLocalization(sourceView, initialization.unitDirections, initialization.touchedVoronoiCells,
                                         kinematic, tile, workQueue);
 
-    // Conserved-volume localized buoyant-fluid edifices (shields, fissure ridges, steep domes + drained conduits).
+    // Conserved-volume field-driven mobile fluid redistribution along curved fractures & valleys.
     const bool hasLocalizedFluid = redistributeSurfaceFluidEdifices(
         sourceView, initialization.unitDirections, initialization.touchedVoronoiCells, kinematic, tile, workQueue);
-
-    // Exact continuous Stefan-Boltzmann glowing thermal conduit focusing (thermal-only, never alters elevation).
-    applyActiveFluidConduitLocalization(sourceView, initialization.unitDirections, initialization.touchedVoronoiCells,
-                                        kinematic.spacingU, kinematic.spacingV, tile.principalAxisU,
-                                        tile.principalAxisV, tile);
 
     if (craters.appliedCraterCount > 0U) {
         tile.hasAnyEjecta = craters.hasAnyEjecta;
@@ -163,6 +158,11 @@ RegionalCrustTile solveStageAMacroTile(const RegionalCrustSourceView& sourceView
                 tile.elevationMeters, tile.emplacedFluidThicknessMeters, hillslopeScratch, workQueue);
         }
     }
+
+    // Exact continuous Stefan-Boltzmann glowing thermal conduit focusing (thermal-only, never alters elevation).
+    applyActiveFluidConduitLocalization(sourceView, initialization.unitDirections, initialization.touchedVoronoiCells,
+                                        kinematic.spacingU, kinematic.spacingV, tile.principalAxisU,
+                                        tile.principalAxisV, tile);
 
     auto [minimumIterator, maximumIterator] = std::ranges::minmax_element(tile.elevationMeters);
     tile.minimumElevationMeters = *minimumIterator;
