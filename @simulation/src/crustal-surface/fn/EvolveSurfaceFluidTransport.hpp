@@ -11,6 +11,10 @@
 #include <cstdint>
 #include <span>
 
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
+
 namespace derivean::simulation::crustalSurface {
 
 struct SurfaceFluidTransportSummary {
@@ -45,6 +49,6 @@ void decayResidualSurfaceFluidHeatFlux(const SpeciesPropertyLookup& lookup, doub
     std::span<const SurfaceFluidSourceRecord> fluidSources,
     std::span<const double> surfaceGravityMetersPerSecondSquared, double stepDurationSeconds,
     const CrustalSurfaceConfiguration& configuration, CrustalSurfaceState& stateInOut,
-    bool decayPriorResidualHeatFlux = true);
+    bool decayPriorResidualHeatFlux = true, core::WorkQueue* workQueue = nullptr);
 
 } // namespace derivean::simulation::crustalSurface

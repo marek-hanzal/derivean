@@ -5,6 +5,8 @@
 #include "matter/schema/MaterialFields.hpp"
 #include "thermodynamics/schema/ThermodynamicState.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <span>
 #include <vector>
@@ -12,10 +14,12 @@
 namespace derivean::simulation::crustalTectonics {
 
 struct CrustalTransportEdge {
+    std::uint32_t gridEdgeIndex = 0U;
     std::uint32_t firstColumn = 0U;
     std::uint32_t secondColumn = 0U;
     double unloadedBasalFluxCubicMetersPerSecond = 0.0;
     double edgeDrivingStressPascals = 0.0;
+    double inverseEdgeDrivingStressPerPascal = 0.0;
     double surfaceGravityStressFactorPascalsPerMeter = 0.0;
     double edgeYieldStressPascals = 0.0;
     double spreadingMobilityCubicMetersPerPascalSecond = 0.0;
@@ -36,8 +40,27 @@ struct CrustalTransportNetwork {
 
 // Evaluates net lateral volumetric flux [m^3/s] across a crustal edge including uphill gravitational potential
 // energy opposition on basal thrusting and downhill Bingham Poiseuille collapse above yield.
-[[nodiscard]] double computeNetCrustalEdgeFluxCubicMetersPerSecond(const CrustalTransportEdge& edge,
-                                                                   double radiusDifferenceMeters) noexcept;
+[[nodiscard]] inline double computeNetCrustalEdgeFluxCubicMetersPerSecond(const CrustalTransportEdge& edge,
+                                                                          double radiusDifferenceMeters) noexcept {
+    const double topographicStress = edge.surfaceGravityStressFactorPascalsPerMeter * std::abs(radiusDifferenceMeters);
+    const bool pushingUphill = (edge.unloadedBasalFluxCubicMetersPerSecond > 0.0 && radiusDifferenceMeters < 0.0) ||
+                               (edge.unloadedBasalFluxCubicMetersPerSecond < 0.0 && radiusDifferenceMeters > 0.0);
+    const double basalResistance =
+        pushingUphill ? (edge.edgeYieldStressPascals + topographicStress) : edge.edgeYieldStressPascals;
+    const double basalPlasticFactor =
+        (edge.edgeDrivingStressPascals > basalResistance && edge.edgeDrivingStressPascals > 0.0)
+            ? (1.0 - basalResistance * edge.inverseEdgeDrivingStressPerPascal)
+            : 0.0;
+    const double basalFlux = basalPlasticFactor * edge.unloadedBasalFluxCubicMetersPerSecond;
+
+    const double excessTopographicStress = std::max(0.0, topographicStress - edge.edgeYieldStressPascals);
+    double spreadingFlux = 0.0;
+    if (excessTopographicStress > 0.0 && edge.spreadingMobilityCubicMetersPerPascalSecond > 0.0) {
+        const double directionSign = radiusDifferenceMeters >= 0.0 ? 1.0 : -1.0;
+        spreadingFlux = directionSign * edge.spreadingMobilityCubicMetersPerPascalSecond * excessTopographicStress;
+    }
+    return basalFlux + spreadingFlux;
+}
 
 // Conservatively transfers donorFraction of every species in donorCell to receiverCell using start-of-substep masses.
 void transferSurfaceSpeciesPair(world::MaterialFields& workingFields, std::span<const double> snapshotMasses,

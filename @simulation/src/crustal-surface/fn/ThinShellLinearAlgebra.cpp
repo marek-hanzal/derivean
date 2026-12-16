@@ -1,3 +1,5 @@
+// Cohesive thin-shell plate linear algebra, fused PCG kernels, and skin aggregation (~300 lines): fixed-chunk
+// reductions guarantee 1T == NT bitwise determinism while fusing SpMV/residual/relaxation barriers.
 #include "crustal-surface/fn/ThinShellLinearAlgebra.hpp"
 
 #include "crustal-surface/fn/CrustalStratigraphyHelpers.hpp"
@@ -13,50 +15,71 @@
 #include <numeric>
 
 namespace derivean::simulation::crustalSurface {
+namespace {
 
-double computeDeterministicInnerProduct(std::span<const double> leftVector, std::span<const double> rightVector,
-                                        std::vector<double>& blockSumsScratch, core::WorkQueue* workQueue) {
-    constexpr std::size_t blockSize = 256U;
-    const std::size_t count = leftVector.size();
-    const std::size_t blockCount = (count + blockSize - 1U) / blockSize;
-    blockSumsScratch.resize(blockCount);
+constexpr std::size_t innerProductBlockSize = 4096U;
+constexpr std::uint32_t tangentBlockRowChunkSize = 1024U;
 
-    const double* leftData = leftVector.data();
-    const double* rightData = rightVector.data();
-    const auto computeBlock = [&](std::size_t blockIndex) noexcept {
-        const std::size_t beginIndex = blockIndex * blockSize;
-        const std::size_t endIndex = std::min(beginIndex + blockSize, count);
-        double localSum = 0.0;
-        for (std::size_t index = beginIndex; index < endIndex; ++index) {
-            localSum += leftData[index] * rightData[index];
-        }
-        blockSumsScratch[blockIndex] = localSum;
-    };
-
-    if (workQueue != nullptr && blockCount >= 8U) {
-        workQueue->runBatch(blockCount, computeBlock);
+template <typename Callback>
+void dispatchLinearAlgebraChunks(std::size_t chunkCount, core::WorkQueue* workQueue, Callback&& callback) {
+    if (workQueue != nullptr && chunkCount >= 2U) {
+        workQueue->runBatch(chunkCount, callback);
     } else {
-        for (std::size_t blockIndex = 0U; blockIndex < blockCount; ++blockIndex) {
-            computeBlock(blockIndex);
+        for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {
+            callback(chunkIndex);
         }
     }
+}
 
+[[nodiscard]] double combineBlockSumsDeterministically(std::span<const double> blockSums) noexcept {
     world::CompensatedSum totalSum{};
-    for (double blockSum : blockSumsScratch) {
+    for (const double blockSum : blockSums) {
         world::accumulate(totalSum, blockSum);
     }
     return world::combined(totalSum);
 }
 
-void multiplyTangentBlockOperator(const sphericalMultigrid::TangentBlockMatrixView& matrix,
-                                  std::span<const double> inputVector, std::span<double> outputVector,
-                                  core::WorkQueue* workQueue) {
+} // namespace
+
+double computeDeterministicInnerProduct(std::span<const double> leftVector, std::span<const double> rightVector,
+                                        std::vector<double>& blockSumsScratch, core::WorkQueue* workQueue) {
+    const std::size_t count = leftVector.size();
+    const std::size_t blockCount = (count + innerProductBlockSize - 1U) / innerProductBlockSize;
+    blockSumsScratch.resize(blockCount);
+
+    const double* leftData = leftVector.data();
+    const double* rightData = rightVector.data();
+    dispatchLinearAlgebraChunks(blockCount, workQueue, [&](std::size_t blockIndex) noexcept {
+        const std::size_t beginIndex = blockIndex * innerProductBlockSize;
+        const std::size_t endIndex = std::min(beginIndex + innerProductBlockSize, count);
+        double localSum = 0.0;
+        for (std::size_t index = beginIndex; index < endIndex; ++index) {
+            localSum += leftData[index] * rightData[index];
+        }
+        blockSumsScratch[blockIndex] = localSum;
+    });
+    return combineBlockSumsDeterministically(blockSumsScratch);
+}
+
+double multiplyTangentBlockOperatorAndInnerProduct(const sphericalMultigrid::TangentBlockMatrixView& matrix,
+                                                   std::span<const double> inputVector, std::span<double> outputVector,
+                                                   std::vector<double>& blockSumsScratch, core::WorkQueue* workQueue) {
     const std::uint32_t cellCount = matrix.cellCount;
-    const auto multiplyRange = [&](std::uint32_t beginCell, std::uint32_t endCell) noexcept {
+    const std::size_t chunkCount =
+        (static_cast<std::size_t>(cellCount) + tangentBlockRowChunkSize - 1U) / tangentBlockRowChunkSize;
+    blockSumsScratch.resize(chunkCount);
+
+    const double* inputData = inputVector.data();
+    double* outputData = outputVector.data();
+    dispatchLinearAlgebraChunks(chunkCount, workQueue, [&](std::size_t chunkIndex) noexcept {
+        const std::uint32_t beginCell = static_cast<std::uint32_t>(chunkIndex * tangentBlockRowChunkSize);
+        const std::uint32_t endCell = static_cast<std::uint32_t>(
+            std::min<std::size_t>(static_cast<std::size_t>(beginCell) + tangentBlockRowChunkSize, cellCount));
+        double localDot = 0.0;
         for (std::uint32_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
             const auto& diagonal = matrix.diagonalBlocks[cellIndex];
-            const double inputEast = inputVector[2U * cellIndex];
-            const double inputNorth = inputVector[2U * cellIndex + 1U];
+            const double inputEast = inputData[2U * cellIndex];
+            const double inputNorth = inputData[2U * cellIndex + 1U];
             double accumulatorEast = diagonal[0] * inputEast + diagonal[1] * inputNorth;
             double accumulatorNorth = diagonal[2] * inputEast + diagonal[3] * inputNorth;
             const std::size_t rowBegin = matrix.rowOffsets[cellIndex];
@@ -64,28 +87,94 @@ void multiplyTangentBlockOperator(const sphericalMultigrid::TangentBlockMatrixVi
             for (std::size_t slot = rowBegin; slot < rowEnd; ++slot) {
                 const std::uint32_t neighbor = matrix.neighborCells[slot];
                 const auto& offDiagonal = matrix.offDiagonalBlocks[slot];
-                const double neighborEast = inputVector[2U * neighbor];
-                const double neighborNorth = inputVector[2U * neighbor + 1U];
+                const double neighborEast = inputData[2U * neighbor];
+                const double neighborNorth = inputData[2U * neighbor + 1U];
                 accumulatorEast += offDiagonal[0] * neighborEast + offDiagonal[1] * neighborNorth;
                 accumulatorNorth += offDiagonal[2] * neighborEast + offDiagonal[3] * neighborNorth;
             }
-            outputVector[2U * cellIndex] = accumulatorEast;
-            outputVector[2U * cellIndex + 1U] = accumulatorNorth;
+            outputData[2U * cellIndex] = accumulatorEast;
+            outputData[2U * cellIndex + 1U] = accumulatorNorth;
+            localDot += inputEast * accumulatorEast + inputNorth * accumulatorNorth;
         }
-    };
+        blockSumsScratch[chunkIndex] = localDot;
+    });
+    return combineBlockSumsDeterministically(blockSumsScratch);
+}
 
-    constexpr std::uint32_t chunkSize = 1024U;
-    if (workQueue != nullptr && cellCount >= 2U * chunkSize) {
-        const std::size_t chunkCount = (static_cast<std::size_t>(cellCount) + chunkSize - 1U) / chunkSize;
-        workQueue->runBatch(chunkCount, [&](std::size_t chunkIndex) {
-            const std::uint32_t beginCell = static_cast<std::uint32_t>(chunkIndex * chunkSize);
-            const std::uint32_t endCell =
-                static_cast<std::uint32_t>(std::min<std::size_t>(beginCell + chunkSize, cellCount));
-            multiplyRange(beginCell, endCell);
-        });
-    } else {
-        multiplyRange(0U, cellCount);
-    }
+double computeTangentBlockResidualAndNormSquared(const sphericalMultigrid::TangentBlockMatrixView& matrix,
+                                                 std::span<const double> velocityVector,
+                                                 std::span<const double> rightHandSideVector,
+                                                 std::span<double> residualVectorOut,
+                                                 std::vector<double>& blockSumsScratch, core::WorkQueue* workQueue) {
+    const std::uint32_t cellCount = matrix.cellCount;
+    const std::size_t chunkCount =
+        (static_cast<std::size_t>(cellCount) + tangentBlockRowChunkSize - 1U) / tangentBlockRowChunkSize;
+    blockSumsScratch.resize(chunkCount);
+
+    const double* velocityData = velocityVector.data();
+    const double* rightHandSideData = rightHandSideVector.data();
+    double* residualData = residualVectorOut.data();
+    dispatchLinearAlgebraChunks(chunkCount, workQueue, [&](std::size_t chunkIndex) noexcept {
+        const std::uint32_t beginCell = static_cast<std::uint32_t>(chunkIndex * tangentBlockRowChunkSize);
+        const std::uint32_t endCell = static_cast<std::uint32_t>(
+            std::min<std::size_t>(static_cast<std::size_t>(beginCell) + tangentBlockRowChunkSize, cellCount));
+        double localNormSquared = 0.0;
+        for (std::uint32_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
+            const auto& diagonal = matrix.diagonalBlocks[cellIndex];
+            const double inputEast = velocityData[2U * cellIndex];
+            const double inputNorth = velocityData[2U * cellIndex + 1U];
+            double accumulatorEast = diagonal[0] * inputEast + diagonal[1] * inputNorth;
+            double accumulatorNorth = diagonal[2] * inputEast + diagonal[3] * inputNorth;
+            const std::size_t rowBegin = matrix.rowOffsets[cellIndex];
+            const std::size_t rowEnd = matrix.rowOffsets[cellIndex + 1U];
+            for (std::size_t slot = rowBegin; slot < rowEnd; ++slot) {
+                const std::uint32_t neighbor = matrix.neighborCells[slot];
+                const auto& offDiagonal = matrix.offDiagonalBlocks[slot];
+                const double neighborEast = velocityData[2U * neighbor];
+                const double neighborNorth = velocityData[2U * neighbor + 1U];
+                accumulatorEast += offDiagonal[0] * neighborEast + offDiagonal[1] * neighborNorth;
+                accumulatorNorth += offDiagonal[2] * neighborEast + offDiagonal[3] * neighborNorth;
+            }
+            const double residualEast = rightHandSideData[2U * cellIndex] - accumulatorEast;
+            const double residualNorth = rightHandSideData[2U * cellIndex + 1U] - accumulatorNorth;
+            residualData[2U * cellIndex] = residualEast;
+            residualData[2U * cellIndex + 1U] = residualNorth;
+            localNormSquared += residualEast * residualEast + residualNorth * residualNorth;
+        }
+        blockSumsScratch[chunkIndex] = localNormSquared;
+    });
+    return combineBlockSumsDeterministically(blockSumsScratch);
+}
+
+void relaxPlateVelocityAndComputeNorms(std::span<const double> previousVelocity, std::span<double> velocityInOut,
+                                       std::vector<double>& blockSumsScratch, double& deltaSquaredOut,
+                                       double& velocitySquaredOut, core::WorkQueue* workQueue) {
+    const std::size_t count = velocityInOut.size();
+    const std::size_t blockCount = (count + innerProductBlockSize - 1U) / innerProductBlockSize;
+    blockSumsScratch.resize(blockCount * 2U);
+
+    const double* previousData = previousVelocity.data();
+    double* velocityData = velocityInOut.data();
+    dispatchLinearAlgebraChunks(blockCount, workQueue, [&](std::size_t blockIndex) noexcept {
+        const std::size_t beginIndex = blockIndex * innerProductBlockSize;
+        const std::size_t endIndex = std::min(beginIndex + innerProductBlockSize, count);
+        double localDeltaSquared = 0.0;
+        double localVelocitySquared = 0.0;
+        for (std::size_t index = beginIndex; index < endIndex; ++index) {
+            const double previous = previousData[index];
+            const double relaxed = 0.75 * velocityData[index] + 0.25 * previous;
+            const double delta = relaxed - previous;
+            velocityData[index] = relaxed;
+            localDeltaSquared += delta * delta;
+            localVelocitySquared += relaxed * relaxed;
+        }
+        blockSumsScratch[blockIndex] = localDeltaSquared;
+        blockSumsScratch[blockCount + blockIndex] = localVelocitySquared;
+    });
+
+    deltaSquaredOut = combineBlockSumsDeterministically(std::span<const double>(blockSumsScratch.data(), blockCount));
+    velocitySquaredOut =
+        combineBlockSumsDeterministically(std::span<const double>(blockSumsScratch.data() + blockCount, blockCount));
 }
 
 void computePlatenessMetrics(const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid,

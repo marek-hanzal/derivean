@@ -1,6 +1,7 @@
 #pragma once
 
 #include "crustal-surface/schema/SurfaceFluidSourceRecord.hpp"
+#include "crustal-tectonics/fn/VolcanicSpeciesCatalog.hpp"
 #include "crustal-tectonics/schema/CrustalTectonicsConfiguration.hpp"
 #include "crustal-tectonics/schema/TectonicSurfaceState.hpp"
 #include "matter/schema/MaterialFields.hpp"
@@ -42,6 +43,15 @@ struct VolcanicColumnOutcome {
     crustalSurface::SurfaceFluidSourceRecord surfaceFluidSource{};
     bool massTransferred = false;
 };
+
+// Parallel-safe dense-species integration for one independent column (mutates ONLY the caller's source/surface slices
+// and this column's cell volumes/radii/internal energy).
+[[nodiscard]] VolcanicColumnOutcome advanceVolcanicColumnWithDenseSpecies(
+    world::MaterialFields& fields, std::span<const thermodynamics::ThermodynamicState> states,
+    const VolcanicSpeciesCatalog& catalog, std::span<double> sourceSpeciesMassesKilograms,
+    std::span<double> surfaceSpeciesMassesKilograms, const TectonicColumnDiagnostics& columnDiagnostics,
+    const VolcanicColumnContext& context, const CrustalTectonicsConfiguration& configuration,
+    VolcanicColumnScratch& scratch);
 
 // Integrates buoyant Darcy partial-melt extraction strictly between adjacent layers (K-2 -> K-1) paired
 // with local Airy isostatic basal crust return using adaptive per-column substeps and exact coupled

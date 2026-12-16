@@ -6,10 +6,17 @@
 #include "crustal-surface/schema/SurfaceFluidSourceRecord.hpp"
 #include "voronoi-sphere/schema/VoronoiSphereGrid.hpp"
 
+#include <algorithm>
 #include <array>
+#include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <span>
 #include <vector>
+
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
 
 namespace derivean::simulation::crustalSurface {
 
@@ -51,52 +58,106 @@ struct SurfaceFluidScheduledInjection {
 
 struct SurfaceFluidTransportWorkspace {
     std::vector<double> thicknessMeters;
+    std::vector<double> freeSurfaceMeters;
     std::vector<double> temperatureKelvin;
     std::vector<double> sourceTemperatureKelvin;
     std::vector<SurfaceFluidRheologyParameters> cellRheology;
-    std::vector<std::vector<double>> speciesThicknessMeters;
-    std::vector<std::vector<double>> incomingSpeciesVolumeCubicMeters;
-    std::vector<WeightedSurfaceFluidRheologyAccumulator> incomingRheology;
-    std::vector<double> outflowVolumeCubicMeters;
-    std::vector<double> inflowVolumeCubicMeters;
-    std::vector<double> incomingEnthalpy;
-    std::vector<double> incomingSourceEnthalpy;
-    std::vector<double> effectiveViscosityPascalSeconds;
-    std::vector<double> outflowRateCubicMetersPerSecond;
-    std::vector<std::uint32_t> activeStamp;
-    std::uint32_t stampCounter = 0U;
+    std::size_t activeSpeciesCount = 0U;
+    std::vector<double> speciesThicknessMeters;
+    std::vector<std::uint8_t> isActive;
     std::vector<std::uint32_t> activeCells;
-    std::vector<std::uint32_t> newlyWettedCells;
 };
 
+[[nodiscard]] inline bool surfaceFluidRheologyPrimaryFieldsEqual(const SurfaceFluidRheologyParameters& left,
+                                                                 const SurfaceFluidRheologyParameters& right) noexcept {
+    return left.solidusTemperatureKelvin == right.solidusTemperatureKelvin &&
+           left.liquidusTemperatureKelvin == right.liquidusTemperatureKelvin &&
+           left.lockupCrystalFraction == right.lockupCrystalFraction &&
+           left.fluidDensityKilogramsPerCubicMeter == right.fluidDensityKilogramsPerCubicMeter &&
+           left.logLiquidViscosity == right.logLiquidViscosity &&
+           left.specificHeatJoulesPerKilogramKelvin == right.specificHeatJoulesPerKilogramKelvin &&
+           left.latentHeatOfFusionJoulesPerKilogram == right.latentHeatOfFusionJoulesPerKilogram &&
+           left.thermalEmissivity == right.thermalEmissivity;
+}
+
+inline void accumulateWeightedSurfaceFluidRheology(WeightedSurfaceFluidRheologyAccumulator& target,
+                                                   const SurfaceFluidRheologyParameters& source,
+                                                   double volumeWeight) noexcept {
+    target.solidusTemperatureKelvin += volumeWeight * source.solidusTemperatureKelvin;
+    target.liquidusTemperatureKelvin += volumeWeight * source.liquidusTemperatureKelvin;
+    target.lockupCrystalFraction += volumeWeight * source.lockupCrystalFraction;
+    target.fluidDensityKilogramsPerCubicMeter += volumeWeight * source.fluidDensityKilogramsPerCubicMeter;
+    target.logLiquidViscosity += volumeWeight * source.logLiquidViscosity;
+    target.specificHeatJoulesPerKilogramKelvin += volumeWeight * source.specificHeatJoulesPerKilogramKelvin;
+    target.latentHeatOfFusionJoulesPerKilogram += volumeWeight * source.latentHeatOfFusionJoulesPerKilogram;
+    target.thermalEmissivity += volumeWeight * source.thermalEmissivity;
+}
+
 // Recomputes derived liquid viscosity, lockup temperature, and effective heat capacity from primary rheology fields.
-void finalizeSurfaceFluidRheology(SurfaceFluidRheologyParameters& rheology) noexcept;
+inline void finalizeSurfaceFluidRheology(SurfaceFluidRheologyParameters& rheology) noexcept {
+    rheology.solidusTemperatureKelvin = std::max(rheology.solidusTemperatureKelvin, 1.0);
+    rheology.liquidusTemperatureKelvin =
+        std::max(rheology.liquidusTemperatureKelvin, rheology.solidusTemperatureKelvin);
+    rheology.lockupCrystalFraction = std::clamp(rheology.lockupCrystalFraction, 0.25, 0.90);
+    const double meltingBandKelvin = rheology.liquidusTemperatureKelvin - rheology.solidusTemperatureKelvin;
+    rheology.lockupTemperatureKelvin =
+        meltingBandKelvin > 0.0
+            ? (rheology.liquidusTemperatureKelvin - rheology.lockupCrystalFraction * meltingBandKelvin)
+            : rheology.solidusTemperatureKelvin;
+    rheology.fluidDensityKilogramsPerCubicMeter = std::max(rheology.fluidDensityKilogramsPerCubicMeter, 1.0);
+    rheology.liquidViscosityPascalSeconds = std::max(std::exp(rheology.logLiquidViscosity), 1.0e-6);
+    rheology.specificHeatJoulesPerKilogramKelvin = std::max(rheology.specificHeatJoulesPerKilogramKelvin, 100.0);
+    rheology.latentHeatOfFusionJoulesPerKilogram = std::max(rheology.latentHeatOfFusionJoulesPerKilogram, 0.0);
+    rheology.effectiveHeatCapacityJoulesPerKilogramKelvin =
+        rheology.specificHeatJoulesPerKilogramKelvin +
+        (meltingBandKelvin > 0.0 ? (rheology.latentHeatOfFusionJoulesPerKilogram / meltingBandKelvin) : 0.0);
+    rheology.thermalEmissivity = std::clamp(rheology.thermalEmissivity, 0.1, 1.0);
+}
 
-void accumulateWeightedSurfaceFluidRheology(WeightedSurfaceFluidRheologyAccumulator& target,
-                                            const SurfaceFluidRheologyParameters& source, double volumeWeight) noexcept;
-
-void blendSurfaceFluidCellRheology(SurfaceFluidRheologyParameters& target, double retainedWeight,
-                                   const WeightedSurfaceFluidRheologyAccumulator& incoming,
-                                   double totalWeight) noexcept;
+inline void blendSurfaceFluidCellRheology(SurfaceFluidRheologyParameters& target, double retainedWeight,
+                                          const WeightedSurfaceFluidRheologyAccumulator& incoming,
+                                          double totalWeight) noexcept {
+    if (!(totalWeight > 0.0)) {
+        return;
+    }
+    const double inverseWeight = 1.0 / totalWeight;
+    target.solidusTemperatureKelvin =
+        (retainedWeight * target.solidusTemperatureKelvin + incoming.solidusTemperatureKelvin) * inverseWeight;
+    target.liquidusTemperatureKelvin =
+        (retainedWeight * target.liquidusTemperatureKelvin + incoming.liquidusTemperatureKelvin) * inverseWeight;
+    target.lockupCrystalFraction =
+        (retainedWeight * target.lockupCrystalFraction + incoming.lockupCrystalFraction) * inverseWeight;
+    target.fluidDensityKilogramsPerCubicMeter =
+        (retainedWeight * target.fluidDensityKilogramsPerCubicMeter + incoming.fluidDensityKilogramsPerCubicMeter) *
+        inverseWeight;
+    target.logLiquidViscosity =
+        (retainedWeight * target.logLiquidViscosity + incoming.logLiquidViscosity) * inverseWeight;
+    target.specificHeatJoulesPerKilogramKelvin =
+        (retainedWeight * target.specificHeatJoulesPerKilogramKelvin + incoming.specificHeatJoulesPerKilogramKelvin) *
+        inverseWeight;
+    target.latentHeatOfFusionJoulesPerKilogram =
+        (retainedWeight * target.latentHeatOfFusionJoulesPerKilogram + incoming.latentHeatOfFusionJoulesPerKilogram) *
+        inverseWeight;
+    target.thermalEmissivity = (retainedWeight * target.thermalEmissivity + incoming.thermalEmissivity) * inverseWeight;
+    finalizeSurfaceFluidRheology(target);
+}
 
 void injectScheduledSurfaceFluidSource(const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid,
-                                       double radiusSquaredSquareMeters,
+                                       double radiusSquaredSquareMeters, std::span<const double> bedElevationMeters,
                                        const SurfaceFluidScheduledInjection& injection,
-                                       SurfaceFluidTransportWorkspace& workspace,
-                                       std::vector<std::uint32_t>& mobileCells, std::vector<std::uint32_t>& mobileStamp,
-                                       std::uint32_t mobileStampValue);
+                                       SurfaceFluidTransportWorkspace& workspace, std::vector<std::uint8_t>& isMobile,
+                                       std::vector<std::uint32_t>& mobileCells, std::size_t& mobileCellCountInOut,
+                                       double& maximumMobileThicknessMetersInOut, bool trackSparseMobileList);
 
 // Runs explicit conservative finite-volume multi-species gravity-current spreading across L_surface Voronoi edges
 // driven purely by hydraulic head gradient grad(z_bed + h) on a shared pre-commit topographic elevation snapshot.
 // Supports scheduled forward-in-time injections (including exact 0.0 s in-place emplacement with zero spreading),
 // conservative multi-species volume advection, per-cell blended rheology, and CFL substeps down to sub-second scales.
-[[nodiscard]] double advanceSurfaceFluidGravityCurrent(const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid,
-                                                       double planetRadiusMeters, double radiusSquaredSquareMeters,
-                                                       std::span<const SurfaceFluidScheduledInjection> injections,
-                                                       std::span<const double> surfaceGravityMetersPerSecondSquared,
-                                                       double maximumSpreadTimeSeconds,
-                                                       const CrustalSurfaceConfiguration& configuration,
-                                                       const CrustalSurfaceState& preCommitState,
-                                                       SurfaceFluidTransportWorkspace& workspace);
+[[nodiscard]] double advanceSurfaceFluidGravityCurrent(
+    const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid, double planetRadiusMeters,
+    double radiusSquaredSquareMeters, std::span<const SurfaceFluidScheduledInjection> injections,
+    std::span<const double> surfaceGravityMetersPerSecondSquared, double maximumSpreadTimeSeconds,
+    const CrustalSurfaceConfiguration& configuration, const CrustalSurfaceState& preCommitState,
+    SurfaceFluidTransportWorkspace& workspace, core::WorkQueue* workQueue = nullptr);
 
 } // namespace derivean::simulation::crustalSurface

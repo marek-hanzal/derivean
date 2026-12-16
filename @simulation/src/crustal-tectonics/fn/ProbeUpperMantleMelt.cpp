@@ -1,55 +1,57 @@
 #include "crustal-tectonics/fn/ProbeUpperMantleMelt.hpp"
 
 #include "matter/fn/ColumnGeometry.hpp"
-#include "matter/fn/MaterialFields.hpp"
-#include "matter/fn/SpeciesInventoryOperations.hpp"
 #include "radial-mechanics/fn/SolveCellTemperature.hpp"
-#include "thermodynamics/fn/ComponentLaws.hpp"
 #include "thermodynamics/fn/MaterialEvaluation.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
-#include <vector>
 
 namespace derivean::simulation::crustalTectonics {
 
-CellSpeciesSnapshot loadCellSpeciesSnapshot(const world::MaterialFields& fields,
-                                            std::span<const thermodynamics::ComponentLaw> laws, std::uint32_t cellIndex,
-                                            double pressurePascals) {
-    CellSpeciesSnapshot snapshot{};
-    const auto entries = world::componentsAt(fields, cellIndex);
-    if (entries.empty()) {
-        return snapshot;
-    }
-    snapshot.massesKilograms.resize(entries.size(), 0.0);
-    snapshot.equations.resize(entries.size(), nullptr);
-    for (std::size_t index = 0U; index < entries.size(); ++index) {
-        snapshot.massesKilograms[index] = entries[index].kilograms;
-        snapshot.totalMassKilograms += entries[index].kilograms;
-        snapshot.equations[index] = thermodynamics::findMaterialEquationOfState(laws, entries[index].component);
+DenseCellTemperatureSnapshot solveDenseCellTemperatureSnapshot(const VolcanicSpeciesCatalog& catalog,
+                                                               std::span<const double> speciesMassesKilograms,
+                                                               double pressurePascals, double internalEnergyJoules,
+                                                               VolcanicColumnScratch& scratch) {
+    DenseCellTemperatureSnapshot snapshot{};
+    scratch.snapshotMassesKilograms.clear();
+    scratch.snapshotEquations.clear();
+    const std::size_t speciesCount = catalog.entries.size();
+    for (std::size_t slot = 0U; slot < speciesCount; ++slot) {
+        const double massKilograms = speciesMassesKilograms[slot];
+        if (!(massKilograms > 0.0)) {
+            continue;
+        }
+        scratch.snapshotMassesKilograms.push_back(massKilograms);
+        scratch.snapshotEquations.push_back(catalog.entries[slot].equation);
+        snapshot.totalMassKilograms += massKilograms;
     }
     if (snapshot.totalMassKilograms > 0.0) {
         snapshot.temperatureKelvin = radialMechanics::solveCellTemperatureFromSpeciesEnergy(
-            snapshot.massesKilograms, snapshot.equations, std::max(0.0, pressurePascals),
-            fields.internalEnergyJoules[cellIndex]);
+            scratch.snapshotMassesKilograms, scratch.snapshotEquations, std::max(0.0, pressurePascals),
+            internalEnergyJoules);
     }
     return snapshot;
 }
 
-UpperMantleMeltProbe probeUpperMantlePartialMelt(const world::MaterialFields& fields,
-                                                 std::span<const thermodynamics::ComponentLaw> laws,
-                                                 std::uint32_t cellIndex, double pressurePascals) {
+UpperMantleMeltProbe probeDenseUpperMantlePartialMelt(const VolcanicSpeciesCatalog& catalog,
+                                                      std::span<const double> speciesMassesKilograms,
+                                                      std::uint32_t cellIndex, double pressurePascals,
+                                                      double internalEnergyJoules, VolcanicColumnScratch& scratch) {
     UpperMantleMeltProbe probe{};
     probe.sourceCellIndex = cellIndex;
-    const auto entries = world::componentsAt(fields, cellIndex);
-    const auto snapshot = loadCellSpeciesSnapshot(fields, laws, cellIndex, pressurePascals);
+    scratch.probeSpeciesSlots.clear();
+    scratch.probeLiquidMassesKilograms.clear();
+    scratch.probeLiquidSpecificEnergiesJoulesPerKilogram.clear();
+
+    const auto snapshot = solveDenseCellTemperatureSnapshot(catalog, speciesMassesKilograms, pressurePascals,
+                                                            internalEnergyJoules, scratch);
     if (!(snapshot.totalMassKilograms > 0.0)) {
         return probe;
     }
-    const auto& masses = snapshot.massesKilograms;
-    const auto& equations = snapshot.equations;
+
     const double totalMass = snapshot.totalMassKilograms;
     const double clampedPressure = std::max(0.0, pressurePascals);
     probe.sourceTemperatureKelvin = snapshot.temperatureKelvin;
@@ -62,24 +64,25 @@ UpperMantleMeltProbe probeUpperMantlePartialMelt(const world::MaterialFields& fi
     double weightedMeltBuoyancyContrast = 0.0;
     double weightedMeltingBandWidth = 0.0;
 
-    probe.componentKeys.reserve(entries.size());
-    probe.speciesLiquidMassesKilograms.reserve(entries.size());
-    probe.speciesLiquidSpecificEnergiesJoulesPerKilogram.reserve(entries.size());
-
-    for (std::size_t index = 0U; index < entries.size(); ++index) {
-        const auto* equation = equations[index];
+    const std::size_t speciesCount = catalog.entries.size();
+    for (std::size_t slot = 0U; slot < speciesCount; ++slot) {
+        const double speciesMass = speciesMassesKilograms[slot];
+        if (!(speciesMass > 0.0)) {
+            continue;
+        }
+        const auto& catalogEntry = catalog.entries[slot];
+        const auto* equation = catalogEntry.equation;
         if (equation == nullptr) {
             continue;
         }
         const auto phase =
             thermodynamics::evaluateMaterialProperties(*equation, clampedPressure, probe.sourceTemperatureKelvin);
-        const double speciesMass = masses[index];
         const double speciesLiquidMass = speciesMass * phase.liquidMassFraction;
         const double speciesSolidVolume = speciesMass * phase.solidVolumeCubicMetersPerKilogram;
         const double speciesLiquidVolume = speciesMass * phase.liquidVolumeCubicMetersPerKilogram;
         const double speciesVolume = speciesSolidVolume + speciesLiquidVolume;
-        const double solidusKelvin = thermodynamics::solidusTemperatureKelvin(*equation, clampedPressure);
-        const double liquidusKelvin = thermodynamics::liquidusTemperatureKelvin(*equation, clampedPressure);
+        const auto [solidusKelvin, liquidusKelvin] =
+            thermodynamics::solidusAndLiquidusTemperaturesKelvin(*equation, clampedPressure);
 
         const double speciesExtractionThreshold = equation->porousMeltExtractionThreshold > 0.0
                                                       ? equation->porousMeltExtractionThreshold
@@ -103,12 +106,12 @@ UpperMantleMeltProbe probeUpperMantlePartialMelt(const world::MaterialFields& fi
         }
         if (equation->liquidViscosityPascalSeconds > 0.0 && speciesVolume > 0.0) {
             liquidViscosityVolume += speciesVolume;
-            weightedLogLiquidViscosity += speciesVolume * std::log(equation->liquidViscosityPascalSeconds);
+            weightedLogLiquidViscosity += speciesVolume * catalogEntry.rawLogLiquidViscosity;
         }
 
-        probe.componentKeys.push_back(entries[index].component);
-        probe.speciesLiquidMassesKilograms.push_back(speciesLiquidMass);
-        probe.speciesLiquidSpecificEnergiesJoulesPerKilogram.push_back(
+        scratch.probeSpeciesSlots.push_back(static_cast<std::uint32_t>(slot));
+        scratch.probeLiquidMassesKilograms.push_back(speciesLiquidMass);
+        scratch.probeLiquidSpecificEnergiesJoulesPerKilogram.push_back(
             equation->specificHeatCapacityJoulesPerKilogramKelvin * probe.sourceTemperatureKelvin +
             equation->latentHeatOfFusionJoulesPerKilogram);
     }
@@ -159,11 +162,6 @@ void restackVolcanicColumnVolumes(world::MaterialFields& fields, std::uint32_t c
         runningRadius = outerRadius;
     }
     fields.surfaceRadiusMeters[columnIndex] = runningRadius;
-}
-
-bool transferVolcanicComponentMass(world::MaterialFields& fields, std::uint32_t donorCell, std::uint32_t receiverCell,
-                                   std::uint32_t componentKey, double massDelta) noexcept {
-    return matter::transferCellComponentMass(fields, donorCell, receiverCell, componentKey, massDelta);
 }
 
 } // namespace derivean::simulation::crustalTectonics

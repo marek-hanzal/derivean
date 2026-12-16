@@ -98,16 +98,9 @@ std::expected<PlateMotionSolveSummary, std::string> solveViscoPlasticPlateMotion
         const auto& multigridHierarchy = *cachedMultigrid;
 
         previousVelocity = velocity;
-        multiplyTangentBlockOperator(matrixView, velocity, operatorProduct, workQueue);
-        dispatchDegreeRanges(degreeCount, workQueue, [&](std::size_t begin, std::size_t end) noexcept {
-            for (std::size_t index = begin; index < end; ++index) {
-                residual[index] = system.rightHandSideNewtons[index] - operatorProduct[index];
-            }
-        });
-
         lastLinearIterations = 0U;
-        const double initialResidualNormSquared =
-            computeDeterministicInnerProduct(residual, residual, innerProductScratch, workQueue);
+        const double initialResidualNormSquared = computeTangentBlockResidualAndNormSquared(
+            matrixView, velocity, system.rightHandSideNewtons, residual, innerProductScratch, workQueue);
         if (initialResidualNormSquared > linearToleranceSquared * rightHandSideNormSquared) {
             if (picardIteration == 0U) {
                 sphericalMultigrid::applyTangentBlockMultigridPreconditioner(
@@ -126,9 +119,8 @@ std::expected<PlateMotionSolveSummary, std::string> solveViscoPlasticPlateMotion
 
             for (std::uint32_t linearIteration = 0U;
                  linearIteration < maximumLinearIterations && currentEnergyNorm > targetEnergyNorm; ++linearIteration) {
-                multiplyTangentBlockOperator(matrixView, searchDirection, operatorProduct, workQueue);
-                const double denominator =
-                    computeDeterministicInnerProduct(searchDirection, operatorProduct, innerProductScratch, workQueue);
+                const double denominator = multiplyTangentBlockOperatorAndInnerProduct(
+                    matrixView, searchDirection, operatorProduct, innerProductScratch, workQueue);
                 if (!(denominator > 0.0) || !std::isfinite(denominator)) {
                     break;
                 }
@@ -160,17 +152,10 @@ std::expected<PlateMotionSolveSummary, std::string> solveViscoPlasticPlateMotion
         }
 
         if (picardIteration > 0U) {
-            dispatchDegreeRanges(degreeCount, workQueue, [&](std::size_t begin, std::size_t end) noexcept {
-                for (std::size_t index = begin; index < end; ++index) {
-                    const double relaxed = 0.75 * velocity[index] + 0.25 * previousVelocity[index];
-                    operatorProduct[index] = relaxed - previousVelocity[index];
-                    velocity[index] = relaxed;
-                }
-            });
-            const double deltaSquared =
-                computeDeterministicInnerProduct(operatorProduct, operatorProduct, innerProductScratch, workQueue);
-            const double velocitySquared =
-                computeDeterministicInnerProduct(velocity, velocity, innerProductScratch, workQueue);
+            double deltaSquared = 0.0;
+            double velocitySquared = 0.0;
+            relaxPlateVelocityAndComputeNorms(previousVelocity, velocity, innerProductScratch, deltaSquared,
+                                              velocitySquared, workQueue);
             summary.picardIterationsCompleted = picardIteration + 1U;
             if (velocitySquared > 0.0 &&
                 std::sqrt(deltaSquared / velocitySquared) <= configuration.picardRelativeVelocityTolerance) {

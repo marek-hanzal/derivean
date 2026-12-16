@@ -3,7 +3,6 @@
 #include "crustal-tectonics/fn/EvaluateVolcanicConduit.hpp"
 #include "gravity/constant/NewtonianGravitationalConstant.hpp"
 #include "matter/fn/ColumnGeometry.hpp"
-#include "matter/fn/MaterialFields.hpp"
 #include "rheology/fn/ShearViscosity.hpp"
 #include "thermodynamics/fn/MaterialEvaluation.hpp"
 
@@ -19,15 +18,17 @@ struct SurfaceLidThermalUpdate {
     double conductiveLidThicknessMeters = 0.0;
 };
 
-[[nodiscard]] SurfaceLidThermalUpdate probeLiveSurfaceLidState(const world::MaterialFields& fields,
-                                                               std::span<const thermodynamics::ComponentLaw> laws,
-                                                               std::uint32_t surfaceCell, double surfacePressurePascals,
-                                                               double initialConductiveLidThicknessMeters) {
+[[nodiscard]] SurfaceLidThermalUpdate probeDenseLiveSurfaceLidState(
+    const world::MaterialFields& fields, const VolcanicSpeciesCatalog& catalog,
+    std::span<const double> surfaceSpeciesMassesKilograms, std::uint32_t surfaceCell, double surfacePressurePascals,
+    double initialConductiveLidThicknessMeters, VolcanicColumnScratch& scratch) {
     SurfaceLidThermalUpdate update{
         .solidFraction = 1.0,
         .conductiveLidThicknessMeters = initialConductiveLidThicknessMeters,
     };
-    const auto snapshot = loadCellSpeciesSnapshot(fields, laws, surfaceCell, surfacePressurePascals);
+    const auto snapshot =
+        solveDenseCellTemperatureSnapshot(catalog, surfaceSpeciesMassesKilograms, surfacePressurePascals,
+                                          fields.internalEnergyJoules[surfaceCell], scratch);
     if (!(snapshot.totalMassKilograms > 0.0)) {
         return update;
     }
@@ -39,13 +40,13 @@ struct SurfaceLidThermalUpdate {
     double weightedSpecificHeat = 0.0;
     double weightedLatentHeat = 0.0;
     double weightedLockup = 0.0;
-    for (std::size_t index = 0U; index < snapshot.equations.size(); ++index) {
-        const auto* equation = snapshot.equations[index];
+    for (std::size_t index = 0U; index < scratch.snapshotEquations.size(); ++index) {
+        const auto* equation = scratch.snapshotEquations[index];
         if (equation == nullptr) {
             continue;
         }
         const auto phase = thermodynamics::evaluateMaterialProperties(*equation, pressure, temperature);
-        const double speciesMass = snapshot.massesKilograms[index];
+        const double speciesMass = scratch.snapshotMassesKilograms[index];
         const double speciesVolume =
             speciesMass * (phase.solidVolumeCubicMetersPerKilogram + phase.liquidVolumeCubicMetersPerKilogram);
         const auto [solidus, liquidus] = thermodynamics::solidusAndLiquidusTemperaturesKelvin(*equation, pressure);
@@ -86,13 +87,12 @@ struct SurfaceLidThermalUpdate {
 
 } // namespace
 
-VolcanicRateSample evaluateVolcanicColumnRate(const world::MaterialFields& fields,
-                                              std::span<const thermodynamics::ThermodynamicState> states,
-                                              std::span<const thermodynamics::ComponentLaw> laws,
-                                              const TectonicColumnDiagnostics& columnDiagnostics,
-                                              const VolcanicColumnContext& context,
-                                              const CrustalTectonicsConfiguration& configuration,
-                                              double minimumLocalSourceVolumeCubicMeters, bool updateSurfaceLid) {
+VolcanicRateSample evaluateDenseVolcanicColumnRate(
+    const world::MaterialFields& fields, std::span<const thermodynamics::ThermodynamicState> states,
+    const VolcanicSpeciesCatalog& catalog, std::span<const double> sourceSpeciesMassesKilograms,
+    std::span<const double> surfaceSpeciesMassesKilograms, const TectonicColumnDiagnostics& columnDiagnostics,
+    const VolcanicColumnContext& context, const CrustalTectonicsConfiguration& configuration,
+    double minimumLocalSourceVolumeCubicMeters, bool updateSurfaceLid, VolcanicColumnScratch& scratch) {
     VolcanicRateSample sample{};
     // Strict adjacent-layer exchange: extract melt solely from layer K-2 directly beneath surface layer K-1.
     const std::uint32_t sourceCell = context.primarySourceCellIndex;
@@ -103,9 +103,9 @@ VolcanicRateSample evaluateVolcanicColumnRate(const world::MaterialFields& field
     double activeSolidFraction = std::clamp(context.surfaceSolidFraction, 0.0, 1.0);
     double activeConductiveLid = context.conductiveCrustThicknessMeters;
     if (updateSurfaceLid && activeConductiveLid > 0.0) {
-        const auto liveLid =
-            probeLiveSurfaceLidState(fields, laws, context.surfaceCellIndex,
-                                     states[context.surfaceCellIndex].pressurePascals, activeConductiveLid);
+        const auto liveLid = probeDenseLiveSurfaceLidState(
+            fields, catalog, surfaceSpeciesMassesKilograms, context.surfaceCellIndex,
+            states[context.surfaceCellIndex].pressurePascals, activeConductiveLid, scratch);
         activeSolidFraction = liveLid.solidFraction;
         activeConductiveLid = liveLid.conductiveLidThicknessMeters;
     }
@@ -118,7 +118,9 @@ VolcanicRateSample evaluateVolcanicColumnRate(const world::MaterialFields& field
         return sample;
     }
 
-    sample.meltProbe = probeUpperMantlePartialMelt(fields, laws, sourceCell, states[sourceCell].pressurePascals);
+    sample.meltProbe = probeDenseUpperMantlePartialMelt(catalog, sourceSpeciesMassesKilograms, sourceCell,
+                                                        states[sourceCell].pressurePascals,
+                                                        fields.internalEnergyJoules[sourceCell], scratch);
     const auto& meltProbe = sample.meltProbe;
     if (!(meltProbe.liquidMassFraction > meltProbe.percolationThreshold) || !(meltProbe.liquidMassKilograms > 0.0) ||
         !(meltProbe.liquidVolumeCubicMeters > 0.0) || !(meltProbe.meltDensityContrastKilogramsPerCubicMeter > 0.0)) {

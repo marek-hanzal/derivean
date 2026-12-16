@@ -1,75 +1,69 @@
-// Cohesive material-agnostic multi-species L_surface gravity-current solver (~340 lines): explicit conservative
-// finite-volume Huppert (1982) + inertial discharge with per-species advection, crystal lockup, and CFL substeps.
+// Cohesive parallel multi-species L_surface gravity-current substep driver (~345 lines): precomputed neighbor
+// tables, cached per-slot discharges, deterministic cell-gather, and adaptive dense/sparse execution (1T == NT).
 #include "crustal-surface/fn/AdvanceSurfaceFluidGravityCurrent.hpp"
+
+#include "crustal-surface/fn/SurfaceFluidGravityCurrentKernel.hpp"
+#include "crustal-surface/fn/SurfaceFluidTransportGeometry.hpp"
+#include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <limits>
 #include <vector>
 
 namespace derivean::simulation::crustalSurface {
 namespace {
 
-constexpr double stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth = 5.670374419e-8;
+constexpr std::size_t denseCellChunkSize = 2048U;
+constexpr std::size_t sparseCellChunkSize = 1024U;
 
-[[nodiscard]] double computeEffectiveSuspensionViscosity(const SurfaceFluidRheologyParameters& rheology,
-                                                         double temperatureKelvin) noexcept {
-    if (!(rheology.liquidusTemperatureKelvin > rheology.solidusTemperatureKelvin)) {
-        return rheology.liquidViscosityPascalSeconds;
-    }
-    const double crystalFraction =
-        std::clamp((rheology.liquidusTemperatureKelvin - temperatureKelvin) /
-                       (rheology.liquidusTemperatureKelvin - rheology.solidusTemperatureKelvin),
-                   0.0, rheology.lockupCrystalFraction * 0.99);
-    const double mobileLiquidRatio = 1.0 - crystalFraction / rheology.lockupCrystalFraction;
-    return rheology.liquidViscosityPascalSeconds /
-           (mobileLiquidRatio * mobileLiquidRatio * std::sqrt(mobileLiquidRatio));
-}
-
-[[nodiscard]] double computeEdgeGravityCurrentDischarge(const SurfaceFluidRheologyParameters& rheology,
-                                                        double thicknessMeters, double effectiveViscosityPascalSeconds,
-                                                        double gravityMetersPerSecondSquared, double headDropMeters,
-                                                        double centerDistanceMeters, double edgeWidthMeters) noexcept {
-    const double viscousMobility = (rheology.fluidDensityKilogramsPerCubicMeter * gravityMetersPerSecondSquared *
-                                    thicknessMeters * thicknessMeters * thicknessMeters) /
-                                   (3.0 * std::max(effectiveViscosityPascalSeconds, 1.0e-6));
-    const double viscousDischarge = viscousMobility * (headDropMeters / centerDistanceMeters) * edgeWidthMeters;
-    const double inertialDischarge =
-        thicknessMeters * std::sqrt(gravityMetersPerSecondSquared * std::max(thicknessMeters, headDropMeters)) *
-        edgeWidthMeters;
-    return std::min(viscousDischarge, inertialDischarge);
-}
-
-[[nodiscard]] double computeCellOutflowRate(const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid,
-                                            double planetRadiusMeters, std::uint32_t cellIndex,
-                                            const SurfaceFluidRheologyParameters& rheology, double thicknessMeters,
-                                            double temperatureKelvin, double gravityMetersPerSecondSquared,
-                                            const CrustalSurfaceState& preCommitState,
-                                            std::span<const double> fluidThicknessMeters,
-                                            double& effectiveViscosityOut) noexcept {
-    effectiveViscosityOut = computeEffectiveSuspensionViscosity(rheology, temperatureKelvin);
-    const double freeSurfaceMeters =
-        static_cast<double>(preCommitState.surfaceElevationMeters[cellIndex]) + thicknessMeters;
-
-    double totalOutflowRate = 0.0;
-    const std::uint8_t neighborCount = surfaceGrid.cellPolygonVertexCounts[cellIndex];
-    for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
-        const std::uint32_t edgeIndex = surfaceGrid.cellIncidentEdgeIndices[cellIndex][slot];
-        const auto& edge = surfaceGrid.edges[edgeIndex];
-        const std::uint32_t neighborIndex =
-            (edge.firstCellIndex == cellIndex) ? edge.secondCellIndex : edge.firstCellIndex;
-        const double headDropMeters =
-            freeSurfaceMeters - (static_cast<double>(preCommitState.surfaceElevationMeters[neighborIndex]) +
-                                 fluidThicknessMeters[neighborIndex]);
-        if (headDropMeters > 0.0) {
-            const double centerDistanceMeters = std::max(planetRadiusMeters * edge.centerArcRadians, 1.0);
-            const double edgeWidthMeters = planetRadiusMeters * edge.edgeArcRadians;
-            totalOutflowRate += computeEdgeGravityCurrentDischarge(rheology, thicknessMeters, effectiveViscosityOut,
-                                                                   gravityMetersPerSecondSquared, headDropMeters,
-                                                                   centerDistanceMeters, edgeWidthMeters);
+template <typename Callback>
+void dispatchFixedChunks(std::size_t chunkCount, core::WorkQueue* workQueue, Callback&& callback) {
+    if (workQueue != nullptr && chunkCount >= 2U) {
+        workQueue->runBatch(chunkCount, callback);
+    } else {
+        for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {
+            callback(chunkIndex);
         }
     }
-    return totalOutflowRate;
+}
+
+void collectActiveCellsSorted(std::span<const std::uint8_t> isActive, std::vector<std::uint32_t>& activeCellsOut) {
+    activeCellsOut.clear();
+    const std::uint32_t cellCount = static_cast<std::uint32_t>(isActive.size());
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        if (isActive[cellIndex] != 0U) {
+            activeCellsOut.push_back(cellIndex);
+        }
+    }
+}
+
+void collectSparseUpdatedCells(const SurfaceFluidTransportGeometry& geometry,
+                               std::span<const std::uint32_t> mobileCells,
+                               const SurfaceFluidDonorScalarState* donorScalars, const double* cellSlotOutflowRates,
+                               std::vector<std::uint32_t>& updatedStamp, std::uint32_t substepStampCounter,
+                               std::vector<std::uint32_t>& updatedCellsOut) {
+    updatedCellsOut.clear();
+    for (const std::uint32_t cellIndex : mobileCells) {
+        if (updatedStamp[cellIndex] != substepStampCounter) {
+            updatedStamp[cellIndex] = substepStampCounter;
+            updatedCellsOut.push_back(cellIndex);
+        }
+        if (donorScalars[cellIndex].scaledSubstepFactor > 0.0) {
+            const std::uint8_t neighborCount = geometry.neighborCounts[cellIndex];
+            const std::size_t baseSlot = static_cast<std::size_t>(cellIndex) * maximumSurfaceFluidNeighborSlots;
+            for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
+                if (cellSlotOutflowRates[baseSlot + slot] > 0.0) {
+                    const std::uint32_t neighbor = geometry.outflowNeighborEdges[baseSlot + slot].neighborCellIndex;
+                    if (updatedStamp[neighbor] != substepStampCounter) {
+                        updatedStamp[neighbor] = substepStampCounter;
+                        updatedCellsOut.push_back(neighbor);
+                    }
+                }
+            }
+        }
+    }
 }
 
 } // namespace
@@ -81,43 +75,87 @@ double advanceSurfaceFluidGravityCurrent(const world::voronoiSphere::VoronoiSphe
                                          double maximumSpreadTimeSeconds,
                                          const CrustalSurfaceConfiguration& configuration,
                                          const CrustalSurfaceState& preCommitState,
-                                         SurfaceFluidTransportWorkspace& workspace) {
+                                         SurfaceFluidTransportWorkspace& workspace, core::WorkQueue* workQueue) {
+    const std::uint32_t cellCount = surfaceGrid.totalCellCount;
+    const std::size_t activeSpeciesCount = workspace.activeSpeciesCount;
+    const double safeMaximumSpreadTimeSeconds = std::max(maximumSpreadTimeSeconds, 0.0);
     const std::uint32_t maximumSubsteps =
         std::max<std::uint32_t>(configuration.maximumSurfaceFluidTransportSubsteps, 1U);
-    const std::size_t activeSpeciesCount = workspace.speciesThicknessMeters.size();
-    const double safeMaximumSpreadTimeSeconds = std::max(maximumSpreadTimeSeconds, 0.0);
-    const double scheduleToleranceSeconds = 1.0e-12 * std::max(safeMaximumSpreadTimeSeconds, 1.0);
 
+    if (!(safeMaximumSpreadTimeSeconds > 0.0) || injections.empty()) {
+        std::vector<std::uint8_t> unusedMobile;
+        std::vector<std::uint32_t> unusedMobileCells;
+        std::size_t unusedMobileCount = 0U;
+        double unusedMaximumThickness = 0.0;
+        for (const auto& injection : injections) {
+            injectScheduledSurfaceFluidSource(surfaceGrid, radiusSquaredSquareMeters, {}, injection, workspace,
+                                              unusedMobile, unusedMobileCells, unusedMobileCount,
+                                              unusedMaximumThickness, false);
+        }
+        collectActiveCellsSorted(workspace.isActive, workspace.activeCells);
+        return 0.0;
+    }
+
+    const SurfaceFluidTransportGeometry geometry =
+        buildSurfaceFluidTransportGeometry(surfaceGrid, planetRadiusMeters, radiusSquaredSquareMeters,
+                                           surfaceGravityMetersPerSecondSquared, preCommitState, workQueue);
+    workspace.freeSurfaceMeters = geometry.bedElevationMeters;
+
+    SurfaceFluidNextStateBuffers nextBuffers{
+        .thicknessMeters = std::vector<double>(cellCount, 0.0),
+        .freeSurfaceMeters = geometry.bedElevationMeters,
+        .temperatureKelvin = std::vector<double>(cellCount, 0.0),
+        .sourceTemperatureKelvin = std::vector<double>(cellCount, 0.0),
+        .cellRheology = std::vector<SurfaceFluidRheologyParameters>(cellCount),
+        .speciesThicknessMeters = std::vector<double>(static_cast<std::size_t>(cellCount) * activeSpeciesCount, 0.0),
+        .isMobile = std::vector<std::uint8_t>(cellCount, 0U),
+    };
+    std::vector<double> cellSlotOutflowRates(static_cast<std::size_t>(cellCount) * maximumSurfaceFluidNeighborSlots,
+                                             0.0);
+    std::vector<double> outflowRates(cellCount, 0.0);
+    std::vector<SurfaceFluidDonorScalarState> donorScalars(cellCount);
+    std::vector<std::uint8_t> isMobile(cellCount, 0U);
     std::vector<std::uint32_t> mobileCells;
-    std::vector<std::uint32_t> nextMobileCells;
     std::vector<std::uint32_t> updatedCells;
-    std::vector<std::uint32_t> updatedStamp(surfaceGrid.totalCellCount, 0U);
-    std::vector<std::uint32_t> mobileStamp(surfaceGrid.totalCellCount, 0U);
+    std::vector<std::uint32_t> updatedStamp(cellCount, 0U);
     std::uint32_t substepStampCounter = 0U;
-    std::uint32_t mobileStampCounter = 1U;
+    std::size_t mobileCellCount = 0U;
+    double maximumMobileThicknessMeters = 0.0;
+    bool trackSparseMobileList = true;
+    const std::size_t denseThreshold = static_cast<std::size_t>(cellCount) / 4U;
 
+    const double scheduleToleranceSeconds = 1.0e-12 * std::max(safeMaximumSpreadTimeSeconds, 1.0);
+    const double exposedCrustFraction = configuration.surfaceFluidRadiativeExposedCrustFraction;
+    const double minimumProgressSeconds =
+        std::numeric_limits<double>::epsilon() * std::max(safeMaximumSpreadTimeSeconds, 1.0);
     std::size_t nextInjectionIndex = 0U;
     const auto injectDueSources = [&](double currentElapsedSeconds) {
         while (nextInjectionIndex < injections.size() &&
                injections[nextInjectionIndex].injectTimeSeconds <= currentElapsedSeconds + scheduleToleranceSeconds) {
-            injectScheduledSurfaceFluidSource(surfaceGrid, radiusSquaredSquareMeters, injections[nextInjectionIndex],
-                                              workspace, mobileCells, mobileStamp, mobileStampCounter);
+            injectScheduledSurfaceFluidSource(surfaceGrid, radiusSquaredSquareMeters, geometry.bedElevationMeters,
+                                              injections[nextInjectionIndex], workspace, isMobile, mobileCells,
+                                              mobileCellCount, maximumMobileThicknessMeters, trackSparseMobileList);
             ++nextInjectionIndex;
         }
     };
 
+    const std::size_t denseChunkCount =
+        (static_cast<std::size_t>(cellCount) + denseCellChunkSize - 1U) / denseCellChunkSize;
+    std::vector<double> chunkMinimumSubsteps;
+    std::vector<SurfaceFluidGatherChunkSummary> chunkGatherSummaries;
+
     double elapsedSpreadSeconds = 0.0;
     injectDueSources(elapsedSpreadSeconds);
 
-    // Explicit 0.0 s remaining spread duration emplaces directly in place with zero gravity-current transport.
     for (std::uint32_t substep = 0U; substep < maximumSubsteps && elapsedSpreadSeconds < safeMaximumSpreadTimeSeconds;
          ++substep) {
-        if (mobileCells.empty()) {
+        if (mobileCellCount == 0U) {
             if (nextInjectionIndex < injections.size() &&
                 injections[nextInjectionIndex].injectTimeSeconds < safeMaximumSpreadTimeSeconds) {
                 elapsedSpreadSeconds = injections[nextInjectionIndex].injectTimeSeconds;
+                maximumMobileThicknessMeters = 0.0;
                 injectDueSources(elapsedSpreadSeconds);
-                if (mobileCells.empty()) {
+                if (mobileCellCount == 0U) {
                     continue;
                 }
             } else {
@@ -135,204 +173,171 @@ double advanceSurfaceFluidGravityCurrent(const world::voronoiSphere::VoronoiSphe
             continue;
         }
 
-        double minimumSubstepSeconds = remainingDurationSeconds;
-        double maximumMobileThicknessMeters = 0.0;
-        for (const std::uint32_t cellIndex : mobileCells) {
-            maximumMobileThicknessMeters = std::max(maximumMobileThicknessMeters, workspace.thicknessMeters[cellIndex]);
-        }
         const double significantCoolingThicknessFloor = std::max(0.05 * maximumMobileThicknessMeters, 0.25);
+        double substepSeconds = 0.0;
 
-        ++substepStampCounter;
-        updatedCells.clear();
-        for (const std::uint32_t cellIndex : mobileCells) {
-            updatedStamp[cellIndex] = substepStampCounter;
-            updatedCells.push_back(cellIndex);
-            const auto& rheology = workspace.cellRheology[cellIndex];
-            const double thicknessMeters = workspace.thicknessMeters[cellIndex];
-            const double temperatureKelvin = workspace.temperatureKelvin[cellIndex];
-            const double gravity = std::max(surfaceGravityMetersPerSecondSquared[cellIndex], 0.1);
-            const double totalRate = computeCellOutflowRate(
-                surfaceGrid, planetRadiusMeters, cellIndex, rheology, thicknessMeters, temperatureKelvin, gravity,
-                preCommitState, workspace.thicknessMeters, workspace.effectiveViscosityPascalSeconds[cellIndex]);
-            workspace.outflowRateCubicMetersPerSecond[cellIndex] = totalRate;
-            const double cellArea = radiusSquaredSquareMeters * surfaceGrid.cellSolidAnglesSteradians[cellIndex];
-            if (totalRate > 0.0) {
-                minimumSubstepSeconds =
-                    std::min(minimumSubstepSeconds, (0.25 * cellArea * thicknessMeters) / totalRate);
+        if (mobileCellCount > denseThreshold) {
+            chunkMinimumSubsteps.assign(denseChunkCount, remainingDurationSeconds);
+            dispatchFixedChunks(denseChunkCount, workQueue, [&](std::size_t chunkIndex) noexcept {
+                const std::uint32_t beginCell = static_cast<std::uint32_t>(chunkIndex * denseCellChunkSize);
+                const std::uint32_t endCell = static_cast<std::uint32_t>(
+                    std::min<std::size_t>(static_cast<std::size_t>(beginCell) + denseCellChunkSize, cellCount));
+                chunkMinimumSubsteps[chunkIndex] =
+                    evaluateDenseOutflowRange(beginCell, endCell, geometry, workspace, isMobile.data(),
+                                              remainingDurationSeconds, significantCoolingThicknessFloor,
+                                              exposedCrustFraction, cellSlotOutflowRates.data(), outflowRates.data());
+            });
+            double minimumSubstepSeconds = remainingDurationSeconds;
+            for (const double value : chunkMinimumSubsteps) {
+                minimumSubstepSeconds = std::min(minimumSubstepSeconds, value);
             }
-            if (thicknessMeters >= significantCoolingThicknessFloor) {
-                const double meltingBandKelvin =
-                    std::max(rheology.liquidusTemperatureKelvin - rheology.solidusTemperatureKelvin, 20.0);
-                const double ambientSkin =
-                    std::max(static_cast<double>(preCommitState.surfaceSkinTemperatureKelvin[cellIndex]), 1.0);
-                const double radiativeFlux =
-                    rheology.thermalEmissivity * configuration.surfaceFluidRadiativeExposedCrustFraction *
-                    stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth *
-                    std::max(0.0, computeFourthPowerValue(temperatureKelvin) - computeFourthPowerValue(ambientSkin));
-                const double coolingRate =
-                    radiativeFlux /
-                    std::max(rheology.fluidDensityKilogramsPerCubicMeter *
-                                 rheology.effectiveHeatCapacityJoulesPerKilogramKelvin * thicknessMeters,
-                             1.0);
-                if (coolingRate > 0.0) {
-                    minimumSubstepSeconds = std::min(minimumSubstepSeconds, (0.20 * meltingBandKelvin) / coolingRate);
+            if (!(minimumSubstepSeconds > 0.0)) {
+                break;
+            }
+            substepSeconds =
+                std::min(remainingDurationSeconds, std::max(minimumSubstepSeconds, minimumProgressSeconds));
+
+            dispatchFixedChunks(denseChunkCount, workQueue, [&](std::size_t chunkIndex) noexcept {
+                const std::uint32_t beginCell = static_cast<std::uint32_t>(chunkIndex * denseCellChunkSize);
+                const std::uint32_t endCell = static_cast<std::uint32_t>(
+                    std::min<std::size_t>(static_cast<std::size_t>(beginCell) + denseCellChunkSize, cellCount));
+                computeDenseDonorScaleRange(beginCell, endCell, geometry, workspace, isMobile.data(),
+                                            outflowRates.data(), substepSeconds, donorScalars.data());
+            });
+
+            chunkGatherSummaries.assign(denseChunkCount, {});
+            dispatchFixedChunks(denseChunkCount, workQueue, [&](std::size_t chunkIndex) {
+                const std::uint32_t beginCell = static_cast<std::uint32_t>(chunkIndex * denseCellChunkSize);
+                const std::uint32_t endCell = static_cast<std::uint32_t>(
+                    std::min<std::size_t>(static_cast<std::size_t>(beginCell) + denseCellChunkSize, cellCount));
+                chunkGatherSummaries[chunkIndex] = gatherAndCoolDenseRange(
+                    beginCell, endCell, geometry, workspace, isMobile.data(), cellSlotOutflowRates.data(),
+                    donorScalars.data(), exposedCrustFraction, substepSeconds, nextBuffers, workspace.isActive.data());
+            });
+
+            workspace.thicknessMeters.swap(nextBuffers.thicknessMeters);
+            workspace.freeSurfaceMeters.swap(nextBuffers.freeSurfaceMeters);
+            workspace.temperatureKelvin.swap(nextBuffers.temperatureKelvin);
+            workspace.sourceTemperatureKelvin.swap(nextBuffers.sourceTemperatureKelvin);
+            workspace.cellRheology.swap(nextBuffers.cellRheology);
+            workspace.speciesThicknessMeters.swap(nextBuffers.speciesThicknessMeters);
+            isMobile.swap(nextBuffers.isMobile);
+
+            mobileCellCount = 0U;
+            maximumMobileThicknessMeters = 0.0;
+            for (const auto& chunkSummary : chunkGatherSummaries) {
+                mobileCellCount += chunkSummary.mobileCellCount;
+                maximumMobileThicknessMeters =
+                    std::max(maximumMobileThicknessMeters, chunkSummary.maximumMobileThicknessMeters);
+            }
+            if (mobileCellCount <= denseThreshold) {
+                for (auto& donor : donorScalars) {
+                    donor.scaledSubstepFactor = 0.0;
                 }
-            }
-        }
-        if (!(minimumSubstepSeconds > 0.0)) {
-            break;
-        }
-
-        // Match CFL down to arbitrary sub-second intervals with zero artificial 1.0 s floor, strictly <= remaining.
-        const double minimumProgressSeconds =
-            std::numeric_limits<double>::epsilon() * std::max(safeMaximumSpreadTimeSeconds, 1.0);
-        const double substepSeconds =
-            std::min(remainingDurationSeconds, std::max(minimumSubstepSeconds, minimumProgressSeconds));
-
-        workspace.newlyWettedCells.clear();
-        for (const std::uint32_t cellIndex : mobileCells) {
-            const double totalRate = workspace.outflowRateCubicMetersPerSecond[cellIndex];
-            if (!(totalRate > 0.0)) {
-                continue;
-            }
-            const auto& rheology = workspace.cellRheology[cellIndex];
-            const double thicknessMeters = workspace.thicknessMeters[cellIndex];
-            const double temperatureKelvin = workspace.temperatureKelvin[cellIndex];
-            const double cellVolume =
-                radiusSquaredSquareMeters * surfaceGrid.cellSolidAnglesSteradians[cellIndex] * thicknessMeters;
-            const double outflowScale = (totalRate * substepSeconds > 0.45 * cellVolume)
-                                            ? ((0.45 * cellVolume) / (totalRate * substepSeconds))
-                                            : 1.0;
-            const double gravity = std::max(surfaceGravityMetersPerSecondSquared[cellIndex], 0.1);
-            const double freeSurfaceMeters =
-                static_cast<double>(preCommitState.surfaceElevationMeters[cellIndex]) + thicknessMeters;
-            const double inverseThickness = 1.0 / thicknessMeters;
-
-            const std::uint8_t neighborCount = surfaceGrid.cellPolygonVertexCounts[cellIndex];
-            for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
-                const std::uint32_t edgeIndex = surfaceGrid.cellIncidentEdgeIndices[cellIndex][slot];
-                const auto& edge = surfaceGrid.edges[edgeIndex];
-                const std::uint32_t neighborIndex =
-                    (edge.firstCellIndex == cellIndex) ? edge.secondCellIndex : edge.firstCellIndex;
-                const double headDropMeters =
-                    freeSurfaceMeters - (static_cast<double>(preCommitState.surfaceElevationMeters[neighborIndex]) +
-                                         workspace.thicknessMeters[neighborIndex]);
-                if (!(headDropMeters > 0.0)) {
-                    continue;
-                }
-                const double centerDistanceMeters = std::max(planetRadiusMeters * edge.centerArcRadians, 1.0);
-                const double edgeWidthMeters = planetRadiusMeters * edge.edgeArcRadians;
-                const double transferredVolume =
-                    outflowScale * substepSeconds *
-                    computeEdgeGravityCurrentDischarge(rheology, thicknessMeters,
-                                                       workspace.effectiveViscosityPascalSeconds[cellIndex], gravity,
-                                                       headDropMeters, centerDistanceMeters, edgeWidthMeters);
-                workspace.outflowVolumeCubicMeters[cellIndex] += transferredVolume;
-                workspace.inflowVolumeCubicMeters[neighborIndex] += transferredVolume;
-                workspace.incomingEnthalpy[neighborIndex] += transferredVolume * temperatureKelvin;
-                workspace.incomingSourceEnthalpy[neighborIndex] +=
-                    transferredVolume * workspace.sourceTemperatureKelvin[cellIndex];
-                accumulateWeightedSurfaceFluidRheology(workspace.incomingRheology[neighborIndex], rheology,
-                                                       transferredVolume);
-                for (std::size_t activeSlot = 0U; activeSlot < activeSpeciesCount; ++activeSlot) {
-                    const double speciesFraction =
-                        workspace.speciesThicknessMeters[activeSlot][cellIndex] * inverseThickness;
-                    if (speciesFraction > 0.0) {
-                        workspace.incomingSpeciesVolumeCubicMeters[activeSlot][neighborIndex] +=
-                            transferredVolume * speciesFraction;
+                std::ranges::fill(outflowRates, 0.0);
+                mobileCells.clear();
+                mobileCells.reserve(mobileCellCount);
+                for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+                    if (isMobile[cellIndex] != 0U) {
+                        mobileCells.push_back(cellIndex);
                     }
                 }
-                if (updatedStamp[neighborIndex] != substepStampCounter) {
-                    updatedStamp[neighborIndex] = substepStampCounter;
-                    updatedCells.push_back(neighborIndex);
+                trackSparseMobileList = true;
+            } else {
+                trackSparseMobileList = false;
+            }
+        } else {
+            const std::size_t mobileChunkCount = (mobileCells.size() + sparseCellChunkSize - 1U) / sparseCellChunkSize;
+            chunkMinimumSubsteps.assign(mobileChunkCount, remainingDurationSeconds);
+            dispatchFixedChunks(mobileChunkCount, workQueue, [&](std::size_t chunkIndex) noexcept {
+                const std::size_t begin = chunkIndex * sparseCellChunkSize;
+                const std::size_t count = std::min(sparseCellChunkSize, mobileCells.size() - begin);
+                chunkMinimumSubsteps[chunkIndex] = evaluateSparseOutflowRange(
+                    std::span<const std::uint32_t>(mobileCells.data() + begin, count), geometry, workspace,
+                    remainingDurationSeconds, significantCoolingThicknessFloor, exposedCrustFraction,
+                    cellSlotOutflowRates.data(), outflowRates.data());
+            });
+            double minimumSubstepSeconds = remainingDurationSeconds;
+            for (const double value : chunkMinimumSubsteps) {
+                minimumSubstepSeconds = std::min(minimumSubstepSeconds, value);
+            }
+            if (!(minimumSubstepSeconds > 0.0)) {
+                break;
+            }
+            substepSeconds =
+                std::min(remainingDurationSeconds, std::max(minimumSubstepSeconds, minimumProgressSeconds));
+
+            dispatchFixedChunks(mobileChunkCount, workQueue, [&](std::size_t chunkIndex) noexcept {
+                const std::size_t begin = chunkIndex * sparseCellChunkSize;
+                const std::size_t count = std::min(sparseCellChunkSize, mobileCells.size() - begin);
+                computeSparseDonorScaleRange(std::span<const std::uint32_t>(mobileCells.data() + begin, count),
+                                             geometry, workspace, outflowRates.data(), substepSeconds,
+                                             donorScalars.data());
+            });
+
+            ++substepStampCounter;
+            collectSparseUpdatedCells(geometry, mobileCells, donorScalars.data(), cellSlotOutflowRates.data(),
+                                      updatedStamp, substepStampCounter, updatedCells);
+
+            const std::size_t updatedChunkCount =
+                (updatedCells.size() + sparseCellChunkSize - 1U) / sparseCellChunkSize;
+            chunkGatherSummaries.assign(updatedChunkCount, {});
+            dispatchFixedChunks(updatedChunkCount, workQueue, [&](std::size_t chunkIndex) {
+                const std::size_t begin = chunkIndex * sparseCellChunkSize;
+                const std::size_t count = std::min(sparseCellChunkSize, updatedCells.size() - begin);
+                chunkGatherSummaries[chunkIndex] = gatherAndCoolSparseRange(
+                    std::span<const std::uint32_t>(updatedCells.data() + begin, count), geometry, workspace,
+                    isMobile.data(), cellSlotOutflowRates.data(), donorScalars.data(), exposedCrustFraction,
+                    substepSeconds, nextBuffers, workspace.isActive.data());
+            });
+
+            dispatchFixedChunks(updatedChunkCount, workQueue, [&](std::size_t chunkIndex) noexcept {
+                const std::size_t begin = chunkIndex * sparseCellChunkSize;
+                const std::size_t end = std::min(begin + sparseCellChunkSize, updatedCells.size());
+                for (std::size_t index = begin; index < end; ++index) {
+                    const std::uint32_t cellIndex = updatedCells[index];
+                    workspace.thicknessMeters[cellIndex] = nextBuffers.thicknessMeters[cellIndex];
+                    workspace.freeSurfaceMeters[cellIndex] = nextBuffers.freeSurfaceMeters[cellIndex];
+                    workspace.temperatureKelvin[cellIndex] = nextBuffers.temperatureKelvin[cellIndex];
+                    workspace.sourceTemperatureKelvin[cellIndex] = nextBuffers.sourceTemperatureKelvin[cellIndex];
+                    workspace.cellRheology[cellIndex] = nextBuffers.cellRheology[cellIndex];
+                    const std::size_t speciesOffset = static_cast<std::size_t>(cellIndex) * activeSpeciesCount;
+                    std::memcpy(workspace.speciesThicknessMeters.data() + speciesOffset,
+                                nextBuffers.speciesThicknessMeters.data() + speciesOffset,
+                                activeSpeciesCount * sizeof(double));
+                    isMobile[cellIndex] = nextBuffers.isMobile[cellIndex];
+                    donorScalars[cellIndex].scaledSubstepFactor = 0.0;
+                    outflowRates[cellIndex] = 0.0;
                 }
-                if (workspace.activeStamp[neighborIndex] != workspace.stampCounter) {
-                    workspace.activeStamp[neighborIndex] = workspace.stampCounter;
-                    workspace.newlyWettedCells.push_back(neighborIndex);
+            });
+
+            maximumMobileThicknessMeters = 0.0;
+            for (const auto& chunkSummary : chunkGatherSummaries) {
+                maximumMobileThicknessMeters =
+                    std::max(maximumMobileThicknessMeters, chunkSummary.maximumMobileThicknessMeters);
+            }
+            mobileCells.clear();
+            for (const std::uint32_t cellIndex : updatedCells) {
+                if (isMobile[cellIndex] != 0U) {
+                    mobileCells.push_back(cellIndex);
                 }
             }
+            mobileCellCount = mobileCells.size();
+            trackSparseMobileList = (mobileCellCount <= denseThreshold);
         }
 
-        workspace.activeCells.insert(workspace.activeCells.end(), workspace.newlyWettedCells.begin(),
-                                     workspace.newlyWettedCells.end());
-        nextMobileCells.clear();
-        ++mobileStampCounter;
-        for (const std::uint32_t cellIndex : updatedCells) {
-            const double cellArea = radiusSquaredSquareMeters * surfaceGrid.cellSolidAnglesSteradians[cellIndex];
-            const double outflow = workspace.outflowVolumeCubicMeters[cellIndex];
-            const double inflow = workspace.inflowVolumeCubicMeters[cellIndex];
-            const double incomingEnthalpy = workspace.incomingEnthalpy[cellIndex];
-            const double incomingSourceEnthalpy = workspace.incomingSourceEnthalpy[cellIndex];
-            const WeightedSurfaceFluidRheologyAccumulator incomingRheology = workspace.incomingRheology[cellIndex];
-            workspace.outflowVolumeCubicMeters[cellIndex] = 0.0;
-            workspace.inflowVolumeCubicMeters[cellIndex] = 0.0;
-            workspace.incomingEnthalpy[cellIndex] = 0.0;
-            workspace.incomingSourceEnthalpy[cellIndex] = 0.0;
-            workspace.incomingRheology[cellIndex] = {};
-            workspace.outflowRateCubicMetersPerSecond[cellIndex] = 0.0;
-            if (!(cellArea > 0.0)) {
-                for (std::size_t activeSlot = 0U; activeSlot < activeSpeciesCount; ++activeSlot) {
-                    workspace.incomingSpeciesVolumeCubicMeters[activeSlot][cellIndex] = 0.0;
-                }
-                continue;
-            }
-            const double oldVolume = workspace.thicknessMeters[cellIndex] * cellArea;
-            const double retainedVolume = std::max(0.0, oldVolume - outflow);
-            const double retainScale = oldVolume > 0.0 ? (retainedVolume / oldVolume) : 0.0;
-            const double newVolume = retainedVolume + inflow;
-
-            double updatedThicknessMeters = 0.0;
-            for (std::size_t activeSlot = 0U; activeSlot < activeSpeciesCount; ++activeSlot) {
-                const double oldSpeciesVolume = workspace.speciesThicknessMeters[activeSlot][cellIndex] * cellArea;
-                const double incomingSpeciesVolume = workspace.incomingSpeciesVolumeCubicMeters[activeSlot][cellIndex];
-                workspace.incomingSpeciesVolumeCubicMeters[activeSlot][cellIndex] = 0.0;
-                const double nextSpeciesThickness =
-                    std::max(0.0, (oldSpeciesVolume * retainScale + incomingSpeciesVolume) / cellArea);
-                workspace.speciesThicknessMeters[activeSlot][cellIndex] = nextSpeciesThickness;
-                updatedThicknessMeters += nextSpeciesThickness;
-            }
-
-            if (inflow > 0.0 && newVolume > 0.0) {
-                blendSurfaceFluidCellRheology(workspace.cellRheology[cellIndex], retainedVolume, incomingRheology,
-                                              newVolume);
-            }
-            const double mixedTemperature =
-                newVolume > 0.0
-                    ? ((retainedVolume * workspace.temperatureKelvin[cellIndex] + incomingEnthalpy) / newVolume)
-                    : workspace.temperatureKelvin[cellIndex];
-            const double mixedSourceTemperature =
-                newVolume > 0.0
-                    ? ((retainedVolume * workspace.sourceTemperatureKelvin[cellIndex] + incomingSourceEnthalpy) /
-                       newVolume)
-                    : workspace.sourceTemperatureKelvin[cellIndex];
-            workspace.thicknessMeters[cellIndex] = updatedThicknessMeters;
-            workspace.sourceTemperatureKelvin[cellIndex] = mixedSourceTemperature;
-
-            const auto& cellRheology = workspace.cellRheology[cellIndex];
-            const double ambientSkin =
-                std::max(static_cast<double>(preCommitState.surfaceSkinTemperatureKelvin[cellIndex]), 1.0);
-            workspace.temperatureKelvin[cellIndex] = coolSurfaceFluidRadiatively(
-                mixedTemperature, ambientSkin, workspace.thicknessMeters[cellIndex],
-                cellRheology.fluidDensityKilogramsPerCubicMeter,
-                cellRheology.effectiveHeatCapacityJoulesPerKilogramKelvin, cellRheology.thermalEmissivity,
-                configuration.surfaceFluidRadiativeExposedCrustFraction, substepSeconds);
-            if (workspace.thicknessMeters[cellIndex] > 1.0e-6 &&
-                workspace.temperatureKelvin[cellIndex] > cellRheology.lockupTemperatureKelvin) {
-                mobileStamp[cellIndex] = mobileStampCounter;
-                nextMobileCells.push_back(cellIndex);
-            }
-        }
-        mobileCells.swap(nextMobileCells);
         elapsedSpreadSeconds += substepSeconds;
         injectDueSources(elapsedSpreadSeconds);
     }
 
-    // Emplace any remaining un-injected sources (including explicit 0.0 s records at the step end) without spreading.
     while (nextInjectionIndex < injections.size()) {
-        injectScheduledSurfaceFluidSource(surfaceGrid, radiusSquaredSquareMeters, injections[nextInjectionIndex],
-                                          workspace, mobileCells, mobileStamp, mobileStampCounter);
+        injectScheduledSurfaceFluidSource(surfaceGrid, radiusSquaredSquareMeters, geometry.bedElevationMeters,
+                                          injections[nextInjectionIndex], workspace, isMobile, mobileCells,
+                                          mobileCellCount, maximumMobileThicknessMeters, trackSparseMobileList);
         ++nextInjectionIndex;
     }
+
+    collectActiveCellsSorted(workspace.isActive, workspace.activeCells);
     return elapsedSpreadSeconds;
 }
 

@@ -11,6 +11,10 @@
 #include <stop_token>
 #include <string>
 
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
+
 namespace derivean::simulation::crustalTectonics {
 
 struct CrustalDeformationSummary {
@@ -29,6 +33,6 @@ struct CrustalDeformationSummary {
     std::span<const double> upperMantleEdgeVelocitiesMetersPerSecond,
     std::span<const double> cellCreepingViscositiesPascalSeconds, const LithosphericStressField& stressField,
     double durationSeconds, const CrustalTectonicsConfiguration& configuration, std::stop_token cancellation = {},
-    PlanetaryMorphologyMemory* morphologyMemory = nullptr);
+    PlanetaryMorphologyMemory* morphologyMemory = nullptr, core::WorkQueue* workQueue = nullptr);
 
 } // namespace derivean::simulation::crustalTectonics

@@ -1,9 +1,12 @@
+// Cohesive L_surface multi-species surface fluid transport orchestrator (~275 lines): canonical source ordering,
+// read-only permeability/volatile evaluation, joint gravity-current solve, and parallel deterministic commit.
 #include "crustal-surface/fn/EvolveSurfaceFluidTransport.hpp"
 
 #include "crustal-surface/fn/AdvanceSurfaceFluidGravityCurrent.hpp"
 #include "crustal-surface/fn/DistributeBuoyantFluidByPermeability.hpp"
 #include "crustal-surface/fn/SurfaceFluidThermalCommit.hpp"
 #include "matter/fn/MaterialTotals.hpp"
+#include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
 #include <array>
@@ -22,7 +25,7 @@ SurfaceFluidTransportSummary evolveSurfaceFluidTransport(const world::voronoiSph
                                                          double stepDurationSeconds,
                                                          const CrustalSurfaceConfiguration& configuration,
                                                          CrustalSurfaceState& stateInOut,
-                                                         bool decayPriorResidualHeatFlux) {
+                                                         bool decayPriorResidualHeatFlux, core::WorkQueue* workQueue) {
     SurfaceFluidTransportSummary summary{};
     const std::uint32_t cellCount = surfaceGrid.totalCellCount;
     const double planetRadiusMeters = std::max(stateInOut.planetRadiusMeters, 1.0);
@@ -177,54 +180,85 @@ SurfaceFluidTransportSummary evolveSurfaceFluidTransport(const world::voronoiSph
             .temperatureKelvin = std::vector<double>(cellCount, 0.0),
             .sourceTemperatureKelvin = std::vector<double>(cellCount, 0.0),
             .cellRheology = std::vector<SurfaceFluidRheologyParameters>(cellCount),
+            .activeSpeciesCount = activeSpeciesCount,
             .speciesThicknessMeters =
-                std::vector<std::vector<double>>(activeSpeciesCount, std::vector<double>(cellCount, 0.0)),
-            .incomingSpeciesVolumeCubicMeters =
-                std::vector<std::vector<double>>(activeSpeciesCount, std::vector<double>(cellCount, 0.0)),
-            .incomingRheology = std::vector<WeightedSurfaceFluidRheologyAccumulator>(cellCount),
-            .outflowVolumeCubicMeters = std::vector<double>(cellCount, 0.0),
-            .inflowVolumeCubicMeters = std::vector<double>(cellCount, 0.0),
-            .incomingEnthalpy = std::vector<double>(cellCount, 0.0),
-            .incomingSourceEnthalpy = std::vector<double>(cellCount, 0.0),
-            .effectiveViscosityPascalSeconds = std::vector<double>(cellCount, 1.0),
-            .outflowRateCubicMetersPerSecond = std::vector<double>(cellCount, 0.0),
-            .activeStamp = std::vector<std::uint32_t>(cellCount, 0U),
-            .stampCounter = 1U,
+                std::vector<double>(static_cast<std::size_t>(cellCount) * activeSpeciesCount, 0.0),
+            .isActive = std::vector<std::uint8_t>(cellCount, 0U),
         };
 
         // Pass 2: solve all simultaneous mobile sources jointly on the shared pre-commit topographic elevation
         // snapshot.
-        static_cast<void>(advanceSurfaceFluidGravityCurrent(
-            surfaceGrid, planetRadiusMeters, radiusSquaredSquareMeters, injections,
-            surfaceGravityMetersPerSecondSquared, maximumSpreadTimeSeconds, configuration, stateInOut, workspace));
+        static_cast<void>(advanceSurfaceFluidGravityCurrent(surfaceGrid, planetRadiusMeters, radiusSquaredSquareMeters,
+                                                            injections, surfaceGravityMetersPerSecondSquared,
+                                                            maximumSpreadTimeSeconds, configuration, stateInOut,
+                                                            workspace, workQueue));
 
-        std::ranges::sort(workspace.activeCells);
+        constexpr std::size_t commitChunkSize = 2048U;
+        const std::size_t activeCellCount = workspace.activeCells.size();
+        const std::size_t chunkCount = (activeCellCount + commitChunkSize - 1U) / commitChunkSize;
+        std::vector<world::CompensatedSum> chunkTotalVolumes(chunkCount);
+        std::vector<world::CompensatedSum> chunkSpeciesVolumes(chunkCount * activeSpeciesCount);
+        std::vector<std::uint32_t> chunkWettedCounts(chunkCount, 0U);
+
+        const auto commitChunk = [&](std::size_t chunkIndex) {
+            const std::size_t begin = chunkIndex * commitChunkSize;
+            const std::size_t end = std::min(begin + commitChunkSize, activeCellCount);
+            std::vector<SpeciesThicknessContribution> cellSpeciesContributions(activeSpeciesCount);
+            world::CompensatedSum localTotalVolume{};
+            std::uint32_t localWettedCount = 0U;
+            world::CompensatedSum* localSpeciesSums = chunkSpeciesVolumes.data() + chunkIndex * activeSpeciesCount;
+
+            for (std::size_t index = begin; index < end; ++index) {
+                const std::uint32_t cellIndex = workspace.activeCells[index];
+                const double depositedThickness = workspace.thicknessMeters[cellIndex];
+                const double cellArea = radiusSquaredSquareMeters * surfaceGrid.cellSolidAnglesSteradians[cellIndex];
+                if (!(depositedThickness > 0.0) || !(cellArea > 0.0)) {
+                    continue;
+                }
+                const double* cellSpecies =
+                    workspace.speciesThicknessMeters.data() + static_cast<std::size_t>(cellIndex) * activeSpeciesCount;
+                for (std::size_t activeSlot = 0U; activeSlot < activeSpeciesCount; ++activeSlot) {
+                    const std::uint8_t key = activeSpeciesKeys[activeSlot];
+                    const double speciesThickness = cellSpecies[activeSlot];
+                    cellSpeciesContributions[activeSlot] = SpeciesThicknessContribution{
+                        .speciesKey = key,
+                        .thicknessMeters = speciesThickness,
+                    };
+                    if (key < maximumIndexedSpeciesKey && speciesThickness > 0.0) {
+                        world::accumulate(localSpeciesSums[activeSlot], speciesThickness * cellArea);
+                    }
+                }
+                world::accumulate(localTotalVolume, depositedThickness * cellArea);
+                ++localWettedCount;
+                commitDepositedSurfaceFluidCell(workspace.cellRheology[cellIndex], cellSpeciesContributions, cellIndex,
+                                                depositedThickness, workspace.sourceTemperatureKelvin[cellIndex],
+                                                stepDurationSeconds, stateInOut);
+            }
+            chunkTotalVolumes[chunkIndex] = localTotalVolume;
+            chunkWettedCounts[chunkIndex] = localWettedCount;
+        };
+
+        if (workQueue != nullptr && chunkCount >= 2U) {
+            workQueue->runBatch(chunkCount, commitChunk);
+        } else {
+            for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {
+                commitChunk(chunkIndex);
+            }
+        }
+
         world::CompensatedSum totalEmplacedFluidVolume{};
         std::array<world::CompensatedSum, maximumIndexedSpeciesKey> emplacedSpeciesSums{};
-        std::vector<SpeciesThicknessContribution> cellSpeciesContributions(activeSpeciesCount);
-
-        for (const std::uint32_t cellIndex : workspace.activeCells) {
-            const double depositedThickness = workspace.thicknessMeters[cellIndex];
-            const double cellArea = radiusSquaredSquareMeters * surfaceGrid.cellSolidAnglesSteradians[cellIndex];
-            if (!(depositedThickness > 0.0) || !(cellArea > 0.0)) {
-                continue;
-            }
+        for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {
+            world::accumulate(totalEmplacedFluidVolume, world::combined(chunkTotalVolumes[chunkIndex]));
+            summary.wettedCellCount += chunkWettedCounts[chunkIndex];
             for (std::size_t activeSlot = 0U; activeSlot < activeSpeciesCount; ++activeSlot) {
                 const std::uint8_t key = activeSpeciesKeys[activeSlot];
-                const double speciesThickness = workspace.speciesThicknessMeters[activeSlot][cellIndex];
-                cellSpeciesContributions[activeSlot] = SpeciesThicknessContribution{
-                    .speciesKey = key,
-                    .thicknessMeters = speciesThickness,
-                };
-                if (key < maximumIndexedSpeciesKey && speciesThickness > 0.0) {
-                    world::accumulate(emplacedSpeciesSums[key], speciesThickness * cellArea);
+                if (key < maximumIndexedSpeciesKey) {
+                    world::accumulate(
+                        emplacedSpeciesSums[key],
+                        world::combined(chunkSpeciesVolumes[chunkIndex * activeSpeciesCount + activeSlot]));
                 }
             }
-            world::accumulate(totalEmplacedFluidVolume, depositedThickness * cellArea);
-            ++summary.wettedCellCount;
-            commitDepositedSurfaceFluidCell(workspace.cellRheology[cellIndex], cellSpeciesContributions, cellIndex,
-                                            depositedThickness, workspace.sourceTemperatureKelvin[cellIndex],
-                                            stepDurationSeconds, stateInOut);
         }
 
         summary.totalEmplacedFluidVolumeCubicMeters = world::combined(totalEmplacedFluidVolume);

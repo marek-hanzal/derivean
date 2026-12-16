@@ -98,10 +98,12 @@ CrustalTransportNetwork buildCrustalTransportNetwork(const world::MaterialFields
         }
 
         network.edges.push_back(CrustalTransportEdge{
+            .gridEdgeIndex = static_cast<std::uint32_t>(edgeIndex),
             .firstColumn = firstColumn,
             .secondColumn = secondColumn,
             .unloadedBasalFluxCubicMetersPerSecond = unloadedBasalFlux,
             .edgeDrivingStressPascals = meanUnconstrainedStress,
+            .inverseEdgeDrivingStressPerPascal = meanUnconstrainedStress > 0.0 ? (1.0 / meanUnconstrainedStress) : 0.0,
             .surfaceGravityStressFactorPascalsPerMeter = gravityStressFactor,
             .edgeYieldStressPascals = meanYieldStress,
             .spreadingMobilityCubicMetersPerPascalSecond = spreadingMobility,
@@ -109,28 +111,6 @@ CrustalTransportNetwork buildCrustalTransportNetwork(const world::MaterialFields
     }
 
     return network;
-}
-
-double computeNetCrustalEdgeFluxCubicMetersPerSecond(const CrustalTransportEdge& edge,
-                                                     double radiusDifferenceMeters) noexcept {
-    const double topographicStress = edge.surfaceGravityStressFactorPascalsPerMeter * std::abs(radiusDifferenceMeters);
-    const bool pushingUphill = (edge.unloadedBasalFluxCubicMetersPerSecond > 0.0 && radiusDifferenceMeters < 0.0) ||
-                               (edge.unloadedBasalFluxCubicMetersPerSecond < 0.0 && radiusDifferenceMeters > 0.0);
-    const double basalResistance =
-        pushingUphill ? (edge.edgeYieldStressPascals + topographicStress) : edge.edgeYieldStressPascals;
-    const double basalPlasticFactor =
-        (edge.edgeDrivingStressPascals > basalResistance && edge.edgeDrivingStressPascals > 0.0)
-            ? (1.0 - basalResistance / edge.edgeDrivingStressPascals)
-            : 0.0;
-    const double basalFlux = basalPlasticFactor * edge.unloadedBasalFluxCubicMetersPerSecond;
-
-    const double excessTopographicStress = std::max(0.0, topographicStress - edge.edgeYieldStressPascals);
-    double spreadingFlux = 0.0;
-    if (excessTopographicStress > 0.0 && edge.spreadingMobilityCubicMetersPerPascalSecond > 0.0) {
-        const double directionSign = radiusDifferenceMeters >= 0.0 ? 1.0 : -1.0;
-        spreadingFlux = directionSign * edge.spreadingMobilityCubicMetersPerPascalSecond * excessTopographicStress;
-    }
-    return basalFlux + spreadingFlux;
 }
 
 void transferSurfaceSpeciesPair(world::MaterialFields& workingFields, std::span<const double> snapshotMasses,

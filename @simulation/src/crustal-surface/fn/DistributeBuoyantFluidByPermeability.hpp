@@ -5,6 +5,7 @@
 #include "crustal-surface/schema/SurfaceFluidSourceRecord.hpp"
 #include "voronoi-sphere/schema/VoronoiSphereGrid.hpp"
 
+#include <algorithm>
 #include <cstdint>
 #include <span>
 #include <vector>
@@ -23,7 +24,10 @@ struct PendingVolatileCondensationDeposit {
     double volumeCubicMeters = 0.0;
 };
 
-[[nodiscard]] double computeFourthPowerValue(double value) noexcept;
+[[nodiscard]] inline double computeFourthPowerValue(double value) noexcept {
+    const double squared = value * value;
+    return squared * squared;
+}
 
 // Continuous liquid fraction in [0, 1] supporting both broad melting intervals (silicates)
 // and sharp phase transitions where solidus == liquidus (pure molecular fluids such as H2O).
@@ -31,10 +35,34 @@ struct PendingVolatileCondensationDeposit {
                                                 double liquidusTemperatureKelvin) noexcept;
 
 // Semi-implicit Stefan-Boltzmann radiative cooling over one transport substep.
-[[nodiscard]] double coolSurfaceFluidRadiatively(double initialTemperatureKelvin, double ambientTemperatureKelvin,
-                                                 double thicknessMeters, double densityKilogramsPerCubicMeter,
-                                                 double specificHeatJoulesPerKilogramKelvin, double emissivity,
-                                                 double exposedCrustFraction, double durationSeconds) noexcept;
+[[nodiscard]] inline double coolSurfaceFluidRadiatively(double initialTemperatureKelvin,
+                                                        double ambientTemperatureKelvin, double thicknessMeters,
+                                                        double densityKilogramsPerCubicMeter,
+                                                        double specificHeatJoulesPerKilogramKelvin, double emissivity,
+                                                        double exposedCrustFraction, double durationSeconds) noexcept {
+    constexpr double stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth = 5.670374419e-8;
+    if (!(initialTemperatureKelvin > ambientTemperatureKelvin) || !(durationSeconds > 0.0)) {
+        return std::max(initialTemperatureKelvin, ambientTemperatureKelvin);
+    }
+    const double heatCapacityPerSquareMeter = std::max(
+        densityKilogramsPerCubicMeter * specificHeatJoulesPerKilogramKelvin * std::max(thicknessMeters, 1.0e-3), 1.0);
+    const double radiationCoefficient =
+        std::max(emissivity * exposedCrustFraction, 1.0e-3) * stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth;
+    double temperature = initialTemperatureKelvin;
+    const double ambientFourth = computeFourthPowerValue(ambientTemperatureKelvin);
+    const double substepSeconds = durationSeconds * 0.25;
+    for (int step = 0; step < 4; ++step) {
+        const double excessFourth = std::max(0.0, computeFourthPowerValue(temperature) - ambientFourth);
+        if (!(excessFourth > 0.0)) {
+            return ambientTemperatureKelvin;
+        }
+        const double coolingRate = (radiationCoefficient * excessFourth) / heatCapacityPerSquareMeter;
+        const double temperatureGap = temperature - ambientTemperatureKelvin;
+        const double decayRatio = (coolingRate * substepSeconds) / std::max(temperatureGap, 1.0);
+        temperature = ambientTemperatureKelvin + temperatureGap / (1.0 + decayRatio);
+    }
+    return std::max(temperature, ambientTemperatureKelvin);
+}
 
 // Distributes ascending buoyant fluid across a parent mantle column's L_surface child cells strictly
 // proportional to continuous area-weighted local hydraulic permeability k_i(damage, strainRate).

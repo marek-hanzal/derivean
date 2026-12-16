@@ -134,9 +134,10 @@ std::expected<CrustalSurfaceResult, std::string> evolveCrustalSurface(
     std::vector<float> stepDepositedFluidThicknessMeters(workingState.cellCount, 0.0F);
     if (configuration.enableSurfaceFluidTransport) {
         const std::vector<float> priorEmplacedThicknessMeters = workingState.emplacedSurfaceFluidThicknessMeters;
-        const auto fluidSummary = evolveSurfaceFluidTransport(
-            surfaceGrid, *mapping, lookup, mantleInputs.surfaceFluidSources,
-            thinShellInputs.surfaceGravityMetersPerSecondSquared, durationSeconds, configuration, workingState, false);
+        const auto fluidSummary =
+            evolveSurfaceFluidTransport(surfaceGrid, *mapping, lookup, mantleInputs.surfaceFluidSources,
+                                        thinShellInputs.surfaceGravityMetersPerSecondSquared, durationSeconds,
+                                        configuration, workingState, false, workQueue);
         result.totalEmplacedSurfaceFluidVolumeCubicMeters = fluidSummary.totalEmplacedFluidVolumeCubicMeters;
         result.surfaceFluidVolumeConservationRelativeError = fluidSummary.relativeVolumeConservationError;
         result.totalRequestedVolatileVolumeCubicMeters = fluidSummary.totalRequestedVolatileVolumeCubicMeters;

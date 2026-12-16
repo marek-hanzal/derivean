@@ -126,9 +126,9 @@ std::expected<CrustalTectonicsResult, std::string> evolveConvectionAndTectonics(
 
     CrustalDeformationSummary crustalSummary{};
     if (configuration.enableCrustalDeformation) {
-        auto deformed =
-            applyCrustalDeformation(workingFields, initialStates, upperMantleEdgeVelocities, cellCreepingViscosities,
-                                    stressField, durationSeconds, configuration, cancellation, &workingMorphology);
+        auto deformed = applyCrustalDeformation(workingFields, initialStates, upperMantleEdgeVelocities,
+                                                cellCreepingViscosities, stressField, durationSeconds, configuration,
+                                                cancellation, &workingMorphology, workQueue);
         if (!deformed) {
             return std::unexpected(std::move(deformed.error()));
         }
@@ -138,7 +138,7 @@ std::expected<CrustalTectonicsResult, std::string> evolveConvectionAndTectonics(
     VolcanicAscentSummary volcanicSummary{};
     if (configuration.enableVolcanism) {
         auto erupted = applyVolcanicAscent(workingFields, initialStates, laws, upperMantleRadialVelocities, stressField,
-                                           durationSeconds, configuration, cancellation, &workingMorphology);
+                                           durationSeconds, configuration, cancellation, &workingMorphology, workQueue);
         if (!erupted) {
             return std::unexpected(std::move(erupted.error()));
         }

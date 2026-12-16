@@ -15,6 +15,10 @@
 #include <string>
 #include <vector>
 
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
+
 namespace derivean::simulation::crustalTectonics {
 
 struct VolcanicAscentSummary {
@@ -39,6 +43,6 @@ struct VolcanicAscentSummary {
     std::span<const thermodynamics::ComponentLaw> laws,
     std::span<const double> upperMantleRadialVelocitiesMetersPerSecond, LithosphericStressField& stressField,
     double durationSeconds, const CrustalTectonicsConfiguration& configuration, std::stop_token cancellation = {},
-    PlanetaryMorphologyMemory* morphologyMemory = nullptr);
+    PlanetaryMorphologyMemory* morphologyMemory = nullptr, core::WorkQueue* workQueue = nullptr);
 
 } // namespace derivean::simulation::crustalTectonics

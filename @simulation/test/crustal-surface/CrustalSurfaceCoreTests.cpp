@@ -638,6 +638,66 @@ void checkViscousLavaFissuresAndSkinTemperature(int& failures) {
                                    "Stefan surface lid balance radiates hot (> 1500 K) on molten magma ocean and cool "
                                    "(< 320 K) on solid crust despite ~1400 K subsurface bulk cell temperature");
     }
+
+    // Verify 1T == 8T bitwise determinism on multi-species dense + sparse surface fluid transport.
+    {
+        std::vector<crustalSurface::SurfaceFluidSourceRecord> denseMultiSpeciesSources;
+        denseMultiSpeciesSources.reserve(mapping->mantleColumnCount);
+        for (std::uint32_t mantleColumn = 0U; mantleColumn < mapping->mantleColumnCount; ++mantleColumn) {
+            if ((mantleColumn % 3U) == 2U) {
+                continue;
+            }
+            crustalSurface::SurfaceFluidSourceRecord mixedRecord = basaltRecord;
+            mixedRecord.mantleColumnIndex = mantleColumn;
+            mixedRecord.emergingFluidVolumeCubicMeters = 2.0e14;
+            mixedRecord.sourceFluidTemperatureKelvin = (mantleColumn % 2U) == 0U ? 1600.0 : 1540.0;
+            mixedRecord.remainingCoolingDurationSeconds = 1200.0;
+            mixedRecord.refractorySpeciesCount = 2U;
+            mixedRecord.refractorySpecies[0] = {static_cast<std::uint8_t>(thermodynamics::basaltComponent), 0.65};
+            mixedRecord.refractorySpecies[1] = {static_cast<std::uint8_t>(thermodynamics::felsicComponent), 0.35};
+            if ((mantleColumn % 2U) == 1U) {
+                mixedRecord.liquidViscosityPascalSeconds = 350.0;
+            }
+            denseMultiSpeciesSources.push_back(mixedRecord);
+        }
+
+        core::WorkQueue eightThreadQueue(8U);
+        auto denseStateSingle = makeFlatSurfaceState();
+        for (std::uint32_t cell = 0U; cell < cellCount; ++cell) {
+            denseStateSingle.surfaceElevationMeters[cell] =
+                static_cast<float>(1200.0 * surfaceGrid.cellDirections[cell].coordinateZ);
+        }
+        auto denseStateEight = denseStateSingle;
+        const auto denseSummarySingle = crustalSurface::evolveSurfaceFluidTransport(
+            surfaceGrid, *mapping, lookup, denseMultiSpeciesSources, gravity, 1.0e6 * chronology::secondsPerJulianYear,
+            configuration, denseStateSingle, false, nullptr);
+        const auto denseSummaryEight = crustalSurface::evolveSurfaceFluidTransport(
+            surfaceGrid, *mapping, lookup, denseMultiSpeciesSources, gravity, 1.0e6 * chronology::secondsPerJulianYear,
+            configuration, denseStateEight, false, &eightThreadQueue);
+
+        auto sparseStateSingle = makeFlatSurfaceState();
+        auto sparseStateEight = sparseStateSingle;
+        const auto sparseSummarySingle = crustalSurface::evolveSurfaceFluidTransport(
+            surfaceGrid, *mapping, lookup, std::span{&basaltRecord, 1U}, gravity,
+            1.0e6 * chronology::secondsPerJulianYear, configuration, sparseStateSingle, false, nullptr);
+        const auto sparseSummaryEight = crustalSurface::evolveSurfaceFluidTransport(
+            surfaceGrid, *mapping, lookup, std::span{&basaltRecord, 1U}, gravity,
+            1.0e6 * chronology::secondsPerJulianYear, configuration, sparseStateEight, false, &eightThreadQueue);
+
+        requireSimulationCondition(
+            failures,
+            denseStateSingle == denseStateEight &&
+                denseSummarySingle.totalEmplacedFluidVolumeCubicMeters ==
+                    denseSummaryEight.totalEmplacedFluidVolumeCubicMeters &&
+                denseSummarySingle.emplacedVolumeBySpeciesCubicMeters ==
+                    denseSummaryEight.emplacedVolumeBySpeciesCubicMeters &&
+                denseSummarySingle.relativeVolumeConservationError < 1.0e-12 && sparseStateSingle == sparseStateEight &&
+                sparseSummarySingle.totalEmplacedFluidVolumeCubicMeters ==
+                    sparseSummaryEight.totalEmplacedFluidVolumeCubicMeters &&
+                sparseSummarySingle.relativeVolumeConservationError < 1.0e-12,
+            "Parallel surface fluid transport is 1T == 8T bitwise identical across both dense and sparse regimes "
+            "with < 1e-12 volume conservation");
+    }
 }
 
 } // namespace

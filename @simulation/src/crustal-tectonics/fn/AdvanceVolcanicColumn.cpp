@@ -1,3 +1,5 @@
+// Cohesive single-column volcanic ascent substep integrator (~290 lines): dense-species melt extraction,
+// petrologic differentiation, Airy basal crust return, and compatibility wrapper for single-column tests.
 #include "crustal-tectonics/fn/AdvanceVolcanicColumn.hpp"
 
 #include "crustal-tectonics/constant/CrustalTectonicsConstants.hpp"
@@ -6,12 +8,11 @@
 #include "crustal-tectonics/fn/VolcanicPetrologyHelpers.hpp"
 #include "matter/fn/ColumnGeometry.hpp"
 #include "matter/fn/MaterialFields.hpp"
-#include "thermodynamics/fn/ComponentLaws.hpp"
+#include "matter/fn/SpeciesInventoryOperations.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
-#include <map>
 #include <vector>
 
 namespace derivean::simulation::crustalTectonics {
@@ -19,23 +20,36 @@ namespace {
 
 constexpr std::uint32_t maximumVolcanicColumnSubsteps = 512U;
 
+void syncCellSpeciesMassesToFields(world::MaterialFields& fields, std::uint32_t cellIndex,
+                                   std::span<const std::uint32_t> componentKeys, std::span<const double> initialMasses,
+                                   std::span<const double> finalMasses) {
+    for (std::size_t slot = 0U; slot < componentKeys.size(); ++slot) {
+        const double delta = finalMasses[slot] - initialMasses[slot];
+        if (delta != 0.0) {
+            static_cast<void>(matter::adjustCellComponentMass(fields, cellIndex, componentKeys[slot], delta));
+        }
+    }
+}
+
 } // namespace
 
-VolcanicColumnOutcome advanceVolcanicColumn(world::MaterialFields& fields,
-                                            std::span<const thermodynamics::ThermodynamicState> states,
-                                            std::span<const thermodynamics::ComponentLaw> laws,
-                                            const TectonicColumnDiagnostics& columnDiagnostics,
-                                            const VolcanicColumnContext& context,
-                                            const CrustalTectonicsConfiguration& configuration) {
+VolcanicColumnOutcome advanceVolcanicColumnWithDenseSpecies(
+    world::MaterialFields& fields, std::span<const thermodynamics::ThermodynamicState> states,
+    const VolcanicSpeciesCatalog& catalog, std::span<double> sourceSpeciesMassesKilograms,
+    std::span<double> surfaceSpeciesMassesKilograms, const TectonicColumnDiagnostics& columnDiagnostics,
+    const VolcanicColumnContext& context, const CrustalTectonicsConfiguration& configuration,
+    VolcanicColumnScratch& scratch) {
     VolcanicColumnOutcome outcome{};
     const std::uint32_t sourceCell = context.primarySourceCellIndex;
     const std::uint32_t surfaceCell = context.surfaceCellIndex;
+    const std::size_t speciesCount = catalog.entries.size();
     const double initialSurfaceVolume = fields.volumeCubicMeters[surfaceCell];
     const double initialSourceVolume = fields.volumeCubicMeters[sourceCell];
     const double minimumLocalSourceVolume = defaultMinimumLocalCellVolumeRetentionFraction * initialSourceVolume;
 
-    const auto initialSample = evaluateVolcanicColumnRate(fields, states, laws, columnDiagnostics, context,
-                                                          configuration, minimumLocalSourceVolume, true);
+    const auto initialSample = evaluateDenseVolcanicColumnRate(
+        fields, states, catalog, sourceSpeciesMassesKilograms, surfaceSpeciesMassesKilograms, columnDiagnostics,
+        context, configuration, minimumLocalSourceVolume, true, scratch);
     if (!(initialSample.darcyEruptionSpeedMetersPerSecond > 0.0) ||
         !(initialSample.excessMeltVolumeCubicMeters > 0.0)) {
         return outcome;
@@ -61,8 +75,8 @@ VolcanicColumnOutcome advanceVolcanicColumn(world::MaterialFields& fields,
     const double substepDurationSeconds = context.durationSeconds / static_cast<double>(substepCount);
 
     double preEruptionSurfaceMass = 0.0;
-    for (const auto& entry : world::componentsAt(fields, surfaceCell)) {
-        preEruptionSurfaceMass += entry.kilograms;
+    for (std::size_t slot = 0U; slot < speciesCount; ++slot) {
+        preEruptionSurfaceMass += surfaceSpeciesMassesKilograms[slot];
     }
     const double basalCrustSpecificEnergy =
         preEruptionSurfaceMass > 0.0 ? (fields.internalEnergyJoules[surfaceCell] / preEruptionSurfaceMass) : 0.0;
@@ -73,17 +87,20 @@ VolcanicColumnOutcome advanceVolcanicColumn(world::MaterialFields& fields,
         std::clamp(configuration.maximumVolcanicSourceMeltExtractionFraction, 0.01, 0.90);
     const double sourcePressurePascals = std::max(0.0, states[sourceCell].pressurePascals);
 
-    std::map<std::uint32_t, double> depositedMassBySpecies;
+    scratch.depositedMassBySpeciesKilograms.assign(speciesCount, 0.0);
+    scratch.surfaceSnapshotMassesKilograms.resize(speciesCount);
     double weightedMagmaTemperatureSum = 0.0;
     double weightedRemainingCoolingDurationSum = 0.0;
     double netRadialVolumeDeltaCubicMeters = 0.0;
     double returnedBasalVolumeCubicMeters = 0.0;
     double basalCrustRetentionFactor = 1.0;
+
     for (std::uint32_t substep = 0U; substep < substepCount; ++substep) {
-        const auto sample = (substep == 0U)
-                                ? initialSample
-                                : evaluateVolcanicColumnRate(fields, states, laws, columnDiagnostics, context,
-                                                             configuration, minimumLocalSourceVolume, true);
+        const auto sample =
+            (substep == 0U) ? initialSample
+                            : evaluateDenseVolcanicColumnRate(fields, states, catalog, sourceSpeciesMassesKilograms,
+                                                              surfaceSpeciesMassesKilograms, columnDiagnostics, context,
+                                                              configuration, minimumLocalSourceVolume, true, scratch);
         if (!(sample.darcyEruptionSpeedMetersPerSecond > 0.0) || !(sample.excessMeltVolumeCubicMeters > 0.0)) {
             break;
         }
@@ -100,10 +117,11 @@ VolcanicColumnOutcome advanceVolcanicColumn(world::MaterialFields& fields,
 
         const double sourceBeforeEnergy = fields.internalEnergyJoules[sourceCell];
         const double surfaceBeforeEnergy = fields.internalEnergyJoules[surfaceCell];
+        const std::size_t probedSpeciesCount = scratch.probeSpeciesSlots.size();
         double totalLiquidEnergy = 0.0;
-        for (std::size_t index = 0U; index < sample.meltProbe.componentKeys.size(); ++index) {
-            totalLiquidEnergy += sample.meltProbe.speciesLiquidMassesKilograms[index] *
-                                 sample.meltProbe.speciesLiquidSpecificEnergiesJoulesPerKilogram[index];
+        for (std::size_t index = 0U; index < probedSpeciesCount; ++index) {
+            totalLiquidEnergy +=
+                scratch.probeLiquidMassesKilograms[index] * scratch.probeLiquidSpecificEnergiesJoulesPerKilogram[index];
         }
         const double energySafeLiquidVolume =
             totalLiquidEnergy > 0.0
@@ -122,28 +140,28 @@ VolcanicColumnOutcome advanceVolcanicColumn(world::MaterialFields& fields,
             break;
         }
 
-        const auto surfaceSnapshotView = world::componentsAt(fields, surfaceCell);
-        std::vector<world::ComponentMass> surfaceSnapshot(surfaceSnapshotView.begin(), surfaceSnapshotView.end());
+        double surfaceSnapshotMass = 0.0;
+        for (std::size_t slot = 0U; slot < speciesCount; ++slot) {
+            const double mass = surfaceSpeciesMassesKilograms[slot];
+            scratch.surfaceSnapshotMassesKilograms[slot] = mass;
+            surfaceSnapshotMass += mass;
+        }
+
         const double meltFractionOfLiquid = substepEruptVolume / sample.meltProbe.liquidVolumeCubicMeters;
         double eruptedMass = 0.0;
         double eruptedEnergy = 0.0;
-        for (std::size_t index = 0U; index < sample.meltProbe.componentKeys.size(); ++index) {
-            const std::uint32_t componentKey = sample.meltProbe.componentKeys[index];
-            const auto* equation = thermodynamics::findMaterialEquationOfState(laws, componentKey);
-            double exsolutionBoost = 1.0;
-            if (equation != nullptr && equation->volcanicExsolutionPartitionFactor > 1.0) {
-                exsolutionBoost = equation->volcanicExsolutionPartitionFactor;
-            }
+        for (std::size_t index = 0U; index < probedSpeciesCount; ++index) {
+            const std::uint32_t speciesSlot = scratch.probeSpeciesSlots[index];
+            const double exsolutionBoost = catalog.entries[speciesSlot].exsolutionPartitionBoost;
             const double rawDeltaMass =
-                exsolutionBoost * meltFractionOfLiquid * sample.meltProbe.speciesLiquidMassesKilograms[index];
-            const double cappedDeltaMass =
-                std::min(rawDeltaMass, 0.5 * sample.meltProbe.speciesLiquidMassesKilograms[index]);
+                exsolutionBoost * meltFractionOfLiquid * scratch.probeLiquidMassesKilograms[index];
+            const double cappedDeltaMass = std::min(rawDeltaMass, 0.5 * scratch.probeLiquidMassesKilograms[index]);
             if (cappedDeltaMass > 0.0) {
-                depositExtractedMeltWithDifferentiation(fields, laws, sourceCell, surfaceCell, componentKey,
-                                                        cappedDeltaMass, sourcePressurePascals, depositedMassBySpecies);
+                depositDenseExtractedMeltWithDifferentiation(
+                    catalog, sourceSpeciesMassesKilograms, surfaceSpeciesMassesKilograms, speciesSlot, cappedDeltaMass,
+                    sourcePressurePascals, scratch.depositedMassBySpeciesKilograms);
                 eruptedMass += cappedDeltaMass;
-                eruptedEnergy +=
-                    cappedDeltaMass * sample.meltProbe.speciesLiquidSpecificEnergiesJoulesPerKilogram[index];
+                eruptedEnergy += cappedDeltaMass * scratch.probeLiquidSpecificEnergiesJoulesPerKilogram[index];
             }
         }
         if (!(eruptedMass > 0.0)) {
@@ -154,10 +172,6 @@ VolcanicColumnOutcome advanceVolcanicColumn(world::MaterialFields& fields,
         const double sourceDensity = std::max(sample.meltProbe.sourceBulkDensityKilogramsPerCubicMeter, crustalDensity);
         const double airyReturnRatio = std::clamp(crustalDensity / sourceDensity, 0.0, 1.0);
         const double returnVolumeTarget = airyReturnRatio * substepEruptVolume;
-        double surfaceSnapshotMass = 0.0;
-        for (const auto& entry : surfaceSnapshot) {
-            surfaceSnapshotMass += entry.kilograms;
-        }
         const double energySafeReturnFraction = (surfaceSnapshotMass * basalCrustSpecificEnergy > 0.0)
                                                     ? ((maximumSurfaceExchangeFraction * surfaceBeforeEnergy) /
                                                        (surfaceSnapshotMass * basalCrustSpecificEnergy))
@@ -172,9 +186,15 @@ VolcanicColumnOutcome advanceVolcanicColumn(world::MaterialFields& fields,
                                           : 0.0;
         double returnedMass = 0.0;
         if (returnFraction > 0.0) {
-            for (const auto& entry : surfaceSnapshot) {
-                const double deltaReturn = returnFraction * entry.kilograms;
-                if (transferVolcanicComponentMass(fields, surfaceCell, sourceCell, entry.component, deltaReturn)) {
+            for (std::size_t slot = 0U; slot < speciesCount; ++slot) {
+                const double snapshotMass = scratch.surfaceSnapshotMassesKilograms[slot];
+                if (!(snapshotMass > 0.0)) {
+                    continue;
+                }
+                const double deltaReturn = returnFraction * snapshotMass;
+                if (deltaReturn > 0.0 && deltaReturn < surfaceSpeciesMassesKilograms[slot]) {
+                    surfaceSpeciesMassesKilograms[slot] -= deltaReturn;
+                    sourceSpeciesMassesKilograms[slot] += deltaReturn;
                     returnedMass += deltaReturn;
                 }
             }
@@ -214,14 +234,55 @@ VolcanicColumnOutcome advanceVolcanicColumn(world::MaterialFields& fields,
         outcome.eruptedMagmaTemperatureKelvin = weightedMagmaTemperatureSum / outcome.eruptedVolumeCubicMeters;
         outcome.remainingCoolingDurationSeconds =
             weightedRemainingCoolingDurationSum / outcome.eruptedVolumeCubicMeters;
-        // Separate true physical buoyant fluid emergence volume, basal isostatic return fraction, exact net radial
-        // volume growth, and exsolved volatile volume so 1-ULP rounding on radial compensation can never gate or jump
-        // surface fluid emplacement, radiative heating, or volatile condensation.
         const double cumulativeBasalReturnFraction = std::clamp(1.0 - basalCrustRetentionFactor, 0.0, 0.49);
-        populateSurfaceFluidSourceRecord(outcome.surfaceFluidSource, context.columnIndex, depositedMassBySpecies, laws,
-                                         outcome.eruptedVolumeCubicMeters, outcome.netRadialVolumeDeltaCubicMeters,
-                                         cumulativeBasalReturnFraction, outcome.eruptedMagmaTemperatureKelvin,
-                                         outcome.remainingCoolingDurationSeconds);
+        populateSurfaceFluidSourceRecordFromDense(
+            outcome.surfaceFluidSource, context.columnIndex, catalog, scratch.depositedMassBySpeciesKilograms,
+            outcome.eruptedVolumeCubicMeters, outcome.netRadialVolumeDeltaCubicMeters, cumulativeBasalReturnFraction,
+            outcome.eruptedMagmaTemperatureKelvin, outcome.remainingCoolingDurationSeconds);
+    }
+    return outcome;
+}
+
+VolcanicColumnOutcome advanceVolcanicColumn(world::MaterialFields& fields,
+                                            std::span<const thermodynamics::ThermodynamicState> states,
+                                            std::span<const thermodynamics::ComponentLaw> laws,
+                                            const TectonicColumnDiagnostics& columnDiagnostics,
+                                            const VolcanicColumnContext& context,
+                                            const CrustalTectonicsConfiguration& configuration) {
+    std::vector<std::uint32_t> observedKeys;
+    for (const auto& entry : world::componentsAt(fields, context.primarySourceCellIndex)) {
+        observedKeys.push_back(entry.component);
+    }
+    for (const auto& entry : world::componentsAt(fields, context.surfaceCellIndex)) {
+        observedKeys.push_back(entry.component);
+    }
+    const VolcanicSpeciesCatalog catalog = buildVolcanicSpeciesCatalog(observedKeys, laws);
+    const std::size_t speciesCount = catalog.componentKeys.size();
+    std::vector<double> sourceMasses(speciesCount, 0.0);
+    std::vector<double> surfaceMasses(speciesCount, 0.0);
+    for (const auto& entry : world::componentsAt(fields, context.primarySourceCellIndex)) {
+        const auto iterator = std::ranges::lower_bound(catalog.componentKeys, entry.component);
+        if (iterator != catalog.componentKeys.end() && *iterator == entry.component) {
+            sourceMasses[static_cast<std::size_t>(iterator - catalog.componentKeys.begin())] = entry.kilograms;
+        }
+    }
+    for (const auto& entry : world::componentsAt(fields, context.surfaceCellIndex)) {
+        const auto iterator = std::ranges::lower_bound(catalog.componentKeys, entry.component);
+        if (iterator != catalog.componentKeys.end() && *iterator == entry.component) {
+            surfaceMasses[static_cast<std::size_t>(iterator - catalog.componentKeys.begin())] = entry.kilograms;
+        }
+    }
+    const std::vector<double> initialSourceMasses = sourceMasses;
+    const std::vector<double> initialSurfaceMasses = surfaceMasses;
+
+    VolcanicColumnScratch scratch{};
+    VolcanicColumnOutcome outcome = advanceVolcanicColumnWithDenseSpecies(
+        fields, states, catalog, sourceMasses, surfaceMasses, columnDiagnostics, context, configuration, scratch);
+    if (outcome.massTransferred) {
+        syncCellSpeciesMassesToFields(fields, context.primarySourceCellIndex, catalog.componentKeys,
+                                      initialSourceMasses, sourceMasses);
+        syncCellSpeciesMassesToFields(fields, context.surfaceCellIndex, catalog.componentKeys, initialSurfaceMasses,
+                                      surfaceMasses);
     }
     return outcome;
 }

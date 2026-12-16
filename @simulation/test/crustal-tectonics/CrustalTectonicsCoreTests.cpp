@@ -14,9 +14,12 @@
 #include "thermodynamics/constant/MaterialEquationsOfState.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
 #include "thermodynamics/fn/RecoverMaterialStates.hpp"
+#include "work-queue/service/WorkQueue.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <numbers>
 #include <vector>
 
@@ -721,6 +724,148 @@ void checkExactIsostaticCompensationAndClampedTransition(int& failures) {
     }
 }
 
+void checkParallelDeformationAndVolcanicDeterminism(int& failures) {
+    planetInitialization::PlanetInitializationConfiguration initializationConfiguration{};
+    initializationConfiguration.seed = 42U;
+    initializationConfiguration.subdivisionLevel = 4U;
+    initializationConfiguration.radialLayerCount = 8U;
+    initializationConfiguration.potentialTemperatureKelvin = 2050.0;
+    initializationConfiguration.mixingAmplitude = 0.08;
+    core::WorkQueue eightThreadQueue(8U);
+    auto initialized = planetInitialization::initializePlanet(initializationConfiguration, {}, &eightThreadQueue);
+    requireSimulationCondition(failures, initialized.has_value(),
+                               "Parallel tectonics determinism L=4 planet initializes");
+    if (!initialized) {
+        return;
+    }
+
+    const auto laws = thermodynamics::defaultComponentLaws();
+    world::MaterialFields baseFields = *initialized->matter->fields;
+    const auto& grid = *baseFields.grid;
+    const std::uint32_t columnCount = grid.totalCellCount;
+    const std::uint32_t radialLayerCount = baseFields.radialLayerCount;
+    for (std::uint32_t column = 0U; column < columnCount; ++column) {
+        const std::uint32_t surfaceCell = world::surfaceCellIndex(column, radialLayerCount);
+        const std::uint32_t sourceCell = world::columnCellIndex(column, radialLayerCount - 2U, radialLayerCount);
+        baseFields.internalEnergyJoules[surfaceCell] *= 0.42;
+        if ((column % 3U) == 0U) {
+            baseFields.internalEnergyJoules[sourceCell] *= 1.48;
+        }
+    }
+    auto recoveredStates = thermodynamics::recoverMaterialStates(baseFields, laws, &eightThreadQueue);
+    requireSimulationCondition(failures, recoveredStates.has_value(),
+                               "Parallel tectonics determinism L=4 states recover");
+    if (!recoveredStates) {
+        return;
+    }
+
+    std::vector<double> edgeVelocities(grid.edges.size(), 0.0);
+    for (std::size_t edgeIndex = 0U; edgeIndex < grid.edges.size(); ++edgeIndex) {
+        const auto& edge = grid.edges[edgeIndex];
+        edgeVelocities[edgeIndex] = 5.0e-7 * (grid.cellDirections[edge.firstCellIndex].coordinateX -
+                                              grid.cellDirections[edge.secondCellIndex].coordinateX);
+    }
+    const std::vector<double> radialVelocities(columnCount, 2.0e-9);
+    const std::vector<double> cellViscosities(world::cellCount(baseFields), 1.0e20);
+    const std::vector<double> zeroHeatFluxes(columnCount, 0.0);
+    const auto configuration = crustalTectonics::makeDefaultCrustalTectonicsConfiguration();
+    auto baseMorphology = crustalTectonics::initializeWorkingMorphologyMemory(grid, nullptr, 1U);
+    auto baseStress = crustalTectonics::evaluateLithosphericStress(baseFields, *recoveredStates, laws, edgeVelocities,
+                                                                   cellViscosities, zeroHeatFluxes, configuration,
+                                                                   &baseMorphology, &eightThreadQueue);
+    requireSimulationCondition(failures, baseStress.has_value(), "Parallel tectonics determinism stress evaluates");
+    if (!baseStress) {
+        return;
+    }
+    for (std::uint32_t column = 0U; column < columnCount; ++column) {
+        baseStress->unconstrainedViscousStressPascals[column] =
+            std::max(baseStress->unconstrainedViscousStressPascals[column], 4.0e8);
+        baseStress->columns[column].deviatoricStressPascals =
+            std::max(baseStress->columns[column].deviatoricStressPascals, 2.5e8);
+        baseStress->columns[column].horizontalDivergencePerSecond = 2.0e-14;
+        baseStress->surfaceFluidMobilityFactors[column] = 0.0;
+        baseStress->conductiveCrustThicknessesMeters[column] =
+            std::max(baseStress->conductiveCrustThicknessesMeters[column], 10000.0);
+        baseStress->upperMantleViscositiesPascalSeconds[column] = 1.0e19;
+    }
+
+    const auto fieldsBitwiseEqual = [](const world::MaterialFields& left, const world::MaterialFields& right) noexcept {
+        if (left.components.size() != right.components.size() || left.componentOffsets != right.componentOffsets ||
+            left.volumeCubicMeters.size() != right.volumeCubicMeters.size() ||
+            left.internalEnergyJoules.size() != right.internalEnergyJoules.size() ||
+            left.surfaceRadiusMeters.size() != right.surfaceRadiusMeters.size()) {
+            return false;
+        }
+        for (std::size_t index = 0U; index < left.components.size(); ++index) {
+            if (left.components[index].component != right.components[index].component ||
+                std::memcmp(&left.components[index].kilograms, &right.components[index].kilograms, sizeof(double)) !=
+                    0) {
+                return false;
+            }
+        }
+        return std::memcmp(left.volumeCubicMeters.data(), right.volumeCubicMeters.data(),
+                           left.volumeCubicMeters.size() * sizeof(double)) == 0 &&
+               std::memcmp(left.internalEnergyJoules.data(), right.internalEnergyJoules.data(),
+                           left.internalEnergyJoules.size() * sizeof(double)) == 0 &&
+               std::memcmp(left.surfaceRadiusMeters.data(), right.surfaceRadiusMeters.data(),
+                           left.surfaceRadiusMeters.size() * sizeof(double)) == 0;
+    };
+
+    const auto doubleBitwiseEqual = [](double left, double right) noexcept {
+        return std::memcmp(&left, &right, sizeof(double)) == 0;
+    };
+
+    const double stepSeconds = 5.0e5 * chronology::secondsPerJulianYear;
+    auto deformFieldsSingle = baseFields;
+    auto deformFieldsEight = baseFields;
+    auto deformMorphologySingle = baseMorphology;
+    auto deformMorphologyEight = baseMorphology;
+    auto deformSingle = crustalTectonics::applyCrustalDeformation(deformFieldsSingle, *recoveredStates, edgeVelocities,
+                                                                  cellViscosities, *baseStress, stepSeconds,
+                                                                  configuration, {}, &deformMorphologySingle, nullptr);
+    auto deformEight = crustalTectonics::applyCrustalDeformation(
+        deformFieldsEight, *recoveredStates, edgeVelocities, cellViscosities, *baseStress, stepSeconds, configuration,
+        {}, &deformMorphologyEight, &eightThreadQueue);
+    requireSimulationCondition(
+        failures,
+        deformSingle.has_value() && deformEight.has_value() && deformSingle->massTransferred &&
+            deformSingle->massTransferred == deformEight->massTransferred &&
+            deformSingle->substepCount == deformEight->substepCount &&
+            doubleBitwiseEqual(deformSingle->totalTransferredCrustalMassKilograms,
+                               deformEight->totalTransferredCrustalMassKilograms) &&
+            doubleBitwiseEqual(deformSingle->advectionEnergyResidualJoules,
+                               deformEight->advectionEnergyResidualJoules) &&
+            doubleBitwiseEqual(deformSingle->clippedVolumeCubicMeters, deformEight->clippedVolumeCubicMeters) &&
+            fieldsBitwiseEqual(deformFieldsSingle, deformFieldsEight),
+        "Parallel applyCrustalDeformation is 1T == 8T bitwise identical on multi-chunk L=4 sphere");
+
+    auto volcanicFieldsSingle = baseFields;
+    auto volcanicFieldsEight = baseFields;
+    auto volcanicStressSingle = *baseStress;
+    auto volcanicStressEight = *baseStress;
+    auto volcanicMorphologySingle = baseMorphology;
+    auto volcanicMorphologyEight = baseMorphology;
+    auto volcanicSingle = crustalTectonics::applyVolcanicAscent(volcanicFieldsSingle, *recoveredStates, laws,
+                                                                radialVelocities, volcanicStressSingle, stepSeconds,
+                                                                configuration, {}, &volcanicMorphologySingle, nullptr);
+    auto volcanicEight = crustalTectonics::applyVolcanicAscent(
+        volcanicFieldsEight, *recoveredStates, laws, radialVelocities, volcanicStressEight, stepSeconds, configuration,
+        {}, &volcanicMorphologyEight, &eightThreadQueue);
+    requireSimulationCondition(
+        failures,
+        volcanicSingle.has_value() && volcanicEight.has_value() && volcanicSingle->activeVolcanicColumnCount > 0U &&
+            volcanicSingle->activeVolcanicColumnCount == volcanicEight->activeVolcanicColumnCount &&
+            volcanicSingle->surfaceFluidSources.size() == volcanicEight->surfaceFluidSources.size() &&
+            fieldsBitwiseEqual(volcanicFieldsSingle, volcanicFieldsEight) &&
+            doubleBitwiseEqual(volcanicSingle->eruptedVolcanicMassKilograms,
+                               volcanicEight->eruptedVolcanicMassKilograms) &&
+            doubleBitwiseEqual(volcanicSingle->emergedSurfaceFluidVolumeCubicMeters,
+                               volcanicEight->emergedSurfaceFluidVolumeCubicMeters) &&
+            doubleBitwiseEqual(volcanicSingle->advectionEnergyResidualJoules,
+                               volcanicEight->advectionEnergyResidualJoules),
+        "Parallel applyVolcanicAscent is 1T == 8T bitwise identical on multi-chunk L=4 sphere");
+}
+
 } // namespace
 
 void runCrustalTectonicsPhysicsAuditCoreTests(int& failures);
@@ -734,6 +879,7 @@ int runCrustalTectonicsCoreTests() {
     checkLocalVolcanismIndependenceAndFaultRegimeInvariance(failures);
     checkDryBrittleDuctileDepthContrastAndUnclippedStress(failures);
     checkExactIsostaticCompensationAndClampedTransition(failures);
+    checkParallelDeformationAndVolcanicDeterminism(failures);
     runCrustalTectonicsPhysicsAuditCoreTests(failures);
     return failures;
 }
