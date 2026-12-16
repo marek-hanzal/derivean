@@ -47,6 +47,7 @@ struct WeightedSurfaceFluidRheologyAccumulator {
 
 struct SurfaceFluidScheduledInjection {
     double injectTimeSeconds = 0.0;
+    double spreadDurationSeconds = 0.0;
     double sourceTemperatureKelvin = 1500.0;
     double emergingFluidVolumeCubicMeters = 0.0;
     SurfaceFluidRheologyParameters rheology{};
@@ -54,6 +55,14 @@ struct SurfaceFluidScheduledInjection {
     std::array<std::uint32_t, maximumSurfaceFluidSpeciesCount> activeSpeciesSlots{};
     std::array<double, maximumSurfaceFluidSpeciesCount> speciesVolumeFractions{};
     const SurfaceFluidPermeabilityDistribution* distribution = nullptr;
+};
+
+struct SurfaceFluidGravityCurrentOutcome {
+    double elapsedSpreadSeconds = 0.0;
+    double unfinishedMobileFluidVolumeCubicMeters = 0.0;
+    double unfinishedSpreadDurationSeconds = 0.0;
+    std::uint32_t unfinishedFluidComponentCount = 0U;
+    std::uint32_t unspreadPositiveDurationSourceCount = 0U;
 };
 
 struct SurfaceFluidTransportWorkspace {
@@ -151,9 +160,9 @@ void injectScheduledSurfaceFluidSource(const world::voronoiSphere::VoronoiSphere
 
 // Runs explicit conservative finite-volume multi-species gravity-current spreading across L_surface Voronoi edges
 // driven purely by hydraulic head gradient grad(z_bed + h) on a shared pre-commit topographic elevation snapshot.
-// Supports scheduled forward-in-time injections (including exact 0.0 s in-place emplacement with zero spreading),
-// conservative multi-species volume advection, per-cell blended rheology, and CFL substeps down to sub-second scales.
-[[nodiscard]] double advanceSurfaceFluidGravityCurrent(
+// Integrates spatially independent and temporally separated currents with independent per-component CFL substeps
+// and substep budgets, dynamically merging fronts on Voronoi edge contact, and reports any unfinished mobile volume.
+[[nodiscard]] SurfaceFluidGravityCurrentOutcome advanceSurfaceFluidGravityCurrent(
     const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid, double planetRadiusMeters,
     double radiusSquaredSquareMeters, std::span<const SurfaceFluidScheduledInjection> injections,
     std::span<const double> surfaceGravityMetersPerSecondSquared, double maximumSpreadTimeSeconds,

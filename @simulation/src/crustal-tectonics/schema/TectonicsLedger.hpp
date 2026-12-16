@@ -47,7 +47,8 @@ struct TectonicsLedger {
     double crustalSurfaceReliefMeters = 0.0;
     // Explicit volatile balance remainder in 2D L_surface projection (exsolved = condensed + uncondensed).
     double uncondensedVolatileVolumeCubicMeters = 0.0;
-    // Explicit 2D crustal stratigraphy root volume/mass returned to the 3D mantle reservoir.
+    // Explicit 2D L_surface crustal stratigraphy root-removal diagnostics (authoritative 3D mantle mass is conserved
+    // independently in MaterialFields without double-counting).
     double delaminatedCrustVolumeCubicMeters = 0.0;
     double delaminatedCrustMassKilograms = 0.0;
     double thermallyAblatedCrustVolumeCubicMeters = 0.0;

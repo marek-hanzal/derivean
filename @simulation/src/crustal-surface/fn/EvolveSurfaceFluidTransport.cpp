@@ -4,6 +4,7 @@
 
 #include "crustal-surface/fn/AdvanceSurfaceFluidGravityCurrent.hpp"
 #include "crustal-surface/fn/DistributeBuoyantFluidByPermeability.hpp"
+#include "crustal-surface/fn/StratigraphyMultiSpeciesInventory.hpp"
 #include "crustal-surface/fn/SurfaceFluidThermalCommit.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "work-queue/service/WorkQueue.hpp"
@@ -110,9 +111,8 @@ SurfaceFluidTransportSummary evolveSurfaceFluidTransport(const world::voronoiSph
         distributions[sourceIndex] = distributeBuoyantFluidByPermeability(surfaceGrid, childCells, stateInOut);
         if (record.condensableVolatileComponent != 0U && record.exsolvedVolatileVolumeCubicMeters > 0.0) {
             world::accumulate(totalRequestedVolatileVolume, record.exsolvedVolatileVolumeCubicMeters);
-            accumulateExsolvedVolatileCondensation(surfaceGrid, lookup, radiusSquaredSquareMeters,
-                                                   distributions[sourceIndex], record, stateInOut,
-                                                   pendingVolatileDeposits);
+            accumulateExsolvedVolatileCondensation(surfaceGrid, radiusSquaredSquareMeters, distributions[sourceIndex],
+                                                   record, stateInOut, pendingVolatileDeposits);
         }
 
         if (record.emergingFluidVolumeCubicMeters > 0.0 && !distributions[sourceIndex].sourceCells.empty()) {
@@ -131,10 +131,8 @@ SurfaceFluidTransportSummary evolveSurfaceFluidTransport(const world::voronoiSph
         }
     }
 
-    for (const std::uint32_t cellIndex : basalTouchedCells) {
-        stateInOut.layerThicknessMeters[lowerCrustLayerIndex][cellIndex] = static_cast<float>(
-            std::max(static_cast<double>(stateInOut.layerThicknessMeters[lowerCrustLayerIndex][cellIndex]), 0.0) *
-            basalRetentionByCell[cellIndex]);
+    if (!basalTouchedCells.empty()) {
+        scaleLayerMultiSpeciesCells(stateInOut, lowerCrustLayerIndex, basalTouchedCells, basalRetentionByCell);
     }
     summary.totalRequestedVolatileVolumeCubicMeters = world::combined(totalRequestedVolatileVolume);
     summary.totalCondensedVolatileVolumeCubicMeters = commitAccumulatedVolatileCondensation(
@@ -159,6 +157,7 @@ SurfaceFluidTransportSummary evolveSurfaceFluidTransport(const world::voronoiSph
             const double spreadDuration = resolveSurfaceFluidSpreadDurationSeconds(record, stepDurationSeconds);
             SurfaceFluidScheduledInjection injection{
                 .injectTimeSeconds = std::max(0.0, maximumSpreadTimeSeconds - spreadDuration),
+                .spreadDurationSeconds = spreadDuration,
                 .sourceTemperatureKelvin = std::max(record.sourceFluidTemperatureKelvin, 1.0),
                 .emergingFluidVolumeCubicMeters = record.emergingFluidVolumeCubicMeters,
                 .rheology = buildSurfaceFluidRecordRheology(record, lockupFraction),
@@ -186,19 +185,26 @@ SurfaceFluidTransportSummary evolveSurfaceFluidTransport(const world::voronoiSph
             .isActive = std::vector<std::uint8_t>(cellCount, 0U),
         };
 
-        // Pass 2: solve all simultaneous mobile sources jointly on the shared pre-commit topographic elevation
-        // snapshot.
-        static_cast<void>(advanceSurfaceFluidGravityCurrent(surfaceGrid, planetRadiusMeters, radiusSquaredSquareMeters,
-                                                            injections, surfaceGravityMetersPerSecondSquared,
-                                                            maximumSpreadTimeSeconds, configuration, stateInOut,
-                                                            workspace, workQueue));
+        // Pass 2: solve mobile sources with per-component local CFL budgets and dynamic edge-contact merging
+        // on the shared pre-commit topographic elevation snapshot.
+        const SurfaceFluidGravityCurrentOutcome transportOutcome =
+            advanceSurfaceFluidGravityCurrent(surfaceGrid, planetRadiusMeters, radiusSquaredSquareMeters, injections,
+                                              surfaceGravityMetersPerSecondSquared, maximumSpreadTimeSeconds,
+                                              configuration, stateInOut, workspace, workQueue);
+        summary.unfinishedMobileFluidVolumeCubicMeters = transportOutcome.unfinishedMobileFluidVolumeCubicMeters;
+        summary.unfinishedSpreadDurationSeconds = transportOutcome.unfinishedSpreadDurationSeconds;
+        summary.unfinishedFluidComponentCount = transportOutcome.unfinishedFluidComponentCount;
+        summary.unspreadPositiveDurationSourceCount = transportOutcome.unspreadPositiveDurationSourceCount;
 
         constexpr std::size_t commitChunkSize = 2048U;
         const std::size_t activeCellCount = workspace.activeCells.size();
         const std::size_t chunkCount = (activeCellCount + commitChunkSize - 1U) / commitChunkSize;
+        const auto capSlotLookup =
+            buildLayerMultiSpeciesSlotLookup(stateInOut.layerMultiSpeciesInventories[surfaceCapLayerIndex], cellCount);
         std::vector<world::CompensatedSum> chunkTotalVolumes(chunkCount);
         std::vector<world::CompensatedSum> chunkSpeciesVolumes(chunkCount * activeSpeciesCount);
         std::vector<std::uint32_t> chunkWettedCounts(chunkCount, 0U);
+        std::vector<std::vector<StratigraphyCellSpeciesUpdate>> chunkCapUpdates(chunkCount);
 
         const auto commitChunk = [&](std::size_t chunkIndex) {
             const std::size_t begin = chunkIndex * commitChunkSize;
@@ -207,6 +213,7 @@ SurfaceFluidTransportSummary evolveSurfaceFluidTransport(const world::voronoiSph
             world::CompensatedSum localTotalVolume{};
             std::uint32_t localWettedCount = 0U;
             world::CompensatedSum* localSpeciesSums = chunkSpeciesVolumes.data() + chunkIndex * activeSpeciesCount;
+            auto& localCapUpdates = chunkCapUpdates[chunkIndex];
 
             for (std::size_t index = begin; index < end; ++index) {
                 const std::uint32_t cellIndex = workspace.activeCells[index];
@@ -230,9 +237,12 @@ SurfaceFluidTransportSummary evolveSurfaceFluidTransport(const world::voronoiSph
                 }
                 world::accumulate(localTotalVolume, depositedThickness * cellArea);
                 ++localWettedCount;
+                const std::uint32_t existingCapSlot =
+                    capSlotLookup.empty() ? invalidStratigraphyInventorySlot : capSlotLookup[cellIndex];
                 commitDepositedSurfaceFluidCell(workspace.cellRheology[cellIndex], cellSpeciesContributions, cellIndex,
                                                 depositedThickness, workspace.sourceTemperatureKelvin[cellIndex],
-                                                stepDurationSeconds, stateInOut);
+                                                stepDurationSeconds, stateInOut, localCapUpdates, existingCapSlot,
+                                                true);
             }
             chunkTotalVolumes[chunkIndex] = localTotalVolume;
             chunkWettedCounts[chunkIndex] = localWettedCount;
@@ -245,6 +255,8 @@ SurfaceFluidTransportSummary evolveSurfaceFluidTransport(const world::voronoiSph
                 commitChunk(chunkIndex);
             }
         }
+        applyStratigraphyMultiSpeciesUpdates(stateInOut.layerMultiSpeciesInventories[surfaceCapLayerIndex],
+                                             chunkCapUpdates);
 
         world::CompensatedSum totalEmplacedFluidVolume{};
         std::array<world::CompensatedSum, maximumIndexedSpeciesKey> emplacedSpeciesSums{};

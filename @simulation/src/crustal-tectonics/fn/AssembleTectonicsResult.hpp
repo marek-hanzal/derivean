@@ -1,9 +1,9 @@
 #pragma once
 
 #include "crustal-surface/schema/CrustalSurfaceState.hpp"
+#include "crustal-tectonics/fn/ApplyBuoyantMeltAscent.hpp"
 #include "crustal-tectonics/fn/ApplyCrustalDeformation.hpp"
 #include "crustal-tectonics/fn/ApplyPetrologicReactions.hpp"
-#include "crustal-tectonics/fn/ApplyVolcanicAscent.hpp"
 #include "crustal-tectonics/fn/EvaluateLithosphericStress.hpp"
 #include "crustal-tectonics/fn/VerifyTectonicsConservation.hpp"
 #include "crustal-tectonics/schema/CrustalTectonicsConfiguration.hpp"
@@ -30,7 +30,7 @@ namespace derivean::simulation::crustalTectonics {
     world::MaterialFields workingFields, std::vector<thermodynamics::ThermodynamicState> finalStates,
     PlanetaryMorphologyMemory workingMorphology, LithosphericStressField stressField,
     const mantleConvection::MantleConvectionLedger& convectionLedger, const CrustalDeformationSummary& crustalSummary,
-    const VolcanicAscentSummary& volcanicSummary, const PetrologicReactionSummary& petrologicSummary,
+    const BuoyantMeltAscentSummary& volcanicSummary, const PetrologicReactionSummary& petrologicSummary,
     const radialMechanics::HydrostaticRelaxationSummary& hydrostaticSummary,
     const TectonicsConservationAudit& conservation, const time::PhysicalInterval& interval, double durationSeconds,
     std::span<const thermodynamics::ComponentLaw> laws, const CrustalTectonicsConfiguration& configuration,

@@ -87,11 +87,15 @@ void commitDepositedSurfaceFluidCell(const SurfaceFluidRheologyParameters& rheol
                                      std::span<const SpeciesThicknessContribution> speciesContributions,
                                      std::uint32_t cellIndex, double depositedThickness,
                                      double initialFluidTemperatureKelvin, double stepDurationSeconds,
-                                     CrustalSurfaceState& stateInOut) noexcept {
+                                     CrustalSurfaceState& stateInOut,
+                                     std::vector<StratigraphyCellSpeciesUpdate>& capUpdatesOut,
+                                     std::uint32_t knownCapInventorySlot, bool useKnownCapSlot) {
     stateInOut.emplacedSurfaceFluidThicknessMeters[cellIndex] += static_cast<float>(depositedThickness);
     const double existingCap =
         std::max(static_cast<double>(stateInOut.layerThicknessMeters[surfaceCapLayerIndex][cellIndex]), 0.0);
-    mixLayerMultiSpeciesComposition(stateInOut, surfaceCapLayerIndex, cellIndex, existingCap, speciesContributions);
+    mixLayerMultiSpeciesCompositionIntoBuffer(stateInOut, surfaceCapLayerIndex, cellIndex, existingCap,
+                                              speciesContributions, capUpdatesOut, knownCapInventorySlot,
+                                              useKnownCapSlot);
 
     if (stepDurationSeconds > 0.0) {
         const double ambientSkin =

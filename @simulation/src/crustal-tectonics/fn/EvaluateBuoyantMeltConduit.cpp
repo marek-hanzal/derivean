@@ -1,4 +1,4 @@
-#include "crustal-tectonics/fn/EvaluateVolcanicConduit.hpp"
+#include "crustal-tectonics/fn/EvaluateBuoyantMeltConduit.hpp"
 
 #include "crustal-tectonics/constant/CrustalTectonicsConstants.hpp"
 
@@ -15,7 +15,7 @@ namespace {
 
 } // namespace
 
-double computeVolcanicConduitTransmittance(const LocalVolcanicConduitInputs& inputs) noexcept {
+double computeBuoyantMeltConduitTransmittance(const LocalBuoyantMeltConduitInputs& inputs) noexcept {
     const double totalOverpressure =
         std::max(0.0, inputs.magmaOverpressurePascals) + std::max(0.0, inputs.dynamicUpwellingPressurePascals);
     if (!(totalOverpressure > 0.0) || !std::isfinite(totalOverpressure)) {

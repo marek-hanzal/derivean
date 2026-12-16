@@ -24,6 +24,10 @@ struct SurfaceFluidTransportSummary {
     double totalRequestedVolatileVolumeCubicMeters = 0.0;
     double totalCondensedVolatileVolumeCubicMeters = 0.0;
     double totalUncondensedVolatileVolumeCubicMeters = 0.0;
+    double unfinishedMobileFluidVolumeCubicMeters = 0.0;
+    double unfinishedSpreadDurationSeconds = 0.0;
+    std::uint32_t unfinishedFluidComponentCount = 0U;
+    std::uint32_t unspreadPositiveDurationSourceCount = 0U;
     std::array<double, maximumIndexedSpeciesKey> emplacedVolumeBySpeciesCubicMeters{};
     std::uint32_t wettedCellCount = 0U;
     bool anySurfaceCapCompacted = false;

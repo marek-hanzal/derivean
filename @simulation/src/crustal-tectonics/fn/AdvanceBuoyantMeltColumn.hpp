@@ -1,7 +1,7 @@
 #pragma once
 
 #include "crustal-surface/schema/SurfaceFluidSourceRecord.hpp"
-#include "crustal-tectonics/fn/VolcanicSpeciesCatalog.hpp"
+#include "crustal-tectonics/fn/BuoyantMeltSpeciesCatalog.hpp"
 #include "crustal-tectonics/schema/CrustalTectonicsConfiguration.hpp"
 #include "crustal-tectonics/schema/TectonicSurfaceState.hpp"
 #include "matter/schema/MaterialFields.hpp"
@@ -15,7 +15,7 @@ namespace derivean::simulation::crustalTectonics {
 
 // Purely local per-column physical context for adjacent-layer volcanic ascent (K-2 -> K-1).
 // Contains zero planetary mean/standard-deviation statistics and zero global mean-volume bounds.
-struct VolcanicColumnContext {
+struct BuoyantMeltColumnContext {
     std::uint32_t columnIndex = 0U;
     std::uint32_t surfaceCellIndex = 0U;
     std::uint32_t primarySourceCellIndex = 0U;
@@ -31,7 +31,7 @@ struct VolcanicColumnContext {
     double durationSeconds = 0.0;
 };
 
-struct VolcanicColumnOutcome {
+struct BuoyantMeltColumnOutcome {
     double eruptedMassKilograms = 0.0;
     double eruptedVolumeCubicMeters = 0.0;
     double returnedBasalVolumeCubicMeters = 0.0;
@@ -46,21 +46,19 @@ struct VolcanicColumnOutcome {
 
 // Parallel-safe dense-species integration for one independent column (mutates ONLY the caller's source/surface slices
 // and this column's cell volumes/radii/internal energy).
-[[nodiscard]] VolcanicColumnOutcome advanceVolcanicColumnWithDenseSpecies(
+[[nodiscard]] BuoyantMeltColumnOutcome advanceBuoyantMeltColumnWithDenseSpecies(
     world::MaterialFields& fields, std::span<const thermodynamics::ThermodynamicState> states,
-    const VolcanicSpeciesCatalog& catalog, std::span<double> sourceSpeciesMassesKilograms,
+    const BuoyantMeltSpeciesCatalog& catalog, std::span<double> sourceSpeciesMassesKilograms,
     std::span<double> surfaceSpeciesMassesKilograms, const TectonicColumnDiagnostics& columnDiagnostics,
-    const VolcanicColumnContext& context, const CrustalTectonicsConfiguration& configuration,
-    VolcanicColumnScratch& scratch);
+    const BuoyantMeltColumnContext& context, const CrustalTectonicsConfiguration& configuration,
+    BuoyantMeltColumnScratch& scratch);
 
 // Integrates buoyant Darcy partial-melt extraction strictly between adjacent layers (K-2 -> K-1) paired
 // with local Airy isostatic basal crust return using adaptive per-column substeps and exact coupled
 // mass-energy conservation.
-[[nodiscard]] VolcanicColumnOutcome advanceVolcanicColumn(world::MaterialFields& fields,
-                                                          std::span<const thermodynamics::ThermodynamicState> states,
-                                                          std::span<const thermodynamics::ComponentLaw> laws,
-                                                          const TectonicColumnDiagnostics& columnDiagnostics,
-                                                          const VolcanicColumnContext& context,
-                                                          const CrustalTectonicsConfiguration& configuration);
+[[nodiscard]] BuoyantMeltColumnOutcome advanceBuoyantMeltColumn(
+    world::MaterialFields& fields, std::span<const thermodynamics::ThermodynamicState> states,
+    std::span<const thermodynamics::ComponentLaw> laws, const TectonicColumnDiagnostics& columnDiagnostics,
+    const BuoyantMeltColumnContext& context, const CrustalTectonicsConfiguration& configuration);
 
 } // namespace derivean::simulation::crustalTectonics

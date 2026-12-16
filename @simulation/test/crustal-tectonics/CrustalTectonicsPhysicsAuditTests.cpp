@@ -3,7 +3,7 @@
 #include "chronology/constant/JulianTime.hpp"
 #include "crustal-surface/fn/ApplyStratigraphicPetrology.hpp"
 #include "crustal-surface/fn/InitializeCrustalSurface.hpp"
-#include "crustal-tectonics/fn/AdvanceVolcanicColumn.hpp"
+#include "crustal-tectonics/fn/AdvanceBuoyantMeltColumn.hpp"
 #include "crustal-tectonics/fn/ApplyPetrologicReactions.hpp"
 #include "crustal-tectonics/fn/EvolveConvectionAndTectonics.hpp"
 #include "matter/fn/ColumnGeometry.hpp"
@@ -154,7 +154,7 @@ void checkVolumeWeightedSubstepRemainingCoolingDuration(int& failures) {
     const auto configuration = crustalTectonics::makeDefaultCrustalTectonicsConfiguration();
 
     const double longDurationSeconds = 1.0e6 * chronology::secondsPerJulianYear;
-    const crustalTectonics::VolcanicColumnContext multiSubstepContext{
+    const crustalTectonics::BuoyantMeltColumnContext multiSubstepContext{
         .columnIndex = 0U,
         .surfaceCellIndex = surfaceCell,
         .primarySourceCellIndex = sourceCell,
@@ -170,8 +170,8 @@ void checkVolumeWeightedSubstepRemainingCoolingDuration(int& failures) {
         .durationSeconds = longDurationSeconds,
     };
     world::MaterialFields multiFields = baseFields;
-    const auto multiOutcome = crustalTectonics::advanceVolcanicColumn(multiFields, *states, laws, diagnostics,
-                                                                      multiSubstepContext, configuration);
+    const auto multiOutcome = crustalTectonics::advanceBuoyantMeltColumn(multiFields, *states, laws, diagnostics,
+                                                                         multiSubstepContext, configuration);
     requireSimulationCondition(
         failures,
         multiOutcome.massTransferred && multiOutcome.remainingCoolingDurationSeconds > 0.1 * longDurationSeconds &&
@@ -182,11 +182,11 @@ void checkVolumeWeightedSubstepRemainingCoolingDuration(int& failures) {
         "Fix #2: multi-substep volcanic eruption accumulates positive volume-weighted remainingCoolingDurationSeconds "
         "across substeps instead of last substep 0.0 s");
 
-    crustalTectonics::VolcanicColumnContext singleSubstepContext = multiSubstepContext;
+    crustalTectonics::BuoyantMeltColumnContext singleSubstepContext = multiSubstepContext;
     singleSubstepContext.durationSeconds = 3600.0;
     world::MaterialFields singleFields = baseFields;
-    const auto singleOutcome = crustalTectonics::advanceVolcanicColumn(singleFields, *states, laws, diagnostics,
-                                                                       singleSubstepContext, configuration);
+    const auto singleOutcome = crustalTectonics::advanceBuoyantMeltColumn(singleFields, *states, laws, diagnostics,
+                                                                          singleSubstepContext, configuration);
     requireSimulationCondition(
         failures,
         singleOutcome.massTransferred && singleOutcome.remainingCoolingDurationSeconds == 0.0 &&

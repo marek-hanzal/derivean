@@ -13,6 +13,8 @@ struct CrustalSurfaceResult {
     double maximumPlateSpeedMetersPerSecond = 0.0;
     double totalEmplacedSurfaceFluidVolumeCubicMeters = 0.0;
     double surfaceFluidVolumeConservationRelativeError = 0.0;
+    double unfinishedSurfaceFluidVolumeCubicMeters = 0.0;
+    double unfinishedSurfaceFluidSpreadDurationSeconds = 0.0;
     double totalRequestedVolatileVolumeCubicMeters = 0.0;
     double totalCondensedVolatileVolumeCubicMeters = 0.0;
     double totalUncondensedVolatileVolumeCubicMeters = 0.0;

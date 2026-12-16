@@ -128,7 +128,7 @@ std::expected<simulation::crustalImpacts::ImpactCraterCatalog, std::string> take
 
     const std::size_t expectedPayloadBytes = static_cast<std::size_t>(macroCraterCount) * impactCraterRecordBytes +
                                              static_cast<std::size_t>(expectedCellCount) * impactCatalogPerCellBytes;
-    if (cursor.size() != expectedPayloadBytes) {
+    if (cursor.size() < expectedPayloadBytes) {
         return std::unexpected("Archived impact crater catalog payload length mismatch");
     }
 

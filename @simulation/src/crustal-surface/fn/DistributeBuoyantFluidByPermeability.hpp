@@ -74,7 +74,7 @@ struct PendingVolatileCondensationDeposit {
 // Read-only evaluation of exsolved volatile condensation against the shared pre-commit L_surface snapshot,
 // appending per-cell volume deposits for joint order-independent commit.
 void accumulateExsolvedVolatileCondensation(const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid,
-                                            const SpeciesPropertyLookup& lookup, double radiusSquaredSquareMeters,
+                                            double radiusSquaredSquareMeters,
                                             const SurfaceFluidPermeabilityDistribution& distribution,
                                             const SurfaceFluidSourceRecord& record,
                                             const CrustalSurfaceState& preCommitState,

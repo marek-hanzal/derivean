@@ -17,12 +17,12 @@ class WorkQueue;
 
 namespace derivean::simulation::crustalTectonics {
 
-inline constexpr std::uint32_t invalidVolcanicSpeciesSlot = 0xFFFFFFFFU;
+inline constexpr std::uint32_t invalidBuoyantMeltSpeciesSlot = 0xFFFFFFFFU;
 
-struct VolcanicSpeciesEntry {
+struct BuoyantMeltSpeciesEntry {
     std::uint32_t componentKey = 0U;
     const thermodynamics::MaterialEquationOfState* equation = nullptr;
-    std::uint32_t differentiationProductSlot = invalidVolcanicSpeciesSlot;
+    std::uint32_t differentiationProductSlot = invalidBuoyantMeltSpeciesSlot;
     double differentiationFraction = 0.0;
     double minimumDifferentiationPressurePascals = 0.0;
     double maximumDifferentiationPressurePascals = 0.0;
@@ -36,19 +36,19 @@ struct VolcanicSpeciesEntry {
     bool isCondensableVolatile = false;
 };
 
-struct VolcanicSpeciesCatalog {
+struct BuoyantMeltSpeciesCatalog {
     std::vector<std::uint32_t> componentKeys;
-    std::vector<VolcanicSpeciesEntry> entries;
+    std::vector<BuoyantMeltSpeciesEntry> entries;
 };
 
-struct VolcanicTwoLayerSpeciesTable {
-    VolcanicSpeciesCatalog catalog;
+struct BuoyantMeltTwoLayerSpeciesTable {
+    BuoyantMeltSpeciesCatalog catalog;
     std::vector<double> sourceSpeciesMassesKilograms;
     std::vector<double> surfaceSpeciesMassesKilograms;
 };
 
 // Pre-indexed reusable per-worker scratch buffers eliminating all heap allocations inside volcanic substeps.
-struct VolcanicColumnScratch {
+struct BuoyantMeltColumnScratch {
     std::vector<double> snapshotMassesKilograms;
     std::vector<const thermodynamics::MaterialEquationOfState*> snapshotEquations;
     std::vector<double> surfaceSnapshotMassesKilograms;
@@ -58,17 +58,17 @@ struct VolcanicColumnScratch {
     std::vector<double> probeLiquidSpecificEnergiesJoulesPerKilogram;
 };
 
-[[nodiscard]] VolcanicSpeciesCatalog buildVolcanicSpeciesCatalog(std::span<const std::uint32_t> observedComponentKeys,
-                                                                 std::span<const thermodynamics::ComponentLaw> laws);
+[[nodiscard]] BuoyantMeltSpeciesCatalog buildBuoyantMeltSpeciesCatalog(
+    std::span<const std::uint32_t> observedComponentKeys, std::span<const thermodynamics::ComponentLaw> laws);
 
 // Unpacks ONLY the two volcanic exchange layers (K-2 source and K-1 surface) into compact column-major buffers.
-[[nodiscard]] VolcanicTwoLayerSpeciesTable unpackVolcanicTwoLayerSpeciesTable(
+[[nodiscard]] BuoyantMeltTwoLayerSpeciesTable unpackBuoyantMeltTwoLayerSpeciesTable(
     const world::MaterialFields& fields, std::span<const thermodynamics::ComponentLaw> laws,
     core::WorkQueue* workQueue = nullptr);
 
 // Repacks ONLY modified columns' K-2 and K-1 cells back into fields.components/componentOffsets in one linear pass.
-[[nodiscard]] std::expected<void, std::string> repackVolcanicTwoLayerSpeciesTable(
-    const VolcanicTwoLayerSpeciesTable& table, std::span<const std::uint8_t> modifiedColumns,
+[[nodiscard]] std::expected<void, std::string> repackBuoyantMeltTwoLayerSpeciesTable(
+    const BuoyantMeltTwoLayerSpeciesTable& table, std::span<const std::uint8_t> modifiedColumns,
     world::MaterialFields& fields, std::string_view stageName);
 
 } // namespace derivean::simulation::crustalTectonics

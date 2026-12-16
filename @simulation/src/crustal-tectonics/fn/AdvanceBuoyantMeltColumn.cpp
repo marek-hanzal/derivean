@@ -1,11 +1,11 @@
 // Cohesive single-column volcanic ascent substep integrator (~290 lines): dense-species melt extraction,
 // petrologic differentiation, Airy basal crust return, and compatibility wrapper for single-column tests.
-#include "crustal-tectonics/fn/AdvanceVolcanicColumn.hpp"
+#include "crustal-tectonics/fn/AdvanceBuoyantMeltColumn.hpp"
 
 #include "crustal-tectonics/constant/CrustalTectonicsConstants.hpp"
-#include "crustal-tectonics/fn/EvaluateVolcanicColumnRate.hpp"
+#include "crustal-tectonics/fn/BuoyantMeltPetrologyHelpers.hpp"
+#include "crustal-tectonics/fn/EvaluateBuoyantMeltColumnRate.hpp"
 #include "crustal-tectonics/fn/ProbeUpperMantleMelt.hpp"
-#include "crustal-tectonics/fn/VolcanicPetrologyHelpers.hpp"
 #include "matter/fn/ColumnGeometry.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "matter/fn/SpeciesInventoryOperations.hpp"
@@ -18,7 +18,7 @@
 namespace derivean::simulation::crustalTectonics {
 namespace {
 
-constexpr std::uint32_t maximumVolcanicColumnSubsteps = 512U;
+constexpr std::uint32_t maximumBuoyantMeltColumnSubsteps = 512U;
 
 void syncCellSpeciesMassesToFields(world::MaterialFields& fields, std::uint32_t cellIndex,
                                    std::span<const std::uint32_t> componentKeys, std::span<const double> initialMasses,
@@ -33,13 +33,13 @@ void syncCellSpeciesMassesToFields(world::MaterialFields& fields, std::uint32_t 
 
 } // namespace
 
-VolcanicColumnOutcome advanceVolcanicColumnWithDenseSpecies(
+BuoyantMeltColumnOutcome advanceBuoyantMeltColumnWithDenseSpecies(
     world::MaterialFields& fields, std::span<const thermodynamics::ThermodynamicState> states,
-    const VolcanicSpeciesCatalog& catalog, std::span<double> sourceSpeciesMassesKilograms,
+    const BuoyantMeltSpeciesCatalog& catalog, std::span<double> sourceSpeciesMassesKilograms,
     std::span<double> surfaceSpeciesMassesKilograms, const TectonicColumnDiagnostics& columnDiagnostics,
-    const VolcanicColumnContext& context, const CrustalTectonicsConfiguration& configuration,
-    VolcanicColumnScratch& scratch) {
-    VolcanicColumnOutcome outcome{};
+    const BuoyantMeltColumnContext& context, const CrustalTectonicsConfiguration& configuration,
+    BuoyantMeltColumnScratch& scratch) {
+    BuoyantMeltColumnOutcome outcome{};
     const std::uint32_t sourceCell = context.primarySourceCellIndex;
     const std::uint32_t surfaceCell = context.surfaceCellIndex;
     const std::size_t speciesCount = catalog.entries.size();
@@ -47,7 +47,7 @@ VolcanicColumnOutcome advanceVolcanicColumnWithDenseSpecies(
     const double initialSourceVolume = fields.volumeCubicMeters[sourceCell];
     const double minimumLocalSourceVolume = defaultMinimumLocalCellVolumeRetentionFraction * initialSourceVolume;
 
-    const auto initialSample = evaluateDenseVolcanicColumnRate(
+    const auto initialSample = evaluateDenseBuoyantMeltColumnRate(
         fields, states, catalog, sourceSpeciesMassesKilograms, surfaceSpeciesMassesKilograms, columnDiagnostics,
         context, configuration, minimumLocalSourceVolume, true, scratch);
     if (!(initialSample.darcyEruptionSpeedMetersPerSecond > 0.0) ||
@@ -70,8 +70,9 @@ VolcanicColumnOutcome advanceVolcanicColumnWithDenseSpecies(
             : 0.0;
     const double localThermalStepTarget = std::max(0.05 * initialSample.meltProbe.meltingBandWidthKelvin, 15.0);
     const double thermalSubsteps = temperatureDropEstimate / localThermalStepTarget;
-    const std::uint32_t substepCount = static_cast<std::uint32_t>(std::clamp(
-        std::ceil(std::max(volumeSubsteps, thermalSubsteps)), 1.0, static_cast<double>(maximumVolcanicColumnSubsteps)));
+    const std::uint32_t substepCount =
+        static_cast<std::uint32_t>(std::clamp(std::ceil(std::max(volumeSubsteps, thermalSubsteps)), 1.0,
+                                              static_cast<double>(maximumBuoyantMeltColumnSubsteps)));
     const double substepDurationSeconds = context.durationSeconds / static_cast<double>(substepCount);
 
     double preEruptionSurfaceMass = 0.0;
@@ -97,10 +98,11 @@ VolcanicColumnOutcome advanceVolcanicColumnWithDenseSpecies(
 
     for (std::uint32_t substep = 0U; substep < substepCount; ++substep) {
         const auto sample =
-            (substep == 0U) ? initialSample
-                            : evaluateDenseVolcanicColumnRate(fields, states, catalog, sourceSpeciesMassesKilograms,
-                                                              surfaceSpeciesMassesKilograms, columnDiagnostics, context,
-                                                              configuration, minimumLocalSourceVolume, true, scratch);
+            (substep == 0U)
+                ? initialSample
+                : evaluateDenseBuoyantMeltColumnRate(fields, states, catalog, sourceSpeciesMassesKilograms,
+                                                     surfaceSpeciesMassesKilograms, columnDiagnostics, context,
+                                                     configuration, minimumLocalSourceVolume, true, scratch);
         if (!(sample.darcyEruptionSpeedMetersPerSecond > 0.0) || !(sample.excessMeltVolumeCubicMeters > 0.0)) {
             break;
         }
@@ -210,7 +212,8 @@ VolcanicColumnOutcome advanceVolcanicColumnWithDenseSpecies(
                                                        : (substepEruptVolume * std::max(0.0, 1.0 - airyReturnRatio));
         fields.internalEnergyJoules[sourceCell] += returnedEnergy - eruptedEnergy;
         fields.internalEnergyJoules[surfaceCell] += eruptedEnergy - returnedEnergy;
-        restackVolcanicColumnVolumes(fields, context.columnIndex, sourceCell, surfaceCell, netSubstepRadialVolumeDelta);
+        restackBuoyantMeltColumnVolumes(fields, context.columnIndex, sourceCell, surfaceCell,
+                                        netSubstepRadialVolumeDelta);
 
         outcome.energyResidualJoules += (fields.internalEnergyJoules[sourceCell] - sourceBeforeEnergy) +
                                         (fields.internalEnergyJoules[surfaceCell] - surfaceBeforeEnergy);
@@ -243,12 +246,12 @@ VolcanicColumnOutcome advanceVolcanicColumnWithDenseSpecies(
     return outcome;
 }
 
-VolcanicColumnOutcome advanceVolcanicColumn(world::MaterialFields& fields,
-                                            std::span<const thermodynamics::ThermodynamicState> states,
-                                            std::span<const thermodynamics::ComponentLaw> laws,
-                                            const TectonicColumnDiagnostics& columnDiagnostics,
-                                            const VolcanicColumnContext& context,
-                                            const CrustalTectonicsConfiguration& configuration) {
+BuoyantMeltColumnOutcome advanceBuoyantMeltColumn(world::MaterialFields& fields,
+                                                  std::span<const thermodynamics::ThermodynamicState> states,
+                                                  std::span<const thermodynamics::ComponentLaw> laws,
+                                                  const TectonicColumnDiagnostics& columnDiagnostics,
+                                                  const BuoyantMeltColumnContext& context,
+                                                  const CrustalTectonicsConfiguration& configuration) {
     std::vector<std::uint32_t> observedKeys;
     for (const auto& entry : world::componentsAt(fields, context.primarySourceCellIndex)) {
         observedKeys.push_back(entry.component);
@@ -256,7 +259,7 @@ VolcanicColumnOutcome advanceVolcanicColumn(world::MaterialFields& fields,
     for (const auto& entry : world::componentsAt(fields, context.surfaceCellIndex)) {
         observedKeys.push_back(entry.component);
     }
-    const VolcanicSpeciesCatalog catalog = buildVolcanicSpeciesCatalog(observedKeys, laws);
+    const BuoyantMeltSpeciesCatalog catalog = buildBuoyantMeltSpeciesCatalog(observedKeys, laws);
     const std::size_t speciesCount = catalog.componentKeys.size();
     std::vector<double> sourceMasses(speciesCount, 0.0);
     std::vector<double> surfaceMasses(speciesCount, 0.0);
@@ -275,8 +278,8 @@ VolcanicColumnOutcome advanceVolcanicColumn(world::MaterialFields& fields,
     const std::vector<double> initialSourceMasses = sourceMasses;
     const std::vector<double> initialSurfaceMasses = surfaceMasses;
 
-    VolcanicColumnScratch scratch{};
-    VolcanicColumnOutcome outcome = advanceVolcanicColumnWithDenseSpecies(
+    BuoyantMeltColumnScratch scratch{};
+    BuoyantMeltColumnOutcome outcome = advanceBuoyantMeltColumnWithDenseSpecies(
         fields, states, catalog, sourceMasses, surfaceMasses, columnDiagnostics, context, configuration, scratch);
     if (outcome.massTransferred) {
         syncCellSpeciesMassesToFields(fields, context.primarySourceCellIndex, catalog.componentKeys,

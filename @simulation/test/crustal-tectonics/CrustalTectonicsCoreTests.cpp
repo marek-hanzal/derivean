@@ -1,9 +1,9 @@
 #include "SimulationTestSupport.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
-#include "crustal-tectonics/fn/AdvanceVolcanicColumn.hpp"
+#include "crustal-tectonics/fn/AdvanceBuoyantMeltColumn.hpp"
+#include "crustal-tectonics/fn/ApplyBuoyantMeltAscent.hpp"
 #include "crustal-tectonics/fn/ApplyCrustalDeformation.hpp"
-#include "crustal-tectonics/fn/ApplyVolcanicAscent.hpp"
 #include "crustal-tectonics/fn/ClassifyAndersonFault.hpp"
 #include "crustal-tectonics/fn/EvaluateLithosphericStress.hpp"
 #include "crustal-tectonics/fn/EvolveConvectionAndTectonics.hpp"
@@ -202,8 +202,8 @@ void checkVolcanicMeltAscentAndZeroMeltControl(int& failures) {
     auto configuration = crustalTectonics::makeDefaultCrustalTectonicsConfiguration();
     const double oneMillionYears = 1.0e6 * chronology::secondsPerJulianYear;
 
-    auto coldEruption = crustalTectonics::applyVolcanicAscent(coldFields, *coldStates, laws, zeroRadial, riftStress,
-                                                              oneMillionYears, configuration);
+    auto coldEruption = crustalTectonics::applyBuoyantMeltAscent(coldFields, *coldStates, laws, zeroRadial, riftStress,
+                                                                 oneMillionYears, configuration);
     requireSimulationCondition(failures,
                                coldEruption.has_value() && coldEruption->eruptedVolcanicMassKilograms == 0.0 &&
                                    coldEruption->activeVolcanicColumnCount == 0U,
@@ -222,8 +222,8 @@ void checkVolcanicMeltAscentAndZeroMeltControl(int& failures) {
     const std::uint32_t riftSurfaceCell = world::surfaceCellIndex(0U, layerCount);
     const double coldSurfaceEnergy = fields.internalEnergyJoules[riftSurfaceCell];
     world::MaterialFields subdividedFields = fields;
-    auto hotEruption = crustalTectonics::applyVolcanicAscent(fields, *hotStates, laws, zeroRadial, riftStress,
-                                                             oneMillionYears, configuration);
+    auto hotEruption = crustalTectonics::applyBuoyantMeltAscent(fields, *hotStates, laws, zeroRadial, riftStress,
+                                                                oneMillionYears, configuration);
     requireSimulationCondition(failures,
                                hotEruption.has_value() && hotEruption->eruptedVolcanicMassKilograms > 0.0 &&
                                    hotEruption->activeVolcanicColumnCount == 1U,
@@ -237,8 +237,8 @@ void checkVolcanicMeltAscentAndZeroMeltControl(int& failures) {
     // at fixed hydrostatic overburden pressure when radiative cooling maintains cold basal crust between steps.
     double subdividedEruptedMass = 0.0;
     for (int sub = 0; sub < 10; ++sub) {
-        auto subEruption = crustalTectonics::applyVolcanicAscent(subdividedFields, *hotStates, laws, zeroRadial,
-                                                                 riftStress, 0.1 * oneMillionYears, configuration);
+        auto subEruption = crustalTectonics::applyBuoyantMeltAscent(subdividedFields, *hotStates, laws, zeroRadial,
+                                                                    riftStress, 0.1 * oneMillionYears, configuration);
         requireSimulationCondition(failures, subEruption.has_value(), "Subdivided 100 kyr volcanic step succeeds");
         if (!subEruption) {
             break;
@@ -485,11 +485,11 @@ void checkLocalVolcanismIndependenceAndFaultRegimeInvariance(int& failures) {
     world::MaterialFields perturbedEruptFields = perturbedFields;
     auto baseVolcStress = *baseStress;
     auto perturbedVolcStress = *perturbedStress;
-    auto baseEruption = crustalTectonics::applyVolcanicAscent(baseEruptFields, *baseStates, laws, zeroRadial,
-                                                              baseVolcStress, oneMegayearSeconds, configuration);
+    auto baseEruption = crustalTectonics::applyBuoyantMeltAscent(baseEruptFields, *baseStates, laws, zeroRadial,
+                                                                 baseVolcStress, oneMegayearSeconds, configuration);
     auto perturbedEruption =
-        crustalTectonics::applyVolcanicAscent(perturbedEruptFields, *perturbedStates, laws, zeroRadial,
-                                              perturbedVolcStress, oneMegayearSeconds, configuration);
+        crustalTectonics::applyBuoyantMeltAscent(perturbedEruptFields, *perturbedStates, laws, zeroRadial,
+                                                 perturbedVolcStress, oneMegayearSeconds, configuration);
     requireSimulationCondition(
         failures,
         baseEruption.has_value() && perturbedEruption.has_value() &&
@@ -520,11 +520,11 @@ void checkLocalVolcanismIndependenceAndFaultRegimeInvariance(int& failures) {
         crustalTectonics::applyCrustalDeformation(clearedFields, *baseStates, edgeVelocities, cellViscosities,
                                                   clearedStress, oneMegayearSeconds, configuration, {}, &clearedMemory);
     auto labeledVolc =
-        crustalTectonics::applyVolcanicAscent(labeledFields, *baseStates, laws, zeroRadial, labeledStress,
-                                              oneMegayearSeconds, configuration, {}, &labeledMemory);
+        crustalTectonics::applyBuoyantMeltAscent(labeledFields, *baseStates, laws, zeroRadial, labeledStress,
+                                                 oneMegayearSeconds, configuration, {}, &labeledMemory);
     auto clearedVolc =
-        crustalTectonics::applyVolcanicAscent(clearedFields, *baseStates, laws, zeroRadial, clearedStress,
-                                              oneMegayearSeconds, configuration, {}, &clearedMemory);
+        crustalTectonics::applyBuoyantMeltAscent(clearedFields, *baseStates, laws, zeroRadial, clearedStress,
+                                                 oneMegayearSeconds, configuration, {}, &clearedMemory);
 
     bool bitwiseIdenticalWithoutLabels =
         labeledDeform.has_value() && clearedDeform.has_value() && labeledVolc.has_value() && clearedVolc.has_value() &&
@@ -653,7 +653,7 @@ void checkExactIsostaticCompensationAndClampedTransition(int& failures) {
     diagnostics.shearStrainRatePerSecond = 1.0e-14;
     diagnostics.deviatoricStressPascals = 2.0e8;
     diagnostics.yieldStressPascals = 1.0e8;
-    const crustalTectonics::VolcanicColumnContext context{
+    const crustalTectonics::BuoyantMeltColumnContext context{
         .columnIndex = columnIndex,
         .surfaceCellIndex = surfaceCell,
         .primarySourceCellIndex = sourceCell,
@@ -673,8 +673,8 @@ void checkExactIsostaticCompensationAndClampedTransition(int& failures) {
     // 1. Unconstrained airyReturnRatio == 1.0 -> bit-exact 0.0 net radial volume delta (zero v - (v/V)*V dust!),
     // while genuine buoyant melt emergence and volatile exsolution stay strictly positive and continuous.
     const double radiusBefore = equalDensityFields.surfaceRadiusMeters[columnIndex];
-    const auto fullCompOutcome = crustalTectonics::advanceVolcanicColumn(equalDensityFields, *equalStates, laws,
-                                                                         diagnostics, context, configuration);
+    const auto fullCompOutcome = crustalTectonics::advanceBuoyantMeltColumn(equalDensityFields, *equalStates, laws,
+                                                                            diagnostics, context, configuration);
     requireSimulationCondition(
         failures,
         fullCompOutcome.massTransferred && fullCompOutcome.eruptedVolumeCubicMeters > 0.0 &&
@@ -693,7 +693,7 @@ void checkExactIsostaticCompensationAndClampedTransition(int& failures) {
     if (lighterStates) {
         (*lighterStates)[surfaceCell].densityKilogramsPerCubicMeter =
             0.85 * (*lighterStates)[sourceCell].densityKilogramsPerCubicMeter;
-        const auto partialCompOutcome = crustalTectonics::advanceVolcanicColumn(
+        const auto partialCompOutcome = crustalTectonics::advanceBuoyantMeltColumn(
             lighterCrustFields, *lighterStates, laws, diagnostics, context, configuration);
         requireSimulationCondition(
             failures,
@@ -713,8 +713,8 @@ void checkExactIsostaticCompensationAndClampedTransition(int& failures) {
         clampedFields.internalEnergyJoules[surfaceCell] *= 0.05;
         auto tightConfig = configuration;
         tightConfig.maximumVolcanicSurfaceExchangeFraction = 0.02;
-        const auto clampedOutcome = crustalTectonics::advanceVolcanicColumn(clampedFields, *clampedStates, laws,
-                                                                            diagnostics, context, tightConfig);
+        const auto clampedOutcome = crustalTectonics::advanceBuoyantMeltColumn(clampedFields, *clampedStates, laws,
+                                                                               diagnostics, context, tightConfig);
         requireSimulationCondition(
             failures,
             clampedOutcome.massTransferred && clampedOutcome.eruptedVolumeCubicMeters > 0.0 &&
@@ -845,10 +845,10 @@ void checkParallelDeformationAndVolcanicDeterminism(int& failures) {
     auto volcanicStressEight = *baseStress;
     auto volcanicMorphologySingle = baseMorphology;
     auto volcanicMorphologyEight = baseMorphology;
-    auto volcanicSingle = crustalTectonics::applyVolcanicAscent(volcanicFieldsSingle, *recoveredStates, laws,
-                                                                radialVelocities, volcanicStressSingle, stepSeconds,
-                                                                configuration, {}, &volcanicMorphologySingle, nullptr);
-    auto volcanicEight = crustalTectonics::applyVolcanicAscent(
+    auto volcanicSingle = crustalTectonics::applyBuoyantMeltAscent(
+        volcanicFieldsSingle, *recoveredStates, laws, radialVelocities, volcanicStressSingle, stepSeconds,
+        configuration, {}, &volcanicMorphologySingle, nullptr);
+    auto volcanicEight = crustalTectonics::applyBuoyantMeltAscent(
         volcanicFieldsEight, *recoveredStates, laws, radialVelocities, volcanicStressEight, stepSeconds, configuration,
         {}, &volcanicMorphologyEight, &eightThreadQueue);
     requireSimulationCondition(
@@ -863,7 +863,7 @@ void checkParallelDeformationAndVolcanicDeterminism(int& failures) {
                                volcanicEight->emergedSurfaceFluidVolumeCubicMeters) &&
             doubleBitwiseEqual(volcanicSingle->advectionEnergyResidualJoules,
                                volcanicEight->advectionEnergyResidualJoules),
-        "Parallel applyVolcanicAscent is 1T == 8T bitwise identical on multi-chunk L=4 sphere");
+        "Parallel applyBuoyantMeltAscent is 1T == 8T bitwise identical on multi-chunk L=4 sphere");
 }
 
 } // namespace

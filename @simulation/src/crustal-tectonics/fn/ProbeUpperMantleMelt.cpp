@@ -11,10 +11,10 @@
 
 namespace derivean::simulation::crustalTectonics {
 
-DenseCellTemperatureSnapshot solveDenseCellTemperatureSnapshot(const VolcanicSpeciesCatalog& catalog,
+DenseCellTemperatureSnapshot solveDenseCellTemperatureSnapshot(const BuoyantMeltSpeciesCatalog& catalog,
                                                                std::span<const double> speciesMassesKilograms,
                                                                double pressurePascals, double internalEnergyJoules,
-                                                               VolcanicColumnScratch& scratch) {
+                                                               BuoyantMeltColumnScratch& scratch) {
     DenseCellTemperatureSnapshot snapshot{};
     scratch.snapshotMassesKilograms.clear();
     scratch.snapshotEquations.clear();
@@ -36,10 +36,10 @@ DenseCellTemperatureSnapshot solveDenseCellTemperatureSnapshot(const VolcanicSpe
     return snapshot;
 }
 
-UpperMantleMeltProbe probeDenseUpperMantlePartialMelt(const VolcanicSpeciesCatalog& catalog,
+UpperMantleMeltProbe probeDenseUpperMantlePartialMelt(const BuoyantMeltSpeciesCatalog& catalog,
                                                       std::span<const double> speciesMassesKilograms,
                                                       std::uint32_t cellIndex, double pressurePascals,
-                                                      double internalEnergyJoules, VolcanicColumnScratch& scratch) {
+                                                      double internalEnergyJoules, BuoyantMeltColumnScratch& scratch) {
     UpperMantleMeltProbe probe{};
     probe.sourceCellIndex = cellIndex;
     scratch.probeSpeciesSlots.clear();
@@ -133,8 +133,8 @@ UpperMantleMeltProbe probeDenseUpperMantlePartialMelt(const VolcanicSpeciesCatal
     return probe;
 }
 
-void restackVolcanicColumnVolumes(world::MaterialFields& fields, std::uint32_t columnIndex, std::uint32_t sourceCell,
-                                  std::uint32_t surfaceCell, double netShieldVolumeCubicMeters) noexcept {
+void restackBuoyantMeltColumnVolumes(world::MaterialFields& fields, std::uint32_t columnIndex, std::uint32_t sourceCell,
+                                     std::uint32_t surfaceCell, double netShieldVolumeCubicMeters) noexcept {
     if (netShieldVolumeCubicMeters == 0.0 || !(fields.volumeCubicMeters[sourceCell] > netShieldVolumeCubicMeters)) {
         return;
     }

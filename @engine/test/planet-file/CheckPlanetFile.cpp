@@ -11,6 +11,7 @@
 
 namespace derivean::engine::test {
 bool checkPlanetWriteInterruption(const std::filesystem::path& directory);
+bool checkPlanetArchiveContinuation();
 
 namespace {
 using planetFile::readPlanetFile;
@@ -125,7 +126,7 @@ bool checkPlanetFile() {
     try {
         const TemporaryDirectory directory;
         const bool passed = checkReplacement(directory.path) && checkReservation(directory.path) &&
-                            checkPlanetWriteInterruption(directory.path);
+                            checkPlanetWriteInterruption(directory.path) && checkPlanetArchiveContinuation();
         if (passed) {
             std::puts("S09a | planet file bounds, replacement, contention and failure recovery PASS");
         }

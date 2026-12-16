@@ -140,6 +140,8 @@ std::expected<CrustalSurfaceResult, std::string> evolveCrustalSurface(
                                         configuration, workingState, false, workQueue);
         result.totalEmplacedSurfaceFluidVolumeCubicMeters = fluidSummary.totalEmplacedFluidVolumeCubicMeters;
         result.surfaceFluidVolumeConservationRelativeError = fluidSummary.relativeVolumeConservationError;
+        result.unfinishedSurfaceFluidVolumeCubicMeters = fluidSummary.unfinishedMobileFluidVolumeCubicMeters;
+        result.unfinishedSurfaceFluidSpreadDurationSeconds = fluidSummary.unfinishedSpreadDurationSeconds;
         result.totalRequestedVolatileVolumeCubicMeters = fluidSummary.totalRequestedVolatileVolumeCubicMeters;
         result.totalCondensedVolatileVolumeCubicMeters = fluidSummary.totalCondensedVolatileVolumeCubicMeters;
         result.totalUncondensedVolatileVolumeCubicMeters = fluidSummary.totalUncondensedVolatileVolumeCubicMeters;

@@ -1,4 +1,4 @@
-#include "crustal-tectonics/fn/VolcanicPetrologyHelpers.hpp"
+#include "crustal-tectonics/fn/BuoyantMeltPetrologyHelpers.hpp"
 
 #include "thermodynamics/fn/ComponentLaws.hpp"
 #include "thermodynamics/fn/MaterialEvaluation.hpp"
@@ -127,7 +127,7 @@ void finalizeSurfaceFluidSourceRecord(SurfaceFluidRecordAccumulator& accumulator
 
 } // namespace
 
-void depositDenseExtractedMeltWithDifferentiation(const VolcanicSpeciesCatalog& catalog,
+void depositDenseExtractedMeltWithDifferentiation(const BuoyantMeltSpeciesCatalog& catalog,
                                                   std::span<double> sourceSpeciesMasses,
                                                   std::span<double> surfaceSpeciesMasses, std::uint32_t speciesSlot,
                                                   double deltaMeltMass, double sourcePressurePascals,
@@ -142,7 +142,7 @@ void depositDenseExtractedMeltWithDifferentiation(const VolcanicSpeciesCatalog& 
     sourceSpeciesMasses[speciesSlot] = nextSourceMass;
 
     const auto& entry = catalog.entries[speciesSlot];
-    const bool differentiates = entry.differentiationProductSlot != invalidVolcanicSpeciesSlot &&
+    const bool differentiates = entry.differentiationProductSlot != invalidBuoyantMeltSpeciesSlot &&
                                 entry.differentiationFraction > 0.0 &&
                                 sourcePressurePascals >= entry.minimumDifferentiationPressurePascals &&
                                 sourcePressurePascals <= entry.maximumDifferentiationPressurePascals;
@@ -158,13 +158,11 @@ void depositDenseExtractedMeltWithDifferentiation(const VolcanicSpeciesCatalog& 
     }
 }
 
-void populateSurfaceFluidSourceRecordFromDense(crustalSurface::SurfaceFluidSourceRecord& record,
-                                               std::uint32_t mantleColumnIndex, const VolcanicSpeciesCatalog& catalog,
-                                               std::span<const double> depositedMassBySpecies,
-                                               double emergingFluidVolumeCubicMeters,
-                                               double netRadialVolumeDeltaCubicMeters, double basalReturnFraction,
-                                               double sourceFluidTemperatureKelvin,
-                                               double remainingCoolingDurationSeconds) noexcept {
+void populateSurfaceFluidSourceRecordFromDense(
+    crustalSurface::SurfaceFluidSourceRecord& record, std::uint32_t mantleColumnIndex,
+    const BuoyantMeltSpeciesCatalog& catalog, std::span<const double> depositedMassBySpecies,
+    double emergingFluidVolumeCubicMeters, double netRadialVolumeDeltaCubicMeters, double basalReturnFraction,
+    double sourceFluidTemperatureKelvin, double remainingCoolingDurationSeconds) noexcept {
     initializeSurfaceFluidSourceRecordHeader(record, mantleColumnIndex, emergingFluidVolumeCubicMeters,
                                              netRadialVolumeDeltaCubicMeters, basalReturnFraction,
                                              sourceFluidTemperatureKelvin, remainingCoolingDurationSeconds);

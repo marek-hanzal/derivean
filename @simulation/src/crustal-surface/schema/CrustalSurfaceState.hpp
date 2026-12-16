@@ -14,6 +14,29 @@ inline constexpr std::uint32_t lowerCrustLayerIndex = 1U;
 inline constexpr std::uint32_t upperCrustLayerIndex = 2U;
 inline constexpr std::uint32_t surfaceCapLayerIndex = 3U;
 
+// Exact per-species thickness entry inside a multi-species stratigraphic layer cell.
+struct StratigraphyLayerSpeciesEntry {
+    std::uint8_t speciesKey = 0U;
+    float thicknessMeters = 0.0F;
+
+    bool operator==(const StratigraphyLayerSpeciesEntry&) const = default;
+};
+
+// Compact canonical sparse inventory for one stratigraphic layer storing all active species for cells
+// carrying >= 2 species. Empty and single-species cells store zero entries here and are represented
+// exactly by layerThicknessMeters + layerPrimarySpeciesKeys; layerPrimary/Secondary* are maintained
+// as a synchronized cached top-2 summary for display consumers.
+struct StratigraphyLayerMultiSpeciesInventory {
+    // Strictly ascending unique cell indices carrying >= 2 active species.
+    std::vector<std::uint32_t> cellIndices;
+    // CSR offsets into speciesEntries (empty when cellIndices is empty, else cellIndices.size() + 1).
+    std::vector<std::uint32_t> entryOffsets;
+    // Per-cell species entries sorted strictly ascending by speciesKey within each cell slice.
+    std::vector<StratigraphyLayerSpeciesEntry> speciesEntries;
+
+    bool operator==(const StratigraphyLayerMultiSpeciesInventory&) const = default;
+};
+
 // Authoritative 2D high-resolution crustal shell state on Voronoi level
 // L_surface = min(mantleSubdivisionLevel + 2, maximumPlanetarySubdivisionLevel).
 // At production L=5 3D mantle, L_surface = 7 (163,842 Voronoi cells, ~56 km spacing, ~60 bytes/cell = ~9.8 MiB).
@@ -31,10 +54,13 @@ struct CrustalSurfaceState {
     double rigidInteriorAreaFraction = 0.0;
 
     // Compact 4-layer stratigraphy: [0] Basement, [1] Lower Crust, [2] Upper Crust, [3] Surface Cap.
+    // layerPrimary/Secondary* act as a synchronized top-2 display summary; layerMultiSpeciesInventories
+    // holds the authoritative complete species thicknesses for all cells carrying >= 2 active species.
     std::array<std::vector<float>, crustalStratigraphyLayerCount> layerThicknessMeters{};
     std::array<std::vector<std::uint8_t>, crustalStratigraphyLayerCount> layerPrimarySpeciesKeys{};
     std::array<std::vector<std::uint8_t>, crustalStratigraphyLayerCount> layerSecondarySpeciesKeys{};
     std::array<std::vector<std::uint8_t>, crustalStratigraphyLayerCount> layerSecondaryFractionBytes{};
+    std::array<StratigraphyLayerMultiSpeciesInventory, crustalStratigraphyLayerCount> layerMultiSpeciesInventories{};
 
     // Authoritative surface elevation relative to planetary mean radius (Airy isostasy + dynamic topography).
     std::vector<float> surfaceElevationMeters;

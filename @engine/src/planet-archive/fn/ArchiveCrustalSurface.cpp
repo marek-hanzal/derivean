@@ -1,3 +1,5 @@
+// Cohesive crustal-surface archive codec (~285 lines): serializes 4-layer stratigraphy, cached top-2 display keys,
+// physical state fields, impact crater catalog, and trailing backward-compatible "CMSP" multi-species inventories.
 #include "planet-archive/fn/ArchiveCrustalSurface.hpp"
 
 #include "crustal-surface/fn/CrustalStratigraphyHelpers.hpp"
@@ -13,12 +15,58 @@
 namespace derivean::engine::planetArchive {
 namespace {
 
-constexpr std::uint32_t crustalSurfaceRecordSignature = 0x54535243U; // "CRST" little-endian
+constexpr std::uint32_t crustalSurfaceRecordSignature = 0x54535243U;     // "CRST" little-endian
+constexpr std::uint32_t multiSpeciesStratigraphySignature = 0x50534D43U; // "CMSP" little-endian
 constexpr std::size_t crustalSurfaceHeaderBytes =
     sizeof(std::uint32_t) * 4U + sizeof(std::uint64_t) + sizeof(double) * 3U;
 constexpr std::size_t crustalSurfaceBytesPerCell =
     simulation::crustalSurface::crustalStratigraphyLayerCount * (sizeof(float) + sizeof(std::uint8_t) * 3U) +
     sizeof(float) * 8U;
+constexpr std::size_t multiSpeciesCellHeaderBytes = sizeof(std::uint32_t) + sizeof(std::uint8_t);
+constexpr std::size_t multiSpeciesEntryBytes = sizeof(std::uint8_t) + sizeof(float);
+
+[[nodiscard]] bool hasConsistentMultiSpeciesInventories(
+    const simulation::crustalSurface::CrustalSurfaceState& state) noexcept {
+    for (std::uint32_t layerIndex = 0U; layerIndex < simulation::crustalSurface::crustalStratigraphyLayerCount;
+         ++layerIndex) {
+        const auto& inventory = state.layerMultiSpeciesInventories[layerIndex];
+        if (inventory.cellIndices.empty()) {
+            if (!inventory.entryOffsets.empty() || !inventory.speciesEntries.empty()) {
+                return false;
+            }
+            continue;
+        }
+        if (inventory.entryOffsets.size() != inventory.cellIndices.size() + 1U ||
+            inventory.entryOffsets.front() != 0U || inventory.entryOffsets.back() != inventory.speciesEntries.size()) {
+            return false;
+        }
+        for (std::size_t slot = 0U; slot < inventory.cellIndices.size(); ++slot) {
+            const std::uint32_t cellIndex = inventory.cellIndices[slot];
+            if (cellIndex >= state.cellCount || (slot > 0U && cellIndex <= inventory.cellIndices[slot - 1U])) {
+                return false;
+            }
+            const std::uint32_t beginOffset = inventory.entryOffsets[slot];
+            const std::uint32_t endOffset = inventory.entryOffsets[slot + 1U];
+            if (endOffset < beginOffset) {
+                return false;
+            }
+            const std::uint32_t speciesCount = endOffset - beginOffset;
+            if (speciesCount < 2U || speciesCount > simulation::crustalSurface::maximumIndexedSpeciesKey) {
+                return false;
+            }
+            for (std::uint32_t entryIndex = beginOffset; entryIndex < endOffset; ++entryIndex) {
+                const auto& entry = inventory.speciesEntries[entryIndex];
+                if (entry.speciesKey == 0U || !std::isfinite(entry.thicknessMeters) ||
+                    !(entry.thicknessMeters > 0.0F) ||
+                    (entryIndex > beginOffset &&
+                     entry.speciesKey <= inventory.speciesEntries[entryIndex - 1U].speciesKey)) {
+                    return false;
+                }
+            }
+        }
+    }
+    return true;
+}
 
 [[nodiscard]] bool hasConsistentCellArrays(const simulation::crustalSurface::CrustalSurfaceState& state) noexcept {
     const std::size_t count = state.cellCount;
@@ -35,7 +83,108 @@ constexpr std::size_t crustalSurfaceBytesPerCell =
            state.plateVelocityNorthMetersPerSecond.size() == count && state.plasticDamage.size() == count &&
            state.strainRateInvariantPerSecond.size() == count && state.surfaceSkinTemperatureKelvin.size() == count &&
            state.emplacedSurfaceFluidThicknessMeters.size() == count &&
-           state.surfaceFluidHeatFluxWattsPerSquareMeter.size() == count;
+           state.surfaceFluidHeatFluxWattsPerSquareMeter.size() == count && hasConsistentMultiSpeciesInventories(state);
+}
+
+[[nodiscard]] std::size_t computeMultiSpeciesArchiveBytes(
+    const simulation::crustalSurface::CrustalSurfaceState& state) noexcept {
+    std::size_t totalBytes =
+        sizeof(std::uint32_t) + simulation::crustalSurface::crustalStratigraphyLayerCount * sizeof(std::uint32_t);
+    for (std::uint32_t layerIndex = 0U; layerIndex < simulation::crustalSurface::crustalStratigraphyLayerCount;
+         ++layerIndex) {
+        const auto& inventory = state.layerMultiSpeciesInventories[layerIndex];
+        totalBytes += inventory.cellIndices.size() * multiSpeciesCellHeaderBytes +
+                      inventory.speciesEntries.size() * multiSpeciesEntryBytes;
+    }
+    return totalBytes;
+}
+
+void appendMultiSpeciesInventories(std::vector<std::byte>& bytes,
+                                   const simulation::crustalSurface::CrustalSurfaceState& state) {
+    number::append(bytes, multiSpeciesStratigraphySignature);
+    for (std::uint32_t layerIndex = 0U; layerIndex < simulation::crustalSurface::crustalStratigraphyLayerCount;
+         ++layerIndex) {
+        const auto& inventory = state.layerMultiSpeciesInventories[layerIndex];
+        const auto populatedCount = static_cast<std::uint32_t>(inventory.cellIndices.size());
+        number::append(bytes, populatedCount);
+        for (std::uint32_t slot = 0U; slot < populatedCount; ++slot) {
+            const std::uint32_t beginOffset = inventory.entryOffsets[slot];
+            const std::uint32_t endOffset = inventory.entryOffsets[slot + 1U];
+            number::append(bytes, inventory.cellIndices[slot]);
+            number::append(bytes, static_cast<std::uint8_t>(endOffset - beginOffset));
+            for (std::uint32_t entryIndex = beginOffset; entryIndex < endOffset; ++entryIndex) {
+                const auto& entry = inventory.speciesEntries[entryIndex];
+                number::append(bytes, entry.speciesKey);
+                number::appendBinary32(bytes, entry.thicknessMeters);
+            }
+        }
+    }
+}
+
+[[nodiscard]] std::expected<void, std::string> takeMultiSpeciesInventories(
+    std::span<const std::byte>& cursor, simulation::crustalSurface::CrustalSurfaceState& stateOut) {
+    if (cursor.empty()) {
+        // Legacy archive without multi-species block: cached top-2 layer fields remain authoritative.
+        return {};
+    }
+    if (cursor.size() < sizeof(std::uint32_t)) {
+        return std::unexpected("Truncated archived crustal multi-species stratigraphy header");
+    }
+    if (number::take<std::uint32_t>(cursor) != multiSpeciesStratigraphySignature) {
+        return std::unexpected("Unknown archived crustal multi-species stratigraphy signature");
+    }
+
+    for (std::uint32_t layerIndex = 0U; layerIndex < simulation::crustalSurface::crustalStratigraphyLayerCount;
+         ++layerIndex) {
+        if (cursor.size() < sizeof(std::uint32_t)) {
+            return std::unexpected("Truncated archived crustal multi-species layer cell count");
+        }
+        const std::uint32_t populatedCount = number::take<std::uint32_t>(cursor);
+        if (populatedCount > stateOut.cellCount) {
+            return std::unexpected("Archived crustal multi-species cell count exceeds grid size");
+        }
+        auto& inventory = stateOut.layerMultiSpeciesInventories[layerIndex];
+        if (populatedCount == 0U) {
+            continue;
+        }
+        inventory.cellIndices.reserve(populatedCount);
+        inventory.entryOffsets.reserve(static_cast<std::size_t>(populatedCount) + 1U);
+        for (std::uint32_t slot = 0U; slot < populatedCount; ++slot) {
+            if (cursor.size() < multiSpeciesCellHeaderBytes) {
+                return std::unexpected("Truncated archived crustal multi-species cell entry");
+            }
+            const std::uint32_t cellIndex = number::take<std::uint32_t>(cursor);
+            const std::uint8_t speciesCount = number::take<std::uint8_t>(cursor);
+            if (cellIndex >= stateOut.cellCount || (slot > 0U && cellIndex <= inventory.cellIndices.back()) ||
+                speciesCount < 2U || speciesCount > simulation::crustalSurface::maximumIndexedSpeciesKey) {
+                return std::unexpected("Archived crustal multi-species cell metadata is invalid");
+            }
+            if (cursor.size() < static_cast<std::size_t>(speciesCount) * multiSpeciesEntryBytes) {
+                return std::unexpected("Truncated archived crustal multi-species thickness entries");
+            }
+            inventory.cellIndices.push_back(cellIndex);
+            inventory.entryOffsets.push_back(static_cast<std::uint32_t>(inventory.speciesEntries.size()));
+            std::uint8_t previousKey = 0U;
+            for (std::uint8_t index = 0U; index < speciesCount; ++index) {
+                const std::uint8_t speciesKey = number::take<std::uint8_t>(cursor);
+                const float thicknessMeters = number::takeBinary32(cursor);
+                if (speciesKey == 0U || (index > 0U && speciesKey <= previousKey) || !std::isfinite(thicknessMeters) ||
+                    !(thicknessMeters > 0.0F)) {
+                    return std::unexpected("Archived crustal multi-species entry contains invalid key or thickness");
+                }
+                previousKey = speciesKey;
+                inventory.speciesEntries.push_back(simulation::crustalSurface::StratigraphyLayerSpeciesEntry{
+                    .speciesKey = speciesKey,
+                    .thicknessMeters = thicknessMeters,
+                });
+            }
+        }
+        inventory.entryOffsets.push_back(static_cast<std::uint32_t>(inventory.speciesEntries.size()));
+    }
+    if (!cursor.empty()) {
+        return std::unexpected("Unexpected trailing bytes after archived crustal multi-species stratigraphy");
+    }
+    return {};
 }
 
 [[nodiscard]] bool appendFiniteFloatArray(std::vector<std::byte>& bytes, std::span<const float> values) {
@@ -84,7 +233,8 @@ std::expected<std::vector<std::byte>, std::string> encodeCrustalSurfaceState(
     }
     const std::size_t totalBytes =
         crustalSurfaceHeaderBytes + static_cast<std::size_t>(crustalSurface.cellCount) * crustalSurfaceBytesPerCell +
-        computeImpactCraterCatalogArchiveBytes(crustalSurface.impactCatalog, crustalSurface.cellCount);
+        computeImpactCraterCatalogArchiveBytes(crustalSurface.impactCatalog, crustalSurface.cellCount) +
+        computeMultiSpeciesArchiveBytes(crustalSurface);
     if (totalBytes > maximumArchiveBytes) {
         return std::unexpected("Crustal surface continuation exceeds maximum archive size");
     }
@@ -123,6 +273,7 @@ std::expected<std::vector<std::byte>, std::string> encodeCrustalSurfaceState(
         !impactEncoded) {
         return std::unexpected(std::move(impactEncoded.error()));
     }
+    appendMultiSpeciesInventories(bytes, crustalSurface);
     return bytes;
 } catch (const std::exception& failure) {
     return std::unexpected(failure.what());
@@ -188,6 +339,9 @@ std::expected<simulation::crustalSurface::CrustalSurfaceState, std::string> deco
         return std::unexpected(std::move(decodedImpacts.error()));
     }
     state.impactCatalog = std::move(*decodedImpacts);
+    if (auto multiSpecies = takeMultiSpeciesInventories(cursor, state); !multiSpecies) {
+        return std::unexpected(std::move(multiSpecies.error()));
+    }
     return state;
 } catch (const std::exception& failure) {
     return std::unexpected(failure.what());

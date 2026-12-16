@@ -299,6 +299,26 @@ template <std::size_t FixedSpeciesCount>
     return summary;
 }
 
+template <std::size_t FixedSpeciesCount>
+[[nodiscard]] SurfaceFluidGatherChunkSummary gatherAndCoolSparseLoop(
+    std::span<const std::uint32_t> cellIndices, const SurfaceFluidTransportGeometry& geometry,
+    const SurfaceFluidTransportWorkspace& workspace, const std::uint8_t* isMobile, const double* cellSlotOutflowRates,
+    const SurfaceFluidDonorScalarState* donorScalars, double exposedCrustFraction, double substepSeconds,
+    double* speciesScratchPointer, SurfaceFluidNextStateBuffers& nextBuffers, std::uint8_t* isActiveOut) noexcept {
+    SurfaceFluidGatherChunkSummary summary{};
+    const std::size_t runtimeSpeciesCount = workspace.activeSpeciesCount;
+    for (const std::uint32_t cellIndex : cellIndices) {
+        if (gatherAndCoolCell<FixedSpeciesCount>(
+                cellIndex, isMobile[cellIndex] != 0U, geometry, workspace, runtimeSpeciesCount, cellSlotOutflowRates,
+                donorScalars, exposedCrustFraction, substepSeconds, speciesScratchPointer, nextBuffers, isActiveOut)) {
+            ++summary.mobileCellCount;
+            summary.maximumMobileThicknessMeters =
+                std::max(summary.maximumMobileThicknessMeters, nextBuffers.thicknessMeters[cellIndex]);
+        }
+    }
+    return summary;
+}
+
 } // namespace
 
 double evaluateDenseOutflowRange(std::uint32_t beginCell, std::uint32_t endCell,
@@ -401,17 +421,24 @@ SurfaceFluidGatherChunkSummary gatherAndCoolSparseRange(
         overflowSpeciesScratch.resize(activeSpeciesCount, 0.0);
         speciesScratchPointer = overflowSpeciesScratch.data();
     }
-    SurfaceFluidGatherChunkSummary summary{};
-    for (const std::uint32_t cellIndex : cellIndices) {
-        if (gatherAndCoolCell<0U>(cellIndex, isMobile[cellIndex] != 0U, geometry, workspace, activeSpeciesCount,
-                                  cellSlotOutflowRates, donorScalars, exposedCrustFraction, substepSeconds,
-                                  speciesScratchPointer, nextBuffers, isActiveOut)) {
-            ++summary.mobileCellCount;
-            summary.maximumMobileThicknessMeters =
-                std::max(summary.maximumMobileThicknessMeters, nextBuffers.thicknessMeters[cellIndex]);
-        }
+    switch (activeSpeciesCount) {
+    case 1U:
+        return gatherAndCoolSparseLoop<1U>(cellIndices, geometry, workspace, isMobile, cellSlotOutflowRates,
+                                           donorScalars, exposedCrustFraction, substepSeconds, speciesScratchPointer,
+                                           nextBuffers, isActiveOut);
+    case 2U:
+        return gatherAndCoolSparseLoop<2U>(cellIndices, geometry, workspace, isMobile, cellSlotOutflowRates,
+                                           donorScalars, exposedCrustFraction, substepSeconds, speciesScratchPointer,
+                                           nextBuffers, isActiveOut);
+    case 3U:
+        return gatherAndCoolSparseLoop<3U>(cellIndices, geometry, workspace, isMobile, cellSlotOutflowRates,
+                                           donorScalars, exposedCrustFraction, substepSeconds, speciesScratchPointer,
+                                           nextBuffers, isActiveOut);
+    default:
+        return gatherAndCoolSparseLoop<0U>(cellIndices, geometry, workspace, isMobile, cellSlotOutflowRates,
+                                           donorScalars, exposedCrustFraction, substepSeconds, speciesScratchPointer,
+                                           nextBuffers, isActiveOut);
     }
-    return summary;
 }
 
 } // namespace derivean::simulation::crustalSurface

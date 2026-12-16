@@ -4,7 +4,7 @@ namespace derivean::simulation::crustalTectonics {
 
 // Purely local continuum inputs for Lister & Kerr (1991) buoyant dike rupture and conduit opening.
 // Deliberately excludes post-computation diagnostic labels (FaultRegime) and global planetary statistics.
-struct LocalVolcanicConduitInputs {
+struct LocalBuoyantMeltConduitInputs {
     double horizontalDivergencePerSecond = 0.0;
     double shearStrainRatePerSecond = 0.0;
     double drivingStressPascals = 0.0;
@@ -18,6 +18,6 @@ struct LocalVolcanicConduitInputs {
 
 // Evaluates smooth C^1 volcanic conduit transmittance in [0, 1] strictly from local magma overpressure
 // versus stress- and damage-modulated local lithospheric rupture strength (Lister & Kerr 1991; Rubin 1995).
-[[nodiscard]] double computeVolcanicConduitTransmittance(const LocalVolcanicConduitInputs& inputs) noexcept;
+[[nodiscard]] double computeBuoyantMeltConduitTransmittance(const LocalBuoyantMeltConduitInputs& inputs) noexcept;
 
 } // namespace derivean::simulation::crustalTectonics

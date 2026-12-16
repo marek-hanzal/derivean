@@ -1,5 +1,8 @@
+// Cohesive column-to-surface crust differentiation remap and uniform surface-cap compaction (~265 lines):
+// conservative child-area weighting and full multi-species proportional burial compaction into lower/upper crust.
 #include "crustal-surface/fn/ApplyStratigraphicPetrology.hpp"
 
+#include "crustal-surface/fn/StratigraphyMultiSpeciesInventory.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 
 #include <algorithm>
@@ -43,6 +46,12 @@ DifferentiatedCrustDepositSummary depositNewlyDifferentiatedColumnCrust(
     world::CompensatedSum totalRequestedVolume{};
     world::CompensatedSum totalPreFloatVolume{};
     world::CompensatedSum totalPostFloatVolume{};
+    std::array<std::vector<StratigraphyCellSpeciesUpdate>, crustalStratigraphyLayerCount> layerSpeciesUpdates{};
+    std::array<std::vector<std::uint32_t>, crustalStratigraphyLayerCount> layerSlotLookups{};
+    for (std::uint32_t layerIndex = 0U; layerIndex < crustalStratigraphyLayerCount; ++layerIndex) {
+        layerSlotLookups[layerIndex] =
+            buildLayerMultiSpeciesSlotLookup(stateInOut.layerMultiSpeciesInventories[layerIndex], stateInOut.cellCount);
+    }
 
     std::size_t cursor = 0U;
     while (cursor < orderedIndices.size()) {
@@ -128,6 +137,7 @@ DifferentiatedCrustDepositSummary depositNewlyDifferentiatedColumnCrust(
 
         world::CompensatedSum groupPreFloatVolume{};
         world::CompensatedSum groupPostFloatVolume{};
+        const auto& targetSlotLookup = layerSlotLookups[targetLayerIndex];
         for (std::uint32_t childSlot = childBegin; childSlot < childEnd; ++childSlot) {
             const std::uint32_t childCell = mapping.surfaceChildrenByMantleColumn[childSlot];
             const double childArea = radiusSquaredSquareMeters * surfaceGrid.cellSolidAnglesSteradians[childCell];
@@ -136,7 +146,11 @@ DifferentiatedCrustDepositSummary depositNewlyDifferentiatedColumnCrust(
             }
             const double beforeThickness =
                 std::max(static_cast<double>(stateInOut.layerThicknessMeters[targetLayerIndex][childCell]), 0.0);
-            mixLayerMultiSpeciesComposition(stateInOut, targetLayerIndex, childCell, beforeThickness, incomingSpan);
+            const std::uint32_t existingSlot =
+                targetSlotLookup.empty() ? invalidStratigraphyInventorySlot : targetSlotLookup[childCell];
+            mixLayerMultiSpeciesCompositionIntoBuffer(stateInOut, targetLayerIndex, childCell, beforeThickness,
+                                                      incomingSpan, layerSpeciesUpdates[targetLayerIndex], existingSlot,
+                                                      true);
             const double afterThickness =
                 std::max(static_cast<double>(stateInOut.layerThicknessMeters[targetLayerIndex][childCell]), 0.0);
             world::accumulate(groupPreFloatVolume, groupTotalDeltaThickness * childArea);
@@ -157,22 +171,43 @@ DifferentiatedCrustDepositSummary depositNewlyDifferentiatedColumnCrust(
         cursor = groupEnd;
     }
 
+    for (std::uint32_t layerIndex = 0U; layerIndex < crustalStratigraphyLayerCount; ++layerIndex) {
+        applyStratigraphyMultiSpeciesUpdates(stateInOut.layerMultiSpeciesInventories[layerIndex],
+                                             layerSpeciesUpdates[layerIndex]);
+    }
+
     summary.requestedVolumeCubicMeters = world::combined(totalRequestedVolume);
     summary.depositedVolumeBeforeFloatStorageCubicMeters = world::combined(totalPreFloatVolume);
     summary.depositedVolumeAfterFloatStorageCubicMeters = world::combined(totalPostFloatVolume);
     return summary;
 }
 
-bool compactSurfaceCapStratigraphy(const SpeciesPropertyLookup& lookup, CrustalSurfaceState& stateInOut) noexcept {
+bool compactSurfaceCapStratigraphy(const SpeciesPropertyLookup& lookup, CrustalSurfaceState& stateInOut) {
     bool anyCellCompacted = false;
     const std::uint32_t cellCount = stateInOut.cellCount;
+    const auto capSlotLookup =
+        buildLayerMultiSpeciesSlotLookup(stateInOut.layerMultiSpeciesInventories[surfaceCapLayerIndex], cellCount);
+    const auto lowerSlotLookup =
+        buildLayerMultiSpeciesSlotLookup(stateInOut.layerMultiSpeciesInventories[lowerCrustLayerIndex], cellCount);
+    const auto upperSlotLookup =
+        buildLayerMultiSpeciesSlotLookup(stateInOut.layerMultiSpeciesInventories[upperCrustLayerIndex], cellCount);
+
+    std::vector<StratigraphyCellSpeciesUpdate> capUpdates;
+    std::vector<StratigraphyCellSpeciesUpdate> lowerUpdates;
+    std::vector<StratigraphyCellSpeciesUpdate> upperUpdates;
+    std::array<SpeciesThicknessContribution, maximumIndexedSpeciesKey> capSpecies{};
+    std::array<SpeciesThicknessContribution, maximumIndexedSpeciesKey> buriedSpecies{};
+    std::array<SpeciesThicknessContribution, maximumIndexedSpeciesKey> retainedSpecies{};
+
     for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
         const double existingCap =
             std::max(static_cast<double>(stateInOut.layerThicknessMeters[surfaceCapLayerIndex][cellIndex]), 0.0);
         if (!(existingCap > surfaceCapBurialTransferThresholdMeters)) {
             continue;
         }
-        const double buriedThickness = existingCap - surfaceCapBurialTransferThresholdMeters;
+        const double buriedFraction =
+            std::clamp((existingCap - surfaceCapBurialTransferThresholdMeters) / existingCap, 0.0, 1.0);
+        const double retainedFraction = 1.0 - buriedFraction;
         const std::uint8_t capPrimaryKey = stateInOut.layerPrimarySpeciesKeys[surfaceCapLayerIndex][cellIndex];
         std::uint32_t burialLayer = lowerCrustLayerIndex;
         if (capPrimaryKey < maximumIndexedSpeciesKey && lookup.equations[capPrimaryKey] != nullptr) {
@@ -184,15 +219,45 @@ bool compactSurfaceCapStratigraphy(const SpeciesPropertyLookup& lookup, CrustalS
                 burialLayer = upperCrustLayerIndex;
             }
         }
+
+        const std::uint32_t capSlot =
+            capSlotLookup.empty() ? invalidStratigraphyInventorySlot : capSlotLookup[cellIndex];
+        const std::uint32_t speciesCount =
+            readLayerSpeciesThicknesses(stateInOut, surfaceCapLayerIndex, cellIndex, capSpecies, capSlot, true);
+        for (std::uint32_t index = 0U; index < speciesCount; ++index) {
+            buriedSpecies[index] = SpeciesThicknessContribution{
+                .speciesKey = capSpecies[index].speciesKey,
+                .thicknessMeters = capSpecies[index].thicknessMeters * buriedFraction,
+            };
+            retainedSpecies[index] = SpeciesThicknessContribution{
+                .speciesKey = capSpecies[index].speciesKey,
+                .thicknessMeters = capSpecies[index].thicknessMeters * retainedFraction,
+            };
+        }
+
         const double existingTarget =
             std::max(static_cast<double>(stateInOut.layerThicknessMeters[burialLayer][cellIndex]), 0.0);
-        mixLayerComposition(
-            stateInOut, burialLayer, cellIndex, existingTarget, buriedThickness, capPrimaryKey,
-            stateInOut.layerSecondarySpeciesKeys[surfaceCapLayerIndex][cellIndex],
-            static_cast<double>(stateInOut.layerSecondaryFractionBytes[surfaceCapLayerIndex][cellIndex]) / 255.0);
-        stateInOut.layerThicknessMeters[surfaceCapLayerIndex][cellIndex] =
-            static_cast<float>(surfaceCapBurialTransferThresholdMeters);
+        const auto& targetSlotLookup = (burialLayer == upperCrustLayerIndex) ? upperSlotLookup : lowerSlotLookup;
+        const std::uint32_t targetSlot =
+            targetSlotLookup.empty() ? invalidStratigraphyInventorySlot : targetSlotLookup[cellIndex];
+        auto& targetUpdates = (burialLayer == upperCrustLayerIndex) ? upperUpdates : lowerUpdates;
+        mixLayerMultiSpeciesCompositionIntoBuffer(
+            stateInOut, burialLayer, cellIndex, existingTarget,
+            std::span<const SpeciesThicknessContribution>(buriedSpecies.data(), speciesCount), targetUpdates,
+            targetSlot, true);
+        commitLayerSpeciesComposition(
+            stateInOut, surfaceCapLayerIndex, cellIndex,
+            std::span<const SpeciesThicknessContribution>(retainedSpecies.data(), speciesCount), capUpdates,
+            capSlot != invalidStratigraphyInventorySlot);
         anyCellCompacted = true;
+    }
+
+    if (anyCellCompacted) {
+        applyStratigraphyMultiSpeciesUpdates(stateInOut.layerMultiSpeciesInventories[surfaceCapLayerIndex], capUpdates);
+        applyStratigraphyMultiSpeciesUpdates(stateInOut.layerMultiSpeciesInventories[lowerCrustLayerIndex],
+                                             lowerUpdates);
+        applyStratigraphyMultiSpeciesUpdates(stateInOut.layerMultiSpeciesInventories[upperCrustLayerIndex],
+                                             upperUpdates);
     }
     return anyCellCompacted;
 }

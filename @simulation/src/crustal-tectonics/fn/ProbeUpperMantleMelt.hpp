@@ -1,6 +1,6 @@
 #pragma once
 
-#include "crustal-tectonics/fn/VolcanicSpeciesCatalog.hpp"
+#include "crustal-tectonics/fn/BuoyantMeltSpeciesCatalog.hpp"
 #include "matter/schema/MaterialFields.hpp"
 #include "thermodynamics/schema/ComponentLaw.hpp"
 
@@ -30,20 +30,20 @@ struct DenseCellTemperatureSnapshot {
 
 // Solves cell temperature from dense species masses and internal energy, populating scratch snapshot buffers.
 [[nodiscard]] DenseCellTemperatureSnapshot solveDenseCellTemperatureSnapshot(
-    const VolcanicSpeciesCatalog& catalog, std::span<const double> speciesMassesKilograms, double pressurePascals,
-    double internalEnergyJoules, VolcanicColumnScratch& scratch);
+    const BuoyantMeltSpeciesCatalog& catalog, std::span<const double> speciesMassesKilograms, double pressurePascals,
+    double internalEnergyJoules, BuoyantMeltColumnScratch& scratch);
 
 // Probes current post-convection partial melt state directly from dense species masses and internal energy
 // at the cell's hydrostatic pressure using pre-indexed MaterialEquationOfState catalog entries.
-[[nodiscard]] UpperMantleMeltProbe probeDenseUpperMantlePartialMelt(const VolcanicSpeciesCatalog& catalog,
+[[nodiscard]] UpperMantleMeltProbe probeDenseUpperMantlePartialMelt(const BuoyantMeltSpeciesCatalog& catalog,
                                                                     std::span<const double> speciesMassesKilograms,
                                                                     std::uint32_t cellIndex, double pressurePascals,
                                                                     double internalEnergyJoules,
-                                                                    VolcanicColumnScratch& scratch);
+                                                                    BuoyantMeltColumnScratch& scratch);
 
 // Re-stacks radial shell boundaries and centroids along one column from sourceCell outward after
 // conservative magma-ascent / crustal-return shield volume redistribution.
-void restackVolcanicColumnVolumes(world::MaterialFields& fields, std::uint32_t columnIndex, std::uint32_t sourceCell,
-                                  std::uint32_t surfaceCell, double netShieldVolumeCubicMeters) noexcept;
+void restackBuoyantMeltColumnVolumes(world::MaterialFields& fields, std::uint32_t columnIndex, std::uint32_t sourceCell,
+                                     std::uint32_t surfaceCell, double netShieldVolumeCubicMeters) noexcept;
 
 } // namespace derivean::simulation::crustalTectonics

@@ -1,8 +1,8 @@
-#include "crustal-tectonics/fn/ApplyVolcanicAscent.hpp"
+#include "crustal-tectonics/fn/ApplyBuoyantMeltAscent.hpp"
 
-#include "crustal-tectonics/fn/AdvanceVolcanicColumn.hpp"
+#include "crustal-tectonics/fn/AdvanceBuoyantMeltColumn.hpp"
+#include "crustal-tectonics/fn/BuoyantMeltSpeciesCatalog.hpp"
 #include "crustal-tectonics/fn/UpdateMorphologyMemory.hpp"
-#include "crustal-tectonics/fn/VolcanicSpeciesCatalog.hpp"
 #include "matter/fn/ColumnGeometry.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "matter/fn/MaterialTotals.hpp"
@@ -16,7 +16,7 @@
 
 namespace derivean::simulation::crustalTectonics {
 
-std::expected<VolcanicAscentSummary, std::string> applyVolcanicAscent(
+std::expected<BuoyantMeltAscentSummary, std::string> applyBuoyantMeltAscent(
     world::MaterialFields& fields, std::span<const thermodynamics::ThermodynamicState> states,
     std::span<const thermodynamics::ComponentLaw> laws,
     std::span<const double> upperMantleRadialVelocitiesMetersPerSecond, LithosphericStressField& stressField,
@@ -24,7 +24,7 @@ std::expected<VolcanicAscentSummary, std::string> applyVolcanicAscent(
     PlanetaryMorphologyMemory* morphologyMemory, core::WorkQueue* workQueue) {
     const std::uint32_t radialLayerCount = fields.radialLayerCount;
     if (radialLayerCount < 2U || !(durationSeconds > 0.0) || !std::isfinite(durationSeconds)) {
-        return VolcanicAscentSummary{};
+        return BuoyantMeltAscentSummary{};
     }
     if (cancellation.stop_requested()) {
         return std::unexpected("Volcanic magma ascent cancelled");
@@ -36,21 +36,21 @@ std::expected<VolcanicAscentSummary, std::string> applyVolcanicAscent(
     const double totalPlanetMass = world::componentMassKilograms(fields.components);
     const bool trackMorphology = morphologyMemory != nullptr && morphologyMemory->columns.size() == columnCount;
 
-    VolcanicTwoLayerSpeciesTable twoLayerTable = unpackVolcanicTwoLayerSpeciesTable(fields, laws, workQueue);
+    BuoyantMeltTwoLayerSpeciesTable twoLayerTable = unpackBuoyantMeltTwoLayerSpeciesTable(fields, laws, workQueue);
     const std::size_t speciesCount = twoLayerTable.catalog.componentKeys.size();
-    std::vector<VolcanicColumnOutcome> outcomes(columnCount);
+    std::vector<BuoyantMeltColumnOutcome> outcomes(columnCount);
     std::vector<std::uint8_t> modifiedColumns(columnCount, 0U);
     std::atomic<bool> wasCancelled{false};
 
-    constexpr std::size_t volcanicColumnChunkSize = 64U;
+    constexpr std::size_t buoyantMeltColumnChunkSize = 64U;
     const std::size_t chunkCount =
-        (static_cast<std::size_t>(columnCount) + volcanicColumnChunkSize - 1U) / volcanicColumnChunkSize;
+        (static_cast<std::size_t>(columnCount) + buoyantMeltColumnChunkSize - 1U) / buoyantMeltColumnChunkSize;
 
     const auto processChunk = [&](std::size_t chunkIndex) {
-        const std::uint32_t beginColumn = static_cast<std::uint32_t>(chunkIndex * volcanicColumnChunkSize);
+        const std::uint32_t beginColumn = static_cast<std::uint32_t>(chunkIndex * buoyantMeltColumnChunkSize);
         const std::uint32_t endColumn = static_cast<std::uint32_t>(
-            std::min<std::size_t>(static_cast<std::size_t>(beginColumn) + volcanicColumnChunkSize, columnCount));
-        VolcanicColumnScratch scratch{};
+            std::min<std::size_t>(static_cast<std::size_t>(beginColumn) + buoyantMeltColumnChunkSize, columnCount));
+        BuoyantMeltColumnScratch scratch{};
         scratch.snapshotMassesKilograms.reserve(speciesCount);
         scratch.snapshotEquations.reserve(speciesCount);
         scratch.surfaceSnapshotMassesKilograms.reserve(speciesCount);
@@ -97,9 +97,9 @@ std::expected<VolcanicAscentSummary, std::string> applyVolcanicAscent(
 
             // 100% local smooth physical conduit eruption modulated continuously by solid fraction (1 - fluidMobility)
             // and Stefan solid lid thickness, with zero hard mobility cutoff cliff and zero FaultRegime branching.
-            VolcanicColumnOutcome outcome{};
+            BuoyantMeltColumnOutcome outcome{};
             if (surfaceSolidFraction > 1.0e-4 && conductiveCrustThickness > 0.0) {
-                const VolcanicColumnContext columnContext{
+                const BuoyantMeltColumnContext columnContext{
                     .columnIndex = column,
                     .surfaceCellIndex = surfaceCell,
                     .primarySourceCellIndex = world::columnCellIndex(column, upperMantleLayer, radialLayerCount),
@@ -115,7 +115,7 @@ std::expected<VolcanicAscentSummary, std::string> applyVolcanicAscent(
                     .durationSeconds = durationSeconds,
                 };
                 const std::size_t speciesOffset = static_cast<std::size_t>(column) * speciesCount;
-                outcome = advanceVolcanicColumnWithDenseSpecies(
+                outcome = advanceBuoyantMeltColumnWithDenseSpecies(
                     fields, states, twoLayerTable.catalog,
                     std::span<double>(twoLayerTable.sourceSpeciesMassesKilograms.data() + speciesOffset, speciesCount),
                     std::span<double>(twoLayerTable.surfaceSpeciesMassesKilograms.data() + speciesOffset, speciesCount),
@@ -181,13 +181,13 @@ std::expected<VolcanicAscentSummary, std::string> applyVolcanicAscent(
 
     if (anyMassTransferred) {
         if (auto repacked =
-                repackVolcanicTwoLayerSpeciesTable(twoLayerTable, modifiedColumns, fields, "Volcanic ascent");
+                repackBuoyantMeltTwoLayerSpeciesTable(twoLayerTable, modifiedColumns, fields, "Volcanic ascent");
             !repacked) {
             return std::unexpected(std::move(repacked.error()));
         }
     }
 
-    return VolcanicAscentSummary{
+    return BuoyantMeltAscentSummary{
         .eruptedVolcanicMassKilograms = world::combined(totalEruptedMassSum),
         .emergedSurfaceFluidVolumeCubicMeters = world::combined(totalEmergedFluidVolumeSum),
         .netRadialVolumeDeltaCubicMeters = world::combined(totalNetRadialVolumeDeltaSum),

@@ -3,6 +3,7 @@
 // and skin-temperature recovery on load.
 #include "planet-restoration/fn/PlanetRestoration.hpp"
 
+#include "crustal-surface/fn/CrustalStratigraphyHelpers.hpp"
 #include "crustal-surface/fn/EvolveCrustalSurface.hpp"
 #include "crustal-surface/fn/InitializeCrustalSurface.hpp"
 #include "gravity/fn/Gravity.hpp"
@@ -245,8 +246,9 @@ std::expected<planetRun::Status, std::string> decode(std::span<const std::byte> 
             std::make_shared<const simulation::crustalSurface::CrustalSurfaceState>(std::move(*initializedSurface));
     } else {
         auto mutableSurface = *restoredContinuation.crustalSurface;
+        const auto speciesLookup = simulation::crustalSurface::buildSpeciesPropertyLookup(componentLaws);
         columnSkinTemperatures = simulation::crustalSurface::refreshSurfaceSkinTemperaturesAndAggregateColumns(
-            columnSkinTemperatures, mutableSurface);
+            columnSkinTemperatures, mutableSurface, &speciesLookup);
         restoredContinuation.crustalSurface =
             std::make_shared<const simulation::crustalSurface::CrustalSurfaceState>(std::move(mutableSurface));
     }

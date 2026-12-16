@@ -7,7 +7,8 @@
 #include "crustal-surface/fn/EvolveCrustalSurface.hpp"
 #include "crustal-surface/fn/EvolveSurfaceFluidTransport.hpp"
 #include "crustal-surface/fn/InitializeCrustalSurface.hpp"
-#include "crustal-tectonics/fn/VolcanicPetrologyHelpers.hpp"
+#include "crustal-surface/fn/StratigraphyMultiSpeciesInventory.hpp"
+#include "crustal-tectonics/fn/BuoyantMeltPetrologyHelpers.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-initialization/fn/InitializePlanet.hpp"
 #include "spherical-multigrid/fn/AcquireSphericalGridHierarchy.hpp"
@@ -462,8 +463,8 @@ void checkFixThreeMultiSpeciesContinuityAndConcurrentVolatiles(int& failures) {
         "Fix #3: 49.9999%/50%/50.0001% VOLUME crossover stays continuous within 1 quantization LSB and is "
         "bitwise invariant to species ordering");
 
-    // 2. Three-species mixture (45% basalt, 35% felsic, 20% forsterite): exact per-species transport + 6-permutation
-    // bitwise invariance.
+    // 2. Three-species mixture (45% basalt, 35% felsic, 20% forsterite): exact per-species transport,
+    // readback from actual 2D layer inventory (layers 1..3), exact 3-species density, and 6-permutation invariance.
     {
         std::array<crustalSurface::SurfaceFluidSpeciesComponent, 3> trio{{
             {.speciesKey = static_cast<std::uint8_t>(thermodynamics::basaltComponent), .volumeFraction = 0.45},
@@ -474,7 +475,16 @@ void checkFixThreeMultiSpeciesContinuityAndConcurrentVolatiles(int& failures) {
         crustalSurface::CrustalSurfaceState referenceState{};
         bool hasReference = false;
         bool allPermutationsIdentical = true;
-        bool allSpeciesConserved = true;
+        bool allSpeciesConservedInSummary = true;
+        bool allSpeciesConservedInLayers = true;
+        bool threeSpeciesDensityAccurate = true;
+        const double expectedThreeSpeciesDensity =
+            0.45 * crustalSurface::speciesReferenceDensity(lookup,
+                                                           static_cast<std::uint8_t>(thermodynamics::basaltComponent)) +
+            0.35 * crustalSurface::speciesReferenceDensity(lookup,
+                                                           static_cast<std::uint8_t>(thermodynamics::felsicComponent)) +
+            0.20 * crustalSurface::speciesReferenceDensity(
+                       lookup, static_cast<std::uint8_t>(thermodynamics::forsteriteComponent));
         do {
             auto state = makeFlatAuditSurfaceState(2U, 4U, cellCount);
             crustalSurface::SurfaceFluidSourceRecord record{};
@@ -492,7 +502,42 @@ void checkFixThreeMultiSpeciesContinuityAndConcurrentVolatiles(int& failures) {
             for (const auto& entry : trio) {
                 const double expected = 5.0e13 * entry.volumeFraction;
                 const double actual = summary.emplacedVolumeBySpeciesCubicMeters[entry.speciesKey];
-                allSpeciesConserved = allSpeciesConserved && (std::abs(actual - expected) / expected < 1.0e-12);
+                allSpeciesConservedInSummary =
+                    allSpeciesConservedInSummary && (std::abs(actual - expected) / expected < 1.0e-12);
+            }
+
+            // Read back EVERY species directly from authoritative 2D layer inventories across layers 1..3.
+            const double radiusSquared = state.planetRadiusMeters * state.planetRadiusMeters;
+            std::array<world::CompensatedSum, crustalSurface::maximumIndexedSpeciesKey> layerSpeciesVolumes{};
+            std::array<crustalSurface::SpeciesThicknessContribution, crustalSurface::maximumIndexedSpeciesKey>
+                cellEntries{};
+            for (std::uint32_t layer = crustalSurface::lowerCrustLayerIndex;
+                 layer < crustalSurface::crustalStratigraphyLayerCount; ++layer) {
+                for (std::uint32_t cell = 0U; cell < cellCount; ++cell) {
+                    const std::uint32_t entryCount =
+                        crustalSurface::readLayerSpeciesThicknesses(state, layer, cell, cellEntries);
+                    if (entryCount == 0U) {
+                        continue;
+                    }
+                    const double cellArea = radiusSquared * surfaceGrid.cellSolidAnglesSteradians[cell];
+                    for (std::uint32_t slot = 0U; slot < entryCount; ++slot) {
+                        world::accumulate(layerSpeciesVolumes[cellEntries[slot].speciesKey],
+                                          cellEntries[slot].thicknessMeters * cellArea);
+                    }
+                    if (layer == crustalSurface::surfaceCapLayerIndex &&
+                        state.layerThicknessMeters[layer][cell] > 1.0F) {
+                        const double actualDensity =
+                            crustalSurface::computeLayerDensityKilogramsPerCubicMeter(state, lookup, layer, cell);
+                        threeSpeciesDensityAccurate = threeSpeciesDensityAccurate &&
+                                                      (std::abs(actualDensity - expectedThreeSpeciesDensity) < 0.5);
+                    }
+                }
+            }
+            for (const auto& entry : trio) {
+                const double expected = 5.0e13 * entry.volumeFraction;
+                const double actualLayerVolume = world::combined(layerSpeciesVolumes[entry.speciesKey]);
+                allSpeciesConservedInLayers =
+                    allSpeciesConservedInLayers && (std::abs(actualLayerVolume - expected) / expected < 1.0e-4);
             }
             if (!hasReference) {
                 referenceState = state;
@@ -502,9 +547,12 @@ void checkFixThreeMultiSpeciesContinuityAndConcurrentVolatiles(int& failures) {
             }
         } while (std::next_permutation(permutation.begin(), permutation.end()));
 
-        requireSimulationCondition(failures, allSpeciesConserved && allPermutationsIdentical,
-                                   "Fix #3: 3-species mix conserves every species volume to <1e-12 and is bitwise "
-                                   "identical across all 6 species permutations");
+        requireSimulationCondition(
+            failures,
+            allSpeciesConservedInSummary && allSpeciesConservedInLayers && threeSpeciesDensityAccurate &&
+                allPermutationsIdentical,
+            "Fix #3 / Reaudit P1 #2: 3-species mix (basalt/felsic/forsterite) conserves ALL 3 species in actual 2D "
+            "layer inventory (<0.01%), computes exact 3-species density, and is bitwise permutation-invariant");
     }
 
     // 3. Concurrent adjacent volatile condensation: A->B vs B->A MUST be bitwise identical (0.0 m^3 diff) with exact
@@ -909,6 +957,465 @@ void checkFixFiveUniformCompactionAndDelaminationLedger(int& failures) {
     }
 }
 
+void checkReauditP1DistantPairAndStaggeredSubstepBudget(int& failures) {
+    const auto hierarchy = sphericalMultigrid::acquireSphericalGridHierarchy(7U);
+    const auto mapping = sphericalMultigrid::acquireMantleToSurfaceGridMapping(5U, 7U);
+    requireSimulationCondition(failures, hierarchy && mapping && hierarchy->gridsByLevel.size() >= 7U,
+                               "Reaudit P1 #1 acquires L=5 -> L=7 hierarchy");
+    if (!hierarchy || !mapping || hierarchy->gridsByLevel.size() < 7U) {
+        return;
+    }
+    const auto& mantleGrid = *hierarchy->gridsByLevel[4U];
+    const auto& surfaceGrid = *hierarchy->gridsByLevel[6U];
+    const std::uint32_t surfaceCellCount = surfaceGrid.totalCellCount;
+    const auto laws = thermodynamics::defaultComponentLaws();
+    const auto* basalt = thermodynamics::findMaterialEquationOfState(laws, thermodynamics::basaltComponent);
+    const auto* felsic = thermodynamics::findMaterialEquationOfState(laws, thermodynamics::felsicComponent);
+    const auto lookup = crustalSurface::buildSpeciesPropertyLookup(laws);
+    const std::vector<double> gravity(surfaceCellCount, 9.81);
+    const crustalSurface::CrustalSurfaceConfiguration configuration{};
+    const double oneMegayearSeconds = 1.0e6 * chronology::secondsPerJulianYear;
+
+    // 1. Exact reaudit distant-pair test: L=5 columns 2595 and 7515 (~8,440 km apart), L=7 cell 119581.
+    constexpr std::uint32_t distantEarlyColumn = 2595U;
+    constexpr std::uint32_t targetColumn = 7515U;
+    constexpr std::uint32_t measuredCell = 119581U;
+    const auto& directionFirst = mantleGrid.cellDirections[distantEarlyColumn];
+    const auto& directionSecond = mantleGrid.cellDirections[targetColumn];
+    const double dotProduct = std::clamp(directionFirst.coordinateX * directionSecond.coordinateX +
+                                             directionFirst.coordinateY * directionSecond.coordinateY +
+                                             directionFirst.coordinateZ * directionSecond.coordinateZ,
+                                         -1.0, 1.0);
+    const double separationKilometers = 6371.0 * std::acos(dotProduct);
+
+    const auto makeBasaltSource = [&](std::uint32_t columnIndex, double volumeCubicMeters,
+                                      double remainingCoolingSeconds) {
+        return crustalSurface::SurfaceFluidSourceRecord{
+            .mantleColumnIndex = columnIndex,
+            .emergingFluidVolumeCubicMeters = volumeCubicMeters,
+            .sourceFluidTemperatureKelvin = 1600.0,
+            .remainingCoolingDurationSeconds = remainingCoolingSeconds,
+            .dominantFluidComponent = thermodynamics::basaltComponent,
+            .liquidViscosityPascalSeconds = basalt->liquidViscosityPascalSeconds,
+            .solidusTemperatureKelvin = basalt->solidus.referenceTemperatureKelvin,
+            .liquidusTemperatureKelvin = basalt->solidus.referenceTemperatureKelvin + basalt->meltingBandKelvin,
+            .fluidDensityKilogramsPerCubicMeter = basalt->referenceDensityKilogramsPerCubicMeter,
+            .specificHeatCapacityJoulesPerKilogramKelvin = basalt->specificHeatCapacityJoulesPerKilogramKelvin,
+            .latentHeatOfFusionJoulesPerKilogram = basalt->latentHeatOfFusionJoulesPerKilogram,
+            .thermalEmissivity = basalt->surfaceThermalEmissivity,
+        };
+    };
+
+    const auto sourceTargetZero = makeBasaltSource(targetColumn, 2.5e14, 0.0);
+    const auto sourceTarget = makeBasaltSource(targetColumn, 2.5e14, 5.0e12);
+    const auto sourceDistantEarlier = makeBasaltSource(distantEarlyColumn, 3.0e14, 1.2e13);
+    const auto sourceDistantSimultaneous = makeBasaltSource(distantEarlyColumn, 3.0e14, 5.0e12);
+
+    auto stateZero = makeFlatAuditSurfaceState(5U, 7U, surfaceCellCount);
+    static_cast<void>(crustalSurface::evolveSurfaceFluidTransport(surfaceGrid, *mapping, lookup,
+                                                                  std::span{&sourceTargetZero, 1U}, gravity,
+                                                                  oneMegayearSeconds, configuration, stateZero));
+    const double inPlaceThicknessAtTarget =
+        static_cast<double>(stateZero.emplacedSurfaceFluidThicknessMeters[measuredCell]);
+
+    auto stateAlone = makeFlatAuditSurfaceState(5U, 7U, surfaceCellCount);
+    const auto summaryAlone =
+        crustalSurface::evolveSurfaceFluidTransport(surfaceGrid, *mapping, lookup, std::span{&sourceTarget, 1U},
+                                                    gravity, oneMegayearSeconds, configuration, stateAlone);
+
+    auto stateStaggeredSingle = makeFlatAuditSurfaceState(5U, 7U, surfaceCellCount);
+    auto stateStaggeredEight = stateStaggeredSingle;
+    const std::array<crustalSurface::SurfaceFluidSourceRecord, 2> staggeredPair{sourceDistantEarlier, sourceTarget};
+    core::WorkQueue eightQueue(8U);
+    const auto summaryStaggeredSingle = crustalSurface::evolveSurfaceFluidTransport(
+        surfaceGrid, *mapping, lookup, staggeredPair, gravity, oneMegayearSeconds, configuration, stateStaggeredSingle,
+        true, nullptr);
+    const auto summaryStaggeredEight = crustalSurface::evolveSurfaceFluidTransport(
+        surfaceGrid, *mapping, lookup, staggeredPair, gravity, oneMegayearSeconds, configuration, stateStaggeredEight,
+        true, &eightQueue);
+
+    auto stateSimultaneous = makeFlatAuditSurfaceState(5U, 7U, surfaceCellCount);
+    const std::array<crustalSurface::SurfaceFluidSourceRecord, 2> simultaneousPair{sourceDistantSimultaneous,
+                                                                                   sourceTarget};
+    const auto summarySimultaneous = crustalSurface::evolveSurfaceFluidTransport(
+        surfaceGrid, *mapping, lookup, simultaneousPair, gravity, oneMegayearSeconds, configuration, stateSimultaneous,
+        true, &eightQueue);
+
+    const double thicknessAlone = static_cast<double>(stateAlone.emplacedSurfaceFluidThicknessMeters[measuredCell]);
+    const double thicknessStaggered =
+        static_cast<double>(stateStaggeredSingle.emplacedSurfaceFluidThicknessMeters[measuredCell]);
+    const double thicknessSimultaneous =
+        static_cast<double>(stateSimultaneous.emplacedSurfaceFluidThicknessMeters[measuredCell]);
+    double maximumLocalDifferenceStaggered = 0.0;
+    double maximumLocalDifferenceSimultaneous = 0.0;
+    const std::uint32_t targetBegin = mapping->surfaceChildrenOffsetsByMantleColumn[targetColumn];
+    const std::uint32_t targetEnd = mapping->surfaceChildrenOffsetsByMantleColumn[targetColumn + 1U];
+    for (std::uint32_t slot = targetBegin; slot < targetEnd; ++slot) {
+        const std::uint32_t child = mapping->surfaceChildrenByMantleColumn[slot];
+        maximumLocalDifferenceStaggered =
+            std::max(maximumLocalDifferenceStaggered,
+                     std::abs(static_cast<double>(stateAlone.emplacedSurfaceFluidThicknessMeters[child]) -
+                              static_cast<double>(stateStaggeredSingle.emplacedSurfaceFluidThicknessMeters[child])));
+        maximumLocalDifferenceSimultaneous =
+            std::max(maximumLocalDifferenceSimultaneous,
+                     std::abs(static_cast<double>(stateAlone.emplacedSurfaceFluidThicknessMeters[child]) -
+                              static_cast<double>(stateSimultaneous.emplacedSurfaceFluidThicknessMeters[child])));
+    }
+    if (currentTest.verbose) {
+        std::printf("[Reaudit P1 #1 L5/L7 dist=%.1f km cell=%u] zero=%.2fm alone=%.2fm staggered=%.2fm "
+                    "simult=%.2fm maxDiff=(%.2e,%.2e) unfinishedVol=%.3e m^3 unfinishedDur=%.3e s\n",
+                    separationKilometers, measuredCell, inPlaceThicknessAtTarget, thicknessAlone, thicknessStaggered,
+                    thicknessSimultaneous, maximumLocalDifferenceStaggered, maximumLocalDifferenceSimultaneous,
+                    summaryStaggeredSingle.unfinishedMobileFluidVolumeCubicMeters,
+                    summaryStaggeredSingle.unfinishedSpreadDurationSeconds);
+    }
+    requireSimulationCondition(
+        failures,
+        separationKilometers > 7500.0 && thicknessAlone < 0.25 * inPlaceThicknessAtTarget &&
+            maximumLocalDifferenceStaggered < 1.0e-6 && maximumLocalDifferenceSimultaneous < 1.0e-6 &&
+            summaryAlone.unspreadPositiveDurationSourceCount == 0U &&
+            summaryStaggeredSingle.unspreadPositiveDurationSourceCount == 0U &&
+            summarySimultaneous.unspreadPositiveDurationSourceCount == 0U &&
+            summaryStaggeredSingle.unfinishedMobileFluidVolumeCubicMeters > 0.0 &&
+            summaryStaggeredSingle.unfinishedSpreadDurationSeconds > 0.0 &&
+            summaryStaggeredSingle.relativeVolumeConservationError < 1.0e-12 &&
+            summarySimultaneous.relativeVolumeConservationError < 1.0e-12 &&
+            stateStaggeredSingle == stateStaggeredEight &&
+            summaryStaggeredSingle.unfinishedMobileFluidVolumeCubicMeters ==
+                summaryStaggeredEight.unfinishedMobileFluidVolumeCubicMeters,
+        "Reaudit P1 #1: distant col 2595 (8,440 km away) causes <1e-6 m diff at col 7515 (cell 119581), zero "
+        "starvation, honest unfinished mobile volume reporting, <1e-12 conservation, and 1T == 8T bitwise parity");
+
+    // 2. 61 staggered positive-duration sources + 10 zero-duration sources across 1 Myr on L=5 -> L=7:
+    // 0% of positive-duration sources may be dumped unspread.
+    {
+        auto stateBatch = makeFlatAuditSurfaceState(5U, 7U, surfaceCellCount);
+        std::vector<crustalSurface::SurfaceFluidSourceRecord> staggeredBatch;
+        staggeredBatch.reserve(71U);
+        std::uint32_t expectedMinimumSourceCells = 0U;
+        for (std::uint32_t index = 0U; index < 61U; ++index) {
+            const std::uint32_t column = (index * 163U + 17U) % mapping->mantleColumnCount;
+            const double spreadSeconds = 2.5e13 - static_cast<double>(index) * 3.8e11;
+            staggeredBatch.push_back(makeBasaltSource(column, 2.0e14, spreadSeconds));
+            expectedMinimumSourceCells += mapping->surfaceChildrenOffsetsByMantleColumn[column + 1U] -
+                                          mapping->surfaceChildrenOffsetsByMantleColumn[column];
+        }
+        for (std::uint32_t index = 0U; index < 10U; ++index) {
+            const std::uint32_t column = (index * 997U + 53U) % mapping->mantleColumnCount;
+            staggeredBatch.push_back(makeBasaltSource(column, 1.0e13, 0.0));
+        }
+        const auto batchSummary = crustalSurface::evolveSurfaceFluidTransport(
+            surfaceGrid, *mapping, lookup, staggeredBatch, gravity, oneMegayearSeconds, configuration, stateBatch, true,
+            &eightQueue);
+        if (currentTest.verbose) {
+            std::printf("[Reaudit P1 #1 61-staggered L5/L7] wetted=%u (srcCells=%u) unspread=%u unfinishedComp=%u "
+                        "relErr=%.2e\n",
+                        batchSummary.wettedCellCount, expectedMinimumSourceCells,
+                        batchSummary.unspreadPositiveDurationSourceCount, batchSummary.unfinishedFluidComponentCount,
+                        batchSummary.relativeVolumeConservationError);
+        }
+        requireSimulationCondition(
+            failures,
+            batchSummary.unspreadPositiveDurationSourceCount == 0U &&
+                batchSummary.wettedCellCount > expectedMinimumSourceCells * 3U &&
+                batchSummary.relativeVolumeConservationError < 1.0e-12,
+            "Reaudit P1 #1: 61 staggered positive-duration sources across 1 Myr spread with 0% dumped unspread "
+            "and <1e-12 total volume conservation");
+    }
+
+    // 3. Dynamic front-collision merge on L=2 -> L=4: two initially non-adjacent currents (3 hops apart)
+    // collide mid-flight, merge across shared edges, conserve both species to <1e-12, and stay A->B == B->A & 1T == 4T.
+    {
+        const auto smallHierarchy = sphericalMultigrid::acquireSphericalGridHierarchy(4U);
+        const auto smallMapping = sphericalMultigrid::acquireMantleToSurfaceGridMapping(2U, 4U);
+        const auto& smallMantleGrid = *smallHierarchy->gridsByLevel[1U];
+        const auto& smallSurfaceGrid = *smallHierarchy->gridsByLevel[3U];
+        const std::uint32_t smallCellCount = smallSurfaceGrid.totalCellCount;
+        const std::vector<double> smallGravity(smallCellCount, 9.81);
+
+        // Pick a second L=2 column at distance 2 hops on L=2 (so L=4 source children start > 3 hops apart).
+        const std::uint32_t firstColumn = 0U;
+        const std::uint32_t ringOneColumn = smallMantleGrid.cellNeighborIndices[firstColumn][0U];
+        std::uint32_t secondColumn = 1U;
+        for (std::uint8_t slot = 0U; slot < smallMantleGrid.cellPolygonVertexCounts[ringOneColumn]; ++slot) {
+            const std::uint32_t candidate = smallMantleGrid.cellNeighborIndices[ringOneColumn][slot];
+            if (candidate == firstColumn) {
+                continue;
+            }
+            bool isDirectNeighborOfFirst = false;
+            for (std::uint8_t firstSlot = 0U; firstSlot < smallMantleGrid.cellPolygonVertexCounts[firstColumn];
+                 ++firstSlot) {
+                if (smallMantleGrid.cellNeighborIndices[firstColumn][firstSlot] == candidate) {
+                    isDirectNeighborOfFirst = true;
+                    break;
+                }
+            }
+            if (!isDirectNeighborOfFirst) {
+                secondColumn = candidate;
+                break;
+            }
+        }
+
+        auto recordA = makeBasaltSource(firstColumn, 8.0e14, 3600.0);
+        auto recordB = makeBasaltSource(secondColumn, 8.0e14, 3600.0);
+        recordB.dominantFluidComponent = thermodynamics::felsicComponent;
+        recordB.liquidViscosityPascalSeconds = felsic->liquidViscosityPascalSeconds;
+        recordB.solidusTemperatureKelvin = felsic->solidus.referenceTemperatureKelvin;
+        recordB.liquidusTemperatureKelvin = felsic->solidus.referenceTemperatureKelvin + felsic->meltingBandKelvin;
+        recordB.fluidDensityKilogramsPerCubicMeter = felsic->referenceDensityKilogramsPerCubicMeter;
+
+        auto stateForward = makeFlatAuditSurfaceState(2U, 4U, smallCellCount);
+        auto stateReverse = stateForward;
+        auto stateParallel = stateForward;
+        const std::array<crustalSurface::SurfaceFluidSourceRecord, 2> forward{recordA, recordB};
+        const std::array<crustalSurface::SurfaceFluidSourceRecord, 2> reverse{recordB, recordA};
+        core::WorkQueue fourQueue(4U);
+        const auto summaryForward = crustalSurface::evolveSurfaceFluidTransport(
+            smallSurfaceGrid, *smallMapping, lookup, forward, smallGravity, 3600.0, configuration, stateForward);
+        static_cast<void>(crustalSurface::evolveSurfaceFluidTransport(
+            smallSurfaceGrid, *smallMapping, lookup, reverse, smallGravity, 3600.0, configuration, stateReverse));
+        static_cast<void>(crustalSurface::evolveSurfaceFluidTransport(smallSurfaceGrid, *smallMapping, lookup, forward,
+                                                                      smallGravity, 3600.0, configuration,
+                                                                      stateParallel, true, &fourQueue));
+
+        bool hasMixedContactCell = false;
+        std::array<crustalSurface::SpeciesThicknessContribution, crustalSurface::maximumIndexedSpeciesKey> entries{};
+        for (std::uint32_t cell = 0U; cell < smallCellCount; ++cell) {
+            if (crustalSurface::readLayerSpeciesThicknesses(stateForward, crustalSurface::surfaceCapLayerIndex, cell,
+                                                            entries) >= 2U) {
+                hasMixedContactCell = true;
+                break;
+            }
+        }
+        requireSimulationCondition(
+            failures,
+            hasMixedContactCell && stateForward == stateReverse && stateForward == stateParallel &&
+                summaryForward.relativeVolumeConservationError < 1.0e-12 &&
+                summaryForward.unfinishedMobileFluidVolumeCubicMeters == 0.0 &&
+                summaryForward.unfinishedSpreadDurationSeconds == 0.0,
+            "Reaudit P1 #1: initially disjoint currents collide and merge dynamically with shared mixed cells, "
+            "A->B == B->A bitwise, 1T == 4T bitwise, <1e-12 conservation, and 0 unfinished volume when completed");
+    }
+}
+
+void checkReauditP1SulfurSurvivalAndP2SingleFluxCondensation(int& failures) {
+    const auto hierarchy = sphericalMultigrid::acquireSphericalGridHierarchy(4U);
+    const auto mapping = sphericalMultigrid::acquireMantleToSurfaceGridMapping(2U, 4U);
+    requireSimulationCondition(failures, hierarchy && mapping && hierarchy->gridsByLevel.size() >= 4U,
+                               "Reaudit P1 #2 / P2 #4 acquires L=2 -> L=4 mapping");
+    if (!hierarchy || !mapping || hierarchy->gridsByLevel.size() < 4U) {
+        return;
+    }
+    const auto& surfaceGrid = *hierarchy->gridsByLevel[3U];
+    const std::uint32_t cellCount = surfaceGrid.totalCellCount;
+    const auto laws = thermodynamics::defaultComponentLaws();
+    const auto* sulfur = thermodynamics::findMaterialEquationOfState(laws, thermodynamics::sulfurComponent);
+    const auto* basalt = thermodynamics::findMaterialEquationOfState(laws, thermodynamics::basaltComponent);
+    const auto* eclogite = thermodynamics::findMaterialEquationOfState(laws, thermodynamics::eclogiteComponent);
+    const auto lookup = crustalSurface::buildSpeciesPropertyLookup(laws);
+    const std::vector<double> gravity(cellCount, 9.81);
+    const crustalSurface::CrustalSurfaceConfiguration configuration{};
+
+    const auto sumSpeciesVolumesAcrossCrust = [&](const crustalSurface::CrustalSurfaceState& state) {
+        const double radiusSquared = state.planetRadiusMeters * state.planetRadiusMeters;
+        std::array<world::CompensatedSum, crustalSurface::maximumIndexedSpeciesKey> sums{};
+        std::array<crustalSurface::SpeciesThicknessContribution, crustalSurface::maximumIndexedSpeciesKey> entries{};
+        for (std::uint32_t layer = crustalSurface::lowerCrustLayerIndex;
+             layer < crustalSurface::crustalStratigraphyLayerCount; ++layer) {
+            for (std::uint32_t cell = 0U; cell < cellCount; ++cell) {
+                const std::uint32_t count = crustalSurface::readLayerSpeciesThicknesses(state, layer, cell, entries);
+                if (count == 0U) {
+                    continue;
+                }
+                const double cellArea = radiusSquared * surfaceGrid.cellSolidAnglesSteradians[cell];
+                for (std::uint32_t slot = 0U; slot < count; ++slot) {
+                    world::accumulate(sums[entries[slot].speciesKey], entries[slot].thicknessMeters * cellArea);
+                }
+            }
+        }
+        std::array<double, crustalSurface::maximumIndexedSpeciesKey> volumes{};
+        for (std::uint32_t key = 0U; key < crustalSurface::maximumIndexedSpeciesKey; ++key) {
+            volumes[key] = world::combined(sums[key]);
+        }
+        return volumes;
+    };
+
+    // 1. P1 #2 Sulfur survival through condensation -> massive basalt+felsic deposit -> compaction (>2000 m) ->
+    // advection -> Clapeyron metamorphism (verifying chemical-family mass balance & spectator conservation!).
+    {
+        auto state = makeFlatAuditSurfaceState(2U, 4U, cellCount);
+        crustalSurface::SurfaceFluidSourceRecord eruptionRecord{};
+        eruptionRecord.mantleColumnIndex = 0U;
+        eruptionRecord.emergingFluidVolumeCubicMeters =
+            1.2e16; // ~3,770 m thick across 16 L=4 child cells -> triggers surfaceCap compaction into lowerCrust!
+        eruptionRecord.sourceFluidTemperatureKelvin = 1600.0;
+        eruptionRecord.remainingCoolingDurationSeconds = 0.0;
+        eruptionRecord.dominantFluidComponent = thermodynamics::basaltComponent;
+        eruptionRecord.refractorySpeciesCount = 2U;
+        eruptionRecord.refractorySpecies[0] = {.speciesKey = static_cast<std::uint8_t>(thermodynamics::basaltComponent),
+                                               .volumeFraction = 0.60};
+        eruptionRecord.refractorySpecies[1] = {.speciesKey = static_cast<std::uint8_t>(thermodynamics::felsicComponent),
+                                               .volumeFraction = 0.40};
+        eruptionRecord.condensableVolatileComponent = thermodynamics::sulfurComponent;
+        eruptionRecord.exsolvedVolatileVolumeCubicMeters = 1.0e11; // condenses 1.5e9 m^3 sulfur (<0.0004% of rock!)
+        eruptionRecord.volatileCondensationTemperatureKelvin = sulfur->volatileCondensationTemperatureKelvin;
+
+        const double stepSeconds = 1.0e5 * chronology::secondsPerJulianYear;
+        const auto fluidSummary = crustalSurface::evolveSurfaceFluidTransport(
+            surfaceGrid, *mapping, lookup, std::span{&eruptionRecord, 1U}, gravity, stepSeconds, configuration, state);
+        const double expectedSulfurVolume = fluidSummary.totalCondensedVolatileVolumeCubicMeters;
+        const auto volumesAfterCompaction = sumSpeciesVolumesAcrossCrust(state);
+
+        // Now advect all crustal layers with uniform non-zero plate velocity across Voronoi edges.
+        state.plateVelocityEastMetersPerSecond.assign(cellCount, 5.0e-10F);
+        state.plateVelocityNorthMetersPerSecond.assign(cellCount, 3.0e-10F);
+        const std::vector<double> lithosphereThickness(cellCount, 80000.0);
+        const std::vector<double> asthenosphereViscosity(cellCount, 1.0e20);
+        const std::vector<double> mantleTemperature(cellCount, 1300.0);
+        const std::vector<double> mantleDensity(cellCount, 3300.0);
+        const std::vector<double> zeroDynamic(cellCount, 0.0);
+        const crustalSurface::StratigraphyEvolutionInputs advectionInputs{
+            .surfaceGravityMetersPerSecondSquared = gravity,
+            .lithosphereThicknessMeters = lithosphereThickness,
+            .asthenosphereViscosityPascalSeconds = asthenosphereViscosity,
+            .upperMantleTemperatureKelvin = mantleTemperature,
+            .upperMantleDensityKilogramsPerCubicMeter = mantleDensity,
+            .dynamicTopographyMeters = zeroDynamic,
+        };
+        core::WorkQueue fourQueue(4U);
+        static_cast<void>(crustalSurface::evolveCrustalStratigraphy(surfaceGrid, *mapping, lookup, advectionInputs,
+                                                                    stepSeconds, configuration, state, &fourQueue));
+        const auto volumesAfterAdvection = sumSpeciesVolumesAcrossCrust(state);
+
+        // Now drive high-pressure Clapeyron basalt -> eclogite metamorphism in lowerCrust while sulfur & felsic
+        // coexist in the same lower-crust cells (via thick overburden).
+        const double basaltBeforeMetamorphism = volumesAfterAdvection[thermodynamics::basaltComponent];
+        const double felsicBeforeMetamorphism = volumesAfterAdvection[thermodynamics::felsicComponent];
+        const double sulfurBeforeMetamorphism = volumesAfterAdvection[thermodynamics::sulfurComponent];
+        const double eclogiteBeforeMetamorphism = volumesAfterAdvection[thermodynamics::eclogiteComponent];
+        for (std::uint32_t cell = 0U; cell < cellCount; ++cell) {
+            if (state.layerThicknessMeters[crustalSurface::lowerCrustLayerIndex][cell] > 1.0F) {
+                state.layerThicknessMeters[crustalSurface::upperCrustLayerIndex][cell] = 55000.0F;
+                state.layerPrimarySpeciesKeys[crustalSurface::upperCrustLayerIndex][cell] =
+                    static_cast<std::uint8_t>(thermodynamics::forsteriteComponent);
+                state.surfaceSkinTemperatureKelvin[cell] = 750.0F;
+            }
+        }
+        const std::vector<double> highGravity(cellCount, 12.0);
+        const std::vector<double> warmMantle(cellCount, 1250.0);
+        const std::vector<double> thickLithosphere(cellCount, 120000.0);
+        const std::vector<double> denseMantle(cellCount, 4000.0);
+        const crustalSurface::StratigraphyEvolutionInputs metamorphismInputs{
+            .surfaceGravityMetersPerSecondSquared = highGravity,
+            .lithosphereThicknessMeters = thickLithosphere,
+            .asthenosphereViscosityPascalSeconds = asthenosphereViscosity,
+            .upperMantleTemperatureKelvin = warmMantle,
+            .upperMantleDensityKilogramsPerCubicMeter = denseMantle,
+            .dynamicTopographyMeters = zeroDynamic,
+        };
+        static_cast<void>(crustalSurface::applyStratigraphicMetamorphismAndAnatexis(
+            surfaceGrid, lookup, metamorphismInputs, 5.0e6 * chronology::secondsPerJulianYear, state, &fourQueue));
+        const auto volumesAfterMetamorphism = sumSpeciesVolumesAcrossCrust(state);
+
+        const double sulfurErrorCompaction =
+            std::abs(volumesAfterCompaction[thermodynamics::sulfurComponent] - expectedSulfurVolume) /
+            std::max(expectedSulfurVolume, 1.0);
+        const double sulfurErrorAdvection =
+            std::abs(volumesAfterAdvection[thermodynamics::sulfurComponent] - expectedSulfurVolume) /
+            std::max(expectedSulfurVolume, 1.0);
+        const double sulfurErrorMetamorphism =
+            std::abs(volumesAfterMetamorphism[thermodynamics::sulfurComponent] - sulfurBeforeMetamorphism) /
+            std::max(sulfurBeforeMetamorphism, 1.0);
+        const double felsicErrorMetamorphism =
+            std::abs(volumesAfterMetamorphism[thermodynamics::felsicComponent] - felsicBeforeMetamorphism) /
+            std::max(felsicBeforeMetamorphism, 1.0);
+        const double maficMassBefore = basaltBeforeMetamorphism * basalt->referenceDensityKilogramsPerCubicMeter +
+                                       eclogiteBeforeMetamorphism * eclogite->referenceDensityKilogramsPerCubicMeter;
+        const double maficMassAfter =
+            volumesAfterMetamorphism[thermodynamics::basaltComponent] * basalt->referenceDensityKilogramsPerCubicMeter +
+            volumesAfterMetamorphism[thermodynamics::eclogiteComponent] *
+                eclogite->referenceDensityKilogramsPerCubicMeter;
+        const double maficMassRelativeError =
+            std::abs(maficMassAfter - maficMassBefore) / std::max(maficMassBefore, 1.0);
+        if (currentTest.verbose) {
+            std::printf("[Reaudit P1 #2 sulfur+petrology] expectedS=%.3e compactedS=%.3e advectedS=%.3e "
+                        "metaS=%.3e eclogite=%.3e maficMassErr=%.2e felsicErr=%.2e\n",
+                        expectedSulfurVolume, volumesAfterCompaction[thermodynamics::sulfurComponent],
+                        volumesAfterAdvection[thermodynamics::sulfurComponent],
+                        volumesAfterMetamorphism[thermodynamics::sulfurComponent],
+                        volumesAfterMetamorphism[thermodynamics::eclogiteComponent], maficMassRelativeError,
+                        felsicErrorMetamorphism);
+        }
+        requireSimulationCondition(
+            failures,
+            fluidSummary.anySurfaceCapCompacted && expectedSulfurVolume > 1.0e9 && sulfurErrorCompaction < 1.0e-4 &&
+                sulfurErrorAdvection < 1.0e-3 && sulfurErrorMetamorphism < 1.0e-4 && felsicErrorMetamorphism < 1.0e-4 &&
+                volumesAfterMetamorphism[thermodynamics::eclogiteComponent] > 1.0e12 && maficMassRelativeError < 1.0e-4,
+            "Reaudit P1 #2: 100% of condensed sulfur survives massive basalt+felsic mixing, compaction, advection, "
+            "and Clapeyron metamorphism with exact basalt->eclogite chemical-family mass conservation");
+    }
+
+    // 2. P2 #4 Exact reaudit reproduction: 260 K substrate + 10,208 W/m^2 residual flux -> ~668.94 K (< 717.8 K)
+    // must condense 1.5e8 m^3 sulfur (NOT 0 m^3 from double-counting flux to 793.23 K!).
+    {
+        auto state = makeFlatAuditSurfaceState(2U, 4U, cellCount);
+        const std::vector<double> columnSkins(mapping->mantleColumnCount, 260.0);
+        for (std::uint32_t cell = 0U; cell < cellCount; ++cell) {
+            state.layerThicknessMeters[crustalSurface::surfaceCapLayerIndex][cell] = 10.0F;
+            state.layerPrimarySpeciesKeys[crustalSurface::surfaceCapLayerIndex][cell] =
+                static_cast<std::uint8_t>(thermodynamics::basaltComponent);
+            state.surfaceFluidHeatFluxWattsPerSquareMeter[cell] = 10208.0F;
+        }
+        static_cast<void>(
+            crustalSurface::refreshSurfaceSkinTemperaturesAndAggregateColumns(columnSkins, state, &lookup));
+        const std::uint32_t sampleCell =
+            mapping->surfaceChildrenByMantleColumn[mapping->surfaceChildrenOffsetsByMantleColumn[0U]];
+        const double refreshedSkinKelvin = static_cast<double>(state.surfaceSkinTemperatureKelvin[sampleCell]);
+
+        crustalSurface::SurfaceFluidSourceRecord sulfurRecord{};
+        sulfurRecord.mantleColumnIndex = 0U;
+        sulfurRecord.condensableVolatileComponent = thermodynamics::sulfurComponent;
+        sulfurRecord.exsolvedVolatileVolumeCubicMeters = 1.0e10;
+        sulfurRecord.volatileCondensationTemperatureKelvin = sulfur->volatileCondensationTemperatureKelvin;
+        const auto summaryCool = crustalSurface::evolveSurfaceFluidTransport(
+            surfaceGrid, *mapping, lookup, std::span{&sulfurRecord, 1U}, gravity, 1.0, configuration, state, false);
+        const auto volumesCool = sumSpeciesVolumesAcrossCrust(state);
+
+        // Control: flux genuinely pushing skin temperature > 717.8 K (~790 K) blocks condensation to exact 0.0 m^3.
+        auto hotState = makeFlatAuditSurfaceState(2U, 4U, cellCount);
+        for (std::uint32_t cell = 0U; cell < cellCount; ++cell) {
+            hotState.layerThicknessMeters[crustalSurface::surfaceCapLayerIndex][cell] = 10.0F;
+            hotState.layerPrimarySpeciesKeys[crustalSurface::surfaceCapLayerIndex][cell] =
+                static_cast<std::uint8_t>(thermodynamics::basaltComponent);
+            hotState.surfaceFluidHeatFluxWattsPerSquareMeter[cell] = 20000.0F;
+        }
+        static_cast<void>(
+            crustalSurface::refreshSurfaceSkinTemperaturesAndAggregateColumns(columnSkins, hotState, &lookup));
+        const double hotSkinKelvin = static_cast<double>(hotState.surfaceSkinTemperatureKelvin[sampleCell]);
+        const auto summaryHot = crustalSurface::evolveSurfaceFluidTransport(
+            surfaceGrid, *mapping, lookup, std::span{&sulfurRecord, 1U}, gravity, 1.0, configuration, hotState, false);
+
+        if (currentTest.verbose) {
+            std::printf("[Reaudit P2 #4 single flux count] T_cool=%.2f K condensed=%.3e m^3 (layerS=%.3e m^3) | "
+                        "T_hot=%.2f K condensed=%.3e m^3\n",
+                        refreshedSkinKelvin, summaryCool.totalCondensedVolatileVolumeCubicMeters,
+                        volumesCool[thermodynamics::sulfurComponent], hotSkinKelvin,
+                        summaryHot.totalCondensedVolatileVolumeCubicMeters);
+        }
+        const double expectedCondensed = 1.5e8;
+        requireSimulationCondition(
+            failures,
+            refreshedSkinKelvin > 650.0 && refreshedSkinKelvin < 717.8 &&
+                std::abs(summaryCool.totalCondensedVolatileVolumeCubicMeters - expectedCondensed) / expectedCondensed <
+                    1.0e-6 &&
+                std::abs(volumesCool[thermodynamics::sulfurComponent] - expectedCondensed) / expectedCondensed <
+                    1.0e-4 &&
+                hotSkinKelvin > 717.8 && summaryHot.totalCondensedVolatileVolumeCubicMeters == 0.0,
+            "Reaudit P2 #4: volatile condensation reads effective surfaceSkinTemperatureKelvin without double-counting "
+            "residual surfaceFluidHeatFluxWattsPerSquareMeter (668.9 K condenses 1.5e8 m^3; >717.8 K blocks)");
+    }
+}
+
 } // namespace
 
 void runCrustalSurfacePhysicsAuditTests(int& failures) {
@@ -917,6 +1424,8 @@ void runCrustalSurfacePhysicsAuditTests(int& failures) {
     checkFixThreeMultiSpeciesContinuityAndConcurrentVolatiles(failures);
     checkFixFourZeroSpreadContinuityAndSplitInvariance(failures);
     checkFixFiveUniformCompactionAndDelaminationLedger(failures);
+    checkReauditP1DistantPairAndStaggeredSubstepBudget(failures);
+    checkReauditP1SulfurSurvivalAndP2SingleFluxCondensation(failures);
 }
 
 } // namespace derivean::simulation::test

@@ -1,4 +1,4 @@
-#include "crustal-tectonics/fn/VolcanicSpeciesCatalog.hpp"
+#include "crustal-tectonics/fn/BuoyantMeltSpeciesCatalog.hpp"
 
 #include "matter/fn/ColumnGeometry.hpp"
 #include "matter/fn/MaterialFields.hpp"
@@ -17,7 +17,7 @@ namespace {
                                                    std::uint32_t componentKey) noexcept {
     const auto iterator = std::ranges::lower_bound(sortedComponentKeys, componentKey);
     if (iterator == sortedComponentKeys.end() || *iterator != componentKey) {
-        return invalidVolcanicSpeciesSlot;
+        return invalidBuoyantMeltSpeciesSlot;
     }
     return static_cast<std::uint32_t>(iterator - sortedComponentKeys.begin());
 }
@@ -49,9 +49,9 @@ void writeDenseCellComponents(std::span<const std::uint32_t> componentKeys, cons
 
 } // namespace
 
-VolcanicSpeciesCatalog buildVolcanicSpeciesCatalog(std::span<const std::uint32_t> observedComponentKeys,
-                                                   std::span<const thermodynamics::ComponentLaw> laws) {
-    VolcanicSpeciesCatalog catalog{};
+BuoyantMeltSpeciesCatalog buildBuoyantMeltSpeciesCatalog(std::span<const std::uint32_t> observedComponentKeys,
+                                                         std::span<const thermodynamics::ComponentLaw> laws) {
+    BuoyantMeltSpeciesCatalog catalog{};
     for (const std::uint32_t key : observedComponentKeys) {
         appendUniqueComponentKey(catalog.componentKeys, key);
     }
@@ -66,7 +66,7 @@ VolcanicSpeciesCatalog buildVolcanicSpeciesCatalog(std::span<const std::uint32_t
     for (std::size_t slot = 0U; slot < speciesCount; ++slot) {
         const std::uint32_t componentKey = catalog.componentKeys[slot];
         const auto* equation = thermodynamics::findMaterialEquationOfState(laws, componentKey);
-        VolcanicSpeciesEntry entry{.componentKey = componentKey, .equation = equation};
+        BuoyantMeltSpeciesEntry entry{.componentKey = componentKey, .equation = equation};
         if (equation != nullptr) {
             entry.referenceDensityKilogramsPerCubicMeter =
                 std::max(equation->referenceDensityKilogramsPerCubicMeter, 1.0);
@@ -92,7 +92,7 @@ VolcanicSpeciesCatalog buildVolcanicSpeciesCatalog(std::span<const std::uint32_t
                     productEquation->conservedChemicalFamily == equation->conservedChemicalFamily) {
                     const std::uint32_t productSlot =
                         findCatalogSpeciesSlot(catalog.componentKeys, productEquation->component);
-                    if (productSlot != invalidVolcanicSpeciesSlot) {
+                    if (productSlot != invalidBuoyantMeltSpeciesSlot) {
                         entry.differentiationProductSlot = productSlot;
                         entry.differentiationFraction =
                             std::clamp(equation->partialMeltDifferentiationFraction, 0.0, 1.0);
@@ -107,9 +107,9 @@ VolcanicSpeciesCatalog buildVolcanicSpeciesCatalog(std::span<const std::uint32_t
     return catalog;
 }
 
-VolcanicTwoLayerSpeciesTable unpackVolcanicTwoLayerSpeciesTable(const world::MaterialFields& fields,
-                                                                std::span<const thermodynamics::ComponentLaw> laws,
-                                                                core::WorkQueue* workQueue) {
+BuoyantMeltTwoLayerSpeciesTable unpackBuoyantMeltTwoLayerSpeciesTable(
+    const world::MaterialFields& fields, std::span<const thermodynamics::ComponentLaw> laws,
+    core::WorkQueue* workQueue) {
     const std::uint32_t columnCount = fields.grid->totalCellCount;
     const std::uint32_t radialLayerCount = fields.radialLayerCount;
     const std::uint32_t upperMantleLayer = radialLayerCount - 2U;
@@ -126,8 +126,8 @@ VolcanicTwoLayerSpeciesTable unpackVolcanicTwoLayerSpeciesTable(const world::Mat
         }
     }
 
-    VolcanicTwoLayerSpeciesTable table{
-        .catalog = buildVolcanicSpeciesCatalog(observedKeys, laws),
+    BuoyantMeltTwoLayerSpeciesTable table{
+        .catalog = buildBuoyantMeltSpeciesCatalog(observedKeys, laws),
     };
     const std::size_t speciesCount = table.catalog.componentKeys.size();
     table.sourceSpeciesMassesKilograms.assign(static_cast<std::size_t>(columnCount) * speciesCount, 0.0);
@@ -145,13 +145,13 @@ VolcanicTwoLayerSpeciesTable unpackVolcanicTwoLayerSpeciesTable(const world::Mat
             const std::size_t offset = static_cast<std::size_t>(column) * speciesCount;
             for (const auto& entry : world::componentsAt(fields, sourceCell)) {
                 const std::uint32_t slot = findCatalogSpeciesSlot(table.catalog.componentKeys, entry.component);
-                if (slot != invalidVolcanicSpeciesSlot) {
+                if (slot != invalidBuoyantMeltSpeciesSlot) {
                     table.sourceSpeciesMassesKilograms[offset + slot] = entry.kilograms;
                 }
             }
             for (const auto& entry : world::componentsAt(fields, surfaceCell)) {
                 const std::uint32_t slot = findCatalogSpeciesSlot(table.catalog.componentKeys, entry.component);
-                if (slot != invalidVolcanicSpeciesSlot) {
+                if (slot != invalidBuoyantMeltSpeciesSlot) {
                     table.surfaceSpeciesMassesKilograms[offset + slot] = entry.kilograms;
                 }
             }
@@ -168,10 +168,10 @@ VolcanicTwoLayerSpeciesTable unpackVolcanicTwoLayerSpeciesTable(const world::Mat
     return table;
 }
 
-std::expected<void, std::string> repackVolcanicTwoLayerSpeciesTable(const VolcanicTwoLayerSpeciesTable& table,
-                                                                    std::span<const std::uint8_t> modifiedColumns,
-                                                                    world::MaterialFields& fields,
-                                                                    std::string_view stageName) {
+std::expected<void, std::string> repackBuoyantMeltTwoLayerSpeciesTable(const BuoyantMeltTwoLayerSpeciesTable& table,
+                                                                       std::span<const std::uint8_t> modifiedColumns,
+                                                                       world::MaterialFields& fields,
+                                                                       std::string_view stageName) {
     const std::uint32_t columnCount = fields.grid->totalCellCount;
     const std::uint32_t radialLayerCount = fields.radialLayerCount;
     const std::uint32_t upperMantleLayer = radialLayerCount - 2U;

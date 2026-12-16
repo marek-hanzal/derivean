@@ -13,8 +13,10 @@ namespace {
 constexpr std::uint32_t tectonicSurfaceRecordSignature = 0x54434554U; // "TECT" little-endian
 constexpr std::size_t tectonicSurfaceHeaderBytes = sizeof(std::uint32_t) * 2U + sizeof(std::uint64_t);
 constexpr std::size_t columnDiagnosticRecordBytes = sizeof(std::uint8_t) + sizeof(double) * 11U;
-constexpr std::size_t tectonicsLedgerRecordBytes =
+constexpr std::size_t legacyTectonicsLedgerRecordBytes =
     sizeof(double) * 24U + sizeof(std::uint64_t) * 5U + sizeof(std::uint32_t) * 8U;
+constexpr std::size_t extendedTectonicsLedgerExtraBytes = sizeof(double) * 7U;
+constexpr std::size_t tectonicsLedgerRecordBytes = legacyTectonicsLedgerRecordBytes + extendedTectonicsLedgerExtraBytes;
 
 [[nodiscard]] bool isValidColumnDiagnostic(
     const simulation::crustalTectonics::TectonicColumnDiagnostics& column) noexcept {
@@ -68,9 +70,17 @@ void appendLedger(std::vector<std::byte>& bytes, const simulation::crustalTecton
     number::append(bytes, ledger.convectionSubstepCount);
     number::append(bytes, ledger.crustalDeformationSubstepCount);
     number::append(bytes, ledger.pressureSolverIterations);
+    number::appendBinary64(bytes, ledger.coarseSurfaceReliefMeters);
+    number::appendBinary64(bytes, ledger.crustalSurfaceReliefMeters);
+    number::appendBinary64(bytes, ledger.uncondensedVolatileVolumeCubicMeters);
+    number::appendBinary64(bytes, ledger.delaminatedCrustVolumeCubicMeters);
+    number::appendBinary64(bytes, ledger.delaminatedCrustMassKilograms);
+    number::appendBinary64(bytes, ledger.thermallyAblatedCrustVolumeCubicMeters);
+    number::appendBinary64(bytes, ledger.thermallyAblatedCrustMassKilograms);
 }
 
-[[nodiscard]] simulation::crustalTectonics::TectonicsLedger takeLedger(std::span<const std::byte>& cursor) noexcept {
+[[nodiscard]] simulation::crustalTectonics::TectonicsLedger takeLedger(std::span<const std::byte>& cursor,
+                                                                       bool hasExtendedFields) noexcept {
     simulation::crustalTectonics::TectonicsLedger ledger{};
     ledger.totalSpeciesMassRelativeError = number::takeBinary64(cursor);
     ledger.advectionEnergyResidualJoules = number::takeBinary64(cursor);
@@ -109,6 +119,15 @@ void appendLedger(std::vector<std::byte>& bytes, const simulation::crustalTecton
     ledger.convectionSubstepCount = number::take<std::uint32_t>(cursor);
     ledger.crustalDeformationSubstepCount = number::take<std::uint32_t>(cursor);
     ledger.pressureSolverIterations = number::take<std::uint32_t>(cursor);
+    if (hasExtendedFields) {
+        ledger.coarseSurfaceReliefMeters = number::takeBinary64(cursor);
+        ledger.crustalSurfaceReliefMeters = number::takeBinary64(cursor);
+        ledger.uncondensedVolatileVolumeCubicMeters = number::takeBinary64(cursor);
+        ledger.delaminatedCrustVolumeCubicMeters = number::takeBinary64(cursor);
+        ledger.delaminatedCrustMassKilograms = number::takeBinary64(cursor);
+        ledger.thermallyAblatedCrustVolumeCubicMeters = number::takeBinary64(cursor);
+        ledger.thermallyAblatedCrustMassKilograms = number::takeBinary64(cursor);
+    }
     return ledger;
 }
 
@@ -167,11 +186,13 @@ std::expected<simulation::crustalTectonics::TectonicSurfaceState, std::string> d
         return std::unexpected("Archived tectonic surface dimensions do not match restored Voronoi sphere grid");
     }
 
-    const std::size_t expectedPayloadBytes =
-        static_cast<std::size_t>(columnCount) * columnDiagnosticRecordBytes + tectonicsLedgerRecordBytes;
-    if (cursor.size() != expectedPayloadBytes) {
+    const std::size_t columnPayloadBytes = static_cast<std::size_t>(columnCount) * columnDiagnosticRecordBytes;
+    const std::size_t legacyPayloadBytes = columnPayloadBytes + legacyTectonicsLedgerRecordBytes;
+    const std::size_t extendedPayloadBytes = columnPayloadBytes + tectonicsLedgerRecordBytes;
+    if (cursor.size() != legacyPayloadBytes && cursor.size() != extendedPayloadBytes) {
         return std::unexpected("Archived tectonic surface continuation length does not match column count");
     }
+    const bool hasExtendedLedger = (cursor.size() == extendedPayloadBytes);
 
     surfaceState.columns.resize(columnCount);
     for (std::uint32_t columnIndex = 0U; columnIndex < columnCount; ++columnIndex) {
@@ -195,7 +216,7 @@ std::expected<simulation::crustalTectonics::TectonicSurfaceState, std::string> d
         }
     }
 
-    surfaceState.ledger = takeLedger(cursor);
+    surfaceState.ledger = takeLedger(cursor, hasExtendedLedger);
     return surfaceState;
 } catch (const std::exception& failure) {
     return std::unexpected(failure.what());

@@ -1,9 +1,9 @@
 #include "crustal-tectonics/fn/EvolveConvectionAndTectonics.hpp"
 
 #include "astronomy/fn/MakeInitialOrbitConfiguration.hpp"
+#include "crustal-tectonics/fn/ApplyBuoyantMeltAscent.hpp"
 #include "crustal-tectonics/fn/ApplyCrustalDeformation.hpp"
 #include "crustal-tectonics/fn/ApplyPetrologicReactions.hpp"
-#include "crustal-tectonics/fn/ApplyVolcanicAscent.hpp"
 #include "crustal-tectonics/fn/AssembleTectonicsResult.hpp"
 #include "crustal-tectonics/fn/EvaluateLithosphericStress.hpp"
 #include "crustal-tectonics/fn/UpdateMorphologyMemory.hpp"
@@ -135,10 +135,11 @@ std::expected<CrustalTectonicsResult, std::string> evolveConvectionAndTectonics(
         crustalSummary = *deformed;
     }
 
-    VolcanicAscentSummary volcanicSummary{};
+    BuoyantMeltAscentSummary volcanicSummary{};
     if (configuration.enableVolcanism) {
-        auto erupted = applyVolcanicAscent(workingFields, initialStates, laws, upperMantleRadialVelocities, stressField,
-                                           durationSeconds, configuration, cancellation, &workingMorphology, workQueue);
+        auto erupted =
+            applyBuoyantMeltAscent(workingFields, initialStates, laws, upperMantleRadialVelocities, stressField,
+                                   durationSeconds, configuration, cancellation, &workingMorphology, workQueue);
         if (!erupted) {
             return std::unexpected(std::move(erupted.error()));
         }
@@ -156,8 +157,9 @@ std::expected<CrustalTectonicsResult, std::string> evolveConvectionAndTectonics(
 
     // 2. Conservatively advect the divergence-free mantle convective flux field across all internal faces.
     if (configuration.enableMantleConvection && hasNonZeroConvectionFlow) {
-        auto advectionResult = mantleConvection::advectConvectionField(
-            workingFields, convectionNetwork, durationSeconds, configuration.convectionConfiguration, cancellation);
+        auto advectionResult =
+            mantleConvection::advectConvectionField(workingFields, convectionNetwork, durationSeconds,
+                                                    configuration.convectionConfiguration, cancellation, workQueue);
         if (!advectionResult) {
             return std::unexpected(std::move(advectionResult.error()));
         }

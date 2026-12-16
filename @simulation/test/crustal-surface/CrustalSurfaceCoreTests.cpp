@@ -7,9 +7,9 @@
 #include "crustal-surface/fn/EvolveSurfaceFluidTransport.hpp"
 #include "crustal-surface/fn/InitializeCrustalSurface.hpp"
 #include "crustal-surface/fn/SolveViscoPlasticPlateMotion.hpp"
+#include "crustal-tectonics/fn/ApplyBuoyantMeltAscent.hpp"
 #include "crustal-tectonics/fn/ApplyCrustalDeformation.hpp"
 #include "crustal-tectonics/fn/ApplyPetrologicReactions.hpp"
-#include "crustal-tectonics/fn/ApplyVolcanicAscent.hpp"
 #include "crustal-tectonics/fn/EvaluateLithosphericStress.hpp"
 #include "crustal-tectonics/fn/EvolveConvectionAndTectonics.hpp"
 #include "matter/fn/ColumnGeometry.hpp"
@@ -327,10 +327,10 @@ void checkRigidRotationNullspaceAndPlateness(int& failures) {
         const auto deformScrambled = crustalTectonics::applyCrustalDeformation(
             scrambledFields, states, syntheticEdgeVelocities, syntheticViscosities, stressScrambled,
             static_cast<double>(stepSeconds), tectonicsConfiguration);
-        const auto volcanicReference = crustalTectonics::applyVolcanicAscent(
+        const auto volcanicReference = crustalTectonics::applyBuoyantMeltAscent(
             referenceFields, states, laws, syntheticRadialVelocities, *stressReference,
             static_cast<double>(stepSeconds), tectonicsConfiguration);
-        const auto volcanicScrambled = crustalTectonics::applyVolcanicAscent(
+        const auto volcanicScrambled = crustalTectonics::applyBuoyantMeltAscent(
             scrambledFields, states, laws, syntheticRadialVelocities, stressScrambled, static_cast<double>(stepSeconds),
             tectonicsConfiguration);
         requireSimulationCondition(

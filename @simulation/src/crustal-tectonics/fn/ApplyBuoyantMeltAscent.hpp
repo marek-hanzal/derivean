@@ -1,6 +1,6 @@
 #pragma once
 
-#include "crustal-tectonics/fn/AdvanceVolcanicColumn.hpp"
+#include "crustal-tectonics/fn/AdvanceBuoyantMeltColumn.hpp"
 #include "crustal-tectonics/fn/EvaluateLithosphericStress.hpp"
 #include "crustal-tectonics/schema/CrustalTectonicsConfiguration.hpp"
 #include "crustal-tectonics/schema/PlanetaryMorphologyMemory.hpp"
@@ -21,7 +21,7 @@ class WorkQueue;
 
 namespace derivean::simulation::crustalTectonics {
 
-struct VolcanicAscentSummary {
+struct BuoyantMeltAscentSummary {
     double eruptedVolcanicMassKilograms = 0.0;
     double emergedSurfaceFluidVolumeCubicMeters = 0.0;
     double netRadialVolumeDeltaCubicMeters = 0.0;
@@ -38,7 +38,7 @@ struct VolcanicAscentSummary {
 // beneath active tectonic pathways (extensional rifts, hot mantle plumes, or convergent subduction arcs).
 // Conservatively transfers liquid species mass + liquid enthalpy upward into surface layer K-1 paired
 // with solid crustal return downward, conserving all species masses and total internal energy exactly.
-[[nodiscard]] std::expected<VolcanicAscentSummary, std::string> applyVolcanicAscent(
+[[nodiscard]] std::expected<BuoyantMeltAscentSummary, std::string> applyBuoyantMeltAscent(
     world::MaterialFields& fields, std::span<const thermodynamics::ThermodynamicState> states,
     std::span<const thermodynamics::ComponentLaw> laws,
     std::span<const double> upperMantleRadialVelocitiesMetersPerSecond, LithosphericStressField& stressField,

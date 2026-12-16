@@ -49,24 +49,23 @@ struct SurfaceLayerThermalProperties {
                                                                           std::uint32_t cellIndex) noexcept;
 
 // Mixes an arbitrary list of incoming species thicknesses into a cell's stratigraphic layer in one order-independent
-// double-precision pass, preserving exact total thickness and retaining the two highest-volume species
-// deterministically.
+// double-precision pass, conserving every active species in layerMultiSpeciesInventories and synchronizing the cached
+// top-2 display summary.
 void mixLayerMultiSpeciesComposition(CrustalSurfaceState& state, std::uint32_t layerIndex, std::uint32_t cellIndex,
                                      double existingThicknessMeters,
-                                     std::span<const SpeciesThicknessContribution> incomingContributions) noexcept;
+                                     std::span<const SpeciesThicknessContribution> incomingContributions);
 
 // Mixes an incoming volume of (incomingPrimary, incomingSecondary, incomingSecondaryFraction) into a cell's
-// stratigraphic layer, preserving total thickness and retaining the two highest-volume species deterministically.
+// stratigraphic layer, preserving total thickness and full multi-species composition deterministically.
 void mixLayerComposition(CrustalSurfaceState& state, std::uint32_t layerIndex, std::uint32_t cellIndex,
                          double existingThicknessMeters, double incomingThicknessMeters,
                          std::uint8_t incomingPrimaryKey, std::uint8_t incomingSecondaryKey,
-                         double incomingSecondaryFraction) noexcept;
+                         double incomingSecondaryFraction);
 
 // Uniformly compacts surfaceCap > surfaceCapBurialTransferThresholdMeters into the buoyancy-appropriate crustal layer
-// across all cells regardless of fluid deposit presence, preserving total thickness, composition, and Airy buoyancy.
-// Returns true if any cell was compacted.
-[[nodiscard]] bool compactSurfaceCapStratigraphy(const SpeciesPropertyLookup& lookup,
-                                                 CrustalSurfaceState& stateInOut) noexcept;
+// across all cells regardless of fluid deposit presence, preserving total thickness, full multi-species composition,
+// and Airy buoyancy. Returns true if any cell was compacted.
+[[nodiscard]] bool compactSurfaceCapStratigraphy(const SpeciesPropertyLookup& lookup, CrustalSurfaceState& stateInOut);
 
 // Computes Airy isostatic elevation for a single cell from its 3 crustal layers above mantle basement.
 [[nodiscard]] double computeCellAiryElevationMeters(const CrustalSurfaceState& state,

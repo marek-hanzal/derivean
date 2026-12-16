@@ -24,7 +24,7 @@ std::expected<CrustalTectonicsResult, std::string> finalizeTectonicsStepAndCrust
     world::MaterialFields workingFields, std::vector<thermodynamics::ThermodynamicState> finalStates,
     PlanetaryMorphologyMemory workingMorphology, LithosphericStressField stressField,
     const mantleConvection::MantleConvectionLedger& convectionLedger, const CrustalDeformationSummary& crustalSummary,
-    const VolcanicAscentSummary& volcanicSummary, const PetrologicReactionSummary& petrologicSummary,
+    const BuoyantMeltAscentSummary& volcanicSummary, const PetrologicReactionSummary& petrologicSummary,
     const radialMechanics::HydrostaticRelaxationSummary& hydrostaticSummary,
     const TectonicsConservationAudit& conservation, const time::PhysicalInterval& interval, double durationSeconds,
     std::span<const thermodynamics::ComponentLaw> laws, const CrustalTectonicsConfiguration& configuration,

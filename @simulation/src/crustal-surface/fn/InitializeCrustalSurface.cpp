@@ -1,7 +1,10 @@
+// Cohesive initial L_surface crustal stratigraphy builder (~255 lines): extracts per-column EOS species inventories
+// into 4 stratigraphic layers with full multi-species preservation and initial Airy isostatic elevations.
 #include "crustal-surface/fn/InitializeCrustalSurface.hpp"
 
 #include "crustal-impacts/fn/EvolveCrustalImpacts.hpp"
 #include "crustal-surface/fn/CrustalStratigraphyHelpers.hpp"
+#include "crustal-surface/fn/StratigraphyMultiSpeciesInventory.hpp"
 #include "matter/fn/ColumnGeometry.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "spherical-multigrid/fn/AcquireSphericalGridHierarchy.hpp"
@@ -16,27 +19,27 @@ namespace {
 constexpr double defaultBasementThicknessMeters = 20000.0;
 
 struct LayerSpeciesAccumulator {
+    std::array<SpeciesThicknessContribution, maximumIndexedSpeciesKey> contributions{};
+    std::uint32_t entryCount = 0U;
     double totalThickness = 0.0;
-    double primaryThickness = 0.0;
-    double secondaryThickness = 0.0;
-    std::uint8_t primaryKey = 0U;
-    std::uint8_t secondaryKey = 0U;
 
     void add(std::uint8_t key, double thickness) noexcept {
-        totalThickness += thickness;
-        if (thickness > primaryThickness) {
-            secondaryThickness = primaryThickness;
-            secondaryKey = primaryKey;
-            primaryThickness = thickness;
-            primaryKey = key;
-        } else if (thickness > secondaryThickness) {
-            secondaryThickness = thickness;
-            secondaryKey = key;
+        if (key == 0U || !(thickness > 0.0)) {
+            return;
         }
-    }
-
-    [[nodiscard]] double secondaryFraction() const noexcept {
-        return totalThickness > 0.0 ? std::clamp(secondaryThickness / totalThickness, 0.0, 0.5) : 0.0;
+        totalThickness += thickness;
+        for (std::uint32_t index = 0U; index < entryCount; ++index) {
+            if (contributions[index].speciesKey == key) {
+                contributions[index].thicknessMeters += thickness;
+                return;
+            }
+        }
+        if (entryCount < maximumIndexedSpeciesKey) {
+            contributions[entryCount++] = SpeciesThicknessContribution{
+                .speciesKey = key,
+                .thicknessMeters = thickness,
+            };
+        }
     }
 };
 
@@ -189,11 +192,14 @@ std::expected<CrustalSurfaceState, std::string> initializeCrustalSurface(
     double airyAreaSum = 0.0;
     double surfaceSolidAngleSum = 0.0;
 
+    std::array<std::vector<StratigraphyCellSpeciesUpdate>, crustalStratigraphyLayerCount> layerSpeciesUpdates{};
     const auto applyInitialLayer = [&](std::uint32_t layerIndex, std::uint32_t cellIndex,
-                                       const LayerSpeciesAccumulator& layer, std::uint8_t fallbackSpecies) noexcept {
-        if (layer.totalThickness > 0.0 && layer.primaryKey != 0U) {
-            mixLayerComposition(state, layerIndex, cellIndex, 0.0, layer.totalThickness, layer.primaryKey,
-                                layer.secondaryKey, layer.secondaryFraction());
+                                       const LayerSpeciesAccumulator& layer, std::uint8_t fallbackSpecies) {
+        if (layer.totalThickness > 0.0 && layer.entryCount > 0U) {
+            commitLayerSpeciesComposition(
+                state, layerIndex, cellIndex,
+                std::span<const SpeciesThicknessContribution>(layer.contributions.data(), layer.entryCount),
+                layerSpeciesUpdates[layerIndex], false);
         } else {
             state.layerPrimarySpeciesKeys[layerIndex][cellIndex] = fallbackSpecies;
         }
@@ -211,15 +217,25 @@ std::expected<CrustalSurfaceState, std::string> initializeCrustalSurface(
         const auto& stencilColumns = mapping->barycentricMantleColumns[cellIndex];
         const auto& stencilWeights = mapping->barycentricMantleWeights[cellIndex];
         double interpolatedSkinTemperature = 0.0;
-        double interpolatedMantleDensity = 0.0;
         for (std::size_t corner = 0U; corner < 3U; ++corner) {
             const std::uint32_t mantleColumn = stencilColumns[corner];
-            const double weight = stencilWeights[corner];
-            interpolatedSkinTemperature += weight * columnRadiatingSurfaceTemperaturesKelvin[mantleColumn];
-            interpolatedMantleDensity += weight * inventories[mantleColumn].mantleDensity;
+            interpolatedSkinTemperature +=
+                stencilWeights[corner] * columnRadiatingSurfaceTemperaturesKelvin[mantleColumn];
         }
 
         state.surfaceSkinTemperatureKelvin[cellIndex] = static_cast<float>(std::max(interpolatedSkinTemperature, 1.0));
+    }
+    for (std::uint32_t layerIndex = lowerCrustLayerIndex; layerIndex < crustalStratigraphyLayerCount; ++layerIndex) {
+        applyStratigraphyMultiSpeciesUpdates(state.layerMultiSpeciesInventories[layerIndex],
+                                             layerSpeciesUpdates[layerIndex]);
+    }
+    for (std::uint32_t cellIndex = 0U; cellIndex < surfaceCellCount; ++cellIndex) {
+        const auto& stencilColumns = mapping->barycentricMantleColumns[cellIndex];
+        const auto& stencilWeights = mapping->barycentricMantleWeights[cellIndex];
+        double interpolatedMantleDensity = 0.0;
+        for (std::size_t corner = 0U; corner < 3U; ++corner) {
+            interpolatedMantleDensity += stencilWeights[corner] * inventories[stencilColumns[corner]].mantleDensity;
+        }
         rawAiryElevations[cellIndex] =
             computeCellAiryElevationMeters(state, lookup, cellIndex, interpolatedMantleDensity);
 

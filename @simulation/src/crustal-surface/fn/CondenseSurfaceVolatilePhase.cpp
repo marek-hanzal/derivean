@@ -1,5 +1,6 @@
 #include "crustal-surface/fn/DistributeBuoyantFluidByPermeability.hpp"
 
+#include "crustal-surface/fn/StratigraphyMultiSpeciesInventory.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 
 #include <algorithm>
@@ -10,33 +11,22 @@
 namespace derivean::simulation::crustalSurface {
 namespace {
 
-constexpr double stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth = 5.670374419e-8;
-
 // Ballistic vacuum-plume condensation efficiency on cool (< condensation temperature) surfaces
 // (Kargel et al. 1999, see docs/credits.md).
 constexpr double localVolatileCondensationEfficiency = 0.015;
 
-[[nodiscard]] double evaluateEffectiveSurfaceTemperatureKelvin(const CrustalSurfaceState& state,
-                                                               const SpeciesPropertyLookup& lookup,
-                                                               std::uint32_t cellIndex) noexcept {
-    const double ambientSkin = std::max(static_cast<double>(state.surfaceSkinTemperatureKelvin[cellIndex]), 1.0);
-    const double fluidFlux =
-        std::max(static_cast<double>(state.surfaceFluidHeatFluxWattsPerSquareMeter[cellIndex]), 0.0);
-    if (!(fluidFlux > 0.0)) {
-        return ambientSkin;
-    }
-    const SurfaceLayerThermalProperties thermalProperties =
-        computeLayerThermalProperties(state, lookup, surfaceCapLayerIndex, cellIndex);
-    return std::pow(
-        computeFourthPowerValue(ambientSkin) +
-            fluidFlux / (thermalProperties.thermalEmissivity * stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth),
-        0.25);
+// Reads the authoritative effective outer radiating surface skin temperature [K].
+// surfaceSkinTemperatureKelvin already incorporates decayed residual surfaceFluidHeatFluxWattsPerSquareMeter
+// via refreshSurfaceSkinTemperaturesAndAggregateColumns; never add residual flux a second time.
+[[nodiscard]] double readEffectiveSurfaceTemperatureKelvin(const CrustalSurfaceState& state,
+                                                           std::uint32_t cellIndex) noexcept {
+    return std::max(static_cast<double>(state.surfaceSkinTemperatureKelvin[cellIndex]), 1.0);
 }
 
 } // namespace
 
 void accumulateExsolvedVolatileCondensation(const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid,
-                                            const SpeciesPropertyLookup& lookup, double radiusSquaredSquareMeters,
+                                            double radiusSquaredSquareMeters,
                                             const SurfaceFluidPermeabilityDistribution& distribution,
                                             const SurfaceFluidSourceRecord& record,
                                             const CrustalSurfaceState& preCommitState,
@@ -51,7 +41,7 @@ void accumulateExsolvedVolatileCondensation(const world::voronoiSphere::VoronoiS
     double receivingWeightSum = 0.0;
 
     const auto accumulateReceiver = [&](std::uint32_t candidateCell, double weight) {
-        if (!(weight > 0.0) || evaluateEffectiveSurfaceTemperatureKelvin(preCommitState, lookup, candidateCell) >=
+        if (!(weight > 0.0) || readEffectiveSurfaceTemperatureKelvin(preCommitState, candidateCell) >=
                                    record.volatileCondensationTemperatureKelvin) {
             return;
         }
@@ -70,7 +60,7 @@ void accumulateExsolvedVolatileCondensation(const world::voronoiSphere::VoronoiS
     for (std::size_t slot = 0U; slot < distribution.sourceCells.size(); ++slot) {
         const std::uint32_t sourceCell = distribution.sourceCells[slot];
         const double sourceWeight = distribution.sourceWeights[slot];
-        if (evaluateEffectiveSurfaceTemperatureKelvin(preCommitState, lookup, sourceCell) <
+        if (readEffectiveSurfaceTemperatureKelvin(preCommitState, sourceCell) <
             record.volatileCondensationTemperatureKelvin) {
             accumulateReceiver(sourceCell, sourceWeight);
         } else {
@@ -133,6 +123,9 @@ double commitAccumulatedVolatileCondensation(const world::voronoiSphere::Voronoi
     });
 
     world::CompensatedSum totalCondensedVolume{};
+    const auto capSlotLookup = buildLayerMultiSpeciesSlotLookup(
+        stateInOut.layerMultiSpeciesInventories[surfaceCapLayerIndex], stateInOut.cellCount);
+    std::vector<StratigraphyCellSpeciesUpdate> capUpdates;
     std::size_t cursor = 0U;
     while (cursor < pendingDepositsInOut.size()) {
         const std::uint32_t cellIndex = pendingDepositsInOut[cursor].cellIndex;
@@ -165,13 +158,17 @@ double commitAccumulatedVolatileCondensation(const world::voronoiSphere::Voronoi
             if (contributionCount > 0U) {
                 const double existingCap = std::max(
                     static_cast<double>(stateInOut.layerThicknessMeters[surfaceCapLayerIndex][cellIndex]), 0.0);
-                mixLayerMultiSpeciesComposition(
+                const std::uint32_t existingSlot =
+                    capSlotLookup.empty() ? invalidStratigraphyInventorySlot : capSlotLookup[cellIndex];
+                mixLayerMultiSpeciesCompositionIntoBuffer(
                     stateInOut, surfaceCapLayerIndex, cellIndex, existingCap,
-                    std::span<const SpeciesThicknessContribution>(incomingContributions.data(), contributionCount));
+                    std::span<const SpeciesThicknessContribution>(incomingContributions.data(), contributionCount),
+                    capUpdates, existingSlot, true);
             }
         }
         cursor = cellEnd;
     }
+    applyStratigraphyMultiSpeciesUpdates(stateInOut.layerMultiSpeciesInventories[surfaceCapLayerIndex], capUpdates);
     return world::combined(totalCondensedVolume);
 }
 
