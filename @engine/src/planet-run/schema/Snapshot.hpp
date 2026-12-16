@@ -12,6 +12,7 @@
 #include "planet-run/service/MaterialColumn.hpp"
 #include "sample-time/schema/SampleTime.hpp"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -54,6 +55,8 @@ struct Snapshot {
     std::shared_ptr<const simulation::crustalTectonics::TectonicSurfaceState> tectonicSurface;
     std::shared_ptr<const simulation::crustalSurface::CrustalSurfaceState> crustalSurface;
     std::shared_ptr<const std::vector<double>> columnSurfaceSkinTemperaturesKelvin;
+    std::uint64_t planetSeed = 0U;
+    std::array<std::uint8_t, 32U> expectedSurfaceFlowSidecarDigestSha256{};
 
     [[nodiscard]] double surfaceSkinTemperatureKelvin(std::uint32_t columnIndex) const noexcept {
         if (columnSurfaceSkinTemperaturesKelvin && columnIndex < columnSurfaceSkinTemperaturesKelvin->size()) {
@@ -74,7 +77,9 @@ struct Snapshot {
           mechanics(previous.mechanics), reference(previous.reference), version(previous.version),
           initialPointCount(previous.initialPointCount), tectonicSurface(previous.tectonicSurface),
           crustalSurface(previous.crustalSurface),
-          columnSurfaceSkinTemperaturesKelvin(previous.columnSurfaceSkinTemperaturesKelvin) {
+          columnSurfaceSkinTemperaturesKelvin(previous.columnSurfaceSkinTemperaturesKelvin),
+          planetSeed(previous.planetSeed),
+          expectedSurfaceFlowSidecarDigestSha256(previous.expectedSurfaceFlowSidecarDigestSha256) {
     }
 
     Snapshot(std::uint64_t identity, PlanetSampleStore::View committed, MaterialColumn::States states,
@@ -83,13 +88,15 @@ struct Snapshot {
              std::optional<std::size_t> startingPoints = std::nullopt,
              std::shared_ptr<const simulation::crustalTectonics::TectonicSurfaceState> tectonicDiagnostics = nullptr,
              std::shared_ptr<const simulation::crustalSurface::CrustalSurfaceState> crustalSurfaceState = nullptr,
-             std::shared_ptr<const std::vector<double>> surfaceSkinTemperatures = nullptr)
+             std::shared_ptr<const std::vector<double>> surfaceSkinTemperatures = nullptr, std::uint64_t seed = 0U,
+             std::array<std::uint8_t, 32U> sidecarDigestSha256 = {})
         : runIdentity(identity), sample(std::move(committed)),
           material(sample && sample->matter ? sample->matter->fields : nullptr, std::move(states)),
           mechanics(std::move(gravity)), reference(surface), version(initializationVersion),
           initialPointCount(startingPoints.value_or(material.size())), tectonicSurface(std::move(tectonicDiagnostics)),
           crustalSurface(std::move(crustalSurfaceState)),
-          columnSurfaceSkinTemperaturesKelvin(std::move(surfaceSkinTemperatures)) {
+          columnSurfaceSkinTemperaturesKelvin(std::move(surfaceSkinTemperatures)), planetSeed(seed),
+          expectedSurfaceFlowSidecarDigestSha256(sidecarDigestSha256) {
     }
 };
 

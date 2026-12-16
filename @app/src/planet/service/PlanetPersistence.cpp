@@ -1,11 +1,15 @@
 #include "planet/service/PlanetControl.hpp"
 
+#include "planet-archive/fn/ComputeSha256Digest.hpp"
 #include "planet-file/fn/PlanetFile.hpp"
 #include "surface-flow-patch/fn/ArchivePersistentSurfaceFlowStore.hpp"
 
 #include <cstddef>
+#include <expected>
 #include <filesystem>
 #include <memory>
+#include <optional>
+#include <string>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -15,68 +19,89 @@ namespace {
 
 using engine::planetStorage::OperationKind;
 using engine::planetStorage::OperationPhase;
+using engine::planetStorage::SidecarPayload;
 
-constexpr std::size_t maximumSurfaceFlowSidecarBytes = 64U * 1024U * 1024U;
-
-[[nodiscard]] std::vector<std::byte> encodeActiveSurfaceFlowSidecar(
+[[nodiscard]] std::expected<SidecarPayload, std::string> prepareSurfaceFlowSidecarPayload(
     const engine::planetRun::Status& status,
-    const engine::surfaceFlowPatch::PersistentSurfaceFlowStore* surfaceFlowStore) {
+    const engine::surfaceFlowPatch::PersistentSurfaceFlowStore* surfaceFlowStore,
+    const std::filesystem::path& sidecarPath) {
+    SidecarPayload payload{.path = sidecarPath};
     if (surfaceFlowStore == nullptr || !status.snapshot || !status.snapshot->sample ||
         !status.snapshot->sample->matter || !status.snapshot->sample->matter->fields) {
-        return {};
+        return payload;
     }
+    const std::uint64_t matterRevision = status.snapshot->sample->matter->fields->revision;
     if (surfaceFlowStore->sourceRunIdentity != status.snapshot->runIdentity ||
-        surfaceFlowStore->sourceMatterRevision != status.snapshot->sample->matter->fields->revision) {
-        return {};
+        surfaceFlowStore->sourceMatterRevision != matterRevision) {
+        return payload;
     }
     if (surfaceFlowStore->tiles.empty() && surfaceFlowStore->archivedTiles.empty()) {
-        return {};
+        return payload;
     }
-    auto encoded = engine::surfaceFlowPatch::encodePersistentSurfaceFlowStore(*surfaceFlowStore);
+    auto encoded = engine::surfaceFlowPatch::encodePersistentSurfaceFlowStore(
+        *surfaceFlowStore, *status.snapshot, engine::surfaceFlowPatch::persistentSurfaceFlowMaximumArchiveBytes);
     if (!encoded) {
-        return {};
+        return std::unexpected("Failed encoding persistent surface-flow sidecar: " + encoded.error());
     }
-    return std::move(*encoded);
+    payload.digestSha256 = engine::planetArchive::computeSha256Digest(*encoded);
+    payload.expectedMatterRevision = matterRevision;
+    payload.bytes = std::move(*encoded);
+    return payload;
 }
 
-void finalizeSurfaceFlowSidecar(
+[[nodiscard]] std::expected<void, std::string> finalizeLoadedSurfaceFlowSidecar(
     PendingSurfaceFlowSidecar& pending, OperationPhase phase,
     const std::shared_ptr<const engine::planetRun::Snapshot>& snapshot, core::WorkQueue* workQueue,
     std::unique_ptr<engine::surfaceFlowPatch::PersistentSurfaceFlowStore>& surfaceFlowStore) {
     const PendingSurfaceFlowSidecar completed = std::move(pending);
     pending = {};
-    if (phase != OperationPhase::succeeded) {
-        return;
+    if (phase != OperationPhase::succeeded || completed.kind != OperationKind::load || !snapshot) {
+        return {};
     }
-    if (completed.kind == OperationKind::save) {
-        if (!completed.encodedBytes.empty()) {
-            const auto written =
-                engine::planetFile::writePlanetFileAtomically(completed.sidecarPath, completed.encodedBytes);
-            if (!written) {
-                std::error_code removeErrorCode;
-                std::filesystem::remove(completed.sidecarPath, removeErrorCode);
-            }
-        } else {
-            std::error_code errorCode;
-            std::filesystem::remove(completed.sidecarPath, errorCode);
-        }
-        return;
-    }
-    if (!snapshot) {
-        return;
-    }
+
+    const auto& expectedDigest = snapshot->expectedSurfaceFlowSidecarDigestSha256;
+    const bool archiveExpectsSidecar = !engine::planetArchive::isZeroSha256Digest(expectedDigest);
     std::error_code errorCode;
-    if (!std::filesystem::is_regular_file(completed.sidecarPath, errorCode) || errorCode) {
-        return;
+    const bool sidecarFileExists = std::filesystem::is_regular_file(completed.sidecarPath, errorCode) && !errorCode;
+
+    if (!archiveExpectsSidecar) {
+        surfaceFlowStore.reset();
+        if (sidecarFileExists) {
+            return std::unexpected(
+                "Unexpected surface-flow sidecar file does not match loaded planet archive (no sidecar expected)");
+        }
+        return {};
     }
-    const auto bytes = engine::planetFile::readPlanetFile(completed.sidecarPath, maximumSurfaceFlowSidecarBytes);
-    if (!bytes || bytes->empty()) {
-        return;
+
+    if (!sidecarFileExists) {
+        surfaceFlowStore.reset();
+        return std::unexpected("Missing required surface-flow sidecar file for loaded planet archive");
     }
-    auto decoded = engine::surfaceFlowPatch::decodePersistentSurfaceFlowStore(*bytes, *snapshot, workQueue, true);
-    if (decoded) {
-        surfaceFlowStore = std::make_unique<engine::surfaceFlowPatch::PersistentSurfaceFlowStore>(std::move(*decoded));
+
+    const auto bytes = engine::planetFile::readPlanetFile(
+        completed.sidecarPath, engine::surfaceFlowPatch::persistentSurfaceFlowMaximumArchiveBytes);
+    if (!bytes) {
+        surfaceFlowStore.reset();
+        return std::unexpected("Failed reading surface-flow sidecar: " + bytes.error());
     }
+    if (bytes->empty()) {
+        surfaceFlowStore.reset();
+        return std::unexpected("Surface-flow sidecar file is empty");
+    }
+    if (engine::planetArchive::computeSha256Digest(*bytes) != expectedDigest) {
+        surfaceFlowStore.reset();
+        return std::unexpected("Surface-flow sidecar SHA-256 digest does not match the loaded planet archive (corrupt "
+                               "or mismatched save)");
+    }
+
+    auto decoded = engine::surfaceFlowPatch::decodePersistentSurfaceFlowStore(
+        *bytes, *snapshot, workQueue, true, engine::surfaceFlowPatch::persistentSurfaceFlowMaximumArchiveBytes);
+    if (!decoded) {
+        surfaceFlowStore.reset();
+        return std::unexpected("Failed restoring surface-flow sidecar: " + decoded.error());
+    }
+    surfaceFlowStore = std::make_unique<engine::surfaceFlowPatch::PersistentSurfaceFlowStore>(std::move(*decoded));
+    return {};
 }
 
 } // namespace
@@ -134,21 +159,30 @@ PlanetControl::Result PlanetControl::requestStorage(OperationKind kind, std::opt
         return std::unexpected(std::move(path.error()));
     }
     const auto sidecarPath = surfaceFlowSidecarPath(*path);
-    std::vector<std::byte> encodedSidecar{};
+    sidecarStorageError_.reset();
+
     if (kind == OperationKind::save) {
-        encodedSidecar = encodeActiveSurfaceFlowSidecar(read(), surfaceFlowStore_.get());
+        auto sidecarPayload = prepareSurfaceFlowSidecarPayload(read(), surfaceFlowStore_.get(), sidecarPath);
+        if (!sidecarPayload) {
+            return std::unexpected(std::move(sidecarPayload.error()));
+        }
+        auto accepted = storage_.savePlanet(std::move(*path), std::move(*sidecarPayload));
+        if (!accepted) {
+            return std::unexpected(std::move(accepted.error()));
+        }
+        pendingSurfaceFlowSidecar_ = {};
+        return {};
     }
-    auto accepted =
-        kind == OperationKind::save ? storage_.savePlanet(std::move(*path)) : storage_.loadPlanet(std::move(*path));
+
+    auto accepted = storage_.loadPlanet(std::move(*path));
     if (!accepted) {
         return std::unexpected(std::move(accepted.error()));
     }
     pendingSurfaceFlowSidecar_ = PendingSurfaceFlowSidecar{
         .active = true,
         .operationNumber = *accepted,
-        .kind = kind,
+        .kind = OperationKind::load,
         .sidecarPath = sidecarPath,
-        .encodedBytes = std::move(encodedSidecar),
     };
     return {};
 }
@@ -173,15 +207,24 @@ std::uint64_t PlanetControl::pumpStorage() {
     if (pendingSurfaceFlowSidecar_.active && operation &&
         operation->number == pendingSurfaceFlowSidecar_.operationNumber &&
         operation->phase != OperationPhase::pending) {
-        finalizeSurfaceFlowSidecar(pendingSurfaceFlowSidecar_, operation->phase, status.snapshot,
-                                   surfaceFlowWorkQueue_.get(), surfaceFlowStore_);
+        auto finalized = finalizeLoadedSurfaceFlowSidecar(pendingSurfaceFlowSidecar_, operation->phase, status.snapshot,
+                                                          surfaceFlowWorkQueue_.get(), surfaceFlowStore_);
+        if (!finalized) {
+            sidecarStorageError_.emplace(operation->number, std::move(finalized.error()));
+        }
     }
     static_cast<void>(pollAsynchronousSurfaceFlowCatchUp());
     return runIdentity;
 }
 
 PlanetControl::StorageStatus PlanetControl::readWithStorage() const {
-    return storage_.read();
+    auto status = storage_.read();
+    if (sidecarStorageError_ && status.operation && status.operation->number == sidecarStorageError_->first &&
+        status.operation->phase == OperationPhase::succeeded) {
+        status.operation->phase = OperationPhase::failed;
+        status.operation->error = sidecarStorageError_->second;
+    }
+    return status;
 }
 
 } // namespace derivean::application

@@ -43,12 +43,12 @@ struct CrustalSurfaceState {
     std::vector<float> plasticDamage;
     // Local second invariant of the 2D horizontal plate strain-rate tensor [1/s].
     std::vector<float> strainRateInvariantPerSecond;
-    // Authoritative outer radiating surface skin temperature [K] (Stefan conductive lid + active lava).
+    // Authoritative outer radiating surface skin temperature [K] (Stefan conductive lid + surface fluid flux).
     std::vector<float> surfaceSkinTemperatureKelvin;
-    // Cumulative physically emplaced volcanic lava thickness [m] on each L_surface cell.
-    std::vector<float> volcanicLavaThicknessMeters;
-    // Radiative surface temperature [K] of active/cooling emplaced lava (0 when cooled to ambient).
-    std::vector<float> activeLavaTemperatureKelvin;
+    // Cumulative physically emplaced surface fluid thickness [m] on each L_surface cell.
+    std::vector<float> emplacedSurfaceFluidThicknessMeters;
+    // Area-averaged radiative surface heat flux [W/m^2] from emplaced/cooling surface fluid (0 when equilibrated).
+    std::vector<float> surfaceFluidHeatFluxWattsPerSquareMeter;
 
     bool operator==(const CrustalSurfaceState&) const = default;
 };

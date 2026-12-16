@@ -1,7 +1,7 @@
 #include "crustal-surface/fn/ThinShellLinearAlgebra.hpp"
 
+#include "crustal-surface/fn/DistributeBuoyantFluidByPermeability.hpp"
 #include "crustal-surface/fn/EvolveCrustalSurface.hpp"
-#include "crustal-surface/fn/SelectVolcanicVentCells.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "spherical-multigrid/fn/AcquireSphericalGridHierarchy.hpp"
 #include "work-queue/service/WorkQueue.hpp"
@@ -158,6 +158,8 @@ std::vector<double> refreshSurfaceSkinTemperaturesAndAggregateColumns(
         return aggregatedColumnTemperatures;
     }
 
+    constexpr double stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth = 5.670374419e-8;
+    constexpr double referenceThermalEmissivity = 0.92;
     const auto& surfaceGrid = *hierarchy->gridsByLevel.back();
     const std::uint32_t cellCount = stateInOut.cellCount;
     for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
@@ -167,9 +169,17 @@ std::vector<double> refreshSurfaceSkinTemperaturesAndAggregateColumns(
         for (std::size_t corner = 0U; corner < 3U; ++corner) {
             stefanSkin += stencilWeights[corner] * columnStefanSkinTemperaturesKelvin[stencilColumns[corner]];
         }
-        const double activeLava = static_cast<double>(stateInOut.activeLavaTemperatureKelvin[cellIndex]);
-        stateInOut.surfaceSkinTemperatureKelvin[cellIndex] =
-            static_cast<float>(std::max({stefanSkin, activeLava, 1.0}));
+        const double baselineSkin = std::max(stefanSkin, 1.0);
+        const double surfaceFluidFlux =
+            std::max(static_cast<double>(stateInOut.surfaceFluidHeatFluxWattsPerSquareMeter[cellIndex]), 0.0);
+        const double effectiveSkin =
+            surfaceFluidFlux > 0.0
+                ? std::pow(computeFourthPowerValue(baselineSkin) +
+                               surfaceFluidFlux / (referenceThermalEmissivity *
+                                                   stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth),
+                           0.25)
+                : baselineSkin;
+        stateInOut.surfaceSkinTemperatureKelvin[cellIndex] = static_cast<float>(effectiveSkin);
     }
 
     for (std::uint32_t columnIndex = 0U; columnIndex < mapping->mantleColumnCount; ++columnIndex) {

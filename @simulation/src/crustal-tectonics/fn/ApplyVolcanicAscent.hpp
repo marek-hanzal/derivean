@@ -19,10 +19,13 @@ namespace derivean::simulation::crustalTectonics {
 
 struct VolcanicAscentSummary {
     double eruptedVolcanicMassKilograms = 0.0;
+    double emergedSurfaceFluidVolumeCubicMeters = 0.0;
+    double netRadialVolumeDeltaCubicMeters = 0.0;
+    double exsolvedVolatileVolumeCubicMeters = 0.0;
     double advectionEnergyResidualJoules = 0.0;
     double clippedVolcanicVolumeCubicMeters = 0.0;
     std::uint32_t activeVolcanicColumnCount = 0U;
-    std::vector<VolcanicColumnEruptionRecord> eruptions;
+    std::vector<crustalSurface::SurfaceFluidSourceRecord> surfaceFluidSources;
     bool massTransferred = false;
 };
 

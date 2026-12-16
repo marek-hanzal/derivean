@@ -1,6 +1,7 @@
 #include "SimulationTestSupport.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
+#include "crustal-surface/schema/CrustalSurfaceState.hpp"
 #include "crustal-tectonics/fn/ApplyCrustalDeformation.hpp"
 #include "crustal-tectonics/fn/EvaluateLithosphericStress.hpp"
 #include "crustal-tectonics/fn/EvolveConvectionAndTectonics.hpp"
@@ -9,6 +10,7 @@
 #include "planet-initialization/fn/InitializePlanet.hpp"
 #include "radial-mechanics/fn/EvolveRadialMechanics.hpp"
 #include "sample-time/fn/SampleTimeOperations.hpp"
+#include "spherical-multigrid/fn/AcquireSphericalGridHierarchy.hpp"
 #include "surface-flow/fn/EvolvePlanetSurfaceFlow.hpp"
 #include "thermal-evolution/fn/EvolveThermalState.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
@@ -29,7 +31,12 @@ struct StepSizeConvergenceOutcome {
     double meanSurfaceRadiusMeters = 0.0;
     double totalInternalEnergyJoules = 0.0;
     double cumulativeVolcanicMassKilograms = 0.0;
-    double cumulativeNetExtrusiveHeightMeters = 0.0;
+    double cumulativeEmergedSurfaceFluidVolumeCubicMeters = 0.0;
+    double cumulativeEmplacedSurfaceFluidVolumeCubicMeters = 0.0;
+    double cumulativeNetRadialVolumeDeltaCubicMeters = 0.0;
+    double cumulativeExsolvedVolatileVolumeCubicMeters = 0.0;
+    double cumulativeCondensedVolatileVolumeCubicMeters = 0.0;
+    double maximumSurfaceFluidConservationRelativeError = 0.0;
     std::uint32_t finalFaultCount = 0U;
     std::uint32_t finalVolcanicCount = 0U;
     double peakReliefMeters = 0.0;
@@ -40,6 +47,7 @@ struct StepSizeConvergenceOutcome {
     world::MaterialFields finalFields{};
     std::vector<thermodynamics::ThermodynamicState> finalStates{};
     crustalTectonics::PlanetaryMorphologyMemory finalMorphologyMemory{};
+    crustalSurface::CrustalSurfaceState finalCrustalSurface{};
 };
 
 [[nodiscard]] double computeTwoSidedRelativeDifference(double firstValue, double secondValue,
@@ -51,7 +59,8 @@ struct StepSizeConvergenceOutcome {
 [[nodiscard]] StepSizeConvergenceOutcome runStrangFromState(
     world::MaterialFields fields, std::vector<thermodynamics::ThermodynamicState> states,
     const crustalTectonics::PlanetaryMorphologyMemory* initialMorphologyMemory, double startYears, double spanYears,
-    std::uint32_t stepCount, core::WorkQueue& workQueue, int& failures) {
+    std::uint32_t stepCount, core::WorkQueue& workQueue, int& failures, bool enableCrustalSurface = false,
+    const crustalSurface::CrustalSurfaceState* initialCrustalSurface = nullptr) {
     const double stepYears = spanYears / static_cast<double>(stepCount);
     const time::ExactSeconds stepDuration{
         static_cast<std::int64_t>(std::llround(stepYears * chronology::secondsPerJulianYear))};
@@ -60,10 +69,15 @@ struct StepSizeConvergenceOutcome {
 
     const auto laws = thermodynamics::defaultComponentLaws();
     auto tectonicsConfiguration = crustalTectonics::makeDefaultCrustalTectonicsConfiguration();
-    tectonicsConfiguration.enableCrustalSurface = false;
+    tectonicsConfiguration.enableCrustalSurface = enableCrustalSurface;
 
     double cumulativeVolcanicMass = 0.0;
-    double cumulativeNetExtrusiveHeight = 0.0;
+    double cumulativeEmergedFluidVolume = 0.0;
+    double cumulativeEmplacedFluidVolume = 0.0;
+    double cumulativeNetRadialVolume = 0.0;
+    double cumulativeExsolvedVolatileVolume = 0.0;
+    double cumulativeCondensedVolatileVolume = 0.0;
+    double maximumFluidConservationError = 0.0;
     std::uint32_t finalFaults = 0U;
     std::uint32_t finalVolcanoes = 0U;
     std::uint64_t finalViscosityBelow = 0U;
@@ -74,6 +88,11 @@ struct StepSizeConvergenceOutcome {
     bool hasMorphologyMemory = initialMorphologyMemory != nullptr;
     if (hasMorphologyMemory) {
         morphologyMemory = *initialMorphologyMemory;
+    }
+    crustalSurface::CrustalSurfaceState crustalSurfaceState{};
+    bool hasCrustalSurface = initialCrustalSurface != nullptr && initialCrustalSurface->cellCount > 0U;
+    if (hasCrustalSurface) {
+        crustalSurfaceState = *initialCrustalSurface;
     }
 
     for (std::uint32_t step = 0U; step < stepCount; ++step) {
@@ -94,13 +113,18 @@ struct StepSizeConvergenceOutcome {
         }
         auto tectonics = crustalTectonics::evolveConvectionAndTectonics(
             radial->fields, radial->states, fullStep, laws, tectonicsConfiguration, {}, &workQueue,
-            hasMorphologyMemory ? &morphologyMemory : nullptr);
+            hasMorphologyMemory ? &morphologyMemory : nullptr,
+            (enableCrustalSurface && hasCrustalSurface) ? &crustalSurfaceState : nullptr);
         requireSimulationCondition(failures, tectonics.has_value(), "Strang dt-convergence tectonics step");
         if (!tectonics) {
             return {};
         }
         morphologyMemory = std::move(tectonics->morphologyMemory);
         hasMorphologyMemory = true;
+        if (enableCrustalSurface) {
+            crustalSurfaceState = std::move(tectonics->crustalSurface);
+            hasCrustalSurface = crustalSurfaceState.cellCount > 0U;
+        }
         auto surface =
             surfaceFlow::evolvePlanetSurfaceFlow(tectonics->fields, tectonics->states, fullStep, {}, &workQueue);
         requireSimulationCondition(failures, surface.has_value(), "Strang dt-convergence surface flow step");
@@ -115,12 +139,13 @@ struct StepSizeConvergenceOutcome {
         }
 
         cumulativeVolcanicMass += tectonics->ledger.eruptedVolcanicMassKilograms;
-        for (const auto& columnDiagnostics : tectonics->surfaceState.columns) {
-            if (columnDiagnostics.volcanicEruptionRateMetersPerSecond > 0.0) {
-                cumulativeNetExtrusiveHeight +=
-                    columnDiagnostics.volcanicEruptionRateMetersPerSecond * stepDuration.toDouble();
-            }
-        }
+        cumulativeEmergedFluidVolume += tectonics->ledger.emergedSurfaceFluidVolumeCubicMeters;
+        cumulativeEmplacedFluidVolume += tectonics->ledger.emplacedSurfaceFluidVolumeCubicMeters;
+        cumulativeNetRadialVolume += tectonics->ledger.netVolcanicRadialVolumeDeltaCubicMeters;
+        cumulativeExsolvedVolatileVolume += tectonics->ledger.exsolvedVolatileVolumeCubicMeters;
+        cumulativeCondensedVolatileVolume += tectonics->ledger.condensedVolatileVolumeCubicMeters;
+        maximumFluidConservationError =
+            std::max(maximumFluidConservationError, tectonics->ledger.surfaceFluidVolumeConservationRelativeError);
         finalFaults = tectonics->ledger.activeFaultColumnCount;
         finalVolcanoes = tectonics->ledger.activeVolcanicColumnCount;
         finalViscosityBelow = tectonics->ledger.viscosityBelowFloorCellCount;
@@ -165,7 +190,12 @@ struct StepSizeConvergenceOutcome {
         .meanSurfaceRadiusMeters = totalSolidAngle > 0.0 ? (weightedRadius / totalSolidAngle) : 0.0,
         .totalInternalEnergyJoules = totalEnergy,
         .cumulativeVolcanicMassKilograms = cumulativeVolcanicMass,
-        .cumulativeNetExtrusiveHeightMeters = cumulativeNetExtrusiveHeight,
+        .cumulativeEmergedSurfaceFluidVolumeCubicMeters = cumulativeEmergedFluidVolume,
+        .cumulativeEmplacedSurfaceFluidVolumeCubicMeters = cumulativeEmplacedFluidVolume,
+        .cumulativeNetRadialVolumeDeltaCubicMeters = cumulativeNetRadialVolume,
+        .cumulativeExsolvedVolatileVolumeCubicMeters = cumulativeExsolvedVolatileVolume,
+        .cumulativeCondensedVolatileVolumeCubicMeters = cumulativeCondensedVolatileVolume,
+        .maximumSurfaceFluidConservationRelativeError = maximumFluidConservationError,
         .finalFaultCount = finalFaults,
         .finalVolcanicCount = finalVolcanoes,
         .peakReliefMeters = *maximumRadiusIterator - *minimumRadiusIterator,
@@ -176,14 +206,15 @@ struct StepSizeConvergenceOutcome {
         .finalFields = std::move(fields),
         .finalStates = std::move(states),
         .finalMorphologyMemory = std::move(morphologyMemory),
+        .finalCrustalSurface = std::move(crustalSurfaceState),
     };
 }
 
 [[nodiscard]] StepSizeConvergenceOutcome runStrangToHorizon(
     const planetInitialization::InitializedPlanet& initialPlanet, double horizonYears, std::uint32_t stepCount,
-    core::WorkQueue& workQueue, int& failures) {
+    core::WorkQueue& workQueue, int& failures, bool enableCrustalSurface = false) {
     return runStrangFromState(*initialPlanet.matter->fields, initialPlanet.material, nullptr, 0.0, horizonYears,
-                              stepCount, workQueue, failures);
+                              stepCount, workQueue, failures, enableCrustalSurface, nullptr);
 }
 
 void checkColdMountainRetentionAcrossResolutions(core::WorkQueue& workQueue, int& failures) {
@@ -522,19 +553,21 @@ int runCrustalTectonicsIntegrationTests() {
             coarse.cumulativeVolcanicMassKilograms, fine.cumulativeVolcanicMassKilograms);
         const double mediumFineVolcanicDifference = computeTwoSidedRelativeDifference(
             medium.cumulativeVolcanicMassKilograms, fine.cumulativeVolcanicMassKilograms);
-        const double coarseFineExtrusiveDifference = computeTwoSidedRelativeDifference(
-            coarse.cumulativeNetExtrusiveHeightMeters, fine.cumulativeNetExtrusiveHeightMeters, 1.0e-6);
-        const double mediumFineExtrusiveDifference = computeTwoSidedRelativeDifference(
-            medium.cumulativeNetExtrusiveHeightMeters, fine.cumulativeNetExtrusiveHeightMeters, 1.0e-6);
+        const double coarseFineEmergedVolumeDifference =
+            computeTwoSidedRelativeDifference(coarse.cumulativeEmergedSurfaceFluidVolumeCubicMeters,
+                                              fine.cumulativeEmergedSurfaceFluidVolumeCubicMeters, 1.0);
+        const double mediumFineEmergedVolumeDifference =
+            computeTwoSidedRelativeDifference(medium.cumulativeEmergedSurfaceFluidVolumeCubicMeters,
+                                              fine.cumulativeEmergedSurfaceFluidVolumeCubicMeters, 1.0);
         requireSimulationCondition(
             failures,
             coarse.cumulativeVolcanicMassKilograms > 0.0 && medium.cumulativeVolcanicMassKilograms > 0.0 &&
                 fine.cumulativeVolcanicMassKilograms > 0.0 && coarseFineVolcanicDifference < 0.65 &&
                 mediumFineVolcanicDifference < 0.40 && mediumFineVolcanicDifference < coarseFineVolcanicDifference &&
-                coarseFineExtrusiveDifference < 0.65 && mediumFineExtrusiveDifference < 0.40 &&
-                mediumFineExtrusiveDifference < coarseFineExtrusiveDifference,
-            "2 Myr gross and net erupted volcanic mass satisfy strict two-sided monotonic convergence across dt = 1 "
-            "Myr, 500 kyr, and 100 kyr");
+                coarseFineEmergedVolumeDifference < 0.65 && mediumFineEmergedVolumeDifference < 0.40 &&
+                mediumFineEmergedVolumeDifference < coarseFineEmergedVolumeDifference,
+            "2 Myr area-integrated erupted volcanic mass and surface fluid volume (m^3) satisfy strict two-sided "
+            "monotonic convergence across dt = 1 Myr, 500 kyr, and 100 kyr");
         requireSimulationCondition(
             failures, coarse.finalFaultCount > 0U && medium.finalFaultCount > 0U && fine.finalFaultCount > 0U,
             "2 Myr active tectonic faulting persists across dt = 1 Myr, 500 kyr, and 100 kyr without collapsing");
@@ -572,8 +605,9 @@ int runCrustalTectonicsIntegrationTests() {
                                                                           step50Kyr.cumulativeVolcanicMassKilograms);
         const double grossDiff100To50 = computeTwoSidedRelativeDifference(step100Kyr.cumulativeVolcanicMassKilograms,
                                                                           step50Kyr.cumulativeVolcanicMassKilograms);
-        const double netDiff100To50 = computeTwoSidedRelativeDifference(
-            step100Kyr.cumulativeNetExtrusiveHeightMeters, step50Kyr.cumulativeNetExtrusiveHeightMeters, 1.0e-6);
+        const double netDiff100To50 =
+            computeTwoSidedRelativeDifference(step100Kyr.cumulativeEmergedSurfaceFluidVolumeCubicMeters,
+                                              step50Kyr.cumulativeEmergedSurfaceFluidVolumeCubicMeters, 1.0);
         const double energyDiff100To50 = computeTwoSidedRelativeDifference(step100Kyr.totalInternalEnergyJoules,
                                                                            step50Kyr.totalInternalEnergyJoules);
         const double radiusDelta100 =
@@ -582,26 +616,98 @@ int runCrustalTectonicsIntegrationTests() {
             step50Kyr.meanSurfaceRadiusMeters - checkpointAtOneMegayear.meanSurfaceRadiusMeters;
         const double radiusDeltaDiff100To50 = computeTwoSidedRelativeDifference(radiusDelta100, radiusDelta50, 1.0);
         if (currentTest.verbose) {
-            std::printf(
-                "[isolated 1->2 Myr convergence 642-col]\n"
-                "  dt=500 kyr: T=%.2f K  gross=%.3e kg  dR=%+.2f m\n"
-                "  dt=250 kyr: T=%.2f K  gross=%.3e kg  dR=%+.2f m\n"
-                "  dt=100 kyr: T=%.2f K  gross=%.3e kg  dR=%+.2f m\n"
-                "  dt= 50 kyr: T=%.2f K  gross=%.3e kg  dR=%+.2f m  (100vs50: gross=%.2f%% net=%.2f%% dR=%.2f%%)\n",
-                step500Kyr.meanSurfaceTemperatureKelvin, step500Kyr.cumulativeVolcanicMassKilograms,
-                step500Kyr.meanSurfaceRadiusMeters - checkpointAtOneMegayear.meanSurfaceRadiusMeters,
-                step250Kyr.meanSurfaceTemperatureKelvin, step250Kyr.cumulativeVolcanicMassKilograms,
-                step250Kyr.meanSurfaceRadiusMeters - checkpointAtOneMegayear.meanSurfaceRadiusMeters,
-                step100Kyr.meanSurfaceTemperatureKelvin, step100Kyr.cumulativeVolcanicMassKilograms, radiusDelta100,
-                step50Kyr.meanSurfaceTemperatureKelvin, step50Kyr.cumulativeVolcanicMassKilograms, radiusDelta50,
-                grossDiff100To50 * 100.0, netDiff100To50 * 100.0, radiusDeltaDiff100To50 * 100.0);
+            std::printf("[isolated 1->2 Myr convergence 642-col]\n"
+                        "  dt=500 kyr: T=%.2f K  gross=%.3e kg  fluidVol=%.3e m^3  netRadial=%.3e m^3  dR=%+.2f m\n"
+                        "  dt=250 kyr: T=%.2f K  gross=%.3e kg  fluidVol=%.3e m^3  netRadial=%.3e m^3  dR=%+.2f m\n"
+                        "  dt=100 kyr: T=%.2f K  gross=%.3e kg  fluidVol=%.3e m^3  netRadial=%.3e m^3  dR=%+.2f m\n"
+                        "  dt= 50 kyr: T=%.2f K  gross=%.3e kg  fluidVol=%.3e m^3  netRadial=%.3e m^3  dR=%+.2f m  "
+                        "(100vs50: gross=%.2f%% fluidVol=%.2f%% dR=%.2f%%)\n",
+                        step500Kyr.meanSurfaceTemperatureKelvin, step500Kyr.cumulativeVolcanicMassKilograms,
+                        step500Kyr.cumulativeEmergedSurfaceFluidVolumeCubicMeters,
+                        step500Kyr.cumulativeNetRadialVolumeDeltaCubicMeters,
+                        step500Kyr.meanSurfaceRadiusMeters - checkpointAtOneMegayear.meanSurfaceRadiusMeters,
+                        step250Kyr.meanSurfaceTemperatureKelvin, step250Kyr.cumulativeVolcanicMassKilograms,
+                        step250Kyr.cumulativeEmergedSurfaceFluidVolumeCubicMeters,
+                        step250Kyr.cumulativeNetRadialVolumeDeltaCubicMeters,
+                        step250Kyr.meanSurfaceRadiusMeters - checkpointAtOneMegayear.meanSurfaceRadiusMeters,
+                        step100Kyr.meanSurfaceTemperatureKelvin, step100Kyr.cumulativeVolcanicMassKilograms,
+                        step100Kyr.cumulativeEmergedSurfaceFluidVolumeCubicMeters,
+                        step100Kyr.cumulativeNetRadialVolumeDeltaCubicMeters, radiusDelta100,
+                        step50Kyr.meanSurfaceTemperatureKelvin, step50Kyr.cumulativeVolcanicMassKilograms,
+                        step50Kyr.cumulativeEmergedSurfaceFluidVolumeCubicMeters,
+                        step50Kyr.cumulativeNetRadialVolumeDeltaCubicMeters, radiusDelta50, grossDiff100To50 * 100.0,
+                        netDiff100To50 * 100.0, radiusDeltaDiff100To50 * 100.0);
         }
         requireSimulationCondition(
             failures,
             grossDiff100To50 < 0.15 && grossDiff100To50 < grossDiff250To50 && grossDiff250To50 < grossDiff500To50 &&
                 netDiff100To50 < 0.15 && energyDiff100To50 < 1.0e-3 && radiusDeltaDiff100To50 < 0.15,
-            "Audit P1 #1: isolated 1->2 Myr gross/net volcanism, energy, and elevation change converge monotonically "
-            "across 500 kyr -> 250 kyr -> 100 kyr -> 50 kyr (two-sided < 15%)");
+            "Audit P1 #1/#5: isolated 1->2 Myr area-integrated volcanism (m^3), energy, and elevation change converge "
+            "monotonically across 500 kyr -> 250 kyr -> 100 kyr -> 50 kyr (two-sided < 15%)");
+
+        // Audit P1 #5: Full coupled 3D + 2D L_surface run from the exact same 1 Myr checkpoint across dt refinement,
+        // verifying area-integrated m^3 conservation between 3D fluid emergence and 2D L_surface deposition (< 1e-12)
+        // with volatile sulfur tracked separately and zero overheating lightbulbs.
+        const auto surfaceCheckpoint = runStrangToHorizon(*initialized, 1'000'000.0, 2U, fourQueue, failures, true);
+        const auto surface500Kyr = runStrangFromState(
+            surfaceCheckpoint.finalFields, surfaceCheckpoint.finalStates, &surfaceCheckpoint.finalMorphologyMemory,
+            1'000'000.0, 1'000'000.0, 2U, fourQueue, failures, true, &surfaceCheckpoint.finalCrustalSurface);
+        const auto surface250Kyr = runStrangFromState(
+            surfaceCheckpoint.finalFields, surfaceCheckpoint.finalStates, &surfaceCheckpoint.finalMorphologyMemory,
+            1'000'000.0, 1'000'000.0, 4U, fourQueue, failures, true, &surfaceCheckpoint.finalCrustalSurface);
+        const auto surface100Kyr = runStrangFromState(
+            surfaceCheckpoint.finalFields, surfaceCheckpoint.finalStates, &surfaceCheckpoint.finalMorphologyMemory,
+            1'000'000.0, 1'000'000.0, 10U, fourQueue, failures, true, &surfaceCheckpoint.finalCrustalSurface);
+        const auto surfaceHierarchy =
+            sphericalMultigrid::acquireSphericalGridHierarchy(surface100Kyr.finalCrustalSurface.subdivisionLevel);
+        double integratedTwoDimensionalFluidVolume = 0.0;
+        if (surfaceHierarchy && !surfaceHierarchy->gridsByLevel.empty()) {
+            const auto& surfaceGrid = *surfaceHierarchy->gridsByLevel.back();
+            const double radiusSquared = surface100Kyr.finalCrustalSurface.planetRadiusMeters *
+                                         surface100Kyr.finalCrustalSurface.planetRadiusMeters;
+            for (std::uint32_t cell = 0U; cell < surface100Kyr.finalCrustalSurface.cellCount; ++cell) {
+                integratedTwoDimensionalFluidVolume +=
+                    static_cast<double>(surface100Kyr.finalCrustalSurface.emplacedSurfaceFluidThicknessMeters[cell]) *
+                    radiusSquared * surfaceGrid.cellSolidAnglesSteradians[cell];
+            }
+        }
+        const double expectedTotalEmplaced = surfaceCheckpoint.cumulativeEmergedSurfaceFluidVolumeCubicMeters +
+                                             surface100Kyr.cumulativeEmergedSurfaceFluidVolumeCubicMeters;
+        const double floatFieldRelativeError =
+            computeTwoSidedRelativeDifference(integratedTwoDimensionalFluidVolume, expectedTotalEmplaced, 1.0);
+        const double surfaceDiff500To100 =
+            computeTwoSidedRelativeDifference(surface500Kyr.cumulativeEmplacedSurfaceFluidVolumeCubicMeters,
+                                              surface100Kyr.cumulativeEmplacedSurfaceFluidVolumeCubicMeters, 1.0);
+        const double surfaceDiff250To100 =
+            computeTwoSidedRelativeDifference(surface250Kyr.cumulativeEmplacedSurfaceFluidVolumeCubicMeters,
+                                              surface100Kyr.cumulativeEmplacedSurfaceFluidVolumeCubicMeters, 1.0);
+        const float maximumCoupledSkinKelvin =
+            surface100Kyr.finalCrustalSurface.surfaceSkinTemperatureKelvin.empty()
+                ? 0.0F
+                : *std::ranges::max_element(surface100Kyr.finalCrustalSurface.surfaceSkinTemperatureKelvin);
+        if (currentTest.verbose) {
+            std::printf(
+                "[coupled L_surface 1->2 Myr 642->10242] 3D=%.3e m^3 2D=%.3e m^3 consErr=%.2e fieldRelErr=%.2e "
+                "volatileExsolved=%.3e m^3 volatileCondensed=%.3e m^3 maxSkin=%.1f K diff500=%.2f%% diff250=%.2f%%\n",
+                surface100Kyr.cumulativeEmergedSurfaceFluidVolumeCubicMeters,
+                surface100Kyr.cumulativeEmplacedSurfaceFluidVolumeCubicMeters,
+                surface100Kyr.maximumSurfaceFluidConservationRelativeError, floatFieldRelativeError,
+                surface100Kyr.cumulativeExsolvedVolatileVolumeCubicMeters,
+                surface100Kyr.cumulativeCondensedVolatileVolumeCubicMeters,
+                static_cast<double>(maximumCoupledSkinKelvin), surfaceDiff500To100 * 100.0,
+                surfaceDiff250To100 * 100.0);
+        }
+        requireSimulationCondition(
+            failures,
+            surface100Kyr.cumulativeEmergedSurfaceFluidVolumeCubicMeters > 0.0 &&
+                surface100Kyr.maximumSurfaceFluidConservationRelativeError < 1.0e-12 &&
+                surface500Kyr.maximumSurfaceFluidConservationRelativeError < 1.0e-12 &&
+                surface250Kyr.maximumSurfaceFluidConservationRelativeError < 1.0e-12 &&
+                floatFieldRelativeError < 1.0e-4 && surfaceDiff250To100 < surfaceDiff500To100 &&
+                surfaceDiff250To100 < 0.25 && maximumCoupledSkinKelvin < 700.0F,
+            "Audit P1 #5: coupled 3D->2D L_surface run conserves area-integrated surface fluid volume (m^3) to < "
+            "1e-12, "
+            "tracks volatiles separately, converges monotonically across dt, and avoids spurious >700 K lightbulbs");
     }
 
     // Solid Archean mantle check (Audit #2 + P1 #5): verify > 55% of all planetary cells (~100% of solid silicate

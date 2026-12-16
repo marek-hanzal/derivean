@@ -62,34 +62,17 @@ struct UnifiedAuthoritativeElevationSampler {
         if (!active) {
             return 0.0;
         }
-        const auto& fields = *snapshot->sample->matter->fields;
         const core::Vector3Double direction{unitDirection.x, unitDirection.y, unitDirection.z};
         const auto location =
             world::voronoiSphere::locateDelaunayBarycentricWithHint(*surfaceGrid, direction, triangleHintInOut);
 
-        const bool usePureCrustalElevation = crustalSurface->revision > 0U;
         std::array<double, 3U> vertexElevations{};
         std::array<double, 3U> vertexDamages{};
         for (std::size_t corner = 0U; corner < 3U; ++corner) {
             const std::uint32_t cellIndex = location.vertexCellIndices[corner];
-            const double crustalAiryMeters =
-                std::isfinite(crustalSurface->surfaceElevationMeters[cellIndex])
-                    ? static_cast<double>(crustalSurface->surfaceElevationMeters[cellIndex])
-                    : 0.0;
-            if (usePureCrustalElevation) {
-                vertexElevations[corner] = crustalAiryMeters;
-            } else {
-                const auto& stencilColumns = mantleMapping->barycentricMantleColumns[cellIndex];
-                const auto& stencilWeights = mantleMapping->barycentricMantleWeights[cellIndex];
-                const auto readAnomaly = [&](std::uint32_t mantleColumn) noexcept -> double {
-                    const double rawAnomaly = fields.surfaceRadiusMeters[mantleColumn] - meanSurfaceRadiusMeters;
-                    return std::isfinite(rawAnomaly) ? rawAnomaly : 0.0;
-                };
-                const double mantleAnomalyMeters = stencilWeights[0] * readAnomaly(stencilColumns[0]) +
-                                                   stencilWeights[1] * readAnomaly(stencilColumns[1]) +
-                                                   stencilWeights[2] * readAnomaly(stencilColumns[2]);
-                vertexElevations[corner] = mantleAnomalyMeters + crustalAiryMeters;
-            }
+            vertexElevations[corner] = std::isfinite(crustalSurface->surfaceElevationMeters[cellIndex])
+                                           ? static_cast<double>(crustalSurface->surfaceElevationMeters[cellIndex])
+                                           : 0.0;
             vertexDamages[corner] =
                 std::isfinite(crustalSurface->plasticDamage[cellIndex])
                     ? std::clamp(static_cast<double>(crustalSurface->plasticDamage[cellIndex]), 0.0, 1.0)

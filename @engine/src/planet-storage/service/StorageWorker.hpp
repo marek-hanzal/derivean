@@ -21,8 +21,10 @@ template <class Model> StorageController<Model>::~StorageController() {
     // The last member joins before the pending operation and codec can be destroyed.
 }
 
-template <class Model> auto StorageController<Model>::savePlanet(std::filesystem::path path) -> Receipt {
-    return requestOperation(std::move(path), OperationKind::save);
+template <class Model>
+auto StorageController<Model>::savePlanet(std::filesystem::path path, std::optional<SidecarPayload> sidecar)
+    -> Receipt {
+    return requestOperation(std::move(path), OperationKind::save, std::move(sidecar));
 }
 
 template <class Model> auto StorageController<Model>::loadPlanet(std::filesystem::path path) -> Receipt {
@@ -30,7 +32,8 @@ template <class Model> auto StorageController<Model>::loadPlanet(std::filesystem
 }
 
 template <class Model>
-auto StorageController<Model>::requestOperation(std::filesystem::path path, OperationKind kind) -> Receipt {
+auto StorageController<Model>::requestOperation(std::filesystem::path path, OperationKind kind,
+                                                std::optional<SidecarPayload> sidecar) -> Receipt {
     const std::lock_guard lock(mutex);
     if (operation && operation->phase == OperationPhase::pending) {
         return std::unexpected("A planet storage operation is already in progress");
@@ -56,12 +59,17 @@ auto StorageController<Model>::requestOperation(std::filesystem::path path, Oper
             return std::unexpected("No committed planet to save");
         }
         next.revision = planetRun::describeRevision(*base.snapshot);
+        if (sidecar && !sidecar->bytes.empty() && sidecar->expectedMatterRevision != 0U &&
+            next.revision->revision != sidecar->expectedMatterRevision) {
+            return std::unexpected("Planet stepped while preparing surface-flow sidecar; retry save");
+        }
         const auto step = next.revision->time.step;
         base.configuration.targetStep = step;
         accepted.saved.emplace(
             std::move(*reservation),
             planetRun::RunStatus<State>{
-                base.runIdentity, base.configuration, step, planetRun::Phase::paused, {}, std::move(base.snapshot)});
+                base.runIdentity, base.configuration, step, planetRun::Phase::paused, {}, std::move(base.snapshot)},
+            std::move(sidecar));
     } else {
         accepted.path = std::move(path);
         accepted.runIdentity = run.readIdentity();
@@ -116,7 +124,8 @@ template <class Model> void StorageController<Model>::work() {
                 continue;
             }
             // The writer releases the slot before any observer can see completion.
-            auto written = save(accepted.saved->status, std::move(accepted.saved->reservation));
+            auto written =
+                save(accepted.saved->status, std::move(accepted.saved->reservation), accepted.saved->sidecar);
             if (!written) {
                 fail(std::move(written.error()));
                 continue;
@@ -134,8 +143,27 @@ template <class Model> void StorageController<Model>::work() {
 
 template <class Model>
 std::expected<std::size_t, std::string> StorageController<Model>::save(const planetRun::RunStatus<State>& status,
-                                                                       planetFile::PlanetFileReservation reservation) {
-    auto encoded = codec.encode(status);
+                                                                       planetFile::PlanetFileReservation reservation,
+                                                                       const std::optional<SidecarPayload>& sidecar) {
+    planetRun::RunStatus<State> encodedStatus = status;
+    const bool hasSidecarBytes = sidecar && !sidecar->bytes.empty();
+    if (hasSidecarBytes) {
+        // Write the cryptographically bound sidecar atomically BEFORE committing the main archive.
+        if (auto sidecarWritten = planetFile::writePlanetFileAtomically(sidecar->path, sidecar->bytes);
+            !sidecarWritten) {
+            return std::unexpected("Failed writing surface-flow sidecar: " + sidecarWritten.error());
+        }
+    }
+    if constexpr (requires(State& value) { value.expectedSurfaceFlowSidecarDigestSha256; }) {
+        if (encodedStatus.snapshot) {
+            auto snapshotCopy = std::make_shared<State>(*encodedStatus.snapshot);
+            snapshotCopy->expectedSurfaceFlowSidecarDigestSha256 =
+                hasSidecarBytes ? sidecar->digestSha256 : std::array<std::uint8_t, 32U>{};
+            encodedStatus.snapshot = std::move(snapshotCopy);
+        }
+    }
+
+    auto encoded = codec.encode(encodedStatus);
     if (!encoded) {
         return std::unexpected(std::move(encoded.error()));
     }
@@ -145,6 +173,10 @@ std::expected<std::size_t, std::string> StorageController<Model>::save(const pla
     auto written = planetFile::writePlanetFileAtomically(std::move(reservation), *encoded);
     if (!written) {
         return std::unexpected(std::move(written.error()));
+    }
+    if (sidecar && !hasSidecarBytes && !sidecar->path.empty()) {
+        std::error_code removeErrorCode;
+        std::filesystem::remove(sidecar->path, removeErrorCode);
     }
     return encoded->size();
 }

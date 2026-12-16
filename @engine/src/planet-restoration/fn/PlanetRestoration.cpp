@@ -1,6 +1,6 @@
-// Cohesive planet-archive encode/decode & restoration module (~262 lines): owns full PlanetRun status
-// serialization, length-prefixed continuation blocks (morphology, tectonic surface, crustal surface), and
-// skin-temperature recovery on load.
+// Cohesive planet-archive encode/decode & restoration module (~292 lines): owns full PlanetRun status
+// serialization, length-prefixed continuation blocks (morphology, tectonic surface, crustal surface, sidecar digest),
+// and skin-temperature recovery on load.
 #include "planet-restoration/fn/PlanetRestoration.hpp"
 
 #include "crustal-surface/fn/EvolveCrustalSurface.hpp"
@@ -11,6 +11,7 @@
 #include "planet-archive/fn/ArchiveMorphologyMemory.hpp"
 #include "planet-archive/fn/ArchiveNumbers.hpp"
 #include "planet-archive/fn/ArchiveTectonicSurface.hpp"
+#include "planet-archive/fn/ComputeSha256Digest.hpp"
 #include "planet-archive/fn/PlanetArchive.hpp"
 #include "planet-run/fn/CheckConfiguration.hpp"
 #include "planet-run/fn/RestoredRunIdentity.hpp"
@@ -63,8 +64,10 @@ std::expected<std::vector<std::byte>, std::string> encode(const planetRun::Statu
 
     const auto& crustalSurfacePointer =
         snapshot.crustalSurface ? snapshot.crustalSurface : snapshot.sample->continuation.crustalSurface;
+    const bool hasSidecarDigest = !planetArchive::isZeroSha256Digest(snapshot.expectedSurfaceFlowSidecarDigestSha256);
     std::vector<std::byte> continuationBytes;
-    if (snapshot.sample->continuation.morphologyMemory || snapshot.tectonicSurface || crustalSurfacePointer) {
+    if (snapshot.sample->continuation.morphologyMemory || snapshot.tectonicSurface || crustalSurfacePointer ||
+        hasSidecarDigest) {
         std::vector<std::byte> morphologyBytes;
         if (snapshot.sample->continuation.morphologyMemory) {
             auto encodedMorphology =
@@ -90,14 +93,21 @@ std::expected<std::vector<std::byte>, std::string> encode(const planetRun::Statu
             }
             crustalSurfaceBytes = std::move(*encodedCrustalSurface);
         }
-        continuationBytes.reserve(sizeof(std::uint32_t) * 3U + morphologyBytes.size() + tectonicSurfaceBytes.size() +
-                                  crustalSurfaceBytes.size());
+        const std::uint32_t sidecarDigestBytesCount = hasSidecarDigest ? 32U : 0U;
+        continuationBytes.reserve(sizeof(std::uint32_t) * 4U + morphologyBytes.size() + tectonicSurfaceBytes.size() +
+                                  crustalSurfaceBytes.size() + sidecarDigestBytesCount);
         planetArchive::number::append(continuationBytes, static_cast<std::uint32_t>(morphologyBytes.size()));
         continuationBytes.insert(continuationBytes.end(), morphologyBytes.begin(), morphologyBytes.end());
         planetArchive::number::append(continuationBytes, static_cast<std::uint32_t>(tectonicSurfaceBytes.size()));
         continuationBytes.insert(continuationBytes.end(), tectonicSurfaceBytes.begin(), tectonicSurfaceBytes.end());
         planetArchive::number::append(continuationBytes, static_cast<std::uint32_t>(crustalSurfaceBytes.size()));
         continuationBytes.insert(continuationBytes.end(), crustalSurfaceBytes.begin(), crustalSurfaceBytes.end());
+        planetArchive::number::append(continuationBytes, sidecarDigestBytesCount);
+        if (hasSidecarDigest) {
+            for (const std::uint8_t digestByte : snapshot.expectedSurfaceFlowSidecarDigestSha256) {
+                continuationBytes.push_back(static_cast<std::byte>(digestByte));
+            }
+        }
     }
     return planetArchive::encodeArchive(
         {metadata, snapshot.sample->matter->fields, snapshot.sample->time, std::move(continuationBytes)},
@@ -169,6 +179,7 @@ std::expected<planetRun::Status, std::string> decode(std::span<const std::byte> 
 
     planetRun::ProductionContinuation restoredContinuation{};
     std::shared_ptr<const simulation::crustalTectonics::TectonicSurfaceState> restoredTectonicSurface;
+    planetArchive::Sha256Digest restoredSidecarDigestSha256{};
     if (!decoded->continuation.empty()) {
         std::span<const std::byte> cursor = decoded->continuation;
         auto morphologySpan = takeLengthPrefixedBlock(cursor, "morphology");
@@ -182,6 +193,20 @@ std::expected<planetRun::Status, std::string> decode(std::span<const std::byte> 
         auto crustalSurfaceSpan = takeLengthPrefixedBlock(cursor, "crustal surface");
         if (!crustalSurfaceSpan) {
             return std::unexpected(std::move(crustalSurfaceSpan.error()));
+        }
+        if (!cursor.empty()) {
+            auto sidecarDigestSpan = takeLengthPrefixedBlock(cursor, "surface-flow sidecar digest");
+            if (!sidecarDigestSpan) {
+                return std::unexpected(std::move(sidecarDigestSpan.error()));
+            }
+            if (!sidecarDigestSpan->empty()) {
+                if (sidecarDigestSpan->size() != restoredSidecarDigestSha256.size()) {
+                    return std::unexpected("Invalid surface-flow sidecar SHA-256 digest length in planet archive");
+                }
+                for (std::size_t index = 0U; index < restoredSidecarDigestSha256.size(); ++index) {
+                    restoredSidecarDigestSha256[index] = static_cast<std::uint8_t>((*sidecarDigestSpan)[index]);
+                }
+            }
         }
         if (!cursor.empty()) {
             return std::unexpected("Trailing bytes in planetary continuation payload");
@@ -248,7 +273,8 @@ std::expected<planetRun::Status, std::string> decode(std::span<const std::byte> 
     auto snapshot = std::make_shared<const planetRun::Snapshot>(
         *runIdentity, std::move(sample), std::move(*materialStates), std::move(*mechanics), reference,
         metadata.initializationVersion, std::nullopt, std::move(restoredTectonicSurface),
-        std::move(sharedCrustalSurface), std::move(sharedColumnSkinTemperatures));
+        std::move(sharedCrustalSurface), std::move(sharedColumnSkinTemperatures), metadata.seed,
+        restoredSidecarDigestSha256);
     return planetRun::Status{
         *runIdentity,
         configuration,

@@ -1,6 +1,9 @@
 #include "surface-flow/LocalSurfaceFlowPatchTests.hpp"
 
 #include "matter/fn/MaterialTotals.hpp"
+#include "planet-archive/fn/ComputeSha256Digest.hpp"
+#include "planet-file/fn/PlanetFile.hpp"
+#include "planet-restoration/fn/PlanetRestoration.hpp"
 #include "planet-run/schema/PlanetModel.hpp"
 #include "surface-flow-patch/fn/AdvanceCoupledDomainThermalSkin.hpp"
 #include "surface-flow-patch/fn/AdvanceSurfaceFlowMomentumOperators.hpp"
@@ -19,6 +22,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdio>
+#include <filesystem>
 #include <glm/geometric.hpp>
 #include <vector>
 
@@ -529,7 +533,7 @@ bool checkBinaryPersistenceCodecRoundTripAndColdArchiveBudget(const planetRun::S
         return false;
     }
 
-    auto encoded = encodePersistentSurfaceFlowStore(originalStore);
+    auto encoded = encodePersistentSurfaceFlowStore(originalStore, world);
     if (!encoded || encoded->empty()) {
         return false;
     }
@@ -563,12 +567,15 @@ bool checkBinaryPersistenceCodecRoundTripAndColdArchiveBudget(const planetRun::S
     const bool continuationBitwise = compareTilesBitwise(*activePersistentSurfaceFlowTile(originalStore),
                                                          *activePersistentSurfaceFlowTile(*decoded));
 
-    // Corrupt / truncated payloads must fail gracefully.
+    // Corrupt / truncated / bit-flipped payloads must fail gracefully.
     std::vector<std::byte> truncatedBytes(encoded->begin(), encoded->begin() + 32);
     std::vector<std::byte> badMagicBytes = *encoded;
     badMagicBytes[0] = std::byte{0x00};
+    std::vector<std::byte> bodyBitFlipBytes = *encoded;
+    bodyBitFlipBytes[bodyBitFlipBytes.size() / 2U] ^= std::byte{0x01};
     const bool rejectsCorrupt = !decodePersistentSurfaceFlowStore(truncatedBytes, world, &workQueue).has_value() &&
-                                !decodePersistentSurfaceFlowStore(badMagicBytes, world, &workQueue).has_value();
+                                !decodePersistentSurfaceFlowStore(badMagicBytes, world, &workQueue).has_value() &&
+                                !decodePersistentSurfaceFlowStore(bodyBitFlipBytes, world, &workQueue).has_value();
 
     // Bounded cold archive memory guard: cap cold archive to 18 tiles (2 domains) and traverse 6 domains.
     PersistentSurfaceFlowStore boundedColdStore{};
@@ -596,6 +603,122 @@ bool checkBinaryPersistenceCodecRoundTripAndColdArchiveBudget(const planetRun::S
     return codecExactMatch && continuationBitwise && rejectsCorrupt && coldBudgetEnforced;
 }
 
+bool checkLargeSidecarDiskRoundTripAndCrossSeedRejection(const planetRun::Snapshot& seedFortyTwoWorld,
+                                                         core::WorkQueue& workQueue) {
+    const double radiusMeters = seedFortyTwoWorld.reference.meanSurfaceRadiusMeters;
+    const auto initialClock = seedFortyTwoWorld.sample->time.elapsedSeconds.toSimulationClock();
+    const glm::dvec3 siteA{1.0, 0.0, 0.0};
+    const WorldSurfaceFlowTileKey keyA = quantizeWorldSurfaceFlowTileKey(
+        seedFortyTwoWorld.runIdentity, seedFortyTwoWorld.sample->matter->fields->revision, siteA, radiusMeters);
+    glm::dvec3 eastAxis{};
+    glm::dvec3 southAxis{};
+    buildCanonicalWorldTileTangentFrame(keyA, siteA, eastAxis, southAxis);
+
+    // 1. Reproduce P1 #3 audit: visit 24 distinct tile groups (~216 tiles, > 67 MiB uncompressed) and round-trip on
+    //    real disk with atomic write/read using the unified byte budget.
+    PersistentSurfaceFlowStore largeStore{};
+    for (int groupIndex = 0; groupIndex < 24; ++groupIndex) {
+        const glm::dvec3 groupDirection =
+            glm::normalize(siteA + eastAxis * ((450.0 * static_cast<double>(groupIndex)) / radiusMeters));
+        if (!selectOrAcquirePersistentSurfaceFlowTile(largeStore, seedFortyTwoWorld, groupDirection,
+                                                      largeStore.sessionElapsedSeconds, false, &workQueue)) {
+            return false;
+        }
+    }
+    if (!stepStoreSubsteps(largeStore, initialClock, 10, 0.05, workQueue)) {
+        return false;
+    }
+    auto largeEncoded =
+        encodePersistentSurfaceFlowStore(largeStore, seedFortyTwoWorld, persistentSurfaceFlowMaximumArchiveBytes);
+    if (!largeEncoded) {
+        std::fprintf(stderr, "[coupled-domain-test] 24-group encode failed: %s\n", largeEncoded.error().c_str());
+        return false;
+    }
+    const bool exceededLegacySixtyFourMiB = largeEncoded->size() > (64U * 1024U * 1024U);
+    const bool withinUnifiedBudget = largeEncoded->size() <= persistentSurfaceFlowMaximumArchiveBytes;
+
+    const std::filesystem::path temporarySidecarPath =
+        std::filesystem::temp_directory_path() / "derivean-4g3a-p1-3-test.sflow";
+    std::error_code cleanupError;
+    std::filesystem::remove(temporarySidecarPath, cleanupError);
+    const auto diskWritten = planetFile::writePlanetFileAtomically(temporarySidecarPath, *largeEncoded);
+    const auto diskRead = planetFile::readPlanetFile(temporarySidecarPath, persistentSurfaceFlowMaximumArchiveBytes);
+    std::filesystem::remove(temporarySidecarPath, cleanupError);
+    if (!diskWritten || !diskRead || *diskRead != *largeEncoded) {
+        std::fprintf(stderr, "[coupled-domain-test] 24-group disk write/read mismatch!\n");
+        return false;
+    }
+    auto largeDecoded = decodePersistentSurfaceFlowStore(*diskRead, seedFortyTwoWorld, &workQueue, true,
+                                                         persistentSurfaceFlowMaximumArchiveBytes);
+    if (!largeDecoded) {
+        std::fprintf(stderr, "[coupled-domain-test] 24-group disk decode failed: %s\n", largeDecoded.error().c_str());
+        return false;
+    }
+    bool largeExactMatch = largeDecoded->tiles.size() == largeStore.tiles.size() &&
+                           largeDecoded->archivedTiles.size() == largeStore.archivedTiles.size();
+    for (const auto& [tileKey, entry] : largeStore.tiles) {
+        const auto iterator = largeDecoded->tiles.find(tileKey);
+        largeExactMatch &=
+            (iterator != largeDecoded->tiles.end()) && compareTilesBitwise(entry.patch, iterator->second.patch);
+    }
+    if (!stepStoreSubsteps(largeStore, initialClock, 10, 0.05, workQueue) ||
+        !stepStoreSubsteps(*largeDecoded, initialClock, 10, 0.05, workQueue)) {
+        return false;
+    }
+    const bool largePostReloadContinuation = compareTilesBitwise(*activePersistentSurfaceFlowTile(largeStore),
+                                                                 *activePersistentSurfaceFlowTile(*largeDecoded));
+
+    // 2. Unified write/read byte budget pruning: encode with 16 MiB cap prunes oldest cold tiles cleanly and reloads;
+    //    impossibly small 1 KiB cap returns explicit error instead of writing an unreadable oversized file.
+    constexpr std::size_t sixteenMiB = 16U * 1024U * 1024U;
+    auto prunedEncoded = encodePersistentSurfaceFlowStore(largeStore, seedFortyTwoWorld, sixteenMiB);
+    const auto prunedDecoded = prunedEncoded ? decodePersistentSurfaceFlowStore(*prunedEncoded, seedFortyTwoWorld,
+                                                                                &workQueue, true, sixteenMiB)
+                                             : std::unexpected(std::string("encode failed"));
+    const bool budgetPrunedCleanly = prunedEncoded.has_value() && prunedEncoded->size() <= sixteenMiB &&
+                                     prunedDecoded.has_value() &&
+                                     prunedDecoded->tiles.size() == largeStore.tiles.size() &&
+                                     prunedDecoded->archivedTiles.size() < largeStore.archivedTiles.size();
+    const bool tinyBudgetRejected = !encodePersistentSurfaceFlowStore(largeStore, seedFortyTwoWorld, 1024U).has_value();
+
+    // 3. Cryptographic save binding: Seed-42 .sflow MUST be rejected on Seed-43 planet (same revision == 1,
+    //    allowRunIdentityRebind == true), and paired .drvplanet archive must preserve sidecar SHA-256 digest.
+    planetRun::Configuration seedFortyThreeConfiguration{};
+    seedFortyThreeConfiguration.seed = 43U;
+    const auto seedFortyThreeResult =
+        planetRun::PlanetModel::initialize(seedFortyThreeConfiguration, 2U, std::stop_token{}, workQueue);
+    if (!seedFortyThreeResult || !*seedFortyThreeResult) {
+        return false;
+    }
+    const auto crossSeedDecode = decodePersistentSurfaceFlowStore(*largeEncoded, **seedFortyThreeResult, &workQueue,
+                                                                  true, persistentSurfaceFlowMaximumArchiveBytes);
+    const bool crossSeedRejected = !crossSeedDecode.has_value();
+
+    const planetArchive::Sha256Digest sidecarDigest = planetArchive::computeSha256Digest(*largeEncoded);
+    auto snapshotWithDigest = std::make_shared<planetRun::Snapshot>(seedFortyTwoWorld);
+    snapshotWithDigest->expectedSurfaceFlowSidecarDigestSha256 = sidecarDigest;
+    const planetRun::Status statusWithDigest{
+        seedFortyTwoWorld.runIdentity, planetRun::Configuration{}, 0U, planetRun::Phase::paused, {},
+        std::move(snapshotWithDigest),
+    };
+    const auto encodedPlanet = planetRestoration::encode(statusWithDigest);
+    const auto decodedPlanet = encodedPlanet ? planetRestoration::decode(*encodedPlanet, 99U, 2U)
+                                             : std::unexpected(std::string("encode fail"));
+    const bool pairedDigestPreserved = decodedPlanet.has_value() && decodedPlanet->snapshot &&
+                                       decodedPlanet->snapshot->planetSeed == seedFortyTwoWorld.planetSeed &&
+                                       decodedPlanet->snapshot->expectedSurfaceFlowSidecarDigestSha256 == sidecarDigest;
+
+    std::printf("  [4G3a-P1-3-sflow] 24-group bytes=%.2f MiB (>64MiB=%d <=128MiB=%d) hot=%zu cold=%zu exact=%d "
+                "postReloadBitwise=%d | 16MiBPrune=%d tinyRejected=%d | seed42On43Rejected=%d pairedDigest=%d\n",
+                static_cast<double>(largeEncoded->size()) / (1024.0 * 1024.0), exceededLegacySixtyFourMiB ? 1 : 0,
+                withinUnifiedBudget ? 1 : 0, largeDecoded->tiles.size(), largeDecoded->archivedTiles.size(),
+                largeExactMatch ? 1 : 0, largePostReloadContinuation ? 1 : 0, budgetPrunedCleanly ? 1 : 0,
+                tinyBudgetRejected ? 1 : 0, crossSeedRejected ? 1 : 0, pairedDigestPreserved ? 1 : 0);
+
+    return exceededLegacySixtyFourMiB && withinUnifiedBudget && largeExactMatch && largePostReloadContinuation &&
+           budgetPrunedCleanly && tinyBudgetRejected && crossSeedRejected && pairedDigestPreserved;
+}
+
 } // namespace
 
 bool checkCoupledFluidDomainsAndPersistence() {
@@ -611,7 +734,8 @@ bool checkCoupledFluidDomainsAndPersistence() {
            checkRotatedCubeFaceSeamPulseConservationAndCameraInvariance(world, workQueue) &&
            checkPausedPublishedNeighborhoodOverlayStability(world, workQueue) &&
            checkDeferredSeamFluxHistoryExactOppositeSignReplay(world, workQueue) &&
-           checkBinaryPersistenceCodecRoundTripAndColdArchiveBudget(world, workQueue);
+           checkBinaryPersistenceCodecRoundTripAndColdArchiveBudget(world, workQueue) &&
+           checkLargeSidecarDiskRoundTripAndCrossSeedRejection(world, workQueue);
 }
 
 } // namespace derivean::engine::test

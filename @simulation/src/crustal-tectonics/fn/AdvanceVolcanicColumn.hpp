@@ -1,5 +1,6 @@
 #pragma once
 
+#include "crustal-surface/schema/SurfaceFluidSourceRecord.hpp"
 #include "crustal-tectonics/schema/CrustalTectonicsConfiguration.hpp"
 #include "crustal-tectonics/schema/TectonicSurfaceState.hpp"
 #include "matter/schema/MaterialFields.hpp"
@@ -29,32 +30,16 @@ struct VolcanicColumnContext {
     double durationSeconds = 0.0;
 };
 
-struct VolcanicColumnEruptionRecord {
-    std::uint32_t columnIndex = 0U;
-    double eruptedVolumeCubicMeters = 0.0;
-    double eruptedMagmaTemperatureKelvin = 0.0;
-    double remainingCoolingDurationSeconds = 0.0;
-    std::uint32_t dominantLavaComponent = 0U;
-    double lavaLiquidViscosityPascalSeconds = 100.0;
-    double lavaSolidusTemperatureKelvin = 1320.0;
-    double lavaLiquidusTemperatureKelvin = 1520.0;
-    double lavaDensityKilogramsPerCubicMeter = 2950.0;
-    double lavaSpecificHeatCapacityJoulesPerKilogramKelvin = 1150.0;
-    double lavaLatentHeatOfFusionJoulesPerKilogram = 4.0e5;
-    double lavaEmissivity = 0.92;
-    std::uint32_t volatileComponent = 0U;
-    double volatileExsolvedVolumeCubicMeters = 0.0;
-    double volatileCondensationTemperatureKelvin = 0.0;
-};
-
 struct VolcanicColumnOutcome {
     double eruptedMassKilograms = 0.0;
     double eruptedVolumeCubicMeters = 0.0;
+    double returnedBasalVolumeCubicMeters = 0.0;
+    double netRadialVolumeDeltaCubicMeters = 0.0;
     double clippedVolumeCubicMeters = 0.0;
     double eruptedMagmaTemperatureKelvin = 0.0;
     double remainingCoolingDurationSeconds = 0.0;
     double energyResidualJoules = 0.0;
-    VolcanicColumnEruptionRecord eruptionRecord{};
+    crustalSurface::SurfaceFluidSourceRecord surfaceFluidSource{};
     bool massTransferred = false;
 };
 

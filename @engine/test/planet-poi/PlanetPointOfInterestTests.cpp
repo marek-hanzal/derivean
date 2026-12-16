@@ -6,6 +6,9 @@
 #include "planet-poi/fn/ProjectPointsOfInterest.hpp"
 #include "planet-run/service/PlanetRun.hpp"
 #include "planet-view/fn/PlanetView.hpp"
+#include "surface-destination/fn/SurfaceDestination.hpp"
+#include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
+#include "surface-relief/fn/PrepareSurfaceRelief.hpp"
 #include "surface-relief/fn/ReadSurfaceColumnProperties.hpp"
 
 #include <algorithm>
@@ -100,10 +103,18 @@ bool checkPlanetPointsOfInterest() {
     const auto differentSeedCatalog = extractPlanetPointsOfInterest(*yearZeroStatus.snapshot, 999U);
     passed &= verifyCatalogIntegrity(yearZeroCatalog, "Seed 42 Year 0");
     std::size_t yearZeroVolcanoCount = 0U;
+    std::size_t yearZeroPeakCount = 0U;
+    std::size_t yearZeroBasinCount = 0U;
     std::size_t yearZeroThermalAnomalyCount = 0U;
     for (const auto& point : yearZeroCatalog.pointsOfInterest) {
         if (point.category == PointOfInterestCategory::Volcano) {
             ++yearZeroVolcanoCount;
+        }
+        if (point.category == PointOfInterestCategory::Peak) {
+            ++yearZeroPeakCount;
+        }
+        if (point.category == PointOfInterestCategory::Basin) {
+            ++yearZeroBasinCount;
         }
         if (point.category == PointOfInterestCategory::Anomaly &&
             point.detailSummary.find("Thermal Anomaly") != std::string::npos) {
@@ -112,6 +123,8 @@ bool checkPlanetPointsOfInterest() {
     }
     passed &=
         verifyCondition(yearZeroVolcanoCount == 0U, "P1 #6: Year 0 (age == 0, 0 eruptions) emits exact 0 Volcano POIs");
+    passed &= verifyCondition(yearZeroPeakCount == 0U && yearZeroBasinCount == 0U,
+                              "P1 #4: Year 0 flat L_surface sphere emits exact 0 Peak and 0 Basin POIs");
     passed &= verifyCondition(yearZeroThermalAnomalyCount >= 1U,
                               "P1 #6: Year 0 super-solidus hotspots emit strictly under Anomaly as Thermal Anomaly");
     passed &=
@@ -327,6 +340,76 @@ bool checkPlanetPointsOfInterest() {
         }
     }
     passed &= verifyCondition(!anyOverlap, "Atlas label layout guarantees zero overlapping labels");
+
+    // 6. P1 #4 Atlas vs player-landing elevation parity across BOTH L=4/L=6 and L=5/L=7 at t=0 and t=1 Myr.
+    for (const std::uint32_t mantleLevel : {4U, 5U}) {
+        planetRun::Configuration parityConfiguration{};
+        parityConfiguration.seed = 42U;
+        parityConfiguration.surfaceRefinements = mantleLevel;
+        parityConfiguration.stepCount = 4568U;
+        parityConfiguration.targetStep = 0U;
+        parityConfiguration.mixingAmplitude = 0.05;
+        passed &= verifyCondition(run.start(parityConfiguration).has_value(), "Start P1 #4 parity planet at t=0");
+        const auto zeroStatus = waitUntilPaused(run);
+        passed &= verifyCondition(zeroStatus.phase == planetRun::Phase::paused && zeroStatus.snapshot != nullptr,
+                                  "P1 #4 t=0 snapshot available");
+        if (!zeroStatus.snapshot) {
+            return false;
+        }
+        const auto zeroCatalog = extractPlanetPointsOfInterest(*zeroStatus.snapshot, 42U);
+        std::size_t zeroTopographicCount = 0U;
+        for (const auto& point : zeroCatalog.pointsOfInterest) {
+            if (point.category == PointOfInterestCategory::Peak || point.category == PointOfInterestCategory::Basin) {
+                ++zeroTopographicCount;
+            }
+        }
+        passed &= verifyCondition(zeroTopographicCount == 0U,
+                                  "P1 #4: t=0 flat sphere emits exact 0 Peak/Basin POIs on L=4/L=6 and L=5/L=7");
+
+        passed &= verifyCondition(run.advance(1U).has_value(), "Advance P1 #4 parity planet to 1 Myr");
+        const auto oneMyrStatus = waitUntilPaused(run);
+        passed &= verifyCondition(oneMyrStatus.phase == planetRun::Phase::paused && oneMyrStatus.snapshot != nullptr,
+                                  "P1 #4 1 Myr snapshot available");
+        if (!oneMyrStatus.snapshot) {
+            return false;
+        }
+        const auto oneMyrCatalog = extractPlanetPointsOfInterest(*oneMyrStatus.snapshot, 42U);
+        const auto oneMyrRelief = surfaceExplorer::prepareSurfaceRelief(*oneMyrStatus.snapshot);
+        passed &= verifyCondition(oneMyrRelief != nullptr, "Prepare surface relief for P1 #4 parity check");
+        if (!oneMyrRelief) {
+            return false;
+        }
+        const double radiusMeters = oneMyrStatus.snapshot->reference.meanSurfaceRadiusMeters;
+        double maximumElevationDiscrepancyMeters = 0.0;
+        double highestPeakMeters = -1.0e9;
+        double lowestBasinMeters = 1.0e9;
+        std::size_t checkedTopographicCount = 0U;
+        for (const auto& point : oneMyrCatalog.pointsOfInterest) {
+            if (point.category != PointOfInterestCategory::Peak && point.category != PointOfInterestCategory::Basin) {
+                continue;
+            }
+            const auto explorer = surfaceExplorer::placeSurfaceExplorer(
+                {point.unitDirection.coordinateX, point.unitDirection.coordinateY, point.unitDirection.coordinateZ});
+            const double landingFeetElevationMeters =
+                surfaceExplorer::readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, oneMyrRelief.get());
+            const double discrepancyMeters = std::abs(point.primaryMetricValue - landingFeetElevationMeters);
+            maximumElevationDiscrepancyMeters = std::max(maximumElevationDiscrepancyMeters, discrepancyMeters);
+            if (point.category == PointOfInterestCategory::Peak) {
+                highestPeakMeters = std::max(highestPeakMeters, point.primaryMetricValue);
+            } else {
+                lowestBasinMeters = std::min(lowestBasinMeters, point.primaryMetricValue);
+            }
+            ++checkedTopographicCount;
+        }
+        std::printf(
+            "[planet-poi-test] P1 #4 parity L=%u/L=%u t=0 topo=%zu | t=1Myr topo=%zu peak=%+.2f m basin=%+.2f m "
+            "max|Atlas-landing|=%.4f m\n",
+            mantleLevel, mantleLevel + 2U, zeroTopographicCount, checkedTopographicCount, highestPeakMeters,
+            lowestBasinMeters, maximumElevationDiscrepancyMeters);
+        passed &= verifyCondition(
+            checkedTopographicCount > 0U && maximumElevationDiscrepancyMeters <= 0.125001,
+            "P1 #4: Every Atlas Peak & Basin elevation matches player landing feet within <= 0.125 m voxel rounding");
+    }
 
     return passed;
 }

@@ -91,7 +91,6 @@ AuthoritativeCrustalReliefData buildAuthoritativeCrustalReliefData(const planetR
         return data;
     }
     const auto& matter = *snapshot.sample->matter;
-    const auto& fields = *matter.fields;
     const auto& mantleGrid = *matter.grid;
     const double meanRadiusMeters = matter.reference.meanSurfaceRadiusMeters;
     data.meanSurfaceRadiusMeters = meanRadiusMeters;
@@ -125,16 +124,6 @@ AuthoritativeCrustalReliefData buildAuthoritativeCrustalReliefData(const planetR
             data.cellTopMatteAlbedosRgb.resize(cellCount, opticalLookup.fallbackMatteAlbedoRgb);
             data.cellStratigraphy.resize(cellCount);
 
-            const bool usePureCrustalElevation = crustalSurface.revision > 0U;
-            std::vector<double> mantleColumnAnomaliesMeters;
-            if (!usePureCrustalElevation) {
-                mantleColumnAnomaliesMeters.resize(mantleGrid.totalCellCount, 0.0);
-                for (std::uint32_t columnIndex = 0U; columnIndex < mantleGrid.totalCellCount; ++columnIndex) {
-                    const double anomaly = fields.surfaceRadiusMeters[columnIndex] - meanRadiusMeters;
-                    mantleColumnAnomaliesMeters[columnIndex] = std::isfinite(anomaly) ? anomaly : 0.0;
-                }
-            }
-
             using namespace simulation::crustalSurface;
             constexpr std::array<std::uint32_t, surfaceStratigraphyLayerCount> topDownLayerOrder{
                 surfaceCapLayerIndex,
@@ -144,21 +133,10 @@ AuthoritativeCrustalReliefData buildAuthoritativeCrustalReliefData(const planetR
             };
 
             for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-                const double crustalAiryMeters =
+                data.cellElevationsMeters[cellIndex] =
                     std::isfinite(crustalSurface.surfaceElevationMeters[cellIndex])
                         ? static_cast<double>(crustalSurface.surfaceElevationMeters[cellIndex])
                         : 0.0;
-                if (usePureCrustalElevation) {
-                    data.cellElevationsMeters[cellIndex] = crustalAiryMeters;
-                } else {
-                    const auto& stencilColumns = mapping->barycentricMantleColumns[cellIndex];
-                    const auto& stencilWeights = mapping->barycentricMantleWeights[cellIndex];
-                    const double mantleAnomalyMeters =
-                        stencilWeights[0] * mantleColumnAnomaliesMeters[stencilColumns[0]] +
-                        stencilWeights[1] * mantleColumnAnomaliesMeters[stencilColumns[1]] +
-                        stencilWeights[2] * mantleColumnAnomaliesMeters[stencilColumns[2]];
-                    data.cellElevationsMeters[cellIndex] = mantleAnomalyMeters + crustalAiryMeters;
-                }
 
                 const double skinKelvin =
                     std::isfinite(crustalSurface.surfaceSkinTemperatureKelvin[cellIndex]) &&

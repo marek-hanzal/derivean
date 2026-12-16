@@ -3,7 +3,7 @@
 #include "crustal-surface/fn/AdvectCrustalStratigraphy.hpp"
 #include "crustal-surface/fn/BuildThinShellPlateOperator.hpp"
 #include "crustal-surface/fn/CrustalStratigraphyHelpers.hpp"
-#include "crustal-surface/fn/EmplaceViscousVolcanicLava.hpp"
+#include "crustal-surface/fn/EvolveSurfaceFluidTransport.hpp"
 #include "crustal-surface/fn/InitializeCrustalSurface.hpp"
 #include "crustal-surface/fn/PopulateThinShellInputs.hpp"
 #include "crustal-surface/fn/SolveViscoPlasticPlateMotion.hpp"
@@ -88,13 +88,14 @@ std::expected<CrustalSurfaceResult, std::string> evolveCrustalSurface(
                                   workingState, workQueue);
     }
 
-    if (configuration.enableVolcanicLavaEmplacement) {
-        const auto lavaSummary = emplaceViscousVolcanicLava(surfaceGrid, *mapping, mantleInputs.volcanicEruptions,
-                                                            thinShellInputs.surfaceGravityMetersPerSecondSquared,
-                                                            durationSeconds, configuration, workingState);
-        result.totalEmplacedLavaVolumeCubicMeters = lavaSummary.totalEmplacedVolumeCubicMeters;
-        result.lavaVolumeConservationRelativeError = lavaSummary.relativeVolumeConservationError;
-        if (lavaSummary.wettedCellCount > 0U) {
+    if (configuration.enableSurfaceFluidTransport) {
+        const auto fluidSummary = evolveSurfaceFluidTransport(
+            surfaceGrid, *mapping, lookup, mantleInputs.surfaceFluidSources,
+            thinShellInputs.surfaceGravityMetersPerSecondSquared, durationSeconds, configuration, workingState);
+        result.totalEmplacedSurfaceFluidVolumeCubicMeters = fluidSummary.totalEmplacedFluidVolumeCubicMeters;
+        result.surfaceFluidVolumeConservationRelativeError = fluidSummary.relativeVolumeConservationError;
+        result.totalCondensedVolatileVolumeCubicMeters = fluidSummary.totalCondensedVolatileVolumeCubicMeters;
+        if (fluidSummary.wettedCellCount > 0U || fluidSummary.totalCondensedVolatileVolumeCubicMeters > 0.0) {
             refreshCrustalAiryElevations(surfaceGrid, lookup, upperMantleDensities, dynamicTopography, workingState,
                                          workQueue);
         }

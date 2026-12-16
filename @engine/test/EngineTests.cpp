@@ -18,6 +18,9 @@
 #include <cstdio>
 #include <glm/geometric.hpp>
 #include <numbers>
+#include <set>
+#include <string>
+#include <string_view>
 #include <thread>
 
 namespace {
@@ -182,23 +185,35 @@ bool checkJolt() {
 
 } // namespace
 
-int main() {
+int main(int argumentCount, char** argumentValues) {
     using namespace derivean::core::threading;
+    std::set<std::string> selectedSuites;
+    for (int argumentIndex = 1; argumentIndex < argumentCount; ++argumentIndex) {
+        if (std::string_view(argumentValues[argumentIndex]) == "--only" && argumentIndex + 1 < argumentCount) {
+            selectedSuites.emplace(argumentValues[++argumentIndex]);
+        }
+    }
+    const auto shouldRunSuite = [&](std::string_view suiteName) {
+        return selectedSuites.empty() || selectedSuites.contains(std::string(suiteName));
+    };
+
     std::jthread worker([] {
         applyCurrentThreadQualityOfService(ThreadQualityOfService::EfficiencyCore);
         applyCurrentThreadQualityOfService(ThreadQualityOfService::PerformanceCore);
     });
     worker.join();
-    const bool camera = checkCamera();
-    const bool firstJoltCycle = checkJolt();
-    const bool registration = firstJoltCycle && checkJolt();
-    const bool queue = derivean::engine::test::checkWorkQueue();
-    const bool planetFile = derivean::engine::test::checkPlanetFile();
-    const bool planetEngine = derivean::engine::test::checkPlanetEngine();
-    const bool surface = derivean::engine::test::checkSurfaceExplorer();
-    const bool localFlow = derivean::engine::test::checkLocalSurfaceFlowPatch();
-    const bool unifiedRelief = derivean::engine::test::checkUnifiedSurfaceRelief();
-    const bool pointsOfInterest = derivean::engine::test::checkPlanetPointsOfInterest();
+    const bool camera = !shouldRunSuite("camera") || checkCamera();
+    const bool firstJoltCycle = !shouldRunSuite("jolt") || checkJolt();
+    const bool registration = !shouldRunSuite("jolt") || (firstJoltCycle && checkJolt());
+    const bool queue = !shouldRunSuite("queue") || derivean::engine::test::checkWorkQueue();
+    const bool planetFile = !shouldRunSuite("file") || derivean::engine::test::checkPlanetFile();
+    const bool planetEngine = !shouldRunSuite("planet") || derivean::engine::test::checkPlanetEngine();
+    const bool surface = !shouldRunSuite("surface") || derivean::engine::test::checkSurfaceExplorer();
+    const bool localFlow = selectedSuites.contains("coupledFlow")
+                               ? derivean::engine::test::checkCoupledFluidDomainsAndPersistence()
+                               : (!shouldRunSuite("localFlow") || derivean::engine::test::checkLocalSurfaceFlowPatch());
+    const bool unifiedRelief = !shouldRunSuite("unifiedRelief") || derivean::engine::test::checkUnifiedSurfaceRelief();
+    const bool pointsOfInterest = !shouldRunSuite("poi") || derivean::engine::test::checkPlanetPointsOfInterest();
     std::printf("Engine tests | camera=%s jolt=%s queue=%s file=%s planet=%s surface=%s localFlow=%s "
                 "unifiedRelief=%s poi=%s\n",
                 camera ? "PASS" : "FAIL", registration ? "PASS" : "FAIL", queue ? "PASS" : "FAIL",

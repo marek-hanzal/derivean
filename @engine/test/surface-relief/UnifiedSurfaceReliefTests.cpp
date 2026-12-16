@@ -59,16 +59,30 @@ using namespace derivean::engine::surfaceFlowPatch;
     if (!planetRun.start(configuration)) {
         return nullptr;
     }
-    for (int iteration = 0; iteration < 6000; ++iteration) {
+    for (int iteration = 0; iteration < 18000; ++iteration) {
         const auto status = planetRun.read();
         if (status.phase == planetRun::Phase::paused && status.snapshot && status.snapshot->sample) {
             return status.snapshot;
         }
         if (status.phase == planetRun::Phase::failed) {
+            const std::uint64_t currentStep =
+                (status.snapshot && status.snapshot->sample) ? status.snapshot->sample->time.step : 0U;
+            std::fprintf(
+                stderr, "[unified-relief] buildEvolvedSnapshot(seed=%llu, L=%u, target=%llu) FAILED at step %llu: %s\n",
+                static_cast<unsigned long long>(seed), surfaceRefinements, static_cast<unsigned long long>(targetStep),
+                static_cast<unsigned long long>(currentStep), status.error.c_str());
             return nullptr;
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
+    const auto finalStatus = planetRun.read();
+    const std::uint64_t finalStep =
+        (finalStatus.snapshot && finalStatus.snapshot->sample) ? finalStatus.snapshot->sample->time.step : 0U;
+    std::fprintf(stderr,
+                 "[unified-relief] buildEvolvedSnapshot(seed=%llu, L=%u, target=%llu) TIMED OUT at step %llu "
+                 "(phase=%d)\n",
+                 static_cast<unsigned long long>(seed), surfaceRefinements, static_cast<unsigned long long>(targetStep),
+                 static_cast<unsigned long long>(finalStep), static_cast<int>(finalStatus.phase));
     return nullptr;
 }
 

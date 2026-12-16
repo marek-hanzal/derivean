@@ -100,7 +100,7 @@ struct ColumnCrustalInventory {
         if (equation->volatileCondensationTemperatureKelvin > 0.0 &&
             equation->volcanicExsolutionPartitionFactor > 0.0) {
             // Bulk dissolved mantle volatiles stay inside the deep interior at initialization; surface volatile caps
-            // form only where volcanism exsolves and condenses them around cool vents (condenseVolcanicVolatileApron).
+            // form only where buoyant ascent exsolves and condenses them onto cool surfaces.
             continue;
         }
         if (key == inventory.basementSpecies) {
@@ -180,8 +180,8 @@ std::expected<CrustalSurfaceState, std::string> initializeCrustalSurface(
     state.plasticDamage.assign(surfaceCellCount, 0.0F);
     state.strainRateInvariantPerSecond.assign(surfaceCellCount, 0.0F);
     state.surfaceSkinTemperatureKelvin.assign(surfaceCellCount, 260.0F);
-    state.volcanicLavaThicknessMeters.assign(surfaceCellCount, 0.0F);
-    state.activeLavaTemperatureKelvin.assign(surfaceCellCount, 0.0F);
+    state.emplacedSurfaceFluidThicknessMeters.assign(surfaceCellCount, 0.0F);
+    state.surfaceFluidHeatFluxWattsPerSquareMeter.assign(surfaceCellCount, 0.0F);
 
     std::vector<double> rawAiryElevations(surfaceCellCount, 0.0);
     double airyAreaSum = 0.0;

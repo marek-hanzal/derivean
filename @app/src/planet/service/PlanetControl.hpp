@@ -202,6 +202,7 @@ class PlanetControl final {
     bool hasSavedPlanet_ = false;
     std::optional<std::pair<std::uint64_t, engine::planetStorage::OperationPhase>> lastObservedStorageState_;
     PendingSurfaceFlowSidecar pendingSurfaceFlowSidecar_{};
+    std::optional<std::pair<std::uint64_t, std::string>> sidecarStorageError_;
     bool storageHeldForQuit_ = false;
 
     engine::planetView::View view_{};

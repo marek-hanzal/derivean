@@ -19,11 +19,13 @@ void depositExtractedMeltWithDifferentiation(world::MaterialFields& fields,
                                              double sourcePressurePascals,
                                              std::map<std::uint32_t, double>& depositedMassBySpeciesOut);
 
-// Summarizes the erupted volcanic magma composition, geometric-mean melt viscosity, phase boundaries, density,
-// and exsolved volcanic volatile condensate volume directly from MaterialEquationOfState properties.
-void populateVolcanicEruptionRecord(VolcanicColumnEruptionRecord& record, std::uint32_t columnIndex,
-                                    const std::map<std::uint32_t, double>& depositedMassBySpecies,
-                                    std::span<const thermodynamics::ComponentLaw> laws, double eruptedVolumeCubicMeters,
-                                    double magmaTemperatureKelvin, double remainingCoolingDurationSeconds) noexcept;
+// Summarizes the ascending mobile fluid composition, geometric-mean liquid viscosity, phase boundaries, density,
+// and exsolved volatile volume directly from MaterialEquationOfState properties into a material-agnostic source record.
+void populateSurfaceFluidSourceRecord(crustalSurface::SurfaceFluidSourceRecord& record, std::uint32_t mantleColumnIndex,
+                                      const std::map<std::uint32_t, double>& depositedMassBySpecies,
+                                      std::span<const thermodynamics::ComponentLaw> laws,
+                                      double emergingFluidVolumeCubicMeters, double netRadialVolumeDeltaCubicMeters,
+                                      double basalReturnFraction, double sourceFluidTemperatureKelvin,
+                                      double remainingCoolingDurationSeconds) noexcept;
 
 } // namespace derivean::simulation::crustalTectonics

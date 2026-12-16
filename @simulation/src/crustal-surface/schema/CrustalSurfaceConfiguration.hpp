@@ -9,7 +9,7 @@ namespace derivean::simulation::crustalSurface {
 struct CrustalSurfaceConfiguration {
     bool enablePlateSolver = true;
     bool enableStratigraphyAdvection = true;
-    bool enableVolcanicLavaEmplacement = true;
+    bool enableSurfaceFluidTransport = true;
 
     // Maximum intact lithosphere-to-asthenosphere viscosity ratio for thin-shell rigidity and SPD conditioning
     // (Moresi & Solomatov 1998; Tackley 2000).
@@ -38,10 +38,10 @@ struct CrustalSurfaceConfiguration {
     double maximumAdvectionCourantNumber = 0.35;
     std::uint32_t maximumAdvectionSubsteps = 32U;
 
-    // Viscous lava spreading maximum substeps per eruptive event (physical cooling terminates earlier).
-    std::uint32_t maximumLavaSpreadingSubsteps = 96U;
-    double lavaLockupCrystalFraction = 0.55;
-    double lavaRadiativeExposedCrustFraction = 0.12;
+    // Surface mobile fluid gravity-current maximum substeps per source event (physical lockup terminates earlier).
+    std::uint32_t maximumSurfaceFluidTransportSubsteps = 96U;
+    double surfaceFluidLockupCrystalFraction = 0.55;
+    double surfaceFluidRadiativeExposedCrustFraction = 0.12;
 };
 
 } // namespace derivean::simulation::crustalSurface

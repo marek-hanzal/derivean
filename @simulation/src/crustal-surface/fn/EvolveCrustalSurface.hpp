@@ -3,7 +3,7 @@
 #include "crustal-surface/schema/CrustalSurfaceConfiguration.hpp"
 #include "crustal-surface/schema/CrustalSurfaceResult.hpp"
 #include "crustal-surface/schema/CrustalSurfaceState.hpp"
-#include "crustal-tectonics/fn/AdvanceVolcanicColumn.hpp"
+#include "crustal-surface/schema/SurfaceFluidSourceRecord.hpp"
 #include "matter/schema/MaterialFields.hpp"
 #include "thermodynamics/schema/ComponentLaw.hpp"
 #include "thermodynamics/schema/ThermodynamicState.hpp"
@@ -31,7 +31,7 @@ struct MantleColumnCouplingInputs {
     std::span<const double> lithosphereCreepViscositiesPascalSeconds;
     std::span<const double> surfaceFluidMobilityFactors;
     std::span<const double> columnRadiatingSurfaceTemperaturesKelvin;
-    std::span<const crustalTectonics::VolcanicColumnEruptionRecord> volcanicEruptions;
+    std::span<const SurfaceFluidSourceRecord> surfaceFluidSources;
     std::span<const double> columnNewLowerCrustThicknessMeters;
     std::span<const std::uint8_t> columnNewLowerCrustSpeciesKeys;
     std::span<const double> columnNewUpperCrustThicknessMeters;
@@ -42,8 +42,8 @@ struct MantleColumnCouplingInputs {
 // 1. Barycentrically interpolates continuous 3D mantle/lithosphere fields onto L_surface.
 // 2. Solves 2D spherical visco-plastic thin-shell plate motion via geometric multigrid PCG + damage evolution.
 // 3. Conservatively advects 4-layer stratigraphy, runs data-driven metamorphism/anatexis, updates Airy isostasy.
-// 4. Emplaces physically erupted lava (continuous tensor fissures/conduits + Huppert viscous downhill spread +
-//    radiative solidification + volatile condensation) and updates outer radiating surfaceSkinTemperatureKelvin.
+// 4. Evolves material-agnostic surface fluid transport (continuous permeability delivery + conservative gravity-current
+//    downhill flow + energy-conserving radiative flux balance + volatile condensation) and updates outer skin T.
 [[nodiscard]] std::expected<CrustalSurfaceResult, std::string> evolveCrustalSurface(
     const world::MaterialFields& fields, std::span<const thermodynamics::ThermodynamicState> states,
     std::span<const thermodynamics::ComponentLaw> laws, const MantleColumnCouplingInputs& mantleInputs,

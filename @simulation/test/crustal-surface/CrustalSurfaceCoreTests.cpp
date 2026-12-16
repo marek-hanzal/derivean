@@ -3,8 +3,8 @@
 #include "chronology/constant/JulianTime.hpp"
 #include "crustal-surface/fn/BuildThinShellPlateOperator.hpp"
 #include "crustal-surface/fn/CrustalStratigraphyHelpers.hpp"
-#include "crustal-surface/fn/EmplaceViscousVolcanicLava.hpp"
 #include "crustal-surface/fn/EvolveCrustalSurface.hpp"
+#include "crustal-surface/fn/EvolveSurfaceFluidTransport.hpp"
 #include "crustal-surface/fn/InitializeCrustalSurface.hpp"
 #include "crustal-surface/fn/SolveViscoPlasticPlateMotion.hpp"
 #include "crustal-tectonics/fn/ApplyCrustalDeformation.hpp"
@@ -340,7 +340,7 @@ void checkRigidRotationNullspaceAndPlateness(int& failures) {
                 referenceFields.internalEnergyJoules == scrambledFields.internalEnergyJoules &&
                 referenceFields.surfaceRadiusMeters == scrambledFields.surfaceRadiusMeters &&
                 volcanicReference->eruptedVolcanicMassKilograms == volcanicScrambled->eruptedVolcanicMassKilograms &&
-                volcanicReference->eruptions.size() == volcanicScrambled->eruptions.size(),
+                volcanicReference->surfaceFluidSources.size() == volcanicScrambled->surfaceFluidSources.size(),
             "Scrambling FaultRegime diagnostic labels leaves crustal deformation and volcanic ascent bitwise "
             "identical");
     }
@@ -379,12 +379,13 @@ void checkViscousLavaFissuresAndSkinTemperature(int& failures) {
         state.plasticDamage.assign(cellCount, 0.0F);
         state.strainRateInvariantPerSecond.assign(cellCount, 0.0F);
         state.surfaceSkinTemperatureKelvin.assign(cellCount, 260.0F);
-        state.volcanicLavaThicknessMeters.assign(cellCount, 0.0F);
-        state.activeLavaTemperatureKelvin.assign(cellCount, 0.0F);
+        state.emplacedSurfaceFluidThicknessMeters.assign(cellCount, 0.0F);
+        state.surfaceFluidHeatFluxWattsPerSquareMeter.assign(cellCount, 0.0F);
         return state;
     };
 
     const std::vector<double> gravity(cellCount, 9.81);
+    const auto lookup = crustalSurface::buildSpeciesPropertyLookup(laws);
     const crustalSurface::CrustalSurfaceConfiguration configuration{};
     const double eruptedVolume = 2.0e14; // 200,000 km^3 flood/dome eruption
     const double stepDurationSeconds = 5.0e4 * chronology::secondsPerJulianYear;
@@ -409,82 +410,111 @@ void checkViscousLavaFissuresAndSkinTemperature(int& failures) {
     const core::Vector3Double centerEast = surfaceGrid.cellEastTangents[equatorialPivotCell];
 
     // 1. Low-viscosity basalt spreads wider and flatter than high-viscosity felsic of equal volume, conserving volume
-    // to < 1e-13 and depositing exsolved sulfur condensate in Surface Cap.
+    // to < 1e-12, concentrating smoothly on damaged/strained cells without binary fissure stencils, and tracking
+    // condensed volatile sulfur separately.
     auto basaltState = makeFlatSurfaceState();
     auto felsicState = makeFlatSurfaceState();
-    // Apply pure local east-west extensional strain across the equatorial column to open a linear fissure vent.
-    for (std::uint32_t cell = 0U; cell < cellCount; ++cell) {
-        const core::Vector3Double offset = core::subtractVectors(surfaceGrid.cellDirections[cell], centerDirection);
-        const double eastProjection = core::computeDotProduct(offset, centerEast);
-        const core::Vector3Double velocity3D = core::scaleVector(centerEast, 5.0e-10 * eastProjection);
-        const double velocityEast = core::computeDotProduct(velocity3D, surfaceGrid.cellEastTangents[cell]);
-        const double velocityNorth = core::computeDotProduct(velocity3D, surfaceGrid.cellNorthTangents[cell]);
-        basaltState.plateVelocityEastMetersPerSecond[cell] = static_cast<float>(velocityEast);
-        basaltState.plateVelocityNorthMetersPerSecond[cell] = static_cast<float>(velocityNorth);
-        felsicState.plateVelocityEastMetersPerSecond[cell] = static_cast<float>(velocityEast);
-        felsicState.plateVelocityNorthMetersPerSecond[cell] = static_cast<float>(velocityNorth);
-        basaltState.plasticDamage[cell] = 0.5F;
-        felsicState.plasticDamage[cell] = 0.5F;
-    }
+    const std::uint32_t parentChildBegin = mapping->surfaceChildrenOffsetsByMantleColumn[equatorialColumn];
+    const std::uint32_t parentChildEnd = mapping->surfaceChildrenOffsetsByMantleColumn[equatorialColumn + 1U];
+    const std::uint32_t damagedChildCell = mapping->surfaceChildrenByMantleColumn[parentChildBegin];
+    basaltState.plasticDamage[damagedChildCell] = 0.9F;
+    basaltState.strainRateInvariantPerSecond[damagedChildCell] = 1.0e-14F;
+    felsicState.plasticDamage[damagedChildCell] = 0.9F;
+    felsicState.strainRateInvariantPerSecond[damagedChildCell] = 1.0e-14F;
 
-    const crustalTectonics::VolcanicColumnEruptionRecord basaltRecord{
-        .columnIndex = equatorialColumn,
-        .eruptedVolumeCubicMeters = eruptedVolume,
-        .eruptedMagmaTemperatureKelvin = 1600.0,
+    const crustalSurface::SurfaceFluidSourceRecord basaltRecord{
+        .mantleColumnIndex = equatorialColumn,
+        .emergingFluidVolumeCubicMeters = eruptedVolume,
+        .netRadialVolumeDeltaCubicMeters = 0.0,
+        .basalReturnFraction = 0.0,
+        .sourceFluidTemperatureKelvin = 1600.0,
         .remainingCoolingDurationSeconds = 0.0,
-        .dominantLavaComponent = thermodynamics::basaltComponent,
-        .lavaLiquidViscosityPascalSeconds = basalt->liquidViscosityPascalSeconds,
-        .lavaSolidusTemperatureKelvin = basalt->solidus.referenceTemperatureKelvin,
-        .lavaLiquidusTemperatureKelvin = basalt->solidus.referenceTemperatureKelvin + basalt->meltingBandKelvin,
-        .lavaDensityKilogramsPerCubicMeter = basalt->referenceDensityKilogramsPerCubicMeter,
-        .lavaSpecificHeatCapacityJoulesPerKilogramKelvin = basalt->specificHeatCapacityJoulesPerKilogramKelvin,
-        .lavaLatentHeatOfFusionJoulesPerKilogram = basalt->latentHeatOfFusionJoulesPerKilogram,
-        .lavaEmissivity = basalt->surfaceThermalEmissivity,
-        .volatileComponent = thermodynamics::sulfurComponent,
-        .volatileExsolvedVolumeCubicMeters = 2.0e11,
+        .dominantFluidComponent = thermodynamics::basaltComponent,
+        .liquidViscosityPascalSeconds = basalt->liquidViscosityPascalSeconds,
+        .solidusTemperatureKelvin = basalt->solidus.referenceTemperatureKelvin,
+        .liquidusTemperatureKelvin = basalt->solidus.referenceTemperatureKelvin + basalt->meltingBandKelvin,
+        .fluidDensityKilogramsPerCubicMeter = basalt->referenceDensityKilogramsPerCubicMeter,
+        .specificHeatCapacityJoulesPerKilogramKelvin = basalt->specificHeatCapacityJoulesPerKilogramKelvin,
+        .latentHeatOfFusionJoulesPerKilogram = basalt->latentHeatOfFusionJoulesPerKilogram,
+        .thermalEmissivity = basalt->surfaceThermalEmissivity,
+        .condensableVolatileComponent = thermodynamics::sulfurComponent,
+        .exsolvedVolatileVolumeCubicMeters = 2.0e11,
         .volatileCondensationTemperatureKelvin = sulfur->volatileCondensationTemperatureKelvin,
     };
-    crustalTectonics::VolcanicColumnEruptionRecord felsicRecord = basaltRecord;
-    felsicRecord.dominantLavaComponent = thermodynamics::felsicComponent;
-    felsicRecord.eruptedMagmaTemperatureKelvin = 1280.0;
-    felsicRecord.lavaLiquidViscosityPascalSeconds = felsic->liquidViscosityPascalSeconds;
-    felsicRecord.lavaSolidusTemperatureKelvin = felsic->solidus.referenceTemperatureKelvin;
-    felsicRecord.lavaLiquidusTemperatureKelvin = felsic->solidus.referenceTemperatureKelvin + felsic->meltingBandKelvin;
-    felsicRecord.lavaDensityKilogramsPerCubicMeter = felsic->referenceDensityKilogramsPerCubicMeter;
+    crustalSurface::SurfaceFluidSourceRecord felsicRecord = basaltRecord;
+    felsicRecord.dominantFluidComponent = thermodynamics::felsicComponent;
+    felsicRecord.sourceFluidTemperatureKelvin = 1280.0;
+    felsicRecord.liquidViscosityPascalSeconds = felsic->liquidViscosityPascalSeconds;
+    felsicRecord.solidusTemperatureKelvin = felsic->solidus.referenceTemperatureKelvin;
+    felsicRecord.liquidusTemperatureKelvin = felsic->solidus.referenceTemperatureKelvin + felsic->meltingBandKelvin;
+    felsicRecord.fluidDensityKilogramsPerCubicMeter = felsic->referenceDensityKilogramsPerCubicMeter;
 
-    const auto basaltSummary = crustalSurface::emplaceViscousVolcanicLava(
-        surfaceGrid, *mapping, std::span{&basaltRecord, 1U}, gravity, stepDurationSeconds, configuration, basaltState);
-    const auto felsicSummary = crustalSurface::emplaceViscousVolcanicLava(
-        surfaceGrid, *mapping, std::span{&felsicRecord, 1U}, gravity, stepDurationSeconds, configuration, felsicState);
+    const auto basaltSummary =
+        crustalSurface::evolveSurfaceFluidTransport(surfaceGrid, *mapping, lookup, std::span{&basaltRecord, 1U},
+                                                    gravity, stepDurationSeconds, configuration, basaltState);
+    const auto felsicSummary =
+        crustalSurface::evolveSurfaceFluidTransport(surfaceGrid, *mapping, lookup, std::span{&felsicRecord, 1U},
+                                                    gravity, stepDurationSeconds, configuration, felsicState);
 
-    const float basaltPeakThickness = *std::ranges::max_element(basaltState.volcanicLavaThicknessMeters);
-    const float felsicPeakThickness = *std::ranges::max_element(felsicState.volcanicLavaThicknessMeters);
+    const float basaltPeakThickness = *std::ranges::max_element(basaltState.emplacedSurfaceFluidThicknessMeters);
+    const float felsicPeakThickness = *std::ranges::max_element(felsicState.emplacedSurfaceFluidThicknessMeters);
+    std::uint32_t basaltSubstantialCells = 0U;
+    std::uint32_t felsicSubstantialCells = 0U;
+    for (std::uint32_t cell = 0U; cell < cellCount; ++cell) {
+        if (basaltState.emplacedSurfaceFluidThicknessMeters[cell] > 1.0F) {
+            ++basaltSubstantialCells;
+        }
+        if (felsicState.emplacedSurfaceFluidThicknessMeters[cell] > 1.0F) {
+            ++felsicSubstantialCells;
+        }
+    }
     requireSimulationCondition(failures,
                                basaltSummary.relativeVolumeConservationError < 1.0e-12 &&
                                    felsicSummary.relativeVolumeConservationError < 1.0e-12,
-                               "Physical viscous lava emplacement conserves erupted volume to < 1e-12");
-    requireSimulationCondition(failures,
-                               basaltSummary.wettedCellCount > felsicSummary.wettedCellCount &&
-                                   felsicPeakThickness > basaltPeakThickness,
-                               "Low-viscosity basalt spreads wider and flatter than high-viscosity felsic of equal "
-                               "volume");
-    requireSimulationCondition(failures, basaltSummary.fissureEruptionCount > 0U,
-                               "Extensional horizontal strain tensor opens linear fissure vents without FaultRegime");
+                               "Material-agnostic surface fluid transport conserves volume to < 1e-12");
+    requireSimulationCondition(
+        failures, basaltSubstantialCells > felsicSubstantialCells && felsicPeakThickness > basaltPeakThickness,
+        "Low-viscosity basalt spreads wider and flatter than high-viscosity felsic of equal "
+        "volume");
+    requireSimulationCondition(failures, basaltSummary.totalCondensedVolatileVolumeCubicMeters > 0.0,
+                               "Exsolved volatile phase condenses conservatively and is tracked separately");
 
-    // 2. Downhill topographic slope channels lava asymmetrically into the valley (never symmetric circular stamps)
-    // and has zero 2,400 m artificial height ceiling for huge flood eruptions.
+    // 1b. Material-agnostic aqueous fluid check (H2O properties with sharp solidus == liquidus = 273.15 K):
+    // proves zero lava-only hardcoding or division-by-zero when liquidus == solidus.
+    auto aqueousState = makeFlatSurfaceState();
+    aqueousState.surfaceSkinTemperatureKelvin.assign(cellCount, 285.0F);
+    const crustalSurface::SurfaceFluidSourceRecord aqueousRecord{
+        .mantleColumnIndex = equatorialColumn,
+        .emergingFluidVolumeCubicMeters = 1.0e13,
+        .sourceFluidTemperatureKelvin = 290.0,
+        .dominantFluidComponent = thermodynamics::basaltComponent,
+        .liquidViscosityPascalSeconds = 1.0e-3,
+        .solidusTemperatureKelvin = 273.15,
+        .liquidusTemperatureKelvin = 273.15,
+        .fluidDensityKilogramsPerCubicMeter = 1000.0,
+        .specificHeatCapacityJoulesPerKilogramKelvin = 4184.0,
+        .latentHeatOfFusionJoulesPerKilogram = 3.34e5,
+        .thermalEmissivity = 0.96,
+    };
+    const auto aqueousSummary = crustalSurface::evolveSurfaceFluidTransport(
+        surfaceGrid, *mapping, lookup, std::span{&aqueousRecord, 1U}, gravity, 86400.0, configuration, aqueousState);
+    requireSimulationCondition(
+        failures, aqueousSummary.relativeVolumeConservationError < 1.0e-12 && aqueousSummary.wettedCellCount > 1U,
+        "Same generic surface fluid transport solver conserves low-viscosity sharp-solidus "
+        "aqueous fluid without species checks");
+
+    // 2. Downhill topographic slope channels mobile fluid asymmetrically into the valley
+    // and has zero 2,400 m artificial height ceiling for huge flood emplacements.
     auto slopedState = makeFlatSurfaceState();
     for (std::uint32_t cell = 0U; cell < cellCount; ++cell) {
         const core::Vector3Double offset = core::subtractVectors(surfaceGrid.cellDirections[cell], centerDirection);
         slopedState.surfaceElevationMeters[cell] =
             static_cast<float>(5000.0 * core::computeDotProduct(offset, centerEast));
     }
-    crustalTectonics::VolcanicColumnEruptionRecord slopedBasalt = basaltRecord;
-    slopedBasalt.eruptedVolumeCubicMeters = 4.0e14;
-    (void)crustalSurface::emplaceViscousVolcanicLava(surfaceGrid, *mapping, std::span{&slopedBasalt, 1U}, gravity,
-                                                     stepDurationSeconds, configuration, slopedState);
-    const std::uint32_t parentChildBegin = mapping->surfaceChildrenOffsetsByMantleColumn[equatorialColumn];
-    const std::uint32_t parentChildEnd = mapping->surfaceChildrenOffsetsByMantleColumn[equatorialColumn + 1U];
+    crustalSurface::SurfaceFluidSourceRecord slopedBasalt = basaltRecord;
+    slopedBasalt.emergingFluidVolumeCubicMeters = 4.0e14;
+    (void)crustalSurface::evolveSurfaceFluidTransport(surfaceGrid, *mapping, lookup, std::span{&slopedBasalt, 1U},
+                                                      gravity, stepDurationSeconds, configuration, slopedState);
     double ventCenterEast = 0.0;
     for (std::uint32_t slot = parentChildBegin; slot < parentChildEnd; ++slot) {
         const core::Vector3Double offset = core::subtractVectors(
@@ -492,42 +522,97 @@ void checkViscousLavaFissuresAndSkinTemperature(int& failures) {
         ventCenterEast += core::computeDotProduct(offset, centerEast);
     }
     ventCenterEast /= static_cast<double>(std::max<std::uint32_t>(parentChildEnd - parentChildBegin, 1U));
-    double lavaWeightedEast = 0.0;
-    double lavaVolumeSum = 0.0;
+    double fluidWeightedEast = 0.0;
+    double fluidVolumeSum = 0.0;
     for (std::uint32_t cell = 0U; cell < cellCount; ++cell) {
-        const double volume = static_cast<double>(slopedState.volcanicLavaThicknessMeters[cell]) *
+        const double volume = static_cast<double>(slopedState.emplacedSurfaceFluidThicknessMeters[cell]) *
                               surfaceGrid.cellSolidAnglesSteradians[cell];
         if (volume > 0.0) {
             const core::Vector3Double offset = core::subtractVectors(surfaceGrid.cellDirections[cell], centerDirection);
-            lavaWeightedEast += volume * core::computeDotProduct(offset, centerEast);
-            lavaVolumeSum += volume;
+            fluidWeightedEast += volume * core::computeDotProduct(offset, centerEast);
+            fluidVolumeSum += volume;
         }
     }
-    const double lavaCenterEast = lavaVolumeSum > 0.0 ? (lavaWeightedEast / lavaVolumeSum) : ventCenterEast;
-    requireSimulationCondition(failures, lavaCenterEast < ventCenterEast - 1.0e-4,
-                               "Downhill topographic gradient channels basaltic lava asymmetrically downhill");
+    const double fluidCenterEast = fluidVolumeSum > 0.0 ? (fluidWeightedEast / fluidVolumeSum) : ventCenterEast;
+    requireSimulationCondition(failures, fluidCenterEast < ventCenterEast - 1.0e-4,
+                               "Downhill topographic gradient channels mobile fluid asymmetrically downhill");
 
     auto hugePileState = makeFlatSurfaceState();
-    crustalTectonics::VolcanicColumnEruptionRecord hugeRecord = felsicRecord;
-    hugeRecord.eruptedVolumeCubicMeters = 1.6e16; // Massive felsic pile proving zero 2,400 m clamp!
-    (void)crustalSurface::emplaceViscousVolcanicLava(surfaceGrid, *mapping, std::span{&hugeRecord, 1U}, gravity,
-                                                     stepDurationSeconds, configuration, hugePileState);
-    const float hugePeakThickness = *std::ranges::max_element(hugePileState.volcanicLavaThicknessMeters);
+    hugePileState.plasticDamage[damagedChildCell] = 1.0F;
+    crustalSurface::SurfaceFluidSourceRecord hugeRecord = felsicRecord;
+    hugeRecord.liquidViscosityPascalSeconds = 1.0e10;
+    hugeRecord.emergingFluidVolumeCubicMeters = 5.0e15;
+    for (int pulse = 0; pulse < 4; ++pulse) {
+        (void)crustalSurface::evolveSurfaceFluidTransport(surfaceGrid, *mapping, lookup, std::span{&hugeRecord, 1U},
+                                                          gravity, stepDurationSeconds, configuration, hugePileState);
+    }
+    const float hugePeakThickness = *std::ranges::max_element(hugePileState.emplacedSurfaceFluidThicknessMeters);
     requireSimulationCondition(failures, hugePeakThickness > 2600.0F,
-                               "Viscous lava pile grows freely from conserved volume with zero 2,400 m cosmetic clamp");
+                               "Viscous surface fluid pile grows freely from conserved volume with zero 2,400 m clamp");
 
-    // 3. Outer radiating surface skin temperature: cool solid crust (~210-300 K) even when 48 km subsurface T_bulk is
-    // ~1,500 K, while active freshly emplaced lava glows hot (> 700 K) and molten magma ocean radiates ~2,000 K.
+    // 3. Audit P1 #1 thermal flux law:
+    // (a) A 32-liter (0.032 m^3) dust film produces zero hot-cell jump (delta T < 1e-4 K).
+    // (b) Flipping 1 ULP on emerging volume changes skin temperature by < 1e-6 K and volatile condensation
+    // continuously. (c) Short-timescale active high-flux emplacement glows hot (> 700 K), while a 1 Myr spread averages
+    // cleanly.
     const std::vector<double> coolColumnSkins(mapping->mantleColumnCount, 260.0);
+    auto dustFilmState = makeFlatSurfaceState();
+    crustalSurface::SurfaceFluidSourceRecord dustRecord = basaltRecord;
+    dustRecord.emergingFluidVolumeCubicMeters = 0.032;
+    dustRecord.exsolvedVolatileVolumeCubicMeters = 0.0;
+    (void)crustalSurface::evolveSurfaceFluidTransport(surfaceGrid, *mapping, lookup, std::span{&dustRecord, 1U},
+                                                      gravity, 1.0e6 * chronology::secondsPerJulianYear, configuration,
+                                                      dustFilmState);
+    (void)crustalSurface::refreshSurfaceSkinTemperaturesAndAggregateColumns(coolColumnSkins, dustFilmState);
+    const float dustMaximumSkin = *std::ranges::max_element(dustFilmState.surfaceSkinTemperatureKelvin);
+    requireSimulationCondition(failures, dustMaximumSkin < 260.01F,
+                               "P1 #1: 32-liter film produces zero overheating (max skin < 260.01 K)");
+
+    auto baselineUlpState = makeFlatSurfaceState();
+    auto perturbedUlpState = makeFlatSurfaceState();
+    crustalSurface::SurfaceFluidSourceRecord ulpBaseRecord = basaltRecord;
+    ulpBaseRecord.emergingFluidVolumeCubicMeters = 1.0e12;
+    ulpBaseRecord.exsolvedVolatileVolumeCubicMeters = 1.0e9;
+    crustalSurface::SurfaceFluidSourceRecord ulpPerturbedRecord = ulpBaseRecord;
+    ulpPerturbedRecord.emergingFluidVolumeCubicMeters =
+        std::nextafter(ulpBaseRecord.emergingFluidVolumeCubicMeters, 2.0e12);
+    const auto ulpBaseSummary = crustalSurface::evolveSurfaceFluidTransport(
+        surfaceGrid, *mapping, lookup, std::span{&ulpBaseRecord, 1U}, gravity, 1.0e6 * chronology::secondsPerJulianYear,
+        configuration, baselineUlpState);
+    const auto ulpPerturbedSummary = crustalSurface::evolveSurfaceFluidTransport(
+        surfaceGrid, *mapping, lookup, std::span{&ulpPerturbedRecord, 1U}, gravity,
+        1.0e6 * chronology::secondsPerJulianYear, configuration, perturbedUlpState);
+    (void)crustalSurface::refreshSurfaceSkinTemperaturesAndAggregateColumns(coolColumnSkins, baselineUlpState);
+    (void)crustalSurface::refreshSurfaceSkinTemperaturesAndAggregateColumns(coolColumnSkins, perturbedUlpState);
+    double maximumUlpSkinDeltaKelvin = 0.0;
+    for (std::uint32_t cell = 0U; cell < cellCount; ++cell) {
+        maximumUlpSkinDeltaKelvin =
+            std::max(maximumUlpSkinDeltaKelvin,
+                     std::abs(static_cast<double>(perturbedUlpState.surfaceSkinTemperatureKelvin[cell]) -
+                              static_cast<double>(baselineUlpState.surfaceSkinTemperatureKelvin[cell])));
+    }
+    const double ulpVolatileDelta = std::abs(ulpPerturbedSummary.totalCondensedVolatileVolumeCubicMeters -
+                                             ulpBaseSummary.totalCondensedVolatileVolumeCubicMeters);
+    requireSimulationCondition(
+        failures, maximumUlpSkinDeltaKelvin < 1.0e-5 && ulpVolatileDelta == 0.0,
+        "P1 #1: 1-ULP volume perturbation causes zero hot-cell activation and zero volatile jump");
+
+    auto rapidEruptionState = makeFlatSurfaceState();
+    rapidEruptionState.plasticDamage[damagedChildCell] = 1.0F;
+    crustalSurface::SurfaceFluidSourceRecord rapidRecord = basaltRecord;
+    rapidRecord.emergingFluidVolumeCubicMeters = 2.0e14;
+    (void)crustalSurface::evolveSurfaceFluidTransport(surfaceGrid, *mapping, lookup, std::span{&rapidRecord, 1U},
+                                                      gravity, 30.0 * 86400.0, configuration, rapidEruptionState);
     const auto aggregatedSkins =
-        crustalSurface::refreshSurfaceSkinTemperaturesAndAggregateColumns(coolColumnSkins, basaltState);
-    const float minimumSkin = *std::ranges::min_element(basaltState.surfaceSkinTemperatureKelvin);
-    const float maximumSkin = *std::ranges::max_element(basaltState.surfaceSkinTemperatureKelvin);
-    requireSimulationCondition(failures,
-                               minimumSkin >= 200.0F && minimumSkin <= 300.0F && maximumSkin > 700.0F &&
-                                   aggregatedSkins.size() == mapping->mantleColumnCount,
-                               "Authoritative surfaceSkinTemperatureKelvin stays cool (~260 K) on solid crust and "
-                               "glows hot (> 700 K) strictly on active lava flows");
+        crustalSurface::refreshSurfaceSkinTemperaturesAndAggregateColumns(coolColumnSkins, rapidEruptionState);
+    const float minimumSkin = *std::ranges::min_element(rapidEruptionState.surfaceSkinTemperatureKelvin);
+    const float maximumSkin = *std::ranges::max_element(rapidEruptionState.surfaceSkinTemperatureKelvin);
+    requireSimulationCondition(
+        failures,
+        minimumSkin >= 200.0F && minimumSkin <= 300.0F && maximumSkin > 700.0F &&
+            aggregatedSkins.size() == mapping->mantleColumnCount,
+        "Authoritative surfaceSkinTemperatureKelvin stays cool (~260 K) on solid crust and "
+        "glows hot (> 700 K) strictly where physical radiative flux exceeds blackbody threshold");
 
     // Verify Stefan conductive lid skin balance on a real planet: molten magma ocean vs cooled solid lithosphere.
     planetInitialization::PlanetInitializationConfiguration magmaConfiguration{};

@@ -28,10 +28,13 @@ std::expected<VolcanicAscentSummary, std::string> applyVolcanicAscent(
     const double totalPlanetMass = world::componentMassKilograms(fields.components);
 
     world::CompensatedSum totalEruptedMassSum{};
+    world::CompensatedSum totalEmergedFluidVolumeSum{};
+    world::CompensatedSum totalNetRadialVolumeDeltaSum{};
+    world::CompensatedSum totalExsolvedVolatileVolumeSum{};
     world::CompensatedSum energyResidualSum{};
     world::CompensatedSum clippedVolumeSum{};
     std::uint32_t activeVolcanicColumns = 0U;
-    std::vector<VolcanicColumnEruptionRecord> eruptions;
+    std::vector<crustalSurface::SurfaceFluidSourceRecord> surfaceFluidSources;
     bool anyMassTransferred = false;
 
     const bool trackMorphology = morphologyMemory != nullptr && morphologyMemory->columns.size() == columnCount;
@@ -106,10 +109,14 @@ std::expected<VolcanicAscentSummary, std::string> applyVolcanicAscent(
 
         world::accumulate(energyResidualSum, outcome.energyResidualJoules);
         world::accumulate(totalEruptedMassSum, outcome.eruptedMassKilograms);
+        world::accumulate(totalEmergedFluidVolumeSum, outcome.surfaceFluidSource.emergingFluidVolumeCubicMeters);
+        world::accumulate(totalNetRadialVolumeDeltaSum, outcome.netRadialVolumeDeltaCubicMeters);
+        world::accumulate(totalExsolvedVolatileVolumeSum, outcome.surfaceFluidSource.exsolvedVolatileVolumeCubicMeters);
         stressField.columns[column].volcanicEruptionRateMetersPerSecond =
             surfaceArea > 0.0 ? (outcome.eruptedVolumeCubicMeters / (surfaceArea * durationSeconds)) : 0.0;
-        if (outcome.eruptionRecord.eruptedVolumeCubicMeters > 0.0) {
-            eruptions.push_back(outcome.eruptionRecord);
+        if (outcome.surfaceFluidSource.emergingFluidVolumeCubicMeters > 0.0 ||
+            outcome.surfaceFluidSource.exsolvedVolatileVolumeCubicMeters > 0.0) {
+            surfaceFluidSources.push_back(outcome.surfaceFluidSource);
         }
         ++activeVolcanicColumns;
         anyMassTransferred = true;
@@ -117,10 +124,13 @@ std::expected<VolcanicAscentSummary, std::string> applyVolcanicAscent(
 
     return VolcanicAscentSummary{
         .eruptedVolcanicMassKilograms = world::combined(totalEruptedMassSum),
+        .emergedSurfaceFluidVolumeCubicMeters = world::combined(totalEmergedFluidVolumeSum),
+        .netRadialVolumeDeltaCubicMeters = world::combined(totalNetRadialVolumeDeltaSum),
+        .exsolvedVolatileVolumeCubicMeters = world::combined(totalExsolvedVolatileVolumeSum),
         .advectionEnergyResidualJoules = world::combined(energyResidualSum),
         .clippedVolcanicVolumeCubicMeters = world::combined(clippedVolumeSum),
         .activeVolcanicColumnCount = activeVolcanicColumns,
-        .eruptions = std::move(eruptions),
+        .surfaceFluidSources = std::move(surfaceFluidSources),
         .massTransferred = anyMassTransferred,
     };
 }

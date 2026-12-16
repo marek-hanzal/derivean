@@ -33,7 +33,8 @@ constexpr std::size_t crustalSurfaceBytesPerCell =
     return state.surfaceElevationMeters.size() == count && state.plateVelocityEastMetersPerSecond.size() == count &&
            state.plateVelocityNorthMetersPerSecond.size() == count && state.plasticDamage.size() == count &&
            state.strainRateInvariantPerSecond.size() == count && state.surfaceSkinTemperatureKelvin.size() == count &&
-           state.volcanicLavaThicknessMeters.size() == count && state.activeLavaTemperatureKelvin.size() == count;
+           state.emplacedSurfaceFluidThicknessMeters.size() == count &&
+           state.surfaceFluidHeatFluxWattsPerSquareMeter.size() == count;
 }
 
 [[nodiscard]] bool appendFiniteFloatArray(std::vector<std::byte>& bytes, std::span<const float> values) {
@@ -112,8 +113,8 @@ std::expected<std::vector<std::byte>, std::string> encodeCrustalSurfaceState(
         !appendFiniteFloatArray(bytes, crustalSurface.plasticDamage) ||
         !appendFiniteFloatArray(bytes, crustalSurface.strainRateInvariantPerSecond) ||
         !appendFiniteFloatArray(bytes, crustalSurface.surfaceSkinTemperatureKelvin) ||
-        !appendFiniteFloatArray(bytes, crustalSurface.volcanicLavaThicknessMeters) ||
-        !appendFiniteFloatArray(bytes, crustalSurface.activeLavaTemperatureKelvin)) {
+        !appendFiniteFloatArray(bytes, crustalSurface.emplacedSurfaceFluidThicknessMeters) ||
+        !appendFiniteFloatArray(bytes, crustalSurface.surfaceFluidHeatFluxWattsPerSquareMeter)) {
         return std::unexpected("Crustal surface state field contains non-finite values");
     }
     return bytes;
@@ -172,8 +173,8 @@ std::expected<simulation::crustalSurface::CrustalSurfaceState, std::string> deco
         !takeFiniteFloatArray(cursor, state.plasticDamage, state.cellCount) ||
         !takeFiniteFloatArray(cursor, state.strainRateInvariantPerSecond, state.cellCount) ||
         !takeFiniteFloatArray(cursor, state.surfaceSkinTemperatureKelvin, state.cellCount) ||
-        !takeFiniteFloatArray(cursor, state.volcanicLavaThicknessMeters, state.cellCount) ||
-        !takeFiniteFloatArray(cursor, state.activeLavaTemperatureKelvin, state.cellCount)) {
+        !takeFiniteFloatArray(cursor, state.emplacedSurfaceFluidThicknessMeters, state.cellCount) ||
+        !takeFiniteFloatArray(cursor, state.surfaceFluidHeatFluxWattsPerSquareMeter, state.cellCount)) {
         return std::unexpected("Archived crustal surface fields contain non-finite values");
     }
     return state;

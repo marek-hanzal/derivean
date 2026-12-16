@@ -90,7 +90,7 @@ PlanetModel::Result publishStep(const Snapshot& base, PlanetSampleStore::View sa
     const auto reference = finalizedSample->matter->reference;
     return describe({base.runIdentity, std::move(finalizedSample), *bindings.material, std::move(*mechanics), reference,
                      base.version, base.initialPointCount, bindings.tectonicSurface, std::move(finalizedCrustalSurface),
-                     std::move(sharedColumnSkinTemperatures)},
+                     std::move(sharedColumnSkinTemperatures), base.planetSeed},
                     &base, counts);
 }
 
@@ -146,7 +146,7 @@ PlanetModel::Result PlanetModel::initialize(Configuration configuration, std::ui
     return describe({runIdentity, std::move(sample), std::move(initialized->material),
                      std::move(initialized->mechanics), reference,
                      simulation::planetInitialization::initializationAlgorithmVersion, std::nullopt, nullptr,
-                     std::move(sharedCrustalSurface), std::move(sharedColumnSkinTemperatures)});
+                     std::move(sharedCrustalSurface), std::move(sharedColumnSkinTemperatures), configuration.seed});
 } catch (const std::exception& failure) {
     return std::unexpected(failure.what());
 }

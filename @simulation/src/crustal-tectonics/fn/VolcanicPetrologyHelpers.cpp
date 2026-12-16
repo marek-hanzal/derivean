@@ -48,13 +48,17 @@ void depositExtractedMeltWithDifferentiation(world::MaterialFields& fields,
     }
 }
 
-void populateVolcanicEruptionRecord(VolcanicColumnEruptionRecord& record, std::uint32_t columnIndex,
-                                    const std::map<std::uint32_t, double>& depositedMassBySpecies,
-                                    std::span<const thermodynamics::ComponentLaw> laws, double eruptedVolumeCubicMeters,
-                                    double magmaTemperatureKelvin, double remainingCoolingDurationSeconds) noexcept {
-    record.columnIndex = columnIndex;
-    record.eruptedVolumeCubicMeters = eruptedVolumeCubicMeters;
-    record.eruptedMagmaTemperatureKelvin = magmaTemperatureKelvin;
+void populateSurfaceFluidSourceRecord(crustalSurface::SurfaceFluidSourceRecord& record, std::uint32_t mantleColumnIndex,
+                                      const std::map<std::uint32_t, double>& depositedMassBySpecies,
+                                      std::span<const thermodynamics::ComponentLaw> laws,
+                                      double emergingFluidVolumeCubicMeters, double netRadialVolumeDeltaCubicMeters,
+                                      double basalReturnFraction, double sourceFluidTemperatureKelvin,
+                                      double remainingCoolingDurationSeconds) noexcept {
+    record.mantleColumnIndex = mantleColumnIndex;
+    record.emergingFluidVolumeCubicMeters = emergingFluidVolumeCubicMeters;
+    record.netRadialVolumeDeltaCubicMeters = netRadialVolumeDeltaCubicMeters;
+    record.basalReturnFraction = basalReturnFraction;
+    record.sourceFluidTemperatureKelvin = sourceFluidTemperatureKelvin;
     record.remainingCoolingDurationSeconds = remainingCoolingDurationSeconds;
 
     double refractoryMassSum = 0.0;
@@ -76,9 +80,9 @@ void populateVolcanicEruptionRecord(VolcanicColumnEruptionRecord& record, std::u
             equation->volcanicExsolutionPartitionFactor > 0.0) {
             const double volatileVolume =
                 massKilograms / std::max(equation->referenceDensityKilogramsPerCubicMeter, 1.0);
-            if (volatileVolume > record.volatileExsolvedVolumeCubicMeters) {
-                record.volatileComponent = componentKey;
-                record.volatileExsolvedVolumeCubicMeters = volatileVolume;
+            if (volatileVolume > record.exsolvedVolatileVolumeCubicMeters) {
+                record.condensableVolatileComponent = componentKey;
+                record.exsolvedVolatileVolumeCubicMeters = volatileVolume;
                 record.volatileCondensationTemperatureKelvin = equation->volatileCondensationTemperatureKelvin;
             }
             continue;
@@ -86,7 +90,7 @@ void populateVolcanicEruptionRecord(VolcanicColumnEruptionRecord& record, std::u
         refractoryMassSum += massKilograms;
         if (massKilograms > dominantRefractoryMass) {
             dominantRefractoryMass = massKilograms;
-            record.dominantLavaComponent = componentKey;
+            record.dominantFluidComponent = componentKey;
         }
         const double liquidViscosity = std::max(equation->liquidViscosityPascalSeconds, 1.0e-3);
         weightedLogViscosity += massKilograms * std::log(liquidViscosity);
@@ -99,13 +103,13 @@ void populateVolcanicEruptionRecord(VolcanicColumnEruptionRecord& record, std::u
     }
 
     if (refractoryMassSum > 0.0) {
-        record.lavaLiquidViscosityPascalSeconds = std::exp(weightedLogViscosity / refractoryMassSum);
-        record.lavaSolidusTemperatureKelvin = weightedSolidus / refractoryMassSum;
-        record.lavaLiquidusTemperatureKelvin = weightedLiquidus / refractoryMassSum;
-        record.lavaDensityKilogramsPerCubicMeter = weightedDensity / refractoryMassSum;
-        record.lavaSpecificHeatCapacityJoulesPerKilogramKelvin = weightedSpecificHeat / refractoryMassSum;
-        record.lavaLatentHeatOfFusionJoulesPerKilogram = weightedLatentHeat / refractoryMassSum;
-        record.lavaEmissivity = weightedEmissivity / refractoryMassSum;
+        record.liquidViscosityPascalSeconds = std::exp(weightedLogViscosity / refractoryMassSum);
+        record.solidusTemperatureKelvin = weightedSolidus / refractoryMassSum;
+        record.liquidusTemperatureKelvin = weightedLiquidus / refractoryMassSum;
+        record.fluidDensityKilogramsPerCubicMeter = weightedDensity / refractoryMassSum;
+        record.specificHeatCapacityJoulesPerKilogramKelvin = weightedSpecificHeat / refractoryMassSum;
+        record.latentHeatOfFusionJoulesPerKilogram = weightedLatentHeat / refractoryMassSum;
+        record.thermalEmissivity = weightedEmissivity / refractoryMassSum;
     }
 }
 

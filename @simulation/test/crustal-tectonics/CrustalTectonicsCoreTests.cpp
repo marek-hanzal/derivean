@@ -1,6 +1,7 @@
 #include "SimulationTestSupport.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
+#include "crustal-tectonics/fn/AdvanceVolcanicColumn.hpp"
 #include "crustal-tectonics/fn/ApplyCrustalDeformation.hpp"
 #include "crustal-tectonics/fn/ApplyVolcanicAscent.hpp"
 #include "crustal-tectonics/fn/ClassifyAndersonFault.hpp"
@@ -255,9 +256,10 @@ void checkVolcanicMeltAscentAndZeroMeltControl(int& failures) {
         const double initialColdTemperature = (*coldStates)[world::surfaceCellIndex(0U, layerCount)].temperatureKelvin;
         const double eruptedSurfaceTemperature =
             (*postEruptionStates)[world::surfaceCellIndex(0U, layerCount)].temperatureKelvin;
-        const double deliveredMagmaTemperature = (hotEruption && !hotEruption->eruptions.empty())
-                                                     ? hotEruption->eruptions.front().eruptedMagmaTemperatureKelvin
-                                                     : 0.0;
+        const double deliveredMagmaTemperature =
+            (hotEruption && !hotEruption->surfaceFluidSources.empty())
+                ? hotEruption->surfaceFluidSources.front().sourceFluidTemperatureKelvin
+                : 0.0;
         requireSimulationCondition(
             failures, eruptedSurfaceTemperature > initialColdTemperature + 200.0 && deliveredMagmaTemperature > 1900.0,
             "Volcanic eruption delivers molten magma (> 1900 K) and substantially heats rift surface cell (+200 K)");
@@ -611,6 +613,114 @@ void checkDryBrittleDuctileDepthContrastAndUnclippedStress(int& failures) {
                                "Diagnostics preserve true unconstrained deviatoricStress / yieldStress > 1.0");
 }
 
+void checkExactIsostaticCompensationAndClampedTransition(int& failures) {
+    planetInitialization::PlanetInitializationConfiguration initializationConfiguration{};
+    initializationConfiguration.seed = 42U;
+    initializationConfiguration.subdivisionLevel = 2U;
+    initializationConfiguration.radialLayerCount = 8U;
+    initializationConfiguration.potentialTemperatureKelvin = 2300.0;
+    initializationConfiguration.mixingAmplitude = 0.0;
+    auto initialized = planetInitialization::initializePlanet(initializationConfiguration);
+    requireSimulationCondition(failures, initialized.has_value(), "Compensation test planet initializes");
+    if (!initialized) {
+        return;
+    }
+
+    const auto laws = thermodynamics::defaultComponentLaws();
+    const auto baseFields = *initialized->matter->fields;
+    const std::uint32_t columnIndex = 0U;
+    const std::uint32_t layerCount = baseFields.radialLayerCount;
+    const std::uint32_t surfaceCell = world::surfaceCellIndex(columnIndex, layerCount);
+    const std::uint32_t sourceCell = world::columnCellIndex(columnIndex, layerCount - 2U, layerCount);
+
+    // Prepare a cool solid surface shell above a hot partially-molten upper mantle (K-2).
+    world::MaterialFields equalDensityFields = baseFields;
+    equalDensityFields.internalEnergyJoules[surfaceCell] *= 0.45;
+    auto equalStates = thermodynamics::recoverMaterialStates(equalDensityFields, laws);
+    requireSimulationCondition(failures, equalStates.has_value(), "Compensation test recovers equal-density states");
+    if (!equalStates) {
+        return;
+    }
+    // Set surface density >= source bulk density so airyReturnRatio == 1.0 (unconstrained full compensation).
+    (*equalStates)[surfaceCell].densityKilogramsPerCubicMeter =
+        (*equalStates)[sourceCell].densityKilogramsPerCubicMeter + 150.0;
+
+    crustalTectonics::TectonicColumnDiagnostics diagnostics{};
+    diagnostics.horizontalDivergencePerSecond = 2.0e-14;
+    diagnostics.shearStrainRatePerSecond = 1.0e-14;
+    diagnostics.deviatoricStressPascals = 2.0e8;
+    diagnostics.yieldStressPascals = 1.0e8;
+    const crustalTectonics::VolcanicColumnContext context{
+        .columnIndex = columnIndex,
+        .surfaceCellIndex = surfaceCell,
+        .primarySourceCellIndex = sourceCell,
+        .radialUpwellingSpeedMetersPerSecond = 2.0e-9,
+        .sourceViscosityPascalSeconds = 1.0e19,
+        .drivingStressPascals = 2.0e8,
+        .conductiveCrustThicknessMeters = 12000.0,
+        .surfaceSolidFraction = 1.0,
+        .peakLithosphericStrengthPascals = 1.0e8,
+        .cohesionPascals = 1.0e7,
+        .accumulatedPlasticStrain = 0.25,
+        .totalPlanetMassKilograms = initialized->totalMassKilograms,
+        .durationSeconds = 5.0e5 * chronology::secondsPerJulianYear,
+    };
+    const auto configuration = crustalTectonics::makeDefaultCrustalTectonicsConfiguration();
+
+    // 1. Unconstrained airyReturnRatio == 1.0 -> bit-exact 0.0 net radial volume delta (zero v - (v/V)*V dust!),
+    // while genuine buoyant melt emergence and volatile exsolution stay strictly positive and continuous.
+    const double radiusBefore = equalDensityFields.surfaceRadiusMeters[columnIndex];
+    const auto fullCompOutcome = crustalTectonics::advanceVolcanicColumn(equalDensityFields, *equalStates, laws,
+                                                                         diagnostics, context, configuration);
+    requireSimulationCondition(
+        failures,
+        fullCompOutcome.massTransferred && fullCompOutcome.eruptedVolumeCubicMeters > 0.0 &&
+            fullCompOutcome.netRadialVolumeDeltaCubicMeters == 0.0 &&
+            equalDensityFields.surfaceRadiusMeters[columnIndex] == radiusBefore &&
+            fullCompOutcome.surfaceFluidSource.emergingFluidVolumeCubicMeters ==
+                fullCompOutcome.eruptedVolumeCubicMeters &&
+            fullCompOutcome.surfaceFluidSource.exsolvedVolatileVolumeCubicMeters > 0.0,
+        "P1 #1: unconstrained full compensation yields bit-exact 0.0 radial volume delta while preserving continuous "
+        "surface fluid emergence and exsolved volatile mass");
+
+    // 2. Unconstrained airyReturnRatio < 1.0 (lighter crust above denser source) -> exact positive v * (1 - ratio).
+    world::MaterialFields lighterCrustFields = baseFields;
+    lighterCrustFields.internalEnergyJoules[surfaceCell] *= 0.45;
+    auto lighterStates = thermodynamics::recoverMaterialStates(lighterCrustFields, laws);
+    if (lighterStates) {
+        (*lighterStates)[surfaceCell].densityKilogramsPerCubicMeter =
+            0.85 * (*lighterStates)[sourceCell].densityKilogramsPerCubicMeter;
+        const auto partialCompOutcome = crustalTectonics::advanceVolcanicColumn(
+            lighterCrustFields, *lighterStates, laws, diagnostics, context, configuration);
+        requireSimulationCondition(
+            failures,
+            partialCompOutcome.massTransferred && partialCompOutcome.netRadialVolumeDeltaCubicMeters > 0.0 &&
+                partialCompOutcome.netRadialVolumeDeltaCubicMeters < partialCompOutcome.eruptedVolumeCubicMeters,
+            "P1 #1: lighter crust yields strictly positive net radial growth matching v * (1 - airyReturnRatio)");
+    }
+
+    // 3. Clamped basal return transition (tight maximumVolcanicSurfaceExchangeFraction): smoothly yields excess volume.
+    world::MaterialFields clampedFields = baseFields;
+    clampedFields.internalEnergyJoules[surfaceCell] *= 0.45;
+    auto clampedStates = thermodynamics::recoverMaterialStates(clampedFields, laws);
+    if (clampedStates) {
+        (*clampedStates)[surfaceCell].densityKilogramsPerCubicMeter =
+            (*clampedStates)[sourceCell].densityKilogramsPerCubicMeter + 150.0;
+        // Shrink surface cell energy so energySafeReturnFraction clamps basal return below unconstrained ratio.
+        clampedFields.internalEnergyJoules[surfaceCell] *= 0.05;
+        auto tightConfig = configuration;
+        tightConfig.maximumVolcanicSurfaceExchangeFraction = 0.02;
+        const auto clampedOutcome = crustalTectonics::advanceVolcanicColumn(clampedFields, *clampedStates, laws,
+                                                                            diagnostics, context, tightConfig);
+        requireSimulationCondition(
+            failures,
+            clampedOutcome.massTransferred && clampedOutcome.eruptedVolumeCubicMeters > 0.0 &&
+                clampedOutcome.netRadialVolumeDeltaCubicMeters >= 0.0 &&
+                std::isfinite(clampedOutcome.netRadialVolumeDeltaCubicMeters),
+            "P1 #1: transition into clamped basal return remains finite, nonnegative, and conservative");
+    }
+}
+
 } // namespace
 
 int runCrustalTectonicsCoreTests() {
@@ -621,6 +731,7 @@ int runCrustalTectonicsCoreTests() {
     checkStrainWeakeningAndMorphologyMemoryPersistence(failures);
     checkLocalVolcanismIndependenceAndFaultRegimeInvariance(failures);
     checkDryBrittleDuctileDepthContrastAndUnclippedStress(failures);
+    checkExactIsostaticCompensationAndClampedTransition(failures);
     return failures;
 }
 

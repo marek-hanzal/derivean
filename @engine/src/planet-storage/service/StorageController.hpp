@@ -18,17 +18,19 @@ template <class Model> class StorageController final {
     StorageController(const StorageController&) = delete;
     StorageController& operator=(const StorageController&) = delete;
 
-    [[nodiscard]] Receipt savePlanet(std::filesystem::path path);
+    [[nodiscard]] Receipt savePlanet(std::filesystem::path path, std::optional<SidecarPayload> sidecar = std::nullopt);
     [[nodiscard]] Receipt loadPlanet(std::filesystem::path path);
     // The caller publishes completed loads between commands and frame preparation.
     void pump();
     [[nodiscard]] StorageStatus<State> read() const;
 
   private:
-    [[nodiscard]] Receipt requestOperation(std::filesystem::path path, OperationKind kind);
+    [[nodiscard]] Receipt requestOperation(std::filesystem::path path, OperationKind kind,
+                                           std::optional<SidecarPayload> sidecar = std::nullopt);
     void work();
     [[nodiscard]] std::expected<std::size_t, std::string> save(const planetRun::RunStatus<State>& status,
-                                                               planetFile::PlanetFileReservation reservation);
+                                                               planetFile::PlanetFileReservation reservation,
+                                                               const std::optional<SidecarPayload>& sidecar);
     void load(const StorageRequest<State>& accepted);
     void fail(std::string error);
 

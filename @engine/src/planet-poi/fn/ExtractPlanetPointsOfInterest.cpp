@@ -1,11 +1,9 @@
-// Cohesive planetary point-of-interest extraction module (~259 lines): mines separated volcanoes (gated on current
-// thermal state >= 700 K for Active), tectonic faults, peaks, basins, and planetary anomalies with deterministic
-// naming.
 #include "planet-poi/fn/ExtractPlanetPointsOfInterest.hpp"
 
 #include "geography/fn/GeographicCoordinates.hpp"
 #include "planet-poi/fn/AssignLandmarkNames.hpp"
 #include "planet-poi/fn/ColumnSurfaceSummary.hpp"
+#include "planet-poi/fn/ExtractTopographicPointsOfInterest.hpp"
 #include "planet-poi/fn/PointOfInterestSelectionHelpers.hpp"
 
 #include <algorithm>
@@ -163,46 +161,8 @@ PlanetPointOfInterestCatalog extractPlanetPointsOfInterest(const planetRun::Snap
         }
     }
 
-    // 3. Peaks & Basins (local topographic extrema separated across the globe).
-    if (statistics.elevationSpanMeters > 25.0) {
-        std::vector<ScoredColumnCandidate> peakCandidates;
-        std::vector<ScoredColumnCandidate> basinCandidates;
-        for (std::uint32_t column = 0U; column < columnCount; ++column) {
-            const bool isRift = samples[column].faultRegime == FaultRegime::normal;
-            if (samples[column].elevationMeters > statistics.meanElevationMeters &&
-                isLocalColumnExtremum(grid, samples, column, &ColumnSurfaceSample::elevationMeters, true)) {
-                peakCandidates.push_back({column, samples[column].elevationMeters});
-            } else if (samples[column].elevationMeters < statistics.meanElevationMeters &&
-                       (isRift ||
-                        isLocalColumnExtremum(grid, samples, column, &ColumnSurfaceSample::elevationMeters, false))) {
-                basinCandidates.push_back({column, -samples[column].elevationMeters + (isRift ? 1500.0 : 0.0)});
-            }
-        }
-        const auto peakColumns = selectSeparatedColumns(std::move(peakCandidates), samples, 10U, separationCosine);
-        for (std::size_t index = 0U; index < peakColumns.size(); ++index) {
-            const std::uint32_t column = peakColumns[index];
-            const double elevation = samples[column].elevationMeters;
-            const double prominence =
-                statistics.elevationStandardDeviationMeters > 1.0
-                    ? ((elevation - statistics.meanElevationMeters) / statistics.elevationStandardDeviationMeters)
-                    : 0.0;
-            addEntry(PointOfInterestCategory::Peak, column, formatSignedElevation(elevation), elevation, prominence,
-                     LandmarkNamingMetadata{.isHighestSummit = (index == 0U)});
-        }
-        for (const std::uint32_t column :
-             selectSeparatedColumns(std::move(basinCandidates), samples, 10U, separationCosine)) {
-            const bool isRift = samples[column].faultRegime == FaultRegime::normal;
-            const double elevation = samples[column].elevationMeters;
-            const double prominence =
-                (statistics.elevationStandardDeviationMeters > 1.0
-                     ? ((statistics.meanElevationMeters - elevation) / statistics.elevationStandardDeviationMeters)
-                     : 0.0) +
-                (isRift ? 0.5 : 0.0);
-            addEntry(PointOfInterestCategory::Basin, column,
-                     isRift ? (formatSignedElevation(elevation) + " · Normal rift") : formatSignedElevation(elevation),
-                     elevation, prominence, LandmarkNamingMetadata{.isRiftBasin = isRift});
-        }
-    }
+    // 3. Peaks & Basins (authoritative L_surface topographic extrema unified with 3D terrain & player landing).
+    appendTopographicPointsOfInterest(snapshot, statistics, separationCosine, catalog.pointsOfInterest, namingMetadata);
 
     // 4. Planetary Anomalies (super-solidus thermal anomalies, gravity extremes, iron concentration, cold low, heat
     // flux).

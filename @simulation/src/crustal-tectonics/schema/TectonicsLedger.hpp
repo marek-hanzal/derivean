@@ -13,6 +13,12 @@ struct TectonicsLedger {
     double balanceResidualJoules = 0.0;
     double convectiveHeatTransportWatts = 0.0;
     double eruptedVolcanicMassKilograms = 0.0;
+    double emergedSurfaceFluidVolumeCubicMeters = 0.0;
+    double netVolcanicRadialVolumeDeltaCubicMeters = 0.0;
+    double emplacedSurfaceFluidVolumeCubicMeters = 0.0;
+    double surfaceFluidVolumeConservationRelativeError = 0.0;
+    double exsolvedVolatileVolumeCubicMeters = 0.0;
+    double condensedVolatileVolumeCubicMeters = 0.0;
     double petrologicDifferentiatedMassKilograms = 0.0;
     double petrologicMetamorphosedMassKilograms = 0.0;
     double crustalPlatenessMetric = 0.0;

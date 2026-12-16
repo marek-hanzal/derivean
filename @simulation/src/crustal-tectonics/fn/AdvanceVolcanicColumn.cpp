@@ -75,7 +75,9 @@ VolcanicColumnOutcome advanceVolcanicColumn(world::MaterialFields& fields,
 
     std::map<std::uint32_t, double> depositedMassBySpecies;
     double weightedMagmaTemperatureSum = 0.0;
-    double netExtrusiveVolumeCubicMeters = 0.0;
+    double netRadialVolumeDeltaCubicMeters = 0.0;
+    double returnedBasalVolumeCubicMeters = 0.0;
+    double basalCrustRetentionFactor = 1.0;
     double lastTransferEndSeconds = 0.0;
     for (std::uint32_t substep = 0U; substep < substepCount; ++substep) {
         const auto sample = (substep == 0U)
@@ -160,10 +162,14 @@ VolcanicColumnOutcome advanceVolcanicColumn(world::MaterialFields& fields,
                                                     ? ((maximumSurfaceExchangeFraction * surfaceBeforeEnergy) /
                                                        (surfaceSnapshotMass * basalCrustSpecificEnergy))
                                                     : maximumSurfaceExchangeFraction;
-        const double returnFraction =
-            currentSurfaceVolume > 0.0 ? std::clamp(returnVolumeTarget / currentSurfaceVolume, 0.0,
-                                                    std::min(maximumSurfaceExchangeFraction, energySafeReturnFraction))
-                                       : 0.0;
+        const double maximumAllowedReturnFraction = std::min(maximumSurfaceExchangeFraction, energySafeReturnFraction);
+        const double unconstrainedReturnFraction =
+            currentSurfaceVolume > 0.0 ? (returnVolumeTarget / currentSurfaceVolume) : 0.0;
+        const bool returnFractionClamped =
+            !(currentSurfaceVolume > 0.0) || (unconstrainedReturnFraction > maximumAllowedReturnFraction);
+        const double returnFraction = currentSurfaceVolume > 0.0
+                                          ? std::clamp(unconstrainedReturnFraction, 0.0, maximumAllowedReturnFraction)
+                                          : 0.0;
         double returnedMass = 0.0;
         if (returnFraction > 0.0) {
             for (const auto& entry : surfaceSnapshot) {
@@ -175,32 +181,42 @@ VolcanicColumnOutcome advanceVolcanicColumn(world::MaterialFields& fields,
         }
         const double returnedEnergy = returnedMass * basalCrustSpecificEnergy;
 
-        const double netSubstepExtrusiveVolume =
-            std::max(0.0, substepEruptVolume - returnFraction * currentSurfaceVolume);
+        // Compute exact unconstrained isostatic radial volume delta as v * (1 - airyReturnRatio) so full compensation
+        // (airyReturnRatio == 1) yields bit-exact 0.0 instead of floating-point roundoff from v - (v / V) * V.
+        const double actualReturnVolume =
+            returnFractionClamped ? (returnFraction * currentSurfaceVolume) : returnVolumeTarget;
+        const double netSubstepRadialVolumeDelta = returnFractionClamped
+                                                       ? std::max(0.0, substepEruptVolume - actualReturnVolume)
+                                                       : (substepEruptVolume * std::max(0.0, 1.0 - airyReturnRatio));
         fields.internalEnergyJoules[sourceCell] += returnedEnergy - eruptedEnergy;
         fields.internalEnergyJoules[surfaceCell] += eruptedEnergy - returnedEnergy;
-        restackVolcanicColumnVolumes(fields, context.columnIndex, sourceCell, surfaceCell, netSubstepExtrusiveVolume);
+        restackVolcanicColumnVolumes(fields, context.columnIndex, sourceCell, surfaceCell, netSubstepRadialVolumeDelta);
 
         outcome.energyResidualJoules += (fields.internalEnergyJoules[sourceCell] - sourceBeforeEnergy) +
                                         (fields.internalEnergyJoules[surfaceCell] - surfaceBeforeEnergy);
         outcome.eruptedMassKilograms += eruptedMass;
         outcome.eruptedVolumeCubicMeters += substepEruptVolume;
-        netExtrusiveVolumeCubicMeters += netSubstepExtrusiveVolume;
+        returnedBasalVolumeCubicMeters += actualReturnVolume;
+        netRadialVolumeDeltaCubicMeters += netSubstepRadialVolumeDelta;
+        basalCrustRetentionFactor *= std::clamp(1.0 - returnFraction, 0.0, 1.0);
         weightedMagmaTemperatureSum += substepEruptVolume * sample.meltProbe.sourceTemperatureKelvin;
         lastTransferEndSeconds = static_cast<double>(substep + 1U) * substepDurationSeconds;
         outcome.massTransferred = true;
     }
 
+    outcome.returnedBasalVolumeCubicMeters = returnedBasalVolumeCubicMeters;
+    outcome.netRadialVolumeDeltaCubicMeters = netRadialVolumeDeltaCubicMeters;
     if (outcome.eruptedVolumeCubicMeters > 0.0) {
         outcome.eruptedMagmaTemperatureKelvin = weightedMagmaTemperatureSum / outcome.eruptedVolumeCubicMeters;
         outcome.remainingCoolingDurationSeconds = std::max(0.0, context.durationSeconds - lastTransferEndSeconds);
-        // Emplace the exact net extrusive volume added to the 3D surface shell (matching restackVolcanicColumnVolumes)
-        // so 3D surface radius growth and 2D L_surface lava emplacement conserve extruded volume identically.
-        if (netExtrusiveVolumeCubicMeters > 0.0) {
-            populateVolcanicEruptionRecord(outcome.eruptionRecord, context.columnIndex, depositedMassBySpecies, laws,
-                                           netExtrusiveVolumeCubicMeters, outcome.eruptedMagmaTemperatureKelvin,
-                                           outcome.remainingCoolingDurationSeconds);
-        }
+        // Separate true physical buoyant fluid emergence volume, basal isostatic return fraction, exact net radial
+        // volume growth, and exsolved volatile volume so 1-ULP rounding on radial compensation can never gate or jump
+        // surface fluid emplacement, radiative heating, or volatile condensation.
+        const double cumulativeBasalReturnFraction = std::clamp(1.0 - basalCrustRetentionFactor, 0.0, 0.49);
+        populateSurfaceFluidSourceRecord(outcome.surfaceFluidSource, context.columnIndex, depositedMassBySpecies, laws,
+                                         outcome.eruptedVolumeCubicMeters, outcome.netRadialVolumeDeltaCubicMeters,
+                                         cumulativeBasalReturnFraction, outcome.eruptedMagmaTemperatureKelvin,
+                                         outcome.remainingCoolingDurationSeconds);
     }
     return outcome;
 }

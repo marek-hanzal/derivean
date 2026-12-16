@@ -14,7 +14,7 @@ constexpr std::uint32_t tectonicSurfaceRecordSignature = 0x54434554U; // "TECT" 
 constexpr std::size_t tectonicSurfaceHeaderBytes = sizeof(std::uint32_t) * 2U + sizeof(std::uint64_t);
 constexpr std::size_t columnDiagnosticRecordBytes = sizeof(std::uint8_t) + sizeof(double) * 11U;
 constexpr std::size_t tectonicsLedgerRecordBytes =
-    sizeof(double) * 18U + sizeof(std::uint64_t) * 5U + sizeof(std::uint32_t) * 8U;
+    sizeof(double) * 24U + sizeof(std::uint64_t) * 5U + sizeof(std::uint32_t) * 8U;
 
 [[nodiscard]] bool isValidColumnDiagnostic(
     const simulation::crustalTectonics::TectonicColumnDiagnostics& column) noexcept {
@@ -39,6 +39,12 @@ void appendLedger(std::vector<std::byte>& bytes, const simulation::crustalTecton
     number::appendBinary64(bytes, ledger.balanceResidualJoules);
     number::appendBinary64(bytes, ledger.convectiveHeatTransportWatts);
     number::appendBinary64(bytes, ledger.eruptedVolcanicMassKilograms);
+    number::appendBinary64(bytes, ledger.emergedSurfaceFluidVolumeCubicMeters);
+    number::appendBinary64(bytes, ledger.netVolcanicRadialVolumeDeltaCubicMeters);
+    number::appendBinary64(bytes, ledger.emplacedSurfaceFluidVolumeCubicMeters);
+    number::appendBinary64(bytes, ledger.surfaceFluidVolumeConservationRelativeError);
+    number::appendBinary64(bytes, ledger.exsolvedVolatileVolumeCubicMeters);
+    number::appendBinary64(bytes, ledger.condensedVolatileVolumeCubicMeters);
     number::appendBinary64(bytes, ledger.petrologicDifferentiatedMassKilograms);
     number::appendBinary64(bytes, ledger.petrologicMetamorphosedMassKilograms);
     number::appendBinary64(bytes, ledger.crustalPlatenessMetric);
@@ -74,6 +80,12 @@ void appendLedger(std::vector<std::byte>& bytes, const simulation::crustalTecton
     ledger.balanceResidualJoules = number::takeBinary64(cursor);
     ledger.convectiveHeatTransportWatts = number::takeBinary64(cursor);
     ledger.eruptedVolcanicMassKilograms = number::takeBinary64(cursor);
+    ledger.emergedSurfaceFluidVolumeCubicMeters = number::takeBinary64(cursor);
+    ledger.netVolcanicRadialVolumeDeltaCubicMeters = number::takeBinary64(cursor);
+    ledger.emplacedSurfaceFluidVolumeCubicMeters = number::takeBinary64(cursor);
+    ledger.surfaceFluidVolumeConservationRelativeError = number::takeBinary64(cursor);
+    ledger.exsolvedVolatileVolumeCubicMeters = number::takeBinary64(cursor);
+    ledger.condensedVolatileVolumeCubicMeters = number::takeBinary64(cursor);
     ledger.petrologicDifferentiatedMassKilograms = number::takeBinary64(cursor);
     ledger.petrologicMetamorphosedMassKilograms = number::takeBinary64(cursor);
     ledger.crustalPlatenessMetric = number::takeBinary64(cursor);

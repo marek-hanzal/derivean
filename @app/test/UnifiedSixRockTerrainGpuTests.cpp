@@ -3,6 +3,7 @@
 #include "desktop/fn/DrawDesktop.hpp"
 #include "desktop/schema/DesktopScene.hpp"
 #include "frame-capture/service/PresentedFrame.hpp"
+#include "geography/fn/GeographicCoordinates.hpp"
 #include "matter/fn/ColumnGeometry.hpp"
 #include "planet/fn/PlanetSlot.hpp"
 #include "planet/service/PlanetControl.hpp"
@@ -277,8 +278,8 @@ void logCrustalSurfaceDiagnostics(const engine::planetRun::Snapshot& snapshot) {
             ++hotSkinCells;
         }
         maximumDamage = std::max(maximumDamage, crustal.plasticDamage[cell]);
-        maximumLavaThickness = std::max(maximumLavaThickness, crustal.volcanicLavaThicknessMeters[cell]);
-        if (crustal.volcanicLavaThicknessMeters[cell] > 0.1f) {
+        maximumLavaThickness = std::max(maximumLavaThickness, crustal.emplacedSurfaceFluidThicknessMeters[cell]);
+        if (crustal.emplacedSurfaceFluidThicknessMeters[cell] > 0.1f) {
             ++lavaCells;
         }
         std::uint8_t topSpecies = 0U;
@@ -389,8 +390,8 @@ void logCrustalSurfaceDiagnostics(const engine::planetRun::Snapshot& snapshot) {
             if (highSkin > 450.0f || lowSkin > 500.0f || heightJumpMeters < 1800.0) {
                 continue;
             }
-            double nearbyLavaThickness = std::max(crustal->volcanicLavaThicknessMeters[firstIndex],
-                                                  crustal->volcanicLavaThicknessMeters[secondIndex]);
+            double nearbyLavaThickness = std::max(crustal->emplacedSurfaceFluidThicknessMeters[firstIndex],
+                                                  crustal->emplacedSurfaceFluidThicknessMeters[secondIndex]);
             double nearbyHotLava = 0.0;
             const double albedoContrast =
                 glm::length(cells.cellMatteAlbedoRgb[highCell] - cells.cellMatteAlbedoRgb[lowCell]);
@@ -402,8 +403,8 @@ void logCrustalSurfaceDiagnostics(const engine::planetRun::Snapshot& snapshot) {
                 for (std::uint8_t slot = 0U; slot < count; ++slot) {
                     const std::uint32_t neighbor = grid.cellNeighborIndices[centerCell][slot];
                     if (neighbor < crustal->cellCount) {
-                        nearbyLavaThickness =
-                            std::max<double>(nearbyLavaThickness, crustal->volcanicLavaThicknessMeters[neighbor]);
+                        nearbyLavaThickness = std::max<double>(nearbyLavaThickness,
+                                                               crustal->emplacedSurfaceFluidThicknessMeters[neighbor]);
                         nearbyHotLava = std::max<double>(nearbyHotLava, cells.cellSurfaceTemperaturesKelvin[neighbor]);
                     }
                 }
@@ -520,6 +521,15 @@ bool verifyUnifiedSixRockTerrainGpu(render::device::GraphicsDevice&) {
     }
     const bool generateProofs = !proofDirectory.empty();
 
+    std::filesystem::path phase4g3aProofDirectory{};
+    if (const char* environmentPath = std::getenv("DERIVEAN_PHASE4G3A_PROOF_DIR");
+        environmentPath != nullptr && environmentPath[0] != '\0') {
+        phase4g3aProofDirectory = environmentPath;
+        std::error_code directoryError;
+        std::filesystem::create_directories(phase4g3aProofDirectory, directoryError);
+    }
+    const bool generatePhase4g3aProofs = !phase4g3aProofDirectory.empty();
+
     {
         ui::DiagnosticHud desktop;
         if (desktop.initialize(headless, 1280, 720, 1.0f, false, false)) {
@@ -528,18 +538,17 @@ bool verifyUnifiedSixRockTerrainGpu(render::device::GraphicsDevice&) {
             PresentedFrame frame;
 
             // High-resolution L=5 + L_surface=7 (163,842 Voronoi cells!) orbital globe & flat map test.
-            // Proof mode evolves a cooled rocky planet (T0=1750 K, 40 Myr, Seed 42) matching crustalSurfaceBenchmark
-            // for mature continents, plate boundaries (plateness ~0.81), basalt basins, felsic granite, eclogite, and
-            // volcanism; fast CI evolves 2 Myr.
+            // Proof mode evolves a cooled rocky planet (T0=1750 K, 55 Myr, Seed 42) or Phase 4G-3a default Step 19
+            // (T0=2400 K, 19 Myr, Seed 42); fast CI evolves 2 Myr.
             engine::planetRun::Configuration highResolutionConfiguration{};
             highResolutionConfiguration.seed = 42U;
             highResolutionConfiguration.surfaceRefinements = 5U;
             highResolutionConfiguration.stepCount = 4568U;
-            highResolutionConfiguration.targetStep = generateProofs ? 55U : 2U;
+            highResolutionConfiguration.targetStep = generateProofs ? 55U : (generatePhase4g3aProofs ? 19U : 2U);
             highResolutionConfiguration.potentialTemperatureKelvin = generateProofs ? 1750.0 : 2400.0;
             highResolutionConfiguration.mixingAmplitude = generateProofs ? 0.08 : 0.05;
             passed &= scene.planet.start(highResolutionConfiguration) &&
-                      waitPlanetReadyWithTimeout(scene.planet, generateProofs ? 240 : 60);
+                      waitPlanetReadyWithTimeout(scene.planet, (generateProofs || generatePhase4g3aProofs) ? 240 : 60);
 
             const auto prepared = scene.planet.prepare();
             const auto snapshot = scene.planet.read().snapshot;
@@ -550,6 +559,27 @@ bool verifyUnifiedSixRockTerrainGpu(render::device::GraphicsDevice&) {
 
                 const auto sunVector = (*prepared)->spaceSky.sunDirectionAndIrradianceScale;
                 const glm::dvec3 sunUnit = glm::normalize(glm::dvec3{sunVector.x, sunVector.y, sunVector.z});
+                if (generatePhase4g3aProofs) {
+                    const auto sunGeographic = simulation::sphere::computeGeographicCoordinatesDegrees(
+                        {sunVector.x, sunVector.y, sunVector.z});
+                    auto flatProofView = scene.planet.view();
+                    flatProofView.flatMap = true;
+                    flatProofView.flatZoom = 1.0;
+                    flatProofView.flatCenterLongitudeRadians =
+                        sunGeographic.longitudeDegrees * (std::numbers::pi / 180.0);
+                    flatProofView.flatCenterLatitudeRadians = 0.0;
+                    flatProofView.showGrid = false;
+                    flatProofView.layer = engine::planetView::Layer::natural;
+                    flatProofView.daylight = true;
+                    passed &= scene.planet.applyView(flatProofView).has_value();
+                    passed &= (drawDesktop(headless, desktop, &frame, &scene) == DesktopFrameResult::Complete);
+                    saveProofPng(frame.download(), phase4g3aProofDirectory, "01_19myr_flat_map_clean.png", passed);
+
+                    flatProofView.daylight = false;
+                    passed &= scene.planet.applyView(flatProofView).has_value();
+                    passed &= (drawDesktop(headless, desktop, &frame, &scene) == DesktopFrameResult::Complete);
+                    saveProofPng(frame.download(), phase4g3aProofDirectory, "02_19myr_flat_map_daylight_d.png", passed);
+                }
                 auto globeView = scene.planet.view();
                 globeView.daylight = true;
                 globeView.flatMap = false;

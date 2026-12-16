@@ -11,8 +11,9 @@ struct CrustalSurfaceResult {
     double platenessMetric = 0.0;
     double rigidInteriorAreaFraction = 0.0;
     double maximumPlateSpeedMetersPerSecond = 0.0;
-    double totalEmplacedLavaVolumeCubicMeters = 0.0;
-    double lavaVolumeConservationRelativeError = 0.0;
+    double totalEmplacedSurfaceFluidVolumeCubicMeters = 0.0;
+    double surfaceFluidVolumeConservationRelativeError = 0.0;
+    double totalCondensedVolatileVolumeCubicMeters = 0.0;
     double peakSurfaceReliefMeters = 0.0;
     std::uint32_t picardIterationsCompleted = 0U;
     std::uint32_t totalLinearSolverIterations = 0U;

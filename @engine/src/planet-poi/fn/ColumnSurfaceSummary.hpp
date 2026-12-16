@@ -179,8 +179,9 @@ struct ColumnSurfaceStatistics {
                 const std::uint32_t childCell = surfaceMapping->surfaceChildrenByMantleColumn[slot];
                 peakChildElevation = std::max(peakChildElevation,
                                               static_cast<double>(crustalSurface->surfaceElevationMeters[childCell]));
-                maxLavaThickness = std::max(
-                    maxLavaThickness, static_cast<double>(crustalSurface->volcanicLavaThicknessMeters[childCell]));
+                maxLavaThickness =
+                    std::max(maxLavaThickness,
+                             static_cast<double>(crustalSurface->emplacedSurfaceFluidThicknessMeters[childCell]));
                 const double childCrust = static_cast<double>(crustalSurface->layerThicknessMeters[1][childCell]) +
                                           static_cast<double>(crustalSurface->layerThicknessMeters[2][childCell]) +
                                           static_cast<double>(crustalSurface->layerThicknessMeters[3][childCell]);

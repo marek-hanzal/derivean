@@ -1,5 +1,9 @@
+// Cohesive DRVSFLOW v2 binary decoder (~295 lines): validates byte budget, trailing SHA-256 integrity,
+// cryptographic planet-state fingerprint, seed, subdivision level, revision, and restores tiles/seams losslessly.
 #include "surface-flow-patch/fn/ArchivePersistentSurfaceFlowStore.hpp"
 
+#include "planet-archive/fn/ComputePlanetStateDigest.hpp"
+#include "planet-archive/fn/ComputeSha256Digest.hpp"
 #include "surface-flow-patch/fn/ArchiveSurfaceFlowTileState.hpp"
 #include "surface-flow-patch/fn/PublishLocalSurfaceFlowSnapshot.hpp"
 
@@ -10,6 +14,8 @@
 
 namespace derivean::engine::surfaceFlowPatch {
 namespace {
+
+constexpr std::size_t trailingSha256DigestBytes = 32U;
 
 struct BinaryByteReader {
     std::span<const std::byte> bytes;
@@ -30,6 +36,15 @@ struct BinaryByteReader {
             out = std::bit_cast<ValueType>(static_cast<std::uint32_t>(raw));
         } else {
             out = std::bit_cast<ValueType>(raw);
+        }
+        return true;
+    }
+
+    [[nodiscard]] bool readDigest(planetArchive::Sha256Digest& digestOut) noexcept {
+        for (std::uint8_t& digestByte : digestOut) {
+            if (!readScalar(digestByte)) {
+                return false;
+            }
         }
         return true;
     }
@@ -103,11 +118,28 @@ struct BinaryByteReader {
 
 std::expected<PersistentSurfaceFlowStore, std::string> decodePersistentSurfaceFlowStore(
     std::span<const std::byte> encodedBytes, const planetRun::Snapshot& planetSnapshot, core::WorkQueue* workQueue,
-    bool allowRunIdentityRebind) {
-    if (!planetSnapshot.sample || !planetSnapshot.sample->matter || !planetSnapshot.sample->matter->fields) {
+    bool allowRunIdentityRebind, std::size_t maximumArchiveBytes) {
+    if (!planetSnapshot.sample || !planetSnapshot.sample->matter || !planetSnapshot.sample->matter->fields ||
+        !planetSnapshot.sample->matter->fields->grid) {
         return std::unexpected("Cannot decode persistent surface-flow store without a valid planet snapshot");
     }
-    BinaryByteReader reader{.bytes = encodedBytes, .cursor = 0U};
+    if (encodedBytes.size() > maximumArchiveBytes) {
+        return std::unexpected("Persistent surface-flow archive exceeds maximum allowed byte budget");
+    }
+    if (encodedBytes.size() <= trailingSha256DigestBytes) {
+        return std::unexpected("Truncated persistent surface-flow archive payload");
+    }
+
+    const std::span<const std::byte> payloadBytes = encodedBytes.first(encodedBytes.size() - trailingSha256DigestBytes);
+    const std::span<const std::byte> trailerBytes = encodedBytes.last(trailingSha256DigestBytes);
+    const planetArchive::Sha256Digest computedPayloadDigest = planetArchive::computeSha256Digest(payloadBytes);
+    for (std::size_t index = 0U; index < trailingSha256DigestBytes; ++index) {
+        if (static_cast<std::uint8_t>(trailerBytes[index]) != computedPayloadDigest[index]) {
+            return std::unexpected("Persistent surface-flow archive failed SHA-256 integrity verification");
+        }
+    }
+
+    BinaryByteReader reader{.bytes = payloadBytes, .cursor = 0U};
     for (const std::uint8_t expectedMagicByte : persistentSurfaceFlowCodecMagicBytes) {
         std::uint8_t actualMagicByte = 0U;
         if (!reader.readScalar(actualMagicByte) || actualMagicByte != expectedMagicByte) {
@@ -117,6 +149,24 @@ std::expected<PersistentSurfaceFlowStore, std::string> decodePersistentSurfaceFl
     std::uint32_t version = 0U;
     if (!reader.readScalar(version) || version != persistentSurfaceFlowCodecFormatVersion) {
         return std::unexpected("Unsupported persistent surface-flow archive version");
+    }
+
+    std::uint64_t archivedPlanetSeed = 0U;
+    std::uint32_t archivedSubdivisionLevel = 0U;
+    planetArchive::Sha256Digest archivedPlanetStateDigest{};
+    if (!reader.readScalar(archivedPlanetSeed) || !reader.readScalar(archivedSubdivisionLevel) ||
+        !reader.readDigest(archivedPlanetStateDigest)) {
+        return std::unexpected("Truncated persistent surface-flow planet identity header");
+    }
+
+    const auto& fields = *planetSnapshot.sample->matter->fields;
+    if (archivedPlanetSeed != planetSnapshot.planetSeed || archivedSubdivisionLevel != fields.grid->subdivisionLevel) {
+        return std::unexpected("Persistent surface-flow archive does not match planet seed or grid resolution");
+    }
+    const planetArchive::Sha256Digest expectedPlanetStateDigest =
+        planetArchive::computePlanetStateDigest(planetSnapshot);
+    if (archivedPlanetStateDigest != expectedPlanetStateDigest) {
+        return std::unexpected("Persistent surface-flow archive does not match committed planet state fingerprint");
     }
 
     PersistentSurfaceFlowStore store{};
@@ -135,9 +185,10 @@ std::expected<PersistentSurfaceFlowStore, std::string> decodePersistentSurfaceFl
         return std::unexpected("Truncated persistent surface-flow archive header");
     }
     if ((!allowRunIdentityRebind && store.sourceRunIdentity != planetSnapshot.runIdentity) ||
-        store.sourceMatterRevision != planetSnapshot.sample->matter->fields->revision) {
+        store.sourceMatterRevision != fields.revision) {
         return std::unexpected("Persistent surface-flow archive does not match planet snapshot identity or revision");
     }
+
     const std::uint64_t targetRunIdentity = planetSnapshot.runIdentity;
     const auto rebindTileKey = [&](WorldSurfaceFlowTileKey& key) noexcept {
         if (allowRunIdentityRebind) {
@@ -225,7 +276,7 @@ std::expected<PersistentSurfaceFlowStore, std::string> decodePersistentSurfaceFl
         store.seamFluxHistories.emplace(seamKey, std::move(records));
     }
 
-    if (reader.cursor != encodedBytes.size()) {
+    if (reader.cursor != payloadBytes.size()) {
         return std::unexpected("Trailing unexpected bytes in persistent surface-flow archive");
     }
     if (store.activeTileKey) {
