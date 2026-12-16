@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <glm/geometric.hpp>
+#include <numbers>
 
 namespace derivean::render::world {
 namespace {
@@ -13,6 +14,26 @@ constexpr double blackbodyExposureLuminanceAtReference = 1.78;
 constexpr double blackbodyVisibilityStartKelvin = 550.0;
 constexpr double blackbodyVisibilityFullKelvin = 650.0;
 constexpr float minimumCameraExposureScale = 1.0e-5f;
+constexpr double peripheralTaperStartFraction = 0.65;
+
+[[nodiscard]] double evaluateAngularMeteringWeight(double horizontalNormalized, double verticalAngleRadians,
+                                                   double maximumVerticalAngleRadians) noexcept {
+    const double normalizedVertical =
+        maximumVerticalAngleRadians > 0.0 ? (verticalAngleRadians / maximumVerticalAngleRadians) : 0.0;
+    const double absoluteVertical = std::abs(normalizedVertical);
+    if (absoluteVertical >= 1.0) {
+        return 0.0;
+    }
+    double peripheralWindow = 1.0;
+    if (absoluteVertical > peripheralTaperStartFraction) {
+        const double taperProgress =
+            (absoluteVertical - peripheralTaperStartFraction) / (1.0 - peripheralTaperStartFraction);
+        peripheralWindow = 0.5 * (1.0 + std::cos(std::numbers::pi * taperProgress));
+    }
+    const double squaredRadius = horizontalNormalized * horizontalNormalized + normalizedVertical * normalizedVertical;
+    const double centerBias = 0.55 + 0.45 * std::exp(-0.8 * squaredRadius);
+    return peripheralWindow * centerBias;
+}
 
 struct BlackbodySpectralBin {
     double secondRadiationRatioKelvin;
@@ -52,6 +73,40 @@ double computeRec709LinearLuminance(const glm::vec3& linearColor) noexcept {
 double evaluateCenterMeteringWeight(double horizontalNormalized, double verticalNormalized) noexcept {
     const double squaredRadius = horizontalNormalized * horizontalNormalized + verticalNormalized * verticalNormalized;
     return 0.35 + 0.65 * std::exp(-2.0 * squaredRadius);
+}
+
+double integrateAngularMeteringWeight(double horizontalNormalized, double startAngleRadians, double endAngleRadians,
+                                      double maximumVerticalAngleRadians) noexcept {
+    const double spanRadians = endAngleRadians - startAngleRadians;
+    if (!(spanRadians > 0.0)) {
+        return 0.0;
+    }
+    const double midpointAngleRadians = 0.5 * (startAngleRadians + endAngleRadians);
+    const double startWeight =
+        evaluateAngularMeteringWeight(horizontalNormalized, startAngleRadians, maximumVerticalAngleRadians);
+    const double midpointWeight =
+        evaluateAngularMeteringWeight(horizontalNormalized, midpointAngleRadians, maximumVerticalAngleRadians);
+    const double endWeight =
+        evaluateAngularMeteringWeight(horizontalNormalized, endAngleRadians, maximumVerticalAngleRadians);
+    return (spanRadians / 6.0) * (startWeight + 4.0 * midpointWeight + endWeight);
+}
+
+bool intersectVerticalBandWithGroundArc(double bandStartAngleRadians, double bandEndAngleRadians,
+                                        double nadirCenterAngleRadians, double groundHalfArcAngleRadians,
+                                        double& groundStartAngleOut, double& groundEndAngleOut) noexcept {
+    constexpr std::array<double, 3> periodShifts{-2.0 * std::numbers::pi, 0.0, 2.0 * std::numbers::pi};
+    for (const double shiftRadians : periodShifts) {
+        const double arcStartRadians = nadirCenterAngleRadians - groundHalfArcAngleRadians + shiftRadians;
+        const double arcEndRadians = nadirCenterAngleRadians + groundHalfArcAngleRadians + shiftRadians;
+        const double overlapStartRadians = std::max(bandStartAngleRadians, arcStartRadians);
+        const double overlapEndRadians = std::min(bandEndAngleRadians, arcEndRadians);
+        if (overlapEndRadians > overlapStartRadians) {
+            groundStartAngleOut = overlapStartRadians;
+            groundEndAngleOut = overlapEndRadians;
+            return true;
+        }
+    }
+    return false;
 }
 
 bool intersectOriginCenteredSphere(const glm::dvec3& rayOrigin, const glm::dvec3& rayDirectionUnit, double sphereRadius,
@@ -124,6 +179,48 @@ float computePhysicalAutoExposureScale(double meteredLinearLuminance) noexcept {
     const double stopDownExponent = 0.25 * (logRatio + 1.0) * (logRatio + 1.0);
     const double adaptedExposure = static_cast<double>(nominalCameraExposureScale) * std::exp2(-stopDownExponent);
     return std::clamp(static_cast<float>(adaptedExposure), minimumCameraExposureScale, nominalCameraExposureScale);
+}
+
+float advanceAdaptedCameraExposureScale(CameraExposureAdaptationState& state, float targetExposureScale,
+                                        double frameDeltaSeconds, std::uint64_t sourceRunIdentity,
+                                        std::uint64_t sourceMatterRevision,
+                                        const glm::dvec3& observerWorldPositionMeters, bool daylightEnabled,
+                                        double adaptationTimeConstantSeconds) noexcept {
+    const float clampedTarget =
+        std::isfinite(targetExposureScale)
+            ? std::clamp(targetExposureScale, minimumCameraExposureScale, nominalCameraExposureScale)
+            : nominalCameraExposureScale;
+    const double targetLogarithmicExposure = std::log2(static_cast<double>(clampedTarget));
+    const double teleportDistanceMeters =
+        state.initialized ? glm::length(observerWorldPositionMeters - state.lastObserverWorldPositionMeters) : 0.0;
+
+    const bool shouldSnap = !state.initialized || sourceRunIdentity != state.lastSourceRunIdentity ||
+                            sourceMatterRevision != state.lastSourceMatterRevision ||
+                            daylightEnabled != state.lastDaylightEnabled || !std::isfinite(teleportDistanceMeters) ||
+                            teleportDistanceMeters > cameraExposureTeleportSnapDistanceMeters ||
+                            !std::isfinite(frameDeltaSeconds) || !(frameDeltaSeconds > 0.0) ||
+                            frameDeltaSeconds > maximumContinuousExposureDeltaSeconds ||
+                            !std::isfinite(adaptationTimeConstantSeconds) || !(adaptationTimeConstantSeconds > 0.0);
+
+    state.lastSourceRunIdentity = sourceRunIdentity;
+    state.lastSourceMatterRevision = sourceMatterRevision;
+    state.lastObserverWorldPositionMeters = observerWorldPositionMeters;
+    state.lastDaylightEnabled = daylightEnabled;
+
+    if (shouldSnap) {
+        state.initialized = true;
+        state.adaptedLogarithmicExposure = targetLogarithmicExposure;
+        return clampedTarget;
+    }
+
+    const double blendFactor = 1.0 - std::exp(-frameDeltaSeconds / adaptationTimeConstantSeconds);
+    state.adaptedLogarithmicExposure += blendFactor * (targetLogarithmicExposure - state.adaptedLogarithmicExposure);
+    if (std::abs(state.adaptedLogarithmicExposure - targetLogarithmicExposure) <= 1.0e-7) {
+        state.adaptedLogarithmicExposure = targetLogarithmicExposure;
+        return clampedTarget;
+    }
+    return std::clamp(static_cast<float>(std::exp2(state.adaptedLogarithmicExposure)), minimumCameraExposureScale,
+                      nominalCameraExposureScale);
 }
 
 } // namespace derivean::render::world

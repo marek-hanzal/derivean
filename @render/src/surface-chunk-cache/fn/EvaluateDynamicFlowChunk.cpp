@@ -68,7 +68,7 @@ void buildDynamicChunkBase(CachedDynamicChunkBase& baseOutput, glm::vec4 chunk, 
 
     const auto edgeFlags = static_cast<unsigned>(chunk.w);
     const bool bordersContinuousHeightfield =
-        planetary != nullptr && !planetary->hasSurfaceGaps && chunk.z * 2.0f >= continuousHeightfieldMinimumChunkMeters;
+        planetary != nullptr && chunk.z * 2.0f >= continuousHeightfieldMinimumChunkMeters;
     for (const auto& descriptor : surfaceBorderSideDescriptors) {
         const bool coarseNeighbor = (edgeFlags & descriptor.sideBit) != 0U;
         if (!surfaceBorderSideIsOwned(edgeFlags, descriptor.sideBit) ||
@@ -92,7 +92,7 @@ void bakeDynamicFlowChunkFromBase(CachedSurfaceChunkGeometry& output, const Cach
                                   const SurfaceRelief& relief, const PlanetarySurfaceRelief* planetary,
                                   const LocalSurfaceFlowSnapshot& localFlow, const SurfaceExplorer& explorer,
                                   double radiusMeters) {
-    if (planetary != nullptr && !planetary->hasSurfaceGaps && base.chunk.z >= continuousHeightfieldMinimumChunkMeters) {
+    if (planetary != nullptr && base.chunk.z >= continuousHeightfieldMinimumChunkMeters) {
         bakeContinuousHeightfieldChunk(output, base.chunk, invalidDelaunayTriangleHint, relief, *planetary, explorer,
                                        radiusMeters, true);
         return;
@@ -106,8 +106,8 @@ void bakeDynamicFlowChunkFromBase(CachedSurfaceChunkGeometry& output, const Cach
     }
 
     const auto edgeFlags = static_cast<unsigned>(base.chunk.w);
-    const bool bordersContinuousHeightfield = planetary != nullptr && !planetary->hasSurfaceGaps &&
-                                              base.chunk.z * 2.0f >= continuousHeightfieldMinimumChunkMeters;
+    const bool bordersContinuousHeightfield =
+        planetary != nullptr && base.chunk.z * 2.0f >= continuousHeightfieldMinimumChunkMeters;
     std::size_t borderCursor = 0U;
     const auto borderLines = populateOwnedSurfaceBorderLines(
         edgeFlags, bordersContinuousHeightfield, [&](const SurfaceBorderSideDescriptor&, int, int) {

@@ -105,18 +105,24 @@ PersistentSurfaceFlowPointSample samplePersistentSurfaceFlowAtDirection(const Pe
     const double weightSouth = continuousRow - static_cast<double>(firstRow);
 
     const auto readCorner = [&](std::uint32_t row, std::uint32_t column, double& elevationOut, double& depthOut,
-                                double& temperatureOut) noexcept {
+                                double& temperatureOut, double& skinTemperatureOut) noexcept {
         const std::size_t cellIndex = static_cast<std::size_t>(row) * side + column;
         if (hotPatch != nullptr) {
             const auto& cell = hotPatch->state.cells[cellIndex];
             elevationOut = cell.bedElevationMeters + cell.mobileDepthMeters;
             depthOut = cell.mobileDepthMeters;
             temperatureOut = cell.temperatureKelvin;
+            skinTemperatureOut = cellIndex < hotPatch->cellSkinTemperaturesKelvin.size()
+                                     ? hotPatch->cellSkinTemperaturesKelvin[cellIndex]
+                                     : cell.temperatureKelvin;
         } else if (archivedState != nullptr) {
             elevationOut =
                 archivedState->cellBedElevationsMeters[cellIndex] + archivedState->cellMobileDepthsMeters[cellIndex];
             depthOut = archivedState->cellMobileDepthsMeters[cellIndex];
             temperatureOut = archivedState->cellTemperaturesKelvin[cellIndex];
+            skinTemperatureOut = cellIndex < archivedState->cellSkinTemperaturesKelvin.size()
+                                     ? archivedState->cellSkinTemperaturesKelvin[cellIndex]
+                                     : temperatureOut;
         }
     };
 
@@ -132,10 +138,18 @@ PersistentSurfaceFlowPointSample samplePersistentSurfaceFlowAtDirection(const Pe
     double temperatureNorthEast = 0.0;
     double temperatureSouthWest = 0.0;
     double temperatureSouthEast = 0.0;
-    readCorner(firstRow, firstColumn, elevationNorthWest, depthNorthWest, temperatureNorthWest);
-    readCorner(firstRow, secondColumn, elevationNorthEast, depthNorthEast, temperatureNorthEast);
-    readCorner(secondRow, firstColumn, elevationSouthWest, depthSouthWest, temperatureSouthWest);
-    readCorner(secondRow, secondColumn, elevationSouthEast, depthSouthEast, temperatureSouthEast);
+    double skinTemperatureNorthWest = 0.0;
+    double skinTemperatureNorthEast = 0.0;
+    double skinTemperatureSouthWest = 0.0;
+    double skinTemperatureSouthEast = 0.0;
+    readCorner(firstRow, firstColumn, elevationNorthWest, depthNorthWest, temperatureNorthWest,
+               skinTemperatureNorthWest);
+    readCorner(firstRow, secondColumn, elevationNorthEast, depthNorthEast, temperatureNorthEast,
+               skinTemperatureNorthEast);
+    readCorner(secondRow, firstColumn, elevationSouthWest, depthSouthWest, temperatureSouthWest,
+               skinTemperatureSouthWest);
+    readCorner(secondRow, secondColumn, elevationSouthEast, depthSouthEast, temperatureSouthEast,
+               skinTemperatureSouthEast);
 
     const double weightNorthWest = (1.0 - weightEast) * (1.0 - weightSouth);
     const double weightNorthEast = weightEast * (1.0 - weightSouth);
@@ -156,6 +170,9 @@ PersistentSurfaceFlowPointSample samplePersistentSurfaceFlowAtDirection(const Pe
                              weightSouthWest * depthSouthWest + weightSouthEast * depthSouthEast,
         .temperatureKelvin = weightNorthWest * temperatureNorthWest + weightNorthEast * temperatureNorthEast +
                              weightSouthWest * temperatureSouthWest + weightSouthEast * temperatureSouthEast,
+        .skinTemperatureKelvin =
+            weightNorthWest * skinTemperatureNorthWest + weightNorthEast * skinTemperatureNorthEast +
+            weightSouthWest * skinTemperatureSouthWest + weightSouthEast * skinTemperatureSouthEast,
         .unitDischargeEastSouthSquareMetersPerSecond =
             sampleCellCenterUnitDischarge(ownerRow, ownerColumn, side, discharges),
     };

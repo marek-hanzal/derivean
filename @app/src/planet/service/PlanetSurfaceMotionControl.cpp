@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <glm/geometric.hpp>
 #include <numbers>
 
 namespace derivean::application {
@@ -127,6 +128,22 @@ PlanetControl::Result PlanetControl::cycleSurfaceFlashlightMode() {
     return setSurfaceFlashlightMode(render::world::nextSurfaceFlashlightMode(surface_.flashlightMode));
 }
 
+PlanetControl::Result PlanetControl::setSurfaceLiveTimePlaying(bool playing) {
+    if (!surface_.active) {
+        return std::unexpected("Not in 3D surface mode.");
+    }
+    if (surface_.liveTimePlaying != playing) {
+        surface_.liveTimePlaying = playing;
+        surface_.surfaceRevision = ++surfaceRevision_;
+        prepared_.reset();
+    }
+    return {};
+}
+
+PlanetControl::Result PlanetControl::toggleSurfaceLiveTime() {
+    return setSurfaceLiveTimePlaying(!surface_.liveTimePlaying);
+}
+
 PlanetControl::Result PlanetControl::stepSurfaceMotion(const SurfaceMotion& motion, double deltaSeconds) {
     if (!surface_.active) {
         return std::unexpected("Not in 3D surface mode.");
@@ -145,15 +162,23 @@ PlanetControl::Result PlanetControl::stepSurfaceMotion(const SurfaceMotion& moti
     synchronizeSurfaceWithSnapshot(snapshot);
     SurfaceMotion effectiveMotion = motion;
     effectiveMotion.cruiseMetersPerSecond = surface_.cruiseMetersPerSecond;
+    const double radiusMeters = snapshot.reference.meanSurfaceRadiusMeters;
+    const glm::dvec3 previousDirection = surfaceGroundDirection(surface_.explorer, radiusMeters);
     const auto collisionStart = std::chrono::steady_clock::now();
-    advanceSurfaceExplorer(*surfaceCollision_, surface_.explorer, effectiveMotion,
-                           snapshot.reference.meanSurfaceRadiusMeters, surface_.localGravityMetersPerSecondSquared,
-                           maximumSurfaceAltitudeMeters, deltaSeconds, surface_.relief.get());
+    advanceSurfaceExplorer(*surfaceCollision_, surface_.explorer, effectiveMotion, radiusMeters,
+                           surface_.localGravityMetersPerSecondSquared, maximumSurfaceAltitudeMeters, deltaSeconds,
+                           surface_.relief.get());
     if (deltaSeconds > 0.0) {
         surfaceMotionSteppedSinceLiveStep_ = true;
     }
     lastSurfaceCollisionMilliseconds_ =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - collisionStart).count();
+    const glm::dvec3 nextDirection = surfaceGroundDirection(surface_.explorer, radiusMeters);
+    const double movedArcMeters =
+        radiusMeters * std::acos(std::clamp(glm::dot(previousDirection, nextDirection), -1.0, 1.0));
+    lastSurfaceHorizontalSpeedMetersPerSecond_ = deltaSeconds > 1.0e-6 ? (movedArcMeters / deltaSeconds) : 0.0;
+    lastSurfaceHorizontalMotionTimestamp_ = std::chrono::steady_clock::now();
+    hasSurfaceHorizontalMotionTimestamp_ = true;
     ++surfaceRevision_;
     synchronizeSurfaceWithSnapshot(snapshot);
     refreshSurfaceSelection(snapshot);

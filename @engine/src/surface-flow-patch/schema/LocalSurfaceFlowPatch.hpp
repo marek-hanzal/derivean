@@ -37,6 +37,7 @@ struct LocalSurfaceFlowPatch {
     double meanAvailableLiquidDepthMeters = 0.0;
     double surfaceGravityMetersPerSecondSquared = 0.0;
     double localElapsedSeconds = 0.0;
+    std::uint64_t completedCanonicalSubsteps = 0U;
     simulation::time::SimulationClock lastSimulationClock{};
     bool enableAstronomicalForcing = true;
     bool hasActiveMobileFlow = false;
@@ -47,6 +48,7 @@ struct LocalSurfaceFlowPatch {
     std::vector<double> cellInitialBedsMeters;
     std::vector<double> cellThermalExpansivitiesPerKelvin;
     std::vector<double> cellBoundaryOpenFaceLengthsMeters;
+    std::vector<double> cellSkinTemperaturesKelvin;
     std::vector<glm::dvec3> cellDirectionsUnit;
     std::vector<glm::dvec3> cellInitialGlobalTangentVelocitiesMetersPerSecond;
     std::vector<float> cellIronFractions;

@@ -15,6 +15,7 @@ struct ArchivedSurfaceFlowTileState {
     WorldSurfaceFlowTileKey tileKey{};
     std::uint32_t gridSideCells = 0U;
     double localElapsedSeconds = 0.0;
+    std::uint64_t completedCanonicalSubsteps = 0U;
     simulation::time::SimulationClock lastSimulationClock{};
     bool enableAstronomicalForcing = true;
     simulation::surfaceFlow::SurfaceFlowLedger cumulativeLedger{};
@@ -23,6 +24,7 @@ struct ArchivedSurfaceFlowTileState {
     std::vector<double> cellMobileDepthsMeters;
     std::vector<double> cellAccretedBedThicknessesMeters;
     std::vector<double> cellTemperaturesKelvin;
+    std::vector<double> cellSkinTemperaturesKelvin;
     std::vector<double> cellDensitiesKilogramsPerCubicMeter;
     std::vector<double> cellLiquidMassFractions;
     std::vector<float> cellIronFractions;

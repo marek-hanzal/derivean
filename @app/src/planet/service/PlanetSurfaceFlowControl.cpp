@@ -1,9 +1,12 @@
 #include "planet/service/PlanetControl.hpp"
-#include "surface-destination/fn/SurfaceDestination.hpp"
+
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-explorer/fn/SurfaceExplorerSmoothing.hpp"
+#include "surface-flow-patch/fn/ArchiveSurfaceFlowTileState.hpp"
+#include "surface-flow-patch/fn/AsynchronousSurfaceFlowTileCatchUp.hpp"
 #include "surface-flow-patch/fn/PersistentSurfaceFlowStore.hpp"
+#include "surface-flow-patch/fn/WorldSurfaceFlowTileFrame.hpp"
 #include "surface-player-collision/service/SurfacePlayerCollision.hpp"
 #include "surface-relief/fn/PrepareSurfaceRelief.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
@@ -11,6 +14,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <optional>
 #include <thread>
 #include <utility>
 
@@ -18,66 +22,162 @@ namespace derivean::application {
 namespace {
 
 using namespace engine::surfaceExplorer;
+using namespace engine::surfaceFlowPatch;
+
+constexpr double maximumActiveLocalFlowAltitudeMeters = 180.0;
+constexpr double maximumActiveLocalFlowHorizontalSpeedMetersPerSecond = 80.0;
+constexpr double synchronousCatchUpThresholdSeconds = 0.25;
+constexpr double horizontalMotionDecaySeconds = 0.12;
+
+[[nodiscard]] core::WorkQueue* ensureSurfaceFlowWorkQueue(std::unique_ptr<core::WorkQueue>& workQueue) {
+    if (!workQueue) {
+        workQueue = std::make_unique<core::WorkQueue>(
+            std::clamp<std::size_t>(std::thread::hardware_concurrency() / 2U, 1U, 4U));
+    }
+    return workQueue.get();
+}
+
+[[nodiscard]] bool matchesFlowStoreSnapshot(const std::shared_ptr<const engine::planetRun::Snapshot>& snapshot,
+                                            const PersistentSurfaceFlowStore& store) {
+    return snapshot && snapshot->runIdentity == store.sourceRunIdentity && snapshot->sample &&
+           snapshot->sample->matter && snapshot->sample->matter->fields &&
+           snapshot->sample->matter->fields->revision == store.sourceMatterRevision;
+}
+
+void attachActiveFlowState(PlanetSurfaceFrame& surface, const PersistentSurfaceFlowStore& store,
+                           const LocalSurfaceFlowPatch* activePatch) {
+    surface.hasActiveSurfaceFlow = activePatch != nullptr && activePatch->hasActiveMobileFlow;
+    surface.relief =
+        attachLocalSurfaceFlowSnapshot(surface.relief, activePatch != nullptr ? activePatch->snapshot : nullptr);
+    if (activePatch != nullptr) {
+        surface.localElapsedSeconds = store.sessionElapsedSeconds;
+    }
+}
 
 } // namespace
+
+bool PlanetControl::surfaceFlowCatchUpPending() const noexcept {
+    return surfaceFlowCatchUpWorker_ != nullptr && surfaceFlowCatchUpWorker_->hasPendingWork();
+}
+
+void PlanetControl::cancelAsynchronousSurfaceFlowCatchUp() noexcept {
+    if (surfaceFlowCatchUpWorker_) {
+        surfaceFlowCatchUpWorker_->cancel();
+    }
+}
+
+bool PlanetControl::pollAsynchronousSurfaceFlowCatchUp() {
+    auto completed = surfaceFlowCatchUpWorker_ ? surfaceFlowCatchUpWorker_->takeCompletedCatchUp() : std::nullopt;
+    if (!completed || !surface_.active || !surface_.relief || !surfaceFlowStore_ ||
+        surfaceFlowStore_->sourceRunIdentity != completed->tileKey.sourceRunIdentity ||
+        surfaceFlowStore_->sourceMatterRevision != completed->tileKey.sourceMatterRevision) {
+        return false;
+    }
+
+    if (const double gapSeconds = surfaceFlowStore_->sessionElapsedSeconds - completed->patch.localElapsedSeconds;
+        completed->patch.hasActiveMobileFlow && gapSeconds > synchronousCatchUpThresholdSeconds) {
+        if (const auto status = read(); matchesFlowStoreSnapshot(status.snapshot, *surfaceFlowStore_)) {
+            auto archived = archiveLocalSurfaceFlowPatch(completed->patch);
+            surfaceFlowStore_->archivedTiles[completed->tileKey] = archived;
+            surfaceFlowCatchUpWorker_->requestCatchUp(status.snapshot, completed->tileKey, std::move(archived),
+                                                      surfaceFlowStore_->sessionElapsedSeconds);
+        }
+        return false;
+    }
+
+    auto committed = commitPreparedPersistentSurfaceFlowTile(*surfaceFlowStore_, std::move(completed->patch),
+                                                             ensureSurfaceFlowWorkQueue(surfaceFlowWorkQueue_));
+    if (!committed) {
+        return false;
+    }
+    attachActiveFlowState(surface_, *surfaceFlowStore_, *committed);
+    if (const auto status = read(); status.snapshot) {
+        surface_.groundElevationMeters = readSurfaceExplorerGroundElevationMeters(
+            surface_.explorer, status.snapshot->reference.meanSurfaceRadiusMeters, surface_.relief.get());
+    }
+    surface_.surfaceRevision = ++surfaceRevision_;
+    prepared_.reset();
+    return true;
+}
 
 void PlanetControl::refreshLocalSurfaceFlowPatch(const engine::planetRun::Snapshot& snapshot, bool forceReinitialize) {
     if (!surface_.active || !surface_.relief) {
         return;
     }
     const double radiusMeters = snapshot.reference.meanSurfaceRadiusMeters;
-    const glm::dvec3 currentDirection = surfaceExplorerDirection(surface_.explorer, radiusMeters);
+    const glm::dvec3 currentDirection = surfaceGroundDirection(surface_.explorer, radiusMeters);
     const std::uint64_t matterRevision = snapshot.sample->matter->fields->revision;
     if (!surfaceFlowStore_) {
-        surfaceFlowStore_ = std::make_unique<engine::surfaceFlowPatch::PersistentSurfaceFlowStore>();
+        surfaceFlowStore_ = std::make_unique<PersistentSurfaceFlowStore>();
     }
-    const bool sessionReset = engine::surfaceFlowPatch::synchronizePersistentSurfaceFlowStoreSession(
-        *surfaceFlowStore_, snapshot.runIdentity, matterRevision);
+    const bool sessionReset =
+        synchronizePersistentSurfaceFlowStoreSession(*surfaceFlowStore_, snapshot.runIdentity, matterRevision);
     if (sessionReset) {
+        cancelAsynchronousSurfaceFlowCatchUp();
         surface_.localElapsedSeconds = 0.0;
     }
-    const bool needsSwitch = forceReinitialize || sessionReset ||
-                             engine::surfaceFlowPatch::shouldSwitchPersistentSurfaceFlowTile(
-                                 *surfaceFlowStore_, currentDirection, radiusMeters, forceReinitialize);
-    if (!needsSwitch) {
-        if (const auto* activePatch = engine::surfaceFlowPatch::activePersistentSurfaceFlowTile(*surfaceFlowStore_)) {
-            surface_.hasActiveSurfaceFlow = activePatch->hasActiveMobileFlow;
-            surface_.relief = attachLocalSurfaceFlowSnapshot(surface_.relief, activePatch->snapshot);
+    static_cast<void>(pollAsynchronousSurfaceFlowCatchUp());
+
+    if (!forceReinitialize && !sessionReset &&
+        !shouldSwitchPersistentSurfaceFlowTile(*surfaceFlowStore_, currentDirection, radiusMeters, false)) {
+        if (const auto* activePatch = activePersistentSurfaceFlowTile(*surfaceFlowStore_)) {
+            attachActiveFlowState(surface_, *surfaceFlowStore_, activePatch);
         }
         return;
     }
-    if (!surfaceFlowWorkQueue_) {
-        const std::size_t threads = std::clamp<std::size_t>(std::thread::hardware_concurrency() / 2U, 1U, 4U);
-        surfaceFlowWorkQueue_ = std::make_unique<core::WorkQueue>(threads);
-    }
-    auto selected = engine::surfaceFlowPatch::selectOrAcquirePersistentSurfaceFlowTile(
-        *surfaceFlowStore_, snapshot, currentDirection, surface_.localElapsedSeconds, forceReinitialize,
-        surfaceFlowWorkQueue_.get());
-    if (!selected) {
-        surface_.hasActiveSurfaceFlow = false;
-        surface_.relief = attachLocalSurfaceFlowSnapshot(surface_.relief, nullptr);
+
+    const bool highSpeedFlight =
+        lastSurfaceHorizontalSpeedMetersPerSecond_ > maximumActiveLocalFlowHorizontalSpeedMetersPerSecond &&
+        hasSurfaceHorizontalMotionTimestamp_ &&
+        std::chrono::duration<double>(std::chrono::steady_clock::now() - lastSurfaceHorizontalMotionTimestamp_)
+                .count() <= horizontalMotionDecaySeconds;
+    if (!forceReinitialize &&
+        (surface_.explorer.altitudeMeters > maximumActiveLocalFlowAltitudeMeters || highSpeedFlight)) {
+        cancelAsynchronousSurfaceFlowCatchUp();
+        surfaceFlowStore_->activeTileKey.reset();
+        attachActiveFlowState(surface_, *surfaceFlowStore_, nullptr);
         return;
     }
-    surface_.localElapsedSeconds = surfaceFlowStore_->sessionElapsedSeconds;
-    surface_.hasActiveSurfaceFlow = (*selected)->hasActiveMobileFlow;
-    surface_.relief = attachLocalSurfaceFlowSnapshot(surface_.relief, (*selected)->snapshot);
-}
 
-PlanetControl::Result PlanetControl::setSurfaceLiveTimePlaying(bool playing) {
-    if (!surface_.active) {
-        return std::unexpected("Not in 3D surface mode.");
+    const auto targetKey =
+        quantizeWorldSurfaceFlowTileKey(snapshot.runIdentity, matterRevision, currentDirection, radiusMeters);
+    const double effectiveSessionSeconds = std::max(0.0, surface_.localElapsedSeconds);
+    const auto hotIterator = surfaceFlowStore_->tiles.find(targetKey);
+    const bool hotCachedAndUpToDate =
+        hotIterator != surfaceFlowStore_->tiles.end() &&
+        (!hotIterator->second.patch.hasActiveMobileFlow ||
+         std::abs(effectiveSessionSeconds - hotIterator->second.patch.localElapsedSeconds) <=
+             synchronousCatchUpThresholdSeconds);
+    if (hotCachedAndUpToDate || effectiveSessionSeconds <= synchronousCatchUpThresholdSeconds) {
+        cancelAsynchronousSurfaceFlowCatchUp();
+        auto selected = selectOrAcquirePersistentSurfaceFlowTile(*surfaceFlowStore_, snapshot, currentDirection,
+                                                                 effectiveSessionSeconds, forceReinitialize,
+                                                                 ensureSurfaceFlowWorkQueue(surfaceFlowWorkQueue_));
+        attachActiveFlowState(surface_, *surfaceFlowStore_, selected ? *selected : nullptr);
+        return;
     }
-    if (surface_.liveTimePlaying != playing) {
-        surface_.liveTimePlaying = playing;
-        ++surfaceRevision_;
-        surface_.surfaceRevision = surfaceRevision_;
-        prepared_.reset();
-    }
-    return {};
-}
 
-PlanetControl::Result PlanetControl::toggleSurfaceLiveTime() {
-    return setSurfaceLiveTimePlaying(!surface_.liveTimePlaying);
+    const auto status = read();
+    if (!status.snapshot || status.snapshot->runIdentity != snapshot.runIdentity) {
+        return;
+    }
+    if (forceReinitialize) {
+        surfaceFlowStore_->activeTileKey.reset();
+        attachActiveFlowState(surface_, *surfaceFlowStore_, nullptr);
+    }
+    surfaceFlowStore_->sessionElapsedSeconds = effectiveSessionSeconds;
+    std::optional<ArchivedSurfaceFlowTileState> archivedCopy{};
+    if (hotIterator != surfaceFlowStore_->tiles.end()) {
+        archivedCopy = archiveLocalSurfaceFlowPatch(hotIterator->second.patch);
+    } else if (const auto archivedIterator = surfaceFlowStore_->archivedTiles.find(targetKey);
+               archivedIterator != surfaceFlowStore_->archivedTiles.end()) {
+        archivedCopy = archivedIterator->second;
+    }
+    if (!surfaceFlowCatchUpWorker_) {
+        surfaceFlowCatchUpWorker_ = std::make_unique<SurfaceFlowTileCatchUpWorker>();
+    }
+    surfaceFlowCatchUpWorker_->requestCatchUp(status.snapshot, targetKey, std::move(archivedCopy),
+                                              effectiveSessionSeconds);
 }
 
 PlanetControl::Result PlanetControl::stepSurfaceLiveTime(double deltaSeconds) {
@@ -94,7 +194,6 @@ PlanetControl::Result PlanetControl::stepSurfaceLiveTime(double deltaSeconds) {
     const auto& snapshot = *status.snapshot;
     const double radiusMeters = snapshot.reference.meanSurfaceRadiusMeters;
     synchronizeSurfaceWithSnapshot(snapshot);
-
     const auto startClock = simulation::time::advanceSimulationClock(
         snapshot.sample->time.elapsedSeconds.toSimulationClock(), surface_.localElapsedSeconds);
 
@@ -102,52 +201,43 @@ PlanetControl::Result PlanetControl::stepSurfaceLiveTime(double deltaSeconds) {
     lastSurfaceCollisionMilliseconds_ = 0.0;
     const bool motionSteppedAlready = std::exchange(surfaceMotionSteppedSinceLiveStep_, false);
     bool needsStationaryAdvance = false;
-    if (surfaceFlowStore_) {
-        if (!surfaceFlowWorkQueue_) {
-            const std::size_t threads = std::clamp<std::size_t>(std::thread::hardware_concurrency() / 2U, 1U, 4U);
-            surfaceFlowWorkQueue_ = std::make_unique<core::WorkQueue>(threads);
-        }
+    if (!surfaceFlowStore_) {
+        surface_.localElapsedSeconds += deltaSeconds;
+    } else {
         const auto flowStart = std::chrono::steady_clock::now();
-        auto stepped = engine::surfaceFlowPatch::stepActivePersistentSurfaceFlowTile(
-            *surfaceFlowStore_, startClock, deltaSeconds, surfaceFlowWorkQueue_.get());
+        auto stepped = stepActivePersistentSurfaceFlowTile(*surfaceFlowStore_, startClock, deltaSeconds,
+                                                           ensureSurfaceFlowWorkQueue(surfaceFlowWorkQueue_));
         lastSurfaceFlowMilliseconds_ =
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - flowStart).count();
         if (!stepped) {
             return std::unexpected(std::move(stepped.error()));
         }
         surface_.localElapsedSeconds = surfaceFlowStore_->sessionElapsedSeconds;
-        const auto* activePatch = engine::surfaceFlowPatch::activePersistentSurfaceFlowTile(*surfaceFlowStore_);
-        if (activePatch != nullptr && activePatch->hasActiveMobileFlow) {
+        if (const auto* activePatch = activePersistentSurfaceFlowTile(*surfaceFlowStore_);
+            activePatch != nullptr && activePatch->hasActiveMobileFlow) {
             const auto previousRelief = surface_.relief;
-            surface_.relief = attachLocalSurfaceFlowSnapshot(surface_.relief, activePatch->snapshot);
-            surface_.hasActiveSurfaceFlow = true;
+            attachActiveFlowState(surface_, *surfaceFlowStore_, activePatch);
             if (!surface_.explorer.flying && previousRelief && surface_.relief) {
                 reconcileSurfaceSupport(surface_.explorer, radiusMeters, *previousRelief, *surface_.relief);
                 needsStationaryAdvance = true;
             }
         }
-    } else {
-        surface_.localElapsedSeconds += deltaSeconds;
     }
-
     if (!motionSteppedAlready && !surface_.explorer.flying &&
         (needsStationaryAdvance || hasActiveSurfaceExplorerTransition(surface_.explorer))) {
         if (!surfaceCollision_) {
             surfaceCollision_ = std::make_unique<SurfacePlayerCollision>();
         }
         const auto collisionStart = std::chrono::steady_clock::now();
-        SurfaceMotion stationary{};
-        advanceSurfaceExplorer(*surfaceCollision_, surface_.explorer, stationary, radiusMeters,
+        advanceSurfaceExplorer(*surfaceCollision_, surface_.explorer, SurfaceMotion{}, radiusMeters,
                                surface_.localGravityMetersPerSecondSquared, maximumSurfaceAltitudeMeters,
                                std::min(deltaSeconds, 0.05), surface_.relief.get());
         lastSurfaceCollisionMilliseconds_ =
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - collisionStart).count();
     }
-
     surface_.groundElevationMeters =
         readSurfaceExplorerGroundElevationMeters(surface_.explorer, radiusMeters, surface_.relief.get());
-    ++surfaceRevision_;
-    surface_.surfaceRevision = surfaceRevision_;
+    surface_.surfaceRevision = ++surfaceRevision_;
     prepared_.reset();
     return {};
 }

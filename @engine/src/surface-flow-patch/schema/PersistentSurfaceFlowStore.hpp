@@ -26,6 +26,7 @@ struct PersistentSurfaceFlowStore {
     std::uint64_t sourceRunIdentity = 0U;
     std::uint64_t sourceMatterRevision = 0U;
     double sessionElapsedSeconds = 0.0;
+    std::uint64_t completedCanonicalSubsteps = 0U;
     double maximumCatchUpSeconds = defaultLocalFlowMaximumCatchUpSeconds;
     std::size_t maximumCachedActiveTiles = defaultLocalFlowMaximumCachedActiveTiles;
     std::size_t maximumCachedInactiveTiles = defaultLocalFlowMaximumCachedInactiveTiles;

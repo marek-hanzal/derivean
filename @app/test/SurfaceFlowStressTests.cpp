@@ -9,10 +9,14 @@
 #include "desktop/schema/DesktopScene.hpp"
 #include "frame-capture/service/PresentedFrame.hpp"
 #include "matter/fn/ColumnGeometry.hpp"
+#include "planet-surface/fn/EvaluatePlanetSurfaceExposure.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
+#include "surface-flow-patch/fn/InterpolateAuthoritativeFlowColumn.hpp"
+#include "surface-flow-patch/fn/ReadAuthoritativeFlowColumn.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "ui/DesktopUiTestHelpers.hpp"
 #include "ui/service/DiagnosticHud.hpp"
+#include "world/fn/PhysicalCameraExposure.hpp"
 
 #include <SDL3/SDL_surface.h>
 #include <algorithm>
@@ -23,6 +27,7 @@
 #include <filesystem>
 #include <glm/geometric.hpp>
 #include <numbers>
+#include <thread>
 #include <vector>
 
 namespace derivean::application::test {
@@ -137,36 +142,63 @@ struct ImageRegionStatistics {
 }
 
 [[nodiscard]] core::Vector3Double findRealPlanetaryShorelineSite(const engine::planetRun::Snapshot& snapshot,
-                                                                 glm::dvec3 sunDirectionUnit,
-                                                                 double targetTemperatureKelvin) {
+                                                                 glm::dvec3 sunDirectionUnit) {
     const auto& grid = *snapshot.sample->matter->grid;
-    const auto& fields = *snapshot.sample->matter->fields;
+    std::vector<engine::surfaceFlowPatch::AuthoritativeFlowColumnData> columns(grid.totalCellCount);
+    for (std::uint32_t column = 0U; column < grid.totalCellCount; ++column) {
+        columns[column] = engine::surfaceFlowPatch::readAuthoritativeFlowColumnData(snapshot, column);
+    }
+
     core::Vector3Double bestDirection = grid.cellDirections.front();
     double bestScore = -1.0e9;
     for (const auto& edge : grid.edges) {
-        const double firstTemperature =
-            snapshot.material[world::surfaceCellIndex(edge.firstCellIndex, fields.radialLayerCount)].temperatureKelvin;
-        const double secondTemperature =
-            snapshot.material[world::surfaceCellIndex(edge.secondCellIndex, fields.radialLayerCount)].temperatureKelvin;
-        const double minimumTemperature = std::min(firstTemperature, secondTemperature);
-        const double maximumTemperature = std::max(firstTemperature, secondTemperature);
-        if (targetTemperatureKelvin < minimumTemperature || targetTemperatureKelvin > maximumTemperature ||
-            !(maximumTemperature - minimumTemperature > 1.0)) {
+        const auto& firstColumn = columns[edge.firstCellIndex];
+        const auto& secondColumn = columns[edge.secondCellIndex];
+        const bool firstWet = firstColumn.availableLiquidDepthMeters > 0.0;
+        const bool secondWet = secondColumn.availableLiquidDepthMeters > 0.0;
+        if (firstWet == secondWet) {
             continue;
         }
-        const double fraction = (targetTemperatureKelvin - firstTemperature) / (secondTemperature - firstTemperature);
-        const auto& firstDirection = grid.cellDirections[edge.firstCellIndex];
-        const auto& secondDirection = grid.cellDirections[edge.secondCellIndex];
-        const glm::dvec3 interpolated = glm::normalize(
-            glm::dvec3{firstDirection.coordinateX, firstDirection.coordinateY, firstDirection.coordinateZ} *
-                (1.0 - fraction) +
-            glm::dvec3{secondDirection.coordinateX, secondDirection.coordinateY, secondDirection.coordinateZ} *
-                fraction);
-        const double sunDot = glm::dot(interpolated, sunDirectionUnit);
-        const double score = sunDot * 100.0 + (maximumTemperature - minimumTemperature) * 0.05;
+        const std::uint32_t wetIndex = firstWet ? edge.firstCellIndex : edge.secondCellIndex;
+        const std::uint32_t dryIndex = firstWet ? edge.secondCellIndex : edge.firstCellIndex;
+        const auto& wetColumn = columns[wetIndex];
+        const auto& dryColumn = columns[dryIndex];
+        const std::array<const engine::surfaceFlowPatch::AuthoritativeFlowColumnData*, 3> pairVertices{
+            &wetColumn, &dryColumn, &dryColumn};
+
+        // Bisect along the global wet-to-dry shoreline edge to find the shallow molten front (~0.08 m mobile depth,
+        // just above Costa et al. 2009 meltPercolationThreshold) where radiative cooling actively solidifies crust.
+        const auto evaluateMobileDepth = [&](double wetWeight) noexcept {
+            const auto interpolated = engine::surfaceFlowPatch::interpolateAuthoritativeFlowColumnData(
+                pairVertices, {wetWeight, 1.0 - wetWeight, 0.0});
+            return engine::surfaceFlowPatch::evaluateInitialMobileLayerSample(interpolated).mobileDepthMeters;
+        };
+        if (!(evaluateMobileDepth(1.0) > 0.10)) {
+            continue;
+        }
+        double lowerWetWeight = 0.0;
+        double upperWetWeight = 1.0;
+        for (int iteration = 0; iteration < 20; ++iteration) {
+            const double midpoint = 0.5 * (lowerWetWeight + upperWetWeight);
+            if (evaluateMobileDepth(midpoint) < 0.08) {
+                lowerWetWeight = midpoint;
+            } else {
+                upperWetWeight = midpoint;
+            }
+        }
+        const double chosenWetWeight = upperWetWeight;
+        const auto& wetDirection = grid.cellDirections[wetIndex];
+        const auto& dryDirection = grid.cellDirections[dryIndex];
+        const glm::dvec3 interpolatedDirection = glm::normalize(
+            glm::dvec3{wetDirection.coordinateX, wetDirection.coordinateY, wetDirection.coordinateZ} * chosenWetWeight +
+            glm::dvec3{dryDirection.coordinateX, dryDirection.coordinateY, dryDirection.coordinateZ} *
+                (1.0 - chosenWetWeight));
+        const double sunDot = glm::dot(interpolatedDirection, sunDirectionUnit);
+        const double temperatureSpan = std::abs(wetColumn.temperatureKelvin - dryColumn.temperatureKelvin);
+        const double score = sunDot * 100.0 + temperatureSpan * 0.05;
         if (sunDot > 0.2 && score > bestScore) {
             bestScore = score;
-            bestDirection = {interpolated.x, interpolated.y, interpolated.z};
+            bestDirection = {interpolatedDirection.x, interpolatedDirection.y, interpolatedDirection.z};
         }
     }
     return bestDirection;
@@ -219,6 +251,114 @@ struct PerimeterContinuityMetrics {
     return metrics;
 }
 
+[[nodiscard]] bool verifyHorizonPitchExposureSmoothnessAndAdaptation(const DesktopScene& scene) {
+    const auto prepared = scene.prepared;
+    if (!prepared || prepared->surfaceMap == nullptr || !prepared->surface.relief) {
+        return false;
+    }
+    const double radiusMeters = prepared->surfaceMap->meanSurfaceRadiusMeters;
+    const float aspectRatio = static_cast<float>(prepared->aspectRatio);
+    constexpr float verticalFieldOfViewRadians = 62.0f * std::numbers::pi_v<float> / 180.0f;
+    const float tangentHalfFieldOfView = std::tan(0.5f * verticalFieldOfViewRadians);
+    const render::world::PlanetSurfaceDrawOptions options{
+        .daylightEnabled = prepared->view.daylight,
+    };
+
+    engine::surfaceExplorer::SurfaceExplorer probeExplorer = prepared->surface.explorer;
+    probeExplorer.altitudeMeters = 4.0;
+    probeExplorer.yawRadians = 0.55;
+
+    constexpr int stepCount = 60; // +10.0 degrees down to -20.0 degrees in 0.5 degree increments.
+    float previousScale = 0.0f;
+    float scaleAtPlusTenDegrees = 0.0f;
+    float scaleAtHorizonDegrees = 0.0f;
+    float scaleAtMinusTwentyDegrees = 0.0f;
+    double maximumDeltaExposureValue = 0.0;
+    double worstPitchDegrees = 0.0;
+    bool strictlyMonotonic = true;
+
+    for (int stepIndex = 0; stepIndex <= stepCount; ++stepIndex) {
+        const double pitchDegrees = 10.0 - 0.5 * static_cast<double>(stepIndex);
+        probeExplorer.pitchRadians = pitchDegrees * (std::numbers::pi / 180.0);
+        const auto view = engine::surfaceExplorer::readSurfaceExplorerView(probeExplorer, radiusMeters,
+                                                                           prepared->surface.relief.get());
+        const glm::dvec3 viewUp = glm::cross(view.right, view.look);
+        const float targetScale = render::world::evaluatePlanetSurfaceCameraExposure(
+            probeExplorer, view, viewUp, radiusMeters, tangentHalfFieldOfView, aspectRatio, prepared->spaceSky,
+            prepared->surface.relief.get(), options);
+        if (stepIndex == 0) {
+            scaleAtPlusTenDegrees = targetScale;
+        }
+        if (stepIndex == 20) {
+            scaleAtHorizonDegrees = targetScale;
+        }
+        if (stepIndex == stepCount) {
+            scaleAtMinusTwentyDegrees = targetScale;
+        }
+        if (stepIndex > 0) {
+            if (targetScale > previousScale + 1.0e-6f) {
+                strictlyMonotonic = false;
+            }
+            const double deltaExposureValue =
+                std::abs(std::log2(static_cast<double>(targetScale) / static_cast<double>(previousScale)));
+            if (deltaExposureValue > maximumDeltaExposureValue) {
+                maximumDeltaExposureValue = deltaExposureValue;
+                worstPitchDegrees = pitchDegrees;
+            }
+        }
+        previousScale = targetScale;
+    }
+
+    // Verify smooth base-2 logarithmic temporal adaptation + instant snap on first frame, teleport, and revision jump.
+    render::world::CameraExposureAdaptationState adaptationState{};
+    const glm::dvec3 originPosition{radiusMeters, 0.0, 0.0};
+    const float snappedInitial = render::world::advanceAdaptedCameraExposureScale(
+        adaptationState, scaleAtPlusTenDegrees, 1.0 / 60.0, 1U, 1U, originPosition, true);
+    const float adaptedAfterOneFrame = render::world::advanceAdaptedCameraExposureScale(
+        adaptationState, scaleAtMinusTwentyDegrees, 1.0 / 60.0, 1U, 1U, originPosition, true);
+    float adaptedAfterOneSecond = adaptedAfterOneFrame;
+    for (int frameIndex = 1; frameIndex < 60; ++frameIndex) {
+        adaptedAfterOneSecond = render::world::advanceAdaptedCameraExposureScale(
+            adaptationState, scaleAtMinusTwentyDegrees, 1.0 / 60.0, 1U, 1U, originPosition, true);
+    }
+    const float teleportSnapped = render::world::advanceAdaptedCameraExposureScale(
+        adaptationState, scaleAtPlusTenDegrees, 1.0 / 60.0, 1U, 1U, originPosition + glm::dvec3{0.0, 50.0, 0.0}, true);
+    const float revisionSnapped = render::world::advanceAdaptedCameraExposureScale(
+        adaptationState, render::world::nominalCameraExposureScale, 1.0 / 60.0, 1U, 2U,
+        originPosition + glm::dvec3{0.0, 50.0, 0.0}, true);
+
+    const bool adaptationValid =
+        (std::abs(snappedInitial - scaleAtPlusTenDegrees) < 1.0e-6f) &&
+        (adaptedAfterOneFrame < snappedInitial && adaptedAfterOneFrame > scaleAtMinusTwentyDegrees) &&
+        (std::abs(std::log2(adaptedAfterOneSecond / scaleAtMinusTwentyDegrees)) < 0.05) &&
+        (std::abs(teleportSnapped - scaleAtPlusTenDegrees) < 1.0e-6f) &&
+        (std::abs(revisionSnapped - render::world::nominalCameraExposureScale) < 1.0e-6f);
+
+    std::printf("[surface-flow-stress] horizon pitch sweep (+10 deg -> -20 deg, 0.5 deg steps): "
+                "scale(+10)=%.4f scale(0)=%.4f scale(-20)=%.4f | max|dEV/0.5deg|=%.4f EV (at %.1f deg) "
+                "monotonic=%d temporalAdapt=%d\n",
+                scaleAtPlusTenDegrees, scaleAtHorizonDegrees, scaleAtMinusTwentyDegrees, maximumDeltaExposureValue,
+                worstPitchDegrees, strictlyMonotonic ? 1 : 0, adaptationValid ? 1 : 0);
+    return strictlyMonotonic && (maximumDeltaExposureValue <= 0.06) &&
+           (scaleAtMinusTwentyDegrees < scaleAtPlusTenDegrees) && adaptationValid;
+}
+
+[[nodiscard]] bool waitForSurfaceFlowCatchUp(PlanetControl& planet, double timeoutSeconds = 15.0) {
+    const auto started = std::chrono::steady_clock::now();
+    while (planet.surfaceFlowCatchUpPending()) {
+        static_cast<void>(planet.pumpStorage());
+        if (!planet.surfaceFlowCatchUpPending()) {
+            return true;
+        }
+        if (std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count() > timeoutSeconds) {
+            return false;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    static_cast<void>(planet.pumpStorage());
+    return true;
+}
+
 } // namespace
 
 bool verifySurfaceFlowStress(render::device::GraphicsDevice&) {
@@ -241,6 +381,13 @@ bool verifySurfaceFlowStress(render::device::GraphicsDevice&) {
         phase4r1ProofDirectory = phase4r1ProofEnvironment;
         std::error_code errorCode;
         std::filesystem::create_directories(phase4r1ProofDirectory, errorCode);
+    }
+    const char* phase4r1bProofEnvironment = std::getenv("DERIVEAN_PHASE4R1B_PROOF_DIR");
+    std::filesystem::path phase4r1bProofDirectory{};
+    if (phase4r1bProofEnvironment != nullptr && phase4r1bProofEnvironment[0] != '\0') {
+        phase4r1bProofDirectory = phase4r1bProofEnvironment;
+        std::error_code errorCode;
+        std::filesystem::create_directories(phase4r1bProofDirectory, errorCode);
     }
 
     bool passed = false;
@@ -294,6 +441,12 @@ bool verifySurfaceFlowStress(render::device::GraphicsDevice&) {
                 checkStep(SDL_SavePNG(surface.get(), path.string().c_str()), fileName);
             }
         };
+        const auto savePhase4r1bProofSurface = [&](const PresentedFrame::Surface& surface, const char* fileName) {
+            if (surface && !phase4r1bProofDirectory.empty()) {
+                const auto path = phase4r1bProofDirectory / fileName;
+                checkStep(SDL_SavePNG(surface.get(), path.string().c_str()), fileName);
+            }
+        };
 
         PresentedFrame frame;
         const auto renderAndDownload = [&](const char* label) -> PresentedFrame::Surface {
@@ -331,6 +484,8 @@ bool verifySurfaceFlowStress(render::device::GraphicsDevice&) {
                       "2261 K magma renders rich golden-amber instead of clipped cream-white");
             checkStep(statistics.luminanceStandardDeviation > 1.0, "2261 K voxel step relief retains visible contrast");
         }
+        checkStep(verifyHorizonPitchExposureSmoothnessAndAdaptation(scene),
+                  "horizon pitch exposure sweep (+10 deg -> -20 deg) C1 smooth + temporal eye adaptation");
 
         // 2. Run 60 consecutive live dynamic wave frames (30 Hz) and verify zero single-frame trough black-flash.
         constexpr int stressFrameCount = 60;
@@ -526,18 +681,130 @@ bool verifySurfaceFlowStress(render::device::GraphicsDevice&) {
             checkStep(scene.planet.setSurfaceFlying(true).has_value(), "restore hover after proof 1");
         }
 
+        // 3a2. Phase 4R.1b proofs: radiative chilled magma skin + stretching incandescent cracks at LIVE +45 s,
+        // and smooth horizon pitch exposure view without blown-out pale peach step jump.
+        if (!phase4r1bProofDirectory.empty() && scene.planet.surfaceState().relief &&
+            scene.planet.surfaceState().relief->localFlow) {
+            while (scene.planet.surfaceState().localElapsedSeconds < 45.0) {
+                checkStep(scene.planet.stepSurfaceLiveTime(0.05).has_value(),
+                          "step live time to 45 s for 4R.1b proofs");
+            }
+            const auto& flowAtFortyFive = *scene.planet.surfaceState().relief->localFlow;
+            const std::uint32_t snapshotSide = flowAtFortyFive.gridSideCells;
+            double minimumSkinKelvin = 1.0e9;
+            double maximumSkinKelvin = 0.0;
+            double skinSum = 0.0;
+            double skinSquaredSum = 0.0;
+            std::size_t activeCellCount = 0U;
+            // Measure thermal skin contrast across the central active canonical tile [-64 m, +64 m].
+            const std::uint32_t tileBegin = snapshotSide / 4U;
+            const std::uint32_t tileEnd = (snapshotSide * 3U) / 4U;
+            double hottestLocalEast = 0.0;
+            double hottestLocalSouth = 0.0;
+            double coolestLocalEast = 0.0;
+            double coolestLocalSouth = 0.0;
+            for (std::uint32_t row = tileBegin; row < tileEnd; ++row) {
+                const double localSouth = (static_cast<double>(row) + 0.5) * flowAtFortyFive.cellSpacingMeters -
+                                          flowAtFortyFive.halfExtentMeters;
+                for (std::uint32_t column = tileBegin; column < tileEnd; ++column) {
+                    const double localEast = (static_cast<double>(column) + 0.5) * flowAtFortyFive.cellSpacingMeters -
+                                             flowAtFortyFive.halfExtentMeters;
+                    const std::size_t index = static_cast<std::size_t>(row) * snapshotSide + column;
+                    const double skinTemperature = static_cast<double>(flowAtFortyFive.temperatureKelvin[index]);
+                    if (skinTemperature < minimumSkinKelvin) {
+                        minimumSkinKelvin = skinTemperature;
+                        coolestLocalEast = localEast;
+                        coolestLocalSouth = localSouth;
+                    }
+                    if (skinTemperature > maximumSkinKelvin) {
+                        maximumSkinKelvin = skinTemperature;
+                        hottestLocalEast = localEast;
+                        hottestLocalSouth = localSouth;
+                    }
+                    skinSum += skinTemperature;
+                    skinSquaredSum += skinTemperature * skinTemperature;
+                    ++activeCellCount;
+                }
+            }
+            const double meanSkinKelvin = activeCellCount > 0U ? (skinSum / static_cast<double>(activeCellCount)) : 0.0;
+            const double skinStandardDeviationKelvin =
+                activeCellCount > 0U ? std::sqrt(std::max(0.0, skinSquaredSum / static_cast<double>(activeCellCount) -
+                                                                   meanSkinKelvin * meanSkinKelvin))
+                                     : 0.0;
+
+            // Place camera on the chilled crust plate at Alt 5.0 m looking directly across the dark crust into the
+            // active stretching incandescent rift zone so both regimes fill the viewport naturally.
+            const double cameraEast = 0.65 * coolestLocalEast + 0.35 * hottestLocalEast;
+            const double cameraSouth = 0.65 * coolestLocalSouth + 0.35 * hottestLocalSouth;
+            const double lookEast = hottestLocalEast - cameraEast;
+            const double lookSouth = hottestLocalSouth - cameraSouth;
+            const double lookYawRadians = std::atan2(lookEast, -lookSouth);
+            const glm::dvec3 riftViewSite =
+                glm::normalize(flowAtFortyFive.centerDirectionUnit +
+                               flowAtFortyFive.eastAxisUnit * (cameraEast / flowAtFortyFive.planetRadiusMeters) +
+                               flowAtFortyFive.southAxisUnit * (cameraSouth / flowAtFortyFive.planetRadiusMeters));
+            checkStep(scene.planet
+                          .enterLocalSurface(core::Vector3Double{riftViewSite.x, riftViewSite.y, riftViewSite.z}, false,
+                                             5.0, lookYawRadians, -0.24)
+                          .has_value(),
+                      "position camera over chilled magma skin and stretching rift at Alt 5 m");
+            checkStep(scene.planet.setSurfaceFlying(true).has_value(), "hover over chilled magma skin");
+            const auto skinProofSurface = renderAndDownload("01_magma_ocean_chilled_skin_and_cracks");
+            checkStep(skinProofSurface != nullptr, "render 01_magma_ocean_chilled_skin_and_cracks");
+            if (skinProofSurface) {
+                const auto statistics = measureLowerHalfImageStatistics(*skinProofSurface);
+                std::printf("[phase-4r1b-proof-1] Year-0 t=+45s Alt=5.0m | T_skin=[%.1f, %.1f] K mean=%.1f K "
+                            "std=%.1f K | exposure=%.4f | groundRGB=(%.1f, %.1f, %.1f) lumStd=%.2f\n",
+                            minimumSkinKelvin, maximumSkinKelvin, meanSkinKelvin, skinStandardDeviationKelvin,
+                            scene.surfaceRenderer.lastCameraExposureScale(), statistics.meanRed, statistics.meanGreen,
+                            statistics.meanBlue, statistics.luminanceStandardDeviation);
+                savePhase4r1bProofSurface(skinProofSurface, "01_magma_ocean_chilled_skin_and_cracks.png");
+            }
+
+            // Proof 2: Low-altitude horizon view (Alt 3.0 m, pitch -0.02 rad) verifying smooth exposure across horizon.
+            checkStep(scene.planet
+                          .enterLocalSurface(core::Vector3Double{riftViewSite.x, riftViewSite.y, riftViewSite.z}, false,
+                                             3.0, lookYawRadians, -0.02)
+                          .has_value(),
+                      "position camera for horizon pitch proof at Alt 3 m");
+            checkStep(scene.planet.setSurfaceFlying(true).has_value(), "hover for horizon proof");
+            const auto horizonProofSurface = renderAndDownload("02_horizon_pitch_smooth_transition");
+            checkStep(horizonProofSurface != nullptr, "render 02_horizon_pitch_smooth_transition");
+            if (horizonProofSurface) {
+                const auto statistics = measureLowerHalfImageStatistics(*horizonProofSurface);
+                std::printf("[phase-4r1b-proof-2] Horizon Alt=3.0m pitch=-1.1deg | exposure=%.4f target=%.4f | "
+                            "groundRGB=(%.1f, %.1f, %.1f) lumStd=%.2f\n",
+                            scene.surfaceRenderer.lastCameraExposureScale(),
+                            scene.surfaceRenderer.lastTargetCameraExposureScale(), statistics.meanRed,
+                            statistics.meanGreen, statistics.meanBlue, statistics.luminanceStandardDeviation);
+                savePhase4r1bProofSurface(horizonProofSurface, "02_horizon_pitch_smooth_transition.png");
+            }
+
+            // Restore original camera pose for subsequent 4E.1 persistence checks.
+            checkStep(scene.planet.enterLocalSurface(moltenSite, false, 14.0, 0.55, -0.34).has_value(),
+                      "restore moltenSite Alt 14 m after 4R.1b proofs");
+            checkStep(scene.planet.setSurfaceFlying(true).has_value(), "restore hover after 4R.1b proofs");
+        }
+
         // 3b. Audit P0 #3: Camera-independent A -> B (400 m east) -> A and leave/re-enter 3D at dt = 0.
         if (scene.planet.surfaceState().relief && scene.planet.surfaceState().relief->localFlow) {
             const auto savedFlowA = *scene.planet.surfaceState().relief->localFlow;
             const glm::dvec3 siteB = glm::normalize(savedFlowA.centerDirectionUnit +
                                                     savedFlowA.eastAxisUnit * (400.0 / savedFlowA.planetRadiusMeters));
+            const auto teleportStart = std::chrono::steady_clock::now();
             checkStep(scene.planet.teleportSurface({siteB.x, siteB.y, siteB.z}).has_value(),
                       "teleport 400 m east to B at dt=0");
+            const double teleportMilliseconds =
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - teleportStart).count();
+            std::printf("[surface-flow-stress] non-blocking teleport to new wet tile B took %.2f ms (pending=%d)\n",
+                        teleportMilliseconds, scene.planet.surfaceFlowCatchUpPending() ? 1 : 0);
+            checkStep(waitForSurfaceFlowCatchUp(scene.planet), "wait for async catch-up of wet tile B");
             checkStep(scene.planet.surfaceState().relief && scene.planet.surfaceState().relief->localFlow &&
                           glm::dot(scene.planet.surfaceState().relief->localFlow->centerDirectionUnit,
                                    savedFlowA.centerDirectionUnit) < 1.0 - 1.0e-12,
                       "B selects a distinct active world tile");
             checkStep(scene.planet.teleportSurface(moltenSite).has_value(), "teleport back to A at dt=0");
+            checkStep(waitForSurfaceFlowCatchUp(scene.planet), "ensure A active immediately after return");
             checkStep(scene.planet.surfaceState().relief && scene.planet.surfaceState().relief->localFlow,
                       "A active flow restored after A -> B -> A");
             if (scene.planet.surfaceState().relief && scene.planet.surfaceState().relief->localFlow) {
@@ -589,12 +856,16 @@ bool verifySurfaceFlowStress(render::device::GraphicsDevice&) {
             const auto sampleBefore = engine::surfaceExplorer::sampleSurfaceReliefWithHint(
                 *scene.planet.surfaceState().relief, probeDirection, hintBefore, &elevationBefore);
 
-            // Fly 150 m strictly east (> tile stride + hysteresis) without advancing live flow clock.
+            // Fly 150 m strictly east (> tile stride + hysteresis) without advancing live flow clock, then stop to
+            // hover.
             checkStep(scene.planet.setSurfaceOrientation(0.5 * std::numbers::pi, 0.0).has_value(), "face east");
             checkStep(scene.planet.setSurfaceCruiseSpeed(150.0).has_value(), "set 150 m/s cruise");
             engine::surfaceExplorer::SurfaceMotion flyEast{};
             flyEast.forward = 1.0;
             checkStep(scene.planet.stepSurfaceMotion(flyEast, 1.0).has_value(), "fly 150 m east");
+            checkStep(scene.planet.stepSurfaceMotion(engine::surfaceExplorer::SurfaceMotion{}, 0.0).has_value(),
+                      "stop hover after 150 m east flight");
+            checkStep(waitForSurfaceFlowCatchUp(scene.planet), "wait for adjacent world-fixed tile async catch-up");
 
             const auto afterFlow = scene.planet.surfaceState().relief->localFlow;
             checkStep(afterFlow != nullptr, "active local flow persists after 100 m east flight");
@@ -622,6 +893,9 @@ bool verifySurfaceFlowStress(render::device::GraphicsDevice&) {
                 // Fly 150 m west back to original world tile at dt = 0 and verify exact 0.0000 m restoration!
                 checkStep(scene.planet.setSurfaceOrientation(-0.5 * std::numbers::pi, 0.0).has_value(), "face west");
                 checkStep(scene.planet.stepSurfaceMotion(flyEast, 1.0).has_value(), "fly 150 m west back to A");
+                checkStep(scene.planet.stepSurfaceMotion(engine::surfaceExplorer::SurfaceMotion{}, 0.0).has_value(),
+                          "stop hover after return flight");
+                checkStep(waitForSurfaceFlowCatchUp(scene.planet), "restore hot-cached tile A after round-trip flight");
                 const auto returnedFlow = scene.planet.surfaceState().relief->localFlow;
                 checkStep(returnedFlow != nullptr, "original world tile restored after round-trip flight");
                 if (returnedFlow) {
@@ -685,6 +959,7 @@ bool verifySurfaceFlowStress(render::device::GraphicsDevice&) {
             checkStep(std::abs(coldRockExposureScale - 0.94f) < 1.0e-5f,
                       "cold rock sunlit terrain keeps exact nominal 0.94 camera exposure");
             savePhase4r1ProofSurface(coldRockSurface, "03_cold_rock_daylight_unharmed.png");
+            savePhase4r1bProofSurface(coldRockSurface, "03_cold_rock_daylight_unharmed.png");
         }
 
         // 7. Proof 3: Partially solidified cooling-crust planet (T_p = 1850 K -> surface spans ~1240..1905 K)
@@ -699,8 +974,10 @@ bool verifySurfaceFlowStress(render::device::GraphicsDevice&) {
         const auto coolingSnapshot = scene.planet.read().snapshot;
         checkStep(coolingSnapshot != nullptr, "read cooling-shoreline snapshot");
         if (coolingSnapshot) {
+            // Locate the physical percolation shoreline edge (wet lava column > meltPercolationThreshold adjacent to
+            // crystal-locked solid rock column).
             const core::Vector3Double realShorelineSite =
-                findRealPlanetaryShorelineSite(*coolingSnapshot, sunDirectionUnit, 1525.0);
+                findRealPlanetaryShorelineSite(*coolingSnapshot, sunDirectionUnit);
             const core::Vector3Double coldContinentSite =
                 findSunlitSiteByTemperature(*coolingSnapshot, sunDirectionUnit, false);
 
@@ -736,8 +1013,12 @@ bool verifySurfaceFlowStress(render::device::GraphicsDevice&) {
                     maximumTemperatureKelvin);
                 checkStep(maximumTemperatureKelvin < 2100.0f,
                           "physical temperature bound (< 2100 K, zero thin-film blowup)");
-                checkStep(flow.peakSolidifiedThicknessMeters > 0.15, "peak solidified dune thickness > 0.15 m");
-                checkStep(flow.totalSolidifiedVolumeCubicMeters > 5.0, "total solidified dune volume > 5 m^3");
+                // Under unified Costa et al. (2009) percolation gating and Hon et al. (1994) insulating chilled-skin
+                // radiation, a legitimately molten (liquidFraction > 0.40) shoreline front accretes millimeter-scale
+                // solidified crust over 65 s across the patch (> 1 mm peak thickness, > 5 m^3 total volume).
+                checkStep(flow.peakSolidifiedThicknessMeters > 0.001 && flow.peakSolidifiedThicknessMeters < 0.05,
+                          "physically bounded shoreline crust solidification thickness (1 mm .. 5 cm over 65 s)");
+                checkStep(flow.totalSolidifiedVolumeCubicMeters > 5.0, "total solidified shoreline volume > 5 m^3");
                 saveProofSurface(shorelineSurface, "03_real_shoreline_frozen_dunes.png");
                 if (!phase4r1ProofDirectory.empty()) {
                     checkStep(scene.planet.enterLocalSurface(realShorelineSite, false, 6.5, 0.55, -0.32).has_value(),
@@ -758,6 +1039,7 @@ bool verifySurfaceFlowStress(render::device::GraphicsDevice&) {
 
             checkStep(scene.planet.enterLocalSurface(coldContinentSite, false, 10.0, 0.4, -0.24).has_value(),
                       "enter cold solid continent on cooling planet");
+            checkStep(waitForSurfaceFlowCatchUp(scene.planet), "wait for cold solid continent flow initialization");
             checkStep(!scene.planet.surfaceState().hasActiveSurfaceFlow,
                       "zero active flow on cooling-planet cold solid crust");
         }

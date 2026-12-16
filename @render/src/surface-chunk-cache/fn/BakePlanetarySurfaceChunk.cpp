@@ -42,15 +42,15 @@ void bakePlanetarySurfaceChunk(CachedSurfaceChunkGeometry& output, const Surface
                                            origin - glm::dvec2{borderPaddingMeters},
                                            origin + glm::dvec2{static_cast<double>(chunk.z) + borderPaddingMeters});
 
-    if (!planetary.hasSurfaceGaps && chunk.z >= continuousHeightfieldMinimumChunkMeters) {
+    // Overhang cavities (<= 12 m) are sub-cell at >= 256 m chunks (>= 16 m/cell); always use fast 17x17 heightfields.
+    if (chunk.z >= continuousHeightfieldMinimumChunkMeters) {
         bakeContinuousHeightfieldChunk(output, chunk, hintSeed, relief, planetary, explorer, radiusMeters,
                                        touchesLocalFlow);
         return;
     }
 
     const auto edgeFlags = static_cast<unsigned>(chunk.w);
-    const bool bordersContinuousHeightfield =
-        !planetary.hasSurfaceGaps && chunk.z * 2.0f >= continuousHeightfieldMinimumChunkMeters;
+    const bool bordersContinuousHeightfield = chunk.z * 2.0f >= continuousHeightfieldMinimumChunkMeters;
     std::uint32_t hintTriangleIndex = hintSeed;
     if (uniformCell) {
         bakeUniformSurfaceChunk(output, chunk, *uniformCell);

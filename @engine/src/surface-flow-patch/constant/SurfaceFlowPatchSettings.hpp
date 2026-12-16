@@ -1,5 +1,7 @@
 #pragma once
 
+#include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 
@@ -14,10 +16,10 @@ inline constexpr double defaultLocalFlowWorldTileStrideMeters =
     static_cast<double>(defaultLocalFlowGridSideCells) * defaultLocalFlowCellSpacingMeters;
 inline constexpr double defaultLocalFlowTileSwitchDistanceMeters = 0.0;
 // Seamless published neighborhood snapshot window centered on the active tile: 128 x 128 cells (256 m x 256 m).
-// Unblended interior disc radius is 128 - 36 = 92 m > 64 * sqrt(2) (~90.51 m), so every point and corner
+// Unblended interior disc radius is 128 - 28 = 100 m > 64 * sqrt(2) (~90.51 m), so every point and corner
 // of the canonical 128 m x 128 m owning tile samples with blendWeight == 1.0 identically across adjacent snapshots.
 inline constexpr std::uint32_t defaultLocalFlowSnapshotGridSideCells = 128U;
-inline constexpr double defaultLocalFlowEdgeBlendMarginMeters = 36.0;
+inline constexpr double defaultLocalFlowEdgeBlendMarginMeters = 28.0;
 inline constexpr double defaultLocalFlowMaximumSubstepSeconds = 0.05;
 // Outermost single-cell open-boundary rim for Flather (1976) characteristic radiation (no multi-cell wave sponge).
 inline constexpr std::uint32_t defaultLocalFlowOpenBoundaryWidthCells = 1U;
@@ -31,10 +33,42 @@ inline constexpr double defaultLocalFlowMaximumThermalExpansivityPerKelvin = 5.0
 // Shallow-water hydrostatic free-surface layer depth budget [m]: H / L = 16 / 128 = 1 / 8 << 1
 // (Casulli 1990). Never exceeds a column's authoritative liquid volume per surface area V_liq / A_surf.
 inline constexpr double defaultLocalFlowMaximumFreeSurfaceLayerDepthMeters = 16.0;
+// Upper radiative magma surface skin thickness [m] (Hon et al. 1994 crust growth ~0.4-1.0 cm over 20-60 s;
+// Keszthelyi & Denlinger 1996 initial rapid radiative cooling skin).
+inline constexpr double defaultRadiativeSurfaceSkinThicknessMeters = 0.005;
+// Effective conductive boundary-layer thickness [m] insulating a stagnant chilled silicate skin from isothermal
+// bulk magma underneath (Keszthelyi & Denlinger 1996; Turcotte & Schubert 2014, Chapter 4).
+inline constexpr double defaultRadiativeConductiveBoundaryLayerMeters = 0.036;
+// Brittle-viscoelastic silicate crust tensile rupture strain (Turcotte & Schubert 2014, Chapter 3; Hon et al. 1994)
+// converting positive horizontal velocity divergence into physical crust-tearing upwelling renewal rate [1/s].
+inline constexpr double defaultSkinTensileRuptureStrain = 2.5e-4;
+// Viscoelastic shear strain-rate threshold [1/s] below which chilled crust plates deform coherently without tearing,
+// and characteristic shear rupture strain converting excess shear strain rate into upwelling renewal rate [1/s].
+inline constexpr double defaultSkinShearYieldStrainRatePerSecond = 5.0e-3;
+inline constexpr double defaultSkinShearRuptureStrain = 4.0e-3;
+// Vertical free-surface motion threshold [m/s] and flexure length scale [m] for wave-crest skin disruption.
+inline constexpr double defaultSkinWaveFlexureThresholdMetersPerSecond = 4.0e-3;
+inline constexpr double defaultSkinWaveFlexureLengthScaleMeters = 0.04;
+// Upper bound on physical upwelling skin-renewal rate [1/s] for numerical conditioning of implicit coupling.
+inline constexpr double defaultMaximumSkinRenewalRatePerSecond = 12.0;
 // Deterministic hot runtime solver cache limits; evicted active tiles are archived losslessly to cold storage.
 inline constexpr std::size_t defaultLocalFlowMaximumCachedActiveTiles = 16U;
 inline constexpr std::size_t defaultLocalFlowMaximumCachedInactiveTiles = 256U;
 // Internal catch-up batch chunk duration [s]; catch-up loops across batches until physics reaches session time.
 inline constexpr double defaultLocalFlowMaximumCatchUpSeconds = 30.0;
+
+// Maps any finite nonnegative session duration onto the canonical 0.05 s fixed-substep integer tick count so live
+// stepping at arbitrary frame rates (20 Hz, 40 Hz, 60 Hz, irregular) and catch-up execute identical physical ticks.
+[[nodiscard]] inline std::uint64_t computeCanonicalSurfaceFlowSubstepCount(double elapsedSeconds) noexcept {
+    if (!std::isfinite(elapsedSeconds) || !(elapsedSeconds > 0.0)) {
+        return 0U;
+    }
+    const double exactRatio = elapsedSeconds / defaultLocalFlowMaximumSubstepSeconds;
+    const double rounded = std::round(exactRatio);
+    if (rounded >= 0.0 && std::abs(exactRatio - rounded) <= 1.0e-7 * std::max(1.0, rounded)) {
+        return static_cast<std::uint64_t>(rounded);
+    }
+    return static_cast<std::uint64_t>(std::floor(exactRatio + 1.0e-12));
+}
 
 } // namespace derivean::engine::surfaceFlowPatch

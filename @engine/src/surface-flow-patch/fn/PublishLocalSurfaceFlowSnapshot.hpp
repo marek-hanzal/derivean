@@ -13,9 +13,17 @@ namespace derivean::engine::surfaceFlowPatch {
 [[nodiscard]] std::shared_ptr<surfaceExplorer::LocalSurfaceFlowSnapshot> allocateLocalSurfaceFlowSnapshotBuffer(
     LocalSurfaceFlowPatch& patch, std::uint32_t snapshotSideCells, std::uint64_t explicitPatchRevision = 0U);
 
-// Computes peak wave height, peak solidified thickness, and total solidified volume over patch's cells.
+// Computes peak wave height, peak solidified thickness, total solidified volume, and ambient quiescent skin state.
 void populateActiveSurfaceFlowSnapshotTelemetry(const LocalSurfaceFlowPatch& patch,
                                                 surfaceExplorer::LocalSurfaceFlowSnapshot& snapshot) noexcept;
+
+// Smoothly extrapolates activePatch's nearest rim elevation and skin-temperature deltas across unvisited
+// display-apron cells outside +-64 m using a C^2 quintic taper over 24 m so zero seam cliff exists.
+void blendUnvisitedNeighborhoodApronCell(const LocalSurfaceFlowPatch& activePatch,
+                                         const surfaceExplorer::LocalSurfaceFlowSnapshot& snapshot,
+                                         double localEastMeters, double localSouthMeters, double baseElevationMeters,
+                                         float baseTemperatureKelvin, double& elevationMetersOut,
+                                         float& temperatureKelvinOut) noexcept;
 
 // Publishes an immutable LocalSurfaceFlowSnapshot from a single standalone patch's authoritative solver state.
 // When explicitPatchRevision is nonzero, assigns that globally monotonic revision to both patch and snapshot.

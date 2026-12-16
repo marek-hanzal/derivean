@@ -19,6 +19,9 @@ namespace derivean::render::world {
                                                                const PlanetSurfaceDrawOptions& options,
                                                                float cameraExposureScale = 0.94f) noexcept;
 
+[[nodiscard]] PlanetSurfaceUniforms withAmbientMoltenSkinUniforms(
+    PlanetSurfaceUniforms uniforms, const engine::surfaceExplorer::SurfaceRelief* relief) noexcept;
+
 [[nodiscard]] PlanetSurfaceSkyUniforms buildPlanetSurfaceSkyUniforms(
     const engine::surfaceExplorer::SurfaceExplorer& explorer, const engine::surfaceExplorer::SurfaceExplorerView& view,
     const glm::dvec3& viewUp, double radiusMeters, float tangentHalfAngle, float aspectRatio,

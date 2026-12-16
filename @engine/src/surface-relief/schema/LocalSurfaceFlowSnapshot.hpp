@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <glm/vec3.hpp>
 #include <vector>
@@ -23,6 +24,10 @@ struct LocalSurfaceFlowSnapshot {
     double peakWaveHeightMeters = 0.0;
     double peakSolidifiedThicknessMeters = 0.0;
     double totalSolidifiedVolumeCubicMeters = 0.0;
+    double ambientSkinReferenceBulkKelvin = 0.0;
+    double ambientSkinTemperatureKelvin = 0.0;
+    double ambientSkinSolidusKelvin = 0.0;
+    double ambientSkinLiquidusKelvin = 0.0;
     std::uint64_t patchRevision = 0U;
     bool hasActiveMobileFlow = false;
 
@@ -41,6 +46,25 @@ struct LocalSurfaceFlowSnapshot {
     return snapshot.hasActiveMobileFlow && snapshot.gridSideCells >= 2U && snapshot.cellSpacingMeters > 0.0 &&
            snapshot.halfExtentMeters > 0.0 && snapshot.surfaceElevationMeters.size() == expectedCells &&
            snapshot.temperatureKelvin.size() == expectedCells && snapshot.matteAlbedoRgb.size() == expectedCells;
+}
+
+// Evaluates the CPU-authoritative quiescent radiative skin temperature for distant molten surfaces outside
+// the active local patch while leaving cold solid rock and t = 0 states strictly untouched.
+[[nodiscard]] inline float evaluateAmbientQuiescentSkinTemperatureKelvin(const LocalSurfaceFlowSnapshot& snapshot,
+                                                                         float bulkTemperatureKelvin) noexcept {
+    if (!(snapshot.ambientSkinReferenceBulkKelvin > 0.0) || !(snapshot.ambientSkinTemperatureKelvin > 0.0) ||
+        !(snapshot.ambientSkinLiquidusKelvin > snapshot.ambientSkinSolidusKelvin) ||
+        !(static_cast<double>(bulkTemperatureKelvin) > snapshot.ambientSkinSolidusKelvin)) {
+        return bulkTemperatureKelvin;
+    }
+    const double normalized =
+        std::clamp((static_cast<double>(bulkTemperatureKelvin) - snapshot.ambientSkinSolidusKelvin) /
+                       (snapshot.ambientSkinLiquidusKelvin - snapshot.ambientSkinSolidusKelvin),
+                   0.0, 1.0);
+    const double meltWeight = normalized * normalized * (3.0 - 2.0 * normalized);
+    const double skinRatio =
+        std::min(1.0, snapshot.ambientSkinTemperatureKelvin / snapshot.ambientSkinReferenceBulkKelvin);
+    return static_cast<float>(static_cast<double>(bulkTemperatureKelvin) * (1.0 - meltWeight * (1.0 - skinRatio)));
 }
 
 } // namespace derivean::engine::surfaceExplorer

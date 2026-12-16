@@ -14,6 +14,7 @@ ArchivedSurfaceFlowTileState archiveLocalSurfaceFlowPatch(const LocalSurfaceFlow
     archived.tileKey = patch.tileKey;
     archived.gridSideCells = patch.gridSideCells;
     archived.localElapsedSeconds = patch.localElapsedSeconds;
+    archived.completedCanonicalSubsteps = patch.completedCanonicalSubsteps;
     archived.lastSimulationClock = patch.lastSimulationClock;
     archived.enableAstronomicalForcing = patch.enableAstronomicalForcing;
     archived.cumulativeLedger = patch.cumulativeLedger;
@@ -22,17 +23,21 @@ ArchivedSurfaceFlowTileState archiveLocalSurfaceFlowPatch(const LocalSurfaceFlow
     archived.cellMobileDepthsMeters.resize(cellCount);
     archived.cellAccretedBedThicknessesMeters.resize(cellCount);
     archived.cellTemperaturesKelvin.resize(cellCount);
+    archived.cellSkinTemperaturesKelvin.resize(cellCount);
     archived.cellDensitiesKilogramsPerCubicMeter.resize(cellCount);
     archived.cellLiquidMassFractions.resize(cellCount);
     archived.cellIronFractions = patch.cellIronFractions;
     archived.edgeUnitDischargesSquareMetersPerSecond = patch.state.edgeUnitDischargesSquareMetersPerSecond;
 
+    const bool hasSkinTemperatures = patch.cellSkinTemperaturesKelvin.size() == cellCount;
     for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
         const auto& cell = patch.state.cells[cellIndex];
         archived.cellBedElevationsMeters[cellIndex] = cell.bedElevationMeters;
         archived.cellMobileDepthsMeters[cellIndex] = cell.mobileDepthMeters;
         archived.cellAccretedBedThicknessesMeters[cellIndex] = cell.accretedBedThicknessMeters;
         archived.cellTemperaturesKelvin[cellIndex] = cell.temperatureKelvin;
+        archived.cellSkinTemperaturesKelvin[cellIndex] =
+            hasSkinTemperatures ? patch.cellSkinTemperaturesKelvin[cellIndex] : cell.temperatureKelvin;
         archived.cellDensitiesKilogramsPerCubicMeter[cellIndex] = cell.densityKilogramsPerCubicMeter;
         archived.cellLiquidMassFractions[cellIndex] = cell.liquidMassFraction;
     }
@@ -60,23 +65,27 @@ bool restoreArchivedSurfaceFlowTile(LocalSurfaceFlowPatch& patch, const Archived
         archivedState.cellMobileDepthsMeters.size() != expectedCells ||
         archivedState.cellAccretedBedThicknessesMeters.size() != expectedCells ||
         archivedState.cellTemperaturesKelvin.size() != expectedCells ||
+        archivedState.cellSkinTemperaturesKelvin.size() != expectedCells ||
         archivedState.cellDensitiesKilogramsPerCubicMeter.size() != expectedCells ||
         archivedState.cellLiquidMassFractions.size() != expectedCells ||
         archivedState.edgeUnitDischargesSquareMetersPerSecond.size() != expectedEdges) {
         return false;
     }
 
+    patch.cellSkinTemperaturesKelvin.resize(expectedCells);
     for (std::size_t cellIndex = 0U; cellIndex < expectedCells; ++cellIndex) {
         auto& cell = patch.state.cells[cellIndex];
         cell.bedElevationMeters = archivedState.cellBedElevationsMeters[cellIndex];
         cell.mobileDepthMeters = archivedState.cellMobileDepthsMeters[cellIndex];
         cell.accretedBedThicknessMeters = archivedState.cellAccretedBedThicknessesMeters[cellIndex];
         cell.temperatureKelvin = archivedState.cellTemperaturesKelvin[cellIndex];
+        patch.cellSkinTemperaturesKelvin[cellIndex] = archivedState.cellSkinTemperaturesKelvin[cellIndex];
         cell.densityKilogramsPerCubicMeter = archivedState.cellDensitiesKilogramsPerCubicMeter[cellIndex];
         cell.liquidMassFraction = archivedState.cellLiquidMassFractions[cellIndex];
     }
     patch.state.edgeUnitDischargesSquareMetersPerSecond = archivedState.edgeUnitDischargesSquareMetersPerSecond;
     patch.localElapsedSeconds = archivedState.localElapsedSeconds;
+    patch.completedCanonicalSubsteps = archivedState.completedCanonicalSubsteps;
     patch.lastSimulationClock = archivedState.lastSimulationClock;
     patch.cumulativeLedger = archivedState.cumulativeLedger;
     applyPatchAstronomicalForcing(patch, patch.lastSimulationClock, workQueue);

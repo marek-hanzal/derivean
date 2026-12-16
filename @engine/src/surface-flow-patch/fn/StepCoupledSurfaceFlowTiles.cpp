@@ -14,7 +14,9 @@ namespace {
 
 struct TileRollbackSnapshot {
     simulation::surfaceFlow::SurfaceFlowState state{};
+    std::vector<double> cellSkinTemperaturesKelvin;
     double localElapsedSeconds = 0.0;
+    std::uint64_t completedCanonicalSubsteps = 0U;
     simulation::time::SimulationClock lastSimulationClock{};
     simulation::surfaceFlow::SurfaceFlowLedger cumulativeLedger{};
 };
@@ -191,7 +193,9 @@ std::expected<simulation::surfaceFlow::SurfaceFlowLedger, std::string> stepCoupl
     for (const LocalSurfaceFlowPatch* tile : coupledTiles) {
         rollbackSnapshots.push_back(TileRollbackSnapshot{
             .state = tile->state,
+            .cellSkinTemperaturesKelvin = tile->cellSkinTemperaturesKelvin,
             .localElapsedSeconds = tile->localElapsedSeconds,
+            .completedCanonicalSubsteps = tile->completedCanonicalSubsteps,
             .lastSimulationClock = tile->lastSimulationClock,
             .cumulativeLedger = tile->cumulativeLedger,
         });
@@ -207,7 +211,9 @@ std::expected<simulation::surfaceFlow::SurfaceFlowLedger, std::string> stepCoupl
             for (std::size_t restoreIndex = 0U; restoreIndex <= tileIndex; ++restoreIndex) {
                 auto& tile = *coupledTiles[restoreIndex];
                 tile.state = std::move(rollbackSnapshots[restoreIndex].state);
+                tile.cellSkinTemperaturesKelvin = std::move(rollbackSnapshots[restoreIndex].cellSkinTemperaturesKelvin);
                 tile.localElapsedSeconds = rollbackSnapshots[restoreIndex].localElapsedSeconds;
+                tile.completedCanonicalSubsteps = rollbackSnapshots[restoreIndex].completedCanonicalSubsteps;
                 tile.lastSimulationClock = rollbackSnapshots[restoreIndex].lastSimulationClock;
                 tile.cumulativeLedger = rollbackSnapshots[restoreIndex].cumulativeLedger;
             }

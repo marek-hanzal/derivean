@@ -9,6 +9,10 @@
 #include <glm/vec4.hpp>
 #include <vector>
 
+namespace derivean::core {
+class WorkQueue;
+}
+
 namespace derivean::render::world {
 
 void selectVisibleSurfaceChunks(const engine::surfaceExplorer::SurfaceChunkStream& stream,
@@ -16,6 +20,6 @@ void selectVisibleSurfaceChunks(const engine::surfaceExplorer::SurfaceChunkStrea
                                 double tangentOfHalfViewAngle, double aspectRatio, std::vector<glm::vec4>& visible,
                                 const engine::surfaceExplorer::SurfaceRelief* relief = nullptr,
                                 const engine::surfaceExplorer::SurfaceExplorer* explorer = nullptr,
-                                SurfaceChunkCullingCache* cullingCache = nullptr);
+                                SurfaceChunkCullingCache* cullingCache = nullptr, core::WorkQueue* workQueue = nullptr);
 
 } // namespace derivean::render::world

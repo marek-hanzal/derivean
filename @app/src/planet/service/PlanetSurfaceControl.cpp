@@ -1,4 +1,4 @@
-// Cohesive PlanetControl 3D surface landing, map sync, and teleport operations (~275 lines).
+// Cohesive PlanetControl 3D surface landing, map sync, and teleport operations (~306 lines).
 #include "camera/fn/CameraOperations.hpp"
 #include "geography/fn/GeographicCoordinates.hpp"
 #include "gravity/fn/Gravity.hpp"
@@ -42,6 +42,7 @@ using namespace engine::surfaceExplorer;
 PlanetControl::~PlanetControl() = default;
 
 void PlanetControl::resetSurfaceState() {
+    cancelAsynchronousSurfaceFlowCatchUp();
     surface_ = {};
     if (surfaceCollision_) {
         surfaceCollision_->invalidateTerrain();
@@ -52,6 +53,8 @@ void PlanetControl::resetSurfaceState() {
     lastWallCount_ = 0U;
     lastSurfaceFlowMilliseconds_ = 0.0;
     lastSurfaceCollisionMilliseconds_ = 0.0;
+    lastSurfaceHorizontalSpeedMetersPerSecond_ = 0.0;
+    hasSurfaceHorizontalMotionTimestamp_ = false;
     ++surfaceRevision_;
 }
 
@@ -178,6 +181,9 @@ PlanetControl::Result PlanetControl::enterLocalSurface(std::optional<core::Vecto
 }
 
 PlanetControl::Result PlanetControl::leaveLocalSurface() {
+    cancelAsynchronousSurfaceFlowCatchUp();
+    lastSurfaceHorizontalSpeedMetersPerSecond_ = 0.0;
+    hasSurfaceHorizontalMotionTimestamp_ = false;
     if (!surface_.active) {
         return {};
     }
@@ -256,6 +262,8 @@ PlanetControl::Result PlanetControl::teleportSurface(core::Vector3Double unitDir
     const double radiusMeters = status.snapshot->reference.meanSurfaceRadiusMeters;
     const double preservedAltitude = surface_.explorer.flying ? surface_.explorer.altitudeMeters : 0.0;
     surface_.explorer = relocateSurfaceExplorer(surface_.explorer, normalized, radiusMeters);
+    lastSurfaceHorizontalSpeedMetersPerSecond_ = 0.0;
+    hasSurfaceHorizontalMotionTimestamp_ = false;
     refreshLocalSurfaceFlowPatch(*status.snapshot, true);
     if (surface_.relief) {
         settleSurfaceLanding(surface_.explorer, radiusMeters, *surface_.relief);

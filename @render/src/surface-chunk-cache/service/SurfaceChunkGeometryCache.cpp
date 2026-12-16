@@ -103,6 +103,7 @@ void SurfaceChunkGeometryCache::resolveStaticChunks(std::span<const glm::vec4> s
         });
     }
 
+    staticEntries_.reserve(staticEntries_.size() + missingChunks.size());
     for (std::size_t index = 0U; index < missingChunks.size(); ++index) {
         builtChunks[index].lastUsedFrame = frameCounter_;
         const auto [iterator, inserted] = staticEntries_.emplace(missingKeys[index], std::move(builtChunks[index]));
@@ -163,6 +164,7 @@ void SurfaceChunkGeometryCache::resolveDynamicChunks(
             buildDynamicChunkBase(builtBases[index], missingChunks[index], relief, planetary, localFlow, explorer,
                                   radiusMeters);
         });
+        dynamicBases_.reserve(dynamicBases_.size() + missingChunks.size());
         for (std::size_t index = 0U; index < missingChunks.size(); ++index) {
             builtBases[index].lastUsedFrame = frameCounter_;
             dynamicBases_.emplace(missingKeys[index], std::move(builtBases[index]));

@@ -26,41 +26,36 @@ void releaseDormantSnapshotIfDifferent(PersistentSurfaceFlowStore& store,
     }
 }
 
-[[nodiscard]] double computeCatchUpBatchBudgetSeconds(const PersistentSurfaceFlowStore& store) noexcept {
+[[nodiscard]] std::uint64_t computeCatchUpBatchSubstepBudget(const PersistentSurfaceFlowStore& store) noexcept {
     const double configuredBatch = (std::isfinite(store.maximumCatchUpSeconds) && store.maximumCatchUpSeconds > 1.0e-9)
                                        ? store.maximumCatchUpSeconds
                                        : defaultLocalFlowMaximumCatchUpSeconds;
-    if (configuredBatch < defaultLocalFlowMaximumSubstepSeconds) {
-        return configuredBatch;
-    }
     const double wholeSubsteps = std::max(1.0, std::floor(configuredBatch / defaultLocalFlowMaximumSubstepSeconds));
-    return wholeSubsteps * defaultLocalFlowMaximumSubstepSeconds;
+    return static_cast<std::uint64_t>(wholeSubsteps);
 }
 
 [[nodiscard]] std::expected<void, std::string> catchUpPatchToSessionTime(
     PersistentSurfaceFlowStore& store, LocalSurfaceFlowPatch& patch, const simulation::time::SimulationClock& baseClock,
-    double targetSessionSeconds, core::WorkQueue* workQueue) {
+    double targetSessionSeconds, std::uint64_t targetSubsteps, core::WorkQueue* workQueue) {
     if (!patch.hasActiveMobileFlow) {
+        patch.completedCanonicalSubsteps = targetSubsteps;
         patch.localElapsedSeconds = targetSessionSeconds;
         patch.lastSimulationClock = simulation::time::advanceSimulationClock(baseClock, targetSessionSeconds);
         return {};
     }
 
-    const double batchBudgetSeconds = computeCatchUpBatchBudgetSeconds(store);
-    while (true) {
-        const double remainingSeconds = targetSessionSeconds - patch.localElapsedSeconds;
-        if (!(remainingSeconds > 1.0e-9)) {
-            break;
-        }
-        const double batchSeconds =
-            (remainingSeconds <= batchBudgetSeconds + 1.0e-7) ? remainingSeconds : batchBudgetSeconds;
-        const double previousElapsedSeconds = patch.localElapsedSeconds;
+    const std::uint64_t batchBudgetSubsteps = computeCatchUpBatchSubstepBudget(store);
+    while (patch.completedCanonicalSubsteps < targetSubsteps) {
+        const std::uint64_t remainingSubsteps = targetSubsteps - patch.completedCanonicalSubsteps;
+        const std::uint64_t batchSubsteps = std::min(remainingSubsteps, batchBudgetSubsteps);
+        const double batchSeconds = static_cast<double>(batchSubsteps) * defaultLocalFlowMaximumSubstepSeconds;
+        const std::uint64_t previousSubsteps = patch.completedCanonicalSubsteps;
         auto stepped = stepLocalSurfaceFlowPatch(patch, patch.lastSimulationClock, batchSeconds, &store.sharedWorkspace,
                                                  workQueue, &store.sharedRollbackState, 0U, false);
         if (!stepped) {
             return std::unexpected(std::move(stepped.error()));
         }
-        if (!(patch.localElapsedSeconds > previousElapsedSeconds)) {
+        if (!(patch.completedCanonicalSubsteps > previousSubsteps)) {
             break;
         }
     }
@@ -73,6 +68,7 @@ void clearPersistentSurfaceFlowStore(PersistentSurfaceFlowStore& store) noexcept
     store.sourceRunIdentity = 0U;
     store.sourceMatterRevision = 0U;
     store.sessionElapsedSeconds = 0.0;
+    store.completedCanonicalSubsteps = 0U;
     store.activeTileKey.reset();
     store.tiles.clear();
     store.archivedTiles.clear();
@@ -91,6 +87,7 @@ bool synchronizePersistentSurfaceFlowStoreSession(PersistentSurfaceFlowStore& st
     store.sourceRunIdentity = sourceRunIdentity;
     store.sourceMatterRevision = sourceMatterRevision;
     store.sessionElapsedSeconds = 0.0;
+    store.completedCanonicalSubsteps = 0U;
     return true;
 }
 
@@ -127,6 +124,8 @@ std::expected<LocalSurfaceFlowPatch*, std::string> selectOrAcquirePersistentSurf
         sessionReset ? 0.0
                      : std::max(0.0, std::isfinite(currentSessionElapsedSeconds) ? currentSessionElapsedSeconds : 0.0);
     store.sessionElapsedSeconds = effectiveSessionSeconds;
+    const std::uint64_t targetSubsteps = computeCanonicalSurfaceFlowSubstepCount(effectiveSessionSeconds);
+    store.completedCanonicalSubsteps = targetSubsteps;
 
     const double directionLength = glm::length(targetDirectionUnit);
     if (!std::isfinite(directionLength) || !(directionLength > 0.0)) {
@@ -166,7 +165,8 @@ std::expected<LocalSurfaceFlowPatch*, std::string> selectOrAcquirePersistentSurf
     entry.lastAccessSequence = ++store.nextAccessSequence;
     store.activeTileKey = selectedKey;
 
-    if (auto caughtUp = catchUpPatchToSessionTime(store, entry.patch, baseClock, effectiveSessionSeconds, workQueue);
+    if (auto caughtUp = catchUpPatchToSessionTime(store, entry.patch, baseClock, effectiveSessionSeconds,
+                                                  targetSubsteps, workQueue);
         !caughtUp) {
         return std::unexpected(std::move(caughtUp.error()));
     }
@@ -191,30 +191,39 @@ std::expected<simulation::surfaceFlow::SurfaceFlowLedger, std::string> stepActiv
     if (!std::isfinite(deltaSeconds) || !(deltaSeconds > 0.0)) {
         return simulation::surfaceFlow::SurfaceFlowLedger{};
     }
+    store.sessionElapsedSeconds += deltaSeconds;
+    const std::uint64_t targetSubsteps = computeCanonicalSurfaceFlowSubstepCount(store.sessionElapsedSeconds);
     LocalSurfaceFlowPatch* activePatch = activePersistentSurfaceFlowTile(store);
     if (activePatch == nullptr || !activePatch->hasActiveMobileFlow) {
-        store.sessionElapsedSeconds += deltaSeconds;
+        store.completedCanonicalSubsteps = targetSubsteps;
         if (activePatch != nullptr) {
+            activePatch->completedCanonicalSubsteps = targetSubsteps;
             activePatch->localElapsedSeconds = store.sessionElapsedSeconds;
             activePatch->lastSimulationClock = simulation::time::advanceSimulationClock(startClock, deltaSeconds);
-            return simulation::surfaceFlow::SurfaceFlowLedger{
-                .availableLiquidDepthMeters = activePatch->meanAvailableLiquidDepthMeters,
-            };
+            return simulation::surfaceFlow::SurfaceFlowLedger{.availableLiquidDepthMeters =
+                                                                  activePatch->meanAvailableLiquidDepthMeters};
         }
         return simulation::surfaceFlow::SurfaceFlowLedger{};
     }
+    if (targetSubsteps <= activePatch->completedCanonicalSubsteps) {
+        return simulation::surfaceFlow::SurfaceFlowLedger{.availableLiquidDepthMeters =
+                                                              activePatch->meanAvailableLiquidDepthMeters};
+    }
 
+    // Drive active live stepping along the exact same canonical 0.05 s integer tick axis as catch-up.
+    const std::uint64_t ticksToRun = targetSubsteps - activePatch->completedCanonicalSubsteps;
+    const double canonicalDeltaSeconds = static_cast<double>(ticksToRun) * defaultLocalFlowMaximumSubstepSeconds;
+    const simulation::time::SimulationClock canonicalStartClock = activePatch->lastSimulationClock;
     auto coupledGroup = collectSynchronizedCoupledTileGroup(store, *activePatch);
-    std::expected<simulation::surfaceFlow::SurfaceFlowLedger, std::string> ledger =
+    auto ledger =
         coupledGroup.size() >= 2U
-            ? stepCoupledSurfaceFlowTiles(store, coupledGroup, startClock, deltaSeconds, workQueue)
-            : stepLocalSurfaceFlowPatch(*activePatch, startClock, deltaSeconds, &store.sharedWorkspace, workQueue,
-                                        &store.sharedRollbackState, 0U, false);
+            ? stepCoupledSurfaceFlowTiles(store, coupledGroup, canonicalStartClock, canonicalDeltaSeconds, workQueue)
+            : stepLocalSurfaceFlowPatch(*activePatch, canonicalStartClock, canonicalDeltaSeconds,
+                                        &store.sharedWorkspace, workQueue, &store.sharedRollbackState, 0U, false);
     if (!ledger) {
         return std::unexpected(std::move(ledger.error()));
     }
-
-    store.sessionElapsedSeconds = activePatch->localElapsedSeconds;
+    store.completedCanonicalSubsteps = activePatch->completedCanonicalSubsteps;
     for (LocalSurfaceFlowPatch* tile : coupledGroup) {
         if (const auto iterator = store.tiles.find(tile->tileKey); iterator != store.tiles.end()) {
             iterator->second.lastAccessSequence = ++store.nextAccessSequence;

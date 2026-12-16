@@ -13,6 +13,7 @@ struct PersistentSurfaceFlowPointSample {
     double surfaceElevationMeters = 0.0;
     double mobileDepthMeters = 0.0;
     double temperatureKelvin = 0.0;
+    double skinTemperatureKelvin = 0.0;
     glm::dvec2 unitDischargeEastSouthSquareMetersPerSecond{0.0, 0.0};
 };
 

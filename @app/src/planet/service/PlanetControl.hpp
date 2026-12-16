@@ -8,9 +8,11 @@
 #include "planet/schema/PlanetFrame.hpp"
 #include "surface-explorer/schema/SurfaceMotion.hpp"
 #include "surface-flow-patch/schema/PersistentSurfaceFlowStore.hpp"
+#include "surface-flow-patch/service/SurfaceFlowTileCatchUpWorker.hpp"
 #include "surface-player-collision/service/SurfacePlayerCollision.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -160,6 +162,8 @@ class PlanetControl final {
         return lastSurfaceCollisionMilliseconds_;
     }
 
+    [[nodiscard]] bool surfaceFlowCatchUpPending() const noexcept;
+
     [[nodiscard]] std::expected<Frame, std::string> prepare();
     [[nodiscard]] const PlanetFrame* presented() const;
     [[nodiscard]] std::optional<std::uint64_t> presentedFrameNumber() const;
@@ -183,6 +187,8 @@ class PlanetControl final {
     [[nodiscard]] double currentViewportAspectRatio() const noexcept;
     void resetView(std::uint64_t runIdentity);
     void resetSurfaceState();
+    void cancelAsynchronousSurfaceFlowCatchUp() noexcept;
+    [[nodiscard]] bool pollAsynchronousSurfaceFlowCatchUp();
     void refreshLocalSurfaceFlowPatch(const engine::planetRun::Snapshot& snapshot, bool forceReinitialize);
     void synchronizeSurfaceWithSnapshot(const engine::planetRun::Snapshot& snapshot);
     void refreshSurfaceSelection(const engine::planetRun::Snapshot& snapshot);
@@ -215,6 +221,7 @@ class PlanetControl final {
     std::unique_ptr<engine::surfaceExplorer::SurfacePlayerCollision> surfaceCollision_;
     std::unique_ptr<engine::surfaceFlowPatch::PersistentSurfaceFlowStore> surfaceFlowStore_;
     std::unique_ptr<core::WorkQueue> surfaceFlowWorkQueue_;
+    std::unique_ptr<engine::surfaceFlowPatch::SurfaceFlowTileCatchUpWorker> surfaceFlowCatchUpWorker_;
     std::uint64_t surfaceRevision_ = 0U;
     std::size_t lastVisibleChunkCount_ = 0U;
     std::uint32_t lastMixedChunkCount_ = 0U;
@@ -222,6 +229,9 @@ class PlanetControl final {
     double lastSurfaceFlowMilliseconds_ = 0.0;
     double lastSurfaceCollisionMilliseconds_ = 0.0;
     bool surfaceMotionSteppedSinceLiveStep_ = false;
+    double lastSurfaceHorizontalSpeedMetersPerSecond_ = 0.0;
+    std::chrono::steady_clock::time_point lastSurfaceHorizontalMotionTimestamp_{};
+    bool hasSurfaceHorizontalMotionTimestamp_ = false;
 
     Frame prepared_;
     Frame submitted_;

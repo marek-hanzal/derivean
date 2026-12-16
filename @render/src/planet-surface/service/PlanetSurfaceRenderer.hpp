@@ -10,9 +10,11 @@
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
 #include "work-queue/service/WorkQueue.hpp"
+#include "world/schema/CameraExposureAdaptationState.hpp"
 
 #include <SDL3/SDL_gpu.h>
 #include <SDL3/SDL_rect.h>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <glm/vec4.hpp>
@@ -36,6 +38,10 @@ struct PlanetSurfaceDrawOptions {
     float surfaceAtmosphericPressureScale = 0.0f;
     float atmosphericScaleHeightMeters = 8400.0f;
     std::optional<SDL_Rect> viewport{};
+    // Optional explicit frame delta [seconds] for base-2 logarithmic temporal eye adaptation:
+    // negative uses measured wall-clock frame intervals, zero snaps directly to target exposure,
+    // and positive applies deterministic exponential adaptation for that exact duration.
+    float exposureAdaptationDeltaSeconds = -1.0f;
 };
 
 class PlanetSurfaceRenderer {
@@ -105,6 +111,10 @@ class PlanetSurfaceRenderer {
         return lastCameraExposureScale_;
     }
 
+    [[nodiscard]] float lastTargetCameraExposureScale() const noexcept {
+        return lastTargetCameraExposureScale_;
+    }
+
   private:
     void prepareSurfaceGeometry(const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
                                 const engine::surfaceExplorer::SurfaceRelief* relief, bool& staticUploadRequiredOut,
@@ -135,6 +145,10 @@ class PlanetSurfaceRenderer {
     std::size_t lastUploadedGeometryBytes_ = 0U;
     double lastRemeshMilliseconds_ = 0.0;
     double lastGpuEncodeMilliseconds_ = 0.0;
+    CameraExposureAdaptationState exposureAdaptationState_{};
+    std::chrono::steady_clock::time_point lastExposureFrameTimestamp_{};
+    bool hasExposureFrameTimestamp_ = false;
+    float lastTargetCameraExposureScale_ = 0.94f;
     float lastCameraExposureScale_ = 0.94f;
 };
 

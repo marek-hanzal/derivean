@@ -24,8 +24,10 @@ struct alignas(16) PlanetSurfaceUniforms {
     std::uint32_t gapOffset = 0U;
     std::uint32_t heightfieldOffset = 0U;
     float cameraExposureScale = 0.94f;
+    // x: reference bulk temperature (K), y: quiescent ambient skin temperature (K), z: solidus (K), w: liquidus (K).
+    glm::vec4 ambientMoltenSkinParameters{};
 };
 
-static_assert(sizeof(PlanetSurfaceUniforms) == 256U);
+static_assert(sizeof(PlanetSurfaceUniforms) == 272U);
 
 } // namespace derivean::render::world

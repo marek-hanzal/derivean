@@ -20,6 +20,8 @@ struct PlanetSurfaceUniforms {
     uint gapOffset;
     uint heightfieldOffset;
     float cameraExposureScale;
+    // x: reference bulk temperature (K), y: quiescent ambient skin temperature (K), z: solidus (K), w: liquidus (K).
+    float4 ambientMoltenSkinParameters;
 };
 
 struct PlanetSurfaceVertexOutput {

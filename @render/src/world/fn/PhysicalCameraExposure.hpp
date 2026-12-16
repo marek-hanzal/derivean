@@ -1,5 +1,8 @@
 #pragma once
 
+#include "world/schema/CameraExposureAdaptationState.hpp"
+
+#include <cstdint>
 #include <glm/vec3.hpp>
 
 namespace derivean::render::world {
@@ -7,12 +10,26 @@ namespace derivean::render::world {
 inline constexpr float nominalCameraExposureScale = 0.94f;
 inline constexpr double targetAdaptedLinearLuminance = 0.60;
 inline constexpr double backgroundSpaceSkyLuminance = 0.005;
+inline constexpr double defaultCameraExposureAdaptationTimeConstantSeconds = 0.28;
+inline constexpr double cameraExposureTeleportSnapDistanceMeters = 20.0;
+inline constexpr double maximumContinuousExposureDeltaSeconds = 1.5;
 
 // Evaluates CIE Rec. 709 linear luminance from linear sRGB color components.
 [[nodiscard]] double computeRec709LinearLuminance(const glm::vec3& linearColor) noexcept;
 
 // Evaluates photographic center-weighted metering sensitivity across normalized viewport coordinates in [-1, 1].
 [[nodiscard]] double evaluateCenterMeteringWeight(double horizontalNormalized, double verticalNormalized) noexcept;
+
+// Evaluates Simpson quadrature of first-derivative-continuous Tukey peripheral + center-weighted
+// angular metering sensitivity over [startAngleRadians, endAngleRadians].
+[[nodiscard]] double integrateAngularMeteringWeight(double horizontalNormalized, double startAngleRadians,
+                                                    double endAngleRadians,
+                                                    double maximumVerticalAngleRadians) noexcept;
+
+// Intersects a vertical angular band with the exact analytic planet ground arc on the unit circle.
+[[nodiscard]] bool intersectVerticalBandWithGroundArc(double bandStartAngleRadians, double bandEndAngleRadians,
+                                                      double nadirCenterAngleRadians, double groundHalfArcAngleRadians,
+                                                      double& groundStartAngleOut, double& groundEndAngleOut) noexcept;
 
 // Intersects a ray with an origin-centered sphere and writes the nearest positive hit distance.
 [[nodiscard]] bool intersectOriginCenteredSphere(const glm::dvec3& rayOrigin, const glm::dvec3& rayDirectionUnit,
@@ -26,6 +43,15 @@ inline constexpr double backgroundSpaceSkyLuminance = 0.005;
 // (ISO 2720:1974; Reinhard et al. 2002; Lagarde & de Rousiers 2014). Remains identically at
 // nominalCameraExposureScale for cold sunlit or night scenes and stops down smoothly on incandescent magma.
 [[nodiscard]] float computePhysicalAutoExposureScale(double meteredLinearLuminance) noexcept;
+
+// Advances smooth exponential eye adaptation in base-2 logarithmic exposure space (Lagarde & de Rousiers 2014).
+// Snaps directly to targetExposureScale on first frame, planetary revision change, daylight toggle, camera
+// teleport exceeding cameraExposureTeleportSnapDistanceMeters, or non-positive/discontinuous frame deltas.
+[[nodiscard]] float advanceAdaptedCameraExposureScale(
+    CameraExposureAdaptationState& state, float targetExposureScale, double frameDeltaSeconds,
+    std::uint64_t sourceRunIdentity, std::uint64_t sourceMatterRevision, const glm::dvec3& observerWorldPositionMeters,
+    bool daylightEnabled,
+    double adaptationTimeConstantSeconds = defaultCameraExposureAdaptationTimeConstantSeconds) noexcept;
 
 // Integrates center-weighted linear luminance across a deterministic 9 x 7 normalized viewport grid.
 template <typename EvaluateSampleLuminance>

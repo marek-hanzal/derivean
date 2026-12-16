@@ -161,9 +161,14 @@ InitialMobileLayerSample evaluateInitialMobileLayerSample(const AuthoritativeFlo
                   cellTemperature, interpolated.mixture.firstMeltSolidusTemperatureKelvin,
                   interpolated.mixture.liquidusTemperatureKelvin)
             : 0.0;
+    const double percolationThreshold = std::clamp(interpolated.mixture.meltPercolationThreshold, 0.0, 0.999);
+    const double mobileMeltFraction =
+        localLiquidFraction > percolationThreshold
+            ? std::clamp((localLiquidFraction - percolationThreshold) / (1.0 - percolationThreshold), 0.0, 1.0)
+            : 0.0;
     const double activeLayerThickness =
         std::min(interpolated.shellThicknessMeters, defaultLocalFlowMaximumFreeSurfaceLayerDepthMeters);
-    double mobileDepth = std::min(interpolated.availableLiquidDepthMeters, localLiquidFraction * activeLayerThickness);
+    double mobileDepth = std::min(interpolated.availableLiquidDepthMeters, mobileMeltFraction * activeLayerThickness);
     if (!(mobileDepth > simulation::surfaceFlow::defaultWettingThresholdMeters)) {
         mobileDepth = 0.0;
     }

@@ -88,6 +88,7 @@ std::uint64_t PlanetControl::pumpStorage() {
     if (runIdentity != viewRunIdentity_) {
         resetView(runIdentity);
     }
+    static_cast<void>(pollAsynchronousSurfaceFlowCatchUp());
     return runIdentity;
 }
 

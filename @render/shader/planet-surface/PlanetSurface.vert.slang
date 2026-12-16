@@ -33,7 +33,17 @@ float3 unpackSurfaceMatteAlbedo(float packedWord) {
 }
 
 float3 resolveSurfaceEmissionRadiance(float surfaceTemperatureKelvin) {
-    return surfaceTemperatureKelvin > 0.0 ? computePhysicalBlackbodyLinearColor(surfaceTemperatureKelvin) :
+    float effectiveTemperatureKelvin = surfaceTemperatureKelvin;
+    if (uniforms.ambientMoltenSkinParameters.x > 0.0 && uniforms.ambientMoltenSkinParameters.y > 0.0 &&
+        uniforms.ambientMoltenSkinParameters.w > uniforms.ambientMoltenSkinParameters.z &&
+        effectiveTemperatureKelvin > uniforms.ambientMoltenSkinParameters.z) {
+        const float meltWeight = smoothstep(uniforms.ambientMoltenSkinParameters.z,
+                                            uniforms.ambientMoltenSkinParameters.w, effectiveTemperatureKelvin);
+        const float skinScale = min(1.0, uniforms.ambientMoltenSkinParameters.y / uniforms.ambientMoltenSkinParameters.x);
+        effectiveTemperatureKelvin =
+            lerp(effectiveTemperatureKelvin, effectiveTemperatureKelvin * skinScale, meltWeight);
+    }
+    return effectiveTemperatureKelvin > 0.0 ? computePhysicalBlackbodyLinearColor(effectiveTemperatureKelvin) :
         float3(0.0);
 }
 

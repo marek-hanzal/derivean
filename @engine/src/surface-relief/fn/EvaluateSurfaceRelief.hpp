@@ -160,6 +160,8 @@ inline constexpr std::uint32_t invalidDelaunayTriangleHint = std::numeric_limits
                                                 &elevationMeters);
     }
     if (relief.localFlow && hasValidLocalSurfaceFlowSnapshot(*relief.localFlow)) {
+        sample.surfaceTemperatureKelvin =
+            evaluateAmbientQuiescentSkinTemperatureKelvin(*relief.localFlow, sample.surfaceTemperatureKelvin);
         double blendedElevation = elevationMeters;
         float blendedTemperature = sample.surfaceTemperatureKelvin;
         glm::vec3 blendedAlbedo = sample.matteAlbedoRgb;

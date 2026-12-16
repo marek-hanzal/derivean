@@ -10,6 +10,7 @@ bool verifyDesktopUiInteractions(render::device::GraphicsDevice& graphicsDevice)
 bool verifyOrbitalGlobe(render::device::GraphicsDevice& graphicsDevice);
 bool verifyPlanetSurface(render::device::GraphicsDevice& graphicsDevice);
 bool verifySurfaceFlowStress(render::device::GraphicsDevice& graphicsDevice);
+bool verifyHighSpeedFlight2000MetersPerSecond(render::device::GraphicsDevice& graphicsDevice);
 bool verifyTectonicReliefGpu(render::device::GraphicsDevice& graphicsDevice);
 bool verifyRendererPerformance(render::device::GraphicsDevice& graphicsDevice);
 bool verifySolarOptics(render::device::GraphicsDevice& graphicsDevice);

@@ -27,6 +27,7 @@ constexpr GpuContractSuite suites[]{
     {"orbital-globe", "orbitalGlobe", runDeviceContract<verifyOrbitalGlobe>},
     {"planet-surface", "planetSurface", runDeviceContract<verifyPlanetSurface>},
     {"surface-flow-stress", "surfaceFlowStress", runDeviceContract<verifySurfaceFlowStress>},
+    {"flight-2000ms", "flight2000MetersPerSecond", runDeviceContract<verifyHighSpeedFlight2000MetersPerSecond>},
     {"tectonic-relief", "tectonicRelief", runDeviceContract<verifyTectonicReliefGpu>},
     {"renderer-performance", "rendererPerformance", runDeviceContract<verifyRendererPerformance>},
     {"solar-optics", "solarOptics", runDeviceContract<verifySolarOptics>},

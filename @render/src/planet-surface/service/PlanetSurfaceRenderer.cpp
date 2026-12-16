@@ -12,6 +12,7 @@
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-relief/fn/SampleLocalSurfaceFlow.hpp"
+#include "world/fn/PhysicalCameraExposure.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -22,11 +23,8 @@
 #include <thread>
 
 namespace derivean::render::world {
-namespace {
 
 using namespace engine::surfaceExplorer;
-
-} // namespace
 
 PlanetSurfaceRenderer::~PlanetSurfaceRenderer() {
     release();
@@ -48,6 +46,10 @@ void PlanetSurfaceRenderer::release() noexcept {
     lastUploadedStaticChunks_.clear();
     hasUploadedStaticBuffer_ = false;
     hasUploadedDynamicBuffer_ = false;
+    exposureAdaptationState_ = {};
+    hasExposureFrameTimestamp_ = false;
+    lastTargetCameraExposureScale_ = nominalCameraExposureScale;
+    lastCameraExposureScale_ = nominalCameraExposureScale;
 }
 
 void PlanetSurfaceRenderer::prepareSurfaceGeometry(const SurfaceExplorer& explorer, double radiusMeters,
@@ -127,7 +129,8 @@ bool PlanetSurfaceRenderer::initialize(const device::GraphicsDevice& graphicsDev
     }
     if (!workQueue_) {
         const std::size_t hardwareThreads = std::thread::hardware_concurrency();
-        const std::size_t workerThreadCount = std::clamp<std::size_t>(hardwareThreads / 2U, 1U, 6U);
+        const std::size_t workerThreadCount =
+            std::clamp<std::size_t>(hardwareThreads > 2U ? (hardwareThreads - 2U) : 1U, 1U, 8U);
         workQueue_ = std::make_unique<core::WorkQueue>(workerThreadCount);
     }
     return true;
@@ -146,10 +149,20 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
     const float tangentHalfAngle = std::tan(0.5f * verticalFieldOfView);
     const auto view = readSurfaceExplorerView(explorer, radiusMeters, relief);
     selectVisibleSurfaceChunks(stream, view, radiusMeters, tangentHalfAngle, aspectRatio, visibleChunks_, relief,
-                               &explorer, &cullingCache_);
+                               &explorer, &cullingCache_, workQueue_.get());
     const glm::dvec3 viewUp = glm::cross(view.right, view.look);
-    lastCameraExposureScale_ = evaluatePlanetSurfaceCameraExposure(
-        explorer, view, viewUp, radiusMeters, tangentHalfAngle, aspectRatio, skyLayout, relief, options);
+    const auto frameTimestamp = std::chrono::steady_clock::now();
+    const double exposureDeltaSeconds =
+        options.exposureAdaptationDeltaSeconds >= 0.0f
+            ? static_cast<double>(options.exposureAdaptationDeltaSeconds)
+            : (hasExposureFrameTimestamp_
+                   ? std::chrono::duration<double>(frameTimestamp - lastExposureFrameTimestamp_).count()
+                   : 0.0);
+    lastExposureFrameTimestamp_ = frameTimestamp;
+    hasExposureFrameTimestamp_ = true;
+    lastCameraExposureScale_ = resolveAdaptedPlanetSurfaceCameraExposure(
+        exposureAdaptationState_, explorer, view, viewUp, radiusMeters, tangentHalfAngle, aspectRatio, skyLayout,
+        relief, options, exposureDeltaSeconds, lastTargetCameraExposureScale_);
     const PlanetSurfaceUniforms surface =
         buildPlanetSurfaceUniforms(explorer, view, viewUp, radiusMeters, aspectRatio, verticalFieldOfView, skyLayout,
                                    options, lastCameraExposureScale_);
@@ -184,30 +197,30 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
     const PlanetSurfaceSkyUniforms sky =
         buildPlanetSurfaceSkyUniforms(explorer, view, viewUp, radiusMeters, tangentHalfAngle, aspectRatio, skyLayout,
                                       options, lastCameraExposureScale_);
-    SDL_GPUColorTargetInfo color{};
-    color.texture = colorTarget;
-    color.clear_color = {0.010f, 0.012f, 0.018f, 1.0f};
-    color.load_op = SDL_GPU_LOADOP_CLEAR;
-    color.store_op = SDL_GPU_STOREOP_STORE;
-    SDL_GPUDepthStencilTargetInfo depth{};
-    depth.texture = depthTarget;
-    depth.load_op = SDL_GPU_LOADOP_CLEAR;
-    depth.store_op = SDL_GPU_STOREOP_DONT_CARE;
-    depth.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
-    depth.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
+    const SDL_GPUColorTargetInfo color{
+        .texture = colorTarget,
+        .clear_color = {0.010f, 0.012f, 0.018f, 1.0f},
+        .load_op = SDL_GPU_LOADOP_CLEAR,
+        .store_op = SDL_GPU_STOREOP_STORE,
+    };
+    const SDL_GPUDepthStencilTargetInfo depth{
+        .texture = depthTarget,
+        .load_op = SDL_GPU_LOADOP_CLEAR,
+        .store_op = SDL_GPU_STOREOP_DONT_CARE,
+        .stencil_load_op = SDL_GPU_LOADOP_DONT_CARE,
+        .stencil_store_op = SDL_GPU_STOREOP_DONT_CARE,
+    };
     auto* pass = SDL_BeginGPURenderPass(commands, &color, 1U, &depth);
     if (pass == nullptr) {
         return false;
     }
     if (options.viewport && options.viewport->w > 0 && options.viewport->h > 0) {
-        const SDL_GPUViewport gpuViewport{
-            .x = static_cast<float>(options.viewport->x),
-            .y = static_cast<float>(options.viewport->y),
-            .w = static_cast<float>(options.viewport->w),
-            .h = static_cast<float>(options.viewport->h),
-            .min_depth = 0.0f,
-            .max_depth = 1.0f,
-        };
+        const SDL_GPUViewport gpuViewport{static_cast<float>(options.viewport->x),
+                                          static_cast<float>(options.viewport->y),
+                                          static_cast<float>(options.viewport->w),
+                                          static_cast<float>(options.viewport->h),
+                                          0.0f,
+                                          1.0f};
         SDL_SetGPUViewport(pass, &gpuViewport);
         SDL_SetGPUScissor(pass, &*options.viewport);
     }
@@ -216,7 +229,7 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
         SDL_BindGPUGraphicsPipeline(pass, surfacePipeline_);
         const SDL_GPUBufferBinding indexBinding{indices_, 0U};
         SDL_BindGPUIndexBuffer(pass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_16BIT);
-        drawSurfaceGeometryGpuBuffer(pass, commands, surface, staticBuffer_);
+        drawSurfaceGeometryGpuBuffer(pass, commands, withAmbientMoltenSkinUniforms(surface, relief), staticBuffer_);
         drawSurfaceGeometryGpuBuffer(pass, commands, surface, dynamicBuffer_);
     }
 

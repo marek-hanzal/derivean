@@ -37,6 +37,7 @@ void resetPatchToInactive(LocalSurfaceFlowPatch& patch) noexcept {
     patch.cellInitialBedsMeters.clear();
     patch.cellThermalExpansivitiesPerKelvin.clear();
     patch.cellBoundaryOpenFaceLengthsMeters.clear();
+    patch.cellSkinTemperaturesKelvin.clear();
     patch.cellDirectionsUnit.clear();
     patch.cellInitialGlobalTangentVelocitiesMetersPerSecond.clear();
     patch.cellIronFractions.clear();
@@ -138,6 +139,7 @@ void initializeLocalSurfaceFlowPatch(LocalSurfaceFlowPatch& patch, const planetR
     patch.cellInitialBedsMeters.resize(cellCount);
     patch.cellThermalExpansivitiesPerKelvin.resize(cellCount);
     patch.cellBoundaryOpenFaceLengthsMeters.assign(cellCount, 0.0);
+    patch.cellSkinTemperaturesKelvin.resize(cellCount);
     patch.cellDirectionsUnit.resize(cellCount);
     patch.cellInitialGlobalTangentVelocitiesMetersPerSecond.resize(cellCount);
     patch.cellIronFractions.resize(cellCount);
@@ -195,6 +197,7 @@ void initializeLocalSurfaceFlowPatch(LocalSurfaceFlowPatch& patch, const planetR
             patch.state.cells[index] =
                 buildInitialSurfaceFlowCellState(interpolated, bedElevation, mobileLayer.mobileDepthMeters,
                                                  mobileLayer.temperatureKelvin, mobileLayer.liquidMassFraction, 0.0);
+            patch.cellSkinTemperaturesKelvin[index] = mobileLayer.temperatureKelvin;
 
             maximumMobileDepth = std::max(maximumMobileDepth, mobileLayer.mobileDepthMeters);
             maximumLiquidFraction = std::max(maximumLiquidFraction, mobileLayer.liquidMassFraction);
@@ -211,6 +214,7 @@ void initializeLocalSurfaceFlowPatch(LocalSurfaceFlowPatch& patch, const planetR
     patch.maximumLiquidFractionInPatch = maximumLiquidFraction;
     patch.surfaceGravityMetersPerSecondSquared = world::combined(gravitySum) / static_cast<double>(cellCount);
     patch.meanAvailableLiquidDepthMeters = world::combined(availableLiquidDepthSum) / static_cast<double>(cellCount);
+    patch.completedCanonicalSubsteps = 0U;
     patch.lastSimulationClock = initialClock;
     patch.solverConfiguration = SurfaceFlowConfiguration{
         .minimumSurfaceThermalSkinMeters = defaultSurfaceThermalSkinMeters,

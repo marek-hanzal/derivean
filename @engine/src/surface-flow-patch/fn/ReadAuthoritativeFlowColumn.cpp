@@ -141,9 +141,19 @@ AuthoritativeFlowColumnData readAuthoritativeFlowColumnData(const planetRun::Sna
 
     const double totalMassKilograms = mixture->totalMassKilograms;
     const double cellVolumeCubicMeters = fields.volumeCubicMeters[topCellIndex];
-    const double availableLiquidDepthMeters =
-        std::max(0.0, mixture->liquidVolumeCubicMeters / surfaceColumnAreaSquareMeters);
     const double shellThicknessMeters = std::max(0.0, cellVolumeCubicMeters / surfaceColumnAreaSquareMeters);
+    // Match global BuildPlanetSurfaceFlowState percolation gating (Costa et al. 2009): locked crystalline mush
+    // below meltPercolationThreshold behaves as rigid crust (0 m mobile depth) and never activates a fluid overlay.
+    const double liquidVolumeFraction =
+        mixture->totalVolumeCubicMeters > 0.0
+            ? std::clamp(mixture->liquidVolumeCubicMeters / mixture->totalVolumeCubicMeters, 0.0, 1.0)
+            : 0.0;
+    const double percolationThreshold = std::clamp(mixture->meltPercolationThreshold, 0.0, 0.999);
+    const double mobileMeltFraction =
+        liquidVolumeFraction > percolationThreshold
+            ? std::clamp((liquidVolumeFraction - percolationThreshold) / (1.0 - percolationThreshold), 0.0, 1.0)
+            : 0.0;
+    const double availableLiquidDepthMeters = mobileMeltFraction * shellThicknessMeters;
 
     double substrateTemperatureKelvin = topState.temperatureKelvin;
     double substrateConductanceWattsPerSquareMeterKelvin = 0.0;

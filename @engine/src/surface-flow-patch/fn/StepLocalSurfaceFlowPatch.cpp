@@ -1,6 +1,7 @@
 #include "surface-flow-patch/fn/StepLocalSurfaceFlowPatch.hpp"
 
 #include "surface-flow-patch/fn/AdvanceSurfaceFlowMomentumOperators.hpp"
+#include "surface-flow-patch/fn/AdvanceSurfaceFlowThermalSkin.hpp"
 #include "surface-flow-patch/fn/EvaluateLocalSurfaceTides.hpp"
 #include "surface-flow-patch/fn/PublishLocalSurfaceFlowSnapshot.hpp"
 #include "surface-flow/fn/AccumulateSurfaceFlowLedger.hpp"
@@ -54,7 +55,9 @@ std::expected<simulation::surfaceFlow::SurfaceFlowLedger, std::string> stepLocal
     simulation::surfaceFlow::SurfaceFlowState& previousState =
         rollbackStateBuffer != nullptr ? *rollbackStateBuffer : localRollbackState;
     previousState = patch.state;
+    std::vector<double> previousSkinTemperatures = patch.cellSkinTemperaturesKelvin;
     const double previousElapsedSeconds = patch.localElapsedSeconds;
+    const std::uint64_t previousCompletedCanonicalSubsteps = patch.completedCanonicalSubsteps;
     const simulation::time::SimulationClock previousClock = patch.lastSimulationClock;
 
     simulation::surfaceFlow::SurfaceFlowWorkspace localWorkspace{};
@@ -64,21 +67,53 @@ std::expected<simulation::surfaceFlow::SurfaceFlowLedger, std::string> stepLocal
     std::vector<simulation::surfaceFlow::SurfaceFlowLedger> substepLedgers;
     substepLedgers.reserve(static_cast<std::size_t>(substepCount));
     std::vector<double> scratchDischarges;
+    PreStepThermalSkinSnapshot preStepSkinSnapshot{};
     simulation::time::SimulationClock stepClock = liveClock;
 
+    const bool useCoupledRadiativeSkin = patch.solverConfiguration.enableThermalEvolution;
+    simulation::surfaceFlow::SurfaceFlowConfiguration hydrodynamicConfiguration = patch.solverConfiguration;
+    if (useCoupledRadiativeSkin) {
+        hydrodynamicConfiguration.enableThermalEvolution = false;
+        hydrodynamicConfiguration.enablePhaseExchange = false;
+    }
+
+    const auto restoreRollbackState = [&]() {
+        patch.state = std::move(previousState);
+        patch.cellSkinTemperaturesKelvin = std::move(previousSkinTemperatures);
+        patch.localElapsedSeconds = previousElapsedSeconds;
+        patch.completedCanonicalSubsteps = previousCompletedCanonicalSubsteps;
+        patch.lastSimulationClock = previousClock;
+    };
+
+    const bool isCanonicalSubstep = substepSeconds == defaultLocalFlowMaximumSubstepSeconds;
     for (int substep = 0; substep < substepCount; ++substep) {
-        patch.localElapsedSeconds += substepSeconds;
+        if (isCanonicalSubstep) {
+            ++patch.completedCanonicalSubsteps;
+            patch.localElapsedSeconds =
+                static_cast<double>(patch.completedCanonicalSubsteps) * defaultLocalFlowMaximumSubstepSeconds;
+        } else {
+            patch.localElapsedSeconds += substepSeconds;
+        }
         stepClock = simulation::time::advanceSimulationClock(stepClock, substepSeconds);
         const LocalAstronomicalTidalForcing forcing = evaluateLocalAstronomicalTidalForcing(patch, stepClock);
         advancePatchMomentumPreStep(patch, forcing, substepSeconds, scratchDischarges);
         applyPatchAstronomicalForcing(patch, stepClock, workQueue);
+        if (useCoupledRadiativeSkin) {
+            capturePreStepThermalSkinSnapshot(patch, preStepSkinSnapshot);
+        }
         auto ledger = simulation::surfaceFlow::evolveSurfaceFlow(*patch.sharedGraph, patch.state, substepSeconds,
-                                                                 patch.solverConfiguration, workspace, {}, workQueue);
+                                                                 hydrodynamicConfiguration, workspace, {}, workQueue);
         if (!ledger) {
-            patch.state = previousState;
-            patch.localElapsedSeconds = previousElapsedSeconds;
-            patch.lastSimulationClock = previousClock;
+            restoreRollbackState();
             return std::unexpected(std::move(ledger.error()));
+        }
+        if (useCoupledRadiativeSkin) {
+            advancePatchRadiativeSurfaceSkin(patch, preStepSkinSnapshot, workspace, substepSeconds, workQueue, *ledger);
+        } else {
+            patch.cellSkinTemperaturesKelvin.resize(patch.state.cells.size());
+            for (std::size_t cellIndex = 0U; cellIndex < patch.state.cells.size(); ++cellIndex) {
+                patch.cellSkinTemperaturesKelvin[cellIndex] = patch.state.cells[cellIndex].temperatureKelvin;
+            }
         }
         ledger->availableLiquidDepthMeters = patch.meanAvailableLiquidDepthMeters;
         substepLedgers.push_back(*ledger);
@@ -90,9 +125,7 @@ std::expected<simulation::surfaceFlow::SurfaceFlowLedger, std::string> stepLocal
     if (!std::isfinite(aggregatedLedger.relativeVolumeConservationError) ||
         aggregatedLedger.relativeVolumeConservationError >
             patch.solverConfiguration.volumeConservationRelativeTolerance) {
-        patch.state = previousState;
-        patch.localElapsedSeconds = previousElapsedSeconds;
-        patch.lastSimulationClock = previousClock;
+        restoreRollbackState();
         return std::unexpected(std::format(
             "Local surface-flow multi-substep interval violated volume conservation (relError {:.3e} > {:.3e})",
             aggregatedLedger.relativeVolumeConservationError,

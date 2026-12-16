@@ -4,6 +4,7 @@
 #include "planet-surface/fn/SurfaceFlashlightSettings.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
+#include "surface-relief/schema/LocalSurfaceFlowSnapshot.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -87,6 +88,20 @@ PlanetSurfaceSkyUniforms buildPlanetSurfaceSkyUniforms(
                                        static_cast<float>(radiusMeters), 0.0f},
         .layout = skyLayout,
     };
+}
+
+PlanetSurfaceUniforms withAmbientMoltenSkinUniforms(PlanetSurfaceUniforms uniforms,
+                                                    const engine::surfaceExplorer::SurfaceRelief* relief) noexcept {
+    if (relief != nullptr && relief->localFlow &&
+        engine::surfaceExplorer::hasValidLocalSurfaceFlowSnapshot(*relief->localFlow)) {
+        uniforms.ambientMoltenSkinParameters = {
+            static_cast<float>(relief->localFlow->ambientSkinReferenceBulkKelvin),
+            static_cast<float>(relief->localFlow->ambientSkinTemperatureKelvin),
+            static_cast<float>(relief->localFlow->ambientSkinSolidusKelvin),
+            static_cast<float>(relief->localFlow->ambientSkinLiquidusKelvin),
+        };
+    }
+    return uniforms;
 }
 
 } // namespace derivean::render::world

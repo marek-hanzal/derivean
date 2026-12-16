@@ -75,7 +75,10 @@ SampledSurfaceCell evaluateDynamicFlowCell(const LocalSurfaceFlowSnapshot& local
                                            const SampledSurfaceCell& baseCell,
                                            PackedAlbedoCache& albedoCache) noexcept {
     if (cellTemplate.southWestIndex == invalidLocalFlowCellIndex) {
-        return baseCell;
+        SampledSurfaceCell ambientCell = baseCell;
+        ambientCell.surfaceTemperatureKelvin =
+            evaluateAmbientQuiescentSkinTemperatureKelvin(localFlow, baseCell.surfaceTemperatureKelvin);
+        return ambientCell;
     }
     const std::size_t stride = localFlow.gridSideCells;
     const std::size_t southWestIndex = cellTemplate.southWestIndex;
@@ -110,10 +113,11 @@ SampledSurfaceCell evaluateDynamicFlowCell(const LocalSurfaceFlowSnapshot& local
     glm::vec3 finalAlbedo = patchAlbedo;
     if (blendFloat < 1.0f) {
         const double blendDouble = static_cast<double>(blendFloat);
+        const float ambientBaseTemperature =
+            evaluateAmbientQuiescentSkinTemperatureKelvin(localFlow, cellTemplate.baseTemperatureKelvin);
         finalElevation =
             cellTemplate.baseElevationMeters + blendDouble * (patchElevation - cellTemplate.baseElevationMeters);
-        finalTemperature =
-            cellTemplate.baseTemperatureKelvin + blendFloat * (patchTemperature - cellTemplate.baseTemperatureKelvin);
+        finalTemperature = ambientBaseTemperature + blendFloat * (patchTemperature - ambientBaseTemperature);
         finalAlbedo = cellTemplate.baseMatteAlbedoRgb + blendFloat * (patchAlbedo - cellTemplate.baseMatteAlbedoRgb);
     }
     return SampledSurfaceCell{
