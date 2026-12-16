@@ -1,4 +1,4 @@
-// Cohesive 3D planetary surface renderer (~275 lines): owns chunk geometry caches, clipmap lighting updates,
+// Cohesive 3D planetary surface renderer (~283 lines): owns chunk geometry caches, clipmap lighting updates,
 // reversed-Z linear HDR surface/sky pass recording, and pre-AgX Jimenez (2014) optical bloom resolve.
 #include "planet-surface/service/PlanetSurfaceRenderer.hpp"
 
@@ -47,16 +47,16 @@ void PlanetSurfaceRenderer::release() noexcept {
     cullingCache_ = {};
     chunkCache_.clear();
     lastUploadedStaticChunks_.clear();
-    hasUploadedStaticBuffer_ = hasUploadedDynamicBuffer_ = hasExposureFrameTimestamp_ = false;
+    hasUploadedStaticBuffer_ = hasUploadedDynamicBuffer_ = hasDisplayClockOrigin_ = hasExposureFrameTimestamp_ = false;
     exposureAdaptationState_ = {};
     lastTargetCameraExposureScale_ = lastCameraExposureScale_ = nominalCameraExposureScale;
 }
 
 void PlanetSurfaceRenderer::prepareSurfaceGeometry(const SurfaceExplorer& explorer, double radiusMeters,
-                                                   const SurfaceRelief* relief, bool& staticUploadRequiredOut,
-                                                   bool& dynamicUploadRequiredOut) {
+                                                   const SurfaceRelief* relief, double displayTimeSeconds,
+                                                   bool& staticUploadRequiredOut, bool& dynamicUploadRequiredOut) {
     const auto remeshStarted = std::chrono::steady_clock::now();
-    chunkCache_.beginFrame();
+    chunkCache_.beginFrame(displayTimeSeconds);
     staticChunks_.clear();
     dynamicCandidates_.clear();
     resolvedDynamicEntries_.clear();
@@ -101,10 +101,11 @@ void PlanetSurfaceRenderer::prepareSurfaceGeometry(const SurfaceExplorer& explor
         }
     }
 
+    bool staticTransitionsUpdated = false;
     chunkCache_.resolveStaticChunks(staticChunks_, explorer, radiusMeters, relief, workQueue_.get(),
-                                    resolvedStaticEntries_, lastRemeshedStaticChunkCount_);
+                                    resolvedStaticEntries_, lastRemeshedStaticChunkCount_, &staticTransitionsUpdated);
     const bool staticUnchanged = hasUploadedStaticBuffer_ && lastRemeshedStaticChunkCount_ == 0U &&
-                                 lastUploadedStaticEpoch_ == chunkCache_.cacheEpoch() &&
+                                 !staticTransitionsUpdated && lastUploadedStaticEpoch_ == chunkCache_.cacheEpoch() &&
                                  lastUploadedStaticChunks_ == staticChunks_;
     staticUploadRequiredOut = !staticUnchanged;
     lastRemeshMilliseconds_ =
@@ -154,12 +155,18 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
     }
     constexpr float verticalFieldOfView = 62.0f * std::numbers::pi_v<float> / 180.0f;
     const float tangentHalfAngle = std::tan(0.5f * verticalFieldOfView);
+    const auto frameTimestamp = std::chrono::steady_clock::now();
+    if (!hasDisplayClockOrigin_) {
+        displayClockOrigin_ = frameTimestamp;
+        hasDisplayClockOrigin_ = true;
+    }
+    const double displayTimeSeconds = std::chrono::duration<double>(frameTimestamp - displayClockOrigin_).count();
+    cullingCache_.displayTimeSeconds = displayTimeSeconds;
     warmRegionalCrustCascadeForExplorer(relief, explorer, radiusMeters, workQueue_.get());
     const auto view = readSurfaceExplorerView(explorer, radiusMeters, relief);
     selectVisibleSurfaceChunks(stream, view, radiusMeters, tangentHalfAngle, aspectRatio, visibleChunks_, relief,
                                &explorer, &cullingCache_, workQueue_.get());
     const glm::dvec3 viewUp = glm::cross(view.right, view.look);
-    const auto frameTimestamp = std::chrono::steady_clock::now();
     const double exposureDeltaSeconds =
         options.exposureAdaptationDeltaSeconds >= 0.0f
             ? static_cast<double>(options.exposureAdaptationDeltaSeconds)
@@ -185,7 +192,8 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
 
     bool staticUploadRequired = false;
     bool dynamicUploadRequired = false;
-    prepareSurfaceGeometry(explorer, radiusMeters, relief, staticUploadRequired, dynamicUploadRequired);
+    prepareSurfaceGeometry(explorer, radiusMeters, relief, displayTimeSeconds, staticUploadRequired,
+                           dynamicUploadRequired);
 
     const auto gpuEncodeStarted = std::chrono::steady_clock::now();
     lastUploadedGeometryBytes_ = 0U;

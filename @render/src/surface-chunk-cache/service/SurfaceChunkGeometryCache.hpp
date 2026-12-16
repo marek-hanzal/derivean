@@ -11,11 +11,13 @@
 #include "surface-relief/schema/SurfaceRelief.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <glm/vec4.hpp>
 #include <span>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace derivean::render::world {
@@ -29,15 +31,24 @@ class SurfaceChunkGeometryCache {
     void synchronizeBaseIdentity(const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
                                  const engine::surfaceExplorer::SurfaceRelief* relief) noexcept;
 
-    void beginFrame() noexcept {
+    // Pass non-negative monotonic displayTimeSeconds to drive lockstep temporal cross-fade even while paused.
+    // Negative (default) disables temporal cross-fade for instant synchronous replacement checks.
+    void beginFrame(double displayTimeSeconds = -1.0) noexcept {
         ++frameCounter_;
+        if (displayTimeSeconds >= 0.0) {
+            displayTimeEnabled_ = true;
+            currentDisplayTimeSeconds_ =
+                staticEntries_.empty() ? displayTimeSeconds : std::max(currentDisplayTimeSeconds_, displayTimeSeconds);
+        } else {
+            displayTimeEnabled_ = false;
+        }
     }
 
     void resolveStaticChunks(std::span<const glm::vec4> staticChunks,
                              const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
                              const engine::surfaceExplorer::SurfaceRelief* relief, core::WorkQueue* workQueue,
                              std::vector<const CachedSurfaceChunkGeometry*>& resolvedEntriesOut,
-                             std::size_t& remeshedCountOut);
+                             std::size_t& remeshedCountOut, bool* anyTransitionUpdatedOut = nullptr);
 
     void resolveDynamicChunks(std::span<const glm::vec4> dynamicCandidates,
                               const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
@@ -56,7 +67,20 @@ class SurfaceChunkGeometryCache {
         return staticEntries_.size();
     }
 
+    [[nodiscard]] std::size_t activeTransitionCount() const noexcept {
+        return activeTransitionKeys_.size();
+    }
+
+    [[nodiscard]] std::size_t lastFrameTransitionUpdatedCount() const noexcept {
+        return lastFrameTransitionUpdatedCount_;
+    }
+
   private:
+    void commitRebuiltStaticChunks(std::span<const glm::vec4> missingChunks,
+                                   std::span<const SurfaceChunkCacheKey> missingKeys,
+                                   std::vector<CachedSurfaceChunkGeometry>& builtChunks,
+                                   const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
+                                   bool usesRegionalCascade, bool highSpeedFlight, std::uint64_t afterBakeVersion);
     void evictStaticEntriesIfNeeded();
     void evictDynamicBasesIfNeeded();
 
@@ -66,12 +90,16 @@ class SurfaceChunkGeometryCache {
     bool hasFlowAnchorIdentity_ = false;
     std::uint64_t cacheEpoch_ = 0U;
     std::uint64_t frameCounter_ = 0U;
+    double currentDisplayTimeSeconds_ = 0.0;
+    bool displayTimeEnabled_ = false;
     std::size_t totalStaticEstimatedBytes_ = 0U;
+    std::size_t lastFrameTransitionUpdatedCount_ = 0U;
     std::uint64_t lastDynamicPatchRevision_ = 0U;
     bool hasDynamicBaked_ = false;
     std::vector<SurfaceChunkCacheKey> lastDynamicKeys_;
 
     std::unordered_map<SurfaceChunkCacheKey, CachedSurfaceChunkGeometry, SurfaceChunkCacheKeyHash> staticEntries_;
+    std::unordered_set<SurfaceChunkCacheKey, SurfaceChunkCacheKeyHash> activeTransitionKeys_;
     std::unordered_map<SurfaceChunkCacheKey, CachedDynamicChunkBase, SurfaceChunkCacheKeyHash> dynamicBases_;
 };
 

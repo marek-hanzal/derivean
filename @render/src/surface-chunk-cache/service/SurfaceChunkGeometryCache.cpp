@@ -1,10 +1,12 @@
-// Cohesive static & dynamic surface chunk LRU geometry cache (~315 lines): owns identity synchronization,
-// atomic cascade-version tile-footprint invalidation, dynamic flow base caching, and memory-bounded LRU eviction.
+// Cohesive static & dynamic surface chunk LRU geometry cache (~492 lines): owns identity synchronization,
+// atomic cascade-version tile-footprint invalidation, lockstep display-time temporal heightfield cross-fading,
+// dynamic flow base caching, and memory-bounded LRU eviction.
 #include "surface-chunk-cache/service/SurfaceChunkGeometryCache.hpp"
 
 #include "regional-surface-geometry/fn/PackSurfaceAlbedo.hpp"
 #include "surface-chunk-cache/fn/BakePlanetarySurfaceChunk.hpp"
 #include "surface-chunk-cache/fn/BakeSurfaceChunkGeometry.hpp"
+#include "surface-chunk-cache/fn/BlendHeightfieldChunkTransition.hpp"
 #include "surface-chunk-cache/fn/CheckWarmRegionalCascade.hpp"
 #include "surface-chunk-cache/fn/EvaluateDynamicFlowChunk.hpp"
 #include "surface-chunk-cache/fn/EvictLeastRecentlyUsed.hpp"
@@ -27,9 +29,11 @@ constexpr std::size_t maximumDynamicBaseCacheEntries = 4'096U;
 
 void SurfaceChunkGeometryCache::clear() noexcept {
     staticEntries_.clear();
+    activeTransitionKeys_.clear();
     dynamicBases_.clear();
     lastDynamicKeys_.clear();
     totalStaticEstimatedBytes_ = 0U;
+    lastFrameTransitionUpdatedCount_ = 0U;
     hasBaseIdentity_ = false;
     hasFlowAnchorIdentity_ = false;
     hasDynamicBaked_ = false;
@@ -47,11 +51,174 @@ void SurfaceChunkGeometryCache::synchronizeBaseIdentity(const SurfaceExplorer& e
     }
 }
 
+void SurfaceChunkGeometryCache::commitRebuiltStaticChunks(std::span<const glm::vec4> missingChunks,
+                                                          std::span<const SurfaceChunkCacheKey> missingKeys,
+                                                          std::vector<CachedSurfaceChunkGeometry>& builtChunks,
+                                                          const SurfaceExplorer& explorer, double radiusMeters,
+                                                          bool usesRegionalCascade, bool highSpeedFlight,
+                                                          std::uint64_t afterBakeVersion) {
+    const std::size_t rebuiltCount = missingChunks.size();
+    std::vector<bool> wantsMorph(rebuiltCount, false);
+    std::vector<std::size_t> morphQueue;
+    std::vector<std::size_t> unmarkedEligibleIndices;
+
+    if (displayTimeEnabled_) {
+        morphQueue.reserve(rebuiltCount);
+        unmarkedEligibleIndices.reserve(rebuiltCount);
+        for (std::size_t index = 0U; index < rebuiltCount; ++index) {
+            auto existing = staticEntries_.find(missingKeys[index]);
+            if (existing == staticEntries_.end()) {
+                continue;
+            }
+            if (existing->second.transitionActive) {
+                const std::size_t previousBytes = existing->second.estimatedBytes;
+                if (advanceHeightfieldChunkTransition(existing->second, currentDisplayTimeSeconds_)) {
+                    ++lastFrameTransitionUpdatedCount_;
+                }
+                if (!existing->second.transitionActive) {
+                    totalStaticEstimatedBytes_ -= std::min(totalStaticEstimatedBytes_, previousBytes);
+                    updateSurfaceChunkEstimatedBytesWithTransition(existing->second);
+                    totalStaticEstimatedBytes_ += existing->second.estimatedBytes;
+                    activeTransitionKeys_.erase(missingKeys[index]);
+                }
+            }
+            if (!canMorphHeightfieldChunkReplacement(existing->second, builtChunks[index])) {
+                continue;
+            }
+            const HeightfieldElevationTransitionDelta delta = measureHeightfieldElevationTransition(
+                existing->second.heightfieldRoofWords, builtChunks[index].heightfieldRoofWords);
+            const double conservativeDistanceMeters = computeConservativeChunkCameraDistanceMeters(
+                missingChunks[index], delta.maximumElevationMeters, explorer, radiusMeters);
+            const bool exceedsPixelThreshold =
+                delta.maximumElevationDifferenceMeters > heightfieldTemporalTransitionMinimumElevationMeters &&
+                (delta.maximumElevationDifferenceMeters / conservativeDistanceMeters) >
+                    heightfieldTemporalTransitionMinimumAngularDeltaRadians;
+            if (existing->second.transitionActive || exceedsPixelThreshold) {
+                wantsMorph[index] = true;
+                morphQueue.push_back(index);
+            } else if (delta.maximumElevationDifferenceMeters > heightfieldTemporalTransitionConnectedEpsilonMeters) {
+                unmarkedEligibleIndices.push_back(index);
+            }
+        }
+
+        // Propagate lockstep morph eligibility across touching chunks in this batch so shared edges never split
+        // between a snapping chunk and a morphing neighbor.
+        for (std::size_t queueHead = 0U; queueHead < morphQueue.size(); ++queueHead) {
+            const glm::vec4 frontierChunk = missingChunks[morphQueue[queueHead]];
+            for (std::size_t slot = 0U; slot < unmarkedEligibleIndices.size();) {
+                const std::size_t candidateIndex = unmarkedEligibleIndices[slot];
+                if (surfaceChunkRectanglesTouchOrOverlap(frontierChunk, missingChunks[candidateIndex])) {
+                    wantsMorph[candidateIndex] = true;
+                    morphQueue.push_back(candidateIndex);
+                    unmarkedEligibleIndices[slot] = unmarkedEligibleIndices.back();
+                    unmarkedEligibleIndices.pop_back();
+                } else {
+                    ++slot;
+                }
+            }
+        }
+
+        // Re-anchor any adjacent already-transitioning chunk to the exact same start clock so staggered partial
+        // tile arrivals preserve 0.000000 m shared-edge and ghost-border normal continuity on every frame.
+        if (!morphQueue.empty() && !activeTransitionKeys_.empty()) {
+            std::unordered_set<SurfaceChunkCacheKey, SurfaceChunkCacheKeyHash> rebuiltKeySet(missingKeys.begin(),
+                                                                                             missingKeys.end());
+            std::vector<SurfaceChunkCacheKey> remainingActiveKeys;
+            remainingActiveKeys.reserve(activeTransitionKeys_.size());
+            for (const SurfaceChunkCacheKey& activeKey : activeTransitionKeys_) {
+                if (!rebuiltKeySet.contains(activeKey)) {
+                    remainingActiveKeys.push_back(activeKey);
+                }
+            }
+            std::vector<glm::vec4> frontierChunks;
+            frontierChunks.reserve(morphQueue.size() + remainingActiveKeys.size());
+            for (const std::size_t morphedIndex : morphQueue) {
+                frontierChunks.push_back(missingChunks[morphedIndex]);
+            }
+            for (std::size_t frontierHead = 0U; frontierHead < frontierChunks.size(); ++frontierHead) {
+                const glm::vec4 frontierChunk = frontierChunks[frontierHead];
+                for (std::size_t slot = 0U; slot < remainingActiveKeys.size();) {
+                    const SurfaceChunkCacheKey candidateKey = remainingActiveKeys[slot];
+                    auto candidateIterator = staticEntries_.find(candidateKey);
+                    if (candidateIterator == staticEntries_.end() || !candidateIterator->second.transitionActive ||
+                        candidateIterator->second.roofKind != SurfaceChunkRoofKind::Heightfield ||
+                        candidateIterator->second.heightfieldRoofWords.size() < heightfieldSurfaceChunkDrawWords) {
+                        activeTransitionKeys_.erase(candidateKey);
+                        remainingActiveKeys[slot] = remainingActiveKeys.back();
+                        remainingActiveKeys.pop_back();
+                        continue;
+                    }
+                    const glm::vec4 candidateChunk = candidateIterator->second.heightfieldRoofWords[0U];
+                    if (!surfaceChunkRectanglesTouchOrOverlap(frontierChunk, candidateChunk)) {
+                        ++slot;
+                        continue;
+                    }
+                    const std::size_t previousBytes = candidateIterator->second.estimatedBytes;
+                    if (advanceHeightfieldChunkTransition(candidateIterator->second, currentDisplayTimeSeconds_)) {
+                        ++lastFrameTransitionUpdatedCount_;
+                    }
+                    if (candidateIterator->second.transitionActive) {
+                        candidateIterator->second.transitionSourceHeightfieldWords =
+                            candidateIterator->second.heightfieldRoofWords;
+                        candidateIterator->second.transitionStartTimeSeconds = currentDisplayTimeSeconds_;
+                        candidateIterator->second.transitionDurationSeconds =
+                            heightfieldTemporalTransitionDurationSeconds;
+                        candidateIterator->second.lastTransitionDisplayTimeSeconds = currentDisplayTimeSeconds_;
+                        frontierChunks.push_back(candidateChunk);
+                    } else {
+                        totalStaticEstimatedBytes_ -= std::min(totalStaticEstimatedBytes_, previousBytes);
+                        updateSurfaceChunkEstimatedBytesWithTransition(candidateIterator->second);
+                        totalStaticEstimatedBytes_ += candidateIterator->second.estimatedBytes;
+                        activeTransitionKeys_.erase(candidateKey);
+                    }
+                    remainingActiveKeys[slot] = remainingActiveKeys.back();
+                    remainingActiveKeys.pop_back();
+                }
+            }
+        }
+    }
+
+    staticEntries_.reserve(staticEntries_.size() + rebuiltCount);
+    for (std::size_t index = 0U; index < rebuiltCount; ++index) {
+        builtChunks[index].lastUsedFrame = frameCounter_;
+        if (usesRegionalCascade && !highSpeedFlight) {
+            builtChunks[index].bakedCascadeVersion = afterBakeVersion;
+        }
+        auto existing = staticEntries_.find(missingKeys[index]);
+        if (existing != staticEntries_.end()) {
+            totalStaticEstimatedBytes_ -= std::min(totalStaticEstimatedBytes_, existing->second.estimatedBytes);
+            if (displayTimeEnabled_ && wantsMorph[index]) {
+                std::vector<glm::vec4> sourceWords = std::move(existing->second.heightfieldRoofWords);
+                std::vector<glm::vec4> targetWords = std::move(builtChunks[index].heightfieldRoofWords);
+                existing->second = std::move(builtChunks[index]);
+                existing->second.heightfieldRoofWords = sourceWords;
+                existing->second.transitionSourceHeightfieldWords = std::move(sourceWords);
+                existing->second.transitionTargetHeightfieldWords = std::move(targetWords);
+                existing->second.transitionStartTimeSeconds = currentDisplayTimeSeconds_;
+                existing->second.transitionDurationSeconds = heightfieldTemporalTransitionDurationSeconds;
+                existing->second.lastTransitionDisplayTimeSeconds = currentDisplayTimeSeconds_;
+                existing->second.transitionActive = true;
+                updateSurfaceChunkEstimatedBytesWithTransition(existing->second);
+                activeTransitionKeys_.insert(missingKeys[index]);
+            } else {
+                existing->second = std::move(builtChunks[index]);
+                activeTransitionKeys_.erase(missingKeys[index]);
+            }
+            totalStaticEstimatedBytes_ += existing->second.estimatedBytes;
+        } else {
+            const auto [iterator, inserted] = staticEntries_.emplace(missingKeys[index], std::move(builtChunks[index]));
+            if (inserted) {
+                totalStaticEstimatedBytes_ += iterator->second.estimatedBytes;
+            }
+        }
+    }
+}
+
 void SurfaceChunkGeometryCache::resolveStaticChunks(std::span<const glm::vec4> staticChunks,
                                                     const SurfaceExplorer& explorer, double radiusMeters,
                                                     const SurfaceRelief* relief, core::WorkQueue* workQueue,
                                                     std::vector<const CachedSurfaceChunkGeometry*>& resolvedEntriesOut,
-                                                    std::size_t& remeshedCountOut) {
+                                                    std::size_t& remeshedCountOut, bool* anyTransitionUpdatedOut) {
     synchronizeBaseIdentity(explorer, radiusMeters, relief);
     resolvedEntriesOut.clear();
     resolvedEntriesOut.reserve(staticChunks.size());
@@ -65,6 +232,7 @@ void SurfaceChunkGeometryCache::resolveStaticChunks(std::span<const glm::vec4> s
     const bool uniformPlanet = planetary == nullptr || (planetary->isUniformElevation &&
                                                         planetary->isUniformTemperature && planetary->isUniformAlbedo);
     remeshedCountOut = 0U;
+    lastFrameTransitionUpdatedCount_ = 0U;
 
     constexpr std::size_t maximumConsistencyPasses = 4U;
     std::vector<glm::vec4> missingChunks;
@@ -153,25 +321,8 @@ void SurfaceChunkGeometryCache::resolveStaticChunks(std::span<const glm::vec4> s
 
             const std::uint64_t afterBakeVersion =
                 usesRegionalCascade ? planetary->regionalCascadeCache->cacheVersion() : 0U;
-            staticEntries_.reserve(staticEntries_.size() + missingChunks.size());
-            for (std::size_t index = 0U; index < missingChunks.size(); ++index) {
-                builtChunks[index].lastUsedFrame = frameCounter_;
-                if (usesRegionalCascade && !highSpeedFlight) {
-                    builtChunks[index].bakedCascadeVersion = afterBakeVersion;
-                }
-                auto existing = staticEntries_.find(missingKeys[index]);
-                if (existing != staticEntries_.end()) {
-                    totalStaticEstimatedBytes_ -= std::min(totalStaticEstimatedBytes_, existing->second.estimatedBytes);
-                    existing->second = std::move(builtChunks[index]);
-                    totalStaticEstimatedBytes_ += existing->second.estimatedBytes;
-                } else {
-                    const auto [iterator, inserted] =
-                        staticEntries_.emplace(missingKeys[index], std::move(builtChunks[index]));
-                    if (inserted) {
-                        totalStaticEstimatedBytes_ += iterator->second.estimatedBytes;
-                    }
-                }
-            }
+            commitRebuiltStaticChunks(missingChunks, missingKeys, builtChunks, explorer, radiusMeters,
+                                      usesRegionalCascade, highSpeedFlight, afterBakeVersion);
             evictStaticEntriesIfNeeded();
         }
 
@@ -182,11 +333,34 @@ void SurfaceChunkGeometryCache::resolveStaticChunks(std::span<const glm::vec4> s
     }
 
     for (const glm::vec4 chunk : staticChunks) {
-        auto iterator = staticEntries_.find(makeSurfaceChunkCacheKey(chunk));
+        const SurfaceChunkCacheKey key = makeSurfaceChunkCacheKey(chunk);
+        auto iterator = staticEntries_.find(key);
         if (iterator != staticEntries_.end()) {
             iterator->second.lastUsedFrame = frameCounter_;
+            if (iterator->second.transitionActive) {
+                const std::size_t previousBytes = iterator->second.estimatedBytes;
+                bool updated = false;
+                if (displayTimeEnabled_) {
+                    updated = advanceHeightfieldChunkTransition(iterator->second, currentDisplayTimeSeconds_);
+                } else {
+                    finishHeightfieldChunkTransitionToTarget(iterator->second, currentDisplayTimeSeconds_);
+                    updated = true;
+                }
+                if (updated) {
+                    ++lastFrameTransitionUpdatedCount_;
+                }
+                if (!iterator->second.transitionActive) {
+                    totalStaticEstimatedBytes_ -= std::min(totalStaticEstimatedBytes_, previousBytes);
+                    updateSurfaceChunkEstimatedBytesWithTransition(iterator->second);
+                    totalStaticEstimatedBytes_ += iterator->second.estimatedBytes;
+                    activeTransitionKeys_.erase(key);
+                }
+            }
             resolvedEntriesOut.push_back(&iterator->second);
         }
+    }
+    if (anyTransitionUpdatedOut != nullptr) {
+        *anyTransitionUpdatedOut = lastFrameTransitionUpdatedCount_ > 0U;
     }
 }
 
@@ -296,6 +470,12 @@ void SurfaceChunkGeometryCache::evictStaticEntriesIfNeeded() {
         [&](const CachedSurfaceChunkGeometry& entry) noexcept {
             totalStaticEstimatedBytes_ -= std::min(totalStaticEstimatedBytes_, entry.estimatedBytes);
         });
+    if (!activeTransitionKeys_.empty()) {
+        std::erase_if(activeTransitionKeys_, [&](const SurfaceChunkCacheKey& key) noexcept {
+            const auto iterator = staticEntries_.find(key);
+            return iterator == staticEntries_.end() || !iterator->second.transitionActive;
+        });
+    }
 }
 
 void SurfaceChunkGeometryCache::evictDynamicBasesIfNeeded() {

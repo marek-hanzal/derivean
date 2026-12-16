@@ -131,8 +131,8 @@ class PlanetSurfaceRenderer {
 
   private:
     void prepareSurfaceGeometry(const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
-                                const engine::surfaceExplorer::SurfaceRelief* relief, bool& staticUploadRequiredOut,
-                                bool& dynamicUploadRequiredOut);
+                                const engine::surfaceExplorer::SurfaceRelief* relief, double displayTimeSeconds,
+                                bool& staticUploadRequiredOut, bool& dynamicUploadRequiredOut);
 
     const device::GraphicsDevice* graphicsDevice_ = nullptr;
     SDL_GPUDevice* device_ = nullptr;
@@ -166,6 +166,8 @@ class PlanetSurfaceRenderer {
     double lastRemeshMilliseconds_ = 0.0;
     double lastGpuEncodeMilliseconds_ = 0.0;
     CameraExposureAdaptationState exposureAdaptationState_{};
+    std::chrono::steady_clock::time_point displayClockOrigin_{};
+    bool hasDisplayClockOrigin_ = false;
     std::chrono::steady_clock::time_point lastExposureFrameTimestamp_{};
     bool hasExposureFrameTimestamp_ = false;
     float lastTargetCameraExposureScale_ = 0.94f;

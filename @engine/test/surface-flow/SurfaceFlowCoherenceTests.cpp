@@ -1,3 +1,6 @@
+// Cohesive local surface-flow coherence verification suite (~1,057 lines): covers wave/thermal horizon blending,
+// persistent multi-tile walking handoffs (real-time wall-clock and deterministic tick-controlled pacing), and
+// high-frame-rate flight/walking attachment stability.
 #include "surface-flow/LocalSurfaceFlowPatchTests.hpp"
 
 #include "matter/fn/MaterialTotals.hpp"
@@ -599,11 +602,27 @@ struct WalkingHandoffTelemetry {
     bool hasHandoffSample = false;
 };
 
-[[nodiscard]] bool runAsynchronousWalkingTileHandoffScenario(const std::shared_ptr<const planetRun::Snapshot>& world,
-                                                             core::WorkQueue& workQueue, const char* label,
-                                                             int workerPaceMillisecondsPerTick,
-                                                             int requestDispatchDelayTicks,
-                                                             WalkingHandoffTelemetry& telemetryOut) {
+enum class AsynchronousWalkingPaceMode {
+    RealTimeWallClockPaced,
+    DeterministicTickControlled,
+};
+
+[[nodiscard]] bool waitForSurfaceFlowWorkerIdle(const SurfaceFlowTileCatchUpWorker& worker,
+                                                std::chrono::seconds timeoutSeconds) noexcept {
+    const auto deadline = std::chrono::steady_clock::now() + timeoutSeconds;
+    while (worker.hasInFlightWork()) {
+        if (std::chrono::steady_clock::now() >= deadline) {
+            return false;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return true;
+}
+
+[[nodiscard]] bool runAsynchronousWalkingTileHandoffScenario(
+    const std::shared_ptr<const planetRun::Snapshot>& world, core::WorkQueue& workQueue, const char* label,
+    AsynchronousWalkingPaceMode paceMode, int workerPaceMillisecondsPerTick, int requestDispatchDelayTicks,
+    int deterministicCatchUpBudgetTicks, int deterministicKeepWarmBudgetTicks, WalkingHandoffTelemetry& telemetryOut) {
     telemetryOut = WalkingHandoffTelemetry{.label = label};
     const double radiusMeters = world->reference.meanSurfaceRadiusMeters;
     const std::uint64_t matterRevision = world->sample->matter->fields->revision;
@@ -633,6 +652,10 @@ struct WalkingHandoffTelemetry {
 
     std::optional<DelayedPrefetchRequest> pendingDelayedRequest;
     std::optional<WorldSurfaceFlowTileKey> trackedTargetDomainKey;
+    bool deterministicWorkerWasInFlight = false;
+    int deterministicInFlightTicks = 0;
+    int deterministicInFlightBudgetTicks = deterministicCatchUpBudgetTicks;
+    int deterministicLastKeepWarmSynchronizationTick = -1;
 
     const auto extractOptionalBundle = [&](const WorldSurfaceFlowTileKey& targetKey) {
         auto bundle = extractArchivedSurfaceFlowDomainBundle(store, targetKey, radiusMeters);
@@ -701,10 +724,14 @@ struct WalkingHandoffTelemetry {
             worker.requestCatchUp(world, pendingDelayedRequest->tileKey, std::move(optionalBundle),
                                   store.sessionElapsedSeconds, true);
             pendingDelayedRequest.reset();
+            deterministicWorkerWasInFlight = true;
+            deterministicInFlightTicks = 0;
+            deterministicInFlightBudgetTicks = deterministicCatchUpBudgetTicks;
         }
         if (trackedTargetDomainKey && telemetryOut.readyTimeSeconds < 0.0 &&
             worker.hasReadyDomain(*trackedTargetDomainKey)) {
             telemetryOut.readyTimeSeconds = store.sessionElapsedSeconds;
+            deterministicLastKeepWarmSynchronizationTick = tick;
         }
 
         if (auto completed = worker.takeCompletedCatchUp(); completed) {
@@ -737,6 +764,14 @@ struct WalkingHandoffTelemetry {
                     if (telemetryOut.requestTimeSeconds < 0.0) {
                         telemetryOut.requestTimeSeconds = store.sessionElapsedSeconds;
                     }
+                }
+                if (paceMode == AsynchronousWalkingPaceMode::DeterministicTickControlled && worker.hasInFlightWork()) {
+                    if (!waitForSurfaceFlowWorkerIdle(worker, std::chrono::seconds(60))) {
+                        return false;
+                    }
+                    deterministicWorkerWasInFlight = false;
+                    deterministicInFlightTicks = 0;
+                    deterministicLastKeepWarmSynchronizationTick = tick;
                 }
                 if (auto readyDomain = worker.takeCompletedCatchUpForDomain(targetDomainKey, targetKey); readyDomain) {
                     if (telemetryOut.readyTimeSeconds < 0.0) {
@@ -785,13 +820,45 @@ struct WalkingHandoffTelemetry {
             }
         }
 
-        // Pace at simulated wall-clock rate ONLY while the worker is actively executing (initial catch-up,
-        // brief keep-warm bursts, or active promotion) so the 60 s / 720 m walk stays faithful to real-time pacing
-        // while fast-forwarding idle ticks at full CPU speed.
-        if ((worker.hasInFlightWork() || worker.hasPendingWork()) && workerPaceMillisecondsPerTick > 0) {
-            const auto targetEnd = tickStart + std::chrono::milliseconds(workerPaceMillisecondsPerTick);
-            if (const auto now = std::chrono::steady_clock::now(); now < targetEnd) {
-                std::this_thread::sleep_until(targetEnd);
+        if (paceMode == AsynchronousWalkingPaceMode::RealTimeWallClockPaced) {
+            // Pace at simulated wall-clock rate ONLY while the worker is actively executing (initial catch-up,
+            // brief keep-warm bursts, or active promotion) so the 60 s / 720 m walk stays faithful to real-time pacing
+            // while fast-forwarding idle ticks at full CPU speed.
+            if ((worker.hasInFlightWork() || worker.hasPendingWork()) && workerPaceMillisecondsPerTick > 0) {
+                const auto targetEnd = tickStart + std::chrono::milliseconds(workerPaceMillisecondsPerTick);
+                if (const auto now = std::chrono::steady_clock::now(); now < targetEnd) {
+                    std::this_thread::sleep_until(targetEnd);
+                }
+            }
+        } else {
+            // Deterministic tick-controlled pacing: decouples the logical 30-tick dispatch delay, keep-warm, and
+            // stale-rejection contract from host CPU speed so slow multi-core hosts never starve background catch-up.
+            if (trackedTargetDomainKey && deterministicLastKeepWarmSynchronizationTick >= 0 &&
+                (tick - deterministicLastKeepWarmSynchronizationTick) == 10 && !worker.hasInFlightWork()) {
+                // Allow the background keep-warm wake at the 0.50 s lag boundary to register before racing ticks ahead.
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            if (worker.hasInFlightWork()) {
+                if (!deterministicWorkerWasInFlight) {
+                    deterministicWorkerWasInFlight = true;
+                    deterministicInFlightTicks = 0;
+                    deterministicInFlightBudgetTicks = deterministicKeepWarmBudgetTicks;
+                }
+                ++deterministicInFlightTicks;
+                if (deterministicInFlightTicks >= deterministicInFlightBudgetTicks) {
+                    if (!waitForSurfaceFlowWorkerIdle(worker, std::chrono::seconds(60))) {
+                        return false;
+                    }
+                    deterministicWorkerWasInFlight = false;
+                    deterministicInFlightTicks = 0;
+                    deterministicLastKeepWarmSynchronizationTick = tick;
+                }
+            } else {
+                if (deterministicWorkerWasInFlight) {
+                    deterministicLastKeepWarmSynchronizationTick = tick;
+                }
+                deterministicWorkerWasInFlight = false;
+                deterministicInFlightTicks = 0;
             }
         }
 
@@ -846,11 +913,30 @@ bool checkNonStarvingAsynchronousWalkingTileHandoff(const std::shared_ptr<const 
                                                     core::WorkQueue& workQueue) {
     WalkingHandoffTelemetry freeRunningTelemetry{};
     WalkingHandoffTelemetry controlledDelayTelemetry{};
-    const bool freeRunningPassed =
-        runAsynchronousWalkingTileHandoffScenario(world, workQueue, "free-running", 50, 0, freeRunningTelemetry);
-    const bool controlledDelayPassed = runAsynchronousWalkingTileHandoffScenario(world, workQueue, "controlled-delay",
-                                                                                 12, 30, controlledDelayTelemetry);
-    return freeRunningPassed && controlledDelayPassed;
+    const bool freeRunningPassed = runAsynchronousWalkingTileHandoffScenario(
+        world, workQueue, "free-running", AsynchronousWalkingPaceMode::RealTimeWallClockPaced, 50, 0, 0, 0,
+        freeRunningTelemetry);
+    const bool controlledDelayPassed = runAsynchronousWalkingTileHandoffScenario(
+        world, workQueue, "controlled-delay", AsynchronousWalkingPaceMode::DeterministicTickControlled, 0, 30, 20, 6,
+        controlledDelayTelemetry);
+
+    // Verify the 30-tick (1.50 s) logical dispatch delay genuinely held publication and check the exact 1.0 s
+    // synchronous top-up staleness guard deterministically independent of CPU speed.
+    const bool dispatchDelayObserved =
+        controlledDelayTelemetry.readyTimeSeconds >= controlledDelayTelemetry.requestTimeSeconds + 1.49;
+    PreparedSurfaceFlowDomain stalenessProbeDomain{};
+    LocalSurfaceFlowPatch probeTile{};
+    probeTile.tileKey = controlledDelayTelemetry.targetDomainKey;
+    probeTile.hasActiveMobileFlow = true;
+    probeTile.localElapsedSeconds = 10.0;
+    stalenessProbeDomain.activeTileKey = probeTile.tileKey;
+    stalenessProbeDomain.tiles.push_back(std::move(probeTile));
+    const bool stalenessBoundaryPassed = !preparedSurfaceFlowDomainExceedsSyncTopUpBudget(
+                                             stalenessProbeDomain, controlledDelayTelemetry.targetDomainKey, 10.95) &&
+                                         preparedSurfaceFlowDomainExceedsSyncTopUpBudget(
+                                             stalenessProbeDomain, controlledDelayTelemetry.targetDomainKey, 11.05);
+
+    return freeRunningPassed && controlledDelayPassed && dispatchDelayObserved && stalenessBoundaryPassed;
 }
 
 bool checkHighFrameRateVerticalFlightAndWalkingZeroStrobe(const planetRun::Snapshot& world,

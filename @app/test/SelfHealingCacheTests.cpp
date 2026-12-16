@@ -1,7 +1,7 @@
-// Cohesive CPU contract verification suite (~855 lines): covers cold->warm self-healing cache & culling bounds,
+// Cohesive CPU contract verification suite (~1,216 lines): covers cold->warm self-healing cache & culling bounds,
 // async partial-load seam invariance (seams.log), alignTerrainChart rebase continuity (target.log), symmetric
-// 19x19 ghost-border normal continuity (normals.log), and standing SurfaceChunkStream Stage A/B/C working-set &
-// Stage B/A cutoff normal-continuity bounds.
+// 19x19 ghost-border normal continuity (normals.log), standing SurfaceChunkStream Stage A/B/C working-set &
+// Stage B/A cutoff normal-continuity bounds, and 4G-5d lockstep display-time temporal heightfield morphing.
 #include "GpuContractTests.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
@@ -17,6 +17,7 @@
 #include "regional-surface-geometry/fn/EvaluateHeightfieldChunkVertex.hpp"
 #include "surface-chart/fn/TerrainChart.hpp"
 #include "surface-chunk-cache/fn/BakeContinuousHeightfieldChunk.hpp"
+#include "surface-chunk-cache/fn/BlendHeightfieldChunkTransition.hpp"
 #include "surface-chunk-cache/fn/CheckWarmRegionalCascade.hpp"
 #include "surface-chunk-cache/service/SurfaceChunkGeometryCache.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
@@ -729,6 +730,353 @@ struct SharedEdgeAuditMetrics {
     return true;
 }
 
+// Replicates DeRivean_Sky_review.md's 200 m/s async Stage B arrival scenario on a 10x10 grid of 128 m chunks:
+// verifies lockstep display-time temporal cross-fading (working even while paused), exact 0.000000 m shared-edge
+// seam & normal continuity across simultaneous and staggered mid-morph arrivals, culling-envelope union/tightening,
+// and zero GPU re-uploads after completion.
+[[nodiscard]] bool verifyLockstepTemporalHeightfieldTransition(HighReliefCascadeFixture& fixture) {
+    const auto& planetary = *fixture.relief.planetaryCells;
+    const double radiusMeters = fixture.radiusMeters;
+    SurfaceExplorer explorer = placeSurfaceExplorer(fixture.siteDirection);
+    alignTerrainChart(explorer, radiusMeters);
+    explorer.flying = true;
+    explorer.altitudeMeters = 1'350.0;
+    explorer.absoluteFlightElevationMeters = 1'350.0;
+    explorer.synchronizedFlightAltitudeMeters = 1'350.0;
+    explorer.hasAbsoluteFlightElevation = true;
+    explorer.lastObservedFlightVelocityMetersPerSecond = {200.0, 0.0};
+
+    const std::uint32_t stageBResolution = computeStageBGridResolution(radiusMeters);
+    const auto stageBTileKeyAtChart = [&](glm::dvec2 chartMeters) noexcept -> std::uint64_t {
+        const glm::dvec3 unit = computeSurfaceChartDirection(explorer, chartMeters, radiusMeters);
+        std::array<CrossFaceBlendCandidate, 3U> candidates{};
+        const std::uint32_t count =
+            collectCrossFaceBlendCandidates({unit.x, unit.y, unit.z}, stageBResolution, candidates);
+        return count > 0U ? packRegionalCascadeTileKey(RegionalCrustTileStage::StageBMicro, candidates[0U].faceIndex,
+                                                       candidates[0U].tileX, candidates[0U].tileY)
+                          : 0U;
+    };
+    const std::uint64_t originTileKey = stageBTileKeyAtChart({0.0, 0.0});
+    int boundaryWestMeters = 0;
+    for (int offsetMeters = 128; offsetMeters <= 5'120; offsetMeters += 128) {
+        if (stageBTileKeyAtChart({static_cast<double>(offsetMeters), 0.0}) != originTileKey) {
+            boundaryWestMeters = offsetMeters;
+            break;
+        }
+    }
+    if (boundaryWestMeters == 0) {
+        std::fprintf(stderr, "[temporal-morph] failed to locate a Stage B tile boundary within 5 km.\n");
+        return false;
+    }
+
+    constexpr int chunkEdgeMeters = 128;
+    constexpr int gridSideChunks = 10;
+    const int gridStartWest = boundaryWestMeters - (gridSideChunks / 2) * chunkEdgeMeters;
+    const int gridStartNorth = -(gridSideChunks / 2) * chunkEdgeMeters;
+    std::vector<glm::vec4> chunkGrid;
+    std::vector<SurfaceChunk> streamGrid;
+    chunkGrid.reserve(static_cast<std::size_t>(gridSideChunks * gridSideChunks));
+    streamGrid.reserve(static_cast<std::size_t>(gridSideChunks * gridSideChunks));
+    for (int row = 0; row < gridSideChunks; ++row) {
+        for (int column = 0; column < gridSideChunks; ++column) {
+            const int west = gridStartWest + column * chunkEdgeMeters;
+            const int north = gridStartNorth + row * chunkEdgeMeters;
+            chunkGrid.emplace_back(static_cast<float>(west), static_cast<float>(north),
+                                   static_cast<float>(chunkEdgeMeters), 0.0f);
+            streamGrid.push_back(SurfaceChunk{west, north, chunkEdgeMeters, 0U, 0U});
+        }
+    }
+
+    // Position the paused explorer 2,300 m west of the grid center looking straight at the 10x10 patch (1080p, 62 deg).
+    explorer.chartMeters = {static_cast<double>(boundaryWestMeters) - 2'300.0, 0.0};
+    explorer.yawRadians = 0.5 * std::numbers::pi;
+    explorer.pitchRadians = -std::atan2(1'350.0, 2'300.0);
+
+    const auto view = readSurfaceExplorerView(explorer, radiusMeters, &fixture.relief);
+    const glm::dvec3 viewUp = glm::cross(view.right, view.look);
+    constexpr float verticalFieldOfView = 62.0f * std::numbers::pi_v<float> / 180.0f;
+    const auto projection =
+        engine::camera::computeReversedZProjectionMatrix(verticalFieldOfView, 1920.0f / 1080.0f, 0.06f, 4.0e6f);
+    const glm::mat4 viewProjection = projection * glm::lookAt(glm::vec3{0.0f}, glm::vec3(view.look), glm::vec3(viewUp));
+    const glm::vec3 cameraSurfacePoint(projectSurfaceChart(explorer.chartMeters, radiusMeters));
+
+    const auto projectChartPointToPixels = [&](glm::dvec2 chartMeters, double elevationMeters,
+                                               glm::dvec2& screenPixelsOut) noexcept -> bool {
+        const glm::dvec3 point = projectSurfaceChart(chartMeters, radiusMeters) +
+                                 surfaceChartUp(chartMeters, radiusMeters) * elevationMeters;
+        const glm::vec4 clip = viewProjection * glm::vec4(glm::vec3(point - view.eyeMeters), 1.0f);
+        if (!(clip.w > 1.0e-3f)) {
+            return false;
+        }
+        const double normalizedX = static_cast<double>(clip.x / clip.w);
+        const double normalizedY = static_cast<double>(clip.y / clip.w);
+        if (std::abs(normalizedX) > 1.0 || std::abs(normalizedY) > 1.0) {
+            return false;
+        }
+        screenPixelsOut = {(0.5 + 0.5 * normalizedX) * 1920.0, (0.5 - 0.5 * normalizedY) * 1080.0};
+        return true;
+    };
+
+    constexpr int sideCells = static_cast<int>(cellsPerSurfaceChunkSide);
+    constexpr std::size_t verticesPerChunk = heightfieldVerticesPerSide * heightfieldVerticesPerSide;
+    const auto captureElevations =
+        [&](std::span<const CachedSurfaceChunkGeometry* const> entries) -> std::vector<float> {
+        std::vector<float> elevations(entries.size() * verticesPerChunk, 0.0f);
+        for (std::size_t chunkIndex = 0U; chunkIndex < entries.size(); ++chunkIndex) {
+            const auto* entry = entries[chunkIndex];
+            for (int row = 0; row <= sideCells; ++row) {
+                for (int column = 0; column <= sideCells; ++column) {
+                    const std::size_t vertexOffset =
+                        static_cast<std::size_t>(row) * heightfieldVerticesPerSide + static_cast<std::size_t>(column);
+                    elevations[chunkIndex * verticesPerChunk + vertexOffset] =
+                        evaluateBakedHeightfieldElevationMeters(entry->heightfieldRoofWords, {column, row},
+                                                                cameraSurfacePoint, static_cast<float>(radiusMeters));
+                }
+            }
+        }
+        return elevations;
+    };
+
+    const auto measureMaximumVisiblePixelJump = [&](std::span<const float> previousElevations,
+                                                    std::span<const float> currentElevations) noexcept -> double {
+        double maximumPixelJump = 0.0;
+        const double spacingMeters = static_cast<double>(chunkEdgeMeters) / static_cast<double>(sideCells);
+        for (std::size_t chunkIndex = 0U; chunkIndex < chunkGrid.size(); ++chunkIndex) {
+            const glm::dvec2 origin{static_cast<double>(chunkGrid[chunkIndex].x),
+                                    static_cast<double>(chunkGrid[chunkIndex].y)};
+            for (int row = 0; row <= sideCells; ++row) {
+                for (int column = 0; column <= sideCells; ++column) {
+                    const std::size_t flatIndex = chunkIndex * verticesPerChunk +
+                                                  static_cast<std::size_t>(row) * heightfieldVerticesPerSide +
+                                                  static_cast<std::size_t>(column);
+                    const double previousHeight = static_cast<double>(previousElevations[flatIndex]);
+                    const double currentHeight = static_cast<double>(currentElevations[flatIndex]);
+                    if (std::abs(currentHeight - previousHeight) <= 1.0e-6) {
+                        continue;
+                    }
+                    const glm::dvec2 chartPoint =
+                        origin + glm::dvec2{static_cast<double>(column), static_cast<double>(row)} * spacingMeters;
+                    glm::dvec2 previousPixels{};
+                    glm::dvec2 currentPixels{};
+                    if (projectChartPointToPixels(chartPoint, previousHeight, previousPixels) &&
+                        projectChartPointToPixels(chartPoint, currentHeight, currentPixels)) {
+                        maximumPixelJump = std::max(maximumPixelJump, glm::length(currentPixels - previousPixels));
+                    }
+                }
+            }
+        }
+        return maximumPixelJump;
+    };
+
+    const auto sourceView = makeRegionalCrustSourceView(planetary);
+    std::vector<core::Vector3Double> allGridDirections;
+    std::vector<core::Vector3Double> westDirections;
+    std::vector<core::Vector3Double> eastDirections;
+    for (int row = 0; row <= gridSideChunks; row += 2) {
+        for (int column = 0; column <= gridSideChunks; column += 2) {
+            const double chartX = static_cast<double>(gridStartWest + column * chunkEdgeMeters);
+            const double chartY = static_cast<double>(gridStartNorth + row * chunkEdgeMeters);
+            const glm::dvec3 unit = computeSurfaceChartDirection(explorer, {chartX, chartY}, radiusMeters);
+            const core::Vector3Double direction{unit.x, unit.y, unit.z};
+            allGridDirections.push_back(direction);
+            if (chartX < static_cast<double>(boundaryWestMeters)) {
+                westDirections.push_back(direction);
+            } else {
+                eastDirections.push_back(direction);
+            }
+        }
+    }
+
+    // 1. Instant-swap baseline (displayTime disabled): Stage A warm, Stage B cold -> Stage B warm reproduces >15 px
+    // pop.
+    planetary.regionalCascadeCache->clear();
+    warmRegionalCascadeDirections(*planetary.regionalCascadeCache, sourceView, allGridDirections, {}, nullptr);
+    SurfaceChunkGeometryCache baselineCache;
+    std::vector<const CachedSurfaceChunkGeometry*> resolvedEntries;
+    std::size_t remeshedCount = 0U;
+    baselineCache.beginFrame();
+    baselineCache.resolveStaticChunks(chunkGrid, explorer, radiusMeters, &fixture.relief, nullptr, resolvedEntries,
+                                      remeshedCount);
+    const std::vector<float> coldElevations = captureElevations(resolvedEntries);
+    warmRegionalCascadeDirections(*planetary.regionalCascadeCache, sourceView, {}, allGridDirections, nullptr);
+    baselineCache.beginFrame();
+    baselineCache.resolveStaticChunks(chunkGrid, explorer, radiusMeters, &fixture.relief, nullptr, resolvedEntries,
+                                      remeshedCount);
+    const std::vector<float> authoritativeTargetElevations = captureElevations(resolvedEntries);
+    const double baselineInstantJumpPixels =
+        measureMaximumVisiblePixelJump(coldElevations, authoritativeTargetElevations);
+
+    // 2. Lockstep temporal morph at 60 FPS (1/60 s steps) while explorer & simulation are completely paused.
+    planetary.regionalCascadeCache->clear();
+    warmRegionalCascadeDirections(*planetary.regionalCascadeCache, sourceView, allGridDirections, {}, nullptr);
+    SurfaceChunkGeometryCache morphCache;
+    SurfaceChunkCullingCache cullingCache{};
+    std::vector<SurfaceChunkCullingBounds> resolvedBounds;
+    constexpr double frameStepSeconds = 1.0 / 60.0;
+
+    cullingCache.frameCounter = 1U;
+    cullingCache.displayTimeSeconds = 0.0;
+    resolveStreamChunkCullingBounds(streamGrid, radiusMeters, -10'000.0, 10'000.0, &planetary, &explorer, &cullingCache,
+                                    nullptr, resolvedBounds);
+    const std::vector<SurfaceChunkCullingBounds> coldBounds = resolvedBounds;
+
+    morphCache.beginFrame(0.0);
+    bool anyTransitionUpdated = false;
+    morphCache.resolveStaticChunks(chunkGrid, explorer, radiusMeters, &fixture.relief, nullptr, resolvedEntries,
+                                   remeshedCount, &anyTransitionUpdated);
+    std::vector<float> previousElevations = captureElevations(resolvedEntries);
+
+    // Frame 1 (t = 1/60 s): async Stage B warming completes across the entire 10x10 patch.
+    warmRegionalCascadeDirections(*planetary.regionalCascadeCache, sourceView, {}, allGridDirections, nullptr);
+
+    double arrivalFrameJumpPixels = 0.0;
+    double morphMaximumSingleFrameJumpPixels = 0.0;
+    double morphMaximumSeamMeters = 0.0;
+    double morphMaximumNormalDifferenceDegrees = 0.0;
+    std::size_t uploadFrameCount = 0U;
+    std::size_t postCompletionUploadCount = 0U;
+    std::size_t totalUploadedBytes = 0U;
+    bool cullingUnionActivatedOnArrival = false;
+    bool cullingUnionCoversOldAndTarget = true;
+    bool cullingUnionExpiredCleanly = false;
+    bool transitionActiveOnArrival = false;
+    bool transitionClearedAfterDuration = false;
+    const std::size_t staticGridBytesPerUpload =
+        chunkGrid.size() * heightfieldSurfaceChunkDrawWords * sizeof(glm::vec4);
+
+    for (int frameIndex = 1; frameIndex <= 27; ++frameIndex) {
+        const double displayTimeSeconds = static_cast<double>(frameIndex) * frameStepSeconds;
+        ++cullingCache.frameCounter;
+        cullingCache.displayTimeSeconds = displayTimeSeconds;
+        resolveStreamChunkCullingBounds(streamGrid, radiusMeters, -10'000.0, 10'000.0, &planetary, &explorer,
+                                        &cullingCache, nullptr, resolvedBounds);
+        if (frameIndex == 1) {
+            for (std::size_t chunkIndex = 0U; chunkIndex < resolvedBounds.size(); ++chunkIndex) {
+                const auto& currentBound = resolvedBounds[chunkIndex];
+                const auto& coldBound = coldBounds[chunkIndex];
+                cullingUnionActivatedOnArrival = cullingUnionActivatedOnArrival || currentBound.hasActiveElevationUnion;
+                if (currentBound.minimumElevationMeters >
+                        std::min(coldBound.minimumElevationMeters, currentBound.targetMinimumElevationMeters) +
+                            1.0e-6 ||
+                    currentBound.maximumElevationMeters <
+                        std::max(coldBound.maximumElevationMeters, currentBound.targetMaximumElevationMeters) -
+                            1.0e-6) {
+                    cullingUnionCoversOldAndTarget = false;
+                }
+            }
+        }
+
+        morphCache.beginFrame(displayTimeSeconds);
+        anyTransitionUpdated = false;
+        morphCache.resolveStaticChunks(chunkGrid, explorer, radiusMeters, &fixture.relief, nullptr, resolvedEntries,
+                                       remeshedCount, &anyTransitionUpdated);
+        const bool uploadedThisFrame = remeshedCount > 0U || anyTransitionUpdated;
+        if (uploadedThisFrame) {
+            ++uploadFrameCount;
+            totalUploadedBytes += staticGridBytesPerUpload;
+        }
+        if (frameIndex == 1) {
+            transitionActiveOnArrival = morphCache.activeTransitionCount() > 0U;
+        }
+        if (frameIndex >= 24) {
+            if (uploadedThisFrame) {
+                ++postCompletionUploadCount;
+            }
+            transitionClearedAfterDuration = morphCache.activeTransitionCount() == 0U;
+            bool anyUnionStillActive = false;
+            for (const auto& bound : resolvedBounds) {
+                anyUnionStillActive = anyUnionStillActive || bound.hasActiveElevationUnion;
+            }
+            cullingUnionExpiredCleanly = !anyUnionStillActive;
+        }
+
+        const auto seamMetrics = measureEqualSizeChunkBorderContinuity(resolvedEntries, cameraSurfacePoint,
+                                                                       static_cast<float>(radiusMeters));
+        morphMaximumSeamMeters = std::max(morphMaximumSeamMeters, seamMetrics.maximumElevationDifferenceMeters);
+        morphMaximumNormalDifferenceDegrees =
+            std::max(morphMaximumNormalDifferenceDegrees, seamMetrics.maximumNormalAngleDifferenceDegrees);
+
+        const std::vector<float> currentElevations = captureElevations(resolvedEntries);
+        const double frameJumpPixels = measureMaximumVisiblePixelJump(previousElevations, currentElevations);
+        if (frameIndex == 1) {
+            arrivalFrameJumpPixels = frameJumpPixels;
+        }
+        morphMaximumSingleFrameJumpPixels = std::max(morphMaximumSingleFrameJumpPixels, frameJumpPixels);
+        previousElevations = currentElevations;
+    }
+
+    double finalAuthoritativeErrorMeters = 0.0;
+    for (std::size_t index = 0U; index < previousElevations.size(); ++index) {
+        finalAuthoritativeErrorMeters =
+            std::max(finalAuthoritativeErrorMeters,
+                     static_cast<double>(std::abs(previousElevations[index] - authoritativeTargetElevations[index])));
+    }
+
+    // 3. Staggered mid-morph partial arrival: Stage A warm, west Stage B warms at frame 1, east Stage B warms at
+    // frame 6.
+    planetary.regionalCascadeCache->clear();
+    warmRegionalCascadeDirections(*planetary.regionalCascadeCache, sourceView, allGridDirections, {}, nullptr);
+    SurfaceChunkGeometryCache staggeredCache;
+    staggeredCache.beginFrame(0.0);
+    staggeredCache.resolveStaticChunks(chunkGrid, explorer, radiusMeters, &fixture.relief, nullptr, resolvedEntries,
+                                       remeshedCount, &anyTransitionUpdated);
+    std::vector<float> staggeredPrevious = captureElevations(resolvedEntries);
+    double staggeredMaximumSeamMeters = 0.0;
+    double staggeredMaximumNormalDifferenceDegrees = 0.0;
+    double staggeredMaximumSingleFrameJumpPixels = 0.0;
+    for (int frameIndex = 1; frameIndex <= 33; ++frameIndex) {
+        if (frameIndex == 1) {
+            warmRegionalCascadeDirections(*planetary.regionalCascadeCache, sourceView, {}, westDirections, nullptr);
+        } else if (frameIndex == 6) {
+            warmRegionalCascadeDirections(*planetary.regionalCascadeCache, sourceView, {}, eastDirections, nullptr);
+        }
+        staggeredCache.beginFrame(static_cast<double>(frameIndex) * frameStepSeconds);
+        staggeredCache.resolveStaticChunks(chunkGrid, explorer, radiusMeters, &fixture.relief, nullptr, resolvedEntries,
+                                           remeshedCount, &anyTransitionUpdated);
+        const auto seamMetrics = measureEqualSizeChunkBorderContinuity(resolvedEntries, cameraSurfacePoint,
+                                                                       static_cast<float>(radiusMeters));
+        staggeredMaximumSeamMeters = std::max(staggeredMaximumSeamMeters, seamMetrics.maximumElevationDifferenceMeters);
+        staggeredMaximumNormalDifferenceDegrees =
+            std::max(staggeredMaximumNormalDifferenceDegrees, seamMetrics.maximumNormalAngleDifferenceDegrees);
+        const std::vector<float> staggeredCurrent = captureElevations(resolvedEntries);
+        staggeredMaximumSingleFrameJumpPixels = std::max(
+            staggeredMaximumSingleFrameJumpPixels, measureMaximumVisiblePixelJump(staggeredPrevious, staggeredCurrent));
+        staggeredPrevious = staggeredCurrent;
+    }
+    double staggeredFinalErrorMeters = 0.0;
+    for (std::size_t index = 0U; index < staggeredPrevious.size(); ++index) {
+        staggeredFinalErrorMeters =
+            std::max(staggeredFinalErrorMeters,
+                     static_cast<double>(std::abs(staggeredPrevious[index] - authoritativeTargetElevations[index])));
+    }
+
+    const bool passed = baselineInstantJumpPixels > 15.0 && arrivalFrameJumpPixels <= 1.0e-4 &&
+                        morphMaximumSingleFrameJumpPixels <= 2.5 && morphMaximumSeamMeters <= 0.001 &&
+                        morphMaximumNormalDifferenceDegrees <= 0.01 && finalAuthoritativeErrorMeters <= 1.0e-5 &&
+                        transitionActiveOnArrival && transitionClearedAfterDuration &&
+                        postCompletionUploadCount == 0U && cullingUnionActivatedOnArrival &&
+                        cullingUnionCoversOldAndTarget && cullingUnionExpiredCleanly &&
+                        staggeredMaximumSeamMeters <= 0.001 && staggeredMaximumNormalDifferenceDegrees <= 0.01 &&
+                        staggeredMaximumSingleFrameJumpPixels <= 2.5 && staggeredFinalErrorMeters <= 1.0e-5 &&
+                        staggeredCache.activeTransitionCount() == 0U;
+
+    std::printf("  [temporal-morph] instantJump=%.2f px -> morphedMaxStep=%.2f px (arrival=%.4f px) | "
+                "maxSeam=%.6f m (normal=%.4f deg) | finalErr=%.6f m | uploads=%zu frames (%.2f MB, postExpiry=%zu) | "
+                "cullingUnion(active=%d covers=%d expired=%d) | staggered(seam=%.6f m normal=%.4f deg maxStep=%.2f px "
+                "finalErr=%.6f m)\n",
+                baselineInstantJumpPixels, morphMaximumSingleFrameJumpPixels, arrivalFrameJumpPixels,
+                morphMaximumSeamMeters, morphMaximumNormalDifferenceDegrees, finalAuthoritativeErrorMeters,
+                uploadFrameCount, static_cast<double>(totalUploadedBytes) / (1024.0 * 1024.0),
+                postCompletionUploadCount, cullingUnionActivatedOnArrival ? 1 : 0,
+                cullingUnionCoversOldAndTarget ? 1 : 0, cullingUnionExpiredCleanly ? 1 : 0, staggeredMaximumSeamMeters,
+                staggeredMaximumNormalDifferenceDegrees, staggeredMaximumSingleFrameJumpPixels,
+                staggeredFinalErrorMeters);
+    if (!passed) {
+        std::fprintf(stderr, "[temporal-morph] FAILED lockstep temporal transition verification.\n");
+    }
+    return passed;
+}
+
 } // namespace
 
 bool verifySelfHealingChunkCacheAndCullingBounds(render::device::GraphicsDevice& /*graphicsDevice*/) {
@@ -859,11 +1207,12 @@ bool verifySelfHealingChunkCacheAndCullingBounds(render::device::GraphicsDevice&
                 resolvedBounds[0U].maximumElevationMeters - resolvedBounds[0U].minimumElevationMeters, remeshedCount,
                 incandescent1800KelvinBloom.r);
 
-    // 5. Run the 4G-5c flight/LOD continuity probes & standing-stream LRU tile footprint check.
+    // 5. Run the 4G-5c/4G-5d flight/LOD continuity, standing-stream LRU footprint, and lockstep temporal morph probes.
     HighReliefCascadeFixture highReliefFixture = buildHighReliefCascadeFixture();
     return verifyAsyncPartialLoadSeamContinuity(highReliefFixture) &&
            verifyChartRebaseContinuityAndGhostBorderNormals(highReliefFixture) &&
-           verifyStandingSurfaceCascadeWorkingSetAndCutoffContinuity(highReliefFixture);
+           verifyStandingSurfaceCascadeWorkingSetAndCutoffContinuity(highReliefFixture) &&
+           verifyLockstepTemporalHeightfieldTransition(highReliefFixture);
 }
 
 } // namespace derivean::application::test

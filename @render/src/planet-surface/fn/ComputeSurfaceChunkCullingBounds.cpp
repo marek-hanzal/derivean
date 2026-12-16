@@ -1,7 +1,9 @@
-// Cohesive surface chunk culling bounds evaluator (~255 lines): owns dual-stage elevation envelope bounds,
-// regional cascade tile-footprint self-healing invalidation, and parallel LRU-cached culling resolution.
+// Cohesive surface chunk culling bounds evaluator (~346 lines): owns dual-stage elevation envelope bounds,
+// regional cascade tile-footprint self-healing invalidation, display-time transition envelope unioning, and
+// parallel LRU-cached culling resolution.
 #include "planet-surface/fn/ComputeSurfaceChunkCullingBounds.hpp"
 
+#include "surface-chunk-cache/fn/BlendHeightfieldChunkTransition.hpp"
 #include "surface-chunk-cache/fn/CheckWarmRegionalCascade.hpp"
 #include "surface-chunk-cache/fn/EvictLeastRecentlyUsed.hpp"
 #include "surface-chunk-cache/fn/HashSurfaceChunkKeys.hpp"
@@ -16,6 +18,7 @@
 #include <cstddef>
 #include <glm/geometric.hpp>
 #include <limits>
+#include <utility>
 
 namespace derivean::render::world {
 namespace {
@@ -26,6 +29,57 @@ constexpr double overhangGapVerticalPaddingMeters = 24.0;
 
 [[nodiscard]] glm::dvec3 chartRadialDirection(glm::dvec2 chartMeters, double radiusMeters) noexcept {
     return glm::normalize(glm::dvec3{chartMeters.x / radiusMeters, 1.0, chartMeters.y / radiusMeters});
+}
+
+void computeChunkBoundingSphereForSamples(const std::array<glm::dvec2, 5U>& chartPoints,
+                                          const std::array<glm::dvec3, 5U>& sampleDirections, double planetRadiusMeters,
+                                          double minimumElevationMeters, double maximumElevationMeters,
+                                          glm::dvec3& boundingCenterMetersOut,
+                                          double& boundingRadiusMetersOut) noexcept {
+    std::array<glm::dvec3, 10U> cornerPoints{};
+    glm::dvec3 boundsMinimum{std::numeric_limits<double>::max()};
+    glm::dvec3 boundsMaximum{std::numeric_limits<double>::lowest()};
+    for (std::size_t sampleIndex = 0U; sampleIndex < chartPoints.size(); ++sampleIndex) {
+        const glm::dvec3 basePoint =
+            engine::surfaceExplorer::projectSurfaceChart(chartPoints[sampleIndex], planetRadiusMeters);
+        const glm::dvec3 lowPoint = basePoint + sampleDirections[sampleIndex] * minimumElevationMeters;
+        const glm::dvec3 highPoint = basePoint + sampleDirections[sampleIndex] * maximumElevationMeters;
+        cornerPoints[2U * sampleIndex] = lowPoint;
+        cornerPoints[2U * sampleIndex + 1U] = highPoint;
+        boundsMinimum = glm::min(boundsMinimum, glm::min(lowPoint, highPoint));
+        boundsMaximum = glm::max(boundsMaximum, glm::max(lowPoint, highPoint));
+    }
+    const glm::dvec3 boxCenter = 0.5 * (boundsMinimum + boundsMaximum);
+    double boundingRadiusSquared = 0.0;
+    for (const auto& point : cornerPoints) {
+        const glm::dvec3 delta = point - boxCenter;
+        boundingRadiusSquared = std::max(boundingRadiusSquared, glm::dot(delta, delta));
+    }
+    boundingCenterMetersOut = boxCenter;
+    boundingRadiusMetersOut = std::sqrt(boundingRadiusSquared);
+}
+
+void computeChunkBoundingSphereForElevations(const engine::surfaceExplorer::SurfaceChunk& chunk,
+                                             double planetRadiusMeters, double minimumElevationMeters,
+                                             double maximumElevationMeters, glm::dvec3& boundingCenterMetersOut,
+                                             double& boundingRadiusMetersOut) noexcept {
+    const double edge = static_cast<double>(chunk.edgeMeters);
+    const double halfEdge = 0.5 * edge;
+    const double west = static_cast<double>(chunk.westMeters);
+    const double north = static_cast<double>(chunk.northMeters);
+    const std::array<glm::dvec2, 5U> chartPoints{{
+        {west + halfEdge, north + halfEdge},
+        {west, north},
+        {west + edge, north},
+        {west, north + edge},
+        {west + edge, north + edge},
+    }};
+    std::array<glm::dvec3, 5U> sampleDirections{};
+    for (std::size_t sampleIndex = 0U; sampleIndex < chartPoints.size(); ++sampleIndex) {
+        sampleDirections[sampleIndex] = chartRadialDirection(chartPoints[sampleIndex], planetRadiusMeters);
+    }
+    computeChunkBoundingSphereForSamples(chartPoints, sampleDirections, planetRadiusMeters, minimumElevationMeters,
+                                         maximumElevationMeters, boundingCenterMetersOut, boundingRadiusMetersOut);
 }
 
 void evictStaleCullingBounds(SurfaceChunkCullingCache& cache) {
@@ -139,39 +193,29 @@ SurfaceChunkCullingBounds computeChunkStaticCullingBounds(
         chunkMaximumElevation = std::min(globalMaximumElevation, localMaximum + verticalMargin);
     }
 
-    std::array<glm::dvec3, 10U> cornerPoints{};
-    glm::dvec3 boundsMinimum{std::numeric_limits<double>::max()};
-    glm::dvec3 boundsMaximum{std::numeric_limits<double>::lowest()};
-    for (std::size_t sampleIndex = 0U; sampleIndex < chartPoints.size(); ++sampleIndex) {
-        const glm::dvec3 basePoint =
-            engine::surfaceExplorer::projectSurfaceChart(chartPoints[sampleIndex], planetRadiusMeters);
-        const glm::dvec3 lowPoint = basePoint + sampleDirections[sampleIndex] * chunkMinimumElevation;
-        const glm::dvec3 highPoint = basePoint + sampleDirections[sampleIndex] * chunkMaximumElevation;
-        cornerPoints[2U * sampleIndex] = lowPoint;
-        cornerPoints[2U * sampleIndex + 1U] = highPoint;
-        boundsMinimum = glm::min(boundsMinimum, glm::min(lowPoint, highPoint));
-        boundsMaximum = glm::max(boundsMaximum, glm::max(lowPoint, highPoint));
-    }
-
-    const glm::dvec3 boxCenter = 0.5 * (boundsMinimum + boundsMaximum);
-    double boundingRadiusSquared = 0.0;
-    for (const auto& point : cornerPoints) {
-        const glm::dvec3 delta = point - boxCenter;
-        boundingRadiusSquared = std::max(boundingRadiusSquared, glm::dot(delta, delta));
-    }
+    glm::dvec3 boxCenter{};
+    double boundingRadiusMeters = 0.0;
+    computeChunkBoundingSphereForSamples(chartPoints, sampleDirections, planetRadiusMeters, chunkMinimumElevation,
+                                         chunkMaximumElevation, boxCenter, boundingRadiusMeters);
 
     return SurfaceChunkCullingBounds{
         .centerDirectionUnit = centerDirection,
         .boundingCenterMeters = boxCenter,
         .chunkAngularRadiusRadians = chunkAngularRadius,
-        .boundingRadiusMeters = std::sqrt(boundingRadiusSquared),
+        .boundingRadiusMeters = boundingRadiusMeters,
         .minimumElevationMeters = chunkMinimumElevation,
         .maximumElevationMeters = chunkMaximumElevation,
+        .targetMinimumElevationMeters = chunkMinimumElevation,
+        .targetMaximumElevationMeters = chunkMaximumElevation,
+        .previousMinimumElevationMeters = chunkMinimumElevation,
+        .previousMaximumElevationMeters = chunkMaximumElevation,
+        .unionExpiryDisplayTimeSeconds = 0.0,
         .touchedCascadeTileKeys = std::move(touchedCascadeTileKeys),
         .bakedCascadeVersion = bakedCascadeVersion,
         .bakedCascadePresenceHash = bakedCascadePresenceHash,
         .lastUsedFrame = 0U,
         .bakedWithNonBlockingFallback = bakedWithNonBlockingFallback,
+        .hasActiveElevationUnion = false,
     };
 }
 
@@ -193,6 +237,7 @@ void resolveStreamChunkCullingBounds(std::span<const engine::surfaceExplorer::Su
     const std::uint64_t snapshotCascadeVersion =
         usesRegionalCascade ? planetary->regionalCascadeCache->cacheVersion() : 0U;
     if (useCullingCache) {
+        const double displayTimeSeconds = cullingCache->displayTimeSeconds;
         for (std::size_t index = 0U; index < chunkCount; ++index) {
             const auto& chunk = streamChunks[index];
             const SurfaceChunkBoundsKey key{chunk.westMeters, chunk.northMeters, chunk.edgeMeters};
@@ -204,6 +249,18 @@ void resolveStreamChunkCullingBounds(std::span<const engine::surfaceExplorer::Su
                     iterator->second.bakedCascadeVersion, iterator->second.bakedCascadePresenceHash,
                     iterator->second.bakedWithNonBlockingFallback);
             if (!needsRebuild) {
+                if (iterator->second.hasActiveElevationUnion &&
+                    (displayTimeSeconds < 0.0 ||
+                     displayTimeSeconds >= iterator->second.unionExpiryDisplayTimeSeconds)) {
+                    iterator->second.minimumElevationMeters = iterator->second.targetMinimumElevationMeters;
+                    iterator->second.maximumElevationMeters = iterator->second.targetMaximumElevationMeters;
+                    iterator->second.unionExpiryDisplayTimeSeconds = 0.0;
+                    iterator->second.hasActiveElevationUnion = false;
+                    computeChunkBoundingSphereForElevations(
+                        chunk, planetRadiusMeters, iterator->second.minimumElevationMeters,
+                        iterator->second.maximumElevationMeters, iterator->second.boundingCenterMeters,
+                        iterator->second.boundingRadiusMeters);
+                }
                 iterator->second.lastUsedFrame = cullingCache->frameCounter;
                 resolvedBoundsOut[index] = iterator->second;
             } else {
@@ -240,13 +297,44 @@ void resolveStreamChunkCullingBounds(std::span<const engine::surfaceExplorer::Su
         }
 
         if (useCullingCache) {
+            const double displayTimeSeconds = cullingCache->displayTimeSeconds;
             cullingCache->entries.reserve(cullingCache->entries.size() + missingCount);
             for (const std::size_t chunkIndex : missingIndices) {
                 const auto& chunk = streamChunks[chunkIndex];
+                const SurfaceChunkBoundsKey key{chunk.westMeters, chunk.northMeters, chunk.edgeMeters};
                 auto bounds = resolvedBoundsOut[chunkIndex];
                 bounds.lastUsedFrame = cullingCache->frameCounter;
-                cullingCache->entries.insert_or_assign(
-                    SurfaceChunkBoundsKey{chunk.westMeters, chunk.northMeters, chunk.edgeMeters}, bounds);
+                if (displayTimeSeconds >= 0.0) {
+                    const auto existing = cullingCache->entries.find(key);
+                    if (existing != cullingCache->entries.end()) {
+                        const bool previousUnionExpired =
+                            existing->second.hasActiveElevationUnion &&
+                            displayTimeSeconds >= existing->second.unionExpiryDisplayTimeSeconds;
+                        const double previousMinimum = previousUnionExpired
+                                                           ? existing->second.targetMinimumElevationMeters
+                                                           : existing->second.minimumElevationMeters;
+                        const double previousMaximum = previousUnionExpired
+                                                           ? existing->second.targetMaximumElevationMeters
+                                                           : existing->second.maximumElevationMeters;
+                        const double unionMinimum = std::min(previousMinimum, bounds.targetMinimumElevationMeters);
+                        const double unionMaximum = std::max(previousMaximum, bounds.targetMaximumElevationMeters);
+                        if (unionMinimum < bounds.minimumElevationMeters ||
+                            unionMaximum > bounds.maximumElevationMeters) {
+                            bounds.previousMinimumElevationMeters = previousMinimum;
+                            bounds.previousMaximumElevationMeters = previousMaximum;
+                            bounds.minimumElevationMeters = unionMinimum;
+                            bounds.maximumElevationMeters = unionMaximum;
+                            bounds.unionExpiryDisplayTimeSeconds =
+                                displayTimeSeconds + heightfieldTemporalTransitionDurationSeconds;
+                            bounds.hasActiveElevationUnion = true;
+                            computeChunkBoundingSphereForElevations(
+                                chunk, planetRadiusMeters, bounds.minimumElevationMeters, bounds.maximumElevationMeters,
+                                bounds.boundingCenterMeters, bounds.boundingRadiusMeters);
+                        }
+                    }
+                }
+                resolvedBoundsOut[chunkIndex] = bounds;
+                cullingCache->entries.insert_or_assign(key, std::move(bounds));
             }
             evictStaleCullingBounds(*cullingCache);
         }
