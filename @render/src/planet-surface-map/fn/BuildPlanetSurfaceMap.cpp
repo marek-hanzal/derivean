@@ -1,8 +1,10 @@
 #include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
 
+#include "crustal-impacts/fn/EvaluateImpactCraterCatalog.hpp"
 #include "planet-surface-map/fn/BuildCoarseOrbitalExposureGrid.hpp"
 #include "planet-surface-map/fn/ComputeGlobeReliefGradients.hpp"
 #include "surface-relief/fn/BuildAuthoritativeCrustalReliefData.hpp"
+#include "surface-relief/fn/EvaluateCrustalStratigraphyOptical.hpp"
 #include "surface-relief/fn/ReadSurfaceColumnProperties.hpp"
 
 #include <algorithm>
@@ -124,11 +126,51 @@ std::shared_ptr<const PlanetSurfaceMap> buildPlanetSurfaceMap(const engine::plan
                                extracted.mantleMapping->surfaceCellCount == cellCount &&
                                extracted.mantleMapping->mantleColumnCount == mantleColumnCount;
 
+    const bool hasOrbitalMacroImpacts = extracted.impactCatalog != nullptr && extracted.impactSpatialIndex != nullptr &&
+                                        extracted.impactSpatialIndex->hasAnyActiveCraters &&
+                                        !extracted.impactCatalog->macroCraters.empty();
+    const bool hasStratigraphy =
+        extracted.cellStratigraphy.size() == cellCount && extracted.cellPlasticDamages.size() == cellCount;
+    std::vector<double> orbitalElevationsMeters = extracted.cellElevationsMeters;
+
     for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
         const double skinTemperatureKelvin = extracted.cellSurfaceTemperaturesKelvin[cellIndex];
         temperatures[cellIndex] = skinTemperatureKelvin;
+        glm::vec3 cellAlbedo = extracted.cellTopMatteAlbedosRgb[cellIndex];
+        if (hasOrbitalMacroImpacts) {
+            // Fold authoritative large impact basins (D >= 25 km) into orbital globe relief & bright ejecta/strata.
+            const auto impactSample = simulation::crustalImpacts::evaluateMacroImpactCratersAtDirection(
+                *extracted.impactCatalog, *extracted.impactSpatialIndex, surfaceGrid.cellDirections[cellIndex],
+                cellIndex, 25'000.0);
+            orbitalElevationsMeters[cellIndex] += impactSample.elevationDeltaMeters;
+            if (hasStratigraphy &&
+                (impactSample.excavationDepthMeters > 0.0 || impactSample.ejectaThicknessMeters > 0.0 ||
+                 impactSample.brecciaDamageBoost > 0.0)) {
+                const float combinedDamage = static_cast<float>(
+                    std::clamp(static_cast<double>(extracted.cellPlasticDamages[cellIndex]) +
+                                   impactSample.brecciaDamageBoost *
+                                       (1.0 - static_cast<double>(extracted.cellPlasticDamages[cellIndex])),
+                               0.0, 1.0));
+                const auto& strata = extracted.cellStratigraphy[cellIndex];
+                std::array<glm::vec3, engine::surfaceExplorer::surfaceStratigraphyLayerCount> modulatedBands{};
+                for (std::size_t slot = 0U; slot < modulatedBands.size(); ++slot) {
+                    modulatedBands[slot] = engine::surfaceExplorer::modulateStratumMatteAlbedoRgb(
+                        strata.layerMatteAlbedosRgb[slot], combinedDamage, static_cast<float>(skinTemperatureKelvin));
+                }
+                cellAlbedo = engine::surfaceExplorer::evaluateStratigraphicAlbedoAtExhumationDepth(
+                    strata.upperLayerThicknessesMeters, modulatedBands, impactSample.excavationDepthMeters);
+                if (impactSample.ejectaThicknessMeters > 0.0) {
+                    const double ejectaOpacity = -std::expm1(-std::min(impactSample.ejectaThicknessMeters / 8.0, 24.0));
+                    const glm::vec3 ejectaAlbedo =
+                        engine::surfaceExplorer::evaluateStratigraphicAlbedoAtExhumationDepth(
+                            strata.upperLayerThicknessesMeters, modulatedBands,
+                            impactSample.excavatedEjectaStrataDepthMeters);
+                    cellAlbedo = glm::mix(cellAlbedo, ejectaAlbedo, static_cast<float>(ejectaOpacity));
+                }
+            }
+        }
         surfaceMap->naturalAlbedoAndTemperature[cellIndex] =
-            glm::vec4{extracted.cellTopMatteAlbedosRgb[cellIndex], static_cast<float>(skinTemperatureKelvin)};
+            glm::vec4{cellAlbedo, static_cast<float>(skinTemperatureKelvin)};
 
         if (mapFromMantle) {
             const auto& stencilColumns = extracted.mantleMapping->barycentricMantleColumns[cellIndex];
@@ -167,7 +209,7 @@ std::shared_ptr<const PlanetSurfaceMap> buildPlanetSurfaceMap(const engine::plan
     }
 
     surfaceMap->surfaceReliefGradientsAndElevations =
-        computeGlobeReliefGradients(surfaceGrid, surfaceMap->meanSurfaceRadiusMeters, extracted.cellElevationsMeters);
+        computeGlobeReliefGradients(surfaceGrid, surfaceMap->meanSurfaceRadiusMeters, orbitalElevationsMeters);
     surfaceMap->coarseExposureLongitudeBins = orbitalExposureGridLongitudeBins;
     surfaceMap->coarseExposureSineLatitudeBins = orbitalExposureGridSineLatitudeBins;
     surfaceMap->coarseExposureLuminanceGrid =

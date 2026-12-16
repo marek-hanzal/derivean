@@ -2,7 +2,7 @@
 
 #include "surface-relief/constant/SurfaceVoxelHeight.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
-#include "surface-relief/fn/EvaluateCrustalStratigraphyOptical.hpp"
+#include "surface-relief/fn/EvaluateUnifiedCrustalPoint.hpp"
 #include "surface-relief/fn/SampleLocalSurfaceFlow.hpp"
 #include "surface-relief/schema/SurfaceMaterialSample.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
@@ -36,8 +36,8 @@ inline constexpr std::uint32_t invalidDelaunayTriangleHint = std::numeric_limits
                                                         : defaultMatteSurfaceAlbedoRgb;
 }
 
-// Samples unified authoritative Voronoi/Delaunay surface elevation, radiating skin temperature, and 4-layer
-// 6-rock optical matte diffuse stratigraphy with continuous damage-driven escarpment steepening.
+// Samples unified authoritative Voronoi/Delaunay surface elevation, radiating skin temperature, physical impact
+// craters (40 m - 300 km), dry nonlinear hillslope relief, and 4-layer 6-rock optical matte diffuse stratigraphy.
 // Zero FaultRegime branching, zero procedural noise, zero cosmetic albedo ceiling.
 [[nodiscard]] inline SurfaceMaterialSample samplePlanetarySurfaceWithHint(
     const PlanetarySurfaceRelief& relief, glm::dvec3 surfaceDirection, std::uint32_t& hintTriangleIndex,
@@ -84,14 +84,22 @@ inline constexpr std::uint32_t invalidDelaunayTriangleHint = std::numeric_limits
                                      static_cast<double>(relief.cellPlasticDamages[secondVertexIndex]),
                                      static_cast<double>(relief.cellPlasticDamages[thirdVertexIndex])}
             : std::array<double, 3U>{0.0, 0.0, 0.0};
-
-    double interpolatedDamage = 0.0;
-    const double elevationMeters =
-        relief.hasPlasticDamage
-            ? evaluateContinuousEscarpmentElevation(vertexElevations, vertexDamages, location.barycentricWeights,
-                                                    relief.characteristicCellSpacingMeters, &interpolatedDamage)
-            : (firstWeight * vertexElevations[0] + secondWeight * vertexElevations[1] +
-               thirdWeight * vertexElevations[2]);
+    const std::array<double, 3U> vertexHorizons =
+        relief.hasStratigraphy ? std::array<double, 3U>{relief.cellHorizonElevationsMeters[firstVertexIndex],
+                                                        relief.cellHorizonElevationsMeters[secondVertexIndex],
+                                                        relief.cellHorizonElevationsMeters[thirdVertexIndex]}
+                               : vertexElevations;
+    const bool hasSlopes = relief.cellSlopeMagnitudes.size() == relief.cellElevationsMeters.size();
+    const std::array<double, 3U> vertexSlopes =
+        hasSlopes ? std::array<double, 3U>{static_cast<double>(relief.cellSlopeMagnitudes[firstVertexIndex]),
+                                           static_cast<double>(relief.cellSlopeMagnitudes[secondVertexIndex]),
+                                           static_cast<double>(relief.cellSlopeMagnitudes[thirdVertexIndex])}
+                  : std::array<double, 3U>{0.0, 0.0, 0.0};
+    const std::array<CellStratigraphySummary, 3U> vertexStratigraphy =
+        relief.hasStratigraphy ? std::array<CellStratigraphySummary, 3U>{relief.cellStratigraphy[firstVertexIndex],
+                                                                         relief.cellStratigraphy[secondVertexIndex],
+                                                                         relief.cellStratigraphy[thirdVertexIndex]}
+                               : std::array<CellStratigraphySummary, 3U>{};
 
     float surfaceTemperatureKelvin = 0.0f;
     if (!relief.cellSurfaceTemperaturesKelvin.empty()) {
@@ -101,60 +109,26 @@ inline constexpr std::uint32_t invalidDelaunayTriangleHint = std::numeric_limits
             thirdWeight * static_cast<double>(relief.cellSurfaceTemperaturesKelvin[thirdVertexIndex]));
     }
 
-    glm::vec3 matteAlbedoRgb = defaultMatteSurfaceAlbedoRgb;
-    if (relief.hasStratigraphy) {
-        const double horizonElevationMeters = firstWeight * relief.cellHorizonElevationsMeters[firstVertexIndex] +
-                                              secondWeight * relief.cellHorizonElevationsMeters[secondVertexIndex] +
-                                              thirdWeight * relief.cellHorizonElevationsMeters[thirdVertexIndex];
-        const auto& firstStrata = relief.cellStratigraphy[firstVertexIndex];
-        const auto& secondStrata = relief.cellStratigraphy[secondVertexIndex];
-        const auto& thirdStrata = relief.cellStratigraphy[thirdVertexIndex];
-        const float firstWeightFloat = static_cast<float>(firstWeight);
-        const float secondWeightFloat = static_cast<float>(secondWeight);
-        const float thirdWeightFloat = static_cast<float>(thirdWeight);
+    const glm::vec3 fallbackAlbedo =
+        !relief.cellMatteAlbedoRgb.empty()
+            ? (static_cast<float>(firstWeight) * relief.cellMatteAlbedoRgb[firstVertexIndex] +
+               static_cast<float>(secondWeight) * relief.cellMatteAlbedoRgb[secondVertexIndex] +
+               static_cast<float>(thirdWeight) * relief.cellMatteAlbedoRgb[thirdVertexIndex])
+            : defaultMatteSurfaceAlbedoRgb;
 
-        std::array<float, 3U> thicknesses{};
-        for (std::size_t layerSlot = 0U; layerSlot < 3U; ++layerSlot) {
-            thicknesses[layerSlot] = firstWeightFloat * firstStrata.upperLayerThicknessesMeters[layerSlot] +
-                                     secondWeightFloat * secondStrata.upperLayerThicknessesMeters[layerSlot] +
-                                     thirdWeightFloat * thirdStrata.upperLayerThicknessesMeters[layerSlot];
-        }
-        std::array<glm::vec3, surfaceStratigraphyLayerCount> modulatedBands{};
-        const float damageFloat = static_cast<float>(interpolatedDamage);
-        for (std::size_t bandSlot = 0U; bandSlot < surfaceStratigraphyLayerCount; ++bandSlot) {
-            const glm::vec3 mineralAlbedo = firstWeightFloat * firstStrata.layerMatteAlbedosRgb[bandSlot] +
-                                            secondWeightFloat * secondStrata.layerMatteAlbedosRgb[bandSlot] +
-                                            thirdWeightFloat * thirdStrata.layerMatteAlbedosRgb[bandSlot];
-            modulatedBands[bandSlot] =
-                modulateStratumMatteAlbedoRgb(mineralAlbedo, damageFloat, surfaceTemperatureKelvin);
-        }
-
-        const double exhumationDepthMeters = std::max(0.0, horizonElevationMeters - elevationMeters);
-        matteAlbedoRgb =
-            evaluateStratigraphicAlbedoAtExhumationDepth(thicknesses, modulatedBands, exhumationDepthMeters);
-
-        const float horizonFloat = static_cast<float>(horizonElevationMeters);
-        const float capContact = horizonFloat - thicknesses[0];
-        const float upperContact = capContact - thicknesses[1];
-        const float lowerContact = upperContact - thicknesses[2];
-        sample.stratigraphy = StratigraphicColumnSample{
-            .horizonElevationMeters = horizonFloat,
-            .contactElevationsMeters = {capContact, upperContact, lowerContact},
-            .bandMatteAlbedosRgb = modulatedBands,
-            .valid = true,
-        };
-    } else if (!relief.cellMatteAlbedoRgb.empty()) {
-        matteAlbedoRgb = static_cast<float>(firstWeight) * relief.cellMatteAlbedoRgb[firstVertexIndex] +
-                         static_cast<float>(secondWeight) * relief.cellMatteAlbedoRgb[secondVertexIndex] +
-                         static_cast<float>(thirdWeight) * relief.cellMatteAlbedoRgb[thirdVertexIndex];
-    }
+    const auto evaluated = evaluateUnifiedCrustalSurfacePoint(
+        *relief.grid, direction, location.nearestCellIndex, vertexElevations, vertexDamages, vertexHorizons,
+        vertexSlopes, vertexStratigraphy, location.barycentricWeights, relief.characteristicCellSpacingMeters,
+        relief.hasPlasticDamage, relief.hasStratigraphy, surfaceTemperatureKelvin, fallbackAlbedo,
+        relief.impactCatalog.get(), relief.impactSpatialIndex.get());
 
     if (continuousElevationOut != nullptr) {
-        *continuousElevationOut = elevationMeters;
+        *continuousElevationOut = evaluated.elevationMeters;
     }
-    sample.column = makeSurfaceVoxelColumn(elevationMeters);
+    sample.column = makeSurfaceVoxelColumn(evaluated.elevationMeters);
     sample.surfaceTemperatureKelvin = surfaceTemperatureKelvin;
-    sample.matteAlbedoRgb = matteAlbedoRgb;
+    sample.matteAlbedoRgb = evaluated.matteAlbedoRgb;
+    sample.stratigraphy = evaluated.stratigraphy;
 
     if (relief.hasSurfaceGaps) {
         const auto& nearestColumn = relief.cellColumns[location.nearestCellIndex];

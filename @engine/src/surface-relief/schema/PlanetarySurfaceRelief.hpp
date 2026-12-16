@@ -1,5 +1,7 @@
 #pragma once
 
+#include "crustal-impacts/schema/ImpactCraterCatalog.hpp"
+#include "crustal-impacts/schema/ImpactCraterSpatialIndex.hpp"
 #include "surface-relief/schema/SurfaceStratigraphyColumn.hpp"
 #include "surface-relief/schema/SurfaceVoxelColumn.hpp"
 #include "voronoi-sphere/schema/VoronoiSphereGrid.hpp"
@@ -12,7 +14,7 @@
 namespace derivean::engine::surfaceExplorer {
 
 // Authoritative Voronoi-sphere surface relief, radiating skin temperature, continuous plastic damage,
-// and 4-layer 6-rock optical matte diffuse stratigraphy (strictly zero FaultRegime branching).
+// 4-layer 6-rock optical matte diffuse stratigraphy, and physical impact crater catalog (zero FaultRegime branching).
 struct PlanetarySurfaceRelief {
     std::shared_ptr<const world::voronoiSphere::VoronoiSphereGrid> grid;
     double referenceRadiusMeters = 0.0;
@@ -23,8 +25,11 @@ struct PlanetarySurfaceRelief {
     std::vector<SurfaceVoxelColumn> cellColumns;
     std::vector<float> cellSurfaceTemperaturesKelvin;
     std::vector<float> cellPlasticDamages;
+    std::vector<float> cellSlopeMagnitudes;
     std::vector<glm::vec3> cellMatteAlbedoRgb;
     std::vector<CellStratigraphySummary> cellStratigraphy;
+    std::shared_ptr<const simulation::crustalImpacts::ImpactCraterCatalog> impactCatalog;
+    std::shared_ptr<const simulation::crustalImpacts::ImpactCraterSpatialIndex> impactSpatialIndex;
     std::int32_t minimumTopLayer = 0;
     std::int32_t maximumTopLayer = 0;
     bool isUniformElevation = true;
@@ -33,6 +38,7 @@ struct PlanetarySurfaceRelief {
     bool hasSurfaceGaps = false;
     bool hasPlasticDamage = false;
     bool hasStratigraphy = false;
+    bool hasImpactCraters = false;
     bool usesCrustalSurfaceGrid = false;
     bool interpolateDelaunay = true;
 };

@@ -1,0 +1,202 @@
+#pragma once
+
+#include "crustal-impacts/constant/ImpactScalingConstants.hpp"
+#include "crustal-impacts/fn/AccumulateImpactCraterSample.hpp"
+#include "crustal-impacts/fn/CubeSphereTileProjection.hpp"
+#include "crustal-impacts/fn/ImpactCraterScaling.hpp"
+#include "crustal-impacts/schema/ImpactCraterCatalog.hpp"
+#include "crustal-impacts/schema/ImpactCraterSample.hpp"
+#include "crustal-impacts/schema/ImpactCraterSpatialIndex.hpp"
+#include "voronoi-sphere/schema/VoronoiSphereGrid.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+
+namespace derivean::simulation::crustalImpacts {
+
+inline constexpr std::array<double, mesoscaleBandCount> mesoscaleBandMinimumDiameterMeters{1200.0, 400.0, 130.0, 40.0};
+inline constexpr std::array<double, mesoscaleBandCount> mesoscaleBandMaximumDiameterMeters{4000.0, 1200.0, 400.0,
+                                                                                           130.0};
+inline constexpr std::array<double, mesoscaleBandCount> mesoscaleBandSaturationFluence{0.022, 0.014, 0.009, 0.006};
+
+// Evaluates ONLY explicit planetary macro craters (D = 4..300 km) overlapping nearestCellIndex (used for orbital globe
+// maps as well as part of full surface evaluation).
+[[nodiscard]] inline ImpactCraterSample evaluateMacroImpactCratersAtDirection(
+    const ImpactCraterCatalog& catalog, const ImpactCraterSpatialIndex& spatialIndex,
+    const core::Vector3Double& unitDirection, std::uint32_t nearestCellIndex,
+    double minimumMacroDiameterMeters = 0.0) noexcept {
+    ImpactCraterSample sample{};
+    if (!spatialIndex.hasAnyActiveCraters || catalog.macroCraters.empty() ||
+        nearestCellIndex + 1U >= spatialIndex.macroCellOffsets.size()) {
+        return sample;
+    }
+    const std::uint32_t beginOffset = spatialIndex.macroCellOffsets[nearestCellIndex];
+    const std::uint32_t endOffset = spatialIndex.macroCellOffsets[nearestCellIndex + 1U];
+    double weightedEjectaDepthNumerator = 0.0;
+    for (std::uint32_t slot = beginOffset; slot < endOffset; ++slot) {
+        const std::uint32_t craterIndex = spatialIndex.macroIndicesByCell[slot];
+        if (craterIndex >= catalog.macroCraters.size()) {
+            continue;
+        }
+        const auto& crater = catalog.macroCraters[craterIndex];
+        if (2.0 * static_cast<double>(crater.rimRadiusMeters) < minimumMacroDiameterMeters) {
+            continue;
+        }
+        accumulateSingleCraterContribution(crater, unitDirection, spatialIndex.planetRadiusMeters, sample,
+                                           weightedEjectaDepthNumerator);
+    }
+    if (sample.ejectaThicknessMeters > 0.0) {
+        sample.excavatedEjectaStrataDepthMeters = weightedEjectaDepthNumerator / sample.ejectaThicknessMeters;
+    }
+    return sample;
+}
+
+// Evaluates the COMPLETE authoritative impact crater field (explicit macro craters 4-300 km + deterministic
+// fluence-driven mesoscale craters 40 m - 4 km) with exact C^1 continuity across Voronoi cells and cube faces.
+[[nodiscard]] inline ImpactCraterSample evaluateImpactCraterCatalogAtDirection(
+    const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid, const ImpactCraterCatalog& catalog,
+    const ImpactCraterSpatialIndex& spatialIndex, const core::Vector3Double& unitDirection,
+    std::uint32_t nearestCellIndex) noexcept {
+    ImpactCraterSample sample{};
+    if (!spatialIndex.hasAnyActiveCraters || nearestCellIndex >= surfaceGrid.totalCellCount) {
+        return sample;
+    }
+
+    double weightedEjectaDepthNumerator = 0.0;
+    if (!catalog.macroCraters.empty() && nearestCellIndex + 1U < spatialIndex.macroCellOffsets.size()) {
+        const std::uint32_t beginOffset = spatialIndex.macroCellOffsets[nearestCellIndex];
+        const std::uint32_t endOffset = spatialIndex.macroCellOffsets[nearestCellIndex + 1U];
+        for (std::uint32_t slot = beginOffset; slot < endOffset; ++slot) {
+            const std::uint32_t craterIndex = spatialIndex.macroIndicesByCell[slot];
+            if (craterIndex < catalog.macroCraters.size()) {
+                accumulateSingleCraterContribution(catalog.macroCraters[craterIndex], unitDirection,
+                                                   spatialIndex.planetRadiusMeters, sample,
+                                                   weightedEjectaDepthNumerator);
+            }
+        }
+    }
+
+    const bool hasCellFluence = nearestCellIndex < spatialIndex.cellMaximumOneRingFluence.size() &&
+                                spatialIndex.cellMaximumOneRingFluence[nearestCellIndex] > 0.0F &&
+                                catalog.cellImpactFluencePerSquareKilometer.size() == surfaceGrid.totalCellCount;
+    if (hasCellFluence) {
+        const double maximumLocalFluence =
+            static_cast<double>(spatialIndex.cellMaximumOneRingFluence[nearestCellIndex]);
+        const double planetRadiusMeters = spatialIndex.planetRadiusMeters;
+        const double gravityMetersPerSecondSquared =
+            std::clamp(catalog.referenceGravityMetersPerSecondSquared, 0.1, 100.0);
+
+        const CubeSphereFaceCoordinate faceCoordinate = projectUnitDirectionToCubeSphereFace(unitDirection);
+        std::array<CubeSphereTileKey, 9U> neighborTiles{};
+        for (std::uint32_t bandIndex = 0U; bandIndex < mesoscaleBandCount; ++bandIndex) {
+            const std::uint32_t gridResolution = spatialIndex.mesoscaleBandGridResolutions[bandIndex];
+            if (gridResolution == 0U) {
+                continue;
+            }
+            const auto tileCoordinate = quantizeCubeSphereFaceCoordinate(faceCoordinate, gridResolution);
+            const std::uint32_t tileCount =
+                collectCubeSphereNeighborTiles(tileCoordinate, gridResolution, neighborTiles);
+            const double inverseResolution = 1.0 / static_cast<double>(gridResolution);
+            const double minimumDiameter = mesoscaleBandMinimumDiameterMeters[bandIndex];
+            const double maximumDiameter = mesoscaleBandMaximumDiameterMeters[bandIndex];
+            const double saturationFluence = mesoscaleBandSaturationFluence[bandIndex];
+            const double maximumUniformThreshold = -std::expm1(-maximumLocalFluence / saturationFluence);
+            const double inverseMinimumDiameterSquared = 1.0 / (minimumDiameter * minimumDiameter);
+            const double inverseMaximumDiameterSquared = 1.0 / (maximumDiameter * maximumDiameter);
+            const double inverseDiameterSquaredSpan = inverseMaximumDiameterSquared - inverseMinimumDiameterSquared;
+            const double conservativeTileWidthMeters = 0.92 * planetRadiusMeters * inverseResolution;
+            const double queryScaledU = static_cast<double>(tileCoordinate.tileX) + tileCoordinate.localFractionX;
+            const double queryScaledV = static_cast<double>(tileCoordinate.tileY) + tileCoordinate.localFractionY;
+
+            for (std::uint32_t tileCursor = 0U; tileCursor < tileCount; ++tileCursor) {
+                const auto& tile = neighborTiles[tileCursor];
+                const bool sameFaceAsQuery = (tile.faceIndex == tileCoordinate.faceIndex);
+                const std::uint64_t tileKeySeed =
+                    catalog.bombardmentSeed ^ (static_cast<std::uint64_t>(bandIndex + 1U) * 0x9E3779B97F4A7C15ULL) ^
+                    (static_cast<std::uint64_t>(tile.faceIndex) << 48U) ^
+                    (static_cast<std::uint64_t>(tile.tileX) << 24U) ^ static_cast<std::uint64_t>(tile.tileY);
+
+                for (std::uint32_t slotIndex = 0U; slotIndex < mesoscaleSlotsPerTile; ++slotIndex) {
+                    const std::uint64_t hashZero =
+                        advanceDeterministicImpactHash(tileKeySeed ^ (slotIndex * 0xD1B54A32D192ED03ULL));
+                    const double uniformArrival = hashToUnitOpenClosedDouble(hashZero);
+                    if (uniformArrival >= maximumUniformThreshold) {
+                        continue;
+                    }
+
+                    const std::uint64_t hashFirst = advanceDeterministicImpactHash(hashZero);
+                    const std::uint64_t hashSecond = advanceDeterministicImpactHash(hashFirst);
+                    const std::uint64_t hashThird = advanceDeterministicImpactHash(hashSecond);
+                    const double uniformDiameter =
+                        std::clamp(hashToUnitOpenClosedDouble(hashFirst), 1.0e-12, 1.0 - 1.0e-12);
+                    const double diameterMeters = std::clamp(
+                        1.0 / std::sqrt(inverseMinimumDiameterSquared + uniformDiameter * inverseDiameterSquaredSpan),
+                        minimumDiameter, maximumDiameter);
+                    const double maximumOuterRadiusMeters = 0.5 * diameterMeters * simpleEjectaOuterRadiusMultiple;
+
+                    const double craterScaledU =
+                        static_cast<double>(tile.tileX) + hashToUnitOpenClosedDouble(hashSecond);
+                    const double craterScaledV =
+                        static_cast<double>(tile.tileY) + hashToUnitOpenClosedDouble(hashThird);
+                    if (sameFaceAsQuery) {
+                        const double maximumTileSpan = maximumOuterRadiusMeters / conservativeTileWidthMeters;
+                        if (std::abs(craterScaledU - queryScaledU) >= maximumTileSpan ||
+                            std::abs(craterScaledV - queryScaledV) >= maximumTileSpan) {
+                            continue;
+                        }
+                    }
+
+                    const double centerU = -1.0 + 2.0 * craterScaledU * inverseResolution;
+                    const double centerV = -1.0 + 2.0 * craterScaledV * inverseResolution;
+                    const core::Vector3Double craterCenter =
+                        cubeSphereCoordinateToUnitDirection(tile.faceIndex, centerU, centerV);
+
+                    const double deltaX = unitDirection.coordinateX - craterCenter.coordinateX;
+                    const double deltaY = unitDirection.coordinateY - craterCenter.coordinateY;
+                    const double deltaZ = unitDirection.coordinateZ - craterCenter.coordinateZ;
+                    const double chordSquared = deltaX * deltaX + deltaY * deltaY + deltaZ * deltaZ;
+                    const double maximumChord = (maximumOuterRadiusMeters / planetRadiusMeters) * 1.02;
+                    if (chordSquared >= maximumChord * maximumChord) {
+                        continue;
+                    }
+
+                    const double arrivalFluence =
+                        -saturationFluence * std::log(std::max(1.0 - uniformArrival, 1.0e-12));
+                    const std::uint32_t ownerCell =
+                        locateNearestVoronoiCellFromHint(surfaceGrid, craterCenter, nearestCellIndex);
+                    const double ownerFluence =
+                        static_cast<double>(catalog.cellImpactFluencePerSquareKilometer[ownerCell]);
+                    if (ownerFluence <= arrivalFluence) {
+                        continue;
+                    }
+
+                    const double burialFillMeters =
+                        (ownerCell < catalog.cellImpactBurialFluenceCeiling.size() &&
+                         ownerCell < catalog.cellImpactBurialDepthMeters.size() &&
+                         arrivalFluence <= static_cast<double>(catalog.cellImpactBurialFluenceCeiling[ownerCell]))
+                            ? static_cast<double>(catalog.cellImpactBurialDepthMeters[ownerCell])
+                            : 0.0;
+                    const double degradationFraction =
+                        ownerCell < catalog.cellImpactDegradation.size()
+                            ? static_cast<double>(catalog.cellImpactDegradation[ownerCell])
+                            : 0.0;
+
+                    const ImpactCraterRecord synthesized =
+                        synthesizeMesoscaleCraterRecord(craterCenter, diameterMeters, gravityMetersPerSecondSquared,
+                                                        burialFillMeters, degradationFraction, ownerCell);
+                    accumulateSingleCraterContribution(synthesized, unitDirection, planetRadiusMeters, sample,
+                                                       weightedEjectaDepthNumerator);
+                }
+            }
+        }
+    }
+
+    if (sample.ejectaThicknessMeters > 0.0) {
+        sample.excavatedEjectaStrataDepthMeters = weightedEjectaDepthNumerator / sample.ejectaThicknessMeters;
+    }
+    return sample;
+}
+
+} // namespace derivean::simulation::crustalImpacts

@@ -62,7 +62,10 @@ inline void refreshPlanetarySurfaceReliefBounds(PlanetarySurfaceRelief& relief) 
         relief.maximumTopLayer = std::max(relief.maximumTopLayer, column.topLayer);
     }
     relief.hasSurfaceGaps = hasGaps;
-    relief.isUniformElevation = !hasGaps && relief.minimumTopLayer == relief.maximumTopLayer;
+    relief.hasImpactCraters = relief.impactCatalog != nullptr && relief.impactSpatialIndex != nullptr &&
+                              relief.impactSpatialIndex->hasAnyActiveCraters;
+    relief.isUniformElevation =
+        !hasGaps && !relief.hasImpactCraters && relief.minimumTopLayer == relief.maximumTopLayer;
 
     const std::size_t cellCount = relief.cellColumns.size();
     relief.hasPlasticDamage = relief.cellPlasticDamages.size() == cellCount &&
@@ -84,7 +87,7 @@ inline void refreshPlanetarySurfaceReliefBounds(PlanetarySurfaceRelief& relief) 
 
     if (relief.cellMatteAlbedoRgb.empty()) {
         relief.isUniformAlbedo = true;
-    } else if (relief.hasStratigraphy && !relief.isUniformElevation) {
+    } else if (relief.hasImpactCraters || (relief.hasStratigraphy && !relief.isUniformElevation)) {
         relief.isUniformAlbedo = false;
     } else {
         const glm::vec3 firstAlbedo = relief.cellMatteAlbedoRgb.front();
@@ -100,7 +103,9 @@ inline void refreshPlanetarySurfaceReliefBounds(PlanetarySurfaceRelief& relief) 
     std::span<const glm::vec3> cellMatteAlbedoRgb = {}, bool interpolateDelaunay = true,
     std::span<const double> cellHorizonElevationsMeters = {}, std::span<const float> cellPlasticDamages = {},
     std::span<const CellStratigraphySummary> cellStratigraphy = {}, bool usesCrustalSurfaceGrid = false,
-    std::uint64_t sourceCrustalSurfaceRevision = 0U) {
+    std::uint64_t sourceCrustalSurfaceRevision = 0U, std::span<const float> cellSlopeMagnitudes = {},
+    std::shared_ptr<const simulation::crustalImpacts::ImpactCraterCatalog> impactCatalog = nullptr,
+    std::shared_ptr<const simulation::crustalImpacts::ImpactCraterSpatialIndex> impactSpatialIndex = nullptr) {
     PlanetarySurfaceRelief relief{};
     if (grid == nullptr || grid->totalCellCount == 0U) {
         return relief;
@@ -153,6 +158,15 @@ inline void refreshPlanetarySurfaceReliefBounds(PlanetarySurfaceRelief& relief) 
     if (cellStratigraphy.size() == cellCount) {
         relief.cellStratigraphy.assign(cellStratigraphy.begin(), cellStratigraphy.end());
     }
+    if (cellSlopeMagnitudes.size() == cellCount) {
+        relief.cellSlopeMagnitudes.resize(cellCount, 0.0f);
+        for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            const float slope = cellSlopeMagnitudes[cellIndex];
+            relief.cellSlopeMagnitudes[cellIndex] = (std::isfinite(slope) && slope > 0.0f) ? slope : 0.0f;
+        }
+    }
+    relief.impactCatalog = std::move(impactCatalog);
+    relief.impactSpatialIndex = std::move(impactSpatialIndex);
     refreshPlanetarySurfaceReliefBounds(relief);
     return relief;
 }

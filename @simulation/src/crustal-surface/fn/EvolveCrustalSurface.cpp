@@ -1,5 +1,6 @@
 #include "crustal-surface/fn/EvolveCrustalSurface.hpp"
 
+#include "crustal-impacts/fn/EvolveCrustalImpacts.hpp"
 #include "crustal-surface/fn/AdvectCrustalStratigraphy.hpp"
 #include "crustal-surface/fn/BuildThinShellPlateOperator.hpp"
 #include "crustal-surface/fn/CrustalStratigraphyHelpers.hpp"
@@ -15,6 +16,38 @@
 #include <vector>
 
 namespace derivean::simulation::crustalSurface {
+namespace {
+
+// Resolves each cell's topmost non-volatile structural rock solidus strictly from EOS metadata (zero species checks).
+[[nodiscard]] std::vector<double> computeCellStructuralCrustSolidusKelvin(const CrustalSurfaceState& state,
+                                                                          const SpeciesPropertyLookup& lookup) {
+    const std::uint32_t cellCount = state.cellCount;
+    std::vector<double> solidusTemperaturesKelvin(cellCount, 1320.0);
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        double selectedSolidusKelvin = 1320.0;
+        for (int layer = static_cast<int>(crustalStratigraphyLayerCount) - 1; layer >= 0; --layer) {
+            const auto layerIndex = static_cast<std::uint32_t>(layer);
+            const float thickness = state.layerThicknessMeters[layerIndex][cellIndex];
+            if (layerIndex != basementLayerIndex && !(thickness > 1.0F)) {
+                continue;
+            }
+            const std::uint8_t primaryKey = state.layerPrimarySpeciesKeys[layerIndex][cellIndex];
+            if (primaryKey >= maximumIndexedSpeciesKey || lookup.equations[primaryKey] == nullptr) {
+                continue;
+            }
+            const auto& equation = *lookup.equations[primaryKey];
+            if (equation.volatileCondensationTemperatureKelvin > 0.0 && layerIndex != basementLayerIndex) {
+                continue;
+            }
+            selectedSolidusKelvin = std::max(equation.solidus.referenceTemperatureKelvin, 500.0);
+            break;
+        }
+        solidusTemperaturesKelvin[cellIndex] = selectedSolidusKelvin;
+    }
+    return solidusTemperaturesKelvin;
+}
+
+} // namespace
 
 std::expected<CrustalSurfaceResult, std::string> evolveCrustalSurface(
     const world::MaterialFields& fields, std::span<const thermodynamics::ThermodynamicState> states,
@@ -88,13 +121,20 @@ std::expected<CrustalSurfaceResult, std::string> evolveCrustalSurface(
                                   workingState, workQueue);
     }
 
+    std::vector<float> stepDepositedFluidThicknessMeters(workingState.cellCount, 0.0F);
     if (configuration.enableSurfaceFluidTransport) {
+        const std::vector<float> priorEmplacedThicknessMeters = workingState.emplacedSurfaceFluidThicknessMeters;
         const auto fluidSummary = evolveSurfaceFluidTransport(
             surfaceGrid, *mapping, lookup, mantleInputs.surfaceFluidSources,
             thinShellInputs.surfaceGravityMetersPerSecondSquared, durationSeconds, configuration, workingState);
         result.totalEmplacedSurfaceFluidVolumeCubicMeters = fluidSummary.totalEmplacedFluidVolumeCubicMeters;
         result.surfaceFluidVolumeConservationRelativeError = fluidSummary.relativeVolumeConservationError;
         result.totalCondensedVolatileVolumeCubicMeters = fluidSummary.totalCondensedVolatileVolumeCubicMeters;
+        for (std::uint32_t cellIndex = 0U; cellIndex < workingState.cellCount; ++cellIndex) {
+            const float deltaMeters =
+                workingState.emplacedSurfaceFluidThicknessMeters[cellIndex] - priorEmplacedThicknessMeters[cellIndex];
+            stepDepositedFluidThicknessMeters[cellIndex] = std::max(deltaMeters, 0.0F);
+        }
         if (fluidSummary.wettedCellCount > 0U || fluidSummary.totalCondensedVolatileVolumeCubicMeters > 0.0) {
             refreshCrustalAiryElevations(surfaceGrid, lookup, upperMantleDensities, dynamicTopography, workingState,
                                          workQueue);
@@ -103,6 +143,30 @@ std::expected<CrustalSurfaceResult, std::string> evolveCrustalSurface(
 
     (void)refreshSurfaceSkinTemperaturesAndAggregateColumns(mantleInputs.columnRadiatingSurfaceTemperaturesKelvin,
                                                             workingState);
+
+    if (configuration.enableImpactBombardment && durationSeconds > 0.0) {
+        if (workingState.impactCatalog.bombardmentSeed == 0U) {
+            workingState.impactCatalog = crustalImpacts::initializeImpactCraterCatalog(fields, workingState.cellCount);
+        }
+        const std::vector<double> cellSolidusTemperaturesKelvin =
+            computeCellStructuralCrustSolidusKelvin(workingState, lookup);
+        const crustalImpacts::CrustalImpactEvolutionInputs impactInputs{
+            .planetRadiusMeters = workingState.planetRadiusMeters,
+            .stepDurationSeconds = durationSeconds,
+            .surfaceSkinTemperatureKelvin = workingState.surfaceSkinTemperatureKelvin,
+            .structuralCrustSolidusTemperatureKelvin = cellSolidusTemperaturesKelvin,
+            .surfaceGravityMetersPerSecondSquared = thinShellInputs.surfaceGravityMetersPerSecondSquared,
+            .plateVelocityEastMetersPerSecond = workingState.plateVelocityEastMetersPerSecond,
+            .plateVelocityNorthMetersPerSecond = workingState.plateVelocityNorthMetersPerSecond,
+            .strainRateInvariantPerSecond = workingState.strainRateInvariantPerSecond,
+            .plasticDamage = workingState.plasticDamage,
+            .stepDepositedSurfaceFluidThicknessMeters = stepDepositedFluidThicknessMeters,
+        };
+        const auto impactSummary =
+            crustalImpacts::evolveCrustalImpacts(surfaceGrid, impactInputs, workingState.impactCatalog);
+        result.survivingMacroCraterCount = impactSummary.survivingMacroCraterCount;
+        result.meanImpactFluencePerSquareKilometer = impactSummary.meanImpactFluencePerSquareKilometer;
+    }
 
     if (!workingState.surfaceElevationMeters.empty()) {
         const auto [minimumIterator, maximumIterator] =

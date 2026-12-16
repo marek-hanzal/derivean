@@ -10,6 +10,7 @@ struct CrustalSurfaceConfiguration {
     bool enablePlateSolver = true;
     bool enableStratigraphyAdvection = true;
     bool enableSurfaceFluidTransport = true;
+    bool enableImpactBombardment = true;
 
     // Maximum intact lithosphere-to-asthenosphere viscosity ratio for thin-shell rigidity and SPD conditioning
     // (Moresi & Solomatov 1998; Tackley 2000).

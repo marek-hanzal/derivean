@@ -1,5 +1,7 @@
 #pragma once
 
+#include "crustal-impacts/schema/ImpactCraterCatalog.hpp"
+
 #include <array>
 #include <cstdint>
 #include <vector>
@@ -49,6 +51,8 @@ struct CrustalSurfaceState {
     std::vector<float> emplacedSurfaceFluidThicknessMeters;
     // Area-averaged radiative surface heat flux [W/m^2] from emplaced/cooling surface fluid (0 when equilibrated).
     std::vector<float> surfaceFluidHeatFluxWattsPerSquareMeter;
+    // Authoritative physical impact crater catalog (macro basins 4-300 km + per-cell mesoscale bombardment state).
+    crustalImpacts::ImpactCraterCatalog impactCatalog{};
 
     bool operator==(const CrustalSurfaceState&) const = default;
 };

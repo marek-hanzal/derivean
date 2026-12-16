@@ -23,15 +23,48 @@ inline constexpr double escarpmentReferenceCellSpacingMeters = 56'000.0;
     SpeciesOpticalLookup lookup{};
     for (const auto& law : laws) {
         if (law.component < maximumOpticalSpeciesKey) {
+            const auto& equation = law.equationOfState;
             lookup.matteAlbedosLinearRgb[law.component] = glm::vec3{
-                static_cast<float>(std::clamp(law.equationOfState.matteAlbedoRed, 0.01, 0.95)),
-                static_cast<float>(std::clamp(law.equationOfState.matteAlbedoGreen, 0.01, 0.95)),
-                static_cast<float>(std::clamp(law.equationOfState.matteAlbedoBlue, 0.01, 0.95)),
+                static_cast<float>(std::clamp(equation.matteAlbedoRed, 0.01, 0.95)),
+                static_cast<float>(std::clamp(equation.matteAlbedoGreen, 0.01, 0.95)),
+                static_cast<float>(std::clamp(equation.matteAlbedoBlue, 0.01, 0.95)),
             };
+            // Data-driven bedrock competence index derived strictly from EOS strength & elasticity (zero species
+            // checks).
+            const double cohesionFactor = std::clamp(equation.cohesionPascals / 25.0e6, 0.15, 1.4);
+            const double frictionFactor = std::clamp(equation.internalFrictionCoefficient / 0.60, 0.35, 1.3);
+            const double modulusFactor =
+                std::pow(std::clamp(equation.referenceBulkModulusPascals / 75.0e9, 0.05, 2.5), 0.35);
+            const double densityFactor =
+                std::pow(std::clamp(equation.referenceDensityKilogramsPerCubicMeter / 2950.0, 0.35, 2.5), 0.50);
+            const double volatilePenalty = equation.volatileCondensationTemperatureKelvin > 0.0 ? 0.35 : 1.0;
+            lookup.mechanicalCompetence[law.component] = static_cast<float>(std::clamp(
+                cohesionFactor * frictionFactor * modulusFactor * densityFactor * volatilePenalty, 0.10, 1.0));
             lookup.validSpecies[law.component] = true;
         }
     }
     return lookup;
+}
+
+[[nodiscard]] inline float readSpeciesMechanicalCompetence(const SpeciesOpticalLookup& lookup,
+                                                           std::uint8_t speciesKey) noexcept {
+    if (speciesKey < maximumOpticalSpeciesKey && lookup.validSpecies[speciesKey]) {
+        return lookup.mechanicalCompetence[speciesKey];
+    }
+    return lookup.fallbackMechanicalCompetence;
+}
+
+[[nodiscard]] inline float evaluateMixedSpeciesMechanicalCompetence(const SpeciesOpticalLookup& lookup,
+                                                                    std::uint8_t primarySpeciesKey,
+                                                                    std::uint8_t secondarySpeciesKey,
+                                                                    std::uint8_t secondaryFractionByte) noexcept {
+    const float primaryCompetence = readSpeciesMechanicalCompetence(lookup, primarySpeciesKey);
+    if (secondarySpeciesKey == 0U || secondaryFractionByte == 0U) {
+        return primaryCompetence;
+    }
+    const float secondaryFraction = static_cast<float>(secondaryFractionByte) / 255.0f;
+    const float secondaryCompetence = readSpeciesMechanicalCompetence(lookup, secondarySpeciesKey);
+    return glm::mix(primaryCompetence, secondaryCompetence, secondaryFraction);
 }
 
 [[nodiscard]] inline glm::vec3 readSpeciesMatteAlbedoRgb(const SpeciesOpticalLookup& lookup,

@@ -48,7 +48,8 @@ SurfaceChunkSampling planSurfaceChunkSampling(glm::vec4 chunk, const SurfaceReli
     double firstElevationMeters = 0.0;
     const auto firstSample =
         samplePlanetarySurfaceWithHint(planetary, corners.front(), hintTriangleIndex, &firstElevationMeters);
-    if (planetary.hasSurfaceGaps || chunk.z >= continuousHeightfieldMinimumChunkMeters) {
+    if (planetary.hasSurfaceGaps || chunk.z >= continuousHeightfieldMinimumChunkMeters ||
+        (planetary.hasImpactCraters && chunk.z >= 4.0f)) {
         return {chunk, firstSample.triangleIndex, std::nullopt};
     }
     if (!ignoreLocalFlow && relief.localFlow && hasValidLocalSurfaceFlowSnapshot(*relief.localFlow) &&

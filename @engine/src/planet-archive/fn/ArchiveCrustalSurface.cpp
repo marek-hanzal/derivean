@@ -2,6 +2,7 @@
 
 #include "crustal-surface/fn/CrustalStratigraphyHelpers.hpp"
 #include "planet-archive/constant/ArchiveLimits.hpp"
+#include "planet-archive/fn/ArchiveImpactCatalog.hpp"
 #include "planet-archive/fn/ArchiveNumbers.hpp"
 #include "voronoi-sphere/constant/PlanetaryGridResolution.hpp"
 
@@ -82,7 +83,8 @@ std::expected<std::vector<std::byte>, std::string> encodeCrustalSurfaceState(
         return std::unexpected("Crustal surface state contains inconsistent dimensions or non-finite values");
     }
     const std::size_t totalBytes =
-        crustalSurfaceHeaderBytes + static_cast<std::size_t>(crustalSurface.cellCount) * crustalSurfaceBytesPerCell;
+        crustalSurfaceHeaderBytes + static_cast<std::size_t>(crustalSurface.cellCount) * crustalSurfaceBytesPerCell +
+        computeImpactCraterCatalogArchiveBytes(crustalSurface.impactCatalog, crustalSurface.cellCount);
     if (totalBytes > maximumArchiveBytes) {
         return std::unexpected("Crustal surface continuation exceeds maximum archive size");
     }
@@ -116,6 +118,10 @@ std::expected<std::vector<std::byte>, std::string> encodeCrustalSurfaceState(
         !appendFiniteFloatArray(bytes, crustalSurface.emplacedSurfaceFluidThicknessMeters) ||
         !appendFiniteFloatArray(bytes, crustalSurface.surfaceFluidHeatFluxWattsPerSquareMeter)) {
         return std::unexpected("Crustal surface state field contains non-finite values");
+    }
+    if (auto impactEncoded = appendImpactCraterCatalog(bytes, crustalSurface.impactCatalog, crustalSurface.cellCount);
+        !impactEncoded) {
+        return std::unexpected(std::move(impactEncoded.error()));
     }
     return bytes;
 } catch (const std::exception& failure) {
@@ -153,8 +159,8 @@ std::expected<simulation::crustalSurface::CrustalSurfaceState, std::string> deco
         return std::unexpected("Archived crustal surface header contains non-finite values");
     }
 
-    const std::size_t expectedPayloadBytes = static_cast<std::size_t>(state.cellCount) * crustalSurfaceBytesPerCell;
-    if (cursor.size() != expectedPayloadBytes) {
+    const std::size_t expectedCellPayloadBytes = static_cast<std::size_t>(state.cellCount) * crustalSurfaceBytesPerCell;
+    if (cursor.size() < expectedCellPayloadBytes) {
         return std::unexpected("Archived crustal surface payload length does not match cell count");
     }
 
@@ -177,6 +183,11 @@ std::expected<simulation::crustalSurface::CrustalSurfaceState, std::string> deco
         !takeFiniteFloatArray(cursor, state.surfaceFluidHeatFluxWattsPerSquareMeter, state.cellCount)) {
         return std::unexpected("Archived crustal surface fields contain non-finite values");
     }
+    auto decodedImpacts = takeImpactCraterCatalog(cursor, state.cellCount);
+    if (!decodedImpacts) {
+        return std::unexpected(std::move(decodedImpacts.error()));
+    }
+    state.impactCatalog = std::move(*decodedImpacts);
     return state;
 } catch (const std::exception& failure) {
     return std::unexpected(failure.what());

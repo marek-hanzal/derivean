@@ -1,5 +1,6 @@
 #include "crustal-surface/fn/InitializeCrustalSurface.hpp"
 
+#include "crustal-impacts/fn/EvolveCrustalImpacts.hpp"
 #include "crustal-surface/fn/CrustalStratigraphyHelpers.hpp"
 #include "matter/fn/ColumnGeometry.hpp"
 #include "matter/fn/MaterialFields.hpp"
@@ -182,6 +183,7 @@ std::expected<CrustalSurfaceState, std::string> initializeCrustalSurface(
     state.surfaceSkinTemperatureKelvin.assign(surfaceCellCount, 260.0F);
     state.emplacedSurfaceFluidThicknessMeters.assign(surfaceCellCount, 0.0F);
     state.surfaceFluidHeatFluxWattsPerSquareMeter.assign(surfaceCellCount, 0.0F);
+    state.impactCatalog = crustalImpacts::initializeImpactCraterCatalog(fields, surfaceCellCount);
 
     std::vector<double> rawAiryElevations(surfaceCellCount, 0.0);
     double airyAreaSum = 0.0;

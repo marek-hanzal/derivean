@@ -75,6 +75,29 @@ Sha256Digest computePlanetStateDigest(const planetRun::Snapshot& planetSnapshot)
         for (const float thickness : crustalSurface->emplacedSurfaceFluidThicknessMeters) {
             updateSha256Float(hashState, thickness);
         }
+        const auto& impacts = crustalSurface->impactCatalog;
+        updateSha256Unsigned64(hashState, impacts.bombardmentSeed);
+        updateSha256Double(hashState, impacts.elapsedBombardmentSeconds);
+        updateSha256Unsigned64(hashState, impacts.completedStepCount);
+        updateSha256Double(hashState, impacts.referenceGravityMetersPerSecondSquared);
+        updateSha256Unsigned64(hashState, impacts.macroCraters.size());
+        for (const auto& crater : impacts.macroCraters) {
+            updateSha256Float(hashState, crater.centerDirectionX);
+            updateSha256Float(hashState, crater.centerDirectionY);
+            updateSha256Float(hashState, crater.centerDirectionZ);
+            updateSha256Float(hashState, crater.rimRadiusMeters);
+            updateSha256Float(hashState, crater.burialFillMeters);
+            updateSha256Float(hashState, crater.degradationFraction);
+            updateSha256Unsigned32(hashState, crater.hostCellIndex);
+        }
+        updateSha256Unsigned64(hashState, impacts.cellImpactFluencePerSquareKilometer.size());
+        for (const float fluence : impacts.cellImpactFluencePerSquareKilometer) {
+            updateSha256Float(hashState, fluence);
+        }
+        updateSha256Unsigned64(hashState, impacts.cellImpactBurialDepthMeters.size());
+        for (const float burial : impacts.cellImpactBurialDepthMeters) {
+            updateSha256Float(hashState, burial);
+        }
     } else {
         updateSha256Unsigned32(hashState, 0U);
     }

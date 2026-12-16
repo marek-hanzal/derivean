@@ -1,9 +1,11 @@
 #include "surface-relief/fn/BuildAuthoritativeCrustalReliefData.hpp"
 
+#include "crustal-impacts/fn/BuildImpactCraterSpatialIndex.hpp"
 #include "crustal-surface/fn/CrustalStratigraphyHelpers.hpp"
 #include "crustal-surface/schema/CrustalSurfaceState.hpp"
 #include "spherical-multigrid/fn/AcquireSphericalGridHierarchy.hpp"
 #include "surface-relief/fn/EvaluateCrustalStratigraphyOptical.hpp"
+#include "surface-relief/fn/EvaluateUnifiedCrustalPoint.hpp"
 #include "surface-relief/fn/ReadSurfaceColumnProperties.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
 
@@ -11,6 +13,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <numbers>
 
 namespace derivean::engine::surfaceExplorer {
@@ -22,24 +25,6 @@ namespace {
         return 0.0;
     }
     return planetRadiusMeters * std::sqrt((4.0 * std::numbers::pi) / static_cast<double>(cellCount));
-}
-
-void computeOneRingHorizonElevations(const world::voronoiSphere::VoronoiSphereGrid& grid,
-                                     const std::vector<double>& cellElevationsMeters,
-                                     std::vector<double>& horizonElevationsOut) {
-    const std::size_t cellCount = grid.totalCellCount;
-    horizonElevationsOut.resize(cellCount);
-    for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-        double horizon = cellElevationsMeters[cellIndex];
-        const std::uint8_t neighborCount = std::min<std::uint8_t>(grid.cellPolygonVertexCounts[cellIndex], 6U);
-        for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
-            const std::uint32_t neighborIndex = grid.cellNeighborIndices[cellIndex][slot];
-            if (neighborIndex < cellCount) {
-                horizon = std::max(horizon, cellElevationsMeters[neighborIndex]);
-            }
-        }
-        horizonElevationsOut[cellIndex] = horizon;
-    }
 }
 
 } // namespace
@@ -96,7 +81,9 @@ AuthoritativeCrustalReliefData buildAuthoritativeCrustalReliefData(const planetR
     data.meanSurfaceRadiusMeters = meanRadiusMeters;
 
     if (hasUsableCrustalSurfaceState(snapshot)) {
-        const auto& crustalSurface = *findAuthoritativeCrustalSurfaceState(snapshot);
+        const auto& sharedCrustalOwner =
+            snapshot.crustalSurface ? snapshot.crustalSurface : snapshot.sample->continuation.crustalSurface;
+        const auto& crustalSurface = *sharedCrustalOwner;
         const auto hierarchy =
             simulation::sphericalMultigrid::acquireSphericalGridHierarchy(crustalSurface.subdivisionLevel);
         const auto mapping = simulation::sphericalMultigrid::acquireMantleToSurfaceGridMapping(
@@ -110,8 +97,6 @@ AuthoritativeCrustalReliefData buildAuthoritativeCrustalReliefData(const planetR
             const auto componentLaws = simulation::thermodynamics::defaultComponentLaws();
             const SpeciesOpticalLookup opticalLookup = buildSpeciesOpticalLookup(componentLaws);
             const auto speciesLookup = simulation::crustalSurface::buildSpeciesPropertyLookup(componentLaws);
-            const double referenceMantleDensity =
-                std::max(speciesLookup.defaultMantleDensityKilogramsPerCubicMeter, 1.0);
 
             data.surfaceGrid = surfaceGrid;
             data.mantleMapping = mapping;
@@ -119,77 +104,35 @@ AuthoritativeCrustalReliefData buildAuthoritativeCrustalReliefData(const planetR
             data.sourceCrustalSurfaceRevision = crustalSurface.revision;
             data.usesCrustalSurfaceGrid = true;
             data.cellElevationsMeters.resize(cellCount, 0.0);
+            data.cellHorizonElevationsMeters.resize(cellCount, 0.0);
             data.cellSurfaceTemperaturesKelvin.resize(cellCount, 0.0);
             data.cellPlasticDamages.resize(cellCount, 0.0f);
+            data.cellSlopeMagnitudes.resize(cellCount, 0.0f);
             data.cellTopMatteAlbedosRgb.resize(cellCount, opticalLookup.fallbackMatteAlbedoRgb);
             data.cellStratigraphy.resize(cellCount);
 
-            using namespace simulation::crustalSurface;
-            constexpr std::array<std::uint32_t, surfaceStratigraphyLayerCount> topDownLayerOrder{
-                surfaceCapLayerIndex,
-                upperCrustLayerIndex,
-                lowerCrustLayerIndex,
-                basementLayerIndex,
-            };
-
             for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-                data.cellElevationsMeters[cellIndex] =
-                    std::isfinite(crustalSurface.surfaceElevationMeters[cellIndex])
-                        ? static_cast<double>(crustalSurface.surfaceElevationMeters[cellIndex])
-                        : 0.0;
-
-                const double skinKelvin =
-                    std::isfinite(crustalSurface.surfaceSkinTemperatureKelvin[cellIndex]) &&
-                            crustalSurface.surfaceSkinTemperatureKelvin[cellIndex] > 0.0F
-                        ? static_cast<double>(crustalSurface.surfaceSkinTemperatureKelvin[cellIndex])
-                        : 0.0;
-                data.cellSurfaceTemperaturesKelvin[cellIndex] = skinKelvin;
-
-                const float damage = std::isfinite(crustalSurface.plasticDamage[cellIndex])
-                                         ? std::clamp(crustalSurface.plasticDamage[cellIndex], 0.0F, 1.0F)
-                                         : 0.0F;
-                data.cellPlasticDamages[cellIndex] = damage;
-
-                CellStratigraphySummary summary{};
-                for (std::size_t slot = 0U; slot < 3U; ++slot) {
-                    const std::uint32_t layerIndex = topDownLayerOrder[slot];
-                    const float rawThickness = crustalSurface.layerThicknessMeters[layerIndex][cellIndex];
-                    double exposedThickness =
-                        (std::isfinite(rawThickness) && rawThickness > 0.0F) ? static_cast<double>(rawThickness) : 0.0;
-                    // Deep crustal layers (Upper/Lower Crust) are Airy-compensated beneath the surface: ~80% of their
-                    // total column thickness sits submerged as an isostatic root, so subaerial escarpments expose the
-                    // Airy buoyancy-projected fraction (rho_mantle - rho_layer) / rho_mantle while surface caps sit
-                    // directly on top at full physical thickness.
-                    if (slot > 0U && exposedThickness > 0.0) {
-                        const double layerDensity =
-                            simulation::crustalSurface::computeLayerDensityKilogramsPerCubicMeter(
-                                crustalSurface, speciesLookup, layerIndex, cellIndex);
-                        const double subaerialFraction =
-                            std::clamp((referenceMantleDensity - layerDensity) / referenceMantleDensity, 0.08, 1.0);
-                        exposedThickness *= subaerialFraction;
-                    }
-                    summary.upperLayerThicknessesMeters[slot] = static_cast<float>(exposedThickness);
-                }
-                for (std::size_t slot = 0U; slot < surfaceStratigraphyLayerCount; ++slot) {
-                    const std::uint32_t layerIndex = topDownLayerOrder[slot];
-                    summary.layerMatteAlbedosRgb[slot] = evaluateMixedSpeciesMatteAlbedoRgb(
-                        opticalLookup, crustalSurface.layerPrimarySpeciesKeys[layerIndex][cellIndex],
-                        crustalSurface.layerSecondarySpeciesKeys[layerIndex][cellIndex],
-                        crustalSurface.layerSecondaryFractionBytes[layerIndex][cellIndex]);
-                }
-                data.cellStratigraphy[cellIndex] = summary;
-
-                std::array<glm::vec3, surfaceStratigraphyLayerCount> modulatedBands{};
-                const float skinFloat = static_cast<float>(skinKelvin);
-                for (std::size_t slot = 0U; slot < surfaceStratigraphyLayerCount; ++slot) {
-                    modulatedBands[slot] =
-                        modulateStratumMatteAlbedoRgb(summary.layerMatteAlbedosRgb[slot], damage, skinFloat);
-                }
-                data.cellTopMatteAlbedosRgb[cellIndex] = evaluateStratigraphicAlbedoAtExhumationDepth(
-                    summary.upperLayerThicknessesMeters, modulatedBands, 0.0);
+                const auto summary = extractSingleCrustalCellReliefSummary(crustalSurface, *surfaceGrid, speciesLookup,
+                                                                           opticalLookup, meanRadiusMeters, cellIndex);
+                data.cellElevationsMeters[cellIndex] = summary.elevationMeters;
+                data.cellHorizonElevationsMeters[cellIndex] = summary.horizonElevationMeters;
+                data.cellSurfaceTemperaturesKelvin[cellIndex] = summary.skinTemperatureKelvin;
+                data.cellPlasticDamages[cellIndex] = summary.plasticDamage;
+                data.cellSlopeMagnitudes[cellIndex] = summary.slopeMagnitude;
+                data.cellStratigraphy[cellIndex] = summary.stratigraphy;
+                data.cellTopMatteAlbedosRgb[cellIndex] = summary.topMatteAlbedoRgb;
             }
 
-            computeOneRingHorizonElevations(*surfaceGrid, data.cellElevationsMeters, data.cellHorizonElevationsMeters);
+            // Alias authoritative ImpactCraterCatalog via shared_ptr aliasing constructor (zero copy!) and build
+            // derived spatial acceleration index once for all views and queries.
+            auto spatialIndex = std::make_shared<const simulation::crustalImpacts::ImpactCraterSpatialIndex>(
+                simulation::crustalImpacts::buildImpactCraterSpatialIndex(*surfaceGrid, meanRadiusMeters,
+                                                                          crustalSurface.impactCatalog));
+            if (spatialIndex->hasAnyActiveCraters) {
+                data.impactCatalog = std::shared_ptr<const simulation::crustalImpacts::ImpactCraterCatalog>(
+                    sharedCrustalOwner, &crustalSurface.impactCatalog);
+                data.impactSpatialIndex = std::move(spatialIndex);
+            }
             return data;
         }
     }

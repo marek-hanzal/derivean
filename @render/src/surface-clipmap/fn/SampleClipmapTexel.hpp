@@ -43,61 +43,16 @@ inline void sampleSurfaceClipmapTexel(const engine::surfaceExplorer::SurfaceReli
 
     if (planetary != nullptr) {
         const bool hasAlbedos = planetary->cellMatteAlbedoRgb.size() == planetary->cellElevationsMeters.size();
-        if (planetary->isUniformElevation && planetary->isUniformTemperature && !hasAlbedos) {
+        if (planetary->isUniformElevation && planetary->isUniformTemperature && !hasAlbedos &&
+            !planetary->hasImpactCraters) {
             elevationMeters = planetary->cellElevationsMeters.front();
             skinTemperatureKelvin = readPlanetaryCellTemperatureKelvin(*planetary, 0U);
         } else {
             const glm::dvec3 direction = computeSurfaceChartDirection(explorer, chartMeters, radiusMeters);
-            const core::Vector3Double directionVector{direction.x, direction.y, direction.z};
-            const auto location = derivean::world::voronoiSphere::locateDelaunayBarycentricWithHint(
-                *planetary->grid, directionVector, hintTriangleIndex);
-            if (!planetary->interpolateDelaunay) {
-                const std::size_t cellIndex = location.nearestCellIndex;
-                elevationMeters = planetary->cellElevationsMeters[cellIndex];
-                skinTemperatureKelvin = readPlanetaryCellTemperatureKelvin(*planetary, cellIndex);
-                if (hasAlbedos) {
-                    matteAlbedo = planetary->cellMatteAlbedoRgb[cellIndex];
-                }
-            } else {
-                const std::uint32_t firstIndex = location.vertexCellIndices[0];
-                const std::uint32_t secondIndex = location.vertexCellIndices[1];
-                const std::uint32_t thirdIndex = location.vertexCellIndices[2];
-                const std::array<double, 3U> vertexElevations{
-                    planetary->cellElevationsMeters[firstIndex],
-                    planetary->cellElevationsMeters[secondIndex],
-                    planetary->cellElevationsMeters[thirdIndex],
-                };
-                if (planetary->hasPlasticDamage) {
-                    const std::array<double, 3U> vertexDamages{
-                        static_cast<double>(planetary->cellPlasticDamages[firstIndex]),
-                        static_cast<double>(planetary->cellPlasticDamages[secondIndex]),
-                        static_cast<double>(planetary->cellPlasticDamages[thirdIndex]),
-                    };
-                    elevationMeters = evaluateContinuousEscarpmentElevation(
-                        vertexElevations, vertexDamages, location.barycentricWeights,
-                        planetary->characteristicCellSpacingMeters, nullptr);
-                } else {
-                    elevationMeters = location.barycentricWeights[0] * vertexElevations[0] +
-                                      location.barycentricWeights[1] * vertexElevations[1] +
-                                      location.barycentricWeights[2] * vertexElevations[2];
-                }
-                if (!planetary->cellSurfaceTemperaturesKelvin.empty()) {
-                    skinTemperatureKelvin = static_cast<float>(
-                        location.barycentricWeights[0] *
-                            static_cast<double>(planetary->cellSurfaceTemperaturesKelvin[firstIndex]) +
-                        location.barycentricWeights[1] *
-                            static_cast<double>(planetary->cellSurfaceTemperaturesKelvin[secondIndex]) +
-                        location.barycentricWeights[2] *
-                            static_cast<double>(planetary->cellSurfaceTemperaturesKelvin[thirdIndex]));
-                }
-                if (hasAlbedos) {
-                    matteAlbedo =
-                        static_cast<float>(location.barycentricWeights[0]) * planetary->cellMatteAlbedoRgb[firstIndex] +
-                        static_cast<float>(location.barycentricWeights[1]) *
-                            planetary->cellMatteAlbedoRgb[secondIndex] +
-                        static_cast<float>(location.barycentricWeights[2]) * planetary->cellMatteAlbedoRgb[thirdIndex];
-                }
-            }
+            const auto sample =
+                samplePlanetarySurfaceWithHint(*planetary, direction, hintTriangleIndex, &elevationMeters);
+            skinTemperatureKelvin = sample.surfaceTemperatureKelvin;
+            matteAlbedo = sample.matteAlbedoRgb;
         }
     }
 

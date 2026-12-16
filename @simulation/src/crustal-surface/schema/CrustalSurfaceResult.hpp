@@ -15,6 +15,8 @@ struct CrustalSurfaceResult {
     double surfaceFluidVolumeConservationRelativeError = 0.0;
     double totalCondensedVolatileVolumeCubicMeters = 0.0;
     double peakSurfaceReliefMeters = 0.0;
+    double meanImpactFluencePerSquareKilometer = 0.0;
+    std::uint32_t survivingMacroCraterCount = 0U;
     std::uint32_t picardIterationsCompleted = 0U;
     std::uint32_t totalLinearSolverIterations = 0U;
 };

@@ -13,14 +13,17 @@ inline constexpr std::uint32_t maximumOpticalSpeciesKey = 32U;
 // (USGS Spectral Library Version 7; Kokaly et al. 2017, see docs/credits.md).
 struct SpeciesOpticalLookup {
     std::array<glm::vec3, maximumOpticalSpeciesKey> matteAlbedosLinearRgb{};
+    std::array<float, maximumOpticalSpeciesKey> mechanicalCompetence{};
     std::array<bool, maximumOpticalSpeciesKey> validSpecies{};
     glm::vec3 fallbackMatteAlbedoRgb{0.14f, 0.125f, 0.105f};
+    float fallbackMechanicalCompetence = 0.75f;
 };
 
 // Compact per-cell 4-layer geological stratigraphy ordered top-down:
 // [0] = Surface Cap, [1] = Upper Crust, [2] = Lower Crust, [3] = Basement.
 struct CellStratigraphySummary {
     std::array<float, 3U> upperLayerThicknessesMeters{};
+    std::array<float, surfaceStratigraphyLayerCount> layerCompetence{};
     std::array<glm::vec3, surfaceStratigraphyLayerCount> layerMatteAlbedosRgb{};
 };
 

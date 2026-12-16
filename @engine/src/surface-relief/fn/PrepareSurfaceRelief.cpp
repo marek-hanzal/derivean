@@ -43,7 +43,8 @@ std::shared_ptr<const SurfaceRelief> prepareSurfaceRelief(const planetRun::Snaps
         std::move(extracted.surfaceGrid), extracted.meanSurfaceRadiusMeters, extracted.cellElevationsMeters,
         extracted.cellSurfaceTemperaturesKelvin, extracted.cellTopMatteAlbedosRgb, true,
         extracted.cellHorizonElevationsMeters, extracted.cellPlasticDamages, extracted.cellStratigraphy,
-        extracted.usesCrustalSurfaceGrid, extracted.sourceCrustalSurfaceRevision));
+        extracted.usesCrustalSurfaceGrid, extracted.sourceCrustalSurfaceRevision, extracted.cellSlopeMagnitudes,
+        std::move(extracted.impactCatalog), std::move(extracted.impactSpatialIndex)));
 
     const std::uint64_t nextBaseRevision = previous ? (previous->baseRevision + 1U) : 1U;
     return std::make_shared<const SurfaceRelief>(SurfaceRelief{
