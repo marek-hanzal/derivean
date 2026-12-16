@@ -1,7 +1,8 @@
 #pragma once
-// Cohesive Phase 4G-4e verification suite (~560 lines): keeps the three coupled regional-cascade regression checks
-// (two-layer cohesive cliff & monotone bicubic, thermo-viscous solidification levees & live flow, Stage C outcrop &
-// hot Step 2 magma-ocean performance gate) together for RegionalCrustCascadeTests.cpp.
+// Cohesive Phase 4G-4e verification suite (~845 lines): keeps the coupled regional-cascade regression checks
+// (two-layer cohesive cliff & monotone bicubic, thermo-viscous solidification levees & live flow, Stage C outcrop pits
+// without periodic boulder stamps, stratigraphic roof-to-wall albedo parity, and hot Step 2 magma-ocean performance
+// gate) together for RegionalCrustCascadeTests.cpp.
 
 #include "crustal-impacts/fn/BuildImpactCraterSpatialIndex.hpp"
 #include "planet-run/service/PlanetRun.hpp"
@@ -19,6 +20,7 @@
 #include "surface-flow-patch/fn/BuildLocalSurfaceFlowPatch.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "surface-relief/fn/EvaluatePlanetaryCascadePoint.hpp"
+#include "surface-relief/fn/EvaluateUnifiedCrustalPoint.hpp"
 #include "surface-relief/fn/PrepareSurfaceRelief.hpp"
 #include "surface-relief/fn/SampleAuthoritativeSurfaceElevation.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
@@ -340,9 +342,170 @@ namespace derivean::engine::test {
            liveFlowInactiveOnCold;
 }
 
+// Verifies horizon-aligned vertical wall stratigraphy parity (zero grey-to-green recoloring on approach or bright-green
+// 0.25 m contour steps on regolith/quenched surfaces) while preserving distinct subsurface strata on tall bare cliffs.
+[[nodiscard]] inline bool checkStratigraphicWallRoofParityAndBareCliffStrata(
+    const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid) {
+    using namespace derivean::engine::regionalCrustCascade;
+    using namespace derivean::engine::surfaceExplorer;
+
+    const auto maximumChannelDifference = [](const glm::vec3& first, const glm::vec3& second) noexcept -> float {
+        return std::max({std::abs(first.r - second.r), std::abs(first.g - second.g), std::abs(first.b - second.b)});
+    };
+    const auto resolveWallBandAlbedoAtLayer = [](const StratigraphicColumnSample& stratigraphy,
+                                                 std::int32_t targetLayerTop) noexcept -> glm::vec3 {
+        std::array<std::int32_t, 3U> contactLayers{};
+        for (std::size_t contactSlot = 0U; contactSlot < 3U; ++contactSlot) {
+            contactLayers[contactSlot] =
+                makeSurfaceVoxelColumn(stratigraphy.contactElevationsMeters[contactSlot]).topLayer;
+        }
+        if (contactLayers[0U] < targetLayerTop) {
+            return stratigraphy.bandMatteAlbedosRgb[0U];
+        }
+        if (contactLayers[1U] < targetLayerTop) {
+            return stratigraphy.bandMatteAlbedosRgb[1U];
+        }
+        if (contactLayers[2U] < targetLayerTop) {
+            return stratigraphy.bandMatteAlbedosRgb[2U];
+        }
+        return stratigraphy.bandMatteAlbedosRgb[3U];
+    };
+
+    const std::array<glm::vec3, surfaceStratigraphyLayerCount> distinctStrataAlbedos{
+        glm::vec3{0.085f, 0.080f, 0.075f}, // Surface Cap: dark basalt
+        glm::vec3{0.760f, 0.680f, 0.240f}, // Upper Crust: sulfur-rich
+        glm::vec3{0.540f, 0.500f, 0.450f}, // Lower Crust: felsic granite
+        glm::vec3{0.280f, 0.420f, 0.180f}, // Basement: olive-green peridotite
+    };
+    const std::array<double, 3U> uniformWeights{1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0};
+    const glm::vec3 fallbackAlbedo{0.10f, 0.10f, 0.10f};
+
+    auto makeStratigraphyTriplet = [&](const std::array<float, 3U>& thicknesses) {
+        CellStratigraphySummary summary{};
+        summary.upperLayerThicknessesMeters = thicknesses;
+        summary.layerCompetence = {0.85f, 0.60f, 0.80f, 0.90f};
+        summary.layerMatteAlbedosRgb = distinctStrataAlbedos;
+        return std::array<CellStratigraphySummary, 3U>{summary, summary, summary};
+    };
+
+    // 1. Regolith-covered sloped cell with strongly misaligned macro horizon (500 m vs 100 m surface elevation).
+    const auto regolithTriplet = makeStratigraphyTriplet({12.0f, 20.0f, 30.0f});
+    const std::array<double, 3U> misalignedHorizons{500.0, 500.0, 500.0};
+    RegionalCrustTileSample regolithSlopeSample{};
+    regolithSlopeSample.valid = true;
+    regolithSlopeSample.elevationMeters = 100.0;
+    regolithSlopeSample.exhumationDepthMeters = 25.0f;
+    regolithSlopeSample.granularThicknessMeters = 0.60f;
+    regolithSlopeSample.rockDamage = 0.25f;
+    const auto regolithEvaluated = evaluateUnifiedCrustalSurfacePointFromCascade(
+        regolithSlopeSample, 100.0, misalignedHorizons, regolithTriplet, uniformWeights, true, 280.0f, fallbackAlbedo);
+    const std::int32_t regolithTopLayer = makeSurfaceVoxelColumn(regolithEvaluated.elevationMeters).topLayer;
+    const float regolithTopRiserDifference =
+        maximumChannelDifference(resolveWallBandAlbedoAtLayer(regolithEvaluated.stratigraphy, regolithTopLayer),
+                                 regolithEvaluated.matteAlbedoRgb);
+    const float regolithHalfMeterRiserDifference =
+        maximumChannelDifference(resolveWallBandAlbedoAtLayer(regolithEvaluated.stratigraphy, regolithTopLayer - 1),
+                                 regolithEvaluated.matteAlbedoRgb);
+
+    // 2. Regolith-covered sloped cell right above a stratigraphic contact (0.10 m remaining cap above olive/sulfur).
+    const auto nearContactTriplet = makeStratigraphyTriplet({10.0f, 20.0f, 30.0f});
+    RegionalCrustTileSample nearContactSample{};
+    nearContactSample.valid = true;
+    nearContactSample.elevationMeters = 42.37;
+    nearContactSample.exhumationDepthMeters = 9.90f;
+    nearContactSample.granularThicknessMeters = 0.45f;
+    nearContactSample.rockDamage = 0.20f;
+    const auto nearContactEvaluated = evaluateUnifiedCrustalSurfacePointFromCascade(
+        nearContactSample, 42.37, misalignedHorizons, nearContactTriplet, uniformWeights, true, 280.0f, fallbackAlbedo);
+    const std::int32_t nearContactTopLayer = makeSurfaceVoxelColumn(nearContactEvaluated.elevationMeters).topLayer;
+    const float nearContactRiserDifference = std::max(
+        maximumChannelDifference(resolveWallBandAlbedoAtLayer(nearContactEvaluated.stratigraphy, nearContactTopLayer),
+                                 nearContactEvaluated.matteAlbedoRgb),
+        maximumChannelDifference(
+            resolveWallBandAlbedoAtLayer(nearContactEvaluated.stratigraphy, nearContactTopLayer - 1),
+            nearContactEvaluated.matteAlbedoRgb));
+
+    // 3. Quenched solidified lava crust cell (dark chill margin on both roof and vertical wall).
+    RegionalCrustTileSample unquenchedReferenceSample{};
+    unquenchedReferenceSample.valid = true;
+    unquenchedReferenceSample.elevationMeters = 120.0;
+    unquenchedReferenceSample.exhumationDepthMeters = 5.0f;
+    unquenchedReferenceSample.granularThicknessMeters = 0.0f;
+    const auto unquenchedReferenceEvaluated =
+        evaluateUnifiedCrustalSurfacePointFromCascade(unquenchedReferenceSample, 120.0, misalignedHorizons,
+                                                      regolithTriplet, uniformWeights, true, 320.0f, fallbackAlbedo);
+    RegionalCrustTileSample quenchedSample = unquenchedReferenceSample;
+    quenchedSample.quenchedCrustFraction = 0.90f;
+    const auto quenchedEvaluated = evaluateUnifiedCrustalSurfacePointFromCascade(
+        quenchedSample, 120.0, misalignedHorizons, regolithTriplet, uniformWeights, true, 320.0f, fallbackAlbedo);
+    const std::int32_t quenchedTopLayer = makeSurfaceVoxelColumn(quenchedEvaluated.elevationMeters).topLayer;
+    const glm::vec3 quenchedWallAlbedo = resolveWallBandAlbedoAtLayer(quenchedEvaluated.stratigraphy, quenchedTopLayer);
+    const float quenchedTopRiserDifference =
+        maximumChannelDifference(quenchedWallAlbedo, quenchedEvaluated.matteAlbedoRgb);
+    const float unquenchedPeakChannel =
+        std::max({unquenchedReferenceEvaluated.matteAlbedoRgb.r, unquenchedReferenceEvaluated.matteAlbedoRgb.g,
+                  unquenchedReferenceEvaluated.matteAlbedoRgb.b});
+    const float quenchedPeakChannel = std::max({quenchedWallAlbedo.r, quenchedWallAlbedo.g, quenchedWallAlbedo.b});
+
+    // 4. Non-cascade fallback path (`evaluateUnifiedCrustalSurfacePoint`) top-riser roof parity.
+    const std::array<double, 3U> baseElevations{80.0, 95.0, 110.0};
+    const std::array<double, 3U> baseDamages{0.2, 0.3, 0.4};
+    const std::array<double, 3U> baseHorizons{140.0, 140.0, 140.0};
+    const std::array<double, 3U> baseSlopes{0.25, 0.25, 0.25};
+    const auto nonCascadeEvaluated = evaluateUnifiedCrustalSurfacePoint(
+        surfaceGrid, core::Vector3Double{1.0, 0.0, 0.0}, 0U, baseElevations, baseDamages, baseHorizons, baseSlopes,
+        regolithTriplet, uniformWeights, 56'000.0, true, true, 280.0f, fallbackAlbedo, nullptr, nullptr, true);
+    const std::int32_t nonCascadeTopLayer = makeSurfaceVoxelColumn(nonCascadeEvaluated.elevationMeters).topLayer;
+    const float nonCascadeTopRiserDifference =
+        maximumChannelDifference(resolveWallBandAlbedoAtLayer(nonCascadeEvaluated.stratigraphy, nonCascadeTopLayer),
+                                 nonCascadeEvaluated.matteAlbedoRgb);
+
+    // 5. Tall 20 m bare intact bedrock cliff (`granularThickness == 0`) still exposes all 4 distinct subsurface strata.
+    const auto bareCliffTriplet = makeStratigraphyTriplet({4.0f, 6.0f, 6.0f});
+    RegionalCrustTileSample bareCliffSample{};
+    bareCliffSample.valid = true;
+    bareCliffSample.elevationMeters = 80.0;
+    bareCliffSample.exhumationDepthMeters = 0.0f;
+    bareCliffSample.granularThicknessMeters = 0.0f;
+    bareCliffSample.ejectaOpacity = 0.0f;
+    bareCliffSample.quenchedCrustFraction = 0.0f;
+    const auto bareCliffEvaluated = evaluateUnifiedCrustalSurfacePointFromCascade(
+        bareCliffSample, 80.0, {80.0, 80.0, 80.0}, bareCliffTriplet, uniformWeights, true, 280.0f, fallbackAlbedo);
+    const std::int32_t cliffTopLayer = makeSurfaceVoxelColumn(bareCliffEvaluated.elevationMeters).topLayer;
+    const glm::vec3 cliffBand0Albedo = resolveWallBandAlbedoAtLayer(bareCliffEvaluated.stratigraphy, cliffTopLayer);
+    const glm::vec3 cliffBand1Albedo =
+        resolveWallBandAlbedoAtLayer(bareCliffEvaluated.stratigraphy, cliffTopLayer - 24); // -6 m (Upper Crust)
+    const glm::vec3 cliffBand2Albedo =
+        resolveWallBandAlbedoAtLayer(bareCliffEvaluated.stratigraphy, cliffTopLayer - 48); // -12 m (Lower Crust)
+    const glm::vec3 cliffBand3Albedo =
+        resolveWallBandAlbedoAtLayer(bareCliffEvaluated.stratigraphy, cliffTopLayer - 76); // -19 m (Basement)
+    const float bareCliffTopRiserDifference =
+        maximumChannelDifference(cliffBand0Albedo, bareCliffEvaluated.matteAlbedoRgb);
+    const float minimumSubsurfaceBandContrast = std::min({
+        glm::length(cliffBand0Albedo - cliffBand1Albedo),
+        glm::length(cliffBand1Albedo - cliffBand2Albedo),
+        glm::length(cliffBand2Albedo - cliffBand3Albedo),
+        glm::length(cliffBand1Albedo - cliffBand3Albedo),
+    });
+
+    const float maximumTopRiserDifference =
+        std::max({regolithTopRiserDifference, regolithHalfMeterRiserDifference, nearContactRiserDifference,
+                  quenchedTopRiserDifference, nonCascadeTopRiserDifference, bareCliffTopRiserDifference});
+    std::printf("  [4G-4e] wall-roof-parity maxTopDiff=%.6f (regolith=%.6f nearContact=%.6f quenched=%.6f "
+                "nonCascade=%.6f) quenchedPeak=%.3f bareCliffMinBandContrast=%.3f\n",
+                maximumTopRiserDifference, std::max(regolithTopRiserDifference, regolithHalfMeterRiserDifference),
+                nearContactRiserDifference, quenchedTopRiserDifference, nonCascadeTopRiserDifference,
+                quenchedPeakChannel, minimumSubsurfaceBandContrast);
+    return regolithEvaluated.stratigraphy.valid && quenchedEvaluated.stratigraphy.valid &&
+           bareCliffEvaluated.stratigraphy.valid && maximumTopRiserDifference <= 0.002f &&
+           unquenchedPeakChannel > 0.30f && quenchedPeakChannel < 0.35f * unquenchedPeakChannel &&
+           minimumSubsurfaceBandContrast > 0.15f;
+}
+
 // Verifies Pillars 4 & 5 + P0 hot early-planet performance gate:
 // - Stage C (2.0 m/cell) seams < 1 mm, cold solve <= 35 ms, cache hit <= 100 ns, 1T==4T bitwise, B<->C smooth blend;
-// - Aged dry bombarded plain shows cooling fractures + micro-craters + boulders while flat-sphere stays 0.000000000 m;
+// - Aged dry bombarded plain shows cooling fractures + sparse micro-pits with ZERO periodic boulder dome stamps while
+//   unbombarded/molten surfaces stay 0.000000000 m, and stratigraphic wall bands match roof albedo without green seams;
 // - Hot early planet (Seed 42 Step 2 magma ocean): coldStageA <= 80 ms, coldStageB <= 60 ms, coldStageC <= 50 ms!
 [[nodiscard]] inline bool checkPhase4g4eStageCOutcropAndHotEarlyPlanetBenchmark(
     const planetRun::Snapshot& evolvedSnapshot) {
@@ -438,8 +601,6 @@ namespace derivean::engine::test {
     }
     double agedMinimumMeters = 1.0e9;
     double agedMaximumMeters = -1.0e9;
-    double agedSubTwoMeterBoulderPeakMeters = 0.0;
-    double agedSubTwoMeterPitDepthMeters = 0.0;
     for (int sampleRow = 0; sampleRow < 32; ++sampleRow) {
         for (int sampleColumn = 0; sampleColumn < 32; ++sampleColumn) {
             const double coordinateU =
@@ -451,30 +612,55 @@ namespace derivean::engine::test {
             const auto sample = sampleRegionalCrustTile(agedTileC4T, coordinateU, coordinateV);
             agedMinimumMeters = std::min(agedMinimumMeters, sample.elevationMeters);
             agedMaximumMeters = std::max(agedMaximumMeters, sample.elevationMeters);
-            // Probe sub-2m outcrop detail over a 16 m x 16 m patch at 0.5 m spacing (boulders > 0 and pits < 0).
-            const double subScaledU =
-                static_cast<double>(agedFaceC.tileX) +
-                (static_cast<double>(sampleColumn) * 0.25 + 8.0) / static_cast<double>(regionalTileCoreSideCells);
-            const double subScaledV =
-                static_cast<double>(agedFaceC.tileY) +
-                (static_cast<double>(sampleRow) * 0.25 + 8.0) / static_cast<double>(regionalTileCoreSideCells);
-            RegionalCrustTileSample microProbe{};
-            microProbe.valid = true;
-            microProbe.granularThicknessMeters = 0.35f;
-            microProbe.rockDamage = 0.25f;
-            applyStageCSubMeterOutcropDetail(agedTileC4T, subScaledU, subScaledV, microProbe);
-            agedSubTwoMeterBoulderPeakMeters = std::max(agedSubTwoMeterBoulderPeakMeters, microProbe.elevationMeters);
-            agedSubTwoMeterPitDepthMeters = std::min(agedSubTwoMeterPitDepthMeters, microProbe.elevationMeters);
         }
     }
     const double agedOutcropReliefMeters = agedMaximumMeters - agedMinimumMeters;
+
+    // Probe sub-2m outcrop detail over a 32 m x 32 m patch at 0.5 m spacing (4,096 probes):
+    // genuine sparse impact pits (< 0) with modest crater rims (<= 0.25 m), ZERO periodic boulder dome stamps, and
+    // zero artificial granular stripping.
+    double maximumPositiveOutcropRidgeMeters = 0.0;
+    double agedSubTwoMeterPitDepthMeters = 0.0;
+    float minimumRemainingGranularMeters = 1.0e9f;
+    std::uint32_t isolatedDomeSpikeCount = 0U;
+    constexpr float initialProbeGranularMeters = 0.50f;
+    for (int probeRow = 0; probeRow < 64; ++probeRow) {
+        for (int probeColumn = 0; probeColumn < 64; ++probeColumn) {
+            const double subScaledU =
+                static_cast<double>(agedFaceC.tileX) +
+                (static_cast<double>(probeColumn) * 0.25 + 8.0) / static_cast<double>(regionalTileCoreSideCells);
+            const double subScaledV =
+                static_cast<double>(agedFaceC.tileY) +
+                (static_cast<double>(probeRow) * 0.25 + 8.0) / static_cast<double>(regionalTileCoreSideCells);
+            RegionalCrustTileSample microProbe{};
+            microProbe.valid = true;
+            microProbe.granularThicknessMeters = initialProbeGranularMeters;
+            microProbe.rockDamage = 0.25f;
+            applyStageCSubMeterOutcropDetail(agedTileC4T, subScaledU, subScaledV, microProbe);
+            maximumPositiveOutcropRidgeMeters = std::max(maximumPositiveOutcropRidgeMeters, microProbe.elevationMeters);
+            agedSubTwoMeterPitDepthMeters = std::min(agedSubTwoMeterPitDepthMeters, microProbe.elevationMeters);
+            minimumRemainingGranularMeters =
+                std::min(minimumRemainingGranularMeters, microProbe.granularThicknessMeters);
+            if (microProbe.elevationMeters > 0.25) {
+                ++isolatedDomeSpikeCount;
+            }
+        }
+    }
     RegionalCrustTileSample flatMicroProbe{};
     flatMicroProbe.valid = true;
     applyStageCSubMeterOutcropDetail(*flatTileC, static_cast<double>(flatTileC->key.tileX) + 0.5,
                                      static_cast<double>(flatTileC->key.tileY) + 0.5, flatMicroProbe);
-    const bool subTwoMeterOutcropValid = agedSubTwoMeterBoulderPeakMeters >= 0.15 &&
+    RegionalCrustTileSample moltenMicroProbe{};
+    moltenMicroProbe.valid = true;
+    moltenMicroProbe.radiantTemperatureOverrideKelvin = 1'350.0f;
+    applyStageCSubMeterOutcropDetail(agedTileC4T, static_cast<double>(agedFaceC.tileX) + 0.5,
+                                     static_cast<double>(agedFaceC.tileY) + 0.5, moltenMicroProbe);
+    const bool subTwoMeterOutcropValid = maximumPositiveOutcropRidgeMeters <= 0.25 && isolatedDomeSpikeCount == 0U &&
                                          agedSubTwoMeterPitDepthMeters <= -0.05 &&
-                                         flatMicroProbe.elevationMeters == 0.0;
+                                         minimumRemainingGranularMeters >= initialProbeGranularMeters - 1.0e-5f &&
+                                         flatMicroProbe.elevationMeters == 0.0 &&
+                                         moltenMicroProbe.elevationMeters == 0.0;
+    const bool wallRoofParityValid = checkStratigraphicWallRoofParityAndBareCliffStrata(*grid);
 
     // 3. Stage C seams (< 1 mm), cache hit (<= 100 ns), cold solve (<= 35 ms), and B<->C blend on Seed 42 10 Myr.
     const auto evolvedRelief = prepareSurfaceRelief(evolvedSnapshot);
@@ -644,17 +830,19 @@ namespace derivean::engine::test {
     }
 
     std::printf(
-        "  [4G-4e] stage-c flatZero=%d agedPlain(relief=%.2f m boulder=%.2f m pit=%.2f m 1T==4T=%d cold=%.2f ms) | "
-        "evolved10Myr(coldC=%.2f ms hit=%.1f ns seam=%.6f m blendJump=%.4f m)\n",
-        flatStageCZero ? 1 : 0, agedOutcropReliefMeters, agedSubTwoMeterBoulderPeakMeters,
-        agedSubTwoMeterPitDepthMeters, agedBitwiseIdentical ? 1 : 0, agedColdCMilliseconds, evolvedColdCMilliseconds,
-        meanStageCHitNanoseconds, maximumStageCSeamMeters, stageCBlendBoundaryJumpMeters);
+        "  [4G-4e] stage-c flatZero=%d agedPlain(relief=%.2f m maxPositiveRidge=%.3f m spikesGt25cm=%u pit=%.2f m "
+        "minGranular=%.2f m 1T==4T=%d cold=%.2f ms) | evolved10Myr(coldC=%.2f ms hit=%.1f ns seam=%.6f m "
+        "blendJump=%.4f m)\n",
+        flatStageCZero ? 1 : 0, agedOutcropReliefMeters, maximumPositiveOutcropRidgeMeters, isolatedDomeSpikeCount,
+        agedSubTwoMeterPitDepthMeters, minimumRemainingGranularMeters, agedBitwiseIdentical ? 1 : 0,
+        agedColdCMilliseconds, evolvedColdCMilliseconds, meanStageCHitNanoseconds, maximumStageCSeamMeters,
+        stageCBlendBoundaryJumpMeters);
     std::printf("  [4G-4e] hot-step2-2Myr-benchmark coldA=%.2f ms coldB=%.2f ms coldC=%.2f ms\n",
                 hotStep2ColdAMilliseconds, hotStep2ColdBMilliseconds, hotStep2ColdCMilliseconds);
     return flatStageCZero && agedBitwiseIdentical && agedOutcropReliefMeters >= 0.8 && subTwoMeterOutcropValid &&
-           agedColdCMilliseconds <= 35.0 && evolvedColdCMilliseconds <= 35.0 && meanStageCHitNanoseconds <= 100.0 &&
-           maximumStageCSeamMeters <= 0.001 && stageCBlendValid && hotStep2ColdAMilliseconds <= 80.0 &&
-           hotStep2ColdBMilliseconds <= 60.0 && hotStep2ColdCMilliseconds <= 50.0;
+           wallRoofParityValid && agedColdCMilliseconds <= 35.0 && evolvedColdCMilliseconds <= 35.0 &&
+           meanStageCHitNanoseconds <= 100.0 && maximumStageCSeamMeters <= 0.001 && stageCBlendValid &&
+           hotStep2ColdAMilliseconds <= 80.0 && hotStep2ColdBMilliseconds <= 60.0 && hotStep2ColdCMilliseconds <= 50.0;
 }
 
 } // namespace derivean::engine::test

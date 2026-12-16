@@ -1,12 +1,13 @@
-// Cohesive single-owner unified crustal surface point evaluator (~255 lines): combines regional cascade elevation,
-// exposed-bedrock vs. granular optical stratigraphy, dark quenched-crust albedo, and effective radiative skin
-// temperature.
+// Cohesive single-owner unified crustal surface point evaluator (~345 lines): combines regional cascade elevation,
+// exposed-bedrock vs. granular optical stratigraphy, dark quenched-crust albedo, horizon-aligned vertical wall
+// stratigraphy with roof-matched surface drape, and effective radiative skin temperature.
 #pragma once
 
 #include "crustal-impacts/fn/EvaluateImpactCraterCatalog.hpp"
 #include "crustal-impacts/schema/ImpactCraterCatalog.hpp"
 #include "crustal-impacts/schema/ImpactCraterSpatialIndex.hpp"
 #include "regional-crust-cascade/schema/RegionalCrustTile.hpp"
+#include "surface-relief/constant/SurfaceVoxelHeight.hpp"
 #include "surface-relief/fn/EvaluateCrustalStratigraphyOptical.hpp"
 #include "surface-relief/fn/EvaluateDryHillslopeRelief.hpp"
 #include "surface-relief/fn/ExtractSingleCrustalCellRelief.hpp"
@@ -21,6 +22,7 @@
 #include <cstdint>
 #include <glm/common.hpp>
 #include <glm/vec3.hpp>
+#include <limits>
 
 namespace derivean::engine::surfaceExplorer {
 
@@ -31,6 +33,98 @@ struct UnifiedCrustalPointEvaluation {
     StratigraphicColumnSample stratigraphy{};
 };
 
+// Builds a vertical stratigraphic wall column anchored to `surfaceElevationMeters + exhumationDepthMeters` so that
+// vertical voxel risers at `z == surfaceElevationMeters` resolve the exact same exposed stratum as the horizontal roof
+// (`surfaceAlbedoRgb`). When regolith or ejecta drape is present, shallow vertical steps within the drape depth match
+// `surfaceAlbedoRgb` exactly while deeper subsurface contacts remain intact on tall bare bedrock cliffs.
+[[nodiscard]] inline StratigraphicColumnSample buildStratigraphicWallColumn(
+    double surfaceElevationMeters, double exhumationDepthMeters,
+    const std::array<float, 3U>& upperLayerThicknessesMeters,
+    const std::array<glm::vec3, surfaceStratigraphyLayerCount>& baseWallBandAlbedosRgb,
+    const glm::vec3& surfaceAlbedoRgb, float surfaceDrapeWeight, double surfaceDrapeDepthMeters) noexcept {
+    const double safeElevationMeters = std::isfinite(surfaceElevationMeters) ? surfaceElevationMeters : 0.0;
+    const double safeExhumationDepthMeters = std::max(exhumationDepthMeters, 0.0);
+    const double capThicknessMeters = std::max(static_cast<double>(upperLayerThicknessesMeters[0U]), 0.0);
+    const double upperThicknessMeters = std::max(static_cast<double>(upperLayerThicknessesMeters[1U]), 0.0);
+    const double lowerThicknessMeters = std::max(static_cast<double>(upperLayerThicknessesMeters[2U]), 0.0);
+    const double capBaseDepthMeters = capThicknessMeters;
+    const double upperBaseDepthMeters = capBaseDepthMeters + upperThicknessMeters;
+    const double lowerBaseDepthMeters = upperBaseDepthMeters + lowerThicknessMeters;
+
+    const double effectiveHorizonMeters = safeElevationMeters + safeExhumationDepthMeters;
+    std::array<double, 3U> contactElevationsDouble{
+        effectiveHorizonMeters - capBaseDepthMeters,
+        effectiveHorizonMeters - upperBaseDepthMeters,
+        effectiveHorizonMeters - lowerBaseDepthMeters,
+    };
+
+    const float clampedDrapeWeight = std::clamp(surfaceDrapeWeight, 0.0f, 1.0f);
+    if (clampedDrapeWeight > 1.0e-4f && surfaceDrapeDepthMeters > 0.0) {
+        std::size_t continuousTopBand = surfaceStratigraphyLayerCount - 1U;
+        if (safeExhumationDepthMeters < capBaseDepthMeters) {
+            continuousTopBand = 0U;
+        } else if (safeExhumationDepthMeters < upperBaseDepthMeters) {
+            continuousTopBand = 1U;
+        } else if (safeExhumationDepthMeters < lowerBaseDepthMeters) {
+            continuousTopBand = 2U;
+        }
+        if (continuousTopBand < 3U) {
+            const double drapeBottomElevationMeters = safeElevationMeters - surfaceDrapeDepthMeters;
+            contactElevationsDouble[continuousTopBand] =
+                std::min(contactElevationsDouble[continuousTopBand], drapeBottomElevationMeters);
+            for (std::size_t deeperSlot = continuousTopBand + 1U; deeperSlot < 3U; ++deeperSlot) {
+                contactElevationsDouble[deeperSlot] =
+                    std::min(contactElevationsDouble[deeperSlot], contactElevationsDouble[deeperSlot - 1U]);
+            }
+        }
+    }
+
+    const std::array<float, 3U> contactElevationsMeters{
+        static_cast<float>(contactElevationsDouble[0U]),
+        static_cast<float>(contactElevationsDouble[1U]),
+        static_cast<float>(contactElevationsDouble[2U]),
+    };
+
+    const auto quantizeVoxelLayer = [](double elevationMeters) noexcept -> std::int32_t {
+        if (!std::isfinite(elevationMeters)) {
+            return 0;
+        }
+        const double scaledLayers = elevationMeters * static_cast<double>(surfaceVoxelLayersPerMeter);
+        const double clampedLayers =
+            std::clamp(scaledLayers, static_cast<double>(std::numeric_limits<std::int32_t>::min()),
+                       static_cast<double>(std::numeric_limits<std::int32_t>::max()));
+        return static_cast<std::int32_t>(std::llround(clampedLayers));
+    };
+
+    const std::int32_t surfaceTopVoxelLayer = quantizeVoxelLayer(safeElevationMeters);
+    std::size_t activeTopBand = surfaceStratigraphyLayerCount - 1U;
+    for (std::size_t contactSlot = 0U; contactSlot < 3U; ++contactSlot) {
+        if (quantizeVoxelLayer(static_cast<double>(contactElevationsMeters[contactSlot])) < surfaceTopVoxelLayer) {
+            activeTopBand = contactSlot;
+            break;
+        }
+    }
+
+    std::array<glm::vec3, surfaceStratigraphyLayerCount> wallBandAlbedosRgb{};
+    for (std::size_t bandSlot = 0U; bandSlot < surfaceStratigraphyLayerCount; ++bandSlot) {
+        if (bandSlot == activeTopBand) {
+            wallBandAlbedosRgb[bandSlot] = surfaceAlbedoRgb;
+        } else if (clampedDrapeWeight > 1.0e-4f) {
+            wallBandAlbedosRgb[bandSlot] =
+                glm::mix(baseWallBandAlbedosRgb[bandSlot], surfaceAlbedoRgb, clampedDrapeWeight);
+        } else {
+            wallBandAlbedosRgb[bandSlot] = baseWallBandAlbedosRgb[bandSlot];
+        }
+    }
+
+    return StratigraphicColumnSample{
+        .horizonElevationMeters = static_cast<float>(effectiveHorizonMeters),
+        .contactElevationsMeters = contactElevationsMeters,
+        .bandMatteAlbedosRgb = wallBandAlbedosRgb,
+        .valid = true,
+    };
+}
+
 // Evaluates unified optical stratigraphy, exposed unweathered bedrock vs. comminuted granular regolith contrast,
 // crater ejecta, and dark quenched-crust fluid levees from a solved Stage A / Stage B / Stage C cascade sample.
 [[nodiscard]] inline UnifiedCrustalPointEvaluation evaluateUnifiedCrustalSurfacePointFromCascade(
@@ -38,6 +132,7 @@ struct UnifiedCrustalPointEvaluation {
     const std::array<double, 3U>& vertexHorizonElevationsMeters,
     const std::array<CellStratigraphySummary, 3U>& vertexStratigraphy, const std::array<double, 3U>& barycentricWeights,
     bool hasStratigraphy, float surfaceTemperatureKelvin, const glm::vec3& fallbackMatteAlbedoRgb) noexcept {
+    static_cast<void>(vertexHorizonElevationsMeters);
     UnifiedCrustalPointEvaluation result{};
     result.elevationMeters = cascadeSample.isTriviallyFlat ? baseElevationMeters : cascadeSample.elevationMeters;
     const float effectiveTemperature =
@@ -76,9 +171,6 @@ struct UnifiedCrustalPointEvaluation {
         return result;
     }
 
-    const double horizonElevationMeters = barycentricWeights[0] * vertexHorizonElevationsMeters[0] +
-                                          barycentricWeights[1] * vertexHorizonElevationsMeters[1] +
-                                          barycentricWeights[2] * vertexHorizonElevationsMeters[2];
     const float weightFirst = static_cast<float>(barycentricWeights[0]);
     const float weightSecond = static_cast<float>(barycentricWeights[1]);
     const float weightThird = static_cast<float>(barycentricWeights[2]);
@@ -92,6 +184,7 @@ struct UnifiedCrustalPointEvaluation {
 
     std::array<glm::vec3, surfaceStratigraphyLayerCount> intactBands{};
     std::array<glm::vec3, surfaceStratigraphyLayerCount> regolithBands{};
+    std::array<glm::vec3, surfaceStratigraphyLayerCount> quenchedIntactBands{};
     for (std::size_t bandSlot = 0U; bandSlot < surfaceStratigraphyLayerCount; ++bandSlot) {
         const glm::vec3 mineralAlbedo = weightFirst * vertexStratigraphy[0].layerMatteAlbedosRgb[bandSlot] +
                                         weightSecond * vertexStratigraphy[1].layerMatteAlbedosRgb[bandSlot] +
@@ -100,6 +193,7 @@ struct UnifiedCrustalPointEvaluation {
             modulateStratumMatteAlbedoRgb(mineralAlbedo, intactBedrockDamageFloat, effectiveTemperature);
         regolithBands[bandSlot] =
             modulateStratumMatteAlbedoRgb(mineralAlbedo, granularRegolithDamageFloat, effectiveTemperature);
+        quenchedIntactBands[bandSlot] = applyQuenchedCrustDarkening(intactBands[bandSlot]);
     }
 
     const double exhumationDepthMeters = std::max(static_cast<double>(cascadeSample.exhumationDepthMeters), 0.0);
@@ -112,24 +206,21 @@ struct UnifiedCrustalPointEvaluation {
             evaluateStratigraphicAlbedoAtExhumationDepth(thicknesses, regolithBands, sourceScreeDepth);
         surfaceAlbedo = glm::mix(surfaceAlbedo, screeAlbedo, 0.82f * granularCoverFloat);
     }
-    if (cascadeSample.ejectaOpacity > 0.0f) {
+    const float clampedEjectaOpacity = std::clamp(cascadeSample.ejectaOpacity, 0.0f, 1.0f);
+    if (clampedEjectaOpacity > 0.0f) {
         const glm::vec3 ejectaAlbedo = evaluateStratigraphicAlbedoAtExhumationDepth(
             thicknesses, regolithBands, static_cast<double>(cascadeSample.ejectaExhumationDepthMeters));
-        surfaceAlbedo = glm::mix(surfaceAlbedo, ejectaAlbedo, std::clamp(cascadeSample.ejectaOpacity, 0.0f, 1.0f));
+        surfaceAlbedo = glm::mix(surfaceAlbedo, ejectaAlbedo, clampedEjectaOpacity);
     }
     surfaceAlbedo = applyQuenchedCrustDarkening(surfaceAlbedo);
 
-    const float effectiveHorizonFloat = static_cast<float>(horizonElevationMeters);
-    const float capContact = effectiveHorizonFloat - thicknesses[0];
-    const float upperContact = capContact - thicknesses[1];
-    const float lowerContact = upperContact - thicknesses[2];
+    const float surfaceDrapeWeight = std::clamp(std::max(granularCoverFloat, clampedEjectaOpacity), 0.0f, 1.0f);
+    const double regolithDrapeDepthMeters =
+        std::max(granularThickness, 0.75 * static_cast<double>(std::clamp(surfaceDrapeWeight / 0.15f, 0.0f, 1.0f)));
     result.matteAlbedoRgb = surfaceAlbedo;
-    result.stratigraphy = StratigraphicColumnSample{
-        .horizonElevationMeters = effectiveHorizonFloat,
-        .contactElevationsMeters = {capContact, upperContact, lowerContact},
-        .bandMatteAlbedosRgb = intactBands,
-        .valid = true,
-    };
+    result.stratigraphy =
+        buildStratigraphicWallColumn(result.elevationMeters, exhumationDepthMeters, thicknesses, quenchedIntactBands,
+                                     surfaceAlbedo, surfaceDrapeWeight, regolithDrapeDepthMeters);
     return result;
 }
 
@@ -232,24 +323,22 @@ struct UnifiedCrustalPointEvaluation {
         std::max(0.0, horizonElevationMeters - baseElevationMeters) + impactSample.excavationDepthMeters;
     glm::vec3 surfaceAlbedo =
         evaluateStratigraphicAlbedoAtExhumationDepth(thicknesses, modulatedBands, exhumationDepthMeters);
+    float ejectaOpacityFloat = 0.0f;
     if (impactSample.ejectaThicknessMeters > 0.0) {
         const double ejectaOpacity = -std::expm1(-std::min(impactSample.ejectaThicknessMeters / 4.0, 24.0));
+        ejectaOpacityFloat = static_cast<float>(ejectaOpacity);
         const glm::vec3 excavatedEjectaAlbedo = evaluateStratigraphicAlbedoAtExhumationDepth(
             thicknesses, modulatedBands, exhumationDepthMeters + impactSample.excavatedEjectaStrataDepthMeters);
-        surfaceAlbedo = glm::mix(surfaceAlbedo, excavatedEjectaAlbedo, static_cast<float>(ejectaOpacity));
+        surfaceAlbedo = glm::mix(surfaceAlbedo, excavatedEjectaAlbedo, ejectaOpacityFloat);
     }
 
-    const float effectiveHorizonFloat = static_cast<float>(horizonElevationMeters);
-    const float capContact = effectiveHorizonFloat - thicknesses[0];
-    const float upperContact = capContact - thicknesses[1];
-    const float lowerContact = upperContact - thicknesses[2];
+    const double ejectaDrapeDepthMeters =
+        std::max(std::max(impactSample.ejectaThicknessMeters, 0.0),
+                 0.75 * static_cast<double>(std::clamp(ejectaOpacityFloat / 0.15f, 0.0f, 1.0f)));
     result.matteAlbedoRgb = surfaceAlbedo;
-    result.stratigraphy = StratigraphicColumnSample{
-        .horizonElevationMeters = effectiveHorizonFloat,
-        .contactElevationsMeters = {capContact, upperContact, lowerContact},
-        .bandMatteAlbedosRgb = modulatedBands,
-        .valid = true,
-    };
+    result.stratigraphy =
+        buildStratigraphicWallColumn(result.elevationMeters, exhumationDepthMeters, thicknesses, modulatedBands,
+                                     surfaceAlbedo, ejectaOpacityFloat, ejectaDrapeDepthMeters);
     return result;
 }
 
