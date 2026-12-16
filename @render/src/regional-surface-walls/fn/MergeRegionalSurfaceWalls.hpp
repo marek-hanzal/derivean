@@ -1,6 +1,7 @@
 #pragma once
 
 #include "regional-surface-geometry/schema/SampledSurfaceCell.hpp"
+#include "regional-surface-walls/schema/SurfaceChunkContinuousGrid.hpp"
 
 #include <array>
 #include <glm/vec2.hpp>
@@ -52,12 +53,13 @@ inline constexpr std::array<SurfaceBorderSideDescriptor, 4U> surfaceBorderSideDe
 
 void appendGreedyInteriorSurfaceWalls(std::vector<glm::vec4>& destination, glm::vec4 chunk,
                                       const SampledChunkCells& cells, double planetRadiusMeters,
-                                      bool chunkHasSurfaceGaps = true);
+                                      bool chunkHasSurfaceGaps = true,
+                                      const SurfaceChunkContinuousGrid* continuousGrid = nullptr);
 
 void appendGreedyBorderLineWalls(
     std::vector<glm::vec4>& destination, glm::vec4 chunk, const SurfaceBorderSideDescriptor& sideDescriptor,
     bool coarseNeighbor, const SampledChunkCells& cells,
     const std::array<SampledSurfaceCell, engine::surfaceExplorer::cellsPerSurfaceChunkSide>& neighborCells,
-    double planetRadiusMeters);
+    double planetRadiusMeters, const SurfaceChunkContinuousGrid* continuousGrid = nullptr);
 
 } // namespace derivean::render::world

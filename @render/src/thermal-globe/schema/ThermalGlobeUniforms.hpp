@@ -24,6 +24,8 @@ struct alignas(16) ThermalGlobeUniforms {
     glm::vec4 atmosphericShellParameters{0.0f};
     glm::uvec4 regionalGridCountsAndFlags{0U};
     std::array<glm::uvec4, 5U> rootHierarchyNodeIndices{};
+    // x: linear HDR radiance output (>0), yzw: reserved.
+    glm::uvec4 outputModeAndPadding{0U};
 };
 
 } // namespace derivean::render::world

@@ -165,8 +165,10 @@ class PlanetControl final {
     }
 
     [[nodiscard]] bool surfaceFlowCatchUpPending() const noexcept;
+    [[nodiscard]] bool hasCompletedMapPreparation() const noexcept;
+    [[nodiscard]] bool hasMapPreparationInFlight() const noexcept;
 
-    [[nodiscard]] std::expected<Frame, std::string> prepare();
+    [[nodiscard]] std::expected<Frame, std::string> prepare(bool allowAsynchronousPreparation = false);
     [[nodiscard]] const PlanetFrame* presented() const;
     [[nodiscard]] std::optional<std::uint64_t> presentedFrameNumber() const;
     void invalidatePresentation() noexcept;

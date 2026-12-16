@@ -32,6 +32,7 @@ constexpr GpuContractSuite suites[]{
     {"unified-terrain", "unifiedTerrain", runDeviceContract<verifyUnifiedSixRockTerrainGpu>},
     {"renderer-performance", "rendererPerformance", runDeviceContract<verifyRendererPerformance>},
     {"solar-optics", "solarOptics", runDeviceContract<verifySolarOptics>},
+    {"self-healing-cache", "selfHealingCache", runDeviceContract<verifySelfHealingChunkCacheAndCullingBounds>},
 };
 
 } // namespace

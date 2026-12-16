@@ -70,7 +70,24 @@ void PlanetControl::resizeViewport(std::uint32_t widthPixels, std::uint32_t heig
     }
 }
 
-std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare() {
+bool PlanetControl::hasCompletedMapPreparation() const noexcept {
+    if (!mapPreparationWorker_) {
+        return false;
+    }
+    const auto status = read();
+    if (status.runIdentity == 0U) {
+        return false;
+    }
+    const bool hasCachedForRun = cachedSurfaceMap_ != nullptr && cachedMapRunIdentity_ == status.runIdentity;
+    return mapPreparationWorker_->hasCompletedNewerThan(status.runIdentity, hasCachedForRun ? cachedMapRevision_ : 0U,
+                                                        hasCachedForRun);
+}
+
+bool PlanetControl::hasMapPreparationInFlight() const noexcept {
+    return mapPreparationWorker_ && mapPreparationWorker_->isWorkInFlight();
+}
+
+std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare(bool allowAsynchronousPreparation) {
     static_cast<void>(pumpStorage());
     const auto combined = readWithStorage();
     const auto& status = combined.run;
@@ -114,9 +131,9 @@ std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare() {
             if (!mapPreparationWorker_) {
                 mapPreparationWorker_ = std::make_unique<PlanetMapPreparationWorker>();
             }
-            if (status.phase == engine::planetRun::Phase::running) {
-                // Keep the main UI thread completely non-blocking during Deep-Time stepping while preparing the latest
-                // snapshot asynchronously on the parallel background worker.
+            if (allowAsynchronousPreparation || status.phase == engine::planetRun::Phase::running) {
+                // Keep the main UI thread completely non-blocking during Deep-Time stepping and settle transitions
+                // while preparing the latest snapshot asynchronously on the parallel background worker.
                 mapPreparationWorker_->requestLatest(status.runIdentity, revision, status.configuration.seed,
                                                      status.snapshot);
             } else {

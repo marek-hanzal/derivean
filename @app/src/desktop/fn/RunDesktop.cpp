@@ -153,9 +153,10 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
             }
         }
 
+        const bool completedMapReady = scene.planet.hasCompletedMapPreparation();
         const auto current = scene.planet.readWithStorage();
         if (window &&
-            (!scene.prepared || scene.prepared->status.snapshot != current.run.snapshot ||
+            (completedMapReady || !scene.prepared || scene.prepared->status.snapshot != current.run.snapshot ||
              scene.prepared->status.phase != current.run.phase ||
              scene.prepared->status.targetStep != current.run.targetStep ||
              scene.prepared->status.error != current.run.error ||
@@ -187,7 +188,8 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
         }
 
         if (window) {
-            int waitMilliseconds = (activeSurfaceMotion || connection || redraw) ? 2 : 16;
+            const bool mapWorkInFlight = scene.planet.hasMapPreparationInFlight();
+            int waitMilliseconds = (activeSurfaceMotion || connection || redraw) ? 2 : (mapWorkInFlight ? 4 : 16);
             if (desktop) {
                 waitMilliseconds = desktop->noticeWaitTimeoutMilliseconds(waitMilliseconds);
             }

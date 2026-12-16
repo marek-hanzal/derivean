@@ -40,7 +40,7 @@ void selectSurfaceChunks(std::vector<SurfaceChunk>& result, glm::ivec2 center, i
     if (!std::isfinite(altitudeMeters) || altitudeMeters <= static_cast<double>(surfaceDetailClearanceMeters)) {
         return 0;
     }
-    // Keep finest 0.125 m voxels right beneath low-altitude flight and scale smoothly with high altitude.
+    // Keep finest voxels right beneath low-altitude flight and scale smoothly with high altitude.
     const double scaled = 0.35 * (altitudeMeters - static_cast<double>(surfaceDetailClearanceMeters));
     const double clamped = std::min(scaled, 0.5 * static_cast<double>(outerSurfaceChartExtentMeters));
     return static_cast<int>(std::floor(clamped / surfaceStreamAnchorStepMeters)) * surfaceStreamAnchorStepMeters;

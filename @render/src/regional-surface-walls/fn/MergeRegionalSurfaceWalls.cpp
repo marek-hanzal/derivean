@@ -23,7 +23,8 @@ constexpr std::size_t maximumSpansPerEdge = 8U;
 void mergeGeneralSegmentSpans(std::vector<glm::vec4>& destination, glm::vec4 chunk, glm::ivec2 lineOrigin,
                               glm::ivec2 lineTangent, bool reverseEndpoints, int segmentStartSlot, int segmentEndSlot,
                               const SampledSurfaceCell& rockCell, const SampledSurfaceCell& neighborCell,
-                              int maximumMergedCells, std::array<ActiveWallStrip, maximumSpansPerEdge>& strips) {
+                              int maximumMergedCells, std::array<ActiveWallStrip, maximumSpansPerEdge>& strips,
+                              const SurfaceChunkContinuousGrid* continuousGrid) {
     std::array<ExposedWallSpan, maximumSpansPerEdge> spans{};
     std::size_t spanCount = 0U;
     forEachExposedStratigraphicSpan(rockCell, neighborCell, [&](const ExposedWallSpan& span) {
@@ -33,7 +34,7 @@ void mergeGeneralSegmentSpans(std::vector<glm::vec4>& destination, glm::vec4 chu
     });
     if (spanCount == 0U) {
         for (auto& strip : strips) {
-            flushActiveWallStrip(destination, chunk, lineOrigin, lineTangent, strip);
+            flushActiveWallStrip(destination, chunk, lineOrigin, lineTangent, strip, continuousGrid);
         }
         return;
     }
@@ -46,7 +47,11 @@ void mergeGeneralSegmentSpans(std::vector<glm::vec4>& destination, glm::vec4 chu
             continue;
         }
         bool extended = false;
-        if (strip.endSlot == segmentStartSlot && (segmentEndSlot - strip.startSlot) <= maximumMergedCells) {
+        const bool continuousEdgeLinear =
+            continuousGrid == nullptr ||
+            continuousGrid->isWallEdgeLinearWithinTolerance(lineOrigin, lineTangent, strip.startSlot, segmentEndSlot);
+        if (strip.endSlot == segmentStartSlot && (segmentEndSlot - strip.startSlot) <= maximumMergedCells &&
+            continuousEdgeLinear) {
             const float nextMinimum = std::min(strip.minimumTemperatureKelvin, temperatureKelvin);
             const float nextMaximum = std::max(strip.maximumTemperatureKelvin, temperatureKelvin);
             if (nextMaximum - nextMinimum <= maximumMergedWallTemperatureSpanKelvin) {
@@ -68,7 +73,7 @@ void mergeGeneralSegmentSpans(std::vector<glm::vec4>& destination, glm::vec4 chu
             }
         }
         if (!extended) {
-            flushActiveWallStrip(destination, chunk, lineOrigin, lineTangent, strip);
+            flushActiveWallStrip(destination, chunk, lineOrigin, lineTangent, strip, continuousGrid);
         }
     }
     for (std::size_t spanIndex = 0U; spanIndex < spanCount; ++spanIndex) {
@@ -100,12 +105,12 @@ void emitGeneralLineDirection(std::vector<glm::vec4>& destination, glm::vec4 chu
                               glm::ivec2 lineTangent, bool reverseEndpoints, bool coarsePairLine,
                               const std::array<SampledSurfaceCell, cellsPerSurfaceChunkSide>& rockCells,
                               const std::array<SampledSurfaceCell, cellsPerSurfaceChunkSide>& neighborCells,
-                              int maximumMergedCells) {
+                              int maximumMergedCells, const SurfaceChunkContinuousGrid* continuousGrid) {
     const auto coarseEdges = static_cast<unsigned>(chunk.w);
     std::array<ActiveWallStrip, maximumSpansPerEdge> strips{};
     const auto flushAll = [&] {
         for (auto& strip : strips) {
-            flushActiveWallStrip(destination, chunk, lineOrigin, lineTangent, strip);
+            flushActiveWallStrip(destination, chunk, lineOrigin, lineTangent, strip, continuousGrid);
         }
     };
     const auto emitUnmerged = [&](int startSlot, int endSlot, const SampledSurfaceCell& rock,
@@ -114,11 +119,13 @@ void emitGeneralLineDirection(std::vector<glm::vec4>& destination, glm::vec4 chu
         const glm::ivec2 secondVertex = lineOrigin + endSlot * lineTangent;
         const glm::ivec2 startVertex = reverseEndpoints ? secondVertex : firstVertex;
         const glm::ivec2 endVertex = reverseEndpoints ? firstVertex : secondVertex;
+        const glm::vec4 geomorphWord =
+            continuousGrid != nullptr ? continuousGrid->buildWallGeomorphWord(startVertex, endVertex) : glm::vec4{};
         forEachExposedStratigraphicSpan(rock, neighbor, [&](const ExposedWallSpan& span) {
-            appendRegionalSurfaceWallPacked(destination, chunk, startVertex, endVertex,
-                                            span.bottomLayer * surfaceVoxelHeightMeters,
-                                            span.topLayer * surfaceVoxelHeightMeters, rock.surfaceTemperatureKelvin,
-                                            span.packedMatteAlbedo, span.insideOverhangCavity);
+            appendRegionalSurfaceWallPacked(
+                destination, chunk, startVertex, endVertex, span.bottomLayer * surfaceVoxelHeightMeters,
+                span.topLayer * surfaceVoxelHeightMeters, rock.surfaceTemperatureKelvin, span.packedMatteAlbedo,
+                span.insideOverhangCavity, continuousGrid != nullptr ? &geomorphWord : nullptr);
         });
     };
 
@@ -129,8 +136,10 @@ void emitGeneralLineDirection(std::vector<glm::vec4>& destination, glm::vec4 chu
             const auto& secondRock = rockCells[slotIndex + 1U];
             const auto& firstNeighbor = neighborCells[slotIndex];
             const auto& secondNeighbor = neighborCells[slotIndex + 1U];
+            const bool pairLinear = continuousGrid == nullptr || continuousGrid->isWallEdgeLinearWithinTolerance(
+                                                                     lineOrigin, lineTangent, slot, slot + 2);
             const bool pairCanCoalesce =
-                maximumMergedCells >= 2 && firstRock.column == secondRock.column &&
+                maximumMergedCells >= 2 && pairLinear && firstRock.column == secondRock.column &&
                 firstNeighbor.column == secondNeighbor.column && !firstRock.stratigraphy.active &&
                 !secondRock.stratigraphy.active &&
                 packedSurfaceAlbedosCompatible(readSurfaceCellPackedAlbedo(firstRock),
@@ -142,7 +151,7 @@ void emitGeneralLineDirection(std::vector<glm::vec4>& destination, glm::vec4 chu
                 averagedRock.surfaceTemperatureKelvin =
                     0.5f * (firstRock.surfaceTemperatureKelvin + secondRock.surfaceTemperatureKelvin);
                 mergeGeneralSegmentSpans(destination, chunk, lineOrigin, lineTangent, reverseEndpoints, slot, slot + 2,
-                                         averagedRock, firstNeighbor, maximumMergedCells, strips);
+                                         averagedRock, firstNeighbor, maximumMergedCells, strips, continuousGrid);
             } else {
                 flushAll();
                 emitUnmerged(slot, slot + 1, firstRock, firstNeighbor);
@@ -165,7 +174,8 @@ void emitGeneralLineDirection(std::vector<glm::vec4>& destination, glm::vec4 chu
         }
         mergeGeneralSegmentSpans(destination, chunk, lineOrigin, lineTangent, reverseEndpoints, slot, slot + 1,
                                  rockCells[static_cast<std::size_t>(slot)],
-                                 neighborCells[static_cast<std::size_t>(slot)], maximumMergedCells, strips);
+                                 neighborCells[static_cast<std::size_t>(slot)], maximumMergedCells, strips,
+                                 continuousGrid);
     }
     flushAll();
 }
@@ -174,13 +184,13 @@ void emitGeneralLineDirection(std::vector<glm::vec4>& destination, glm::vec4 chu
 
 void appendGreedyInteriorSurfaceWalls(std::vector<glm::vec4>& destination, glm::vec4 chunk,
                                       const SampledChunkCells& cells, double planetRadiusMeters,
-                                      bool chunkHasSurfaceGaps) {
+                                      bool chunkHasSurfaceGaps, const SurfaceChunkContinuousGrid* continuousGrid) {
     const int maximumMergedCells = computeMaximumMergedWallCells(chunk.z, planetRadiusMeters);
     const bool chunkHasStratigraphy = std::ranges::any_of(cells, [](const SampledSurfaceCell& cell) noexcept {
         return cell.stratigraphy.active;
     });
     if (!chunkHasSurfaceGaps && !chunkHasStratigraphy) {
-        appendGreedySimpleInteriorSurfaceWalls(destination, chunk, cells, maximumMergedCells);
+        appendGreedySimpleInteriorSurfaceWalls(destination, chunk, cells, maximumMergedCells, continuousGrid);
         return;
     }
 
@@ -188,9 +198,9 @@ void appendGreedyInteriorSurfaceWalls(std::vector<glm::vec4>& destination, glm::
     std::array<SampledSurfaceCell, cellsPerSurfaceChunkSide> secondSide{};
     const auto emitBoth = [&](glm::ivec2 origin, glm::ivec2 tangent, bool firstReverse) {
         emitGeneralLineDirection(destination, chunk, origin, tangent, firstReverse, false, firstSide, secondSide,
-                                 maximumMergedCells);
+                                 maximumMergedCells, continuousGrid);
         emitGeneralLineDirection(destination, chunk, origin, tangent, !firstReverse, false, secondSide, firstSide,
-                                 maximumMergedCells);
+                                 maximumMergedCells, continuousGrid);
     };
     for (int east = 1; east < cellsPerSide; ++east) {
         for (int south = 0; south < cellsPerSide; ++south) {
@@ -215,7 +225,7 @@ void appendGreedyBorderLineWalls(std::vector<glm::vec4>& destination, glm::vec4 
                                  const SurfaceBorderSideDescriptor& sideDescriptor, bool coarseNeighbor,
                                  const SampledChunkCells& cells,
                                  const std::array<SampledSurfaceCell, cellsPerSurfaceChunkSide>& neighborCells,
-                                 double planetRadiusMeters) {
+                                 double planetRadiusMeters, const SurfaceChunkContinuousGrid* continuousGrid) {
     const int maximumMergedCells = computeMaximumMergedWallCells(chunk.z, planetRadiusMeters);
     std::array<SampledSurfaceCell, cellsPerSurfaceChunkSide> insideCells{};
     int insideIndex = sideDescriptor.insideStartIndex;
@@ -223,9 +233,9 @@ void appendGreedyBorderLineWalls(std::vector<glm::vec4>& destination, glm::vec4 
         insideCells[static_cast<std::size_t>(slot)] = cells[static_cast<std::size_t>(insideIndex)];
     }
     emitGeneralLineDirection(destination, chunk, sideDescriptor.startVertex, sideDescriptor.tangentDirection, false,
-                             coarseNeighbor, insideCells, neighborCells, maximumMergedCells);
+                             coarseNeighbor, insideCells, neighborCells, maximumMergedCells, continuousGrid);
     emitGeneralLineDirection(destination, chunk, sideDescriptor.startVertex, sideDescriptor.tangentDirection, true,
-                             coarseNeighbor, neighborCells, insideCells, maximumMergedCells);
+                             coarseNeighbor, neighborCells, insideCells, maximumMergedCells, continuousGrid);
 }
 
 } // namespace derivean::render::world

@@ -31,8 +31,10 @@ struct alignas(16) PlanetSurfaceUniforms {
     // xyz: local Moon unit direction (east, up, south), w: dark-adapted lunar irradiance scale.
     glm::vec4 localMoonDirectionAndIrradianceScale{};
     SurfaceClipmapUniforms surfaceClipmap{};
+    // x: geomorph start distance (m), y: geomorph end distance (m), z: linear HDR radiance output (>0.5), w: reserved.
+    glm::vec4 geomorphAndOutputParameters{};
 };
 
-static_assert(sizeof(PlanetSurfaceUniforms) == 416U);
+static_assert(sizeof(PlanetSurfaceUniforms) == 432U);
 
 } // namespace derivean::render::world

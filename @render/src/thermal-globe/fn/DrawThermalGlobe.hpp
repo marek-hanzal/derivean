@@ -21,12 +21,15 @@ namespace derivean::render::world {
 
 // Renders either the full orbital Voronoi globe + Space Sky, 2:1 equirectangular flat map, or pure Space Sky
 // (when regionalMap == nullptr) into colorTarget within viewport (or full target if viewport is nullopt).
-[[nodiscard]] bool drawThermalGlobe(
-    SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* colorTarget, SDL_GPUGraphicsPipeline* pipeline,
-    const SpaceSkyTextures& skyTextures, ThermalGlobeStorageBuffers& storageBuffers,
-    const engine::camera::CameraState& camera, float viewportAspectRatio, float temperatureKelvin, float emissivity,
-    const SpaceSkyLayout& spaceSky, const std::optional<SurfaceLocationMarker>& marker,
-    const PlanetSurfaceMap* regionalMap, engine::camera::OrbitalDiagnosticOverlayMode mapMode, bool showRegionGrid,
-    bool showVectorOverlay = false, bool showEdgeOverlay = false, std::optional<SDL_Rect> viewport = std::nullopt);
+[[nodiscard]] bool drawThermalGlobe(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* colorTarget,
+                                    SDL_GPUGraphicsPipeline* pipeline, const SpaceSkyTextures& skyTextures,
+                                    ThermalGlobeStorageBuffers& storageBuffers,
+                                    const engine::camera::CameraState& camera, float viewportAspectRatio,
+                                    float temperatureKelvin, float emissivity, const SpaceSkyLayout& spaceSky,
+                                    const std::optional<SurfaceLocationMarker>& marker,
+                                    const PlanetSurfaceMap* regionalMap,
+                                    engine::camera::OrbitalDiagnosticOverlayMode mapMode, bool showRegionGrid,
+                                    bool showVectorOverlay = false, bool showEdgeOverlay = false,
+                                    std::optional<SDL_Rect> viewport = std::nullopt, bool outputLinearHdr = false);
 
 } // namespace derivean::render::world

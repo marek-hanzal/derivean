@@ -1,8 +1,11 @@
+// Cohesive static & dynamic surface chunk LRU geometry cache (~265 lines): owns identity synchronization,
+// self-healing non-blocking fallback re-bakes, dynamic flow base caching, and memory-bounded LRU eviction.
 #include "surface-chunk-cache/service/SurfaceChunkGeometryCache.hpp"
 
 #include "regional-surface-geometry/fn/PackSurfaceAlbedo.hpp"
 #include "surface-chunk-cache/fn/BakePlanetarySurfaceChunk.hpp"
 #include "surface-chunk-cache/fn/BakeSurfaceChunkGeometry.hpp"
+#include "surface-chunk-cache/fn/CheckWarmRegionalCascade.hpp"
 #include "surface-chunk-cache/fn/EvaluateDynamicFlowChunk.hpp"
 #include "surface-chunk-cache/fn/EvictLeastRecentlyUsed.hpp"
 #include "surface-chunk-cache/fn/PlanSurfaceChunkSampling.hpp"
@@ -53,12 +56,22 @@ void SurfaceChunkGeometryCache::resolveStaticChunks(std::span<const glm::vec4> s
     resolvedEntriesOut.clear();
     resolvedEntriesOut.reserve(staticChunks.size());
 
+    const PlanetarySurfaceRelief* planetary =
+        relief != nullptr && relief->planetaryCells && hasValidPlanetarySurfaceRelief(*relief->planetaryCells)
+            ? &*relief->planetaryCells
+            : nullptr;
+    const bool highSpeedFlight = isHighSpeedRegionalCascadeFlight(explorer);
+
     std::vector<glm::vec4> missingChunks;
     std::vector<SurfaceChunkCacheKey> missingKeys;
     for (const glm::vec4 chunk : staticChunks) {
         const SurfaceChunkCacheKey key = makeSurfaceChunkCacheKey(chunk);
         auto iterator = staticEntries_.find(key);
-        if (iterator != staticEntries_.end()) {
+        const bool needsFallbackHeal =
+            iterator != staticEntries_.end() && iterator->second.bakedWithNonBlockingFallback &&
+            (!highSpeedFlight ||
+             (planetary != nullptr && hasWarmRegionalCascadeForChunk(*planetary, explorer, radiusMeters, chunk)));
+        if (iterator != staticEntries_.end() && !needsFallbackHeal) {
             iterator->second.lastUsedFrame = frameCounter_;
             resolvedEntriesOut.push_back(&iterator->second);
         } else {
@@ -72,10 +85,6 @@ void SurfaceChunkGeometryCache::resolveStaticChunks(std::span<const glm::vec4> s
         return;
     }
 
-    const PlanetarySurfaceRelief* planetary =
-        relief != nullptr && relief->planetaryCells && hasValidPlanetarySurfaceRelief(*relief->planetaryCells)
-            ? &*relief->planetaryCells
-            : nullptr;
     const bool uniformPlanet = planetary == nullptr || (planetary->isUniformElevation &&
                                                         planetary->isUniformTemperature && planetary->isUniformAlbedo);
 
@@ -106,9 +115,16 @@ void SurfaceChunkGeometryCache::resolveStaticChunks(std::span<const glm::vec4> s
     staticEntries_.reserve(staticEntries_.size() + missingChunks.size());
     for (std::size_t index = 0U; index < missingChunks.size(); ++index) {
         builtChunks[index].lastUsedFrame = frameCounter_;
-        const auto [iterator, inserted] = staticEntries_.emplace(missingKeys[index], std::move(builtChunks[index]));
-        if (inserted) {
-            totalStaticEstimatedBytes_ += iterator->second.estimatedBytes;
+        auto existing = staticEntries_.find(missingKeys[index]);
+        if (existing != staticEntries_.end()) {
+            totalStaticEstimatedBytes_ -= std::min(totalStaticEstimatedBytes_, existing->second.estimatedBytes);
+            existing->second = std::move(builtChunks[index]);
+            totalStaticEstimatedBytes_ += existing->second.estimatedBytes;
+        } else {
+            const auto [iterator, inserted] = staticEntries_.emplace(missingKeys[index], std::move(builtChunks[index]));
+            if (inserted) {
+                totalStaticEstimatedBytes_ += iterator->second.estimatedBytes;
+            }
         }
     }
     evictStaticEntriesIfNeeded();

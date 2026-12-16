@@ -87,6 +87,21 @@ bool PlanetMapPreparationWorker::pollCompleted(
     return true;
 }
 
+bool PlanetMapPreparationWorker::hasCompletedNewerThan(std::uint64_t runIdentity, std::uint64_t cachedRevision,
+                                                       bool hasCachedMap) const noexcept {
+    const std::lock_guard lock(mutex_);
+    if (!completedResult_.has_value() || completedResult_->generation != generation_ ||
+        completedResult_->runIdentity != runIdentity) {
+        return false;
+    }
+    return !hasCachedMap || completedResult_->revision > cachedRevision;
+}
+
+bool PlanetMapPreparationWorker::isWorkInFlight() const noexcept {
+    const std::lock_guard lock(mutex_);
+    return busy_ || pendingRequest_.has_value();
+}
+
 void PlanetMapPreparationWorker::waitForExact(
     std::uint64_t runIdentity, std::uint64_t revision, std::uint64_t planetSeed,
     std::shared_ptr<const engine::planetRun::Snapshot> snapshot,

@@ -128,23 +128,25 @@ bool ThermalGlobeStorageBuffers::prepareForMap(SDL_GPUCommandBuffer* commandBuff
         return staged;
     };
 
-    PackedGlobeVoronoiTopology packedTopology{};
+    std::shared_ptr<const PackedGlobeVoronoiTopology> packedTopology;
     std::uint32_t cellTopologyBytes = 0U;
     std::uint32_t triangleBytes = 0U;
     std::uint32_t hierarchyBytes = 0U;
     if (topologyChanged) {
-        packedTopology = packGlobeVoronoiTopology(*regionalMap->grid);
-        if (packedTopology.cells.empty() || packedTopology.triangles.empty() || packedTopology.hierarchyNodes.empty()) {
+        packedTopology = regionalMap->packedTopology ? regionalMap->packedTopology
+                                                     : acquirePackedGlobeVoronoiTopology(regionalMap->grid);
+        if (!packedTopology || packedTopology->cells.empty() || packedTopology->triangles.empty() ||
+            packedTopology->hierarchyNodes.empty()) {
             return false;
         }
-        cellTopologyBytes = static_cast<std::uint32_t>(packedTopology.cells.size() * sizeof(GlobeVoronoiCellRecord));
+        cellTopologyBytes = static_cast<std::uint32_t>(packedTopology->cells.size() * sizeof(GlobeVoronoiCellRecord));
         triangleBytes =
-            static_cast<std::uint32_t>(packedTopology.triangles.size() * sizeof(GlobeDelaunayTriangleRecord));
+            static_cast<std::uint32_t>(packedTopology->triangles.size() * sizeof(GlobeDelaunayTriangleRecord));
         hierarchyBytes =
-            static_cast<std::uint32_t>(packedTopology.hierarchyNodes.size() * sizeof(GlobeHierarchyNodeRecord));
-        if (!stageTrackedUpload(cellTopology_, packedTopology.cells.data(), cellTopologyBytes, true) ||
-            !stageTrackedUpload(delaunayTriangles_, packedTopology.triangles.data(), triangleBytes, true) ||
-            !stageTrackedUpload(hierarchyNodes_, packedTopology.hierarchyNodes.data(), hierarchyBytes, true)) {
+            static_cast<std::uint32_t>(packedTopology->hierarchyNodes.size() * sizeof(GlobeHierarchyNodeRecord));
+        if (!stageTrackedUpload(cellTopology_, packedTopology->cells.data(), cellTopologyBytes, true) ||
+            !stageTrackedUpload(delaunayTriangles_, packedTopology->triangles.data(), triangleBytes, true) ||
+            !stageTrackedUpload(hierarchyNodes_, packedTopology->hierarchyNodes.data(), hierarchyBytes, true)) {
             return false;
         }
     }
@@ -175,7 +177,7 @@ bool ThermalGlobeStorageBuffers::prepareForMap(SDL_GPUCommandBuffer* commandBuff
 
     if (topologyChanged) {
         pendingGrid_ = regionalMap->grid;
-        pendingRootHierarchyNodeIndices_ = packedTopology.rootHierarchyNodeIndices;
+        pendingRootHierarchyNodeIndices_ = packedTopology->rootHierarchyNodeIndices;
         hasPendingTopologyUpload_ = true;
     }
     pendingVisualRevision_ = regionalMap->visualRevision;

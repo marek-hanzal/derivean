@@ -1,5 +1,6 @@
 #pragma once
 
+#include "hdr-bloom/service/HdrBloomPostProcess.hpp"
 #include "planet-surface/schema/SurfaceFlashlightMode.hpp"
 #include "planet-surface/schema/SurfaceGeometryGpuBuffer.hpp"
 #include "space-sky/service/SpaceSkyTextures.hpp"
@@ -124,15 +125,24 @@ class PlanetSurfaceRenderer {
         return lastTargetCameraExposureScale_;
     }
 
+    [[nodiscard]] HdrBloomPostProcess& hdrBloomPostProcess() noexcept {
+        return hdrBloom_;
+    }
+
   private:
     void prepareSurfaceGeometry(const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
                                 const engine::surfaceExplorer::SurfaceRelief* relief, bool& staticUploadRequiredOut,
                                 bool& dynamicUploadRequiredOut);
 
+    const device::GraphicsDevice* graphicsDevice_ = nullptr;
     SDL_GPUDevice* device_ = nullptr;
+    SDL_GPUTextureFormat swapchainFormat_ = SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM;
     SDL_GPUGraphicsPipeline* surfacePipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* skyPipeline_ = nullptr;
+    SDL_GPUGraphicsPipeline* sdrSurfacePipeline_ = nullptr;
+    SDL_GPUGraphicsPipeline* sdrSkyPipeline_ = nullptr;
     SDL_GPUBuffer* indices_ = nullptr;
+    HdrBloomPostProcess hdrBloom_{};
     SurfaceGeometryGpuBuffer staticBuffer_{};
     SurfaceGeometryGpuBuffer dynamicBuffer_{};
     std::unique_ptr<core::WorkQueue> workQueue_;

@@ -128,4 +128,27 @@ SampledSurfaceCell evaluateDynamicFlowCell(const LocalSurfaceFlowSnapshot& local
     };
 }
 
+float evaluateDynamicFlowCornerElevationMeters(const LocalSurfaceFlowSnapshot& localFlow,
+                                               const DynamicFlowCellTemplate& cornerTemplate) noexcept {
+    if (cornerTemplate.southWestIndex == invalidLocalFlowCellIndex) {
+        return static_cast<float>(cornerTemplate.baseElevationMeters);
+    }
+    const std::size_t stride = localFlow.gridSideCells;
+    const std::size_t southWestIndex = cornerTemplate.southWestIndex;
+    const std::size_t southEastIndex = southWestIndex + 1U;
+    const std::size_t northWestIndex = southWestIndex + stride;
+    const std::size_t northEastIndex = northWestIndex + 1U;
+    const double weightEast = static_cast<double>(cornerTemplate.weightEast);
+    const double weightSouth = static_cast<double>(cornerTemplate.weightSouth);
+    const double patchElevation =
+        (1.0 - weightEast) * (1.0 - weightSouth) * localFlow.surfaceElevationMeters[southWestIndex] +
+        weightEast * (1.0 - weightSouth) * localFlow.surfaceElevationMeters[southEastIndex] +
+        (1.0 - weightEast) * weightSouth * localFlow.surfaceElevationMeters[northWestIndex] +
+        weightEast * weightSouth * localFlow.surfaceElevationMeters[northEastIndex];
+    const double blendDouble = static_cast<double>(cornerTemplate.blendWeight);
+    const double finalElevation =
+        cornerTemplate.baseElevationMeters + blendDouble * (patchElevation - cornerTemplate.baseElevationMeters);
+    return static_cast<float>(finalElevation);
+}
+
 } // namespace derivean::render::world

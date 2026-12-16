@@ -10,6 +10,7 @@
 #include "surface-relief/fn/BuildDiagnosticSurfaceMapLayers.hpp"
 #include "surface-relief/fn/EvaluateCrustalStratigraphyOptical.hpp"
 #include "surface-relief/fn/ReadSurfaceColumnProperties.hpp"
+#include "thermal-globe/fn/PackGlobeVoronoiTopology.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
@@ -84,6 +85,7 @@ std::shared_ptr<const PlanetSurfaceMap> buildPlanetSurfaceMap(const engine::plan
 
     auto surfaceMap = std::make_shared<PlanetSurfaceMap>();
     surfaceMap->grid = extracted.surfaceGrid;
+    surfaceMap->packedTopology = acquirePackedGlobeVoronoiTopology(extracted.surfaceGrid);
     surfaceMap->visualRevision = fields.revision;
     surfaceMap->meanSurfaceRadiusMeters = extracted.meanSurfaceRadiusMeters;
     surfaceMap->surfaceAtmosphericPressureScale = 0.0;

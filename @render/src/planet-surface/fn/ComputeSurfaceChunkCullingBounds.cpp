@@ -1,5 +1,6 @@
 #include "planet-surface/fn/ComputeSurfaceChunkCullingBounds.hpp"
 
+#include "surface-chunk-cache/fn/CheckWarmRegionalCascade.hpp"
 #include "surface-chunk-cache/fn/EvictLeastRecentlyUsed.hpp"
 #include "surface-chunk-cache/fn/HashSurfaceChunkKeys.hpp"
 #include "surface-explorer/fn/ProjectSurfaceChart.hpp"
@@ -70,12 +71,13 @@ SurfaceChunkCullingBounds computeChunkStaticCullingBounds(
 
     double chunkMinimumElevation = globalMinimumElevation;
     double chunkMaximumElevation = globalMaximumElevation;
+    bool bakedWithNonBlockingFallback = false;
     if (explorer != nullptr && planetary != nullptr && chunk.edgeMeters < 65536) {
         double localMinimum = std::numeric_limits<double>::max();
         double localMaximum = std::numeric_limits<double>::lowest();
-        const bool highSpeedFlight =
-            explorer->flying && std::hypot(explorer->lastObservedFlightVelocityMetersPerSecond.x,
-                                           explorer->lastObservedFlightVelocityMetersPerSecond.y) > 150.0;
+        const bool highSpeedFlight = isHighSpeedRegionalCascadeFlight(*explorer);
+        bakedWithNonBlockingFallback =
+            highSpeedFlight && !hasWarmRegionalCascadeForChunk(*planetary, *explorer, planetRadiusMeters, chunk);
         const auto sampleElevationAtChart = [&](glm::dvec2 chartPoint, const glm::dvec3& localDirection) noexcept {
             const glm::dvec3 worldDirection =
                 glm::normalize(engine::surfaceExplorer::surfaceDirectionToWorld(*explorer, localDirection));
@@ -107,9 +109,11 @@ SurfaceChunkCullingBounds computeChunkStaticCullingBounds(
             }
         }
         const double gapPadding = planetary->hasSurfaceGaps ? overhangGapVerticalPaddingMeters : 0.0;
-        const double interiorReliefPadding = hasRegionalRelief ? std::clamp(0.22 * edge, 14.0, 720.0) : 4.0;
-        const double verticalMargin =
-            std::max(interiorReliefPadding, 0.25 * (localMaximum - localMinimum)) + gapPadding;
+        const double interiorReliefPadding = hasRegionalRelief ? std::clamp(0.45 * edge, 48.0, 1'200.0) : 4.0;
+        double verticalMargin = std::max(interiorReliefPadding, 0.25 * (localMaximum - localMinimum)) + gapPadding;
+        if (bakedWithNonBlockingFallback) {
+            verticalMargin = std::max(verticalMargin, 1'600.0);
+        }
         chunkMinimumElevation = std::max(globalMinimumElevation, localMinimum - verticalMargin);
         chunkMaximumElevation = std::min(globalMaximumElevation, localMaximum + verticalMargin);
     }
@@ -143,6 +147,7 @@ SurfaceChunkCullingBounds computeChunkStaticCullingBounds(
         .minimumElevationMeters = chunkMinimumElevation,
         .maximumElevationMeters = chunkMaximumElevation,
         .lastUsedFrame = 0U,
+        .bakedWithNonBlockingFallback = bakedWithNonBlockingFallback,
     };
 }
 
@@ -159,12 +164,17 @@ void resolveStreamChunkCullingBounds(std::span<const engine::surfaceExplorer::Su
     std::vector<std::size_t> missingIndices;
     missingIndices.reserve(chunkCount);
     const bool useCullingCache = cullingCache != nullptr && explorer != nullptr;
+    const bool highSpeedFlight = explorer != nullptr && isHighSpeedRegionalCascadeFlight(*explorer);
     if (useCullingCache) {
         for (std::size_t index = 0U; index < chunkCount; ++index) {
             const auto& chunk = streamChunks[index];
             const SurfaceChunkBoundsKey key{chunk.westMeters, chunk.northMeters, chunk.edgeMeters};
             auto iterator = cullingCache->entries.find(key);
-            if (iterator != cullingCache->entries.end()) {
+            const bool needsFallbackHeal =
+                iterator != cullingCache->entries.end() && iterator->second.bakedWithNonBlockingFallback &&
+                (!highSpeedFlight || (planetary != nullptr && hasWarmRegionalCascadeForChunk(
+                                                                  *planetary, *explorer, planetRadiusMeters, chunk)));
+            if (iterator != cullingCache->entries.end() && !needsFallbackHeal) {
                 iterator->second.lastUsedFrame = cullingCache->frameCounter;
                 resolvedBoundsOut[index] = iterator->second;
             } else {
@@ -206,7 +216,7 @@ void resolveStreamChunkCullingBounds(std::span<const engine::surfaceExplorer::Su
                 const auto& chunk = streamChunks[chunkIndex];
                 auto bounds = resolvedBoundsOut[chunkIndex];
                 bounds.lastUsedFrame = cullingCache->frameCounter;
-                cullingCache->entries.emplace(
+                cullingCache->entries.insert_or_assign(
                     SurfaceChunkBoundsKey{chunk.westMeters, chunk.northMeters, chunk.edgeMeters}, bounds);
             }
             evictStaleCullingBounds(*cullingCache);

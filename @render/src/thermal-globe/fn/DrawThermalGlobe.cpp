@@ -65,7 +65,7 @@ bool drawThermalGlobe(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* color
                       const SpaceSkyLayout& spaceSky, const std::optional<SurfaceLocationMarker>& marker,
                       const PlanetSurfaceMap* regionalMap, engine::camera::OrbitalDiagnosticOverlayMode mapMode,
                       bool showRegionGrid, bool showVectorOverlay, bool showEdgeOverlay,
-                      std::optional<SDL_Rect> viewport) {
+                      std::optional<SDL_Rect> viewport, bool outputLinearHdr) {
     if (pipeline == nullptr || colorTarget == nullptr) {
         return false;
     }
@@ -134,6 +134,7 @@ bool drawThermalGlobe(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* color
             },
         .regionalGridCountsAndFlags = {0U, 0U, 0U, 0U},
         .rootHierarchyNodeIndices = {},
+        .outputModeAndPadding = {outputLinearHdr ? 1U : 0U, 0U, 0U, 0U},
     };
 
     if (hasPlanet && marker) {
@@ -179,7 +180,8 @@ bool drawThermalGlobe(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* color
 
     SDL_GPUColorTargetInfo target{};
     target.texture = colorTarget;
-    target.clear_color = {0.010f, 0.012f, 0.018f, 1.0f};
+    target.clear_color =
+        outputLinearHdr ? SDL_FColor{0.0f, 0.0f, 0.0f, 1.0f} : SDL_FColor{0.010f, 0.012f, 0.018f, 1.0f};
     target.load_op = SDL_GPU_LOADOP_CLEAR;
     target.store_op = SDL_GPU_STOREOP_STORE;
     SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(commandBuffer, &target, 1U, nullptr);

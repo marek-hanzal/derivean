@@ -4,8 +4,10 @@
 
 namespace derivean::render::world {
 
-SDL_GPUGraphicsPipeline* acquirePlanetSurfacePipeline(const device::GraphicsDevice& graphicsDevice, bool sky) {
-    const auto colorFormat = graphicsDevice.swapchainFormat();
+SDL_GPUGraphicsPipeline* acquirePlanetSurfacePipeline(const device::GraphicsDevice& graphicsDevice, bool sky,
+                                                      SDL_GPUTextureFormat requestedColorFormat) {
+    const auto colorFormat =
+        requestedColorFormat != SDL_GPU_TEXTUREFORMAT_INVALID ? requestedColorFormat : graphicsDevice.swapchainFormat();
     return graphicsDevice.acquireCachedGraphicsPipeline(
         sky ? "planet-surface-sky" : "planet-surface", colorFormat, [&, colorFormat, sky](SDL_GPUDevice* gpuDevice) {
             const auto release = [gpuDevice](SDL_GPUShader* shader) {

@@ -13,6 +13,8 @@ struct SurfaceChunkCullingBounds {
     double minimumElevationMeters = 0.0;
     double maximumElevationMeters = 0.0;
     std::uint64_t lastUsedFrame = 0U;
+    // Set when high-speed non-blocking culling observed a cold cascade tile so bounds self-heal once warm.
+    bool bakedWithNonBlockingFallback = false;
 };
 
 } // namespace derivean::render::world

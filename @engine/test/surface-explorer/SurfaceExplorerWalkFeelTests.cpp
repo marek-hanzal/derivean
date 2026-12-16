@@ -144,13 +144,18 @@ bool checkSmoothStaircaseAscentAndDescent() {
         previousFeetElevation = feetElevation;
     }
 
+    constexpr double expectedTopElevationMeters = 8.0 * surfaceVoxelHeightMeters;
+    const double maximumAllowedSingleFrameEyeDeltaMeters = 0.35 * surfaceVoxelHeightMeters;
     const double topFeetElevation =
         readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, &relief) + explorer.altitudeMeters;
-    if (std::abs(topFeetElevation - 1.0) > 1.0e-3 || maximumSingleFramePhysicalStepMeters < 0.12 ||
-        maximumSingleFrameEyeRiseMeters >= 0.04) {
+    if (std::abs(topFeetElevation - expectedTopElevationMeters) > 1.0e-3 ||
+        maximumSingleFramePhysicalStepMeters < 0.9 * surfaceVoxelHeightMeters ||
+        maximumSingleFrameEyeRiseMeters >= maximumAllowedSingleFrameEyeDeltaMeters) {
         std::fprintf(stderr,
-                     "Walk feel test: staircase ascent failed (topFeet=%.4f physicalStep=%.4f maxEyeJump=%.4f).\n",
-                     topFeetElevation, maximumSingleFramePhysicalStepMeters, maximumSingleFrameEyeRiseMeters);
+                     "Walk feel test: staircase ascent failed (topFeet=%.4f expected=%.4f physicalStep=%.4f "
+                     "maxEyeJump=%.4f).\n",
+                     topFeetElevation, expectedTopElevationMeters, maximumSingleFramePhysicalStepMeters,
+                     maximumSingleFrameEyeRiseMeters);
         return false;
     }
 
@@ -166,7 +171,7 @@ bool checkSmoothStaircaseAscentAndDescent() {
     if (!(stoppingCoastMeters > 0.05 && stoppingCoastMeters < 0.55) ||
         glm::length(explorer.horizontalVelocityMetersPerSecond) > 1.0e-6 ||
         std::abs(explorer.stepSmoothingOffsetMeters) > 1.0e-3 ||
-        std::abs(settledEyeElevation - (1.0 + eyeHeightMeters)) > 1.0e-3) {
+        std::abs(settledEyeElevation - (expectedTopElevationMeters + eyeHeightMeters)) > 1.0e-3) {
         std::fprintf(stderr,
                      "Walk feel test: top landing settle failed (coast=%.4f speed=%.4f offset=%.5f eye=%.4f).\n",
                      stoppingCoastMeters, glm::length(explorer.horizontalVelocityMetersPerSecond),
@@ -178,7 +183,7 @@ bool checkSmoothStaircaseAscentAndDescent() {
     explorer.yawRadians = -0.5 * std::numbers::pi;
     previousEyeElevation = readRadialEyeElevationMeters(explorer, radiusMeters, relief);
     double maximumSingleFrameEyeDropMeters = 0.0;
-    for (int frameIndex = 0; frameIndex < 115; ++frameIndex) {
+    for (int frameIndex = 0; frameIndex < 120; ++frameIndex) {
         advanceSurfaceExplorer(collision, explorer, walking, radiusMeters, earthGravityMetersPerSecondSquared,
                                maximumSurfaceAltitudeMeters, frameStepSeconds, &relief);
         if (!explorer.grounded || explorer.landingDipOffsetMeters != 0.0) {
@@ -199,28 +204,30 @@ bool checkSmoothStaircaseAscentAndDescent() {
     }
     const double bottomFeetElevation =
         readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, &relief) + explorer.altitudeMeters;
-    if (std::abs(bottomFeetElevation) > 1.0e-3 || maximumSingleFrameEyeDropMeters >= 0.04) {
+    if (std::abs(bottomFeetElevation) > 1.0e-3 ||
+        maximumSingleFrameEyeDropMeters >= maximumAllowedSingleFrameEyeDeltaMeters) {
         std::fprintf(stderr, "Walk feel test: stair descent failed (bottomFeet=%.4f maxEyeDrop=%.4f).\n",
                      bottomFeetElevation, maximumSingleFrameEyeDropMeters);
         return false;
     }
-    std::printf(
-        "  [walk-feel] 8-step 0.125 meter staircase | physicalStep=%.4f meters | maximumEyeAscent=%.4f meters | "
-        "maximumEyeDescent=%.4f meters | coast=%.3f meters\n",
-        maximumSingleFramePhysicalStepMeters, maximumSingleFrameEyeRiseMeters, maximumSingleFrameEyeDropMeters,
-        stoppingCoastMeters);
+    std::printf("  [walk-feel] 8-step %.3f meter staircase | physicalStep=%.4f meters | maximumEyeAscent=%.4f meters | "
+                "maximumEyeDescent=%.4f meters | coast=%.3f meters\n",
+                surfaceVoxelHeightMeters, maximumSingleFramePhysicalStepMeters, maximumSingleFrameEyeRiseMeters,
+                maximumSingleFrameEyeDropMeters, stoppingCoastMeters);
     return true;
 }
 
-bool checkCliffDetachAndThreeLayerStep() {
+bool checkCliffDetachAndMaximumWalkingStep() {
     const double radiusMeters = defaultPlanetReferenceRadiusMeters;
     const SurfaceExplorer anchor = placeSurfaceExplorer({0.0, 0.0, 1.0});
+    constexpr double plateauElevationMeters = 2.0;
+    constexpr double climbableStepHeightMeters = maximumWalkingStepLayers * surfaceVoxelHeightMeters;
     const SurfaceRelief relief = buildVoxelPatchRelief(anchor, radiusMeters, [](double eastMeters) noexcept {
         if (eastMeters < -1.5) {
-            return 1.625;
+            return plateauElevationMeters - climbableStepHeightMeters;
         }
         if (eastMeters < 0.5) {
-            return 2.0;
+            return plateauElevationMeters;
         }
         return 0.0;
     });
@@ -235,7 +242,7 @@ bool checkCliffDetachAndThreeLayerStep() {
     SurfaceMotion walking{};
     walking.forward = 1.0;
 
-    bool climbedThreeLayerStep = false;
+    bool climbedMaximumStep = false;
     bool detachedOverCliff = false;
     double fastestFallSpeedMetersPerSecond = 0.0;
     double peakLandingDipMeters = 0.0;
@@ -245,10 +252,10 @@ bool checkCliffDetachAndThreeLayerStep() {
                                maximumSurfaceAltitudeMeters, frameStepSeconds, &relief);
         const double feetElevation =
             readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, &relief) + explorer.altitudeMeters;
-        if (explorer.grounded && std::abs(feetElevation - 2.0) < 1.0e-3) {
-            climbedThreeLayerStep = true;
+        if (explorer.grounded && std::abs(feetElevation - plateauElevationMeters) < 1.0e-3) {
+            climbedMaximumStep = true;
         }
-        if (climbedThreeLayerStep && !explorer.grounded && explorer.altitudeMeters > 0.4) {
+        if (climbedMaximumStep && !explorer.grounded && explorer.altitudeMeters > 0.4) {
             detachedOverCliff = true;
         }
         fastestFallSpeedMetersPerSecond =
@@ -258,13 +265,38 @@ bool checkCliffDetachAndThreeLayerStep() {
 
     const double finalFeetElevation =
         readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, &relief) + explorer.altitudeMeters;
-    if (!climbedThreeLayerStep || !detachedOverCliff || fastestFallSpeedMetersPerSecond < 4.5 ||
+    if (!climbedMaximumStep || !detachedOverCliff || fastestFallSpeedMetersPerSecond < 4.5 ||
         std::abs(finalFeetElevation) > 1.0e-3 || peakLandingDipMeters < 0.08) {
         std::fprintf(stderr,
-                     "Walk feel test: cliff drop / 0.375 m step check failed (climbed=%d detached=%d fallSpeed=%.2f "
+                     "Walk feel test: cliff drop / %.3f m step check failed (climbed=%d detached=%d fallSpeed=%.2f "
                      "finalFeet=%.3f dip=%.4f).\n",
-                     climbedThreeLayerStep ? 1 : 0, detachedOverCliff ? 1 : 0, fastestFallSpeedMetersPerSecond,
-                     finalFeetElevation, peakLandingDipMeters);
+                     climbableStepHeightMeters, climbedMaximumStep ? 1 : 0, detachedOverCliff ? 1 : 0,
+                     fastestFallSpeedMetersPerSecond, finalFeetElevation, peakLandingDipMeters);
+        return false;
+    }
+
+    // Verify a ledge taller than maximumWalkingStepLayers blocks automatic walking step-up.
+    constexpr double unwalkableLedgeHeightMeters = (maximumWalkingStepLayers + 1) * surfaceVoxelHeightMeters;
+    const SurfaceRelief ledgeRelief = buildVoxelPatchRelief(anchor, radiusMeters, [](double eastMeters) noexcept {
+        return eastMeters >= 0.0 ? unwalkableLedgeHeightMeters : 0.0;
+    });
+    SurfaceExplorer blockedExplorer = anchor;
+    blockedExplorer.yawRadians = 0.5 * std::numbers::pi;
+    blockedExplorer.pitchRadians = 0.0;
+    blockedExplorer.chartMeters = {-1.0, 0.0};
+    settleSurfaceLanding(blockedExplorer, radiusMeters, ledgeRelief);
+    SurfacePlayerCollision ledgeCollision;
+    for (int frameIndex = 0; frameIndex < 60; ++frameIndex) {
+        advanceSurfaceExplorer(ledgeCollision, blockedExplorer, walking, radiusMeters,
+                               earthGravityMetersPerSecondSquared, maximumSurfaceAltitudeMeters, frameStepSeconds,
+                               &ledgeRelief);
+    }
+    const double blockedFeetElevation =
+        readSurfaceExplorerGroundElevationMeters(blockedExplorer, radiusMeters, &ledgeRelief) +
+        blockedExplorer.altitudeMeters;
+    if (blockedFeetElevation > 0.05) {
+        std::fprintf(stderr, "Walk feel test: unwalkable %.3f m ledge was climbed without jumping (feet=%.3f m).\n",
+                     unwalkableLedgeHeightMeters, blockedFeetElevation);
         return false;
     }
     return true;
@@ -298,7 +330,9 @@ bool checkLowOverhangCeilingClampForLayers(std::int32_t overhangCeilingLayer) {
     const glm::dvec3 boundaryDirection = glm::normalize(outsideDirection + overhangDirection);
     const glm::dvec3 stepInDirection =
         glm::normalize(overhangDirection - glm::dot(overhangDirection, boundaryDirection) * boundaryDirection);
-    const glm::dvec3 startDirection = glm::normalize(boundaryDirection - stepInDirection * (0.45 / radiusMeters));
+    const double startBackoffMeters = 0.45 + surfaceVoxelHeightMeters;
+    const glm::dvec3 startDirection =
+        glm::normalize(boundaryDirection - stepInDirection * (startBackoffMeters / radiusMeters));
 
     SurfaceExplorer explorer = placeSurfaceExplorer(startDirection);
     settleSurfaceLanding(explorer, radiusMeters, relief);
@@ -486,9 +520,11 @@ bool checkLandingKneeCompressionDip() {
 } // namespace
 
 bool checkSurfaceExplorerWalkFeel() {
-    return checkSmoothStaircaseAscentAndDescent() && checkCliffDetachAndThreeLayerStep() &&
-           checkLowOverhangCeilingClampForLayers(15) && checkLowOverhangCeilingClampForLayers(14) &&
-           checkLandingKneeCompressionDip();
+    // Lowest voxel ceiling strictly clearing Jolt padded cylinder height (1.750 m) + contact tolerance:
+    // 2.000 m (8 layers) at 0.25 m voxels, 1.875 m (15 layers) at 0.125 m voxels.
+    const auto walkableLowCeilingLayer = static_cast<std::int32_t>(std::ceil((1.75 + 0.01) / surfaceVoxelHeightMeters));
+    return checkSmoothStaircaseAscentAndDescent() && checkCliffDetachAndMaximumWalkingStep() &&
+           checkLowOverhangCeilingClampForLayers(walkableLowCeilingLayer) && checkLandingKneeCompressionDip();
 }
 
 } // namespace derivean::engine::test

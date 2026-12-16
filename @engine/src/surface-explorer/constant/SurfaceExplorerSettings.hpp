@@ -1,5 +1,7 @@
 #pragma once
 
+#include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
+
 namespace derivean::engine::surfaceExplorer {
 
 inline constexpr double walkMetersPerSecond = 4.6;
@@ -9,8 +11,23 @@ inline constexpr double boostedFlightMetersPerSecond = 75.0;
 inline constexpr double flightBoostHeightMeters = 1000.0;
 inline constexpr double maximumFlightBoostScale = 64.0;
 inline constexpr double eyeHeightMeters = 1.65;
-// Three vertical voxel layers climb steps up to 0.375 meters while taller ledges drop under gravity.
-inline constexpr int maximumWalkingStepLayers = 3;
+// Physical maximum stair climb height [meters]. Derives layer count from surfaceCellsPerMeter so 0.25 m voxels
+// climb 1 layer (0.25 m) and 0.125 m voxels climb 3 layers (0.375 m) while taller ledges drop under gravity.
+inline constexpr double maximumWalkingStepHeightMeters = 0.375;
+
+[[nodiscard]] constexpr int computeMaximumWalkingStepLayers(int cellsPerMeter) noexcept {
+    const int scaledLayers =
+        static_cast<int>(maximumWalkingStepHeightMeters * static_cast<double>(cellsPerMeter) + 1.0e-9);
+    return scaledLayers > 0 ? scaledLayers : 1;
+}
+
+inline constexpr int maximumWalkingStepLayers = computeMaximumWalkingStepLayers(surfaceCellsPerMeter);
+static_assert(maximumWalkingStepLayers >= 1);
+static_assert(static_cast<double>(maximumWalkingStepLayers) * surfaceVoxelSizeMeters <=
+              maximumWalkingStepHeightMeters + 1.0e-9);
+static_assert(static_cast<double>(maximumWalkingStepLayers) * surfaceVoxelSizeMeters >= 0.25 - 1.0e-9);
+static_assert(computeMaximumWalkingStepLayers(4) == 1);
+static_assert(computeMaximumWalkingStepLayers(8) == 3);
 inline constexpr double jumpMetersPerSecond = 5.0;
 inline constexpr double reanchorDistanceMeters = 4096.0;
 inline constexpr double defaultPlanetReferenceRadiusMeters = 6'371'000.0;

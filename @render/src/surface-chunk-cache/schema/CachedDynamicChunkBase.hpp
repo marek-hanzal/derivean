@@ -1,5 +1,6 @@
 #pragma once
 
+#include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
 #include "regional-surface-geometry/schema/SampledSurfaceCell.hpp"
 #include "surface-chunk-cache/schema/DynamicFlowBorderTemplate.hpp"
 #include "surface-chunk-cache/schema/DynamicFlowCellTemplate.hpp"
@@ -18,6 +19,7 @@ struct CachedDynamicChunkBase {
     std::array<DynamicFlowCellTemplate,
                engine::surfaceExplorer::cellsPerSurfaceChunkSide * engine::surfaceExplorer::cellsPerSurfaceChunkSide>
         interiorTemplates{};
+    std::array<DynamicFlowCellTemplate, heightfieldVerticesPerSide * heightfieldVerticesPerSide> cornerTemplates{};
     std::vector<DynamicFlowBorderTemplate> borderTemplates;
     bool hasAnyBlendedCell = false;
     std::uint64_t lastUsedFrame = 0U;

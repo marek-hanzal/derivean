@@ -1,5 +1,8 @@
+// Cohesive 4-ring toroidal terrain & emission clipmap updater (~268 lines): coordinates ring scrolling,
+// parallel row baking, active local-flow dirty regions, and self-healing after high-speed cascade fallback.
 #include "surface-clipmap/fn/UpdateSurfaceClipmapRings.hpp"
 
+#include "surface-chunk-cache/fn/CheckWarmRegionalCascade.hpp"
 #include "surface-chunk-cache/fn/HashSurfaceChunkKeys.hpp"
 #include "surface-clipmap/fn/SampleClipmapTexel.hpp"
 #include "surface-clipmap/fn/SurfaceClipmapRegionMath.hpp"
@@ -138,6 +141,7 @@ SurfaceClipmapUpdateResult updateSurfaceClipmapRings(
     tracking.hadActiveFlow = (activeFlow != nullptr);
 
     const double observerElevationMeters = readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, relief);
+    const bool highSpeedFlight = isHighSpeedRegionalCascadeFlight(explorer);
     const std::int64_t halfResolution = static_cast<std::int64_t>(surfaceClipmapResolution / 2U);
     std::vector<GridRegionTask> tasks;
     tasks.reserve(12U);
@@ -149,6 +153,7 @@ SurfaceClipmapUpdateResult updateSurfaceClipmapRings(
             ring.texelsHalfFloat.assign(texelsPerRing * channelsPerTexel, 0U);
             ring.albedoRgba8.assign(texelsPerRing * channelsPerTexel, 0U);
             ring.initialized = false;
+            ring.builtWithNonBlockingFallback = false;
         }
         const double spacingMeters = surfaceClipmapTexelSpacingsMeters[ringIndex];
         const std::int64_t targetOriginX =
@@ -157,12 +162,22 @@ SurfaceClipmapUpdateResult updateSurfaceClipmapRings(
             static_cast<std::int64_t>(std::floor(explorer.chartMeters.y / spacingMeters)) - halfResolution;
         const bool ringCanOverlapFlow = activeFlow != nullptr && ringIndex <= 1U;
 
+        const glm::dvec2 ringMinimumMeters{static_cast<double>(targetOriginX) * spacingMeters,
+                                           static_cast<double>(targetOriginY) * spacingMeters};
+        const glm::dvec2 ringMaximumMeters =
+            ringMinimumMeters + glm::dvec2{static_cast<double>(surfaceClipmapResolution) * spacingMeters};
+        const bool cascadeWarmForRing =
+            planetary == nullptr || hasWarmRegionalCascadeForChartBounds(*planetary, explorer, radiusMeters,
+                                                                         ringMinimumMeters, ringMaximumMeters);
+        const bool fallbackRingNeedsHeal =
+            ring.builtWithNonBlockingFallback && (!highSpeedFlight || cascadeWarmForRing);
+
         const bool elevationRebaseRequired =
             !ring.initialized || std::abs(observerElevationMeters - ring.baseElevationMeters) >
                                      surfaceClipmapBaseElevationRebaseThresholdMeters;
         const std::int64_t deltaX = targetOriginX - ring.originGridX;
         const std::int64_t deltaY = targetOriginY - ring.originGridY;
-        const bool fullRingRebuild = fullResetRequired || elevationRebaseRequired ||
+        const bool fullRingRebuild = fullResetRequired || elevationRebaseRequired || fallbackRingNeedsHeal ||
                                      (flowOverlayInvalidated && ringIndex <= 1U) ||
                                      std::abs(deltaX) >= static_cast<std::int64_t>(surfaceClipmapResolution) ||
                                      std::abs(deltaY) >= static_cast<std::int64_t>(surfaceClipmapResolution);
@@ -172,6 +187,7 @@ SurfaceClipmapUpdateResult updateSurfaceClipmapRings(
             ring.originGridY = targetOriginY;
             ring.baseElevationMeters = observerElevationMeters;
             ring.initialized = true;
+            ring.builtWithNonBlockingFallback = highSpeedFlight && !cascadeWarmForRing;
             tasks.push_back({ringIndex, targetOriginX, targetOriginY, surfaceClipmapResolution,
                              surfaceClipmapResolution, ringCanOverlapFlow});
             result.dirtyRectangles.push_back({ringIndex, 0U, 0U, surfaceClipmapResolution, surfaceClipmapResolution});
@@ -186,6 +202,9 @@ SurfaceClipmapUpdateResult updateSurfaceClipmapRings(
             result.updatedTexelCount += static_cast<std::size_t>(width) * height;
         };
         if (deltaX != 0 || deltaY != 0) {
+            if (highSpeedFlight && !cascadeWarmForRing) {
+                ring.builtWithNonBlockingFallback = true;
+            }
             ring.originGridX = targetOriginX;
             ring.originGridY = targetOriginY;
             if (deltaY != 0) {

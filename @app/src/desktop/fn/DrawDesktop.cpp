@@ -1,6 +1,7 @@
 #include "desktop/fn/DrawDesktop.hpp"
 
 #include "desktop/schema/DesktopScene.hpp"
+#include "hdr-bloom/constant/HdrBloomSettings.hpp"
 #include "input/viewport/fn/DesktopViewportMetrics.hpp"
 #include "planet-view/fn/PlanetView.hpp"
 #include "thermal-globe/fn/DrawThermalGlobe.hpp"
@@ -24,11 +25,11 @@ bool ensureSceneRenderResources(render::device::GraphicsDevice& graphicsDevice, 
     return true;
 }
 
-bool prepareScene(DesktopScene& scene, ui::DiagnosticHud& desktop) {
+bool prepareScene(DesktopScene& scene, ui::DiagnosticHud& desktop, bool allowAsynchronousPreparation) {
     const float density = desktop.displayDensityScale();
     const bool guide = desktop.helpVisible() && desktop.helpVisible(scene.planet.read().runIdentity);
     scene.planet.resizeViewport(desktop.widthPixels(), desktop.heightPixels(), density, guide);
-    auto candidate = scene.planet.prepare();
+    auto candidate = scene.planet.prepare(allowAsynchronousPreparation);
     if (!candidate) {
         return SDL_SetError("Could not prepare planet frame: %s", candidate.error().c_str());
     }
@@ -100,18 +101,42 @@ bool drawOrbitalScene(render::device::GraphicsDevice& graphicsDevice, SDL_GPUCom
         drawPlanetGlobe ? static_cast<float>(frame.surfaceMap->meanSurfaceTemperatureKelvin) : 0.0f;
     const auto marker = (drawPlanetGlobe && frame.surface.active) ? frame.surface.playerMarker : std::nullopt;
 
+    const bool useOrbitalHdrBloom =
+        !drawPlanetGlobe ||
+        (!cameraState.orbitalFlatMapEnabled &&
+         overlayMode == engine::camera::OrbitalDiagnosticOverlayMode::NaturalSurface && !effectiveView.showGrid);
+    SDL_GPUTexture* hdrSceneTarget =
+        useOrbitalHdrBloom ? scene.surfaceRenderer.hdrBloomPostProcess().prepareSceneTarget(width, height) : nullptr;
+    SDL_GPUGraphicsPipeline* hdrPipeline =
+        hdrSceneTarget != nullptr
+            ? render::world::acquireThermalGlobePipeline(graphicsDevice, render::world::hdrSceneTextureFormat)
+            : nullptr;
+    const bool drawWithHdrBloom = hdrSceneTarget != nullptr && hdrPipeline != nullptr;
+    SDL_GPUTexture* activeTarget = drawWithHdrBloom ? hdrSceneTarget : screen;
+    SDL_GPUGraphicsPipeline* activePipeline = drawWithHdrBloom ? hdrPipeline : pipeline;
+
     if (drawPlanetGlobe) {
-        return render::world::drawThermalGlobe(commands, screen, pipeline, scene.skyTextures, scene.globeBuffers,
-                                               cameraState, static_cast<float>(frame.aspectRatio), meanTemperature,
-                                               1.0f, frame.spaceSky, marker, frame.surfaceMap.get(), overlayMode,
-                                               effectiveView.showGrid, false, false, frame.viewport);
+        if (!render::world::drawThermalGlobe(commands, activeTarget, activePipeline, scene.skyTextures,
+                                             scene.globeBuffers, cameraState, static_cast<float>(frame.aspectRatio),
+                                             meanTemperature, 1.0f, frame.spaceSky, marker, frame.surfaceMap.get(),
+                                             overlayMode, effectiveView.showGrid, false, false, frame.viewport,
+                                             drawWithHdrBloom)) {
+            return false;
+        }
+        return !drawWithHdrBloom || scene.surfaceRenderer.hdrBloomPostProcess().applyBloomAndResolve(
+                                        commands, screen, graphicsDevice.swapchainFormat(), frame.viewport);
     }
 
     // Welcome/setup screen: render full Space Sky (stars, Milky Way, Sun, PSI corona, Moon) behind HUD.
     const float fullAspect = height > 0U ? (static_cast<float>(width) / static_cast<float>(height)) : 1.6f;
-    return render::world::drawThermalGlobe(commands, screen, pipeline, scene.skyTextures, scene.globeBuffers,
-                                           cameraState, fullAspect, 0.0f, 1.0f, frame.spaceSky, std::nullopt, nullptr,
-                                           engine::camera::OrbitalDiagnosticOverlayMode::NaturalSurface, false);
+    if (!render::world::drawThermalGlobe(commands, activeTarget, activePipeline, scene.skyTextures, scene.globeBuffers,
+                                         cameraState, fullAspect, 0.0f, 1.0f, frame.spaceSky, std::nullopt, nullptr,
+                                         engine::camera::OrbitalDiagnosticOverlayMode::NaturalSurface, false, false,
+                                         false, std::nullopt, drawWithHdrBloom)) {
+        return false;
+    }
+    return !drawWithHdrBloom || scene.surfaceRenderer.hdrBloomPostProcess().applyBloomAndResolve(
+                                    commands, screen, graphicsDevice.swapchainFormat());
 }
 
 } // namespace
@@ -132,7 +157,7 @@ DesktopFrameResult drawDesktop(render::device::GraphicsDevice& graphicsDevice, u
         desktop.resizeViewport(viewport->pixelWidth, viewport->pixelHeight,
                                input::computeWindowPixelDensity(*viewport));
     }
-    if (scene && !prepareScene(*scene, desktop)) {
+    if (scene && !prepareScene(*scene, desktop, window != nullptr)) {
         return DesktopFrameResult::Failed;
     }
 

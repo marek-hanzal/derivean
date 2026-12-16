@@ -1,0 +1,65 @@
+#pragma once
+
+#include "hdr-bloom/constant/HdrBloomSettings.hpp"
+
+#include <SDL3/SDL_gpu.h>
+#include <SDL3/SDL_rect.h>
+#include <array>
+#include <cstdint>
+#include <optional>
+
+namespace derivean::render {
+namespace device {
+class GraphicsDevice;
+}
+
+namespace world {
+
+// RAII owner for the linear RGBA16F HDR scene target and 5-mip Jimenez (2014) optical bloom pyramid
+// (13-tap downsample with Karis firefly suppression + 9-tap tent upsample + pre-AgX composite).
+class HdrBloomPostProcess final {
+  public:
+    HdrBloomPostProcess() = default;
+    ~HdrBloomPostProcess();
+
+    HdrBloomPostProcess(const HdrBloomPostProcess&) = delete;
+    HdrBloomPostProcess& operator=(const HdrBloomPostProcess&) = delete;
+
+    [[nodiscard]] bool initialize(const device::GraphicsDevice& graphicsDevice);
+    void release() noexcept;
+
+    [[nodiscard]] SDL_GPUTexture* prepareSceneTarget(std::uint32_t widthPixels, std::uint32_t heightPixels);
+
+    [[nodiscard]] bool applyBloomAndResolve(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* destinationTarget,
+                                            SDL_GPUTextureFormat destinationFormat,
+                                            const std::optional<SDL_Rect>& viewport = std::nullopt,
+                                            float bloomIntensity = hdrBloomIntensity, float exposureScale = 1.0f);
+
+    [[nodiscard]] bool isInitialized() const noexcept {
+        return graphicsDevice_ != nullptr && device_ != nullptr && downsamplePipeline_ != nullptr &&
+               upsamplePipeline_ != nullptr;
+    }
+
+  private:
+    struct BloomMipTarget {
+        SDL_GPUTexture* texture = nullptr;
+        std::uint32_t widthPixels = 0U;
+        std::uint32_t heightPixels = 0U;
+    };
+
+    void releaseRenderTargets() noexcept;
+    [[nodiscard]] SDL_GPUGraphicsPipeline* acquireCompositePipeline(SDL_GPUTextureFormat destinationFormat);
+
+    const device::GraphicsDevice* graphicsDevice_ = nullptr;
+    SDL_GPUDevice* device_ = nullptr;
+    SDL_GPUSampler* linearClampSampler_ = nullptr;
+    SDL_GPUGraphicsPipeline* downsamplePipeline_ = nullptr;
+    SDL_GPUGraphicsPipeline* upsamplePipeline_ = nullptr;
+    SDL_GPUTexture* hdrSceneTexture_ = nullptr;
+    std::uint32_t sceneWidthPixels_ = 0U;
+    std::uint32_t sceneHeightPixels_ = 0U;
+    std::array<BloomMipTarget, hdrBloomMipCount> bloomMips_{};
+};
+
+} // namespace world
+} // namespace derivean::render

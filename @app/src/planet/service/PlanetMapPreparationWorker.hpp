@@ -37,6 +37,13 @@ class PlanetMapPreparationWorker final {
         std::shared_ptr<const render::world::PlanetSurfaceMap>& surfaceMapOut,
         std::shared_ptr<const engine::planetPointOfInterest::PlanetPointOfInterestCatalog>& catalogOut);
 
+    // Non-blocking check whether a newer completed result is ready for runIdentity.
+    [[nodiscard]] bool hasCompletedNewerThan(std::uint64_t runIdentity, std::uint64_t cachedRevision,
+                                             bool hasCachedMap) const noexcept;
+
+    // Non-blocking check whether a background map preparation job is currently queued or running.
+    [[nodiscard]] bool isWorkInFlight() const noexcept;
+
     // Ensures the exact (runIdentity, revision) pair is built on the parallel worker pool (used when paused).
     void waitForExact(std::uint64_t runIdentity, std::uint64_t revision, std::uint64_t planetSeed,
                       std::shared_ptr<const engine::planetRun::Snapshot> snapshot,
@@ -67,7 +74,7 @@ class PlanetMapPreparationWorker final {
 
     // Declared before workerThread_ so workerThread_ joins cleanly before preparationWorkQueue_ is destroyed.
     std::unique_ptr<core::WorkQueue> preparationWorkQueue_;
-    std::mutex mutex_;
+    mutable std::mutex mutex_;
     std::condition_variable wakeCondition_;
     std::condition_variable completedCondition_;
     bool stopRequested_ = false;

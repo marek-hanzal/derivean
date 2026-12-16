@@ -1,3 +1,5 @@
+// Cohesive orbital globe, 2:1 flat map, and space-sky fragment entry point (~270 lines): unifies natural
+// Lambertian + Planck blackbody radiance, atmospheric shell, linear-HDR output, and diagnostic overlays.
 #include "globe-axis/GlobeAxis.slang"
 #include "space-sky/EvaluateSpaceSky.slang"
 #include "thermal-globe/SampleThermalGlobeRegions.slang"
@@ -130,9 +132,14 @@ float4 fragmentMain(ThermalGlobeVertexOutput input) : SV_Target {
     const float pixelAngle = max(length(rightRayStep), length(downRayStep)) / length(input.worldRay);
     const MoonDiscSample moon = evaluateMoonDisc(ray, pixelAngle, uniforms.spaceSky);
 
+    const bool outputLinearHdr = uniforms.outputModeAndPadding.x != 0u && !diagnosticMap;
+
     // Pure Space Sky background when no planet is active (welcome/setup screen).
     if (radius <= 0.0) {
         const float3 skyRadiance = compositeSpaceSky(input.worldRay, rightRayStep, downRayStep, pixelAngle, moon, uniforms.spaceSky);
+        if (outputLinearHdr) {
+            return float4(min(max(skyRadiance * exposure, float3(0.0)), float3(65000.0)), 1.0);
+        }
         return float4(encodeLinearToDitheredSrgb(applyAgxToneMapping(skyRadiance, exposure), input.clipPosition.xy), 1.0);
     }
 
@@ -202,14 +209,38 @@ float4 fragmentMain(ThermalGlobeVertexOutput input) : SV_Target {
                 : (input.previewEmissionRadiance + float3(0.32, 0.34, 0.38) * reflectedIrradiance);
             const float3 planetRadiance =
                 surfaceRadiance * atmosphereTransmittance + atmosphereInscatter + foregroundSolarVeil;
-            globeColor = applyAgxToneMapping(planetRadiance, exposure);
+            globeColor = outputLinearHdr ? (planetRadiance * exposure) : applyAgxToneMapping(planetRadiance, exposure);
         }
     }
 
-    const float3 foregroundMoonColor =
-        foregroundMoon ? applyAgxToneMapping(moon.radiance + foregroundSolarVeil, exposure) : float3(0.0);
+    const float3 foregroundMoonColor = foregroundMoon
+        ? (outputLinearHdr ? ((moon.radiance + foregroundSolarVeil) * exposure)
+                           : applyAgxToneMapping(moon.radiance + foregroundSolarVeil, exposure))
+        : float3(0.0);
     const float3 globeLinear = diagnosticMap ? decodeSrgbToLinear(globeColor) : globeColor;
     const float3 foregroundLinear = foregroundMoon ? lerp(globeLinear, foregroundMoonColor, moon.coverage) : globeLinear;
+    if (outputLinearHdr) {
+        float3 sceneRadiance = foregroundLinear;
+        if (planetCoverage < 1.0) {
+            const float3 skyRadiance = compositeSpaceSky(input.worldRay, rightRayStep, downRayStep, pixelAngle, moon,
+                uniforms.spaceSky, sunHeightAboveLimbRadians, observerUpDirection);
+            const float3 limbRadiance = (skyRadiance * atmosphereTransmittance + atmosphereInscatter) * exposure;
+            sceneRadiance = lerp(limbRadiance, foregroundLinear, planetCoverage);
+        }
+        float3 overlayZero = regionalMap ? drawGlobeAxis(float3(0.0), input.clipCoordinates, pixelSize,
+            uniforms.projectedNorthAxis, uniforms.projectedSouthAxis, planetCoverage, cameraPosition.y, radius) : float3(0.0);
+        float3 overlayOne = regionalMap ? drawGlobeAxis(float3(1.0), input.clipCoordinates, pixelSize,
+            uniforms.projectedNorthAxis, uniforms.projectedSouthAxis, planetCoverage, cameraPosition.y, radius) : float3(1.0);
+        overlayZero = drawGlobeSurfaceLocationArrow(overlayZero, normal, rightDirectionStep, downDirectionStep,
+            pixelSize.y, planetCoverage, uniforms.globeMarkerNormalAndDepth, uniforms.globeMarkerHeadingAndProjectionScale);
+        overlayOne = drawGlobeSurfaceLocationArrow(overlayOne, normal, rightDirectionStep, downDirectionStep,
+            pixelSize.y, planetCoverage, uniforms.globeMarkerNormalAndDepth, uniforms.globeMarkerHeadingAndProjectionScale);
+        const float3 overlayTransmittance = saturate(overlayOne - overlayZero);
+        if (any(overlayTransmittance < float3(0.9999))) {
+            sceneRadiance = sceneRadiance * overlayTransmittance + decodeSrgbToLinear(saturate(overlayZero)) * 0.90;
+        }
+        return float4(min(max(sceneRadiance, float3(0.0)), float3(65000.0)), 1.0);
+    }
     float3 shadedColor;
     if (planetCoverage >= 1.0) {
         shadedColor = (!foregroundMoon && diagnosticMap)

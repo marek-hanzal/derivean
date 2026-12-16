@@ -14,7 +14,7 @@ float surfaceGrainHash(uint3 address) {
 }
 
 // Anti-aliased multi-scale passive matte rock/scoria diffuse albedo micro-grain across 4 scales:
-// 1.56 cm sub-voxel + 12.5 cm 1-voxel + 0.5 m 4-voxel + 2.0 m 16-voxel crust plates.
+// 1/8-voxel sub-texels + 1-voxel + 4-voxel + 16-voxel crust plates (scaling dynamically with surfaceCellsPerMeter).
 // Modulates strictly passive matte diffuse reflectance (+/-19%) and never fabricates thermal emission.
 float evaluateSurfaceMatteAlbedoGrain(
     float3 voxelCoordinates,

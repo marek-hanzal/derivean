@@ -35,7 +35,7 @@ std::uint32_t readSurfaceWallVertexStitchBits(unsigned coarseEdges, glm::ivec2 v
 void appendSlopedSurfaceWallPacked(std::vector<glm::vec4>& destination, glm::vec4 chunk, glm::ivec2 start,
                                    glm::ivec2 end, float startLowerMeters, float endLowerMeters, float startUpperMeters,
                                    float endUpperMeters, float surfaceTemperatureKelvin, float packedMatteAlbedo,
-                                   bool insideOverhangCavity) {
+                                   bool insideOverhangCavity, const glm::vec4* geomorphWord) {
     const auto coarseEdges = static_cast<unsigned>(chunk.w);
     const float spacingMeters = chunk.z / static_cast<float>(cellsPerSide);
     const auto startMeters = glm::vec2(chunk.x, chunk.y) + glm::vec2(start) * spacingMeters;
@@ -50,21 +50,26 @@ void appendSlopedSurfaceWallPacked(std::vector<glm::vec4>& destination, glm::vec
         std::clamp<std::int64_t>(rawLayers, 0, static_cast<std::int64_t>(maximumPackedWallHeightLayers)));
     const std::uint32_t packedAttributes = packedSafeFloatExponentTag | stitchBits | (clampedLayers << 4U) |
                                            (insideOverhangCavity ? cavityOcclusionAttributeBit : 0U);
+    const glm::vec4 resolvedGeomorphWord = geomorphWord != nullptr
+                                               ? *geomorphWord
+                                               : glm::vec4{0.5f * (startLowerMeters + startUpperMeters),
+                                                           0.5f * (endLowerMeters + endUpperMeters), 0.0f, 0.0f};
 
     destination.emplace_back(startMeters, endMeters);
     destination.emplace_back(startLowerMeters, endLowerMeters, startUpperMeters, endUpperMeters);
     destination.emplace_back(surfaceTemperatureKelvin, packedMatteAlbedo, spacingMeters,
                              std::bit_cast<float>(packedAttributes));
+    destination.push_back(resolvedGeomorphWord);
 }
 
 void appendRegionalSurfaceWallPacked(std::vector<glm::vec4>& destination, glm::vec4 chunk, glm::ivec2 start,
                                      glm::ivec2 end, double lowerElevationMeters, double upperElevationMeters,
-                                     float surfaceTemperatureKelvin, float packedMatteAlbedo,
-                                     bool insideOverhangCavity) {
+                                     float surfaceTemperatureKelvin, float packedMatteAlbedo, bool insideOverhangCavity,
+                                     const glm::vec4* geomorphWord) {
     const float lowerMeters = static_cast<float>(lowerElevationMeters);
     const float upperMeters = static_cast<float>(upperElevationMeters);
     appendSlopedSurfaceWallPacked(destination, chunk, start, end, lowerMeters, lowerMeters, upperMeters, upperMeters,
-                                  surfaceTemperatureKelvin, packedMatteAlbedo, insideOverhangCavity);
+                                  surfaceTemperatureKelvin, packedMatteAlbedo, insideOverhangCavity, geomorphWord);
 }
 
 void appendRegionalSurfaceWall(std::vector<glm::vec4>& destination, glm::vec4 chunk, glm::ivec2 start, glm::ivec2 end,

@@ -52,7 +52,7 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
     const float matteAlbedoGrainScale =
         evaluateSurfaceMatteAlbedoGrain(voxelCoordinates, faceCoordinates, uniforms.surfaceGrid.xy, input.materialFaceAxis);
 
-    // Strictly Lambertian diffuse illumination; upwardFacing contrast keeps 0.125 meter voxel risers readable.
+    // Strictly Lambertian diffuse illumination; upwardFacing contrast keeps fine voxel risers readable.
     // Surfaces inside rock overhang cavities receive physical sky and sun roof occlusion while keeping flashlight lighting.
     const float roofOcclusion = saturate(input.matteAlbedoAndOcclusion.w);
     sunlight *= (1.0 - 0.86 * roofOcclusion);
@@ -108,9 +108,13 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
     );
 
     const float eyeDistanceMeters = length(input.surfaceOffsetFromEyeMeters);
-    // Smoothly fade voxel-riser contrast and voxel grid overlay before the 128 m <-> 256 m heightfield transition
-    // (preserving full close-range 0.125 m riser legibility with zero L-shaped LOD ring seam).
-    const float closeRiserDetailWeight = 1.0 - smoothstep(140.0, 380.0, eyeDistanceMeters);
+    // Smoothly fade voxel-riser contrast and voxel grid overlay across the continuous geomorph range
+    // (preserving full close-range voxel riser legibility with zero L-shaped LOD ring seam).
+    const float geomorphStartMeters = uniforms.geomorphAndOutputParameters.x;
+    const float geomorphEndMeters = uniforms.geomorphAndOutputParameters.y;
+    const float closeRiserDetailWeight = geomorphEndMeters > geomorphStartMeters
+        ? (1.0 - smoothstep(geomorphStartMeters, geomorphEndMeters, eyeDistanceMeters))
+        : 1.0;
     const float upwardFacing = 0.5 + 0.5 * dot(surfaceNormal, radialUp);
     const float verticalFaceContrast =
         lerp(1.0, lerp(0.70, 1.0, smoothstep(0.45, 0.95, upwardFacing)), closeRiserDetailWeight);
@@ -168,6 +172,13 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
     }
 
     const float cameraExposure = uniforms.cameraExposureScale > 0.0 ? uniforms.cameraExposureScale : 0.94;
+    if (uniforms.geomorphAndOutputParameters.z > 0.5) {
+        float3 exposedRadiance = max(surfaceRadiance * cameraExposure, float3(0.0, 0.0, 0.0));
+        if (uniforms.voxelGridVisible != 0u && closeRiserDetailWeight > 0.001) {
+            exposedRadiance *= 1.0 - 0.42 * closeRiserDetailWeight * evaluateSurfaceVoxelGrid(faceCoordinates);
+        }
+        return float4(min(exposedRadiance, float3(65000.0, 65000.0, 65000.0)), 1.0);
+    }
     const float3 displayLinear = applyAgxToneMapping(surfaceRadiance, cameraExposure);
     float3 color = encodeLinearToSrgb(displayLinear);
     if (uniforms.voxelGridVisible != 0u && closeRiserDetailWeight > 0.001) {

@@ -1,3 +1,5 @@
+// Cohesive 3D planetary surface renderer (~275 lines): owns chunk geometry caches, clipmap lighting updates,
+// reversed-Z linear HDR surface/sky pass recording, and pre-AgX Jimenez (2014) optical bloom resolve.
 #include "planet-surface/service/PlanetSurfaceRenderer.hpp"
 
 #include "device/fn/UploadDeviceResources.hpp"
@@ -31,6 +33,7 @@ PlanetSurfaceRenderer::~PlanetSurfaceRenderer() {
 }
 
 void PlanetSurfaceRenderer::release() noexcept {
+    hdrBloom_.release();
     surfaceClipmap_.release();
     releaseSurfaceGeometryGpuBuffer(device_, dynamicBuffer_);
     releaseSurfaceGeometryGpuBuffer(device_, staticBuffer_);
@@ -38,8 +41,9 @@ void PlanetSurfaceRenderer::release() noexcept {
         SDL_ReleaseGPUBuffer(device_, indices_);
         indices_ = nullptr;
     }
+    graphicsDevice_ = nullptr;
     device_ = nullptr;
-    surfacePipeline_ = skyPipeline_ = nullptr;
+    surfacePipeline_ = skyPipeline_ = sdrSurfacePipeline_ = sdrSkyPipeline_ = nullptr;
     cullingCache_ = {};
     chunkCache_.clear();
     lastUploadedStaticChunks_.clear();
@@ -111,16 +115,22 @@ bool PlanetSurfaceRenderer::initialize(const device::GraphicsDevice& graphicsDev
     if (device_ != nullptr) {
         return true;
     }
+    graphicsDevice_ = &graphicsDevice;
     device_ = graphicsDevice.deviceHandle();
+    swapchainFormat_ = graphicsDevice.swapchainFormat();
     if (device_ == nullptr) {
+        graphicsDevice_ = nullptr;
         return SDL_SetError("PlanetSurfaceRenderer requires an initialized graphics device");
     }
-    surfacePipeline_ = acquirePlanetSurfacePipeline(graphicsDevice, false);
-    skyPipeline_ = acquirePlanetSurfacePipeline(graphicsDevice, true);
+    surfacePipeline_ = acquirePlanetSurfacePipeline(graphicsDevice, false, hdrSceneTextureFormat);
+    skyPipeline_ = acquirePlanetSurfacePipeline(graphicsDevice, true, hdrSceneTextureFormat);
+    sdrSurfacePipeline_ = acquirePlanetSurfacePipeline(graphicsDevice, false, swapchainFormat_);
+    sdrSkyPipeline_ = acquirePlanetSurfacePipeline(graphicsDevice, true, swapchainFormat_);
     constexpr auto indices = buildSurfaceIndexGrid();
     indices_ = device::uploadGpuBuffer(device_, SDL_GPU_BUFFERUSAGE_INDEX, std::as_bytes(std::span{indices}));
-    if (surfacePipeline_ == nullptr || skyPipeline_ == nullptr || indices_ == nullptr ||
-        !surfaceClipmap_.initialize(graphicsDevice)) {
+    if (surfacePipeline_ == nullptr || skyPipeline_ == nullptr || sdrSurfacePipeline_ == nullptr ||
+        sdrSkyPipeline_ == nullptr || indices_ == nullptr || !surfaceClipmap_.initialize(graphicsDevice) ||
+        !hdrBloom_.initialize(graphicsDevice)) {
         release();
         return false;
     }
@@ -200,11 +210,23 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
         hasUploadedDynamicBuffer_ = true;
     }
 
-    const PlanetSurfaceSkyUniforms sky =
+    PlanetSurfaceSkyUniforms sky =
         buildPlanetSurfaceSkyUniforms(explorer, view, viewUp, radiusMeters, tangentHalfAngle, aspectRatio, skyLayout,
                                       options, lastCameraExposureScale_);
-    SDL_GPUColorTargetInfo color{.texture = colorTarget,
-                                 .clear_color = {0.010f, 0.012f, 0.018f, 1.0f},
+    SDL_GPUTexture* hdrSceneTarget =
+        (graphicsDevice_ != nullptr && graphicsDevice_->depthWidthPixels() > 0U &&
+         graphicsDevice_->depthHeightPixels() > 0U)
+            ? hdrBloom_.prepareSceneTarget(graphicsDevice_->depthWidthPixels(), graphicsDevice_->depthHeightPixels())
+            : nullptr;
+    const bool useLinearHdrPipeline = hdrSceneTarget != nullptr;
+    if (useLinearHdrPipeline) {
+        surface.geomorphAndOutputParameters.z = 1.0f;
+        sky.atmosphericShellParameters.w = 1.0f;
+    }
+
+    SDL_GPUColorTargetInfo color{.texture = useLinearHdrPipeline ? hdrSceneTarget : colorTarget,
+                                 .clear_color = useLinearHdrPipeline ? SDL_FColor{0.0f, 0.0f, 0.0f, 1.0f}
+                                                                     : SDL_FColor{0.010f, 0.012f, 0.018f, 1.0f},
                                  .load_op = SDL_GPU_LOADOP_CLEAR,
                                  .store_op = SDL_GPU_STOREOP_STORE};
     SDL_GPUDepthStencilTargetInfo depth{
@@ -226,7 +248,7 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
     }
 
     if (staticBuffer_.drawCounts.totalWordCount != 0U || dynamicBuffer_.drawCounts.totalWordCount != 0U) {
-        SDL_BindGPUGraphicsPipeline(pass, surfacePipeline_);
+        SDL_BindGPUGraphicsPipeline(pass, useLinearHdrPipeline ? surfacePipeline_ : sdrSurfacePipeline_);
         surfaceClipmap_.bind(pass);
         const SDL_GPUBufferBinding indexBinding{indices_, 0U};
         SDL_BindGPUIndexBuffer(pass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_16BIT);
@@ -234,12 +256,17 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
         drawSurfaceGeometryGpuBuffer(pass, commands, surface, dynamicBuffer_);
     }
 
-    SDL_BindGPUGraphicsPipeline(pass, skyPipeline_);
+    SDL_BindGPUGraphicsPipeline(pass, useLinearHdrPipeline ? skyPipeline_ : sdrSkyPipeline_);
     skyTextures.bind(pass);
     SDL_PushGPUVertexUniformData(commands, 0U, &sky, sizeof(sky));
     SDL_PushGPUFragmentUniformData(commands, 0U, &sky, sizeof(sky));
     SDL_DrawGPUPrimitives(pass, 3U, 1U, 0U, 0U);
     SDL_EndGPURenderPass(pass);
+
+    if (useLinearHdrPipeline &&
+        !hdrBloom_.applyBloomAndResolve(commands, colorTarget, swapchainFormat_, options.viewport)) {
+        return false;
+    }
     lastGpuEncodeMilliseconds_ =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - gpuEncodeStarted).count();
     return true;

@@ -36,6 +36,11 @@ float4 fragmentMain(PlanetSurfaceSkyVertexOutput input) : SV_Target {
             -1.0);
         radiance = radiance * transmittance + inscatter;
     }
+    if (uniforms.atmosphericShellParameters.w > 0.5) {
+        const float3 exposedRadiance =
+            max(radiance * uniforms.worldLookAndExposure.w, float3(0.0, 0.0, 0.0));
+        return float4(min(exposedRadiance, float3(65000.0, 65000.0, 65000.0)), 1.0);
+    }
     return float4(encodeLinearToDitheredSrgb(
         applyAgxToneMapping(radiance, uniforms.worldLookAndExposure.w), input.clipPosition.xy), 1.0);
 }

@@ -24,6 +24,8 @@ struct CachedSurfaceChunkGeometry {
     std::vector<glm::vec4> wallWords;
     std::uint64_t lastUsedFrame = 0U;
     std::size_t estimatedBytes = 0U;
+    // Set when high-speed non-blocking baking observed a cold Stage A/B cascade tile so the cache self-heals.
+    bool bakedWithNonBlockingFallback = false;
 };
 
 } // namespace derivean::render::world

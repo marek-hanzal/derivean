@@ -24,4 +24,8 @@ struct PackedAlbedoCache {
     const engine::surfaceExplorer::LocalSurfaceFlowSnapshot& localFlow, const DynamicFlowCellTemplate& cellTemplate,
     const SampledSurfaceCell& baseCell, PackedAlbedoCache& albedoCache) noexcept;
 
+[[nodiscard]] float evaluateDynamicFlowCornerElevationMeters(
+    const engine::surfaceExplorer::LocalSurfaceFlowSnapshot& localFlow,
+    const DynamicFlowCellTemplate& cornerTemplate) noexcept;
+
 } // namespace derivean::render::world

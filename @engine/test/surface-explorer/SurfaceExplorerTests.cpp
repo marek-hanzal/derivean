@@ -1,16 +1,19 @@
 #include "surface-explorer/SurfaceExplorerTests.hpp"
 #include "surface-explorer/SurfaceExplorerWalkFeelTests.hpp"
 
+#include "material/fn/BlackbodyRadiation.hpp"
 #include "planet-initialization/fn/InitializePlanet.hpp"
 #include "planet-run/schema/Configuration.hpp"
 #include "planet-run/service/PlanetRun.hpp"
 #include "surface-chart/fn/TerrainChart.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-chunk-stream/fn/UpdateSurfaceChunkStream.hpp"
+#include "surface-collision-tile/schema/SurfaceCollisionPatch.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-player-collision/service/SurfacePlayerCollision.hpp"
+#include "surface-relief/constant/SurfaceVoxelHeight.hpp"
 #include "surface-relief/fn/ComputeMatteSurfaceAlbedo.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "surface-relief/fn/PrepareSurfaceRelief.hpp"
@@ -220,11 +223,137 @@ bool checkJoltWalkingAndLanding() {
     return true;
 }
 
+bool checkParameterizedResolutionGeomorphAndBloomThresholds() {
+    // 1. Verify single-constant voxel parameterization holds cleanly for both 0.25 m (4 cells/m) and 0.125 m (8
+    // cells/m).
+    for (const int candidateCellsPerMeter : {4, 8}) {
+        const double voxelMeters = computeSurfaceVoxelSizeMeters(candidateCellsPerMeter);
+        const int chunkMeters = computeSmallestSurfaceChunkMeters(candidateCellsPerMeter);
+        const int stepLayers = computeMaximumWalkingStepLayers(candidateCellsPerMeter);
+        const double stepMeters = static_cast<double>(stepLayers) * voxelMeters;
+        const int patchReach = computeSurfaceCollisionPatchReach(chunkMeters);
+        const int guaranteedReach = computeGuaranteedFineVoxelReachMeters(candidateCellsPerMeter);
+        const float morphStart = computeSurfaceGeomorphStartMeters(candidateCellsPerMeter);
+        const float morphEnd = computeSurfaceGeomorphEndMeters(candidateCellsPerMeter);
+        if (chunkMeters * candidateCellsPerMeter != static_cast<int>(cellsPerSurfaceChunkSide) ||
+            stepMeters < 0.25 - 1.0e-9 || stepMeters > 0.375 + 1.0e-9 ||
+            static_cast<double>(patchReach * chunkMeters) < surfaceCollisionTileMarginMeters ||
+            !(morphStart > 0.0f && morphStart < morphEnd && morphEnd < static_cast<float>(guaranteedReach))) {
+            std::fprintf(stderr, "Surface test: resolution parameterization check failed for %d cells/m.\n",
+                         candidateCellsPerMeter);
+            return false;
+        }
+    }
+
+    // 2. Verify live SurfaceChunkStream ring boundaries strictly enclose the geomorph transition band.
+    SurfaceChunkStream groundStream{};
+    const glm::dvec2 worstCaseOffsetPlayer{0.5 * surfaceStreamAnchorStepMeters - 0.05,
+                                           0.5 * surfaceStreamAnchorStepMeters - 0.05};
+    updateSurfaceChunkStream(groundStream, worstCaseOffsetPlayer, 0.2);
+    std::size_t fineChunkCount = 0U;
+    double minimumCoarseBorderDistanceMeters = 1.0e9;
+    for (const auto& chunk : groundStream.chunks) {
+        if (chunk.edgeMeters == smallestSurfaceChunkMeters) {
+            ++fineChunkCount;
+        } else {
+            const double eastGap =
+                std::max({static_cast<double>(chunk.westMeters) - worstCaseOffsetPlayer.x,
+                          worstCaseOffsetPlayer.x - static_cast<double>(chunk.westMeters + chunk.edgeMeters), 0.0});
+            const double southGap =
+                std::max({static_cast<double>(chunk.northMeters) - worstCaseOffsetPlayer.y,
+                          worstCaseOffsetPlayer.y - static_cast<double>(chunk.northMeters + chunk.edgeMeters), 0.0});
+            minimumCoarseBorderDistanceMeters =
+                std::min(minimumCoarseBorderDistanceMeters, std::hypot(eastGap, southGap));
+        }
+    }
+    if (fineChunkCount == 0U || minimumCoarseBorderDistanceMeters <= static_cast<double>(surfaceGeomorphEndMeters)) {
+        std::fprintf(
+            stderr,
+            "Surface test: coarse heightfield seam intruded inside geomorph band (minDist=%.2f morphEnd=%.2f).\n",
+            minimumCoarseBorderDistanceMeters, surfaceGeomorphEndMeters);
+        return false;
+    }
+
+    SurfaceChunkStream highFlightStream{};
+    updateSurfaceChunkStream(highFlightStream, {0.0, 0.0}, 250.0);
+    std::size_t highFlightFineCount = 0U;
+    for (const auto& chunk : highFlightStream.chunks) {
+        if (chunk.edgeMeters == smallestSurfaceChunkMeters) {
+            ++highFlightFineCount;
+        }
+    }
+    if (highFlightFineCount != 0U || highFlightStream.chunks.empty()) {
+        std::fprintf(stderr, "Surface test: expected zero fine voxel chunks at 250 m altitude (got %zu).\n",
+                     highFlightFineCount);
+        return false;
+    }
+
+    // 3. Verify physical HDR bloom soft-knee threshold: exact 0.0 on matte sunlit rock vs positive subtle glare
+    // on incandescent blackbody emission (> 1,600 K) and solar photosphere (matching HdrBloomCommon.slang).
+    constexpr float bloomThreshold = 1.20f;
+    constexpr float bloomSoftKnee = 0.25f;
+    constexpr float bloomIntensity = 0.040f;
+    constexpr float nominalExposure = 0.94f;
+    const auto evaluateSoftKnee = [](glm::vec3 exposedRadiance) noexcept -> glm::vec3 {
+        const float peakChannel = std::max({exposedRadiance.r, exposedRadiance.g, exposedRadiance.b});
+        if (peakChannel <= 1.0e-6f) {
+            return {0.0f, 0.0f, 0.0f};
+        }
+        const float softRamp = std::clamp(peakChannel - (bloomThreshold - bloomSoftKnee), 0.0f, 2.0f * bloomSoftKnee);
+        const float softContribution = (softRamp * softRamp) / (4.0f * bloomSoftKnee);
+        const float extracted = std::max(softContribution, peakChannel - bloomThreshold);
+        return exposedRadiance * (std::max(extracted, 0.0f) / peakChannel);
+    };
+
+    for (const float rockAlbedo : {0.08f, 0.20f, 0.35f, 0.55f}) {
+        const glm::vec3 sunlitRockExposed = glm::vec3{rockAlbedo * 1.20f * 1.25f * nominalExposure};
+        const glm::vec3 rockBloom = evaluateSoftKnee(sunlitRockExposed);
+        if (rockBloom.r != 0.0f || rockBloom.g != 0.0f || rockBloom.b != 0.0f) {
+            std::fprintf(stderr, "Surface test: sunlit matte rock (albedo=%.2f) triggered nonzero bloom.\n",
+                         rockAlbedo);
+            return false;
+        }
+    }
+
+    const auto reference1800 = simulation::material::computeBlackbodyLinearRgb(1800.0);
+    const double referenceLuminance =
+        0.2126 * reference1800.redChannel + 0.7152 * reference1800.greenChannel + 0.0722 * reference1800.blueChannel;
+    const double exposureToDisplayScale = 1.78 / referenceLuminance;
+    const auto sampleExposedBlackbody = [&](double temperatureKelvin) noexcept {
+        const auto physical = simulation::material::computeBlackbodyLinearRgb(temperatureKelvin);
+        return glm::vec3{
+            static_cast<float>(physical.redChannel * exposureToDisplayScale * nominalExposure),
+            static_cast<float>(physical.greenChannel * exposureToDisplayScale * nominalExposure),
+            static_cast<float>(physical.blueChannel * exposureToDisplayScale * nominalExposure),
+        };
+    };
+    const glm::vec3 incandescent1800KelvinBloom = evaluateSoftKnee(sampleExposedBlackbody(1800.0)) * bloomIntensity;
+    const glm::vec3 incandescent2000KelvinBloom = evaluateSoftKnee(sampleExposedBlackbody(2000.0)) * bloomIntensity;
+    const glm::vec3 solarDiscBloom =
+        evaluateSoftKnee(glm::vec3{14.5f, 14.0f, 12.8f} * nominalExposure) * bloomIntensity;
+    if (!(incandescent1800KelvinBloom.r > 0.05f && incandescent1800KelvinBloom.r < 0.35f &&
+          incandescent2000KelvinBloom.r > incandescent1800KelvinBloom.r && solarDiscBloom.r > 0.30f)) {
+        std::fprintf(
+            stderr,
+            "Surface test: incandescent/solar bloom out of subtle physical range (1800K=%.4f 2000K=%.4f sun=%.4f).\n",
+            incandescent1800KelvinBloom.r, incandescent2000KelvinBloom.r, solarDiscBloom.r);
+        return false;
+    }
+
+    std::printf("  [geomorph-bloom] voxel=%.3f m | chunk=%d m | groundChunks=%zu (fine=%zu, minSeam=%.1f m, "
+                "morph=[%.0f, %.0f] m) | "
+                "alt250Fine=%zu | bloom(rock=0.0000, 1800K=%.4f, 2000K=%.4f, sun=%.4f)\n",
+                surfaceVoxelHeightMeters, smallestSurfaceChunkMeters, groundStream.chunks.size(), fineChunkCount,
+                minimumCoarseBorderDistanceMeters, surfaceGeomorphStartMeters, surfaceGeomorphEndMeters,
+                highFlightFineCount, incandescent1800KelvinBloom.r, incandescent2000KelvinBloom.r, solarDiscBloom.r);
+    return true;
+}
+
 } // namespace
 
 bool checkSurfaceExplorer() {
     return checkVoronoiReliefSampling() && checkLongDistanceChartRecentering() && checkJoltWalkingAndLanding() &&
-           checkSurfaceExplorerWalkFeel();
+           checkSurfaceExplorerWalkFeel() && checkParameterizedResolutionGeomorphAndBloomThresholds();
 }
 
 } // namespace derivean::engine::test

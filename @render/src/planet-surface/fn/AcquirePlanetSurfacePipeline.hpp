@@ -4,7 +4,8 @@
 
 namespace derivean::render::world {
 
-[[nodiscard]] SDL_GPUGraphicsPipeline* acquirePlanetSurfacePipeline(const device::GraphicsDevice& graphicsDevice,
-                                                                    bool sky);
+[[nodiscard]] SDL_GPUGraphicsPipeline* acquirePlanetSurfacePipeline(
+    const device::GraphicsDevice& graphicsDevice, bool sky,
+    SDL_GPUTextureFormat colorFormat = SDL_GPU_TEXTUREFORMAT_INVALID);
 
 } // namespace derivean::render::world

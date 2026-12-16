@@ -64,6 +64,15 @@ void buildDynamicChunkBase(CachedDynamicChunkBase& baseOutput, glm::vec4 chunk, 
         sampleStaticBase(glm::dvec2{static_cast<double>(column), static_cast<double>(row)} + 0.5, continuousElevation,
                          baseOutput.baseCells[cellIndex], baseOutput.interiorTemplates[cellIndex]);
     }
+    for (std::size_t row = 0U; row < heightfieldVerticesPerSide; ++row) {
+        for (std::size_t column = 0U; column < heightfieldVerticesPerSide; ++column) {
+            const std::size_t cornerIndex = row * heightfieldVerticesPerSide + column;
+            double continuousElevation = 0.0;
+            SampledSurfaceCell unusedCornerCell{};
+            sampleStaticBase(glm::dvec2{static_cast<double>(column), static_cast<double>(row)}, continuousElevation,
+                             unusedCornerCell, baseOutput.cornerTemplates[cornerIndex]);
+        }
+    }
 
     const auto edgeFlags = static_cast<unsigned>(chunk.w);
     const bool bordersContinuousHeightfield =
@@ -115,13 +124,22 @@ void bakeDynamicFlowChunkFromBase(CachedSurfaceChunkGeometry& output, const Cach
                                            albedoCache);
         });
 
-    bakeSampledSurfaceChunk(output, base.chunk, cells, borderLines, radiusMeters);
+    SurfaceChunkContinuousGrid continuousGrid{};
+    continuousGrid.spacingMeters = base.chunk.z / static_cast<float>(cellsPerSide);
+    constexpr std::size_t cornerCount = heightfieldVerticesPerSide * heightfieldVerticesPerSide;
+    for (std::size_t cornerIndex = 0U; cornerIndex < cornerCount; ++cornerIndex) {
+        continuousGrid.cornerElevationsMeters[cornerIndex] =
+            evaluateDynamicFlowCornerElevationMeters(localFlow, base.cornerTemplates[cornerIndex]);
+    }
+
+    bakeSampledSurfaceChunk(output, base.chunk, cells, borderLines, radiusMeters, {}, &continuousGrid);
     if (bordersContinuousHeightfield) {
         std::uint32_t hintTriangleIndex = invalidDelaunayTriangleHint;
         for (const auto& descriptor : surfaceBorderSideDescriptors) {
             if (surfaceBorderSideIsOwned(edgeFlags, descriptor.sideBit) && (edgeFlags & descriptor.sideBit) != 0U) {
                 appendHeightfieldSeamSkirt(output.wallWords, base.chunk, descriptor, &cells, nullptr, relief,
-                                           *planetary, explorer, radiusMeters, true, hintTriangleIndex);
+                                           *planetary, explorer, radiusMeters, true, hintTriangleIndex,
+                                           &continuousGrid);
             }
         }
         updateEstimatedSurfaceChunkBytes(output);

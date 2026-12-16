@@ -19,7 +19,7 @@ namespace {
 
 using namespace engine::surfaceExplorer;
 constexpr int cellsPerSide = static_cast<int>(cellsPerSurfaceChunkSide);
-constexpr float maximumSplitChunkMeters = 4.0f;
+constexpr float maximumSplitChunkMeters = static_cast<float>(smallestSurfaceChunkMeters);
 
 void appendGapRecord(std::vector<glm::vec4>& gapWords, glm::vec4 chunk, std::size_t cellIndex,
                      const SampledSurfaceCell& cell) {
@@ -90,7 +90,8 @@ void bakeUniformSurfaceChunk(CachedSurfaceChunkGeometry& output, glm::vec4 chunk
 
 void bakeSampledSurfaceChunk(CachedSurfaceChunkGeometry& output, glm::vec4 chunk, const SampledChunkCells& cells,
                              const std::array<SurfaceChunkBorderLine, 4U>& borderLines, double planetRadiusMeters,
-                             std::span<const WallExternalCornerElevation> extraCornerElevations) {
+                             std::span<const WallExternalCornerElevation> extraCornerElevations,
+                             const SurfaceChunkContinuousGrid* continuousGrid) {
     output.mixedRoofWords.clear();
     output.heightfieldRoofWords.clear();
     output.gapWords.clear();
@@ -100,6 +101,7 @@ void bakeSampledSurfaceChunk(CachedSurfaceChunkGeometry& output, glm::vec4 chunk
     const float firstPackedAlbedo = firstCell.packedMatteAlbedo != 0.0f
                                         ? firstCell.packedMatteAlbedo
                                         : packSurfaceMatteAlbedoToSafeFloat(firstCell.matteAlbedoRgb);
+    const float firstRoofElevation = static_cast<float>(surfaceVoxelColumnElevationMeters(firstCell.column));
     bool uniformTopLayer = true;
     bool uniformRoof = true;
     for (std::size_t cellIndex = 0U; cellIndex < cells.size(); ++cellIndex) {
@@ -121,12 +123,23 @@ void bakeSampledSurfaceChunk(CachedSurfaceChunkGeometry& output, glm::vec4 chunk
         }
     }
 
+    // Do not downgrade gentle sloped fine chunks to flat Uniform records when continuous corners tilt away
+    // from the quantized plane; otherwise distance geomorphing would leave flat patches at the heightfield seam.
+    if (uniformRoof && continuousGrid != nullptr) {
+        constexpr std::size_t cornerCount = heightfieldVerticesPerSide * heightfieldVerticesPerSide;
+        for (std::size_t cornerIndex = 0U; cornerIndex < cornerCount; ++cornerIndex) {
+            if (std::abs(continuousGrid->cornerElevationsMeters[cornerIndex] - firstRoofElevation) > 0.001f) {
+                uniformRoof = false;
+                break;
+            }
+        }
+    }
+
     if (uniformRoof) {
         const bool joinsFinerRoof = (static_cast<unsigned>(chunk.w) >> 4U) != 0U;
         output.roofKind = joinsFinerRoof ? SurfaceChunkRoofKind::Transition : SurfaceChunkRoofKind::Uniform;
         output.uniformRoofWords[0] = chunk;
-        output.uniformRoofWords[1] = {static_cast<float>(surfaceVoxelColumnElevationMeters(firstCell.column)),
-                                      firstCell.surfaceTemperatureKelvin, firstPackedAlbedo, 0.0f};
+        output.uniformRoofWords[1] = {firstRoofElevation, firstCell.surfaceTemperatureKelvin, firstPackedAlbedo, 0.0f};
     } else {
         output.roofKind = SurfaceChunkRoofKind::Mixed;
         output.mixedRoofWords.reserve(mixedSurfaceChunkDrawWords);
@@ -147,17 +160,28 @@ void bakeSampledSurfaceChunk(CachedSurfaceChunkGeometry& output, glm::vec4 chunk
             return cell.packedMatteAlbedo != 0.0f ? cell.packedMatteAlbedo
                                                   : packSurfaceMatteAlbedoToSafeFloat(cell.matteAlbedoRgb);
         });
+        const SurfaceChunkContinuousGrid synthesizedGrid =
+            continuousGrid == nullptr
+                ? synthesizeContinuousCornerGridFromCells(cells, chunk.z / static_cast<float>(cellsPerSide))
+                : SurfaceChunkContinuousGrid{};
+        const auto& cornerElevations =
+            continuousGrid != nullptr ? continuousGrid->cornerElevationsMeters : synthesizedGrid.cornerElevationsMeters;
+        for (std::size_t wordIndex = 0U; wordIndex < heightfieldVertexAttributeWords; ++wordIndex) {
+            const std::size_t base = wordIndex * 4U;
+            output.mixedRoofWords.emplace_back(cornerElevations[base], cornerElevations[base + 1U],
+                                               cornerElevations[base + 2U], cornerElevations[base + 3U]);
+        }
     }
 
     const bool hasAnyGap = !output.gapWords.empty();
     if (!uniformTopLayer || hasAnyGap) {
-        appendGreedyInteriorSurfaceWalls(output.wallWords, chunk, cells, planetRadiusMeters, hasAnyGap);
+        appendGreedyInteriorSurfaceWalls(output.wallWords, chunk, cells, planetRadiusMeters, hasAnyGap, continuousGrid);
     }
     for (std::size_t sideIndex = 0U; sideIndex < surfaceBorderSideDescriptors.size(); ++sideIndex) {
         if (borderLines[sideIndex].owned) {
             appendGreedyBorderLineWalls(output.wallWords, chunk, surfaceBorderSideDescriptors[sideIndex],
                                         borderLines[sideIndex].coarseNeighbor, cells,
-                                        borderLines[sideIndex].neighborCells, planetRadiusMeters);
+                                        borderLines[sideIndex].neighborCells, planetRadiusMeters, continuousGrid);
         }
     }
 

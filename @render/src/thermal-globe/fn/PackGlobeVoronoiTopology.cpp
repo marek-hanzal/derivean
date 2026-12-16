@@ -2,7 +2,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <mutex>
 #include <numbers>
+#include <utility>
+#include <vector>
 
 namespace derivean::render::world {
 
@@ -96,6 +99,42 @@ PackedGlobeVoronoiTopology packGlobeVoronoiTopology(const derivean::world::voron
             grid.rootHierarchyNodeIndices[rootSlot];
     }
     return packed;
+}
+
+std::shared_ptr<const PackedGlobeVoronoiTopology> acquirePackedGlobeVoronoiTopology(
+    const std::shared_ptr<const derivean::world::voronoiSphere::VoronoiSphereGrid>& grid) {
+    if (!grid || grid->totalCellCount == 0U) {
+        return nullptr;
+    }
+
+    struct CachedTopologyEntry {
+        std::weak_ptr<const derivean::world::voronoiSphere::VoronoiSphereGrid> grid;
+        std::shared_ptr<const PackedGlobeVoronoiTopology> topology;
+    };
+
+    static std::mutex cacheMutex;
+    static std::vector<CachedTopologyEntry> cacheEntries;
+    {
+        const std::scoped_lock lock(cacheMutex);
+        std::erase_if(cacheEntries, [](const CachedTopologyEntry& entry) noexcept {
+            return entry.grid.expired();
+        });
+        for (const auto& entry : cacheEntries) {
+            if (entry.grid.lock() == grid) {
+                return entry.topology;
+            }
+        }
+    }
+
+    auto built = std::make_shared<PackedGlobeVoronoiTopology>(packGlobeVoronoiTopology(*grid));
+    const std::scoped_lock lock(cacheMutex);
+    for (const auto& entry : cacheEntries) {
+        if (entry.grid.lock() == grid) {
+            return entry.topology;
+        }
+    }
+    cacheEntries.push_back(CachedTopologyEntry{grid, built});
+    return built;
 }
 
 } // namespace derivean::render::world

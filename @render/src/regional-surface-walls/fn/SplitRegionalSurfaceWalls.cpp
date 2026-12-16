@@ -44,9 +44,11 @@ void splitWallEndpointInPlace(std::vector<glm::vec4>& wallWords, std::uint32_t e
     }
     const glm::vec4 chartEdge = wallWords[record];
     const glm::vec4 attributes = wallWords[record + 2U];
+    const glm::vec4 geomorphWord = wallWords[record + 3U];
     wallWords.push_back(chartEdge);
     wallWords.push_back(triangleCorners);
     wallWords.push_back(attributes);
+    wallWords.push_back(geomorphWord);
 }
 
 } // namespace

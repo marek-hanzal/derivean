@@ -1,0 +1,50 @@
+#pragma once
+
+// Shared linear-HDR optical bloom structures and soft-knee/Karis helpers
+// following Jimenez (2014) Next Generation Post Processing in Call of Duty: Advanced Warfare
+// and Karis (2013) Real Shading in Unreal Engine 4 (see docs/credits.md).
+
+struct HdrBloomVertexOutput {
+    float4 clipPosition : SV_Position;
+    float2 textureCoordinate : TEXCOORD0;
+};
+
+struct HdrBloomDownsampleUniforms {
+    // xy: 1.0 / sourceDimensions, z: applyPrefilterAndKaris (>0.5), w: maximumHalfFloatRadiance.
+    float4 texelSizeAndFlags;
+    // x: threshold, y: threshold - softKnee, z: 2.0 * softKnee, w: 0.25 / softKnee.
+    float4 thresholdAndKnee;
+};
+
+struct HdrBloomUpsampleUniforms {
+    // xy: 1.0 / sourceDimensions, z: filterRadiusTexels, w: upsampleScatterWeight.
+    float4 texelSizeAndWeights;
+};
+
+struct HdrBloomCompositeUniforms {
+    // x: bloomIntensity, y: exposureScale, z: reserved, w: reserved.
+    float4 bloomParameters;
+};
+
+float3 sanitizeHdrBloomRadiance(float3 radiance, float maximumValue) {
+    const float3 finiteRadiance = select(isfinite(radiance), radiance, float3(0.0, 0.0, 0.0));
+    return clamp(finiteRadiance, float3(0.0, 0.0, 0.0), float3(maximumValue, maximumValue, maximumValue));
+}
+
+// Quadratic C1 soft-knee threshold: returns exact 0.0 for all matte rock below (threshold - softKnee)
+// and smoothly extracts excess linear radiance for incandescent sources and solar optics.
+float3 applyPhysicalBloomSoftKnee(float3 linearRadiance, float4 thresholdAndKnee) {
+    const float peakChannel = max(linearRadiance.r, max(linearRadiance.g, linearRadiance.b));
+    if (peakChannel <= 1.0e-6) {
+        return float3(0.0, 0.0, 0.0);
+    }
+    const float softRamp = clamp(peakChannel - thresholdAndKnee.y, 0.0, thresholdAndKnee.z);
+    const float softContribution = softRamp * softRamp * thresholdAndKnee.w;
+    const float extracted = max(softContribution, peakChannel - thresholdAndKnee.x);
+    return linearRadiance * (max(extracted, 0.0) / peakChannel);
+}
+
+float evaluateBloomKarisWeight(float3 color) {
+    const float luminance = dot(color, float3(0.2126, 0.7152, 0.0722));
+    return 1.0 / (1.0 + max(luminance, 0.0));
+}

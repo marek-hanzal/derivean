@@ -3,6 +3,7 @@
 #include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
 #include "regional-surface-geometry/fn/PackSurfaceAlbedo.hpp"
 #include "regional-surface-walls/fn/AppendRegionalSurfaceWall.hpp"
+#include "surface-chunk-cache/fn/CheckWarmRegionalCascade.hpp"
 #include "surface-chunk-cache/fn/PlanSurfaceChunkSampling.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
@@ -28,6 +29,7 @@ void bakeContinuousHeightfieldChunk(CachedSurfaceChunkGeometry& output, glm::vec
     output.gapWords.clear();
     output.wallWords.clear();
     output.roofKind = SurfaceChunkRoofKind::Heightfield;
+    output.bakedWithNonBlockingFallback = false;
 
     constexpr std::size_t vertexCount = heightfieldVerticesPerSide * heightfieldVerticesPerSide;
     std::array<float, vertexCount + 3U> elevations{};
@@ -37,9 +39,9 @@ void bakeContinuousHeightfieldChunk(CachedSurfaceChunkGeometry& output, glm::vec
     const double spacingMeters = static_cast<double>(chunk.z) / cellsPerSide;
     const glm::dvec2 origin(chunk.x, chunk.y);
     std::uint32_t hintTriangleIndex = hintSeed;
-    const bool highSpeedFlight =
-        explorer.flying && std::hypot(explorer.lastObservedFlightVelocityMetersPerSecond.x,
-                                      explorer.lastObservedFlightVelocityMetersPerSecond.y) > 150.0;
+    const bool highSpeedFlight = isHighSpeedRegionalCascadeFlight(explorer);
+    output.bakedWithNonBlockingFallback =
+        highSpeedFlight && !hasWarmRegionalCascadeForChunk(planetary, explorer, radiusMeters, chunk);
     for (std::size_t row = 0U; row < heightfieldVerticesPerSide; ++row) {
         for (std::size_t column = 0U; column < heightfieldVerticesPerSide; ++column) {
             const std::size_t index = row * heightfieldVerticesPerSide + column;
@@ -76,6 +78,38 @@ void bakeContinuousHeightfieldChunk(CachedSurfaceChunkGeometry& output, glm::vec
     packArray(elevations);
     packArray(temperatures);
     packArray(packedAlbedos);
+
+    // Preserve individual overhang cavity cells on intermediate continuous chunks when gaps exist.
+    if (planetary.hasSurfaceGaps && chunk.z < 256.0f) {
+        for (int row = 0; row < cellsPerSide; ++row) {
+            for (int column = 0; column < cellsPerSide; ++column) {
+                const glm::dvec2 chartPoint =
+                    origin + (glm::dvec2{static_cast<double>(column), static_cast<double>(row)} + 0.5) * spacingMeters;
+                const glm::dvec3 direction = computeSurfaceChartDirection(explorer, chartPoint, radiusMeters);
+                const engine::regionalCrustCascade::RegionalCascadeSamplingOptions cascadeOptions{
+                    .anchorDistanceMeters = std::hypot(chartPoint.x, chartPoint.y),
+                    .forceAuthoritativeStageB = false,
+                    .allowNonBlockingVisualFallback = highSpeedFlight,
+                };
+                const auto sample =
+                    usesLocalFlow
+                        ? sampleSurfaceReliefWithHint(relief, direction, hintTriangleIndex, nullptr, &cascadeOptions)
+                        : samplePlanetarySurfaceWithHint(planetary, direction, hintTriangleIndex, nullptr,
+                                                         &cascadeOptions);
+                if (hasSurfaceGap(sample.column)) {
+                    const std::size_t cellIndex =
+                        static_cast<std::size_t>(row) * cellsPerSurfaceChunkSide + static_cast<std::size_t>(column);
+                    output.gapWords.push_back(chunk);
+                    output.gapWords.emplace_back(
+                        static_cast<float>(sample.column.floorLayer * surfaceVoxelHeightMeters),
+                        static_cast<float>(sample.column.ceilingLayer * surfaceVoxelHeightMeters),
+                        sample.surfaceTemperatureKelvin, static_cast<float>(cellIndex));
+                    output.gapWords.emplace_back(sample.matteAlbedoRgb, 1.0f);
+                }
+            }
+        }
+    }
+
     const std::size_t vectorWords = output.mixedRoofWords.capacity() + output.heightfieldRoofWords.capacity() +
                                     output.gapWords.capacity() + output.wallWords.capacity();
     output.estimatedBytes = sizeof(CachedSurfaceChunkGeometry) + vectorWords * sizeof(glm::vec4);
@@ -85,7 +119,8 @@ void appendHeightfieldSeamSkirt(std::vector<glm::vec4>& wallWords, glm::vec4 chu
                                 const SurfaceBorderSideDescriptor& descriptor, const SampledChunkCells* cells,
                                 const SampledSurfaceCell* uniformCell, const SurfaceRelief& relief,
                                 const PlanetarySurfaceRelief& planetary, const SurfaceExplorer& explorer,
-                                double radiusMeters, bool usesLocalFlow, std::uint32_t& hintTriangleIndex) {
+                                double radiusMeters, bool usesLocalFlow, std::uint32_t& hintTriangleIndex,
+                                const SurfaceChunkContinuousGrid* continuousGrid) {
     const double spacingMeters = static_cast<double>(chunk.z) / cellsPerSide;
     const glm::dvec2 origin(chunk.x, chunk.y);
     const bool highSpeedFlight =
@@ -129,17 +164,23 @@ void appendHeightfieldSeamSkirt(std::vector<glm::vec4>& wallWords, glm::vec4 chu
             const float insideAlbedo = insideCell.packedMatteAlbedo != 0.0f
                                            ? insideCell.packedMatteAlbedo
                                            : packSurfaceMatteAlbedoToSafeFloat(insideCell.matteAlbedoRgb);
+            const glm::vec2 slope = continuousGrid != nullptr
+                                        ? 0.5f * (continuousGrid->evaluateCornerSlope(segmentStart) +
+                                                  continuousGrid->evaluateCornerSlope(segmentEnd))
+                                        : glm::vec2{0.0f, 0.0f};
+            const glm::vec4 forwardGeomorph{seamStartElevation, seamEndElevation, slope.x, slope.y};
+            const glm::vec4 reverseGeomorph{seamEndElevation, seamStartElevation, slope.x, slope.y};
             if (roofElevation > std::min(seamStartElevation, seamEndElevation)) {
-                appendSlopedSurfaceWallPacked(wallWords, chunk, segmentStart, segmentEnd,
-                                              std::min(roofElevation, seamStartElevation),
-                                              std::min(roofElevation, seamEndElevation), roofElevation, roofElevation,
-                                              insideCell.surfaceTemperatureKelvin, insideAlbedo, false);
+                appendSlopedSurfaceWallPacked(
+                    wallWords, chunk, segmentStart, segmentEnd, std::min(roofElevation, seamStartElevation),
+                    std::min(roofElevation, seamEndElevation), roofElevation, roofElevation,
+                    insideCell.surfaceTemperatureKelvin, insideAlbedo, false, &forwardGeomorph);
             }
             if (std::max(seamStartElevation, seamEndElevation) > roofElevation) {
                 appendSlopedSurfaceWallPacked(wallWords, chunk, segmentEnd, segmentStart, roofElevation, roofElevation,
                                               std::max(roofElevation, seamEndElevation),
                                               std::max(roofElevation, seamStartElevation), neighborTemperature,
-                                              firstAlbedo, false);
+                                              firstAlbedo, false, &reverseGeomorph);
             }
         };
         const SampledSurfaceCell& firstInside =

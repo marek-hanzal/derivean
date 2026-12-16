@@ -19,12 +19,16 @@ constexpr int cellsPerSide = static_cast<int>(cellsPerSurfaceChunkSide);
 
 void pushSimpleSpan(std::vector<glm::vec4>& destination, glm::vec4 chunk, glm::ivec2 lineOrigin, glm::ivec2 lineTangent,
                     bool reverseEndpoints, int slot, std::int32_t bottomLayer, std::int32_t topLayer,
-                    const SampledSurfaceCell& rockCell, int maximumMergedCells, ActiveWallStrip& strip) {
+                    const SampledSurfaceCell& rockCell, int maximumMergedCells, ActiveWallStrip& strip,
+                    const SurfaceChunkContinuousGrid* continuousGrid) {
     const float packedAlbedo = readSurfaceCellPackedAlbedo(rockCell);
     const float temperatureKelvin = rockCell.surfaceTemperatureKelvin;
+    const bool continuousEdgeLinear =
+        continuousGrid == nullptr ||
+        continuousGrid->isWallEdgeLinearWithinTolerance(lineOrigin, lineTangent, strip.startSlot, slot + 1);
     if (strip.active && strip.reverseEndpoints == reverseEndpoints && !strip.insideOverhangCavity &&
         strip.endSlot == slot && (slot + 1 - strip.startSlot) <= maximumMergedCells &&
-        strip.bottomLayer == bottomLayer && strip.topLayer == topLayer &&
+        strip.bottomLayer == bottomLayer && strip.topLayer == topLayer && continuousEdgeLinear &&
         packedSurfaceAlbedosCompatible(strip.packedMatteAlbedo, packedAlbedo)) {
         const float nextMinimum = std::min(strip.minimumTemperatureKelvin, temperatureKelvin);
         const float nextMaximum = std::max(strip.maximumTemperatureKelvin, temperatureKelvin);
@@ -37,7 +41,7 @@ void pushSimpleSpan(std::vector<glm::vec4>& destination, glm::vec4 chunk, glm::i
             return;
         }
     }
-    flushActiveWallStrip(destination, chunk, lineOrigin, lineTangent, strip);
+    flushActiveWallStrip(destination, chunk, lineOrigin, lineTangent, strip, continuousGrid);
     strip = ActiveWallStrip{
         .active = true,
         .reverseEndpoints = reverseEndpoints,
@@ -57,7 +61,7 @@ void pushSimpleSpan(std::vector<glm::vec4>& destination, glm::vec4 chunk, glm::i
 void emitSimpleInteriorLine(std::vector<glm::vec4>& destination, glm::vec4 chunk, glm::ivec2 lineOrigin,
                             glm::ivec2 lineTangent, bool firstReverseEndpoints, const SampledChunkCells& cells,
                             std::size_t firstStartIndex, std::size_t secondStartIndex, std::size_t slotStride,
-                            int maximumMergedCells) {
+                            int maximumMergedCells, const SurfaceChunkContinuousGrid* continuousGrid) {
     const auto coarseEdges = static_cast<unsigned>(chunk.w);
     ActiveWallStrip strip{};
     for (int slot = 0; slot < cellsPerSide; ++slot) {
@@ -66,7 +70,7 @@ void emitSimpleInteriorLine(std::vector<glm::vec4>& destination, glm::vec4 chunk
         const std::int32_t firstTop = firstCell.column.topLayer;
         const std::int32_t secondTop = secondCell.column.topLayer;
         if (firstTop == secondTop) {
-            flushActiveWallStrip(destination, chunk, lineOrigin, lineTangent, strip);
+            flushActiveWallStrip(destination, chunk, lineOrigin, lineTangent, strip, continuousGrid);
             continue;
         }
         const glm::ivec2 firstVertex = lineOrigin + slot * lineTangent;
@@ -78,18 +82,21 @@ void emitSimpleInteriorLine(std::vector<glm::vec4>& destination, glm::vec4 chunk
         const std::int32_t topLayer = firstIsHigher ? firstTop : secondTop;
         if (readSurfaceWallVertexStitchBits(coarseEdges, firstVertex) != 0U ||
             readSurfaceWallVertexStitchBits(coarseEdges, secondVertex) != 0U) {
-            flushActiveWallStrip(destination, chunk, lineOrigin, lineTangent, strip);
+            flushActiveWallStrip(destination, chunk, lineOrigin, lineTangent, strip, continuousGrid);
             const glm::ivec2 startVertex = reverseEndpoints ? secondVertex : firstVertex;
             const glm::ivec2 endVertex = reverseEndpoints ? firstVertex : secondVertex;
+            const glm::vec4 geomorphWord =
+                continuousGrid != nullptr ? continuousGrid->buildWallGeomorphWord(startVertex, endVertex) : glm::vec4{};
             appendRegionalSurfaceWallPacked(destination, chunk, startVertex, endVertex,
                                             bottomLayer * surfaceVoxelHeightMeters, topLayer * surfaceVoxelHeightMeters,
-                                            rock.surfaceTemperatureKelvin, readSurfaceCellPackedAlbedo(rock), false);
+                                            rock.surfaceTemperatureKelvin, readSurfaceCellPackedAlbedo(rock), false,
+                                            continuousGrid != nullptr ? &geomorphWord : nullptr);
             continue;
         }
         pushSimpleSpan(destination, chunk, lineOrigin, lineTangent, reverseEndpoints, slot, bottomLayer, topLayer, rock,
-                       maximumMergedCells, strip);
+                       maximumMergedCells, strip, continuousGrid);
     }
-    flushActiveWallStrip(destination, chunk, lineOrigin, lineTangent, strip);
+    flushActiveWallStrip(destination, chunk, lineOrigin, lineTangent, strip, continuousGrid);
 }
 
 } // namespace
@@ -112,7 +119,8 @@ bool packedSurfaceAlbedosCompatible(float firstPacked, float secondPacked) noexc
 }
 
 void flushActiveWallStrip(std::vector<glm::vec4>& destination, glm::vec4 chunk, glm::ivec2 lineOrigin,
-                          glm::ivec2 lineTangent, ActiveWallStrip& strip) {
+                          glm::ivec2 lineTangent, ActiveWallStrip& strip,
+                          const SurfaceChunkContinuousGrid* continuousGrid) {
     if (!strip.active) {
         return;
     }
@@ -123,10 +131,12 @@ void flushActiveWallStrip(std::vector<glm::vec4>& destination, glm::vec4 chunk, 
     const float averageTemperature = strip.mergedSegmentCount > 0
                                          ? (strip.temperatureSumKelvin / static_cast<float>(strip.mergedSegmentCount))
                                          : strip.minimumTemperatureKelvin;
-    appendRegionalSurfaceWallPacked(destination, chunk, startVertex, endVertex,
-                                    strip.bottomLayer * surfaceVoxelHeightMeters,
-                                    strip.topLayer * surfaceVoxelHeightMeters, averageTemperature,
-                                    strip.packedMatteAlbedo, strip.insideOverhangCavity);
+    const glm::vec4 geomorphWord =
+        continuousGrid != nullptr ? continuousGrid->buildWallGeomorphWord(startVertex, endVertex) : glm::vec4{};
+    appendRegionalSurfaceWallPacked(
+        destination, chunk, startVertex, endVertex, strip.bottomLayer * surfaceVoxelHeightMeters,
+        strip.topLayer * surfaceVoxelHeightMeters, averageTemperature, strip.packedMatteAlbedo,
+        strip.insideOverhangCavity, continuousGrid != nullptr ? &geomorphWord : nullptr);
     strip.active = false;
 }
 
@@ -139,16 +149,18 @@ int computeMaximumMergedWallCells(float chunkEdgeMeters, double planetRadiusMete
 }
 
 void appendGreedySimpleInteriorSurfaceWalls(std::vector<glm::vec4>& destination, glm::vec4 chunk,
-                                            const SampledChunkCells& cells, int maximumMergedCells) {
+                                            const SampledChunkCells& cells, int maximumMergedCells,
+                                            const SurfaceChunkContinuousGrid* continuousGrid) {
     for (int east = 1; east < cellsPerSide; ++east) {
         emitSimpleInteriorLine(destination, chunk, {east, 0}, {0, 1}, true, cells, static_cast<std::size_t>(east - 1),
                                static_cast<std::size_t>(east), static_cast<std::size_t>(cellsPerSide),
-                               maximumMergedCells);
+                               maximumMergedCells, continuousGrid);
     }
     for (int south = 1; south < cellsPerSide; ++south) {
         emitSimpleInteriorLine(destination, chunk, {0, south}, {1, 0}, false, cells,
                                static_cast<std::size_t>(south - 1) * cellsPerSurfaceChunkSide,
-                               static_cast<std::size_t>(south) * cellsPerSurfaceChunkSide, 1U, maximumMergedCells);
+                               static_cast<std::size_t>(south) * cellsPerSurfaceChunkSide, 1U, maximumMergedCells,
+                               continuousGrid);
     }
 }
 

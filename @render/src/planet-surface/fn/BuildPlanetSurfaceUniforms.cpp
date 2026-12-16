@@ -67,6 +67,12 @@ PlanetSurfaceUniforms buildPlanetSurfaceUniforms(const engine::surfaceExplorer::
     };
     surface.cameraExposureScale = cameraExposureScale;
     surface.localMoonDirectionAndIrradianceScale = evaluateLocalLunarDirectionAndIrradiance(skyLayout, explorer);
+    surface.geomorphAndOutputParameters = {
+        surfaceGeomorphStartMeters,
+        surfaceGeomorphEndMeters,
+        0.0f,
+        0.0f,
+    };
     return surface;
 }
 

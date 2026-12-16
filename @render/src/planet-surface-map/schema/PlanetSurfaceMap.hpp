@@ -2,6 +2,7 @@
 
 #include "camera/schema/OrbitalDiagnosticOverlayMode.hpp"
 #include "planet-surface-map/schema/PlanetSurfaceMapLayer.hpp"
+#include "thermal-globe/schema/PackedGlobeVoronoiTopology.hpp"
 #include "voronoi-sphere/schema/VoronoiSphereGrid.hpp"
 
 #include <cstdint>
@@ -14,6 +15,8 @@ namespace derivean::render::world {
 
 struct PlanetSurfaceMap {
     std::shared_ptr<const derivean::world::voronoiSphere::VoronoiSphereGrid> grid;
+    // Pre-packed GPU Voronoi topology + BVH cached per VoronoiSphereGrid on the background map worker.
+    std::shared_ptr<const PackedGlobeVoronoiTopology> packedTopology;
     std::uint64_t visualRevision = 0U;
     double meanSurfaceRadiusMeters = 6.371e6;
     double meanSurfaceTemperatureKelvin = 1350.0;

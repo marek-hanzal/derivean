@@ -33,6 +33,8 @@ struct PlanetSurfaceUniforms {
     // xyz: local Moon unit direction (east, up, south), w: physical dark-adapted lunar irradiance scale.
     float4 localMoonDirectionAndIrradianceScale;
     SurfaceClipmapUniforms surfaceClipmap;
+    // x: geomorph start distance (m), y: geomorph end distance (m), z: linear HDR radiance output (>0.5), w: reserved.
+    float4 geomorphAndOutputParameters;
 };
 
 struct PlanetSurfaceVertexOutput {

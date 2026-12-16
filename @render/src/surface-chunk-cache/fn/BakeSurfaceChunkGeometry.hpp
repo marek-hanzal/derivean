@@ -2,6 +2,7 @@
 
 #include "regional-surface-geometry/schema/SampledSurfaceCell.hpp"
 #include "regional-surface-walls/fn/MergeRegionalSurfaceWalls.hpp"
+#include "regional-surface-walls/schema/SurfaceChunkContinuousGrid.hpp"
 #include "regional-surface-walls/schema/WallExternalCornerElevation.hpp"
 #include "surface-chunk-cache/schema/CachedSurfaceChunkGeometry.hpp"
 #include "surface-chunk-cache/schema/SurfaceChunkBorderLine.hpp"
@@ -47,6 +48,7 @@ void bakeUniformSurfaceChunk(CachedSurfaceChunkGeometry& output, glm::vec4 chunk
 
 void bakeSampledSurfaceChunk(CachedSurfaceChunkGeometry& output, glm::vec4 chunk, const SampledChunkCells& cells,
                              const std::array<SurfaceChunkBorderLine, 4U>& borderLines, double planetRadiusMeters,
-                             std::span<const WallExternalCornerElevation> extraCornerElevations = {});
+                             std::span<const WallExternalCornerElevation> extraCornerElevations = {},
+                             const SurfaceChunkContinuousGrid* continuousGrid = nullptr);
 
 } // namespace derivean::render::world

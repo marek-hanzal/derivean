@@ -64,14 +64,20 @@ inline void warmRegionalCrustCascadeForExplorer(const engine::surfaceExplorer::S
         const double speed = glm::length(explorer.lastObservedFlightVelocityMetersPerSecond);
         const glm::dvec2 forwardUnit = explorer.lastObservedFlightVelocityMetersPerSecond / speed;
         const glm::dvec2 rightUnit{-forwardUnit.y, forwardUnit.x};
-        // Prioritize forward trajectory tiles first so explorer grounding & foreground chunks always hit warm cache.
-        for (const double aheadMeters : {0.0, 40'000.0, 80'000.0}) {
-            stageADirections.push_back(toUnitDirection(center + forwardUnit * aheadMeters));
-        }
+        // Prioritize center -> forward -> full 3x3 360-degree Stage A neighborhood (+/-58 km, covering 196x196 km)
+        // -> ahead (+80 km) so rapid camera rotation never exposes cold Stage A horizon tiles.
+        stageADirections.push_back(toUnitDirection(center));
+        stageADirections.push_back(toUnitDirection(center + forwardUnit * 58'000.0));
         for (const double sideMeters : {-58'000.0, 58'000.0}) {
+            stageADirections.push_back(toUnitDirection(center + forwardUnit * 58'000.0 + rightUnit * sideMeters));
             stageADirections.push_back(toUnitDirection(center + rightUnit * sideMeters));
-            stageADirections.push_back(toUnitDirection(center + forwardUnit * 45'000.0 + rightUnit * sideMeters));
         }
+        for (const double offsetY : stageAOffsets) {
+            for (const double offsetX : stageAOffsets) {
+                stageADirections.push_back(toUnitDirection(center + glm::dvec2{offsetX, offsetY}));
+            }
+        }
+        stageADirections.push_back(toUnitDirection(center + forwardUnit * 80'000.0));
         if (warmStageB) {
             for (const double aheadMeters : {0.0, 4'000.0, 8'000.0, 12'000.0, 16'000.0}) {
                 stageBDirections.push_back(toUnitDirection(center + forwardUnit * aheadMeters));
@@ -80,6 +86,11 @@ inline void warmRegionalCrustCascadeForExplorer(const engine::surfaceExplorer::S
                 for (const double sideMeters : {-4'200.0, 4'200.0}) {
                     stageBDirections.push_back(
                         toUnitDirection(center + forwardUnit * aheadMeters + rightUnit * sideMeters));
+                }
+            }
+            for (const double offsetY : stageBOffsets) {
+                for (const double offsetX : stageBOffsets) {
+                    stageBDirections.push_back(toUnitDirection(center + glm::dvec2{offsetX, offsetY}));
                 }
             }
         }

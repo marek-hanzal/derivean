@@ -1,6 +1,7 @@
 #pragma once
 
 #include "regional-surface-geometry/schema/SampledSurfaceCell.hpp"
+#include "regional-surface-walls/schema/SurfaceChunkContinuousGrid.hpp"
 
 #include <cstdint>
 #include <glm/vec2.hpp>
@@ -31,9 +32,11 @@ inline constexpr float maximumMergedWallTemperatureSpanKelvin = 1.0f;
 [[nodiscard]] bool packedSurfaceAlbedosCompatible(float firstPacked, float secondPacked) noexcept;
 
 void flushActiveWallStrip(std::vector<glm::vec4>& destination, glm::vec4 chunk, glm::ivec2 lineOrigin,
-                          glm::ivec2 lineTangent, ActiveWallStrip& strip);
+                          glm::ivec2 lineTangent, ActiveWallStrip& strip,
+                          const SurfaceChunkContinuousGrid* continuousGrid = nullptr);
 
 void appendGreedySimpleInteriorSurfaceWalls(std::vector<glm::vec4>& destination, glm::vec4 chunk,
-                                            const SampledChunkCells& cells, int maximumMergedCells);
+                                            const SampledChunkCells& cells, int maximumMergedCells,
+                                            const SurfaceChunkContinuousGrid* continuousGrid = nullptr);
 
 } // namespace derivean::render::world
