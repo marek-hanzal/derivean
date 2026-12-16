@@ -23,7 +23,7 @@ struct alignas(16) PlanetSurfaceUniforms {
     std::uint32_t voxelGridVisible = 0U;
     std::uint32_t gapOffset = 0U;
     std::uint32_t heightfieldOffset = 0U;
-    std::uint32_t paddingSecond = 0U;
+    float cameraExposureScale = 0.94f;
 };
 
 static_assert(sizeof(PlanetSurfaceUniforms) == 256U);

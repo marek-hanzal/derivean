@@ -85,16 +85,17 @@ glm::dvec3 computeWorldSurfaceFlowTileDirectionAtFractions(const WorldSurfaceFlo
         (std::isfinite(planetRadiusMeters) && planetRadiusMeters > 0.0) ? planetRadiusMeters : 1.0;
     const double safeStride = (std::isfinite(tileStrideMeters) && tileStrideMeters > 0.0) ? tileStrideMeters : 1.0;
 
-    // Keep reconstructed coordinates strictly inside the owning cube face so quantize(center(key)) == key.
-    constexpr double maximumFaceAngleRadians = 0.25 * std::numbers::pi - 1.0e-9;
+    // Keep reconstructed tangent coordinates well away from the +/-90 degree gnomonic singularity while allowing
+    // cube-face seam tiles that straddle +/-45 degrees to maintain non-degenerate cell geometry across the seam.
+    constexpr double maximumProjectionAngleRadians = 0.45 * std::numbers::pi;
     const double horizontalMeters =
         (static_cast<double>(tileKey.tileHorizontalIndex) - 0.5 + horizontalFraction) * safeStride;
     const double verticalMeters =
         (static_cast<double>(tileKey.tileVerticalIndex) - 0.5 + verticalFraction) * safeStride;
     const double horizontalAngleRadians =
-        std::clamp(horizontalMeters / safeRadius, -maximumFaceAngleRadians, maximumFaceAngleRadians);
+        std::clamp(horizontalMeters / safeRadius, -maximumProjectionAngleRadians, maximumProjectionAngleRadians);
     const double verticalAngleRadians =
-        std::clamp(verticalMeters / safeRadius, -maximumFaceAngleRadians, maximumFaceAngleRadians);
+        std::clamp(verticalMeters / safeRadius, -maximumProjectionAngleRadians, maximumProjectionAngleRadians);
 
     const glm::dvec3 direction = basis.normalAxis + std::tan(horizontalAngleRadians) * basis.horizontalAxis +
                                  std::tan(verticalAngleRadians) * basis.verticalAxis;

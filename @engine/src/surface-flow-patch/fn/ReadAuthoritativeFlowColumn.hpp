@@ -11,7 +11,8 @@
 namespace derivean::engine::surfaceFlowPatch {
 
 // Extracts authoritative physical properties of a Voronoi surface column strictly from planetSnapshot
-// (fields, material, mechanics, tectonicSurface), including layer K-2 substrate temperature and conductance.
+// (fields, material, mechanics, tectonicSurface), including layer K-2 substrate temperature, conductance,
+// equation-of-state thermal expansivity, and authoritative global column tangent velocity.
 // Returns valid = false when required gravity or thermodynamic data are missing or invalid (zero 9.81 fallback).
 [[nodiscard]] AuthoritativeFlowColumnData readAuthoritativeFlowColumnData(const planetRun::Snapshot& planetSnapshot,
                                                                           std::uint32_t columnIndex) noexcept;

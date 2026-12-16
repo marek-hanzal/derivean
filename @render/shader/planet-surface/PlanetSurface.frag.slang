@@ -60,8 +60,9 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
 
     const float3 matteAlbedo = max(input.matteAlbedoAndOcclusion.xyz, float3(0.0)) * matteAlbedoGrainScale;
     const float3 reflectedRadiance = matteAlbedo * (float3(reflectedIrradiance) + flashlightIrradiance);
-    // Authoritative Planck blackbody emission directly from committed physical temperature (zero fabricated jitter).
-    const float thermalStepRelief = lerp(0.76, 1.0, smoothstep(0.45, 0.95, upwardFacing));
+    // Authoritative Planck blackbody emission directly from committed physical temperature (zero fabricated jitter);
+    // grazing vertical riser contrast reflects silicate dielectric directional Fresnel emissivity drop.
+    const float thermalStepRelief = lerp(0.68, 1.0, smoothstep(0.45, 0.95, upwardFacing));
     const float3 emissionRadiance = input.emissionRadianceAndTemperature.xyz * thermalStepRelief;
     float3 surfaceRadiance = reflectedRadiance + emissionRadiance;
 
@@ -89,7 +90,8 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
         }
     }
 
-    const float3 displayLinear = applyAgxToneMapping(surfaceRadiance, 0.94);
+    const float cameraExposure = uniforms.cameraExposureScale > 0.0 ? uniforms.cameraExposureScale : 0.94;
+    const float3 displayLinear = applyAgxToneMapping(surfaceRadiance, cameraExposure);
     float3 color = encodeLinearToSrgb(displayLinear);
     if (uniforms.voxelGridVisible != 0u) {
         color *= 1.0 - 0.22 * evaluateSurfaceVoxelGrid(faceCoordinates);

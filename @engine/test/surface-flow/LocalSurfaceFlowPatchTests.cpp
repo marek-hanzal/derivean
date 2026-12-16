@@ -3,8 +3,11 @@
 #include "matter/fn/ColumnGeometry.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "planet-initialization/fn/InitializePlanet.hpp"
+#include "planet-run/schema/PlanetModel.hpp"
 #include "planet-run/schema/Snapshot.hpp"
+#include "surface-flow-patch/fn/AdvanceSurfaceFlowMomentumOperators.hpp"
 #include "surface-flow-patch/fn/BuildLocalSurfaceFlowPatch.hpp"
+#include "surface-flow-patch/fn/EvaluateLocalSurfaceTides.hpp"
 #include "surface-flow-patch/fn/PersistentSurfaceFlowStore.hpp"
 #include "surface-flow-patch/fn/SamplePersistentSurfaceFlow.hpp"
 #include "surface-flow-patch/fn/StepLocalSurfaceFlowPatch.hpp"
@@ -199,7 +202,42 @@ bool checkZeroForcingQuiescentPatch() {
         std::fprintf(stderr, "[local-flow-test] Quiescent flat patch moved without forcing!\n");
         return false;
     }
-    return true;
+
+    // Exact uniform-elevation, uniform-temperature closed basin (g > 0, astronomy off, zero incoming flow):
+    // verifies exact bitwise zero RMS = 0.000e+00 m and max |q| = 0.000e+00 m^2/s.
+    LocalSurfaceFlowPatch exactFlatBasin = patch;
+    const double uniformTemperatureKelvin = exactFlatBasin.state.cells.front().temperatureKelvin;
+    std::ranges::fill(exactFlatBasin.cellBaseElevationsMeters, 0.0);
+    std::ranges::fill(exactFlatBasin.cellInitialBedsMeters, -16.0);
+    std::ranges::fill(exactFlatBasin.cellInitialGlobalTangentVelocitiesMetersPerSecond, glm::dvec3{0.0, 0.0, 0.0});
+    std::ranges::fill(exactFlatBasin.state.edgeUnitDischargesSquareMetersPerSecond, 0.0);
+    for (auto& cell : exactFlatBasin.state.cells) {
+        cell.bedElevationMeters = -16.0;
+        cell.mobileDepthMeters = 16.0;
+        cell.temperatureKelvin = uniformTemperatureKelvin;
+        cell.boundaryPrescribedHeadMeters = 0.0;
+        cell.boundaryRelaxationRatePerSecond = 0.0;
+    }
+    double exactMaximumDischarge = 0.0;
+    clock = initialClock;
+    for (int step = 0; step < 100; ++step) {
+        auto ledger = stepLocalSurfaceFlowPatch(exactFlatBasin, clock, 0.05, &workspace, nullptr, &rollback);
+        if (!ledger) {
+            return false;
+        }
+        exactMaximumDischarge = std::max(exactMaximumDischarge, ledger->maximumUnitDischargeSquareMetersPerSecond);
+        clock = simulation::time::advanceSimulationClock(clock, 0.05);
+    }
+    double exactSquaredSum = 0.0;
+    for (const auto& cell : exactFlatBasin.state.cells) {
+        const double deviation = cell.bedElevationMeters + cell.mobileDepthMeters;
+        exactSquaredSum += deviation * deviation;
+    }
+    const double exactRootMeanSquareMeters =
+        std::sqrt(exactSquaredSum / static_cast<double>(exactFlatBasin.state.cells.size()));
+    std::printf("  [local-quiescent-exact-flat] 100 steps RMS=%.3e m maxDischarge=%.3e m^2/s\n",
+                exactRootMeanSquareMeters, exactMaximumDischarge);
+    return exactRootMeanSquareMeters == 0.0 && exactMaximumDischarge == 0.0;
 }
 
 bool checkTidalDrivingSubstrateAndMultiSubstepLedger() {
@@ -1002,6 +1040,315 @@ bool checkAuditMultiBatchCatchUpPastThirtySeconds(const planetRun::Snapshot& sna
     return true;
 }
 
+bool checkReauditCameraPathInvarianceAndLedgerAccounting(core::WorkQueue& workQueue) {
+    // 1. Exact C++23 reproducer from the 4E.1 re-audit: direct(A) vs visit(A -> B(+128m) -> A) at i = 0, 40, 200.
+    const auto worldResult =
+        planetRun::PlanetModel::initialize(planetRun::Configuration{}, 1U, std::stop_token{}, workQueue);
+    if (!worldResult || !*worldResult) {
+        std::fprintf(stderr, "[local-flow-test] Re-audit PlanetModel::initialize failed.\n");
+        return false;
+    }
+    const auto& world = **worldResult;
+    const auto initialClock = world.sample->time.elapsedSeconds.toSimulationClock();
+
+    PersistentSurfaceFlowStore directStore{};
+    PersistentSurfaceFlowStore visitStore{};
+    const auto loadTile = [&](PersistentSurfaceFlowStore& store, glm::dvec3 direction) -> LocalSurfaceFlowPatch* {
+        auto acquired = selectOrAcquirePersistentSurfaceFlowTile(store, world, direction, 0.0, false, &workQueue);
+        return acquired ? *acquired : nullptr;
+    };
+
+    const LocalSurfaceFlowPatch* tileA = loadTile(directStore, {1.0, 0.0, 0.0});
+    if (tileA == nullptr || !tileA->hasActiveMobileFlow) {
+        return false;
+    }
+    const double radiusMeters = tileA->planetRadiusMeters;
+    const auto offsetEast = [&](double meters) {
+        return glm::normalize(tileA->centerDirectionUnit + tileA->eastAxisUnit * (meters / radiusMeters));
+    };
+
+    if (loadTile(visitStore, offsetEast(0.0)) == nullptr || loadTile(visitStore, offsetEast(128.0)) == nullptr ||
+        loadTile(visitStore, offsetEast(0.0)) == nullptr) {
+        return false;
+    }
+
+    const auto sampleHeightAtFortyEightMeters = [&](const PersistentSurfaceFlowStore& store) {
+        const auto sample = samplePersistentSurfaceFlowAtDirection(store, offsetEast(48.0), radiusMeters);
+        return sample.valid ? sample.surfaceElevationMeters : std::numeric_limits<double>::quiet_NaN();
+    };
+    const auto stepOnce = [&](PersistentSurfaceFlowStore& store, double& radiatedOut) -> bool {
+        const auto clock = simulation::time::advanceSimulationClock(initialClock, store.sessionElapsedSeconds);
+        auto ledger = stepActivePersistentSurfaceFlowTile(store, clock, 0.05, &workQueue);
+        if (!ledger) {
+            return false;
+        }
+        radiatedOut = ledger->radiatedEnergyJoules;
+        return true;
+    };
+
+    bool reproducerPassed = true;
+    double cumulativeGroupRadiationJoules = 0.0;
+    for (int stepIndex = 0; stepIndex <= 200; ++stepIndex) {
+        if (stepIndex > 0) {
+            double directRadiation = 0.0;
+            double visitRadiation = 0.0;
+            if (!stepOnce(directStore, directRadiation) || !stepOnce(visitStore, visitRadiation)) {
+                return false;
+            }
+            cumulativeGroupRadiationJoules += visitRadiation;
+        }
+        if (stepIndex != 0 && stepIndex != 40 && stepIndex != 200) {
+            continue;
+        }
+        double recordedTileRadiationJoules = 0.0;
+        for (const auto& [tileKey, tileEntry] : visitStore.tiles) {
+            static_cast<void>(tileKey);
+            recordedTileRadiationJoules += tileEntry.patch.cumulativeLedger.radiatedEnergyJoules;
+        }
+        const double heightDifferenceMeters =
+            sampleHeightAtFortyEightMeters(directStore) - sampleHeightAtFortyEightMeters(visitStore);
+        std::printf("  [reaudit-P1 direct-vs-visit i=%3d] dH=%.8g m groupRad=%.10g J recordedRad=%.10g J\n", stepIndex,
+                    heightDifferenceMeters, cumulativeGroupRadiationJoules, recordedTileRadiationJoules);
+        reproducerPassed &= (heightDifferenceMeters == 0.0) &&
+                            (std::abs(recordedTileRadiationJoules - cumulativeGroupRadiationJoules) <=
+                             1.0e-9 * (1.0 + cumulativeGroupRadiationJoules));
+    }
+    const PatchComparison directVsVisitComparison =
+        comparePatches(*activePersistentSurfaceFlowTile(directStore), *activePersistentSurfaceFlowTile(visitStore));
+    reproducerPassed &= directVsVisitComparison.bitwiseIdentical;
+    if (!reproducerPassed) {
+        std::fprintf(stderr, "[local-flow-test] Re-audit P1 direct-vs-visit or ledger check failed!\n");
+        return false;
+    }
+
+    // 2. Pre-loaded (west, center, east) with center active vs west active -> exact 0.000000 m in center.
+    PersistentSurfaceFlowStore centerActiveStore{};
+    PersistentSurfaceFlowStore westActiveStore{};
+    if (loadTile(centerActiveStore, offsetEast(-128.0)) == nullptr ||
+        loadTile(centerActiveStore, offsetEast(0.0)) == nullptr ||
+        loadTile(centerActiveStore, offsetEast(128.0)) == nullptr ||
+        loadTile(centerActiveStore, offsetEast(0.0)) == nullptr ||
+        loadTile(westActiveStore, offsetEast(-128.0)) == nullptr ||
+        loadTile(westActiveStore, offsetEast(0.0)) == nullptr ||
+        loadTile(westActiveStore, offsetEast(128.0)) == nullptr ||
+        loadTile(westActiveStore, offsetEast(-128.0)) == nullptr) {
+        return false;
+    }
+    double centerGroupRadiation = 0.0;
+    double westGroupRadiation = 0.0;
+    for (int stepIndex = 0; stepIndex < 200; ++stepIndex) {
+        double stepCenterRadiation = 0.0;
+        double stepWestRadiation = 0.0;
+        if (!stepOnce(centerActiveStore, stepCenterRadiation) || !stepOnce(westActiveStore, stepWestRadiation)) {
+            return false;
+        }
+        centerGroupRadiation += stepCenterRadiation;
+        westGroupRadiation += stepWestRadiation;
+    }
+    const WorldSurfaceFlowTileKey centerKey = tileA->tileKey;
+    const auto centerInFirst = centerActiveStore.tiles.find(centerKey);
+    const auto centerInSecond = westActiveStore.tiles.find(centerKey);
+    if (centerInFirst == centerActiveStore.tiles.end() || centerInSecond == westActiveStore.tiles.end()) {
+        return false;
+    }
+    const PatchComparison focusComparison = comparePatches(centerInFirst->second.patch, centerInSecond->second.patch);
+    double centerRecordedRadiation = 0.0;
+    for (const auto& [tileKey, tileEntry] : centerActiveStore.tiles) {
+        static_cast<void>(tileKey);
+        centerRecordedRadiation += tileEntry.patch.cumulativeLedger.radiatedEnergyJoules;
+    }
+    double westRecordedRadiation = 0.0;
+    for (const auto& [tileKey, tileEntry] : westActiveStore.tiles) {
+        static_cast<void>(tileKey);
+        westRecordedRadiation += tileEntry.patch.cumulativeLedger.radiatedEnergyJoules;
+    }
+    std::printf("  [reaudit-P1 west-center-east] centerDiff=%.6f m bitwise=%d centerRadErr=%.3e westRadErr=%.3e\n",
+                focusComparison.maximumSurfaceDifferenceMeters, focusComparison.bitwiseIdentical ? 1 : 0,
+                std::abs(centerRecordedRadiation - centerGroupRadiation) / (1.0 + centerGroupRadiation),
+                std::abs(westRecordedRadiation - westGroupRadiation) / (1.0 + westGroupRadiation));
+    if (!focusComparison.bitwiseIdentical || focusComparison.maximumSurfaceDifferenceMeters != 0.0 ||
+        std::abs(centerRecordedRadiation - centerGroupRadiation) > 1.0e-9 * (1.0 + centerGroupRadiation) ||
+        std::abs(westRecordedRadiation - westGroupRadiation) > 1.0e-9 * (1.0 + westGroupRadiation)) {
+        std::fprintf(stderr, "[local-flow-test] Re-audit P1 (west, center, east) focus invariance failed!\n");
+        return false;
+    }
+
+    // 3. Evicting a neighbor tile past the 16-tile hot cap changes A by 0.000000 m and preserves B's ledger on restore.
+    PersistentSurfaceFlowStore continuousDirectStore{};
+    PersistentSurfaceFlowStore continuousPairStore{};
+    PersistentSurfaceFlowStore evictionStore{};
+    if (loadTile(continuousDirectStore, offsetEast(0.0)) == nullptr ||
+        loadTile(continuousPairStore, offsetEast(0.0)) == nullptr ||
+        loadTile(continuousPairStore, offsetEast(128.0)) == nullptr ||
+        loadTile(continuousPairStore, offsetEast(0.0)) == nullptr ||
+        loadTile(evictionStore, offsetEast(0.0)) == nullptr || loadTile(evictionStore, offsetEast(128.0)) == nullptr ||
+        loadTile(evictionStore, offsetEast(0.0)) == nullptr) {
+        return false;
+    }
+    auto continuousDirectClock = initialClock;
+    auto continuousPairClock = initialClock;
+    auto evictionClock = initialClock;
+    if (!stepStoreFixedSubsteps(continuousDirectStore, continuousDirectClock, 200, 0.05, &workQueue) ||
+        !stepStoreFixedSubsteps(continuousPairStore, continuousPairClock, 200, 0.05, &workQueue) ||
+        !stepStoreFixedSubsteps(evictionStore, evictionClock, 100, 0.05, &workQueue)) {
+        return false;
+    }
+    for (int distantIndex = 2; distantIndex <= 21; ++distantIndex) {
+        if (!selectOrAcquirePersistentSurfaceFlowTile(evictionStore, world,
+                                                      offsetEast(300.0 * static_cast<double>(distantIndex)),
+                                                      evictionStore.sessionElapsedSeconds, false, &workQueue)) {
+            return false;
+        }
+    }
+    const WorldSurfaceFlowTileKey neighborKey = quantizeWorldSurfaceFlowTileKey(
+        world.runIdentity, world.sample->matter->fields->revision, offsetEast(128.0), radiusMeters);
+    const bool neighborArchived = evictionStore.archivedTiles.contains(neighborKey);
+    if (!selectOrAcquirePersistentSurfaceFlowTile(evictionStore, world, offsetEast(0.0),
+                                                  evictionStore.sessionElapsedSeconds, false, &workQueue) ||
+        !stepStoreFixedSubsteps(evictionStore, evictionClock, 100, 0.05, &workQueue)) {
+        return false;
+    }
+    const PatchComparison evictionAComparison = comparePatches(*activePersistentSurfaceFlowTile(continuousDirectStore),
+                                                               *activePersistentSurfaceFlowTile(evictionStore));
+    auto restoredB = selectOrAcquirePersistentSurfaceFlowTile(evictionStore, world, offsetEast(128.0),
+                                                              evictionStore.sessionElapsedSeconds, false, &workQueue);
+    const auto continuousBIterator = continuousPairStore.tiles.find(neighborKey);
+    if (!restoredB || continuousBIterator == continuousPairStore.tiles.end()) {
+        return false;
+    }
+    const PatchComparison evictionBComparison = comparePatches(continuousBIterator->second.patch, **restoredB);
+    const double restoredBLedgerError =
+        std::abs((*restoredB)->cumulativeLedger.radiatedEnergyJoules -
+                 continuousBIterator->second.patch.cumulativeLedger.radiatedEnergyJoules) /
+        (1.0 + continuousBIterator->second.patch.cumulativeLedger.radiatedEnergyJoules);
+    std::printf("  [reaudit-P1 neighbor-eviction] archivedB=%d dH_A=%.6f m bitA=%d dH_B=%.6f m bitB=%d radErrB=%.3e\n",
+                neighborArchived ? 1 : 0, evictionAComparison.maximumSurfaceDifferenceMeters,
+                evictionAComparison.bitwiseIdentical ? 1 : 0, evictionBComparison.maximumSurfaceDifferenceMeters,
+                evictionBComparison.bitwiseIdentical ? 1 : 0, restoredBLedgerError);
+    if (!neighborArchived || !evictionAComparison.bitwiseIdentical || !evictionBComparison.bitwiseIdentical ||
+        restoredBLedgerError > 1.0e-12) {
+        std::fprintf(stderr, "[local-flow-test] Re-audit P1 neighbor eviction invariance failed!\n");
+        return false;
+    }
+
+    // 4. Crossing a cube-face boundary edge (+X face 0 vs +Z face 4): visiting cross-face neighbor yields 0.000000 m.
+    const double faceOffsetRadians = 40.0 / radiusMeters;
+    const glm::dvec3 faceZeroSite = glm::normalize(glm::dvec3{1.0, 0.0, 1.0 - faceOffsetRadians});
+    const glm::dvec3 faceFourNeighbor = glm::normalize(glm::dvec3{1.0 - faceOffsetRadians, 0.0, 1.0});
+    PersistentSurfaceFlowStore faceDirectStore{};
+    PersistentSurfaceFlowStore faceVisitStore{};
+    const auto* faceDirectTile = loadTile(faceDirectStore, faceZeroSite);
+    const auto* faceVisitTile = loadTile(faceVisitStore, faceZeroSite);
+    const auto* faceCrossNeighbor = loadTile(faceVisitStore, faceFourNeighbor);
+    const auto* faceReturnTile = loadTile(faceVisitStore, faceZeroSite);
+    if (faceDirectTile == nullptr || faceVisitTile == nullptr || faceCrossNeighbor == nullptr ||
+        faceReturnTile == nullptr ||
+        faceDirectTile->tileKey.cubeFaceIndex == faceCrossNeighbor->tileKey.cubeFaceIndex) {
+        std::fprintf(stderr, "[local-flow-test] Failed to straddle a cube-face seam for cross-face test.\n");
+        return false;
+    }
+    auto faceDirectClock = initialClock;
+    auto faceVisitClock = initialClock;
+    if (!stepStoreFixedSubsteps(faceDirectStore, faceDirectClock, 100, 0.05, &workQueue) ||
+        !stepStoreFixedSubsteps(faceVisitStore, faceVisitClock, 100, 0.05, &workQueue)) {
+        return false;
+    }
+    const PatchComparison crossFaceComparison = comparePatches(*activePersistentSurfaceFlowTile(faceDirectStore),
+                                                               *activePersistentSurfaceFlowTile(faceVisitStore));
+    std::printf("  [reaudit-P1 cube-face-seam] faces=(%u,%u) dH=%.6f m bitwise=%d\n",
+                faceDirectTile->tileKey.cubeFaceIndex, faceCrossNeighbor->tileKey.cubeFaceIndex,
+                crossFaceComparison.maximumSurfaceDifferenceMeters, crossFaceComparison.bitwiseIdentical ? 1 : 0);
+    return crossFaceComparison.bitwiseIdentical && crossFaceComparison.maximumSurfaceDifferenceMeters == 0.0;
+}
+
+bool checkPhysicalLaplaceTidesCoriolisAndBaroclinicDriving() {
+    auto fixture = buildPlanetFixture(42U, 2U, 4U, 2600.0, 0.0);
+    if (!fixture || !fixture->snapshot) {
+        return false;
+    }
+    const auto initialClock = fixture->snapshot->sample->time.elapsedSeconds.toSimulationClock();
+
+    // 1. Rotary Laplace barotropic tidal velocity: strong (~2-6 m/s) in Hadean magma ocean, zero when astronomy off.
+    LocalSurfaceFlowPatch tidalPatch{};
+    initializeLocalSurfaceFlowPatch(tidalPatch, *fixture->snapshot, glm::normalize(glm::dvec3{0.6, 0.5, 0.62}),
+                                    initialClock);
+    const LocalAstronomicalTidalForcing forcing = evaluateLocalAstronomicalTidalForcing(tidalPatch, initialClock);
+    const glm::dvec3 magmaVelocity = evaluateForcedLaplaceTidalVelocityMetersPerSecond(
+        forcing, tidalPatch.planetRadiusMeters, tidalPatch.centerDirectionUnit, 16.0, 1.0, 2900.0, 0.0025);
+    const glm::dvec3 viscousVelocity = evaluateForcedLaplaceTidalVelocityMetersPerSecond(
+        forcing, tidalPatch.planetRadiusMeters, tidalPatch.centerDirectionUnit, 4.0, 1.0e5, 2900.0, 0.0025);
+    const glm::dvec3 zeroForcingVelocity = evaluateForcedLaplaceTidalVelocityMetersPerSecond(
+        LocalAstronomicalTidalForcing{}, tidalPatch.planetRadiusMeters, tidalPatch.centerDirectionUnit, 16.0, 1.0,
+        2900.0, 0.0025);
+    const double magmaSpeed = glm::length(magmaVelocity);
+    const double viscousSpeed = glm::length(viscousVelocity);
+    const double zeroSpeed = glm::length(zeroForcingVelocity);
+
+    // 2. Coriolis sign check: eastward flow deflects south (+q_south) in Northern Hemisphere, north in Southern.
+    LocalSurfaceFlowPatch northPatch{};
+    LocalSurfaceFlowPatch southPatch{};
+    initializeLocalSurfaceFlowPatch(northPatch, *fixture->snapshot, glm::normalize(glm::dvec3{0.7, 0.7, 0.14}),
+                                    initialClock);
+    initializeLocalSurfaceFlowPatch(southPatch, *fixture->snapshot, glm::normalize(glm::dvec3{0.7, -0.7, 0.14}),
+                                    initialClock);
+    const std::uint32_t side = northPatch.gridSideCells;
+    std::ranges::fill(northPatch.state.edgeUnitDischargesSquareMetersPerSecond, 0.0);
+    std::ranges::fill(southPatch.state.edgeUnitDischargesSquareMetersPerSecond, 0.0);
+    for (std::uint32_t row = 0U; row < side; ++row) {
+        for (std::uint32_t column = 0U; column + 1U < side; ++column) {
+            northPatch.state.edgeUnitDischargesSquareMetersPerSecond[horizontalInternalEdgeIndex(row, column, side)] =
+                50.0;
+            southPatch.state.edgeUnitDischargesSquareMetersPerSecond[horizontalInternalEdgeIndex(row, column, side)] =
+                50.0;
+        }
+    }
+    std::vector<double> scratch{};
+    const LocalAstronomicalTidalForcing northForcing = evaluateLocalAstronomicalTidalForcing(northPatch, initialClock);
+    const LocalAstronomicalTidalForcing southForcing = evaluateLocalAstronomicalTidalForcing(southPatch, initialClock);
+    advancePatchMomentumPreStep(northPatch, northForcing, 10.0, scratch);
+    advancePatchMomentumPreStep(southPatch, southForcing, 10.0, scratch);
+    const double northDeflectedSouthDischarge =
+        northPatch.state.edgeUnitDischargesSquareMetersPerSecond[verticalInternalEdgeIndex(side / 2U, side / 2U, side)];
+    const double southDeflectedSouthDischarge =
+        southPatch.state.edgeUnitDischargesSquareMetersPerSecond[verticalInternalEdgeIndex(side / 2U, side / 2U, side)];
+
+    // 3. Boussinesq baroclinic buoyancy check: lateral temperature gradient drives horizontal flow on a flat closed
+    // bed.
+    LocalSurfaceFlowPatch baroclinicPatch{};
+    baroclinicPatch.enableAstronomicalForcing = false;
+    initializeLocalSurfaceFlowPatch(baroclinicPatch, *fixture->snapshot, glm::dvec3{0.0, 0.0, 1.0}, initialClock);
+    for (auto& cell : baroclinicPatch.state.cells) {
+        cell.boundaryRelaxationRatePerSecond = 0.0;
+    }
+    std::ranges::fill(baroclinicPatch.cellOpenBoundaryMask, 0U);
+    baroclinicPatch.solverConfiguration.enableThermalEvolution = false;
+    baroclinicPatch.solverConfiguration.enablePhaseExchange = false;
+    for (std::uint32_t row = 0U; row < side; ++row) {
+        for (std::uint32_t column = 0U; column < side; ++column) {
+            const std::size_t index = static_cast<std::size_t>(row) * side + column;
+            baroclinicPatch.state.cells[index].temperatureKelvin += (column < side / 2U) ? 120.0 : -120.0;
+        }
+    }
+    SurfaceFlowWorkspace workspace{};
+    SurfaceFlowState rollback{};
+    auto baroclinicLedger =
+        stepLocalSurfaceFlowPatch(baroclinicPatch, initialClock, 0.50, &workspace, nullptr, &rollback);
+    if (!baroclinicLedger) {
+        return false;
+    }
+
+    std::printf("  [physical-driving] LaplaceMagma=%.2f m/s viscous=%.4f m/s zero=%.1f m/s | "
+                "Coriolis(N=%+.4f, S=%+.4f m^2/s) | baroclinicMaxQ=%.4e m^2/s alpha=%.2e /K\n",
+                magmaSpeed, viscousSpeed, zeroSpeed, northDeflectedSouthDischarge, southDeflectedSouthDischarge,
+                baroclinicLedger->maximumUnitDischargeSquareMetersPerSecond,
+                baroclinicPatch.cellThermalExpansivitiesPerKelvin.front());
+
+    return (magmaSpeed > 1.0 && magmaSpeed < 10.0) && (viscousSpeed < 0.05) && (zeroSpeed == 0.0) &&
+           (northDeflectedSouthDischarge > 0.05) && (southDeflectedSouthDischarge < -0.05) &&
+           (baroclinicLedger->maximumUnitDischargeSquareMetersPerSecond > 1.0e-3) &&
+           (baroclinicPatch.cellThermalExpansivitiesPerKelvin.front() > 1.0e-6);
+}
+
 bool checkAllPhase4E1AuditReproductions() {
     auto auditFixture = buildPlanetFixture(42U, 4U, 8U, 2400.0, 0.05, 420U);
     if (!auditFixture || !auditFixture->snapshot) {
@@ -1010,7 +1357,9 @@ bool checkAllPhase4E1AuditReproductions() {
     core::WorkQueue workQueue(4U);
     return checkAuditSingleOwnerSeamAndNoTimeSkip(*auditFixture->snapshot, workQueue) &&
            checkAuditHotCacheEvictionPreservesState(*auditFixture->snapshot, workQueue) &&
-           checkAuditMultiBatchCatchUpPastThirtySeconds(*auditFixture->snapshot, workQueue);
+           checkAuditMultiBatchCatchUpPastThirtySeconds(*auditFixture->snapshot, workQueue) &&
+           checkReauditCameraPathInvarianceAndLedgerAccounting(workQueue) &&
+           checkPhysicalLaplaceTidesCoriolisAndBaroclinicDriving();
 }
 
 } // namespace

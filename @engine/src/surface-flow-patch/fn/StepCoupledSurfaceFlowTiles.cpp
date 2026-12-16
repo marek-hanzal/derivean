@@ -1,106 +1,143 @@
 #include "surface-flow-patch/fn/StepCoupledSurfaceFlowTiles.hpp"
 
-#include "surface-flow-patch/fn/BuildCoupledSurfaceFlowGroup.hpp"
-#include "surface-flow-patch/fn/EvaluateLocalSurfaceTides.hpp"
+#include "matter/fn/MaterialTotals.hpp"
+#include "surface-flow-patch/fn/AdvanceSurfaceFlowMomentumOperators.hpp"
 #include "surface-flow-patch/fn/StepLocalSurfaceFlowPatch.hpp"
-#include "surface-flow-patch/fn/WorldSurfaceFlowTileFrame.hpp"
-#include "surface-flow/fn/AccumulateSurfaceFlowLedger.hpp"
-#include "surface-flow/fn/EvolveSurfaceFlow.hpp"
-#include "time/fn/SimulationClockOperations.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <format>
-#include <glm/geometric.hpp>
 #include <utility>
 
 namespace derivean::engine::surfaceFlowPatch {
 namespace {
 
-void applyCoupledGroupAstronomicalForcing(std::span<LocalSurfaceFlowPatch* const> coupledTiles,
-                                          const CoupledSurfaceFlowGroupLayout& layout,
-                                          simulation::surfaceFlow::SurfaceFlowState& coupledState,
-                                          const simulation::time::SimulationClock& stepClock) noexcept {
-    const std::uint32_t side = layout.gridSideCells;
-    for (std::size_t tileIndex = 0U; tileIndex < coupledTiles.size(); ++tileIndex) {
-        const auto& tile = *coupledTiles[tileIndex];
-        const std::size_t cellOffset = tileIndex * layout.cellsPerTile;
-        const double tileStrideMeters = static_cast<double>(side) * tile.cellSpacingMeters;
-        const LocalAstronomicalTidalForcing forcing = evaluateLocalAstronomicalTidalForcing(tile, stepClock);
+struct TileRollbackSnapshot {
+    simulation::surfaceFlow::SurfaceFlowState state{};
+    double localElapsedSeconds = 0.0;
+    simulation::time::SimulationClock lastSimulationClock{};
+    simulation::surfaceFlow::SurfaceFlowLedger cumulativeLedger{};
+};
 
-        for (std::uint32_t row = 0U; row < side; ++row) {
-            for (std::uint32_t column = 0U; column < side; ++column) {
-                const std::size_t localIndex = static_cast<std::size_t>(row) * side + column;
-                auto& cell = coupledState.cells[cellOffset + localIndex];
-                if (!tile.enableAstronomicalForcing) {
-                    cell.tidalPotentialJoulesPerKilogram = 0.0;
-                    cell.solarIrradianceWattsPerSquareMeter = 0.0;
-                    if (cell.boundaryRelaxationRatePerSecond > 0.0) {
-                        cell.boundaryPrescribedHeadMeters = tile.cellBaseElevationsMeters[localIndex];
-                    }
-                    continue;
-                }
-                const glm::dvec3 direction = computeWorldSurfaceFlowTileCellDirection(
-                    tile.tileKey, row, column, side, tile.planetRadiusMeters, tileStrideMeters);
-                cell.tidalPotentialJoulesPerKilogram =
-                    evaluateAbsoluteTidalPotentialJoulesPerKilogram(forcing, direction);
-                cell.solarIrradianceWattsPerSquareMeter = forcing.subsolarIrradianceWattsPerSquareMeter *
-                                                          std::max(0.0, glm::dot(direction, forcing.sunDirectionUnit));
-                if (cell.boundaryRelaxationRatePerSecond > 0.0 && cell.gravityMetersPerSecondSquared > 0.0) {
-                    cell.boundaryPrescribedHeadMeters =
-                        tile.cellBaseElevationsMeters[localIndex] +
-                        cell.tidalPotentialJoulesPerKilogram / cell.gravityMetersPerSecondSquared;
-                }
-            }
-        }
+[[nodiscard]] simulation::surfaceFlow::SurfaceFlowLedger aggregateSpatialTileLedgers(
+    std::span<const simulation::surfaceFlow::SurfaceFlowLedger> tileLedgers) noexcept {
+    if (tileLedgers.empty()) {
+        return {};
     }
+    world::CompensatedSum initialMobileVolumeSum{};
+    world::CompensatedSum finalMobileVolumeSum{};
+    world::CompensatedSum initialTotalVolumeSum{};
+    world::CompensatedSum finalTotalVolumeSum{};
+    world::CompensatedSum boundaryVolumeSum{};
+    world::CompensatedSum massResidualSum{};
+    world::CompensatedSum netSolidifiedSum{};
+    world::CompensatedSum viscousDissipationSum{};
+    world::CompensatedSum radiatedEnergySum{};
+    world::CompensatedSum absorbedSolarSum{};
+    world::CompensatedSum substrateConductionSum{};
+    world::CompensatedSum availableLiquidDepthSum{};
+
+    double maximumSubstepVolumeResidual = 0.0;
+    double maximumSubstepMassResidual = 0.0;
+    double maximumRelativeMassError = 0.0;
+    double maximumUnitDischarge = 0.0;
+    std::uint32_t totalLinearIterations = 0U;
+
+    for (const auto& ledger : tileLedgers) {
+        world::accumulate(initialMobileVolumeSum, ledger.initialMobileVolumeCubicMeters);
+        world::accumulate(finalMobileVolumeSum, ledger.finalMobileVolumeCubicMeters);
+        world::accumulate(initialTotalVolumeSum, ledger.initialTotalVolumeCubicMeters);
+        world::accumulate(finalTotalVolumeSum, ledger.finalTotalVolumeCubicMeters);
+        world::accumulate(boundaryVolumeSum, ledger.boundaryVolumeFluxCubicMeters);
+        world::accumulate(massResidualSum, ledger.massConservationResidualKilograms);
+        world::accumulate(netSolidifiedSum, ledger.netSolidifiedVolumeCubicMeters);
+        world::accumulate(viscousDissipationSum, ledger.viscousDissipationEnergyJoules);
+        world::accumulate(radiatedEnergySum, ledger.radiatedEnergyJoules);
+        world::accumulate(absorbedSolarSum, ledger.absorbedSolarEnergyJoules);
+        world::accumulate(substrateConductionSum, ledger.substrateConductionEnergyJoules);
+        world::accumulate(availableLiquidDepthSum, ledger.availableLiquidDepthMeters);
+
+        maximumSubstepVolumeResidual =
+            std::max(maximumSubstepVolumeResidual, ledger.maximumSubstepVolumeResidualCubicMeters);
+        maximumSubstepMassResidual = std::max(maximumSubstepMassResidual, ledger.maximumSubstepMassResidualKilograms);
+        maximumRelativeMassError = std::max(maximumRelativeMassError, ledger.relativeMassConservationError);
+        maximumUnitDischarge = std::max(maximumUnitDischarge, ledger.maximumUnitDischargeSquareMetersPerSecond);
+        totalLinearIterations += ledger.linearSolverIterations;
+    }
+
+    const double initialTotalVolume = world::combined(initialTotalVolumeSum);
+    const double finalTotalVolume = world::combined(finalTotalVolumeSum);
+    const double totalBoundaryVolume = world::combined(boundaryVolumeSum);
+    const double volumeResidual = (finalTotalVolume - initialTotalVolume) - totalBoundaryVolume;
+    const double volumeScale =
+        std::max({std::abs(initialTotalVolume), std::abs(finalTotalVolume), std::abs(totalBoundaryVolume), 1.0});
+
+    return simulation::surfaceFlow::SurfaceFlowLedger{
+        .initialMobileVolumeCubicMeters = world::combined(initialMobileVolumeSum),
+        .finalMobileVolumeCubicMeters = world::combined(finalMobileVolumeSum),
+        .initialTotalVolumeCubicMeters = initialTotalVolume,
+        .finalTotalVolumeCubicMeters = finalTotalVolume,
+        .boundaryVolumeFluxCubicMeters = totalBoundaryVolume,
+        .volumeConservationResidualCubicMeters = volumeResidual,
+        .relativeVolumeConservationError = std::abs(volumeResidual) / volumeScale,
+        .massConservationResidualKilograms = world::combined(massResidualSum),
+        .relativeMassConservationError = maximumRelativeMassError,
+        .maximumSubstepVolumeResidualCubicMeters = maximumSubstepVolumeResidual,
+        .maximumSubstepMassResidualKilograms = maximumSubstepMassResidual,
+        .availableLiquidDepthMeters =
+            world::combined(availableLiquidDepthSum) / static_cast<double>(tileLedgers.size()),
+        .netSolidifiedVolumeCubicMeters = world::combined(netSolidifiedSum),
+        .viscousDissipationEnergyJoules = world::combined(viscousDissipationSum),
+        .radiatedEnergyJoules = world::combined(radiatedEnergySum),
+        .absorbedSolarEnergyJoules = world::combined(absorbedSolarSum),
+        .substrateConductionEnergyJoules = world::combined(substrateConductionSum),
+        .maximumUnitDischargeSquareMetersPerSecond = maximumUnitDischarge,
+        .substepCount = tileLedgers.front().substepCount,
+        .linearSolverIterations = totalLinearIterations,
+    };
 }
 
-void commitCoupledGroupResults(PersistentSurfaceFlowStore& store, std::span<LocalSurfaceFlowPatch* const> coupledTiles,
-                               const CoupledSurfaceFlowGroupLayout& layout,
-                               const simulation::time::SimulationClock& finalClock, int substepCount,
-                               double substepSeconds,
-                               const simulation::surfaceFlow::SurfaceFlowLedger& aggregatedLedger) {
-    const std::uint32_t side = layout.gridSideCells;
-    const auto& coupledState = store.coupledStateBuffer;
+void recordSynchronizedSeamDischarges(PersistentSurfaceFlowStore& store,
+                                      std::span<LocalSurfaceFlowPatch* const> coupledTiles) {
+    const std::size_t tileCount = coupledTiles.size();
+    for (std::size_t firstIndex = 0U; firstIndex < tileCount; ++firstIndex) {
+        const auto& firstTile = *coupledTiles[firstIndex];
+        const std::uint32_t side = firstTile.gridSideCells;
+        if (side < 2U) {
+            continue;
+        }
+        for (std::size_t secondIndex = firstIndex + 1U; secondIndex < tileCount; ++secondIndex) {
+            const auto& secondTile = *coupledTiles[secondIndex];
+            if (firstTile.tileKey.cubeFaceIndex != secondTile.tileKey.cubeFaceIndex ||
+                secondTile.gridSideCells != side) {
+                continue;
+            }
+            const bool isEastWestSeam =
+                secondTile.tileKey.tileHorizontalIndex == firstTile.tileKey.tileHorizontalIndex + 1 &&
+                secondTile.tileKey.tileVerticalIndex == firstTile.tileKey.tileVerticalIndex;
+            const bool isNorthSouthSeam =
+                secondTile.tileKey.tileVerticalIndex == firstTile.tileKey.tileVerticalIndex + 1 &&
+                secondTile.tileKey.tileHorizontalIndex == firstTile.tileKey.tileHorizontalIndex;
+            if (!isEastWestSeam && !isNorthSouthSeam) {
+                continue;
+            }
 
-    for (std::size_t tileIndex = 0U; tileIndex < coupledTiles.size(); ++tileIndex) {
-        auto& tile = *coupledTiles[tileIndex];
-        const std::size_t cellOffset = tileIndex * layout.cellsPerTile;
-        const std::size_t edgeOffset = tileIndex * layout.internalEdgesPerTile;
-
-        for (std::uint32_t row = 0U; row < side; ++row) {
-            for (std::uint32_t column = 0U; column < side; ++column) {
-                const std::size_t localIndex = static_cast<std::size_t>(row) * side + column;
-                auto updatedCell = coupledState.cells[cellOffset + localIndex];
-                const std::uint32_t canonicalRimDistance = std::min({row, side - 1U - row, column, side - 1U - column});
-                updatedCell.boundaryRelaxationRatePerSecond = computeOpenBoundaryRelaxationRate(
-                    canonicalRimDistance, tile.cellOpenBoundaryMask[localIndex] != 0U);
-                tile.state.cells[localIndex] = updatedCell;
+            const WorldSurfaceFlowSeamKey seamKey{
+                .firstTileKey = firstTile.tileKey,
+                .secondTileKey = secondTile.tileKey,
+            };
+            auto& seamDischarges = store.seamEdgeDischargesSquareMetersPerSecond[seamKey];
+            seamDischarges.resize(side);
+            const auto& firstDischarges = firstTile.state.edgeUnitDischargesSquareMetersPerSecond;
+            const auto& secondDischarges = secondTile.state.edgeUnitDischargesSquareMetersPerSecond;
+            for (std::uint32_t slot = 0U; slot < side; ++slot) {
+                const std::size_t firstEdgeIndex = isEastWestSeam ? horizontalInternalEdgeIndex(slot, side - 2U, side)
+                                                                  : verticalInternalEdgeIndex(side - 2U, slot, side);
+                const std::size_t secondEdgeIndex = isEastWestSeam ? horizontalInternalEdgeIndex(slot, 0U, side)
+                                                                   : verticalInternalEdgeIndex(0U, slot, side);
+                seamDischarges[slot] = 0.5 * (firstDischarges[firstEdgeIndex] + secondDischarges[secondEdgeIndex]);
             }
         }
-        std::copy_n(coupledState.edgeUnitDischargesSquareMetersPerSecond.begin() +
-                        static_cast<std::ptrdiff_t>(edgeOffset),
-                    layout.internalEdgesPerTile, tile.state.edgeUnitDischargesSquareMetersPerSecond.begin());
-
-        for (int substep = 0; substep < substepCount; ++substep) {
-            tile.localElapsedSeconds += substepSeconds;
-        }
-        tile.lastSimulationClock = finalClock;
-        tile.cumulativeLedger.substepCount += static_cast<std::uint32_t>(substepCount);
-        tile.cumulativeLedger.availableLiquidDepthMeters = tile.meanAvailableLiquidDepthMeters;
-        tile.cumulativeLedger.maximumUnitDischargeSquareMetersPerSecond =
-            std::max(tile.cumulativeLedger.maximumUnitDischargeSquareMetersPerSecond,
-                     aggregatedLedger.maximumUnitDischargeSquareMetersPerSecond);
-    }
-
-    for (const auto& binding : layout.seamBindings) {
-        auto& seamDischarges = store.seamEdgeDischargesSquareMetersPerSecond[binding.seamKey];
-        seamDischarges.resize(binding.edgeCount);
-        std::copy_n(coupledState.edgeUnitDischargesSquareMetersPerSecond.begin() +
-                        static_cast<std::ptrdiff_t>(binding.edgeOffset),
-                    binding.edgeCount, seamDischarges.begin());
     }
 }
 
@@ -145,43 +182,42 @@ std::vector<LocalSurfaceFlowPatch*> collectSynchronizedCoupledTileGroup(Persiste
 std::expected<simulation::surfaceFlow::SurfaceFlowLedger, std::string> stepCoupledSurfaceFlowTiles(
     PersistentSurfaceFlowStore& store, std::span<LocalSurfaceFlowPatch* const> coupledTiles,
     const simulation::time::SimulationClock& startClock, double deltaSeconds, core::WorkQueue* workQueue) {
-    auto layout = assembleCoupledSurfaceFlowGroup(store, coupledTiles);
-    if (!layout) {
-        return std::unexpected(std::move(layout.error()));
+    if (coupledTiles.empty()) {
+        return simulation::surfaceFlow::SurfaceFlowLedger{};
     }
 
-    int substepCount = 1;
-    double substepSeconds = deltaSeconds;
-    computeLocalSurfaceFlowSubstepSchedule(deltaSeconds, substepCount, substepSeconds);
+    std::vector<TileRollbackSnapshot> rollbackSnapshots;
+    rollbackSnapshots.reserve(coupledTiles.size());
+    for (const LocalSurfaceFlowPatch* tile : coupledTiles) {
+        rollbackSnapshots.push_back(TileRollbackSnapshot{
+            .state = tile->state,
+            .localElapsedSeconds = tile->localElapsedSeconds,
+            .lastSimulationClock = tile->lastSimulationClock,
+            .cumulativeLedger = tile->cumulativeLedger,
+        });
+    }
 
-    const auto& configuration = coupledTiles.front()->solverConfiguration;
-    std::vector<simulation::surfaceFlow::SurfaceFlowLedger> substepLedgers;
-    substepLedgers.reserve(static_cast<std::size_t>(substepCount));
-    simulation::time::SimulationClock stepClock = startClock;
-
-    for (int substep = 0; substep < substepCount; ++substep) {
-        stepClock = simulation::time::advanceSimulationClock(stepClock, substepSeconds);
-        applyCoupledGroupAstronomicalForcing(coupledTiles, *layout, store.coupledStateBuffer, stepClock);
-        auto ledger = simulation::surfaceFlow::evolveSurfaceFlow(store.coupledGraphBuffer, store.coupledStateBuffer,
-                                                                 substepSeconds, configuration, store.sharedWorkspace,
-                                                                 {}, workQueue);
-        if (!ledger) {
-            return std::unexpected(std::move(ledger.error()));
+    std::vector<simulation::surfaceFlow::SurfaceFlowLedger> tileLedgers;
+    tileLedgers.reserve(coupledTiles.size());
+    for (std::size_t tileIndex = 0U; tileIndex < coupledTiles.size(); ++tileIndex) {
+        auto stepped =
+            stepLocalSurfaceFlowPatch(*coupledTiles[tileIndex], startClock, deltaSeconds, &store.sharedWorkspace,
+                                      workQueue, &store.sharedRollbackState, 0U, false);
+        if (!stepped) {
+            for (std::size_t restoreIndex = 0U; restoreIndex <= tileIndex; ++restoreIndex) {
+                auto& tile = *coupledTiles[restoreIndex];
+                tile.state = std::move(rollbackSnapshots[restoreIndex].state);
+                tile.localElapsedSeconds = rollbackSnapshots[restoreIndex].localElapsedSeconds;
+                tile.lastSimulationClock = rollbackSnapshots[restoreIndex].lastSimulationClock;
+                tile.cumulativeLedger = rollbackSnapshots[restoreIndex].cumulativeLedger;
+            }
+            return std::unexpected(std::move(stepped.error()));
         }
-        substepLedgers.push_back(*ledger);
+        tileLedgers.push_back(*stepped);
     }
 
-    simulation::surfaceFlow::SurfaceFlowLedger aggregatedLedger =
-        simulation::surfaceFlow::combineSurfaceFlowLedgers(substepLedgers);
-    if (!std::isfinite(aggregatedLedger.relativeVolumeConservationError) ||
-        aggregatedLedger.relativeVolumeConservationError > configuration.volumeConservationRelativeTolerance) {
-        return std::unexpected(std::format(
-            "Coupled surface-flow tile group violated volume conservation (relError {:.3e} > {:.3e})",
-            aggregatedLedger.relativeVolumeConservationError, configuration.volumeConservationRelativeTolerance));
-    }
-
-    commitCoupledGroupResults(store, coupledTiles, *layout, stepClock, substepCount, substepSeconds, aggregatedLedger);
-    return aggregatedLedger;
+    recordSynchronizedSeamDischarges(store, coupledTiles);
+    return aggregateSpatialTileLedgers(tileLedgers);
 }
 
 } // namespace derivean::engine::surfaceFlowPatch

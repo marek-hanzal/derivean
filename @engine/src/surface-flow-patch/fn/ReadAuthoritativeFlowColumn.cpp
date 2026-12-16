@@ -1,29 +1,20 @@
 #include "surface-flow-patch/fn/ReadAuthoritativeFlowColumn.hpp"
 
 #include "matter/fn/ColumnGeometry.hpp"
+#include "surface-flow-patch/constant/SurfaceFlowPatchSettings.hpp"
 #include "surface-flow/fn/EvaluateSurfaceFlowMixture.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
+#include "thermodynamics/fn/Mixture.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
-#include "voronoi-sphere/location/fn/LocateDelaunayCell.hpp"
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <glm/geometric.hpp>
+#include <span>
 
 namespace derivean::engine::surfaceFlowPatch {
 namespace {
-
-void appendUniqueColumnIndex(std::vector<std::uint32_t>& columns, std::uint32_t columnIndex,
-                             std::uint32_t totalColumns) {
-    if (columnIndex >= totalColumns) {
-        return;
-    }
-    if (std::ranges::find(columns, columnIndex) == columns.end()) {
-        columns.push_back(columnIndex);
-    }
-}
 
 [[nodiscard]] double computeSeriesInterfaceConductance(double firstHalfThicknessMeters,
                                                        double firstConductivityWattsPerMeterKelvin,
@@ -36,6 +27,66 @@ void appendUniqueColumnIndex(std::vector<std::uint32_t>& columns, std::uint32_t 
     const double thermalResistance = (firstHalfThicknessMeters / firstConductivityWattsPerMeterKelvin) +
                                      (secondHalfThicknessMeters / secondConductivityWattsPerMeterKelvin);
     return thermalResistance > 0.0 ? (1.0 / thermalResistance) : 0.0;
+}
+
+[[nodiscard]] double evaluateIsobaricThermalExpansivityPerKelvin(
+    const world::MaterialFields& fields, std::uint32_t topCellIndex, double pressurePascals, double temperatureKelvin,
+    std::span<const simulation::thermodynamics::ComponentLaw> laws) noexcept {
+    if (topCellIndex + 1U >= fields.componentOffsets.size() || !std::isfinite(temperatureKelvin) ||
+        !(temperatureKelvin > 50.0)) {
+        return 0.0;
+    }
+    const std::size_t beginSlot = fields.componentOffsets[topCellIndex];
+    const std::size_t endSlot = fields.componentOffsets[topCellIndex + 1U];
+    if (endSlot <= beginSlot || endSlot > fields.components.size()) {
+        return 0.0;
+    }
+    const std::span<const world::ComponentMass> cellComponents(fields.components.data() + beginSlot,
+                                                               endSlot - beginSlot);
+    constexpr double temperatureStepKelvin = 1.0;
+    const double safePressurePascals = std::max(0.0, pressurePascals);
+    const auto lowerState = simulation::thermodynamics::evaluateAtPressureAndTemperature(
+        cellComponents, laws, safePressurePascals, temperatureKelvin - temperatureStepKelvin);
+    const auto upperState = simulation::thermodynamics::evaluateAtPressureAndTemperature(
+        cellComponents, laws, safePressurePascals, temperatureKelvin + temperatureStepKelvin);
+    if (!lowerState || !upperState || !(lowerState->densityKilogramsPerCubicMeter > 0.0) ||
+        !(upperState->densityKilogramsPerCubicMeter > 0.0)) {
+        return 0.0;
+    }
+    const double meanDensity =
+        0.5 * (lowerState->densityKilogramsPerCubicMeter + upperState->densityKilogramsPerCubicMeter);
+    const double expansivity =
+        -(upperState->densityKilogramsPerCubicMeter - lowerState->densityKilogramsPerCubicMeter) /
+        (2.0 * temperatureStepKelvin * meanDensity);
+    if (!std::isfinite(expansivity)) {
+        return 0.0;
+    }
+    return std::clamp(expansivity, 0.0, defaultLocalFlowMaximumThermalExpansivityPerKelvin);
+}
+
+[[nodiscard]] glm::dvec3 extractGlobalColumnTangentVelocity(const world::MaterialFields& fields,
+                                                            const world::voronoiSphere::VoronoiSphereGrid& grid,
+                                                            std::uint32_t columnIndex, std::uint32_t topCellIndex,
+                                                            double totalMassKilograms) noexcept {
+    if (!(totalMassKilograms > 0.0) || topCellIndex >= fields.momentumKilogramMetersPerSecond.size() ||
+        columnIndex >= grid.cellDirections.size()) {
+        return {0.0, 0.0, 0.0};
+    }
+    const auto& momentum = fields.momentumKilogramMetersPerSecond[topCellIndex];
+    if (momentum.coordinateX == 0.0 && momentum.coordinateY == 0.0 && momentum.coordinateZ == 0.0) {
+        return {0.0, 0.0, 0.0};
+    }
+    const glm::dvec3 velocity{
+        momentum.coordinateX / totalMassKilograms,
+        momentum.coordinateY / totalMassKilograms,
+        momentum.coordinateZ / totalMassKilograms,
+    };
+    const auto& normal = grid.cellDirections[columnIndex];
+    const glm::dvec3 normalUnit{normal.coordinateX, normal.coordinateY, normal.coordinateZ};
+    const glm::dvec3 tangentVelocity = velocity - glm::dot(velocity, normalUnit) * normalUnit;
+    return (std::isfinite(tangentVelocity.x) && std::isfinite(tangentVelocity.y) && std::isfinite(tangentVelocity.z))
+               ? tangentVelocity
+               : glm::dvec3{0.0, 0.0, 0.0};
 }
 
 } // namespace
@@ -63,7 +114,6 @@ AuthoritativeFlowColumnData readAuthoritativeFlowColumnData(const planetRun::Sna
     const double gravityMagnitude = core::computeVectorLength(
         planetSnapshot.mechanics.volumes[topCellIndex].meanAccelerationMetersPerSecondSquared);
     if (!std::isfinite(gravityMagnitude) || !(gravityMagnitude > 0.0)) {
-        // Reject invalid gravity cleanly rather than silently substituting a hardcoded terrestrial constant.
         return columnData;
     }
 
@@ -95,8 +145,6 @@ AuthoritativeFlowColumnData readAuthoritativeFlowColumnData(const planetRun::Sna
         std::max(0.0, mixture->liquidVolumeCubicMeters / surfaceColumnAreaSquareMeters);
     const double shellThicknessMeters = std::max(0.0, cellVolumeCubicMeters / surfaceColumnAreaSquareMeters);
 
-    // Derive substrate temperature and conductance strictly from underlying radial cell (column, K - 2)
-    // plus authoritative convective heat flux when available (zero algebraic q_rad / 400 K heat faucet).
     double substrateTemperatureKelvin = topState.temperatureKelvin;
     double substrateConductanceWattsPerSquareMeterKelvin = 0.0;
     if (fields.radialLayerCount >= 2U) {
@@ -142,55 +190,16 @@ AuthoritativeFlowColumnData readAuthoritativeFlowColumnData(const planetRun::Sna
     columnData.gravityMetersPerSecondSquared = gravityMagnitude;
     columnData.substrateTemperatureKelvin = substrateTemperatureKelvin;
     columnData.substrateConductanceWattsPerSquareMeterKelvin = substrateConductanceWattsPerSquareMeterKelvin;
+    columnData.thermalExpansivityPerKelvin =
+        availableLiquidDepthMeters > 0.0
+            ? evaluateIsobaricThermalExpansivityPerKelvin(fields, topCellIndex, columnData.pressurePascals,
+                                                          columnData.temperatureKelvin, laws)
+            : 0.0;
+    columnData.globalTangentVelocityMetersPerSecond =
+        extractGlobalColumnTangentVelocity(fields, grid, columnIndex, topCellIndex, totalMassKilograms);
     columnData.mixture = *mixture;
     columnData.valid = true;
     return columnData;
-}
-
-void collectOverlappingPatchColumns(const world::voronoiSphere::VoronoiSphereGrid& grid,
-                                    const LocalSurfaceFlowPatch& patch, std::vector<std::uint32_t>& uniqueColumnsOut) {
-    uniqueColumnsOut.clear();
-    const std::uint32_t totalColumns = grid.totalCellCount;
-    if (totalColumns == 0U || !(patch.planetRadiusMeters > 0.0)) {
-        return;
-    }
-
-    const double halfExtentMeters = 0.5 * static_cast<double>(patch.gridSideCells) * patch.cellSpacingMeters;
-    const double capHalfAngleRadians =
-        (halfExtentMeters * std::sqrt(2.0) + patch.cellSpacingMeters) / patch.planetRadiusMeters;
-    const double minimumCapCosine = std::cos(std::min(capHalfAngleRadians, 3.141592653589793));
-
-    // 1. Include every Voronoi column whose center falls inside the patch's bounding spherical cap.
-    for (std::uint32_t columnIndex = 0U; columnIndex < totalColumns; ++columnIndex) {
-        const auto& cellDirection = grid.cellDirections[columnIndex];
-        const double cosineAngle = cellDirection.coordinateX * patch.centerDirectionUnit.x +
-                                   cellDirection.coordinateY * patch.centerDirectionUnit.y +
-                                   cellDirection.coordinateZ * patch.centerDirectionUnit.z;
-        if (cosineAngle >= minimumCapCosine) {
-            appendUniqueColumnIndex(uniqueColumnsOut, columnIndex, totalColumns);
-        }
-    }
-
-    // 2. Include every Delaunay triangle vertex enclosing the patch center and all four corners.
-    constexpr std::array<std::pair<double, double>, 5> cornerOffsets{{
-        {0.0, 0.0},
-        {-1.0, -1.0},
-        {1.0, -1.0},
-        {-1.0, 1.0},
-        {1.0, 1.0},
-    }};
-    std::uint32_t hint = std::numeric_limits<std::uint32_t>::max();
-    for (const auto [eastScale, southScale] : cornerOffsets) {
-        const glm::dvec3 direction =
-            glm::normalize(patch.centerDirectionUnit +
-                           patch.eastAxisUnit * ((eastScale * halfExtentMeters) / patch.planetRadiusMeters) +
-                           patch.southAxisUnit * ((southScale * halfExtentMeters) / patch.planetRadiusMeters));
-        const core::Vector3Double sphereDirection{direction.x, direction.y, direction.z};
-        const auto location = world::voronoiSphere::locateDelaunayBarycentricWithHint(grid, sphereDirection, hint);
-        for (const std::uint32_t vertexColumn : location.vertexCellIndices) {
-            appendUniqueColumnIndex(uniqueColumnsOut, vertexColumn, totalColumns);
-        }
-    }
 }
 
 } // namespace derivean::engine::surfaceFlowPatch

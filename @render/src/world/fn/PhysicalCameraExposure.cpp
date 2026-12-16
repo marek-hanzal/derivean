@@ -1,0 +1,129 @@
+#include "world/fn/PhysicalCameraExposure.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <glm/geometric.hpp>
+
+namespace derivean::render::world {
+namespace {
+
+constexpr double blackbodyReferenceLinearLuminanceAt1800Kelvin = 5.8013436e-5;
+constexpr double blackbodyExposureLuminanceAtReference = 1.78;
+constexpr double blackbodyVisibilityStartKelvin = 550.0;
+constexpr double blackbodyVisibilityFullKelvin = 650.0;
+constexpr float minimumCameraExposureScale = 1.0e-5f;
+
+struct BlackbodySpectralBin {
+    double secondRadiationRatioKelvin;
+    double weightX;
+    double weightY;
+    double weightZ;
+};
+
+// Exact 16-bin 25 nanometer midpoint quadrature over 380-780 nanometers matching PhysicalBlackbodyCommon.slang.
+constexpr std::array<BlackbodySpectralBin, 16U> blackbodyCie1931SpectralWeights{{
+    {36656.7357, 0.3294709, 0.0763930, 2.8689831},
+    {34461.7216, 8.8691979, 0.3596069, 39.6657970},
+    {32514.7317, 21.2828236, 1.2979502, 103.7061776},
+    {30775.9760, 9.6426892, 3.5916375, 63.2640952},
+    {29213.7437, 0.7060517, 8.1825908, 14.0049797},
+    {27802.4517, 1.4272762, 17.6757217, 2.6828207},
+    {26521.2328, 6.7680012, 20.6112307, 0.3510853},
+    {25352.8965, 12.4279528, 16.3689830, 0.0286710},
+    {24283.1541, 14.1937033, 10.0207935, 0.0014585},
+    {23300.0304, 9.9885495, 4.5009259, 0.0000462},
+    {22393.4144, 3.7259443, 1.4342810, 0.0000009},
+    {21554.7098, 0.7295826, 0.3174679, 0.0000000},
+    {20776.5614, 0.0749508, 0.0484292, 0.0000000},
+    {20052.6394, 0.0040376, 0.0050803, 0.0000000},
+    {19377.4664, 0.0001140, 0.0003662, 0.0000000},
+    {18746.2785, 0.0000017, 0.0000181, 0.0000000},
+}};
+
+} // namespace
+
+double computeRec709LinearLuminance(const glm::vec3& linearColor) noexcept {
+    return 0.2126 * static_cast<double>(std::max(linearColor.r, 0.0f)) +
+           0.7152 * static_cast<double>(std::max(linearColor.g, 0.0f)) +
+           0.0722 * static_cast<double>(std::max(linearColor.b, 0.0f));
+}
+
+double evaluateCenterMeteringWeight(double horizontalNormalized, double verticalNormalized) noexcept {
+    const double squaredRadius = horizontalNormalized * horizontalNormalized + verticalNormalized * verticalNormalized;
+    return 0.35 + 0.65 * std::exp(-2.0 * squaredRadius);
+}
+
+bool intersectOriginCenteredSphere(const glm::dvec3& rayOrigin, const glm::dvec3& rayDirectionUnit, double sphereRadius,
+                                   double& hitDistanceOut) noexcept {
+    const double projectedDistance = -glm::dot(rayOrigin, rayDirectionUnit);
+    if (!(projectedDistance > 0.0)) {
+        return false;
+    }
+    const double closestApproachSquared = glm::dot(rayOrigin, rayOrigin) - projectedDistance * projectedDistance;
+    const double discriminant = sphereRadius * sphereRadius - closestApproachSquared;
+    if (!(discriminant >= 0.0)) {
+        return false;
+    }
+    const double nearHitDistance = projectedDistance - std::sqrt(discriminant);
+    if (!(nearHitDistance > 0.0)) {
+        return false;
+    }
+    hitDistanceOut = nearHitDistance;
+    return true;
+}
+
+double computePhysicalBlackbodyLinearLuminance(double temperatureKelvin) noexcept {
+    if (!std::isfinite(temperatureKelvin) || temperatureKelvin <= blackbodyVisibilityStartKelvin) {
+        return 0.0;
+    }
+    const double normalizedVisibility = std::clamp((temperatureKelvin - blackbodyVisibilityStartKelvin) /
+                                                       (blackbodyVisibilityFullKelvin - blackbodyVisibilityStartKelvin),
+                                                   0.0, 1.0);
+    const double visibilityTaper = normalizedVisibility * normalizedVisibility * (3.0 - 2.0 * normalizedVisibility);
+    const double inverseTemperatureKelvin = 1.0 / temperatureKelvin;
+
+    double tristimulusX = 0.0;
+    double tristimulusY = 0.0;
+    double tristimulusZ = 0.0;
+    for (const auto& bin : blackbodyCie1931SpectralWeights) {
+        const double exponent = bin.secondRadiationRatioKelvin * inverseTemperatureKelvin;
+        if (exponent < 80.0) {
+            const double planckDenominator = std::exp(exponent) - 1.0;
+            tristimulusX += bin.weightX / planckDenominator;
+            tristimulusY += bin.weightY / planckDenominator;
+            tristimulusZ += bin.weightZ / planckDenominator;
+        }
+    }
+
+    const double linearRed = std::max(3.2406 * tristimulusX - 1.5372 * tristimulusY - 0.4986 * tristimulusZ, 0.0);
+    const double linearGreen = std::max(-0.9689 * tristimulusX + 1.8758 * tristimulusY + 0.0415 * tristimulusZ, 0.0);
+    const double linearBlue = std::max(0.0557 * tristimulusX - 0.2040 * tristimulusY + 1.0570 * tristimulusZ, 0.0);
+    const double linearLuminance = 0.2126 * linearRed + 0.7152 * linearGreen + 0.0722 * linearBlue;
+    const double exposureFactor =
+        (blackbodyExposureLuminanceAtReference / blackbodyReferenceLinearLuminanceAt1800Kelvin) * visibilityTaper;
+    return linearLuminance * exposureFactor;
+}
+
+float computePhysicalAutoExposureScale(double meteredLinearLuminance) noexcept {
+    if (!std::isfinite(meteredLinearLuminance) || !(meteredLinearLuminance > 0.0)) {
+        return nominalCameraExposureScale;
+    }
+    const double normalizedRatio =
+        (static_cast<double>(nominalCameraExposureScale) * meteredLinearLuminance) / targetAdaptedLinearLuminance;
+    if (normalizedRatio <= 0.5) {
+        return nominalCameraExposureScale;
+    }
+    if (normalizedRatio >= 2.0) {
+        const double stoppedDownExposure = targetAdaptedLinearLuminance / meteredLinearLuminance;
+        return std::clamp(static_cast<float>(stoppedDownExposure), minimumCameraExposureScale,
+                          nominalCameraExposureScale);
+    }
+    // First-derivative continuous quadratic base-2 exposure shoulder between 0.5 and 2.0 of target adapted luminance.
+    const double logRatio = std::log2(normalizedRatio);
+    const double stopDownExponent = 0.25 * (logRatio + 1.0) * (logRatio + 1.0);
+    const double adaptedExposure = static_cast<double>(nominalCameraExposureScale) * std::exp2(-stopDownExponent);
+    return std::clamp(static_cast<float>(adaptedExposure), minimumCameraExposureScale, nominalCameraExposureScale);
+}
+
+} // namespace derivean::render::world

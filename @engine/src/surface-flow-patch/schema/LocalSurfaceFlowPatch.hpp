@@ -19,7 +19,8 @@ namespace derivean::engine::surfaceFlowPatch {
 
 // Authoritative local 3D surface-flow tile anchored in fixed world-space sphere coordinates.
 // Evolves strictly via simulation::surfaceFlow::evolveSurfaceFlow under real gravity, viscosity,
-// topography, substrate K-2 conduction, radiation, and Moon + Sun degree-2 tidal potential.
+// topography, substrate conduction, radiation, Coriolis acceleration, Boussinesq baroclinic buoyancy,
+// upwind momentum advection, Flather open-boundary radiation, and Moon + Sun degree-2 tidal forcing.
 struct LocalSurfaceFlowPatch {
     WorldSurfaceFlowTileKey tileKey{};
     std::uint64_t sourceRunIdentity = 0U;
@@ -44,6 +45,10 @@ struct LocalSurfaceFlowPatch {
     std::vector<double> cellBaseElevationsMeters;
     std::vector<double> cellAvailableLiquidDepthsMeters;
     std::vector<double> cellInitialBedsMeters;
+    std::vector<double> cellThermalExpansivitiesPerKelvin;
+    std::vector<double> cellBoundaryOpenFaceLengthsMeters;
+    std::vector<glm::dvec3> cellDirectionsUnit;
+    std::vector<glm::dvec3> cellInitialGlobalTangentVelocitiesMetersPerSecond;
     std::vector<float> cellIronFractions;
     std::vector<std::uint8_t> cellOpenBoundaryMask;
 

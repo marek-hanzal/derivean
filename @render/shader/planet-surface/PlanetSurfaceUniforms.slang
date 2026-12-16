@@ -19,7 +19,7 @@ struct PlanetSurfaceUniforms {
     uint voxelGridVisible;
     uint gapOffset;
     uint heightfieldOffset;
-    uint paddingSecond;
+    float cameraExposureScale;
 };
 
 struct PlanetSurfaceVertexOutput {

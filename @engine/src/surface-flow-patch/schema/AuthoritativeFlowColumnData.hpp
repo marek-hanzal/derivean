@@ -2,6 +2,8 @@
 
 #include "surface-flow/schema/SurfaceFlowMixtureProperties.hpp"
 
+#include <glm/vec3.hpp>
+
 namespace derivean::engine::surfaceFlowPatch {
 
 // Authoritative per-Voronoi-column physical properties extracted strictly from planetSnapshot
@@ -17,6 +19,8 @@ struct AuthoritativeFlowColumnData {
     double gravityMetersPerSecondSquared = 0.0;
     double substrateTemperatureKelvin = 0.0;
     double substrateConductanceWattsPerSquareMeterKelvin = 0.0;
+    double thermalExpansivityPerKelvin = 0.0;
+    glm::dvec3 globalTangentVelocityMetersPerSecond{0.0, 0.0, 0.0};
     simulation::surfaceFlow::SurfaceFlowMixtureProperties mixture{};
     bool valid = false;
 };

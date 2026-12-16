@@ -1,5 +1,6 @@
 #include "surface-flow-patch/fn/SamplePersistentSurfaceFlow.hpp"
 
+#include "surface-flow-patch/fn/AdvanceSurfaceFlowMomentumOperators.hpp"
 #include "surface-flow-patch/fn/WorldSurfaceFlowTileFrame.hpp"
 
 #include <algorithm>
@@ -11,43 +12,10 @@
 namespace derivean::engine::surfaceFlowPatch {
 namespace {
 
-[[nodiscard]] std::size_t horizontalInternalEdgeIndex(std::uint32_t row, std::uint32_t column,
-                                                      std::uint32_t gridSideCells) noexcept {
-    const std::size_t edgesPerFullRow = 2U * static_cast<std::size_t>(gridSideCells) - 1U;
-    if (row + 1U < gridSideCells) {
-        return static_cast<std::size_t>(row) * edgesPerFullRow + 2U * static_cast<std::size_t>(column);
-    }
-    return static_cast<std::size_t>(gridSideCells - 1U) * edgesPerFullRow + static_cast<std::size_t>(column);
-}
-
-[[nodiscard]] std::size_t verticalInternalEdgeIndex(std::uint32_t row, std::uint32_t column,
-                                                    std::uint32_t gridSideCells) noexcept {
-    const std::size_t edgesPerFullRow = 2U * static_cast<std::size_t>(gridSideCells) - 1U;
-    const std::size_t horizontalContribution = (column + 1U < gridSideCells) ? 1U : 0U;
-    return static_cast<std::size_t>(row) * edgesPerFullRow + 2U * static_cast<std::size_t>(column) +
-           horizontalContribution;
-}
-
-[[nodiscard]] double lookupSeamEdgeDischarge(const PersistentSurfaceFlowStore& store,
-                                             const WorldSurfaceFlowTileKey& firstKey,
-                                             const WorldSurfaceFlowTileKey& secondKey, std::size_t edgeOffset,
-                                             bool& foundOut) noexcept {
-    const WorldSurfaceFlowSeamKey seamKey{
-        .firstTileKey = firstKey,
-        .secondTileKey = secondKey,
-    };
-    const auto iterator = store.seamEdgeDischargesSquareMetersPerSecond.find(seamKey);
-    if (iterator != store.seamEdgeDischargesSquareMetersPerSecond.end() && edgeOffset < iterator->second.size()) {
-        foundOut = true;
-        return iterator->second[edgeOffset];
-    }
-    foundOut = false;
-    return 0.0;
-}
-
-[[nodiscard]] glm::dvec2 sampleCellCenterUnitDischarge(const PersistentSurfaceFlowStore& store,
-                                                       const WorldSurfaceFlowTileKey& tileKey, std::uint32_t row,
-                                                       std::uint32_t column, std::uint32_t gridSideCells,
+// Samples cell-center east/south unit discharge purely from the owning canonical tile's internal edges
+// so point discharge queries are strictly invariant to which neighboring tiles have been visited or evicted.
+[[nodiscard]] glm::dvec2 sampleCellCenterUnitDischarge(std::uint32_t row, std::uint32_t column,
+                                                       std::uint32_t gridSideCells,
                                                        std::span<const double> internalDischarges) noexcept {
     double eastSum = 0.0;
     int eastCount = 0;
@@ -57,29 +25,11 @@ namespace {
             eastSum += internalDischarges[westEdge];
             ++eastCount;
         }
-    } else {
-        WorldSurfaceFlowTileKey westNeighbor = tileKey;
-        --westNeighbor.tileHorizontalIndex;
-        bool foundSeam = false;
-        const double seamDischarge = lookupSeamEdgeDischarge(store, westNeighbor, tileKey, row, foundSeam);
-        if (foundSeam) {
-            eastSum += seamDischarge;
-            ++eastCount;
-        }
     }
     if (column + 1U < gridSideCells) {
         const std::size_t eastEdge = horizontalInternalEdgeIndex(row, column, gridSideCells);
         if (eastEdge < internalDischarges.size()) {
             eastSum += internalDischarges[eastEdge];
-            ++eastCount;
-        }
-    } else {
-        WorldSurfaceFlowTileKey eastNeighbor = tileKey;
-        ++eastNeighbor.tileHorizontalIndex;
-        bool foundSeam = false;
-        const double seamDischarge = lookupSeamEdgeDischarge(store, tileKey, eastNeighbor, row, foundSeam);
-        if (foundSeam) {
-            eastSum += seamDischarge;
             ++eastCount;
         }
     }
@@ -92,29 +42,11 @@ namespace {
             southSum += internalDischarges[northEdge];
             ++southCount;
         }
-    } else {
-        WorldSurfaceFlowTileKey northNeighbor = tileKey;
-        --northNeighbor.tileVerticalIndex;
-        bool foundSeam = false;
-        const double seamDischarge = lookupSeamEdgeDischarge(store, northNeighbor, tileKey, column, foundSeam);
-        if (foundSeam) {
-            southSum += seamDischarge;
-            ++southCount;
-        }
     }
     if (row + 1U < gridSideCells) {
         const std::size_t southEdge = verticalInternalEdgeIndex(row, column, gridSideCells);
         if (southEdge < internalDischarges.size()) {
             southSum += internalDischarges[southEdge];
-            ++southCount;
-        }
-    } else {
-        WorldSurfaceFlowTileKey southNeighbor = tileKey;
-        ++southNeighbor.tileVerticalIndex;
-        bool foundSeam = false;
-        const double seamDischarge = lookupSeamEdgeDischarge(store, tileKey, southNeighbor, column, foundSeam);
-        if (foundSeam) {
-            southSum += seamDischarge;
             ++southCount;
         }
     }
@@ -225,7 +157,7 @@ PersistentSurfaceFlowPointSample samplePersistentSurfaceFlowAtDirection(const Pe
         .temperatureKelvin = weightNorthWest * temperatureNorthWest + weightNorthEast * temperatureNorthEast +
                              weightSouthWest * temperatureSouthWest + weightSouthEast * temperatureSouthEast,
         .unitDischargeEastSouthSquareMetersPerSecond =
-            sampleCellCenterUnitDischarge(store, ownerKey, ownerRow, ownerColumn, side, discharges),
+            sampleCellCenterUnitDischarge(ownerRow, ownerColumn, side, discharges),
     };
 }
 

@@ -1,5 +1,6 @@
 #include "surface-flow-patch/fn/StepLocalSurfaceFlowPatch.hpp"
 
+#include "surface-flow-patch/fn/AdvanceSurfaceFlowMomentumOperators.hpp"
 #include "surface-flow-patch/fn/EvaluateLocalSurfaceTides.hpp"
 #include "surface-flow-patch/fn/PublishLocalSurfaceFlowSnapshot.hpp"
 #include "surface-flow/fn/AccumulateSurfaceFlowLedger.hpp"
@@ -62,11 +63,14 @@ std::expected<simulation::surfaceFlow::SurfaceFlowLedger, std::string> stepLocal
 
     std::vector<simulation::surfaceFlow::SurfaceFlowLedger> substepLedgers;
     substepLedgers.reserve(static_cast<std::size_t>(substepCount));
+    std::vector<double> scratchDischarges;
     simulation::time::SimulationClock stepClock = liveClock;
 
     for (int substep = 0; substep < substepCount; ++substep) {
         patch.localElapsedSeconds += substepSeconds;
         stepClock = simulation::time::advanceSimulationClock(stepClock, substepSeconds);
+        const LocalAstronomicalTidalForcing forcing = evaluateLocalAstronomicalTidalForcing(patch, stepClock);
+        advancePatchMomentumPreStep(patch, forcing, substepSeconds, scratchDischarges);
         applyPatchAstronomicalForcing(patch, stepClock, workQueue);
         auto ledger = simulation::surfaceFlow::evolveSurfaceFlow(*patch.sharedGraph, patch.state, substepSeconds,
                                                                  patch.solverConfiguration, workspace, {}, workQueue);

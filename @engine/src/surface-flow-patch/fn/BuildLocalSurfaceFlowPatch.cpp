@@ -1,6 +1,7 @@
 #include "surface-flow-patch/fn/BuildLocalSurfaceFlowPatch.hpp"
 
 #include "matter/fn/MaterialTotals.hpp"
+#include "surface-flow-patch/fn/AdvanceSurfaceFlowMomentumOperators.hpp"
 #include "surface-flow-patch/fn/BuildNeighborhoodBaseOverlay.hpp"
 #include "surface-flow-patch/fn/BuildWorldSurfaceFlowTileGraph.hpp"
 #include "surface-flow-patch/fn/EvaluateLocalSurfaceTides.hpp"
@@ -34,6 +35,10 @@ void resetPatchToInactive(LocalSurfaceFlowPatch& patch) noexcept {
     patch.cellBaseElevationsMeters.clear();
     patch.cellAvailableLiquidDepthsMeters.clear();
     patch.cellInitialBedsMeters.clear();
+    patch.cellThermalExpansivitiesPerKelvin.clear();
+    patch.cellBoundaryOpenFaceLengthsMeters.clear();
+    patch.cellDirectionsUnit.clear();
+    patch.cellInitialGlobalTangentVelocitiesMetersPerSecond.clear();
     patch.cellIronFractions.clear();
     patch.cellOpenBoundaryMask.clear();
     patch.state.cells.clear();
@@ -131,6 +136,10 @@ void initializeLocalSurfaceFlowPatch(LocalSurfaceFlowPatch& patch, const planetR
     patch.cellBaseElevationsMeters.resize(cellCount);
     patch.cellAvailableLiquidDepthsMeters.resize(cellCount);
     patch.cellInitialBedsMeters.resize(cellCount);
+    patch.cellThermalExpansivitiesPerKelvin.resize(cellCount);
+    patch.cellBoundaryOpenFaceLengthsMeters.assign(cellCount, 0.0);
+    patch.cellDirectionsUnit.resize(cellCount);
+    patch.cellInitialGlobalTangentVelocitiesMetersPerSecond.resize(cellCount);
     patch.cellIronFractions.resize(cellCount);
     patch.cellOpenBoundaryMask.assign(cellCount, 0U);
     patch.state.cells.resize(cellCount);
@@ -166,6 +175,10 @@ void initializeLocalSurfaceFlowPatch(LocalSurfaceFlowPatch& patch, const planetR
             patch.cellBaseElevationsMeters[index] = interpolated.elevationMeters;
             patch.cellAvailableLiquidDepthsMeters[index] = interpolated.availableLiquidDepthMeters;
             patch.cellInitialBedsMeters[index] = bedElevation;
+            patch.cellThermalExpansivitiesPerKelvin[index] = interpolated.thermalExpansivityPerKelvin;
+            patch.cellDirectionsUnit[index] = direction;
+            patch.cellInitialGlobalTangentVelocitiesMetersPerSecond[index] =
+                interpolated.globalTangentVelocityMetersPerSecond;
             patch.cellIronFractions[index] = static_cast<float>(interpolated.ironFraction);
 
             const std::uint32_t rimDistance = std::min({row, side - 1U - row, column, side - 1U - column});
@@ -174,16 +187,14 @@ void initializeLocalSurfaceFlowPatch(LocalSurfaceFlowPatch& patch, const planetR
                 mobileLayer.mobileDepthMeters > defaultLocalFlowOpenBoundaryMinimumDepthMeters &&
                 mobileLayer.liquidMassFraction >= interpolated.mixture.meltPercolationThreshold;
             patch.cellOpenBoundaryMask[index] = isOpenBoundary ? 1U : 0U;
-            double boundaryRelaxation = 0.0;
             if (isOpenBoundary) {
-                const double rimFraction = static_cast<double>(defaultLocalFlowOpenBoundaryWidthCells - rimDistance) /
-                                           static_cast<double>(defaultLocalFlowOpenBoundaryWidthCells);
-                boundaryRelaxation = defaultLocalFlowOpenBoundaryBaseRelaxationPerSecond * rimFraction * rimFraction;
+                patch.cellBoundaryOpenFaceLengthsMeters[index] =
+                    computeTileRimOpenFaceLengthMeters(*patch.sharedGraph, row, column, side);
             }
 
-            patch.state.cells[index] = buildInitialSurfaceFlowCellState(
-                interpolated, bedElevation, mobileLayer.mobileDepthMeters, mobileLayer.temperatureKelvin,
-                mobileLayer.liquidMassFraction, boundaryRelaxation);
+            patch.state.cells[index] =
+                buildInitialSurfaceFlowCellState(interpolated, bedElevation, mobileLayer.mobileDepthMeters,
+                                                 mobileLayer.temperatureKelvin, mobileLayer.liquidMassFraction, 0.0);
 
             maximumMobileDepth = std::max(maximumMobileDepth, mobileLayer.mobileDepthMeters);
             maximumLiquidFraction = std::max(maximumLiquidFraction, mobileLayer.liquidMassFraction);
@@ -201,14 +212,15 @@ void initializeLocalSurfaceFlowPatch(LocalSurfaceFlowPatch& patch, const planetR
     patch.surfaceGravityMetersPerSecondSquared = world::combined(gravitySum) / static_cast<double>(cellCount);
     patch.meanAvailableLiquidDepthMeters = world::combined(availableLiquidDepthSum) / static_cast<double>(cellCount);
     patch.lastSimulationClock = initialClock;
-    applyPatchAstronomicalForcing(patch, initialClock);
-
     patch.solverConfiguration = SurfaceFlowConfiguration{
         .minimumSurfaceThermalSkinMeters = defaultSurfaceThermalSkinMeters,
         .conjugateGradientRelativeTolerance = 1.0e-9,
         .maximumConjugateGradientIterations = 128U,
         .coolDryBedSurface = true,
     };
+    initializePatchPlanetaryEdgeDischarges(patch, initialClock);
+    applyPatchAstronomicalForcing(patch, initialClock);
+
     patch.hasActiveMobileFlow = true;
     if (isCanonicalWorldTile) {
         static_cast<void>(populateNeighborhoodBaseOverlay(patch, planetSnapshot, columnCache));

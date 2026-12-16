@@ -36,8 +36,6 @@ struct PersistentSurfaceFlowStore {
     std::shared_ptr<const simulation::surfaceFlow::SurfaceFlowGraph> sharedGraph{};
     simulation::surfaceFlow::SurfaceFlowWorkspace sharedWorkspace{};
     simulation::surfaceFlow::SurfaceFlowState sharedRollbackState{};
-    simulation::surfaceFlow::SurfaceFlowGraph coupledGraphBuffer{};
-    simulation::surfaceFlow::SurfaceFlowState coupledStateBuffer{};
     std::map<WorldSurfaceFlowTileKey, PersistentSurfaceFlowTileEntry> tiles{};
     std::map<WorldSurfaceFlowTileKey, ArchivedSurfaceFlowTileState> archivedTiles{};
     std::map<WorldSurfaceFlowSeamKey, std::vector<double>> seamEdgeDischargesSquareMetersPerSecond{};

@@ -19,9 +19,15 @@ inline constexpr double defaultLocalFlowTileSwitchDistanceMeters = 0.0;
 inline constexpr std::uint32_t defaultLocalFlowSnapshotGridSideCells = 128U;
 inline constexpr double defaultLocalFlowEdgeBlendMarginMeters = 36.0;
 inline constexpr double defaultLocalFlowMaximumSubstepSeconds = 0.05;
-inline constexpr std::uint32_t defaultLocalFlowOpenBoundaryWidthCells = 4U;
-inline constexpr double defaultLocalFlowOpenBoundaryBaseRelaxationPerSecond = 1.0;
+// Outermost single-cell open-boundary rim for Flather (1976) characteristic radiation (no multi-cell wave sponge).
+inline constexpr std::uint32_t defaultLocalFlowOpenBoundaryWidthCells = 1U;
 inline constexpr double defaultLocalFlowOpenBoundaryMinimumDepthMeters = 0.5;
+// Subcritical Froude cap on Flather open-boundary discharge extrapolation to preserve outgoing characteristic sign.
+inline constexpr double defaultLocalFlowFlatherMaximumFroudeNumber = 0.75;
+// Conservative Courant-Friedrichs-Lewy cap for explicit upwind momentum advection pre-step.
+inline constexpr double defaultLocalFlowAdvectionMaximumCourantNumber = 0.45;
+// Physical upper bound on finite-differenced isobaric thermal expansivity [1/K] across sharp phase crossings.
+inline constexpr double defaultLocalFlowMaximumThermalExpansivityPerKelvin = 5.0e-4;
 // Shallow-water hydrostatic free-surface layer depth budget [m]: H / L = 16 / 128 = 1 / 8 << 1
 // (Casulli 1990). Never exceeds a column's authoritative liquid volume per surface area V_liq / A_surf.
 inline constexpr double defaultLocalFlowMaximumFreeSurfaceLayerDepthMeters = 16.0;

@@ -58,7 +58,8 @@ float evaluateSolarReflectedIrradiance(float3 geometricNormal, float3 shadingNor
 
 [shader("fragment")]
 float4 fragmentMain(ThermalGlobeVertexOutput input) : SV_Target {
-    const float exposure = 0.94;
+    const float exposure =
+        uniforms.atmosphericShellParameters.w > 0.0 ? uniforms.atmosphericShellParameters.w : 0.94;
     const float2 pixelSize = max(fwidth(input.clipCoordinates), float2(0.00001));
     const bool regionalMap = uniforms.regionalMapOptionsAndMetersPerOrbitalUnit.x > 0.5;
     const bool diagnosticMap = uniforms.regionalMapOptionsAndMetersPerOrbitalUnit.y > 0.5;

@@ -16,7 +16,8 @@ PlanetSurfaceUniforms buildPlanetSurfaceUniforms(const engine::surfaceExplorer::
                                                  const engine::surfaceExplorer::SurfaceExplorerView& view,
                                                  const glm::dvec3& viewUp, double radiusMeters, float aspectRatio,
                                                  float verticalFieldOfView, const SpaceSkyLayout& skyLayout,
-                                                 const PlanetSurfaceDrawOptions& options) noexcept {
+                                                 const PlanetSurfaceDrawOptions& options,
+                                                 float cameraExposureScale) noexcept {
     using namespace engine::surfaceExplorer;
     const glm::dvec3 sun(skyLayout.sunDirectionAndIrradianceScale);
     const glm::vec3 localSun(
@@ -62,19 +63,18 @@ PlanetSurfaceUniforms buildPlanetSurfaceUniforms(const engine::surfaceExplorer::
         flashlightBeam.referenceDistanceMeters,
         0.0f,
     };
+    surface.cameraExposureScale = cameraExposureScale;
     return surface;
 }
 
-PlanetSurfaceSkyUniforms buildPlanetSurfaceSkyUniforms(const engine::surfaceExplorer::SurfaceExplorer& explorer,
-                                                       const engine::surfaceExplorer::SurfaceExplorerView& view,
-                                                       const glm::dvec3& viewUp, double radiusMeters,
-                                                       float tangentHalfAngle, float aspectRatio,
-                                                       const SpaceSkyLayout& skyLayout,
-                                                       const PlanetSurfaceDrawOptions& options) noexcept {
+PlanetSurfaceSkyUniforms buildPlanetSurfaceSkyUniforms(
+    const engine::surfaceExplorer::SurfaceExplorer& explorer, const engine::surfaceExplorer::SurfaceExplorerView& view,
+    const glm::dvec3& viewUp, double radiusMeters, float tangentHalfAngle, float aspectRatio,
+    const SpaceSkyLayout& skyLayout, const PlanetSurfaceDrawOptions& options, float cameraExposureScale) noexcept {
     const glm::dvec3 localObserverFromCenter = view.eyeMeters + glm::dvec3{0.0, radiusMeters, 0.0};
     return PlanetSurfaceSkyUniforms{
         .worldLookAndExposure = {glm::vec3(engine::surfaceExplorer::surfaceDirectionToWorld(explorer, view.look)),
-                                 0.94f},
+                                 cameraExposureScale},
         .worldRight = {glm::vec3(engine::surfaceExplorer::surfaceDirectionToWorld(explorer, view.right)) *
                            tangentHalfAngle * aspectRatio,
                        0.0f},

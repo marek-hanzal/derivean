@@ -101,6 +101,10 @@ class PlanetSurfaceRenderer {
         return lastGpuEncodeMilliseconds_;
     }
 
+    [[nodiscard]] float lastCameraExposureScale() const noexcept {
+        return lastCameraExposureScale_;
+    }
+
   private:
     void prepareSurfaceGeometry(const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
                                 const engine::surfaceExplorer::SurfaceRelief* relief, bool& staticUploadRequiredOut,
@@ -131,6 +135,7 @@ class PlanetSurfaceRenderer {
     std::size_t lastUploadedGeometryBytes_ = 0U;
     double lastRemeshMilliseconds_ = 0.0;
     double lastGpuEncodeMilliseconds_ = 0.0;
+    float lastCameraExposureScale_ = 0.94f;
 };
 
 } // namespace world

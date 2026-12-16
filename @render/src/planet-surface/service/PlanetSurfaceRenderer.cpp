@@ -4,6 +4,8 @@
 #include "device/service/GraphicsDevice.hpp"
 #include "planet-surface/fn/AcquirePlanetSurfacePipeline.hpp"
 #include "planet-surface/fn/BuildPlanetSurfaceUniforms.hpp"
+#include "planet-surface/fn/BuildSurfaceIndexGrid.hpp"
+#include "planet-surface/fn/EvaluatePlanetSurfaceExposure.hpp"
 #include "planet-surface/fn/SelectVisibleSurfaceChunks.hpp"
 #include "planet-surface/fn/SurfaceGeometryBufferOperations.hpp"
 #include "space-sky/schema/SpaceSkyLayout.hpp"
@@ -12,7 +14,6 @@
 #include "surface-relief/fn/SampleLocalSurfaceFlow.hpp"
 
 #include <algorithm>
-#include <array>
 #include <chrono>
 #include <cmath>
 #include <glm/geometric.hpp>
@@ -24,26 +25,6 @@ namespace derivean::render::world {
 namespace {
 
 using namespace engine::surfaceExplorer;
-constexpr std::uint32_t verticesPerSide = cellsPerSurfaceChunkSide + 1U;
-constexpr std::uint32_t surfaceIndicesCount = cellsPerSurfaceChunkSide * cellsPerSurfaceChunkSide * 6U;
-
-[[nodiscard]] constexpr auto buildSurfaceIndexGrid() noexcept {
-    std::array<std::uint16_t, surfaceIndicesCount> indices{};
-    std::size_t index = 0U;
-    for (std::uint32_t row = 0U; row < cellsPerSurfaceChunkSide; ++row) {
-        for (std::uint32_t column = 0U; column < cellsPerSurfaceChunkSide; ++column) {
-            const auto corner = static_cast<std::uint16_t>(row * verticesPerSide + column);
-            const auto nextRow = static_cast<std::uint16_t>(corner + verticesPerSide);
-            indices[index++] = corner;
-            indices[index++] = nextRow;
-            indices[index++] = static_cast<std::uint16_t>(corner + 1U);
-            indices[index++] = static_cast<std::uint16_t>(corner + 1U);
-            indices[index++] = nextRow;
-            indices[index++] = static_cast<std::uint16_t>(nextRow + 1U);
-        }
-    }
-    return indices;
-}
 
 } // namespace
 
@@ -167,8 +148,11 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
     selectVisibleSurfaceChunks(stream, view, radiusMeters, tangentHalfAngle, aspectRatio, visibleChunks_, relief,
                                &explorer, &cullingCache_);
     const glm::dvec3 viewUp = glm::cross(view.right, view.look);
-    const PlanetSurfaceUniforms surface = buildPlanetSurfaceUniforms(explorer, view, viewUp, radiusMeters, aspectRatio,
-                                                                     verticalFieldOfView, skyLayout, options);
+    lastCameraExposureScale_ = evaluatePlanetSurfaceCameraExposure(
+        explorer, view, viewUp, radiusMeters, tangentHalfAngle, aspectRatio, skyLayout, relief, options);
+    const PlanetSurfaceUniforms surface =
+        buildPlanetSurfaceUniforms(explorer, view, viewUp, radiusMeters, aspectRatio, verticalFieldOfView, skyLayout,
+                                   options, lastCameraExposureScale_);
 
     bool staticUploadRequired = false;
     bool dynamicUploadRequired = false;
@@ -197,18 +181,20 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
         hasUploadedDynamicBuffer_ = true;
     }
 
-    const PlanetSurfaceSkyUniforms sky = buildPlanetSurfaceSkyUniforms(
-        explorer, view, viewUp, radiusMeters, tangentHalfAngle, aspectRatio, skyLayout, options);
-    const SDL_GPUColorTargetInfo color{.texture = colorTarget,
-                                       .clear_color = {0.010f, 0.012f, 0.018f, 1.0f},
-                                       .load_op = SDL_GPU_LOADOP_CLEAR,
-                                       .store_op = SDL_GPU_STOREOP_STORE};
-    const SDL_GPUDepthStencilTargetInfo depth{.texture = depthTarget,
-                                              .clear_depth = 0.0f,
-                                              .load_op = SDL_GPU_LOADOP_CLEAR,
-                                              .store_op = SDL_GPU_STOREOP_DONT_CARE,
-                                              .stencil_load_op = SDL_GPU_LOADOP_DONT_CARE,
-                                              .stencil_store_op = SDL_GPU_STOREOP_DONT_CARE};
+    const PlanetSurfaceSkyUniforms sky =
+        buildPlanetSurfaceSkyUniforms(explorer, view, viewUp, radiusMeters, tangentHalfAngle, aspectRatio, skyLayout,
+                                      options, lastCameraExposureScale_);
+    SDL_GPUColorTargetInfo color{};
+    color.texture = colorTarget;
+    color.clear_color = {0.010f, 0.012f, 0.018f, 1.0f};
+    color.load_op = SDL_GPU_LOADOP_CLEAR;
+    color.store_op = SDL_GPU_STOREOP_STORE;
+    SDL_GPUDepthStencilTargetInfo depth{};
+    depth.texture = depthTarget;
+    depth.load_op = SDL_GPU_LOADOP_CLEAR;
+    depth.store_op = SDL_GPU_STOREOP_DONT_CARE;
+    depth.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
+    depth.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
     auto* pass = SDL_BeginGPURenderPass(commands, &color, 1U, &depth);
     if (pass == nullptr) {
         return false;

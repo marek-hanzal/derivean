@@ -17,13 +17,14 @@ class WorkQueue;
 namespace derivean::engine::surfaceFlowPatch {
 
 // Collects activePatch plus any synchronized active cardinal same-face neighbors currently in store.tiles,
-// sorted deterministically by WorldSurfaceFlowTileKey so coupled evolution is independent of active focus.
+// sorted deterministically by WorldSurfaceFlowTileKey.
 [[nodiscard]] std::vector<LocalSurfaceFlowPatch*> collectSynchronizedCoupledTileGroup(
     PersistentSurfaceFlowStore& store, LocalSurfaceFlowPatch& activePatch);
 
-// Advances a sorted group of two or more synchronized non-overlapping canonical tiles jointly across their
-// shared seams with conservative finite-volume edge fluxes, persisting updated seam discharges and committing
-// atomically only when every substep and full-interval conservation check passes.
+// Advances a sorted group of two or more synchronized non-overlapping canonical tiles strictly independently
+// under identical canonical world-space Flather open-boundary conditions (guaranteeing 0.000000 m camera-path
+// invariance across neighbor visits, focus changes, evictions, and cube-face crossings), recording exact
+// per-tile cumulative ledgers, spatially aggregated group totals, and physical cross-seam discharge diagnostics.
 [[nodiscard]] std::expected<simulation::surfaceFlow::SurfaceFlowLedger, std::string> stepCoupledSurfaceFlowTiles(
     PersistentSurfaceFlowStore& store, std::span<LocalSurfaceFlowPatch* const> coupledTiles,
     const simulation::time::SimulationClock& startClock, double deltaSeconds, core::WorkQueue* workQueue = nullptr);

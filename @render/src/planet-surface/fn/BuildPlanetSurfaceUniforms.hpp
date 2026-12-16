@@ -16,11 +16,13 @@ namespace derivean::render::world {
                                                                const glm::dvec3& viewUp, double radiusMeters,
                                                                float aspectRatio, float verticalFieldOfView,
                                                                const SpaceSkyLayout& skyLayout,
-                                                               const PlanetSurfaceDrawOptions& options) noexcept;
+                                                               const PlanetSurfaceDrawOptions& options,
+                                                               float cameraExposureScale = 0.94f) noexcept;
 
 [[nodiscard]] PlanetSurfaceSkyUniforms buildPlanetSurfaceSkyUniforms(
     const engine::surfaceExplorer::SurfaceExplorer& explorer, const engine::surfaceExplorer::SurfaceExplorerView& view,
     const glm::dvec3& viewUp, double radiusMeters, float tangentHalfAngle, float aspectRatio,
-    const SpaceSkyLayout& skyLayout, const PlanetSurfaceDrawOptions& options) noexcept;
+    const SpaceSkyLayout& skyLayout, const PlanetSurfaceDrawOptions& options,
+    float cameraExposureScale = 0.94f) noexcept;
 
 } // namespace derivean::render::world

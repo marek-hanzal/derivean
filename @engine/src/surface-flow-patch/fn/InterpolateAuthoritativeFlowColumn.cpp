@@ -43,6 +43,8 @@ AuthoritativeFlowColumnData interpolateAuthoritativeFlowColumnData(
         result.substrateTemperatureKelvin += weight * vertex.substrateTemperatureKelvin;
         result.substrateConductanceWattsPerSquareMeterKelvin +=
             weight * vertex.substrateConductanceWattsPerSquareMeterKelvin;
+        result.thermalExpansivityPerKelvin += weight * vertex.thermalExpansivityPerKelvin;
+        result.globalTangentVelocityMetersPerSecond += weight * vertex.globalTangentVelocityMetersPerSecond;
 
         density += weight * vertex.mixture.densityKilogramsPerCubicMeter;
         specificHeatCapacity += weight * vertex.mixture.specificHeatCapacityJoulesPerKilogramKelvin;
@@ -59,6 +61,48 @@ AuthoritativeFlowColumnData interpolateAuthoritativeFlowColumnData(
             weight * std::log(std::max(vertex.mixture.solidReferenceViscosityPascalSeconds, 1.0e-12));
     }
 
+    // Preserve exact constant reproduction when all three Delaunay vertices share identical values
+    // (eliminating ~1e-16 barycentric weight sum roundoff on uniform-state controls).
+    const auto preserveConstant = [&](double& target, double first, double second, double third) noexcept {
+        if (first == second && second == third) {
+            target = first;
+        }
+    };
+    preserveConstant(result.elevationMeters, vertices[0]->elevationMeters, vertices[1]->elevationMeters,
+                     vertices[2]->elevationMeters);
+    preserveConstant(result.temperatureKelvin, vertices[0]->temperatureKelvin, vertices[1]->temperatureKelvin,
+                     vertices[2]->temperatureKelvin);
+    preserveConstant(result.gravityMetersPerSecondSquared, vertices[0]->gravityMetersPerSecondSquared,
+                     vertices[1]->gravityMetersPerSecondSquared, vertices[2]->gravityMetersPerSecondSquared);
+    preserveConstant(result.thermalExpansivityPerKelvin, vertices[0]->thermalExpansivityPerKelvin,
+                     vertices[1]->thermalExpansivityPerKelvin, vertices[2]->thermalExpansivityPerKelvin);
+    preserveConstant(density, vertices[0]->mixture.densityKilogramsPerCubicMeter,
+                     vertices[1]->mixture.densityKilogramsPerCubicMeter,
+                     vertices[2]->mixture.densityKilogramsPerCubicMeter);
+    preserveConstant(specificHeatCapacity, vertices[0]->mixture.specificHeatCapacityJoulesPerKilogramKelvin,
+                     vertices[1]->mixture.specificHeatCapacityJoulesPerKilogramKelvin,
+                     vertices[2]->mixture.specificHeatCapacityJoulesPerKilogramKelvin);
+    preserveConstant(latentHeatOfFusion, vertices[0]->mixture.latentHeatOfFusionJoulesPerKilogram,
+                     vertices[1]->mixture.latentHeatOfFusionJoulesPerKilogram,
+                     vertices[2]->mixture.latentHeatOfFusionJoulesPerKilogram);
+    preserveConstant(firstMeltSolidus, vertices[0]->mixture.firstMeltSolidusTemperatureKelvin,
+                     vertices[1]->mixture.firstMeltSolidusTemperatureKelvin,
+                     vertices[2]->mixture.firstMeltSolidusTemperatureKelvin);
+    preserveConstant(massWeightedSolidus, vertices[0]->mixture.massWeightedSolidusTemperatureKelvin,
+                     vertices[1]->mixture.massWeightedSolidusTemperatureKelvin,
+                     vertices[2]->mixture.massWeightedSolidusTemperatureKelvin);
+    preserveConstant(liquidus, vertices[0]->mixture.liquidusTemperatureKelvin,
+                     vertices[1]->mixture.liquidusTemperatureKelvin, vertices[2]->mixture.liquidusTemperatureKelvin);
+    preserveConstant(meltPercolationThreshold, vertices[0]->mixture.meltPercolationThreshold,
+                     vertices[1]->mixture.meltPercolationThreshold, vertices[2]->mixture.meltPercolationThreshold);
+    preserveConstant(thermalConductivity, vertices[0]->mixture.thermalConductivityWattsPerMeterKelvin,
+                     vertices[1]->mixture.thermalConductivityWattsPerMeterKelvin,
+                     vertices[2]->mixture.thermalConductivityWattsPerMeterKelvin);
+    preserveConstant(surfaceEmissivity, vertices[0]->mixture.surfaceEmissivity, vertices[1]->mixture.surfaceEmissivity,
+                     vertices[2]->mixture.surfaceEmissivity);
+    preserveConstant(surfaceAlbedo, vertices[0]->mixture.surfaceAlbedo, vertices[1]->mixture.surfaceAlbedo,
+                     vertices[2]->mixture.surfaceAlbedo);
+
     result.mixture.densityKilogramsPerCubicMeter = density;
     result.mixture.specificHeatCapacityJoulesPerKilogramKelvin = specificHeatCapacity;
     result.mixture.latentHeatOfFusionJoulesPerKilogram = latentHeatOfFusion;
@@ -71,6 +115,13 @@ AuthoritativeFlowColumnData interpolateAuthoritativeFlowColumnData(
     result.mixture.surfaceAlbedo = surfaceAlbedo;
     result.mixture.liquidViscosityPascalSeconds = std::exp(weightedLogLiquidViscosity);
     result.mixture.solidReferenceViscosityPascalSeconds = std::exp(weightedLogSolidViscosity);
+    preserveConstant(result.mixture.liquidViscosityPascalSeconds, vertices[0]->mixture.liquidViscosityPascalSeconds,
+                     vertices[1]->mixture.liquidViscosityPascalSeconds,
+                     vertices[2]->mixture.liquidViscosityPascalSeconds);
+    preserveConstant(result.mixture.solidReferenceViscosityPascalSeconds,
+                     vertices[0]->mixture.solidReferenceViscosityPascalSeconds,
+                     vertices[1]->mixture.solidReferenceViscosityPascalSeconds,
+                     vertices[2]->mixture.solidReferenceViscosityPascalSeconds);
     result.valid = true;
     return result;
 }

@@ -4,6 +4,7 @@
 #include "camera/fn/OrbitalGlobeConstants.hpp"
 #include "globe-axis/fn/ProjectGlobeAxis.hpp"
 #include "surface-location-marker/fn/ProjectFlatSurfaceMarker.hpp"
+#include "thermal-globe/fn/EvaluateOrbitalGlobeExposure.hpp"
 #include "thermal-globe/schema/ThermalGlobeUniforms.hpp"
 
 #include <cmath>
@@ -89,8 +90,14 @@ bool drawThermalGlobe(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* color
     const float metersPerOrbitalUnit =
         static_cast<float>(planetRadiusMeters / static_cast<double>(engine::camera::orbitalGlobeRenderRadius));
 
+    const auto inverseViewProjection = glm::inverse(viewProjection);
+    const bool diagnosticOverlayActive = hasPlanet && selectPlanetSurfaceMapLayer(*regionalMap, mapMode) != nullptr;
+    const float cameraExposureScale = evaluateOrbitalGlobeCameraExposure(
+        hasPlanet ? regionalMap : nullptr, clampedCamera, inverseViewProjection, observer, globeRadius, mapScale,
+        emissivity, spaceSky, diagnosticOverlayActive);
+
     ThermalGlobeUniforms uniforms{
-        .inverseViewProjection = glm::inverse(viewProjection),
+        .inverseViewProjection = inverseViewProjection,
         .cameraPositionAndRadius = {observer, globeRadius},
         .temperatureEmissivityAndMapCenter =
             {
@@ -118,7 +125,7 @@ bool drawThermalGlobe(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* color
                 hasPlanet ? static_cast<float>(regionalMap->surfaceAtmosphericPressureScale) : 0.0f,
                 hasPlanet ? static_cast<float>(regionalMap->atmosphericScaleHeightMeters) : 8400.0f,
                 static_cast<float>(planetRadiusMeters),
-                0.0f,
+                cameraExposureScale,
             },
         .regionalGridCountsAndFlags = {0U, 0U, 0U, 0U},
         .rootHierarchyNodeIndices = {},

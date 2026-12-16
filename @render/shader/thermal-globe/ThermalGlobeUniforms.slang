@@ -48,7 +48,7 @@ struct ThermalGlobeUniforms {
     float4 projectedNorthAxis;
     float4 projectedSouthAxis;
     float4 regionalMapOptionsAndMetersPerOrbitalUnit;
-    // x = surfacePressureScale (0.0 for airless planets), y = densityScaleHeightMeters, z = planetRadiusMeters, w = reserved.
+    // x = surfacePressureScale (0.0 for airless planets), y = densityScaleHeightMeters, z = planetRadiusMeters, w = cameraExposureScale.
     float4 atmosphericShellParameters;
     uint4 regionalGridCountsAndFlags;
     uint4 rootHierarchyNodeIndices[5];
