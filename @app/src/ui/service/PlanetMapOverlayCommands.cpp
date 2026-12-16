@@ -13,8 +13,11 @@ using engine::planetPointOfInterest::PointOfInterestCategory;
 using engine::planetPointOfInterest::pointOfInterestCategoryFromKey;
 using engine::planetView::Layer;
 
-constexpr std::array<std::pair<std::string_view, Layer>, 7> mapLayerActions{{
+constexpr std::array<std::pair<std::string_view, Layer>, 10> mapLayerActions{{
     {"mapLayer_natural", Layer::natural},
+    {"mapLayer_elevation", Layer::elevation},
+    {"mapLayer_crustalMotion", Layer::crustalMotion},
+    {"mapLayer_crustalStrain", Layer::crustalStrain},
     {"mapLayer_temperature", Layer::temperature},
     {"mapLayer_iron", Layer::iron},
     {"mapLayer_pressure", Layer::pressure},

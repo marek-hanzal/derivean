@@ -113,9 +113,10 @@ void stepStageBConjugateJointingAndStratigraphy(
                     (slopePlus * slopePlus + slopeMinus * slopeMinus) / (slopeSquared + 0.04f);
 
                 const float bedrockExposure = 1.0f / (1.0f + 0.65f * std::max(talusThicknessMeters[center], 0.0f));
+                const float steepCliffFactor = slopeSquared / (slopeSquared + 0.18f);
                 const float stressDrive = bedrockExposure * (0.35f + 0.65f * principalAnisotropy[center]) *
-                                          (0.45f * (convexBending / (convexBending + 1.8f)) +
-                                           0.55f * (slopeSquared / (slopeSquared + 0.14f)) * conjugateSlopeAlignment) *
+                                          (0.42f * (convexBending / (convexBending + 1.4f)) +
+                                           0.58f * steepCliffFactor * conjugateSlopeAlignment) *
                                           (0.25f + 0.75f * initialDamage[center]);
 
                 const float jointNow = jointDamageIn[center];
@@ -132,16 +133,16 @@ void stepStageBConjugateJointingAndStratigraphy(
                 const float jointAlongMinus =
                     minusU * minusU * jointUU + 2.0f * minusU * minusV * jointUV + minusV * minusV * jointVV;
                 const float jointAnisotropicLaplacian =
-                    0.45f * (jointAlongPlus + jointAlongMinus) + 0.10f * (jointUU + jointVV);
+                    0.46f * (jointAlongPlus + jointAlongMinus) + 0.08f * (jointUU + jointVV);
 
-                const float updatedJoint = std::clamp(jointNow + 0.14f * area * jointAnisotropicLaplacian +
-                                                          0.16f * stressDrive * (1.0f - jointNow) - 0.03f * jointNow,
+                const float updatedJoint = std::clamp(jointNow + 0.15f * area * jointAnisotropicLaplacian +
+                                                          0.20f * stressDrive * (1.0f - jointNow) - 0.025f * jointNow,
                                                       0.0f, 1.0f);
                 nextJointDamageOut[center] = updatedJoint;
                 effectiveCompetenceOut[center] =
-                    std::clamp(stratumCompetence * (1.0f - 0.62f * updatedJoint), 0.10f, 1.0f);
+                    std::clamp(stratumCompetence * (1.0f - 0.72f * updatedJoint), 0.10f, 1.0f);
                 effectiveRockDamageOut[center] = std::clamp(
-                    initialDamage[center] + (1.0f - initialDamage[center]) * 0.50f * updatedJoint, 0.0f, 1.0f);
+                    initialDamage[center] + (1.0f - initialDamage[center]) * 0.58f * updatedJoint, 0.0f, 1.0f);
             }
         }
     });

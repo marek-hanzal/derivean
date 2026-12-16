@@ -20,8 +20,11 @@ constexpr float conjugateSineFloat = static_cast<float>(andersonConjugateSine);
                                                      float intactSlopeHeadroom) noexcept {
     const float clampedCompetence = std::clamp(competence, 0.10f, 1.0f);
     const float clampedDamage = std::clamp(damage, 0.0f, 1.0f);
+    // Nonlinear stratigraphic competence scaling: intact high-competence strata sustain steep 50-75 deg cliff faces
+    // and stepped rock benches, while fractured conjugate joint chutes and weak breccia collapse toward 34 deg repose.
+    const float competenceAmplifier = clampedCompetence * (0.65f + 1.45f * clampedCompetence * clampedCompetence);
     const float rockSlope =
-        dryReposeSlopeFloat + intactSlopeHeadroom * clampedCompetence * (1.0f - 0.72f * clampedDamage);
+        dryReposeSlopeFloat + intactSlopeHeadroom * competenceAmplifier * (1.0f - 0.78f * clampedDamage);
     const float safeTalus = std::max(talusThickness, 0.0f);
     const float talusFraction = safeTalus / (safeTalus + std::max(talusReferenceThickness, 0.1f));
     return rockSlope + talusFraction * (dryReposeSlopeFloat - rockSlope);

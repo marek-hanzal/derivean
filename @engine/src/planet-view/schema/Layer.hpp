@@ -14,6 +14,9 @@ enum class Layer : std::uint8_t {
     density = 4,
     liquid = 5,
     gravity = 6,
+    elevation = 7,
+    crustalMotion = 8,
+    crustalStrain = 9,
 };
 
 [[nodiscard]] constexpr camera::OrbitalDiagnosticOverlayMode toOverlayMode(Layer layer) noexcept {
@@ -32,6 +35,12 @@ enum class Layer : std::uint8_t {
         return camera::OrbitalDiagnosticOverlayMode::LiquidFraction;
     case Layer::gravity:
         return camera::OrbitalDiagnosticOverlayMode::Gravity;
+    case Layer::elevation:
+        return camera::OrbitalDiagnosticOverlayMode::Elevation;
+    case Layer::crustalMotion:
+        return camera::OrbitalDiagnosticOverlayMode::CrustalMotion;
+    case Layer::crustalStrain:
+        return camera::OrbitalDiagnosticOverlayMode::CrustalStrain;
     }
     return camera::OrbitalDiagnosticOverlayMode::NaturalSurface;
 }

@@ -25,10 +25,11 @@ inline constexpr double targetStageBCellSpacingMeters = 16.0;
 inline constexpr std::size_t stageALeastRecentlyUsedCapacity = 32U;
 inline constexpr std::size_t stageBLeastRecentlyUsedCapacity = 32U;
 
-// Explicit double-buffered synchronous PDE iteration counts strictly bounded below the 24-cell halo width so
-// core + Catmull-Rom readout cells share identical domains of dependence across adjacent tiles (zero boundary seam).
-inline constexpr std::uint32_t stageASolverIterationCount = 16U;
-inline constexpr std::uint32_t stageBSolverIterationCount = 16U;
+// Explicit double-buffered synchronous PDE iteration counts strictly bounded below the 24-cell halo width (including
+// brittle localization divergence + conservative gravity-current steps) so core + Catmull-Rom readout cells share
+// identical domains of dependence across adjacent tiles (zero boundary seam).
+inline constexpr std::uint32_t stageASolverIterationCount = 12U;
+inline constexpr std::uint32_t stageBSolverIterationCount = 14U;
 
 // Smooth C^1 cross-face cube-edge blending band (4 core cells on each side of the 12 cube edges).
 inline constexpr double cubeFaceEdgeBlendCells = 4.0;
@@ -51,8 +52,8 @@ inline constexpr double dryCoulombReposeSlope = 0.6745085168424265;
 inline constexpr double andersonConjugateCosine = 0.8701829627051586;
 inline constexpr double andersonConjugateSine = 0.4927287401985726;
 
-// Reference tectonic strain rate for dimensionless strain-tensor normalization (~3 cm/yr across 1,000 km).
-inline constexpr double referenceTectonicStrainRatePerSecond = 1.0e-15;
+// Reference tectonic strain rate for dimensionless strain-tensor normalization (~1 cm/yr across 1,000 km).
+inline constexpr double referenceTectonicStrainRatePerSecond = 3.0e-16;
 
 // Reference silicate rock Young's modulus, Poisson ratio, and mantle-air buoyancy gradient (Turcotte & Schubert 2014).
 inline constexpr double referenceLithosphereYoungModulusPascals = 70.0e9;

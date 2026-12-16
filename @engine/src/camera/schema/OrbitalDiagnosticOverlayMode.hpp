@@ -12,6 +12,9 @@ enum class OrbitalDiagnosticOverlayMode : std::uint8_t {
     Density = 4,
     LiquidFraction = 5,
     Gravity = 6,
+    Elevation = 7,
+    CrustalMotion = 8,
+    CrustalStrain = 9,
 };
 
 } // namespace derivean::engine::camera

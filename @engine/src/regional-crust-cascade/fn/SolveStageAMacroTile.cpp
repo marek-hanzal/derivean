@@ -1,8 +1,10 @@
 #include "regional-crust-cascade/fn/SolveStageAMacroTile.hpp"
 
 #include "regional-crust-cascade/constant/RegionalCrustCascadeConstants.hpp"
+#include "regional-crust-cascade/fn/ApplyStageABrittleShearLocalization.hpp"
 #include "regional-crust-cascade/fn/FocusActiveFluidConduits.hpp"
 #include "regional-crust-cascade/fn/InitializeStageAMacroTile.hpp"
+#include "regional-crust-cascade/fn/RedistributeSurfaceFluidEdifices.hpp"
 #include "regional-crust-cascade/fn/SplatTileImpactCraters.hpp"
 #include "regional-crust-cascade/fn/StepConservativeDryHillslope.hpp"
 #include "regional-crust-cascade/fn/StepConservativeGravityCurrent.hpp"
@@ -72,9 +74,18 @@ RegionalCrustTile solveStageAMacroTile(const RegionalCrustSourceView& sourceView
     computeStageATectonicStressField(tile.elevationMeters, kinematic, tile.principalAxisU, tile.principalAxisV,
                                      tile.principalAnisotropy, tile.tectonicConvergence, workQueue);
 
+    // Strictly conservative finite-volume brittle shear localization & fault-block escarpment throw (radius 1).
+    applyStageABrittleShearLocalization(sourceView, initialization.unitDirections, initialization.touchedVoronoiCells,
+                                        kinematic, tile, workQueue);
+
+    // Conserved-volume localized buoyant-fluid edifices (shields, fissure ridges, steep domes + drained conduits).
+    const bool hasLocalizedFluid = redistributeSurfaceFluidEdifices(
+        sourceView, initialization.unitDirections, initialization.touchedVoronoiCells, kinematic, tile, workQueue);
+
+    // Exact Stefan-Boltzmann glowing thermal conduit focusing without double-counting fluid topography.
     applyActiveFluidConduitLocalization(sourceView, initialization.unitDirections, initialization.touchedVoronoiCells,
                                         kinematic.spacingU, kinematic.spacingV, tile.principalAxisU,
-                                        tile.principalAxisV, tile, true);
+                                        tile.principalAxisV, tile, false);
 
     if (craters.appliedCraterCount > 0U) {
         tile.hasAnyEjecta = craters.hasAnyEjecta;
@@ -96,7 +107,8 @@ RegionalCrustTile solveStageAMacroTile(const RegionalCrustSourceView& sourceView
         });
     }
 
-    // Synchronous 16-iteration continuum solve (total stencil radius = 1 + 16 + 2 = 19 <= 20 -> exact tile seams).
+    // Synchronous 12-iteration continuum solve + 3 conservative gravity-current steps (total stencil radius
+    // = 1 + 1 + 12 + 3 = 17 <= 20 -> exact < 1 mm tile seams across Stage A and parent-child Stage B).
     std::vector<float> deflection(totalCells, 0.0f);
     std::vector<float> bendingMoment(totalCells, 0.0f);
     std::vector<float> nextDamage(totalCells, 0.0f);
@@ -104,14 +116,15 @@ RegionalCrustTile solveStageAMacroTile(const RegionalCrustSourceView& sourceView
     std::vector<float> nextMoment(totalCells, 0.0f);
     std::vector<float> deltaDeflection(totalCells, 0.0f);
     ConservativeHillslopeScratch hillslopeScratch{};
-    const bool hasDamage = initialization.maximumPlasticDamage > 0.0f;
-    const bool hasFluid = initialization.maximumEmplacedFluidMeters > 0.1f;
+    const bool hasDamage =
+        initialization.maximumPlasticDamage > 0.0f || initialization.maximumStrainRatePerSecond > 0.0f;
+    const bool hasFluid = hasLocalizedFluid || initialization.maximumEmplacedFluidMeters > 0.1f;
 
     const ConservativeHillslopeParameters hillslopeParameters{
         .sideCells = sideCells,
         .baseDiffusivityStepSquareMeters = 1'600.0f,
         .talusReferenceThicknessMeters = 4.0f,
-        .intactSlopeHeadroom = 0.62f,
+        .intactSlopeHeadroom = 0.72f,
         .jointAnisotropyStrength = 0.45f,
         .zeroExteriorBoundaryFlux = false,
     };
@@ -143,9 +156,9 @@ RegionalCrustTile solveStageAMacroTile(const RegionalCrustSourceView& sourceView
                 }
             });
         }
-        if (hasFluid && (iteration == 7U || iteration == 15U)) {
+        if (hasFluid && (iteration == 2U || iteration == 6U || iteration == 10U)) {
             stepConservativeSurfaceFluidGravityCurrent(
-                sideCells, gravityMetersPerSecondSquared, 180.0, kinematic.spacingU, kinematic.spacingV,
+                sideCells, gravityMetersPerSecondSquared, 420.0, kinematic.spacingU, kinematic.spacingV,
                 kinematic.cellArea, kinematic.fluidDensityKilogramsPerCubicMeter, kinematic.fluidViscosityPascalSeconds,
                 tile.elevationMeters, tile.emplacedFluidThicknessMeters, hillslopeScratch, workQueue);
         }

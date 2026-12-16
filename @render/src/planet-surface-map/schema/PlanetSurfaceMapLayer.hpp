@@ -1,18 +1,9 @@
 #pragma once
 
-#include <glm/vec4.hpp>
-#include <string>
-#include <vector>
+#include "surface-relief/schema/DiagnosticSurfaceLayerData.hpp"
 
 namespace derivean::render::world {
 
-struct PlanetSurfaceMapLayer {
-    std::string label;
-    std::string unit;
-    double minimumValue = 0.0;
-    double maximumValue = 1.0;
-    // xyz = sRGB diagnostic palette color, w = raw scalar value.
-    std::vector<glm::vec4> colorsAndScalars;
-};
+using PlanetSurfaceMapLayer = engine::surfaceExplorer::DiagnosticSurfaceLayerData;
 
 } // namespace derivean::render::world

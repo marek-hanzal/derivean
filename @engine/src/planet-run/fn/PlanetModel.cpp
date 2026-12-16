@@ -1,6 +1,7 @@
 #include "planet-run/schema/PlanetModel.hpp"
 
 #include "calculation-execution/fn/ExecuteSample.hpp"
+#include "crustal-surface/fn/CrustalStratigraphyHelpers.hpp"
 #include "crustal-surface/fn/EvolveCrustalSurface.hpp"
 #include "crustal-surface/fn/InitializeCrustalSurface.hpp"
 #include "gravity/fn/Gravity.hpp"
@@ -75,6 +76,7 @@ PlanetModel::Result publishStep(const Snapshot& base, PlanetSampleStore::View sa
         std::move(bindings.crustalSurface);
     PlanetSampleStore::View finalizedSample = std::move(sample);
     if (finalizedCrustalSurface) {
+        const auto speciesLookup = simulation::crustalSurface::buildSpeciesPropertyLookup(componentLaws);
         auto updatedContinuation = finalizedSample->continuation;
         // Release the temporary sample's alias so sole-owned post-tectonics CrustalSurfaceState (~10 MB)
         // can be refreshed in-place with zero deep copy (PlanetGraph allocates a non-const pointee).
@@ -90,12 +92,12 @@ PlanetModel::Result publishStep(const Snapshot& base, PlanetSampleStore::View sa
             auto mutableSurface =
                 std::const_pointer_cast<simulation::crustalSurface::CrustalSurfaceState>(finalizedCrustalSurface);
             columnSkinTemperatures = simulation::crustalSurface::refreshSurfaceSkinTemperaturesAndAggregateColumns(
-                columnSkinTemperatures, *mutableSurface);
+                columnSkinTemperatures, *mutableSurface, &speciesLookup);
             finalizedCrustalSurface = std::move(mutableSurface);
         } else {
             auto copiedSurface = *finalizedCrustalSurface;
             columnSkinTemperatures = simulation::crustalSurface::refreshSurfaceSkinTemperaturesAndAggregateColumns(
-                columnSkinTemperatures, copiedSurface);
+                columnSkinTemperatures, copiedSurface, &speciesLookup);
             finalizedCrustalSurface =
                 std::make_shared<const simulation::crustalSurface::CrustalSurfaceState>(std::move(copiedSurface));
         }

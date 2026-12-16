@@ -20,6 +20,10 @@ struct StageBUpsampleOutputs {
     std::vector<float> principalAxisU;
     std::vector<float> principalAxisV;
     std::vector<float> principalAnisotropy;
+    std::vector<float> emplacedFluidThicknessMeters;
+    std::vector<float> fluidDensityKilogramsPerCubicMeter;
+    std::vector<float> fluidViscosityPascalSeconds;
+    bool hasEmplacedFluid = false;
     StageBStratigraphicProfileGrid stratigraphy;
     std::vector<std::uint32_t> touchedVoronoiCells;
 };

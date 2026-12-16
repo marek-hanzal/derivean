@@ -16,8 +16,11 @@ namespace {
 using engine::planetRun::Phase;
 using engine::planetView::Layer;
 
-constexpr std::array<std::pair<std::string_view, Layer>, 7> layerActions{{
+constexpr std::array<std::pair<std::string_view, Layer>, 10> layerActions{{
     {"natural", Layer::natural},
+    {"elevation", Layer::elevation},
+    {"crustalMotion", Layer::crustalMotion},
+    {"crustalStrain", Layer::crustalStrain},
     {"temperature", Layer::temperature},
     {"iron", Layer::iron},
     {"pressure", Layer::pressure},

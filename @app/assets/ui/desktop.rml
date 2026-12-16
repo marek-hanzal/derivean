@@ -60,6 +60,9 @@
             </div>
             <div id="mapLayersList">
                 <button id="mapLayer_natural" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Natural</div></button>
+                <button id="mapLayer_elevation" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Elevation</div></button>
+                <button id="mapLayer_crustalMotion" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Crustal Motion</div></button>
+                <button id="mapLayer_crustalStrain" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Crustal Strain</div></button>
                 <button id="mapLayer_temperature" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Temperature</div></button>
                 <button id="mapLayer_iron" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Iron</div></button>
                 <button id="mapLayer_pressure" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Pressure</div></button>
@@ -105,10 +108,11 @@
             </div>
             <div id="layerControls">
                 <div class="line layers">
-                    <button id="natural">Natural</button><button id="temperature">Temperature</button>
-                    <button id="iron">Iron</button><button id="pressure">Pressure</button>
-                    <button id="density">Density</button><button id="liquid">Liquid</button>
-                    <button id="gravity">Gravity</button>
+                    <button id="natural">Natural</button><button id="elevation">Elevation</button>
+                    <button id="crustalMotion">Motion</button><button id="crustalStrain">Strain</button>
+                    <button id="temperature">Temperature</button><button id="iron">Iron</button>
+                    <button id="pressure">Pressure</button><button id="density">Density</button>
+                    <button id="liquid">Liquid</button><button id="gravity">Gravity</button>
                 </div>
             </div>
             <div id="depthControls">

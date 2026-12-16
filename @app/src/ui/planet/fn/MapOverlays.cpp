@@ -50,8 +50,11 @@ using engine::planetView::Layer;
     return std::round(value * 2.0) * 0.5;
 }
 
-constexpr std::array<std::pair<Layer, const char*>, 7> mapLayerButtonIdentifiers{{
+constexpr std::array<std::pair<Layer, const char*>, 10> mapLayerButtonIdentifiers{{
     {Layer::natural, "mapLayer_natural"},
+    {Layer::elevation, "mapLayer_elevation"},
+    {Layer::crustalMotion, "mapLayer_crustalMotion"},
+    {Layer::crustalStrain, "mapLayer_crustalStrain"},
     {Layer::temperature, "mapLayer_temperature"},
     {Layer::iron, "mapLayer_iron"},
     {Layer::pressure, "mapLayer_pressure"},

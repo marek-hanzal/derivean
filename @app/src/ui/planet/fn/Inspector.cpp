@@ -2,14 +2,18 @@
 
 #include "matter/fn/MaterialFields.hpp"
 #include "planet-surface-map/schema/PlanetSurfaceMap.hpp"
+#include "surface-relief/fn/BuildAuthoritativeCrustalReliefData.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
 #include "ui/planet/fn/Elements.hpp"
 #include "ui/planet/fn/InspectionRows.hpp"
 #include "ui/planet/fn/PlanetForm.hpp"
+#include "voronoi-sphere/location/fn/LocateDelaunayCell.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <format>
+#include <optional>
 #include <string>
 
 namespace derivean::application::ui {
@@ -17,8 +21,11 @@ namespace {
 
 using engine::planetView::Layer;
 
-constexpr std::array<Layer, 7> orderedLayers{{
+constexpr std::array<Layer, 10> orderedLayers{{
     Layer::natural,
+    Layer::elevation,
+    Layer::crustalMotion,
+    Layer::crustalStrain,
     Layer::temperature,
     Layer::iron,
     Layer::pressure,
@@ -27,8 +34,11 @@ constexpr std::array<Layer, 7> orderedLayers{{
     Layer::gravity,
 }};
 
-constexpr std::array<const char*, 7> layerButtonIds{{
+constexpr std::array<const char*, 10> layerButtonIdentifiers{{
     "natural",
+    "elevation",
+    "crustalMotion",
+    "crustalStrain",
     "temperature",
     "iron",
     "pressure",
@@ -39,6 +49,17 @@ constexpr std::array<const char*, 7> layerButtonIds{{
 
 std::string formatPercent(double fraction) {
     return std::format("{:.2f}%", std::clamp(fraction, 0.0, 1.0) * 100.0);
+}
+
+[[nodiscard]] std::optional<std::uint32_t> locateSelectedSurfaceCell(const PlanetFrame& frame) noexcept {
+    if (!frame.selection || !frame.surfaceMap || !frame.surfaceMap->grid ||
+        frame.surfaceMap->grid->totalCellCount == 0U) {
+        return std::nullopt;
+    }
+    const std::uint32_t surfaceCellIndex =
+        world::voronoiSphere::locateVoronoiCell(*frame.surfaceMap->grid, frame.selection->unitDirection);
+    return surfaceCellIndex < frame.surfaceMap->grid->totalCellCount ? std::optional<std::uint32_t>{surfaceCellIndex}
+                                                                     : std::nullopt;
 }
 
 } // namespace
@@ -60,6 +81,7 @@ void displayScale(Rml::ElementDocument& document, const PlanetFrame& frame) {
     std::string selectedValue;
     if (frame.selection && frame.selection->occupied) {
         const auto& reading = *frame.selection;
+        const auto surfaceCellIndex = locateSelectedSurfaceCell(frame);
         switch (frame.view.layer) {
         case Layer::temperature:
             selectedValue = std::format("Selected: {:.1f} K", reading.temperatureKelvin);
@@ -79,6 +101,35 @@ void displayScale(Rml::ElementDocument& document, const PlanetFrame& frame) {
         case Layer::gravity:
             selectedValue = std::format("Selected: {:.3f} m/s²", reading.gravityMetersPerSecondSquared);
             break;
+        case Layer::elevation: {
+            const double elevationMeters = (surfaceCellIndex && *surfaceCellIndex < layer->colorsAndScalars.size())
+                                               ? static_cast<double>(layer->colorsAndScalars[*surfaceCellIndex].w)
+                                               : reading.signedHeightMeters;
+            selectedValue = std::format("Selected: {:+.0f} m", elevationMeters);
+            break;
+        }
+        case Layer::crustalMotion:
+            if (surfaceCellIndex && *surfaceCellIndex < layer->colorsAndScalars.size()) {
+                selectedValue = std::format("Selected: {:.2f} cm/yr",
+                                            static_cast<double>(layer->colorsAndScalars[*surfaceCellIndex].w));
+            }
+            break;
+        case Layer::crustalStrain:
+            if (surfaceCellIndex && *surfaceCellIndex < layer->colorsAndScalars.size()) {
+                const double logStrainRate = static_cast<double>(layer->colorsAndScalars[*surfaceCellIndex].w);
+                const auto* crustal =
+                    frame.status.snapshot
+                        ? engine::surfaceExplorer::findAuthoritativeCrustalSurfaceState(*frame.status.snapshot)
+                        : nullptr;
+                if (crustal != nullptr && *surfaceCellIndex < crustal->plasticDamage.size()) {
+                    const double damagePercent =
+                        std::clamp(static_cast<double>(crustal->plasticDamage[*surfaceCellIndex]), 0.0, 1.0) * 100.0;
+                    selectedValue = std::format("Selected: {:.2f} log10(1/s) · {:.0f}%", logStrainRate, damagePercent);
+                } else {
+                    selectedValue = std::format("Selected: {:.2f} log10(1/s)", logStrainRate);
+                }
+            }
+            break;
         case Layer::natural:
             break;
         }
@@ -86,19 +137,11 @@ void displayScale(Rml::ElementDocument& document, const PlanetFrame& frame) {
     label(document, "layerValue", selectedValue);
 
     std::string swatches;
-    constexpr int swatchCount = 16;
-    const auto& colors = layer->colorsAndScalars;
-    for (int index = 0; index < swatchCount && !colors.empty(); ++index) {
-        const float fraction = static_cast<float>(index) / static_cast<float>(swatchCount - 1);
-        const auto sampleColor = [&](double f) {
-            const double clamped = std::clamp(f, 0.0, 1.0);
-            const auto r = static_cast<int>(std::lround(std::clamp(clamped * 240.0 + 15.0, 0.0, 255.0)));
-            const auto g = static_cast<int>(
-                std::lround(std::clamp((1.0 - std::abs(clamped - 0.5) * 1.8) * 180.0 + 30.0, 0.0, 255.0)));
-            const auto b = static_cast<int>(std::lround(std::clamp((1.0 - clamped) * 190.0 + 40.0, 0.0, 255.0)));
-            return std::format("<div style='background-color: rgb({},{},{});'></div>", r, g, b);
-        };
-        swatches += sampleColor(fraction);
+    for (const glm::vec3& swatchColor : layer->legendSwatchColors) {
+        const auto redByte = static_cast<int>(std::lround(std::clamp(swatchColor.r, 0.0f, 1.0f) * 255.0f));
+        const auto greenByte = static_cast<int>(std::lround(std::clamp(swatchColor.g, 0.0f, 1.0f) * 255.0f));
+        const auto blueByte = static_cast<int>(std::lround(std::clamp(swatchColor.b, 0.0f, 1.0f) * 255.0f));
+        swatches += std::format("<div style='background-color: rgb({},{},{});'></div>", redByte, greenByte, blueByte);
     }
     markup(document, "colors", swatches);
 }
@@ -118,7 +161,7 @@ void displayInspector(Rml::ElementDocument& document, const PlanetFrame& frame, 
         .SetClass("chosen", frame.surface.active ? frame.surface.mapOverlayOpen : frame.view.flatMap);
     label(document, "globeMode", frame.surface.active ? "3D Surface" : "Globe");
     for (std::size_t index = 0U; index < orderedLayers.size(); ++index) {
-        element(document, layerButtonIds[index]).SetClass("chosen", frame.view.layer == orderedLayers[index]);
+        element(document, layerButtonIdentifiers[index]).SetClass("chosen", frame.view.layer == orderedLayers[index]);
     }
 
     std::string report;

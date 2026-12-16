@@ -2,6 +2,7 @@
 
 #include "crustal-surface/fn/CrustalStratigraphyHelpers.hpp"
 #include "regional-crust-cascade/constant/RegionalCrustCascadeConstants.hpp"
+#include "regional-crust-cascade/fn/EvaluateVoronoiCellStressFrame.hpp"
 #include "regional-crust-cascade/fn/RegionalCubeSphereAddressing.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
@@ -108,7 +109,8 @@ void applyActiveFluidConduitLocalization(const RegionalCrustSourceView& sourceVi
             continue;
         }
 
-        const core::Vector3Double conduitCenter = surfaceGrid->cellDirections[voronoiCell];
+        const core::Vector3Double conduitCenter =
+            computePermeabilityWeightedConduitDirection(*surfaceGrid, crustal, voronoiCell);
         double conduitU = 0.0;
         double conduitV = 0.0;
         if (!projectUnitDirectionToFaceExtended(tileInOut.key.faceIndex, conduitCenter, conduitU, conduitV)) {

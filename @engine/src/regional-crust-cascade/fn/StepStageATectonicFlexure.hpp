@@ -3,6 +3,7 @@
 #include "work-queue/service/WorkQueue.hpp"
 
 #include <cstdint>
+#include <glm/vec3.hpp>
 #include <span>
 #include <vector>
 
@@ -12,6 +13,9 @@ struct StageAKinematicFields {
     std::vector<float> spacingU;
     std::vector<float> spacingV;
     std::vector<float> cellArea;
+    std::vector<glm::vec3> tangentUnitU;
+    std::vector<glm::vec3> tangentUnitV;
+    std::vector<float> horizonElevationMeters;
     std::vector<float> velocityU;
     std::vector<float> velocityV;
     std::vector<float> initialDamage;

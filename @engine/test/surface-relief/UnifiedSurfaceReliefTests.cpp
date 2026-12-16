@@ -1,4 +1,6 @@
 #include "surface-relief/UnifiedSurfaceReliefTests.hpp"
+#include "surface-relief/SharedSeed42SnapshotCache.hpp"
+#include "surface-relief/fn/BuildDiagnosticSurfaceMapLayers.hpp"
 
 #include "jolt/service/JoltLibrary.hpp"
 #include "matter/fn/ColumnGeometry.hpp"
@@ -671,26 +673,91 @@ using namespace derivean::engine::surfaceFlowPatch;
            hoppedCenterDifferenceKelvin < 2.0;
 }
 
+[[nodiscard]] bool checkDiagnosticMapLayers(const planetRun::Snapshot& evolvedSnapshot) {
+    const auto extracted = acquireAuthoritativeCrustalReliefData(evolvedSnapshot);
+    if (!extracted || !extracted->surfaceGrid || !extracted->crustalSurface) {
+        return false;
+    }
+    const std::uint32_t cellCount = extracted->surfaceGrid->totalCellCount;
+    const auto elevationLayer = buildElevationDiagnosticLayer(extracted->cellElevationsMeters);
+    const auto motionLayer = buildCrustalMotionDiagnosticLayer(extracted->crustalSurface.get(), cellCount);
+    const auto strainLayer = buildCrustalStrainDiagnosticLayer(extracted->crustalSurface.get(), cellCount);
+
+    const auto layerIsFiniteAndSized = [&](const DiagnosticSurfaceLayerData& layer) noexcept {
+        if (layer.colorsAndScalars.size() != cellCount || !std::isfinite(layer.minimumValue) ||
+            !std::isfinite(layer.maximumValue) || layer.label.empty()) {
+            return false;
+        }
+        for (const glm::vec3& swatch : layer.legendSwatchColors) {
+            if (!std::isfinite(swatch.r) || !std::isfinite(swatch.g) || !std::isfinite(swatch.b)) {
+                return false;
+            }
+        }
+        for (const glm::vec4& entry : layer.colorsAndScalars) {
+            if (!std::isfinite(entry.x) || !std::isfinite(entry.y) || !std::isfinite(entry.z) ||
+                !std::isfinite(entry.w)) {
+                return false;
+            }
+        }
+        return true;
+    };
+
+    // Synthetic motion azimuth & strain contrast verification on a 4-cell crustal state.
+    simulation::crustalSurface::CrustalSurfaceState syntheticCrustal{};
+    syntheticCrustal.cellCount = 4U;
+    syntheticCrustal.plateVelocityEastMetersPerSecond = {0.0f, 1.0e-9f, 0.0f, -1.0e-9f};
+    syntheticCrustal.plateVelocityNorthMetersPerSecond = {0.0f, 0.0f, 1.0e-9f, 0.0f};
+    syntheticCrustal.strainRateInvariantPerSecond = {0.0f, 1.0e-18f, 1.0e-15f, 1.0e-13f};
+    syntheticCrustal.plasticDamage = {0.0f, 0.05f, 0.45f, 0.92f};
+
+    const auto syntheticMotion = buildCrustalMotionDiagnosticLayer(&syntheticCrustal, 4U);
+    const auto syntheticStrain = buildCrustalStrainDiagnosticLayer(&syntheticCrustal, 4U);
+    const float eastNorthHueDistance =
+        glm::length(glm::vec3(syntheticMotion.colorsAndScalars[1U]) - glm::vec3(syntheticMotion.colorsAndScalars[2U]));
+    const float staticVsActiveMotionContrast =
+        glm::length(glm::vec3(syntheticMotion.colorsAndScalars[1U]) - glm::vec3(syntheticMotion.colorsAndScalars[0U]));
+    const float rigidStrainBrightness = syntheticStrain.colorsAndScalars[0U].r +
+                                        syntheticStrain.colorsAndScalars[0U].g + syntheticStrain.colorsAndScalars[0U].b;
+    const float faultStrainBrightness = syntheticStrain.colorsAndScalars[3U].r +
+                                        syntheticStrain.colorsAndScalars[3U].g + syntheticStrain.colorsAndScalars[3U].b;
+
+    const bool allFinite = layerIsFiniteAndSized(elevationLayer) && layerIsFiniteAndSized(motionLayer) &&
+                           layerIsFiniteAndSized(strainLayer);
+    const bool elevationHasRelief = (elevationLayer.maximumValue - elevationLayer.minimumValue) > 10.0;
+    const bool motionSignaturesValid = syntheticMotion.colorsAndScalars[0U].w == 0.0f &&
+                                       syntheticMotion.colorsAndScalars[1U].w > 2.5f && eastNorthHueDistance > 0.25f &&
+                                       staticVsActiveMotionContrast > 0.25f;
+    const bool strainSignaturesValid = rigidStrainBrightness < 0.30f && faultStrainBrightness > 2.0f &&
+                                       syntheticStrain.colorsAndScalars[3U].w > syntheticStrain.colorsAndScalars[1U].w;
+
+    std::printf("  [unified-relief] map-layers finite=%d elev=[%.0f, %.0f] m motionMax=%.2f cm/yr "
+                "strain=[%.2f, %.2f] log10(1/s) hueDiff=%.3f faultGlow=%.2f\n",
+                allFinite ? 1 : 0, elevationLayer.minimumValue, elevationLayer.maximumValue, motionLayer.maximumValue,
+                strainLayer.minimumValue, strainLayer.maximumValue, eastNorthHueDistance, faultStrainBrightness);
+    return allFinite && elevationHasRelief && motionSignaturesValid && strainSignaturesValid;
+}
+
 } // namespace
 
 bool checkUnifiedSurfaceRelief() {
     const bool smoothSphere = checkUniformSmoothSphereZeroRelief();
     const bool sixRockOptical = checkSixRockOpticalAndStratigraphyBands();
-    const auto evolved40Myr = buildEvolvedSnapshot(42U, 4U, 40U);
+    const auto evolved15Myr = acquireSharedSeed42EvolvedSnapshot();
     const auto evolved1Myr = buildEvolvedSnapshot(42U, 3U, 1U);
     const auto moltenYear0 = buildEvolvedSnapshot(42U, 3U, 0U);
-    if (!evolved40Myr || !evolved1Myr || !moltenYear0) {
+    if (!evolved15Myr || !evolved1Myr || !moltenYear0) {
         std::fprintf(stderr, "[unified-relief] Failed building planet snapshots.\n");
         return false;
     }
-    const bool faultRegimeInvariant = checkFaultRegimeAndMorphologyInvariance(*evolved40Myr);
-    const bool lipschitzContinuous = checkContinuousPerturbationLipschitz(*evolved40Myr);
-    const bool unified40Myr = checkExactCrossSystemUnification(*evolved40Myr);
+    const bool mapLayersValid = checkDiagnosticMapLayers(*evolved15Myr);
+    const bool faultRegimeInvariant = checkFaultRegimeAndMorphologyInvariance(*evolved15Myr);
+    const bool lipschitzContinuous = checkContinuousPerturbationLipschitz(*evolved15Myr);
+    const bool unified15Myr = checkExactCrossSystemUnification(*evolved15Myr);
     const bool unified1Myr = checkExactCrossSystemUnification(*evolved1Myr);
     const bool cornerContinuity = checkCornerTileAmbientSkinTemperatureContinuity(*moltenYear0);
     const bool partiallyMoltenAmbientContinuity = checkPartiallyMoltenFortyFourPercentAmbientContinuity(*moltenYear0);
-    return smoothSphere && sixRockOptical && faultRegimeInvariant && lipschitzContinuous && unified40Myr &&
-           unified1Myr && cornerContinuity && partiallyMoltenAmbientContinuity;
+    return smoothSphere && sixRockOptical && mapLayersValid && faultRegimeInvariant && lipschitzContinuous &&
+           unified15Myr && unified1Myr && cornerContinuity && partiallyMoltenAmbientContinuity;
 }
 
 } // namespace derivean::engine::test

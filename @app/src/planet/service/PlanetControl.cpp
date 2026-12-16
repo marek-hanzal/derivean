@@ -12,8 +12,11 @@
 namespace derivean::application {
 namespace {
 
-constexpr std::array<engine::planetView::Layer, 7> orderedLayers{{
+constexpr std::array<engine::planetView::Layer, 10> orderedLayers{{
     engine::planetView::Layer::natural,
+    engine::planetView::Layer::elevation,
+    engine::planetView::Layer::crustalMotion,
+    engine::planetView::Layer::crustalStrain,
     engine::planetView::Layer::temperature,
     engine::planetView::Layer::iron,
     engine::planetView::Layer::pressure,
@@ -100,6 +103,9 @@ void PlanetControl::resetView(std::uint64_t runIdentity) {
     cachedPointOfInterestRunIdentity_ = 0U;
     cachedPointOfInterestRevision_ = 0U;
     cachedPointOfInterestCatalog_.reset();
+    if (mapPreparationWorker_) {
+        mapPreparationWorker_->cancelAndReset();
+    }
     resetSurfaceState();
     prepared_.reset();
     submitted_.reset();

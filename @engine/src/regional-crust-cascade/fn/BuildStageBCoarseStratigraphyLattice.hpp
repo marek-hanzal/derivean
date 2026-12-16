@@ -21,6 +21,8 @@ inline constexpr std::uint32_t coarseLatticeCount = 21U;
 
 struct CoarseStratigraphyNode {
     float horizonElevationMeters = 0.0f;
+    float fluidDensityKilogramsPerCubicMeter = 2'950.0f;
+    float fluidViscosityPascalSeconds = 100.0f;
     std::array<float, 3U> upperLayerThicknessesMeters{};
     std::array<float, surfaceExplorer::surfaceStratigraphyLayerCount> layerCompetence{};
 };
@@ -82,13 +84,20 @@ struct StageBCoarseStratigraphyLattice {
                 const auto& first = readCachedCell(location.vertexCellIndices[0U]);
                 const auto& second = readCachedCell(location.vertexCellIndices[1U]);
                 const auto& third = readCachedCell(location.vertexCellIndices[2U]);
-                if (!sourceView.hasStratigraphy) {
-                    continue;
-                }
                 auto& node = lattice.nodes[static_cast<std::size_t>(latticeRow) * coarseLatticeCount + latticeCol];
                 const float weightFirst = static_cast<float>(location.barycentricWeights[0U]);
                 const float weightSecond = static_cast<float>(location.barycentricWeights[1U]);
                 const float weightThird = static_cast<float>(location.barycentricWeights[2U]);
+                node.fluidDensityKilogramsPerCubicMeter =
+                    weightFirst * first.surfaceFluidDensityKilogramsPerCubicMeter +
+                    weightSecond * second.surfaceFluidDensityKilogramsPerCubicMeter +
+                    weightThird * third.surfaceFluidDensityKilogramsPerCubicMeter;
+                node.fluidViscosityPascalSeconds = weightFirst * first.surfaceFluidViscosityPascalSeconds +
+                                                   weightSecond * second.surfaceFluidViscosityPascalSeconds +
+                                                   weightThird * third.surfaceFluidViscosityPascalSeconds;
+                if (!sourceView.hasStratigraphy) {
+                    continue;
+                }
                 node.horizonElevationMeters =
                     static_cast<float>(location.barycentricWeights[0U] * first.horizonElevationMeters +
                                        location.barycentricWeights[1U] * second.horizonElevationMeters +

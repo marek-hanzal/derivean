@@ -63,6 +63,12 @@ StageBUpsampleOutputs upsampleStageAToStageB(const RegionalCrustSourceView& sour
     outputs.principalAxisU.resize(totalCells);
     outputs.principalAxisV.resize(totalCells);
     outputs.principalAnisotropy.resize(totalCells);
+    const bool parentHasFluid = parentStageATile.emplacedFluidThicknessMeters.size() == totalCells;
+    if (parentHasFluid) {
+        outputs.emplacedFluidThicknessMeters.resize(totalCells);
+        outputs.fluidDensityKilogramsPerCubicMeter.assign(totalCells, 2'950.0f);
+        outputs.fluidViscosityPascalSeconds.assign(totalCells, 100.0f);
+    }
     if (sourceView.hasStratigraphy) {
         outputs.stratigraphy.horizonElevationMeters.resize(totalCells);
         outputs.stratigraphy.upperLayerThicknessesMeters.resize(totalCells);
@@ -71,11 +77,12 @@ StageBUpsampleOutputs upsampleStageAToStageB(const RegionalCrustSourceView& sour
 
     const auto axisTangents = precomputeTileAxisTangents(tileKey.tileX, tileKey.tileY, stageBGridResolution);
     const auto lattice = buildStageBCoarseStratigraphyLattice(sourceView, tileKey, axisTangents, coordinateStep,
-                                                              needVoronoiLookupForCraters);
+                                                              needVoronoiLookupForCraters || parentHasFluid);
     outputs.touchedVoronoiCells = lattice.touchedVoronoiCells;
 
     constexpr std::uint32_t rowsPerBatch = 16U;
     const std::size_t batchCount = (static_cast<std::size_t>(sideCells) + rowsPerBatch - 1U) / rowsPerBatch;
+    std::vector<float> batchMaximumFluid(batchCount, 0.0f);
     const double parentBaseOffsetX =
         static_cast<double>(regionalTileHaloCells) + static_cast<double>(childOffsetX * 16U) - 0.5;
     const double parentBaseOffsetY =
@@ -151,8 +158,14 @@ StageBUpsampleOutputs upsampleStageAToStageB(const RegionalCrustSourceView& sour
                 outputs.principalAxisV[cellIndex] = axisLength > 1.0e-5f ? (rawAxisV / axisLength) : 0.0f;
                 outputs.principalAnisotropy[cellIndex] =
                     std::clamp(readBilinear(parentStageATile.principalAnisotropy), 0.0f, 1.0f);
+                if (parentHasFluid) {
+                    const float fluidThickness =
+                        std::max(0.0f, readBilinear(parentStageATile.emplacedFluidThicknessMeters));
+                    outputs.emplacedFluidThicknessMeters[cellIndex] = fluidThickness;
+                    batchMaximumFluid[batchIndex] = std::max(batchMaximumFluid[batchIndex], fluidThickness);
+                }
 
-                if (sourceView.hasStratigraphy) {
+                if (sourceView.hasStratigraphy || parentHasFluid) {
                     const std::uint32_t latticeCol0 = lattice.bracketIndex[column];
                     const float latticeFractionX = lattice.bracketFraction[column];
                     const auto& n00 =
@@ -168,18 +181,31 @@ StageBUpsampleOutputs upsampleStageAToStageB(const RegionalCrustSourceView& sour
                     const float s10 = latticeFractionX * (1.0f - latticeFractionY);
                     const float s01 = (1.0f - latticeFractionX) * latticeFractionY;
                     const float s11 = latticeFractionX * latticeFractionY;
-                    outputs.stratigraphy.horizonElevationMeters[cellIndex] =
-                        s00 * n00.horizonElevationMeters + s10 * n10.horizonElevationMeters +
-                        s01 * n01.horizonElevationMeters + s11 * n11.horizonElevationMeters;
-                    for (std::size_t slot = 0U; slot < 3U; ++slot) {
-                        outputs.stratigraphy.upperLayerThicknessesMeters[cellIndex][slot] =
-                            s00 * n00.upperLayerThicknessesMeters[slot] + s10 * n10.upperLayerThicknessesMeters[slot] +
-                            s01 * n01.upperLayerThicknessesMeters[slot] + s11 * n11.upperLayerThicknessesMeters[slot];
+                    if (parentHasFluid) {
+                        outputs.fluidDensityKilogramsPerCubicMeter[cellIndex] =
+                            s00 * n00.fluidDensityKilogramsPerCubicMeter +
+                            s10 * n10.fluidDensityKilogramsPerCubicMeter +
+                            s01 * n01.fluidDensityKilogramsPerCubicMeter + s11 * n11.fluidDensityKilogramsPerCubicMeter;
+                        outputs.fluidViscosityPascalSeconds[cellIndex] =
+                            s00 * n00.fluidViscosityPascalSeconds + s10 * n10.fluidViscosityPascalSeconds +
+                            s01 * n01.fluidViscosityPascalSeconds + s11 * n11.fluidViscosityPascalSeconds;
                     }
-                    for (std::size_t slot = 0U; slot < surfaceExplorer::surfaceStratigraphyLayerCount; ++slot) {
-                        outputs.stratigraphy.layerCompetence[cellIndex][slot] =
-                            s00 * n00.layerCompetence[slot] + s10 * n10.layerCompetence[slot] +
-                            s01 * n01.layerCompetence[slot] + s11 * n11.layerCompetence[slot];
+                    if (sourceView.hasStratigraphy) {
+                        outputs.stratigraphy.horizonElevationMeters[cellIndex] =
+                            s00 * n00.horizonElevationMeters + s10 * n10.horizonElevationMeters +
+                            s01 * n01.horizonElevationMeters + s11 * n11.horizonElevationMeters;
+                        for (std::size_t slot = 0U; slot < 3U; ++slot) {
+                            outputs.stratigraphy.upperLayerThicknessesMeters[cellIndex][slot] =
+                                s00 * n00.upperLayerThicknessesMeters[slot] +
+                                s10 * n10.upperLayerThicknessesMeters[slot] +
+                                s01 * n01.upperLayerThicknessesMeters[slot] +
+                                s11 * n11.upperLayerThicknessesMeters[slot];
+                        }
+                        for (std::size_t slot = 0U; slot < surfaceExplorer::surfaceStratigraphyLayerCount; ++slot) {
+                            outputs.stratigraphy.layerCompetence[cellIndex][slot] =
+                                s00 * n00.layerCompetence[slot] + s10 * n10.layerCompetence[slot] +
+                                s01 * n01.layerCompetence[slot] + s11 * n11.layerCompetence[slot];
+                        }
                     }
                 }
             }
@@ -191,6 +217,14 @@ StageBUpsampleOutputs upsampleStageAToStageB(const RegionalCrustSourceView& sour
     } else {
         for (std::size_t batchIndex = 0U; batchIndex < batchCount; ++batchIndex) {
             upsampleBatch(batchIndex);
+        }
+    }
+    if (parentHasFluid) {
+        for (const float maximumFluid : batchMaximumFluid) {
+            if (maximumFluid > 0.1f) {
+                outputs.hasEmplacedFluid = true;
+                break;
+            }
         }
     }
     return outputs;

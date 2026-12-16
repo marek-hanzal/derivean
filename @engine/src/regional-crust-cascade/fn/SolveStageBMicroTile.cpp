@@ -5,6 +5,7 @@
 #include "regional-crust-cascade/fn/FocusActiveFluidConduits.hpp"
 #include "regional-crust-cascade/fn/SplatTileImpactCraters.hpp"
 #include "regional-crust-cascade/fn/StepConservativeDryHillslope.hpp"
+#include "regional-crust-cascade/fn/StepConservativeGravityCurrent.hpp"
 #include "regional-crust-cascade/fn/StepStageBConjugateJointing.hpp"
 #include "regional-crust-cascade/fn/UpsampleStageAToStageB.hpp"
 
@@ -65,8 +66,8 @@ RegionalCrustTile solveStageBMicroTile(const RegionalCrustSourceView& sourceView
         return tile;
     }
 
-    const auto upsampled = upsampleStageAToStageB(sourceView, parentStageATile, tileKey, stageBGridResolution,
-                                                  hasPotentialMesoscaleCraters, tile, workQueue);
+    auto upsampled = upsampleStageAToStageB(sourceView, parentStageATile, tileKey, stageBGridResolution,
+                                            hasPotentialMesoscaleCraters, tile, workQueue);
 
     // Splat ONLY mesoscale bands 1-3 (40 m - 1,200 m; macro + Band 0 live in parent Stage A).
     const auto craters = splatTileImpactCraters(
@@ -108,8 +109,9 @@ RegionalCrustTile solveStageBMicroTile(const RegionalCrustSourceView& sourceView
         });
     }
 
-    // Synchronous 16-iteration micro-scale brittle jointing + differential stratigraphic strength + strictly
-    // mass-conserving Roering (1999) dry rockfall solve (stencil radius = 16 <= 22 -> exact tile seams).
+    // Synchronous 14-iteration micro-scale brittle jointing + differential stratigraphic cliff benches + strictly
+    // mass-conserving Roering (1999) dry rockfall + optional 4-step gravity-current lobe evolution
+    // (total stencil radius <= 18 <= 22 -> exact < 1 mm tile seams).
     const std::vector<float> initialDamage = tile.rockDamage;
     std::vector<float> jointDamage(totalCells, 0.0f);
     for (std::size_t cellIndex = 0U; cellIndex < totalCells; ++cellIndex) {
@@ -122,12 +124,17 @@ RegionalCrustTile solveStageBMicroTile(const RegionalCrustSourceView& sourceView
 
     const ConservativeHillslopeParameters hillslopeParameters{
         .sideCells = sideCells,
-        .baseDiffusivityStepSquareMeters = 18.0f,
-        .talusReferenceThicknessMeters = 1.8f,
-        .intactSlopeHeadroom = 0.92f,
-        .jointAnisotropyStrength = 0.65f,
+        .baseDiffusivityStepSquareMeters = 22.0f,
+        .talusReferenceThicknessMeters = 1.6f,
+        .intactSlopeHeadroom = 1.15f,
+        .jointAnisotropyStrength = 0.72f,
         .zeroExteriorBoundaryFlux = false,
     };
+
+    const double gravityMetersPerSecondSquared =
+        (sourceView.impactCatalog != nullptr && sourceView.impactCatalog->referenceGravityMetersPerSecondSquared > 0.1)
+            ? std::clamp(sourceView.impactCatalog->referenceGravityMetersPerSecondSquared, 0.1, 100.0)
+            : 9.81;
 
     for (std::uint32_t iteration = 0U; iteration < stageBSolverIterationCount; ++iteration) {
         stepStageBConjugateJointingAndStratigraphy(
@@ -142,6 +149,27 @@ RegionalCrustTile solveStageBMicroTile(const RegionalCrustSourceView& sourceView
         jointDamage.swap(nextJointDamage);
         tile.rockDamage.swap(effectiveDamage);
         tile.caprockCompetence.swap(effectiveCompetence);
+        if (upsampled.hasEmplacedFluid &&
+            (iteration == 2U || iteration == 6U || iteration == 10U || iteration == 13U)) {
+            stepConservativeSurfaceFluidGravityCurrent(
+                sideCells, gravityMetersPerSecondSquared, 45.0, upsampled.spacingU, upsampled.spacingV,
+                upsampled.cellArea, upsampled.fluidDensityKilogramsPerCubicMeter, upsampled.fluidViscosityPascalSeconds,
+                tile.elevationMeters, upsampled.emplacedFluidThicknessMeters, hillslopeScratch, workQueue);
+        }
+    }
+
+    if (upsampled.stratigraphy.horizonElevationMeters.size() == totalCells) {
+        runStageBRowBatches(workQueue, [&](std::uint32_t beginRow, std::uint32_t endRow) noexcept {
+            for (std::uint32_t row = beginRow; row < endRow; ++row) {
+                const std::size_t rowOffset = static_cast<std::size_t>(row) * sideCells;
+                for (std::uint32_t column = 0U; column < sideCells; ++column) {
+                    const std::size_t cellIndex = rowOffset + column;
+                    const float horizonCut = std::max(0.0f, upsampled.stratigraphy.horizonElevationMeters[cellIndex] -
+                                                                tile.elevationMeters[cellIndex]);
+                    tile.exhumationDepthMeters[cellIndex] = std::max(tile.exhumationDepthMeters[cellIndex], horizonCut);
+                }
+            }
+        });
     }
 
     applyActiveFluidConduitLocalization(sourceView, upsampled.unitDirections, upsampled.touchedVoronoiCells,

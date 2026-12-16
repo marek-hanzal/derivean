@@ -22,6 +22,18 @@ void runGravityCurrentRowBands(std::uint32_t rowCount, core::WorkQueue* workQueu
     }
 }
 
+[[nodiscard]] inline double computeCoolingMarginLockedViscosity(double baseViscosityPascalSeconds,
+                                                                double donorThicknessMeters,
+                                                                double faceSpacingMeters) noexcept {
+    // Griffiths & Fink (1992) / Huppert (1982) chilled-margin solidification lockup: thin advancing flow fronts lose
+    // heat rapidly (t_cool ~ h^2 / kappa), increasing effective viscosity steeply at thin toes to arrest spreading
+    // into overlapping solidified flow lobes with steep chilled margins while thick cores continue flowing downhill.
+    const double chillThicknessMeters = std::clamp(0.08 * faceSpacingMeters, 1.2, 22.0);
+    const double coolingRatio = chillThicknessMeters / (donorThicknessMeters + 0.22 * chillThicknessMeters);
+    const double lockupExponent = std::min(5.2 * coolingRatio, 14.0);
+    return std::max(baseViscosityPascalSeconds, 1.0e-6) * std::exp(lockupExponent);
+}
+
 [[nodiscard]] inline double computeGravityCurrentFaceDischarge(double fluidDensityKilogramsPerCubicMeter,
                                                                double effectiveViscosityPascalSeconds,
                                                                double gravityMetersPerSecondSquared,
@@ -30,9 +42,11 @@ void runGravityCurrentRowBands(std::uint32_t rowCount, core::WorkQueue* workQueu
                                                                double faceLengthMeters) noexcept {
     // Huppert (1982) viscous gravity current q_v = (rho * g * h^3 / (3 * eta)) * (dh / ds) * L, capped by
     // shallow-water inertial discharge q_i = h * sqrt(g * max(h, dh)) * L.
+    const double lockedViscosity =
+        computeCoolingMarginLockedViscosity(effectiveViscosityPascalSeconds, donorThicknessMeters, faceSpacingMeters);
     const double viscousMobility = (fluidDensityKilogramsPerCubicMeter * gravityMetersPerSecondSquared *
                                     donorThicknessMeters * donorThicknessMeters * donorThicknessMeters) /
-                                   (3.0 * std::max(effectiveViscosityPascalSeconds, 1.0e-6));
+                                   (3.0 * lockedViscosity);
     const double viscousDischarge = viscousMobility * (headDropMeters / faceSpacingMeters) * faceLengthMeters;
     const double inertialDischarge =
         donorThicknessMeters *

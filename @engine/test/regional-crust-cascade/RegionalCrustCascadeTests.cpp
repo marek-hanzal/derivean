@@ -4,16 +4,20 @@
 #include "planet-poi/fn/ExtractPlanetPointsOfInterest.hpp"
 #include "planet-run/service/PlanetRun.hpp"
 #include "regional-crust-cascade/constant/RegionalCrustCascadeConstants.hpp"
+#include "regional-crust-cascade/fn/ApplyStageABrittleShearLocalization.hpp"
 #include "regional-crust-cascade/fn/EvaluateRegionalCrustCascade.hpp"
 #include "regional-crust-cascade/fn/FocusActiveFluidConduits.hpp"
+#include "regional-crust-cascade/fn/RedistributeSurfaceFluidEdifices.hpp"
 #include "regional-crust-cascade/fn/RegionalCubeSphereAddressing.hpp"
 #include "regional-crust-cascade/fn/SolveStageAMacroTile.hpp"
 #include "regional-crust-cascade/fn/SolveStageBMicroTile.hpp"
 #include "regional-crust-cascade/fn/StepConservativeDryHillslope.hpp"
+#include "regional-crust-cascade/fn/StepConservativeGravityCurrent.hpp"
 #include "regional-crust-cascade/service/RegionalCrustCascadeCache.hpp"
 #include "surface-collision-tile/fn/BuildSurfaceCollisionTile.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
+#include "surface-relief/SharedSeed42SnapshotCache.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "surface-relief/fn/EvaluatePlanetaryCascadePoint.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
@@ -43,32 +47,6 @@ namespace {
 
 using namespace derivean::engine::regionalCrustCascade;
 using namespace derivean::engine::surfaceExplorer;
-
-[[nodiscard]] std::shared_ptr<const planetRun::Snapshot> buildPlanetSnapshot(std::uint64_t seed,
-                                                                             std::uint32_t surfaceRefinements,
-                                                                             std::uint64_t targetStep) {
-    planetRun::PlanetRun run{};
-    planetRun::Configuration configuration{};
-    configuration.seed = seed;
-    configuration.surfaceRefinements = surfaceRefinements;
-    configuration.stepCount = 4568U;
-    configuration.targetStep = targetStep;
-    configuration.mixingAmplitude = 0.05;
-    if (!run.start(configuration)) {
-        return nullptr;
-    }
-    for (int iteration = 0; iteration < 18000; ++iteration) {
-        const auto status = run.read();
-        if (status.phase == planetRun::Phase::paused && status.snapshot && status.snapshot->sample) {
-            return status.snapshot;
-        }
-        if (status.phase == planetRun::Phase::failed) {
-            return nullptr;
-        }
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    }
-    return nullptr;
-}
 
 [[nodiscard]] bool checkFlatSphereZeroPerturbation() {
     constexpr double radiusMeters = 6.371e6;
@@ -528,20 +506,369 @@ using namespace derivean::engine::surfaceExplorer;
     return !fabricatedActiveOrDormant && coldZeroOverhead && activeLocalizedConduit;
 }
 
+struct TileSlopeReliefStats {
+    double maximumSlopeDegrees = 0.0;
+    double coreReliefMeters = 0.0;
+};
+
+[[nodiscard]] TileSlopeReliefStats measureTileCoreSlopeAndRelief(const RegionalCrustTile& tile,
+                                                                 double cellSpacingMeters) noexcept {
+    TileSlopeReliefStats stats{};
+    if (tile.elevationMeters.size() != regionalTileTotalCellCount || !(cellSpacingMeters > 0.0)) {
+        return stats;
+    }
+    const std::uint32_t side = tile.totalSideCells;
+    const std::uint32_t begin = tile.haloCells;
+    const std::uint32_t end = tile.haloCells + tile.coreSideCells;
+    double minimumElevation = std::numeric_limits<double>::infinity();
+    double maximumElevation = -std::numeric_limits<double>::infinity();
+    double maximumSlope = 0.0;
+    const double inverseSpacing = 1.0 / cellSpacingMeters;
+    for (std::uint32_t row = begin; row < end; ++row) {
+        const std::size_t rowOffset = static_cast<std::size_t>(row) * side;
+        for (std::uint32_t column = begin; column < end; ++column) {
+            const std::size_t center = rowOffset + column;
+            const double centerElevation = static_cast<double>(tile.elevationMeters[center]);
+            minimumElevation = std::min(minimumElevation, centerElevation);
+            maximumElevation = std::max(maximumElevation, centerElevation);
+            const double slopeU =
+                (static_cast<double>(tile.elevationMeters[center + 1U]) - centerElevation) * inverseSpacing;
+            const double slopeV =
+                (static_cast<double>(tile.elevationMeters[center + side]) - centerElevation) * inverseSpacing;
+            maximumSlope = std::max(maximumSlope, std::hypot(slopeU, slopeV));
+        }
+    }
+    stats.maximumSlopeDegrees = std::atan(maximumSlope) * (180.0 / std::numbers::pi);
+    stats.coreReliefMeters = std::isfinite(minimumElevation) ? (maximumElevation - minimumElevation) : 0.0;
+    return stats;
+}
+
+[[nodiscard]] bool checkStageAConvergentRidgeAndDivergentRiftGeology() {
+    constexpr double radiusMeters = 6.371e6;
+    const auto grid = world::voronoiSphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(4U, 1.0);
+    if (!grid || grid->totalCellCount == 0U) {
+        return false;
+    }
+    const std::uint32_t cellCount = grid->totalCellCount;
+    simulation::crustalSurface::CrustalSurfaceState syntheticCrustal{};
+    syntheticCrustal.subdivisionLevel = 4U;
+    syntheticCrustal.mantleSubdivisionLevel = 2U;
+    syntheticCrustal.cellCount = cellCount;
+    syntheticCrustal.revision = 1U;
+    syntheticCrustal.planetRadiusMeters = radiusMeters;
+    syntheticCrustal.surfaceElevationMeters.assign(cellCount, 0.0f);
+    syntheticCrustal.plateVelocityEastMetersPerSecond.assign(cellCount, 0.0f);
+    syntheticCrustal.plateVelocityNorthMetersPerSecond.assign(cellCount, 0.0f);
+    syntheticCrustal.plasticDamage.assign(cellCount, 0.0f);
+    syntheticCrustal.strainRateInvariantPerSecond.assign(cellCount, 0.0f);
+    syntheticCrustal.surfaceSkinTemperatureKelvin.assign(cellCount, 280.0f);
+    syntheticCrustal.emplacedSurfaceFluidThicknessMeters.assign(cellCount, 0.0f);
+    syntheticCrustal.surfaceFluidHeatFluxWattsPerSquareMeter.assign(cellCount, 0.0f);
+    for (std::uint32_t layer = 0U; layer < simulation::crustalSurface::crustalStratigraphyLayerCount; ++layer) {
+        syntheticCrustal.layerThicknessMeters[layer].assign(cellCount, 4'500.0f);
+        syntheticCrustal.layerPrimarySpeciesKeys[layer].assign(cellCount, 0U);
+        syntheticCrustal.layerSecondarySpeciesKeys[layer].assign(cellCount, 0U);
+        syntheticCrustal.layerSecondaryFractionBytes[layer].assign(cellCount, 0U);
+    }
+
+    // Convergent shortening zone around (+1, 0, 0); extensional rift zone around (-1, 0, 0); calm poles.
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const auto& direction = grid->cellDirections[cellIndex];
+        const double longitude = std::atan2(direction.coordinateZ, direction.coordinateX);
+        const double latitude = std::asin(std::clamp(direction.coordinateY, -1.0, 1.0));
+        if (direction.coordinateX > 0.35 && std::abs(latitude) < 0.65) {
+            const double envelope = std::exp(-((latitude * latitude) / (0.28 * 0.28)));
+            syntheticCrustal.plasticDamage[cellIndex] = static_cast<float>(0.80 * envelope);
+            syntheticCrustal.strainRateInvariantPerSecond[cellIndex] = static_cast<float>(3.5e-15 * envelope);
+            syntheticCrustal.plateVelocityNorthMetersPerSecond[cellIndex] =
+                static_cast<float>(-1.8e-9 * std::tanh(latitude / 0.14));
+            syntheticCrustal.surfaceElevationMeters[cellIndex] = static_cast<float>(900.0 * envelope);
+        } else if (direction.coordinateX < -0.35 && std::abs(latitude) < 0.65) {
+            const double envelope = std::exp(-((latitude * latitude) / (0.28 * 0.28)));
+            syntheticCrustal.plasticDamage[cellIndex] = static_cast<float>(0.80 * envelope);
+            syntheticCrustal.strainRateInvariantPerSecond[cellIndex] = static_cast<float>(3.5e-15 * envelope);
+            syntheticCrustal.plateVelocityNorthMetersPerSecond[cellIndex] =
+                static_cast<float>(+1.8e-9 * std::tanh(latitude / 0.14));
+            syntheticCrustal.surfaceElevationMeters[cellIndex] = static_cast<float>(-350.0 * envelope);
+        }
+        static_cast<void>(longitude);
+    }
+
+    const std::vector<double> elevations(syntheticCrustal.surfaceElevationMeters.begin(),
+                                         syntheticCrustal.surfaceElevationMeters.end());
+    const std::vector<double> temperatures(cellCount, 280.0);
+    const std::vector<glm::vec3> albedos(cellCount, {0.32f, 0.29f, 0.26f});
+    std::vector<CellStratigraphySummary> stratigraphy(cellCount);
+    for (auto& cell : stratigraphy) {
+        cell.upperLayerThicknessesMeters = {120.0f, 350.0f, 600.0f};
+        cell.layerCompetence = {0.92f, 0.55f, 0.80f, 0.85f};
+    }
+
+    auto planetary = buildPlanetarySurfaceRelief(grid, radiusMeters, elevations, temperatures, albedos, true,
+                                                 elevations, syntheticCrustal.plasticDamage, stratigraphy, true, 7U);
+    planetary.crustalSurface =
+        std::make_shared<const simulation::crustalSurface::CrustalSurfaceState>(syntheticCrustal);
+    const auto sourceView = makeRegionalCrustSourceView(planetary);
+
+    const std::uint32_t stageAResolution = computeStageAGridResolution(radiusMeters);
+    const auto convergentTile = simulation::crustalImpacts::projectUnitDirectionToCubeSphereTile(
+        core::Vector3Double{1.0, 0.0, 0.0}, stageAResolution);
+    const auto divergentTile = simulation::crustalImpacts::projectUnitDirectionToCubeSphereTile(
+        core::Vector3Double{-1.0, 0.0, 0.0}, stageAResolution);
+    const auto calmPoleTile = simulation::crustalImpacts::projectUnitDirectionToCubeSphereTile(
+        core::Vector3Double{0.0, 1.0, 0.0}, stageAResolution);
+
+    const RegionalCrustTileKey convergentKey{.sourceRunIdentity = 1U,
+                                             .faceIndex = convergentTile.faceIndex,
+                                             .stage = RegionalCrustTileStage::StageAMacro,
+                                             .tileX = convergentTile.tileX,
+                                             .tileY = convergentTile.tileY};
+    const RegionalCrustTileKey divergentKey{.sourceRunIdentity = 1U,
+                                            .faceIndex = divergentTile.faceIndex,
+                                            .stage = RegionalCrustTileStage::StageAMacro,
+                                            .tileX = divergentTile.tileX,
+                                            .tileY = divergentTile.tileY};
+    const RegionalCrustTileKey calmKey{.sourceRunIdentity = 1U,
+                                       .faceIndex = calmPoleTile.faceIndex,
+                                       .stage = RegionalCrustTileStage::StageAMacro,
+                                       .tileX = calmPoleTile.tileX,
+                                       .tileY = calmPoleTile.tileY};
+
+    core::WorkQueue workerQueue(4U);
+    const auto tileConvergent = solveStageAMacroTile(sourceView, convergentKey, stageAResolution, &workerQueue);
+    const auto tileDivergent = solveStageAMacroTile(sourceView, divergentKey, stageAResolution, &workerQueue);
+    const auto tileCalmPole = solveStageAMacroTile(sourceView, calmKey, stageAResolution, &workerQueue);
+
+    const auto convergentStats = measureTileCoreSlopeAndRelief(tileConvergent, targetStageACellSpacingMeters);
+    const auto divergentStats = measureTileCoreSlopeAndRelief(tileDivergent, targetStageACellSpacingMeters);
+
+    // Closed-domain finite-volume mean-elevation conservation check for brittle flux divergence.
+    constexpr std::uint32_t side = 64U;
+    constexpr std::size_t closedCells = static_cast<std::size_t>(side) * side;
+    const std::vector<float> spacing(closedCells, 256.0f);
+    const std::vector<float> area(closedCells, 256.0f * 256.0f);
+    const std::vector<glm::vec3> tangentU(closedCells, {1.0f, 0.0f, 0.0f});
+    const std::vector<glm::vec3> tangentV(closedCells, {0.0f, 1.0f, 0.0f});
+    std::vector<glm::vec3> flux(closedCells, {0.0f, 0.0f, 0.0f});
+    for (std::uint32_t row = 4U; row + 4U < side; ++row) {
+        for (std::uint32_t column = 4U; column + 4U < side; ++column) {
+            const double phase = (static_cast<double>(column) - 32.0) * 0.35;
+            const double envelope = std::exp(-std::pow((static_cast<double>(column) - 32.0) / 14.0, 2.0));
+            flux[static_cast<std::size_t>(row) * side + column] = {
+                static_cast<float>(1.2e6 * envelope * std::sin(phase)), 0.0f, 0.0f};
+        }
+    }
+    std::vector<float> closedElevation(closedCells, 100.0f);
+    std::vector<float> deltaElevation;
+    applyConservativeVectorFluxDivergence(side, spacing, spacing, area, tangentU, tangentV, flux, true, closedElevation,
+                                          deltaElevation, &workerQueue);
+    double sumElevationDelta = 0.0;
+    for (const float delta : deltaElevation) {
+        sumElevationDelta += static_cast<double>(delta);
+    }
+    const double meanElevationDriftMeters = std::abs(sumElevationDelta) / static_cast<double>(closedCells);
+
+    std::printf("  [regional-cascade] steep-geology convergent(maxSlope=%.1f deg relief=%.0f m) "
+                "divergent(maxSlope=%.1f deg relief=%.0f m) calmFlat=%d fluxMeanDrift=%.3e m\n",
+                convergentStats.maximumSlopeDegrees, convergentStats.coreReliefMeters,
+                divergentStats.maximumSlopeDegrees, divergentStats.coreReliefMeters,
+                tileCalmPole.isTriviallyFlat ? 1 : 0, meanElevationDriftMeters);
+    return convergentStats.maximumSlopeDegrees >= 20.0 && convergentStats.coreReliefMeters >= 250.0 &&
+           divergentStats.maximumSlopeDegrees >= 20.0 && divergentStats.coreReliefMeters >= 250.0 &&
+           tileCalmPole.isTriviallyFlat && meanElevationDriftMeters < 1.0e-4;
+}
+
+[[nodiscard]] bool checkConservedVolumeFluidEdificeAndViscosityContrast() {
+    constexpr std::uint32_t side = 64U;
+    constexpr std::size_t cellCount = static_cast<std::size_t>(side) * side;
+    const std::vector<float> spacing(cellCount, 256.0f);
+    const std::vector<float> area(cellCount, 256.0f * 256.0f);
+    const std::vector<float> density(cellCount, 2'950.0f);
+    std::vector<float> damage(cellCount, 0.1f);
+    for (std::uint32_t row = 0U; row < side; ++row) {
+        for (std::uint32_t column = 0U; column < side; ++column) {
+            const double distanceSquared =
+                std::pow(static_cast<double>(column) - 32.0, 2.0) + std::pow(static_cast<double>(row) - 32.0, 2.0);
+            damage[static_cast<std::size_t>(row) * side + column] =
+                static_cast<float>(0.85 * std::exp(-distanceSquared / 120.0));
+        }
+    }
+
+    const auto evaluateViscosityCase = [&](float viscosityPascalSeconds, double& relativeVolumeErrorOut,
+                                           double& maximumSlopeDegreesOut, double& reliefMetersOut) {
+        std::vector<float> elevation(cellCount, 30.0f);
+        std::vector<float> fluid(cellCount, 30.0f);
+        const std::vector<float> viscosity(cellCount, viscosityPascalSeconds);
+        double initialVolume = 0.0;
+        for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            initialVolume += static_cast<double>(fluid[cellIndex]) * static_cast<double>(area[cellIndex]);
+        }
+
+        redistributeFlatFluidSheetToConduitEdifice(side, spacing, spacing, area, damage, viscosity, elevation, fluid);
+        ConservativeHillslopeScratch scratch{};
+        for (int step = 0; step < 4; ++step) {
+            stepConservativeSurfaceFluidGravityCurrent(side, 9.81, 300.0, spacing, spacing, area, density, viscosity,
+                                                       elevation, fluid, scratch, nullptr);
+        }
+
+        double finalVolume = 0.0;
+        double maximumSlope = 0.0;
+        float minimumElevation = elevation.front();
+        float maximumElevation = elevation.front();
+        for (std::uint32_t row = 1U; row + 1U < side; ++row) {
+            for (std::uint32_t column = 1U; column + 1U < side; ++column) {
+                const std::size_t center = static_cast<std::size_t>(row) * side + column;
+                minimumElevation = std::min(minimumElevation, elevation[center]);
+                maximumElevation = std::max(maximumElevation, elevation[center]);
+                const double slopeU = std::abs(elevation[center + 1U] - elevation[center]) / 256.0;
+                const double slopeV = std::abs(elevation[center + side] - elevation[center]) / 256.0;
+                maximumSlope = std::max(maximumSlope, std::hypot(slopeU, slopeV));
+            }
+        }
+        for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            finalVolume += static_cast<double>(fluid[cellIndex]) * static_cast<double>(area[cellIndex]);
+        }
+        relativeVolumeErrorOut = std::abs(finalVolume - initialVolume) / std::max(initialVolume, 1.0);
+        maximumSlopeDegreesOut = std::atan(maximumSlope) * (180.0 / std::numbers::pi);
+        reliefMetersOut = static_cast<double>(maximumElevation - minimumElevation);
+    };
+
+    double lowViscosityError = 0.0;
+    double lowViscositySlope = 0.0;
+    double lowViscosityRelief = 0.0;
+    evaluateViscosityCase(100.0f, lowViscosityError, lowViscositySlope, lowViscosityRelief);
+
+    double highViscosityError = 0.0;
+    double highViscositySlope = 0.0;
+    double highViscosityRelief = 0.0;
+    evaluateViscosityCase(1.0e6f, highViscosityError, highViscositySlope, highViscosityRelief);
+
+    std::printf("  [regional-cascade] fluid-edifice lowVisc(err=%.2e slope=%.1f deg relief=%.0f m) "
+                "highVisc(err=%.2e slope=%.1f deg relief=%.0f m)\n",
+                lowViscosityError, lowViscositySlope, lowViscosityRelief, highViscosityError, highViscositySlope,
+                highViscosityRelief);
+    return lowViscosityError < 1.0e-4 && highViscosityError < 1.0e-4 && lowViscositySlope >= 10.0 &&
+           highViscositySlope > lowViscositySlope;
+}
+
+void printSeed42PlateAndSteepReliefDiagnostics(const planetRun::Snapshot& evolvedSnapshot) {
+    const auto relief = prepareSurfaceRelief(evolvedSnapshot);
+    if (!relief || !relief->planetaryCells || !relief->planetaryCells->grid || !evolvedSnapshot.crustalSurface) {
+        return;
+    }
+    const auto& planetary = *relief->planetaryCells;
+    const auto& grid = *planetary.grid;
+    const auto& crustal = *evolvedSnapshot.crustalSurface;
+    const auto sourceView = makeRegionalCrustSourceView(planetary);
+
+    double maximumSpeedCentimetersPerYear = 0.0;
+    float maximumDamage = 0.0f;
+    float maximumStrainRate = 0.0f;
+    float maximumFluidMeters = 0.0f;
+    float minimumElevation = std::numeric_limits<float>::infinity();
+    float maximumElevation = -std::numeric_limits<float>::infinity();
+    std::uint32_t peakStrainCell = 0U;
+    std::uint32_t peakFluidCell = 0U;
+    double peakStrainScore = -1.0;
+    for (std::uint32_t cellIndex = 0U; cellIndex < crustal.cellCount; ++cellIndex) {
+        const double speed = std::hypot(static_cast<double>(crustal.plateVelocityEastMetersPerSecond[cellIndex]),
+                                        static_cast<double>(crustal.plateVelocityNorthMetersPerSecond[cellIndex])) *
+                             3.15576e9;
+        maximumSpeedCentimetersPerYear = std::max(maximumSpeedCentimetersPerYear, speed);
+        const float damage = crustal.plasticDamage[cellIndex];
+        const float strainRate = crustal.strainRateInvariantPerSecond[cellIndex];
+        const float fluid = crustal.emplacedSurfaceFluidThicknessMeters[cellIndex];
+        const float elevation = crustal.surfaceElevationMeters[cellIndex];
+        maximumDamage = std::max(maximumDamage, damage);
+        maximumStrainRate = std::max(maximumStrainRate, strainRate);
+        minimumElevation = std::min(minimumElevation, elevation);
+        maximumElevation = std::max(maximumElevation, elevation);
+        const double combinedFaultScore =
+            static_cast<double>(damage) + static_cast<double>(strainRate) / referenceTectonicStrainRatePerSecond;
+        if (combinedFaultScore > peakStrainScore) {
+            peakStrainScore = combinedFaultScore;
+            peakStrainCell = cellIndex;
+        }
+        if (fluid > maximumFluidMeters) {
+            maximumFluidMeters = fluid;
+            peakFluidCell = cellIndex;
+        }
+    }
+
+    const std::uint32_t stageAResolution = computeStageAGridResolution(planetary.referenceRadiusMeters);
+    const std::uint32_t stageBResolution = computeStageBGridResolution(planetary.referenceRadiusMeters);
+    core::WorkQueue workerQueue(4U);
+
+    const auto probeSite = [&](std::uint32_t cellIndex, TileSlopeReliefStats& stageAOut,
+                               TileSlopeReliefStats& stageBOut) {
+        const auto& direction = grid.cellDirections[cellIndex];
+        const auto faceA =
+            simulation::crustalImpacts::projectUnitDirectionToCubeSphereTile(direction, stageAResolution);
+        const auto faceB =
+            simulation::crustalImpacts::projectUnitDirectionToCubeSphereTile(direction, stageBResolution);
+        const RegionalCrustTileKey keyA{.sourceRunIdentity = sourceView.sourceRunIdentity,
+                                        .sourceMatterRevision = sourceView.sourceMatterRevision,
+                                        .sourceCrustalSurfaceRevision = sourceView.sourceCrustalSurfaceRevision,
+                                        .faceIndex = faceA.faceIndex,
+                                        .stage = RegionalCrustTileStage::StageAMacro,
+                                        .tileX = faceA.tileX,
+                                        .tileY = faceA.tileY};
+        const RegionalCrustTileKey keyB{.sourceRunIdentity = sourceView.sourceRunIdentity,
+                                        .sourceMatterRevision = sourceView.sourceMatterRevision,
+                                        .sourceCrustalSurfaceRevision = sourceView.sourceCrustalSurfaceRevision,
+                                        .faceIndex = faceB.faceIndex,
+                                        .stage = RegionalCrustTileStage::StageBMicro,
+                                        .tileX = faceB.tileX,
+                                        .tileY = faceB.tileY};
+        const auto tileA = solveStageAMacroTile(sourceView, keyA, stageAResolution, &workerQueue);
+        const auto tileB = solveStageBMicroTile(sourceView, tileA, keyB, stageBResolution, &workerQueue);
+        stageAOut = measureTileCoreSlopeAndRelief(tileA, targetStageACellSpacingMeters);
+        stageBOut = measureTileCoreSlopeAndRelief(tileB, targetStageBCellSpacingMeters);
+    };
+
+    TileSlopeReliefStats faultStageA{};
+    TileSlopeReliefStats faultStageB{};
+    probeSite(peakStrainCell, faultStageA, faultStageB);
+
+    TileSlopeReliefStats fluidStageA{};
+    TileSlopeReliefStats fluidStageB{};
+    if (maximumFluidMeters > 0.0f) {
+        probeSite(peakFluidCell, fluidStageA, fluidStageB);
+    }
+
+    std::printf("  [seed42-10Myr] plateness=%.3f rigidArea=%.3f maxSpeed=%.3f cm/yr maxDamage=%.3f "
+                "maxStrain=%.2e 1/s elevSpan=%.0f m maxFluid=%.1f m\n",
+                crustal.platenessMetric, crustal.rigidInteriorAreaFraction, maximumSpeedCentimetersPerYear,
+                maximumDamage, maximumStrainRate, static_cast<double>(maximumElevation - minimumElevation),
+                maximumFluidMeters);
+    std::printf("  [seed42-10Myr] peakFaultSite StageA(maxSlope=%.1f deg relief=%.0f m) "
+                "StageB(maxSlope=%.1f deg relief=%.0f m)\n",
+                faultStageA.maximumSlopeDegrees, faultStageA.coreReliefMeters, faultStageB.maximumSlopeDegrees,
+                faultStageB.coreReliefMeters);
+    std::printf("  [seed42-10Myr] peakFluidSite StageA(maxSlope=%.1f deg relief=%.0f m) "
+                "StageB(maxSlope=%.1f deg relief=%.0f m)\n",
+                fluidStageA.maximumSlopeDegrees, fluidStageA.coreReliefMeters, fluidStageB.maximumSlopeDegrees,
+                fluidStageB.coreReliefMeters);
+}
+
 } // namespace
 
 bool checkRegionalCrustCascade() {
     const bool flatZero = checkFlatSphereZeroPerturbation();
     const bool massConserved = checkStrictRoeringMassConservation();
-    const auto evolved40Myr = buildPlanetSnapshot(42U, 4U, 40U);
-    if (!evolved40Myr) {
-        std::fprintf(stderr, "[regional-cascade] Failed building 40 Myr snapshot.\n");
+    const bool steepGeology = checkStageAConvergentRidgeAndDivergentRiftGeology();
+    const bool fluidEdifice = checkConservedVolumeFluidEdificeAndViscosityContrast();
+    const auto evolved15Myr = acquireSharedSeed42EvolvedSnapshot();
+    if (!evolved15Myr) {
+        std::fprintf(stderr, "[regional-cascade] Failed building 15 Myr snapshot.\n");
         return false;
     }
-    const bool faultRegimeInvariant = checkFaultRegimeInvariance(*evolved40Myr);
-    const bool seamsAndUnity = checkSeamsDeterminismTimingsAndUnity(*evolved40Myr);
-    const bool conduitAndPoi = checkActiveConduitStefanBoltzmannAndPoiCoherence(*evolved40Myr);
-    return flatZero && massConserved && faultRegimeInvariant && seamsAndUnity && conduitAndPoi;
+    printSeed42PlateAndSteepReliefDiagnostics(*evolved15Myr);
+    const bool faultRegimeInvariant = checkFaultRegimeInvariance(*evolved15Myr);
+    const bool seamsAndUnity = checkSeamsDeterminismTimingsAndUnity(*evolved15Myr);
+    const bool conduitAndPoi = checkActiveConduitStefanBoltzmannAndPoiCoherence(*evolved15Myr);
+    return flatZero && massConserved && steepGeology && fluidEdifice && faultRegimeInvariant && seamsAndUnity &&
+           conduitAndPoi;
 }
 
 } // namespace derivean::engine::test

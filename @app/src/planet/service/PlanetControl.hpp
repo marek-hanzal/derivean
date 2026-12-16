@@ -7,6 +7,7 @@
 #include "planet/fn/PlanetSlot.hpp"
 #include "planet/schema/PendingSurfaceFlowSidecar.hpp"
 #include "planet/schema/PlanetFrame.hpp"
+#include "planet/service/PlanetMapPreparationWorker.hpp"
 #include "surface-explorer/schema/SurfaceMotion.hpp"
 #include "surface-flow-patch/schema/PersistentSurfaceFlowStore.hpp"
 #include "surface-flow-patch/service/SurfaceFlowTileCatchUpWorker.hpp"
@@ -219,6 +220,7 @@ class PlanetControl final {
     std::uint64_t cachedPointOfInterestRunIdentity_ = 0U;
     std::uint64_t cachedPointOfInterestRevision_ = 0U;
     std::shared_ptr<const engine::planetPointOfInterest::PlanetPointOfInterestCatalog> cachedPointOfInterestCatalog_;
+    std::unique_ptr<PlanetMapPreparationWorker> mapPreparationWorker_;
 
     PlanetSurfaceFrame surface_{};
     std::unique_ptr<engine::surfaceExplorer::SurfacePlayerCollision> surfaceCollision_;

@@ -3,6 +3,7 @@
 #include "regional-crust-cascade/constant/RegionalCrustCascadeConstants.hpp"
 #include "regional-crust-cascade/fn/ReadRegionalCrustSourceCell.hpp"
 #include "regional-crust-cascade/fn/RegionalCubeSphereAddressing.hpp"
+#include "regional-crust-cascade/fn/RegionalVoronoiNeighborhoodHelpers.hpp"
 #include "surface-relief/fn/EvaluateCrustalStratigraphyOptical.hpp"
 #include "voronoi-sphere/location/fn/LocateDelaunayCell.hpp"
 
@@ -48,6 +49,9 @@ StageAInitializationSummary initializeStageAMacroTile(const RegionalCrustSourceV
     kinematicOut.spacingU.resize(totalCells);
     kinematicOut.spacingV.resize(totalCells);
     kinematicOut.cellArea.resize(totalCells);
+    kinematicOut.tangentUnitU.resize(totalCells);
+    kinematicOut.tangentUnitV.resize(totalCells);
+    kinematicOut.horizonElevationMeters.assign(totalCells, 0.0f);
     kinematicOut.velocityU.assign(totalCells, 0.0f);
     kinematicOut.velocityV.assign(totalCells, 0.0f);
     kinematicOut.initialDamage.assign(totalCells, 0.0f);
@@ -108,6 +112,8 @@ StageAInitializationSummary initializeStageAMacroTile(const RegionalCrustSourceV
                 kinematicOut.spacingV[cellIndex] = static_cast<float>(geometry.spacingMetersV);
                 kinematicOut.cellArea[cellIndex] =
                     static_cast<float>(geometry.spacingMetersU * geometry.spacingMetersV);
+                kinematicOut.tangentUnitU[cellIndex] = toFloatVector3(geometry.tangentUnitU);
+                kinematicOut.tangentUnitV[cellIndex] = toFloatVector3(geometry.tangentUnitV);
 
                 const auto location = world::voronoiSphere::locateDelaunayBarycentricWithHint(
                     surfaceGrid, geometry.unitDirection, triangleHint);
@@ -139,9 +145,21 @@ StageAInitializationSummary initializeStageAMacroTile(const RegionalCrustSourceV
                 const double horizonElevation = weightFirst * first.horizonElevationMeters +
                                                 weightSecond * second.horizonElevationMeters +
                                                 weightThird * third.horizonElevationMeters;
+                const double planetRadiusSquared =
+                    std::max(sourceView.planetRadiusMeters, 1'000.0) * std::max(sourceView.planetRadiusMeters, 1'000.0);
                 const float emplacedFluid =
-                    blendFloat(first.emplacedFluidThicknessMeters, second.emplacedFluidThicknessMeters,
-                               third.emplacedFluidThicknessMeters);
+                    blendFloat(computeLocalizedFluidMeanThicknessMeters(
+                                   first.emplacedFluidThicknessMeters, planetRadiusSquared,
+                                   surfaceGrid.cellSolidAnglesSteradians[location.vertexCellIndices[0U]],
+                                   first.surfaceFluidViscosityPascalSeconds),
+                               computeLocalizedFluidMeanThicknessMeters(
+                                   second.emplacedFluidThicknessMeters, planetRadiusSquared,
+                                   surfaceGrid.cellSolidAnglesSteradians[location.vertexCellIndices[1U]],
+                                   second.surfaceFluidViscosityPascalSeconds),
+                               computeLocalizedFluidMeanThicknessMeters(
+                                   third.emplacedFluidThicknessMeters, planetRadiusSquared,
+                                   surfaceGrid.cellSolidAnglesSteradians[location.vertexCellIndices[2U]],
+                                   third.surfaceFluidViscosityPascalSeconds));
                 const float strainRate =
                     blendFloat(first.strainRateInvariantPerSecond, second.strainRateInvariantPerSecond,
                                third.strainRateInvariantPerSecond);
@@ -175,6 +193,7 @@ StageAInitializationSummary initializeStageAMacroTile(const RegionalCrustSourceV
                 tileOut.caprockCompetence[cellIndex] = competence;
                 tileOut.emplacedFluidThicknessMeters[cellIndex] = emplacedFluid;
 
+                kinematicOut.horizonElevationMeters[cellIndex] = static_cast<float>(horizonElevation);
                 kinematicOut.velocityU[cellIndex] =
                     static_cast<float>(core::computeDotProduct(plateVelocity, geometry.tangentUnitU));
                 kinematicOut.velocityV[cellIndex] =
@@ -187,25 +206,10 @@ StageAInitializationSummary initializeStageAMacroTile(const RegionalCrustSourceV
                     blendFloat(first.surfaceFluidViscosityPascalSeconds, second.surfaceFluidViscosityPascalSeconds,
                                third.surfaceFluidViscosityPascalSeconds);
 
-                // Turcotte & Schubert (2014) thin-plate flexural wavelength lambda = 2*pi*(D_flex/(DeltaRho*g))^(1/4).
-                const double effectiveElasticThickness =
-                    std::clamp(0.18 * static_cast<double>(crustalThickness) * static_cast<double>(competence) *
-                                   (1.0 - 0.55 * interpolatedDamage),
-                               750.0, 5'500.0);
-                const double youngModulus = referenceLithosphereYoungModulusPascals * static_cast<double>(competence);
-                const double flexuralRigidity =
-                    (youngModulus * effectiveElasticThickness * effectiveElasticThickness * effectiveElasticThickness) /
-                    (12.0 * (1.0 - referenceLithospherePoissonRatio * referenceLithospherePoissonRatio));
-                const double flexuralWavelength = std::clamp(
-                    2.0 * std::numbers::pi *
-                        std::pow(flexuralRigidity / referenceBuoyancyRestoringGradientNewtonsPerCubicMeter, 0.25),
-                    2'800.0, 12'000.0);
-                const double wavenumber =
-                    (2.0 * std::numbers::pi * std::sqrt(geometry.spacingMetersU * geometry.spacingMetersV)) /
-                    flexuralWavelength;
-                kinematicOut.flexuralWavenumberSquared[cellIndex] = static_cast<float>(wavenumber * wavenumber);
-                kinematicOut.flexuralYieldScale[cellIndex] =
-                    static_cast<float>(std::clamp(0.18 * effectiveElasticThickness * competence, 90.0, 460.0));
+                computeStageAFlexuralParameters(static_cast<double>(crustalThickness), static_cast<double>(competence),
+                                                interpolatedDamage, geometry.spacingMetersU * geometry.spacingMetersV,
+                                                kinematicOut.flexuralWavenumberSquared[cellIndex],
+                                                kinematicOut.flexuralYieldScale[cellIndex]);
 
                 reduction.minimumElevation = std::min(reduction.minimumElevation, baseElevation);
                 reduction.maximumElevation = std::max(reduction.maximumElevation, baseElevation);

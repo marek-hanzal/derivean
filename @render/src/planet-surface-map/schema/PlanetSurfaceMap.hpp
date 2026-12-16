@@ -36,6 +36,9 @@ struct PlanetSurfaceMap {
     PlanetSurfaceMapLayer densityLayer;
     PlanetSurfaceMapLayer liquidFractionLayer;
     PlanetSurfaceMapLayer gravityLayer;
+    PlanetSurfaceMapLayer elevationLayer;
+    PlanetSurfaceMapLayer crustalMotionLayer;
+    PlanetSurfaceMapLayer crustalStrainLayer;
 
     std::vector<glm::vec4> tangentVectorsAndStrengths;
     std::vector<glm::vec4> edgeOverlayColorsAndWeights;
@@ -58,6 +61,12 @@ struct PlanetSurfaceMap {
         return &surfaceMap.liquidFractionLayer;
     case engine::camera::OrbitalDiagnosticOverlayMode::Gravity:
         return &surfaceMap.gravityLayer;
+    case engine::camera::OrbitalDiagnosticOverlayMode::Elevation:
+        return &surfaceMap.elevationLayer;
+    case engine::camera::OrbitalDiagnosticOverlayMode::CrustalMotion:
+        return &surfaceMap.crustalMotionLayer;
+    case engine::camera::OrbitalDiagnosticOverlayMode::CrustalStrain:
+        return &surfaceMap.crustalStrainLayer;
     }
     return nullptr;
 }

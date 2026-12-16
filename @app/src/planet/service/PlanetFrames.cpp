@@ -7,8 +7,6 @@
 #include "camera/fn/OrbitalGlobeConstants.hpp"
 #include "lunar-eclipse/fn/EvaluateLunarEclipse.hpp"
 #include "lunar-observation/fn/ObserveMoon.hpp"
-#include "planet-poi/fn/ExtractPlanetPointsOfInterest.hpp"
-#include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
 #include "solar-eclipse/fn/ObserveSolarEclipse.hpp"
 #include "space-sky/fn/BuildPlanetSpaceSkyLayout.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
@@ -82,6 +80,56 @@ std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare() {
         view_ = engine::planetView::clampFlatMapView(view_, aspect);
     }
 
+    const bool hasCommittedSnapshot = status.snapshot && status.snapshot->sample && status.snapshot->sample->matter &&
+                                      status.snapshot->sample->matter->fields;
+    if (hasCommittedSnapshot) {
+        const std::uint64_t revision = status.snapshot->sample->matter->fields->revision;
+        if (cachedMapRunIdentity_ != status.runIdentity) {
+            cachedSurfaceMap_.reset();
+            cachedPointOfInterestCatalog_.reset();
+            cachedMapRunIdentity_ = 0U;
+            cachedMapRevision_ = 0U;
+            cachedPointOfInterestRunIdentity_ = 0U;
+            cachedPointOfInterestRevision_ = 0U;
+        }
+        if (mapPreparationWorker_) {
+            std::uint64_t completedRevision = 0U;
+            std::shared_ptr<const render::world::PlanetSurfaceMap> completedSurfaceMap;
+            std::shared_ptr<const engine::planetPointOfInterest::PlanetPointOfInterestCatalog> completedCatalog;
+            if (mapPreparationWorker_->pollCompleted(status.runIdentity, completedRevision, completedSurfaceMap,
+                                                     completedCatalog) &&
+                (!cachedSurfaceMap_ || completedRevision >= cachedMapRevision_)) {
+                cachedSurfaceMap_ = std::move(completedSurfaceMap);
+                cachedPointOfInterestCatalog_ = std::move(completedCatalog);
+                cachedMapRunIdentity_ = status.runIdentity;
+                cachedMapRevision_ = completedRevision;
+                cachedPointOfInterestRunIdentity_ = status.runIdentity;
+                cachedPointOfInterestRevision_ = completedRevision;
+            }
+        }
+        const bool needsPreparation = cachedMapRunIdentity_ != status.runIdentity || cachedMapRevision_ != revision ||
+                                      !cachedSurfaceMap_ || cachedPointOfInterestRunIdentity_ != status.runIdentity ||
+                                      cachedPointOfInterestRevision_ != revision || !cachedPointOfInterestCatalog_;
+        if (needsPreparation) {
+            if (!mapPreparationWorker_) {
+                mapPreparationWorker_ = std::make_unique<PlanetMapPreparationWorker>();
+            }
+            if (status.phase == engine::planetRun::Phase::running) {
+                // Keep the main UI thread completely non-blocking during Deep-Time stepping while preparing the latest
+                // snapshot asynchronously on the parallel background worker.
+                mapPreparationWorker_->requestLatest(status.runIdentity, revision, status.configuration.seed,
+                                                     status.snapshot);
+            } else {
+                mapPreparationWorker_->waitForExact(status.runIdentity, revision, status.configuration.seed,
+                                                    status.snapshot, cachedSurfaceMap_, cachedPointOfInterestCatalog_);
+                cachedMapRunIdentity_ = status.runIdentity;
+                cachedMapRevision_ = revision;
+                cachedPointOfInterestRunIdentity_ = status.runIdentity;
+                cachedPointOfInterestRevision_ = revision;
+            }
+        }
+    }
+
     const auto samePrepared = [&] {
         if (!prepared_) {
             return false;
@@ -89,6 +137,8 @@ std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare() {
         return prepared_->status.runIdentity == status.runIdentity && prepared_->status.phase == status.phase &&
                prepared_->status.targetStep == status.targetStep && prepared_->status.error == status.error &&
                prepared_->status.snapshot == status.snapshot && prepared_->view == view_ &&
+               prepared_->surfaceMap == cachedSurfaceMap_ &&
+               prepared_->pointOfInterestCatalog == cachedPointOfInterestCatalog_ &&
                prepared_->surface.surfaceRevision == surfaceRevision_ && prepared_->viewport.x == viewport.x &&
                prepared_->viewport.y == viewport.y && prepared_->viewport.w == viewport.w &&
                prepared_->viewport.h == viewport.h && prepared_->pixelDensity == pixelDensity_ &&
@@ -107,23 +157,7 @@ std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare() {
     frame->inspectorVisible = inspectorVisible_;
     frame->storageOperation = combined.operation;
 
-    if (status.snapshot && status.snapshot->sample && status.snapshot->sample->matter &&
-        status.snapshot->sample->matter->fields) {
-        const std::uint64_t revision = status.snapshot->sample->matter->fields->revision;
-        if (cachedMapRunIdentity_ != status.runIdentity || cachedMapRevision_ != revision || !cachedSurfaceMap_) {
-            cachedSurfaceMap_ = render::world::buildPlanetSurfaceMap(*status.snapshot);
-            cachedMapRunIdentity_ = status.runIdentity;
-            cachedMapRevision_ = revision;
-        }
-        if (cachedPointOfInterestRunIdentity_ != status.runIdentity || cachedPointOfInterestRevision_ != revision ||
-            !cachedPointOfInterestCatalog_) {
-            cachedPointOfInterestCatalog_ =
-                std::make_shared<const engine::planetPointOfInterest::PlanetPointOfInterestCatalog>(
-                    engine::planetPointOfInterest::extractPlanetPointsOfInterest(*status.snapshot,
-                                                                                 status.configuration.seed));
-            cachedPointOfInterestRunIdentity_ = status.runIdentity;
-            cachedPointOfInterestRevision_ = revision;
-        }
+    if (hasCommittedSnapshot) {
         if (surface_.active) {
             synchronizeSurfaceWithSnapshot(*status.snapshot);
         }
