@@ -18,6 +18,9 @@
 
 namespace derivean::simulation::test {
 
+int runDeluxeNightSkyTests();
+int runSolarSystemPrecisionTests();
+
 int runSolarSystemEphemerisTests() {
     using namespace astronomy;
     using namespace math;
@@ -155,11 +158,12 @@ int runSolarSystemEphemerisTests() {
                                       std::isfinite(comet.activityIntensity) && comet.activityIntensity >= 0.0;
         }
 
-        const double earlyNeptuneAxis = evaluateNiceModelSemimajorAxisAstronomicalUnits(16.5, 30.06896348, 0.0);
+        const double modernNeptuneTarget = solarSystemPlanetElements[neptunePlanetIndex].semimajorAxisAstronomicalUnits;
+        const double earlyNeptuneAxis = evaluateNiceModelSemimajorAxisAstronomicalUnits(16.5, modernNeptuneTarget, 0.0);
         const double midNeptuneAxis = evaluateNiceModelSemimajorAxisAstronomicalUnits(
-            16.5, 30.06896348, 600.0e6 * chronology::secondsPerJulianYear);
+            16.5, modernNeptuneTarget, 600.0e6 * chronology::secondsPerJulianYear);
         const double modernNeptuneAxis =
-            evaluateNiceModelSemimajorAxisAstronomicalUnits(16.5, 30.06896348, modernEpochSeconds);
+            evaluateNiceModelSemimajorAxisAstronomicalUnits(16.5, modernNeptuneTarget, modernEpochSeconds);
         const auto splitOne = evaluatePlanetSkyAstronomy(configuration, {modernEpochSeconds, 0.01});
         const auto splitTwo = evaluatePlanetSkyAstronomy(configuration, {modernEpochSeconds + 32.0, -31.99});
         const double splitDifference = computeVectorLength(
@@ -168,13 +172,16 @@ int runSolarSystemEphemerisTests() {
         requireSimulationCondition(failureCount,
                                    allValidAcrossDeepTime && std::abs(earlyNeptuneAxis - 16.5) < 1.0e-12 &&
                                        midNeptuneAxis > 22.0 && midNeptuneAxis < 24.5 &&
-                                       std::abs(modernNeptuneAxis - 30.06896348) < 1.0e-12 && splitDifference < 1.0e-12,
+                                       std::abs(modernNeptuneAxis - modernNeptuneTarget) < 1.0e-12 &&
+                                       splitDifference < 1.0e-12,
                                    "Deep-Time 0..4.568 Gyr Nice-model smoothness, finiteness, and split-clock parity");
     }
 
-    // 5. Periodic Great Comet anti-sunward ion tail orthogonality and distant aphelion shutoff.
+    // 5. Seed-driven Periodic Great Comet anti-sunward ion tail orthogonality, aphelion shutoff, and seed inactivity.
     {
-        const auto activeSky = evaluatePlanetSkyAstronomy(configuration, {modernEpochSeconds, 0.0});
+        auto activeCometConfiguration = configuration;
+        activeCometConfiguration.astronomySeed = 2U;
+        const auto activeSky = evaluatePlanetSkyAstronomy(activeCometConfiguration, {modernEpochSeconds, 0.0});
         const auto& activeComet = activeSky.solarSystem.periodicComet;
         const double tailOrthogonalityError =
             std::abs(computeDotProduct(activeComet.geocentricDirectionUnit, activeComet.antiSunwardTailAxisUnit));
@@ -182,18 +189,26 @@ int runSolarSystemEphemerisTests() {
                                                                scaleVector(activeSky.planet.sunDirectionUnit, -1.0));
 
         const double halfPeriodSeconds = 10.92 * chronology::secondsPerJulianYear;
-        const auto aphelionSky = evaluatePlanetSkyAstronomy(configuration, {modernEpochSeconds, halfPeriodSeconds});
+        const auto aphelionSky =
+            evaluatePlanetSkyAstronomy(activeCometConfiguration, {modernEpochSeconds, halfPeriodSeconds});
         const auto& aphelionComet = aphelionSky.solarSystem.periodicComet;
+
+        auto inactiveCometConfiguration = configuration;
+        inactiveCometConfiguration.astronomySeed = 0U;
+        const auto inactiveSky = evaluatePlanetSkyAstronomy(inactiveCometConfiguration, {modernEpochSeconds, 0.0});
 
         requireSimulationCondition(
             failureCount,
             activeComet.heliocentricDistanceAstronomicalUnits < 1.3 && activeComet.activityIntensity > 0.15 &&
                 activeComet.apparentTailLengthRadians > 0.02 && tailOrthogonalityError < 1.0e-12 &&
                 awayFromSunProjection > 0.0 && aphelionComet.heliocentricDistanceAstronomicalUnits > 10.0 &&
-                aphelionComet.activityIntensity == 0.0,
-            "Periodic Great Comet anti-sunward ion tail orthogonality and aphelion zeroing");
+                aphelionComet.activityIntensity == 0.0 &&
+                inactiveSky.solarSystem.periodicComet.activityIntensity == 0.0,
+            "Seed-driven Great Comet anti-sunward ion tail orthogonality, aphelion zeroing, and inactive-seed check");
     }
 
+    failureCount += runDeluxeNightSkyTests();
+    failureCount += runSolarSystemPrecisionTests();
     return failureCount;
 }
 

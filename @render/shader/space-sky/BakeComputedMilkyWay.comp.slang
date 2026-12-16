@@ -1,4 +1,5 @@
 #include "space-sky/ComputedMilkyWay.slang"
+#include "space-sky/DeepSkyNebulaeAndClusters.slang"
 
 // One-time startup GPU compute bake of the physically computed 3D Milky Way radiative-transfer model
 // into a 2048x1024 RGBA16F equirectangular texture (rgb = linear radiance, a = dust transmittance).
@@ -30,5 +31,7 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         sin(galacticLatitudeRadians));
 
     const MilkyWaySample sample = evaluateComputedMilkyWay(galacticDirection);
-    computedMilkyWayOutput[threadIdentifier.xy] = float4(sample.radiance, sample.dustTransmittance);
+    const float3 deepSkyRadiance = evaluateBakedDiffuseDeepSkyObjects(galacticDirection);
+    computedMilkyWayOutput[threadIdentifier.xy] =
+        float4(sample.radiance + deepSkyRadiance, sample.dustTransmittance);
 }

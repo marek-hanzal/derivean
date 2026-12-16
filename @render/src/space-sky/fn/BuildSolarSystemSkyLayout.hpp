@@ -1,6 +1,7 @@
 #pragma once
 
 #include "astronomy/constant/SolarSystemOrbitalElements.hpp"
+#include "astronomy/fn/HadeanZodiacalDust.hpp"
 #include "astronomy/schema/SolarSystemEphemerisState.hpp"
 #include "space-sky/schema/SolarSystemSkyLayout.hpp"
 
@@ -10,23 +11,47 @@
 
 namespace derivean::render::world {
 
-// Packs authoritative Keplerian Solar System planets, ecliptic pole (Zodiacal Light), and periodic
-// Great Comet into GPU uniform layout. Applies smooth monotonic display-prominence scaling (in the
-// spirit of ComputeSolarLunarDisplayScale) so bright planets read as unmistakable colored beacons
-// in both 3D surface night skies and orbital globe views while strictly preserving Mallama & Hilton
-// (2018) brightness ordering (Venus > Jupiter > Mars/Saturn > Mercury > Uranus > Neptune).
+// Packs authoritative Keplerian Solar System planets, ecliptic pole (with Hadean protoplanetary
+// Zodiacal dust boost), seed-driven rare Great Comet, and Galactic Supernova/SNR into GPU layout.
+// Applies smooth monotonic display-prominence scaling while preserving Mallama & Hilton (2018)
+// planetary brightness ordering (Venus > Jupiter > Mars/Saturn > Mercury > Uranus > Neptune).
 [[nodiscard]] inline SolarSystemSkyLayout buildSolarSystemSkyLayout(
-    const ::derivean::simulation::astronomy::SolarSystemEphemerisState& solarSystem,
-    float solarIrradianceScale) noexcept {
+    const ::derivean::simulation::astronomy::SolarSystemEphemerisState& solarSystem, float solarIrradianceScale,
+    double geologicalAgeYears = -1.0) noexcept {
     SolarSystemSkyLayout layout{};
     const auto packVectorAndScalar = [](const ::derivean::simulation::math::Vector3Double& vector, double scalar) {
         return glm::vec4{static_cast<float>(vector.coordinateX), static_cast<float>(vector.coordinateY),
                          static_cast<float>(vector.coordinateZ), static_cast<float>(scalar)};
     };
 
+    const auto dustProfile = geologicalAgeYears >= 0.0
+                                 ? ::derivean::simulation::astronomy::evaluateHadeanZodiacalDust(geologicalAgeYears)
+                                 : ::derivean::simulation::astronomy::HadeanZodiacalDustProfile{
+                                       .densityBoostMultiplier = std::max(solarSystem.hadeanZodiacalDustBoost, 1.0),
+                                       .warmthFraction = std::clamp(solarSystem.hadeanZodiacalDustWarmth, 0.0, 1.0),
+                                   };
+    layout.zodiacalWarmthAndSupernovaPhase.x = static_cast<float>(dustProfile.warmthFraction);
+
+    // Galactic Supernova / SNR is extrasolar and shines regardless of solar irradiance.
+    const auto& supernova = solarSystem.galacticSupernova;
+    if (supernova.active && (supernova.outburstIntensity > 0.0 || supernova.remnantIntensity > 0.0)) {
+        const double combinedIntensity = std::max(supernova.outburstIntensity, supernova.remnantIntensity);
+        layout.supernovaGalacticDirectionAndIntensity =
+            packVectorAndScalar(supernova.galacticDirectionUnit, combinedIntensity);
+        layout.supernovaColorAndRemnantRadius = {
+            static_cast<float>(supernova.colorLinearRgb.coordinateX),
+            static_cast<float>(supernova.colorLinearRgb.coordinateY),
+            static_cast<float>(supernova.colorLinearRgb.coordinateZ),
+            static_cast<float>(supernova.remnantAngularRadiusRadians),
+        };
+        layout.zodiacalWarmthAndSupernovaPhase.y = static_cast<float>(supernova.outburstIntensity);
+        layout.zodiacalWarmthAndSupernovaPhase.z = static_cast<float>(supernova.remnantIntensity);
+        layout.zodiacalWarmthAndSupernovaPhase.w = static_cast<float>(supernova.filamentPhaseRadians);
+    }
+
     const double clampedSolarScale = std::clamp(static_cast<double>(solarIrradianceScale), 0.0, 1.5);
-    layout.eclipticNorthAndZodiacalScale =
-        packVectorAndScalar(solarSystem.eclipticNorthDirectionUnit, clampedSolarScale);
+    layout.eclipticNorthAndZodiacalScale = packVectorAndScalar(solarSystem.eclipticNorthDirectionUnit,
+                                                               clampedSolarScale * dustProfile.densityBoostMultiplier);
     if (!(clampedSolarScale > 0.0)) {
         return layout;
     }

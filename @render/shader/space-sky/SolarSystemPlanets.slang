@@ -33,20 +33,30 @@ float evaluateSaturnRingShimmer(
 }
 
 float3 evaluateSolarSystemPlanets(float3 skyDirection, float pixelAngleRadians, SolarSystemSkyLayout solarSystem) {
-    float3 totalRadiance = float3(0.0, 0.0, 0.0);
-
+    // Fast first pass: 7 dot products build a hit bitmask so >99.9% of sky pixels skip all planet shading
+    // and Metal never unrolls 7 copies of the planet/ring body across the fragment shader.
+    uint hitMask = 0u;
+    [unroll]
     for (uint planetIndex = 0u; planetIndex < 7u; ++planetIndex) {
         const float4 directionAndRadius = solarSystem.planetDirectionAndAngularRadius[planetIndex];
-        const float coreAngularRadius = directionAndRadius.w;
-        if (coreAngularRadius <= 0.0) {
+        if (directionAndRadius.w > 0.0 && dot(skyDirection, directionAndRadius.xyz) >= 0.9980) {
+            hitMask |= (1u << planetIndex);
+        }
+    }
+    if (hitMask == 0u) {
+        return float3(0.0, 0.0, 0.0);
+    }
+
+    float3 totalRadiance = float3(0.0, 0.0, 0.0);
+    [loop]
+    for (uint planetIndex = 0u; planetIndex < 7u; ++planetIndex) {
+        if ((hitMask & (1u << planetIndex)) == 0u) {
             continue;
         }
+        const float4 directionAndRadius = solarSystem.planetDirectionAndAngularRadius[planetIndex];
+        const float coreAngularRadius = directionAndRadius.w;
         const float3 planetDirection = directionAndRadius.xyz;
         const float alignment = dot(skyDirection, planetDirection);
-        // Fast bounding cone rejection (~3.6 degrees): skips >99.9% of sky pixels in 1 dot product.
-        if (alignment < 0.9980) {
-            continue;
-        }
 
         const float4 colorAndGlint = solarSystem.planetColorAndGlintScale[planetIndex];
         const float3 planetColor = colorAndGlint.rgb;
@@ -77,11 +87,16 @@ float3 evaluateSolarSystemPlanets(float3 skyDirection, float pixelAngleRadians, 
                 const float3 referenceUp = abs(planetDirection.y) < 0.92 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
                 const float3 tangentAxisX = normalize(cross(referenceUp, planetDirection));
                 const float3 tangentAxisY = cross(planetDirection, tangentAxisX);
-                const float localAzimuth = atan2(dot(tangentOffset, tangentAxisY), dot(tangentOffset, tangentAxisX));
-                const float fourPointSpike = pow(saturate(0.5 + 0.5 * cos(4.0 * localAzimuth + 0.785398)), 22.0);
+                const float localU = dot(tangentOffset, tangentAxisX) / angularDistance;
+                const float localV = dot(tangentOffset, tangentAxisY) / angularDistance;
+                // Diagonal 4-point diffraction spike: 0.5 + 0.5 * cos(4*az - pi/2) = 2*u^2*v^2*2 -> (2*u*v)^2.
+                float fourPointSpike = 4.0 * localU * localU * localV * localV;
+                fourPointSpike *= fourPointSpike;
+                fourPointSpike *= fourPointSpike;
+                fourPointSpike *= fourPointSpike;
                 const float spikeDecay = exp(-angularDistance / max(aureoleScaleRadians * 0.72, pixelAngleRadians));
                 const float centerFade = smoothstep(0.65 * effectiveCoreRadius, 1.6 * effectiveCoreRadius, angularDistance);
-                radianceWeight += 0.050 * glintScale * glintScale * fourPointSpike * spikeDecay * centerFade * outerWindow;
+                radianceWeight += 0.055 * glintScale * glintScale * fourPointSpike * spikeDecay * centerFade * outerWindow;
             }
         }
 

@@ -3,6 +3,7 @@
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
 #include "solar-orbit/schema/SolarOrbitElements.hpp"
 
+#include <cstdint>
 #include <optional>
 
 namespace derivean::simulation::astronomy {
@@ -38,6 +39,9 @@ struct PlanetaryOrbitConfiguration {
     double presentEarthMoonDistanceMeters = 3.844e8;
     double tidalCalibrationHorizonSeconds = chronology::planetGenerationEnd.epochSeconds;
     double presentSiderealAngularVelocityRadiansPerSecond = 7.2921159e-5;
+
+    // Deterministic world seed governing rare deep-time sky apparitions (Great Comets, Galactic Supernovae).
+    std::uint64_t astronomySeed = 0U;
 };
 
 } // namespace derivean::simulation::astronomy

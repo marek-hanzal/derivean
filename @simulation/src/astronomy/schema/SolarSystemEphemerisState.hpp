@@ -1,5 +1,6 @@
 #pragma once
 
+#include "astronomy/schema/GalacticSupernovaState.hpp"
 #include "astronomy/schema/PeriodicCometState.hpp"
 #include "astronomy/schema/SolarSystemPlanetState.hpp"
 #include "math/schema/Vector3Double.hpp"
@@ -15,7 +16,10 @@ inline constexpr std::size_t solarSystemVisiblePlanetCount = 7U;
 struct SolarSystemEphemerisState {
     std::array<SolarSystemPlanetState, solarSystemVisiblePlanetCount> planets{};
     PeriodicCometState periodicComet{};
+    GalacticSupernovaState galacticSupernova{};
     math::Vector3Double eclipticNorthDirectionUnit{0.0, 1.0, 0.0};
+    double hadeanZodiacalDustBoost = 1.0;
+    double hadeanZodiacalDustWarmth = 0.0;
 };
 
 } // namespace derivean::simulation::astronomy

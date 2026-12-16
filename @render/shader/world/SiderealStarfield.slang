@@ -17,25 +17,10 @@ struct SiderealStarPixel {
     float pixelAngleRadians;
 };
 
-float projectedStarPixelSolidAngle(float3 centerRay, float3 rightPerPixel, float3 downPerPixel, float absoluteDeterminant) {
-    const float3 halfRight = 0.5 * rightPerPixel;
-    const float3 halfDown = 0.5 * downPerPixel;
-    const float3 upperLeft = centerRay - halfRight - halfDown;
-    const float3 upperRight = centerRay + halfRight - halfDown;
-    const float3 lowerRight = centerRay + halfRight + halfDown;
-    const float3 lowerLeft = centerRay - halfRight + halfDown;
-    const float4 inverseLengths = rsqrt(float4(dot(upperLeft, upperLeft), dot(upperRight, upperRight),
-        dot(lowerRight, lowerRight), dot(lowerLeft, lowerLeft)));
-    const float3 unitUpperLeft = upperLeft * inverseLengths.x;
-    const float3 unitUpperRight = upperRight * inverseLengths.y;
-    const float3 unitLowerRight = lowerRight * inverseLengths.z;
-    const float3 unitLowerLeft = lowerLeft * inverseLengths.w;
-    const float diagonalDenominator = 1.0 + dot(unitUpperLeft, unitLowerRight);
-    const float upperDenominator = diagonalDenominator + dot(unitUpperLeft, unitUpperRight) + dot(unitUpperRight, unitLowerRight);
-    const float lowerDenominator = diagonalDenominator + dot(unitUpperLeft, unitLowerLeft) + dot(unitLowerLeft, unitLowerRight);
-    const float diagonalNumerator = absoluteDeterminant * inverseLengths.x * inverseLengths.z;
-    return 2.0 * (atan2(diagonalNumerator * inverseLengths.y, upperDenominator) +
-        atan2(diagonalNumerator * inverseLengths.w, lowerDenominator));
+float projectedStarPixelSolidAngle(float rayLength, float absoluteDeterminant) {
+    // Exact spherical projection differential solid angle |det(right, down, ray)| / |ray|^3
+    // (agrees with finite quad solid angle to < 1e-6 for perspective pixels while saving 16 live registers).
+    return max(absoluteDeterminant / (rayLength * rayLength * rayLength), 1.0e-12);
 }
 
 float3 hashStarCellToUnitTriple(float3 inputCoordinates) {
@@ -93,7 +78,7 @@ float2 computeCubeFaceAngleReach(float2 projectedLengthSquared, float chordDista
 float3 evaluateSiderealStarLayer(
     SiderealStarPixel pixel, uint faceIdentifier, float2 lowerFaceCoordinates, float2 upperFaceCoordinates,
     int cellsPerCubeFace, float cellOccupancyProbability, float peakStarRadiance, float layerSeedOffset,
-    float hotStarFraction, float magnitudeExponent
+    float hotStarFraction
 ) {
     const int2 firstCell = max(int2(ceil(lowerFaceCoordinates * cellsPerCubeFace - 0.78)), 0);
     const int2 lastCell = min(int2(floor(upperFaceCoordinates * cellsPerCubeFace - 0.22)), cellsPerCubeFace - 1);
@@ -114,11 +99,11 @@ float3 evaluateSiderealStarLayer(
             if (any(abs(offsetPixels) >= pixel.profileHalfWidthPixels + 0.5)) continue;
             const float2 tentCoverage = cumulativeStarTentArea(offsetPixels + 0.5, pixel.profileHalfWidthPixels) -
                 cumulativeStarTentArea(offsetPixels - 0.5, pixel.profileHalfWidthPixels);
-            const float radialPixels = length(offsetPixels);
-            const float circularCore = exp(-radialPixels * radialPixels / (2.0 * 0.56 * 0.56));
+            const float squaredPixels = dot(offsetPixels, offsetPixels);
+            const float circularCore = exp(-squaredPixels * 1.594388);
             const float profileWeight = lerp(tentCoverage.x * tentCoverage.y, circularCore * 0.62, 0.45);
             const float3 secondaryHash = hashStarCellToUnitTriple(float3(cell + 19.0, faceAndSeed + 11.0));
-            const float magnitudeScale = pow(secondaryHash.x, magnitudeExponent);
+            const float magnitudeScale = secondaryHash.x * secondaryHash.x * sqrt(secondaryHash.x);
             radiance += evaluatePlanckianStarTint(secondaryHash.y, hotStarFraction) *
                 (profileWeight * magnitudeScale * peakStarRadiance);
         }
@@ -154,17 +139,24 @@ float3 evaluateBrightBeaconStarLayer(
             const float beaconBrightness = (1.55 + 6.0 * pow(secondaryHash.x, 2.8)) * foregroundTransmission;
             const float3 spectralTint = evaluatePlanckianStarTint(secondaryHash.y, 0.34);
             const float normalizedCutoff = saturate(radialPixels / haloCutoffPixels);
-            const float smoothWindow = (1.0 - normalizedCutoff * normalizedCutoff) * (1.0 - normalizedCutoff * normalizedCutoff);
+            const float radialTail = 1.0 - normalizedCutoff * normalizedCutoff;
+            const float smoothWindow = radialTail * radialTail;
             const float coreSigmaPixels = max(0.62, 0.00058 / max(pixel.pixelAngleRadians, 1.0e-5));
-            const float coreWeight = exp(-(radialPixels * radialPixels) / (2.0 * coreSigmaPixels * coreSigmaPixels));
+            const float coreRatio = radialPixels / coreSigmaPixels;
+            const float coreWeight = exp(-0.5 * coreRatio * coreRatio);
             const float moffatScalePixels = max(1.05, 0.00105 / max(pixel.pixelAngleRadians, 1.0e-5));
             const float moffatRatio = radialPixels / moffatScalePixels;
-            const float moffatSkirt = 0.20 * smoothWindow / pow(1.0 + moffatRatio * moffatRatio, 1.35);
+            const float moffatBase = 1.0 + moffatRatio * moffatRatio;
+            const float moffatSkirt = 0.20 * smoothWindow * rsqrt(moffatBase) / moffatBase;
 
             float ocularGlint = 0.0;
             if (beaconBrightness > 3.0 && radialPixels > 0.35) {
-                const float starAzimuth = atan2(offsetPixels.y, offsetPixels.x);
-                const float sixLobeSpike = pow(saturate(0.5 + 0.5 * cos(6.0 * starAzimuth + secondaryHash.z * 1.0471975)), 22.0);
+                const float cosineAzimuth = offsetPixels.x / radialPixels;
+                const float cosineTriple = cosineAzimuth * (4.0 * cosineAzimuth * cosineAzimuth - 3.0);
+                float sixLobeSpike = cosineTriple * cosineTriple;
+                sixLobeSpike *= sixLobeSpike;
+                sixLobeSpike *= sixLobeSpike;
+                sixLobeSpike *= sixLobeSpike;
                 const float spikeEnvelope = exp(-radialPixels / (moffatScalePixels * 2.0)) * smoothstep(0.45, 1.35, radialPixels);
                 ocularGlint = 0.042 * saturate((beaconBrightness - 3.0) / 4.2) * sixLobeSpike * spikeEnvelope * smoothWindow;
             }
@@ -231,16 +223,16 @@ float3 evaluateSiderealStarfield(float3 celestialRay, float3 rayRightPerPixel, f
         const float2 lowerFaceCoordinates = (faceAngle - pinpointReach) * radiansToCubeFaceCoordinate + 0.5;
         const float2 upperFaceCoordinates = (faceAngle + pinpointReach) * radiansToCubeFaceCoordinate + 0.5;
         integratedStarRadiance += evaluateSiderealStarLayer(pixel, faceIdentifier, lowerFaceCoordinates, upperFaceCoordinates,
-            92, 0.058, 1.95 * foregroundTransmission, 0.0, 0.28, 2.25);
+            92, 0.058, 2.05 * foregroundTransmission, 0.0, 0.28);
         integratedStarRadiance += evaluateSiderealStarLayer(pixel, faceIdentifier, lowerFaceCoordinates, upperFaceCoordinates,
-            172, 0.052, 0.52 * foregroundTransmission, 37.0, 0.26, 2.50);
+            172, 0.052, 0.52 * foregroundTransmission, 37.0, 0.26);
         if (clampedGalacticWeight > 0.02) {
             integratedStarRadiance += evaluateSiderealStarLayer(pixel, faceIdentifier, lowerFaceCoordinates, upperFaceCoordinates,
-                248, 0.065 + 0.48 * clampedGalacticWeight, 0.50 * galacticCloudTransmission, 79.0, 0.37, 2.45);
+                248, 0.065 + 0.48 * clampedGalacticWeight, 0.50 * galacticCloudTransmission, 79.0, 0.37);
         }
     }
     if (any(integratedStarRadiance > 0.0)) {
-        const float pixelSolidAngle = projectedStarPixelSolidAngle(celestialRay, rayRightPerPixel, rayDownPerPixel, abs(determinant));
+        const float pixelSolidAngle = projectedStarPixelSolidAngle(rayLength, abs(determinant));
         beaconRadiance += integratedStarRadiance * (starRadianceSolidAngle / pixelSolidAngle);
     }
     return beaconRadiance;

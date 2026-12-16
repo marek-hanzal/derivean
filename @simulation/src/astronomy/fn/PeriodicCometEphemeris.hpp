@@ -1,48 +1,79 @@
 #pragma once
 
 #include "astronomy/constant/SolarSystemOrbitalElements.hpp"
+#include "astronomy/fn/AstronomyRandomHash.hpp"
 #include "astronomy/fn/DoubleDoubleAstronomyMath.hpp"
 #include "astronomy/fn/OrbitalGeometryMath.hpp"
 #include "astronomy/schema/PeriodicCometState.hpp"
 #include "chronology/constant/JulianTime.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
-#include "planet-chronology/constant/PlanetGenerationTime.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 
 namespace derivean::simulation::astronomy {
 
-// Evaluates the deterministic Halley-class periodic Great Comet orbit, Whipple sublimation
-// activity envelope (proportional to r^-3.5 inside 3.2 AU, zero beyond), and projected
-// anti-sunward Type I ion tail + trailing Type II dust tail axes in planet-fixed coordinates.
+inline constexpr double periodicCometEpochDurationSeconds = 1'000'000.0 * chronology::secondsPerJulianYear;
+inline constexpr double periodicCometEpochOccurrenceProbability = 0.20;
+inline constexpr std::uint64_t periodicCometHashDomainSalt = 0x434F4D45545F4550ULL;
+
+// Evaluates a seed-driven rare Great Comet (~20% of 1 Myr geological epochs) with deterministic
+// Keplerian orbital elements and perihelion aligned near each active epoch's Day-Time start so an
+// apparition sweeps across the sky over several in-game weeks before receding to aphelion.
+// Uses Whipple (1950) sublimation onset (< 3.2 AU) and projected anti-sunward Type I ion + curved
+// Type II dust tail geometry in planet-fixed coordinates.
 [[nodiscard]] inline PeriodicCometState evaluatePeriodicCometState(const DoubleDoubleValue& geologicalAgeSeconds,
                                                                    const math::Vector3Double& earthHeliocentricEcliptic,
                                                                    double sineObliquity, double cosineObliquity,
-                                                                   double sineSpinPhase,
-                                                                   double cosineSpinPhase) noexcept {
+                                                                   double sineSpinPhase, double cosineSpinPhase,
+                                                                   std::uint64_t astronomySeed = 0U) noexcept {
     using namespace math;
-    const double semimajorAxis = periodicCometPerihelionDistanceAstronomicalUnits / (1.0 - periodicCometEccentricity);
+    const AstronomyEpochLocation epoch = locateAstronomyEpoch(geologicalAgeSeconds, periodicCometEpochDurationSeconds);
+    std::uint64_t hashState = mixAstronomySplitMix64(astronomySeed ^ (epoch.epochIndex * 0x9E3779B97F4A7C15ULL) ^
+                                                     periodicCometHashDomainSalt);
+    if (unitDoubleFromAstronomyHash(hashState) >= periodicCometEpochOccurrenceProbability) {
+        return {
+            .heliocentricDistanceAstronomicalUnits = 40.0,
+            .geocentricDistanceAstronomicalUnits = 40.0,
+            .activityIntensity = 0.0,
+            .apparentTailLengthRadians = 0.0,
+            .apparentComaRadiusRadians = 0.0,
+        };
+    }
+
+    const auto nextUnitDouble = [&hashState]() noexcept {
+        hashState = mixAstronomySplitMix64(hashState);
+        return unitDoubleFromAstronomyHash(hashState);
+    };
+    const double perihelionDistanceAstronomicalUnits = 0.38 + 0.50 * nextUnitDouble();
+    const double eccentricity = 0.94 + 0.052 * nextUnitDouble();
+    const double inclinationDegrees = 20.0 + 135.0 * nextUnitDouble();
+    const double ascendingNodeDegrees = 360.0 * nextUnitDouble();
+    const double argumentOfPerihelionDegrees = 360.0 * nextUnitDouble();
+    const double perihelionOffsetDays = -18.0 + 36.0 * nextUnitDouble();
+
+    const double semimajorAxis = perihelionDistanceAstronomicalUnits / (1.0 - eccentricity);
     const double orbitalPeriodSeconds = semimajorAxis * std::sqrt(semimajorAxis) * chronology::secondsPerJulianYear;
-    const DoubleDoubleValue perihelionReferenceSeconds = subtractDoubleDouble(
-        makeDoubleDouble(chronology::planetGenerationEnd.epochSeconds),
-        makeDoubleDouble(periodicCometPerihelionLeadBeforeGenerationEndDays * chronology::secondsPerJulianDay));
-    const DoubleDoubleValue revolutionsSincePerihelion = divideDoubleDouble(
-        subtractDoubleDouble(geologicalAgeSeconds, perihelionReferenceSeconds), makeDoubleDouble(orbitalPeriodSeconds));
+    const DoubleDoubleValue perihelionOffsetSeconds =
+        makeDoubleDouble(perihelionOffsetDays * chronology::secondsPerJulianDay);
+    const DoubleDoubleValue revolutionsSincePerihelion =
+        divideDoubleDouble(subtractDoubleDouble(epoch.localSecondsInEpoch, perihelionOffsetSeconds),
+                           makeDoubleDouble(orbitalPeriodSeconds));
     const double meanAnomalyRadians =
         convertWrappedAngleToMinusPiPiDouble(wrapRevolutionsToMinusPiPiDoubleDouble(revolutionsSincePerihelion));
-    const double eccentricAnomalyRadians = solveGeneralEccentricAnomaly(meanAnomalyRadians, periodicCometEccentricity);
+    const double eccentricAnomalyRadians = solveGeneralEccentricAnomaly(meanAnomalyRadians, eccentricity);
 
     const double cosineAnomaly = std::cos(eccentricAnomalyRadians);
     const double sineAnomaly = std::sin(eccentricAnomalyRadians);
-    const double minorAxisFactor = std::sqrt(1.0 - periodicCometEccentricity * periodicCometEccentricity);
-    const double heliocentricDistance = semimajorAxis * (1.0 - periodicCometEccentricity * cosineAnomaly);
-    const double inclinationRadians = periodicCometInclinationDegrees * orbitalDegreesToRadians;
-    const double ascendingNodeRadians = periodicCometAscendingNodeDegrees * orbitalDegreesToRadians;
-    const double argumentOfPerihelionRadians = periodicCometArgumentOfPerihelionDegrees * orbitalDegreesToRadians;
+    const double minorAxisFactor = std::sqrt(1.0 - eccentricity * eccentricity);
+    const double heliocentricDistance = semimajorAxis * (1.0 - eccentricity * cosineAnomaly);
+    const double inclinationRadians = inclinationDegrees * orbitalDegreesToRadians;
+    const double ascendingNodeRadians = ascendingNodeDegrees * orbitalDegreesToRadians;
+    const double argumentOfPerihelionRadians = argumentOfPerihelionDegrees * orbitalDegreesToRadians;
 
     const Vector3Double cometHeliocentric = projectOrbitalPlaneToEcliptic(
-        semimajorAxis * (cosineAnomaly - periodicCometEccentricity), semimajorAxis * minorAxisFactor * sineAnomaly,
+        semimajorAxis * (cosineAnomaly - eccentricity), semimajorAxis * minorAxisFactor * sineAnomaly,
         inclinationRadians, ascendingNodeRadians, argumentOfPerihelionRadians);
     const Vector3Double cometVelocityDirection =
         normalizeVector(projectOrbitalPlaneToEcliptic(-sineAnomaly, minorAxisFactor * cosineAnomaly, inclinationRadians,

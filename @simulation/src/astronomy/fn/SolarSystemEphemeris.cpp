@@ -3,6 +3,9 @@
 #include "astronomy/constant/AstronomicalUnit.hpp"
 #include "astronomy/constant/SolarSystemOrbitalElements.hpp"
 #include "astronomy/fn/DoubleDoubleAstronomyMath.hpp"
+#include "astronomy/fn/GalacticSupernovaEphemeris.hpp"
+#include "astronomy/fn/HadeanZodiacalDust.hpp"
+#include "astronomy/fn/NiceModelMigrationEphemeris.hpp"
 #include "astronomy/fn/OrbitalGeometryMath.hpp"
 #include "astronomy/fn/PeriodicCometEphemeris.hpp"
 #include "astronomy/fn/SolarSystemPhotometry.hpp"
@@ -12,21 +15,10 @@
 #include "time/fn/SimulationClockOperations.hpp"
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 
 namespace derivean::simulation::astronomy {
 namespace {
-
-// 8-point Gauss-Legendre nodes and weights on [-1, 1] for C^2 Nice-model mean-motion integration.
-constexpr std::array<double, 8U> gaussLegendreNodes{
-    -0.96028985649753623, -0.79666647741362674, -0.52553240991632899, -0.18343464249564980,
-    0.18343464249564980,  0.52553240991632899,  0.79666647741362674,  0.96028985649753623,
-};
-constexpr std::array<double, 8U> gaussLegendreWeights{
-    0.10122853629037626, 0.22238103445337447, 0.31370664587788729, 0.36268378337836198,
-    0.36268378337836198, 0.31370664587788729, 0.22238103445337447, 0.10122853629037626,
-};
 
 [[nodiscard]] double evaluateWrappedAngleFromRate(double referenceAngleDegrees, double rateDegreesPerCentury,
                                                   const DoubleDoubleValue& secondsFromJ2000) noexcept {
@@ -45,16 +37,15 @@ constexpr std::array<double, 8U> gaussLegendreWeights{
     const double modernRateRadiansPerSecond =
         (elements.meanLongitudeRateDegreesPerCentury * orbitalDegreesToRadians) / secondsPerJulianCentury;
     const DoubleDoubleValue secondsFromJ2000 = subtractDoubleDouble(geologicalAgeSeconds, referenceJ2000Seconds);
-    const double ageSeconds = toDoubleValue(geologicalAgeSeconds);
+    const DoubleDoubleValue migrationEndSeconds = makeDoubleDouble(niceModelMigrationEndSeconds);
     const bool migratesInEarlyEpoch = std::abs(elements.earlyNiceModelSemimajorAxisAstronomicalUnits -
                                                elements.semimajorAxisAstronomicalUnits) > 1.0e-9;
-    if (!migratesInEarlyEpoch || ageSeconds >= niceModelMigrationEndSeconds) {
+    if (!migratesInEarlyEpoch || compareDoubleDouble(geologicalAgeSeconds, migrationEndSeconds) >= 0) {
         return evaluateWrappedAngleFromRate(elements.meanLongitudeDegrees, elements.meanLongitudeRateDegreesPerCentury,
                                             secondsFromJ2000);
     }
 
-    const DoubleDoubleValue migrationEndFromJ2000 =
-        subtractDoubleDouble(makeDoubleDouble(niceModelMigrationEndSeconds), referenceJ2000Seconds);
+    const DoubleDoubleValue migrationEndFromJ2000 = subtractDoubleDouble(migrationEndSeconds, referenceJ2000Seconds);
     const DoubleDoubleValue phaseAtMigrationEndRadians =
         addDoubleDouble(makeDoubleDouble(elements.meanLongitudeDegrees * orbitalDegreesToRadians),
                         wrapRevolutionsToMinusPiPiDoubleDouble(divideDoubleDouble(
@@ -62,25 +53,15 @@ constexpr std::array<double, 8U> gaussLegendreWeights{
                                                  makeDoubleDouble(elements.meanLongitudeRateDegreesPerCentury / 360.0)),
                             makeDoubleDouble(secondsPerJulianCentury))));
 
-    const double integralStartSeconds = std::max(ageSeconds, niceModelMigrationStartSeconds);
-    const double halfSpanSeconds = 0.5 * (niceModelMigrationEndSeconds - integralStartSeconds);
-    const double midpointSeconds = 0.5 * (niceModelMigrationEndSeconds + integralStartSeconds);
-    double migratedPhaseRadians = 0.0;
-    for (std::size_t quadratureIndex = 0U; quadratureIndex < gaussLegendreNodes.size(); ++quadratureIndex) {
-        const double sampleAgeSeconds = midpointSeconds + halfSpanSeconds * gaussLegendreNodes[quadratureIndex];
-        const double sampleSemimajorAxis =
-            evaluateNiceModelSemimajorAxisAstronomicalUnits(elements.earlyNiceModelSemimajorAxisAstronomicalUnits,
-                                                            elements.semimajorAxisAstronomicalUnits, sampleAgeSeconds);
-        const double axisRatio = elements.semimajorAxisAstronomicalUnits / sampleSemimajorAxis;
-        migratedPhaseRadians +=
-            gaussLegendreWeights[quadratureIndex] * modernRateRadiansPerSecond * axisRatio * std::sqrt(axisRatio);
-    }
-    migratedPhaseRadians *= halfSpanSeconds;
+    const DoubleDoubleValue migrationStartSeconds = makeDoubleDouble(niceModelMigrationStartSeconds);
+    const DoubleDoubleValue integralStartSeconds = maximumDoubleDouble(geologicalAgeSeconds, migrationStartSeconds);
+    const DoubleDoubleValue migratedPhaseRadians = integrateNiceModelMigrationPhaseRadians(
+        elements, integralStartSeconds, migrationEndSeconds, referenceJ2000Seconds);
 
-    DoubleDoubleValue phaseOffsetRadians = makeDoubleDouble(-migratedPhaseRadians);
-    if (ageSeconds < niceModelMigrationStartSeconds) {
+    DoubleDoubleValue phaseOffsetRadians = negateDoubleDouble(migratedPhaseRadians);
+    if (compareDoubleDouble(geologicalAgeSeconds, migrationStartSeconds) < 0) {
         const DoubleDoubleValue preMigrationDeltaSeconds =
-            subtractDoubleDouble(geologicalAgeSeconds, makeDoubleDouble(niceModelMigrationStartSeconds));
+            subtractDoubleDouble(geologicalAgeSeconds, migrationStartSeconds);
         const double earlyAxisRatio =
             elements.semimajorAxisAstronomicalUnits / elements.earlyNiceModelSemimajorAxisAstronomicalUnits;
         const double earlyRateRevolutionsPerSecond =
@@ -96,23 +77,6 @@ constexpr std::array<double, 8U> gaussLegendreWeights{
 
 } // namespace
 
-double evaluateNiceModelSemimajorAxisAstronomicalUnits(double earlySemimajorAxisAstronomicalUnits,
-                                                       double modernSemimajorAxisAstronomicalUnits,
-                                                       double geologicalAgeSeconds) noexcept {
-    if (geologicalAgeSeconds <= niceModelMigrationStartSeconds) {
-        return earlySemimajorAxisAstronomicalUnits;
-    }
-    if (geologicalAgeSeconds >= niceModelMigrationEndSeconds) {
-        return modernSemimajorAxisAstronomicalUnits;
-    }
-    const double normalizedProgress = (geologicalAgeSeconds - niceModelMigrationStartSeconds) /
-                                      (niceModelMigrationEndSeconds - niceModelMigrationStartSeconds);
-    const double smoothWeight = normalizedProgress * normalizedProgress * normalizedProgress *
-                                (normalizedProgress * (6.0 * normalizedProgress - 15.0) + 10.0);
-    return earlySemimajorAxisAstronomicalUnits +
-           (modernSemimajorAxisAstronomicalUnits - earlySemimajorAxisAstronomicalUnits) * smoothWeight;
-}
-
 SolarSystemEphemerisState evaluateSolarSystemEphemeris(const PlanetaryOrbitConfiguration& configuration,
                                                        const time::SimulationClock& elapsedSimulationClock,
                                                        const PlanetaryAstronomyState& planet) noexcept {
@@ -126,10 +90,10 @@ SolarSystemEphemerisState evaluateSolarSystemEphemeris(const PlanetaryOrbitConfi
         addDoubleDouble(makeDoubleDouble(chronology::planetGenerationEnd.epochSeconds),
                         makeDoubleDouble(solsticeOffsetBeforeJ2000Seconds));
     const DoubleDoubleValue secondsFromJ2000 = subtractDoubleDouble(geologicalAgeSeconds, referenceJ2000Seconds);
-    const double centuriesFromJ2000 = toDoubleValue(secondsFromJ2000) / secondsPerJulianCentury;
-    // Bound linear secular perturbations smoothly to +/-3 centuries around J2000 so elements match
-    // Standish (1992) Table 1 near J2000 while staying physically bounded across 4.568 Gyr.
-    const double boundedCenturies = 3.0 * std::tanh(centuriesFromJ2000 / 3.0);
+    const double geologicalAgeScalarSeconds = toDoubleValue(geologicalAgeSeconds);
+    const double referenceJ2000ScalarSeconds = toDoubleValue(referenceJ2000Seconds);
+    const double boundedCenturies =
+        evaluateBoundedCenturiesFromJ2000(geologicalAgeScalarSeconds, referenceJ2000ScalarSeconds);
 
     const double earthHeliocentricAstronomicalUnits = planet.sunDistanceMeters / astronomicalUnitMeters;
     const Vector3Double earthHeliocentricEcliptic{
@@ -148,15 +112,10 @@ SolarSystemEphemerisState evaluateSolarSystemEphemeris(const PlanetaryOrbitConfi
     const Vector3Double saturnRingNorthPlanetFixed = normalizeVector(transformEclipticToPlanetFixed(
         saturnRingNorthEclipticUnit, sineObliquity, cosineObliquity, sineSpinPhase, cosineSpinPhase));
 
-    const double geologicalAgeScalarSeconds = toDoubleValue(geologicalAgeSeconds);
     for (std::size_t planetIndex = 0U; planetIndex < solarSystemVisiblePlanetCount; ++planetIndex) {
         const auto& elements = solarSystemPlanetElements[planetIndex];
-        const double baseSemimajorAxis = evaluateNiceModelSemimajorAxisAstronomicalUnits(
-            elements.earlyNiceModelSemimajorAxisAstronomicalUnits, elements.semimajorAxisAstronomicalUnits,
-            geologicalAgeScalarSeconds);
-        const double semimajorAxis = baseSemimajorAxis + (geologicalAgeScalarSeconds >= niceModelMigrationEndSeconds
-                                                              ? elements.semimajorAxisRatePerCentury * boundedCenturies
-                                                              : 0.0);
+        const double semimajorAxis = evaluatePlanetSemimajorAxisAstronomicalUnits(elements, geologicalAgeScalarSeconds,
+                                                                                  referenceJ2000ScalarSeconds);
         const double eccentricity =
             std::clamp(elements.eccentricity + elements.eccentricityRatePerCentury * boundedCenturies, 0.0, 0.95);
         const double inclinationRadians =
@@ -221,8 +180,13 @@ SolarSystemEphemerisState evaluateSolarSystemEphemeris(const PlanetaryOrbitConfi
         };
     }
 
-    result.periodicComet = evaluatePeriodicCometState(geologicalAgeSeconds, earthHeliocentricEcliptic, sineObliquity,
-                                                      cosineObliquity, sineSpinPhase, cosineSpinPhase);
+    result.periodicComet =
+        evaluatePeriodicCometState(geologicalAgeSeconds, earthHeliocentricEcliptic, sineObliquity, cosineObliquity,
+                                   sineSpinPhase, cosineSpinPhase, configuration.astronomySeed);
+    result.galacticSupernova = evaluateGalacticSupernovaState(geologicalAgeSeconds, configuration.astronomySeed);
+    const auto zodiacalDust = evaluateHadeanZodiacalDust(geologicalAgeScalarSeconds / chronology::secondsPerJulianYear);
+    result.hadeanZodiacalDustBoost = zodiacalDust.densityBoostMultiplier;
+    result.hadeanZodiacalDustWarmth = zodiacalDust.warmthFraction;
     return result;
 }
 

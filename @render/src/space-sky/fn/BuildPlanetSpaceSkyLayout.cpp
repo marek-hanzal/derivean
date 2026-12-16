@@ -1,8 +1,10 @@
 #include "space-sky/fn/BuildPlanetSpaceSkyLayout.hpp"
 
 #include "astronomy/constant/AstronomicalUnit.hpp"
+#include "astronomy/fn/LunarEarthshine.hpp"
 #include "astronomy/schema/PlanetSkyAstronomyState.hpp"
 #include "astronomy/solar/constant/NominalSolarRadius.hpp"
+#include "chronology/constant/JulianTime.hpp"
 #include "coronal-density-texture/constant/PredictiveScienceCoronaVolume.hpp"
 #include "lighting/fn/AtmosphericOpticalDepth.hpp"
 #include "lunar-eclipse/schema/LunarEclipseKind.hpp"
@@ -21,11 +23,12 @@
 
 namespace derivean::render::world {
 
-SpaceSkyLayout buildPlanetSpaceSkyLayout(const ::derivean::simulation::astronomy::PlanetSkyAstronomyState& sky,
-                                         const ::derivean::simulation::astronomy::LunarObservation& moon,
-                                         const ::derivean::simulation::astronomy::SolarDiscOccultation& solar,
-                                         ::derivean::simulation::astronomy::LunarEclipseKind lunarEclipse,
-                                         double planetRadiusMeters) noexcept {
+SpaceSkyLayout buildPlanetSpaceSkyLayout(
+    const ::derivean::simulation::astronomy::PlanetSkyAstronomyState& sky,
+    const ::derivean::simulation::astronomy::LunarObservation& moon,
+    const ::derivean::simulation::astronomy::SolarDiscOccultation& solar,
+    ::derivean::simulation::astronomy::LunarEclipseKind lunarEclipse, double planetRadiusMeters,
+    const ::derivean::simulation::astronomy::PlanetEarthshineState& planetEarthshine) noexcept {
     using namespace ::derivean::simulation::astronomy;
     using namespace ::derivean::simulation::math;
     const auto& astronomy = sky.planet;
@@ -110,6 +113,11 @@ SpaceSkyLayout buildPlanetSpaceSkyLayout(const ::derivean::simulation::astronomy
     const bool displayedTotalOccultation = isDisplayedSolarDiscTotallyOcculted(
         solar.sunDirectionUnit, moon.directionUnit, displayRadii.displaySolarAngularRadiusRadians,
         displayRadii.displayLunarAngularRadiusRadians);
+    const LunarEarthshineState earthshine =
+        evaluateLunarEarthshine(moonPosition, sunPosition, planetRadiusMeters, computeVectorLength(moonPosition),
+                                irradianceScale, planetEarthshine);
+    const double geologicalAgeYears =
+        astronomy.geologicalAgeSeconds / ::derivean::simulation::chronology::secondsPerJulianYear;
     // IAU Galactic axis directions in J2000, from the original DeRivean sky (see credits).
     return {
         .sunDirectionAndIrradianceScale = packDirection(solar.sunDirectionUnit, irradianceScale),
@@ -120,6 +128,7 @@ SpaceSkyLayout buildPlanetSpaceSkyLayout(const ::derivean::simulation::astronomy
         .moonPrimeMeridianDirectionAndDistanceMeters =
             packDirection(sky.moon.primeMeridianDirectionUnit, moon.distanceMeters),
         .moonNorthDirectionAndFill = packDirection(sky.moon.northDirectionUnit, 0.0),
+        .moonEarthshineColorAndStrength = packDirection(earthshine.colorLinearRgb, earthshine.strength),
         .galacticAxisCenter = projectGalacticAxis(-0.05487556, -0.87343709, -0.48383502),
         .galacticAxisEast = projectGalacticAxis(0.49410943, -0.44482963, 0.74698224),
         .galacticAxisNorth = projectGalacticAxis(-0.86766615, -0.19807637, 0.45598378),
@@ -132,7 +141,7 @@ SpaceSkyLayout buildPlanetSpaceSkyLayout(const ::derivean::simulation::astronomy
                                      lunarEclipse == LunarEclipseKind::None ? 0.0f : 1.0f,
                                      planetShadowPossible ? 1.0f : 0.0f},
         .solarOptics = solarOptics,
-        .solarSystem = buildSolarSystemSkyLayout(sky.solarSystem, irradianceScale),
+        .solarSystem = buildSolarSystemSkyLayout(sky.solarSystem, irradianceScale, geologicalAgeYears),
     };
 }
 

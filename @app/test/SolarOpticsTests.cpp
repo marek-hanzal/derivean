@@ -1,4 +1,5 @@
 #include "ComputedAstronomySkyProbes.hpp"
+#include "DeluxeAstronomySkyProbes.hpp"
 #include "GpuContractTests.hpp"
 #include "SolarOpticsCapture.hpp"
 #include "SolarOpticsSampling.hpp"
@@ -20,6 +21,7 @@
 #include "thermal-globe/service/ThermalGlobeStorageBuffers.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -125,12 +127,23 @@ bool verifySolarOptics(render::device::GraphicsDevice&) {
         render::world::SpaceSkyTextures skyTextures;
         render::world::ThermalGlobeStorageBuffers storageBuffers;
         auto* pipeline = render::world::acquireThermalGlobePipeline(headless, headless.swapchainFormat());
-        if (pipeline && skyTextures.initialize(headless) && storageBuffers.initialize(headless)) {
+        const auto startupBakeBegin = std::chrono::steady_clock::now();
+        const bool skyTexturesReady = pipeline != nullptr && skyTextures.initialize(headless);
+        if (skyTexturesReady) {
+            SDL_WaitForGPUIdle(headless.deviceHandle());
+            const double startupBakeMilliseconds =
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - startupBakeBegin).count();
+            std::printf("[solar-optics-test] sky_textures_startup_bake=%.2f ms (64-step 2048x1024 Milky Way)\n",
+                        startupBakeMilliseconds);
+        }
+        if (skyTexturesReady && storageBuffers.initialize(headless)) {
             using namespace simulation::astronomy;
             using namespace simulation::math;
             constexpr double planetRadiusMeters = 6'371'000.0;
             constexpr double perigeeLunarDistanceMeters = 362'000'000.0;
-            const auto configuration = makeInitialOrbitConfiguration();
+            auto configuration = makeInitialOrbitConfiguration();
+            // Seed 2 produces a deterministic active Great Comet at 4.568 Gyr for the comet sky probe.
+            configuration.astronomySeed = 2U;
             const double modernSeconds = 4.568e9 * simulation::chronology::secondsPerJulianYear;
             auto fullSunSky = evaluatePlanetSkyAstronomy(configuration, {modernSeconds, 0.0});
             const Vector3Double sunUnit = normalizeVector(fullSunSky.earthCenteredSunPositionMeters);
@@ -207,12 +220,14 @@ bool verifySolarOptics(render::device::GraphicsDevice&) {
                 const char* captureDirectory = std::getenv("DERIVEAN_CAPTURE_OPTICS_DIR");
                 const bool computedAstronomyPassed = verifyComputedMilkyWayAndSolarSystemSky(
                     headless, pipeline, skyTextures, storageBuffers, fullSunLayout, captureDirectory);
+                const bool deluxeAstronomyPassed = verifyDeluxeAstronomySkyAndFrameBudget(
+                    headless, pipeline, skyTextures, storageBuffers, fullSunLayout, fullSunSky, captureDirectory);
 
                 passed = (fullCore.luminance > 235.0) && (fullInnerAureole.luminance > 75.0) &&
                          (fullInnerAureole.red > fullInnerAureole.blue + 15.0) && (fullWideGlare > 15.0) &&
                          (std::abs(fullFarOuterGlare) < 1.0) && (totalityCore.luminance < 15.0) &&
                          (std::abs(totalityWideGlare) < 1.0) && (coronaLift > 25.0) && partialFiftyPassed &&
-                         partialNinetyPassed && computedAstronomyPassed;
+                         partialNinetyPassed && computedAstronomyPassed && deluxeAstronomyPassed;
 
                 if (passed && captureDirectory && *captureDirectory != '\0') {
                     captureSolarOpticsProofImages(headless, pipeline, skyTextures, storageBuffers, fullSunLayout,

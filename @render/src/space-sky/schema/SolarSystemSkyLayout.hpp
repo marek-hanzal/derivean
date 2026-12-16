@@ -25,8 +25,21 @@ struct alignas(16) SolarSystemSkyLayout {
     glm::vec4 cometIonTailAxisAndLength{};
     // xyz: tangent-plane unit trailing Type II dust tail axis, w: linear activity brightness.
     glm::vec4 cometDustTailAxisAndIntensity{};
+    // xyz: IAU J2000 Galactic unit direction of rare supernova/SNR, w: active combined intensity scale.
+    glm::vec4 supernovaGalacticDirectionAndIntensity{};
+    // rgb: linear optical outburst chromaticity, w: expanding remnant shell apparent radius [rad].
+    glm::vec4 supernovaColorAndRemnantRadius{};
+    // x: Hadean protoplanetary zodiacal warmth [0..1], y: supernova outburst weight,
+    // z: supernova remnant shell weight, w: deterministic filament phase [rad].
+    glm::vec4 zodiacalWarmthAndSupernovaPhase{};
 };
 
-static_assert(sizeof(SolarSystemSkyLayout) == 304U);
+static_assert(sizeof(SolarSystemSkyLayout) == 352U);
+static_assert(offsetof(SolarSystemSkyLayout, saturnRingNorthAndOpeningSine) == 224U);
+static_assert(offsetof(SolarSystemSkyLayout, eclipticNorthAndZodiacalScale) == 240U);
+static_assert(offsetof(SolarSystemSkyLayout, cometDirectionAndComaRadius) == 256U);
+static_assert(offsetof(SolarSystemSkyLayout, supernovaGalacticDirectionAndIntensity) == 304U);
+static_assert(offsetof(SolarSystemSkyLayout, supernovaColorAndRemnantRadius) == 320U);
+static_assert(offsetof(SolarSystemSkyLayout, zodiacalWarmthAndSupernovaPhase) == 336U);
 
 } // namespace derivean::render::world

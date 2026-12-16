@@ -2,6 +2,7 @@
 
 #include "astronomy/fn/MakeInitialOrbitConfiguration.hpp"
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
+#include "astronomy/schema/PlanetEarthshineState.hpp"
 #include "astronomy/schema/PlanetSkyAstronomyState.hpp"
 #include "camera/fn/CameraOperations.hpp"
 #include "camera/fn/OrbitalGlobeConstants.hpp"
@@ -9,20 +10,39 @@
 #include "lunar-observation/fn/ObserveMoon.hpp"
 #include "solar-eclipse/fn/ObserveSolarEclipse.hpp"
 #include "space-sky/fn/BuildPlanetSpaceSkyLayout.hpp"
+#include "space-sky/fn/ExtractPlanetEarthshineState.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 #include "ui/planet/fn/PlanetViewport.hpp"
 
 #include <algorithm>
+#include <cstddef>
 #include <glm/vec3.hpp>
 
 namespace derivean::application {
 namespace {
 
+[[nodiscard]] double sampleSnapshotMeanSurfaceTemperatureKelvin(const engine::planetRun::Snapshot* snapshot) noexcept {
+    if (snapshot == nullptr || !snapshot->sample || !snapshot->sample->matter || !snapshot->sample->matter->grid) {
+        return 288.0;
+    }
+    const std::uint32_t cellCount = snapshot->sample->matter->grid->totalCellCount;
+    const std::uint32_t sampleStride = std::max<std::uint32_t>(1U, cellCount / 256U);
+    double temperatureSum = 0.0;
+    std::size_t sampleCount = 0U;
+    for (std::uint32_t columnIndex = 0U; columnIndex < cellCount; columnIndex += sampleStride) {
+        temperatureSum += snapshot->surfaceSkinTemperatureKelvin(columnIndex);
+        ++sampleCount;
+    }
+    return sampleCount > 0U ? (temperatureSum / static_cast<double>(sampleCount)) : 288.0;
+}
+
 render::world::SpaceSkyLayout evaluateSpaceSky(const simulation::time::SampleTime& sampleTime,
                                                const engine::planetView::View& view, const PlanetSurfaceFrame& surface,
-                                               double planetRadiusMeters) {
-    static const auto orbitConfiguration = simulation::astronomy::makeInitialOrbitConfiguration();
+                                               double planetRadiusMeters, std::uint64_t astronomySeed,
+                                               const simulation::astronomy::PlanetEarthshineState& planetEarthshine) {
+    auto orbitConfiguration = simulation::astronomy::makeInitialOrbitConfiguration();
+    orbitConfiguration.astronomySeed = astronomySeed;
     auto clock = sampleTime.elapsedSeconds.toSimulationClock();
     if (surface.active && surface.localElapsedSeconds > 0.0) {
         clock = simulation::time::advanceSimulationClock(clock, surface.localElapsedSeconds);
@@ -51,7 +71,7 @@ render::world::SpaceSkyLayout evaluateSpaceSky(const simulation::time::SampleTim
         simulation::astronomy::observeSolarEclipse(sky, observerPositionMeters, planetRadiusMeters);
     const auto lunarEclipse = simulation::astronomy::evaluateLunarEclipse(sky, planetRadiusMeters);
     return render::world::buildPlanetSpaceSkyLayout(sky, moonObservation, solarEclipse, lunarEclipse,
-                                                    planetRadiusMeters);
+                                                    planetRadiusMeters, planetEarthshine);
 }
 
 } // namespace
@@ -182,15 +202,20 @@ std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare(bool all
         frame->pointOfInterestCatalog = cachedPointOfInterestCatalog_;
         frame->surface = surface_;
         frame->surface.surfaceRevision = surfaceRevision_;
-        frame->spaceSky = evaluateSpaceSky(status.snapshot->sample->time, view_, surface_,
-                                           status.snapshot->reference.meanSurfaceRadiusMeters);
+        const std::uint64_t astronomySeed =
+            status.snapshot->planetSeed != 0U ? status.snapshot->planetSeed : status.configuration.seed;
+        const auto earthshineState = render::world::extractPlanetEarthshineState(
+            cachedSurfaceMap_.get(), sampleSnapshotMeanSurfaceTemperatureKelvin(status.snapshot.get()));
+        frame->spaceSky =
+            evaluateSpaceSky(status.snapshot->sample->time, view_, surface_,
+                             status.snapshot->reference.meanSurfaceRadiusMeters, astronomySeed, earthshineState);
         if (view_.selection) {
             frame->selection = engine::planetView::inspectPosition(*status.snapshot, view_.selection->positionMeters);
         }
     } else {
         frame->surface = surface_;
         frame->surface.surfaceRevision = surfaceRevision_;
-        frame->spaceSky = evaluateSpaceSky({}, view_, surface_, 6.371e6);
+        frame->spaceSky = evaluateSpaceSky({}, view_, surface_, 6.371e6, 0U, {});
     }
 
     prepared_ = frame;
