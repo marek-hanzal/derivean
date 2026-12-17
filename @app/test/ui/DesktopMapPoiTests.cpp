@@ -52,13 +52,11 @@ bool clickElementByIdentifier(ui::DiagnosticHud& desktop, const std::string& ide
 }
 
 bool runMapPointOfInterestVerification(render::device::GraphicsDevice& graphics) {
-    TemporaryStorageDirectory storage;
     ui::DiagnosticHud desktop;
     if (!desktop.initialize(graphics, 1280, 720, 1.0f, false, false)) {
         return false;
     }
     DesktopScene scene;
-    scene.planet.prepareStorage(storage.directories);
     desktop.bindPlanet(scene.planet);
 
     auto fail = [&](const char* message) {

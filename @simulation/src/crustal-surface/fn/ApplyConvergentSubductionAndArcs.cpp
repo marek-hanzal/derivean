@@ -10,6 +10,7 @@
 #include "crustal-surface/fn/ComputeCellSymmetricStrainRateTensors.hpp"
 #include "crustal-surface/fn/SmoothVoronoiScalarField.hpp"
 #include "crustal-surface/fn/StratigraphyMultiSpeciesInventory.hpp"
+#include "crustal-surface/fn/TransportCrustalProvenance.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "thermodynamics/fn/MaterialEvaluation.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
@@ -476,6 +477,9 @@ ConvergentSubductionSummary applyConvergentSubductionAndArcMagmatism(
     std::vector<std::vector<StratigraphyCellSpeciesUpdate>> chunkCapUpdates(chunkCount);
     std::vector<std::vector<PendingArcDeposit>> chunkArcDeposits(chunkCount);
     std::vector<std::vector<ColumnRecycledCrustMass>> chunkSubductionRecycled(chunkCount);
+    const bool trackProvenance = isCrustalProvenanceActive(stateInOut.provenanceState, cellCount);
+    std::vector<std::vector<ProvenanceSubductionArcTransfer>> chunkProvenanceTransfers(trackProvenance ? chunkCount
+                                                                                                       : 0U);
     std::vector<ConvergentSubductionSummary> chunkSummaries(chunkCount);
     std::vector<double> rawTrenchDrawdown(cellCount, 0.0);
     const bool hasAreaPreservingWeights = mapping != nullptr && mapping->mantleColumnCount > 0U &&
@@ -887,6 +891,20 @@ ConvergentSubductionSummary applyConvergentSubductionAndArcMagmatism(
                                          std::span<const double>(arcFootprintWeights.data(), arcFootprintCount),
                                          localArcDeposits, localArcVolume, localArcMass);
             }
+            if (trackProvenance) {
+                ProvenanceSubductionArcTransfer transfer{
+                    .sourceCellIndex = currentCell,
+                    .recycledToMantleMassKilograms = (1.0 - effectiveArcMagmatismFraction) * cellSubductedMassKilograms,
+                    .arcTargetCount = static_cast<std::uint8_t>(
+                        std::min<std::size_t>(arcFootprintCount, maximumProvenanceArcTargets)),
+                };
+                const double totalArcMassForCell = effectiveArcMagmatismFraction * cellSubductedMassKilograms;
+                for (std::uint8_t slot = 0U; slot < transfer.arcTargetCount; ++slot) {
+                    transfer.arcTargetCells[slot] = arcFootprintCells[slot];
+                    transfer.arcTargetMassesKilograms[slot] = totalArcMassForCell * arcFootprintWeights[slot];
+                }
+                chunkProvenanceTransfers[chunkIndex].push_back(transfer);
+            }
         }
 
         chunkSummaries[chunkIndex] = ConvergentSubductionSummary{
@@ -905,6 +923,22 @@ ConvergentSubductionSummary applyConvergentSubductionAndArcMagmatism(
                                          chunkLowerUpdates);
     applyStratigraphyMultiSpeciesUpdates(stateInOut.layerMultiSpeciesInventories[surfaceCapLayerIndex],
                                          chunkCapUpdates);
+
+    if (trackProvenance) {
+        std::size_t totalTransfers = 0U;
+        for (const auto& chunkTransfers : chunkProvenanceTransfers) {
+            totalTransfers += chunkTransfers.size();
+        }
+        if (totalTransfers > 0U) {
+            std::vector<ProvenanceSubductionArcTransfer> mergedTransfers;
+            mergedTransfers.reserve(totalTransfers);
+            for (const auto& chunkTransfers : chunkProvenanceTransfers) {
+                mergedTransfers.insert(mergedTransfers.end(), chunkTransfers.begin(), chunkTransfers.end());
+            }
+            applyProvenanceSubductionAndArcTransfers(stateInOut.provenanceState, mergedTransfers,
+                                                     stateInOut.provenanceState.currentElapsedSeconds);
+        }
+    }
 
     // Pass 3: Deterministically bucket-partition and commit conserved offset arc magmatism onto the overriding plate,
     // applying unified igneous damage annealing once per cell across both arc crustal layers (1T == NT bitwise).

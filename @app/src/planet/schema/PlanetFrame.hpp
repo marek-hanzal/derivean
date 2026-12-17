@@ -2,7 +2,6 @@
 
 #include "planet-poi/schema/PlanetPointOfInterestCatalog.hpp"
 #include "planet-run/service/PlanetRun.hpp"
-#include "planet-storage/schema/Operation.hpp"
 #include "planet-surface-map/schema/PlanetSurfaceMap.hpp"
 #include "planet-view/fn/PlanetView.hpp"
 #include "planet/schema/PlanetSurfaceFrame.hpp"
@@ -25,7 +24,6 @@ struct PlanetFrame {
     float pixelDensity = 1.0f;
     double aspectRatio = 1.6;
     bool inspectorVisible = false;
-    std::optional<engine::planetStorage::Operation> storageOperation;
     std::shared_ptr<const render::world::PlanetSurfaceMap> surfaceMap;
     std::shared_ptr<const engine::planetPointOfInterest::PlanetPointOfInterestCatalog> pointOfInterestCatalog;
     engine::surfaceBolides::ExactBolideTimestamp effectivePhysicalTimestamp{};

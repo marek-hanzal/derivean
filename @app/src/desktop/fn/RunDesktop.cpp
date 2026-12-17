@@ -50,7 +50,6 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
     }
 
     DesktopScene scene;
-    scene.planet.prepareStorage();
     scene.planet.showInspector(inspect);
     scene.planet.resizeViewport(viewport->pixelWidth, viewport->pixelHeight,
                                 input::computeWindowPixelDensity(*viewport));
@@ -118,13 +117,12 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
             if (handleDesktopEvents(events, *desktop)) {
                 redraw = true;
             }
-            desktop->pollQuitAfterSave();
-            if (desktop->quitFailureNeedsPresentation() || desktop->pollNotices()) {
+            if (desktop->pollNotices()) {
                 redraw = true;
             }
         }
 
-        synchronizeRun(scene.planet.pumpStorage());
+        synchronizeRun(scene.planet.pollBackgroundState());
 
         const auto nowClock = std::chrono::steady_clock::now();
         const double elapsedSeconds =
@@ -154,13 +152,11 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
         }
 
         const bool completedMapReady = scene.planet.hasCompletedMapPreparation();
-        const auto current = scene.planet.readWithStorage();
+        const auto current = scene.planet.read();
         if (window &&
-            (completedMapReady || !scene.prepared || scene.prepared->status.snapshot != current.run.snapshot ||
-             scene.prepared->status.phase != current.run.phase ||
-             scene.prepared->status.targetStep != current.run.targetStep ||
-             scene.prepared->status.error != current.run.error ||
-             scene.prepared->storageOperation != current.operation || scene.prepared->view != scene.planet.view() ||
+            (completedMapReady || !scene.prepared || scene.prepared->status.snapshot != current.snapshot ||
+             scene.prepared->status.phase != current.phase || scene.prepared->status.targetStep != current.targetStep ||
+             scene.prepared->status.error != current.error || scene.prepared->view != scene.planet.view() ||
              scene.prepared->surface.surfaceRevision != scene.planet.surfaceState().surfaceRevision ||
              scene.prepared->inspectorVisible != scene.planet.inspectorVisible())) {
             redraw = true;
@@ -174,8 +170,7 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
                 return 1;
             }
             const bool incomplete = outcome == DesktopFrameResult::Retry;
-            redraw = incomplete || (SDL_GetWindowFlags(window) & concealedWindow) ||
-                     desktop->windowFramePresented(*scene.prepared);
+            redraw = incomplete || (SDL_GetWindowFlags(window) & concealedWindow);
             if (incomplete && !retryPending) {
                 std::fprintf(stderr, "[desktop] Frame incomplete. Retrying before publishing a capture.\n");
             }

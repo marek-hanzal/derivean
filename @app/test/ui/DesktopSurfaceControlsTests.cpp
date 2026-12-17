@@ -15,13 +15,11 @@
 namespace derivean::application::test {
 
 bool verifySurfaceControlsAndMapInteractions(render::device::GraphicsDevice& graphics) {
-    TemporaryStorageDirectory storage;
     ui::DiagnosticHud desktop;
     if (!desktop.initialize(graphics, 640, 360, 1.0f, false, false)) {
         return false;
     }
     DesktopScene scene;
-    scene.planet.prepareStorage(storage.directories);
     desktop.bindPlanet(scene.planet);
 
     engine::planetRun::Configuration configuration{};

@@ -7,6 +7,7 @@
 #include "chronology/constant/JulianTime.hpp"
 #include "crustal-surface/fn/EvaluateDifferentiationEligibility.hpp"
 #include "crustal-surface/fn/StratigraphyMultiSpeciesInventory.hpp"
+#include "crustal-surface/fn/TransportCrustalProvenance.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "thermodynamics/fn/MaterialEvaluation.hpp"
 #include "work-queue/service/WorkQueue.hpp"
@@ -111,7 +112,9 @@ bool applyMetamorphismToLayerSpecies(std::array<double, maximumIndexedSpeciesKey
                                      std::uint32_t& activeMaskInOut, const SpeciesPropertyLookup& lookup,
                                      const std::array<double, maximumIndexedSpeciesKey>& metamorphicConvertedFractions,
                                      std::uint32_t metamorphicSpeciesMask, double midpointPressurePascals,
-                                     double midpointTemperatureKelvin) noexcept {
+                                     double midpointTemperatureKelvin, double mantleDensityKilogramsPerCubicMeter,
+                                     double cellAreaSquareMeters,
+                                     double* convertedNonBuoyantMassKilogramsOut) noexcept {
     std::uint32_t candidateMask = activeMaskInOut & metamorphicSpeciesMask;
     if (candidateMask == 0U) {
         return false;
@@ -166,6 +169,11 @@ bool applyMetamorphismToLayerSpecies(std::array<double, maximumIndexedSpeciesKey
                 activeMaskInOut |= productBit;
             } else {
                 speciesThicknessByKey[productKey] += productThickness;
+            }
+            if (convertedNonBuoyantMassKilogramsOut != nullptr && cellAreaSquareMeters > 0.0 &&
+                parentDensity < mantleDensityKilogramsPerCubicMeter &&
+                productDensity >= mantleDensityKilogramsPerCubicMeter) {
+                *convertedNonBuoyantMassKilogramsOut += parentRemovedThickness * parentDensity * cellAreaSquareMeters;
             }
             changed = true;
         }
@@ -226,6 +234,8 @@ StratigraphicPetrologySummary applyStratigraphicMetamorphismAndAnatexis(
     std::vector<std::vector<StratigraphyCellSpeciesUpdate>> chunkUpperUpdates(chunkCount);
     std::vector<std::vector<StratigraphyCellSpeciesUpdate>> chunkLowerUpdates(chunkCount);
     std::vector<std::vector<ColumnRecycledCrustMass>> chunkRecycledRoots(chunkCount);
+    const bool trackProvenance = isCrustalProvenanceActive(stateInOut.provenanceState, cellCount);
+    std::vector<std::vector<ProvenanceCellPetrologyEvent>> chunkProvenanceEvents(trackProvenance ? chunkCount : 0U);
     const bool hasAreaPreservingWeights = mapping != nullptr && mapping->mantleColumnCount > 0U &&
                                           mapping->barycentricMantleColumns.size() == cellCount &&
                                           mapping->areaPreservingMantleWeights.size() == cellCount;
@@ -297,6 +307,7 @@ StratigraphicPetrologySummary applyStratigraphicMetamorphismAndAnatexis(
                 loadLayerSpeciesIntoArray(stateInOut, lowerCrustLayerIndex, cellIndex, lowerSlot, lowerSpecies);
             bool upperModified = false;
             bool lowerModified = false;
+            ProvenanceCellPetrologyEvent provenanceEvent{.cellIndex = cellIndex};
 
             const auto recordRecycledRootMass = [&](std::uint32_t surfaceCell, std::uint8_t speciesKey,
                                                     double massKilograms) {
@@ -379,6 +390,9 @@ StratigraphicPetrologySummary applyStratigraphicMetamorphismAndAnatexis(
                                         speciesReferenceDensity(lookup, static_cast<std::uint8_t>(speciesKey));
                                     world::accumulate(localDelaminatedVolume, removedVolume);
                                     world::accumulate(localDelaminatedMass, removedMass);
+                                    if (trackProvenance) {
+                                        provenanceEvent.delaminatedMassKilograms += removedMass;
+                                    }
                                     recordRecycledRootMass(cellIndex, static_cast<std::uint8_t>(speciesKey),
                                                            removedMass);
                                 }
@@ -421,6 +435,9 @@ StratigraphicPetrologySummary applyStratigraphicMetamorphismAndAnatexis(
                                             speciesReferenceDensity(lookup, static_cast<std::uint8_t>(speciesKey));
                                         world::accumulate(localAblatedVolume, ablatedVolume);
                                         world::accumulate(localAblatedMass, ablatedMass);
+                                        if (trackProvenance) {
+                                            provenanceEvent.ablatedMassKilograms += ablatedMass;
+                                        }
                                         recordRecycledRootMass(cellIndex, static_cast<std::uint8_t>(speciesKey),
                                                                ablatedMass);
                                     }
@@ -444,9 +461,10 @@ StratigraphicPetrologySummary applyStratigraphicMetamorphismAndAnatexis(
                 overburdenDepth += thickness;
                 overburdenPressure += layerDensity * gravity * thickness;
                 if (thickness > 1.0) {
-                    if (applyMetamorphismToLayerSpecies(upperSpecies, upperActiveMask, lookup,
-                                                        metamorphicConvertedFractions, metamorphicSpeciesMask,
-                                                        midpointPressure, midpointTemperature)) {
+                    if (applyMetamorphismToLayerSpecies(
+                            upperSpecies, upperActiveMask, lookup, metamorphicConvertedFractions,
+                            metamorphicSpeciesMask, midpointPressure, midpointTemperature, mantleDensity, cellArea,
+                            trackProvenance ? &provenanceEvent.convertedNonBuoyantMassKilograms : nullptr)) {
                         upperModified = true;
                     }
                     applyRootRemoval(upperSpecies, upperActiveMask, upperCrustLayerIndex, overburdenDepth,
@@ -472,9 +490,10 @@ StratigraphicPetrologySummary applyStratigraphicMetamorphismAndAnatexis(
                 const double lowerCrustBaseTemperature =
                     skinTemperature + baseDepthFraction * (solidLithosphereBaseTemperature - skinTemperature);
                 if (thickness > 1.0) {
-                    if (applyMetamorphismToLayerSpecies(lowerSpecies, lowerActiveMask, lookup,
-                                                        metamorphicConvertedFractions, metamorphicSpeciesMask,
-                                                        midpointPressure, midpointTemperature)) {
+                    if (applyMetamorphismToLayerSpecies(
+                            lowerSpecies, lowerActiveMask, lookup, metamorphicConvertedFractions,
+                            metamorphicSpeciesMask, midpointPressure, midpointTemperature, mantleDensity, cellArea,
+                            trackProvenance ? &provenanceEvent.convertedNonBuoyantMassKilograms : nullptr)) {
                         lowerModified = true;
                     }
                     std::uint32_t candidateAnatexisMask = lowerActiveMask & anatexisSpeciesMask;
@@ -541,6 +560,10 @@ StratigraphicPetrologySummary applyStratigraphicMetamorphismAndAnatexis(
                                         upperSpecies[productKey] += buoyantThickness;
                                     }
                                     newlyEmplacedBuoyantThicknessMeters += buoyantThickness;
+                                    if (trackProvenance && cellArea > 0.0) {
+                                        provenanceEvent.anatecticMeltMassKilograms +=
+                                            (meltMassFraction * reactedThickness) * parentDensity * cellArea;
+                                    }
                                     // Rapp & Watson (1995): complementary dense mafic restite remains in lowerCrust
                                     // conserving exact chemical-family mass and driving eclogite delamination/slab
                                     // pull.
@@ -549,6 +572,12 @@ StratigraphicPetrologySummary applyStratigraphicMetamorphismAndAnatexis(
                                             std::max(restiteEquation->referenceDensityKilogramsPerCubicMeter, 1.0);
                                         const double restiteThickness = ((1.0 - meltMassFraction) * reactedThickness) *
                                                                         (parentDensity / restiteDensity);
+                                        if (trackProvenance && cellArea > 0.0 && parentDensity < mantleDensity &&
+                                            restiteDensity >= mantleDensity) {
+                                            provenanceEvent.convertedNonBuoyantMassKilograms +=
+                                                ((1.0 - meltMassFraction) * reactedThickness) * parentDensity *
+                                                cellArea;
+                                        }
                                         const std::uint32_t restiteKey = eligibility.restiteProductComponent;
                                         const std::uint32_t restiteBit = 1U << restiteKey;
                                         if ((lowerActiveMask & restiteBit) == 0U) {
@@ -585,6 +614,12 @@ StratigraphicPetrologySummary applyStratigraphicMetamorphismAndAnatexis(
                 commitSpeciesArrayToLayer(stateInOut, lowerCrustLayerIndex, cellIndex, lowerSpecies, lowerActiveMask,
                                           localLowerUpdates, lowerSlot != invalidStratigraphyInventorySlot);
             }
+            if (trackProvenance &&
+                (provenanceEvent.delaminatedMassKilograms > 0.0 || provenanceEvent.ablatedMassKilograms > 0.0 ||
+                 provenanceEvent.anatecticMeltMassKilograms > 0.0 ||
+                 provenanceEvent.convertedNonBuoyantMassKilograms > 0.0)) {
+                chunkProvenanceEvents[chunkIndex].push_back(provenanceEvent);
+            }
         }
         chunkSummaries[chunkIndex] = StratigraphicPetrologySummary{
             .delaminatedCrustVolumeCubicMeters = world::combined(localDelaminatedVolume),
@@ -606,6 +641,22 @@ StratigraphicPetrologySummary applyStratigraphicMetamorphismAndAnatexis(
                                          chunkUpperUpdates);
     applyStratigraphyMultiSpeciesUpdates(stateInOut.layerMultiSpeciesInventories[lowerCrustLayerIndex],
                                          chunkLowerUpdates);
+
+    if (trackProvenance) {
+        std::size_t totalEvents = 0U;
+        for (const auto& chunkEvents : chunkProvenanceEvents) {
+            totalEvents += chunkEvents.size();
+        }
+        if (totalEvents > 0U) {
+            std::vector<ProvenanceCellPetrologyEvent> mergedEvents;
+            mergedEvents.reserve(totalEvents);
+            for (const auto& chunkEvents : chunkProvenanceEvents) {
+                mergedEvents.insert(mergedEvents.end(), chunkEvents.begin(), chunkEvents.end());
+            }
+            applyProvenancePetrologyEvents(stateInOut.provenanceState, mergedEvents,
+                                           stateInOut.provenanceState.currentElapsedSeconds);
+        }
+    }
 
     world::CompensatedSum totalDelaminatedVolume{};
     world::CompensatedSum totalDelaminatedMass{};

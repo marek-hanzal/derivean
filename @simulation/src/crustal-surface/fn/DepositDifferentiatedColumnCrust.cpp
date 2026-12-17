@@ -4,6 +4,7 @@
 
 #include "crustal-surface/fn/SmoothVoronoiScalarField.hpp"
 #include "crustal-surface/fn/StratigraphyMultiSpeciesInventory.hpp"
+#include "crustal-surface/fn/TransportCrustalProvenance.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
 #include "work-queue/service/WorkQueue.hpp"
@@ -21,7 +22,7 @@ namespace derivean::simulation::crustalSurface {
 DifferentiatedCrustDepositSummary depositNewlyDifferentiatedColumnCrust(
     const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid,
     const sphericalMultigrid::MantleToSurfaceGridMapping& mapping, const StratigraphyEvolutionInputs& inputs,
-    CrustalSurfaceState& stateInOut, core::WorkQueue* workQueue) {
+    CrustalSurfaceState& stateInOut, core::WorkQueue* workQueue, const SpeciesPropertyLookup* lookup) {
     DifferentiatedCrustDepositSummary summary{};
     const auto increments = inputs.columnDifferentiatedCrustIncrements;
     if (increments.empty() || mapping.mantleColumnCount == 0U || stateInOut.cellCount == 0U) {
@@ -375,6 +376,18 @@ DifferentiatedCrustDepositSummary depositNewlyDifferentiatedColumnCrust(
                     localChunk, existingSlot, true);
                 const double afterThickness =
                     std::max(static_cast<double>(stateInOut.layerThicknessMeters[targetLayerIndex][cellIndex]), 0.0);
+                if (lookup != nullptr && isCrustalProvenanceActive(stateInOut.provenanceState, surfaceCellCount)) {
+                    double addedMassKilograms = 0.0;
+                    for (std::uint32_t contributionIndex = 0U; contributionIndex < contributionCount;
+                         ++contributionIndex) {
+                        const auto& entry = incomingContributions[contributionIndex];
+                        addedMassKilograms +=
+                            entry.thicknessMeters * cellArea * speciesReferenceDensity(*lookup, entry.speciesKey);
+                    }
+                    injectMantleExtractionProvenance(stateInOut.provenanceState, cellIndex, addedMassKilograms,
+                                                     stateInOut.provenanceState.currentElapsedSeconds,
+                                                     targetLayerIndex == surfaceCapLayerIndex);
+                }
                 world::accumulate(localPreFloatVolume, cellTotalDeltaThickness * cellArea);
                 world::accumulate(localPostFloatVolume, (afterThickness - beforeThickness) * cellArea);
             }

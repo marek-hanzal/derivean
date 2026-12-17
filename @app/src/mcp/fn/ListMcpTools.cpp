@@ -45,7 +45,7 @@ json definitions() {
             json{{"name", name}, {"description", description}, {"inputSchema", std::move(schema)}});
     };
 
-    add("game_get_state", "Read current planet state, clock, view and storage status.");
+    add("game_get_state", "Read current planet state, clock and view.");
     const json cursor{
         {"type", "object"},
         {"additionalProperties", false},
@@ -89,9 +89,9 @@ json definitions() {
         {"pattern", "^[a-z0-9_-]+$"},
         {"description", "Named slot with lowercase ASCII letters, digits, hyphens or underscores."},
     };
-    add("game_save_planet", "Save the last committed planet. Poll storage.operationNumber and phase in game_get_state.",
+    add("game_save_planet", "Temporarily disabled while migrating to first-class history persistence.",
         {{"slot", slot}}, true);
-    add("game_load_planet", "Open a saved planet at its paused boundary. Poll storage in game_get_state.",
+    add("game_load_planet", "Temporarily disabled while migrating to first-class history persistence.",
         {{"slot", slot}}, true);
 
     json queryProperties{

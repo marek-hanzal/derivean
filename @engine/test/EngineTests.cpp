@@ -2,7 +2,6 @@
 #include "camera/fn/OrbitalGlobeConstants.hpp"
 #include "camera/fn/OrbitalOrientationOperations.hpp"
 #include "jolt/service/JoltLibrary.hpp"
-#include "planet-file/CheckPlanetFile.hpp"
 #include "planet-poi/PlanetPointOfInterestTests.hpp"
 #include "planet-run/PlanetEngineTests.hpp"
 #include "planet-view/fn/PlanetView.hpp"
@@ -209,7 +208,6 @@ int main(int argumentCount, char** argumentValues) {
     const bool firstJoltCycle = !shouldRunSuite("jolt") || checkJolt();
     const bool registration = !shouldRunSuite("jolt") || (firstJoltCycle && checkJolt());
     const bool queue = !shouldRunSuite("queue") || derivean::engine::test::checkWorkQueue();
-    const bool planetFile = !shouldRunSuite("file") || derivean::engine::test::checkPlanetFile();
     const bool planetEngine = !shouldRunSuite("planet") || derivean::engine::test::checkPlanetEngine();
     const bool surface = !shouldRunSuite("surface") || derivean::engine::test::checkSurfaceExplorer();
     const bool localFlow = selectedSuites.contains("coupledFlow")
@@ -222,14 +220,13 @@ int main(int argumentCount, char** argumentValues) {
     const bool surfaceBolides = !shouldRunSuite("surfaceBolides") || derivean::engine::test::checkLiveSurfaceBolides();
     const bool seismicMechanics =
         !shouldRunSuite("seismicMechanics") || derivean::engine::test::checkSeismicMechanics();
-    std::printf("Engine tests | camera=%s jolt=%s queue=%s file=%s planet=%s surface=%s localFlow=%s "
+    std::printf("Engine tests | camera=%s jolt=%s queue=%s planet=%s surface=%s localFlow=%s "
                 "unifiedRelief=%s poi=%s regionalCascade=%s surfaceBolides=%s seismicMechanics=%s\n",
                 camera ? "PASS" : "FAIL", registration ? "PASS" : "FAIL", queue ? "PASS" : "FAIL",
-                planetFile ? "PASS" : "FAIL", planetEngine ? "PASS" : "FAIL", surface ? "PASS" : "FAIL",
-                localFlow ? "PASS" : "FAIL", unifiedRelief ? "PASS" : "FAIL", pointsOfInterest ? "PASS" : "FAIL",
-                regionalCascade ? "PASS" : "FAIL", surfaceBolides ? "PASS" : "FAIL",
-                seismicMechanics ? "PASS" : "FAIL");
-    return (camera && registration && queue && planetFile && planetEngine && surface && localFlow && unifiedRelief &&
+                planetEngine ? "PASS" : "FAIL", surface ? "PASS" : "FAIL", localFlow ? "PASS" : "FAIL",
+                unifiedRelief ? "PASS" : "FAIL", pointsOfInterest ? "PASS" : "FAIL", regionalCascade ? "PASS" : "FAIL",
+                surfaceBolides ? "PASS" : "FAIL", seismicMechanics ? "PASS" : "FAIL");
+    return (camera && registration && queue && planetEngine && surface && localFlow && unifiedRelief &&
             pointsOfInterest && regionalCascade && surfaceBolides && seismicMechanics)
                ? 0
                : 1;

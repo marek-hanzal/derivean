@@ -10,6 +10,7 @@
 #include "crustal-impacts/fn/GenerateBolideImpactStream.hpp"
 #include "crustal-impacts/fn/ImpactCraterScaling.hpp"
 #include "crustal-impacts/fn/UpdateSurvivingMacroCraters.hpp"
+#include "history/service/CausalHistoryLedger.hpp"
 #include "voronoi-sphere/location/fn/LocateDelaunayCell.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
@@ -258,7 +259,7 @@ CrustalImpactEvolutionSummary evolveCrustalImpacts(const world::voronoiSphere::V
         summary.meanImpactFluencePerSquareKilometer = weightedFluenceSum / solidAngleSum;
     }
 
-    std::vector<ImpactCraterRecord> retainedMacroCraters =
+    history::PagedHistoryChannel<ImpactCraterRecord> retainedMacroCraters =
         updateSurvivingMacroCraters(surfaceGrid, inputs, catalogInOut.macroCraters);
 
     // 3. Enumerate absolute-time dt-invariant physical bolide stream over [beginSeconds, endSeconds).
@@ -361,11 +362,37 @@ CrustalImpactEvolutionSummary evolveCrustalImpacts(const world::voronoiSphere::V
                                               *surfaceFeedbackOut);
         }
 
+        std::uint64_t bolideEventIdentifier = history::invalidHistoryEventIdentifier;
+        if (inputs.historyLedger != nullptr) {
+            const history::HistoryEventRecord bolideEvent{
+                .domainKind = history::HistoryDomainKind::CrustalImpacts,
+                .eventKind = history::HistoryEventKind::BolideEntry,
+                .position =
+                    history::HistoryPosition{
+                        .runIdentifier = inputs.historyRunIdentifier,
+                        .publishSequence = inputs.historyPublishSequence,
+                        .exactTimeSeconds = time::ExactSeconds{static_cast<std::int64_t>(bolide.impactTimeSeconds)},
+                    },
+                .carrier =
+                    history::CarrierReference{
+                        .carrierKind = history::CarrierKind::BolideBody,
+                        .gridLevel = surfaceGrid.subdivisionLevel,
+                        .localIndex = hostCell,
+                        .speciesIndex = bolide.projectileSpeciesKey,
+                    },
+                .primaryQuantity = bolide.projectileMassKilograms,
+                .secondaryQuantity = response.deliveredKineticEnergyJoules,
+            };
+            if (const auto recordedBolide = inputs.historyLedger->recordEvent(bolideEvent); recordedBolide) {
+                bolideEventIdentifier = *recordedBolide;
+            }
+        }
+
         if (!response.hitSolidCrust || !(response.finalRimDiameterMeters >= minimumMacroCraterDiameterMeters)) {
             continue;
         }
         const auto dimensions = computeVolumeConservingCraterDimensions(response.finalRimDiameterMeters, localGravity);
-        const ImpactCraterRecord record{
+        ImpactCraterRecord record{
             .centerDirectionX = static_cast<float>(bolide.impactDirectionUnit.coordinateX),
             .centerDirectionY = static_cast<float>(bolide.impactDirectionUnit.coordinateY),
             .centerDirectionZ = static_cast<float>(bolide.impactDirectionUnit.coordinateZ),
@@ -379,21 +406,51 @@ CrustalImpactEvolutionSummary evolveCrustalImpacts(const world::voronoiSphere::V
             .impactAngleRadians = static_cast<float>(bolide.impactAngleRadians),
             .impactAzimuthRadians = static_cast<float>(bolide.impactAzimuthRadians),
             .hostCellIndex = hostCell,
+            .historyEventIdentifier = history::invalidHistoryEventIdentifier,
+            .causeEventIdentifier = bolideEventIdentifier,
         };
+
+        if (inputs.historyLedger != nullptr) {
+            const history::HistoryEventRecord craterEvent{
+                .causeEventIdentifier = bolideEventIdentifier,
+                .domainKind = history::HistoryDomainKind::CrustalImpacts,
+                .eventKind = history::HistoryEventKind::CraterFormation,
+                .position =
+                    history::HistoryPosition{
+                        .runIdentifier = inputs.historyRunIdentifier,
+                        .publishSequence = inputs.historyPublishSequence,
+                        .exactTimeSeconds = time::ExactSeconds{static_cast<std::int64_t>(bolide.impactTimeSeconds)},
+                    },
+                .carrier =
+                    history::CarrierReference{
+                        .carrierKind = history::CarrierKind::PlanetaryCell,
+                        .gridLevel = surfaceGrid.subdivisionLevel,
+                        .localIndex = hostCell,
+                        .speciesIndex = bolide.projectileSpeciesKey,
+                    },
+                .primaryQuantity = response.finalRimDiameterMeters,
+                .secondaryQuantity = dimensions.excavationDepthMeters,
+                .payloadChannelIndex = retainedMacroCraters.size(),
+            };
+            if (const auto recordedCrater = inputs.historyLedger->recordEvent(craterEvent); recordedCrater) {
+                record.historyEventIdentifier = *recordedCrater;
+            }
+        }
 
         if (response.finalRimDiameterMeters >= bakedResolutionDiameterMeters) {
             bakeImpactCraterIntoSurfaceGrid(surfaceGrid, inputs.planetRadiusMeters, record, catalogInOut,
                                             surfaceFeedbackOut);
             ++summary.newlyBakedBasinCount;
         } else {
-            retainedMacroCraters.push_back(record);
-            ++summary.newlyFormedMacroCraterCount;
+            if (retainedMacroCraters.append(record).has_value()) {
+                ++summary.newlyFormedMacroCraterCount;
+            }
         }
     }
 
-    // 4. Enforce bounded catalog retention by baking every evicted crater into L_surface cells BEFORE removal.
+    // 4. Enforce explicit retention cap only when requested below the high technical safety guard.
     const std::uint32_t retentionLimit =
-        std::min(inputs.maximumMacroCraterRetentionCount, maximumSurvivingMacroCraterCount);
+        std::min(inputs.maximumMacroCraterRetentionCount, defaultMaximumTechnicalMacroCraterCount);
     const std::vector<ImpactCraterRecord> evictedCraters =
         extractExcessMacroCratersForBaking(retainedMacroCraters, retentionLimit, characteristicCellSpacingMeters);
     for (const ImpactCraterRecord& evictedCrater : evictedCraters) {

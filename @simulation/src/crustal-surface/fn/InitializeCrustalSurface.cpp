@@ -6,6 +6,7 @@
 #include "crustal-impacts/fn/EvolveCrustalImpacts.hpp"
 #include "crustal-surface/fn/CrustalStratigraphyHelpers.hpp"
 #include "crustal-surface/fn/StratigraphyMultiSpeciesInventory.hpp"
+#include "crustal-surface/fn/TransportCrustalProvenance.hpp"
 #include "matter/fn/ColumnGeometry.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "spherical-multigrid/fn/AcquireSphericalGridHierarchy.hpp"
@@ -322,6 +323,7 @@ std::expected<CrustalSurfaceState, std::string> initializeCrustalSurface(
     for (std::uint32_t cellIndex = 0U; cellIndex < surfaceCellCount; ++cellIndex) {
         state.surfaceElevationMeters[cellIndex] = static_cast<float>(rawAiryElevations[cellIndex] - meanAiryElevation);
     }
+    state.provenanceState = initializeCrustalProvenanceState(surfaceGrid, lookup, state, 0.0);
 
     return state;
 }

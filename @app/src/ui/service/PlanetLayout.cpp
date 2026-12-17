@@ -128,10 +128,8 @@ void DiagnosticHud::showSetup(bool visible) {
         helpVisible_ = false;
         homeMenuVisible_ = false;
         if (planet_) {
-            planet_->refreshSavedPlanetAvailability();
             openForm(*document_, planet_->read().configuration, displayedRun_ != 0U);
-            const auto operation = planet_->readWithStorage().operation;
-            updateStorageButtons(operation && operation->phase == engine::planetStorage::OperationPhase::pending);
+            updateStorageButtons();
         }
     }
     label(*document_, "playError", "");
@@ -144,9 +142,7 @@ void DiagnosticHud::showHomeMenu(bool visible) {
     if (visible) {
         helpVisible_ = false;
         if (planet_) {
-            planet_->refreshSavedPlanetAvailability();
-            const auto operation = planet_->readWithStorage().operation;
-            updateStorageButtons(operation && operation->phase == engine::planetStorage::OperationPhase::pending);
+            updateStorageButtons();
         }
     }
     cancelPointerInteractions(true);

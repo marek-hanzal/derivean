@@ -31,13 +31,6 @@ void DiagnosticHud::setFeedback(std::string message) {
 
 void DiagnosticHud::dismissBanner(std::string_view bannerIdentifier) {
     if (bannerIdentifier == "storageNotice") {
-        if (!storageNoticeDismissible_) {
-            return;
-        }
-        if (displayedStorageState_ &&
-            displayedStorageState_->second != engine::planetStorage::OperationPhase::pending) {
-            dismissedStorageOperationNumber_ = displayedStorageState_->first;
-        }
         clearStorageNotice();
         return;
     }
@@ -61,13 +54,7 @@ void DiagnosticHud::clearTransientNotices() {
     calculationErrorDismissed_ = false;
     calculationErrorDeadlineNanoseconds_.reset();
     updateFeedback();
-    if (!storageNoticePending_) {
-        if (displayedStorageState_ &&
-            displayedStorageState_->second != engine::planetStorage::OperationPhase::pending) {
-            dismissedStorageOperationNumber_ = displayedStorageState_->first;
-        }
-        clearStorageNotice();
-    }
+    clearStorageNotice();
 }
 
 bool DiagnosticHud::pollNotices(std::optional<std::uint64_t> nowNanoseconds) {
@@ -75,15 +62,6 @@ bool DiagnosticHud::pollNotices(std::optional<std::uint64_t> nowNanoseconds) {
         return false;
     }
     const std::uint64_t now = nowNanoseconds.value_or(SDL_GetTicksNS());
-    bool changed = false;
-    if (storageNoticeDeadlineNanoseconds_ && now >= *storageNoticeDeadlineNanoseconds_) {
-        if (displayedStorageState_ &&
-            displayedStorageState_->second != engine::planetStorage::OperationPhase::pending) {
-            dismissedStorageOperationNumber_ = displayedStorageState_->first;
-        }
-        clearStorageNotice();
-        changed = true;
-    }
     bool feedbackChanged = false;
     if (feedbackDeadlineNanoseconds_ && now >= *feedbackDeadlineNanoseconds_) {
         feedback_.clear();
@@ -97,9 +75,9 @@ bool DiagnosticHud::pollNotices(std::optional<std::uint64_t> nowNanoseconds) {
     }
     if (feedbackChanged) {
         updateFeedback();
-        changed = true;
+        return true;
     }
-    return changed;
+    return false;
 }
 
 int DiagnosticHud::noticeWaitTimeoutMilliseconds(int maximumWaitMilliseconds,
@@ -113,7 +91,6 @@ int DiagnosticHud::noticeWaitTimeoutMilliseconds(int maximumWaitMilliseconds,
             earliestDeadline = deadline;
         }
     };
-    consider(storageNoticeDeadlineNanoseconds_);
     consider(feedbackDeadlineNanoseconds_);
     consider(calculationErrorDeadlineNanoseconds_);
     if (!earliestDeadline) {

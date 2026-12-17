@@ -27,6 +27,7 @@ int runGeographicCoordinatesTests();
 int runGraphRejectionTests();
 int runGravityFieldTests();
 int runGravityTreeTests();
+int runHistoryCoreTests();
 int runInsolationTests();
 int runIntervalTests();
 int runLunarAstronomyTests();
@@ -86,6 +87,7 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "graphRejection", .core = runGraphRejectionTests},
     {.name = "gravityField", .core = runGravityFieldTests},
     {.name = "gravityTree", .core = runGravityTreeTests},
+    {.name = "historyCore", .core = runHistoryCoreTests},
     {.name = "insolation", .core = runInsolationTests},
     {.name = "interval", .core = runIntervalTests},
     {.name = "lunarAstronomy", .integration = runLunarAstronomyTests},

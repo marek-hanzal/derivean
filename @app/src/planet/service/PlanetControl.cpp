@@ -27,8 +27,27 @@ constexpr std::array<engine::planetView::Layer, 10> orderedLayers{{
 
 } // namespace
 
+PlanetControl::PlanetControl() = default;
+
 PlanetControl::Status PlanetControl::read() const {
     return run_.read();
+}
+
+std::uint64_t PlanetControl::pollBackgroundState() {
+    const std::uint64_t runIdentity = read().runIdentity;
+    if (runIdentity != viewRunIdentity_) {
+        resetView(runIdentity);
+    }
+    static_cast<void>(pollAsynchronousSurfaceFlowCatchUp());
+    return runIdentity;
+}
+
+PlanetControl::Result PlanetControl::savePlanet(std::optional<std::string_view> /*slot*/) {
+    return std::unexpected("Planet save/load is temporarily disabled while migrating to first-class history.");
+}
+
+PlanetControl::Result PlanetControl::loadPlanet(std::optional<std::string_view> /*slot*/) {
+    return std::unexpected("Planet save/load is temporarily disabled while migrating to first-class history.");
 }
 
 PlanetControl::Result PlanetControl::verifyBoundary(std::optional<std::uint64_t> runIdentity,

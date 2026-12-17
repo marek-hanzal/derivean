@@ -109,9 +109,8 @@ bool PlanetControl::hasMapPreparationInFlight() const noexcept {
 }
 
 std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare(bool allowAsynchronousPreparation) {
-    static_cast<void>(pumpStorage());
-    const auto combined = readWithStorage();
-    const auto& status = combined.run;
+    static_cast<void>(pollBackgroundState());
+    const auto status = read();
     const SDL_Rect viewport = currentPlanetViewport();
     const double aspect = viewport.h > 0 ? static_cast<double>(viewport.w) / static_cast<double>(viewport.h) : 1.6;
     if (isFlatMapActive()) {
@@ -195,7 +194,7 @@ std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare(bool all
                prepared_->surface.surfaceRevision == surfaceRevision_ && prepared_->viewport.x == viewport.x &&
                prepared_->viewport.y == viewport.y && prepared_->viewport.w == viewport.w &&
                prepared_->viewport.h == viewport.h && prepared_->pixelDensity == pixelDensity_ &&
-               prepared_->inspectorVisible == inspectorVisible_ && prepared_->storageOperation == combined.operation;
+               prepared_->inspectorVisible == inspectorVisible_;
     };
     if (samePrepared()) {
         return prepared_;
@@ -208,7 +207,6 @@ std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare(bool all
     frame->pixelDensity = pixelDensity_;
     frame->aspectRatio = aspect;
     frame->inspectorVisible = inspectorVisible_;
-    frame->storageOperation = combined.operation;
 
     if (hasCommittedSnapshot) {
         if (surface_.active) {

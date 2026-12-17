@@ -7,6 +7,7 @@
 #include "crustal-surface/fn/SolveCrustalChannelFlow.hpp"
 
 #include "crustal-surface/fn/StratigraphyMultiSpeciesInventory.hpp"
+#include "crustal-surface/fn/TransportCrustalProvenance.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "rheology/fn/ShearViscosity.hpp"
 #include "spherical-multigrid/fn/SolveScalarMultigridSystem.hpp"
@@ -821,6 +822,7 @@ struct SingleChannelSubstepResult {
 
     std::vector<double> donorScales(cellCount, 1.0);
     std::vector<double> donorOutflowFractions(cellCount, 0.0);
+    std::vector<double> donorActualOutflowVolumes(cellCount, 0.0);
     std::vector<double> chunkTransportedVolumes(cellChunkCount, 0.0);
     std::vector<double> chunkMinimumDonorScales(cellChunkCount, 1.0);
     std::vector<std::uint8_t> incomingCounts(cellCount, 0U);
@@ -849,6 +851,7 @@ struct SingleChannelSubstepResult {
                     if (!(requested > 0.0)) {
                         donorScales[currentCell] = 1.0;
                         donorOutflowFractions[currentCell] = 0.0;
+                        donorActualOutflowVolumes[currentCell] = 0.0;
                         continue;
                     }
                     const double availableVolume = mobileThicknesses[currentCell] * cellAreas[currentCell];
@@ -857,6 +860,7 @@ struct SingleChannelSubstepResult {
                     donorScales[currentCell] = scale;
                     localMinimumDonorScale = std::min(localMinimumDonorScale, scale);
                     const double actualOutflow = scale * requested;
+                    donorActualOutflowVolumes[currentCell] = actualOutflow;
                     donorOutflowFractions[currentCell] =
                         availableVolume > 0.0 ? std::clamp(actualOutflow / availableVolume, 0.0, 0.85) : 0.0;
                     world::accumulate(localTransportedVolume, actualOutflow);
@@ -967,6 +971,30 @@ struct SingleChannelSubstepResult {
         substepResult.totalVolumeConservationRelativeError = conservationError.totalVolumeRelativeError;
         substepResult.maximumSpeciesVolumeConservationRelativeError =
             conservationError.maximumSpeciesVolumeRelativeError;
+        if (isCrustalProvenanceActive(stateInOut.provenanceState, cellCount)) {
+            std::vector<double> donorOutflowMasses(cellCount, 0.0);
+            std::vector<ProvenanceIncomingCellFlux> provenanceIncoming(static_cast<std::size_t>(cellCount) *
+                                                                       maximumChannelNeighborsPerCell);
+            dispatchChannelChunks(
+                cellCount, workQueue, [&](std::size_t /*chunkIndex*/, std::size_t begin, std::size_t end) noexcept {
+                    for (std::size_t cellIndex = begin; cellIndex < end; ++cellIndex) {
+                        const auto currentCell = static_cast<std::uint32_t>(cellIndex);
+                        donorOutflowMasses[currentCell] =
+                            donorActualOutflowVolumes[currentCell] * crustalDensities[currentCell];
+                        const std::uint8_t count = incomingCounts[currentCell];
+                        const std::size_t baseSlot = cellIndex * maximumChannelNeighborsPerCell;
+                        for (std::uint8_t slot = 0U; slot < count; ++slot) {
+                            const auto& flux = incomingFluxes[baseSlot + slot];
+                            provenanceIncoming[baseSlot + slot] = ProvenanceIncomingCellFlux{
+                                .donorCellIndex = flux.donorCellIndex,
+                                .massKilograms = flux.crustVolumeCubicMeters * crustalDensities[flux.donorCellIndex],
+                            };
+                        }
+                    }
+                });
+            transportProvenanceAlongApprovedFluxes(stateInOut.provenanceState, donorOutflowMasses, incomingCounts,
+                                                   provenanceIncoming, maximumChannelNeighborsPerCell, workQueue);
+        }
     }
     return substepResult;
 }
@@ -1017,6 +1045,9 @@ CrustalChannelFlowSummary solveImplicitCrustalChannelFlow(const world::voronoiSp
         stateInOut.layerSecondaryFractionBytes[lowerCrustLayerIndex];
     const StratigraphyLayerMultiSpeciesInventory initialLowerInventory =
         stateInOut.layerMultiSpeciesInventories[lowerCrustLayerIndex];
+    const bool restoreProvenanceOnRetry = isCrustalProvenanceActive(stateInOut.provenanceState, cellCount);
+    const CrustalProvenanceState initialProvenanceState =
+        restoreProvenanceOnRetry ? stateInOut.provenanceState : CrustalProvenanceState{};
 
     for (std::uint32_t substepCount = 2U; substepCount <= maximumChannelAdaptiveSubsteps; substepCount *= 2U) {
         if (substepCount > 2U) {
@@ -1025,6 +1056,9 @@ CrustalChannelFlowSummary solveImplicitCrustalChannelFlow(const world::voronoiSp
             stateInOut.layerSecondarySpeciesKeys[lowerCrustLayerIndex] = initialLowerSecondary;
             stateInOut.layerSecondaryFractionBytes[lowerCrustLayerIndex] = initialLowerSecondaryFraction;
             stateInOut.layerMultiSpeciesInventories[lowerCrustLayerIndex] = initialLowerInventory;
+            if (restoreProvenanceOnRetry) {
+                stateInOut.provenanceState = initialProvenanceState;
+            }
         }
 
         const bool isFinalAdaptiveAttempt = (substepCount >= maximumChannelAdaptiveSubsteps);

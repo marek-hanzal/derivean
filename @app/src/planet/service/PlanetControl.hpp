@@ -4,10 +4,7 @@
 
 #include "planet-poi/schema/PlanetPointOfInterestCatalog.hpp"
 #include "planet-run/service/PlanetRun.hpp"
-#include "planet-storage/service/PlanetStorage.hpp"
 #include "planet-view/fn/PlanetView.hpp"
-#include "planet/fn/PlanetSlot.hpp"
-#include "planet/schema/PendingSurfaceFlowSidecar.hpp"
 #include "planet/schema/PlanetFrame.hpp"
 #include "planet/service/PlanetMapPreparationWorker.hpp"
 #include "seismic-mechanics/schema/LiveSeismicSystem.hpp"
@@ -37,20 +34,13 @@ class PlanetControl final {
   public:
     using Result = engine::planetRun::CommandResult;
     using Status = engine::planetRun::Status;
-    using StorageStatus = engine::planetStorage::StorageStatus<engine::planetRun::Snapshot>;
     using Frame = std::shared_ptr<const PlanetFrame>;
 
     PlanetControl();
     ~PlanetControl();
 
-    void prepareStorage(std::expected<PlanetSlotDirectories, std::string> directories = preparePlanetSlotDirectories());
-    [[nodiscard]] bool storageAvailable() const noexcept;
-    [[nodiscard]] bool hasSavedPlanet() const noexcept;
-    void refreshSavedPlanetAvailability();
-
     [[nodiscard]] Status read() const;
-    [[nodiscard]] StorageStatus readWithStorage() const;
-    [[nodiscard]] std::uint64_t pumpStorage();
+    [[nodiscard]] std::uint64_t pollBackgroundState();
 
     [[nodiscard]] Result start(engine::planetRun::Configuration configuration);
     [[nodiscard]] Result play();
@@ -66,7 +56,6 @@ class PlanetControl final {
                                         std::optional<std::uint64_t> revision = {});
     [[nodiscard]] Result savePlanet(std::optional<std::string_view> slot = {});
     [[nodiscard]] Result loadPlanet(std::optional<std::string_view> slot = {});
-    void holdStorageForQuit(bool held) noexcept;
 
     [[nodiscard]] engine::planetView::View view() const;
     void showInspector(bool visible);
@@ -192,8 +181,6 @@ class PlanetControl final {
     }
 
   private:
-    [[nodiscard]] Result requestStorage(engine::planetStorage::OperationKind kind,
-                                        std::optional<std::string_view> slot);
     [[nodiscard]] Result verifyBoundary(std::optional<std::uint64_t> runIdentity,
                                         std::optional<std::uint64_t> revision) const;
     [[nodiscard]] SDL_Rect currentPlanetViewport() const noexcept;
@@ -221,13 +208,6 @@ class PlanetControl final {
     [[nodiscard]] std::uint64_t recordSubmission(Frame frame, bool visible);
 
     engine::planetRun::PlanetRun run_;
-    engine::planetStorage::PlanetStorage storage_;
-    std::expected<PlanetSlotDirectories, std::string> directories_ = std::unexpected("Planet storage unavailable.");
-    bool hasSavedPlanet_ = false;
-    std::optional<std::pair<std::uint64_t, engine::planetStorage::OperationPhase>> lastObservedStorageState_;
-    PendingSurfaceFlowSidecar pendingSurfaceFlowSidecar_{};
-    std::optional<std::pair<std::uint64_t, std::string>> sidecarStorageError_;
-    bool storageHeldForQuit_ = false;
 
     engine::planetView::View view_{};
     std::uint64_t viewRunIdentity_ = 0U;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "chronology/constant/JulianTime.hpp"
+#include "history/constant/HistoryConstants.hpp"
 
 #include <cstdint>
 #include <numbers>
@@ -103,8 +104,9 @@ inline constexpr double giantImpactFractureOuterRadiusMultiple = 3.4;
 // Resolved basin baking threshold factor relative to local Voronoi characteristic cell spacing.
 inline constexpr double defaultBakedResolutionDiameterFactor = 2.0;
 
-// Archive-safe upper bound on explicitly tracked sub-resolution macro craters.
-inline constexpr std::uint32_t maximumSurvivingMacroCraterCount = 8192U;
+// High technical runaway safety guard on explicitly tracked sub-resolution macro craters (no artificial 8192 cap).
+inline constexpr std::uint32_t defaultMaximumTechnicalMacroCraterCount =
+    static_cast<std::uint32_t>(history::defaultMaximumTechnicalRecordsPerChannel);
 
 // Continuous mesoscale diameter bands bridging 40 m up to the 30 km explicit macro bolide boundary:
 // Band 0: 4-30 km (Stage A & far Base LOD), Band 1: 1.2-4 km, Band 2: 400-1200 m, Band 3: 130-400 m, Band 4: 40-130 m.

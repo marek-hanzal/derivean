@@ -18,6 +18,7 @@ namespace derivean::simulation::crustalSurface {
 [[nodiscard]] DifferentiatedCrustDepositSummary depositNewlyDifferentiatedColumnCrust(
     const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid,
     const sphericalMultigrid::MantleToSurfaceGridMapping& mapping, const StratigraphyEvolutionInputs& inputs,
-    CrustalSurfaceState& stateInOut, core::WorkQueue* workQueue = nullptr);
+    CrustalSurfaceState& stateInOut, core::WorkQueue* workQueue = nullptr,
+    const SpeciesPropertyLookup* lookup = nullptr);
 
 } // namespace derivean::simulation::crustalSurface

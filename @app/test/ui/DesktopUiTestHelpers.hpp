@@ -3,36 +3,16 @@
 #include "desktop/fn/DrawDesktop.hpp"
 #include "desktop/schema/DesktopScene.hpp"
 #include "frame-capture/service/PresentedFrame.hpp"
-#include "planet/schema/PlanetSlotDirectories.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
 #include <SDL3/SDL.h>
 #include <chrono>
-#include <filesystem>
 #include <string>
 #include <thread>
 
 namespace derivean::application::test {
-
-struct TemporaryStorageDirectory final {
-    std::filesystem::path rootDirectory;
-    PlanetSlotDirectories directories;
-
-    TemporaryStorageDirectory() {
-        rootDirectory =
-            std::filesystem::temp_directory_path() /
-            ("derivean-ui-test-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
-        std::filesystem::create_directories(rootDirectory / "mcp-planets");
-        directories = PlanetSlotDirectories{rootDirectory, rootDirectory / "mcp-planets"};
-    }
-
-    ~TemporaryStorageDirectory() {
-        std::error_code errorCode;
-        std::filesystem::remove_all(rootDirectory, errorCode);
-    }
-};
 
 struct ElementBounds {
     float left = 0.0f;
@@ -131,27 +111,13 @@ inline void replaceFieldText(ui::DiagnosticHud& desktop, const std::string& iden
 [[nodiscard]] inline bool waitPlanetReady(PlanetControl& planet) {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(90);
     while (std::chrono::steady_clock::now() < deadline) {
-        static_cast<void>(planet.pumpStorage());
+        static_cast<void>(planet.pollBackgroundState());
         const auto status = planet.read();
         if (status.phase == engine::planetRun::Phase::paused && status.snapshot) {
             return true;
         }
         if (status.phase == engine::planetRun::Phase::failed) {
             return false;
-        }
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    }
-    return false;
-}
-
-[[nodiscard]] inline bool waitStorageFinished(PlanetControl& planet, std::uint64_t operationNumber) {
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
-    while (std::chrono::steady_clock::now() < deadline) {
-        static_cast<void>(planet.pumpStorage());
-        const auto operation = planet.readWithStorage().operation;
-        if (operation && operation->number == operationNumber &&
-            operation->phase != engine::planetStorage::OperationPhase::pending) {
-            return true;
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }

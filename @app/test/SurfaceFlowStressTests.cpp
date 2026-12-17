@@ -405,7 +405,7 @@ struct PerimeterContinuityMetrics {
 [[nodiscard]] bool waitForSurfaceFlowCatchUp(PlanetControl& planet, double timeoutSeconds = 15.0) {
     const auto started = std::chrono::steady_clock::now();
     while (planet.surfaceFlowCatchUpPending()) {
-        static_cast<void>(planet.pumpStorage());
+        static_cast<void>(planet.pollBackgroundState());
         if (!planet.surfaceFlowCatchUpPending()) {
             return true;
         }
@@ -414,7 +414,7 @@ struct PerimeterContinuityMetrics {
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
-    static_cast<void>(planet.pumpStorage());
+    static_cast<void>(planet.pollBackgroundState());
     return true;
 }
 

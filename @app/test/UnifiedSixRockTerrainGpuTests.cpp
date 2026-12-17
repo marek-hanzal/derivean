@@ -7,7 +7,6 @@
 #include "frame-capture/service/PresentedFrame.hpp"
 #include "geography/fn/GeographicCoordinates.hpp"
 #include "matter/fn/ColumnGeometry.hpp"
-#include "planet/fn/PlanetSlot.hpp"
 #include "planet/service/PlanetControl.hpp"
 #include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
 #include "regional-surface-walls/fn/MergeRegionalSurfaceWalls.hpp"
@@ -54,7 +53,7 @@ struct EscarpmentSite {
 [[nodiscard]] bool waitPlanetReadyWithTimeout(PlanetControl& planet, int timeoutSeconds) {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(timeoutSeconds);
     while (std::chrono::steady_clock::now() < deadline) {
-        static_cast<void>(planet.pumpStorage());
+        static_cast<void>(planet.pollBackgroundState());
         const auto status = planet.read();
         if (status.phase == engine::planetRun::Phase::paused && status.snapshot) {
             return true;
@@ -122,136 +121,6 @@ void saveProofPng(const PresentedFrame::Surface& surface, const std::filesystem:
     std::printf("[unified-terrain] stratified-wall-bands walls=%zu distinctBands=%zu\n", wallCount,
                 distinctPackedAlbedos.size());
     return wallCount >= 4U && distinctPackedAlbedos.size() == 4U;
-}
-
-[[nodiscard]] bool verifyDesktopSurfaceFlowSaveLoadRoundTrip() {
-    TemporaryStorageDirectory temporaryStorage;
-    PlanetControl controlSave;
-    controlSave.prepareStorage(temporaryStorage.directories);
-
-    engine::planetRun::Configuration configuration{};
-    configuration.seed = 42U;
-    configuration.surfaceRefinements = 3U;
-    configuration.stepCount = 4568U;
-    configuration.targetStep = 0U;
-    configuration.mixingAmplitude = 0.05;
-    if (!controlSave.start(configuration) || !waitPlanetReadyWithTimeout(controlSave, 30)) {
-        return false;
-    }
-
-    const auto saveSnapshot = controlSave.read().snapshot;
-    if (!saveSnapshot || !saveSnapshot->sample || !saveSnapshot->sample->matter) {
-        return false;
-    }
-    const auto& grid = *saveSnapshot->sample->matter->grid;
-    const auto& fields = *saveSnapshot->sample->matter->fields;
-    core::Vector3Double moltenSite = grid.cellDirections.front();
-    double hottestTemperature = -1.0;
-    for (std::uint32_t columnIndex = 0U; columnIndex < grid.totalCellCount; ++columnIndex) {
-        const double temperature =
-            saveSnapshot->material[world::surfaceCellIndex(columnIndex, fields.radialLayerCount)].temperatureKelvin;
-        if (temperature > hottestTemperature) {
-            hottestTemperature = temperature;
-            moltenSite = grid.cellDirections[columnIndex];
-        }
-    }
-
-    if (!controlSave.enterLocalSurface(moltenSite, true, 12.0, 0.4, -0.3).has_value()) {
-        return false;
-    }
-    for (int stepIndex = 0; stepIndex < 15; ++stepIndex) {
-        if (!controlSave.stepSurfaceLiveTime(0.1).has_value()) {
-            return false;
-        }
-    }
-    const double savedElapsedSeconds = controlSave.surfaceState().localElapsedSeconds;
-    const auto savedRelief = controlSave.surfaceState().relief;
-    if (!controlSave.surfaceState().hasActiveSurfaceFlow || !savedRelief || !(savedElapsedSeconds > 1.0)) {
-        return false;
-    }
-
-    const double radiusMeters = saveSnapshot->reference.meanSurfaceRadiusMeters;
-    const auto savedExplorer = controlSave.surfaceState().explorer;
-    std::vector<double> savedElevations;
-    std::vector<double> savedTemperatures;
-    savedElevations.reserve(32U);
-    savedTemperatures.reserve(32U);
-    std::uint32_t saveHint = engine::surfaceExplorer::invalidDelaunayTriangleHint;
-    for (int sampleIndex = 0; sampleIndex < 32; ++sampleIndex) {
-        const double offsetX = static_cast<double>(sampleIndex - 16) * 2.0;
-        const double offsetZ = static_cast<double>((sampleIndex % 5) - 2) * 3.0;
-        const glm::dvec3 direction = glm::normalize(engine::surfaceExplorer::surfaceDirectionToWorld(
-            savedExplorer, {offsetX / radiusMeters, 1.0, offsetZ / radiusMeters}));
-        double continuousElevation = 0.0;
-        const auto sample = engine::surfaceExplorer::sampleSurfaceReliefWithHint(*savedRelief, direction, saveHint,
-                                                                                 &continuousElevation);
-        savedElevations.push_back(continuousElevation);
-        savedTemperatures.push_back(static_cast<double>(sample.surfaceTemperatureKelvin));
-    }
-
-    constexpr std::string_view slotName = "phase4g2_flow_roundtrip";
-    if (!controlSave.savePlanet(slotName).has_value()) {
-        return false;
-    }
-    const auto saveOperation = controlSave.readWithStorage().operation;
-    if (!saveOperation || !waitStorageFinished(controlSave, saveOperation->number)) {
-        return false;
-    }
-    const auto savedSlotPath = planetSlot(temporaryStorage.directories, slotName);
-    if (!savedSlotPath) {
-        return false;
-    }
-    const auto sidecarPath = surfaceFlowSidecarPath(*savedSlotPath);
-    std::error_code fileError;
-    const bool sidecarExists = std::filesystem::is_regular_file(sidecarPath, fileError) && !fileError;
-    if (!sidecarExists) {
-        std::fprintf(stderr, "[unified-terrain] DRVSFLOW sidecar missing after save.\n");
-        return false;
-    }
-
-    // Load into an independent PlanetControl (new runIdentity) and verify bitwise wave preservation.
-    PlanetControl controlLoad;
-    controlLoad.prepareStorage(temporaryStorage.directories);
-    if (!controlLoad.loadPlanet(slotName).has_value()) {
-        return false;
-    }
-    const auto loadOperation = controlLoad.readWithStorage().operation;
-    if (!loadOperation || !waitStorageFinished(controlLoad, loadOperation->number)) {
-        return false;
-    }
-    if (!controlLoad.enterLocalSurface(moltenSite, true, 12.0, 0.4, -0.3).has_value()) {
-        return false;
-    }
-    const double loadedElapsedSeconds = controlLoad.surfaceState().localElapsedSeconds;
-    const auto loadedRelief = controlLoad.surfaceState().relief;
-    if (!controlLoad.surfaceState().hasActiveSurfaceFlow || !loadedRelief) {
-        std::fprintf(stderr, "[unified-terrain] Loaded session did not restore active local flow.\n");
-        return false;
-    }
-
-    double maximumElevationDifferenceMeters = 0.0;
-    double maximumTemperatureDifferenceKelvin = 0.0;
-    std::uint32_t loadHint = engine::surfaceExplorer::invalidDelaunayTriangleHint;
-    for (std::size_t sampleIndex = 0U; sampleIndex < savedElevations.size(); ++sampleIndex) {
-        const double offsetX = static_cast<double>(static_cast<int>(sampleIndex) - 16) * 2.0;
-        const double offsetZ = static_cast<double>((static_cast<int>(sampleIndex) % 5) - 2) * 3.0;
-        const glm::dvec3 direction = glm::normalize(engine::surfaceExplorer::surfaceDirectionToWorld(
-            savedExplorer, {offsetX / radiusMeters, 1.0, offsetZ / radiusMeters}));
-        double continuousElevation = 0.0;
-        const auto sample = engine::surfaceExplorer::sampleSurfaceReliefWithHint(*loadedRelief, direction, loadHint,
-                                                                                 &continuousElevation);
-        maximumElevationDifferenceMeters =
-            std::max(maximumElevationDifferenceMeters, std::abs(continuousElevation - savedElevations[sampleIndex]));
-        maximumTemperatureDifferenceKelvin =
-            std::max(maximumTemperatureDifferenceKelvin,
-                     std::abs(static_cast<double>(sample.surfaceTemperatureKelvin) - savedTemperatures[sampleIndex]));
-    }
-    std::printf("[unified-terrain] drvsflow-roundtrip savedElapsed=%.3f s loadedElapsed=%.3f s "
-                "maximumHeightDifference=%.9f m maximumTemperatureDifference=%.9f K\n",
-                savedElapsedSeconds, loadedElapsedSeconds, maximumElevationDifferenceMeters,
-                maximumTemperatureDifferenceKelvin);
-    return std::abs(loadedElapsedSeconds - savedElapsedSeconds) == 0.0 && maximumElevationDifferenceMeters == 0.0 &&
-           maximumTemperatureDifferenceKelvin == 0.0;
 }
 
 void logCrustalSurfaceDiagnostics(const engine::planetRun::Snapshot& snapshot) {
@@ -666,7 +535,7 @@ void logCrustalSurfaceDiagnostics(const engine::planetRun::Snapshot& snapshot) {
         std::uint64_t lastLoggedStep = 4U;
         bool reached = false;
         while (std::chrono::steady_clock::now() < deadline) {
-            static_cast<void>(scene.planet.pumpStorage());
+            static_cast<void>(scene.planet.pollBackgroundState());
             const auto status = scene.planet.read();
             if (status.snapshot && status.snapshot->sample) {
                 const std::uint64_t currentStep = status.snapshot->sample->time.step;
@@ -948,7 +817,7 @@ void logCrustalSurfaceDiagnostics(const engine::planetRun::Snapshot& snapshot) {
         std::uint64_t lastLoggedStep = 4U;
         bool reached = false;
         while (std::chrono::steady_clock::now() < deadline) {
-            static_cast<void>(scene.planet.pumpStorage());
+            static_cast<void>(scene.planet.pollBackgroundState());
             const auto status = scene.planet.read();
             if (status.snapshot && status.snapshot->sample) {
                 const std::uint64_t currentStep = status.snapshot->sample->time.step;
@@ -1054,7 +923,6 @@ void logCrustalSurfaceDiagnostics(const engine::planetRun::Snapshot& snapshot) {
 
 bool verifyUnifiedSixRockTerrainGpu(render::device::GraphicsDevice&) {
     bool passed = verifyStratifiedWallBands();
-    passed &= verifyDesktopSurfaceFlowSaveLoadRoundTrip();
 
     render::device::GraphicsDevice headless;
     if (!headless.initialize(nullptr)) {

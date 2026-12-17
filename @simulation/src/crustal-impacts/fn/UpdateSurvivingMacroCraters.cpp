@@ -23,14 +23,14 @@ namespace {
 
 } // namespace
 
-std::vector<ImpactCraterRecord> updateSurvivingMacroCraters(const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid,
-                                                            const CrustalImpactEvolutionInputs& inputs,
-                                                            const std::vector<ImpactCraterRecord>& priorMacroCraters) {
+history::PagedHistoryChannel<ImpactCraterRecord> updateSurvivingMacroCraters(
+    const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid, const CrustalImpactEvolutionInputs& inputs,
+    const history::PagedHistoryChannel<ImpactCraterRecord>& priorMacroCraters) {
     const std::uint32_t cellCount = surfaceGrid.totalCellCount;
-    std::vector<ImpactCraterRecord> retainedMacroCraters;
-    retainedMacroCraters.reserve(priorMacroCraters.size() + 256U);
+    history::PagedHistoryChannel<ImpactCraterRecord> retainedMacroCraters{};
 
-    for (ImpactCraterRecord crater : priorMacroCraters) {
+    for (std::size_t craterIndex = 0U; craterIndex < priorMacroCraters.size(); ++craterIndex) {
+        ImpactCraterRecord crater = priorMacroCraters[craterIndex];
         if (!(crater.rimRadiusMeters > 0.0F) || crater.hostCellIndex >= cellCount) {
             continue;
         }
@@ -95,15 +95,15 @@ std::vector<ImpactCraterRecord> updateSurvivingMacroCraters(const world::voronoi
             static_cast<double>(crater.degradationFraction) + degradationDelta, 0.0, maximumCraterDegradationFraction));
 
         if (computeResidualCraterReliefMeters(crater) > 0.0) {
-            retainedMacroCraters.push_back(crater);
+            static_cast<void>(retainedMacroCraters.append(crater));
         }
     }
     return retainedMacroCraters;
 }
 
-std::vector<ImpactCraterRecord> extractExcessMacroCratersForBaking(std::vector<ImpactCraterRecord>& macroCratersInOut,
-                                                                   std::uint32_t maximumRetentionCount,
-                                                                   double characteristicCellSpacingMeters) {
+std::vector<ImpactCraterRecord> extractExcessMacroCratersForBaking(
+    history::PagedHistoryChannel<ImpactCraterRecord>& macroCratersInOut, std::uint32_t maximumRetentionCount,
+    double characteristicCellSpacingMeters) {
     std::vector<ImpactCraterRecord> evictedCraters;
     if (macroCratersInOut.size() <= maximumRetentionCount) {
         return evictedCraters;
@@ -126,13 +126,21 @@ std::vector<ImpactCraterRecord> extractExcessMacroCratersForBaking(std::vector<I
         return 1.0e6 + residualReliefMeters + 0.05 * diameterMeters;
     };
 
-    std::ranges::stable_sort(macroCratersInOut,
+    std::vector<ImpactCraterRecord> orderedCraters;
+    orderedCraters.reserve(macroCratersInOut.size());
+    for (std::size_t index = 0U; index < macroCratersInOut.size(); ++index) {
+        orderedCraters.push_back(macroCratersInOut[index]);
+    }
+    std::ranges::stable_sort(orderedCraters,
                              [&](const ImpactCraterRecord& left, const ImpactCraterRecord& right) noexcept {
                                  return keepPriority(left) > keepPriority(right);
                              });
-    evictedCraters.assign(macroCratersInOut.begin() + static_cast<std::ptrdiff_t>(maximumRetentionCount),
-                          macroCratersInOut.end());
-    macroCratersInOut.resize(maximumRetentionCount);
+    evictedCraters.assign(orderedCraters.begin() + static_cast<std::ptrdiff_t>(maximumRetentionCount),
+                          orderedCraters.end());
+    macroCratersInOut.clear();
+    for (std::size_t index = 0U; index < maximumRetentionCount; ++index) {
+        static_cast<void>(macroCratersInOut.append(orderedCraters[index]));
+    }
     return evictedCraters;
 }
 

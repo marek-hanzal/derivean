@@ -1,9 +1,8 @@
-// Cohesive authoritative EOS matte albedo parity tests (~264 lines): checks peridotite/felsic parity across
-// 0/64/112/127/129 m radii, molten overrun modulation, cold archive overlay reads, and DRVSFLOW v3 codec round-trip.
+// Cohesive authoritative EOS matte albedo parity tests (~250 lines): checks peridotite/felsic parity across
+// 0/64/112/127/129 m radii, molten overrun modulation, and cold archive overlay reads.
 #include "surface-flow/LocalSurfaceFlowPatchTests.hpp"
 
 #include "crustal-surface/schema/CrustalSurfaceState.hpp"
-#include "surface-flow-patch/fn/ArchivePersistentSurfaceFlowStore.hpp"
 #include "surface-flow-patch/fn/ArchiveSurfaceFlowTileState.hpp"
 #include "surface-flow-patch/fn/BuildLocalSurfaceFlowPatch.hpp"
 #include "surface-flow-patch/fn/PersistentSurfaceFlowStore.hpp"
@@ -220,23 +219,9 @@ struct SpeciesAlbedoParityCase {
     const double archivedHotError = maximumChannelDifference(
         readOwnerCellOverlay({nullptr, &archived}, hotCellIndex).matteAlbedoRgb, expectedMoltenFelsicAlbedoRgb);
 
-    const auto encoded = encodePersistentSurfaceFlowStore(store, *felsicSnapshot);
-    const auto decoded =
-        encoded ? decodePersistentSurfaceFlowStore(*encoded, *felsicSnapshot, &workQueue) : std::unexpected("encode");
-    double codecDryError = 1.0;
-    if (decoded && decoded->activeTileKey) {
-        if (const auto iterator = decoded->tiles.find(*decoded->activeTileKey); iterator != decoded->tiles.end()) {
-            codecDryError = maximumChannelDifference(
-                readOwnerCellOverlay({&iterator->second.patch, nullptr}, dryCellIndex).matteAlbedoRgb,
-                felsicBaseMatteAlbedoRgb);
-        }
-    }
-
-    std::printf("  [4G3d3-albedo molten+archive] dryErr=%.2e hotErr=%.2e archDryErr=%.2e archHotErr=%.2e "
-                "codecDryErr=%.2e\n",
-                dryCellError, hotCellError, archivedDryError, archivedHotError, codecDryError);
-    return dryCellError <= 1.0e-4 && hotCellError <= 1.0e-4 && archivedDryError <= 1.0e-4 &&
-           archivedHotError <= 1.0e-4 && codecDryError <= 1.0e-4;
+    std::printf("  [4G3d3-albedo molten+archive] dryErr=%.2e hotErr=%.2e archDryErr=%.2e archHotErr=%.2e\n",
+                dryCellError, hotCellError, archivedDryError, archivedHotError);
+    return dryCellError <= 1.0e-4 && hotCellError <= 1.0e-4 && archivedDryError <= 1.0e-4 && archivedHotError <= 1.0e-4;
 }
 
 } // namespace

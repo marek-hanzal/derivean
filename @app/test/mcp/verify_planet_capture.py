@@ -1,7 +1,6 @@
-"""Check presented orbital globe captures, layers, flat map, selections, steps and storage."""
+"""Check presented orbital globe captures, layers, flat map, selections, steps and disabled storage."""
 
 from pathlib import Path
-import time
 
 from mcp_client import connected, discover, game_process
 from verify_planet_control import IDENTITY, MAXIMUM, START, boundary, paused, start_planet, vacuum_position
@@ -19,17 +18,6 @@ LAYERS = {
     "liquid",
     "gravity",
 }
-
-
-def wait_storage(client, operation_number):
-    deadline = time.monotonic() + 30
-    while time.monotonic() < deadline:
-        state = client.call("game_get_state")
-        storage = state.get("storage")
-        if storage and storage["operationNumber"] == operation_number and storage["phase"] != "pending":
-            return state, storage
-        time.sleep(0.02)
-    raise AssertionError(f"Storage operation {operation_number} did not complete")
 
 
 def verify_captures(binary):
@@ -79,24 +67,13 @@ def verify_captures(binary):
         assert report["continuity"] == {"status": "adjacent"}, report
         assert report["lastInterval"]["availability"] == "available", report
 
-        # Save and load round-trip on named slot
-        saved = client.call("game_save_planet", {"slot": "voronoi-smoke"})
-        _, save_op = wait_storage(client, saved["storage"]["operationNumber"])
-        assert save_op["phase"] == "succeeded" and int(save_op["byteCount"]) > 0, save_op
-
-        restarted = start_planet(client, {**START, "seed": 42, "surfaceRefinements": 2, "targetStep": 1})
-        assert restarted["runIdentity"] != run
-        paused(client, restarted["runIdentity"], 1)
-
-        loaded = client.call("game_load_planet", {"slot": "voronoi-smoke"})
-        restored_state, load_op = wait_storage(client, loaded["storage"]["operationNumber"])
-        assert load_op["phase"] == "succeeded", load_op
-        assert restored_state["step"] == "1" and restored_state["voronoiColumnCount"] == 42, restored_state
-        assert restored_state["massKilograms"] == advanced["massKilograms"], restored_state
+        # Legacy binary save/load tools cleanly report disabled state while migrating to first-class history.
+        client.call("game_save_planet", {"slot": "voronoi-smoke"}, expect_error=True)
+        client.call("game_load_planet", {"slot": "voronoi-smoke"}, expect_error=True)
 
         # Check unsigned jump cap on acceptance, then pause cleanly
-        capped = client.call("game_advance", {**boundary(restored_state), "steps": MAXIMUM})
-        assert capped["targetStep"] == restored_state["stepCount"] and capped["phase"] == "running", capped
+        capped = client.call("game_advance", {**boundary(advanced), "steps": MAXIMUM})
+        assert capped["targetStep"] == advanced["stepCount"] and capped["phase"] == "running", capped
         client.call("game_pause")
-        paused(client, restored_state["runIdentity"])
-    print("Captured orbital/flat-map samples, diagnostics, save/load and controls passed")
+        paused(client, advanced["runIdentity"])
+    print("Captured orbital/flat-map samples, diagnostics, disabled storage and controls passed")

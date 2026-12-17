@@ -84,10 +84,10 @@ struct FlightBenchmarkSummary {
 [[nodiscard]] bool waitForAsynchronousCatchUpCompletion(PlanetControl& planet, int maximumMilliseconds = 30000) {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(maximumMilliseconds);
     while (planet.surfaceFlowCatchUpPending() && std::chrono::steady_clock::now() < deadline) {
-        static_cast<void>(planet.pumpStorage());
+        static_cast<void>(planet.pollBackgroundState());
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
-    static_cast<void>(planet.pumpStorage());
+    static_cast<void>(planet.pollBackgroundState());
     return !planet.surfaceFlowCatchUpPending();
 }
 
@@ -155,7 +155,7 @@ struct FlightBenchmarkSummary {
                 break;
             }
         }
-        static_cast<void>(planet.pumpStorage());
+        static_cast<void>(planet.pollBackgroundState());
         const auto beforeRender = std::chrono::steady_clock::now();
         if (!renderFrame()) {
             passed = false;

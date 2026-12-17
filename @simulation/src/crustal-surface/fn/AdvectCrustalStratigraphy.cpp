@@ -10,6 +10,7 @@
 #include "crustal-surface/fn/ApplyStratigraphicPetrology.hpp"
 #include "crustal-surface/fn/SolveCrustalChannelFlow.hpp"
 #include "crustal-surface/fn/StratigraphyMultiSpeciesInventory.hpp"
+#include "crustal-surface/fn/TransportCrustalProvenance.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
 #include "thermodynamics/fn/MaterialEvaluation.hpp"
@@ -80,6 +81,9 @@ struct LayerAdvectionScratch {
     std::vector<double> scaledOutflowVolumesCubicMeters;
     std::vector<double> chunkBeforeVolumesCubicMeters;
     std::vector<double> chunkAfterVolumesCubicMeters;
+    std::vector<double> priorLayerDensitiesKilogramsPerCubicMeter;
+    std::vector<double> provenanceDonorOutflowMassesKilograms;
+    std::vector<ProvenanceIncomingCellFlux> provenanceIncomingFluxes;
 };
 
 PrecomputedAdvectionStencil buildPrecomputedAdvectionStencil(const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid,
@@ -201,11 +205,30 @@ PrecomputedAdvectionStencil buildPrecomputedAdvectionStencil(const world::vorono
     return stencil;
 }
 
-double advectLayerSlopeLimitedGather(const PrecomputedAdvectionStencil& stencil, std::uint32_t cellCount,
-                                     std::size_t edgeCount, std::uint32_t layerIndex, CrustalSurfaceState& stateInOut,
-                                     LayerAdvectionScratch& scratch, core::WorkQueue* workQueue) {
+double advectLayerSlopeLimitedGather(const PrecomputedAdvectionStencil& stencil, const SpeciesPropertyLookup& lookup,
+                                     std::uint32_t cellCount, std::size_t edgeCount, std::uint32_t layerIndex,
+                                     CrustalSurfaceState& stateInOut, LayerAdvectionScratch& scratch,
+                                     core::WorkQueue* workQueue) {
+    const bool trackProvenance = isCrustalProvenanceActive(stateInOut.provenanceState, cellCount);
     captureStratigraphyLayerSnapshot(stateInOut, layerIndex, scratch.snapshot, workQueue);
     const auto& priorThickness = scratch.snapshot.priorThicknessMeters;
+    if (trackProvenance) {
+        scratch.priorLayerDensitiesKilogramsPerCubicMeter.resize(cellCount);
+        dispatchStratigraphyChunks(
+            cellCount, workQueue, [&](std::size_t /*chunkIndex*/, std::size_t beginCell, std::size_t endCell) noexcept {
+                for (std::size_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
+                    const auto currentCell = static_cast<std::uint32_t>(cellIndex);
+                    const std::uint32_t priorSlot = scratch.snapshot.priorInventorySlots.empty()
+                                                        ? invalidStratigraphyInventorySlot
+                                                        : scratch.snapshot.priorInventorySlots[currentCell];
+                    scratch.priorLayerDensitiesKilogramsPerCubicMeter[currentCell] =
+                        (priorThickness[currentCell] > 0.0F)
+                            ? computeLayerDensityKilogramsPerCubicMeterWithSlot(stateInOut, lookup, layerIndex,
+                                                                                currentCell, priorSlot, true)
+                            : 0.0;
+                }
+            });
+    }
 
     const std::size_t chunkCount = std::max<std::size_t>(
         1U, (static_cast<std::size_t>(cellCount) + stratigraphyChunkSize - 1U) / stratigraphyChunkSize);
@@ -385,6 +408,40 @@ double advectLayerSlopeLimitedGather(const PrecomputedAdvectionStencil& stencil,
 
     assembleStratigraphyChunkInventories(stateInOut.layerMultiSpeciesInventories[layerIndex], scratch.chunkInventories,
                                          workQueue);
+
+    if (trackProvenance) {
+        scratch.provenanceDonorOutflowMassesKilograms.resize(cellCount);
+        scratch.provenanceIncomingFluxes.resize(static_cast<std::size_t>(cellCount) * maximumAdvectionNeighborsPerCell);
+        dispatchStratigraphyChunks(
+            cellCount, workQueue, [&](std::size_t /*chunkIndex*/, std::size_t beginCell, std::size_t endCell) noexcept {
+                for (std::size_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
+                    const auto currentCell = static_cast<std::uint32_t>(cellIndex);
+                    scratch.provenanceDonorOutflowMassesKilograms[currentCell] =
+                        scratch.scaledOutflowVolumesCubicMeters[currentCell] *
+                        scratch.priorLayerDensitiesKilogramsPerCubicMeter[currentCell];
+                    const std::uint8_t incomingCount = stencil.incomingCounts[currentCell];
+                    const std::uint32_t* incomingEdges =
+                        stencil.incomingEdges.data() + (cellIndex * maximumAdvectionNeighborsPerCell);
+                    ProvenanceIncomingCellFlux* destinationFluxes =
+                        scratch.provenanceIncomingFluxes.data() + (cellIndex * maximumAdvectionNeighborsPerCell);
+                    for (std::uint8_t slot = 0U; slot < incomingCount; ++slot) {
+                        const std::uint32_t edgeIndex = incomingEdges[slot];
+                        const std::uint32_t donorCell = stencil.edgeDonorCells[edgeIndex];
+                        const double edgeVolume =
+                            scratch.donorOutflowScales[donorCell] * scratch.requestedEdgeVolumesCubicMeters[edgeIndex];
+                        const double edgeMass =
+                            edgeVolume * scratch.priorLayerDensitiesKilogramsPerCubicMeter[donorCell];
+                        destinationFluxes[slot] = ProvenanceIncomingCellFlux{
+                            .donorCellIndex = donorCell,
+                            .massKilograms = edgeMass,
+                        };
+                    }
+                }
+            });
+        transportProvenanceAlongApprovedFluxes(
+            stateInOut.provenanceState, scratch.provenanceDonorOutflowMassesKilograms, stencil.incomingCounts,
+            scratch.provenanceIncomingFluxes, maximumAdvectionNeighborsPerCell, workQueue);
+    }
 
     world::CompensatedSum totalBeforeVolume{};
     world::CompensatedSum totalAfterVolume{};
@@ -638,7 +695,7 @@ StratigraphicPetrologySummary evolveCrustalStratigraphy(
     const sphericalMultigrid::MantleToSurfaceGridMapping& mapping, const SpeciesPropertyLookup& lookup,
     const StratigraphyEvolutionInputs& inputs, double durationSeconds, const CrustalSurfaceConfiguration& configuration,
     CrustalSurfaceState& stateInOut, core::WorkQueue* workQueue, std::vector<double>* trenchFlexuralDrawdownMetersOut) {
-    (void)depositNewlyDifferentiatedColumnCrust(surfaceGrid, mapping, inputs, stateInOut, workQueue);
+    (void)depositNewlyDifferentiatedColumnCrust(surfaceGrid, mapping, inputs, stateInOut, workQueue, &lookup);
 
     const std::uint32_t cellCount = surfaceGrid.totalCellCount;
     const std::size_t edgeCount = surfaceGrid.edges.size();
@@ -719,8 +776,9 @@ StratigraphicPetrologySummary evolveCrustalStratigraphy(
                 continue;
             }
             for (std::uint32_t substep = 0U; substep < substepCount; ++substep) {
-                const double substepError = advectLayerSlopeLimitedGather(
-                    advectionStencil, cellCount, edgeCount, layerIndex, stateInOut, advectionScratch, workQueue);
+                const double substepError =
+                    advectLayerSlopeLimitedGather(advectionStencil, lookup, cellCount, edgeCount, layerIndex,
+                                                  stateInOut, advectionScratch, workQueue);
                 maximumAdvectionRelativeError = std::max(maximumAdvectionRelativeError, substepError);
             }
         }
@@ -953,6 +1011,10 @@ StratigraphicPetrologySummary evolveCrustalStratigraphy(
 
                         const double addedVolume = accretedThicknessMeters * cellArea;
                         const double addedMass = addedVolume * ridgeBasaltDensity;
+                        if (isCrustalProvenanceActive(stateInOut.provenanceState, cellCount)) {
+                            injectMantleExtractionProvenance(stateInOut.provenanceState, currentCell, addedMass,
+                                                             stateInOut.provenanceState.currentElapsedSeconds, false);
+                        }
                         cellAccretedMassKilograms[currentCell] = addedMass;
                         world::accumulate(localVolume, addedVolume);
                         world::accumulate(localMass, addedMass);

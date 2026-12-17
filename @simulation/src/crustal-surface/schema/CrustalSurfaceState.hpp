@@ -1,6 +1,7 @@
 #pragma once
 
 #include "crustal-impacts/schema/ImpactCraterCatalog.hpp"
+#include "crustal-surface/schema/CrustalProvenanceState.hpp"
 #include "thermodynamics/constant/CrustalMaterialEquationsOfState.hpp"
 
 #include <array>
@@ -137,6 +138,8 @@ struct CrustalSurfaceState {
     PendingMobileSurfaceFluidInventory pendingMobileSurfaceFluid{};
     // Authoritative physical impact crater catalog (macro basins 4-300 km + per-cell mesoscale bombardment state).
     crustalImpacts::ImpactCraterCatalog impactCatalog{};
+    // First-class continuous-matter provenance state (age moments + passive forward cohorts; zero physics feedback).
+    CrustalProvenanceState provenanceState{};
 
     bool operator==(const CrustalSurfaceState&) const = default;
 };

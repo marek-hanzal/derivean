@@ -4,9 +4,9 @@
 
 namespace derivean::simulation::crustalImpacts {
 
-// Compact 52-byte authoritative planetary macro impact crater record (D = 4 km .. 300 km).
+// Authoritative planetary macro impact crater record (D = 4 km .. 300 km).
 // Conserves excavated bowl volume against raised rim and continuous r^-3 ejecta apron before burial or degradation,
-// including oblique impact angle (< 15 deg grazing ellipticity) and geographic downrange azimuth.
+// including oblique impact angle (< 15 deg grazing ellipticity), geographic downrange azimuth, and causal history IDs.
 struct ImpactCraterRecord {
     float centerDirectionX = 0.0F;
     float centerDirectionY = 1.0F;
@@ -21,6 +21,8 @@ struct ImpactCraterRecord {
     float impactAngleRadians = 0.78539819F;
     float impactAzimuthRadians = 0.0F;
     std::uint32_t hostCellIndex = 0U;
+    std::uint64_t historyEventIdentifier = 0U;
+    std::uint64_t causeEventIdentifier = 0U;
 
     bool operator==(const ImpactCraterRecord&) const = default;
 };

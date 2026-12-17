@@ -13,6 +13,7 @@
 #include "crustal-surface/fn/PopulateThinShellInputs.hpp"
 #include "crustal-surface/fn/SolveViscoPlasticPlateMotion.hpp"
 #include "crustal-surface/fn/StratigraphyMultiSpeciesInventory.hpp"
+#include "crustal-surface/fn/TransportCrustalProvenance.hpp"
 #include "gravity/constant/NewtonianGravitationalConstant.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "matter/fn/MaterialTotals.hpp"
@@ -283,6 +284,10 @@ std::expected<CrustalSurfaceResult, std::string> evolveCrustalSurface(
         result.nonPositivePreconditionerEventCount = plateResult->nonPositivePreconditionerEventCount;
         result.solverConverged = plateResult->solverConverged;
         result.solverFailed = plateResult->solverFailed;
+    }
+
+    if (durationSeconds > 0.0 && isCrustalProvenanceActive(workingState.provenanceState, surfaceGrid.totalCellCount)) {
+        workingState.provenanceState.currentElapsedSeconds += durationSeconds;
     }
 
     if (configuration.enableStratigraphyAdvection) {

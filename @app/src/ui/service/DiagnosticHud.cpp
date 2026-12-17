@@ -89,7 +89,7 @@ bool DiagnosticHud::initialize(const render::device::GraphicsDevice& graphicsDev
     setupVisible_ = interactive_;
     updateLayout();
     updateFeedback();
-    updateStorageButtons(false);
+    updateStorageButtons();
     updateDepthButtonState(*document_);
     clearStorageNotice();
     document_->Show();
@@ -102,10 +102,8 @@ bool DiagnosticHud::initialize(const render::device::GraphicsDevice& graphicsDev
 
 void DiagnosticHud::bindPlanet(PlanetControl& planet) {
     planet_ = &planet;
-    planet_->refreshSavedPlanetAvailability();
     if (document_ != nullptr) {
-        const auto operation = planet_->readWithStorage().operation;
-        updateStorageButtons(operation && operation->phase == engine::planetStorage::OperationPhase::pending);
+        updateStorageButtons();
         if (context_ != nullptr) {
             context_->Update();
         }

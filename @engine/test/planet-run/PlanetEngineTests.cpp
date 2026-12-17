@@ -3,16 +3,10 @@
 #include "chronology/constant/JulianTime.hpp"
 #include "matter/fn/ColumnGeometry.hpp"
 #include "matter/fn/MaterialFields.hpp"
-#include "planet-archive/fn/PlanetArchive.hpp"
 #include "planet-diagnostics/fn/ReadPlanetInventory.hpp"
-#include "planet-restoration/fn/PlanetRestoration.hpp"
 #include "planet-run/service/PlanetRun.hpp"
-#include "planet-storage/service/PlanetStorage.hpp"
 #include "planet-view/fn/PlanetView.hpp"
 #include "planetary-light/fn/Evaluate.hpp"
-#include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
-#include "surface-relief/fn/PrepareSurfaceRelief.hpp"
-#include "surface-relief/fn/ReadSurfaceColumnProperties.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
 
@@ -21,7 +15,6 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
-#include <filesystem>
 #include <map>
 #include <numbers>
 #include <thread>
@@ -48,20 +41,7 @@ namespace {
     return true;
 }
 
-[[nodiscard]] bool waitStorageOperation(planetStorage::PlanetStorage& storage, std::uint64_t operationNumber) {
-    for (int attempt = 0; attempt < 1000; ++attempt) {
-        storage.pump();
-        const auto current = storage.read();
-        if (current.operation && current.operation->number == operationNumber &&
-            current.operation->phase != planetStorage::OperationPhase::pending) {
-            return current.operation->phase == planetStorage::OperationPhase::succeeded;
-        }
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    }
-    return false;
-}
-
-[[nodiscard]] bool checkBidirectionalDayTimeAndArchive(planetRun::PlanetRun& run, const planetRun::Status& stepOne) {
+[[nodiscard]] bool checkBidirectionalDayTime(planetRun::PlanetRun& run, const planetRun::Status& stepOne) {
     bool ok = true;
     ok &= checkFailure(!run.returnToDeepTime().has_value(), "PlanetRun::returnToDeepTime rejected in Deep Time");
     ok &= checkFailure(run.enterDayTime().has_value(), "PlanetRun::enterDayTime succeeds at intermediate step 1");
@@ -84,44 +64,7 @@ namespace {
                            midDayAdvanced.snapshot->sample->time.elapsedSeconds == expectedDayElapsed,
                        "Intermediate Day Time step advances by exact 3600 s");
 
-    // Save/load intermediate Day Time state through PlanetStorage and resume Deep Time after reload.
-    const auto archivePath = std::filesystem::temp_directory_path() / "derivean_intermediate_daytime_test.drvplanet";
-    std::error_code removeError;
-    std::filesystem::remove(archivePath, removeError);
-    {
-        planetStorage::PlanetStorage sourceStorage(run, planetStorage::planetCodec());
-        const auto savedOperation = sourceStorage.savePlanet(archivePath);
-        ok &= checkFailure(savedOperation.has_value() && waitStorageOperation(sourceStorage, *savedOperation),
-                           "PlanetStorage saves intermediate Day Time archive");
-    }
-    {
-        planetRun::PlanetRun reloadedRun;
-        planetStorage::PlanetStorage targetStorage(reloadedRun, planetStorage::planetCodec());
-        const auto loadedOperation = targetStorage.loadPlanet(archivePath);
-        ok &= checkFailure(loadedOperation.has_value() && waitStorageOperation(targetStorage, *loadedOperation),
-                           "PlanetStorage reloads intermediate Day Time archive");
-        const auto reloadedStatus = reloadedRun.read();
-        ok &= checkFailure(reloadedStatus.phase == planetRun::Phase::paused && reloadedStatus.snapshot &&
-                               reloadedStatus.snapshot->sample->time == midDayAdvanced.snapshot->sample->time,
-                           "Reloaded intermediate Day Time archive preserves exact clock and mode");
-        ok &= checkFailure(reloadedRun.returnToDeepTime().has_value(),
-                           "Reloaded Day Time planet returns cleanly to Deep Time");
-        const auto reloadedDeep = waitUntilPausedOrFailed(reloadedRun);
-        ok &= checkFailure(reloadedDeep.phase == planetRun::Phase::paused && reloadedDeep.snapshot &&
-                               reloadedDeep.snapshot->sample->time.mode == simulation::time::TimeMode::DeepTime &&
-                               reloadedDeep.snapshot->sample->time.step == 1U &&
-                               reloadedDeep.snapshot->sample->time.elapsedSeconds == expectedDayElapsed,
-                           "Reloaded planet returns to Deep Time at step 1 + 3600 s");
-        ok &= checkFailure(reloadedRun.advance(1U).has_value(), "Reloaded planet advances Deep Time to step 2");
-        const auto reloadedStepTwo = waitUntilPausedOrFailed(reloadedRun);
-        const auto expectedStepTwo = simulation::time::deepTimeBoundary(2U, 4U).value();
-        ok &= checkFailure(reloadedStepTwo.phase == planetRun::Phase::paused && reloadedStepTwo.snapshot &&
-                               reloadedStepTwo.snapshot->sample->time == expectedStepTwo,
-                           "Reloaded planet completes Deep Time step cleanly to exact step 2 boundary");
-    }
-    std::filesystem::remove(archivePath, removeError);
-
-    // Return original run to Deep Time and advance cleanly to step 2.
+    // Return run to Deep Time and advance cleanly to step 2.
     ok &= checkFailure(run.returnToDeepTime().has_value(), "Original PlanetRun::returnToDeepTime succeeds");
     const auto backDeep = waitUntilPausedOrFailed(run);
     ok &= checkFailure(backDeep.phase == planetRun::Phase::paused && backDeep.snapshot &&
@@ -457,44 +400,8 @@ bool checkPlanetEngine() {
     ok &= checkFailure(light.has_value() && light->irradianceWattsPerSquareMeter > 800.0,
                        "PlanetaryLight evaluates valid solar irradiance");
 
-    // 3. Test Archive v3 encoding/decoding, CRC-32 corruption rejection, legacy v2 rejection, and PlanetRestoration.
-    const auto encoded = planetRestoration::encode(stepOne);
-    ok &= checkFailure(encoded.has_value() && !encoded->empty(), "PlanetRestoration::encode produces archive v3 bytes");
-    if (encoded) {
-        auto corrupted = *encoded;
-        corrupted[corrupted.size() / 2U] ^= std::byte{0xFF};
-        ok &= checkFailure(!planetRestoration::decode(corrupted, 99U).has_value(),
-                           "CRC-32 rejects corrupted archive bytes");
-
-        auto legacyVersion = *encoded;
-        legacyVersion[8] = std::byte{2}; // formatVersion 2
-        ok &= checkFailure(!planetRestoration::decode(legacyVersion, 99U).has_value(),
-                           "Archive v3 rejects legacy v2 tetrahedral format cleanly");
-
-        auto legacySchema = *encoded;
-        legacySchema[20] = std::byte{12}; // productionGraphSchema version 12 (pre-crustalSurface archive parity)
-        ok &= checkFailure(!planetRestoration::decode(legacySchema, 99U).has_value(),
-                           "Archive rejects legacy productionGraphSchema v12 cleanly");
-
-        const auto restored = planetRestoration::decode(*encoded, 99U);
-        ok &= checkFailure(
-            restored.has_value() && restored->snapshot != nullptr &&
-                restored->snapshot->sample->time == stepOne.snapshot->sample->time &&
-                restored->snapshot->sample->matter->fields->revision == 2U &&
-                restored->snapshot->sample->matter->fields->internalEnergyJoules ==
-                    stepOne.snapshot->sample->matter->fields->internalEnergyJoules &&
-                restored->snapshot->sample->continuation.morphologyMemory != nullptr &&
-                restored->snapshot->sample->continuation == stepOne.snapshot->sample->continuation &&
-                restored->snapshot->tectonicSurface != nullptr && stepOne.snapshot->tectonicSurface != nullptr &&
-                *restored->snapshot->tectonicSurface == *stepOne.snapshot->tectonicSurface &&
-                restored->snapshot->crustalSurface != nullptr && stepOne.snapshot->crustalSurface != nullptr &&
-                *restored->snapshot->crustalSurface == *stepOne.snapshot->crustalSurface,
-            "PlanetRestoration::decode round-trips cooled Voronoi snapshot, morphology, tectonicSurface, and "
-            "crustalSurface bitwise");
-    }
-
-    // 4. Test bidirectional Deep Time <-> Day Time at intermediate step 1, archive roundtrip, and final step.
-    ok &= checkBidirectionalDayTimeAndArchive(run, stepOne);
+    // 3. Test bidirectional Deep Time <-> Day Time at intermediate step 1 and final step.
+    ok &= checkBidirectionalDayTime(run, stepOne);
     ok &= checkFailure(run.runTo(4U).has_value(), "PlanetRun::runTo(4) succeeds");
     const auto deepEnd = waitUntilPausedOrFailed(run);
     ok &= checkFailure(deepEnd.phase == planetRun::Phase::paused && deepEnd.snapshot->sample->time.step == 4U,
@@ -574,131 +481,6 @@ bool checkPlanetEngine() {
                     const auto t5 = std::chrono::steady_clock::now();
                     ok &= checkFailure(steppedTwo.has_value(), "benchmark steady step 2 succeeds");
                     stepTwoMs = std::chrono::duration<double, std::milli>(t5 - t4).count();
-
-                    // Addendum #3 P0: Exact Save/Load physical parity at 1 Myr (Seed 42, L=4, 2,562 cols, 0 extra
-                    // steps) AND bitwise-identical 1 Myr -> 2 Myr continuation!
-                    if (level == 4U && steppedTwo) {
-                        const planetRun::Status oneMegayearStatus{
-                            (*stepped)->runIdentity,
-                            benchConfig,
-                            1U,
-                            planetRun::Phase::paused,
-                            {},
-                            *stepped,
-                            planetRun::Revision{(*stepped)->runIdentity, (*stepped)->sample->matter->fields->revision,
-                                                (*stepped)->sample->time},
-                        };
-                        const auto archiveBytes = planetRestoration::encode(oneMegayearStatus);
-                        ok &= checkFailure(archiveBytes.has_value(), "1 Myr Seed 42 L=4 archive encode succeeds");
-                        if (archiveBytes) {
-                            const auto decodedStatus = planetRestoration::decode(*archiveBytes, 777U);
-                            ok &= checkFailure(decodedStatus.has_value() && decodedStatus->snapshot != nullptr,
-                                               "1 Myr Seed 42 L=4 archive decode succeeds");
-                            if (decodedStatus && decodedStatus->snapshot) {
-                                const auto& original = **stepped;
-                                const auto& restored = *decodedStatus->snapshot;
-                                const auto& grid = *original.sample->matter->grid;
-                                const double radiusMeters = original.sample->matter->reference.meanSurfaceRadiusMeters;
-                                bool parityOk =
-                                    original.sample->matter->fields->internalEnergyJoules ==
-                                        restored.sample->matter->fields->internalEnergyJoules &&
-                                    original.sample->matter->fields->surfaceRadiusMeters ==
-                                        restored.sample->matter->fields->surfaceRadiusMeters &&
-                                    original.sample->matter->fields->components ==
-                                        restored.sample->matter->fields->components &&
-                                    original.sample->continuation == restored.sample->continuation &&
-                                    original.tectonicSurface != nullptr && restored.tectonicSurface != nullptr &&
-                                    *original.tectonicSurface == *restored.tectonicSurface &&
-                                    original.crustalSurface != nullptr && restored.crustalSurface != nullptr &&
-                                    *original.crustalSurface == *restored.crustalSurface;
-                                double maximumHeatFluxDifference = 0.0;
-                                double maximumTemperatureDifference = 0.0;
-                                std::uint32_t faultColumn = 0U;
-                                std::uint32_t ventColumn = 1016U < grid.totalCellCount ? 1016U : 0U;
-                                std::uint32_t moltenColumn = 0U;
-                                if (original.tectonicSurface && restored.tectonicSurface) {
-                                    for (std::uint32_t columnIndex = 0U; columnIndex < grid.totalCellCount;
-                                         ++columnIndex) {
-                                        const double heatFluxDifference =
-                                            std::abs(original.tectonicSurface->columns[columnIndex]
-                                                         .convectiveHeatFluxWattsPerSquareMeter -
-                                                     restored.tectonicSurface->columns[columnIndex]
-                                                         .convectiveHeatFluxWattsPerSquareMeter);
-                                        maximumHeatFluxDifference =
-                                            std::max(maximumHeatFluxDifference, heatFluxDifference);
-                                        if (original.tectonicSurface->columns[columnIndex].faultRegime !=
-                                            simulation::crustalTectonics::FaultRegime::none) {
-                                            faultColumn = columnIndex;
-                                        }
-                                        if (original.tectonicSurface->columns[columnIndex]
-                                                .volcanicEruptionRateMetersPerSecond > 0.0) {
-                                            ventColumn = columnIndex;
-                                        }
-                                        const auto originalProperties =
-                                            surfaceExplorer::readSurfaceColumnProperties(original, columnIndex);
-                                        const auto restoredProperties =
-                                            surfaceExplorer::readSurfaceColumnProperties(restored, columnIndex);
-                                        maximumTemperatureDifference =
-                                            std::max(maximumTemperatureDifference,
-                                                     std::abs(originalProperties.temperatureKelvin -
-                                                              restoredProperties.temperatureKelvin));
-                                        if (originalProperties.liquidFraction > 0.1) {
-                                            moltenColumn = columnIndex;
-                                        }
-                                    }
-                                }
-                                const auto originalRelief = surfaceExplorer::prepareSurfaceRelief(original);
-                                const auto restoredRelief = surfaceExplorer::prepareSurfaceRelief(restored);
-                                double maximumGroundElevationDifference = 0.0;
-                                for (const std::uint32_t probeColumn : {1016U, ventColumn, faultColumn, moltenColumn}) {
-                                    if (probeColumn >= grid.totalCellCount) {
-                                        continue;
-                                    }
-                                    const auto direction = grid.cellDirections[probeColumn];
-                                    surfaceExplorer::SurfaceExplorer explorer{};
-                                    explorer.up = glm::normalize(glm::dvec3{
-                                        direction.coordinateX, direction.coordinateY, direction.coordinateZ});
-                                    const double originalGround =
-                                        surfaceExplorer::readSurfaceExplorerGroundElevationMeters(
-                                            explorer, radiusMeters, originalRelief.get());
-                                    const double restoredGround =
-                                        surfaceExplorer::readSurfaceExplorerGroundElevationMeters(
-                                            explorer, radiusMeters, restoredRelief.get());
-                                    maximumGroundElevationDifference = std::max(
-                                        maximumGroundElevationDifference, std::abs(originalGround - restoredGround));
-                                }
-                                ok &= checkFailure(
-                                    parityOk && maximumHeatFluxDifference == 0.0 &&
-                                        maximumTemperatureDifference == 0.0 && maximumGroundElevationDifference == 0.0,
-                                    "1 Myr Seed 42 encode->decode preserves fields, states, tectonicSurface, "
-                                    "convectiveHeatFlux (0.0 W/m^2), temperature (0.0 K), and ground elevation (0.0 "
-                                    "m)");
-                                auto restoredStepTwo =
-                                    planetRun::PlanetModel::advance(restored, *preparedTwo, benchmarkQueue);
-                                ok &= checkFailure(
-                                    restoredStepTwo.has_value() &&
-                                        (*restoredStepTwo)->sample->matter->fields->internalEnergyJoules ==
-                                            (*steppedTwo)->sample->matter->fields->internalEnergyJoules &&
-                                        (*restoredStepTwo)->sample->matter->fields->surfaceRadiusMeters ==
-                                            (*steppedTwo)->sample->matter->fields->surfaceRadiusMeters &&
-                                        (*restoredStepTwo)->sample->matter->fields->components ==
-                                            (*steppedTwo)->sample->matter->fields->components &&
-                                        (*restoredStepTwo)->sample->continuation ==
-                                            (*steppedTwo)->sample->continuation &&
-                                        (*restoredStepTwo)->tectonicSurface != nullptr &&
-                                        (*steppedTwo)->tectonicSurface != nullptr &&
-                                        *(*restoredStepTwo)->tectonicSurface == *(*steppedTwo)->tectonicSurface &&
-                                        (*restoredStepTwo)->crustalSurface != nullptr &&
-                                        (*steppedTwo)->crustalSurface != nullptr &&
-                                        *(*restoredStepTwo)->crustalSurface == *(*steppedTwo)->crustalSurface,
-                                    "Restored 1 Myr Seed 42 advances 1 Myr -> 2 Myr bitwise identically to live run");
-                                std::printf("  [Save/Load parity 1 Myr L=4] maxHeatFluxDiff=%.3e W/m^2 | "
-                                            "maxTempDiff=%.3e K | maxGroundDiff=%.3e m | 1->2 Myr bitwise=OK\n",
-                                            maximumHeatFluxDifference, maximumTemperatureDifference,
-                                            maximumGroundElevationDifference);
-                            }
-                        }
-                    }
                 }
             }
             const double initMs = std::chrono::duration<double, std::milli>(t1 - t0).count();

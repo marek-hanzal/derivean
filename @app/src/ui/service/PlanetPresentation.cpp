@@ -140,7 +140,12 @@ void DiagnosticHud::updatePlanet(const PlanetFrame& frame) {
         surfaceMapOverlayOpen_ = frame.surface.mapOverlayOpen;
         updateLayout();
     }
-    updateStorage(frame, runChanged);
+    if (interactive_) {
+        updateStorageButtons();
+        if (runChanged) {
+            clearStorageNotice();
+        }
+    }
     if (displayedRun_ == 0U) {
         return;
     }

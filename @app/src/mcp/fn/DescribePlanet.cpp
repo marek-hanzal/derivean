@@ -16,9 +16,6 @@ namespace derivean::application {
 namespace {
 
 using engine::planetRun::Phase;
-using engine::planetStorage::Operation;
-using engine::planetStorage::OperationKind;
-using engine::planetStorage::OperationPhase;
 using nlohmann::json;
 
 const char* phaseName(Phase phase) {
@@ -37,36 +34,6 @@ const char* phaseName(Phase phase) {
         return "failed";
     }
     throw std::logic_error("Unknown planet run phase");
-}
-
-const char* operationPhaseName(OperationPhase phase) {
-    switch (phase) {
-    case OperationPhase::pending:
-        return "pending";
-    case OperationPhase::succeeded:
-        return "succeeded";
-    case OperationPhase::failed:
-        return "failed";
-    }
-    throw std::logic_error("Unknown planet storage phase");
-}
-
-json describeStorage(const Operation& operation) {
-    json data{
-        {"operationNumber", std::to_string(operation.number)},
-        {"kind", operation.kind == OperationKind::save ? "save" : "load"},
-        {"phase", operationPhaseName(operation.phase)},
-    };
-    if (operation.revision) {
-        data["boundary"] = describeBoundary(*operation.revision);
-    }
-    if (operation.byteCount) {
-        data["byteCount"] = std::to_string(*operation.byteCount);
-    }
-    if (!operation.error.empty()) {
-        data["error"] = operation.error;
-    }
-    return data;
 }
 
 json describeView(const engine::planetView::View& view) {
@@ -155,15 +122,12 @@ nlohmann::json describePlanetFrame(const PlanetFrame& frame, std::optional<std::
 }
 
 nlohmann::json describePlanetState(const McpTools& tools) {
-    const auto status = tools.planet.readWithStorage();
-    auto data = describePlanet(status.run, tools.planet.view());
+    const auto status = tools.planet.read();
+    auto data = describePlanet(status, tools.planet.view());
     data["headless"] = tools.headless;
     data["inspectorVisible"] = tools.planet.inspectorVisible();
-    if (status.run.snapshot) {
-        data["surface"] = describeSurfaceStateMcp(tools.planet, status.run.snapshot);
-    }
-    if (status.operation) {
-        data["storage"] = describeStorage(*status.operation);
+    if (status.snapshot) {
+        data["surface"] = describeSurfaceStateMcp(tools.planet, status.snapshot);
     }
     if (const auto* presented = tools.planet.presented()) {
         data["presented"] = describePlanetFrame(*presented, tools.planet.presentedFrameNumber());

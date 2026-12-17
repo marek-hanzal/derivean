@@ -10,10 +10,6 @@
 #include <mutex>
 #include <thread>
 
-namespace derivean::engine::planetStorage {
-template <class Model> class StorageController;
-}
-
 namespace derivean::engine::planetRun {
 // Commands and boundary publication share a lock. No calculation, cancellation or join runs under it.
 template <class Model> class RunController final {
@@ -133,26 +129,6 @@ template <class Model> class RunController final {
     CommandResult advanceDayTime(std::floating_point auto) = delete;
 
   private:
-    friend class planetStorage::StorageController<Model>;
-
-    [[nodiscard]] std::uint64_t readIdentity() const {
-        const std::lock_guard lock(mutex);
-        return status.runIdentity;
-    }
-
-    CommandResult installRestored(std::uint64_t replacedIdentity, RunStatus<State>& restored,
-                                  std::stop_source& replacement) {
-        {
-            const std::lock_guard lock(mutex);
-            if (status.runIdentity != replacedIdentity) {
-                return std::unexpected("A different planet was started before the load completed");
-            }
-            replaceStatus(restored, replacement);
-        }
-        changed.notify_one();
-        return {};
-    }
-
     // The caller owns retirement of the superseded status and cancellation outside the lock.
     void replaceStatus(RunStatus<State>& next, std::stop_source& replacement) {
         std::swap(status, next);

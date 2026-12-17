@@ -1,16 +1,17 @@
 #pragma once
 
 #include "crustal-impacts/schema/ImpactCraterRecord.hpp"
+#include "history/service/PagedHistoryChannel.hpp"
 
 #include <cstdint>
 #include <vector>
 
 namespace derivean::simulation::crustalImpacts {
 
-// Authoritative planetary impact crater state persisted losslessly across Deep-Time steps and PlanetArchive.
-// Stores sub-resolution explicit macro craters, permanently baked L_surface flexural impact relief, material-bound
-// Lagrangian crust origins and surface remelt generations, continuous monotonic burial ramp bounds, and cumulative
-// bolide mass/energy accounting.
+// Authoritative planetary impact crater state persisted losslessly across Deep-Time steps.
+// Stores sub-resolution explicit macro craters in a pointer-stable paged history channel, permanently baked
+// L_surface flexural impact relief, material-bound Lagrangian crust origins and surface remelt generations,
+// continuous monotonic burial ramp bounds, and cumulative bolide mass/energy accounting.
 struct ImpactCraterCatalog {
     std::uint64_t bombardmentSeed = 0U;
     double elapsedBombardmentSeconds = 0.0;
@@ -23,7 +24,7 @@ struct ImpactCraterCatalog {
     double cumulativeImpactorDeliveredKineticEnergyJoules = 0.0;
     double cumulativeImpactMeltVolumeCubicMeters = 0.0;
 
-    std::vector<ImpactCraterRecord> macroCraters;
+    history::PagedHistoryChannel<ImpactCraterRecord> macroCraters;
     std::vector<float> cellImpactFluencePerSquareKilometer;
     std::vector<float> cellImpactBurialDepthMeters;
     std::vector<float> cellImpactBurialFluenceFloor;

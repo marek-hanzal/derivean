@@ -1,8 +1,8 @@
 #include "mcp/fn/DescribePlanetDiagnostics.hpp"
 #include "mcp/fn/DescribePlanetBoundary.hpp"
 #include "mcp/fn/DescribeReading.hpp"
-#include "planet-archive/constant/ProductionGraphSchema.hpp"
 #include "planet-diagnostics/fn/ReadPlanetInventory.hpp"
+#include "planet-run/constant/PlanetSimulationVersion.hpp"
 #include "planet-run/fn/DescribeRevision.hpp"
 #include "sample-time/schema/SampleTime.hpp"
 #include <span>
@@ -202,7 +202,7 @@ json describeConfiguration(const engine::planetRun::Status& status) {
             {"stepCount", std::to_string(configuration.stepCount)},
             {"mixingAmplitude", configuration.mixingAmplitude},
             {"initializationVersion", status.snapshot->version},
-            {"simulationVersion", engine::planetArchive::productionGraphSchema.version},
+            {"simulationVersion", engine::planetRun::planetSimulationVersion},
             {"initialPointCount", std::to_string(status.snapshot->initialPointCount)}};
 }
 } // namespace

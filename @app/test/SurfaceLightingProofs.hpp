@@ -34,7 +34,7 @@ struct LightingProofSite {
 [[nodiscard]] inline bool waitPlanetReadyTimeout(PlanetControl& planet, int timeoutSeconds) {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(timeoutSeconds);
     while (std::chrono::steady_clock::now() < deadline) {
-        static_cast<void>(planet.pumpStorage());
+        static_cast<void>(planet.pollBackgroundState());
         const auto status = planet.read();
         if (status.phase == engine::planetRun::Phase::paused && status.snapshot) {
             return true;

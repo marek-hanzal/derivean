@@ -6,14 +6,12 @@
 #include "planet-poi/schema/PlanetPointOfInterestCatalog.hpp"
 #include "planet-poi/schema/PointOfInterestCluster.hpp"
 #include "planet-poi/schema/PointOfInterestFilter.hpp"
-#include "planet-storage/schema/Operation.hpp"
 #include "planet-view/schema/View.hpp"
 #include "surface-bolides/schema/ExactBolideTimestamp.hpp"
 #include "surface-bolides/schema/UpcomingBolideForecast.hpp"
 #include "surface-explorer/schema/SurfaceMotion.hpp"
 #include "ui/planet/fn/PlanetViewport.hpp"
 #include "ui/schema/InterfaceResourceFunctions.hpp"
-#include "ui/schema/SaveBeforeQuit.hpp"
 #include "ui/service/InterfaceFileBackend.hpp"
 #include "ui/service/InterfaceRenderBackend.hpp"
 #include "ui/service/InterfaceSystemBackend.hpp"
@@ -58,9 +56,6 @@ class DiagnosticHud final : public Rml::EventListener {
     void updatePlanet(const PlanetFrame& frame);
     [[nodiscard]] bool renderOverlay(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* target);
     void finishFrameSubmission(bool wasSubmitted) noexcept;
-    [[nodiscard]] bool windowFramePresented(const PlanetFrame& frame);
-    void pollQuitAfterSave();
-    [[nodiscard]] bool quitFailureNeedsPresentation() const;
     [[nodiscard]] bool pollNotices(std::optional<std::uint64_t> nowNanoseconds = {});
     [[nodiscard]] int noticeWaitTimeoutMilliseconds(int maximumWaitMilliseconds,
                                                     std::optional<std::uint64_t> nowNanoseconds = {}) const noexcept;
@@ -164,12 +159,8 @@ class DiagnosticHud final : public Rml::EventListener {
     void dismissBanner(std::string_view bannerIdentifier);
     void clearTransientNotices();
     void requestQuit();
-    void requestStorage(engine::planetStorage::OperationKind kind);
-    void showStorageNotice(const std::string& message, bool error, bool dismissible, std::uint64_t durationNanoseconds);
     void clearStorageNotice();
-    void showStorageFailure(const engine::planetStorage::Operation& operation, bool previousPlanet);
-    void updateStorage(const PlanetFrame& frame, bool runChanged);
-    void updateStorageButtons(bool pending);
+    void updateStorageButtons();
     void handleKeyboard(const SDL_KeyboardEvent& event);
     void handleSurfaceKeyboard(const SDL_KeyboardEvent& event);
     void handlePointer(const SDL_Event& event);
@@ -233,13 +224,6 @@ class DiagnosticHud final : public Rml::EventListener {
     std::uint64_t lastSurfaceSpaceNanoseconds_ = 0U;
     std::uint64_t displayedRun_ = 0U;
     std::optional<std::uint64_t> displayedTarget_;
-    std::optional<std::pair<std::uint64_t, engine::planetStorage::OperationPhase>> displayedStorageState_;
-    std::optional<std::uint64_t> dismissedStorageOperationNumber_;
-    std::optional<std::uint64_t> saveFailureInNotice_;
-    bool storageNoticeDismissible_ = false;
-    bool storageNoticePending_ = false;
-    std::optional<std::uint64_t> storageNoticeDeadlineNanoseconds_;
-    SaveBeforeQuit saveBeforeQuit_;
     std::string feedback_;
     std::optional<std::uint64_t> feedbackDeadlineNanoseconds_;
     std::string calculationError_;

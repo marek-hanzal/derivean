@@ -13,6 +13,10 @@ namespace derivean::core {
 class WorkQueue;
 } // namespace derivean::core
 
+namespace derivean::simulation::history {
+class CausalHistoryLedger;
+} // namespace derivean::simulation::history
+
 namespace derivean::simulation::crustalImpacts {
 
 // Purely continuous physical inputs coupling absolute-time bolide flux, Pi-group cratering, mass/energy accretion,
@@ -41,8 +45,11 @@ struct CrustalImpactEvolutionInputs {
     // tests).
     std::span<const PhysicalBolideImpactEvent> explicitInjectedBolides;
     bool enableBackgroundBolideFlux = true;
-    std::uint32_t maximumMacroCraterRetentionCount = maximumSurvivingMacroCraterCount;
+    std::uint32_t maximumMacroCraterRetentionCount = defaultMaximumTechnicalMacroCraterCount;
     double bakedResolutionDiameterFactor = defaultBakedResolutionDiameterFactor;
+    history::CausalHistoryLedger* historyLedger = nullptr;
+    std::uint64_t historyRunIdentifier = 0U;
+    std::uint64_t historyPublishSequence = 0U;
 };
 
 struct CrustalImpactEvolutionSummary {

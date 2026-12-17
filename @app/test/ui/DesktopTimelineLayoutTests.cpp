@@ -134,13 +134,11 @@ void saveTimelineComparisonStrip(const SDL_Surface& pausedSurface, const SDL_Sur
 
 bool verifyTimelineAtResolution(render::device::GraphicsDevice& graphics, int widthPixels, int heightPixels,
                                 float expectedPhaseWidth, float expectedPlaybackWidth, bool captureComparison) {
-    TemporaryStorageDirectory storage;
     ui::DiagnosticHud desktop;
     if (!desktop.initialize(graphics, widthPixels, heightPixels, 1.0f, false, false)) {
         return false;
     }
     DesktopScene scene;
-    scene.planet.prepareStorage(storage.directories);
     desktop.bindPlanet(scene.planet);
 
     engine::planetRun::Configuration configuration{};
