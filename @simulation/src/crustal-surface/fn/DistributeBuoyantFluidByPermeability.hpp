@@ -64,12 +64,12 @@ struct PendingVolatileCondensationDeposit {
     return std::max(temperature, ambientTemperatureKelvin);
 }
 
-// Distributes ascending buoyant fluid across a parent mantle column's L_surface child cells strictly
-// proportional to continuous area-weighted local hydraulic permeability k_i(damage, strainRate).
-// Contains zero per-column orientation heuristics, zero binary fissure switches, and zero radial stencils.
+// Distributes ascending buoyant fluid across a parent mantle column's smooth C0 barycentric hat support (or child cells
+// when barycentricHatWeights is empty) strictly proportional to hatWeight * hydraulicPermeability(damage, strainRate)
+// * solidAngle, conserving exact total volume without coarse L_mantle hexagonal seams.
 [[nodiscard]] SurfaceFluidPermeabilityDistribution distributeBuoyantFluidByPermeability(
-    const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid, std::span<const std::uint32_t> childCells,
-    const CrustalSurfaceState& state);
+    const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid, std::span<const std::uint32_t> supportCells,
+    const CrustalSurfaceState& state, std::span<const double> barycentricHatWeights = {});
 
 // Read-only evaluation of exsolved volatile condensation against the shared pre-commit L_surface snapshot,
 // appending per-cell volume deposits for joint order-independent commit.

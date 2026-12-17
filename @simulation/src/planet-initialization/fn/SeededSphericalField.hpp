@@ -32,19 +32,21 @@ struct SphericalHarmonicWave {
 };
 
 struct SeededSphericalField {
-    static constexpr std::size_t waveCount = 24U;
+    static constexpr std::size_t octaveCount = 7U;
+    static constexpr std::size_t wavesPerOctave = 6U;
+    static constexpr std::size_t waveCount = octaveCount * wavesPerOctave;
     std::array<SphericalHarmonicWave, waveCount> waves{};
 
     [[nodiscard]] static SeededSphericalField build(std::uint64_t seed, std::uint64_t salt) noexcept {
         std::uint64_t state = seed ^ (salt * 0xD1B54A32D192ED03ULL);
         SeededSphericalField field{};
-        // Physically red giant-impact / hemispheric overturn spectrum dominated by spherical-harmonic degrees
-        // l = 1, 2, 3, 4 rather than high-wavenumber cellular seeds, with exact analytical S^2 zero mean per wave
-        // (Rayleigh plane-wave j_0(k) = sin(k)/k removal) preserving full physical thermal-mixing variance.
-        constexpr std::array<double, 4> octaveFrequencies{1.85, 3.0, 4.6, 6.8};
-        constexpr std::array<double, 4> octaveAmplitudes{0.50, 0.28, 0.15, 0.07};
+        // Broad red turbulent accretion / giant-impact power spectrum (P(k) ~ k^-2.0 across 7 octaves from planetary
+        // l = 1..3 plate wavelengths up to k = 25 coastal peninsulas and bays), with exact analytical S^2 zero mean
+        // per wave via Rayleigh plane-wave j_0(k) = sin(k)/k removal.
+        constexpr std::array<double, octaveCount> octaveFrequencies{1.85, 3.0, 4.6, 6.8, 10.5, 16.2, 25.0};
+        constexpr std::array<double, octaveCount> octaveAmplitudes{0.475, 0.265, 0.140, 0.065, 0.028, 0.016, 0.011};
         for (std::size_t index = 0U; index < waveCount; ++index) {
-            const std::size_t octave = index / 6U;
+            const std::size_t octave = index / wavesPerOctave;
             core::Vector3Double direction{nextUnitSigned(state), nextUnitSigned(state), nextUnitSigned(state)};
             const double length = std::sqrt(direction.coordinateX * direction.coordinateX +
                                             direction.coordinateY * direction.coordinateY +
@@ -58,7 +60,7 @@ struct SeededSphericalField {
                                direction.coordinateZ * scale},
                 .phaseRadians = phase,
                 .sphericalMeanOffset = std::sin(phase) * sphericalBesselZero,
-                .amplitude = octaveAmplitudes[octave] / 6.0,
+                .amplitude = octaveAmplitudes[octave] / static_cast<double>(wavesPerOctave),
             };
         }
         return field;

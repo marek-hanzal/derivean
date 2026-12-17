@@ -19,7 +19,10 @@
 namespace derivean::engine::planetPointOfInterest {
 
 PlanetPointOfInterestCatalog extractPlanetPointsOfInterest(const planetRun::Snapshot& snapshot,
-                                                           std::uint64_t planetSeed) {
+                                                           std::uint64_t planetSeed,
+                                                           bool refineTopographicElevationsWithRegionalCascade,
+                                                           core::WorkQueue* workQueue,
+                                                           const std::function<bool()>& shouldCancelRefinement) {
     PlanetPointOfInterestCatalog catalog{};
     if (!surfaceExplorer::hasValidSurfaceSnapshot(snapshot)) {
         return catalog;
@@ -182,7 +185,9 @@ PlanetPointOfInterestCatalog extractPlanetPointsOfInterest(const planetRun::Snap
     }
 
     // 3. Peaks & Basins (authoritative L_surface topographic extrema unified with 3D terrain & player landing).
-    appendTopographicPointsOfInterest(snapshot, statistics, separationCosine, catalog.pointsOfInterest, namingMetadata);
+    appendTopographicPointsOfInterest(snapshot, statistics, separationCosine, catalog.pointsOfInterest, namingMetadata,
+                                      refineTopographicElevationsWithRegionalCascade, workQueue,
+                                      shouldCancelRefinement);
 
     // 4. Planetary Anomalies (super-solidus thermal anomalies, gravity extremes, iron concentration, cold low, heat
     // flux).

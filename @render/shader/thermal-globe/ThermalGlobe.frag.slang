@@ -1,5 +1,6 @@
-// Cohesive orbital globe, 2:1 flat map, and space-sky fragment entry point (~270 lines): unifies natural
-// Lambertian + Planck blackbody radiance, atmospheric shell, linear-HDR output, and diagnostic overlays.
+// Cohesive orbital globe, 2:1 flat map, and space-sky fragment entry point (304 lines): unifies natural
+// Lambertian + Planck blackbody radiance, atmospheric shell, linear-HDR output, smooth barycentric hillshaded
+// elevation diagnostic rendering, and crisp non-interpolated cyclic diagnostic overlays.
 #include "globe-axis/GlobeAxis.slang"
 #include "space-sky/EvaluateSpaceSky.slang"
 #include "thermal-globe/SampleThermalGlobeRegions.slang"
@@ -37,17 +38,48 @@ float3 evaluateHillshadedSurfaceNormal(float3 geometricNormal, ThermalGlobeRegio
     return normalize(geometricNormal - tangentGradient);
 }
 
+float3 evaluateObliqueInspectionLightDirection(float3 geometricNormal) {
+    const float3 referenceAxis = abs(geometricNormal.y) < 0.92 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
+    const float3 tangentEast = normalize(cross(referenceAxis, geometricNormal));
+    const float3 tangentNorth = cross(geometricNormal, tangentEast);
+    return normalize(geometricNormal * 0.86 - tangentEast * 0.36 + tangentNorth * 0.36);
+}
+
+// Evaluates diagnostic map color: applies smooth C0 barycentric hypsometric interpolation + subtle Lambertian
+// topographic hillshading on Elevation (identified unambiguously by colorAndScalar.w == surfaceElevationMeters
+// across the dual triangle), while preserving discrete nearest-cell hues on cyclic azimuth layers (Crustal Motion).
+float3 evaluateDiagnosticSurfaceColor(float3 geometricNormal, ThermalGlobeRegionSample regionSample,
+                                      float2 pixelPosition) {
+    const GlobeCellVisualRecord visual0 = loadGlobeCellVisual(regionSample.triangleVertices.x);
+    const GlobeCellVisualRecord visual1 = loadGlobeCellVisual(regionSample.triangleVertices.y);
+    const GlobeCellVisualRecord visual2 = loadGlobeCellVisual(regionSample.triangleVertices.z);
+    const bool isElevationLayer =
+        abs(visual0.colorAndScalar.w - visual0.surfaceElevationGradientAndMeters.w) <= 1.0e-3 &&
+        abs(visual1.colorAndScalar.w - visual1.surfaceElevationGradientAndMeters.w) <= 1.0e-3 &&
+        abs(visual2.colorAndScalar.w - visual2.surfaceElevationGradientAndMeters.w) <= 1.0e-3;
+    if (!isElevationLayer) {
+        return loadGlobeCellVisual(regionSample.nearestCell).colorAndScalar.xyz;
+    }
+    const float3 weights = regionSample.barycentricWeights;
+    const float3 linearBaseColor =
+        decodeSrgbToLinear(saturate(visual0.colorAndScalar.xyz)) * weights.x +
+        decodeSrgbToLinear(saturate(visual1.colorAndScalar.xyz)) * weights.y +
+        decodeSrgbToLinear(saturate(visual2.colorAndScalar.xyz)) * weights.z;
+    const float3 shadingNormal = evaluateHillshadedSurfaceNormal(geometricNormal, regionSample);
+    const float3 lightDirection = evaluateObliqueInspectionLightDirection(geometricNormal);
+    const float flatReferenceDot = dot(geometricNormal, lightDirection);
+    const float hillshadeFactor =
+        clamp(1.0 + 0.52 * (dot(shadingNormal, lightDirection) - flatReferenceDot), 0.72, 1.18);
+    return encodeLinearToDitheredSrgb(linearBaseColor * hillshadeFactor, pixelPosition);
+}
+
 // Evaluates physical Lambertian solar irradiance + analytic lunar eclipse shadow when daylight is enabled,
 // or full-planet flat inspection daylight (illuminating both day and night hemispheres with subtle oblique
 // relief hillshading) when the player toggles daylight off with [D].
 float evaluateSolarReflectedIrradiance(float3 geometricNormal, float3 shadingNormal) {
     const float nightAmbient = 0.018;
     if (uniforms.mapScaleAndVisibility.w <= 0.5) {
-        const float3 referenceAxis = abs(geometricNormal.y) < 0.92 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
-        const float3 tangentEast = normalize(cross(referenceAxis, geometricNormal));
-        const float3 tangentNorth = cross(geometricNormal, tangentEast);
-        const float3 inspectionLightDirection =
-            normalize(geometricNormal * 0.86 - tangentEast * 0.36 + tangentNorth * 0.36);
+        const float3 inspectionLightDirection = evaluateObliqueInspectionLightDirection(geometricNormal);
         return 0.14 + 0.88 * saturate(dot(shadingNormal, inspectionLightDirection));
     }
     const float3 sunDirection = uniforms.spaceSky.eclipseGeometry.sunCenterAndRadius.w > 0.0 ?
@@ -94,7 +126,8 @@ float4 fragmentMain(ThermalGlobeVertexOutput input) : SV_Target {
             const ThermalGlobeRegionSample sample = regionalMap ? sampleThermalGlobeRegion(direction) : (ThermalGlobeRegionSample)0;
             const uint region = sample.nearestCell;
             if (diagnosticMap) {
-                displayColor = regionalMap ? loadGlobeCellVisual(region).colorAndScalar.xyz : float3(0.0);
+                displayColor =
+                    regionalMap ? evaluateDiagnosticSurfaceColor(direction, sample, input.clipPosition.xy) : float3(0.0);
             } else {
                 const float3 shadingNormal = regionalMap ? evaluateHillshadedSurfaceNormal(direction, sample) : direction;
                 const float reflectedIrradiance = evaluateSolarReflectedIrradiance(direction, shadingNormal);
@@ -200,7 +233,8 @@ float4 fragmentMain(ThermalGlobeVertexOutput input) : SV_Target {
                 locatedRegion, normal, rightDirectionStep, downDirectionStep, showGrid, showEdgeOverlay);
         }
         if (diagnosticMap) {
-            globeColor = regionalMap ? loadGlobeCellVisual(locatedRegion).colorAndScalar.xyz : float3(0.0);
+            globeColor =
+                regionalMap ? evaluateDiagnosticSurfaceColor(normal, sample, input.clipPosition.xy) : float3(0.0);
         } else {
             const float3 shadingNormal = regionalMap ? evaluateHillshadedSurfaceNormal(normal, sample) : normal;
             const float reflectedIrradiance = evaluateSolarReflectedIrradiance(normal, shadingNormal);

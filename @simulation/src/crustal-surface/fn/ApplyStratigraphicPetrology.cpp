@@ -1,4 +1,4 @@
-// Cohesive parallel stratigraphic petrology & root-removal kernel (~534 lines): exact multi-species Clapeyron
+// Cohesive parallel stratigraphic petrology & root-removal kernel (562 lines): exact multi-species Clapeyron
 // metamorphism, lower-crustal anatexis, Rayleigh-Taylor delamination, and thermal asthenospheric ablation with
 // O(1) monotone CSR cursors, chemical-family mass conservation, and 1T == NT bitwise determinism.
 #include "crustal-surface/fn/ApplyStratigraphicPetrology.hpp"
@@ -264,6 +264,27 @@ StratigraphicPetrologySummary applyStratigraphicMetamorphismAndAnatexis(
             const double skinTemperature =
                 std::max(static_cast<double>(stateInOut.surfaceSkinTemperatureKelvin[cellIndex]), 100.0);
             const double mantleTemperature = std::max(inputs.upperMantleTemperatureKelvin[cellIndex], skinTemperature);
+            // Conductive lithospheric geotherm base sits at the basement rock's rheological lockup isotherm (Turcotte
+            // & Schubert 2014 Ch. 4; Solomatov 2000), matching PopulateThinShellInputs: super-liquidus deep mantle
+            // temperatures drive thermal root ablation below lithosphereThickness without unphysically melting thin
+            // oceanic basalt floors into global felsic crust.
+            double solidLithosphereBaseTemperature = mantleTemperature;
+            const auto* basementEquation = (lookup.defaultMantleSpeciesKey < maximumIndexedSpeciesKey)
+                                               ? lookup.equations[lookup.defaultMantleSpeciesKey]
+                                               : nullptr;
+            if (basementEquation != nullptr) {
+                const double lithosphereBasePressure = mantleDensity * gravity * lithosphereThickness;
+                const double solidusKelvin =
+                    thermodynamics::solidusTemperatureKelvin(*basementEquation, lithosphereBasePressure);
+                const double liquidusKelvin =
+                    thermodynamics::liquidusTemperatureKelvin(*basementEquation, lithosphereBasePressure);
+                const double lockupKelvin =
+                    solidusKelvin + std::clamp(basementEquation->meltPercolationThreshold, 0.0, 1.0) *
+                                        std::max(0.0, liquidusKelvin - solidusKelvin);
+                if (lockupKelvin > skinTemperature) {
+                    solidLithosphereBaseTemperature = std::min(mantleTemperature, lockupKelvin);
+                }
+            }
 
             const double capThickness =
                 std::max(static_cast<double>(stateInOut.layerThicknessMeters[surfaceCapLayerIndex][cellIndex]), 0.0);
@@ -356,7 +377,7 @@ StratigraphicPetrologySummary applyStratigraphicMetamorphismAndAnatexis(
                 const double midpointPressure = overburdenPressure + 0.5 * layerDensity * gravity * thickness;
                 const double depthFraction = std::clamp(midpointDepth / lithosphereThickness, 0.0, 1.0);
                 const double midpointTemperature =
-                    skinTemperature + depthFraction * (mantleTemperature - skinTemperature);
+                    skinTemperature + depthFraction * (solidLithosphereBaseTemperature - skinTemperature);
                 overburdenDepth += thickness;
                 overburdenPressure += layerDensity * gravity * thickness;
                 if (thickness > 1.0) {
@@ -379,9 +400,14 @@ StratigraphicPetrologySummary applyStratigraphicMetamorphismAndAnatexis(
                 const double midpointPressure = overburdenPressure + 0.5 * layerDensity * gravity * thickness;
                 const double depthFraction = std::clamp(midpointDepth / lithosphereThickness, 0.0, 1.0);
                 const double midpointTemperature =
-                    skinTemperature + depthFraction * (mantleTemperature - skinTemperature);
+                    skinTemperature + depthFraction * (solidLithosphereBaseTemperature - skinTemperature);
                 overburdenDepth += thickness;
                 overburdenPressure += layerDensity * gravity * thickness;
+                // Basal dehydration anatexis initiates at the hot Moho base of thickened mafic lower crust (Rapp &
+                // Watson 1995; Petford et al. 2000), while solid-state metamorphism uses layer-midpoint P-T.
+                const double baseDepthFraction = std::clamp(overburdenDepth / lithosphereThickness, 0.0, 1.0);
+                const double lowerCrustBaseTemperature =
+                    skinTemperature + baseDepthFraction * (solidLithosphereBaseTemperature - skinTemperature);
                 if (thickness > 1.0) {
                     if (applyMetamorphismToLayerSpecies(lowerSpecies, lowerActiveMask, lookup,
                                                         metamorphicConvertedFractions, metamorphicSpeciesMask,
@@ -416,9 +442,10 @@ StratigraphicPetrologySummary applyStratigraphicMetamorphismAndAnatexis(
                             const double solidus = thermodynamics::solidusTemperatureKelvin(equation, midpointPressure);
                             const double liquidus =
                                 thermodynamics::liquidusTemperatureKelvin(equation, midpointPressure);
-                            if (productEquation != nullptr && midpointTemperature > solidus && liquidus > solidus) {
+                            if (productEquation != nullptr && lowerCrustBaseTemperature > solidus &&
+                                liquidus > solidus) {
                                 const double meltFraction =
-                                    std::clamp((midpointTemperature - solidus) / (liquidus - solidus), 0.0, 1.0);
+                                    std::clamp((lowerCrustBaseTemperature - solidus) / (liquidus - solidus), 0.0, 1.0);
                                 const auto* restiteEquation =
                                     (equation.metamorphicProductComponent != 0U &&
                                      equation.metamorphicProductComponent < maximumIndexedSpeciesKey)

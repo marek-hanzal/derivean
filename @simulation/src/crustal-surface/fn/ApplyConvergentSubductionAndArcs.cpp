@@ -1,7 +1,7 @@
-// Cohesive continuous asymmetric subduction & offset arc magmatism kernel (794 lines): evaluates EOS slab-depth
+// Cohesive continuous asymmetric subduction & offset arc magmatism kernel (873 lines): evaluates EOS slab-depth
 // buoyancy (Cloos 1993), smooth one-sided polarity across closing Voronoi edges, mass-conserving deep-mantle return
-// plus ~180 km barycentric overriding-plate arc magmatism (Stern 2002), and zero-mean flexural trench deflection
-// with exact 1T == NT bitwise determinism.
+// plus ~180 km overriding-plate Gaussian ~120 km arc-belt magmatism (Stern 2002; Clift & Vannucchi 2004), and zero-mean
+// flexural trench deflection with exact 1T == NT bitwise determinism.
 #include "crustal-surface/fn/ApplyConvergentSubductionAndArcs.hpp"
 
 #include "crustal-surface/fn/StratigraphyMultiSpeciesInventory.hpp"
@@ -32,13 +32,15 @@ constexpr double polarityBuoyancyScaleKilogramsPerSquareMeter = 0.8e6;
 constexpr double minimumRuptureConvergenceScalePerSecond = 8.0e-16;
 constexpr double baselineOceanicCrustFloorMeters = 4500.0;
 // Stern (2002) / Clift & Vannucchi (2004): ~15-20% of subducted oceanic crustal mass flux returns via slab dehydration
-// and mantle-wedge partial melting as volcanic island-arc or continental-arc crust ~180 km behind the trench; the
-// remainder descends conservatively into the deep mantle.
-constexpr double arcMagmatismMassFraction = 0.11;
+// and mantle-wedge partial melting as a ~100-150 km wide volcanic island-arc or continental-arc belt ~180 km behind the
+// trench; the remainder descends conservatively into the deep mantle.
+constexpr double arcMagmatismMassFraction = 0.18;
 constexpr double arcTrenchGapMeters = 180000.0;
+constexpr double arcBeltGaussianHalfWidthMeters = 45000.0; // FWHM ~106 km (Stern 2002) prevents concave-trench spikes
+constexpr std::size_t maximumArcFootprintCells = 24U;
 // Turcotte & Schubert (2014, §3.16) / Stern (2002): flexural slab-bending trench deflection amplitude [m] and
 // characteristic active subduction convergence & negative-buoyancy scales.
-constexpr double maximumTrenchFlexuralDrawdownMeters = 4000.0;
+constexpr double maximumTrenchFlexuralDrawdownMeters = 5500.0;
 constexpr double referenceSubductionConvergenceRatePerSecond = 1.5e-15;
 constexpr double referenceSlabNegativeBuoyancyKilogramsPerSquareMeter = 2.0e6;
 
@@ -72,13 +74,84 @@ void dispatchSubductionChunks(std::size_t count, core::WorkQueue* workQueue, Cal
     }
 }
 
+// Builds a normalized C0 Gaussian arc-belt footprint (~120 km FWHM) around the barycentric ~180 km inland target
+// triangle so concave trenches cannot focus multiple trench cells onto one single L=7 cell, while collapsing
+// smoothly to the 3-vertex barycentric triangle on coarser meshes (exact sum of weights == 1.0).
+std::size_t buildArcBeltFootprint(const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid, double planetRadiusMeters,
+                                  const std::array<std::uint32_t, 3>& targetVertices,
+                                  const std::array<double, 3>& targetWeights,
+                                  std::array<std::uint32_t, maximumArcFootprintCells>& footprintCellsOut,
+                                  std::array<double, maximumArcFootprintCells>& footprintWeightsOut) noexcept {
+    constexpr double inverseTwoSigmaSquared = 0.5 / (arcBeltGaussianHalfWidthMeters * arcBeltGaussianHalfWidthMeters);
+    std::size_t footprintCount = 0U;
+    const auto accumulateFootprintWeight = [&](std::uint32_t cellIndex, double weight) noexcept {
+        if (!(weight > 0.0)) {
+            return;
+        }
+        for (std::size_t slot = 0U; slot < footprintCount; ++slot) {
+            if (footprintCellsOut[slot] == cellIndex) {
+                footprintWeightsOut[slot] += weight;
+                return;
+            }
+        }
+        if (footprintCount < maximumArcFootprintCells) {
+            footprintCellsOut[footprintCount] = cellIndex;
+            footprintWeightsOut[footprintCount] = weight;
+            ++footprintCount;
+        }
+    };
+
+    for (std::size_t corner = 0U; corner < 3U; ++corner) {
+        const double cornerWeight = targetWeights[corner];
+        if (!(cornerWeight > 0.0)) {
+            continue;
+        }
+        const std::uint32_t vertexCell = targetVertices[corner];
+        const auto& vertexDirection = surfaceGrid.cellDirections[vertexCell];
+        const std::uint8_t neighborCount = surfaceGrid.cellPolygonVertexCounts[vertexCell];
+        std::array<double, 6> neighborKernels{};
+        double localKernelSum = 1.0;
+        for (std::uint8_t neighborSlot = 0U; neighborSlot < neighborCount; ++neighborSlot) {
+            const std::uint32_t neighborCell = surfaceGrid.cellNeighborIndices[vertexCell][neighborSlot];
+            const core::Vector3Double chord =
+                core::subtractVectors(surfaceGrid.cellDirections[neighborCell], vertexDirection);
+            const double chordDistanceMeters = planetRadiusMeters * core::computeVectorLength(chord);
+            const double exponent = -(chordDistanceMeters * chordDistanceMeters) * inverseTwoSigmaSquared;
+            const double kernel = (exponent > -30.0) ? std::exp(exponent) : 0.0;
+            neighborKernels[neighborSlot] = kernel;
+            localKernelSum += kernel;
+        }
+        const double normalizedScale = cornerWeight / localKernelSum;
+        accumulateFootprintWeight(vertexCell, normalizedScale);
+        for (std::uint8_t neighborSlot = 0U; neighborSlot < neighborCount; ++neighborSlot) {
+            if (neighborKernels[neighborSlot] > 0.0) {
+                const std::uint32_t neighborCell = surfaceGrid.cellNeighborIndices[vertexCell][neighborSlot];
+                accumulateFootprintWeight(neighborCell, normalizedScale * neighborKernels[neighborSlot]);
+            }
+        }
+    }
+
+    world::CompensatedSum totalWeightSum{};
+    for (std::size_t slot = 0U; slot < footprintCount; ++slot) {
+        world::accumulate(totalWeightSum, footprintWeightsOut[slot]);
+    }
+    const double totalWeight = world::combined(totalWeightSum);
+    if (totalWeight > 0.0) {
+        const double inverseTotalWeight = 1.0 / totalWeight;
+        for (std::size_t slot = 0U; slot < footprintCount; ++slot) {
+            footprintWeightsOut[slot] *= inverseTotalWeight;
+        }
+    }
+    return footprintCount;
+}
+
 // Resolves EOS-driven arc partial-melt differentiation products conserving exact species mass (upperMass + lowerMass ==
 // arcMassKilograms). Zero species-name checks: follows equation.partialMeltProductComponent metadata only.
 void emitConservedArcProducts(const SpeciesPropertyLookup& lookup, std::uint8_t parentSpeciesKey,
                               double arcMassKilograms, double ambientMantleDensity,
-                              const std::array<std::uint32_t, 3>& targetVertices,
-                              const std::array<double, 3>& targetWeights, std::vector<PendingArcDeposit>& depositsOut,
-                              world::CompensatedSum& arcVolumeOut, world::CompensatedSum& arcMassOut) {
+                              std::span<const std::uint32_t> targetCells, std::span<const double> targetWeights,
+                              std::vector<PendingArcDeposit>& depositsOut, world::CompensatedSum& arcVolumeOut,
+                              world::CompensatedSum& arcMassOut) {
     if (!(arcMassKilograms > 0.0) || parentSpeciesKey == 0U || parentSpeciesKey >= maximumIndexedSpeciesKey) {
         return;
     }
@@ -127,11 +200,11 @@ void emitConservedArcProducts(const SpeciesPropertyLookup& lookup, std::uint8_t 
         const std::uint8_t targetLayerSlot = (targetLayer == upperCrustLayerIndex) ? 1U : 0U;
         world::accumulate(arcVolumeOut, totalVolume);
         world::accumulate(arcMassOut, massKilograms);
-        for (std::size_t corner = 0U; corner < 3U; ++corner) {
-            const double weight = targetWeights[corner];
+        for (std::size_t slot = 0U; slot < targetCells.size(); ++slot) {
+            const double weight = targetWeights[slot];
             if (weight > 0.0) {
                 depositsOut.push_back(PendingArcDeposit{
-                    .targetCellIndex = targetVertices[corner],
+                    .targetCellIndex = targetCells[slot],
                     .targetLayerSlot = targetLayerSlot,
                     .speciesKey = speciesKey,
                     .volumeCubicMeters = weight * totalVolume,
@@ -500,14 +573,20 @@ ConvergentSubductionSummary applyConvergentSubductionAndArcMagmatism(
             }
             const auto arcLocation =
                 world::voronoiSphere::locateDelaunayBarycentricWithHint(surfaceGrid, arcPointDirection, hintTriangle);
+            std::array<std::uint32_t, maximumArcFootprintCells> arcFootprintCells{};
+            std::array<double, maximumArcFootprintCells> arcFootprintWeights{};
+            const std::size_t arcFootprintCount =
+                buildArcBeltFootprint(surfaceGrid, planetRadiusMeters, arcLocation.vertexCellIndices,
+                                      arcLocation.barycentricWeights, arcFootprintCells, arcFootprintWeights);
             std::uint32_t remainingMask = removedSpeciesMask;
             while (remainingMask != 0U) {
                 const auto speciesKey = static_cast<std::uint8_t>(std::countr_zero(remainingMask));
                 remainingMask &= remainingMask - 1U;
                 const double arcMass = arcMagmatismMassFraction * removedMassBySpecies[speciesKey];
-                emitConservedArcProducts(lookup, speciesKey, arcMass, mantleDensity, arcLocation.vertexCellIndices,
-                                         arcLocation.barycentricWeights, localArcDeposits, localArcVolume,
-                                         localArcMass);
+                emitConservedArcProducts(lookup, speciesKey, arcMass, mantleDensity,
+                                         std::span<const std::uint32_t>(arcFootprintCells.data(), arcFootprintCount),
+                                         std::span<const double>(arcFootprintWeights.data(), arcFootprintCount),
+                                         localArcDeposits, localArcVolume, localArcMass);
             }
         }
 

@@ -1,6 +1,6 @@
-// Cohesive L_surface multi-species surface fluid transport orchestrator (~421 lines): canonical source ordering,
-// read-only permeability/volatile evaluation, joint gravity-current solve, pending carry-over, and deterministic
-// commit.
+// Cohesive L_surface multi-species surface fluid transport orchestrator (522 lines): canonical source ordering,
+// co-eruption province synchronization, permeability evaluation, joint gravity-current solve, pending carry-over, and
+// deterministic commit.
 #include "crustal-surface/fn/EvolveSurfaceFluidTransport.hpp"
 
 #include "crustal-surface/fn/AdvanceSurfaceFluidGravityCurrent.hpp"
@@ -131,22 +131,32 @@ SurfaceFluidTransportSummary evolveSurfaceFluidTransport(const world::voronoiSph
             continue;
         }
 
+        const bool hasBarycentricSupport = mapping.barycentricSupportOffsetsByMantleColumn.size() ==
+                                           static_cast<std::size_t>(mapping.mantleColumnCount) + 1U;
+        std::span<const std::uint32_t> supportCells = childCells;
+        std::span<const double> supportWeights{};
+        if (hasBarycentricSupport) {
+            const std::uint32_t supportBegin =
+                mapping.barycentricSupportOffsetsByMantleColumn[record.mantleColumnIndex];
+            const std::uint32_t supportEnd =
+                mapping.barycentricSupportOffsetsByMantleColumn[record.mantleColumnIndex + 1U];
+            if (supportEnd > supportBegin) {
+                supportCells = std::span<const std::uint32_t>(
+                    mapping.barycentricSupportCellsByMantleColumn.data() + supportBegin, supportEnd - supportBegin);
+                supportWeights = std::span<const double>(
+                    mapping.barycentricSupportWeightsByMantleColumn.data() + supportBegin, supportEnd - supportBegin);
+            }
+        }
+
         const double basalReturnFraction = std::clamp(record.basalReturnFraction, 0.0, 0.49);
         if (basalReturnFraction > 0.0) {
             if (basalRetentionByCell.empty()) {
                 basalRetentionByCell.assign(cellCount, 1.0);
             }
-            const bool hasBarycentricSupport = mapping.barycentricSupportOffsetsByMantleColumn.size() ==
-                                               static_cast<std::size_t>(mapping.mantleColumnCount) + 1U;
-            if (hasBarycentricSupport) {
-                const std::uint32_t supportBegin =
-                    mapping.barycentricSupportOffsetsByMantleColumn[record.mantleColumnIndex];
-                const std::uint32_t supportEnd =
-                    mapping.barycentricSupportOffsetsByMantleColumn[record.mantleColumnIndex + 1U];
-                for (std::uint32_t supportSlot = supportBegin; supportSlot < supportEnd; ++supportSlot) {
-                    const std::uint32_t cellIndex = mapping.barycentricSupportCellsByMantleColumn[supportSlot];
-                    const double weight =
-                        std::clamp(mapping.barycentricSupportWeightsByMantleColumn[supportSlot], 0.0, 1.0);
+            if (!supportWeights.empty()) {
+                for (std::size_t supportSlot = 0U; supportSlot < supportCells.size(); ++supportSlot) {
+                    const std::uint32_t cellIndex = supportCells[supportSlot];
+                    const double weight = std::clamp(supportWeights[supportSlot], 0.0, 1.0);
                     const double weightedReturn = std::clamp(basalReturnFraction * weight, 0.0, 0.49);
                     if (!(weightedReturn > 0.0)) {
                         continue;
@@ -167,7 +177,8 @@ SurfaceFluidTransportSummary evolveSurfaceFluidTransport(const world::voronoiSph
             }
         }
 
-        distributions[sourceIndex] = distributeBuoyantFluidByPermeability(surfaceGrid, childCells, stateInOut);
+        distributions[sourceIndex] =
+            distributeBuoyantFluidByPermeability(surfaceGrid, supportCells, stateInOut, supportWeights);
         if (record.condensableVolatileComponent != 0U && record.exsolvedVolatileVolumeCubicMeters > 0.0) {
             world::accumulate(totalRequestedVolatileVolume, record.exsolvedVolatileVolumeCubicMeters);
             accumulateExsolvedVolatileCondensation(surfaceGrid, radiusSquaredSquareMeters, distributions[sourceIndex],
@@ -233,6 +244,96 @@ SurfaceFluidTransportSummary evolveSurfaceFluidTransport(const world::voronoiSph
                 injection.speciesVolumeFractions[index] = entry.volumeFraction;
             }
             injections.push_back(injection);
+        }
+
+        // Co-inject spatially overlapping positive-duration L_mantle volcanic columns within a 4x timescale window as
+        // one simultaneous continuous volcanic province at their volume-weighted mean spread duration. Prevents small
+        // inter-column cooling-duration differences from injecting adjacent L_mantle barycentric hats sequentially as
+        // isolated cones that evacuate L_mantle vertices and collide into artificial triangular waffle ridges at
+        // L_mantle triangle centers, while leaving spatially disjoint or widely staggered eruptions completely
+        // decoupled and strictly permutation-invariant.
+        if (injections.size() >= 2U) {
+            constexpr std::uint32_t invalidInjectionIndex = ~0U;
+            constexpr double maximumProvinceDurationRatio = 4.0;
+            std::vector<std::uint32_t> parent(injections.size());
+            std::iota(parent.begin(), parent.end(), 0U);
+            const auto findRoot = [&](std::uint32_t node) noexcept {
+                while (parent[node] != node) {
+                    parent[node] = parent[parent[node]];
+                    node = parent[node];
+                }
+                return node;
+            };
+            const auto unite = [&](std::uint32_t firstNode, std::uint32_t secondNode) noexcept {
+                const std::uint32_t firstRoot = findRoot(firstNode);
+                const std::uint32_t secondRoot = findRoot(secondNode);
+                if (firstRoot != secondRoot) {
+                    parent[std::max(firstRoot, secondRoot)] = std::min(firstRoot, secondRoot);
+                }
+            };
+
+            std::vector<std::uint32_t> latestInjectionByCell(cellCount, invalidInjectionIndex);
+            for (std::uint32_t injectionIndex = 0U; injectionIndex < injections.size(); ++injectionIndex) {
+                const auto& injection = injections[injectionIndex];
+                if (!(injection.spreadDurationSeconds > 0.0) || injection.distribution == nullptr) {
+                    continue;
+                }
+                for (const std::uint32_t sourceCell : injection.distribution->sourceCells) {
+                    const std::uint32_t previousIndex = latestInjectionByCell[sourceCell];
+                    if (previousIndex != invalidInjectionIndex &&
+                        injections[previousIndex].spreadDurationSeconds <=
+                            maximumProvinceDurationRatio * injection.spreadDurationSeconds) {
+                        unite(previousIndex, injectionIndex);
+                    }
+                    latestInjectionByCell[sourceCell] = injectionIndex;
+                }
+            }
+
+            std::vector<world::CompensatedSum> provinceVolumeSums(injections.size());
+            std::vector<world::CompensatedSum> provinceWeightedDurationSums(injections.size());
+            std::vector<std::uint32_t> provinceMemberCounts(injections.size(), 0U);
+            for (std::uint32_t injectionIndex = 0U; injectionIndex < injections.size(); ++injectionIndex) {
+                const auto& injection = injections[injectionIndex];
+                if (!(injection.spreadDurationSeconds > 0.0)) {
+                    continue;
+                }
+                const std::uint32_t root = findRoot(injectionIndex);
+                const double volumeWeight = std::max(injection.emergingFluidVolumeCubicMeters, 1.0);
+                world::accumulate(provinceVolumeSums[root], volumeWeight);
+                world::accumulate(provinceWeightedDurationSums[root], volumeWeight * injection.spreadDurationSeconds);
+                ++provinceMemberCounts[root];
+            }
+
+            double synchronizedMaximumSpreadTimeSeconds = 0.0;
+            if (hasPendingMobileFluid) {
+                for (const auto& pendingCell : stateInOut.pendingMobileSurfaceFluid.cells) {
+                    if (pendingCell.thicknessMeters > 0.0) {
+                        synchronizedMaximumSpreadTimeSeconds =
+                            std::max(synchronizedMaximumSpreadTimeSeconds,
+                                     std::max(pendingCell.remainingSpreadDurationSeconds, 0.0));
+                    }
+                }
+            }
+            for (std::uint32_t injectionIndex = 0U; injectionIndex < injections.size(); ++injectionIndex) {
+                auto& injection = injections[injectionIndex];
+                if (!(injection.spreadDurationSeconds > 0.0)) {
+                    continue;
+                }
+                const std::uint32_t root = findRoot(injectionIndex);
+                if (provinceMemberCounts[root] >= 2U) {
+                    const double totalWeight = world::combined(provinceVolumeSums[root]);
+                    if (totalWeight > 0.0) {
+                        injection.spreadDurationSeconds =
+                            world::combined(provinceWeightedDurationSums[root]) / totalWeight;
+                    }
+                }
+                synchronizedMaximumSpreadTimeSeconds =
+                    std::max(synchronizedMaximumSpreadTimeSeconds, injection.spreadDurationSeconds);
+            }
+            maximumSpreadTimeSeconds = synchronizedMaximumSpreadTimeSeconds;
+            for (auto& injection : injections) {
+                injection.injectTimeSeconds = std::max(0.0, maximumSpreadTimeSeconds - injection.spreadDurationSeconds);
+            }
         }
 
         SurfaceFluidTransportWorkspace workspace{

@@ -44,6 +44,7 @@ struct StratigraphicPetrologySummary {
     double arcEmplacedCrustVolumeCubicMeters = 0.0;
     double arcEmplacedCrustMassKilograms = 0.0;
     double channelFlowTransportedVolumeCubicMeters = 0.0;
+    double maximumAdvectionVolumeConservationRelativeError = 0.0;
     std::uint32_t activeSubductionTrenchCellCount = 0U;
     std::uint32_t activeVolcanicArcCellCount = 0U;
 };

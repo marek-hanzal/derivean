@@ -49,6 +49,7 @@ struct ThinShellCellInputs {
     std::vector<double> crustalDensityKilogramsPerCubicMeter;
     std::vector<double> upperMantleDensityKilogramsPerCubicMeter;
     std::vector<double> negativeBuoyancyMassPerSquareMeter;
+    std::vector<double> thermalLithospherePotentialNewtonsPerMeter;
     std::vector<double> surfaceElevationMeters;
     std::vector<double> surfaceGravityMetersPerSecondSquared;
     std::vector<double> midLithosphereTemperatureKelvin;

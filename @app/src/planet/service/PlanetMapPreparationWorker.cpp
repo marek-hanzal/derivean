@@ -5,6 +5,7 @@
 #include "threading/fn/ApplyThreadQualityOfService.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <utility>
 
 namespace derivean::application {
@@ -18,7 +19,8 @@ namespace {
 } // namespace
 
 PlanetMapPreparationWorker::PlanetMapPreparationWorker()
-    : preparationWorkQueue_(std::make_unique<core::WorkQueue>(computePreparationWorkerThreadCount())),
+    : preparationWorkQueue_(std::make_unique<core::WorkQueue>(
+          computePreparationWorkerThreadCount(), core::threading::ThreadQualityOfService::PerformanceCore)),
       workerThread_([this]() {
           runWorkerLoop();
       }) {
@@ -134,26 +136,78 @@ void PlanetMapPreparationWorker::cancelAndReset() {
         pendingRequest_.reset();
         completedResult_.reset();
     }
+    wakeCondition_.notify_all();
     completedCondition_.notify_all();
 }
 
 void PlanetMapPreparationWorker::runWorkerLoop() {
-    core::threading::applyCurrentThreadQualityOfService(core::threading::ThreadQualityOfService::Utility);
+    core::threading::applyCurrentThreadQualityOfService(core::threading::ThreadQualityOfService::PerformanceCore);
+    std::optional<PreparationRequest> pendingRefinementRequest;
     for (;;) {
         PreparationRequest request{};
+        bool runRefinementPass = false;
         {
             std::unique_lock lock(mutex_);
-            wakeCondition_.wait(lock, [&]() noexcept {
-                return stopRequested_ || pendingRequest_.has_value();
-            });
+            if (pendingRefinementRequest.has_value() &&
+                (pendingRefinementRequest->generation != generation_ || pendingRequest_.has_value())) {
+                pendingRefinementRequest.reset();
+            }
+            if (pendingRefinementRequest.has_value()) {
+                // Defer expensive Stage-C regional cascade POI refinement briefly so active Deep-Time stepping
+                // (~0.9 s/step) wakes immediately for the next map without starving P-cores or stalling updates.
+                constexpr auto refinementIdleDelay = std::chrono::milliseconds(1500);
+                wakeCondition_.wait_for(lock, refinementIdleDelay, [&]() noexcept {
+                    return stopRequested_ || pendingRequest_.has_value() ||
+                           pendingRefinementRequest->generation != generation_;
+                });
+            } else {
+                wakeCondition_.wait(lock, [&]() noexcept {
+                    return stopRequested_ || pendingRequest_.has_value();
+                });
+            }
             if (stopRequested_) {
                 return;
             }
-            request = std::move(*pendingRequest_);
-            pendingRequest_.reset();
-            busy_ = true;
-            activeRunIdentity_ = request.runIdentity;
-            activeRevision_ = request.revision;
+            if (pendingRequest_.has_value()) {
+                pendingRefinementRequest.reset();
+                request = std::move(*pendingRequest_);
+                pendingRequest_.reset();
+                busy_ = true;
+                activeRunIdentity_ = request.runIdentity;
+                activeRevision_ = request.revision;
+            } else if (pendingRefinementRequest.has_value()) {
+                if (pendingRefinementRequest->generation != generation_) {
+                    pendingRefinementRequest.reset();
+                    continue;
+                }
+                request = std::move(*pendingRefinementRequest);
+                pendingRefinementRequest.reset();
+                runRefinementPass = true;
+            } else {
+                continue;
+            }
+        }
+
+        if (runRefinementPass) {
+            if (request.snapshot) {
+                const auto shouldCancelRefinement = [&]() noexcept {
+                    const std::lock_guard lock(mutex_);
+                    return stopRequested_ || pendingRequest_.has_value() || request.generation != generation_;
+                };
+                auto refinedCatalog =
+                    std::make_shared<const engine::planetPointOfInterest::PlanetPointOfInterestCatalog>(
+                        engine::planetPointOfInterest::extractPlanetPointsOfInterest(
+                            *request.snapshot, request.planetSeed, true, preparationWorkQueue_.get(),
+                            shouldCancelRefinement));
+                const std::lock_guard lock(mutex_);
+                if (!stopRequested_ && !pendingRequest_.has_value() && request.generation == generation_ &&
+                    completedResult_.has_value() && completedResult_->generation == request.generation &&
+                    completedResult_->runIdentity == request.runIdentity &&
+                    completedResult_->revision == request.revision) {
+                    completedResult_->pointOfInterestCatalog = std::move(refinedCatalog);
+                }
+            }
+            continue;
         }
 
         std::shared_ptr<const render::world::PlanetSurfaceMap> builtSurfaceMap;
@@ -161,7 +215,8 @@ void PlanetMapPreparationWorker::runWorkerLoop() {
         if (request.snapshot) {
             builtSurfaceMap = render::world::buildPlanetSurfaceMap(*request.snapshot, preparationWorkQueue_.get());
             builtCatalog = std::make_shared<const engine::planetPointOfInterest::PlanetPointOfInterestCatalog>(
-                engine::planetPointOfInterest::extractPlanetPointsOfInterest(*request.snapshot, request.planetSeed));
+                engine::planetPointOfInterest::extractPlanetPointsOfInterest(*request.snapshot, request.planetSeed,
+                                                                             false, preparationWorkQueue_.get()));
         }
 
         {
@@ -175,6 +230,9 @@ void PlanetMapPreparationWorker::runWorkerLoop() {
                     .surfaceMap = std::move(builtSurfaceMap),
                     .pointOfInterestCatalog = std::move(builtCatalog),
                 };
+                if (!pendingRequest_.has_value() && request.snapshot) {
+                    pendingRefinementRequest = std::move(request);
+                }
             }
         }
         completedCondition_.notify_all();

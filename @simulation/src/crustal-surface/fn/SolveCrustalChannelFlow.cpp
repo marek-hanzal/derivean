@@ -1,4 +1,4 @@
-// Cohesive implicit backward-Euler ductile crustal channel-flow solver (732 lines): EOS brittle-ductile quadrature,
+// Cohesive implicit backward-Euler ductile crustal channel-flow solver (738 lines): EOS brittle-ductile quadrature,
 // cached sorted Voronoi CSR topology, active-set SPD M-matrix solved via reusable spherical geometric multigrid PCG,
 // and conservative multi-species parallel gather with exact 1T == NT determinism (Bird 1991; Clark & Royden 2000; Rey
 // et al. 2001).
@@ -455,11 +455,17 @@ CrustalChannelFlowSummary solveImplicitCrustalChannelFlow(const world::voronoiSp
                 }
                 const double geometryRatio = edge.edgeArcRadians / centerArc;
                 // Exact Bird (1991) / Clark & Royden (2000) Poiseuille lower-crustal channel conductance G_e [m^2].
-                const double conductance = durationSeconds *
-                                           ((edgeDensity * edgeGravity * edgeBuoyancy * edgeChannelThickness *
-                                             edgeChannelThickness * edgeChannelThickness) /
-                                            (poiseuilleChannelFactor * edgeViscosity)) *
-                                           geometryRatio;
+                const double rawConductance = durationSeconds *
+                                              ((edgeDensity * edgeGravity * edgeBuoyancy * edgeChannelThickness *
+                                                edgeChannelThickness * edgeChannelThickness) /
+                                               (poiseuilleChannelFactor * edgeViscosity)) *
+                                              geometryRatio;
+                // Bound dimensionless 1-step implicit conductance ratio G_e / min(A_i, A_j) <= 50 so over-thickened
+                // hot orogens relax >= 98% toward Bingham yield equilibrium in one step without conditioning blowup
+                // (G/A ~ 1e7) causing PCG residual flux spikes.
+                const double maximumImplicitConductance =
+                    50.0 * std::max(std::min(cellAreas[first], cellAreas[second]), 1.0);
+                const double conductance = std::min(rawConductance, maximumImplicitConductance);
                 if (!(conductance > 1.0)) {
                     continue;
                 }

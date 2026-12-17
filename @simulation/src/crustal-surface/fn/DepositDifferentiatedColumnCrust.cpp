@@ -1,7 +1,8 @@
-// Cohesive column-to-surface crust differentiation remap and uniform surface-cap compaction (496 lines):
-// C0-smooth conservative dual-Delaunay barycentric hat deposition and multi-species proportional burial compaction.
+// Cohesive column-to-surface crust differentiation remap and uniform surface-cap compaction (516 lines):
+// C1-smoothed conservative dual-Delaunay barycentric hat deposition and multi-species proportional burial compaction.
 #include "crustal-surface/fn/ApplyStratigraphicPetrology.hpp"
 
+#include "crustal-surface/fn/SmoothVoronoiScalarField.hpp"
 #include "crustal-surface/fn/StratigraphyMultiSpeciesInventory.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "work-queue/service/WorkQueue.hpp"
@@ -242,28 +243,33 @@ DifferentiatedCrustDepositSummary depositNewlyDifferentiatedColumnCrust(
         std::vector<double> chunkPreFloatVolumes(chunkCount, 0.0);
         std::vector<double> chunkPostFloatVolumes(chunkCount, 0.0);
 
-        // Gather C0-smooth barycentric contributions from all 3 surrounding mantle columns in parallel fixed chunks,
-        // eliminating coarse L_mantle Voronoi polygon seams while conserving exact species volume (1T == NT bitwise).
-        const auto gatherChunk = [&](std::size_t chunkIndex) {
+        // Gather C0-smooth barycentric contributions per active species, apply 2 conservative area-weighted smoothing
+        // passes to remove L_mantle triangle-edge gradient creases while conserving exact species volume (< 1e-15),
+        // then commit into the target stratigraphic layer in parallel fixed chunks (1T == NT bitwise).
+        std::vector<std::uint8_t> activeSpeciesKeys;
+        std::array<std::uint8_t, maximumIndexedSpeciesKey> speciesToSlot{};
+        speciesToSlot.fill(255U);
+        for (const auto& contribution : columnSpeciesThicknesses) {
+            if (contribution.speciesKey < maximumIndexedSpeciesKey && contribution.thicknessMeters > 0.0 &&
+                speciesToSlot[contribution.speciesKey] == 255U) {
+                speciesToSlot[contribution.speciesKey] = static_cast<std::uint8_t>(activeSpeciesKeys.size());
+                activeSpeciesKeys.push_back(contribution.speciesKey);
+            }
+        }
+        std::ranges::sort(activeSpeciesKeys);
+        speciesToSlot.fill(255U);
+        for (std::size_t slotIndex = 0U; slotIndex < activeSpeciesKeys.size(); ++slotIndex) {
+            speciesToSlot[activeSpeciesKeys[slotIndex]] = static_cast<std::uint8_t>(slotIndex);
+        }
+
+        const std::size_t activeSpeciesCount = activeSpeciesKeys.size();
+        std::vector<std::vector<double>> incomingThicknessBySpecies(activeSpeciesCount,
+                                                                    std::vector<double>(surfaceCellCount, 0.0));
+        const auto gatherRawChunk = [&](std::size_t chunkIndex) noexcept {
             const std::uint32_t beginCell = static_cast<std::uint32_t>(chunkIndex * depositChunkSize);
             const std::uint32_t endCell =
                 static_cast<std::uint32_t>(std::min<std::size_t>(beginCell + depositChunkSize, surfaceCellCount));
-            auto& localChunk = chunkInventories[chunkIndex];
-            std::size_t inventoryCursor = findStratigraphyInventoryCursorStart(targetInventoryCells, beginCell);
-            std::array<double, maximumIndexedSpeciesKey> cellSpeciesThicknesses{};
-            std::array<SpeciesThicknessContribution, maximumIndexedSpeciesKey> incomingContributions{};
-            world::CompensatedSum localPreFloatVolume{};
-            world::CompensatedSum localPostFloatVolume{};
-
             for (std::uint32_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
-                const std::uint32_t existingSlot =
-                    advanceStratigraphyInventoryCursor(targetInventoryCells, inventoryCursor, cellIndex);
-                const double cellArea = radiusSquaredSquareMeters * surfaceGrid.cellSolidAnglesSteradians[cellIndex];
-                if (!(cellArea > 0.0)) {
-                    preservePriorInventorySlotToChunk(targetInventory, cellIndex, existingSlot, localChunk);
-                    continue;
-                }
-                std::uint32_t activeSpeciesMask = 0U;
                 if (hasBarycentricHatSupport) {
                     const auto& stencilColumns = mapping.barycentricMantleColumns[cellIndex];
                     const auto& stencilWeights = mapping.barycentricMantleWeights[cellIndex];
@@ -276,15 +282,9 @@ DifferentiatedCrustDepositSummary depositNewlyDifferentiatedColumnCrust(
                         for (std::uint32_t entryIndex = slice.beginEntry; entryIndex < slice.endEntry; ++entryIndex) {
                             const auto& contribution = columnSpeciesThicknesses[entryIndex];
                             const double weightedThickness = weight * contribution.thicknessMeters;
-                            if (!(weightedThickness > 0.0)) {
-                                continue;
-                            }
-                            const std::uint32_t bit = std::uint32_t{1U} << contribution.speciesKey;
-                            if ((activeSpeciesMask & bit) == 0U) {
-                                cellSpeciesThicknesses[contribution.speciesKey] = weightedThickness;
-                                activeSpeciesMask |= bit;
-                            } else {
-                                cellSpeciesThicknesses[contribution.speciesKey] += weightedThickness;
+                            const std::uint8_t speciesSlot = speciesToSlot[contribution.speciesKey];
+                            if (weightedThickness > 0.0 && speciesSlot < activeSpeciesCount) {
+                                incomingThicknessBySpecies[speciesSlot][cellIndex] += weightedThickness;
                             }
                         }
                     }
@@ -293,33 +293,53 @@ DifferentiatedCrustDepositSummary depositNewlyDifferentiatedColumnCrust(
                     const auto slice = columnSlices[parentColumn];
                     for (std::uint32_t entryIndex = slice.beginEntry; entryIndex < slice.endEntry; ++entryIndex) {
                         const auto& contribution = columnSpeciesThicknesses[entryIndex];
-                        if (!(contribution.thicknessMeters > 0.0)) {
-                            continue;
-                        }
-                        const std::uint32_t bit = std::uint32_t{1U} << contribution.speciesKey;
-                        if ((activeSpeciesMask & bit) == 0U) {
-                            cellSpeciesThicknesses[contribution.speciesKey] = contribution.thicknessMeters;
-                            activeSpeciesMask |= bit;
-                        } else {
-                            cellSpeciesThicknesses[contribution.speciesKey] += contribution.thicknessMeters;
+                        const std::uint8_t speciesSlot = speciesToSlot[contribution.speciesKey];
+                        if (contribution.thicknessMeters > 0.0 && speciesSlot < activeSpeciesCount) {
+                            incomingThicknessBySpecies[speciesSlot][cellIndex] += contribution.thicknessMeters;
                         }
                     }
                 }
-                if (activeSpeciesMask == 0U) {
+            }
+        };
+        if (workQueue != nullptr && chunkCount >= 2U) {
+            workQueue->runBatch(chunkCount, gatherRawChunk);
+        } else {
+            for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {
+                gatherRawChunk(chunkIndex);
+            }
+        }
+        if (hasBarycentricHatSupport && surfaceGrid.subdivisionLevel > mapping.mantleSubdivisionLevel) {
+            for (std::size_t speciesSlot = 0U; speciesSlot < activeSpeciesCount; ++speciesSlot) {
+                smoothVoronoiScalarFieldConservatively(surfaceGrid, incomingThicknessBySpecies[speciesSlot], 8U, 0.75,
+                                                       workQueue);
+            }
+        }
+
+        const auto commitChunk = [&](std::size_t chunkIndex) {
+            const std::uint32_t beginCell = static_cast<std::uint32_t>(chunkIndex * depositChunkSize);
+            const std::uint32_t endCell =
+                static_cast<std::uint32_t>(std::min<std::size_t>(beginCell + depositChunkSize, surfaceCellCount));
+            auto& localChunk = chunkInventories[chunkIndex];
+            std::size_t inventoryCursor = findStratigraphyInventoryCursorStart(targetInventoryCells, beginCell);
+            std::array<SpeciesThicknessContribution, maximumIndexedSpeciesKey> incomingContributions{};
+            world::CompensatedSum localPreFloatVolume{};
+            world::CompensatedSum localPostFloatVolume{};
+
+            for (std::uint32_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
+                const std::uint32_t existingSlot =
+                    advanceStratigraphyInventoryCursor(targetInventoryCells, inventoryCursor, cellIndex);
+                const double cellArea = radiusSquaredSquareMeters * surfaceGrid.cellSolidAnglesSteradians[cellIndex];
+                if (!(cellArea > 0.0)) {
                     preservePriorInventorySlotToChunk(targetInventory, cellIndex, existingSlot, localChunk);
                     continue;
                 }
-
                 std::uint32_t contributionCount = 0U;
                 double cellTotalDeltaThickness = 0.0;
-                std::uint32_t remainingMask = activeSpeciesMask;
-                while (remainingMask != 0U) {
-                    const auto speciesKey = static_cast<std::uint32_t>(std::countr_zero(remainingMask));
-                    remainingMask &= remainingMask - 1U;
-                    const double thickness = cellSpeciesThicknesses[speciesKey];
+                for (std::size_t speciesSlot = 0U; speciesSlot < activeSpeciesCount; ++speciesSlot) {
+                    const double thickness = incomingThicknessBySpecies[speciesSlot][cellIndex];
                     if (thickness > 0.0) {
                         incomingContributions[contributionCount++] = SpeciesThicknessContribution{
-                            .speciesKey = static_cast<std::uint8_t>(speciesKey),
+                            .speciesKey = activeSpeciesKeys[speciesSlot],
                             .thicknessMeters = thickness,
                         };
                         cellTotalDeltaThickness += thickness;
@@ -346,10 +366,10 @@ DifferentiatedCrustDepositSummary depositNewlyDifferentiatedColumnCrust(
         };
 
         if (workQueue != nullptr && chunkCount >= 2U) {
-            workQueue->runBatch(chunkCount, gatherChunk);
+            workQueue->runBatch(chunkCount, commitChunk);
         } else {
             for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {
-                gatherChunk(chunkIndex);
+                commitChunk(chunkIndex);
             }
         }
 

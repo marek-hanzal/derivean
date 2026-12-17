@@ -8,6 +8,23 @@
 #include <cmath>
 
 namespace derivean::simulation::crustalSurface {
+namespace {
+
+// Exact England & McKenzie (1982) Eq. (8) nodal buoyant crustal gravitational potential energy [N/m]:
+// Gamma = 0.5 * rho_c * g * H_c * max(0, 1 - rho_c / rho_m) * H_c.
+[[nodiscard]] double computeVertexCrustalGravitationalPotential(const ThinShellCellInputs& inputs,
+                                                                std::uint32_t vertexCell,
+                                                                bool hasMantleDensity) noexcept {
+    const double vertexThickness = std::max(inputs.crustalThicknessMeters[vertexCell], 0.0);
+    const double vertexCrustalDensity = std::max(inputs.crustalDensityKilogramsPerCubicMeter[vertexCell], 0.0);
+    const double vertexMantleDensity =
+        hasMantleDensity ? std::max(inputs.upperMantleDensityKilogramsPerCubicMeter[vertexCell], 1.0) : 3300.0;
+    const double vertexBuoyancyContrast = std::max(0.0, 1.0 - vertexCrustalDensity / vertexMantleDensity);
+    const double vertexGravity = std::max(inputs.surfaceGravityMetersPerSecondSquared[vertexCell], 0.0);
+    return 0.5 * vertexCrustalDensity * vertexThickness * vertexGravity * vertexBuoyancyContrast * vertexThickness;
+}
+
+} // namespace
 
 void assembleThinShellPlateSystem(const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid, double planetRadiusMeters,
                                   const ThinShellCellInputs& inputs, const CrustalSurfaceConfiguration& configuration,
@@ -66,47 +83,17 @@ void assembleThinShellPlateSystem(const world::voronoiSphere::VoronoiSphereGrid&
 
                 double stabilizationScale = 0.0;
                 if (enableStabilization && solidCoherence > 0.0) {
-                    double meanCrustalWeight = 0.0;
-                    double meanCrustalDensity = 0.0;
-                    double meanMantleDensity = 0.0;
-                    double meanGravity = 0.0;
-                    double maximumCrustalThickness = 0.0;
-                    double maximumAiryBuoyantHeight = 0.0;
+                    double maximumCrustalGravitationalPotential = 0.0;
                     for (std::size_t localVertex = 0U; localVertex < 3U; ++localVertex) {
-                        const std::uint32_t vertexCell = vertices[localVertex];
-                        const double vertexThickness = std::max(inputs.crustalThicknessMeters[vertexCell], 0.0);
-                        const double vertexCrustalDensity =
-                            std::max(inputs.crustalDensityKilogramsPerCubicMeter[vertexCell], 0.0);
-                        const double vertexMantleDensity =
-                            hasMantleDensity
-                                ? std::max(inputs.upperMantleDensityKilogramsPerCubicMeter[vertexCell], 1.0)
-                                : 3300.0;
-                        const double vertexBuoyancyContrast =
-                            std::max(0.0, 1.0 - vertexCrustalDensity / vertexMantleDensity);
-                        meanCrustalWeight += vertexCrustalDensity * vertexThickness;
-                        meanCrustalDensity += vertexCrustalDensity;
-                        meanMantleDensity += vertexMantleDensity;
-                        meanGravity += inputs.surfaceGravityMetersPerSecondSquared[vertexCell];
-                        maximumCrustalThickness = std::max(maximumCrustalThickness, vertexThickness);
-                        maximumAiryBuoyantHeight =
-                            std::max(maximumAiryBuoyantHeight, vertexBuoyancyContrast * vertexThickness);
+                        // Under thickness advection dH/dt = -H * div(v), dGamma/dt = -2 * Gamma * div(v), so 2 *
+                        // max(Gamma) yields exact Kaus et al. (2010) FSSA with |G| < 1 even on 1-cell spikes while
+                        // reducing identically to rho_c * H_c * g * h on uniform crust and zero on rigid rotation.
+                        maximumCrustalGravitationalPotential = std::max(
+                            maximumCrustalGravitationalPotential, computeVertexCrustalGravitationalPotential(
+                                                                      inputs, vertices[localVertex], hasMantleDensity));
                     }
-                    meanCrustalWeight *= oneThird;
-                    meanCrustalDensity *= oneThird;
-                    meanMantleDensity *= oneThird;
-                    meanGravity *= oneThird;
-                    const double meanBuoyancyContrast =
-                        meanMantleDensity > 0.0 ? std::max(0.0, 1.0 - meanCrustalDensity / meanMantleDensity) : 0.0;
-                    // Upwind-consistent conservative upper bound on Airy buoyant height across the triangle (Kaus et
-                    // al. 2010 FSSA): matches meanCrustalWeight * g * grad(h) on the RHS against full upwind outflow
-                    // H_upwind * div(v) * dt so |G| < 1 unconditionally even on a sharp 1-cell spike (zero 2*dt
-                    // ping-pong), while reducing identically to mean^2 on uniform crust and zero on rigid rotation /
-                    // shear.
-                    const double effectiveStabilizationHeight =
-                        std::max(maximumAiryBuoyantHeight, meanBuoyancyContrast * maximumCrustalThickness);
                     stabilizationScale = solidCoherence * inputs.freeSurfaceStabilizationDurationSeconds *
-                                         meanCrustalWeight * meanGravity * effectiveStabilizationHeight *
-                                         frame.unitSphereArea;
+                                         (2.0 * maximumCrustalGravitationalPotential) * frame.unitSphereArea;
                 }
                 systemOut.triangleStabilizationScales[triangleIndex] = stabilizationScale;
             }
@@ -184,35 +171,34 @@ void assembleThinShellPlateSystem(const world::voronoiSphere::VoronoiSphereGrid&
                 const double solidCoherence = systemOut.triangleSolidCoherences[triangleIndex];
                 if (assembleRightHandSide && solidCoherence > 0.0) {
                     const auto& vertices = surfaceGrid.triangles[triangleIndex].vertexIndices;
-                    double gradientElevationU = 0.0;
-                    double gradientElevationW = 0.0;
-                    double gradientSlabU = 0.0;
-                    double gradientSlabW = 0.0;
-                    double meanGravity = 0.0;
-                    double meanCrustalWeight = 0.0;
+                    const bool hasMantleDensity = inputs.upperMantleDensityKilogramsPerCubicMeter.size() == cellCount;
+                    const bool hasThermalPotential =
+                        inputs.thermalLithospherePotentialNewtonsPerMeter.size() == cellCount;
+                    double gradientCrustalPotentialU = 0.0;
+                    double gradientCrustalPotentialW = 0.0;
+                    double gradientThermalPotentialU = 0.0;
+                    double gradientThermalPotentialW = 0.0;
                     for (std::size_t localVertex = 0U; localVertex < 3U; ++localVertex) {
                         const std::uint32_t vertexCell = vertices[localVertex];
-                        gradientElevationU +=
-                            frame.gradientAlongAxisU[localVertex] * inputs.surfaceElevationMeters[vertexCell];
-                        gradientElevationW +=
-                            frame.gradientAlongAxisW[localVertex] * inputs.surfaceElevationMeters[vertexCell];
-                        gradientSlabU += frame.gradientAlongAxisU[localVertex] *
-                                         inputs.negativeBuoyancyMassPerSquareMeter[vertexCell];
-                        gradientSlabW += frame.gradientAlongAxisW[localVertex] *
-                                         inputs.negativeBuoyancyMassPerSquareMeter[vertexCell];
-                        meanGravity += inputs.surfaceGravityMetersPerSecondSquared[vertexCell];
-                        meanCrustalWeight += inputs.crustalDensityKilogramsPerCubicMeter[vertexCell] *
-                                             inputs.crustalThicknessMeters[vertexCell];
+                        const double vertexCrustalPotential =
+                            computeVertexCrustalGravitationalPotential(inputs, vertexCell, hasMantleDensity);
+                        gradientCrustalPotentialU += frame.gradientAlongAxisU[localVertex] * vertexCrustalPotential;
+                        gradientCrustalPotentialW += frame.gradientAlongAxisW[localVertex] * vertexCrustalPotential;
+                        if (hasThermalPotential) {
+                            gradientThermalPotentialU += frame.gradientAlongAxisU[localVertex] *
+                                                         inputs.thermalLithospherePotentialNewtonsPerMeter[vertexCell];
+                            gradientThermalPotentialW += frame.gradientAlongAxisW[localVertex] *
+                                                         inputs.thermalLithospherePotentialNewtonsPerMeter[vertexCell];
+                        }
                     }
-                    meanGravity *= oneThird;
-                    meanCrustalWeight *= oneThird;
 
-                    const double triangleThickness = systemOut.triangleThicknessMeters[triangleIndex];
+                    // Strictly curl-free nodal crustal Airy GPE potential gradient -grad(Gamma) (England & McKenzie
+                    // 1982 Eq. 8: exact zero discrete circulation on damaged margins, zero dense-eclogite horizontal
+                    // suction) + exact conservative thermal lithospheric ridge-push potential gradient (Turcotte &
+                    // Schubert 2014 Eq. 6.382).
                     const double nodalFactor = (planetRadiusMeters * frame.unitSphereArea) * oneThird * solidCoherence;
-                    const double forceU = (-meanCrustalWeight * meanGravity * gradientElevationU) +
-                                          (slabCoupling * meanGravity * triangleThickness * gradientSlabU);
-                    const double forceW = (-meanCrustalWeight * meanGravity * gradientElevationW) +
-                                          (slabCoupling * meanGravity * triangleThickness * gradientSlabW);
+                    const double forceU = (-gradientCrustalPotentialU) + (slabCoupling * gradientThermalPotentialU);
+                    const double forceW = (-gradientCrustalPotentialW) + (slabCoupling * gradientThermalPotentialW);
                     const auto& rowProjection = frame.tangentProjectionMatrices[localRowVertex];
                     rightHandSideEast += nodalFactor * (rowProjection[0] * forceU + rowProjection[2] * forceW);
                     rightHandSideNorth += nodalFactor * (rowProjection[1] * forceU + rowProjection[3] * forceW);

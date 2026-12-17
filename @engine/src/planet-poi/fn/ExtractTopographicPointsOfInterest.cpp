@@ -1,11 +1,13 @@
-// Cohesive authoritative L_surface topographic POI extractor (~270 lines): mines local Peak & Basin extrema
-// directly on CrustalSurfaceState::surfaceElevationMeters using UnifiedAuthoritativeElevationSampler.
+// Cohesive authoritative L_surface topographic POI extractor (349 lines): mines local Peak & Basin extrema
+// directly on CrustalSurfaceState::surfaceElevationMeters with optional parallel UnifiedAuthoritativeElevationSampler
+// Stage-C refinement and a fast zero-cascade authoritative L_surface mode for real-time Deep-Time map updates.
 #include "planet-poi/fn/ExtractTopographicPointsOfInterest.hpp"
 
 #include "geography/fn/GeographicCoordinates.hpp"
 #include "planet-poi/fn/PointOfInterestSelectionHelpers.hpp"
 #include "surface-relief/fn/SampleAuthoritativeSurfaceElevation.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
+#include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -14,6 +16,7 @@
 #include <format>
 #include <glm/vec3.hpp>
 #include <limits>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -115,18 +118,47 @@ void pushTopographicEntry(PointOfInterestCategory category, std::string identifi
 
 void appendTopographicPointsOfInterest(const planetRun::Snapshot& snapshot, const ColumnSurfaceStatistics& statistics,
                                        double separationCosine, std::vector<PlanetPointOfInterest>& pointsOfInterestOut,
-                                       std::vector<LandmarkNamingMetadata>& namingMetadataOut) {
+                                       std::vector<LandmarkNamingMetadata>& namingMetadataOut,
+                                       bool refineTopographicElevationsWithRegionalCascade, core::WorkQueue* workQueue,
+                                       const std::function<bool()>& shouldCancelRefinement) {
     using simulation::crustalTectonics::FaultRegime;
     const auto& samples = statistics.samples;
 
-    // Authoritative L_surface path: mine extrema, prominence, and exact displayed elevation directly on the
-    // high-resolution crustal grid used identically by 3D rendering, Jolt collision, landing, and local fluid beds.
-    const auto elevationSampler = surfaceExplorer::UnifiedAuthoritativeElevationSampler::create(snapshot);
-    if (elevationSampler.active && elevationSampler.surfaceGrid && elevationSampler.mantleMapping &&
-        elevationSampler.crustalSurface != nullptr) {
-        const auto& surfaceGrid = *elevationSampler.surfaceGrid;
-        const auto& mapping = *elevationSampler.mantleMapping;
-        const auto& elevations = elevationSampler.crustalSurface->surfaceElevationMeters;
+    // Authoritative L_surface path: mine extrema directly on the high-resolution crustal grid. When regional cascade
+    // refinement is requested, evaluate exact Stage-C displayed elevations (parallelized when workQueue is supplied);
+    // otherwise read authoritative L_surface elevations directly for sub-25 ms live Deep-Time map turnaround.
+    surfaceExplorer::UnifiedAuthoritativeElevationSampler elevationSampler{};
+    const simulation::crustalSurface::CrustalSurfaceState* crustalSurface = nullptr;
+    std::shared_ptr<const world::voronoiSphere::VoronoiSphereGrid> surfaceGridHandle;
+    std::shared_ptr<const simulation::sphericalMultigrid::MantleToSurfaceGridMapping> mantleMappingHandle;
+    if (refineTopographicElevationsWithRegionalCascade) {
+        elevationSampler = surfaceExplorer::UnifiedAuthoritativeElevationSampler::create(snapshot);
+        if (elevationSampler.active && elevationSampler.surfaceGrid && elevationSampler.mantleMapping &&
+            elevationSampler.crustalSurface != nullptr) {
+            crustalSurface = elevationSampler.crustalSurface;
+            surfaceGridHandle = elevationSampler.surfaceGrid;
+            mantleMappingHandle = elevationSampler.mantleMapping;
+        }
+    } else if (surfaceExplorer::hasUsableCrustalSurfaceState(snapshot)) {
+        const auto* crustal = surfaceExplorer::findAuthoritativeCrustalSurfaceState(snapshot);
+        const auto& matter = *snapshot.sample->matter;
+        const auto hierarchy = simulation::sphericalMultigrid::acquireSphericalGridHierarchy(crustal->subdivisionLevel);
+        const auto mapping = simulation::sphericalMultigrid::acquireMantleToSurfaceGridMapping(
+            crustal->mantleSubdivisionLevel, crustal->subdivisionLevel);
+        if (hierarchy && mapping && !hierarchy->gridsByLevel.empty() &&
+            hierarchy->gridsByLevel.back()->totalCellCount == crustal->cellCount &&
+            mapping->surfaceCellCount == crustal->cellCount &&
+            mapping->mantleColumnCount == matter.grid->totalCellCount) {
+            crustalSurface = crustal;
+            surfaceGridHandle = hierarchy->gridsByLevel.back();
+            mantleMappingHandle = mapping;
+        }
+    }
+
+    if (crustalSurface != nullptr && surfaceGridHandle && mantleMappingHandle) {
+        const auto& surfaceGrid = *surfaceGridHandle;
+        const auto& mapping = *mantleMappingHandle;
+        const auto& elevations = crustalSurface->surfaceElevationMeters;
         const std::uint32_t cellCount = surfaceGrid.totalCellCount;
         if (cellCount == 0U || elevations.size() != cellCount) {
             return;
@@ -173,14 +205,61 @@ void appendTopographicPointsOfInterest(const planetRun::Snapshot& snapshot, cons
             }
         }
 
-        std::uint32_t triangleHint = std::numeric_limits<std::uint32_t>::max();
         const auto peakCells =
             selectSeparatedSurfaceCells(std::move(peakCandidates), surfaceGrid, 10U, separationCosine);
-        for (std::size_t index = 0U; index < peakCells.size(); ++index) {
+        const auto basinCells =
+            selectSeparatedSurfaceCells(std::move(basinCandidates), surfaceGrid, 10U, separationCosine);
+        const std::size_t peakCount = peakCells.size();
+        const std::size_t totalProbeCount = peakCount + basinCells.size();
+        std::vector<double> sampledElevationsMeters(totalProbeCount, 0.0);
+
+        if (!refineTopographicElevationsWithRegionalCascade) {
+            for (std::size_t probeIndex = 0U; probeIndex < totalProbeCount; ++probeIndex) {
+                const std::uint32_t cellIndex =
+                    probeIndex < peakCount ? peakCells[probeIndex] : basinCells[probeIndex - peakCount];
+                const float rawElevation = elevations[cellIndex];
+                sampledElevationsMeters[probeIndex] =
+                    std::isfinite(rawElevation) ? static_cast<double>(rawElevation) : 0.0;
+            }
+        } else if (workQueue != nullptr && totalProbeCount >= 2U) {
+            workQueue->runBatch(totalProbeCount, [&](std::size_t probeIndex) {
+                if (shouldCancelRefinement && shouldCancelRefinement()) {
+                    return;
+                }
+                const std::uint32_t cellIndex =
+                    probeIndex < peakCount ? peakCells[probeIndex] : basinCells[probeIndex - peakCount];
+                const auto& direction = surfaceGrid.cellDirections[cellIndex];
+                auto localSampler = elevationSampler;
+                if (localSampler.regionalCascadeCache != nullptr) {
+                    localSampler.regionalCascadeCache =
+                        std::make_shared<regionalCrustCascade::RegionalCrustCascadeCache>();
+                }
+                std::uint32_t triangleHint = std::numeric_limits<std::uint32_t>::max();
+                sampledElevationsMeters[probeIndex] = localSampler.sampleElevationMeters(
+                    {direction.coordinateX, direction.coordinateY, direction.coordinateZ}, triangleHint);
+            });
+        } else {
+            std::uint32_t triangleHint = std::numeric_limits<std::uint32_t>::max();
+            for (std::size_t probeIndex = 0U; probeIndex < totalProbeCount; ++probeIndex) {
+                if (shouldCancelRefinement && shouldCancelRefinement()) {
+                    break;
+                }
+                const std::uint32_t cellIndex =
+                    probeIndex < peakCount ? peakCells[probeIndex] : basinCells[probeIndex - peakCount];
+                const auto& direction = surfaceGrid.cellDirections[cellIndex];
+                sampledElevationsMeters[probeIndex] = elevationSampler.sampleElevationMeters(
+                    {direction.coordinateX, direction.coordinateY, direction.coordinateZ}, triangleHint);
+            }
+        }
+
+        if (shouldCancelRefinement && shouldCancelRefinement()) {
+            return;
+        }
+
+        for (std::size_t index = 0U; index < peakCount; ++index) {
             const std::uint32_t cellIndex = peakCells[index];
             const auto& direction = surfaceGrid.cellDirections[cellIndex];
-            const double sampledElevationMeters = elevationSampler.sampleElevationMeters(
-                {direction.coordinateX, direction.coordinateY, direction.coordinateZ}, triangleHint);
+            const double sampledElevationMeters = sampledElevationsMeters[index];
             const double prominence = standardDeviationMeters > 1.0
                                           ? ((sampledElevationMeters - meanElevationMeters) / standardDeviationMeters)
                                           : 0.0;
@@ -192,12 +271,10 @@ void appendTopographicPointsOfInterest(const planetRun::Snapshot& snapshot, cons
                 LandmarkNamingMetadata{.isHighestSummit = (index == 0U)}, pointsOfInterestOut, namingMetadataOut);
         }
 
-        const auto basinCells =
-            selectSeparatedSurfaceCells(std::move(basinCandidates), surfaceGrid, 10U, separationCosine);
-        for (const std::uint32_t cellIndex : basinCells) {
+        for (std::size_t index = 0U; index < basinCells.size(); ++index) {
+            const std::uint32_t cellIndex = basinCells[index];
             const auto& direction = surfaceGrid.cellDirections[cellIndex];
-            const double sampledElevationMeters = elevationSampler.sampleElevationMeters(
-                {direction.coordinateX, direction.coordinateY, direction.coordinateZ}, triangleHint);
+            const double sampledElevationMeters = sampledElevationsMeters[peakCount + index];
             const std::uint32_t parentColumn = mapping.parentMantleColumnBySurfaceCell[cellIndex];
             const bool isRift =
                 parentColumn < samples.size() && samples[parentColumn].faultRegime == FaultRegime::normal;
