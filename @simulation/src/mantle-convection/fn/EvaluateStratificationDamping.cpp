@@ -43,32 +43,37 @@ IsothermalMixtureDensity evaluateIsothermalIsobaricDensity(const world::Material
     };
 }
 
-double computeRadialStratificationDampingFactor(const world::MaterialFields& fields,
-                                                std::span<const thermodynamics::ThermodynamicState> states,
-                                                std::span<const thermodynamics::ComponentLaw> laws,
-                                                std::uint32_t lowerCellIndex, std::uint32_t upperCellIndex,
-                                                const MantleConvectionConfiguration& configuration) noexcept {
+namespace {
+
+[[nodiscard]] double computeStratificationDampingCore(const world::MaterialFields& fields,
+                                                      std::span<const thermodynamics::ThermodynamicState> states,
+                                                      std::span<const thermodynamics::ComponentLaw> laws,
+                                                      std::uint32_t firstCellIndex, std::uint32_t secondCellIndex,
+                                                      const MantleConvectionConfiguration& configuration,
+                                                      bool symmetricMagnitude) noexcept {
     if (!configuration.enableChemicalStratificationBarrier) {
         return 1.0;
     }
     // Fast path: near-identical component mass fractions yield negligible chemical buoyancy ratio (B^4 < 1e-5).
-    const auto lowerComponents = world::componentsAt(fields, lowerCellIndex);
-    const auto upperComponents = world::componentsAt(fields, upperCellIndex);
-    if (lowerComponents.size() == upperComponents.size() && !lowerComponents.empty()) {
-        double lowerMass = 0.0;
-        double upperMass = 0.0;
-        for (const auto& entry : lowerComponents) {
-            lowerMass += entry.kilograms;
+    const auto firstComponents = world::componentsAt(fields, firstCellIndex);
+    const auto secondComponents = world::componentsAt(fields, secondCellIndex);
+    if (firstComponents.size() == secondComponents.size() && !firstComponents.empty()) {
+        double firstMass = 0.0;
+        double secondMass = 0.0;
+        for (const auto& entry : firstComponents) {
+            firstMass += entry.kilograms;
         }
-        for (const auto& entry : upperComponents) {
-            upperMass += entry.kilograms;
+        for (const auto& entry : secondComponents) {
+            secondMass += entry.kilograms;
         }
-        if (lowerMass > 0.0 && upperMass > 0.0) {
+        if (firstMass > 0.0 && secondMass > 0.0) {
+            const double inverseFirstMass = 1.0 / firstMass;
+            const double inverseSecondMass = 1.0 / secondMass;
             bool identicalComposition = true;
-            for (std::size_t index = 0U; index < lowerComponents.size(); ++index) {
-                if (lowerComponents[index].component != upperComponents[index].component ||
-                    std::abs(lowerComponents[index].kilograms / lowerMass -
-                             upperComponents[index].kilograms / upperMass) > 1.0e-3) {
+            for (std::size_t index = 0U; index < firstComponents.size(); ++index) {
+                if (firstComponents[index].component != secondComponents[index].component ||
+                    std::abs(firstComponents[index].kilograms * inverseFirstMass -
+                             secondComponents[index].kilograms * inverseSecondMass) > 1.0e-3) {
                     identicalComposition = false;
                     break;
                 }
@@ -79,22 +84,23 @@ double computeRadialStratificationDampingFactor(const world::MaterialFields& fie
         }
     }
     const double midpointPressure =
-        0.5 * (states[lowerCellIndex].pressurePascals + states[upperCellIndex].pressurePascals);
+        0.5 * (states[firstCellIndex].pressurePascals + states[secondCellIndex].pressurePascals);
     const double midpointTemperature =
-        0.5 * (states[lowerCellIndex].temperatureKelvin + states[upperCellIndex].temperatureKelvin);
-    const auto lowerChemical =
-        evaluateIsothermalIsobaricDensity(fields, laws, lowerCellIndex, midpointPressure, midpointTemperature);
-    const auto upperChemical =
-        evaluateIsothermalIsobaricDensity(fields, laws, upperCellIndex, midpointPressure, midpointTemperature);
-    const double chemicalDensityJump =
-        lowerChemical.densityKilogramsPerCubicMeter - upperChemical.densityKilogramsPerCubicMeter;
+        0.5 * (states[firstCellIndex].temperatureKelvin + states[secondCellIndex].temperatureKelvin);
+    const auto firstChemical =
+        evaluateIsothermalIsobaricDensity(fields, laws, firstCellIndex, midpointPressure, midpointTemperature);
+    const auto secondChemical =
+        evaluateIsothermalIsobaricDensity(fields, laws, secondCellIndex, midpointPressure, midpointTemperature);
+    const double signedDensityJump =
+        firstChemical.densityKilogramsPerCubicMeter - secondChemical.densityKilogramsPerCubicMeter;
+    const double chemicalDensityJump = symmetricMagnitude ? std::abs(signedDensityJump) : signedDensityJump;
     if (!(chemicalDensityJump > 0.0)) {
         return 1.0;
     }
     const double meanDensity =
-        0.5 * (lowerChemical.densityKilogramsPerCubicMeter + upperChemical.densityKilogramsPerCubicMeter);
+        0.5 * (firstChemical.densityKilogramsPerCubicMeter + secondChemical.densityKilogramsPerCubicMeter);
     const double meanExpansion =
-        0.5 * (lowerChemical.meanThermalExpansionPerKelvin + upperChemical.meanThermalExpansionPerKelvin);
+        0.5 * (firstChemical.meanThermalExpansionPerKelvin + secondChemical.meanThermalExpansionPerKelvin);
     const double thermalDensityScale =
         std::max(meanDensity * meanExpansion * configuration.chemicalStratificationReferenceContrastKelvin,
                  1.0e-6 * meanDensity);
@@ -102,6 +108,24 @@ double computeRadialStratificationDampingFactor(const world::MaterialFields& fie
         chemicalDensityJump / (thermalDensityScale * std::max(configuration.criticalChemicalBuoyancyRatio, 1.0e-6));
     const double squared = stabilityRatio * stabilityRatio;
     return 1.0 / (1.0 + squared * squared);
+}
+
+} // namespace
+
+double computeRadialStratificationDampingFactor(const world::MaterialFields& fields,
+                                                std::span<const thermodynamics::ThermodynamicState> states,
+                                                std::span<const thermodynamics::ComponentLaw> laws,
+                                                std::uint32_t lowerCellIndex, std::uint32_t upperCellIndex,
+                                                const MantleConvectionConfiguration& configuration) noexcept {
+    return computeStratificationDampingCore(fields, states, laws, lowerCellIndex, upperCellIndex, configuration, false);
+}
+
+double computeSymmetricStratificationContinuityFactor(const world::MaterialFields& fields,
+                                                      std::span<const thermodynamics::ThermodynamicState> states,
+                                                      std::span<const thermodynamics::ComponentLaw> laws,
+                                                      std::uint32_t firstCellIndex, std::uint32_t secondCellIndex,
+                                                      const MantleConvectionConfiguration& configuration) noexcept {
+    return computeStratificationDampingCore(fields, states, laws, firstCellIndex, secondCellIndex, configuration, true);
 }
 
 } // namespace derivean::simulation::mantleConvection

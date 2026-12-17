@@ -1,7 +1,7 @@
-// Cohesive SPD Brinkman-Stokes spherical-shell lateral viscous-shear filter (~305 lines): solves
-// (I - L_visc^2 * laplacian_S) b_eff = b_raw per radial shell via spherical geometric multigrid PCG with symmetric
-// compositional boundary sealing, exact zero volume-weighted mean, and 1T == NT determinism (Brinkman 1947; Bunge et
-// al. 1996).
+// Cohesive SPD Brinkman-Stokes spherical-shell lateral viscous-shear filter (323 lines): solves
+// (I - L_visc^2 * laplacian_S) b_eff = b_raw per radial shell via spherical geometric multigrid PCG with shared
+// sorted Voronoi CSR topology, symmetric compositional boundary sealing, Highway SIMD dot products, exact zero
+// volume-weighted mean, and 1T == NT determinism (Brinkman 1947; Bunge et al. 1996; Google Highway).
 #include "mantle-convection/fn/ApplyHorizontalViscousShearFilter.hpp"
 
 #include "mantle-convection/fn/EvaluateStratificationDamping.hpp"
@@ -9,8 +9,11 @@
 #include "matter/fn/MaterialTotals.hpp"
 #include "spherical-multigrid/fn/AcquireSphericalGridHierarchy.hpp"
 #include "spherical-multigrid/fn/BuildScalarMultigrid.hpp"
+#include "spherical-multigrid/fn/SmoothScalarMultigridLevel.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 #include "work-queue/service/WorkQueue.hpp"
+
+#include <hwy/highway.h>
 
 #include <algorithm>
 #include <atomic>
@@ -23,40 +26,76 @@
 
 namespace derivean::simulation::mantleConvection {
 namespace {
+namespace highway = hwy::HWY_NAMESPACE;
 
-[[nodiscard]] double computeCompensatedDotProduct(std::span<const double> left,
-                                                  std::span<const double> right) noexcept {
-    world::CompensatedSum sum{};
-    for (std::size_t index = 0U; index < left.size(); ++index) {
-        world::accumulate(sum, left[index] * right[index]);
+struct SharedShellCsrTopology {
+    std::vector<std::size_t> rowOffsets;
+    std::vector<std::uint32_t> neighborCells;
+    std::vector<std::uint32_t> neighborEdgeIndices;
+};
+
+[[nodiscard]] SharedShellCsrTopology buildSharedShellCsrTopology(const world::voronoiSphere::VoronoiSphereGrid& grid) {
+    const std::uint32_t columnCount = grid.totalCellCount;
+    SharedShellCsrTopology topology{};
+    topology.rowOffsets.resize(static_cast<std::size_t>(columnCount) + 1U, 0U);
+    for (std::uint32_t column = 0U; column < columnCount; ++column) {
+        topology.rowOffsets[column + 1U] = topology.rowOffsets[column] + grid.cellPolygonVertexCounts[column];
     }
-    return world::combined(sum);
+    const std::size_t entryCount = topology.rowOffsets.back();
+    topology.neighborCells.resize(entryCount, 0U);
+    topology.neighborEdgeIndices.resize(entryCount, 0U);
+
+    for (std::uint32_t column = 0U; column < columnCount; ++column) {
+        const std::size_t begin = topology.rowOffsets[column];
+        const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[column];
+        for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
+            const std::uint32_t edgeIndex = grid.cellIncidentEdgeIndices[column][slot];
+            const auto& edge = grid.edges[edgeIndex];
+            topology.neighborCells[begin + slot] =
+                (edge.firstCellIndex == column) ? edge.secondCellIndex : edge.firstCellIndex;
+            topology.neighborEdgeIndices[begin + slot] = edgeIndex;
+        }
+        const std::size_t end = begin + neighborCount;
+        for (std::size_t cursor = begin + 1U; cursor < end; ++cursor) {
+            const std::uint32_t keyNeighbor = topology.neighborCells[cursor];
+            const std::uint32_t keyEdge = topology.neighborEdgeIndices[cursor];
+            std::size_t position = cursor;
+            while (position > begin && topology.neighborCells[position - 1U] > keyNeighbor) {
+                topology.neighborCells[position] = topology.neighborCells[position - 1U];
+                topology.neighborEdgeIndices[position] = topology.neighborEdgeIndices[position - 1U];
+                --position;
+            }
+            topology.neighborCells[position] = keyNeighbor;
+            topology.neighborEdgeIndices[position] = keyEdge;
+        }
+    }
+    return topology;
 }
 
-void multiplyShellOperator(const sphericalMultigrid::ScalarMatrixView& matrix, std::span<const double> input,
-                           std::span<double> output) noexcept {
-    const std::size_t rowCount = matrix.cellCount;
-    const double* diagonals = matrix.diagonalEntries.data();
-    const std::size_t* rowOffsets = matrix.rowOffsets.data();
-    const std::uint32_t* neighbors = matrix.neighborCells.data();
-    const double* conductances = matrix.neighborConductances.data();
-    const double* inputData = input.data();
-    double* outputData = output.data();
-    for (std::size_t row = 0U; row < rowCount; ++row) {
-        double value = diagonals[row] * inputData[row];
-        const std::size_t begin = rowOffsets[row];
-        const std::size_t end = rowOffsets[row + 1U];
-        for (std::size_t slot = begin; slot < end; ++slot) {
-            value -= conductances[slot] * inputData[neighbors[slot]];
-        }
-        outputData[row] = value;
+[[nodiscard]] double computeSimdDotProduct(std::span<const double> left, std::span<const double> right) noexcept {
+    const highway::ScalableTag<double> doubleTag;
+    const std::size_t laneCount = highway::Lanes(doubleTag);
+    const std::size_t count = left.size();
+    const double* leftData = left.data();
+    const double* rightData = right.data();
+    auto vectorSum = highway::Zero(doubleTag);
+    std::size_t index = 0U;
+    for (; index + laneCount <= count; index += laneCount) {
+        vectorSum = highway::MulAdd(highway::LoadU(doubleTag, leftData + index),
+                                    highway::LoadU(doubleTag, rightData + index), vectorSum);
     }
+    double sum = highway::ReduceSum(doubleTag, vectorSum);
+    for (; index < count; ++index) {
+        sum += leftData[index] * rightData[index];
+    }
+    return sum;
 }
 
 [[nodiscard]] std::expected<void, std::string> filterRadialShellBuoyancy(
     const world::MaterialFields& fields, std::span<const thermodynamics::ThermodynamicState> states,
     std::span<const thermodynamics::ComponentLaw> laws, std::span<const double> centroidRadiiMeters,
-    std::span<const double> edgeCenterArcRadians, double viscousLengthSquaredSquareMeters, std::uint32_t layerIndex,
+    std::span<const double> edgeCenterArcRadians, const SharedShellCsrTopology& sharedTopology,
+    double viscousLengthSquaredSquareMeters, std::uint32_t layerIndex,
     const MantleConvectionConfiguration& configuration, ConvectionNetwork& network) {
     const auto& grid = *fields.grid;
     const std::uint32_t columnCount = grid.totalCellCount;
@@ -88,24 +127,16 @@ void multiplyShellOperator(const sphericalMultigrid::ScalarMatrixView& matrix, s
         if (faceArea > 0.0 && centerDistance > 0.0) {
             // Seal horizontal viscous-shear buoyancy coupling across sharp chemical/phase interfaces (e.g. an uneven
             // iron-silicate core-mantle boundary) so blocked core-phase buoyancy never leaks into silicate columns.
-            const double forwardContinuity =
-                computeRadialStratificationDampingFactor(fields, states, laws, firstCell, secondCell, configuration);
-            const double reverseContinuity =
-                computeRadialStratificationDampingFactor(fields, states, laws, secondCell, firstCell, configuration);
-            const double compositionalContinuity = std::min(forwardContinuity, reverseContinuity);
+            const double compositionalContinuity = computeSymmetricStratificationContinuityFactor(
+                fields, states, laws, firstCell, secondCell, configuration);
             edgeCouplingsCubicMeters[edgeIndex] =
                 compositionalContinuity * viscousLengthSquaredSquareMeters * (faceArea / centerDistance);
         }
     }
 
-    // Assemble symmetric SPD CSR matrix: (A * b_eff)_i = V_i * b_eff_i + L_visc^2 * sum_{j~i} (A_ij / d_ij) * (b_i -
-    // b_j).
-    std::vector<std::size_t> rowOffsets(static_cast<std::size_t>(columnCount) + 1U, 0U);
-    for (std::uint32_t column = 0U; column < columnCount; ++column) {
-        rowOffsets[column + 1U] = rowOffsets[column] + grid.cellPolygonVertexCounts[column];
-    }
-    std::vector<std::uint32_t> neighborCells(rowOffsets.back(), 0U);
-    std::vector<double> neighborConductances(rowOffsets.back(), 0.0);
+    // Assemble symmetric SPD CSR matrix reusing the pre-sorted Voronoi topology shared across all shells:
+    // (A * b_eff)_i = V_i * b_eff_i + L_visc^2 * sum_{j~i} (A_ij / d_ij) * (b_i - b_j).
+    std::vector<double> neighborConductances(sharedTopology.neighborCells.size(), 0.0);
     std::vector<double> diagonalEntries(columnCount, 0.0);
     std::vector<double> rightHandSide(columnCount, 0.0);
 
@@ -114,33 +145,15 @@ void multiplyShellOperator(const sphericalMultigrid::ScalarMatrixView& matrix, s
         const double cellVolume = std::max(fields.volumeCubicMeters[cell], 0.0);
         rightHandSide[column] = cellVolume * network.cellRadialBuoyancyNewtonsPerCubicMeter[cell];
 
-        const std::size_t begin = rowOffsets[column];
-        const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[column];
-        world::CompensatedSum couplingSum{};
-        for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
-            const std::uint32_t edgeIndex = grid.cellIncidentEdgeIndices[column][slot];
-            const auto& edge = grid.edges[edgeIndex];
-            const std::uint32_t neighbor = (edge.firstCellIndex == column) ? edge.secondCellIndex : edge.firstCellIndex;
-            const double coupling = edgeCouplingsCubicMeters[edgeIndex];
-            neighborCells[begin + slot] = neighbor;
-            neighborConductances[begin + slot] = coupling;
-            world::accumulate(couplingSum, coupling);
+        const std::size_t begin = sharedTopology.rowOffsets[column];
+        const std::size_t end = sharedTopology.rowOffsets[static_cast<std::size_t>(column) + 1U];
+        double couplingSum = 0.0;
+        for (std::size_t slot = begin; slot < end; ++slot) {
+            const double coupling = edgeCouplingsCubicMeters[sharedTopology.neighborEdgeIndices[slot]];
+            neighborConductances[slot] = coupling;
+            couplingSum += coupling;
         }
-        // Sort each row's CSR neighbors ascending for sphericalMultigrid lower/upper triangle sweeps.
-        const std::size_t end = begin + neighborCount;
-        for (std::size_t cursor = begin + 1U; cursor < end; ++cursor) {
-            const std::uint32_t keyNeighbor = neighborCells[cursor];
-            const double keyCoupling = neighborConductances[cursor];
-            std::size_t position = cursor;
-            while (position > begin && neighborCells[position - 1U] > keyNeighbor) {
-                neighborCells[position] = neighborCells[position - 1U];
-                neighborConductances[position] = neighborConductances[position - 1U];
-                --position;
-            }
-            neighborCells[position] = keyNeighbor;
-            neighborConductances[position] = keyCoupling;
-        }
-        const double totalDiagonal = cellVolume + world::combined(couplingSum);
+        const double totalDiagonal = cellVolume + couplingSum;
         diagonalEntries[column] = totalDiagonal > 0.0 ? totalDiagonal : 1.0;
     }
 
@@ -151,8 +164,8 @@ void multiplyShellOperator(const sphericalMultigrid::ScalarMatrixView& matrix, s
         .hasCentralCore = false,
         .conductanceScale = 1.0,
         .diagonalEntries = diagonalEntries,
-        .rowOffsets = rowOffsets,
-        .neighborCells = neighborCells,
+        .rowOffsets = sharedTopology.rowOffsets,
+        .neighborCells = sharedTopology.neighborCells,
         .neighborConductances = neighborConductances,
     };
 
@@ -185,7 +198,7 @@ void multiplyShellOperator(const sphericalMultigrid::ScalarMatrixView& matrix, s
     std::vector<double> searchDirection = preconditionedResidual;
     std::vector<double> operatorProduct(columnCount, 0.0);
 
-    const double initialEnergyNorm = computeCompensatedDotProduct(residual, preconditionedResidual);
+    const double initialEnergyNorm = computeSimdDotProduct(residual, preconditionedResidual);
     if (initialEnergyNorm > 0.0 && std::isfinite(initialEnergyNorm)) {
         double currentEnergyNorm = initialEnergyNorm;
         const double tolerance = std::clamp(configuration.viscousShearFilterRelativeTolerance, 1.0e-12, 1.0e-2);
@@ -194,8 +207,8 @@ void multiplyShellOperator(const sphericalMultigrid::ScalarMatrixView& matrix, s
             std::max<std::uint32_t>(configuration.maximumViscousShearFilterIterations, 1U);
 
         for (std::uint32_t iteration = 0U; iteration < iterationLimit; ++iteration) {
-            multiplyShellOperator(matrixView, searchDirection, operatorProduct);
-            const double denominator = computeCompensatedDotProduct(searchDirection, operatorProduct);
+            sphericalMultigrid::multiplyScalarMatrix(matrixView, searchDirection, operatorProduct, nullptr);
+            const double denominator = computeSimdDotProduct(searchDirection, operatorProduct);
             if (!(denominator > 0.0) || !std::isfinite(denominator)) {
                 break;
             }
@@ -205,7 +218,7 @@ void multiplyShellOperator(const sphericalMultigrid::ScalarMatrixView& matrix, s
                 residual[column] -= stepLength * operatorProduct[column];
             }
             applyPreconditioner(residual, preconditionedResidual);
-            const double nextEnergyNorm = computeCompensatedDotProduct(residual, preconditionedResidual);
+            const double nextEnergyNorm = computeSimdDotProduct(residual, preconditionedResidual);
             if (!std::isfinite(nextEnergyNorm) || nextEnergyNorm <= targetEnergyNorm) {
                 break;
             }
@@ -272,6 +285,8 @@ std::expected<void, std::string> applyHorizontalViscousShearFilter(
                                        -1.0, 1.0));
     }
 
+    const SharedShellCsrTopology sharedTopology = buildSharedShellCsrTopology(grid);
+
     const std::uint32_t radialLayerCount = fields.radialLayerCount;
     std::atomic<std::uint32_t> firstFailedLayer{radialLayerCount};
     std::mutex errorMutex;
@@ -280,7 +295,7 @@ std::expected<void, std::string> applyHorizontalViscousShearFilter(
     const auto solveLayer = [&](std::size_t layerTaskIndex) {
         const auto layerIndex = static_cast<std::uint32_t>(layerTaskIndex);
         auto layerResult =
-            filterRadialShellBuoyancy(fields, states, laws, centroidRadiiMeters, edgeCenterArcRadians,
+            filterRadialShellBuoyancy(fields, states, laws, centroidRadiiMeters, edgeCenterArcRadians, sharedTopology,
                                       viscousLengthSquaredSquareMeters, layerIndex, configuration, network);
         if (!layerResult) {
             const std::lock_guard lock{errorMutex};

@@ -197,9 +197,9 @@ std::expected<CrustalDeformationSummary, std::string> applyCrustalDeformation(
         // Pass 1: evaluate undirected edge transport volumes (implicit Bingham spreading when stiff, explicit
         // otherwise).
         if (useImplicitBinghamSpreading) {
-            auto implicitResult =
-                solveImplicitBinghamCrustalSpreading(grid, network, currentRadii, columnSurfaceAreas,
-                                                     inverseSurfaceAreas, substepDurationSeconds, plannedEdgeVolumes);
+            auto implicitResult = solveImplicitBinghamCrustalSpreading(grid, network, currentRadii, columnSurfaceAreas,
+                                                                       inverseSurfaceAreas, substepDurationSeconds,
+                                                                       plannedEdgeVolumes, workQueue);
             if (!implicitResult) {
                 return std::unexpected(std::move(implicitResult.error()));
             }

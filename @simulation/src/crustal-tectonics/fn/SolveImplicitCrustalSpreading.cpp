@@ -1,16 +1,16 @@
-// Cohesive implicit backward-Euler Bingham topographic spreading solver (~305 lines): active-set SPD M-matrix
-// formulation solved via spherical geometric multigrid PCG with exact conservative edge-volume output and 1T == NT
-// bitwise determinism.
+// Cohesive implicit backward-Euler Bingham topographic spreading solver (268 lines): active-set SPD M-matrix
+// formulation solved via reusable spherical geometric multigrid PCG with exact conservative edge-volume output and
+// 1T == NT bitwise determinism.
 #include "crustal-tectonics/fn/SolveImplicitCrustalSpreading.hpp"
 
 #include "matter/fn/MaterialTotals.hpp"
-#include "spherical-multigrid/fn/BuildScalarMultigrid.hpp"
+#include "spherical-multigrid/fn/SolveScalarMultigridSystem.hpp"
+#include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <optional>
 #include <vector>
 
 namespace derivean::simulation::crustalTectonics {
@@ -18,109 +18,27 @@ namespace {
 
 constexpr std::uint32_t maximumActiveSetIterations = 6U;
 constexpr std::uint32_t maximumLinearSolverIterations = 96U;
-constexpr double linearSolverRelativeTolerance = 1.0e-10;
+constexpr double intermediateLinearSolverRelativeTolerance = 1.0e-5;
+constexpr double finalLinearSolverRelativeTolerance = 1.0e-10;
+constexpr std::size_t parallelSpreadingChunkSize = 4096U;
+constexpr std::size_t parallelSpreadingDispatchThreshold = 16384U;
 
-[[nodiscard]] double computeCompensatedDotProduct(std::span<const double> left,
-                                                  std::span<const double> right) noexcept {
-    world::CompensatedSum sum{};
-    for (std::size_t index = 0U; index < left.size(); ++index) {
-        world::accumulate(sum, left[index] * right[index]);
-    }
-    return world::combined(sum);
-}
-
-void multiplySymmetricMatrix(const sphericalMultigrid::ScalarMatrixView& matrix, std::span<const double> input,
-                             std::span<double> output) noexcept {
-    const std::size_t rowCount = matrix.cellCount;
-    const double* diagonals = matrix.diagonalEntries.data();
-    const std::size_t* rowOffsets = matrix.rowOffsets.data();
-    const std::uint32_t* neighbors = matrix.neighborCells.data();
-    const double* conductances = matrix.neighborConductances.data();
-    const double* inputData = input.data();
-    double* outputData = output.data();
-    for (std::size_t row = 0U; row < rowCount; ++row) {
-        double value = diagonals[row] * inputData[row];
-        const std::size_t begin = rowOffsets[row];
-        const std::size_t end = rowOffsets[row + 1U];
-        for (std::size_t slot = begin; slot < end; ++slot) {
-            value -= conductances[slot] * inputData[neighbors[slot]];
+template <typename Callback>
+void dispatchSpreadingChunks(std::size_t count, core::WorkQueue* workQueue, Callback&& callback) {
+    const std::size_t chunkCount =
+        std::max<std::size_t>(1U, (count + parallelSpreadingChunkSize - 1U) / parallelSpreadingChunkSize);
+    if (workQueue != nullptr && count >= parallelSpreadingDispatchThreshold && chunkCount >= 2U) {
+        workQueue->runBatch(chunkCount, [&](std::size_t chunkIndex) noexcept {
+            const std::size_t begin = chunkIndex * parallelSpreadingChunkSize;
+            const std::size_t end = std::min(begin + parallelSpreadingChunkSize, count);
+            callback(chunkIndex, begin, end);
+        });
+    } else {
+        for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {
+            const std::size_t begin = chunkIndex * parallelSpreadingChunkSize;
+            const std::size_t end = std::min(begin + parallelSpreadingChunkSize, count);
+            callback(chunkIndex, begin, end);
         }
-        outputData[row] = value;
-    }
-}
-
-void solveSpdLinearSystem(const sphericalMultigrid::ScalarMatrixView& matrixView, std::uint32_t subdivisionLevel,
-                          std::span<const double> rightHandSide, std::span<double> solutionInOut) {
-    const std::size_t columnCount = matrixView.cellCount;
-    std::vector<double> residual(columnCount, 0.0);
-    std::vector<double> preconditioned(columnCount, 0.0);
-    std::vector<double> searchDirection(columnCount, 0.0);
-    std::vector<double> matrixProduct(columnCount, 0.0);
-
-    multiplySymmetricMatrix(matrixView, solutionInOut, matrixProduct);
-    for (std::size_t index = 0U; index < columnCount; ++index) {
-        residual[index] = rightHandSide[index] - matrixProduct[index];
-    }
-
-    const double rightHandSideNorm =
-        std::sqrt(std::max(0.0, computeCompensatedDotProduct(rightHandSide, rightHandSide)));
-    const double initialResidualNorm = std::sqrt(std::max(0.0, computeCompensatedDotProduct(residual, residual)));
-    if (!(rightHandSideNorm > 0.0) || initialResidualNorm <= linearSolverRelativeTolerance * rightHandSideNorm) {
-        return;
-    }
-
-    std::optional<sphericalMultigrid::ScalarMultigridHierarchy> multigridHierarchy;
-    sphericalMultigrid::ScalarMultigridWorkspace workspace{};
-    if (subdivisionLevel >= 2U) {
-        auto builtHierarchy =
-            sphericalMultigrid::buildScalarMultigridHierarchy(matrixView, subdivisionLevel, 1U, nullptr);
-        if (builtHierarchy) {
-            multigridHierarchy = std::move(*builtHierarchy);
-        }
-    }
-
-    const auto applyPreconditioner = [&](std::span<const double> input, std::span<double> output) {
-        if (multigridHierarchy) {
-            sphericalMultigrid::applyScalarMultigridPreconditioner(matrixView, *multigridHierarchy, input, output,
-                                                                   workspace, nullptr);
-            return;
-        }
-        for (std::size_t index = 0U; index < columnCount; ++index) {
-            const double diagonal = matrixView.diagonalEntries[index];
-            output[index] = diagonal > 0.0 ? (input[index] / diagonal) : 0.0;
-        }
-    };
-
-    applyPreconditioner(residual, preconditioned);
-    searchDirection = preconditioned;
-    double residualDotPreconditioned = computeCompensatedDotProduct(residual, preconditioned);
-    const double targetNorm = linearSolverRelativeTolerance * rightHandSideNorm;
-
-    for (std::uint32_t iteration = 0U; iteration < maximumLinearSolverIterations; ++iteration) {
-        if (!(residualDotPreconditioned > 0.0) || !std::isfinite(residualDotPreconditioned)) {
-            break;
-        }
-        multiplySymmetricMatrix(matrixView, searchDirection, matrixProduct);
-        const double denominator = computeCompensatedDotProduct(searchDirection, matrixProduct);
-        if (!(denominator > 0.0) || !std::isfinite(denominator)) {
-            break;
-        }
-        const double stepLength = residualDotPreconditioned / denominator;
-        for (std::size_t index = 0U; index < columnCount; ++index) {
-            solutionInOut[index] += stepLength * searchDirection[index];
-            residual[index] -= stepLength * matrixProduct[index];
-        }
-        const double residualNorm = std::sqrt(std::max(0.0, computeCompensatedDotProduct(residual, residual)));
-        if (residualNorm <= targetNorm) {
-            break;
-        }
-        applyPreconditioner(residual, preconditioned);
-        const double nextDot = computeCompensatedDotProduct(residual, preconditioned);
-        const double beta = nextDot / residualDotPreconditioned;
-        for (std::size_t index = 0U; index < columnCount; ++index) {
-            searchDirection[index] = preconditioned[index] + beta * searchDirection[index];
-        }
-        residualDotPreconditioned = nextDot;
     }
 }
 
@@ -130,7 +48,7 @@ std::expected<void, std::string> solveImplicitBinghamCrustalSpreading(
     const world::voronoiSphere::VoronoiSphereGrid& grid, const CrustalTransportNetwork& network,
     std::span<const double> currentRadiiMeters, std::span<const double> columnSurfaceAreasSquareMeters,
     std::span<const double> inverseSurfaceAreasPerSquareMeter, double substepDurationSeconds,
-    std::span<double> plannedEdgeVolumesOut) {
+    std::span<double> plannedEdgeVolumesOut, core::WorkQueue* workQueue) {
     const std::uint32_t columnCount = grid.totalCellCount;
     const std::size_t edgeCount = network.edges.size();
     if (currentRadiiMeters.size() != columnCount || columnSurfaceAreasSquareMeters.size() != columnCount ||
@@ -185,91 +103,116 @@ std::expected<void, std::string> solveImplicitBinghamCrustalSpreading(
         neighborCells[secondSlot] = edge.firstColumn;
         neighborEdgeIndices[secondSlot] = static_cast<std::uint32_t>(edgeIndex);
     }
-    for (std::uint32_t column = 0U; column < columnCount; ++column) {
-        const std::size_t begin = rowOffsets[column];
-        const std::size_t end = rowOffsets[column + 1U];
-        for (std::size_t cursor = begin + 1U; cursor < end; ++cursor) {
-            const std::uint32_t keyNeighbor = neighborCells[cursor];
-            const std::uint32_t keyEdge = neighborEdgeIndices[cursor];
-            std::size_t position = cursor;
-            while (position > begin && neighborCells[position - 1U] > keyNeighbor) {
-                neighborCells[position] = neighborCells[position - 1U];
-                neighborEdgeIndices[position] = neighborEdgeIndices[position - 1U];
-                --position;
-            }
-            neighborCells[position] = keyNeighbor;
-            neighborEdgeIndices[position] = keyEdge;
-        }
-    }
+    dispatchSpreadingChunks(columnCount, workQueue,
+                            [&](std::size_t /*chunkIndex*/, std::size_t beginColumn, std::size_t endColumn) noexcept {
+                                for (std::size_t column = beginColumn; column < endColumn; ++column) {
+                                    const std::size_t begin = rowOffsets[column];
+                                    const std::size_t end = rowOffsets[column + 1U];
+                                    for (std::size_t cursor = begin + 1U; cursor < end; ++cursor) {
+                                        const std::uint32_t keyNeighbor = neighborCells[cursor];
+                                        const std::uint32_t keyEdge = neighborEdgeIndices[cursor];
+                                        std::size_t position = cursor;
+                                        while (position > begin && neighborCells[position - 1U] > keyNeighbor) {
+                                            neighborCells[position] = neighborCells[position - 1U];
+                                            neighborEdgeIndices[position] = neighborEdgeIndices[position - 1U];
+                                            --position;
+                                        }
+                                        neighborCells[position] = keyNeighbor;
+                                        neighborEdgeIndices[position] = keyEdge;
+                                    }
+                                }
+                            });
 
     std::vector<double> edgeConductances(edgeCount, 0.0);
     std::vector<double> edgeYieldHeights(edgeCount, 0.0);
-    for (std::size_t edgeIndex = 0U; edgeIndex < edgeCount; ++edgeIndex) {
-        const auto& edge = network.edges[edgeIndex];
-        if (edge.spreadingMobilityCubicMetersPerPascalSecond > 0.0 &&
-            edge.surfaceGravityStressFactorPascalsPerMeter > 0.0) {
-            edgeConductances[edgeIndex] = substepDurationSeconds * edge.spreadingMobilityCubicMetersPerPascalSecond *
-                                          edge.surfaceGravityStressFactorPascalsPerMeter;
-            edgeYieldHeights[edgeIndex] = edge.edgeYieldStressPascals / edge.surfaceGravityStressFactorPascalsPerMeter;
-        }
-    }
+    dispatchSpreadingChunks(edgeCount, workQueue,
+                            [&](std::size_t /*chunkIndex*/, std::size_t beginEdge, std::size_t endEdge) noexcept {
+                                for (std::size_t edgeIndex = beginEdge; edgeIndex < endEdge; ++edgeIndex) {
+                                    const auto& edge = network.edges[edgeIndex];
+                                    if (edge.spreadingMobilityCubicMetersPerPascalSecond > 0.0 &&
+                                        edge.surfaceGravityStressFactorPascalsPerMeter > 0.0) {
+                                        edgeConductances[edgeIndex] = substepDurationSeconds *
+                                                                      edge.spreadingMobilityCubicMetersPerPascalSecond *
+                                                                      edge.surfaceGravityStressFactorPascalsPerMeter;
+                                        edgeYieldHeights[edgeIndex] = edge.edgeYieldStressPascals /
+                                                                      edge.surfaceGravityStressFactorPascalsPerMeter;
+                                    }
+                                }
+                            });
 
     std::vector<double> currentOffsets = provisionalOffsets;
     std::vector<std::int8_t> activeSigns(edgeCount, 0);
     std::vector<std::int8_t> previousActiveSigns(edgeCount, 0);
+    std::vector<std::int8_t> hierarchyBuiltActiveSigns(edgeCount, 0);
     std::vector<double> diagonalEntries(columnCount, 0.0);
     std::vector<double> neighborConductances(entryCount, 0.0);
     std::vector<double> rightHandSide(columnCount, 0.0);
+    sphericalMultigrid::ScalarConjugateGradientWorkspace conjugateGradientWorkspace{};
+    std::size_t hierarchyBuiltActiveCount = 0U;
+    std::uint32_t lastLinearIterations = 0U;
+    double lastSolvedTolerance = 1.0;
 
     for (std::uint32_t activeIteration = 0U; activeIteration < maximumActiveSetIterations; ++activeIteration) {
-        bool anyActive = false;
-        for (std::size_t edgeIndex = 0U; edgeIndex < edgeCount; ++edgeIndex) {
-            if (!(edgeConductances[edgeIndex] > 0.0)) {
-                activeSigns[edgeIndex] = 0;
-                continue;
-            }
-            const auto& edge = network.edges[edgeIndex];
-            const double difference = currentOffsets[edge.firstColumn] - currentOffsets[edge.secondColumn];
-            if (std::abs(difference) > edgeYieldHeights[edgeIndex]) {
-                activeSigns[edgeIndex] = difference >= 0.0 ? 1 : -1;
-                anyActive = true;
-            } else {
-                activeSigns[edgeIndex] = 0;
-            }
-        }
-        if (activeIteration > 0U && activeSigns == previousActiveSigns) {
+        dispatchSpreadingChunks(
+            edgeCount, workQueue, [&](std::size_t /*chunkIndex*/, std::size_t beginEdge, std::size_t endEdge) noexcept {
+                for (std::size_t edgeIndex = beginEdge; edgeIndex < endEdge; ++edgeIndex) {
+                    std::int8_t nextSign = 0;
+                    if (edgeConductances[edgeIndex] > 0.0) {
+                        const auto& edge = network.edges[edgeIndex];
+                        const double difference = currentOffsets[edge.firstColumn] - currentOffsets[edge.secondColumn];
+                        if (std::abs(difference) > edgeYieldHeights[edgeIndex]) {
+                            nextSign = difference >= 0.0 ? 1 : -1;
+                        }
+                    }
+                    activeSigns[edgeIndex] = nextSign;
+                }
+            });
+
+        const auto signSummary = sphericalMultigrid::summarizeActiveSetSignTransition(
+            activeSigns, previousActiveSigns, hierarchyBuiltActiveSigns, workQueue);
+        const std::size_t activeCount = signSummary.activeEdgeCount;
+        const std::size_t previousDiffCount = signSummary.changedFromPreviousCount;
+        const std::size_t hierarchyDiffCount = signSummary.changedFromHierarchyCount;
+
+        const bool activeSetConverged = (activeIteration > 0U && previousDiffCount == 0U);
+        if (activeSetConverged && lastSolvedTolerance <= finalLinearSolverRelativeTolerance) {
             break;
         }
-        previousActiveSigns = activeSigns;
-        if (!anyActive) {
+        if (activeCount == 0U) {
             currentOffsets = provisionalOffsets;
             break;
         }
+        previousActiveSigns = activeSigns;
 
-        for (std::uint32_t column = 0U; column < columnCount; ++column) {
-            const std::size_t begin = rowOffsets[column];
-            const std::size_t end = rowOffsets[column + 1U];
-            world::CompensatedSum conductanceSum{};
-            world::CompensatedSum yieldOffsetSum{};
-            for (std::size_t slot = begin; slot < end; ++slot) {
-                const std::uint32_t edgeIndex = neighborEdgeIndices[slot];
-                const std::int8_t sign = activeSigns[edgeIndex];
-                if (sign == 0) {
-                    neighborConductances[slot] = 0.0;
-                    continue;
+        dispatchSpreadingChunks(
+            columnCount, workQueue,
+            [&](std::size_t /*chunkIndex*/, std::size_t beginColumn, std::size_t endColumn) noexcept {
+                for (std::size_t columnIndex = beginColumn; columnIndex < endColumn; ++columnIndex) {
+                    const auto column = static_cast<std::uint32_t>(columnIndex);
+                    const std::size_t begin = rowOffsets[column];
+                    const std::size_t end = rowOffsets[column + 1U];
+                    world::CompensatedSum conductanceSum{};
+                    world::CompensatedSum yieldOffsetSum{};
+                    for (std::size_t slot = begin; slot < end; ++slot) {
+                        const std::uint32_t edgeIndex = neighborEdgeIndices[slot];
+                        const std::int8_t sign = activeSigns[edgeIndex];
+                        if (sign == 0) {
+                            neighborConductances[slot] = 0.0;
+                            continue;
+                        }
+                        const double conductance = edgeConductances[edgeIndex];
+                        neighborConductances[slot] = conductance;
+                        world::accumulate(conductanceSum, conductance);
+                        const auto& edge = network.edges[edgeIndex];
+                        const double rowSign =
+                            (edge.firstColumn == column) ? static_cast<double>(sign) : -static_cast<double>(sign);
+                        world::accumulate(yieldOffsetSum, rowSign * conductance * edgeYieldHeights[edgeIndex]);
+                    }
+                    diagonalEntries[column] = columnSurfaceAreasSquareMeters[column] + world::combined(conductanceSum);
+                    rightHandSide[column] = columnSurfaceAreasSquareMeters[column] * provisionalOffsets[column] +
+                                            world::combined(yieldOffsetSum);
                 }
-                const double conductance = edgeConductances[edgeIndex];
-                neighborConductances[slot] = conductance;
-                world::accumulate(conductanceSum, conductance);
-                const auto& edge = network.edges[edgeIndex];
-                const double rowSign =
-                    (edge.firstColumn == column) ? static_cast<double>(sign) : -static_cast<double>(sign);
-                world::accumulate(yieldOffsetSum, rowSign * conductance * edgeYieldHeights[edgeIndex]);
-            }
-            diagonalEntries[column] = columnSurfaceAreasSquareMeters[column] + world::combined(conductanceSum);
-            rightHandSide[column] =
-                columnSurfaceAreasSquareMeters[column] * provisionalOffsets[column] + world::combined(yieldOffsetSum);
-        }
+            });
 
         const sphericalMultigrid::ScalarMatrixView matrixView{
             .cellCount = columnCount,
@@ -282,24 +225,43 @@ std::expected<void, std::string> solveImplicitBinghamCrustalSpreading(
             .neighborCells = neighborCells,
             .neighborConductances = neighborConductances,
         };
-        solveSpdLinearSystem(matrixView, grid.subdivisionLevel, rightHandSide, currentOffsets);
+        const bool isFinalTightSolve = activeSetConverged || (activeIteration + 1U == maximumActiveSetIterations);
+        const double iterationTolerance =
+            isFinalTightSolve ? finalLinearSolverRelativeTolerance : intermediateLinearSolverRelativeTolerance;
+        const bool rebuildHierarchy = !conjugateGradientWorkspace.multigridHierarchy.has_value() ||
+                                      lastLinearIterations >= 24U ||
+                                      (5U * hierarchyDiffCount > std::max<std::size_t>(hierarchyBuiltActiveCount, 1U));
+        if (rebuildHierarchy) {
+            hierarchyBuiltActiveSigns = activeSigns;
+            hierarchyBuiltActiveCount = activeCount;
+        }
+        lastLinearIterations = sphericalMultigrid::solveScalarMultigridConjugateGradient(
+            matrixView, grid.subdivisionLevel, rightHandSide, currentOffsets, iterationTolerance,
+            maximumLinearSolverIterations, rebuildHierarchy, conjugateGradientWorkspace, workQueue);
+        lastSolvedTolerance = iterationTolerance;
+        if (activeSetConverged) {
+            break;
+        }
     }
 
-    for (std::size_t edgeIndex = 0U; edgeIndex < edgeCount; ++edgeIndex) {
-        double spreadingVolume = 0.0;
-        const std::int8_t sign = activeSigns[edgeIndex];
-        if (sign != 0) {
-            const auto& edge = network.edges[edgeIndex];
-            const double directionSign = static_cast<double>(sign);
-            const double excessHeight =
-                directionSign * (currentOffsets[edge.firstColumn] - currentOffsets[edge.secondColumn]) -
-                edgeYieldHeights[edgeIndex];
-            if (excessHeight > 0.0) {
-                spreadingVolume = directionSign * edgeConductances[edgeIndex] * excessHeight;
+    dispatchSpreadingChunks(
+        edgeCount, workQueue, [&](std::size_t /*chunkIndex*/, std::size_t beginEdge, std::size_t endEdge) noexcept {
+            for (std::size_t edgeIndex = beginEdge; edgeIndex < endEdge; ++edgeIndex) {
+                double spreadingVolume = 0.0;
+                const std::int8_t sign = activeSigns[edgeIndex];
+                if (sign != 0) {
+                    const auto& edge = network.edges[edgeIndex];
+                    const double directionSign = static_cast<double>(sign);
+                    const double excessHeight =
+                        directionSign * (currentOffsets[edge.firstColumn] - currentOffsets[edge.secondColumn]) -
+                        edgeYieldHeights[edgeIndex];
+                    if (excessHeight > 0.0) {
+                        spreadingVolume = directionSign * edgeConductances[edgeIndex] * excessHeight;
+                    }
+                }
+                plannedEdgeVolumesOut[edgeIndex] = basalVolumes[edgeIndex] + spreadingVolume;
             }
-        }
-        plannedEdgeVolumesOut[edgeIndex] = basalVolumes[edgeIndex] + spreadingVolume;
-    }
+        });
     return {};
 }
 

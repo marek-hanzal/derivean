@@ -48,15 +48,35 @@ std::shared_ptr<const ThinShellMeshTopology> acquireThinShellMeshTopology(
 
     topology->cellIncidentTriangleCounts.assign(cellCount, 0U);
     topology->cellIncidentTriangles.assign(cellCount, {0U, 0U, 0U, 0U, 0U, 0U});
+    topology->cellIncidentLocalVertices.assign(cellCount, {0U, 0U, 0U, 0U, 0U, 0U});
+    topology->cellIncidentOffDiagonalSlots.assign(cellCount, {});
     const std::uint32_t triangleCount = static_cast<std::uint32_t>(surfaceGrid.triangles.size());
     topology->triangleFrames.resize(triangleCount);
     for (std::uint32_t triangleIndex = 0U; triangleIndex < triangleCount; ++triangleIndex) {
         topology->triangleFrames[triangleIndex] = computeFlatChordTriangleFrame(surfaceGrid, triangleIndex);
         const auto& vertices = surfaceGrid.triangles[triangleIndex].vertexIndices;
-        for (std::uint32_t vertexCell : vertices) {
+        for (std::uint8_t localVertex = 0U; localVertex < 3U; ++localVertex) {
+            const std::uint32_t vertexCell = vertices[localVertex];
             const std::uint8_t count = topology->cellIncidentTriangleCounts[vertexCell];
             if (count < 6U) {
                 topology->cellIncidentTriangles[vertexCell][count] = triangleIndex;
+                topology->cellIncidentLocalVertices[vertexCell][count] = localVertex;
+                const std::size_t rowBegin = topology->rowOffsets[vertexCell];
+                const std::size_t rowEnd = topology->rowOffsets[static_cast<std::size_t>(vertexCell) + 1U];
+                const std::array<std::uint32_t, 2> otherNeighbors{
+                    vertices[(localVertex + 1U) % 3U],
+                    vertices[(localVertex + 2U) % 3U],
+                };
+                for (std::size_t otherIndex = 0U; otherIndex < 2U; ++otherIndex) {
+                    std::uint32_t foundSlot = static_cast<std::uint32_t>(rowEnd);
+                    for (std::size_t edgeSlot = rowBegin; edgeSlot < rowEnd; ++edgeSlot) {
+                        if (topology->neighborCells[edgeSlot] == otherNeighbors[otherIndex]) {
+                            foundSlot = static_cast<std::uint32_t>(edgeSlot);
+                            break;
+                        }
+                    }
+                    topology->cellIncidentOffDiagonalSlots[vertexCell][count][otherIndex] = foundSlot;
+                }
                 topology->cellIncidentTriangleCounts[vertexCell] = static_cast<std::uint8_t>(count + 1U);
             }
         }

@@ -2,8 +2,10 @@
 
 #include "spherical-multigrid/fn/AcquireSphericalGridHierarchy.hpp"
 #include "spherical-multigrid/fn/CoarsenScalarMatrix.hpp"
+#include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <format>
 #include <utility>
@@ -48,22 +50,43 @@ std::expected<ScalarMultigridHierarchy, std::string> buildScalarMultigridHierarc
     hierarchy.radialLayerCount = std::max<std::uint32_t>(finestMatrix.radialLayerCount, 1U);
     hierarchy.hasCentralCore = finestMatrix.hasCentralCore;
     hierarchy.coarseCycleCount = std::clamp(coarseCycleCount, 1U, 2U);
-    hierarchy.finestInverseDiagonalEntries.resize(finestCells, 0.0);
-    hierarchy.finestLowerTriangleEnds.resize(finestCells, 0U);
+    hierarchy.finestInverseDiagonalEntries.resize(finestCells);
+    hierarchy.finestLowerTriangleEnds.resize(finestCells);
 
-    for (std::size_t row = 0U; row < finestCells; ++row) {
-        const double diagonal = finestMatrix.diagonalEntries[row];
-        if (!(diagonal > 0.0) || !std::isfinite(diagonal)) {
-            return std::unexpected(std::format("Scalar multigrid encountered invalid diagonal at cell {}", row));
+    std::atomic<std::size_t> firstInvalidCell{finestCells};
+    const auto prepareFinestRows = [&](std::size_t beginRow, std::size_t endRow) noexcept {
+        for (std::size_t row = beginRow; row < endRow; ++row) {
+            const double diagonal = finestMatrix.diagonalEntries[row];
+            if (!(diagonal > 0.0) || !std::isfinite(diagonal)) {
+                std::size_t expected = firstInvalidCell.load(std::memory_order_relaxed);
+                while (row < expected &&
+                       !firstInvalidCell.compare_exchange_weak(expected, row, std::memory_order_relaxed)) {
+                }
+                return;
+            }
+            hierarchy.finestInverseDiagonalEntries[row] = 1.0 / diagonal;
+            const std::size_t begin = finestMatrix.rowOffsets[row];
+            const std::size_t end = finestMatrix.rowOffsets[row + 1U];
+            std::size_t lowerEnd = begin;
+            while (lowerEnd < end && finestMatrix.neighborCells[lowerEnd] < static_cast<std::uint32_t>(row)) {
+                ++lowerEnd;
+            }
+            hierarchy.finestLowerTriangleEnds[row] = lowerEnd;
         }
-        hierarchy.finestInverseDiagonalEntries[row] = 1.0 / diagonal;
-        const std::size_t begin = finestMatrix.rowOffsets[row];
-        const std::size_t end = finestMatrix.rowOffsets[row + 1U];
-        std::size_t lowerEnd = begin;
-        while (lowerEnd < end && finestMatrix.neighborCells[lowerEnd] < static_cast<std::uint32_t>(row)) {
-            ++lowerEnd;
-        }
-        hierarchy.finestLowerTriangleEnds[row] = lowerEnd;
+    };
+    constexpr std::size_t finestPrepChunkSize = 4096U;
+    if (workQueue != nullptr && finestCells >= 16384U) {
+        const std::size_t chunkCount = (finestCells + finestPrepChunkSize - 1U) / finestPrepChunkSize;
+        workQueue->runBatch(chunkCount, [&](std::size_t chunkIndex) noexcept {
+            const std::size_t beginRow = chunkIndex * finestPrepChunkSize;
+            const std::size_t endRow = std::min(beginRow + finestPrepChunkSize, finestCells);
+            prepareFinestRows(beginRow, endRow);
+        });
+    } else {
+        prepareFinestRows(0U, finestCells);
+    }
+    if (const std::size_t failed = firstInvalidCell.load(std::memory_order_relaxed); failed < finestCells) {
+        return std::unexpected(std::format("Scalar multigrid encountered invalid diagonal at cell {}", failed));
     }
 
     if (finestSubdivisionLevel < 2U) {

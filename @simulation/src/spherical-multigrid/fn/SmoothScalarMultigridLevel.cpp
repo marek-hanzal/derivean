@@ -12,13 +12,13 @@ namespace derivean::simulation::sphericalMultigrid {
 namespace {
 namespace highway = hwy::HWY_NAMESPACE;
 
-constexpr std::size_t parallelScalarSmootherChunkSize = 1024U;
+constexpr std::size_t parallelScalarSmootherChunkSize = 2048U;
 // For SPD M-matrices with non-negative off-diagonal conductances, rho(D^{-1} A) <= 2; omega = 0.67 is strictly SPD.
 constexpr double scalarJacobiDampingFactor = 0.67;
 
 template <typename Callback>
 void dispatchScalarSmootherCells(std::size_t count, core::WorkQueue* workQueue, Callback&& callback) {
-    if (workQueue != nullptr && count >= 2U * parallelScalarSmootherChunkSize) {
+    if (workQueue != nullptr && count >= parallelScalarSmoothingCellThreshold) {
         const std::size_t chunkCount = (count + parallelScalarSmootherChunkSize - 1U) / parallelScalarSmootherChunkSize;
         workQueue->runBatch(chunkCount, [&](std::size_t chunkIndex) noexcept {
             const std::size_t begin = chunkIndex * parallelScalarSmootherChunkSize;
@@ -119,6 +119,44 @@ void computeScalarResidual(const ScalarMatrixView& matrix, std::span<const doubl
                 neighborSum += conductances[slot] * solutionData[neighbors[slot]];
             }
             residualData[row] = rightHandSideData[row] - (diagonals[row] * solutionData[row] - scale * neighborSum);
+        }
+    });
+}
+
+void multiplyScalarMatrix(const ScalarMatrixView& matrix, std::span<const double> input, std::span<double> output,
+                          core::WorkQueue* workQueue) {
+    const double scale = matrix.conductanceScale;
+    const auto* diagonals = matrix.diagonalEntries.data();
+    const auto* rowOffsets = matrix.rowOffsets.data();
+    const auto* neighbors = matrix.neighborCells.data();
+    const auto* conductances = matrix.neighborConductances.data();
+    const auto* inputData = input.data();
+    auto* outputData = output.data();
+
+    dispatchScalarSmootherCells(matrix.cellCount, workQueue, [&](std::size_t beginRow, std::size_t endRow) noexcept {
+        for (std::size_t row = beginRow; row < endRow; ++row) {
+            double neighborSum = 0.0;
+            const std::size_t begin = rowOffsets[row];
+            const std::size_t end = rowOffsets[row + 1U];
+            for (std::size_t slot = begin; slot < end; ++slot) {
+                neighborSum += conductances[slot] * inputData[neighbors[slot]];
+            }
+            outputData[row] = diagonals[row] * inputData[row] - scale * neighborSum;
+        }
+    });
+}
+
+void refreshScalarMultigridFinestInverseDiagonals(const ScalarMatrixView& finestMatrix,
+                                                  ScalarMultigridHierarchy& hierarchyInOut,
+                                                  core::WorkQueue* workQueue) {
+    const std::size_t cellCount = finestMatrix.cellCount;
+    hierarchyInOut.finestInverseDiagonalEntries.resize(cellCount);
+    const double* diagonals = finestMatrix.diagonalEntries.data();
+    double* inverseDiagonals = hierarchyInOut.finestInverseDiagonalEntries.data();
+    dispatchScalarSmootherCells(cellCount, workQueue, [&](std::size_t beginRow, std::size_t endRow) noexcept {
+        for (std::size_t row = beginRow; row < endRow; ++row) {
+            const double diagonal = diagonals[row];
+            inverseDiagonals[row] = (diagonal > 0.0) ? (1.0 / diagonal) : 0.0;
         }
     });
 }

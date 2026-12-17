@@ -127,7 +127,8 @@ std::expected<ScalarMultigridLevel, std::string> coarsenScalarLevel(const Scalar
         return true;
     };
 
-    constexpr std::size_t chunkSize = 512U;
+    constexpr std::size_t chunkSize = 1024U;
+    constexpr std::size_t parallelCoarsenThreshold = 4096U;
     const std::size_t chunkCount = (coarseCellCount + chunkSize - 1U) / chunkSize;
     std::vector<CoarsenedScalarChunk> chunks(chunkCount);
     std::atomic<std::size_t> firstFailedCell{coarseCellCount};
@@ -161,7 +162,7 @@ std::expected<ScalarMultigridLevel, std::string> coarsenScalarLevel(const Scalar
         }
     };
 
-    if (workQueue != nullptr && chunkCount >= 2U) {
+    if (workQueue != nullptr && coarseCellCount >= parallelCoarsenThreshold && chunkCount >= 2U) {
         workQueue->runBatch(chunkCount, runChunk);
     } else {
         for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {

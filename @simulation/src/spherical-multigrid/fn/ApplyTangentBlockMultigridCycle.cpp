@@ -17,7 +17,7 @@ constexpr double coarseCorrectionOverrelaxation = 1.8;
 
 template <typename Callback>
 void dispatchBlockCells(std::size_t cellCount, core::WorkQueue* workQueue, Callback&& callback) {
-    if (workQueue != nullptr && cellCount >= 2U * parallelBlockChunkSize) {
+    if (workQueue != nullptr && cellCount >= parallelBlockSmoothingCellThreshold) {
         const std::size_t chunkCount = (cellCount + parallelBlockChunkSize - 1U) / parallelBlockChunkSize;
         workQueue->runBatch(chunkCount, [&](std::size_t chunkIndex) noexcept {
             const std::size_t beginCell = chunkIndex * parallelBlockChunkSize;

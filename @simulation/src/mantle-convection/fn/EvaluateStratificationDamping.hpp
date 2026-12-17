@@ -31,4 +31,11 @@ struct IsothermalMixtureDensity {
     std::span<const thermodynamics::ComponentLaw> laws, std::uint32_t lowerCellIndex, std::uint32_t upperCellIndex,
     const MantleConvectionConfiguration& configuration) noexcept;
 
+// Evaluates symmetric compositional continuity min(damping(first, second), damping(second, first)) using a single
+// shared isothermal-isobaric EOS density pair evaluation at midpoint (P_f, T_f).
+[[nodiscard]] double computeSymmetricStratificationContinuityFactor(
+    const world::MaterialFields& fields, std::span<const thermodynamics::ThermodynamicState> states,
+    std::span<const thermodynamics::ComponentLaw> laws, std::uint32_t firstCellIndex, std::uint32_t secondCellIndex,
+    const MantleConvectionConfiguration& configuration) noexcept;
+
 } // namespace derivean::simulation::mantleConvection

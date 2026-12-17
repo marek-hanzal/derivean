@@ -13,7 +13,8 @@ void evaluateThinShellTriangleRheology(const world::voronoiSphere::VoronoiSphere
                                        std::span<const float> plasticDamage,
                                        std::span<const double> velocityEastNorthInterleaved,
                                        const CrustalSurfaceConfiguration& configuration,
-                                       ThinShellAssembledSystem& systemOut, core::WorkQueue* workQueue) {
+                                       ThinShellAssembledSystem& systemOut, core::WorkQueue* workQueue,
+                                       bool reuseCachedStaticRheology) {
     if (!systemOut.topology || systemOut.topology->cellCount != surfaceGrid.totalCellCount) {
         systemOut.topology = acquireThinShellMeshTopology(surfaceGrid);
     }
@@ -23,11 +24,22 @@ void evaluateThinShellTriangleRheology(const world::voronoiSphere::VoronoiSphere
     systemOut.triangleStrainRateInvariantsPerSecond.resize(triangleCount);
     systemOut.trianglePlasticYieldFractions.resize(triangleCount);
 
+    const bool useCachedStatic = reuseCachedStaticRheology &&
+                                 systemOut.triangleAsthenosphereViscositiesPascalSeconds.size() == triangleCount &&
+                                 systemOut.triangleCreepViscositiesPascalSeconds.size() == triangleCount &&
+                                 systemOut.triangleEffectiveYieldStressesPascals.size() == triangleCount;
+    if (!useCachedStatic) {
+        systemOut.triangleAsthenosphereViscositiesPascalSeconds.resize(triangleCount);
+        systemOut.triangleCreepViscositiesPascalSeconds.resize(triangleCount);
+        systemOut.triangleEffectiveYieldStressesPascals.resize(triangleCount);
+    }
+
     const double inverseRadius = 1.0 / std::max(planetRadiusMeters, 1.0);
     const double maximumViscosityRatio = std::max(configuration.maximumLithosphereToAsthenosphereViscosityRatio, 1.0);
     const double yieldStrengthScale = std::clamp(configuration.lithosphericYieldStrengthScaleFactor, 1.0e-3, 1.0);
     const double damageYieldWeakening = std::clamp(configuration.maximumDamageYieldWeakeningFraction, 0.0, 0.98);
     const double damageCreepExponent = std::clamp(configuration.maximumDamageViscosityReductionExponent, 0.0, 0.98);
+    const bool hasVelocity = velocityEastNorthInterleaved.size() >= 2U * surfaceGrid.totalCellCount;
 
     const auto evaluateRange = [&](std::size_t beginTriangle, std::size_t endTriangle) noexcept {
         for (std::size_t triangleIndex = beginTriangle; triangleIndex < endTriangle; ++triangleIndex) {
@@ -35,38 +47,51 @@ void evaluateThinShellTriangleRheology(const world::voronoiSphere::VoronoiSphere
             const auto& frame = triangleFrames[triangleIndex];
 
             double meanAsthenosphereViscosity = 0.0;
-            double meanIntactCreepViscosity = 0.0;
-            double meanYieldStress = 0.0;
-            double meanDamage = 0.0;
-            double meanFluidMobility = 0.0;
-            for (std::uint32_t cell : vertices) {
-                meanAsthenosphereViscosity += inputs.asthenosphereViscosityPascalSeconds[cell];
-                meanIntactCreepViscosity += inputs.intactCreepViscosityPascalSeconds[cell];
-                meanYieldStress += inputs.intactYieldStressPascals[cell];
-                meanDamage += static_cast<double>(plasticDamage[cell]);
-                meanFluidMobility += inputs.fluidMobilityFactors[cell];
-            }
-            constexpr double oneThird = 1.0 / 3.0;
-            meanAsthenosphereViscosity = std::max(meanAsthenosphereViscosity * oneThird, 1.0);
-            meanIntactCreepViscosity = std::max(meanIntactCreepViscosity * oneThird, meanAsthenosphereViscosity);
-            meanYieldStress = std::max(meanYieldStress * oneThird, 1.0e4);
-            meanDamage = std::clamp(meanDamage * oneThird, 0.0, 1.0);
-            meanFluidMobility = std::clamp(meanFluidMobility * oneThird, 0.0, 1.0);
+            double creepViscosity = 0.0;
+            double effectiveYieldStress = 0.0;
+            if (useCachedStatic) {
+                meanAsthenosphereViscosity = systemOut.triangleAsthenosphereViscositiesPascalSeconds[triangleIndex];
+                creepViscosity = systemOut.triangleCreepViscositiesPascalSeconds[triangleIndex];
+                effectiveYieldStress = systemOut.triangleEffectiveYieldStressesPascals[triangleIndex];
+            } else {
+                double meanIntactCreepViscosity = 0.0;
+                double meanYieldStress = 0.0;
+                double meanDamage = 0.0;
+                double meanFluidMobility = 0.0;
+                for (std::uint32_t cell : vertices) {
+                    meanAsthenosphereViscosity += inputs.asthenosphereViscosityPascalSeconds[cell];
+                    meanIntactCreepViscosity += inputs.intactCreepViscosityPascalSeconds[cell];
+                    meanYieldStress += inputs.intactYieldStressPascals[cell];
+                    meanDamage += static_cast<double>(plasticDamage[cell]);
+                    meanFluidMobility += inputs.fluidMobilityFactors[cell];
+                }
+                constexpr double oneThird = 1.0 / 3.0;
+                meanAsthenosphereViscosity = std::max(meanAsthenosphereViscosity * oneThird, 1.0);
+                meanIntactCreepViscosity = std::max(meanIntactCreepViscosity * oneThird, meanAsthenosphereViscosity);
+                meanYieldStress = std::max(meanYieldStress * oneThird, 1.0e4);
+                meanDamage = std::clamp(meanDamage * oneThird, 0.0, 1.0);
+                meanFluidMobility = std::clamp(meanFluidMobility * oneThird, 0.0, 1.0);
 
-            // Percolation-localized grain-size reduction (Bercovici & Ricard 2014): isolated sub-yield microcracks
-            // (D << 1) leave intact plate interiors rigid while connected shear-zone damage (D -> 1) collapses
-            // viscosity.
-            const double localizedDamage = meanDamage * meanDamage;
-            const double cappedIntactRatio =
-                std::clamp(meanIntactCreepViscosity / meanAsthenosphereViscosity, 1.0, maximumViscosityRatio);
-            const double solidDamagedRatio = std::pow(cappedIntactRatio, 1.0 - damageCreepExponent * localizedDamage);
-            const double blendedRatio = 1.0 + (1.0 - meanFluidMobility) * (solidDamagedRatio - 1.0);
-            const double creepViscosity = meanAsthenosphereViscosity * blendedRatio;
-            const double effectiveYieldStress =
-                std::max(1.0e4, meanYieldStress * yieldStrengthScale * (1.0 - damageYieldWeakening * localizedDamage));
+                // Percolation-localized grain-size reduction (Bercovici & Ricard 2014): isolated sub-yield microcracks
+                // (D << 1) leave intact plate interiors rigid while connected shear-zone damage (D -> 1) collapses
+                // viscosity.
+                const double localizedDamage = meanDamage * meanDamage;
+                const double cappedIntactRatio =
+                    std::clamp(meanIntactCreepViscosity / meanAsthenosphereViscosity, 1.0, maximumViscosityRatio);
+                const double solidDamagedRatio =
+                    std::pow(cappedIntactRatio, 1.0 - damageCreepExponent * localizedDamage);
+                const double blendedRatio = 1.0 + (1.0 - meanFluidMobility) * (solidDamagedRatio - 1.0);
+                creepViscosity = meanAsthenosphereViscosity * blendedRatio;
+                effectiveYieldStress = std::max(1.0e4, meanYieldStress * yieldStrengthScale *
+                                                           (1.0 - damageYieldWeakening * localizedDamage));
+
+                systemOut.triangleAsthenosphereViscositiesPascalSeconds[triangleIndex] = meanAsthenosphereViscosity;
+                systemOut.triangleCreepViscositiesPascalSeconds[triangleIndex] = creepViscosity;
+                systemOut.triangleEffectiveYieldStressesPascals[triangleIndex] = effectiveYieldStress;
+            }
 
             double strainRateInvariant = 0.0;
-            if (frame.valid && velocityEastNorthInterleaved.size() >= 2U * surfaceGrid.totalCellCount) {
+            if (frame.valid && hasVelocity) {
                 double strainAxisUU = 0.0;
                 double strainAxisWW = 0.0;
                 double engineeringShearUW = 0.0;

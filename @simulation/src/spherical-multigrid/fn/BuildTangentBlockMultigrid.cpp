@@ -84,7 +84,7 @@ std::expected<TangentBlockMultigridHierarchy, std::string> buildTangentBlockMult
             }
         }
     };
-    if (workQueue != nullptr && invertChunks >= 2U) {
+    if (workQueue != nullptr && finestCellCount >= 16384U && invertChunks >= 2U) {
         workQueue->runBatch(invertChunks, invertRange);
     } else {
         for (std::size_t chunkIndex = 0U; chunkIndex < invertChunks; ++chunkIndex) {

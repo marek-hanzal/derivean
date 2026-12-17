@@ -1,4 +1,4 @@
-// Cohesive thin-shell plate linear algebra, fused PCG kernels, and skin aggregation (~366 lines): fixed-chunk
+// Cohesive thin-shell plate linear algebra, fused PCG kernels, and skin aggregation (368 lines): fixed-chunk
 // reductions and portable Google Highway SIMD kernels guarantee 1T == NT bitwise determinism (docs/credits.md).
 #include "crustal-surface/fn/ThinShellLinearAlgebra.hpp"
 
@@ -41,6 +41,32 @@ void dispatchLinearAlgebraChunks(std::size_t chunkCount, core::WorkQueue* workQu
         world::accumulate(totalSum, blockSum);
     }
     return world::combined(totalSum);
+}
+
+void evaluateTangentBlockRowProduct(std::uint32_t cellIndex, const sphericalMultigrid::TangentBlockMatrixView& matrix,
+                                    const double* vectorData, double& productEastOut,
+                                    double& productNorthOut) noexcept {
+    namespace highway = hwy::HWY_NAMESPACE;
+    const highway::FixedTag<double, 2> doublePairTag;
+    const auto selfVector = highway::LoadU(doublePairTag, vectorData + static_cast<std::size_t>(cellIndex) * 2U);
+    const auto& diagonal = matrix.diagonalBlocks[cellIndex];
+    auto accumulatorRow0 = highway::Mul(highway::LoadU(doublePairTag, diagonal.data()), selfVector);
+    auto accumulatorRow1 = highway::Mul(highway::LoadU(doublePairTag, diagonal.data() + 2U), selfVector);
+    const std::size_t rowBegin = matrix.rowOffsets[cellIndex];
+    const std::size_t rowEnd = matrix.rowOffsets[static_cast<std::size_t>(cellIndex) + 1U];
+    const auto* neighborCells = matrix.neighborCells.data();
+    const auto* offDiagonals = matrix.offDiagonalBlocks.data();
+    for (std::size_t slot = rowBegin; slot < rowEnd; ++slot) {
+        const auto neighborVector =
+            highway::LoadU(doublePairTag, vectorData + static_cast<std::size_t>(neighborCells[slot]) * 2U);
+        const auto& offDiagonal = offDiagonals[slot];
+        accumulatorRow0 =
+            highway::MulAdd(highway::LoadU(doublePairTag, offDiagonal.data()), neighborVector, accumulatorRow0);
+        accumulatorRow1 =
+            highway::MulAdd(highway::LoadU(doublePairTag, offDiagonal.data() + 2U), neighborVector, accumulatorRow1);
+    }
+    productEastOut = highway::ReduceSum(doublePairTag, accumulatorRow0);
+    productNorthOut = highway::ReduceSum(doublePairTag, accumulatorRow1);
 }
 
 } // namespace
@@ -90,24 +116,12 @@ double multiplyTangentBlockOperatorAndInnerProduct(const sphericalMultigrid::Tan
             std::min<std::size_t>(static_cast<std::size_t>(beginCell) + tangentBlockRowChunkSize, cellCount));
         double localDot = 0.0;
         for (std::uint32_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
-            const auto& diagonal = matrix.diagonalBlocks[cellIndex];
-            const double inputEast = inputData[2U * cellIndex];
-            const double inputNorth = inputData[2U * cellIndex + 1U];
-            double accumulatorEast = diagonal[0] * inputEast + diagonal[1] * inputNorth;
-            double accumulatorNorth = diagonal[2] * inputEast + diagonal[3] * inputNorth;
-            const std::size_t rowBegin = matrix.rowOffsets[cellIndex];
-            const std::size_t rowEnd = matrix.rowOffsets[cellIndex + 1U];
-            for (std::size_t slot = rowBegin; slot < rowEnd; ++slot) {
-                const std::uint32_t neighbor = matrix.neighborCells[slot];
-                const auto& offDiagonal = matrix.offDiagonalBlocks[slot];
-                const double neighborEast = inputData[2U * neighbor];
-                const double neighborNorth = inputData[2U * neighbor + 1U];
-                accumulatorEast += offDiagonal[0] * neighborEast + offDiagonal[1] * neighborNorth;
-                accumulatorNorth += offDiagonal[2] * neighborEast + offDiagonal[3] * neighborNorth;
-            }
+            double accumulatorEast = 0.0;
+            double accumulatorNorth = 0.0;
+            evaluateTangentBlockRowProduct(cellIndex, matrix, inputData, accumulatorEast, accumulatorNorth);
             outputData[2U * cellIndex] = accumulatorEast;
             outputData[2U * cellIndex + 1U] = accumulatorNorth;
-            localDot += inputEast * accumulatorEast + inputNorth * accumulatorNorth;
+            localDot += inputData[2U * cellIndex] * accumulatorEast + inputData[2U * cellIndex + 1U] * accumulatorNorth;
         }
         blockSumsScratch[chunkIndex] = localDot;
     });
@@ -133,21 +147,9 @@ double computeTangentBlockResidualAndNormSquared(const sphericalMultigrid::Tange
             std::min<std::size_t>(static_cast<std::size_t>(beginCell) + tangentBlockRowChunkSize, cellCount));
         double localNormSquared = 0.0;
         for (std::uint32_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
-            const auto& diagonal = matrix.diagonalBlocks[cellIndex];
-            const double inputEast = velocityData[2U * cellIndex];
-            const double inputNorth = velocityData[2U * cellIndex + 1U];
-            double accumulatorEast = diagonal[0] * inputEast + diagonal[1] * inputNorth;
-            double accumulatorNorth = diagonal[2] * inputEast + diagonal[3] * inputNorth;
-            const std::size_t rowBegin = matrix.rowOffsets[cellIndex];
-            const std::size_t rowEnd = matrix.rowOffsets[cellIndex + 1U];
-            for (std::size_t slot = rowBegin; slot < rowEnd; ++slot) {
-                const std::uint32_t neighbor = matrix.neighborCells[slot];
-                const auto& offDiagonal = matrix.offDiagonalBlocks[slot];
-                const double neighborEast = velocityData[2U * neighbor];
-                const double neighborNorth = velocityData[2U * neighbor + 1U];
-                accumulatorEast += offDiagonal[0] * neighborEast + offDiagonal[1] * neighborNorth;
-                accumulatorNorth += offDiagonal[2] * neighborEast + offDiagonal[3] * neighborNorth;
-            }
+            double accumulatorEast = 0.0;
+            double accumulatorNorth = 0.0;
+            evaluateTangentBlockRowProduct(cellIndex, matrix, velocityData, accumulatorEast, accumulatorNorth);
             const double residualEast = rightHandSideData[2U * cellIndex] - accumulatorEast;
             const double residualNorth = rightHandSideData[2U * cellIndex + 1U] - accumulatorNorth;
             residualData[2U * cellIndex] = residualEast;

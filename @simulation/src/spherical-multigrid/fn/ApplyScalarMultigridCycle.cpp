@@ -13,20 +13,41 @@
 namespace derivean::simulation::sphericalMultigrid {
 namespace {
 
-constexpr std::size_t parallelScalarChunkSize = 256U;
+constexpr std::size_t parallelScalarTransferChunkCells = 2048U;
+// Piecewise-constant aggregation Galerkin coarsening (P0^T A P0) overestimates smooth horizontal-mode energy by ~2x
+// per level (Notay 2010, Theorem 2.1; docs/credits.md). Scaling V-cycle coarse corrections cancels per-level energy
+// inflation while keeping the symmetric two-grid preconditioner strictly SPD for all alpha > 0.
+constexpr double scalarVcycleTwoDimensionalOverrelaxation = 1.8;
+constexpr double scalarVcycleThreeDimensionalOverrelaxation = 1.65;
 
 template <typename Callback>
-void dispatchScalarCells(std::size_t count, core::WorkQueue* workQueue, Callback&& callback) {
-    if (workQueue != nullptr && count >= 2U * parallelScalarChunkSize) {
-        const std::size_t chunkCount = (count + parallelScalarChunkSize - 1U) / parallelScalarChunkSize;
-        workQueue->runBatch(chunkCount, [&](std::size_t chunkIndex) noexcept {
-            const std::size_t begin = chunkIndex * parallelScalarChunkSize;
-            const std::size_t end = std::min(begin + parallelScalarChunkSize, count);
-            callback(begin, end);
-        });
-    } else {
-        callback(0U, count);
+void dispatchScalarColumns(std::size_t columnCount, std::uint32_t radialLayerCount, core::WorkQueue* workQueue,
+                           Callback&& callback) {
+    const std::size_t totalCells =
+        columnCount * static_cast<std::size_t>(std::max<std::uint32_t>(radialLayerCount, 1U));
+    if (workQueue != nullptr && totalCells >= parallelScalarSmoothingCellThreshold) {
+        const std::size_t columnsPerChunk =
+            std::max<std::size_t>(1U, parallelScalarTransferChunkCells /
+                                          static_cast<std::size_t>(std::max<std::uint32_t>(radialLayerCount, 1U)));
+        const std::size_t chunkCount = (columnCount + columnsPerChunk - 1U) / columnsPerChunk;
+        if (chunkCount >= 2U) {
+            workQueue->runBatch(chunkCount, [&](std::size_t chunkIndex) noexcept {
+                const std::size_t begin = chunkIndex * columnsPerChunk;
+                const std::size_t end = std::min(begin + columnsPerChunk, columnCount);
+                callback(begin, end);
+            });
+            return;
+        }
     }
+    callback(0U, columnCount);
+}
+
+[[nodiscard]] double computeScalarCoarseCorrectionScale(const ScalarMultigridHierarchy& hierarchy) noexcept {
+    if (hierarchy.coarseCycleCount != 1U) {
+        return 1.0;
+    }
+    return hierarchy.radialLayerCount <= 1U ? scalarVcycleTwoDimensionalOverrelaxation
+                                            : scalarVcycleThreeDimensionalOverrelaxation;
 }
 
 void restrictScalarResidual(std::span<const double> fineResidual, bool hasCentralCore, std::uint32_t radialLayerCount,
@@ -40,8 +61,9 @@ void restrictScalarResidual(std::span<const double> fineResidual, bool hasCentra
     const auto& fineChildren = transfer.fineChildrenByCoarseCell;
     const double* fineResidualData = fineResidual.data();
     double* coarseRightHandSideData = coarseRightHandSide.data();
-    dispatchScalarCells(
-        transfer.coarseCellCount, workQueue, [&](std::size_t beginColumn, std::size_t endColumn) noexcept {
+    dispatchScalarColumns(
+        transfer.coarseCellCount, radialLayerCount, workQueue,
+        [&](std::size_t beginColumn, std::size_t endColumn) noexcept {
             namespace highway = hwy::HWY_NAMESPACE;
             const highway::ScalableTag<double> doubleTag;
             const std::size_t laneCount = highway::Lanes(doubleTag);
@@ -74,32 +96,35 @@ void restrictScalarResidual(std::span<const double> fineResidual, bool hasCentra
 }
 
 void prolongAndAddScalarCorrection(std::span<const double> coarseCorrection, bool hasCentralCore,
-                                   std::uint32_t radialLayerCount, std::span<const std::uint32_t> parentCoarseColumns,
-                                   std::span<double> fineSolution, core::WorkQueue* workQueue) {
+                                   std::uint32_t radialLayerCount, double correctionScale,
+                                   std::span<const std::uint32_t> parentCoarseColumns, std::span<double> fineSolution,
+                                   core::WorkQueue* workQueue) {
     const std::size_t cellOffset = hasCentralCore ? 1U : 0U;
     if (hasCentralCore) {
-        fineSolution[0] += coarseCorrection[0];
+        fineSolution[0] += correctionScale * coarseCorrection[0];
     }
     const double* coarseCorrectionData = coarseCorrection.data();
     double* fineSolutionData = fineSolution.data();
-    dispatchScalarCells(
-        parentCoarseColumns.size(), workQueue, [&](std::size_t beginColumn, std::size_t endColumn) noexcept {
+    dispatchScalarColumns(
+        parentCoarseColumns.size(), radialLayerCount, workQueue,
+        [&](std::size_t beginColumn, std::size_t endColumn) noexcept {
             namespace highway = hwy::HWY_NAMESPACE;
             const highway::ScalableTag<double> doubleTag;
             const std::size_t laneCount = highway::Lanes(doubleTag);
+            const auto scaleVector = highway::Set(doubleTag, correctionScale);
             for (std::size_t fineColumn = beginColumn; fineColumn < endColumn; ++fineColumn) {
                 const std::size_t fineBase = cellOffset + fineColumn * radialLayerCount;
                 const std::size_t coarseBase =
                     cellOffset + static_cast<std::size_t>(parentCoarseColumns[fineColumn]) * radialLayerCount;
                 std::size_t layer = 0U;
                 for (; layer + laneCount <= radialLayerCount; layer += laneCount) {
-                    const auto updated =
-                        highway::Add(highway::LoadU(doubleTag, fineSolutionData + fineBase + layer),
-                                     highway::LoadU(doubleTag, coarseCorrectionData + coarseBase + layer));
+                    const auto updated = highway::MulAdd(
+                        scaleVector, highway::LoadU(doubleTag, coarseCorrectionData + coarseBase + layer),
+                        highway::LoadU(doubleTag, fineSolutionData + fineBase + layer));
                     highway::StoreU(updated, doubleTag, fineSolutionData + fineBase + layer);
                 }
                 for (; layer < radialLayerCount; ++layer) {
-                    fineSolutionData[fineBase + layer] += coarseCorrectionData[coarseBase + layer];
+                    fineSolutionData[fineBase + layer] += correctionScale * coarseCorrectionData[coarseBase + layer];
                 }
             }
         });
@@ -156,7 +181,8 @@ void runCoarseCycle(std::size_t coarseLevelIndex, const ScalarMultigridHierarchy
         runCoarseCycle(nextCoarseIndex, hierarchy, nextRightHandSide, nextSolution, workspace, workQueue);
     }
     prolongAndAddScalarCorrection(nextSolution, hierarchy.hasCentralCore, hierarchy.radialLayerCount,
-                                  transfer.parentCoarseCellByFineCell, solution, workQueue);
+                                  computeScalarCoarseCorrectionScale(hierarchy), transfer.parentCoarseCellByFineCell,
+                                  solution, workQueue);
     applyScalarPostSmooth(matrix, level.inverseDiagonalEntries, rightHandSide, solution, workspace.smootherScratch,
                           workQueue);
 }
@@ -212,8 +238,8 @@ void applyScalarMultigridPreconditioner(const ScalarMatrixView& finestMatrix, co
                        workspace.coarseSolutions[topCoarseIndex], workspace, workQueue);
     }
     prolongAndAddScalarCorrection(workspace.coarseSolutions[topCoarseIndex], hierarchy.hasCentralCore,
-                                  hierarchy.radialLayerCount, topTransfer.parentCoarseCellByFineCell, solutionOut,
-                                  workQueue);
+                                  hierarchy.radialLayerCount, computeScalarCoarseCorrectionScale(hierarchy),
+                                  topTransfer.parentCoarseCellByFineCell, solutionOut, workQueue);
     applyScalarPostSmooth(finestMatrix, hierarchy.finestInverseDiagonalEntries, rightHandSide, solutionOut,
                           workspace.smootherScratch, workQueue);
 }

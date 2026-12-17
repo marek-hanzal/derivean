@@ -28,6 +28,10 @@ struct ThinShellMeshTopology {
     std::vector<std::uint32_t> neighborCells;
     std::vector<std::uint8_t> cellIncidentTriangleCounts;
     std::vector<std::array<std::uint32_t, 6>> cellIncidentTriangles;
+    // Local triangle vertex index (0..2) matching cellIndex for each incident triangle slot.
+    std::vector<std::array<std::uint8_t, 6>> cellIncidentLocalVertices;
+    // Precomputed CSR offDiagonalBlocks slot indices for the other two vertices (in cyclic order (v+1)%3, (v+2)%3).
+    std::vector<std::array<std::array<std::uint32_t, 2>, 6>> cellIncidentOffDiagonalSlots;
     std::vector<FlatChordTriangleFrame> triangleFrames;
 };
 
@@ -59,6 +63,14 @@ struct ThinShellAssembledSystem {
     std::vector<double> triangleEffectiveViscositiesPascalSeconds;
     std::vector<double> triangleStrainRateInvariantsPerSecond;
     std::vector<double> trianglePlasticYieldFractions;
+    // Picard-invariant per-triangle rheology and geometry caches populated on Picard iteration 0.
+    std::vector<double> triangleAsthenosphereViscositiesPascalSeconds;
+    std::vector<double> triangleCreepViscositiesPascalSeconds;
+    std::vector<double> triangleEffectiveYieldStressesPascals;
+    std::vector<double> triangleStiffnessFactors;
+    std::vector<double> triangleStabilizationScales;
+    std::vector<double> triangleSolidCoherences;
+    std::vector<double> triangleThicknessMeters;
 
     [[nodiscard]] sphericalMultigrid::TangentBlockMatrixView matrixView() const noexcept {
         return sphericalMultigrid::TangentBlockMatrixView{
@@ -81,7 +93,8 @@ void evaluateThinShellTriangleRheology(const world::voronoiSphere::VoronoiSphere
                                        std::span<const float> plasticDamage,
                                        std::span<const double> velocityEastNorthInterleaved,
                                        const CrustalSurfaceConfiguration& configuration,
-                                       ThinShellAssembledSystem& systemOut, core::WorkQueue* workQueue = nullptr);
+                                       ThinShellAssembledSystem& systemOut, core::WorkQueue* workQueue = nullptr,
+                                       bool reuseCachedStaticRheology = false);
 
 // Assembles the strictly symmetric SPD 2x2-block thin viscous sheet operator (England & McKenzie 1982)
 // and RHS forces (basal mantle traction + topographic GPE gradient + data-driven negative-buoyancy slab pull)

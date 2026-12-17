@@ -4,6 +4,7 @@
 #include "crustal-surface/fn/ThinShellLinearAlgebra.hpp"
 #include "crustal-surface/fn/UpdatePlateDamage.hpp"
 #include "spherical-multigrid/fn/BuildTangentBlockMultigrid.hpp"
+#include "spherical-multigrid/fn/SolveScalarMultigridSystem.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
 #include <hwy/highway.h>
@@ -75,7 +76,7 @@ std::expected<PlateMotionSolveSummary, std::string> solveViscoPlasticPlateMotion
             return std::unexpected("Crustal plate motion solver cancelled");
         }
         evaluateThinShellTriangleRheology(surfaceGrid, planetRadiusMeters, inputs, stateInOut.plasticDamage, velocity,
-                                          configuration, system, workQueue);
+                                          configuration, system, workQueue, picardIteration > 0U);
         assembleThinShellPlateSystem(surfaceGrid, planetRadiusMeters, inputs, configuration, picardIteration == 0U,
                                      system, workQueue);
 
@@ -163,24 +164,8 @@ std::expected<PlateMotionSolveSummary, std::string> solveViscoPlasticPlateMotion
                     break;
                 }
                 const double directionScale = nextEnergyNorm / currentEnergyNorm;
-                dispatchDegreeRanges(degreeCount, workQueue, [&](std::size_t begin, std::size_t end) noexcept {
-                    namespace highway = hwy::HWY_NAMESPACE;
-                    const highway::ScalableTag<double> doubleTag;
-                    const std::size_t laneCount = highway::Lanes(doubleTag);
-                    const auto scaleVector = highway::Set(doubleTag, directionScale);
-                    double* directionData = searchDirection.data();
-                    const double* preconditionedData = preconditionedResidual.data();
-                    std::size_t index = begin;
-                    for (; index + laneCount <= end; index += laneCount) {
-                        const auto nextDirection =
-                            highway::MulAdd(scaleVector, highway::LoadU(doubleTag, directionData + index),
-                                            highway::LoadU(doubleTag, preconditionedData + index));
-                        highway::StoreU(nextDirection, doubleTag, directionData + index);
-                    }
-                    for (; index < end; ++index) {
-                        directionData[index] = preconditionedData[index] + directionScale * directionData[index];
-                    }
-                });
+                sphericalMultigrid::updateConjugateGradientSearchDirection(preconditionedResidual, directionScale,
+                                                                           searchDirection, workQueue);
                 currentEnergyNorm = nextEnergyNorm;
             }
         }
@@ -212,7 +197,7 @@ std::expected<PlateMotionSolveSummary, std::string> solveViscoPlasticPlateMotion
     }
 
     evaluateThinShellTriangleRheology(surfaceGrid, planetRadiusMeters, inputs, stateInOut.plasticDamage, velocity,
-                                      configuration, system, workQueue);
+                                      configuration, system, workQueue, true);
     updatePlateDamageAndMetrics(surfaceGrid, inputs, system, velocity, durationSeconds, configuration, stateInOut,
                                 summary, workQueue);
     return summary;

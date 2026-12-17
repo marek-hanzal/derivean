@@ -7,6 +7,10 @@
 #include <span>
 #include <string>
 
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
+
 namespace derivean::simulation::crustalTectonics {
 
 // Solves the unconditionally monotone backward-Euler Bingham topographic spreading step over substepDurationSeconds
@@ -17,6 +21,6 @@ namespace derivean::simulation::crustalTectonics {
     const world::voronoiSphere::VoronoiSphereGrid& grid, const CrustalTransportNetwork& network,
     std::span<const double> currentRadiiMeters, std::span<const double> columnSurfaceAreasSquareMeters,
     std::span<const double> inverseSurfaceAreasPerSquareMeter, double substepDurationSeconds,
-    std::span<double> plannedEdgeVolumesOut);
+    std::span<double> plannedEdgeVolumesOut, core::WorkQueue* workQueue = nullptr);
 
 } // namespace derivean::simulation::crustalTectonics

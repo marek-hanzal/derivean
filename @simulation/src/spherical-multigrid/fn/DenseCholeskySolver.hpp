@@ -11,6 +11,8 @@ struct DenseCholeskyFactor {
     std::size_t dimension = 0U;
     // Packed row-major lower triangle: element (row, column) for column <= row sits at row * (row + 1) / 2 + column.
     std::vector<double> lowerTriangle;
+    // Precomputed 1.0 / L(row, row) eliminating scalar divisions during forward and backward substitution.
+    std::vector<double> inverseDiagonals;
 };
 
 [[nodiscard]] bool factorDenseSymmetricPositiveDefinite(std::size_t dimension,

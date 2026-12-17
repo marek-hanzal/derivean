@@ -79,7 +79,8 @@ std::expected<TangentBlockMultigridLevel, std::string> coarsenTangentBlockLevel(
     coarseLevel.inverseDiagonalBlocks.resize(coarseCellCount);
     coarseLevel.rowOffsets.resize(static_cast<std::size_t>(coarseCellCount) + 1U, 0U);
 
-    constexpr std::uint32_t chunkSize = 512U;
+    constexpr std::uint32_t chunkSize = 1024U;
+    constexpr std::uint32_t parallelCoarsenThreshold = 4096U;
     const std::size_t chunkCount = (static_cast<std::size_t>(coarseCellCount) + chunkSize - 1U) / chunkSize;
     std::vector<CoarsenedRowChunk> chunks(chunkCount);
     std::atomic<std::uint32_t> firstFailedCell{coarseCellCount};
@@ -156,7 +157,7 @@ std::expected<TangentBlockMultigridLevel, std::string> coarsenTangentBlockLevel(
         }
     };
 
-    if (workQueue != nullptr && chunkCount >= 2U) {
+    if (workQueue != nullptr && coarseCellCount >= parallelCoarsenThreshold && chunkCount >= 2U) {
         workQueue->runBatch(chunkCount, buildChunk);
     } else {
         for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {
@@ -191,7 +192,7 @@ std::expected<TangentBlockMultigridLevel, std::string> coarsenTangentBlockLevel(
         std::copy(chunk.offDiagonalBlocks.begin(), chunk.offDiagonalBlocks.end(),
                   coarseLevel.offDiagonalBlocks.begin() + static_cast<std::ptrdiff_t>(chunkWriteOffsets[chunkIndex]));
     };
-    if (workQueue != nullptr && chunkCount >= 2U) {
+    if (workQueue != nullptr && coarseCellCount >= parallelCoarsenThreshold && chunkCount >= 2U) {
         workQueue->runBatch(chunkCount, copyChunk);
     } else {
         for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {

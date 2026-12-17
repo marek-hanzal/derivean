@@ -1,4 +1,4 @@
-// Cohesive SPD convection pressure projection solver (~290 lines): solves div(rho v) = 0 with spherical
+// Cohesive SPD convection pressure projection solver (289 lines): solves div(rho v) = 0 with spherical
 // geometric multigrid PCG and portable Google Highway SIMD vector kernels (docs/credits.md, Google Highway).
 #include "mantle-convection/fn/SolveConvectionPressure.hpp"
 
@@ -158,8 +158,10 @@ std::expected<PressureProjectionSummary, std::string> solveConvectionPressurePro
     };
 
     if (useGeometricMultigrid) {
+        // Over-relaxed SPD V-cycle (Notay 2010, docs/credits.md): one coarse traversal and one L=1 Cholesky solve
+        // per PCG iteration instead of 4x W-cycle coarsest solves.
         auto builtMultigrid =
-            sphericalMultigrid::buildScalarMultigridHierarchy(matrixView, network.subdivisionLevel, 2U, workQueue);
+            sphericalMultigrid::buildScalarMultigridHierarchy(matrixView, network.subdivisionLevel, 1U, workQueue);
         if (!builtMultigrid) {
             return std::unexpected(std::move(builtMultigrid.error()));
         }
