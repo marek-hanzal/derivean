@@ -7,6 +7,7 @@ struct PrecomputedSpeciesPressure {
     double solidusKelvin = 0.0;
     double liquidusKelvin = 0.0;
     double compressionLogarithm = 0.0;
+    double coldCompressionFactor = 1.0;
 };
 
 } // namespace derivean::simulation::radialMechanics

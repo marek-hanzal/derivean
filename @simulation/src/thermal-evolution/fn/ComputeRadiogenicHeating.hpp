@@ -38,9 +38,16 @@ namespace derivean::simulation::thermalEvolution {
     const world::MaterialFields& fields, std::span<const thermodynamics::ComponentLaw> laws,
     double intervalBeginSeconds, double intervalDurationSeconds, core::WorkQueue* workQueue = nullptr);
 
-// Per-cell instantaneous radiogenic heating power at elapsedSeconds in W.
+// Per-cell instantaneous radiogenic heating power at elapsedSeconds in W (conserving total chemical-family
+// radiogenic inventory via depleted-mantle mass balance; Lyubetskaya & Korenaga 2007).
 [[nodiscard]] std::expected<std::vector<double>, std::string> computeCellRadiogenicPowersWatts(
     const world::MaterialFields& fields, std::span<const thermodynamics::ComponentLaw> laws, double elapsedSeconds,
+    core::WorkQueue* workQueue = nullptr);
+
+// Per-cell conserved reference-age radiogenic power [W] (evaluated at each species' radiogenicReferenceAgeSeconds).
+// Total planetary sum is invariant across differentiation, metamorphism, advection, and 2D->3D crustal sync.
+[[nodiscard]] std::expected<std::vector<double>, std::string> computeCellReferenceRadiogenicPowersWatts(
+    const world::MaterialFields& fields, std::span<const thermodynamics::ComponentLaw> laws,
     core::WorkQueue* workQueue = nullptr);
 
 // Precomputes per-cell radiogenic power decomposed by distinct isotope decay mode at intervalBeginSeconds.

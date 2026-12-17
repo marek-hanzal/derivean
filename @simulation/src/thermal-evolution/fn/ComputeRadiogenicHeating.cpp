@@ -1,9 +1,11 @@
-// Cohesive radiogenic heat-source calculator (~309 lines): builds per-cell isotope decay models once per
-// thermal step and integrates exact analytical exponential decay over each substep interval.
+// Cohesive radiogenic heat-source calculator (467 lines): builds per-cell isotope decay models once per
+// thermal step, enforces conserved chemical-family radiogenic mass balance (Lyubetskaya & Korenaga 2007),
+// and integrates exact analytical exponential decay over each substep interval.
 #include "thermal-evolution/fn/ComputeRadiogenicHeating.hpp"
 
 #include "matter/fn/MaterialFields.hpp"
 #include "matter/fn/MaterialTotals.hpp"
+#include "thermodynamics/constant/ComponentKeys.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
@@ -70,6 +72,119 @@ void recordFirstMissingLaw(std::atomic<std::size_t>& firstFailedCell, std::atomi
     if (cellIndex == firstFailedCell.load(std::memory_order_relaxed)) {
         missingComponentKey.store(componentKey, std::memory_order_relaxed);
     }
+}
+
+// Computes deterministic per-law radiogenic scale factors so crustal enrichment (e.g. basalt 2x, felsic 8x BSE)
+// depletes its primitive mantle parent reservoir (Lyubetskaya & Korenaga 2007) instead of creating U/Th/K atoms.
+// Leaves all scales at 1.0 when a conserved family has no primitive parent mass present (e.g. pure-crust fixtures).
+std::expected<std::vector<double>, std::string> computeConservedFamilyRadiogenicScales(
+    const world::MaterialFields& fields, std::span<const thermodynamics::ComponentLaw> laws,
+    const RadiogenicLawLookup& lookup, const char* contextLabel, core::WorkQueue* workQueue) {
+    const std::size_t totalCells = world::cellCount(fields);
+    const std::size_t lawCount = laws.size();
+    const std::size_t chunkCount =
+        std::max<std::size_t>(1U, (totalCells + radiogenicChunkSize - 1U) / radiogenicChunkSize);
+    std::vector<double> chunkLawMasses(chunkCount * lawCount, 0.0);
+    std::atomic<std::size_t> firstFailedCell{totalCells};
+    std::atomic<std::uint32_t> missingComponentKey{0U};
+
+    const auto sumChunk = [&](std::size_t chunkIndex) noexcept {
+        const std::size_t beginCell = chunkIndex * radiogenicChunkSize;
+        const std::size_t endCell = std::min(beginCell + radiogenicChunkSize, totalCells);
+        std::vector<world::CompensatedSum> localMasses(lawCount);
+        for (std::size_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
+            if (cellIndex >= firstFailedCell.load(std::memory_order_relaxed)) {
+                return;
+            }
+            for (const auto& entry : world::componentsAt(fields, cellIndex)) {
+                if (entry.kilograms == 0.0) {
+                    continue;
+                }
+                const std::size_t lawIndex = lookup.findLawIndex(entry.component);
+                if (lawIndex == lawCount) {
+                    recordFirstMissingLaw(firstFailedCell, missingComponentKey, cellIndex, entry.component);
+                    return;
+                }
+                world::accumulate(localMasses[lawIndex], entry.kilograms);
+            }
+        }
+        double* destination = chunkLawMasses.data() + chunkIndex * lawCount;
+        for (std::size_t lawIndex = 0U; lawIndex < lawCount; ++lawIndex) {
+            destination[lawIndex] = world::combined(localMasses[lawIndex]);
+        }
+    };
+    if (workQueue != nullptr && chunkCount >= 2U) {
+        workQueue->runBatch(chunkCount, sumChunk);
+    } else {
+        for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {
+            sumChunk(chunkIndex);
+        }
+    }
+    if (firstFailedCell.load(std::memory_order_relaxed) < totalCells) {
+        return std::unexpected(std::format("Missing component law {} while evaluating {}",
+                                           missingComponentKey.load(std::memory_order_relaxed), contextLabel));
+    }
+
+    std::vector<double> totalLawMasses(lawCount, 0.0);
+    for (std::size_t lawIndex = 0U; lawIndex < lawCount; ++lawIndex) {
+        world::CompensatedSum sum{};
+        for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {
+            world::accumulate(sum, chunkLawMasses[chunkIndex * lawCount + lawIndex]);
+        }
+        totalLawMasses[lawIndex] = world::combined(sum);
+    }
+
+    std::vector<double> nominalReferencePowers(lawCount, 0.0);
+    for (std::size_t lawIndex = 0U; lawIndex < lawCount; ++lawIndex) {
+        world::CompensatedSum sum{};
+        for (const auto& isotope : laws[lawIndex].equationOfState.radiogenicIsotopes) {
+            if (isotope.presentHeatProductionWattsPerKilogram > 0.0 && isotope.halfLifeSeconds > 0.0) {
+                world::accumulate(sum, isotope.presentHeatProductionWattsPerKilogram);
+            }
+        }
+        nominalReferencePowers[lawIndex] = world::combined(sum);
+    }
+
+    std::vector<double> scales(lawCount, 1.0);
+    for (std::size_t parentIndex = 0U; parentIndex < lawCount; ++parentIndex) {
+        const auto& parentEquation = laws[parentIndex].equationOfState;
+        const std::uint32_t family = parentEquation.conservedChemicalFamily;
+        if (family == thermodynamics::noComponentKey || !(nominalReferencePowers[parentIndex] > 0.0) ||
+            parentEquation.partialMeltProductComponent == thermodynamics::noComponentKey ||
+            parentEquation.metamorphicProductComponent != thermodynamics::noComponentKey ||
+            !(totalLawMasses[parentIndex] > 0.0)) {
+            continue;
+        }
+        world::CompensatedSum totalFamilyMassSum{};
+        world::CompensatedSum crustalDemandSum{};
+        for (std::size_t lawIndex = 0U; lawIndex < lawCount; ++lawIndex) {
+            if (laws[lawIndex].equationOfState.conservedChemicalFamily != family) {
+                continue;
+            }
+            world::accumulate(totalFamilyMassSum, totalLawMasses[lawIndex]);
+            if (lawIndex != parentIndex) {
+                world::accumulate(crustalDemandSum, totalLawMasses[lawIndex] * nominalReferencePowers[lawIndex]);
+            }
+        }
+        const double targetFamilyPower = world::combined(totalFamilyMassSum) * nominalReferencePowers[parentIndex];
+        const double crustalDemandPower = world::combined(crustalDemandSum);
+        const double parentNominalPower = totalLawMasses[parentIndex] * nominalReferencePowers[parentIndex];
+        if (crustalDemandPower <= targetFamilyPower) {
+            scales[parentIndex] =
+                parentNominalPower > 0.0
+                    ? std::clamp((targetFamilyPower - crustalDemandPower) / parentNominalPower, 0.0, 1.0)
+                    : 0.0;
+        } else {
+            scales[parentIndex] = 0.0;
+            const double crustScale = targetFamilyPower / crustalDemandPower;
+            for (std::size_t lawIndex = 0U; lawIndex < lawCount; ++lawIndex) {
+                if (lawIndex != parentIndex && laws[lawIndex].equationOfState.conservedChemicalFamily == family) {
+                    scales[lawIndex] = crustScale;
+                }
+            }
+        }
+    }
+    return scales;
 }
 
 std::expected<std::vector<double>, std::string> accumulatePerCellSpecificQuantity(
@@ -181,10 +296,18 @@ std::expected<std::vector<double>, std::string> computeCellRadiogenicEnergiesJou
         intervalDurationSeconds < 0.0) {
         return std::unexpected("Radiogenic heating requires finite interval time and nonnegative duration");
     }
+    const RadiogenicLawLookup lookup{laws};
+    const auto familyScales =
+        computeConservedFamilyRadiogenicScales(fields, laws, lookup, "radiogenic heating", workQueue);
+    if (!familyScales) {
+        return std::unexpected(familyScales.error());
+    }
     std::vector<double> specificEnergiesByLaw(laws.size(), 0.0);
     for (std::size_t lawIndex = 0U; lawIndex < laws.size(); ++lawIndex) {
-        specificEnergiesByLaw[lawIndex] = computeComponentRadiogenicEnergyJoulesPerKilogram(
-            laws[lawIndex].equationOfState, intervalBeginSeconds, intervalDurationSeconds);
+        specificEnergiesByLaw[lawIndex] =
+            (*familyScales)[lawIndex] *
+            computeComponentRadiogenicEnergyJoulesPerKilogram(laws[lawIndex].equationOfState, intervalBeginSeconds,
+                                                              intervalDurationSeconds);
     }
     return accumulatePerCellSpecificQuantity(fields, laws, specificEnergiesByLaw, "radiogenic heating", workQueue);
 }
@@ -195,12 +318,41 @@ std::expected<std::vector<double>, std::string> computeCellRadiogenicPowersWatts
     if (!std::isfinite(elapsedSeconds)) {
         return std::unexpected("Radiogenic heating power requires finite elapsed seconds");
     }
+    const RadiogenicLawLookup lookup{laws};
+    const auto familyScales =
+        computeConservedFamilyRadiogenicScales(fields, laws, lookup, "radiogenic power", workQueue);
+    if (!familyScales) {
+        return std::unexpected(familyScales.error());
+    }
     std::vector<double> specificPowersByLaw(laws.size(), 0.0);
     for (std::size_t lawIndex = 0U; lawIndex < laws.size(); ++lawIndex) {
-        specificPowersByLaw[lawIndex] =
-            computeComponentRadiogenicPowerWattsPerKilogram(laws[lawIndex].equationOfState, elapsedSeconds);
+        specificPowersByLaw[lawIndex] = (*familyScales)[lawIndex] * computeComponentRadiogenicPowerWattsPerKilogram(
+                                                                        laws[lawIndex].equationOfState, elapsedSeconds);
     }
     return accumulatePerCellSpecificQuantity(fields, laws, specificPowersByLaw, "radiogenic power", workQueue);
+}
+
+std::expected<std::vector<double>, std::string> computeCellReferenceRadiogenicPowersWatts(
+    const world::MaterialFields& fields, std::span<const thermodynamics::ComponentLaw> laws,
+    core::WorkQueue* workQueue) {
+    const RadiogenicLawLookup lookup{laws};
+    const auto familyScales =
+        computeConservedFamilyRadiogenicScales(fields, laws, lookup, "reference radiogenic power", workQueue);
+    if (!familyScales) {
+        return std::unexpected(familyScales.error());
+    }
+    std::vector<double> specificReferencePowers(laws.size(), 0.0);
+    for (std::size_t lawIndex = 0U; lawIndex < laws.size(); ++lawIndex) {
+        world::CompensatedSum sum{};
+        for (const auto& isotope : laws[lawIndex].equationOfState.radiogenicIsotopes) {
+            if (isotope.presentHeatProductionWattsPerKilogram > 0.0 && isotope.halfLifeSeconds > 0.0) {
+                world::accumulate(sum, isotope.presentHeatProductionWattsPerKilogram);
+            }
+        }
+        specificReferencePowers[lawIndex] = (*familyScales)[lawIndex] * world::combined(sum);
+    }
+    return accumulatePerCellSpecificQuantity(fields, laws, specificReferencePowers, "reference radiogenic power",
+                                             workQueue);
 }
 
 std::expected<CellRadiogenicModel, std::string> buildCellRadiogenicModel(
@@ -208,6 +360,12 @@ std::expected<CellRadiogenicModel, std::string> buildCellRadiogenicModel(
     double intervalBeginSeconds, core::WorkQueue* workQueue) {
     if (!std::isfinite(intervalBeginSeconds)) {
         return std::unexpected("Radiogenic heating model requires finite interval begin seconds");
+    }
+    const RadiogenicLawLookup lookup{laws};
+    const auto familyScales =
+        computeConservedFamilyRadiogenicScales(fields, laws, lookup, "radiogenic heating", workQueue);
+    if (!familyScales) {
+        return std::unexpected(familyScales.error());
     }
     const std::size_t totalCells = world::cellCount(fields);
     CellRadiogenicModel model{};
@@ -233,6 +391,7 @@ std::expected<CellRadiogenicModel, std::string> buildCellRadiogenicModel(
     std::vector<double> specificModePowerByLaw(laws.size() * modeCount, 0.0);
     for (std::size_t lawIndex = 0U; lawIndex < laws.size(); ++lawIndex) {
         const auto& equation = laws[lawIndex].equationOfState;
+        const double scale = (*familyScales)[lawIndex];
         for (const auto& isotope : equation.radiogenicIsotopes) {
             if (!(isotope.presentHeatProductionWattsPerKilogram > 0.0) || !(isotope.halfLifeSeconds > 0.0)) {
                 continue;
@@ -241,13 +400,12 @@ std::expected<CellRadiogenicModel, std::string> buildCellRadiogenicModel(
             const auto iterator = std::ranges::find(model.decayConstantsPerSecond, decayConstant);
             const std::size_t modeIndex = static_cast<std::size_t>(iterator - model.decayConstantsPerSecond.begin());
             const double powerPerKilogram =
-                isotope.presentHeatProductionWattsPerKilogram *
+                scale * isotope.presentHeatProductionWattsPerKilogram *
                 std::exp(decayConstant * (equation.radiogenicReferenceAgeSeconds - intervalBeginSeconds));
             specificModePowerByLaw[lawIndex * modeCount + modeIndex] += powerPerKilogram;
         }
     }
 
-    const RadiogenicLawLookup lookup{laws};
     std::atomic<std::size_t> firstFailedCell{totalCells};
     std::atomic<std::uint32_t> missingComponentKey{0U};
     dispatchRadiogenicCells(totalCells, workQueue, [&](std::size_t beginCell, std::size_t endCell) noexcept {

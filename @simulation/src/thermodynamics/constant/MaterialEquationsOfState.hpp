@@ -14,8 +14,8 @@ namespace derivean::simulation::thermodynamics {
 // - Iron emissivity & Bond albedo: Touloukian & DeWitt (1970), Watanabe et al. (2003), Shepard et al. (2017).
 // - Forsterite conductivity: Clauser & Huenges (1995), Hofmeister (1999).
 // - Forsterite IR emissivity & Bond albedo: Christensen et al. (2000), Vasavada et al. (2012).
-// - Bulk Silicate Earth (BSE) radiogenic isotopes (238U, 235U, 232Th, 40K): Turcotte & Schubert (2014) Table 4.2,
-//   McDonough & Sun (1995). Total present-day BSE specific heat production ~7.39e-12 W/kg; 0 W/kg in iron.
+// - Bulk Silicate Earth (BSE) radiogenic isotopes (238U, 235U, 232Th, 40K): Turcotte & Schubert (2014) Table 4.2
+//   verbatim (total present-day BSE ~7.39e-12 W/kg; cf. McDonough & Sun 1995 ~4.91e-12 W/kg); 0 W/kg in iron.
 // Mechanical phase-mobility and pressure-dependent creep parameters are documented in
 // docs/credits.md#radial-differentiation-and-isostasy-v6 and #mantle-convection-and-crustal-tectonics-v6:
 // - Liquid iron viscosity (~1e-2 Pa*s): de Wijs et al. (1998); solid iron diffusion creep
@@ -82,11 +82,15 @@ inline constexpr MaterialEquationOfState ironEquationOfState{
     .volcanicExsolutionPartitionFactor = 0.0,
 };
 
+// Mantle peridotite equation of state (retained under forsteriteComponent key for archive/ABI stability;
+// dry peridotite solidus/liquidus aligned to Katz, Spiegelman & Langmuir 2003 Table 2 at 0..3 GPa [~1370..1703 K]
+// and Fiquet et al. 2010 at 136 GPa CMB [~4350 K solidus, ~4800 K liquidus], with T_liquidus > T_solidus + 50 K
+// across 0..1000 GPa).
 inline constexpr MaterialEquationOfState forsteriteEquationOfState{
     .component = forsteriteComponent,
-    .solidus = {.referenceTemperatureKelvin = 1400.0, .pressureScalePascals = 14.0e9, .exponent = 0.46},
+    .solidus = {.referenceTemperatureKelvin = 1370.0, .pressureScalePascals = 2.75e9, .exponent = 0.295},
     .liquidus =
-        SimonGlatzelCurve{.referenceTemperatureKelvin = 2000.0, .pressureScalePascals = 22.0e9, .exponent = 0.44},
+        SimonGlatzelCurve{.referenceTemperatureKelvin = 2000.0, .pressureScalePascals = 9.0e9, .exponent = 0.315},
     .meltingBandKelvin = 50.0,
     .specificHeatCapacityJoulesPerKilogramKelvin = 1200.0,
     .latentHeatOfFusionJoulesPerKilogram = 4.5e5,

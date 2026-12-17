@@ -8,8 +8,8 @@ LunarTidalTrajectory evaluateLunarTidalTrajectory(const DoubleDoubleValue& refer
                                                   const DoubleDoubleValue& beginningDistanceRoot,
                                                   const DoubleDoubleValue& endingDistanceRoot,
                                                   const DoubleDoubleValue& floorDurationSeconds,
-                                                  const DoubleDoubleValue& varyingDurationSeconds,
-                                                  bool backwards) noexcept {
+                                                  const DoubleDoubleValue& varyingDurationSeconds, bool backwards,
+                                                  const DoubleDoubleValue& lockedDurationSeconds) noexcept {
     const auto beginningRootCubed =
         multiplyDoubleDouble(multiplyDoubleDouble(beginningDistanceRoot, beginningDistanceRoot), beginningDistanceRoot);
     const auto endingRootCubed =
@@ -18,17 +18,21 @@ LunarTidalTrajectory evaluateLunarTidalTrajectory(const DoubleDoubleValue& refer
     const auto endingLunarRate = divideDoubleDouble(referenceLunarMeanMotion, endingRootCubed);
 
     const auto lunarAdvance = addDoubleDouble(
-        multiplyDoubleDouble(startingLunarRate, floorDurationSeconds),
-        multiplyDoubleDouble(multiplyDoubleDouble(endingLunarRate, computeTidalDistanceRootPowerFactor(
-                                                                       beginningDistanceRoot, endingDistanceRoot, -3)),
-                             varyingDurationSeconds));
+        addDoubleDouble(multiplyDoubleDouble(startingLunarRate, floorDurationSeconds),
+                        multiplyDoubleDouble(
+                            multiplyDoubleDouble(endingLunarRate, computeTidalDistanceRootPowerFactor(
+                                                                      beginningDistanceRoot, endingDistanceRoot, -3)),
+                            varyingDurationSeconds)),
+        multiplyDoubleDouble(endingLunarRate, lockedDurationSeconds));
     // The solar perturbation's nodal and apsidal rates scale as n_sun^2 / n_moon.
     // The equivalent time integrates the inverse lunar mean-motion ratio (Murray & Dermott).
     const auto precessionSeconds = addDoubleDouble(
-        multiplyDoubleDouble(beginningRootCubed, floorDurationSeconds),
-        multiplyDoubleDouble(multiplyDoubleDouble(endingRootCubed, computeTidalDistanceRootPowerFactor(
-                                                                       beginningDistanceRoot, endingDistanceRoot, 3)),
-                             varyingDurationSeconds));
+        addDoubleDouble(multiplyDoubleDouble(beginningRootCubed, floorDurationSeconds),
+                        multiplyDoubleDouble(
+                            multiplyDoubleDouble(endingRootCubed, computeTidalDistanceRootPowerFactor(
+                                                                      beginningDistanceRoot, endingDistanceRoot, 3)),
+                            varyingDurationSeconds)),
+        multiplyDoubleDouble(endingRootCubed, lockedDurationSeconds));
     return {
         backwards ? negateDoubleDouble(lunarAdvance) : lunarAdvance,
         backwards ? negateDoubleDouble(precessionSeconds) : precessionSeconds,

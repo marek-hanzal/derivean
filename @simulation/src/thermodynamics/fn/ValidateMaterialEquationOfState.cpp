@@ -1,5 +1,6 @@
 #include "thermodynamics/fn/MaterialEvaluation.hpp"
 
+#include <array>
 #include <cmath>
 
 namespace derivean::simulation::thermodynamics {
@@ -9,6 +10,31 @@ namespace {
     return std::isfinite(curve.referenceTemperatureKelvin) && curve.referenceTemperatureKelvin > 0.0 &&
            std::isfinite(curve.pressureScalePascals) && curve.pressureScalePascals >= 0.0 &&
            std::isfinite(curve.exponent) && curve.exponent >= 0.0;
+}
+
+[[nodiscard]] bool hasValidLiquidusAboveSolidus(const MaterialEquationOfState& equation) noexcept {
+    if (!equation.liquidus) {
+        return true;
+    }
+    if (!isValidSimonGlatzelCurve(*equation.liquidus)) {
+        return false;
+    }
+    const double minimumGap = equation.meltingBandKelvin * (1.0 - 1.0e-12);
+    const std::array samplePressures{
+        0.0,
+        0.25 * equation.maximumPressurePascals,
+        0.5 * equation.maximumPressurePascals,
+        equation.maximumPressurePascals,
+    };
+    for (const double pressurePascals : samplePressures) {
+        const double solidusKelvin = evaluateSimonGlatzelCurveKelvin(equation.solidus, pressurePascals);
+        const double liquidusKelvin = evaluateSimonGlatzelCurveKelvin(*equation.liquidus, pressurePascals);
+        if (!std::isfinite(solidusKelvin) || !std::isfinite(liquidusKelvin) ||
+            liquidusKelvin < solidusKelvin + minimumGap) {
+            return false;
+        }
+    }
+    return true;
 }
 
 [[nodiscard]] bool isUnitIntervalFinite(double value) noexcept {
@@ -34,15 +60,21 @@ namespace {
                                   std::isfinite(equation.metamorphicClapeyronSlopePascalsPerKelvin) &&
                                   isNonNegativeFinite(equation.metamorphicMinimumReactionTemperatureKelvin) &&
                                   isNonNegativeFinite(equation.metamorphicTimescaleSeconds);
-    const bool volatileValid = isNonNegativeFinite(equation.volatileCondensationTemperatureKelvin) &&
-                               isNonNegativeFinite(equation.volcanicExsolutionPartitionFactor);
+    const bool volatileValid =
+        isNonNegativeFinite(equation.volatileCondensationTemperatureKelvin) &&
+        isNonNegativeFinite(equation.volcanicExsolutionPartitionFactor) &&
+        (equation.volatileCondensationTemperatureKelvin == 0.0 ||
+         equation.solidus.referenceTemperatureKelvin < equation.volatileCondensationTemperatureKelvin);
     return opticalValid && differentiationValid && metamorphicValid && volatileValid;
 }
 
 } // namespace
 
 bool isValidMaterialEquationOfState(const MaterialEquationOfState& equation) {
-    const bool liquidusValid = !equation.liquidus || isValidSimonGlatzelCurve(*equation.liquidus);
+    const bool liquidusValid = isValidSimonGlatzelCurve(equation.solidus) &&
+                               std::isfinite(equation.meltingBandKelvin) && equation.meltingBandKelvin > 0.0 &&
+                               isNonNegativeFinite(equation.maximumPressurePascals) &&
+                               hasValidLiquidusAboveSolidus(equation);
     const bool thermalValid = isNonNegativeFinite(equation.thermalConductivityWattsPerMeterKelvin) &&
                               isUnitIntervalFinite(equation.surfaceThermalEmissivity) &&
                               isUnitIntervalFinite(equation.surfaceBondAlbedo) &&

@@ -1,3 +1,4 @@
+// Cohesive Earth-Moon tidal spin, double-synchronous lock ceiling, and 106-bit phase integrator (313 lines).
 #include "astronomy/fn/TidalSpin.hpp"
 
 #include "astronomy/fn/DoubleDoubleAstronomyMath.hpp"
@@ -50,8 +51,6 @@ DoubleDoubleValue integrateSpinBranch(const TidalSpinRates& rates, const DoubleD
 
 DoubleDoubleValue findSynchronousTransition(const TidalSpinRates& rates, const DoubleDoubleValue& startRoot,
                                             const DoubleDoubleValue& endRoot, bool startsSynchronous) noexcept {
-    // The branch rates agree at the crossing. Rounding the split to binary64 perturbs the integral
-    // only to second order in the split error, while each segment is integrated in double-word precision.
     double lowerRoot = toDoubleValue(startRoot);
     double upperRoot = toDoubleValue(endRoot);
     double middleRoot = std::midpoint(lowerRoot, upperRoot);
@@ -64,6 +63,48 @@ DoubleDoubleValue findSynchronousTransition(const TidalSpinRates& rates, const D
         middleRoot = std::midpoint(lowerRoot, upperRoot);
     }
     return clampDoubleDouble(makeDoubleDouble(middleRoot), startRoot, endRoot);
+}
+
+struct UpperSynchronousLock {
+    bool exists = false;
+    DoubleDoubleValue lockRoot = kOne;
+    DoubleDoubleValue lockPower = kOne;
+};
+
+// Solves the unique upper double-synchronous tidal lock root r_lock > r_peak where Omega_free(r) == n_moon(r).
+// Once reached, orbital recession halts (da/dt = 0) so total planar angular momentum stays strictly conserved.
+UpperSynchronousLock findUpperSynchronousLock(const TidalSpinRates& rates) noexcept {
+    if (compareDoubleDouble(rates.orbitalAngularMomentumScaleRadiansPerSecond, kZero) <= 0 ||
+        compareDoubleDouble(rates.presentLunarRadiansPerSecond, kZero) <= 0) {
+        return {};
+    }
+    const auto peakRoot = computeSquareRootDoubleDouble(computeSquareRootDoubleDouble(
+        divideDoubleDouble(multiplyDoubleDouble(makeDoubleDouble(3.0), rates.presentLunarRadiansPerSecond),
+                           rates.orbitalAngularMomentumScaleRadiansPerSecond)));
+    if (isSynchronous(rates, peakRoot)) {
+        return {};
+    }
+    const double zeroFreeRoot = 1.0 + std::max(0.0, toDoubleValue(rates.presentSiderealRadiansPerSecond)) /
+                                          toDoubleValue(rates.orbitalAngularMomentumScaleRadiansPerSecond);
+    auto upperBracket = makeDoubleDouble(std::max(toDoubleValue(peakRoot) * 1.5, zeroFreeRoot + 1.0));
+    while (!isSynchronous(rates, upperBracket)) {
+        upperBracket = multiplyDoubleDouble(upperBracket, makeDoubleDouble(2.0));
+    }
+    auto root = findSynchronousTransition(rates, peakRoot, upperBracket, false);
+    // Polish to full 106-bit double-word accuracy so split intervals across the lock transition match to < 1e-15.
+    for (int iteration = 0; iteration < 3; ++iteration) {
+        const auto syncRate = computeSynchronousSpinRate(rates, root);
+        const auto residual = subtractDoubleDouble(computeFreeSpinRate(rates, root), syncRate);
+        const auto derivative =
+            subtractDoubleDouble(divideDoubleDouble(multiplyDoubleDouble(makeDoubleDouble(3.0), syncRate), root),
+                                 rates.orbitalAngularMomentumScaleRadiansPerSecond);
+        if (compareDoubleDouble(derivative, kZero) == 0) {
+            break;
+        }
+        root = clampDoubleDouble(subtractDoubleDouble(root, divideDoubleDouble(residual, derivative)), peakRoot,
+                                 upperBracket);
+    }
+    return {true, root, computeIntegerPowerThirteenDoubleDouble(root)};
 }
 
 DoubleDoubleValue durationBeforeRoot(const DoubleDoubleValue& startRoot, const DoubleDoubleValue& splitRoot,
@@ -90,8 +131,6 @@ DoubleDoubleValue integrateVaryingSpin(const TidalSpinRates& rates, const Double
                                        const DoubleDoubleValue& endRoot,
                                        const DoubleDoubleValue& powerIncreasePerSecond,
                                        const DoubleDoubleValue& durationSeconds) noexcept {
-    // The free rate minus n(1)/r^3 is strictly concave. Both switches can be inside an interval
-    // only if both ends are synchronous and its interior maximum is on the free-spin branch.
     const bool startsSynchronous = isSynchronous(rates, startRoot);
     const bool endsSynchronous = isSynchronous(rates, endRoot);
     if (startsSynchronous != endsSynchronous) {
@@ -133,7 +172,51 @@ TidalSpinRates makeTidalSpinRates(const PlanetaryOrbitConfiguration& configurati
     };
 }
 
+DoubleDoubleValue computeClampedDistanceRoot(const DoubleDoubleValue& rawPower,
+                                             const UpperSynchronousLock& upperLock) noexcept {
+    if (upperLock.exists && compareDoubleDouble(rawPower, upperLock.lockPower) >= 0) {
+        return upperLock.lockRoot;
+    }
+    return computeThirteenthRootDoubleDouble(maximumDoubleDouble(rawPower, kMinimumNormalizedDistancePower));
+}
+
+DoubleDoubleValue computeEffectiveSpinRate(const TidalSpinRates& rates, const DoubleDoubleValue& clampedRoot,
+                                           const DoubleDoubleValue& rawPower,
+                                           const UpperSynchronousLock& upperLock) noexcept {
+    if (upperLock.exists && compareDoubleDouble(rawPower, upperLock.lockPower) >= 0) {
+        return computeSynchronousSpinRate(rates, upperLock.lockRoot);
+    }
+    return maximumDoubleDouble(computeFreeSpinRate(rates, clampedRoot), computeSynchronousSpinRate(rates, clampedRoot));
+}
+
 } // namespace
+
+TidalSpinInstantStateDoubleDouble evaluateTidalSpinStateDoubleDouble(
+    const PlanetaryOrbitConfiguration& configuration, const DoubleDoubleValue& geologicalAgeSeconds) noexcept {
+    const double presentDistanceMeters = std::max(configuration.presentEarthMoonDistanceMeters, 1.0e6);
+    const auto presentDistance = makeDoubleDouble(presentDistanceMeters);
+    if (!configuration.enableTidalSpinEvolution) {
+        return {
+            makeDoubleDouble(configuration.presentEarthMoonDistanceMeters),
+            makeDoubleDouble(configuration.presentSiderealAngularVelocityRadiansPerSecond),
+        };
+    }
+    const auto clampedAge = maximumDoubleDouble(geologicalAgeSeconds, kZero);
+    const auto initialDistance =
+        makeDoubleDouble(std::clamp(configuration.initialEarthMoonDistanceMeters, 1.0e6, presentDistanceMeters));
+    const auto initialPower = computeIntegerPowerThirteenDoubleDouble(
+        computeSquareRootDoubleDouble(divideDoubleDouble(initialDistance, presentDistance)));
+    const auto powerIncreasePerSecond =
+        divideDoubleDouble(subtractDoubleDouble(kOne, initialPower),
+                           makeDoubleDouble(std::max(configuration.tidalCalibrationHorizonSeconds, 1.0)));
+    const auto rawPower = addDoubleDouble(initialPower, multiplyDoubleDouble(clampedAge, powerIncreasePerSecond));
+    const auto rates = makeTidalSpinRates(configuration, presentDistance);
+    const auto upperLock = findUpperSynchronousLock(rates);
+    const auto root = computeClampedDistanceRoot(rawPower, upperLock);
+    const auto distance = multiplyDoubleDouble(presentDistance, multiplyDoubleDouble(root, root));
+    const auto spinRate = computeEffectiveSpinRate(rates, root, rawPower, upperLock);
+    return {distance, spinRate};
+}
 
 void evaluateTidalSpinAndPhase(const PlanetaryOrbitConfiguration& configuration,
                                const DoubleDoubleValue& startAgeSeconds, const DoubleDoubleValue& signedDurationSeconds,
@@ -166,11 +249,10 @@ void evaluateTidalSpinAndPhase(const PlanetaryOrbitConfiguration& configuration,
     const auto startPower = addDoubleDouble(initialPower, multiplyDoubleDouble(startAge, powerIncreasePerSecond));
     const auto endAge = addDoubleDouble(startAge, duration);
     const auto endPower = addDoubleDouble(initialPower, multiplyDoubleDouble(endAge, powerIncreasePerSecond));
-    const auto endRoot =
-        computeThirteenthRootDoubleDouble(maximumDoubleDouble(endPower, kMinimumNormalizedDistancePower));
     const auto rates = makeTidalSpinRates(configuration, presentDistance);
-    const auto finalRate =
-        maximumDoubleDouble(computeFreeSpinRate(rates, endRoot), computeSynchronousSpinRate(rates, endRoot));
+    const auto upperLock = findUpperSynchronousLock(rates);
+    const auto endRoot = computeClampedDistanceRoot(endPower, upperLock);
+    const auto finalRate = computeEffectiveSpinRate(rates, endRoot, endPower, upperLock);
     earthMoonDistanceMeters =
         toDoubleValue(multiplyDoubleDouble(presentDistance, multiplyDoubleDouble(endRoot, endRoot)));
     spinAngularVelocityRadiansPerSecond = toDoubleValue(finalRate);
@@ -179,11 +261,10 @@ void evaluateTidalSpinAndPhase(const PlanetaryOrbitConfiguration& configuration,
     const auto lowerPower = backwards ? endPower : startPower;
     const auto upperPower = backwards ? startPower : endPower;
     const auto forwardDuration = backwards ? negateDoubleDouble(duration) : duration;
-    const auto lowerRoot =
-        backwards ? endRoot
-                  : computeThirteenthRootDoubleDouble(maximumDoubleDouble(startPower, kMinimumNormalizedDistancePower));
-    if (compareDoubleDouble(upperPower, kMinimumNormalizedDistancePower) <= 0 ||
-        compareDoubleDouble(powerIncreasePerSecond, kZero) == 0 || compareDoubleDouble(forwardDuration, kZero) == 0) {
+    const bool entirelyBelowFloor = compareDoubleDouble(upperPower, kMinimumNormalizedDistancePower) <= 0;
+    const bool entirelyLocked = upperLock.exists && compareDoubleDouble(lowerPower, upperLock.lockPower) >= 0;
+    if (entirelyBelowFloor || entirelyLocked || compareDoubleDouble(powerIncreasePerSecond, kZero) == 0 ||
+        compareDoubleDouble(forwardDuration, kZero) == 0) {
         integratedSpinAngleRadians = multiplyDoubleDouble(finalRate, duration);
         if (lunarTrajectory) {
             *lunarTrajectory = evaluateLunarTidalTrajectory(rates.presentLunarRadiansPerSecond, endRoot, endRoot,
@@ -192,25 +273,40 @@ void evaluateTidalSpinAndPhase(const PlanetaryOrbitConfiguration& configuration,
         return;
     }
 
-    // The normalized distance floor holds both rates constant until the unbounded orbit reaches it.
+    const auto clampedLowerRoot = computeClampedDistanceRoot(lowerPower, upperLock);
+    const auto clampedUpperRoot = computeClampedDistanceRoot(upperPower, upperLock);
     auto floorDuration = kZero;
     auto floorAngle = kZero;
     if (compareDoubleDouble(lowerPower, kMinimumNormalizedDistancePower) < 0) {
         floorDuration = minimumDoubleDouble(
             forwardDuration, divideDoubleDouble(subtractDoubleDouble(kMinimumNormalizedDistancePower, lowerPower),
                                                 powerIncreasePerSecond));
-        floorAngle = multiplyDoubleDouble(
-            maximumDoubleDouble(computeFreeSpinRate(rates, lowerRoot), computeSynchronousSpinRate(rates, lowerRoot)),
-            floorDuration);
+        floorAngle = multiplyDoubleDouble(computeEffectiveSpinRate(rates, clampedLowerRoot, lowerPower, upperLock),
+                                          floorDuration);
     }
-    const auto upperRoot = backwards ? computeThirteenthRootDoubleDouble(upperPower) : endRoot;
-    const auto varyingDuration = subtractDoubleDouble(forwardDuration, floorDuration);
+
+    auto lockedDuration = kZero;
+    auto lockedAngle = kZero;
+    if (upperLock.exists && compareDoubleDouble(upperPower, upperLock.lockPower) > 0) {
+        const auto remainingAfterFloor = subtractDoubleDouble(forwardDuration, floorDuration);
+        lockedDuration = minimumDoubleDouble(
+            remainingAfterFloor,
+            divideDoubleDouble(subtractDoubleDouble(upperPower, upperLock.lockPower), powerIncreasePerSecond));
+        lockedAngle = multiplyDoubleDouble(computeSynchronousSpinRate(rates, upperLock.lockRoot), lockedDuration);
+    }
+
+    const auto varyingDuration = maximumDoubleDouble(
+        kZero, subtractDoubleDouble(subtractDoubleDouble(forwardDuration, floorDuration), lockedDuration));
     if (lunarTrajectory) {
-        *lunarTrajectory = evaluateLunarTidalTrajectory(rates.presentLunarRadiansPerSecond, lowerRoot, upperRoot,
-                                                        floorDuration, varyingDuration, backwards);
+        *lunarTrajectory =
+            evaluateLunarTidalTrajectory(rates.presentLunarRadiansPerSecond, clampedLowerRoot, clampedUpperRoot,
+                                         floorDuration, varyingDuration, backwards, lockedDuration);
     }
-    const auto forwardAngle = addDoubleDouble(
-        floorAngle, integrateVaryingSpin(rates, lowerRoot, upperRoot, powerIncreasePerSecond, varyingDuration));
+    const auto varyingAngle =
+        compareDoubleDouble(varyingDuration, kZero) > 0
+            ? integrateVaryingSpin(rates, clampedLowerRoot, clampedUpperRoot, powerIncreasePerSecond, varyingDuration)
+            : kZero;
+    const auto forwardAngle = addDoubleDouble(addDoubleDouble(floorAngle, varyingAngle), lockedAngle);
     integratedSpinAngleRadians = backwards ? negateDoubleDouble(forwardAngle) : forwardAngle;
 }
 

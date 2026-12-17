@@ -1,4 +1,4 @@
-// Cohesive 1D radial hydrostatic EOS fixed-point solver and conservative 3D Voronoi column initializer (569 lines).
+// Cohesive 1D radial hydrostatic EOS fixed-point solver and conservative 3D Voronoi column initializer (607 lines).
 #include "planet-initialization/fn/InitializePlanet.hpp"
 
 #include "gravity/constant/NewtonianGravitationalConstant.hpp"
@@ -12,6 +12,7 @@
 #include "thermodynamics/fn/ComponentLaws.hpp"
 #include "thermodynamics/fn/MaterialEvaluation.hpp"
 #include "thermodynamics/fn/Mixture.hpp"
+#include "thermodynamics/fn/MixtureComposition.hpp"
 #include "thermodynamics/fn/RecoverMaterialStates.hpp"
 #include "voronoi-sphere/fn/BuildVoronoiSphereGrid.hpp"
 
@@ -127,12 +128,29 @@ struct RadialZoneProfile {
 
     // Post-giant-impact adiabatic magma ocean with a shallow outer-shell radiative boundary drop
     // (Elkins-Tanton 2008; Zahnle et al. 2007; Tonks & Melosh 1993): at default potentialTemperatureKelvin = 2400 K,
-    // Year-0 surface mean temperature is 2,040 K (~85-92% molten) while scaling linearly with potentialTemperature.
+    // Year-0 surface mean temperature is 2,040 K (~85-92% molten), while interior zones follow the exact Maxwell EOS
+    // isentrope starting from each zone's zero-pressure potential temperature reference entropy.
     constexpr double surfaceAdiabaticBoundaryFactor = 0.85;
+    const double clampedPotentialTemperatureKelvin =
+        std::clamp(configuration.potentialTemperatureKelvin, 300.0, 15000.0);
     const double surfaceMeanTemperatureKelvin =
         std::clamp(configuration.potentialTemperatureKelvin * surfaceAdiabaticBoundaryFactor, 300.0, 15000.0);
-    constexpr double adiabaticPressureSlopePerPascal = 6.2e-12;
     constexpr int maximumHydrostaticIterations = 18;
+
+    std::vector<double> zoneReferenceEntropies(zoneCount, 0.0);
+    for (std::size_t zone = 0U; zone + 1U < zoneCount; ++zone) {
+        std::array<world::ComponentMass, 3> mixtureBuffer{};
+        const std::size_t mixtureCount =
+            fillCellMixture(mixtureBuffer, zones[zone].ironMassKilograms, zones[zone].silicateMassKilograms,
+                            zones[zone].sulfurMassKilograms);
+        const auto referenceState = thermodynamics::evaluateAtPressureAndTemperature(
+            std::span{mixtureBuffer.data(), mixtureCount}, laws, 0.0, clampedPotentialTemperatureKelvin);
+        if (!referenceState) {
+            return std::unexpected("1D hydrostatic zero-pressure reference entropy failed in zone " +
+                                   std::to_string(zone) + ": " + referenceState.error().reason);
+        }
+        zoneReferenceEntropies[zone] = referenceState->specificEntropyJoulesPerKilogramKelvin;
+    }
 
     for (int iteration = 0; iteration < maximumHydrostaticIterations; ++iteration) {
         std::vector<double> enclosedMass(zoneCount + 1U, 0.0);
@@ -152,7 +170,8 @@ struct RadialZoneProfile {
                     (3.0 * gravity::newtonianGravitationalConstantCubicMetersPerKilogramSecondSquared * zoneMass *
                      zoneMass) /
                     (8.0 * std::numbers::pi * rOuter * rOuter * rOuter * rOuter);
-                zone.pressurePascals = topPressurePascals + 0.6 * coreSelfPressure;
+                // Exact spherical volume-averaged self-pressure <P - P(R_c)>_V = (2/5) * P_c = 0.4 * P_c.
+                zone.pressurePascals = topPressurePascals + 0.4 * coreSelfPressure;
                 deltaPressurePascals = coreSelfPressure;
             } else {
                 const double midpointRadius = 0.5 * (zone.innerRadiusMeters + zone.outerRadiusMeters);
@@ -171,17 +190,33 @@ struct RadialZoneProfile {
         double maximumRelativeRadiusChange = 0.0;
         for (std::size_t zone = 0U; zone < zoneCount; ++zone) {
             auto& current = zones[zone];
-            const double adiabaticTemperature = configuration.potentialTemperatureKelvin *
-                                                (1.0 + adiabaticPressureSlopePerPascal * current.pressurePascals);
-            const double zoneTemperature = (zone == zoneCount - 1U) ? surfaceMeanTemperatureKelvin
-                                                                    : std::clamp(adiabaticTemperature, 300.0, 15000.0);
-            current.temperatureKelvin = zoneTemperature;
-
             std::array<world::ComponentMass, 3> mixtureBuffer{};
             const std::size_t mixtureCount = fillCellMixture(
                 mixtureBuffer, current.ironMassKilograms, current.silicateMassKilograms, current.sulfurMassKilograms);
-            const auto state = thermodynamics::evaluateAtPressureAndTemperature(
-                std::span{mixtureBuffer.data(), mixtureCount}, laws, current.pressurePascals, zoneTemperature);
+            const std::span<const world::ComponentMass> mixtureSpan{mixtureBuffer.data(), mixtureCount};
+
+            std::expected<thermodynamics::ThermodynamicState, thermodynamics::ThermodynamicError> state =
+                std::unexpected(thermodynamics::ThermodynamicError{thermodynamics::ThermodynamicFailure::invalidInput,
+                                                                   "Uninitialized state"});
+            if (zone == zoneCount - 1U) {
+                current.temperatureKelvin = surfaceMeanTemperatureKelvin;
+                state = thermodynamics::evaluateAtPressureAndTemperature(mixtureSpan, laws, current.pressurePascals,
+                                                                         surfaceMeanTemperatureKelvin);
+            } else {
+                const auto isentropicState = thermodynamics::evaluateAtPressureAndEntropy(
+                    mixtureSpan, laws, current.pressurePascals, zoneReferenceEntropies[zone]);
+                if (isentropicState && isentropicState->temperatureKelvin >= 300.0 &&
+                    isentropicState->temperatureKelvin <= 15000.0) {
+                    current.temperatureKelvin = isentropicState->temperatureKelvin;
+                    state = isentropicState;
+                } else {
+                    const double clampedTemperature =
+                        isentropicState ? std::clamp(isentropicState->temperatureKelvin, 300.0, 15000.0) : 15000.0;
+                    current.temperatureKelvin = clampedTemperature;
+                    state = thermodynamics::evaluateAtPressureAndTemperature(mixtureSpan, laws, current.pressurePascals,
+                                                                             clampedTemperature);
+                }
+            }
             if (!state) {
                 return std::unexpected("1D hydrostatic EOS evaluation failed in zone " + std::to_string(zone) + ": " +
                                        state.error().reason);
@@ -273,6 +308,9 @@ std::expected<InitializedPlanet, std::string> initializePlanet(const PlanetIniti
     }
 
     const auto laws = thermodynamics::defaultComponentLaws();
+    if (auto validCatalog = thermodynamics::validateClosedComponentLawCatalog(laws); !validCatalog) {
+        return std::unexpected("Invalid material catalog: " + validCatalog.error().reason);
+    }
     auto zonesResult = solveOneDimensionalHydrostaticProfile(configuration, laws);
     if (!zonesResult) {
         return std::unexpected(std::move(zonesResult.error()));

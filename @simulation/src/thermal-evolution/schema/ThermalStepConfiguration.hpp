@@ -22,6 +22,7 @@ struct ThermalStepConfiguration {
     bool enableSurfaceRadiation = true;
     bool enableSurfaceConductiveLid = true;
     bool enableRadiogenicHeating = true;
+    bool enableTidalHeating = true;
     bool enableThermalConduction = true;
 };
 

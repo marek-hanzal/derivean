@@ -417,6 +417,138 @@ void checkWarmStartBitwiseParity(int& failures) {
                 .c_str());
     }
 }
+
+void checkMaxwellRelationAndCatalogContracts(int& failures) {
+    const auto laws = defaultComponentLaws();
+    requireSimulationCondition(failures, validateClosedComponentLawCatalog(laws).has_value(),
+                               "Default 6-species planetary catalog passes closed-catalog startup validation");
+
+    // 1. Exact Maxwell identity (ds/dP)_T == -(dv/dT)_P across all 6 species in both solid & liquid up to 400 GPa.
+    constexpr double samplePressures[]{0.0, 5.0e9, 50.0e9, 200.0e9, 400.0e9};
+    double maximumMaxwellRelativeError = 0.0;
+    for (const auto& law : laws) {
+        const auto& equation = law.equationOfState;
+        for (const double pressurePascals : samplePressures) {
+            const auto [solidusKelvin, liquidusKelvin] =
+                solidusAndLiquidusTemperaturesKelvin(equation, pressurePascals);
+            const std::array probeTemperatures{
+                std::max(100.0, 0.5 * solidusKelvin),
+                std::min(equation.maximumTemperatureKelvin - 200.0, liquidusKelvin + 300.0),
+            };
+            const double deltaPressure = 1.0e5;
+            const double deltaTemperature = 1.0e-2;
+            for (const double temperatureKelvin : probeTemperatures) {
+                double entropyPressureDerivative = 0.0;
+                if (pressurePascals >= deltaPressure) {
+                    const auto stateLowerP =
+                        evaluateMaterialProperties(equation, pressurePascals - deltaPressure, temperatureKelvin);
+                    const auto stateUpperP =
+                        evaluateMaterialProperties(equation, pressurePascals + deltaPressure, temperatureKelvin);
+                    entropyPressureDerivative = (stateUpperP.specificEntropyJoulesPerKilogramKelvin -
+                                                 stateLowerP.specificEntropyJoulesPerKilogramKelvin) /
+                                                (2.0 * deltaPressure);
+                } else {
+                    const auto stateZero = evaluateMaterialProperties(equation, pressurePascals, temperatureKelvin);
+                    const auto stateStepOne =
+                        evaluateMaterialProperties(equation, pressurePascals + deltaPressure, temperatureKelvin);
+                    const auto stateStepTwo =
+                        evaluateMaterialProperties(equation, pressurePascals + 2.0 * deltaPressure, temperatureKelvin);
+                    entropyPressureDerivative = (-3.0 * stateZero.specificEntropyJoulesPerKilogramKelvin +
+                                                 4.0 * stateStepOne.specificEntropyJoulesPerKilogramKelvin -
+                                                 stateStepTwo.specificEntropyJoulesPerKilogramKelvin) /
+                                                (2.0 * deltaPressure);
+                }
+                const auto stateLowerT =
+                    evaluateMaterialProperties(equation, pressurePascals, temperatureKelvin - deltaTemperature);
+                const auto stateUpperT =
+                    evaluateMaterialProperties(equation, pressurePascals, temperatureKelvin + deltaTemperature);
+                const double volumeLowerT =
+                    stateLowerT.solidVolumeCubicMetersPerKilogram + stateLowerT.liquidVolumeCubicMetersPerKilogram;
+                const double volumeUpperT =
+                    stateUpperT.solidVolumeCubicMetersPerKilogram + stateUpperT.liquidVolumeCubicMetersPerKilogram;
+                const double volumeTemperatureDerivative = (volumeUpperT - volumeLowerT) / (2.0 * deltaTemperature);
+                const double scale = std::max(std::abs(volumeTemperatureDerivative), 1.0e-15);
+                const double relativeError = std::abs(entropyPressureDerivative + volumeTemperatureDerivative) / scale;
+                maximumMaxwellRelativeError = std::max(maximumMaxwellRelativeError, relativeError);
+            }
+        }
+    }
+    requireSimulationCondition(failures, maximumMaxwellRelativeError < 1.0e-7,
+                               std::format("Maxwell relation (ds/dP)_T == -(dv/dT)_P holds across all 6 species and "
+                                           "0..400 GPa (max rel err={:.3e})",
+                                           maximumMaxwellRelativeError)
+                                   .c_str());
+
+    // 2. Isentropic slope (dT/dP)_s == T * (dv/dT)_P / c_p via evaluateAtPressureAndEntropy.
+    {
+        const std::array mantle{world::ComponentMass{forsteriteComponent, 1.0}};
+        const double pressure = 100.0e9;
+        const double temperature = 2500.0;
+        const auto base = evaluateAtPressureAndTemperature(mantle, laws, pressure, temperature).value();
+        const double deltaPressure = 1.0e6;
+        const auto plusState = evaluateAtPressureAndEntropy(mantle, laws, pressure + deltaPressure,
+                                                            base.specificEntropyJoulesPerKilogramKelvin)
+                                   .value();
+        const auto minusState = evaluateAtPressureAndEntropy(mantle, laws, pressure - deltaPressure,
+                                                             base.specificEntropyJoulesPerKilogramKelvin)
+                                    .value();
+        const double numericalSlope =
+            (plusState.temperatureKelvin - minusState.temperatureKelvin) / (2.0 * deltaPressure);
+        const double analyticSlope =
+            temperature *
+            specificVolumeTemperatureDerivativeCubicMetersPerKilogramKelvin(forsteriteEquationOfState, pressure) /
+            forsteriteEquationOfState.specificHeatCapacityJoulesPerKilogramKelvin;
+        requireSimulationNear(failures, "Isentropic adiabat slope (dT/dP)_s matches T*(dv/dT)_P/c_p", numericalSlope,
+                              analyticSlope, 1.0e-7 * analyticSlope, "K/Pa");
+    }
+
+    // 3. Physical EOS bounds: sulfur T_melt < T_boil, basalt Q = 485 kJ/mol, peridotite 3 GPa solidus,
+    // and T_liquidus(P) >= T_solidus(P) + meltingBand across 0..1000 GPa without crossing.
+    requireSimulationCondition(failures,
+                               sulfurEquationOfState.solidus.referenceTemperatureKelvin <
+                                       sulfurEquationOfState.volatileCondensationTemperatureKelvin &&
+                                   sulfurEquationOfState.solidus.referenceTemperatureKelvin < 400.0 &&
+                                   sulfurEquationOfState.volatileCondensationTemperatureKelvin > 700.0,
+                               "Elemental sulfur obeys T_melt (388.36 K) < T_boil (717.76 K)");
+    requireSimulationNear(failures, "Basalt dry diabase creep activation energy (Mackwell et al. 1998)",
+                          basaltEquationOfState.solidActivationEnergyJoulesPerMole, 4.85e5, 1.0, "J/mol");
+    const double peridotiteSolidusThreeGigapascals = solidusTemperatureKelvin(forsteriteEquationOfState, 3.0e9);
+    requireSimulationCondition(failures,
+                               peridotiteSolidusThreeGigapascals > 1680.0 && peridotiteSolidusThreeGigapascals < 1740.0,
+                               "Dry peridotite solidus at 3 GPa aligns with Katz et al. (2003) (~1703-1712 K)");
+    bool allLiquidusAboveSolidus = true;
+    for (const auto& law : laws) {
+        const auto& equation = law.equationOfState;
+        if (!equation.liquidus) {
+            continue;
+        }
+        for (const double pressure : {0.0, 3.0e9, 25.0e9, 136.0e9, 400.0e9, 1000.0e9}) {
+            const double rawSolidus = evaluateSimonGlatzelCurveKelvin(equation.solidus, pressure);
+            const double rawLiquidus = evaluateSimonGlatzelCurveKelvin(*equation.liquidus, pressure);
+            allLiquidusAboveSolidus &= (rawLiquidus >= rawSolidus + equation.meltingBandKelvin * (1.0 - 1.0e-12));
+        }
+    }
+    requireSimulationCondition(failures, allLiquidusAboveSolidus,
+                               "Raw Simon-Glatzel T_liquidus(P) >= T_solidus(P) + meltingBand across 0..1000 GPa");
+
+    // 4. Startup catalog validation rejections: cross-family reaction, inverted liquidus, sulfur T_melt >= T_boil.
+    auto badCrossFamily = basaltLaw();
+    badCrossFamily.equationOfState.partialMeltProductComponent = ironComponent;
+    const std::array crossFamilyCatalog{ironLaw(), badCrossFamily};
+    requireSimulationCondition(failures, !validateComponentLaws(crossFamilyCatalog).has_value(),
+                               "validateComponentLaws rejects cross-family petrologic reaction target");
+    const std::array incompleteCatalog{ironLaw(), forsteriteLaw()};
+    requireSimulationCondition(failures, !validateClosedComponentLawCatalog(incompleteCatalog).has_value(),
+                               "validateClosedComponentLawCatalog rejects missing partial-melt product target");
+    auto badLiquidus = basaltEquationOfState;
+    badLiquidus.liquidus->exponent = 0.30;
+    requireSimulationCondition(failures, !isValidMaterialEquationOfState(badLiquidus),
+                               "isValidMaterialEquationOfState rejects crossing high-P liquidus < solidus");
+    auto badSulfur = sulfurEquationOfState;
+    badSulfur.solidus.referenceTemperatureKelvin = 1050.0;
+    requireSimulationCondition(failures, !isValidMaterialEquationOfState(badSulfur),
+                               "isValidMaterialEquationOfState rejects volatile T_melt >= T_boil");
+}
 } // namespace
 
 int runThermodynamicsTests() {
@@ -426,6 +558,7 @@ int runThermodynamicsTests() {
     checkRoundTripAndConservation(failures);
     checkRejectionsAndTiming(failures);
     checkWarmStartBitwiseParity(failures);
+    checkMaxwellRelationAndCatalogContracts(failures);
     return failures;
 }
 } // namespace derivean::simulation::test

@@ -16,6 +16,11 @@ namespace derivean::simulation::thermodynamics {
 [[nodiscard]] std::expected<ValidatedLawTable, ThermodynamicError> validateComponentLaws(
     std::span<const ComponentLaw> laws);
 
+// Validates a complete planetary catalog: unique valid laws, T_solidus < T_liquidus, and every non-zero
+// partial-melt or metamorphic product resolves to a distinct same-family component in the catalog.
+[[nodiscard]] std::expected<ValidatedLawTable, ThermodynamicError> validateClosedComponentLawCatalog(
+    std::span<const ComponentLaw> laws);
+
 [[nodiscard]] const ComponentLaw* findValidatedComponentLaw(const ValidatedLawTable& validatedLaws,
                                                             std::uint32_t componentKey) noexcept;
 
@@ -70,7 +75,8 @@ struct ConstantTemperatureVolumeContext {
     std::size_t logarithmCount = 0U;
     std::array<std::size_t, inlineCompositionCapacity> logarithmSlot{};
     std::array<std::uint8_t, inlineCompositionCapacity> hasCompressionLogarithm{};
-    std::array<double, inlineCompositionCapacity> thermalExponents{};
+    std::array<double, inlineCompositionCapacity> meltingExpansionFactors{};
+    std::array<double, inlineCompositionCapacity> thermalDeltaVolumes{};
 };
 
 [[nodiscard]] ZeroPressureAnchor evaluateZeroPressureAnchor(const BoundComposition& composition,

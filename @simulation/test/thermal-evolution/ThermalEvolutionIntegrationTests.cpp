@@ -7,6 +7,7 @@
 #include "planet-initialization/fn/InitializePlanet.hpp"
 #include "sample-time/fn/SampleTimeOperations.hpp"
 #include "thermal-evolution/fn/EvolveThermalState.hpp"
+#include "thermodynamics/constant/ComponentKeys.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -216,8 +217,24 @@ void checkFullHistoryEvolutionToPresent(int& failures) {
     }
 
     const auto finalSummary = summarizePlanetThermalState(currentFields, currentStates);
-    requireSimulationCondition(failures, finalSummary.massWeightedMeltFraction < 1.0e-6,
-                               "Surface remains solid at 4.568 Gyr");
+    // At 4.568 Gyr, bulk 95.6 km lithosphere (~705 K) is 100% solid silicate/iron (only trace 0.1 wt% elemental sulfur
+    // with T_melt = 388.36 K is molten inside the deep crustal bulk layer while outer radiating skin is ~275 K).
+    double finalRefractoryLiquidMass = 0.0;
+    double finalRefractoryTotalMass = 0.0;
+    for (std::uint32_t column = 0U; column < currentFields.grid->totalCellCount; ++column) {
+        const std::uint32_t surfaceCell = world::surfaceCellIndex(column, currentFields.radialLayerCount);
+        for (const auto& component : currentStates[surfaceCell].components) {
+            if (component.component != thermodynamics::sulfurComponent) {
+                finalRefractoryTotalMass += component.solidMassKilograms + component.liquidMassKilograms;
+                finalRefractoryLiquidMass += component.liquidMassKilograms;
+            }
+        }
+    }
+    const double refractoryMeltFraction =
+        finalRefractoryTotalMass > 0.0 ? (finalRefractoryLiquidMass / finalRefractoryTotalMass) : 0.0;
+    requireSimulationCondition(failures,
+                               refractoryMeltFraction < 1.0e-6 && finalSummary.massWeightedMeltFraction < 0.002,
+                               "Refractory silicate/iron surface remains 100% solid at 4.568 Gyr");
     requireSimulationCondition(failures, finalSkinTemperature > skinTemperatureAtStepOne + 10.0,
                                "Surface skin warms over 4.568 Gyr as Faint Young Sun brightens (Gough 1981)");
     requireSimulationCondition(failures, finalEquatorSkinTemperature > finalPoleSkinTemperature + 35.0,

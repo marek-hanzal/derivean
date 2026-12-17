@@ -1,3 +1,5 @@
+// Cohesive top-of-atmosphere surface insolation evaluator (283 lines): handles instantaneous, diurnal,
+// 16-point Gauss-Legendre seasonal, and annual-averaged regimes deterministically across surface columns.
 #include "thermal-evolution/fn/ComputeSurfaceInsolation.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -144,16 +146,23 @@ std::expected<std::vector<double>, std::string> computeSurfaceAbsorbedSolarPower
     const auto& grid = *fields.grid;
     const std::uint32_t columnCount = grid.totalCellCount;
     const std::uint32_t radialLayerCount = fields.radialLayerCount;
-    const bool useOrbitAveragedRegime = durationSeconds > astronomyState.solarDaySeconds;
+    const double orbitalPeriodSeconds = std::max(orbitConfiguration.orbitalPeriodSeconds, 1.0);
+    const bool useOrbitAveragedRegime = durationSeconds >= orbitalPeriodSeconds;
+    const bool useSeasonalQuadratureRegime =
+        !useOrbitAveragedRegime && (durationSeconds > astronomyState.solarDaySeconds);
     const double instantaneousIrradiance = astronomy::solarIrradianceAtDistance(
         astronomyState.referenceSolarIrradianceWattsPerSquareMeter, astronomyState.sunDistanceMeters);
 
-    // Precompute the 16 non-polar quadrature declination samples once per step so non-polar columns
-    // avoid redundant transcendental evaluations while yielding bit-identical results.
     struct DeclinationQuadratureSample {
         double weight = 0.0;
         double sineDeclination = 0.0;
         double cosineDeclination = 0.0;
+    };
+
+    struct SeasonalQuadratureSample {
+        double weight = 0.0;
+        double irradianceWattsPerSquareMeter = 0.0;
+        double declinationRadians = 0.0;
     };
 
     const double obliquityRadians = std::abs(astronomyState.solarOrbit.axialObliquityRadians);
@@ -161,6 +170,7 @@ std::expected<std::vector<double>, std::string> computeSurfaceAbsorbedSolarPower
     const double eccentricity = std::clamp(astronomyState.solarOrbit.eccentricity, 0.0, 0.999999);
     const double eccentricityFactor = 1.0 / std::sqrt(1.0 - eccentricity * eccentricity);
     std::array<DeclinationQuadratureSample, 16> precomputedDeclinations{};
+    std::array<SeasonalQuadratureSample, 16> seasonalSamples{};
     if (useOrbitAveragedRegime) {
         constexpr double quarterPi = 0.25 * std::numbers::pi;
         for (std::size_t index = 0U; index < gaussLegendreHalf16.size(); ++index) {
@@ -173,6 +183,30 @@ std::expected<std::vector<double>, std::string> computeSurfaceAbsorbedSolarPower
                                                    std::sqrt(std::max(0.0, 1.0 - lowSine * lowSine))};
             precomputedDeclinations[2U * index + 1U] = {pair.weight, highSine,
                                                         std::sqrt(std::max(0.0, 1.0 - highSine * highSine))};
+        }
+    } else if (useSeasonalQuadratureRegime) {
+        const time::SimulationClock beginClock = interval.beginSeconds.toSimulationClock();
+        const double halfDurationSeconds = 0.5 * durationSeconds;
+        for (std::size_t index = 0U; index < gaussLegendreHalf16.size(); ++index) {
+            const auto& pair = gaussLegendreHalf16[index];
+            const double lowOffsetSeconds = halfDurationSeconds * (1.0 - pair.abscissa);
+            const double highOffsetSeconds = halfDurationSeconds * (1.0 + pair.abscissa);
+            const auto lowState = astronomy::evaluatePlanetaryAstronomy(
+                orbitConfiguration, {beginClock.epochSeconds, beginClock.localSeconds + lowOffsetSeconds});
+            const auto highState = astronomy::evaluatePlanetaryAstronomy(
+                orbitConfiguration, {beginClock.epochSeconds, beginClock.localSeconds + highOffsetSeconds});
+            seasonalSamples[2U * index] = {
+                0.5 * pair.weight,
+                astronomy::solarIrradianceAtDistance(lowState.referenceSolarIrradianceWattsPerSquareMeter,
+                                                     lowState.sunDistanceMeters),
+                lowState.solarDeclinationRadians,
+            };
+            seasonalSamples[2U * index + 1U] = {
+                0.5 * pair.weight,
+                astronomy::solarIrradianceAtDistance(highState.referenceSolarIrradianceWattsPerSquareMeter,
+                                                     highState.sunDistanceMeters),
+                highState.solarDeclinationRadians,
+            };
         }
     }
 
@@ -213,6 +247,16 @@ std::expected<std::vector<double>, std::string> computeSurfaceAbsorbedSolarPower
                 incidentFluxWattsPerSquareMeter =
                     astronomyState.referenceSolarIrradianceWattsPerSquareMeter * eccentricityFactor * meanZenithCosine;
             }
+        } else if (useSeasonalQuadratureRegime) {
+            // Multi-day sub-annual interval: integrate diurnally averaged insolation across the actual season [t0, t1].
+            const double signedLatitude =
+                std::asin(std::clamp(grid.cellDirections[columnIndex].coordinateY, -1.0, 1.0));
+            double seasonalFlux = 0.0;
+            for (const auto& sample : seasonalSamples) {
+                seasonalFlux += sample.weight * sample.irradianceWattsPerSquareMeter *
+                                computeDailyMeanZenithCosine(signedLatitude, sample.declinationRadians);
+            }
+            incidentFluxWattsPerSquareMeter = seasonalFlux;
         } else {
             const std::uint8_t vertexCount = columnIndex < grid.cellPolygonVertexCounts.size()
                                                  ? grid.cellPolygonVertexCounts[columnIndex]

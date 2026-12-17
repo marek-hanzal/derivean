@@ -6,6 +6,7 @@
 #include "crustal-surface/fn/DistributeBuoyantFluidByPermeability.hpp"
 #include "crustal-surface/fn/EvolveCrustalSurface.hpp"
 #include "crustal-surface/fn/StratigraphyMultiSpeciesInventory.hpp"
+#include "material/constant/ThermodynamicConstants.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "spherical-multigrid/fn/AcquireSphericalGridHierarchy.hpp"
 #include "work-queue/service/WorkQueue.hpp"
@@ -309,7 +310,6 @@ std::vector<double> refreshSurfaceSkinTemperaturesAndAggregateColumns(
         return aggregatedColumnTemperatures;
     }
 
-    constexpr double stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth = 5.670374419e-8;
     constexpr double fallbackThermalEmissivity = 0.92;
     const auto& surfaceGrid = *hierarchy->gridsByLevel.back();
     const std::uint32_t cellCount = stateInOut.cellCount;
@@ -343,7 +343,8 @@ std::vector<double> refreshSurfaceSkinTemperaturesAndAggregateColumns(
                 }
                 const double radiantFourth =
                     computeFourthPowerValue(baselineSkin) +
-                    surfaceFluidFlux / (thermalEmissivity * stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth);
+                    surfaceFluidFlux /
+                        (thermalEmissivity * material::stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth);
                 effectiveSkin = std::sqrt(std::sqrt(radiantFourth));
             }
             stateInOut.surfaceSkinTemperatureKelvin[cellIndex] = static_cast<float>(effectiveSkin);

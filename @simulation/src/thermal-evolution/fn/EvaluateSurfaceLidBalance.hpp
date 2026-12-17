@@ -2,6 +2,7 @@
 
 #include "matter/schema/MaterialFields.hpp"
 #include "sample-time/schema/ExactSeconds.hpp"
+#include "sample-time/schema/PhysicalInterval.hpp"
 #include "thermal-evolution/schema/CellThermalProperties.hpp"
 #include "thermal-evolution/schema/SurfaceLidModel.hpp"
 #include "thermal-evolution/schema/ThermalStepConfiguration.hpp"
@@ -54,9 +55,14 @@ struct SurfaceLidObservableSummary {
     const SurfaceLidModel& model, std::span<const double> solarPowersWatts, double spaceTemperatureFourth,
     core::WorkQueue* workQueue = nullptr) noexcept;
 
-// Computes authoritative per-column outer radiating surface temperatures [K] from the Stefan conductive lid balance
-// smoothly coupled via Costa et al. (2009) fluid mobility so molten magma oceans expose ~2040-2360 K liquid magma
-// while solidified crust radiates at its true cool outer skin (~250-290 K) despite a hot subsurface shell bulk.
+// Computes authoritative per-column radiative equilibrium surface skin temperatures [K] across sampleInterval
+// strictly matching the emitted radiative flux F_rad = emissivity * sigma * (T_skin^4 - T_space^4).
+[[nodiscard]] std::vector<double> computeColumnRadiatingSurfaceTemperaturesKelvin(
+    const world::MaterialFields& fields, std::span<const thermodynamics::ThermodynamicState> states,
+    std::span<const thermodynamics::ComponentLaw> laws, const time::PhysicalInterval& sampleInterval,
+    const ThermalStepConfiguration& configuration, core::WorkQueue* workQueue = nullptr);
+
+// Convenience overload defaulting to an annual orbit-averaged sample interval at elapsedSeconds.
 [[nodiscard]] std::vector<double> computeColumnRadiatingSurfaceTemperaturesKelvin(
     const world::MaterialFields& fields, std::span<const thermodynamics::ThermodynamicState> states,
     std::span<const thermodynamics::ComponentLaw> laws, time::ExactSeconds elapsedSeconds,

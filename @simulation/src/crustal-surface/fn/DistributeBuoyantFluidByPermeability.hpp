@@ -3,6 +3,7 @@
 #include "crustal-surface/fn/CrustalStratigraphyHelpers.hpp"
 #include "crustal-surface/schema/CrustalSurfaceState.hpp"
 #include "crustal-surface/schema/SurfaceFluidSourceRecord.hpp"
+#include "material/constant/ThermodynamicConstants.hpp"
 #include "voronoi-sphere/schema/VoronoiSphereGrid.hpp"
 
 #include <algorithm>
@@ -40,14 +41,13 @@ struct PendingVolatileCondensationDeposit {
                                                         double densityKilogramsPerCubicMeter,
                                                         double specificHeatJoulesPerKilogramKelvin, double emissivity,
                                                         double exposedCrustFraction, double durationSeconds) noexcept {
-    constexpr double stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth = 5.670374419e-8;
     if (!(initialTemperatureKelvin > ambientTemperatureKelvin) || !(durationSeconds > 0.0)) {
         return std::max(initialTemperatureKelvin, ambientTemperatureKelvin);
     }
     const double heatCapacityPerSquareMeter = std::max(
         densityKilogramsPerCubicMeter * specificHeatJoulesPerKilogramKelvin * std::max(thicknessMeters, 1.0e-3), 1.0);
-    const double radiationCoefficient =
-        std::max(emissivity * exposedCrustFraction, 1.0e-3) * stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth;
+    const double radiationCoefficient = std::max(emissivity * exposedCrustFraction, 1.0e-3) *
+                                        material::stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth;
     double temperature = initialTemperatureKelvin;
     const double ambientFourth = computeFourthPowerValue(ambientTemperatureKelvin);
     const double substepSeconds = durationSeconds * 0.25;

@@ -95,10 +95,32 @@ SolarSystemEphemerisState evaluateSolarSystemEphemeris(const PlanetaryOrbitConfi
     const double boundedCenturies =
         evaluateBoundedCenturiesFromJ2000(geologicalAgeScalarSeconds, referenceJ2000ScalarSeconds);
 
+    // Convert Earth's tropical longitude (measured from precessing equinox of date) into the fixed J2000 sidereal
+    // ecliptic shared by Standish (1992) Table 1 planets (Capitaine et al. 2003 IAU precession), eliminating the
+    // +50.29"/yr tropical-vs-sidereal drift, then precess J2000 directions back to equinox of date for planet-fixed.
+    constexpr double earthSiderealYearSeconds = 365.256363004 * chronology::secondsPerJulianDay;
+    const double clampedOrbitalPeriodSeconds = std::max(configuration.orbitalPeriodSeconds, 1.0);
+    const double precessionRevolutionsPerSecond =
+        (1.0 / clampedOrbitalPeriodSeconds) - (1.0 / earthSiderealYearSeconds);
+    const double precessionFromJ2000Radians =
+        convertWrappedAngleToMinusPiPiDouble(wrapRevolutionsToMinusPiPiDoubleDouble(
+            multiplyDoubleDouble(secondsFromJ2000, makeDoubleDouble(precessionRevolutionsPerSecond))));
+    const double cosinePrecession = std::cos(precessionFromJ2000Radians);
+    const double sinePrecession = std::sin(precessionFromJ2000Radians);
+    const auto rotateJ2000ToEclipticOfDate = [cosinePrecession,
+                                              sinePrecession](const Vector3Double& j2000Vector) noexcept {
+        return Vector3Double{
+            cosinePrecession * j2000Vector.coordinateX - sinePrecession * j2000Vector.coordinateY,
+            sinePrecession * j2000Vector.coordinateX + cosinePrecession * j2000Vector.coordinateY,
+            j2000Vector.coordinateZ,
+        };
+    };
+
     const double earthHeliocentricAstronomicalUnits = planet.sunDistanceMeters / astronomicalUnitMeters;
+    const double earthJ2000SolarLongitudeRadians = planet.wrappedOrbitalLongitudeRadians - precessionFromJ2000Radians;
     const Vector3Double earthHeliocentricEcliptic{
-        -earthHeliocentricAstronomicalUnits * std::cos(planet.wrappedOrbitalLongitudeRadians),
-        -earthHeliocentricAstronomicalUnits * std::sin(planet.wrappedOrbitalLongitudeRadians),
+        -earthHeliocentricAstronomicalUnits * std::cos(earthJ2000SolarLongitudeRadians),
+        -earthHeliocentricAstronomicalUnits * std::sin(earthJ2000SolarLongitudeRadians),
         0.0,
     };
     const double sineObliquity = std::sin(planet.solarOrbit.axialObliquityRadians);
@@ -109,8 +131,9 @@ SolarSystemEphemerisState evaluateSolarSystemEphemeris(const PlanetaryOrbitConfi
     SolarSystemEphemerisState result{};
     result.eclipticNorthDirectionUnit = normalizeVector(transformEclipticToPlanetFixed(
         {0.0, 0.0, 1.0}, sineObliquity, cosineObliquity, sineSpinPhase, cosineSpinPhase));
-    const Vector3Double saturnRingNorthPlanetFixed = normalizeVector(transformEclipticToPlanetFixed(
-        saturnRingNorthEclipticUnit, sineObliquity, cosineObliquity, sineSpinPhase, cosineSpinPhase));
+    const Vector3Double saturnRingNorthPlanetFixed =
+        normalizeVector(transformEclipticToPlanetFixed(rotateJ2000ToEclipticOfDate(saturnRingNorthEclipticUnit),
+                                                       sineObliquity, cosineObliquity, sineSpinPhase, cosineSpinPhase));
 
     for (std::size_t planetIndex = 0U; planetIndex < solarSystemVisiblePlanetCount; ++planetIndex) {
         const auto& elements = solarSystemPlanetElements[planetIndex];
@@ -166,8 +189,9 @@ SolarSystemEphemerisState evaluateSolarSystemEphemeris(const PlanetaryOrbitConfi
             std::asin(std::clamp(elements.meanRadiusMeters / (geocentricDistance * astronomicalUnitMeters), 0.0, 1.0));
 
         result.planets[planetIndex] = {
-            .geocentricDirectionUnit = normalizeVector(transformEclipticToPlanetFixed(
-                geocentricUnitEcliptic, sineObliquity, cosineObliquity, sineSpinPhase, cosineSpinPhase)),
+            .geocentricDirectionUnit = normalizeVector(
+                transformEclipticToPlanetFixed(rotateJ2000ToEclipticOfDate(geocentricUnitEcliptic), sineObliquity,
+                                               cosineObliquity, sineSpinPhase, cosineSpinPhase)),
             .heliocentricDistanceAstronomicalUnits = heliocentricDistance,
             .geocentricDistanceAstronomicalUnits = geocentricDistance,
             .apparentAngularRadiusRadians = apparentAngularRadiusRadians,
@@ -180,9 +204,9 @@ SolarSystemEphemerisState evaluateSolarSystemEphemeris(const PlanetaryOrbitConfi
         };
     }
 
-    result.periodicComet =
-        evaluatePeriodicCometState(geologicalAgeSeconds, earthHeliocentricEcliptic, sineObliquity, cosineObliquity,
-                                   sineSpinPhase, cosineSpinPhase, configuration.astronomySeed);
+    result.periodicComet = evaluatePeriodicCometState(geologicalAgeSeconds, earthHeliocentricEcliptic, sineObliquity,
+                                                      cosineObliquity, sineSpinPhase, cosineSpinPhase,
+                                                      configuration.astronomySeed, precessionFromJ2000Radians);
     result.galacticSupernova = evaluateGalacticSupernovaState(geologicalAgeSeconds, configuration.astronomySeed);
     const auto zodiacalDust = evaluateHadeanZodiacalDust(geologicalAgeScalarSeconds / chronology::secondsPerJulianYear);
     result.hadeanZodiacalDustBoost = zodiacalDust.densityBoostMultiplier;

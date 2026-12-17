@@ -1,4 +1,4 @@
-// Cohesive dry crustal-geology species equation-of-state catalog (256 lines): defines basalt, felsic/granite,
+// Cohesive dry crustal-geology species equation-of-state catalog (263 lines): defines basalt, felsic/granite,
 // high-pressure eclogite, and volatile sulfur reference densities, solidus/liquidus curves, creep, and reactions.
 #pragma once
 
@@ -9,8 +9,11 @@
 
 namespace derivean::simulation::thermodynamics {
 
-// Helper scaling Bulk Silicate Earth (Turcotte & Schubert 2014 Table 4.2; McDonough & Sun 1995) radiogenic
-// concentrations for differentiated crustal rocks (Rudnick & Gao 2003): ~2x BSE in basalt/eclogite, ~8x in granite.
+// Helper scaling Bulk Silicate Earth radiogenic concentrations from Turcotte & Schubert (2014) Table 4.2 verbatim
+// (30.8 ppb 238U, 0.22 ppb 235U, 124 ppb 232Th, 36.9 ppb 40K -> 7.39e-12 W/kg; cf. McDonough & Sun 1995 ~4.91e-12
+// W/kg). Differentiated crustal enrichment factors (~2x BSE basalt/eclogite, ~8x volume-diluted coarse-shell felsic
+// vs Rudnick & Gao 2003 ~42x bulk / ~82x upper continental crust) strictly conserve total silicate-family radiogenic
+// inventory via depleted-mantle mass balance (Lyubetskaya & Korenaga 2007) in ComputeRadiogenicHeating.
 [[nodiscard]] constexpr std::array<RadiogenicIsotope, 4> scaledBulkSilicateRadiogenicIsotopes(
     double enrichmentFactor) noexcept {
     return {{
@@ -26,15 +29,17 @@ namespace derivean::simulation::thermodynamics {
 }
 
 // Basalt: mafic partial-melt product of mantle peridotite (Takahashi 1986; Yasuda et al. 1994; Christensen & Mooney
-// 1995; Mackwell et al. 1998; Giordano, Russell & Dingwell 2008; Ito & Kennedy 1971; Ahrens & Schubert 1975).
+// 1995; Mackwell, Zimmerman & Kohlstedt 1998 dry diabase Q = 485 kJ/mol; Giordano, Russell & Dingwell 2008; Ito &
+// Kennedy 1971; Ahrens & Schubert 1975). Matched solidus/liquidus exponents keep T_liquidus(P) > T_solidus(P) + 50 K
+// across 0..1000 GPa without crossing.
 inline constexpr MaterialEquationOfState basaltEquationOfState{
     .component = basaltComponent,
     .solidus = {.referenceTemperatureKelvin = 1320.0, .pressureScalePascals = 12.0e9, .exponent = 0.42},
     .liquidus =
-        SimonGlatzelCurve{.referenceTemperatureKelvin = 1520.0, .pressureScalePascals = 14.0e9, .exponent = 0.40},
+        SimonGlatzelCurve{.referenceTemperatureKelvin = 1520.0, .pressureScalePascals = 14.0e9, .exponent = 0.42},
     .meltingBandKelvin = 50.0,
-    // High-temperature Dulong-Petit silicate specific heat capacity (~1,250 J/(kg*K); Richet & Bottinga 1986; Lesher
-    // & Spera 2015) matching forsterite so conservative constant-energy petrology never creates artificial heat.
+    // High-temperature Dulong-Petit mafic silicate specific heat (~1,250 J/(kg*K); Richet & Bottinga 1986; Lesher &
+    // Spera 2015).
     .specificHeatCapacityJoulesPerKilogramKelvin = 1250.0,
     .latentHeatOfFusionJoulesPerKilogram = 5.5e5,
     .referenceDensityKilogramsPerCubicMeter = 2950.0,
@@ -52,7 +57,7 @@ inline constexpr MaterialEquationOfState basaltEquationOfState{
     .radiogenicIsotopes = scaledBulkSilicateRadiogenicIsotopes(2.0),
     .liquidViscosityPascalSeconds = 100.0,
     .solidReferenceViscosityPascalSeconds = 2.0e20,
-    .solidActivationEnergyJoulesPerMole = 2.76e5,
+    .solidActivationEnergyJoulesPerMole = 4.85e5,
     .activationVolumeCubicMetersPerMole = 3.0e-6,
     .solidReferenceTemperatureKelvin = 1400.0,
     .solidReferencePressurePascals = 0.0,
@@ -87,14 +92,15 @@ inline constexpr MaterialEquationOfState basaltEquationOfState{
     .volcanicExsolutionPartitionFactor = 0.0,
 };
 
-// Felsic / granite: buoyant differentiated silicic continental crust (Christensen & Mooney 1995; Rudnick & Gao 2003;
-// Rapp & Watson 1995; Gleason & Tullis 1995; Giordano, Russell & Dingwell 2008). High liquid melt viscosity (~1e6 Pa*s)
-// forms steep volcanic domes; low density (2,680 kg/m^3) lifts continents 4-6 km above basalt basins via Airy isostasy.
+// Felsic / granite: buoyant differentiated silicic upper continental crust (Christensen & Mooney 1995 upper granitic
+// basement 2,680 kg/m^3 vs global mean continental crust 2,830 kg/m^3; Rudnick & Gao 2003; Rapp & Watson 1995;
+// Gleason & Tullis 1995; Giordano, Russell & Dingwell 2008). High liquid melt viscosity (~1e6 Pa*s) forms steep
+// volcanic domes; low density lifts continents 4-6 km above basalt basins via Airy isostasy.
 inline constexpr MaterialEquationOfState felsicEquationOfState{
     .component = felsicComponent,
     .solidus = {.referenceTemperatureKelvin = 1120.0, .pressureScalePascals = 10.0e9, .exponent = 0.38},
     .liquidus =
-        SimonGlatzelCurve{.referenceTemperatureKelvin = 1320.0, .pressureScalePascals = 12.0e9, .exponent = 0.36},
+        SimonGlatzelCurve{.referenceTemperatureKelvin = 1320.0, .pressureScalePascals = 12.0e9, .exponent = 0.38},
     .meltingBandKelvin = 50.0,
     // High-temperature Dulong-Petit silicic specific heat (~1,250 J/(kg*K); mean atomic mass 20.15 g/mol, Richet &
     // Bottinga 1986) matching mafic/ultramafic parents under zero-offset constant-energy differentiation.
@@ -143,14 +149,14 @@ inline constexpr MaterialEquationOfState felsicEquationOfState{
     .volcanicExsolutionPartitionFactor = 0.0,
 };
 
-// Eclogite: dense high-pressure metamorphic basalt (Ito & Kennedy 1971; Ahrens & Schubert 1975; Jin et al. 2001).
-// Negative buoyancy (3,480 vs 3,300 kg/m^3 mantle) generates genuine slab pull; cold exhumation preserves blue-grey
-// metamorphic collision sutures in mountain cores.
+// Eclogite: dense high-pressure metamorphic basalt (Ito & Kennedy 1971; Ahrens & Schubert 1975; Jin et al. 2001
+// omphacite Q = 289 kJ/mol with garnet-bearing eclogite aggregate adjustment to 310 kJ/mol). Negative buoyancy
+// (3,480 vs 3,300 kg/m^3 mantle) generates genuine slab pull; cold exhumation preserves blue-grey metamorphic sutures.
 inline constexpr MaterialEquationOfState eclogiteEquationOfState{
     .component = eclogiteComponent,
     .solidus = {.referenceTemperatureKelvin = 1380.0, .pressureScalePascals = 13.0e9, .exponent = 0.44},
     .liquidus =
-        SimonGlatzelCurve{.referenceTemperatureKelvin = 1600.0, .pressureScalePascals = 15.0e9, .exponent = 0.42},
+        SimonGlatzelCurve{.referenceTemperatureKelvin = 1600.0, .pressureScalePascals = 15.0e9, .exponent = 0.44},
     .meltingBandKelvin = 50.0,
     // Same bulk silicate chemistry as basalt: Dulong-Petit specific heat 1,250 J/(kg*K) so solid-state basalt <->
     // eclogite transformation introduces zero spurious heat at constant internal energy.
@@ -199,19 +205,19 @@ inline constexpr MaterialEquationOfState eclogiteEquationOfState{
     .volcanicExsolutionPartitionFactor = 0.0,
 };
 
-// Sulfur: dry volcanic sulfide / elemental sulfur volatile condensate (Meyer 1976; Boehler 1992; Kargel et al. 1999;
-// Fegley & Zolotov 2000). Solid as sulfide in cool lithosphere (<1050 K), mobilizes in hot magma, exsolves during
-// volcanic eruptions, and condenses below 717.8 K into ochre-yellow aprons and stratigraphic marker horizons.
+// Sulfur: elemental alpha-S8 volcanic volatile condensate (Meyer 1976; CRC Handbook / RSC; Kargel et al. 1999;
+// Fegley & Zolotov 2000; high-pressure sulfide context Boehler 1992). Consistent elemental phase ordering:
+// T_melt = 388.36 K < T_boil = 717.76 K at 1 atm (K0 = 7.7 GPa, rho0 = 2,070 kg/m^3, cp = 710 J/(kg*K), L = 53.8
+// kJ/kg).
 inline constexpr MaterialEquationOfState sulfurEquationOfState{
     .component = sulfurComponent,
-    .solidus = {.referenceTemperatureKelvin = 1050.0, .pressureScalePascals = 6.0e9, .exponent = 0.35},
-    .liquidus =
-        SimonGlatzelCurve{.referenceTemperatureKelvin = 1260.0, .pressureScalePascals = 8.0e9, .exponent = 0.35},
+    .solidus = {.referenceTemperatureKelvin = 388.36, .pressureScalePascals = 2.0e9, .exponent = 0.35},
+    .liquidus = SimonGlatzelCurve{.referenceTemperatureKelvin = 440.0, .pressureScalePascals = 2.0e9, .exponent = 0.35},
     .meltingBandKelvin = 50.0,
     .specificHeatCapacityJoulesPerKilogramKelvin = 710.0,
     .latentHeatOfFusionJoulesPerKilogram = 5.38e4,
     .referenceDensityKilogramsPerCubicMeter = 2070.0,
-    .referenceBulkModulusPascals = 18.0e9,
+    .referenceBulkModulusPascals = 7.7e9,
     .bulkModulusPressureDerivative = 5.5,
     .thermalExpansionCoefficientPerKelvin = 6.0e-5,
     .meltingExpansionFraction = 0.07,
@@ -249,7 +255,7 @@ inline constexpr MaterialEquationOfState sulfurEquationOfState{
     .metamorphicMinimumReactionTemperatureKelvin = 650.0,
     .metamorphicTimescaleSeconds = 0.0,
     .metamorphicConvertsAbovePressure = true,
-    .volatileCondensationTemperatureKelvin = 717.8,
+    .volatileCondensationTemperatureKelvin = 717.76,
     .volcanicExsolutionPartitionFactor = 12.0,
 };
 

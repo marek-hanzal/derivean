@@ -4,6 +4,7 @@
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "astronomy/schema/PlanetSkyAstronomyState.hpp"
 #include "chronology/constant/JulianTime.hpp"
+#include "gravity/constant/NewtonianGravitationalConstant.hpp"
 #include "gravity/fn/Gravity.hpp"
 #include "matter/fn/ColumnGeometry.hpp"
 #include "matter/fn/MaterialFields.hpp"
@@ -11,9 +12,11 @@
 #include "planet-initialization/fn/InitializePlanet.hpp"
 #include "radial-mechanics/fn/ComputeTidalPotential.hpp"
 #include "radial-mechanics/fn/EvolveRadialMechanics.hpp"
+#include "radial-mechanics/fn/SolveCellAdiabaticVolume.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
 #include "thermodynamics/constant/MaterialEquationsOfState.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
+#include "thermodynamics/fn/MixtureComposition.hpp"
 #include "thermodynamics/fn/RecoverMaterialStates.hpp"
 #include "voronoi-sphere/fn/BuildVoronoiSphereGrid.hpp"
 #include "work-queue/service/WorkQueue.hpp"
@@ -24,6 +27,7 @@
 #include <cmath>
 #include <cstdio>
 #include <limits>
+#include <numbers>
 #include <vector>
 
 namespace derivean::simulation::test {
@@ -564,6 +568,127 @@ void checkBitwiseMultiThreadDeterminism(int& failures) {
     }
 }
 
+void checkAdiabaticEnthalpyAndCoreGeometryContracts(int& failures) {
+    const auto laws = thermodynamics::defaultComponentLaws();
+    const auto validatedLaws = thermodynamics::validateComponentLaws(laws).value();
+
+    // 1. Isobaric heating (Delta P == 0) -> effective c_p == exact c_p (zero 2.57x core inflation).
+    {
+        const std::array ironCell{world::ComponentMass{thermodynamics::ironComponent, 1.0e20}};
+        const auto boundIron = thermodynamics::bindComposition(ironCell, validatedLaws).value();
+        constexpr double corePressure = 300.0e9;
+        const double heatCapacity =
+            1.0e20 * thermodynamics::ironEquationOfState.specificHeatCapacityJoulesPerKilogramKelvin;
+        const double initialTemperature = 4000.0;
+        const double addedDeltaTemperature = 200.0;
+        const double initialEnthalpy = heatCapacity * initialTemperature;
+        const double heatedEnthalpy = initialEnthalpy + heatCapacity * addedDeltaTemperature;
+
+        const auto relaxed = solveCellAdiabaticVolume(boundIron, corePressure, heatedEnthalpy, corePressure);
+        const double finalTemperature =
+            thermodynamics::solveTemperatureForInternalEnergy(boundIron, corePressure, relaxed.internalEnergyJoules);
+        const double effectiveHeatCapacity =
+            (heatedEnthalpy - initialEnthalpy) / std::max(finalTemperature - initialTemperature, 1.0e-12);
+        requireSimulationNear(failures, "Isobaric core heating has zero enthalpy work (Delta H == 0)",
+                              relaxed.internalEnergyJoules, heatedEnthalpy, 1.0e-14 * heatedEnthalpy, "J");
+        requireSimulationNear(failures, "Isobaric core effective c_p equals exact c_p (no 2.57x inflation)",
+                              effectiveHeatCapacity, heatCapacity, 1.0e-13 * heatCapacity, "J/K");
+
+        // 2. Reversible adiabatic compression/decompression P1 -> P2 -> P1 returns H_th and T cleanly (solid &
+        // melting).
+        const auto compressedSolid = solveCellAdiabaticVolume(boundIron, 0.0, initialEnthalpy, 300.0e9);
+        const auto decompressedSolid =
+            solveCellAdiabaticVolume(boundIron, 300.0e9, compressedSolid.internalEnergyJoules, 0.0);
+        requireSimulationNear(failures, "Reversible adiabatic solid cycle 0 -> 300 -> 0 GPa returns H_th",
+                              decompressedSolid.internalEnergyJoules, initialEnthalpy, 1.0e-13 * initialEnthalpy, "J");
+        requireSimulationCondition(failures, compressedSolid.internalEnergyJoules > initialEnthalpy,
+                                   "Adiabatic compression heats iron core");
+
+        const std::array mantleCell{world::ComponentMass{thermodynamics::forsteriteComponent, 1.0e20}};
+        const auto boundMantle = thermodynamics::bindComposition(mantleCell, validatedLaws).value();
+        // Start liquid at 10 GPa (T_liq(10 GPa) ~ 2530 K) and compress into solid/mush at 150 GPa, then decompress.
+        const double startEnergy =
+            1.0e20 * (thermodynamics::forsteriteEquationOfState.specificHeatCapacityJoulesPerKilogramKelvin * 2800.0 +
+                      thermodynamics::forsteriteEquationOfState.latentHeatOfFusionJoulesPerKilogram);
+        const auto compressedMelting = solveCellAdiabaticVolume(boundMantle, 10.0e9, startEnergy, 150.0e9);
+        const auto decompressedMelting =
+            solveCellAdiabaticVolume(boundMantle, 150.0e9, compressedMelting.internalEnergyJoules, 10.0e9);
+        requireSimulationNear(failures, "Reversible adiabatic melting-band cycle 10 -> 150 -> 10 GPa returns H_th",
+                              decompressedMelting.internalEnergyJoules, startEnergy, 1.0e-12 * startEnergy, "J");
+    }
+
+    // 3. Exact volume-averaged spherical core self-pressure coefficient 0.4 (2/5) in hydrostatic equilibrium.
+    {
+        planetInitialization::PlanetInitializationConfiguration symmetricConfig{};
+        symmetricConfig.seed = 7U;
+        symmetricConfig.subdivisionLevel = 1U;
+        symmetricConfig.radialLayerCount = 4U;
+        symmetricConfig.mixingAmplitude = 0.0;
+        const auto planet = planetInitialization::initializePlanet(symmetricConfig);
+        requireSimulationCondition(failures, planet.has_value(), "Symmetric planet initializes for core 2/5 check");
+        if (planet) {
+            RadialMechanicsConfiguration hydroOnly = makeDefaultRadialMechanicsConfiguration();
+            hydroOnly.enableBuoyancySettling = false;
+            hydroOnly.enableTidalPotential = false;
+            const auto relaxed = evolveRadialMechanics(*planet->matter->fields, planet->material,
+                                                       {time::ExactSeconds{0}, time::ExactSeconds{1}}, laws, hydroOnly);
+            requireSimulationCondition(failures, relaxed.has_value(), "Hydrostatic core 2/5 relaxation succeeds");
+            if (relaxed) {
+                const auto& fields = relaxed->fields;
+                const auto& grid = *fields.grid;
+                const double coreRadius = fields.coreInnerRadiusMeters;
+                double coreMass = 0.0;
+                for (const auto& entry : world::componentsAt(fields, 0U)) {
+                    coreMass += entry.kilograms;
+                }
+                constexpr double gravitationalConstant =
+                    gravity::newtonianGravitationalConstantCubicMetersPerKilogramSecondSquared;
+                const double coreSelfPressure = (3.0 * gravitationalConstant * coreMass * coreMass) /
+                                                (8.0 * std::numbers::pi * std::pow(coreRadius, 4));
+                // Independently integrate symmetric shell overburden down to core boundary r = R_c.
+                const std::uint32_t layerCount = fields.radialLayerCount;
+                const std::uint32_t columnCount = grid.totalCellCount;
+                std::vector<double> shellMasses(layerCount, 0.0);
+                std::vector<double> enclosedBelow(layerCount + 1U, 0.0);
+                enclosedBelow[0] = coreMass;
+                for (std::uint32_t layer = 0U; layer < layerCount; ++layer) {
+                    double layerMass = 0.0;
+                    for (std::uint32_t col = 0U; col < columnCount; ++col) {
+                        for (const auto& entry :
+                             world::componentsAt(fields, world::columnCellIndex(col, layer, layerCount))) {
+                            layerMass += entry.kilograms;
+                        }
+                    }
+                    shellMasses[layer] = layerMass;
+                    enclosedBelow[layer + 1U] = enclosedBelow[layer] + layerMass;
+                }
+                double overburdenAtCoreBoundary = 0.0;
+                for (std::uint32_t reverseStep = 0U; reverseStep < layerCount; ++reverseStep) {
+                    const std::uint32_t layer = layerCount - 1U - reverseStep;
+                    const std::size_t cell = world::columnCellIndex(0U, layer, layerCount);
+                    const double innerR = fields.innerRadiusMeters[cell];
+                    const double outerR = fields.outerRadiusMeters[cell];
+                    const double midR = 0.5 * (innerR + outerR);
+                    const double gravityMid =
+                        gravitationalConstant * (enclosedBelow[layer] + 0.5 * shellMasses[layer]) / (midR * midR);
+                    double cellMass = 0.0;
+                    for (const auto& entry : world::componentsAt(fields, cell)) {
+                        cellMass += entry.kilograms;
+                    }
+                    overburdenAtCoreBoundary +=
+                        (cellMass / fields.volumeCubicMeters[cell]) * gravityMid * (outerR - innerR);
+                }
+                const double expectedMeanCorePressure = overburdenAtCoreBoundary + 0.4 * coreSelfPressure;
+                requireSimulationNear(failures, "Central core mean pressure matches exact P(R_c) + 0.4 * P_self",
+                                      relaxed->states[0].pressurePascals, expectedMeanCorePressure,
+                                      1.0e-3 * expectedMeanCorePressure, "Pa");
+                requireSimulationCondition(failures, relaxed->ledger.adiabaticEnergyFloorClampCount == 0U,
+                                           "Exact enthalpy adiabat incurs zero negative-energy floor clamps");
+            }
+        }
+    }
+}
+
 } // namespace
 
 int runRadialMechanicsCoreTests() {
@@ -572,6 +697,7 @@ int runRadialMechanicsCoreTests() {
     checkDataDrivenDensitySwap(failures);
     checkHydrostaticIsostasyAndTidalPotential(failures);
     checkBitwiseMultiThreadDeterminism(failures);
+    checkAdiabaticEnthalpyAndCoreGeometryContracts(failures);
     return failures;
 }
 

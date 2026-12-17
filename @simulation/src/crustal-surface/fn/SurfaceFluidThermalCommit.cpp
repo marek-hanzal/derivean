@@ -2,6 +2,7 @@
 
 #include "crustal-surface/fn/DistributeBuoyantFluidByPermeability.hpp"
 #include "crustal-surface/fn/EvolveSurfaceFluidTransport.hpp"
+#include "material/constant/ThermodynamicConstants.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
@@ -10,7 +11,6 @@
 namespace derivean::simulation::crustalSurface {
 namespace {
 
-constexpr double stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth = 5.670374419e-8;
 constexpr double maximumConductiveCoolingSkinThicknessMeters = 5.0;
 
 } // namespace
@@ -120,7 +120,7 @@ void commitDepositedSurfaceFluidCell(const SurfaceFluidRheologyParameters& rheol
             (depositedThickness * rheology.fluidDensityKilogramsPerCubicMeter * specificEnthalpyRelease) /
             stepDurationSeconds;
         const double blackbodyCeilingFlux =
-            rheology.thermalEmissivity * stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth *
+            rheology.thermalEmissivity * material::stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth *
             std::max(0.0,
                      computeFourthPowerValue(initialFluidTemperatureKelvin) - computeFourthPowerValue(ambientSkin));
         const double realizedHeatFlux = std::min(deliveredHeatFlux, blackbodyCeilingFlux);
@@ -180,8 +180,8 @@ void decayResidualSurfaceFluidHeatFlux(const SpeciesPropertyLookup& lookup, doub
             const SurfaceLayerThermalProperties thermalProperties = computeLayerThermalPropertiesWithSlot(
                 stateInOut, lookup, surfaceCapLayerIndex, cellIndex, capSlot, true);
             const double linearizedRadiation = 4.0 * thermalProperties.thermalEmissivity *
-                                               stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth * ambientSkin *
-                                               ambientSkin * ambientSkin;
+                                               material::stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth *
+                                               ambientSkin * ambientSkin * ambientSkin;
             const double coolingTimescaleSeconds =
                 (thermalProperties.volumetricHeatCapacityJoulesPerCubicMeterKelvin * effectiveSkinThickness) /
                 std::max(linearizedRadiation, 1.0e-6);

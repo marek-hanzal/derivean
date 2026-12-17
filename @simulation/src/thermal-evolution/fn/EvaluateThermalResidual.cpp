@@ -210,7 +210,7 @@ double computeAdaptiveSubstepSeconds(const ConductanceNetwork& network, const Ce
 
 std::expected<ThermalEnergyLedger, std::string> verifyAndAssembleThermalLedger(
     std::span<const double> initialEnergiesJoules, std::span<const double> finalEnergiesJoules,
-    double initialEnergyTotal, double solarJoules, double radiogenicJoules, double radiatedJoules,
+    double initialEnergyTotal, double solarJoules, double radiogenicJoules, double tidalJoules, double radiatedJoules,
     double conductionResidualJoules, double algebraicNetChange, double relativeTolerance, std::uint32_t substepCount,
     std::uint32_t totalNewtonIterations, std::uint32_t totalLinearIterations) {
     world::CompensatedSum finalEnergyTotal{};
@@ -224,14 +224,14 @@ std::expected<ThermalEnergyLedger, std::string> verifyAndAssembleThermalLedger(
         world::accumulate(energyMagnitudeSum, std::max(std::abs(beforeEnergy), std::abs(afterEnergy)));
     }
 
-    const double expectedNetChange = solarJoules + radiogenicJoules - radiatedJoules;
+    const double expectedNetChange = solarJoules + radiogenicJoules + tidalJoules - radiatedJoules;
     const double actualNetChange = world::combined(committedNetChange);
     const double algebraicResidual = algebraicNetChange - expectedNetChange;
     const double balanceResidual = actualNetChange - expectedNetChange;
 
-    const double fluxScale =
-        std::max({std::abs(algebraicNetChange), std::abs(expectedNetChange),
-                  std::abs(solarJoules) + std::abs(radiogenicJoules) + std::abs(radiatedJoules), 1.0});
+    const double fluxScale = std::max(
+        {std::abs(algebraicNetChange), std::abs(expectedNetChange),
+         std::abs(solarJoules) + std::abs(radiogenicJoules) + std::abs(tidalJoules) + std::abs(radiatedJoules), 1.0});
     const double algebraicTolerance = relativeTolerance * fluxScale + 1.0e-12;
     const double committedTolerance =
         relativeTolerance * std::max(fluxScale, std::abs(actualNetChange)) +
@@ -248,6 +248,7 @@ std::expected<ThermalEnergyLedger, std::string> verifyAndAssembleThermalLedger(
         .finalTotalInternalEnergyJoules = world::combined(finalEnergyTotal),
         .solarEnergyInputJoules = solarJoules,
         .radiogenicEnergyInputJoules = radiogenicJoules,
+        .tidalEnergyInputJoules = tidalJoules,
         .radiatedEnergyOutputJoules = radiatedJoules,
         .internalConductionResidualJoules = conductionResidualJoules,
         .netInternalEnergyChangeJoules = actualNetChange,

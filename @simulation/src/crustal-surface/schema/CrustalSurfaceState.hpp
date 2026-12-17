@@ -1,6 +1,7 @@
 #pragma once
 
 #include "crustal-impacts/schema/ImpactCraterCatalog.hpp"
+#include "thermodynamics/constant/CrustalMaterialEquationsOfState.hpp"
 
 #include <array>
 #include <cstdint>
@@ -54,14 +55,17 @@ struct PendingMobileSurfaceFluidCell {
     double temperatureKelvin = 0.0;
     double sourceTemperatureKelvin = 0.0;
     double remainingSpreadDurationSeconds = 0.0;
-    double solidusTemperatureKelvin = 1320.0;
-    double liquidusTemperatureKelvin = 1520.0;
+    double solidusTemperatureKelvin = thermodynamics::basaltEquationOfState.solidus.referenceTemperatureKelvin;
+    double liquidusTemperatureKelvin = thermodynamics::basaltEquationOfState.liquidus->referenceTemperatureKelvin;
     double lockupCrystalFraction = 0.55;
-    double fluidDensityKilogramsPerCubicMeter = 2950.0;
+    double fluidDensityKilogramsPerCubicMeter =
+        thermodynamics::basaltEquationOfState.referenceDensityKilogramsPerCubicMeter;
     double naturalLogLiquidViscosityPascalSeconds = 4.605170185988092;
-    double specificHeatCapacityJoulesPerKilogramKelvin = 1150.0;
-    double latentHeatOfFusionJoulesPerKilogram = 4.0e5;
-    double thermalEmissivity = 0.92;
+    double specificHeatCapacityJoulesPerKilogramKelvin =
+        thermodynamics::basaltEquationOfState.specificHeatCapacityJoulesPerKilogramKelvin;
+    double latentHeatOfFusionJoulesPerKilogram =
+        thermodynamics::basaltEquationOfState.latentHeatOfFusionJoulesPerKilogram;
+    double thermalEmissivity = thermodynamics::basaltEquationOfState.surfaceThermalEmissivity;
     double appliedAiryElevationOffsetMeters = 0.0;
 
     bool operator==(const PendingMobileSurfaceFluidCell&) const = default;

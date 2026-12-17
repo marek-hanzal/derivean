@@ -31,16 +31,27 @@ std::expected<void, ThermodynamicError> validatePressure(const MaterialEquationO
 }
 } // namespace
 
-double specificEntropyJoulesPerKilogramKelvin(const MaterialEquationOfState& equation, double temperatureKelvin,
-                                              double solidusKelvin, double liquidusKelvin, double liquidFraction) {
+double specificEntropyJoulesPerKilogramKelvin(const MaterialEquationOfState& equation, double pressurePascals,
+                                              double temperatureKelvin, double solidusKelvin, double liquidusKelvin,
+                                              double liquidFraction) {
+    (void)solidusKelvin;
+    (void)liquidusKelvin;
     const double clampedTemperatureKelvin = std::max(temperatureKelvin, 1.0);
-    const double meanMeltingTemperatureKelvin = 0.5 * (solidusKelvin + liquidusKelvin);
+    // Use constant zero-pressure reference melting temperature for Delta s_fus = L / T_m(0) so pure solid (phi = 0)
+    // and pure liquid (phi = 1) both obey exact Maxwell identity (ds/dP)_T == -(dv/dT)_P without spurious dT_m/dP
+    // drift.
+    const auto [referenceSolidusKelvin, referenceLiquidusKelvin] = solidusAndLiquidusTemperaturesKelvin(equation, 0.0);
+    const double meanReferenceMeltingTemperatureKelvin = 0.5 * (referenceSolidusKelvin + referenceLiquidusKelvin);
     const double thermalEntropy = equation.specificHeatCapacityJoulesPerKilogramKelvin *
                                   std::log(clampedTemperatureKelvin / equation.referenceTemperatureKelvin);
-    const double latentEntropy = meanMeltingTemperatureKelvin > 0.0 ? equation.latentHeatOfFusionJoulesPerKilogram *
-                                                                          liquidFraction / meanMeltingTemperatureKelvin
-                                                                    : 0.0;
-    return thermalEntropy + latentEntropy;
+    const double latentEntropy =
+        meanReferenceMeltingTemperatureKelvin > 0.0
+            ? equation.latentHeatOfFusionJoulesPerKilogram * liquidFraction / meanReferenceMeltingTemperatureKelvin
+            : 0.0;
+    const double pressureEntropy =
+        (equation.thermalExpansionCoefficientPerKelvin / equation.referenceDensityKilogramsPerCubicMeter) *
+        thermalExpansionPressureIntegralPascals(equation, pressurePascals);
+    return thermalEntropy + latentEntropy - pressureEntropy;
 }
 
 PhaseProperties evaluateMaterialProperties(const MaterialEquationOfState& equation, double pressurePascals,
@@ -64,8 +75,8 @@ PhaseProperties evaluateMaterialProperties(const MaterialEquationOfState& equati
     }
 
     const double specificEnergy = specificInternalEnergyJoulesPerKilogram(equation, temperatureKelvin, liquidFraction);
-    const double specificEntropy = specificEntropyJoulesPerKilogramKelvin(equation, temperatureKelvin, solidusKelvin,
-                                                                          liquidusKelvin, liquidFraction);
+    const double specificEntropy = specificEntropyJoulesPerKilogramKelvin(
+        equation, pressurePascals, temperatureKelvin, solidusKelvin, liquidusKelvin, liquidFraction);
     return {liquidFraction, solidSpecificVolume, liquidSpecificVolume, specificEnergy, specificEntropy};
 }
 

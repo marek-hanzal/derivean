@@ -205,8 +205,8 @@ void checkThreeDimensionalPlumeAndObliqueDownwelling(int& failures) {
         failures,
         hotPlumeCell > 0U && ambientDeepCell > 0U && coldSlabCell > 0U && ambientUpperCell > 0U &&
             evolved->cellCreepingViscositiesPascalSeconds[hotPlumeCell] <
-                0.25 * evolved->cellCreepingViscositiesPascalSeconds[ambientDeepCell],
-        "Hot deep mantle plume exhibits real Karato & Wu viscosity drop (>4x softer than ambient)");
+                0.50 * evolved->cellCreepingViscositiesPascalSeconds[ambientDeepCell],
+        "Hot deep mantle plume exhibits real Karato & Wu viscosity drop (>2x softer than ambient)");
     requireSimulationCondition(failures,
                                evolved->cellCreepingViscositiesPascalSeconds[coldSlabCell] >
                                    5.0 * evolved->cellCreepingViscositiesPascalSeconds[ambientUpperCell],

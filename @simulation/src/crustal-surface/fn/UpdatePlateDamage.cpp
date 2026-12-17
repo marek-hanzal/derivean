@@ -2,6 +2,7 @@
 
 #include "chronology/constant/JulianTime.hpp"
 #include "crustal-surface/fn/ThinShellLinearAlgebra.hpp"
+#include "material/constant/ThermodynamicConstants.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
@@ -11,7 +12,6 @@
 namespace derivean::simulation::crustalSurface {
 namespace {
 
-constexpr double universalGasConstantJoulesPerMoleKelvin = 8.31446261815324;
 // Physical convective remelting timescale [s] for erasing brittle damage in a super-percolation magma ocean
 // (fluidMobility > 0.5; Costa et al. 2009), keeping solid conductive lids over deep partial melt intact.
 constexpr double magmaOceanDamageAnnealingTimescaleSeconds = 1.0e4 * chronology::secondsPerJulianYear;
@@ -30,7 +30,7 @@ void updatePlateDamageAndMetrics(const world::voronoiSphere::VoronoiSphereGrid& 
     const double inverseReferenceHealTemperature =
         1.0 / std::max(configuration.damageHealingReferenceTemperatureKelvin, 1.0);
     const double healingActivationOverGas =
-        configuration.damageHealingActivationEnergyJoulesPerMole / universalGasConstantJoulesPerMoleKelvin;
+        configuration.damageHealingActivationEnergyJoulesPerMole / material::universalGasConstantJoulesPerMoleKelvin;
 
     constexpr std::uint32_t damageChunkSize = 2048U;
     const std::size_t damageChunkCount = (static_cast<std::size_t>(cellCount) + damageChunkSize - 1U) / damageChunkSize;

@@ -4,6 +4,7 @@
 #include "crustal-surface/fn/ApplyImpactSurfaceFeedback.hpp"
 
 #include "crustal-surface/fn/StratigraphyMultiSpeciesInventory.hpp"
+#include "material/constant/ThermodynamicConstants.hpp"
 
 #include <algorithm>
 #include <array>
@@ -14,7 +15,6 @@
 namespace derivean::simulation::crustalSurface {
 namespace {
 
-constexpr double stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth = 5.670374419e-8;
 constexpr double shockPeakRadiativeTemperatureKelvin = 2600.0;
 
 [[nodiscard]] double computeFourthPower(double value) noexcept {
@@ -422,7 +422,8 @@ void applyImpactSurfaceFeedback(const world::voronoiSphere::VoronoiSphereGrid& s
                 const double peakRadiativeTemperatureKelvin =
                     std::max(shockPeakRadiativeTemperatureKelvin, ambientSkin + 250.0);
                 const double blackbodyCeiling =
-                    thermalProperties.thermalEmissivity * stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth *
+                    thermalProperties.thermalEmissivity *
+                    material::stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth *
                     std::max(0.0, computeFourthPower(peakRadiativeTemperatureKelvin) - computeFourthPower(ambientSkin));
                 const double realizedFlux = std::min(
                     static_cast<double>(feedback.cellShockHeatFluxWattsPerSquareMeter[cellIndex]), blackbodyCeiling);

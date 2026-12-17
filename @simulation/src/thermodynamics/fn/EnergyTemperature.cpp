@@ -1,4 +1,4 @@
-// Cohesive multi-component internal energy, temperature, and volume-pressure inversion owner (645 lines):
+// Cohesive multi-component internal energy, temperature, and volume-pressure inversion owner (644 lines):
 // solves piecewise-smooth melting-band temperature, zero-pressure Reuss anchor, constant-temperature bracket
 // volume evaluation, and Murnaghan pressure derivatives using Highway SIMD batches (see docs/credits.md).
 #include "matter/fn/MaterialTotals.hpp"
@@ -68,18 +68,24 @@ struct MeltingInterval {
     world::CompensatedSum volume;
     double volumePressureDerivative = 0.0;
     const auto accumulateComponentVolumeAndDerivative = [&](const BoundComponent& item, const MeltingInterval& interval,
-                                                            double liquidFraction, double density) noexcept {
+                                                            double liquidFraction, double coldCompressionFactor,
+                                                            double meltingFactor) noexcept {
         const auto& equation = *item.equation;
-        const double componentVolume = item.massKilograms / density;
+        const double thermalDelta =
+            equation.thermalExpansionCoefficientPerKelvin * (temperatureKelvin - equation.referenceTemperatureKelvin);
+        const double coldTerm = meltingFactor * coldCompressionFactor;
+        const double thermalCompressionFactor = coldCompressionFactor * coldCompressionFactor;
+        const double thermalTerm = thermalDelta * thermalCompressionFactor;
+        const double scaledVolume = std::max(coldTerm + thermalTerm, 1.0e-12);
+        const double density = equation.referenceDensityKilogramsPerCubicMeter / scaledVolume;
+        const double componentVolume = item.massKilograms * (1.0 / density);
         world::accumulate(volume, componentVolume);
 
-        double compressionSlope = 0.0;
+        double coldCompressionSlope = 0.0;
         if (equation.referenceBulkModulusPascals > 0.0 && pressurePascals >= 0.0) {
-            const double modulusAtPressure = equation.referenceBulkModulusPascals +
-                                             std::max(0.0, equation.bulkModulusPressureDerivative) * pressurePascals;
-            if (modulusAtPressure > 0.0) {
-                compressionSlope = 1.0 / modulusAtPressure;
-            }
+            const double bulkModulusAtPressure =
+                equation.referenceBulkModulusPascals + equation.bulkModulusPressureDerivative * pressurePascals;
+            coldCompressionSlope = -1.0 / bulkModulusAtPressure;
         }
         double totalLiquidFractionSlope = 0.0;
         if (temperatureKelvin > interval.solidusKelvin && temperatureKelvin < interval.liquidusKelvin) {
@@ -89,18 +95,20 @@ struct MeltingInterval {
                                            bandWidth;
             totalLiquidFractionSlope = partialPressure + temperaturePressureSlope / bandWidth;
         }
-        const double logDensitySlope = compressionSlope -
-                                       equation.thermalExpansionCoefficientPerKelvin * temperaturePressureSlope -
-                                       equation.meltingExpansionFraction * totalLiquidFractionSlope;
-        volumePressureDerivative -= componentVolume * logDensitySlope;
+        const double scaledVolumeDerivative =
+            coldTerm * (equation.meltingExpansionFraction * totalLiquidFractionSlope + coldCompressionSlope) +
+            (equation.thermalExpansionCoefficientPerKelvin * thermalCompressionFactor) * temperaturePressureSlope +
+            2.0 * thermalTerm * coldCompressionSlope;
+        volumePressureDerivative +=
+            (item.massKilograms / equation.referenceDensityKilogramsPerCubicMeter) * scaledVolumeDerivative;
     };
 
     const std::size_t itemCount = items.size();
     if (itemCount <= inlineCompositionCapacity) {
         alignas(64) std::array<double, inlineCompositionCapacity> compressionLogarithmArguments{};
         alignas(64) std::array<double, inlineCompositionCapacity> compressionLogarithmValues{};
-        alignas(64) std::array<double, inlineCompositionCapacity> densityExponents{};
-        alignas(64) std::array<double, inlineCompositionCapacity> densityExponentialValues{};
+        alignas(64) std::array<double, inlineCompositionCapacity> negativeCompressionLogarithms{};
+        alignas(64) std::array<double, inlineCompositionCapacity> coldCompressionFactors{};
         std::array<double, inlineCompositionCapacity> liquidFractions{};
         std::array<std::size_t, inlineCompositionCapacity> logarithmSlot{};
         std::array<std::uint8_t, inlineCompositionCapacity> hasCompressionLogarithm{};
@@ -122,9 +130,8 @@ struct MeltingInterval {
         for (std::size_t index = 0U; index < itemCount; ++index) {
             const auto& equation = *items[index].equation;
             const auto& interval = intervals[index];
-            const double liquidFraction =
+            liquidFractions[index] =
                 liquidMassFraction(temperatureKelvin, interval.solidusKelvin, interval.liquidusKelvin);
-            liquidFractions[index] = liquidFraction;
             double compressionLogarithm = 0.0;
             if (hasCompressionLogarithm[index] != 0U) {
                 compressionLogarithm =
@@ -132,30 +139,34 @@ struct MeltingInterval {
             } else if (pressurePascals > 0.0 && equation.referenceBulkModulusPascals > 0.0) {
                 compressionLogarithm = pressurePascals / equation.referenceBulkModulusPascals;
             }
-            const double thermalExponent = -equation.thermalExpansionCoefficientPerKelvin *
-                                               (temperatureKelvin - equation.referenceTemperatureKelvin) -
-                                           equation.meltingExpansionFraction * liquidFraction;
-            densityExponents[index] = compressionLogarithm + thermalExponent;
+            negativeCompressionLogarithms[index] = -compressionLogarithm;
         }
-        evaluateExponentialBatchHighway(densityExponents.data(), densityExponentialValues.data(), itemCount);
+        evaluateExponentialBatchHighway(negativeCompressionLogarithms.data(), coldCompressionFactors.data(), itemCount);
 
         for (std::size_t index = 0U; index < itemCount; ++index) {
             const auto& item = items[index];
-            const double density =
-                item.equation->referenceDensityKilogramsPerCubicMeter * densityExponentialValues[index];
-            accumulateComponentVolumeAndDerivative(item, intervals[index], liquidFractions[index], density);
+            const auto& equation = *item.equation;
+            const double liquidFraction = liquidFractions[index];
+            const double meltingFactor = (liquidFraction > 0.0 && equation.meltingExpansionFraction > 0.0)
+                                             ? std::exp(equation.meltingExpansionFraction * liquidFraction)
+                                             : 1.0;
+            accumulateComponentVolumeAndDerivative(item, intervals[index], liquidFraction,
+                                                   coldCompressionFactors[index], meltingFactor);
         }
         return {world::combined(volume), volumePressureDerivative};
     }
 
     for (std::size_t index = 0U; index < itemCount; ++index) {
         const auto& item = items[index];
+        const auto& equation = *item.equation;
         const auto& interval = intervals[index];
         const double liquidFraction =
             liquidMassFraction(temperatureKelvin, interval.solidusKelvin, interval.liquidusKelvin);
-        const double density =
-            densityKilogramsPerCubicMeter(*item.equation, pressurePascals, temperatureKelvin, liquidFraction);
-        accumulateComponentVolumeAndDerivative(item, interval, liquidFraction, density);
+        const double coldCompressionFactor = std::exp(-compressionLogarithmAtPressure(equation, pressurePascals));
+        const double meltingFactor = (liquidFraction > 0.0 && equation.meltingExpansionFraction > 0.0)
+                                         ? std::exp(equation.meltingExpansionFraction * liquidFraction)
+                                         : 1.0;
+        accumulateComponentVolumeAndDerivative(item, interval, liquidFraction, coldCompressionFactor, meltingFactor);
     }
     return {world::combined(volume), volumePressureDerivative};
 }
@@ -406,9 +417,12 @@ ConstantTemperatureVolumeContext prepareConstantTemperatureVolumeContext(const B
             context.hasCompressionLogarithm[index] = 1U;
             context.logarithmSlot[index] = context.logarithmCount++;
         }
-        context.thermalExponents[index] =
-            -equation.thermalExpansionCoefficientPerKelvin * (temperatureKelvin - equation.referenceTemperatureKelvin) -
-            equation.meltingExpansionFraction * uniformLiquidFraction;
+        context.meltingExpansionFactors[index] =
+            (uniformLiquidFraction > 0.0 && equation.meltingExpansionFraction > 0.0)
+                ? std::exp(equation.meltingExpansionFraction * uniformLiquidFraction)
+                : 1.0;
+        context.thermalDeltaVolumes[index] =
+            equation.thermalExpansionCoefficientPerKelvin * (temperatureKelvin - equation.referenceTemperatureKelvin);
     }
     return context;
 }
@@ -420,8 +434,8 @@ double evaluateVolumeAtConstantTemperature(const BoundComposition& composition,
     const std::size_t itemCount = context.itemCount;
     alignas(64) std::array<double, inlineCompositionCapacity> compressionLogarithmArguments{};
     alignas(64) std::array<double, inlineCompositionCapacity> compressionLogarithmValues{};
-    alignas(64) std::array<double, inlineCompositionCapacity> densityExponents{};
-    alignas(64) std::array<double, inlineCompositionCapacity> densityExponentialValues{};
+    alignas(64) std::array<double, inlineCompositionCapacity> negativeCompressionLogarithms{};
+    alignas(64) std::array<double, inlineCompositionCapacity> coldCompressionFactors{};
 
     if (pressurePascals > 0.0 && context.logarithmCount > 0U) {
         for (std::size_t index = 0U; index < itemCount; ++index) {
@@ -446,15 +460,20 @@ double evaluateVolumeAtConstantTemperature(const BoundComposition& composition,
                 compressionLogarithm = pressurePascals / equation.referenceBulkModulusPascals;
             }
         }
-        densityExponents[index] = compressionLogarithm + context.thermalExponents[index];
+        negativeCompressionLogarithms[index] = -compressionLogarithm;
     }
-    evaluateExponentialBatchHighway(densityExponents.data(), densityExponentialValues.data(), itemCount);
+    evaluateExponentialBatchHighway(negativeCompressionLogarithms.data(), coldCompressionFactors.data(), itemCount);
 
     world::CompensatedSum volume;
     for (std::size_t index = 0U; index < itemCount; ++index) {
-        const double density =
-            items[index].equation->referenceDensityKilogramsPerCubicMeter * densityExponentialValues[index];
-        world::accumulate(volume, items[index].massKilograms / density);
+        const auto& equation = *items[index].equation;
+        const double coldCompressionFactor = coldCompressionFactors[index];
+        const double thermalCompressionFactor = coldCompressionFactor * coldCompressionFactor;
+        const double scaledVolume = std::max(context.meltingExpansionFactors[index] * coldCompressionFactor +
+                                                 context.thermalDeltaVolumes[index] * thermalCompressionFactor,
+                                             1.0e-12);
+        const double density = equation.referenceDensityKilogramsPerCubicMeter / scaledVolume;
+        world::accumulate(volume, items[index].massKilograms * (1.0 / density));
     }
     return world::combined(volume);
 }
@@ -507,7 +526,7 @@ ZeroPressureAnchor evaluateZeroPressureAnchor(const BoundComposition& compositio
     world::CompensatedSum weightedDerivative;
     const auto accumulateAnchorComponent = [&](const BoundComponent& item, double density) noexcept {
         const auto& equation = *item.equation;
-        const double componentVolume = item.massKilograms / density;
+        const double componentVolume = item.massKilograms * (1.0 / density);
         world::accumulate(volumeAtZero, componentVolume);
         if (equation.referenceBulkModulusPascals > 0.0) {
             world::accumulate(weightedCompliance, componentVolume / equation.referenceBulkModulusPascals);
@@ -515,32 +534,12 @@ ZeroPressureAnchor evaluateZeroPressureAnchor(const BoundComposition& compositio
         world::accumulate(weightedDerivative, componentVolume * equation.bulkModulusPressureDerivative);
     };
 
-    if (useInline) {
-        alignas(64) std::array<double, inlineCompositionCapacity> thermalExponents{};
-        alignas(64) std::array<double, inlineCompositionCapacity> densityExponentialValues{};
-        for (std::size_t index = 0U; index < itemCount; ++index) {
-            const auto& equation = *items[index].equation;
-            const double liquidFraction =
-                liquidMassFraction(temperatureKelvin, intervals[index].solidusKelvin, intervals[index].liquidusKelvin);
-            thermalExponents[index] = -equation.thermalExpansionCoefficientPerKelvin *
-                                          (temperatureKelvin - equation.referenceTemperatureKelvin) -
-                                      equation.meltingExpansionFraction * liquidFraction;
-        }
-        evaluateExponentialBatchHighway(thermalExponents.data(), densityExponentialValues.data(), itemCount);
-        for (std::size_t index = 0U; index < itemCount; ++index) {
-            const double density =
-                items[index].equation->referenceDensityKilogramsPerCubicMeter * densityExponentialValues[index];
-            accumulateAnchorComponent(items[index], density);
-        }
-    } else {
-        for (std::size_t index = 0U; index < itemCount; ++index) {
-            const auto& item = items[index];
-            const double liquidFraction =
-                liquidMassFraction(temperatureKelvin, intervals[index].solidusKelvin, intervals[index].liquidusKelvin);
-            const double density =
-                densityKilogramsPerCubicMeter(*item.equation, 0.0, temperatureKelvin, liquidFraction);
-            accumulateAnchorComponent(item, density);
-        }
+    for (std::size_t index = 0U; index < itemCount; ++index) {
+        const auto& item = items[index];
+        const double liquidFraction =
+            liquidMassFraction(temperatureKelvin, intervals[index].solidusKelvin, intervals[index].liquidusKelvin);
+        const double density = densityKilogramsPerCubicMeter(*item.equation, 0.0, temperatureKelvin, liquidFraction);
+        accumulateAnchorComponent(item, density);
     }
 
     const double totalVolume = world::combined(volumeAtZero);

@@ -119,10 +119,10 @@ std::expected<ConductanceNetwork, std::string> buildConductanceNetwork(
     network.edges.reserve(estimatedEdges);
 
     const double coreRadiusMeters = fields.coreInnerRadiusMeters;
-    // Effective radial conduction length inside the central core sphere (cell 0, radius r_core):
-    // 0.5 * r_core sits midway between the center-to-boundary distance (r_core) and the conical
-    // sector volume-centroid distance (0.25 * r_core) and matches steady spherical heat-loss scaling.
-    const double coreConductionDistanceMeters = 0.5 * coreRadiusMeters;
+    // Exact spherical-wedge centroid-to-boundary conduction distance inside the central core (cell 0, radius r_core):
+    // r_core - columnCellCentroidRadiusMeters(0, r_core) = 0.25 * r_core, unified with core settling geometry.
+    const double coreConductionDistanceMeters =
+        coreRadiusMeters - world::columnCellCentroidRadiusMeters(0.0, coreRadiusMeters);
     const double coreConductivity = cellProperties[0].thermalConductivityWattsPerMeterKelvin;
 
     // 1. Central core (cell 0) <-> innermost layer (layer 0) of every column.

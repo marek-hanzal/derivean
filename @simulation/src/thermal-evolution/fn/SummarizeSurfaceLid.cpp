@@ -4,7 +4,6 @@
 #include "matter/fn/ColumnGeometry.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "matter/fn/MaterialTotals.hpp"
-#include "rheology/fn/ShearViscosity.hpp"
 #include "sample-time/schema/PhysicalInterval.hpp"
 #include "thermal-evolution/fn/ComputeCellThermalProperties.hpp"
 #include "thermal-evolution/fn/ComputeSurfaceInsolation.hpp"
@@ -150,7 +149,7 @@ SurfaceLidObservableSummary summarizeSurfaceLidObservables(const world::Material
 
 std::vector<double> computeColumnRadiatingSurfaceTemperaturesKelvin(
     const world::MaterialFields& fields, std::span<const thermodynamics::ThermodynamicState> states,
-    std::span<const thermodynamics::ComponentLaw> laws, time::ExactSeconds elapsedSeconds,
+    std::span<const thermodynamics::ComponentLaw> laws, const time::PhysicalInterval& sampleInterval,
     const ThermalStepConfiguration& configuration, core::WorkQueue* workQueue) {
     if (!fields.grid || fields.radialLayerCount == 0U || states.size() != world::cellCount(fields)) {
         return {};
@@ -170,10 +169,6 @@ std::vector<double> computeColumnRadiatingSurfaceTemperaturesKelvin(
         buildSurfaceLidModel(fields, states, laws, *cellProperties, configuration, workQueue);
     std::vector<double> solarPowers(world::cellCount(fields), 0.0);
     if (configuration.enableSolarInsolation) {
-        const time::PhysicalInterval sampleInterval{
-            elapsedSeconds,
-            time::ExactSeconds{static_cast<std::int64_t>(chronology::secondsPerJulianYear)},
-        };
         if (auto computed = computeSurfaceAbsorbedSolarPowersWatts(fields, *cellProperties, sampleInterval,
                                                                    configuration.orbitConfiguration);
             computed) {
@@ -202,11 +197,7 @@ std::vector<double> computeColumnRadiatingSurfaceTemperaturesKelvin(
             const auto balance =
                 evaluateSurfaceLidBalance(lidModel, surfaceCell, state.temperatureKelvin, liquidFraction, 0.0,
                                           solarPowers[surfaceCell], spaceTemperatureFourth);
-            const double fluidMobility = rheology::computeSmoothFluidMobilityFactor(
-                liquidFraction, lidModel.meltPercolationThresholds[surfaceCell]);
-            temperatures[column] =
-                balance.skinTemperatureKelvin +
-                fluidMobility * std::max(0.0, state.temperatureKelvin - balance.skinTemperatureKelvin);
+            temperatures[column] = balance.skinTemperatureKelvin;
         }
     };
     if (workQueue != nullptr && chunkCount >= 2U) {
@@ -217,6 +208,18 @@ std::vector<double> computeColumnRadiatingSurfaceTemperaturesKelvin(
         }
     }
     return temperatures;
+}
+
+std::vector<double> computeColumnRadiatingSurfaceTemperaturesKelvin(
+    const world::MaterialFields& fields, std::span<const thermodynamics::ThermodynamicState> states,
+    std::span<const thermodynamics::ComponentLaw> laws, time::ExactSeconds elapsedSeconds,
+    const ThermalStepConfiguration& configuration, core::WorkQueue* workQueue) {
+    const time::PhysicalInterval annualSampleInterval{
+        elapsedSeconds,
+        time::ExactSeconds{static_cast<std::int64_t>(chronology::secondsPerJulianYear)},
+    };
+    return computeColumnRadiatingSurfaceTemperaturesKelvin(fields, states, laws, annualSampleInterval, configuration,
+                                                           workQueue);
 }
 
 } // namespace derivean::simulation::thermalEvolution

@@ -27,7 +27,8 @@ inline constexpr std::uint64_t periodicCometHashDomainSalt = 0x434F4D45545F4550U
                                                                    const math::Vector3Double& earthHeliocentricEcliptic,
                                                                    double sineObliquity, double cosineObliquity,
                                                                    double sineSpinPhase, double cosineSpinPhase,
-                                                                   std::uint64_t astronomySeed = 0U) noexcept {
+                                                                   std::uint64_t astronomySeed = 0U,
+                                                                   double precessionFromJ2000Radians = 0.0) noexcept {
     using namespace math;
     const AstronomyEpochLocation epoch = locateAstronomyEpoch(geologicalAgeSeconds, periodicCometEpochDurationSeconds);
     std::uint64_t hashState = mixAstronomySplitMix64(astronomySeed ^ (epoch.epochIndex * 0x9E3779B97F4A7C15ULL) ^
@@ -123,8 +124,15 @@ inline constexpr std::uint64_t periodicCometHashDomainSalt = 0x434F4D45545F4550U
                        0.0008, 0.0090);
     }
 
-    const auto toPlanetFixed = [&](const Vector3Double& eclipticVector) {
-        return normalizeVector(transformEclipticToPlanetFixed(eclipticVector, sineObliquity, cosineObliquity,
+    const double cosinePrecession = std::cos(precessionFromJ2000Radians);
+    const double sinePrecession = std::sin(precessionFromJ2000Radians);
+    const auto toPlanetFixed = [&](const Vector3Double& j2000EclipticVector) {
+        const Vector3Double dateEcliptic{
+            cosinePrecession * j2000EclipticVector.coordinateX - sinePrecession * j2000EclipticVector.coordinateY,
+            sinePrecession * j2000EclipticVector.coordinateX + cosinePrecession * j2000EclipticVector.coordinateY,
+            j2000EclipticVector.coordinateZ,
+        };
+        return normalizeVector(transformEclipticToPlanetFixed(dateEcliptic, sineObliquity, cosineObliquity,
                                                               sineSpinPhase, cosineSpinPhase));
     };
     return {

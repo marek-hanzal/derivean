@@ -144,7 +144,7 @@ void checkSubPercolationMushZeroFlow(int& failures) {
     // Choose potential temperature and mixing amplitude placing every surface column inside partial melt strictly
     // below the Costa et al. (2009) crystal-packing volume-fraction percolation threshold (~0.40) across the full
     // 7-octave perturbation field while preserving lateral topographic/thermal gradients.
-    initialConfiguration.potentialTemperatureKelvin = 1870.0;
+    initialConfiguration.potentialTemperatureKelvin = 2000.0;
     initialConfiguration.mixingAmplitude = 0.012;
 
     auto planet = planetInitialization::initializePlanet(initialConfiguration);

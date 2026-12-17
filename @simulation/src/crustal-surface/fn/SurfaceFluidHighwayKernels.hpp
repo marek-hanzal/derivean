@@ -4,6 +4,7 @@
 #include "crustal-surface/fn/AdvanceSurfaceFluidGravityCurrent.hpp"
 #include "crustal-surface/fn/DistributeBuoyantFluidByPermeability.hpp"
 #include "crustal-surface/fn/SurfaceFluidTransportGeometry.hpp"
+#include "material/constant/ThermodynamicConstants.hpp"
 
 #include <hwy/highway.h>
 
@@ -12,8 +13,6 @@
 #include <cstddef>
 
 namespace derivean::simulation::crustalSurface {
-
-constexpr double surfaceFluidStefanBoltzmannConstant = 5.670374419e-8;
 
 [[nodiscard]] inline double computeSurfaceFluidViscousMobility(const SurfaceFluidRheologyParameters& rheology,
                                                                double thicknessMeters, double temperatureKelvin,
@@ -96,7 +95,7 @@ inline void updateSurfaceFluidCellSubstepLimit(const SurfaceFluidRheologyParamet
         const double meltingBandKelvin =
             std::max(rheology.liquidusTemperatureKelvin - rheology.solidusTemperatureKelvin, 20.0);
         const double radiativeFlux = rheology.thermalEmissivity * exposedCrustFraction *
-                                     surfaceFluidStefanBoltzmannConstant *
+                                     material::stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth *
                                      std::max(0.0, computeFourthPowerValue(temperatureKelvin) - ambientSkinFourthPower);
         const double coolingRate =
             radiativeFlux / std::max(rheology.fluidDensityKilogramsPerCubicMeter *
@@ -142,11 +141,13 @@ inline void coolSurfaceFluidRadiativelyHighwayImpl(
     const auto minimumThicknessVector = highway::Set(doubleTag, 1.0e-3);
     const auto minimumEmissivityFactorVector = highway::Set(doubleTag, 1.0e-3);
     const auto exposedCrustVector = highway::Set(doubleTag, exposedCrustFraction);
-    const auto stefanBoltzmannVector = highway::Set(doubleTag, surfaceFluidStefanBoltzmannConstant);
+    const auto stefanBoltzmannVector =
+        highway::Set(doubleTag, material::stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth);
     const auto substepSecondsVector = highway::Set(doubleTag, durationSeconds * 0.25);
     const auto uniformDensityHeatCapacity = highway::Set(doubleTag, uniformDensity * uniformHeatCapacity);
-    const auto uniformRadiationCoefficient = highway::Set(
-        doubleTag, std::max(uniformEmissivity * exposedCrustFraction, 1.0e-3) * surfaceFluidStefanBoltzmannConstant);
+    const auto uniformRadiationCoefficient =
+        highway::Set(doubleTag, std::max(uniformEmissivity * exposedCrustFraction, 1.0e-3) *
+                                    material::stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth);
 
     std::size_t index = 0U;
     for (; index + laneCount <= elementCount; index += laneCount) {

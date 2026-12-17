@@ -1,4 +1,4 @@
-// Cohesive two-cell radial interface settling law (421 lines): evaluates buoyant species exchange using
+// Cohesive two-cell radial interface settling law (401 lines): evaluates buoyant species exchange using
 // portable Google Highway SIMD exponential batches, volume conservation, and energy advection (docs/credits.md).
 #include "radial-mechanics/fn/EvaluateSettlingInterface.hpp"
 
@@ -103,21 +103,11 @@ RadialInterfaceExchange evaluateRadialInterfaceExchange(const RadialInterfaceInp
     double totalInnerVolume = 0.0;
     double totalOuterVolume = 0.0;
     std::size_t activeSpeciesCount = 0U;
-    alignas(64) std::array<double, inlineSpeciesCapacity> inlineExponents{};
-    alignas(64) std::array<double, inlineSpeciesCapacity> inlineExponentialValues{};
     std::array<std::size_t, inlineSpeciesCapacity> inlineActiveIndices{};
-    std::vector<double> overflowExponents;
-    std::vector<double> overflowExponentialValues;
     std::vector<std::size_t> overflowActiveIndices;
-    double* exponentsBuffer = inlineExponents.data();
-    double* exponentialValuesBuffer = inlineExponentialValues.data();
     std::size_t* activeIndicesBuffer = inlineActiveIndices.data();
     if (speciesCount > inlineSpeciesCapacity) {
-        overflowExponents.resize(speciesCount);
-        overflowExponentialValues.resize(speciesCount);
         overflowActiveIndices.resize(speciesCount);
-        exponentsBuffer = overflowExponents.data();
-        exponentialValuesBuffer = overflowExponentialValues.data();
         activeIndicesBuffer = overflowActiveIndices.data();
     }
 
@@ -138,46 +128,36 @@ RadialInterfaceExchange evaluateRadialInterfaceExchange(const RadialInterfaceInp
         }
         double solidusKelvin = 0.0;
         double liquidusKelvin = 0.0;
-        double compressionLogarithm = 0.0;
+        double coldCompressionFactor = 1.0;
         if (hasInterfacePressures) {
             solidusKelvin = inputs.interfaceSpeciesPressures[index].solidusKelvin;
             liquidusKelvin = inputs.interfaceSpeciesPressures[index].liquidusKelvin;
-            compressionLogarithm = inputs.interfaceSpeciesPressures[index].compressionLogarithm;
+            coldCompressionFactor = inputs.interfaceSpeciesPressures[index].coldCompressionFactor;
         } else {
             const auto bounds = thermodynamics::solidusAndLiquidusTemperaturesKelvin(*equation, interfacePressure);
             solidusKelvin = bounds.first;
             liquidusKelvin = bounds.second;
-            compressionLogarithm = thermodynamics::compressionLogarithmAtPressure(*equation, interfacePressure);
+            coldCompressionFactor =
+                std::exp(-thermodynamics::compressionLogarithmAtPressure(*equation, interfacePressure));
         }
         const double liquidFraction =
             thermodynamics::liquidMassFraction(interfaceTemperature, solidusKelvin, liquidusKelvin);
-        const double thermalExponent = -equation->thermalExpansionCoefficientPerKelvin *
-                                           (interfaceTemperature - equation->referenceTemperatureKelvin) -
-                                       equation->meltingExpansionFraction * liquidFraction;
-        liquidFractions[index] = liquidFraction;
-        activeIndicesBuffer[activeSpeciesCount] = index;
-        exponentsBuffer[activeSpeciesCount] = compressionLogarithm + thermalExponent;
-        ++activeSpeciesCount;
-    }
-    if (activeSpeciesCount < 2U) {
-        return {};
-    }
-    thermodynamics::evaluateExponentialBatchHighway(exponentsBuffer, exponentialValuesBuffer, activeSpeciesCount);
-    for (std::size_t slot = 0U; slot < activeSpeciesCount; ++slot) {
-        const std::size_t index = activeIndicesBuffer[slot];
-        const auto* equation = inputs.speciesEquations[index];
-        const double density = equation->referenceDensityKilogramsPerCubicMeter * exponentialValuesBuffer[slot];
+        const double density = thermodynamics::densityFromPrecomputedFactorsKilogramsPerCubicMeter(
+            *equation, coldCompressionFactor, interfaceTemperature, liquidFraction);
         if (!(density > 0.0) || !std::isfinite(density)) {
             return {};
         }
-        const double innerMass = std::max(0.0, inputs.innerSpeciesMassesKilograms[index]);
-        const double outerMass = std::max(0.0, inputs.outerSpeciesMassesKilograms[index]);
+        liquidFractions[index] = liquidFraction;
+        activeIndicesBuffer[activeSpeciesCount++] = index;
         densities[index] = density;
         effectiveDensities[index] = density;
         innerVolumes[index] = innerMass / density;
         outerVolumes[index] = outerMass / density;
         totalInnerVolume += innerVolumes[index];
         totalOuterVolume += outerVolumes[index];
+    }
+    if (activeSpeciesCount < 2U) {
+        return {};
     }
     if (!(totalInnerVolume > 0.0) || !(totalOuterVolume > 0.0)) {
         return {};

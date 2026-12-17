@@ -28,10 +28,10 @@ inline constexpr std::uint64_t galacticSupernovaHashDomainSalt = 0x535550524E4F5
     return normalized * normalized * (3.0 - 2.0 * normalized);
 }
 
-// Evaluates continuous two-phase Galactic Supernova light-curve and Sedov-Taylor expanding remnant
-// shell evolution from elapsed time since core-collapse:
-//   Phase 1 (0..120 days): dazzling blue-white optical beacon (V ~ -4.5).
-//   Phase 2 (120 days..15 kyr): expanding O[III] cyan-teal + H-alpha crimson-rose remnant ring (0.35..1.60 deg).
+// Evaluates a continuous two-phase visual Galactic Supernova light curve and heuristic expanding remnant
+// shell from elapsed time since core-collapse (not a physical Sedov-Taylor R ~ t^(2/5) shock solution):
+//   Phase 1 (0..120 days): bright blue-white optical beacon (V ~ -4.5).
+//   Phase 2 (120 days..15 kyr): heuristic O[III] cyan-teal + H-alpha crimson-rose remnant ring (0.35..1.60 deg).
 [[nodiscard]] inline GalacticSupernovaState evaluateGalacticSupernovaPhase(
     const math::Vector3Double& galacticDirectionUnit, double galacticLatitudeRadians, double filamentPhaseRadians,
     double elapsedSinceCollapseSeconds) noexcept {
@@ -58,7 +58,7 @@ inline constexpr std::uint64_t galacticSupernovaHashDomainSalt = 0x535550524E4F5
         1.16 - 0.30 * coolingProgress,
     };
 
-    // Phase 2: Expanding Sedov-Taylor supernova remnant ring (0.35 deg .. 1.60 deg) across 120 days .. 15 kyr.
+    // Phase 2: Heuristic visual expanding supernova remnant ring (0.35 deg .. 1.60 deg) across 120 days .. 15 kyr.
     constexpr double degreesToRadians = std::numbers::pi / 180.0;
     const double remnantOnset = smoothstepSupernovaWindow(95.0, 155.0, elapsedDays);
     const double remnantFade =

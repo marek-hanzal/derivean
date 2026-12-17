@@ -46,7 +46,7 @@ struct ResidualEvaluation {
 
 [[nodiscard]] std::expected<ThermalEnergyLedger, std::string> verifyAndAssembleThermalLedger(
     std::span<const double> initialEnergiesJoules, std::span<const double> finalEnergiesJoules,
-    double initialEnergyTotal, double solarJoules, double radiogenicJoules, double radiatedJoules,
+    double initialEnergyTotal, double solarJoules, double radiogenicJoules, double tidalJoules, double radiatedJoules,
     double conductionResidualJoules, double algebraicNetChange, double relativeTolerance, std::uint32_t substepCount,
     std::uint32_t totalNewtonIterations, std::uint32_t totalLinearIterations);
 

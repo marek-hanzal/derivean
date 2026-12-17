@@ -10,6 +10,7 @@ struct ThermalEnergyLedger {
     double finalTotalInternalEnergyJoules = 0.0;
     double solarEnergyInputJoules = 0.0;
     double radiogenicEnergyInputJoules = 0.0;
+    double tidalEnergyInputJoules = 0.0;
     double radiatedEnergyOutputJoules = 0.0;
     double internalConductionResidualJoules = 0.0;
     double netInternalEnergyChangeJoules = 0.0;

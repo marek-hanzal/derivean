@@ -3,9 +3,13 @@
 #include "astronomy/fn/MakeInitialOrbitConfiguration.hpp"
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "chronology/constant/JulianTime.hpp"
+#include "crustal-surface/fn/InitializeCrustalSurface.hpp"
+#include "crustal-tectonics/fn/ApplyPetrologicReactions.hpp"
+#include "crustal-tectonics/fn/SyncSurfaceContinentalCrust.hpp"
 #include "material/constant/ThermodynamicConstants.hpp"
 #include "matter/fn/ColumnGeometry.hpp"
 #include "matter/fn/MaterialFields.hpp"
+#include "matter/fn/MaterialTotals.hpp"
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
 #include "planet-initialization/fn/InitializePlanet.hpp"
 #include "solar-orbit/fn/SolarIrradiance.hpp"
@@ -22,6 +26,7 @@
 #include "thermodynamics/fn/ComponentLaws.hpp"
 #include "thermodynamics/fn/Mixture.hpp"
 #include "thermodynamics/fn/RecoverMaterialStates.hpp"
+#include "tidal-orbit/fn/EvaluateTidalDissipation.hpp"
 #include "voronoi-sphere/fn/BuildVoronoiSphereGrid.hpp"
 
 #include <array>
@@ -98,8 +103,10 @@ SyntheticTwoCellWorld makeTwoCellWorld(const ComponentLaw& coreLaw, const Compon
 
     auto recoveredStates = recoverMaterialStates(fields, laws).value();
     const double coreFaceArea = world::radialFaceAreaSquareMeters(fullSphereSolidAngle, adjustedCoreRadius);
+    const double coreConductionDistance =
+        adjustedCoreRadius - world::columnCellCentroidRadiusMeters(0.0, adjustedCoreRadius);
     const double conductance = computePairConductanceWattsPerKelvin(
-        coreFaceArea, 0.5 * adjustedCoreRadius, coreLaw.equationOfState.thermalConductivityWattsPerMeterKelvin,
+        coreFaceArea, coreConductionDistance, coreLaw.equationOfState.thermalConductivityWattsPerMeterKelvin,
         shellCentroidRadius - adjustedCoreRadius, shellLaw.equationOfState.thermalConductivityWattsPerMeterKelvin);
 
     return SyntheticTwoCellWorld{
@@ -171,6 +178,7 @@ void checkTwoCellAnalyticConduction(int& failures) {
     configuration.enableSolarInsolation = false;
     configuration.enableSurfaceRadiation = false;
     configuration.enableRadiogenicHeating = false;
+    configuration.enableTidalHeating = false;
     configuration.enableThermalConduction = true;
     configuration.maximumAdaptiveSubsteps = 1U;
 
@@ -258,6 +266,7 @@ void checkOneCellRadiativeCoolingAndEquilibrium(int& failures) {
     coolingConfiguration.enableSolarInsolation = false;
     coolingConfiguration.enableSurfaceRadiation = true;
     coolingConfiguration.enableRadiogenicHeating = false;
+    coolingConfiguration.enableTidalHeating = false;
     coolingConfiguration.enableThermalConduction = false;
     coolingConfiguration.maximumAdaptiveSubsteps = 1U;
 
@@ -307,6 +316,7 @@ void checkOneCellRadiativeCoolingAndEquilibrium(int& failures) {
     equilibriumConfiguration.enableSolarInsolation = true;
     equilibriumConfiguration.enableSurfaceRadiation = true;
     equilibriumConfiguration.enableRadiogenicHeating = false;
+    equilibriumConfiguration.enableTidalHeating = false;
     equilibriumConfiguration.enableThermalConduction = false;
     equilibriumConfiguration.maximumAdaptiveSubsteps = 1U;
 
@@ -681,6 +691,7 @@ void checkContinentalThermalBlanketingConservationAndWarming(int& failures) {
 
     ThermalStepConfiguration configuration = makeDefaultThermalStepConfiguration();
     configuration.enableRadiogenicHeating = false;
+    configuration.enableTidalHeating = false;
     configuration.enableSolarInsolation = false;
     configuration.enableSurfaceRadiation = true;
     configuration.enableThermalConduction = true;
@@ -706,6 +717,150 @@ void checkContinentalThermalBlanketingConservationAndWarming(int& failures) {
     }
 }
 
+void checkRadiogenicConservationTidalHeatingAndSeasons(int& failures) {
+    const auto laws = defaultComponentLaws();
+    planetInitialization::PlanetInitializationConfiguration initializationConfiguration{};
+    initializationConfiguration.seed = 42U;
+    initializationConfiguration.subdivisionLevel = 2U;
+    initializationConfiguration.radialLayerCount = 8U;
+    initializationConfiguration.potentialTemperatureKelvin = 2200.0;
+    initializationConfiguration.mixingAmplitude = 0.05;
+    const auto initialized = planetInitialization::initializePlanet(initializationConfiguration);
+    requireSimulationCondition(failures, initialized.has_value(),
+                               "L=2 planet initializes for radiogenic/tidal/seasonal checks");
+    if (!initialized) {
+        return;
+    }
+
+    const auto sumVector = [](std::span<const double> values) noexcept {
+        world::CompensatedSum total{};
+        for (double value : values) {
+            world::accumulate(total, value);
+        }
+        return world::combined(total);
+    };
+
+    // 1. Exact radiogenic heat-inventory conservation (< 1e-13) across petrologic differentiation AND 2D->3D sync.
+    {
+        world::MaterialFields workingFields = *initialized->matter->fields;
+        const auto initialReferencePowers = computeCellReferenceRadiogenicPowersWatts(workingFields, laws);
+        requireSimulationCondition(failures, initialReferencePowers.has_value(),
+                                   "Initial reference radiogenic powers compute");
+        if (initialReferencePowers) {
+            const double initialTotalPower = sumVector(*initialReferencePowers);
+            const auto reactions = crustalTectonics::applyPetrologicReactions(
+                workingFields, initialized->material, laws, 5.0e6 * chronology::secondsPerJulianYear);
+            requireSimulationCondition(failures, reactions.has_value(), "Petrologic differentiation succeeds");
+            const auto afterPetrologyPowers = computeCellReferenceRadiogenicPowersWatts(workingFields, laws);
+            requireSimulationCondition(failures, afterPetrologyPowers.has_value(),
+                                       "Post-petrology reference radiogenic powers compute");
+            if (afterPetrologyPowers) {
+                const double afterPetrologyTotal = sumVector(*afterPetrologyPowers);
+                requireSimulationNear(failures, "Radiogenic inventory invariant after petrologic differentiation",
+                                      afterPetrologyTotal, initialTotalPower, 1.0e-13 * initialTotalPower, "W");
+            }
+
+            // Build a 2D crustal surface with thick felsic continents on half the planet and sync into 3D fields.
+            const auto initialSkins = computeColumnRadiatingSurfaceTemperaturesKelvin(
+                workingFields, initialized->material, laws, time::ExactSeconds{0},
+                makeDefaultThermalStepConfiguration());
+            auto crustalSurface =
+                crustalSurface::initializeCrustalSurface(workingFields, initialized->material, laws, initialSkins);
+            requireSimulationCondition(failures, crustalSurface.has_value(),
+                                       "2D crustal surface initializes for radiogenic sync conservation check");
+            if (crustalSurface) {
+                for (std::uint32_t cell = 0U; cell < crustalSurface->cellCount; cell += 2U) {
+                    crustalSurface->layerThicknessMeters[crustalSurface::upperCrustLayerIndex][cell] = 32'000.0F;
+                    crustalSurface->layerPrimarySpeciesKeys[crustalSurface::upperCrustLayerIndex][cell] =
+                        static_cast<std::uint8_t>(felsicComponent);
+                }
+                const auto synced =
+                    crustalTectonics::synchronizeSurfaceShellContinentalCrust(workingFields, laws, *crustalSurface);
+                requireSimulationCondition(failures, synced.has_value() && *synced,
+                                           "2D->3D continental sync mutates 3D felsic mass");
+                const auto afterSyncPowers = computeCellReferenceRadiogenicPowersWatts(workingFields, laws);
+                requireSimulationCondition(failures, afterSyncPowers.has_value(),
+                                           "Post-sync reference radiogenic powers compute");
+                if (afterSyncPowers) {
+                    const double afterSyncTotal = sumVector(*afterSyncPowers);
+                    requireSimulationNear(failures, "Radiogenic inventory invariant after 2D->3D continental sync",
+                                          afterSyncTotal, initialTotalPower, 1.0e-13 * initialTotalPower, "W");
+                }
+            }
+        }
+    }
+
+    // 2. Real Earth-Moon tidal dissipation wired into evolveThermalState matches exact spin-orbit loss (< 1e-12).
+    {
+        ThermalStepConfiguration tidalOnly = makeDefaultThermalStepConfiguration();
+        tidalOnly.enableSolarInsolation = false;
+        tidalOnly.enableSurfaceRadiation = false;
+        tidalOnly.enableRadiogenicHeating = false;
+        tidalOnly.enableThermalConduction = false;
+        tidalOnly.enableTidalHeating = true;
+        const time::PhysicalInterval oneMegayear{
+            time::ExactSeconds{0},
+            time::ExactSeconds{static_cast<std::int64_t>(1'000'000.0 * chronology::secondsPerJulianYear)}};
+        const auto tidalResult =
+            evolveThermalState(*initialized->matter->fields, initialized->material, oneMegayear, laws, tidalOnly);
+        requireSimulationCondition(failures, tidalResult.has_value(), "Tidal-only thermal step succeeds");
+        if (tidalResult) {
+            const auto expectedTidal = astronomy::evaluateTidalDissipation(tidalOnly.orbitConfiguration, 0.0,
+                                                                           oneMegayear.durationSeconds.toDouble());
+            requireSimulationNear(failures, "Thermal tidal energy matches exact Earth-Moon mechanical dissipation",
+                                  tidalResult->ledger.tidalEnergyInputJoules, expectedTidal.dissipatedEnergyJoules,
+                                  1.0e-12 * expectedTidal.dissipatedEnergyJoules, "J");
+            requireSimulationNear(failures, "Tidal-only net energy change equals tidal dissipation",
+                                  tidalResult->ledger.netInternalEnergyChangeJoules,
+                                  expectedTidal.dissipatedEnergyJoules, 1.0e-12 * expectedTidal.dissipatedEnergyJoules,
+                                  "J");
+        }
+    }
+
+    // 3. Multi-day seasonal insolation quadrature (solarDay < dt < orbitalPeriod) preserves hemispheric solstice
+    // asymmetry rather than collapsing immediately to symmetric annual average.
+    {
+        const auto orbitConfiguration = astronomy::makeInitialOrbitConfiguration();
+        const auto cellProperties = computeCellThermalProperties(*initialized->matter->fields, laws).value();
+        const time::ExactSeconds decemberSolsticeEpoch{
+            static_cast<std::int64_t>(chronology::planetGenerationEnd.epochSeconds)};
+        const time::PhysicalInterval thirtyDays{decemberSolsticeEpoch, time::ExactSeconds{static_cast<std::int64_t>(
+                                                                           30.0 * chronology::secondsPerJulianDay)}};
+        const auto seasonalPowers = computeSurfaceAbsorbedSolarPowersWatts(*initialized->matter->fields, cellProperties,
+                                                                           thirtyDays, orbitConfiguration);
+        requireSimulationCondition(failures, seasonalPowers.has_value(), "30-day seasonal insolation evaluates");
+        if (seasonalPowers) {
+            const auto& grid = *initialized->matter->fields->grid;
+            const std::uint32_t layerCount = initialized->matter->fields->radialLayerCount;
+            double northPolarFluxSum = 0.0;
+            double southPolarFluxSum = 0.0;
+            std::size_t northPolarCount = 0U;
+            std::size_t southPolarCount = 0U;
+            for (std::uint32_t column = 0U; column < grid.totalCellCount; ++column) {
+                const double latitude = std::asin(std::clamp(grid.cellDirections[column].coordinateY, -1.0, 1.0));
+                const std::uint32_t surfaceCell = world::surfaceCellIndex(column, layerCount);
+                const double area =
+                    world::radialFaceAreaSquareMeters(grid.cellSolidAnglesSteradians[column],
+                                                      initialized->matter->fields->outerRadiusMeters[surfaceCell]);
+                const double flux = (*seasonalPowers)[surfaceCell] / std::max(area, 1.0);
+                if (latitude > 1.2) {
+                    northPolarFluxSum += flux;
+                    ++northPolarCount;
+                } else if (latitude < -1.2) {
+                    southPolarFluxSum += flux;
+                    ++southPolarCount;
+                }
+            }
+            const double northMean = northPolarCount > 0U ? (northPolarFluxSum / northPolarCount) : -1.0;
+            const double southMean = southPolarCount > 0U ? (southPolarFluxSum / southPolarCount) : -1.0;
+            requireSimulationCondition(
+                failures, northPolarCount > 0U && southPolarCount > 0U && southMean > 250.0 && northMean < 5.0,
+                "30-day December solstice step shows Antarctic summer (>250 W/m^2) vs Arctic "
+                "polar night (<5 W/m^2)");
+        }
+    }
+}
+
 } // namespace
 
 int runThermalEvolutionCoreTests() {
@@ -717,6 +872,7 @@ int runThermalEvolutionCoreTests() {
     checkDataDrivenCustomMaterialAndRejections(failures);
     checkSurfaceConductiveLidBalance(failures);
     checkContinentalThermalBlanketingConservationAndWarming(failures);
+    checkRadiogenicConservationTidalHeatingAndSeasons(failures);
     return failures;
 }
 

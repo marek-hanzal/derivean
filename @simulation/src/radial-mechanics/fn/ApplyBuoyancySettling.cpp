@@ -1,4 +1,4 @@
-// Cohesive global buoyancy settling driver (366 lines): precomputes pressure-invariant species parameters
+// Cohesive global buoyancy settling driver (369 lines): precomputes pressure-invariant species parameters
 // once per step, probes CFL drainage rates, and advances all planetary columns with central core coupling.
 #include "radial-mechanics/fn/ApplyBuoyancySettling.hpp"
 
@@ -202,10 +202,13 @@ std::expected<BuoyancySettlingSummary, std::string> applyBuoyancySettling(
             const auto& equation = *catalog.equations[speciesIndex];
             const auto [solidusKelvin, liquidusKelvin] =
                 thermodynamics::solidusAndLiquidusTemperaturesKelvin(equation, clampedPressure);
+            const double compressionLogarithm =
+                thermodynamics::compressionLogarithmAtPressure(equation, clampedPressure);
             destination[speciesIndex] = PrecomputedSpeciesPressure{
                 .solidusKelvin = solidusKelvin,
                 .liquidusKelvin = liquidusKelvin,
-                .compressionLogarithm = thermodynamics::compressionLogarithmAtPressure(equation, clampedPressure),
+                .compressionLogarithm = compressionLogarithm,
+                .coldCompressionFactor = std::exp(-compressionLogarithm),
             };
         }
     };

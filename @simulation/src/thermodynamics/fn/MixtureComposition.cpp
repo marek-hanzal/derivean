@@ -1,5 +1,8 @@
+// Cohesive mixture composition accessor and component-law catalog validator (263 lines): manages sparse cell
+// component masses, family/key uniqueness invariants, and closed-catalog reaction target validation.
 #include "thermodynamics/fn/MixtureComposition.hpp"
 #include "matter/fn/MaterialTotals.hpp"
+#include "thermodynamics/constant/ComponentKeys.hpp"
 #include "thermodynamics/fn/MaterialEvaluation.hpp"
 #include <algorithm>
 #include <array>
@@ -16,6 +19,36 @@ bool isValidLaw(const ComponentLaw& law) {
            law.maximumPressurePascals >= law.minimumPressurePascals &&
            std::isfinite(law.minimumSpecificInternalEnergyJoulesPerKilogram) &&
            law.equationOfState.component == law.component && isValidMaterialEquationOfState(law.equationOfState);
+}
+
+[[nodiscard]] std::optional<ThermodynamicError> validateReactionTarget(const ValidatedLawTable& table,
+                                                                       const ComponentLaw& sourceLaw,
+                                                                       std::uint32_t targetComponent,
+                                                                       bool requireTargetPresent) {
+    using enum ThermodynamicFailure;
+    if (targetComponent == noComponentKey) {
+        return std::nullopt;
+    }
+    if (targetComponent == sourceLaw.component) {
+        return ThermodynamicError{invalidInput, "Reaction target cannot match source component", {sourceLaw.component}};
+    }
+    const ComponentLaw* targetLaw = findValidatedComponentLaw(table, targetComponent);
+    if (targetLaw == nullptr) {
+        if (requireTargetPresent) {
+            return ThermodynamicError{invalidInput,
+                                      "Reaction target component is missing from catalog",
+                                      {sourceLaw.component, targetComponent}};
+        }
+        return std::nullopt;
+    }
+    const std::uint32_t sourceFamily = sourceLaw.equationOfState.conservedChemicalFamily;
+    const std::uint32_t targetFamily = targetLaw->equationOfState.conservedChemicalFamily;
+    if (sourceFamily != noComponentKey && targetFamily != noComponentKey && sourceFamily != targetFamily) {
+        return ThermodynamicError{invalidInput,
+                                  "Reaction target crosses conserved chemical families",
+                                  {sourceLaw.component, targetComponent}};
+    }
+    return std::nullopt;
 }
 } // namespace
 
@@ -47,7 +80,34 @@ std::expected<ValidatedLawTable, ThermodynamicError> validateComponentLaws(std::
             return std::unexpected(ThermodynamicError{invalidInput, "Duplicate component law", {current->component}});
         }
     }
+    for (const auto& law : laws) {
+        if (auto error = validateReactionTarget(table, law, law.equationOfState.partialMeltProductComponent, false)) {
+            return std::unexpected(std::move(*error));
+        }
+        if (auto error = validateReactionTarget(table, law, law.equationOfState.metamorphicProductComponent, false)) {
+            return std::unexpected(std::move(*error));
+        }
+    }
     return table;
+}
+
+std::expected<ValidatedLawTable, ThermodynamicError> validateClosedComponentLawCatalog(
+    std::span<const ComponentLaw> laws) {
+    auto validated = validateComponentLaws(laws);
+    if (!validated) {
+        return std::unexpected(validated.error());
+    }
+    for (const auto& law : laws) {
+        if (auto error =
+                validateReactionTarget(*validated, law, law.equationOfState.partialMeltProductComponent, true)) {
+            return std::unexpected(std::move(*error));
+        }
+        if (auto error =
+                validateReactionTarget(*validated, law, law.equationOfState.metamorphicProductComponent, true)) {
+            return std::unexpected(std::move(*error));
+        }
+    }
+    return validated;
 }
 
 const ComponentLaw* findValidatedComponentLaw(const ValidatedLawTable& validatedLaws,

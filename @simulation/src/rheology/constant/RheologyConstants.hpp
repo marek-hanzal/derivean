@@ -1,14 +1,16 @@
 #pragma once
 
+#include "material/constant/ThermodynamicConstants.hpp"
+
 namespace derivean::simulation::rheology {
 
 // Smooth error-function transition half-width in melt fraction across the rheological
-// crystal lock-up threshold (Costa, Caricchi & Bagdassarov 2009).
+// crystal lock-up threshold (simplified surrogate for Costa, Caricchi & Bagdassarov 2009).
 // See docs/credits.md#radial-differentiation-and-isostasy-v6.
 inline constexpr double defaultRheologicalTransitionWidth = 0.08;
 
-// Exact SI molar gas constant R [J / (mol * K)] (2019 SI / CODATA definition).
-inline constexpr double molarGasConstantJoulesPerMoleKelvin = 8.314462618;
+// Exact SI molar gas constant R [J / (mol * K)] sourced from canonical material constants.
+inline constexpr double molarGasConstantJoulesPerMoleKelvin = material::universalGasConstantJoulesPerMoleKelvin;
 
 // Dimensionless Arrhenius thermal-activation ratios E_a / (R * T_reference) for liquid melt viscosity
 // and fallback solid creep when a synthetic material omits explicit Karato & Wu (1993) activation energy.

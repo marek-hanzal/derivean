@@ -51,6 +51,7 @@ void PlanetBindings::refreshCombinedThermalLedger() {
             .finalTotalInternalEnergyJoules = second.finalTotalInternalEnergyJoules,
             .solarEnergyInputJoules = first.solarEnergyInputJoules + second.solarEnergyInputJoules,
             .radiogenicEnergyInputJoules = first.radiogenicEnergyInputJoules + second.radiogenicEnergyInputJoules,
+            .tidalEnergyInputJoules = first.tidalEnergyInputJoules + second.tidalEnergyInputJoules,
             .radiatedEnergyOutputJoules = first.radiatedEnergyOutputJoules + second.radiatedEnergyOutputJoules,
             .internalConductionResidualJoules =
                 first.internalConductionResidualJoules + second.internalConductionResidualJoules,
@@ -113,8 +114,8 @@ std::expected<void, std::string> PlanetBindings::validatePlanetStep(const world:
         world::accumulate(energyMagnitudeSum, std::max(std::abs(beforeEnergy), std::abs(afterEnergy)));
     }
     const double actualNetChange = world::combined(actualNetChangeSum);
-    const double thermalExpected = thermalLedger->solarEnergyInputJoules + thermalLedger->radiogenicEnergyInputJoules -
-                                   thermalLedger->radiatedEnergyOutputJoules;
+    const double thermalExpected = thermalLedger->solarEnergyInputJoules + thermalLedger->radiogenicEnergyInputJoules +
+                                   thermalLedger->tidalEnergyInputJoules - thermalLedger->radiatedEnergyOutputJoules;
     const double radialExpected =
         radialLedger->gravitationalSettlingHeatingJoules + radialLedger->pressureVolumeWorkJoules;
     const double tectonicsExpected =
@@ -125,6 +126,8 @@ std::expected<void, std::string> PlanetBindings::validatePlanetStep(const world:
                                  std::abs(secondHalfThermalLedger->solarEnergyInputJoules) +
                                  std::abs(firstHalfThermalLedger->radiogenicEnergyInputJoules) +
                                  std::abs(secondHalfThermalLedger->radiogenicEnergyInputJoules) +
+                                 std::abs(firstHalfThermalLedger->tidalEnergyInputJoules) +
+                                 std::abs(secondHalfThermalLedger->tidalEnergyInputJoules) +
                                  std::abs(firstHalfThermalLedger->radiatedEnergyOutputJoules) +
                                  std::abs(secondHalfThermalLedger->radiatedEnergyOutputJoules) +
                                  std::abs(radialLedger->gravitationalSettlingHeatingJoules) +

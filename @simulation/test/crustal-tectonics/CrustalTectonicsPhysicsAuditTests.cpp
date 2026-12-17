@@ -153,7 +153,7 @@ void checkVolumeWeightedSubstepRemainingCoolingDuration(int& failures) {
     diagnostics.yieldStressPascals = 1.0e8;
     const auto configuration = crustalTectonics::makeDefaultCrustalTectonicsConfiguration();
 
-    const double longDurationSeconds = 1.0e6 * chronology::secondsPerJulianYear;
+    const double longDurationSeconds = 20.0e6 * chronology::secondsPerJulianYear;
     const crustalTectonics::BuoyantMeltColumnContext multiSubstepContext{
         .columnIndex = 0U,
         .surfaceCellIndex = surfaceCell,

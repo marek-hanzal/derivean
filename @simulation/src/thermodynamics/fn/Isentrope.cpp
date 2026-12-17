@@ -21,15 +21,15 @@ struct MeltingBand {
 };
 
 double evaluateMixtureEntropy(std::span<const BoundComponent> items, std::span<const MeltingBand> bands,
-                              double totalMassKilograms, double temperatureKelvin) {
+                              double totalMassKilograms, double pressurePascals, double temperatureKelvin) {
     world::CompensatedSum entropy;
     for (std::size_t index = 0; index < items.size(); ++index) {
         const auto& item = items[index];
         const auto& band = bands[index];
         const double liquidFraction = liquidMassFraction(temperatureKelvin, band.solidusKelvin, band.liquidusKelvin);
         world::accumulate(entropy, item.massKilograms * specificEntropyJoulesPerKilogramKelvin(
-                                                            *item.equation, temperatureKelvin, band.solidusKelvin,
-                                                            band.liquidusKelvin, liquidFraction));
+                                                            *item.equation, pressurePascals, temperatureKelvin,
+                                                            band.solidusKelvin, band.liquidusKelvin, liquidFraction));
     }
     return world::combined(entropy) / totalMassKilograms;
 }
@@ -60,6 +60,7 @@ double solveTemperatureForEntropy(const BoundComposition& composition, double pr
     world::CompensatedSum heatCapacitySum;
     world::CompensatedSum referenceLogarithmSum;
     world::CompensatedSum fullLatentEntropySum;
+    world::CompensatedSum pressureEntropySum;
     points[0] = minimumTemperature;
     points[1] = maximumTemperature;
     for (std::size_t index = 0; index < items.size(); ++index) {
@@ -67,8 +68,10 @@ double solveTemperatureForEntropy(const BoundComposition& composition, double pr
         const auto& equation = *item.equation;
         const double solidusKelvin = solidusTemperatureKelvin(equation, pressurePascals);
         const double liquidusKelvin = liquidusTemperatureKelvin(equation, pressurePascals);
-        const double meanMeltingKelvin = 0.5 * (solidusKelvin + liquidusKelvin);
-        const double latentEntropy = equation.latentHeatOfFusionJoulesPerKilogram / meanMeltingKelvin;
+        const auto [referenceSolidusKelvin, referenceLiquidusKelvin] =
+            solidusAndLiquidusTemperaturesKelvin(equation, 0.0);
+        const double meanReferenceMeltingKelvin = 0.5 * (referenceSolidusKelvin + referenceLiquidusKelvin);
+        const double latentEntropy = equation.latentHeatOfFusionJoulesPerKilogram / meanReferenceMeltingKelvin;
         bands[index] = {solidusKelvin, liquidusKelvin, latentEntropy / (liquidusKelvin - solidusKelvin)};
         points[2 * index + 2] = std::clamp(solidusKelvin, minimumTemperature, maximumTemperature);
         points[2 * index + 3] = std::clamp(liquidusKelvin, minimumTemperature, maximumTemperature);
@@ -76,6 +79,10 @@ double solveTemperatureForEntropy(const BoundComposition& composition, double pr
         world::accumulate(heatCapacitySum, massCapacity);
         world::accumulate(referenceLogarithmSum, massCapacity * std::log(equation.referenceTemperatureKelvin));
         world::accumulate(fullLatentEntropySum, item.massKilograms * latentEntropy);
+        const double pressureEntropy =
+            (equation.thermalExpansionCoefficientPerKelvin / equation.referenceDensityKilogramsPerCubicMeter) *
+            thermalExpansionPressureIntegralPascals(equation, pressurePascals);
+        world::accumulate(pressureEntropySum, item.massKilograms * pressureEntropy);
     }
     std::ranges::sort(points);
 
@@ -83,9 +90,10 @@ double solveTemperatureForEntropy(const BoundComposition& composition, double pr
     const double meanHeatCapacity = world::combined(heatCapacitySum) / totalMass;
     const double meanReferenceLogarithm = world::combined(referenceLogarithmSum) / totalMass;
     const double meanLatentEntropy = world::combined(fullLatentEntropySum) / totalMass;
+    const double meanPressureEntropy = world::combined(pressureEntropySum) / totalMass;
 
-    minimumEntropy = evaluateMixtureEntropy(items, bands, totalMass, minimumTemperature);
-    maximumEntropy = evaluateMixtureEntropy(items, bands, totalMass, maximumTemperature);
+    minimumEntropy = evaluateMixtureEntropy(items, bands, totalMass, pressurePascals, minimumTemperature);
+    maximumEntropy = evaluateMixtureEntropy(items, bands, totalMass, pressurePascals, maximumTemperature);
     if (targetEntropyJoulesPerKilogramKelvin < minimumEntropy ||
         targetEntropyJoulesPerKilogramKelvin > maximumEntropy) {
         return std::numeric_limits<double>::quiet_NaN();
@@ -104,7 +112,7 @@ double solveTemperatureForEntropy(const BoundComposition& composition, double pr
         if (rightTemperature <= leftTemperature) {
             continue;
         }
-        const double rightEntropy = evaluateMixtureEntropy(items, bands, totalMass, rightTemperature);
+        const double rightEntropy = evaluateMixtureEntropy(items, bands, totalMass, pressurePascals, rightTemperature);
         if (targetEntropyJoulesPerKilogramKelvin <= rightEntropy) {
             world::CompensatedSum linearEntropySlope;
             bool allSolid = true;
@@ -124,11 +132,12 @@ double solveTemperatureForEntropy(const BoundComposition& composition, double pr
             }
             const double meltingSlope = world::combined(linearEntropySlope) / totalMass;
             if (meltingSlope == 0.0 && (allSolid || allLiquid)) {
-                const double thermalPart = targetEntropyJoulesPerKilogramKelvin - (allLiquid ? meanLatentEntropy : 0.0);
+                const double thermalPart =
+                    targetEntropyJoulesPerKilogramKelvin + meanPressureEntropy - (allLiquid ? meanLatentEntropy : 0.0);
                 double candidate = std::clamp(std::exp((thermalPart + meanReferenceLogarithm) / meanHeatCapacity),
                                               leftTemperature, rightTemperature);
-                const double residual =
-                    evaluateMixtureEntropy(items, bands, totalMass, candidate) - targetEntropyJoulesPerKilogramKelvin;
+                const double residual = evaluateMixtureEntropy(items, bands, totalMass, pressurePascals, candidate) -
+                                        targetEntropyJoulesPerKilogramKelvin;
                 candidate =
                     std::clamp(candidate - residual * candidate / meanHeatCapacity, leftTemperature, rightTemperature);
                 return candidate;
@@ -141,8 +150,8 @@ double solveTemperatureForEntropy(const BoundComposition& composition, double pr
             const double entropyTolerance =
                 4.0 * machineEpsilon * (std::abs(targetEntropyJoulesPerKilogramKelvin) + 1.0);
             for (unsigned iteration = 0; iteration < 64; ++iteration) {
-                const double residual =
-                    evaluateMixtureEntropy(items, bands, totalMass, temperature) - targetEntropyJoulesPerKilogramKelvin;
+                const double residual = evaluateMixtureEntropy(items, bands, totalMass, pressurePascals, temperature) -
+                                        targetEntropyJoulesPerKilogramKelvin;
                 if (std::abs(residual) <= entropyTolerance || upper - lower <= 2.0 * machineEpsilon * upper) {
                     return temperature;
                 }

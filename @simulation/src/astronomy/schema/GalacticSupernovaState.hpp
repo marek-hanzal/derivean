@@ -4,8 +4,8 @@
 
 namespace derivean::simulation::astronomy {
 
-// Authoritative instantaneous state of a rare seed-driven Galactic Supernova or its expanding
-// Sedov-Taylor supernova remnant ring (SNR) in IAU J2000 Galactic coordinates.
+// Authoritative instantaneous state of a rare seed-driven Galactic Supernova or its heuristic expanding
+// supernova remnant ring (SNR) in IAU J2000 Galactic coordinates.
 struct GalacticSupernovaState {
     math::Vector3Double galacticDirectionUnit{1.0, 0.0, 0.0};
     math::Vector3Double colorLinearRgb{0.80, 0.91, 1.12};

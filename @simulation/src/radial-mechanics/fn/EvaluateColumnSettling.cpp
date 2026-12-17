@@ -82,17 +82,18 @@ constexpr std::size_t inlineColumnLayerCapacity = 32U;
         centralWedge[index] = context.centralMassSnapshotKilograms[index] * wedgeShare;
     }
     const double centralRadius = fields.coreInnerRadiusMeters;
+    const double centralCentroid = world::columnCellCentroidRadiusMeters(0.0, centralRadius);
     const std::size_t columnInterfaceBase = static_cast<std::size_t>(columnIndex) * radialLayerCount;
     const std::size_t bottomCell = world::columnCellIndex(columnIndex, 0U, radialLayerCount);
     const double bottomCentroid = bottomCell < context.cellCentroidRadiiMeters.size()
                                       ? context.cellCentroidRadiiMeters[bottomCell]
                                       : world::columnCellCentroidRadiusMeters(fields.innerRadiusMeters[bottomCell],
                                                                               fields.outerRadiusMeters[bottomCell]);
-    return makeInterfaceInputs(
-        context, centralWedge, speciesMassesKilograms.subspan(bottomCell * speciesCount, speciesCount),
-        cellTemperaturesKelvin, cellViscositiesPascalSeconds, 0U, bottomCell, columnInterfaceBase, 0.8 * centralRadius,
-        std::max(0.0, bottomCentroid - 0.8 * centralRadius), centralRadius, context.enclosedShellMassesKilograms[0],
-        solidAngleSteradians);
+    return makeInterfaceInputs(context, centralWedge,
+                               speciesMassesKilograms.subspan(bottomCell * speciesCount, speciesCount),
+                               cellTemperaturesKelvin, cellViscositiesPascalSeconds, 0U, bottomCell,
+                               columnInterfaceBase, centralCentroid, std::max(0.0, bottomCentroid - centralCentroid),
+                               centralRadius, context.enclosedShellMassesKilograms[0], solidAngleSteradians);
 }
 
 [[nodiscard]] RadialInterfaceInputs makeLayerPairInterfaceInputs(const ColumnSettlingContext& context,

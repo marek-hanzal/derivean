@@ -74,19 +74,72 @@ namespace derivean::simulation::thermodynamics {
     return 0.0;
 }
 
+// Anderson-Gruneisen high-pressure thermal expansion factor (V_cold(P) / V_0)^2 = c(P)^2 (delta_T = 1, alpha*rho ~
+// const; Anderson 1995; Katsura et al. 2010), yielding strictly constant c_p > 0 and Earth-realistic CMB/core adiabats.
+[[nodiscard]] inline double thermalExpansionPressureFactor(const MaterialEquationOfState& equation,
+                                                           double pressurePascals) noexcept {
+    if (equation.referenceBulkModulusPascals > 0.0 && pressurePascals > 0.0) {
+        const double coldCompressionFactor = std::exp(-compressionLogarithmAtPressure(equation, pressurePascals));
+        return coldCompressionFactor * coldCompressionFactor;
+    }
+    return 1.0;
+}
+
+// Analytical integral of thermalExpansionPressureFactor(P') = c(P')^2 from 0 to pressurePascals [Pa].
+// Satisfies d/dP [thermalExpansionPressureIntegralPascals(P)] == c(P)^2 identically across K' > 0, K' == 2,
+// K' == 0, and K0 == 0, making s(P,T) and v(P,T) exact Maxwell conjugates to 53-bit precision.
+[[nodiscard]] inline double thermalExpansionPressureIntegralPascals(const MaterialEquationOfState& equation,
+                                                                    double pressurePascals) noexcept {
+    if (!(pressurePascals > 0.0)) {
+        return 0.0;
+    }
+    if (equation.referenceBulkModulusPascals > 0.0) {
+        const double compressionLogarithm = compressionLogarithmAtPressure(equation, pressurePascals);
+        const double exponentDifference = equation.bulkModulusPressureDerivative - 2.0;
+        if (std::abs(exponentDifference) > 1.0e-8) {
+            return (equation.referenceBulkModulusPascals / exponentDifference) *
+                   std::expm1(exponentDifference * compressionLogarithm);
+        }
+        return equation.referenceBulkModulusPascals * compressionLogarithm;
+    }
+    return pressurePascals;
+}
+
+[[nodiscard]] inline double specificVolumeTemperatureDerivativeCubicMetersPerKilogramKelvin(
+    const MaterialEquationOfState& equation, double pressurePascals) noexcept {
+    return (equation.thermalExpansionCoefficientPerKelvin / equation.referenceDensityKilogramsPerCubicMeter) *
+           thermalExpansionPressureFactor(equation, pressurePascals);
+}
+
+// Gibbs-derived Murnaghan density law with Anderson-Gruneisen c(P)^2 thermal expansion:
+//   v(P, T, phi) = [exp(delta_melt * phi) * c(P) + alpha0 * (T - T0) * c(P)^2] / rho0
+// Preserves strictly constant c_p > 0 everywhere and satisfies (ds/dP)_T = -(dv/dT)_P identically.
+[[nodiscard]] inline double densityFromPrecomputedFactorsKilogramsPerCubicMeter(const MaterialEquationOfState& equation,
+                                                                                double coldCompressionFactor,
+                                                                                double temperatureKelvin,
+                                                                                double liquidFraction) noexcept {
+    const double meltingFactor = (liquidFraction > 0.0 && equation.meltingExpansionFraction > 0.0)
+                                     ? std::exp(equation.meltingExpansionFraction * liquidFraction)
+                                     : 1.0;
+    const double thermalDeltaVolume = equation.thermalExpansionCoefficientPerKelvin *
+                                      (temperatureKelvin - equation.referenceTemperatureKelvin) *
+                                      (coldCompressionFactor * coldCompressionFactor);
+    const double scaledVolume = std::max(meltingFactor * coldCompressionFactor + thermalDeltaVolume, 1.0e-12);
+    return equation.referenceDensityKilogramsPerCubicMeter / scaledVolume;
+}
+
 [[nodiscard]] inline double densityKilogramsPerCubicMeter(const MaterialEquationOfState& equation,
                                                           double pressurePascals, double temperatureKelvin,
                                                           double liquidFraction) noexcept {
-    const double compressionLogarithm = compressionLogarithmAtPressure(equation, pressurePascals);
-    const double thermalExponent =
-        -equation.thermalExpansionCoefficientPerKelvin * (temperatureKelvin - equation.referenceTemperatureKelvin) -
-        equation.meltingExpansionFraction * liquidFraction;
-    return equation.referenceDensityKilogramsPerCubicMeter * std::exp(compressionLogarithm + thermalExponent);
+    const double coldCompressionFactor = std::exp(-compressionLogarithmAtPressure(equation, pressurePascals));
+    return densityFromPrecomputedFactorsKilogramsPerCubicMeter(equation, coldCompressionFactor, temperatureKelvin,
+                                                               liquidFraction);
 }
 
 [[nodiscard]] double specificEntropyJoulesPerKilogramKelvin(const MaterialEquationOfState& equation,
-                                                            double temperatureKelvin, double solidusKelvin,
-                                                            double liquidusKelvin, double liquidFraction);
+                                                            double pressurePascals, double temperatureKelvin,
+                                                            double solidusKelvin, double liquidusKelvin,
+                                                            double liquidFraction);
 
 [[nodiscard]] PhaseProperties evaluateMaterialProperties(const MaterialEquationOfState& equation,
                                                          double pressurePascals, double temperatureKelvin);

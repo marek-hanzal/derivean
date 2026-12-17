@@ -8,6 +8,7 @@
 #include "astronomy/fn/SolarSystemEphemeris.hpp"
 #include "astronomy/schema/PlanetSkyAstronomyState.hpp"
 #include "chronology/constant/JulianTime.hpp"
+#include "kepler-orbit/fn/SolveEccentricAnomaly.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
 
@@ -26,23 +27,26 @@ int runSolarSystemEphemerisTests() {
     using namespace math;
     int failureCount = 0;
 
-    // 1. High-eccentricity Halley/bisection Kepler solver accuracy across e in [0, 0.99].
+    // 1. High-eccentricity Halley/bisection Kepler solver accuracy across e in [0, 0.9999] (zero NaN).
     {
         double maximumResidualRadians = 0.0;
         bool allFinite = true;
-        constexpr double eccentricities[]{0.0, 0.0167, 0.0934, 0.2056, 0.65, 0.925, 0.99};
+        constexpr double eccentricities[]{0.0, 0.0167, 0.0934, 0.2056, 0.65, 0.925, 0.99, 0.9999};
         for (const double eccentricity : eccentricities) {
             for (int stepIndex = -180; stepIndex <= 180; ++stepIndex) {
                 const double meanAnomaly = (static_cast<double>(stepIndex) / 180.0) * std::numbers::pi;
-                const double eccentricAnomaly = solveGeneralEccentricAnomaly(meanAnomaly, eccentricity);
-                allFinite &= std::isfinite(eccentricAnomaly);
+                const double eccentricAnomaly = solveEccentricAnomaly(meanAnomaly, eccentricity);
+                const double generalEccentricAnomaly = solveGeneralEccentricAnomaly(meanAnomaly, eccentricity);
+                allFinite &= std::isfinite(eccentricAnomaly) && std::isfinite(generalEccentricAnomaly) &&
+                             eccentricAnomaly == generalEccentricAnomaly;
                 const double residual = std::abs(eccentricAnomaly - eccentricity * std::sin(eccentricAnomaly) -
                                                  std::remainder(meanAnomaly, 2.0 * std::numbers::pi));
                 maximumResidualRadians = std::max(maximumResidualRadians, residual);
             }
         }
         requireSimulationCondition(failureCount, allFinite && maximumResidualRadians < 1.0e-12,
-                                   "Kepler solver converges to < 1e-12 rad across eccentricities [0, 0.99]");
+                                   "Kepler solveEccentricAnomaly never returns NaN and converges < 1e-12 rad up to "
+                                   "e=0.9999");
     }
 
     const auto configuration = makeInitialOrbitConfiguration();
