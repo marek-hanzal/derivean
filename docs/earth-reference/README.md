@@ -1,6 +1,12 @@
 # Earth through time
 
-Open [index.html](index.html) **from a local checkout** for the offline viewer. On GitHub, use the images and links below. The viewer compares any two samples, or one sample and a local game screenshot. Select **2:1 · DeRivean** for a flat map, or **Robinson** for a global overview. The grid is optional.
+Open [index.html](index.html) **from a local checkout** for the offline viewer. On GitHub, use the images and links below. The viewer compares any two samples, or one sample and a local game screenshot. It opens on a **2:1** map without grid lines. Pick **Elevation bands** for the same data in four flat colours, or **Robinson** for a curved overview.
+
+| 250 Ma · [shaded relief](relief/0250.0Ma.webp) | 250 Ma · [elevation bands](bands/0250.0Ma.png) |
+| --- | --- |
+| ![Elevation and water depth](relief/0250.0Ma.webp) | ![Elevation classes with zero shown separately](bands/0250.0Ma.png) |
+
+**Open maps by age** · [540 Ma](bands/0540.0Ma.png) · [400 Ma](bands/0400.0Ma.png) · [250 Ma](bands/0250.0Ma.png) · [160 Ma](bands/0160.0Ma.png) · [100 Ma](bands/0100.0Ma.png) · [today](bands/0000.0Ma.png) · [all 109 PNGs](bands/)
 
 ![Six reference maps from 1,800 Ma to today. Orange shapes show modelled continental blocks. Blue and green maps show water depth and land elevation.](overview.webp)
 
@@ -8,9 +14,9 @@ Open [index.html](index.html) **from a local checkout** for the offline viewer. 
 
 | Age before present | Elapsed Myr | What the reference supports |
 | --- | ---: | --- |
-| 4,568–1,800 Ma | 0–2,768 | [Early Earth](#early-earth) · scenarios, regional evidence and analogues. No continuous global shoreline reconstruction here. |
+| Older than 1,800 Ma | 0 to <2,768 | No comparable global grid in this atlas. [Impact model maps](#early-earth) cover specific physical fields. |
 | 1,800–550 Ma | 2,768–4,018 | [Continental blocks](blocks/) · 26 frames every 50 Myr, plus 540, 250 and 0 Ma for comparison. Explore grouping and separation. |
-| 540–0 Ma | 4,028–4,568 | [Relief](relief/) · 109 elevation and bathymetry grids at roughly 5 Myr intervals. Explore broad basins, shallow seas, lowlands and mountain belts. |
+| 540–0 Ma | 4,028–4,568 | [Relief](relief/) and [bands](bands/) · two views of 109 elevation and bathymetry grids at roughly 5 Myr intervals. Explore broad basins, shallow seas, lowlands and mountain belts. |
 
 ## Three useful comparisons
 
@@ -22,16 +28,12 @@ Open [index.html](index.html) **from a local checkout** for the offline viewer. 
 
 ## Early Earth
 
-[Gallery and credit lines](../credits.md#earth-reference-atlas) · Each picture below opens locally. The research figures linked by title open at the publisher.
+There is no 3,800 Ma coastline map here. The oldest 2:1 continental geometry is [1,800 Ma](blocks/1800Ma.webp) and the oldest 2:1 relief grid is [540 Ma](relief/0540.0Ma.webp). Leave missing times empty.
 
-| Context | Reference | What to compare |
-| --- | --- | --- |
-| Assembly and cooling | [Impact simulation](early/impact.png) · [Kīlauea lava lake](early/kilauea.jpg) | The first is one giant-impact scenario. The second is a modern photograph of cracks and spreading in a cooling surface. Its length and time scales are local. |
-| Early impacts | [Artist's view](early/hadean.jpg) · Marchi et al. [Fig. 2](https://www.nature.com/articles/nature13539/figures/2) and [Extended Data Fig. 5](https://www.nature.com/articles/nature13539/figures/9) | Separate crater footprints, cumulative resurfacing by melt and the area still hot at exposure time. The four melt maps use the authors’ 4,500 Ma origin and cutoffs of 4,475, 4,450, 4,425 and 4,400 Ma. These correspond to **93, 118, 143 and 168 Myr** on the project clock. |
-| Around 4,400 Ma | [Jack Hills zircon evidence](https://doi.org/10.1038/35051550) | An indirect constraint consistent with early liquid water and crustal processing. Neither global ocean coverage nor the shape of land follows from this grain. |
-| Around 3,800 Ma | [Imagined shoreline](early/ancient.jpg) | Local coexistence of exposed volcanic rock and water. Colour, slope and extent are artistic choices. |
-| Archean | [Pilbara today](early/pilbara.jpg) · [Singhbhum evidence](https://doi.org/10.1073/pnas.2105746118) · [Possible haze](early/haze.jpg) | The false-colour satellite view records present exposures. The Singhbhum study argues for regional emergence around 3,300–3,200 Ma. Atmospheric haze would change visibility from orbit. |
-| Around 2,700–2,500 Ma | [Nance, Fig. 2D](early/supercontinents.jpg) | Kenorland is one proposed grouping. Its existence and geometry are uncertain. Compare panels A–C for later hypotheses at different scales. |
+For an impact run, these external maps show outputs from independent numerical models. Keep them separate from the geographic series.
+
+- Marchi et al. [crater footprints](https://www.nature.com/articles/nature13539/figures/2) and [cumulative melt spreading](https://www.nature.com/articles/nature13539/figures/9). The latter uses a 4,500 Ma origin with four cutoffs at 4,475, 4,450, 4,425 and 4,400 Ma. These correspond to **93, 118, 143 and 168 Myr** on the project clock. Previously affected terrain may already have cooled.
+- Abramov et al. [thermal maps, Fig. 6](https://www.nature.com/articles/s41467-026-76978-3/figures/6). The first column shows model surface temperature at about 4,500, 4,400 and 4,250 Ma. The square domain uses model distances. Compare the spatial extent of heating qualitatively, without aligning longitudes or inferring topography.
 
 ## How to compare a run
 
@@ -40,6 +42,19 @@ Open [index.html](index.html) **from a local checkout** for the offline viewer. 
 3. Match spatial support before interpreting fine detail. A 1° grid spans about 111 km north–south on Earth and less east–west near the poles. Use area-weighted aggregates. A fine display grid, specular reflection or exposure change can all mislead.
 4. Across seeds, compare broad distributions and connectivity. For example, count connected high regions at a stated level, wrap longitude, and report the fraction in the largest region. Recheck at another spatial resolution. Compare two snapshots of the same state to isolate rendering and LOD changes.
 5. Keep these references out of simulation inputs, thresholds and pass/fail tests. A mismatch suggests a question. Any physics change needs independent evidence under [Numerical findings](../architecture.md#numerical-findings).
+
+## Elevation bands
+
+Each [indexed PNG](bands/) pairs with the [WebP](relief/) of the same age. Both come from the same original 1° grid. Use the PNG for classification and the WebP for terrain shape. The PNG has no grid lines or shading.
+
+| Index | RGB | Source elevation | CSV field |
+| ---: | --- | --- | --- |
+| 0 | `#123858` | z < −200 m | `below_minus_200_pct` |
+| 1 | `#4EBBC8` | −200 m ≤ z < 0 m | `minus_200_to_below_zero_pct` |
+| 2 | `#FDAC41` | z = 0 m | `at_zero_pct` |
+| 3 | `#F3EBCF` | z > 0 m | `above_zero_pct` |
+
+The 720 × 360 PNGs are north up. Each 0.5° pixel centre takes the nearest source node. For zero-based pixel (x, y) the south-to-north source row is `180 − floor((y + 1) / 2)` and the longitude column is `floor((x + 1) / 2) mod 360`. Each pole has a single pixel row. The antimeridian node spans the two edge columns. This preserves the source classes, including zero, without creating finer terrain. Read the downloaded PNG for exact classes. Projection, browser scaling and optional grid lines can change screen colours.
 
 ## Reading the numbers
 
@@ -66,8 +81,8 @@ The half-width polar caps count. The four percentages sum to 100% before roundin
 
 ## Data and rendering
 
-All 138 WebP maps are 1440 × 720, north up, longitude −180° to +180° from left to right with pixel centres inset by 0.125°. The preview projects rows using linear interpolation between standard 5° Robinson parallels. Use the [credited originals](../credits.md#earth-reference-atlas) for numerical work.
+The 138 WebP maps are 1440 × 720, north up, longitude −180° to +180° from left to right with pixel centres inset by 0.125°. The preview projects rows using linear interpolation between standard 5° Robinson parallels. Use the [credited originals](../credits.md#earth-reference-atlas) for numerical work.
 
 - **Relief.** [EarthByte 1° netCDF archive](https://www.earthbyte.org/webdav/ftp/Data_Collections/Scotese_Wright_2018_PaleoDEM/Scotese_Wright_2018_Maps_1-88_1degX1deg_PaleoDEMS_nc.zip) · MD5 `77147998623ab039d86ff3e0b5e40344`, matching the [v2 deposit](https://doi.org/10.5281/zenodo.5460860). Read `z(lat,lon)`, interpolate bilinearly for display and apply directional shading. Dark blue is deep, turquoise is shallow, green indicates low elevation and ochre through cream marks higher terrain. Colours carry no information about vegetation or ice. Shading, interpolation and compression introduce no additional measurements.
 - **Blocks.** GPlates model manager [Cao2024 configuration](https://portal.gplates.org/static/pmm/config/models_v2_gp.json) · [rotations](https://portal.gplates.org/static/pmm/cao2024/Rotations.zip) and [continental polygons](https://portal.gplates.org/static/pmm/cao2024/ContinentalPolygons.zip). Use both rotation files, reconstruct `shapes_continents.gpmlz` with pyGPlates 1.1.0 at each sample using anchor plate 0, split at the antimeridian and tessellate at 0.35°. Fill the resulting pieces in orange. Their validity intervals limit what can appear at any one time. The dark background is unclassified.
-- **Attribution.** Both map series are adaptations under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) of Scotese & Wright (2018) and Cao et al. (2024). Keep the [source credits](../credits.md#earth-reference-atlas) with exported maps. The early gallery has its own credits. The game loads none of these files.
+- **Attribution.** The relief, band and block maps are adaptations under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) of Scotese & Wright (2018) and Cao et al. (2024). Keep the [source credits](../credits.md#earth-reference-atlas) with exported maps. The game loads none of these files.

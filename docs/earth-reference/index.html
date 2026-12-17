@@ -16,21 +16,19 @@ border:1px solid #b5c6bf;border-radius:6px;padding:8px 12px;min-height:39px}
 select{max-width:100%}button:hover,.upload:hover,select:hover{border-color:#30705e;background:#f2f7ec}
 button:disabled{opacity:.42;cursor:auto}.primary{background:#154f47;color:white;border-color:#154f47}
 .primary:hover{background:#123d38}input{accent-color:#147264}input[type=range]{width:100%;margin:12px 0;cursor:ew-resize}
-main,.gallery{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(20px,3vw,52px)}
+main{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(20px,3vw,52px)}
 main.single{grid-template-columns:minmax(0,1060px);justify-content:center}
 canvas,#localPicture{width:100%;aspect-ratio:2/1;display:block;margin:20px 0 14px;object-fit:contain}
-[hidden]{display:none!important}.sub,footer,figcaption,.note{font-size:14px;color:#425964}
-.legend{gap:6px 15px;font-size:13px;margin:12px 0 4px}.legend i{display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:5px}
+[hidden]{display:none!important}.sub,footer,.note{font-size:14px;color:#425964}
+.legend{gap:6px 15px;font-size:13px;margin:12px 0 4px}.legend i{display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:5px;box-shadow:0 0 0 1px #18394540}
 .controls{margin:9px 0 1px}.controls button{font-size:18px;padding:4px 14px}
-details,footer{margin-top:24px;padding-top:16px;border-top:1px solid #b7c8c0}
-summary{font-weight:650;cursor:pointer}.gallery{grid-template-columns:repeat(3,minmax(0,1fr));gap:24px;margin-top:22px}
-figure{margin:0}.gallery img{width:100%;height:clamp(125px,14vw,245px);object-fit:contain;background:#142b3a}
-figcaption b{display:block;color:#193743;margin-top:6px}footer p,.note{margin-top:9px}.note{max-width:92ch}
-@media(max-width:850px){main,.gallery{grid-template-columns:1fr}header{gap:16px}.spacer{display:none}.gallery img{height:240px}}
+footer{margin-top:24px;padding-top:16px;border-top:1px solid #b7c8c0}
+footer p,.note{margin-top:9px}.note{max-width:92ch}
+@media(max-width:850px){main{grid-template-columns:1fr}header{gap:16px}.spacer{display:none}}
 </style>
 <header>
 <div><div class="tag">DeRivean &nbsp; / &nbsp; Earth reference</div><h1>Earth through time</h1>
-<p class="sub">138 maps · 1,800 Ma to today &nbsp; / &nbsp; Early Earth gallery below</p></div>
+<p class="sub">109 relief grids with two views each · 29 block maps · 1,800 Ma to today</p></div>
 <div class="row"><button id="compare">One map</button><button class="primary" id="choose">Compare a screenshot</button>
 <input hidden id="upload" type="file" accept="image/png,image/jpeg,image/webp"></div>
 </header>
@@ -44,16 +42,18 @@ figcaption b{display:block;color:#193743;margin-top:6px}footer p,.note{margin-to
 <option value="540,540">Blocks and relief · 540 Ma</option>
 <option value="250,250">Blocks and relief · 250 Ma</option>
 <option value="0,0">Blocks and relief · Today</option>
+<option value="250,250,bands">Relief and bands · 250 Ma</option>
+<option value="0,0,bands">Relief and bands · Today</option>
 <option value="" disabled>Custom view</option>
 </select>
 <button id="reset">Reset</button>
-<div class="spacer"></div><label><input id="grid" type="checkbox" checked> 30° grid</label>
-<select id="projection" aria-label="Map projection"><option>Robinson</option><option>2:1 · DeRivean</option></select>
+<div class="spacer"></div><label><input id="grid" type="checkbox"> 30° grid</label>
+<select id="projection" aria-label="Map projection"><option>Robinson</option><option selected>2:1 · DeRivean</option></select>
 </div>
 <template id="panel">
 <section>
 <div class="row"><h2 aria-live="polite"></h2><select class="series" aria-label="Data series">
-<option>Relief</option><option>Continental blocks</option></select></div>
+<option value="relief">Relief</option><option value="bands">Elevation bands</option><option value="blocks">Continental blocks</option></select></div>
 <p class="sub clock"></p><canvas width="1440" height="730" role="img"></canvas>
 <div class="row controls"><button class="older" aria-label="Older map">←</button><select class="age" aria-label="Map age"></select>
 <button class="younger" aria-label="Younger map">→</button></div>
@@ -64,26 +64,9 @@ figcaption b{display:block;color:#193743;margin-top:6px}footer p,.note{margin-to
 <main><section id="local" hidden><div class="row"><h2>DeRivean</h2><button id="close">Back to maps</button></div>
 <p class="sub" id="filename" style="overflow-wrap:anywhere"></p><img id="localPicture" alt="Local screenshot">
 <p class="sub">This file stays on your device. Use a full 2:1 map for a matching view. The screenshot keeps its original projection.</p></section></main>
-<p class="note">Ma = million years before today. The simulation clock uses a 4,568 Myr horizon. Sliders step through samples, with no interpolation in time. Colours show elevation and depth, with pale peaks and green lowlands. Vegetation and ice cover are unspecified.</p>
-<details id="early"><summary>Early Earth · impact maps, illustrations and geological evidence</summary>
-<p class="note">These images show possible processes and local evidence. Global shorelines for these ages are unknown. Dates give geological context only.</p>
-<div class="gallery">
-<figure><a target="_blank" rel="noopener" href="early/impact.png"><img src="early/impact.png" alt="Giant impact · simulation"></a><figcaption><b>Giant impact · simulation</b>Orbital debris in one Moon formation scenario. The project epoch is a convention.<br><a href="https://www.nasa.gov/solar-system/collision-may-have-formed-the-moon-in-mere-hours-simulations-reveal/">NASA Ames / Durham University</a></figcaption></figure>
-<figure><a target="_blank" rel="noopener" href="early/kilauea.jpg"><img src="early/kilauea.jpg" alt="Cooling crust · modern analogue"></a><figcaption><b>Cooling crust · modern analogue</b>Kīlauea in 2021. Compare cracks and spreading on a local lava lake. Planetary scales differ.<br><a href="https://www.usgs.gov/media/images/kilauea-summit-eruption-october-17-2021-0">USGS / M. Patrick</a></figcaption></figure>
-<figure><a target="_blank" rel="noopener" href="early/hadean.jpg"><img src="early/hadean.jpg" alt="Early impacts · illustration"></a><figcaption><b>Early impacts · illustration</b>An imagined surface with local volcanism. The frequency of impacts is unconstrained by this scene.<br><a href="https://astrobiology.nasa.gov/news/re-thinking-a-critical-period-in-earths-history/">NASA Goddard Conceptual Image Lab</a></figcaption></figure>
-<figure><a target="_blank" rel="noopener" href="early/ancient.jpg"><img src="early/ancient.jpg" alt="3,800 Ma · illustration"></a><figcaption><b>3,800 Ma · illustration</b>A possible early shoreline. Its extent and the depicted colours are speculative.<br><a href="https://science.nasa.gov/resource/ancient-earth-surface/">NASA / JPL-Caltech / Lizbeth B. De La Torre</a></figcaption></figure>
-<figure><a target="_blank" rel="noopener" href="early/pilbara.jpg"><img src="early/pilbara.jpg" alt="Pilbara · modern observation"></a><figcaption><b>Pilbara · modern observation</b>False-colour ASTER view of the Hamersley Basin today. The craton preserves Archean rocks.<br><a href="https://science.nasa.gov/earth/earth-observatory/assembling-australia-149654/">NASA Earth Observatory / Joshua Stevens · NASA/METI/AIST/Japan Space Systems, US/Japan ASTER Science Team</a></figcaption></figure>
-<figure><a target="_blank" rel="noopener" href="early/haze.jpg"><img src="early/haze.jpg" alt="Archean haze · illustration"></a><figcaption><b>Archean haze · illustration</b>One atmospheric scenario. A different atmospheric composition would change the view from orbit.<br><a href="https://science.nasa.gov/image-detail/amf-gsfc_20171208_archive_e000132/">NASA Goddard / Francis Reddy</a></figcaption></figure>
-<figure><a target="_blank" rel="noopener" href="early/supercontinents.jpg"><img src="early/supercontinents.jpg" alt="Four proposed supercontinents"></a>
-<figcaption><b>2,700–580 Ma · hypotheses</b>Kenorland, Nuna, Rodinia and Pannotia. Panel D shows one disputed configuration. The panels use different projections and scales.<br>
-<a href="https://doi.org/10.1111/nyas.14849">R. D. Nance (2022), Fig. 2 · CC BY 4.0</a></figcaption></figure>
-<figure><figcaption><b>First 100 Myr of the impact model</b>
-<a href="https://www.nature.com/articles/nature13539/figures/2">Crater footprints ↗</a><br>
-<a href="https://www.nature.com/articles/nature13539/figures/9">Four maps of melt spreading ↗</a>
-<p class="note">Marchi et al. (2014), Fig. 2 and Extended Data Fig. 5. The latter shows cumulative impact effects at 25 Myr intervals from a 4,500 Ma origin. A previously affected region can already be cold. These two source links require a connection.</p></figcaption></figure>
-</div></details>
+<p class="note">Ma = million years before today. The simulation clock uses a 4,568 Myr horizon. Sliders step through samples, with no interpolation in time. Use elevation bands to compare water depths and exposed areas. Orange in this view marks exactly 0 m. The lowlands in shaded relief are green regardless of vegetation.</p>
 <footer>
-<p><b>Relief</b> · <a href="https://doi.org/10.5281/zenodo.5460860">Scotese &amp; Wright (2018), PALEOMAP v2</a> · 1° grid, bilinear rendering and shaded relief. Percentages use area weights on source nodes. Zero elevation is its own class.</p>
+<p><b>Relief</b> · <a href="https://doi.org/10.5281/zenodo.5460860">Scotese &amp; Wright (2018), PALEOMAP v2</a> · Each 1° grid has a shaded view and a four-colour PNG with bands derived from the source elevations. Percentages use area weights on source nodes.</p>
 <p><b>Continental blocks</b> · <a href="https://doi.org/10.5281/zenodo.13628813">Cao et al. (2024), v2.4</a> · Continental polygons rotated with pyGPlates. Dark space has no plotted polygon. Internal edges delimit pieces of the model. The two series use independent models.</p>
 <p>Both series adapted under <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. <a href="coverage.csv" id="csv" download="coverage.csv">Download area estimates (CSV)</a> · <a href="README.md" id="method">Methods and sources</a></p>
 </footer>
@@ -204,12 +187,17 @@ const blocks = [...Array.from({length:26},(_,index)=>1800-50*index),540,250,0];
 // Robinson, interpolated between 5-degree standard parallels (see README).
 const widthFactors = [1,.9986,.9954,.99,.9822,.973,.96,.9427,.9216,.8962,.8679,.835,.7986,.7597,.7186,.6732,.6213,.5722,.5322];
 const heights = [0,.062,.124,.186,.248,.31,.372,.434,.4958,.5571,.6176,.6769,.7346,.7903,.8435,.8936,.9394,.9761,1];
-function project(canvas,picture) {
+function project(canvas,picture,categorical) {
   const context=canvas.getContext('2d'), curved=byId('projection').selectedIndex===0;
   canvas.height=curved?730:720;
   canvas.style.aspectRatio=canvas.width+'/'+canvas.height;
   if (!picture?.complete || !picture.naturalWidth) return;
   const width=canvas.width,height=canvas.height;
+  context.imageSmoothingEnabled=!categorical;
+  if (!curved) {
+    context.drawImage(picture,0,0,width,height);
+    if(!byId('grid').checked) return;
+  }
   const parallels=[];
   for(let row=0; row<height; row++) {
     const distance=Math.abs(2*(row+.5)/height-1);
@@ -219,7 +207,11 @@ function project(canvas,picture) {
     const span=curved?width*(widthFactors[index-1]+fraction*(widthFactors[index]-widthFactors[index-1])):width;
     const latitude=row<height/2?degree:-degree;
     const imageRow=(90-latitude)*picture.naturalHeight/180;
-    context.drawImage(picture,0,Math.max(0,Math.min(picture.naturalHeight-1,imageRow-.5)),picture.naturalWidth,1,(width-span)/2,row,span,1);
+    if(curved){
+      const sourceY=categorical?Math.floor(imageRow):imageRow-.5;
+      const start=Math.max(0,Math.min(picture.naturalHeight-1,sourceY));
+      context.drawImage(picture,0,start,picture.naturalWidth,1,(width-span)/2,row,span,1);
+    }
     parallels.push({span,latitude});
   }
   if(!byId('grid').checked) return;
@@ -242,32 +234,36 @@ function createPanel(name) {
   byId('local').before(panel);
   const el=key=>panel.querySelector(key);
   const slider=el('.slider'), age=el('.age'),series=el('.series'),canvas=el('canvas');
-  let picture,ages,block;
+  let picture,ages;
+  const redraw=()=>project(canvas,picture,series.value==='bands');
   function show(index) {
     slider.value=index;
     age.selectedIndex=index;
     el('.older').disabled=index===0;el('.younger').disabled=index===ages.length-1;
     const time=ages[index],title=time===0?'Today':time+' Ma';
-    const path=block?'blocks/'+String(time).padStart(4,'0')+'Ma.webp':'relief/'+time.toFixed(1).padStart(6,'0')+'Ma.webp';
+    const block=series.value==='blocks', bands=series.value==='bands';
+    const stamp=block?String(time).padStart(4,'0'):time.toFixed(1).padStart(6,'0');
+    const path=series.value+'/'+stamp+(bands?'Ma.png':'Ma.webp');
     const url=path;
     el('h2').textContent=title;
     el('.clock').textContent='DeRivean · '+Number((4568-time).toFixed(1))+' Myr  /  '+(index+1)+' of '+ages.length;
     const labels=block?['Continental polygons','Unspecified background']:['> 0 m','= 0 m','−200 to < 0 m','< −200 m'];
-    const colours=block?['#edb577','#142b3a']:['#a4b374','#b4bd83','#63bcbe','#185981'];
+    const colours=block?['#edb577','#142b3a']:bands?['#F3EBCF','#FDAC41','#4EBBC8','#123858']:['#a4b374','#b4bd83','#63bcbe','#185981'];
     el('.legend').innerHTML=labels.map((label,i)=>'<span><i style="background:'+colours[i]+'"></i>'+label+(block?'':' · '+relief[index][i+1].toFixed(2)+'%')+'</span>').join('');
-    el('.source').innerHTML=(block?'Cao et al. · Model boundaries only. Exposure unknown.':'PALEOMAP · Area shares from 1° grid nodes.')+' <a target="_blank" rel="noopener">WebP ↗</a>';
+    el('.source').innerHTML=(block?'Cao et al. · Model boundaries only. Exposure unknown.':'PALEOMAP · Area shares from 1° grid nodes.')+' <a target="_blank" rel="noopener"></a>';
+    el('a').textContent=(bands?'PNG':'WebP')+' ↗';
     el('a').href=url;
-    canvas.setAttribute('aria-label',series.value+' · '+title);
+    canvas.setAttribute('aria-label',series.selectedOptions[0].text+' · '+title);
     picture=new Image();
     const current=picture;
     canvas.getContext('2d').clearRect(0,0,canvas.width,canvas.height);
-    current.onload=()=>{if(current===picture)project(canvas,current)};
+    current.onload=()=>{if(current===picture)redraw()};
     current.onerror=()=>{if(current===picture)el('.source').textContent='Missing image · '+path};
     current.src=url;
   }
-  function set(useBlocks,time) {
-    block=useBlocks;series.selectedIndex=block?1:0;
-    ages=block?blocks:relief.map(entry=>entry[0]);
+  function set(layer,time) {
+    series.value=layer;
+    ages=layer==='blocks'?blocks:relief.map(entry=>entry[0]);
     slider.max=ages.length-1;age.replaceChildren();
     ages.forEach(value=>age.add(new Option(value+' Ma')));
     const nearest=ages.reduce((a,b)=>Math.abs(a-time)<Math.abs(b-time)?a:b);
@@ -278,8 +274,8 @@ function createPanel(name) {
   age.onchange=()=>custom(age.selectedIndex);
   el('.older').onclick=()=>custom(+slider.value-1);
   el('.younger').onclick=()=>custom(+slider.value+1);
-  series.onchange=()=>{byId('pair').value='';set(series.selectedIndex===1,ages[+slider.value])};
-  return {panel,set,redraw:()=>project(canvas,picture)};
+  series.onchange=()=>{byId('pair').value='';set(series.value,ages[+slider.value])};
+  return {panel,set,redraw};
 }
 const left=createPanel('A'),right=createPanel('B');
 const pair=byId('pair'),main=document.querySelector('main');
@@ -293,8 +289,10 @@ function compare(mode) {
   }
 }
 function preset(){
-  const [a,b]=pair.value.split(',').map(Number);
-  compare('pair');left.set(a>540||a===b,a);right.set(b>540,b);
+  const [a,b,style]=pair.value.split(',');
+  compare('pair');
+  left.set(!style && (+a>540||a===b)?'blocks':'relief',+a);
+  right.set(style || (+b>540?'blocks':'relief'),+b);
 }
 byId('compare').onclick=()=>{compare(right.panel.hidden?'pair':'single');pair.value=''};
 byId('close').onclick=()=>compare('pair');
@@ -302,13 +300,13 @@ byId('choose').onclick=()=>byId('upload').click();
 byId('upload').onchange=event=>{
   const file=event.target.files[0];if(!file)return;
   compare('pair');compare('file');pair.value='';
-  byId('projection').selectedIndex=1;left.redraw();right.redraw();
+  byId('projection').selectedIndex=1;byId('grid').checked=false;left.redraw();right.redraw();
   byId('filename').textContent=file.name;
   byId('localPicture').onerror=()=>{byId('filename').textContent='Choose a readable PNG, JPEG or WebP.'};
   byId('localPicture').src=URL.createObjectURL(file);
 };
 byId('projection').onchange=byId('grid').onchange=()=>{left.redraw();right.redraw()};
-byId('reset').onclick=()=>{pair.selectedIndex=0;byId('projection').selectedIndex=0;byId('grid').checked=true;preset()};
+byId('reset').onclick=()=>{pair.selectedIndex=0;byId('projection').selectedIndex=1;byId('grid').checked=false;preset()};
 pair.onchange=preset;preset();
 </script>
 </html>
