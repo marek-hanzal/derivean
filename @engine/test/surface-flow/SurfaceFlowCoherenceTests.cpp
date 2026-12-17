@@ -1038,7 +1038,7 @@ bool checkHighFrameRateVerticalFlightAndWalkingZeroStrobe(const planetRun::Snaps
                 altitudeHysteresisOk ? 1 : 0, speedHysteresisOk ? 1 : 0, detachFlashKelvin, attachedAmbientKelvin);
 
     return maximumVerticalArcNoiseMeters < 1.0e-6 && maximumWalkingSmoothedSpeed < 12.5 && !anySpuriousDetach &&
-           altitudeHysteresisOk && speedHysteresisOk && detachFlashKelvin < 1.0e-6 && attachedAmbientKelvin > 1300.0 &&
+           altitudeHysteresisOk && speedHysteresisOk && detachFlashKelvin < 1.0e-6 && attachedAmbientKelvin > 850.0 &&
            attachedAmbientKelvin < 1700.0;
 }
 

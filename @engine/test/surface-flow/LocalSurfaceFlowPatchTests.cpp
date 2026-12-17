@@ -2134,6 +2134,8 @@ bool checkAuthoritativePendingMobileFluidIngestion() {
         for (auto& component : materialCell.components) {
             component.solidMassKilograms += component.liquidMassKilograms;
             component.liquidMassKilograms = 0.0;
+            component.solidVolumeCubicMeters += component.liquidVolumeCubicMeters;
+            component.liquidVolumeCubicMeters = 0.0;
         }
     }
     modifiedSnapshot->material =

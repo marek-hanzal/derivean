@@ -202,7 +202,8 @@ inline void checkSingleCellSpikeMonotonicityAndColdMountainRetention(int& failur
                 surfaceGrid, *mapping, lookup, stratInputs, oneMillionYearsSeconds, configuration, state, queue);
             if (removedMassAccumulator != nullptr) {
                 *removedMassAccumulator +=
-                    summary.delaminatedCrustMassKilograms + summary.thermallyAblatedCrustMassKilograms;
+                    summary.delaminatedCrustMassKilograms + summary.thermallyAblatedCrustMassKilograms +
+                    summary.subductionMantleRecycledMassKilograms - summary.accretedRidgeBasaltMassKilograms;
             }
         };
 

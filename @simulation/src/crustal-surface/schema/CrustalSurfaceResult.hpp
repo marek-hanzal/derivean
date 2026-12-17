@@ -26,11 +26,14 @@ struct CrustalSurfaceResult {
     double thermallyAblatedCrustMassKilograms = 0.0;
     double subductedCrustVolumeCubicMeters = 0.0;
     double subductedCrustMassKilograms = 0.0;
+    double subductionMantleRecycledVolumeCubicMeters = 0.0;
+    double subductionMantleRecycledMassKilograms = 0.0;
     double arcEmplacedCrustVolumeCubicMeters = 0.0;
     double arcEmplacedCrustMassKilograms = 0.0;
     double accretedRidgeBasaltVolumeCubicMeters = 0.0;
     double accretedRidgeBasaltMassKilograms = 0.0;
     double channelFlowTransportedVolumeCubicMeters = 0.0;
+    std::uint32_t channelFlowUnconvergedSubstepCount = 0U;
     std::uint32_t activeSubductionTrenchCellCount = 0U;
     std::uint32_t activeVolcanicArcCellCount = 0U;
     double arcFluxFiftyPercentAreaFraction = 0.0;

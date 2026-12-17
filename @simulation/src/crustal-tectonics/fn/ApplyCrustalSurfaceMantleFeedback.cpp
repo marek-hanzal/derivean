@@ -1,3 +1,6 @@
+// Cohesive two-way 2D-to-3D crustal-surface mantle feedback kernel (~370 lines): conservatively materializes
+// 2D-formed dense metamorphic roots (e.g. eclogite) from same-family parent/basement silicate in K-1 before
+// equal-mass K-1 <-> K-2 counter-exchange, converts ridge basalt in K-1, and balances cold-slab K-2 cooling.
 #include "crustal-tectonics/fn/ApplyCrustalSurfaceMantleFeedback.hpp"
 
 #include "crustal-surface/fn/CrustalStratigraphyHelpers.hpp"
@@ -14,6 +17,106 @@
 #include <vector>
 
 namespace derivean::simulation::crustalTectonics {
+namespace {
+
+// Materializes a 2D-formed non-volatile recycled species deficit (e.g. petrologic eclogite absent from 3D K-1)
+// strictly inside K-1 from the same conserved chemical family (direct metamorphic/differentiation parents first,
+// then mantle basement, then other non-buoyant same-family rock), conserving total cell mass, conserved chemical
+// family mass, internal energy, and conserved-family radiogenic inventory identically.
+[[nodiscard]] double materializeDeficitFromSameChemicalFamily(const crustalSurface::SpeciesPropertyLookup& lookup,
+                                                              std::uint8_t targetSpeciesKey, std::uint8_t basementKey,
+                                                              double requestedDeficitKilograms,
+                                                              std::size_t surfaceOffset, std::size_t targetSpeciesIndex,
+                                                              matter::DenseSpeciesTable& tableInOut) noexcept {
+    if (!(requestedDeficitKilograms > 0.0) || targetSpeciesKey == 0U ||
+        targetSpeciesKey >= crustalSurface::maximumIndexedSpeciesKey) {
+        return 0.0;
+    }
+    const auto* targetEquation = lookup.equations[targetSpeciesKey];
+    if (targetEquation == nullptr ||
+        targetEquation->conservedChemicalFamily == thermodynamics::volatileChemicalFamily ||
+        targetEquation->volatileCondensationTemperatureKelvin > 0.0) {
+        return 0.0;
+    }
+    const std::uint32_t targetFamily = targetEquation->conservedChemicalFamily;
+    const double mantleDensity = lookup.defaultMantleDensityKilogramsPerCubicMeter;
+    const std::size_t speciesCount = tableInOut.componentKeys.size();
+    double remainingDeficit = requestedDeficitKilograms;
+    double totalMaterialized = 0.0;
+
+    const auto convertFromSlot = [&](std::size_t donorSlot, double maximumFraction) noexcept {
+        if (!(remainingDeficit > 0.0) || donorSlot == targetSpeciesIndex || donorSlot >= speciesCount) {
+            return;
+        }
+        const double availableDonor = tableInOut.cellSpeciesMassesKilograms[surfaceOffset + donorSlot];
+        if (!(availableDonor > 0.0)) {
+            return;
+        }
+        const double convertible = std::min(remainingDeficit, maximumFraction * availableDonor);
+        if (!(convertible > 0.0)) {
+            return;
+        }
+        tableInOut.cellSpeciesMassesKilograms[surfaceOffset + donorSlot] -= convertible;
+        tableInOut.cellSpeciesMassesKilograms[surfaceOffset + targetSpeciesIndex] += convertible;
+        remainingDeficit -= convertible;
+        totalMaterialized += convertible;
+    };
+
+    // Tier 1: Direct metamorphic or differentiation parent in the same conserved chemical family (e.g. basalt ->
+    // eclogite, forsterite -> basalt).
+    for (std::size_t slot = 0U; slot < speciesCount && remainingDeficit > 0.0; ++slot) {
+        if (slot == targetSpeciesIndex) {
+            continue;
+        }
+        const std::uint32_t donorKey = tableInOut.componentKeys[slot];
+        if (donorKey == 0U || donorKey >= crustalSurface::maximumIndexedSpeciesKey) {
+            continue;
+        }
+        const auto* donorEquation = lookup.equations[donorKey];
+        if (donorEquation == nullptr || donorEquation->conservedChemicalFamily != targetFamily ||
+            donorEquation->volatileCondensationTemperatureKelvin > 0.0) {
+            continue;
+        }
+        const bool isDirectParent = (donorEquation->metamorphicProductComponent == targetSpeciesKey) ||
+                                    (donorEquation->partialMeltProductComponent == targetSpeciesKey);
+        if (isDirectParent) {
+            convertFromSlot(slot, 0.95);
+        }
+    }
+
+    // Tier 2: Mantle basement species in the same conserved chemical family (e.g. forsterite).
+    if (remainingDeficit > 0.0 && basementKey > 0U && basementKey != targetSpeciesKey &&
+        basementKey < crustalSurface::maximumIndexedSpeciesKey && lookup.equations[basementKey] != nullptr &&
+        lookup.equations[basementKey]->conservedChemicalFamily == targetFamily) {
+        const std::size_t basementSlot =
+            matter::findSpeciesColumnIndex(tableInOut, static_cast<std::uint32_t>(basementKey));
+        convertFromSlot(basementSlot, 0.50);
+    }
+
+    // Tier 3: Other non-volatile, non-buoyant same-family species (preserving buoyant continental crust).
+    for (std::size_t slot = 0U; slot < speciesCount && remainingDeficit > 0.0; ++slot) {
+        if (slot == targetSpeciesIndex) {
+            continue;
+        }
+        const std::uint32_t donorKey = tableInOut.componentKeys[slot];
+        if (donorKey == 0U || donorKey == basementKey || donorKey >= crustalSurface::maximumIndexedSpeciesKey) {
+            continue;
+        }
+        const auto* donorEquation = lookup.equations[donorKey];
+        if (donorEquation == nullptr || donorEquation->conservedChemicalFamily != targetFamily ||
+            donorEquation->volatileCondensationTemperatureKelvin > 0.0) {
+            continue;
+        }
+        if (crustalSurface::isSpeciesBuoyantEndmember(lookup, static_cast<std::uint8_t>(donorKey), mantleDensity)) {
+            continue;
+        }
+        convertFromSlot(slot, 0.50);
+    }
+
+    return totalMaterialized;
+}
+
+} // namespace
 
 std::expected<CrustalSurfaceMantleFeedbackSummary, std::string> applyCrustalSurfaceMantleFeedback(
     world::MaterialFields& fields, std::span<const thermodynamics::ComponentLaw> laws,
@@ -60,6 +163,9 @@ std::expected<CrustalSurfaceMantleFeedbackSummary, std::string> applyCrustalSurf
             extraKeys.push_back(ridgeProductKey);
         }
         if (hasRecycledRoots) {
+            if (basementKey > 0U) {
+                extraKeys.push_back(static_cast<std::uint32_t>(basementKey));
+            }
             for (const auto& entry : columnRecycledRootMasses) {
                 if (entry.speciesKey > 0U && entry.massKilograms > 0.0) {
                     extraKeys.push_back(static_cast<std::uint32_t>(entry.speciesKey));
@@ -71,19 +177,26 @@ std::expected<CrustalSurfaceMantleFeedbackSummary, std::string> applyCrustalSurf
         const std::size_t speciesCount = table.componentKeys.size();
         bool tableChanged = false;
 
-        // 1. Equal-mass counter-exchange returning delaminated / ablated 2D crustal roots from K-1 into K-2.
+        // 1. Equal-mass counter-exchange returning delaminated / ablated 2D crustal roots from K-1 into K-2,
+        //    conservatively materializing 2D-formed dense metamorphic products (e.g. eclogite) from parent/basement
+        //    silicate in K-1 before exchange so recycled dense roots never stall at zero 3D inventory.
         if (hasRecycledRoots && speciesCount > 0U) {
             std::vector<double> preExchangeMantleMasses(speciesCount, 0.0);
+            world::CompensatedSum requestedMassSum{};
             world::CompensatedSum returnedMassSum{};
+            world::CompensatedSum residualMassSum{};
+            world::CompensatedSum materializedMassSum{};
 
             for (const auto& entry : columnRecycledRootMasses) {
                 if (entry.mantleColumnIndex >= columnCount || !(entry.massKilograms > 0.0) ||
                     !std::isfinite(entry.massKilograms)) {
                     continue;
                 }
+                world::accumulate(requestedMassSum, entry.massKilograms);
                 const std::size_t speciesIndex =
                     matter::findSpeciesColumnIndex(table, static_cast<std::uint32_t>(entry.speciesKey));
                 if (speciesIndex >= speciesCount) {
+                    world::accumulate(residualMassSum, entry.massKilograms);
                     continue;
                 }
                 const std::uint32_t surfaceCell = world::surfaceCellIndex(entry.mantleColumnIndex, radialLayerCount);
@@ -92,10 +205,6 @@ std::expected<CrustalSurfaceMantleFeedbackSummary, std::string> applyCrustalSurf
                 const std::size_t surfaceOffset = static_cast<std::size_t>(surfaceCell) * speciesCount;
                 const std::size_t mantleOffset = static_cast<std::size_t>(mantleCell) * speciesCount;
 
-                const double availableSurfaceSpecies = table.cellSpeciesMassesKilograms[surfaceOffset + speciesIndex];
-                if (!(availableSurfaceSpecies > 0.0)) {
-                    continue;
-                }
                 double surfaceTotalMass = 0.0;
                 double mantleTotalMass = 0.0;
                 for (std::size_t slot = 0U; slot < speciesCount; ++slot) {
@@ -105,12 +214,27 @@ std::expected<CrustalSurfaceMantleFeedbackSummary, std::string> applyCrustalSurf
                     mantleTotalMass += mantleMass;
                 }
                 if (!(surfaceTotalMass > 0.0) || !(mantleTotalMass > 0.0)) {
+                    world::accumulate(residualMassSum, entry.massKilograms);
                     continue;
                 }
 
-                const double transferMass =
-                    std::min({entry.massKilograms, 0.5 * availableSurfaceSpecies, 0.25 * mantleTotalMass});
+                const double cappedRequestMass =
+                    std::min({entry.massKilograms, 0.25 * mantleTotalMass, 0.50 * surfaceTotalMass});
+                double availableSurfaceSpecies = table.cellSpeciesMassesKilograms[surfaceOffset + speciesIndex];
+                double materializedMass = 0.0;
+                if (availableSurfaceSpecies < cappedRequestMass) {
+                    materializedMass = materializeDeficitFromSameChemicalFamily(
+                        lookup, entry.speciesKey, basementKey, cappedRequestMass - availableSurfaceSpecies,
+                        surfaceOffset, speciesIndex, table);
+                    if (materializedMass > 0.0) {
+                        availableSurfaceSpecies = table.cellSpeciesMassesKilograms[surfaceOffset + speciesIndex];
+                        tableChanged = true;
+                    }
+                }
+
+                const double transferMass = std::min(cappedRequestMass, availableSurfaceSpecies);
                 if (!(transferMass > 0.0)) {
+                    world::accumulate(residualMassSum, entry.massKilograms);
                     continue;
                 }
 
@@ -118,7 +242,8 @@ std::expected<CrustalSurfaceMantleFeedbackSummary, std::string> applyCrustalSurf
                 const double mantleSpecificEnergy = fields.internalEnergyJoules[mantleCell] / mantleTotalMass;
                 const double returnFraction = transferMass / mantleTotalMass;
 
-                table.cellSpeciesMassesKilograms[surfaceOffset + speciesIndex] -= transferMass;
+                table.cellSpeciesMassesKilograms[surfaceOffset + speciesIndex] =
+                    std::max(0.0, table.cellSpeciesMassesKilograms[surfaceOffset + speciesIndex] - transferMass);
                 table.cellSpeciesMassesKilograms[mantleOffset + speciesIndex] += transferMass;
                 for (std::size_t slot = 0U; slot < speciesCount; ++slot) {
                     const double upwardMass = returnFraction * preExchangeMantleMasses[slot];
@@ -133,9 +258,14 @@ std::expected<CrustalSurfaceMantleFeedbackSummary, std::string> applyCrustalSurf
                 fields.internalEnergyJoules[surfaceCell] += netSurfaceEnergyDelta;
                 fields.internalEnergyJoules[mantleCell] -= netSurfaceEnergyDelta;
                 world::accumulate(returnedMassSum, transferMass);
+                world::accumulate(materializedMassSum, materializedMass);
+                world::accumulate(residualMassSum, std::max(0.0, entry.massKilograms - transferMass));
                 tableChanged = true;
             }
+            summary.recycledRootMassRequestedKilograms = world::combined(requestedMassSum);
             summary.recycledRootMassReturnedKilograms = world::combined(returnedMassSum);
+            summary.recycledRootMassResidualKilograms = world::combined(residualMassSum);
+            summary.recycledRootMassMaterializedKilograms = world::combined(materializedMassSum);
         }
 
         // 2. Conservative silicate-family conversion of mantle basement into decompression ridge basalt inside K-1.

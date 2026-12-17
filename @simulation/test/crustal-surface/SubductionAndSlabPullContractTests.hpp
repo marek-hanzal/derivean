@@ -415,7 +415,8 @@ inline void checkSubductionAndSlabPullContracts(int& failures) {
         const double thicknessHundredMyr =
             static_cast<double>(coolingOneStepState.thermalLithosphereThicknessMeters[0U]);
 
-        // Divergent spreading ridge resets mature 85 km lithosphere downward toward hot 4 km ridge crust.
+        // Divergent spreading ridge over hot super-solidus mantle resets mature 85 km lithosphere downward toward hot
+        // 4 km ridge crust, whereas cold sub-solidus divergence without asthenospheric upwelling must not reset H_th.
         auto ridgeState = coolingOneStepState;
         const core::Vector3Double ridgeOrigin = surfaceGrid.cellDirections[0U];
         const double spreadSpeed = 0.08 / chronology::secondsPerJulianYear;
@@ -431,17 +432,75 @@ inline void checkSubductionAndSlabPullContracts(int& failures) {
                     static_cast<float>(core::computeDotProduct(velocity, surfaceGrid.cellNorthTangents[cell]));
             }
         }
+        auto coldDivergenceState = ridgeState;
+        auto thickNonUpwellingState = ridgeState;
+        thickNonUpwellingState.layerThicknessMeters[crustalSurface::lowerCrustLayerIndex].assign(cellCount, 20000.0F);
+        auto thickUpwellingState = thickNonUpwellingState;
         (void)crustalSurface::evolveCrustalStratigraphy(surfaceGrid, *mapping, lookup, staticCoolingInputs,
                                                         3.0 * oneMillionYearsSeconds, configuration, ridgeState);
         const double ridgeAxisThickness = static_cast<double>(ridgeState.thermalLithosphereThicknessMeters[0U]);
+
+        const std::vector<double> coldSubSolidusMantleTemperature(cellCount, 1200.0);
+        const crustalSurface::StratigraphyEvolutionInputs coldDivergenceInputs{
+            .surfaceGravityMetersPerSecondSquared = gravity,
+            .lithosphereThicknessMeters = lithosphere,
+            .asthenosphereViscosityPascalSeconds = asthenosphere,
+            .upperMantleTemperatureKelvin = coldSubSolidusMantleTemperature,
+            .upperMantleDensityKilogramsPerCubicMeter = mantleDensity,
+            .dynamicTopographyMeters = zeroDynamic,
+            .fluidMobilityFactors = zeroMobility,
+        };
+        (void)crustalSurface::evolveCrustalStratigraphy(surfaceGrid, *mapping, lookup, coldDivergenceInputs,
+                                                        3.0 * oneMillionYearsSeconds, configuration,
+                                                        coldDivergenceState);
+        const double coldDivergenceAxisThickness =
+            static_cast<double>(coldDivergenceState.thermalLithosphereThicknessMeters[0U]);
+
+        // Thick unbroken basalt crust (20 km) over hot super-solidus mantle (1600 K): non-upwelling mantle interior
+        // (div_mantle == 0) resists circular thermal-ridge-push runaway, whereas an active mantle upwelling
+        // (div_mantle > 0) thins the overlying thermal lithosphere smoothly.
+        const std::vector<double> zeroMantleDivergence(cellCount, 0.0);
+        const std::vector<double> activeMantleUpwelling(cellCount, 4.0e-15);
+        const crustalSurface::StratigraphyEvolutionInputs thickNonUpwellingInputs{
+            .surfaceGravityMetersPerSecondSquared = gravity,
+            .lithosphereThicknessMeters = lithosphere,
+            .asthenosphereViscosityPascalSeconds = asthenosphere,
+            .upperMantleTemperatureKelvin = mantleTemperature,
+            .upperMantleDensityKilogramsPerCubicMeter = mantleDensity,
+            .dynamicTopographyMeters = zeroDynamic,
+            .fluidMobilityFactors = zeroMobility,
+            .upperMantleHorizontalDivergencesPerSecond = zeroMantleDivergence,
+        };
+        const crustalSurface::StratigraphyEvolutionInputs thickUpwellingInputs{
+            .surfaceGravityMetersPerSecondSquared = gravity,
+            .lithosphereThicknessMeters = lithosphere,
+            .asthenosphereViscosityPascalSeconds = asthenosphere,
+            .upperMantleTemperatureKelvin = mantleTemperature,
+            .upperMantleDensityKilogramsPerCubicMeter = mantleDensity,
+            .dynamicTopographyMeters = zeroDynamic,
+            .fluidMobilityFactors = zeroMobility,
+            .upperMantleHorizontalDivergencesPerSecond = activeMantleUpwelling,
+        };
+        (void)crustalSurface::evolveCrustalStratigraphy(surfaceGrid, *mapping, lookup, thickNonUpwellingInputs,
+                                                        oneMillionYearsSeconds, configuration, thickNonUpwellingState);
+        (void)crustalSurface::evolveCrustalStratigraphy(surfaceGrid, *mapping, lookup, thickUpwellingInputs,
+                                                        oneMillionYearsSeconds, configuration, thickUpwellingState);
+        const double thickNonUpwellingAxisThickness =
+            static_cast<double>(thickNonUpwellingState.thermalLithosphereThicknessMeters[0U]);
+        const double thickUpwellingAxisThickness =
+            static_cast<double>(thickUpwellingState.thermalLithosphereThicknessMeters[0U]);
 
         requireSimulationCondition(
             failures,
             thicknessThirtyMyr > 55000.0 && thicknessThirtyMyr < 65000.0 && thicknessHundredMyr > 82000.0 &&
                 thicknessHundredMyr < 92000.0 && substepDifferenceMeters < 1.0 &&
-                ridgeAxisThickness < thicknessHundredMyr - 15000.0,
+                ridgeAxisThickness < thicknessHundredMyr - 15000.0 &&
+                coldDivergenceAxisThickness >= thicknessHundredMyr &&
+                thickNonUpwellingAxisThickness >= thicknessHundredMyr &&
+                thickUpwellingAxisThickness < thicknessHundredMyr - 5000.0,
             "Advected 2D oceanic lithosphere follows Stein & Stein (1992) cooling (~60 km @ 30 Myr, ~85 km @ 100 Myr, "
-            "exact semigroup) and resets downward at divergent spreading ridges");
+            "exact semigroup), resets downward at hot super-solidus ridges and active mantle upwellings, and resists "
+            "cold sub-solidus or non-upwelling thick-crust runaway");
 
         // One-sided asymmetric trench slab pull imparts exact zero net global torque while driving toroidal rotation.
         crustalSurface::ThinShellCellInputs slabInputs{};

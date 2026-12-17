@@ -513,6 +513,154 @@ void checkPhase4g6b2PetrologySyncAndTwoWayMantleFeedback(int& failures) {
             "Krok 3: Two-way delamination root return, ridge basalt conversion, and cold-slab upper-mantle cooling "
             "conserve chemical-family mass (<1e-13) and exact planetary internal energy (<1e-13)");
     }
+
+    // 4. Phase 4G-6g: 2D->3D Eclogite Delamination Materialization & Conservation Contract.
+    //    Start with ONLY parent basalt + forsterite in 3D K-1 (0 kg eclogite), form dense eclogite in 2D petrology,
+    //    delaminate it, and verify ~100% transfers into 3D K-2 with < 1e-13 mass, energy, and radiogenic conservation.
+    {
+        planetInitialization::PlanetInitializationConfiguration initializationConfiguration{};
+        initializationConfiguration.seed = 43U;
+        initializationConfiguration.subdivisionLevel = 1U;
+        initializationConfiguration.radialLayerCount = 6U;
+        initializationConfiguration.potentialTemperatureKelvin = 1650.0;
+        initializationConfiguration.mixingAmplitude = 0.0;
+        auto initialized = planetInitialization::initializePlanet(initializationConfiguration);
+        requireSimulationCondition(failures, initialized.has_value(),
+                                   "Eclogite delamination materialization sphere initializes");
+        if (!initialized) {
+            return;
+        }
+        world::MaterialFields fields = *initialized->matter->fields;
+        const std::uint32_t columnCount = fields.grid->totalCellCount;
+        const std::uint32_t layerCount = fields.radialLayerCount;
+        const std::uint32_t surfaceCellZero = world::surfaceCellIndex(0U, layerCount);
+        const std::uint32_t mantleCellZero = world::columnCellIndex(0U, layerCount - 2U, layerCount);
+
+        const double seededBasaltMass = 0.25 * world::cellMassKilograms(fields, surfaceCellZero);
+        static_cast<void>(matter::adjustCellComponentMass(fields, surfaceCellZero, thermodynamics::forsteriteComponent,
+                                                          -seededBasaltMass));
+        static_cast<void>(matter::adjustCellComponentMass(fields, surfaceCellZero, thermodynamics::basaltComponent,
+                                                          seededBasaltMass));
+
+        const std::uint32_t surfaceLevel =
+            crustalSurface::computeCrustalSurfaceSubdivisionLevel(fields.grid->subdivisionLevel);
+        const auto surfaceHierarchy = sphericalMultigrid::acquireSphericalGridHierarchy(surfaceLevel);
+        const auto mapping =
+            sphericalMultigrid::acquireMantleToSurfaceGridMapping(fields.grid->subdivisionLevel, surfaceLevel);
+        requireSimulationCondition(failures, surfaceHierarchy && mapping && !surfaceHierarchy->gridsByLevel.empty(),
+                                   "Eclogite delamination test acquires L=1 -> L=3 surface grid and mapping");
+        if (!surfaceHierarchy || !mapping || surfaceHierarchy->gridsByLevel.empty()) {
+            return;
+        }
+        const auto& surfaceGrid = *surfaceHierarchy->gridsByLevel.back();
+        const std::vector<double> coldSkinTemperatures(columnCount, 300.0);
+        auto initializedSurface =
+            crustalSurface::initializeCrustalSurface(fields, initialized->material, laws, coldSkinTemperatures);
+        requireSimulationCondition(failures, initializedSurface.has_value(),
+                                   "Eclogite delamination test initializes 2D surface state");
+        if (!initializedSurface) {
+            return;
+        }
+
+        crustalSurface::CrustalSurfaceState surfaceState = std::move(*initializedSurface);
+        const std::uint32_t surfaceCellCount = surfaceGrid.totalCellCount;
+        const auto basaltKey = static_cast<std::uint8_t>(thermodynamics::basaltComponent);
+        const auto felsicKey = static_cast<std::uint8_t>(thermodynamics::felsicComponent);
+        const auto eclogiteKey = static_cast<std::uint8_t>(thermodynamics::eclogiteComponent);
+        surfaceState.surfaceSkinTemperatureKelvin.assign(surfaceCellCount, 300.0F);
+        for (std::uint32_t cellIndex = 0U; cellIndex < surfaceCellCount; ++cellIndex) {
+            if (mapping->parentMantleColumnBySurfaceCell[cellIndex] == 0U) {
+                surfaceState.layerThicknessMeters[crustalSurface::upperCrustLayerIndex][cellIndex] = 25000.0F;
+                surfaceState.layerPrimarySpeciesKeys[crustalSurface::upperCrustLayerIndex][cellIndex] = felsicKey;
+                surfaceState.layerThicknessMeters[crustalSurface::lowerCrustLayerIndex][cellIndex] = 60000.0F;
+                surfaceState.layerPrimarySpeciesKeys[crustalSurface::lowerCrustLayerIndex][cellIndex] = basaltKey;
+            }
+        }
+
+        const auto lookup = crustalSurface::buildSpeciesPropertyLookup(laws);
+        const std::vector<double> gravity(surfaceCellCount, 9.81);
+        const std::vector<double> lithosphere(surfaceCellCount, 95000.0);
+        const std::vector<double> asthenosphereViscosity(surfaceCellCount, 1.0e19);
+        const std::vector<double> upperMantleTemperature(surfaceCellCount, 1650.0);
+        const std::vector<double> upperMantleDensity(surfaceCellCount, 3300.0);
+        const std::vector<double> zeroDynamicTopography(surfaceCellCount, 0.0);
+        const crustalSurface::StratigraphyEvolutionInputs petrologyInputs{
+            .surfaceGravityMetersPerSecondSquared = gravity,
+            .lithosphereThicknessMeters = lithosphere,
+            .asthenosphereViscosityPascalSeconds = asthenosphereViscosity,
+            .upperMantleTemperatureKelvin = upperMantleTemperature,
+            .upperMantleDensityKilogramsPerCubicMeter = upperMantleDensity,
+            .dynamicTopographyMeters = zeroDynamicTopography,
+        };
+        const auto petrologySummary = crustalSurface::applyStratigraphicMetamorphismAndAnatexis(
+            surfaceGrid, lookup, petrologyInputs, 8.0e6 * chronology::secondsPerJulianYear, surfaceState, nullptr,
+            mapping.get());
+
+        double requestedEclogiteMass = 0.0;
+        for (const auto& entry : petrologySummary.columnRecycledRootMasses) {
+            if (entry.mantleColumnIndex == 0U && entry.speciesKey == eclogiteKey) {
+                requestedEclogiteMass += entry.massKilograms;
+            }
+        }
+
+        auto sumRadiogenicPower = [&](const world::MaterialFields& currentFields) {
+            auto powers = thermalEvolution::computeCellReferenceRadiogenicPowersWatts(currentFields, laws);
+            if (!powers) {
+                return 0.0;
+            }
+            world::CompensatedSum sum{};
+            for (double power : *powers) {
+                world::accumulate(sum, power);
+            }
+            return world::combined(sum);
+        };
+        const world::MaterialFields beforeFields = fields;
+        world::CompensatedSum energyBeforeSum{};
+        for (double cellEnergy : beforeFields.internalEnergyJoules) {
+            world::accumulate(energyBeforeSum, cellEnergy);
+        }
+        const double energyBefore = world::combined(energyBeforeSum);
+        const double radiogenicBefore = sumRadiogenicPower(beforeFields);
+
+        const std::vector<double> zeroDivergences(columnCount, 0.0);
+        const std::vector<double> zeroRidgeBasalt(columnCount, 0.0);
+        const std::vector<double> zeroSlabCooling(columnCount, 0.0);
+        auto feedback = crustalTectonics::applyCrustalSurfaceMantleFeedback(
+            fields, laws, zeroDivergences, petrologySummary.columnRecycledRootMasses, zeroRidgeBasalt, zeroSlabCooling);
+        requireSimulationCondition(failures, feedback.has_value() && feedback->fieldsModified,
+                                   "2D->3D eclogite delamination materialization feedback succeeds");
+        if (!feedback) {
+            return;
+        }
+
+        double mantleZeroEclogiteAfter = 0.0;
+        for (const auto& entry : world::componentsAt(fields, mantleCellZero)) {
+            if (entry.component == thermodynamics::eclogiteComponent) {
+                mantleZeroEclogiteAfter += entry.kilograms;
+            }
+        }
+        auto familyAudit = matter::verifyChemicalFamilyMassConservation("Eclogite delamination materialization",
+                                                                        beforeFields, fields, laws, 1.0e-13);
+        world::CompensatedSum energyAfterSum{};
+        for (double cellEnergy : fields.internalEnergyJoules) {
+            world::accumulate(energyAfterSum, cellEnergy);
+        }
+        const double energyAfter = world::combined(energyAfterSum);
+        const double energyRelativeError = std::abs(energyAfter - energyBefore) / std::max(energyBefore, 1.0);
+        const double radiogenicAfter = sumRadiogenicPower(fields);
+        const double radiogenicRelativeError =
+            std::abs(radiogenicAfter - radiogenicBefore) / std::max(radiogenicBefore, 1.0);
+
+        requireSimulationCondition(
+            failures,
+            requestedEclogiteMass > 1.0e17 && feedback->recycledRootMassRequestedKilograms >= requestedEclogiteMass &&
+                feedback->recycledRootMassReturnedKilograms >= 0.999 * feedback->recycledRootMassRequestedKilograms &&
+                feedback->recycledRootMassResidualKilograms <= 1.0e-3 * feedback->recycledRootMassRequestedKilograms &&
+                mantleZeroEclogiteAfter >= 0.999 * requestedEclogiteMass && familyAudit.has_value() &&
+                energyRelativeError < 1.0e-13 && radiogenicRelativeError < 1.0e-13,
+            "Phase 4G-6g: 2D-formed eclogite delaminating above 0-eclogite 3D K-1 materializes conservatively from "
+            "parent basalt/forsterite and transfers ~100% into 3D K-2 with <1e-13 mass, energy, and radiogenic error");
+    }
 }
 
 } // namespace

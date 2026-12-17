@@ -43,6 +43,10 @@ void assembleThinShellPlateSystem(const world::voronoiSphere::VoronoiSphereGrid&
         systemOut.rightHandSideNewtons.resize(static_cast<std::size_t>(cellCount) * 2U);
     }
 
+    const double slabCoupling = std::max(configuration.slabPullCouplingFactor, 0.0);
+    const bool hasMantleDensity = inputs.upperMantleDensityKilogramsPerCubicMeter.size() == cellCount;
+    const bool hasThermalPotential = inputs.thermalLithospherePotentialNewtonsPerMeter.size() == cellCount;
+
     // Populate Picard-invariant per-triangle geometry and Kaus (2010) FSSA stabilization scales once per step
     // (1x per triangle instead of 3x per cell x Picard iterations).
     const bool rebuildTriangleCache = assembleRightHandSide ||
@@ -55,11 +59,10 @@ void assembleThinShellPlateSystem(const world::voronoiSphere::VoronoiSphereGrid&
         systemOut.triangleStabilizationScales.resize(triangleCount);
         systemOut.triangleSolidCoherences.resize(triangleCount);
         systemOut.triangleThicknessMeters.resize(triangleCount);
-        const bool hasMantleDensity = inputs.upperMantleDensityKilogramsPerCubicMeter.size() == cellCount;
         // Exact Kaus et al. (2010) minimum unconditionally stable Crank-Nicolson free-surface stabilization factor
-        // (theta = 0.5) applied strictly to local buoyant crustal Airy GPE restoring stiffness 2 * Gamma: keeps thin
-        // oceanic plates mobile without artificial bulk locking while eliminating 2*dt continental checkerboard
-        // sloshing.
+        // (theta = 0.5) applied to local buoyant crustal Airy GPE Gamma and coupled thermal lithosphere ridge-push
+        // potential slabCoupling * |Phi_th|: keeps thin oceanic plates and incompressible transforms fully mobile
+        // while eliminating both 2*dt crustal checkerboard sloshing and explicit 1 Myr thermal-ridge-push blowup.
         constexpr double freeSurfaceStabilizationImplicitnessFactor = 0.5;
         const double effectiveStabilizationDurationSeconds =
             freeSurfaceStabilizationImplicitnessFactor * std::max(inputs.freeSurfaceStabilizationDurationSeconds, 0.0);
@@ -91,17 +94,26 @@ void assembleThinShellPlateSystem(const world::voronoiSphere::VoronoiSphereGrid&
 
                 double stabilizationScale = 0.0;
                 if (enableStabilization && solidCoherence > 0.0) {
-                    double maximumCrustalGravitationalPotential = 0.0;
+                    double maximumStabilizedPotential = 0.0;
                     for (std::size_t localVertex = 0U; localVertex < 3U; ++localVertex) {
-                        // Under thickness advection dH/dt = -H * div(v), dGamma/dt = -2 * Gamma * div(v), so theta *
-                        // dt * 2 * max(Gamma) at theta = 0.5 yields Kaus et al. (2010) unconditional FSSA stability
-                        // even on 1-cell spikes and thick highlands while vanishing on rigid rotations and shear.
-                        maximumCrustalGravitationalPotential = std::max(
-                            maximumCrustalGravitationalPotential, computeVertexCrustalGravitationalPotential(
-                                                                      inputs, vertices[localVertex], hasMantleDensity));
+                        const std::uint32_t vertexCell = vertices[localVertex];
+                        // Under thickness advection dH/dt = -H * div(v), both crustal GPE Gamma ~ H_c^2 and thermal
+                        // ridge-push potential Phi_th ~ H_th^2 satisfy |dPhi/dt| = 2 * |Phi| * |div(v)|. Applying
+                        // theta * dt * 2 * max(Gamma + slabCoupling * |Phi_th|) at theta = 0.5 yields Kaus et al.
+                        // (2010) unconditional FSSA stability on crustal spikes and local thermal minima while
+                        // vanishing identically on rigid rotations and incompressible shear.
+                        const double vertexCrustalPotential =
+                            computeVertexCrustalGravitationalPotential(inputs, vertexCell, hasMantleDensity);
+                        const double vertexThermalPotential =
+                            hasThermalPotential
+                                ? (slabCoupling *
+                                   std::abs(inputs.thermalLithospherePotentialNewtonsPerMeter[vertexCell]))
+                                : 0.0;
+                        maximumStabilizedPotential =
+                            std::max(maximumStabilizedPotential, vertexCrustalPotential + vertexThermalPotential);
                     }
                     stabilizationScale = solidCoherence * effectiveStabilizationDurationSeconds *
-                                         (2.0 * maximumCrustalGravitationalPotential) * frame.unitSphereArea;
+                                         (2.0 * maximumStabilizedPotential) * frame.unitSphereArea;
                 }
                 systemOut.triangleStabilizationScales[triangleIndex] = stabilizationScale;
             }
@@ -121,7 +133,6 @@ void assembleThinShellPlateSystem(const world::voronoiSphere::VoronoiSphereGrid&
     }
 
     const double radiusSquared = planetRadiusMeters * planetRadiusMeters;
-    const double slabCoupling = std::max(configuration.slabPullCouplingFactor, 0.0);
 
     const auto assembleRange = [&](std::uint32_t beginCell, std::uint32_t endCell) noexcept {
         constexpr double oneThird = 1.0 / 3.0;
@@ -179,9 +190,6 @@ void assembleThinShellPlateSystem(const world::voronoiSphere::VoronoiSphereGrid&
                 const double solidCoherence = systemOut.triangleSolidCoherences[triangleIndex];
                 if (assembleRightHandSide && solidCoherence > 0.0) {
                     const auto& vertices = surfaceGrid.triangles[triangleIndex].vertexIndices;
-                    const bool hasMantleDensity = inputs.upperMantleDensityKilogramsPerCubicMeter.size() == cellCount;
-                    const bool hasThermalPotential =
-                        inputs.thermalLithospherePotentialNewtonsPerMeter.size() == cellCount;
                     double gradientCrustalPotentialU = 0.0;
                     double gradientCrustalPotentialW = 0.0;
                     double gradientThermalPotentialU = 0.0;

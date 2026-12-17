@@ -23,6 +23,7 @@ std::expected<CrustalTectonicsResult, std::string> finalizeTectonicsStepAndCrust
     crustalSurface::CrustalSurfaceResult crustalSurfaceResult,
     const mantleConvection::MantleConvectionLedger& convectionLedger, const CrustalDeformationSummary& crustalSummary,
     const BuoyantMeltAscentSummary& volcanicSummary, const PetrologicReactionSummary& petrologicSummary,
+    const CrustalSurfaceMantleFeedbackSummary& mantleFeedbackSummary,
     const radialMechanics::HydrostaticRelaxationSummary& hydrostaticSummary,
     const TectonicsConservationAudit& conservation, const CrustalTectonicsConfiguration& configuration) {
     if (configuration.enableCrustalSurface) {
@@ -100,8 +101,13 @@ std::expected<CrustalTectonicsResult, std::string> finalizeTectonicsStepAndCrust
         .crustalSurface = std::move(crustalSurfaceResult.state),
         .ledger = ledger,
         .subductedCrustMassKilograms = crustalSurfaceResult.subductedCrustMassKilograms,
+        .subductionMantleRecycledMassKilograms = crustalSurfaceResult.subductionMantleRecycledMassKilograms,
         .arcEmplacedCrustMassKilograms = crustalSurfaceResult.arcEmplacedCrustMassKilograms,
+        .recycledRootMassRequestedKilograms = mantleFeedbackSummary.recycledRootMassRequestedKilograms,
+        .recycledRootMassReturnedKilograms = mantleFeedbackSummary.recycledRootMassReturnedKilograms,
+        .recycledRootMassResidualKilograms = mantleFeedbackSummary.recycledRootMassResidualKilograms,
         .channelFlowTransportedVolumeCubicMeters = crustalSurfaceResult.channelFlowTransportedVolumeCubicMeters,
+        .channelFlowUnconvergedSubstepCount = crustalSurfaceResult.channelFlowUnconvergedSubstepCount,
         .activeSubductionTrenchCellCount = crustalSurfaceResult.activeSubductionTrenchCellCount,
         .activeVolcanicArcCellCount = crustalSurfaceResult.activeVolcanicArcCellCount,
         .arcFluxFiftyPercentAreaFraction = crustalSurfaceResult.arcFluxFiftyPercentAreaFraction,

@@ -1,8 +1,9 @@
-// Cohesive coupled mantle-convection and crustal-tectonics step driver (~335 lines): solves divergence-free
+// Cohesive coupled mantle-convection and crustal-tectonics step driver (~395 lines): solves divergence-free
 // convective velocities, wires real convective heat fluxes and radiating skin temperatures into lithospheric stress,
-// applies volcanism/petrology/mantle advection, advances authoritative 2D crustal surface before zero-lag 2D->3D
-// sync and two-way slab/delamination/ridge feedback, relaxes hydrostatic equilibrium on fresh EOS states, and
-// verifies exact mass/energy conservation.
+// applies volcanism, refreshes post-ascent EOS states before petrology, advects mantle convection, refreshes
+// post-advection lithospheric stress with realized mantle velocity scaling before advancing authoritative 2D crustal
+// surface and zero-lag 2D->3D sync + two-way feedback, relaxes hydrostatic equilibrium, and verifies exact
+// mass/energy conservation.
 #include "crustal-tectonics/fn/EvolveConvectionAndTectonics.hpp"
 
 #include "astronomy/fn/MakeInitialOrbitConfiguration.hpp"
@@ -29,6 +30,7 @@
 #include "thermodynamics/fn/ComponentLaws.hpp"
 #include "thermodynamics/fn/RecoverMaterialStates.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <format>
 #include <utility>
@@ -167,10 +169,21 @@ std::expected<CrustalTectonicsResult, std::string> evolveConvectionAndTectonics(
         volcanicSummary = *erupted;
     }
 
+    std::vector<thermodynamics::ThermodynamicState> postAscentStatesStorage;
+    std::span<const thermodynamics::ThermodynamicState> petrologicStates = initialStates;
     PetrologicReactionSummary petrologicSummary{};
     if (configuration.enablePetrologicReactions) {
+        if (volcanicSummary.massTransferred || crustalSummary.massTransferred) {
+            auto recovered = thermodynamics::recoverMaterialStates(workingFields, laws, workQueue, initialStates);
+            if (!recovered) {
+                return std::unexpected(std::format("Convection and tectonics post-ascent EOS recovery failed: {}",
+                                                   recovered.error().materialError.reason));
+            }
+            postAscentStatesStorage = std::move(*recovered);
+            petrologicStates = postAscentStatesStorage;
+        }
         const bool enableSurfaceShellIntracrustalAnatexis = !configuration.enableCrustalSurface;
-        auto reacted = applyPetrologicReactions(workingFields, initialStates, laws, durationSeconds, workQueue,
+        auto reacted = applyPetrologicReactions(workingFields, petrologicStates, laws, durationSeconds, workQueue,
                                                 enableSurfaceShellIntracrustalAnatexis);
         if (!reacted) {
             return std::unexpected(std::move(reacted.error()));
@@ -208,12 +221,13 @@ std::expected<CrustalTectonicsResult, std::string> evolveConvectionAndTectonics(
     // 3. Advance the authoritative 2D CrustalSurfaceState BEFORE 2D->3D synchronization (eliminating 1-step lag) and
     //    apply conservative two-way slab thermal, delamination-return, ridge-basalt, and continental crust feedback.
     std::vector<thermodynamics::ThermodynamicState> preSurfaceStatesStorage;
-    std::span<const thermodynamics::ThermodynamicState> preSurfaceStates = initialStates;
+    std::span<const thermodynamics::ThermodynamicState> preSurfaceStates = petrologicStates;
     crustalSurface::CrustalSurfaceResult crustalSurfaceResult{};
+    CrustalSurfaceMantleFeedbackSummary mantleFeedbackSummary{};
     bool crustalSurfaceFeedbackChanged = false;
     if (configuration.enableCrustalSurface) {
         if (preSurfaceMatterChanged) {
-            auto recovered = thermodynamics::recoverMaterialStates(workingFields, laws, workQueue, initialStates);
+            auto recovered = thermodynamics::recoverMaterialStates(workingFields, laws, workQueue, petrologicStates);
             if (!recovered) {
                 return std::unexpected(std::format("Convection and tectonics pre-surface EOS recovery failed: {}",
                                                    recovered.error().materialError.reason));
@@ -226,6 +240,32 @@ std::expected<CrustalTectonicsResult, std::string> evolveConvectionAndTectonics(
                 ? thermalEvolution::computeColumnRadiatingSurfaceTemperaturesKelvin(
                       workingFields, preSurfaceStates, laws, interval, thermalConfiguration, workQueue)
                 : initialColumnSkinTemperatures;
+        const double realizedBasalVelocityScale = std::clamp(convectionLedger.realizedVelocityScaleFactor, 0.0, 1.0);
+        if (preSurfaceMatterChanged || realizedBasalVelocityScale < 1.0) {
+            std::vector<double> realizedUpperMantleEdgeVelocities = upperMantleEdgeVelocities;
+            if (realizedBasalVelocityScale < 1.0) {
+                for (double& edgeVelocity : realizedUpperMantleEdgeVelocities) {
+                    edgeVelocity *= realizedBasalVelocityScale;
+                }
+            }
+            std::vector<double> realizedColumnConvectiveHeatFluxes(columnCount, 0.0);
+            for (std::uint32_t columnIndex = 0U; columnIndex < columnCount; ++columnIndex) {
+                realizedColumnConvectiveHeatFluxes[columnIndex] =
+                    stressField.columns[columnIndex].convectiveHeatFluxWattsPerSquareMeter;
+            }
+            auto refreshedStress =
+                evaluateLithosphericStress(workingFields, preSurfaceStates, laws, realizedUpperMantleEdgeVelocities,
+                                           cellCreepingViscosities, realizedColumnConvectiveHeatFluxes, configuration,
+                                           &workingMorphology, workQueue, postAdvectionSkinTemperatures);
+            if (!refreshedStress) {
+                return std::unexpected(std::move(refreshedStress.error()));
+            }
+            stressField = std::move(*refreshedStress);
+        }
+        std::vector<double> columnHorizontalDivergences(columnCount, 0.0);
+        for (std::uint32_t columnIndex = 0U; columnIndex < columnCount; ++columnIndex) {
+            columnHorizontalDivergences[columnIndex] = stressField.columns[columnIndex].horizontalDivergencePerSecond;
+        }
         const crustalSurface::MantleColumnCouplingInputs mantleInputs{
             .basalVelocitiesMetersPerSecond = stressField.basalVelocitiesMetersPerSecond,
             .upperMantleViscositiesPascalSeconds = stressField.upperMantleViscositiesPascalSeconds,
@@ -238,6 +278,7 @@ std::expected<CrustalTectonicsResult, std::string> evolveConvectionAndTectonics(
             .surfaceFluidSources = volcanicSummary.surfaceFluidSources,
             .columnDifferentiatedCrustIncrements = petrologicSummary.columnDifferentiatedCrustIncrements,
             .upperMantleDynamicPressurePascals = convectionNetwork.upperMantleDynamicPressurePascals,
+            .upperMantleHorizontalDivergencesPerSecond = columnHorizontalDivergences,
         };
         auto surfaceEvolved = crustalSurface::evolveCrustalSurface(
             workingFields, preSurfaceStates, laws, mantleInputs, durationSeconds,
@@ -247,10 +288,6 @@ std::expected<CrustalTectonicsResult, std::string> evolveConvectionAndTectonics(
         }
         crustalSurfaceResult = std::move(*surfaceEvolved);
 
-        std::vector<double> columnHorizontalDivergences(columnCount, 0.0);
-        for (std::uint32_t columnIndex = 0U; columnIndex < columnCount; ++columnIndex) {
-            columnHorizontalDivergences[columnIndex] = stressField.columns[columnIndex].horizontalDivergencePerSecond;
-        }
         auto mantleFeedback = applyCrustalSurfaceMantleFeedback(
             workingFields, laws, columnHorizontalDivergences, crustalSurfaceResult.columnRecycledRootMasses,
             crustalSurfaceResult.columnRidgeAccretedBasaltMassKilograms,
@@ -258,12 +295,13 @@ std::expected<CrustalTectonicsResult, std::string> evolveConvectionAndTectonics(
         if (!mantleFeedback) {
             return std::unexpected(std::move(mantleFeedback.error()));
         }
+        mantleFeedbackSummary = *mantleFeedback;
         auto synchronized =
             synchronizeSurfaceShellContinentalCrust(workingFields, laws, crustalSurfaceResult.state, workQueue);
         if (!synchronized) {
             return std::unexpected(std::move(synchronized.error()));
         }
-        crustalSurfaceFeedbackChanged = mantleFeedback->fieldsModified || *synchronized;
+        crustalSurfaceFeedbackChanged = mantleFeedbackSummary.fieldsModified || *synchronized;
     }
 
     const bool anyMatterChanged = preSurfaceMatterChanged || crustalSurfaceFeedbackChanged;
@@ -341,7 +379,7 @@ std::expected<CrustalTectonicsResult, std::string> evolveConvectionAndTectonics(
     return finalizeTectonicsStepAndCrustalSurface(
         std::move(workingFields), std::move(finalStates), std::move(workingMorphology), std::move(stressField),
         std::move(crustalSurfaceResult), convectionLedger, crustalSummary, volcanicSummary, petrologicSummary,
-        hydrostaticSummary, *conservation, configuration);
+        mantleFeedbackSummary, hydrostaticSummary, *conservation, configuration);
 }
 
 std::expected<CrustalTectonicsResult, std::string> evolveConvectionAndTectonics(

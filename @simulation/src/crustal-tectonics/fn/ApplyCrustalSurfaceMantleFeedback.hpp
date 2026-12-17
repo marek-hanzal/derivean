@@ -11,7 +11,10 @@
 namespace derivean::simulation::crustalTectonics {
 
 struct CrustalSurfaceMantleFeedbackSummary {
+    double recycledRootMassRequestedKilograms = 0.0;
     double recycledRootMassReturnedKilograms = 0.0;
+    double recycledRootMassResidualKilograms = 0.0;
+    double recycledRootMassMaterializedKilograms = 0.0;
     double ridgeBasaltConvertedMassKilograms = 0.0;
     double appliedColdSlabCoolingEnergyJoules = 0.0;
     bool fieldsModified = false;

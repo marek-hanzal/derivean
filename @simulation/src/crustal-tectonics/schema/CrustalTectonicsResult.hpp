@@ -20,8 +20,13 @@ struct CrustalTectonicsResult {
     TectonicsLedger ledger{};
     // Non-archived crustal-surface process diagnostics (TectonicsLedger remains binary-archive invariant).
     double subductedCrustMassKilograms = 0.0;
+    double subductionMantleRecycledMassKilograms = 0.0;
     double arcEmplacedCrustMassKilograms = 0.0;
+    double recycledRootMassRequestedKilograms = 0.0;
+    double recycledRootMassReturnedKilograms = 0.0;
+    double recycledRootMassResidualKilograms = 0.0;
     double channelFlowTransportedVolumeCubicMeters = 0.0;
+    std::uint32_t channelFlowUnconvergedSubstepCount = 0U;
     std::uint32_t activeSubductionTrenchCellCount = 0U;
     std::uint32_t activeVolcanicArcCellCount = 0U;
     double arcFluxFiftyPercentAreaFraction = 0.0;

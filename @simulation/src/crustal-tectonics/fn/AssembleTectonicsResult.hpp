@@ -3,6 +3,7 @@
 #include "crustal-surface/schema/CrustalSurfaceResult.hpp"
 #include "crustal-tectonics/fn/ApplyBuoyantMeltAscent.hpp"
 #include "crustal-tectonics/fn/ApplyCrustalDeformation.hpp"
+#include "crustal-tectonics/fn/ApplyCrustalSurfaceMantleFeedback.hpp"
 #include "crustal-tectonics/fn/ApplyPetrologicReactions.hpp"
 #include "crustal-tectonics/fn/EvaluateLithosphericStress.hpp"
 #include "crustal-tectonics/fn/VerifyTectonicsConservation.hpp"
@@ -25,6 +26,7 @@ namespace derivean::simulation::crustalTectonics {
     crustalSurface::CrustalSurfaceResult crustalSurfaceResult,
     const mantleConvection::MantleConvectionLedger& convectionLedger, const CrustalDeformationSummary& crustalSummary,
     const BuoyantMeltAscentSummary& volcanicSummary, const PetrologicReactionSummary& petrologicSummary,
+    const CrustalSurfaceMantleFeedbackSummary& mantleFeedbackSummary,
     const radialMechanics::HydrostaticRelaxationSummary& hydrostaticSummary,
     const TectonicsConservationAudit& conservation, const CrustalTectonicsConfiguration& configuration);
 

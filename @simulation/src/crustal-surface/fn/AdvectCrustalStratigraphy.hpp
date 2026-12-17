@@ -28,6 +28,7 @@ struct StratigraphyEvolutionInputs {
     std::span<const ColumnCrustDifferentiationIncrement> columnDifferentiatedCrustIncrements;
     std::span<const double> thermalNegativeBuoyancyMassPerSquareMeter{};
     std::span<const double> fluidMobilityFactors{};
+    std::span<const double> upperMantleHorizontalDivergencesPerSecond{};
     // Optional double-precision tangent velocity spans bypassing float state rounding (used by frame-invariance
     // checks).
     std::span<const double> plateVelocityEastMetersPerSecondOverride{};
@@ -43,11 +44,14 @@ struct StratigraphicPetrologySummary {
     double thermallyAblatedCrustMassKilograms = 0.0;
     double subductedCrustVolumeCubicMeters = 0.0;
     double subductedCrustMassKilograms = 0.0;
+    double subductionMantleRecycledVolumeCubicMeters = 0.0;
+    double subductionMantleRecycledMassKilograms = 0.0;
     double arcEmplacedCrustVolumeCubicMeters = 0.0;
     double arcEmplacedCrustMassKilograms = 0.0;
     double accretedRidgeBasaltVolumeCubicMeters = 0.0;
     double accretedRidgeBasaltMassKilograms = 0.0;
     double channelFlowTransportedVolumeCubicMeters = 0.0;
+    std::uint32_t channelFlowUnconvergedSubstepCount = 0U;
     double maximumAdvectionVolumeConservationRelativeError = 0.0;
     std::uint32_t activeSubductionTrenchCellCount = 0U;
     std::uint32_t activeVolcanicArcCellCount = 0U;

@@ -8,6 +8,8 @@ struct CrustalChannelFlowSummary {
     double transportedCrustVolumeCubicMeters = 0.0;
     std::uint32_t activeEdgeCount = 0U;
     std::uint32_t activeSetIterationsCompleted = 0U;
+    std::uint32_t adaptiveSubstepsCompleted = 1U;
+    std::uint32_t unconvergedSubstepCount = 0U;
 };
 
 // Unconditionally monotone, mass- and multi-species-conserving implicit backward-Euler ductile orogenic gravitational

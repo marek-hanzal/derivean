@@ -397,15 +397,13 @@ double advectLayerSlopeLimitedGather(const PrecomputedAdvectionStencil& stencil,
     return beforeVolume > 0.0 ? (std::abs(afterVolume - beforeVolume) / beforeVolume) : 0.0;
 }
 
-// Strictly bounded 2nd-order TVD MUSCL-Hancock intensive transport for inherited scalar fields.
-// When diluteDivergentDeficit is true (thermal lithosphere thickness), newly opened divergent seafloor area resets
-// toward divergentAccretionValue (H_ridge = 4 km hot young spreading-ridge lid; Parsons & Sclater 1977; Stein & Stein
-// 1992). When false (material plasticDamage), pure mechanical stretching without new rock accretion preserves existing
-// damage until explicit decompression basalt emplacement anneals it (Bercovici & Ricard 2014; Van Leer 1979).
+// Strictly bounded 2nd-order TVD MUSCL-Hancock intensive material transport for inherited scalar fields
+// (plasticDamage and oceanic thermal lithosphere thickness). Pure mechanical divergence without magmatic asthenosphere
+// upwelling preserves material properties until explicit McKenzie & Bickle (1988) decompression ridge accretion resets
+// newly opened seafloor area (Bercovici & Ricard 2014; Parsons & Sclater 1977; Stein & Stein 1992; Van Leer 1979).
 void advectIntensiveScalarSlopeLimitedGather(const PrecomputedAdvectionStencil& stencil, std::uint32_t cellCount,
                                              std::size_t edgeCount, std::vector<float>& scalarFieldInOut,
-                                             double minimumValue, double maximumValue, double divergentAccretionValue,
-                                             bool diluteDivergentDeficit, LayerAdvectionScratch& scratch,
+                                             double minimumValue, double maximumValue, LayerAdvectionScratch& scratch,
                                              core::WorkQueue* workQueue) {
     std::vector<float> priorValues = scalarFieldInOut;
     scratch.gradientEastPerMeter.resize(cellCount);
@@ -518,15 +516,7 @@ void advectIntensiveScalarSlopeLimitedGather(const PrecomputedAdvectionStencil& 
                         totalWeightArea += incomingArea;
                     }
                 }
-                if (diluteDivergentDeficit) {
-                    const double divergentDeficitArea = std::max(0.0, cellArea - totalWeightArea);
-                    const double totalWeightedSum = weightedValueSum + divergentDeficitArea * divergentAccretionValue;
-                    const double normalizationArea = std::max(cellArea, totalWeightArea);
-                    if (normalizationArea > 0.0) {
-                        scalarFieldInOut[cellIndex] = static_cast<float>(
-                            std::clamp(totalWeightedSum / normalizationArea, minimumValue, maximumValue));
-                    }
-                } else if (totalWeightArea > 0.0) {
+                if (totalWeightArea > 0.0) {
                     scalarFieldInOut[cellIndex] =
                         static_cast<float>(std::clamp(weightedValueSum / totalWeightArea, minimumValue, maximumValue));
                 }
@@ -680,18 +670,16 @@ StratigraphicPetrologySummary evolveCrustalStratigraphy(
             })) {
             for (std::uint32_t substep = 0U; substep < substepCount; ++substep) {
                 advectIntensiveScalarSlopeLimitedGather(advectionStencil, cellCount, edgeCount,
-                                                        stateInOut.plasticDamage, 0.0, 1.0, 0.0, false,
-                                                        advectionScratch, workQueue);
+                                                        stateInOut.plasticDamage, 0.0, 1.0, advectionScratch,
+                                                        workQueue);
             }
         }
         if (stateInOut.thermalLithosphereThicknessMeters.size() == cellCount) {
-            constexpr double spreadingRidgeAccretionThicknessMeters = 4000.0;
             constexpr double maximumThermalLithosphereThicknessMeters = 120000.0;
             for (std::uint32_t substep = 0U; substep < substepCount; ++substep) {
                 advectIntensiveScalarSlopeLimitedGather(
                     advectionStencil, cellCount, edgeCount, stateInOut.thermalLithosphereThicknessMeters, 0.0,
-                    maximumThermalLithosphereThicknessMeters, spreadingRidgeAccretionThicknessMeters, true,
-                    advectionScratch, workQueue);
+                    maximumThermalLithosphereThicknessMeters, advectionScratch, workQueue);
             }
         }
 
@@ -725,6 +713,7 @@ StratigraphicPetrologySummary evolveCrustalStratigraphy(
             const double meltingSpanKelvin = std::max(decompressionLiquidusKelvin - decompressionSolidusKelvin, 150.0);
             const double ridgeBasaltDensity = std::max(speciesReferenceDensity(lookup, ridgeMeltProductKey), 1.0);
             const bool hasFluidMobility = inputs.fluidMobilityFactors.size() == cellCount;
+            const bool hasUpperMantleDivergence = inputs.upperMantleHorizontalDivergencesPerSecond.size() == cellCount;
 
             const auto& lowerCells = stateInOut.layerMultiSpeciesInventories[lowerCrustLayerIndex].cellIndices;
             const std::size_t chunkCount = std::max<std::size_t>(
@@ -797,6 +786,42 @@ StratigraphicPetrologySummary evolveCrustalStratigraphy(
                             std::max(0.0, targetRidgeCrustThicknessMeters - existingTotalCrustThickness);
                         const double accretedThicknessMeters =
                             std::min(divergentAreaFraction * targetRidgeCrustThicknessMeters, ridgeDeficitMeters);
+
+                        // Couple hot 4 km spreading-ridge thermal rejuvenation strictly to actual super-solidus
+                        // asthenospheric upwelling: (1) true seafloor creation when rifted crust thins below oceanic
+                        // ridge thickness (McKenzie & Bickle 1988), and (2) mantle-upwelling-supplied rifting bounded
+                        // by min(surface divergence, 3D mantle upwelling divergence). Uncoupling interior thick-crust
+                        // cells over non-upwelling mantle eliminates the self-amplifying circular thermal-ridge-push
+                        // instability while preserving long-wavelength upwelling ridges and cold sub-solidus stability.
+                        const double seafloorCreationFraction =
+                            targetRidgeCrustThicknessMeters > 0.0
+                                ? std::clamp(accretedThicknessMeters / targetRidgeCrustThicknessMeters, 0.0, 1.0)
+                                : 0.0;
+                        double mantleUpwellingThinningFraction = 0.0;
+                        if (hasUpperMantleDivergence &&
+                            inputs.upperMantleHorizontalDivergencesPerSecond[currentCell] > 0.0) {
+                            const double mantleUpwellingAreaFraction = -std::expm1(-std::clamp(
+                                inputs.upperMantleHorizontalDivergencesPerSecond[currentCell] * durationSeconds, 0.0,
+                                20.0));
+                            mantleUpwellingThinningFraction =
+                                std::min(divergentAreaFraction, mantleUpwellingAreaFraction) * superSolidusFraction;
+                        }
+                        const double rejuvenationAreaFraction =
+                            std::max(seafloorCreationFraction, mantleUpwellingThinningFraction);
+                        if (currentCell < stateInOut.thermalLithosphereThicknessMeters.size() &&
+                            rejuvenationAreaFraction > 1.0e-12) {
+                            constexpr double spreadingRidgeAccretionThicknessMeters = 4000.0;
+                            constexpr double maximumThermalLithosphereThicknessMeters = 120000.0;
+                            const double priorThermalThickness = std::clamp(
+                                static_cast<double>(stateInOut.thermalLithosphereThicknessMeters[currentCell]), 0.0,
+                                maximumThermalLithosphereThicknessMeters);
+                            const double rejuvenatedThermalThickness =
+                                (1.0 - rejuvenationAreaFraction) * priorThermalThickness +
+                                rejuvenationAreaFraction * spreadingRidgeAccretionThicknessMeters;
+                            stateInOut.thermalLithosphereThicknessMeters[currentCell] = static_cast<float>(
+                                std::clamp(rejuvenatedThermalThickness, 0.0, maximumThermalLithosphereThicknessMeters));
+                        }
+
                         if (!(accretedThicknessMeters > 1.0e-6)) {
                             continue;
                         }
@@ -877,10 +902,11 @@ StratigraphicPetrologySummary evolveCrustalStratigraphy(
     const CrustalChannelFlowSummary channelFlowSummary =
         solveImplicitCrustalChannelFlow(surfaceGrid, lookup, inputs, durationSeconds, stateInOut, workQueue);
 
-    petrologySummary.delaminatedCrustVolumeCubicMeters += subductionSummary.mantleRecycledVolumeCubicMeters;
-    petrologySummary.delaminatedCrustMassKilograms += subductionSummary.mantleRecycledMassKilograms;
+    // Keep Rayleigh-Taylor delaminated roots, thermal ablation, and net subducted-slab return strictly separate.
     petrologySummary.subductedCrustVolumeCubicMeters = subductionSummary.subductedCrustVolumeCubicMeters;
     petrologySummary.subductedCrustMassKilograms = subductionSummary.subductedCrustMassKilograms;
+    petrologySummary.subductionMantleRecycledVolumeCubicMeters = subductionSummary.mantleRecycledVolumeCubicMeters;
+    petrologySummary.subductionMantleRecycledMassKilograms = subductionSummary.mantleRecycledMassKilograms;
     petrologySummary.arcEmplacedCrustVolumeCubicMeters = subductionSummary.arcEmplacedVolumeCubicMeters;
     petrologySummary.arcEmplacedCrustMassKilograms = subductionSummary.arcEmplacedMassKilograms;
     petrologySummary.accretedRidgeBasaltVolumeCubicMeters = accretedRidgeBasaltVolumeCubicMeters;
@@ -909,6 +935,7 @@ StratigraphicPetrologySummary evolveCrustalStratigraphy(
         }
     }
     petrologySummary.channelFlowTransportedVolumeCubicMeters = channelFlowSummary.transportedCrustVolumeCubicMeters;
+    petrologySummary.channelFlowUnconvergedSubstepCount = channelFlowSummary.unconvergedSubstepCount;
     petrologySummary.maximumAdvectionVolumeConservationRelativeError = maximumAdvectionRelativeError;
     petrologySummary.activeSubductionTrenchCellCount = subductionSummary.activeTrenchCellCount;
     petrologySummary.activeVolcanicArcCellCount = subductionSummary.activeArcCellCount;

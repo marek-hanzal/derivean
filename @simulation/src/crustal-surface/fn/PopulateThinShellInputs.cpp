@@ -1,4 +1,4 @@
-// Cohesive mantle-to-surface thin-shell coupling kernel (429 lines): barycentrically interpolates L_mantle fields,
+// Cohesive mantle-to-surface thin-shell coupling kernel (~490 lines): barycentrically interpolates L_mantle fields,
 // applies strictly local solid crustal lid shielding and modest Jordan/Pollack/Lenardic dehydrated continental keel
 // physics, couples advected 2D oceanic thermal boundary-layer lithosphere thickness (Parsons & Sclater 1977; Stein &
 // Stein 1992) and persistent one-sided trench slab pull into Turcotte & Schubert Eq. 6.382 ridge push and
@@ -31,7 +31,63 @@ constexpr double keelThermalReferenceDepthMeters = 100000.0;
 constexpr double cratonicYieldStrengthBoostFactor = 0.75;                   // <= 1.75x dehydrated craton yield boost
 constexpr double cratonicCreepViscosityLogarithmBoost = 2.0794415416798357; // ln(8) <= 8x keel creep boost
 
+void smoothAndCenterDynamicTopographyField(const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid,
+                                           std::uint32_t coarseToFineSmoothingPasses,
+                                           std::vector<double>& dynamicTopographyInOut, core::WorkQueue* workQueue) {
+    const std::uint32_t cellCount = surfaceGrid.totalCellCount;
+    if (dynamicTopographyInOut.size() != cellCount) {
+        return;
+    }
+    if (coarseToFineSmoothingPasses > 0U) {
+        smoothVoronoiScalarFieldConservatively(surfaceGrid, dynamicTopographyInOut, coarseToFineSmoothingPasses, 0.75,
+                                               workQueue);
+    }
+    world::CompensatedSum weightedDynamicSum{};
+    world::CompensatedSum solidAngleSum{};
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const double solidAngle = surfaceGrid.cellSolidAnglesSteradians[cellIndex];
+        world::accumulate(weightedDynamicSum, solidAngle * dynamicTopographyInOut[cellIndex]);
+        world::accumulate(solidAngleSum, solidAngle);
+    }
+    const double totalSolidAngle = world::combined(solidAngleSum);
+    const double meanDynamicTopography =
+        totalSolidAngle > 0.0 ? (world::combined(weightedDynamicSum) / totalSolidAngle) : 0.0;
+    if (meanDynamicTopography != 0.0) {
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            dynamicTopographyInOut[cellIndex] -= meanDynamicTopography;
+        }
+    }
+}
+
 } // namespace
+
+void composeZeroMeanDynamicTopographyMeters(const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid,
+                                            std::span<const double> mantleDynamicTopographyMeters,
+                                            std::span<const double> thermalSubsidenceMetersPerThicknessMeter,
+                                            std::span<const float> thermalLithosphereThicknessMeters,
+                                            std::uint32_t coarseToFineSmoothingPasses,
+                                            std::vector<double>& dynamicTopographyMetersOut,
+                                            core::WorkQueue* workQueue) {
+    const std::uint32_t cellCount = surfaceGrid.totalCellCount;
+    dynamicTopographyMetersOut.assign(cellCount, 0.0);
+    const bool hasMantleDynamic = mantleDynamicTopographyMeters.size() == cellCount;
+    const bool hasThermalSubsidence = thermalSubsidenceMetersPerThicknessMeter.size() == cellCount &&
+                                      thermalLithosphereThicknessMeters.size() == cellCount;
+    if (!hasMantleDynamic && !hasThermalSubsidence) {
+        return;
+    }
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const double mantleComponent = hasMantleDynamic ? mantleDynamicTopographyMeters[cellIndex] : 0.0;
+        const double thermalThicknessMeters =
+            hasThermalSubsidence ? std::max(static_cast<double>(thermalLithosphereThicknessMeters[cellIndex]), 0.0)
+                                 : 0.0;
+        const double thermalComponent =
+            hasThermalSubsidence ? (thermalSubsidenceMetersPerThicknessMeter[cellIndex] * thermalThicknessMeters) : 0.0;
+        dynamicTopographyMetersOut[cellIndex] = mantleComponent + thermalComponent;
+    }
+    smoothAndCenterDynamicTopographyField(surfaceGrid, coarseToFineSmoothingPasses, dynamicTopographyMetersOut,
+                                          workQueue);
+}
 
 void populateThinShellInputs(const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid,
                              const sphericalMultigrid::MantleToSurfaceGridMapping& mapping,
@@ -42,7 +98,10 @@ void populateThinShellInputs(const world::voronoiSphere::VoronoiSphereGrid& surf
                              ThinShellCellInputs& thinShellInputsOut, std::vector<double>& upperMantleTemperaturesOut,
                              std::vector<double>& upperMantleDensitiesOut, std::vector<double>& dynamicTopographyOut,
                              std::vector<double>& thermalLithosphereThicknessesOut,
-                             std::vector<double>* thermalNegativeBuoyancyMassOut, core::WorkQueue* workQueue) {
+                             std::vector<double>* thermalNegativeBuoyancyMassOut, core::WorkQueue* workQueue,
+                             std::vector<double>* mantleDynamicTopographyMetersOut,
+                             std::vector<double>* thermalSubsidenceMetersPerThicknessMeterOut,
+                             std::vector<double>* upperMantleHorizontalDivergencesPerSecondOut) {
     const auto& mantleGrid = *fields.grid;
     const std::uint32_t mantleColumnCount = mantleGrid.totalCellCount;
     const std::uint32_t layerCount = fields.radialLayerCount;
@@ -106,10 +165,33 @@ void populateThinShellInputs(const world::voronoiSphere::VoronoiSphereGrid& surf
     if (thermalNegativeBuoyancyMassOut != nullptr) {
         thermalNegativeBuoyancyMassOut->resize(cellCount);
     }
+    const bool hasDynamicPressure = mantleInputs.upperMantleDynamicPressurePascals.size() == mantleColumnCount;
+    const bool hasUpperMantleDivergence =
+        mantleInputs.upperMantleHorizontalDivergencesPerSecond.size() == mantleColumnCount;
+    if (mantleDynamicTopographyMetersOut != nullptr) {
+        if (hasDynamicPressure) {
+            mantleDynamicTopographyMetersOut->assign(cellCount, 0.0);
+        } else {
+            mantleDynamicTopographyMetersOut->clear();
+        }
+    }
+    if (thermalSubsidenceMetersPerThicknessMeterOut != nullptr) {
+        if (hasDynamicPressure) {
+            thermalSubsidenceMetersPerThicknessMeterOut->assign(cellCount, 0.0);
+        } else {
+            thermalSubsidenceMetersPerThicknessMeterOut->clear();
+        }
+    }
+    if (upperMantleHorizontalDivergencesPerSecondOut != nullptr) {
+        if (hasUpperMantleDivergence) {
+            upperMantleHorizontalDivergencesPerSecondOut->assign(cellCount, 0.0);
+        } else {
+            upperMantleHorizontalDivergencesPerSecondOut->clear();
+        }
+    }
 
     const double maximumLithosphereViscosityRatio =
         std::max(configuration.maximumLithosphereToAsthenosphereViscosityRatio, 1.0);
-    const bool hasDynamicPressure = mantleInputs.upperMantleDynamicPressurePascals.size() == mantleColumnCount;
     const bool hasAdvectedThermalLithosphere = workingState.thermalLithosphereThicknessMeters.size() == cellCount;
     const bool hasSubductedSlabPullState =
         workingState.subductedSlabNegativeBuoyancyKilogramsPerSquareMeter.size() == cellCount &&
@@ -140,6 +222,7 @@ void populateThinShellInputs(const world::voronoiSphere::VoronoiSphereGrid& surf
             double mantleDensity = 0.0;
             double gravity = 0.0;
             double dynamicPressure = 0.0;
+            double upperMantleDivergence = 0.0;
 
             for (std::size_t corner = 0U; corner < 3U; ++corner) {
                 const std::uint32_t column = stencilColumns[corner];
@@ -159,6 +242,12 @@ void populateThinShellInputs(const world::voronoiSphere::VoronoiSphereGrid& surf
                 if (hasDynamicPressure) {
                     dynamicPressure += weight * mantleInputs.upperMantleDynamicPressurePascals[column];
                 }
+                if (hasUpperMantleDivergence) {
+                    upperMantleDivergence += weight * mantleInputs.upperMantleHorizontalDivergencesPerSecond[column];
+                }
+            }
+            if (hasUpperMantleDivergence && upperMantleHorizontalDivergencesPerSecondOut != nullptr) {
+                (*upperMantleHorizontalDivergencesPerSecondOut)[cellIndex] = upperMantleDivergence;
             }
 
             const auto& normal = surfaceGrid.cellDirections[cellIndex];
@@ -366,8 +455,18 @@ void populateThinShellInputs(const world::voronoiSphere::VoronoiSphereGrid& surf
             constexpr double hagerDynamicTopographyAdmittance = 0.18;
             const double dynamicMantleMeters =
                 (hagerDynamicTopographyAdmittance * dynamicPressure) / (safeMantleDensity * safeGravity);
+            const double coherentMantleDynamicMeters = solidLithosphereCoherence * dynamicMantleMeters;
+            if (hasDynamicPressure) {
+                if (mantleDynamicTopographyMetersOut != nullptr) {
+                    (*mantleDynamicTopographyMetersOut)[cellIndex] = coherentMantleDynamicMeters;
+                }
+                if (thermalSubsidenceMetersPerThicknessMeterOut != nullptr) {
+                    (*thermalSubsidenceMetersPerThicknessMeterOut)[cellIndex] =
+                        -mantleThermalExpansion * linearThermalDeficitKelvin * solidLithosphereCoherence;
+                }
+            }
             dynamicTopographyOut[cellIndex] =
-                hasDynamicPressure ? (solidLithosphereCoherence * dynamicMantleMeters + thermalSubsidenceMeters) : 0.0;
+                hasDynamicPressure ? (coherentMantleDynamicMeters + thermalSubsidenceMeters) : 0.0;
         }
     };
 
@@ -404,25 +503,8 @@ void populateThinShellInputs(const world::voronoiSphere::VoronoiSphereGrid& surf
     }
 
     if (hasDynamicPressure) {
-        if (coarseToFineSmoothingPasses > 0U) {
-            smoothVoronoiScalarFieldConservatively(surfaceGrid, dynamicTopographyOut, coarseToFineSmoothingPasses, 0.75,
-                                                   workQueue);
-        }
-        world::CompensatedSum weightedDynamicSum{};
-        world::CompensatedSum solidAngleSum{};
-        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-            const double solidAngle = surfaceGrid.cellSolidAnglesSteradians[cellIndex];
-            world::accumulate(weightedDynamicSum, solidAngle * dynamicTopographyOut[cellIndex]);
-            world::accumulate(solidAngleSum, solidAngle);
-        }
-        const double totalSolidAngle = world::combined(solidAngleSum);
-        const double meanDynamicTopography =
-            totalSolidAngle > 0.0 ? (world::combined(weightedDynamicSum) / totalSolidAngle) : 0.0;
-        if (meanDynamicTopography != 0.0) {
-            for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-                dynamicTopographyOut[cellIndex] -= meanDynamicTopography;
-            }
-        }
+        smoothAndCenterDynamicTopographyField(surfaceGrid, coarseToFineSmoothingPasses, dynamicTopographyOut,
+                                              workQueue);
     }
 }
 

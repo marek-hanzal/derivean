@@ -1,4 +1,4 @@
-// Cohesive crustal surface evolution orchestrator (337 lines): coordinates thin-shell plate motion, conservative
+// Cohesive crustal surface evolution orchestrator (~440 lines): coordinates thin-shell plate motion, conservative
 // stratigraphy advection and petrology, surface fluid transport, and physical bolide bombardment feedback.
 #include "crustal-surface/fn/EvolveCrustalSurface.hpp"
 
@@ -253,11 +253,16 @@ std::expected<CrustalSurfaceResult, std::string> evolveCrustalSurface(
     std::vector<double> upperMantleTemperatures;
     std::vector<double> upperMantleDensities;
     std::vector<double> dynamicTopography;
+    std::vector<double> mantleDynamicTopography;
+    std::vector<double> thermalSubsidenceMetersPerThicknessMeter;
+    std::vector<double> upperMantleHorizontalDivergences;
     std::vector<double> thermalLithosphereThicknesses;
     std::vector<double> thermalNegativeBuoyancyMass;
     populateThinShellInputs(surfaceGrid, *mapping, fields, states, lookup, mantleInputs, workingState, configuration,
                             thinShellInputs, upperMantleTemperatures, upperMantleDensities, dynamicTopography,
-                            thermalLithosphereThicknesses, &thermalNegativeBuoyancyMass, workQueue);
+                            thermalLithosphereThicknesses, &thermalNegativeBuoyancyMass, workQueue,
+                            &mantleDynamicTopography, &thermalSubsidenceMetersPerThicknessMeter,
+                            &upperMantleHorizontalDivergences);
     thinShellInputs.freeSurfaceStabilizationDurationSeconds = std::max(durationSeconds, 0.0);
 
     CrustalSurfaceResult result{};
@@ -290,15 +295,28 @@ std::expected<CrustalSurfaceResult, std::string> evolveCrustalSurface(
             .columnDifferentiatedCrustIncrements = mantleInputs.columnDifferentiatedCrustIncrements,
             .thermalNegativeBuoyancyMassPerSquareMeter = thermalNegativeBuoyancyMass,
             .fluidMobilityFactors = thinShellInputs.fluidMobilityFactors,
+            .upperMantleHorizontalDivergencesPerSecond = upperMantleHorizontalDivergences,
         };
         std::vector<double> trenchFlexuralDrawdownMeters;
         const StratigraphicPetrologySummary petrologySummary =
             evolveCrustalStratigraphy(surfaceGrid, *mapping, lookup, stratigraphyInputs, durationSeconds, configuration,
                                       workingState, workQueue, &trenchFlexuralDrawdownMeters);
+        const bool recomposedEndOfStepThermalSubsidence = !mantleDynamicTopography.empty();
+        if (recomposedEndOfStepThermalSubsidence) {
+            const std::uint32_t coarseToFineSmoothingPasses = surfaceLevel > mantleLevel ? 6U : 0U;
+            composeZeroMeanDynamicTopographyMeters(surfaceGrid, mantleDynamicTopography,
+                                                   thermalSubsidenceMetersPerThicknessMeter,
+                                                   workingState.thermalLithosphereThicknessMeters,
+                                                   coarseToFineSmoothingPasses, dynamicTopography, workQueue);
+        }
         if (trenchFlexuralDrawdownMeters.size() == dynamicTopography.size()) {
             for (std::size_t cellIndex = 0U; cellIndex < dynamicTopography.size(); ++cellIndex) {
                 dynamicTopography[cellIndex] += trenchFlexuralDrawdownMeters[cellIndex];
             }
+        }
+        if (recomposedEndOfStepThermalSubsidence) {
+            refreshCrustalAiryElevations(surfaceGrid, lookup, upperMantleDensities, dynamicTopography, workingState,
+                                         workQueue);
         }
         result.delaminatedCrustVolumeCubicMeters = petrologySummary.delaminatedCrustVolumeCubicMeters;
         result.delaminatedCrustMassKilograms = petrologySummary.delaminatedCrustMassKilograms;
@@ -306,11 +324,14 @@ std::expected<CrustalSurfaceResult, std::string> evolveCrustalSurface(
         result.thermallyAblatedCrustMassKilograms = petrologySummary.thermallyAblatedCrustMassKilograms;
         result.subductedCrustVolumeCubicMeters = petrologySummary.subductedCrustVolumeCubicMeters;
         result.subductedCrustMassKilograms = petrologySummary.subductedCrustMassKilograms;
+        result.subductionMantleRecycledVolumeCubicMeters = petrologySummary.subductionMantleRecycledVolumeCubicMeters;
+        result.subductionMantleRecycledMassKilograms = petrologySummary.subductionMantleRecycledMassKilograms;
         result.arcEmplacedCrustVolumeCubicMeters = petrologySummary.arcEmplacedCrustVolumeCubicMeters;
         result.arcEmplacedCrustMassKilograms = petrologySummary.arcEmplacedCrustMassKilograms;
         result.accretedRidgeBasaltVolumeCubicMeters = petrologySummary.accretedRidgeBasaltVolumeCubicMeters;
         result.accretedRidgeBasaltMassKilograms = petrologySummary.accretedRidgeBasaltMassKilograms;
         result.channelFlowTransportedVolumeCubicMeters = petrologySummary.channelFlowTransportedVolumeCubicMeters;
+        result.channelFlowUnconvergedSubstepCount = petrologySummary.channelFlowUnconvergedSubstepCount;
         result.activeSubductionTrenchCellCount = petrologySummary.activeSubductionTrenchCellCount;
         result.activeVolcanicArcCellCount = petrologySummary.activeVolcanicArcCellCount;
         result.arcFluxFiftyPercentAreaFraction = petrologySummary.arcFluxFiftyPercentAreaFraction;

@@ -1,4 +1,4 @@
-// Cohesive Stage C (2 m) anchored 3D voxel fault-overhang and fracture-ledge cavity solver (~300 lines): identifies
+// Cohesive Stage C (2 m) anchored 3D voxel fault-overhang and fracture-ledge cavity solver (~325 lines): identifies
 // steep damaged dry intact bedrock fault scarps, computes bounded Anderson thrust undercuts and open conjugate
 // fissures, and enforces a strict 2-ring solid-cliff anchor DAG + open-mouth verification guaranteeing 0 floating
 // roof voxels at 0.25 m voxel resolution (Anderson 1951; Scholz 2002; Hoek & Brown 1997).
@@ -214,7 +214,8 @@ void solveStageCOverhangCavities(const RegionalCrustSourceView& sourceView,
     }
 
     // Pass 2b (stencil radius 1): optional 2nd-ring deep inclined undercut (<= 4.0 m) welded >= 1.00 m into ring-1
-    // roof.
+    // roof; candidates failing the roof weld stay permanently solid rock buttresses.
+    std::vector<std::uint8_t> rejectedSolidButtress(totalCells, 0U);
     for (std::uint32_t row = 2U; row + 2U < sideCells; ++row) {
         const std::size_t rowOffset = static_cast<std::size_t>(row) * sideCells;
         for (std::uint32_t column = 2U; column + 2U < sideCells; ++column) {
@@ -228,6 +229,31 @@ void solveStageCOverhangCavities(const RegionalCrustSourceView& sourceView,
                 const float overlapTop = std::min(candidateRoof[center], candidateRoof[uphillIndex]);
                 if (overlapTop - overlapBottom >= 1.00f) {
                     anchorRing[center] = 2U;
+                } else {
+                    rejectedSolidButtress[center] = 1U;
+                }
+            }
+        }
+    }
+
+    // Pass 2b2 (stencil radius 1): allow steep cliff faces directly downhill of a permanently solid rejected buttress
+    // to anchor cleanly as ring-1 cavities welded >= 1.00 m into that solid rock face.
+    for (std::uint32_t row = 2U; row + 2U < sideCells; ++row) {
+        const std::size_t rowOffset = static_cast<std::size_t>(row) * sideCells;
+        for (std::uint32_t column = 2U; column + 2U < sideCells; ++column) {
+            const std::size_t center = rowOffset + column;
+            const std::uint8_t directionSlot = candidateAnchorDirection[center];
+            if (anchorRing[center] != 0U || rejectedSolidButtress[center] != 0U ||
+                directionSlot == invalidAnchorDirection) {
+                continue;
+            }
+            const std::size_t uphillIndex = cardinalNeighborIndex(row, column, directionSlot);
+            if (rejectedSolidButtress[uphillIndex] != 0U) {
+                const float uphillEdge =
+                    0.5f * (tileInOut.elevationMeters[center] + tileInOut.elevationMeters[uphillIndex]);
+                if (uphillEdge >= candidateCeiling[center] + 1.00f &&
+                    tileInOut.elevationMeters[uphillIndex] >= candidateRoof[center]) {
+                    anchorRing[center] = 1U;
                 }
             }
         }

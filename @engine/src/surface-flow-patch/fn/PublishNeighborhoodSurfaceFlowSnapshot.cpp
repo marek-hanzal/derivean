@@ -292,6 +292,10 @@ std::shared_ptr<const surfaceExplorer::LocalSurfaceFlowSnapshot> publishPersiste
                                                         sampled.surfaceElevationMeters, sampled.temperatureKelvin,
                                                         sampled.mobileDepthMeters, sampled.surfaceElevationMeters,
                                                         sampled.temperatureKelvin);
+                    sampled.matteAlbedoRgb = evaluateLocalFlowCellMatteAlbedoRgb(
+                        base.matteAlbedoRgb[index], static_cast<double>(base.temperatureKelvin[index]),
+                        static_cast<double>(sampled.temperatureKelvin), static_cast<double>(sampled.mobileDepthMeters),
+                        0.0);
                 } else if (activePatch.hasActiveMobileFlow) {
                     const double localEast = (static_cast<double>(column) + 0.5) * spacing - halfExtent;
                     const glm::dvec3 direction = glm::normalize(

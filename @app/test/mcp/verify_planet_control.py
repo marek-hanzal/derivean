@@ -141,7 +141,7 @@ def interrupt_run(client):
     result = client.request("tools/call", {"name": "game_query", "arguments": {"positionMeters": position}})["result"]
     if result.get("isError"):
         assert not started["worldAvailable"] and "structuredContent" not in result, result
-        assert "no planet" in result["content"][0]["text"], result
+        assert "no planet" in result["content"][0]["text"].lower(), result
     else:
         query = result["structuredContent"]
         assert query["runIdentity"] == started["runIdentity"] and query["reading"]["positionMeters"] == position, query

@@ -50,7 +50,7 @@ struct CrustalSurfaceConfiguration {
 
     // Upwind 2D stratigraphic advection Courant limit and substep bound.
     double maximumAdvectionCourantNumber = 0.35;
-    std::uint32_t maximumAdvectionSubsteps = 32U;
+    std::uint32_t maximumAdvectionSubsteps = 128U;
 
     // Surface mobile fluid gravity-current maximum substeps per source event (physical lockup terminates earlier).
     std::uint32_t maximumSurfaceFluidTransportSubsteps = 96U;
