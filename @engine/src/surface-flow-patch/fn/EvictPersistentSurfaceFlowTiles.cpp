@@ -1,10 +1,12 @@
 #include "surface-flow-patch/fn/ArchiveSurfaceFlowTileState.hpp"
 
+#include "surface-flow-patch/fn/ResolveSurfaceFlowNeighborhood.hpp"
 #include "surface-flow-patch/fn/WorldSurfaceFlowDomain.hpp"
 
 #include <algorithm>
 #include <cstddef>
 #include <map>
+#include <set>
 #include <vector>
 
 namespace derivean::engine::surfaceFlowPatch {
@@ -114,6 +116,35 @@ void evictAndArchiveOldestTilesAboveLimit(PersistentSurfaceFlowStore& store, boo
         }
     }
 
+    std::set<WorldSurfaceFlowTileKey> protectedDomains{protectedDomainIdentityKey};
+    if (store.activeTileKey) {
+        if (const auto activeIterator = store.tiles.find(*store.activeTileKey); activeIterator != store.tiles.end()) {
+            const auto& activePatch = activeIterator->second.patch;
+            bool protectMooreWetNeighborDomains =
+                !activePatch.hasActiveMobileFlow && activePatch.hasActiveNeighborhoodFlow;
+            if (activePatch.hasActiveMobileFlow && activePatch.usesCubeFaceLattice) {
+                const auto activeDomainKeys = resolveCanonicalDomainTileKeys(activePatch.tileKey, radiusMeters);
+                std::size_t activeDomainWetCount = 0U;
+                for (const auto& memberKey : activeDomainKeys) {
+                    if (const auto memberIterator = store.tiles.find(memberKey);
+                        memberIterator != store.tiles.end() && memberIterator->second.patch.hasActiveMobileFlow) {
+                        ++activeDomainWetCount;
+                    }
+                }
+                protectMooreWetNeighborDomains =
+                    isLocalizedFluidPatchRegion(activePatch, activeDomainKeys, activeDomainWetCount);
+            }
+            if (protectMooreWetNeighborDomains) {
+                for (const auto& neighborKey : collectMooreNeighborhoodTileKeys(*store.activeTileKey, radiusMeters)) {
+                    if (const auto neighborIterator = store.tiles.find(neighborKey);
+                        neighborIterator != store.tiles.end() && neighborIterator->second.patch.hasActiveMobileFlow) {
+                        protectedDomains.insert(canonicalDomainIdentityKey(neighborKey, radiusMeters));
+                    }
+                }
+            }
+        }
+    }
+
     while (true) {
         std::size_t activeTileCount = 0U;
         std::map<WorldSurfaceFlowTileKey, DomainEvictionGroup> hotDomains;
@@ -132,7 +163,7 @@ void evictAndArchiveOldestTilesAboveLimit(PersistentSurfaceFlowStore& store, boo
         }
         auto oldestDomain = hotDomains.end();
         for (auto iterator = hotDomains.begin(); iterator != hotDomains.end(); ++iterator) {
-            if (iterator->first == protectedDomainIdentityKey) {
+            if (protectedDomains.contains(iterator->first)) {
                 continue;
             }
             if (oldestDomain == hotDomains.end() ||

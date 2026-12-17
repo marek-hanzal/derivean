@@ -1,4 +1,4 @@
-// Cohesive single-tile LocalSurfaceFlowPatch initializer (~276 lines): binds authoritative mantle column properties,
+// Cohesive single-tile LocalSurfaceFlowPatch initializer (292 lines): binds authoritative mantle column properties,
 // unified L_surface elevation, skin temperature, EOS albedo, open-boundary geometry, and initial tidal discharges.
 #include "surface-flow-patch/fn/BuildLocalSurfaceFlowPatch.hpp"
 
@@ -33,8 +33,11 @@ using namespace simulation::surfaceFlow;
 
 void resetPatchToInactive(LocalSurfaceFlowPatch& patch) noexcept {
     patch.hasActiveMobileFlow = false;
+    patch.hasActiveNeighborhoodFlow = false;
+    patch.neighborhoodFluidProbeCompleted = false;
     patch.usesCubeFaceLattice = false;
     patch.hasExternalPhysicalInput = false;
+    patch.wetCellCount = 0U;
     patch.lastCommittedStateDigest = 0U;
     patch.quiescentAmbientReference = {};
     patch.maximumLiquidFractionInPatch = 0.0;
@@ -51,6 +54,7 @@ void resetPatchToInactive(LocalSurfaceFlowPatch& patch) noexcept {
     patch.cellIronFractions.clear();
     patch.cellBaseMatteAlbedosRgb.clear();
     patch.cellInitialSkinTemperaturesKelvin.clear();
+    patch.cellInitialBulkTemperaturesKelvin.clear();
     patch.cellOpenBoundaryMask.clear();
     patch.state = {};
     patch.cumulativeLedger = {};
@@ -163,6 +167,7 @@ void initializeLocalSurfaceFlowPatch(
     patch.cellIronFractions.resize(cellCount);
     patch.cellBaseMatteAlbedosRgb.resize(cellCount);
     patch.cellInitialSkinTemperaturesKelvin.resize(cellCount);
+    patch.cellInitialBulkTemperaturesKelvin.resize(cellCount);
     patch.cellOpenBoundaryMask.assign(cellCount, 0U);
     patch.state.cells.resize(cellCount);
     patch.state.edgeUnitDischargesSquareMetersPerSecond.assign(patch.sharedGraph->edges.size(), 0.0);
@@ -171,6 +176,7 @@ void initializeLocalSurfaceFlowPatch(
     std::uint32_t authoritativeElevationHint = std::numeric_limits<std::uint32_t>::max();
     double maximumMobileDepth = 0.0;
     double maximumLiquidFraction = 0.0;
+    std::uint32_t wetCellCount = 0U;
     world::CompensatedSum gravitySum{};
     world::CompensatedSum availableLiquidDepthSum{};
 
@@ -195,12 +201,18 @@ void initializeLocalSurfaceFlowPatch(
             applyAuthoritativeElevationAndCascadeMeltToFlowColumn(authoritativeElevation, direction,
                                                                   authoritativeElevationHint, interpolated);
             const InitialMobileLayerSample mobileLayer = evaluateInitialMobileLayerSample(interpolated);
+            const bool isWetCell = mobileLayer.mobileDepthMeters > defaultWettingThresholdMeters;
             const double bedElevation = interpolated.elevationMeters - mobileLayer.mobileDepthMeters;
             const double initialSkinTemperatureKelvin =
                 (std::isfinite(interpolated.surfaceSkinTemperatureKelvin) &&
                  interpolated.surfaceSkinTemperatureKelvin > 0.0)
                     ? std::clamp(interpolated.surfaceSkinTemperatureKelvin, 1.0, mobileLayer.temperatureKelvin)
                     : mobileLayer.temperatureKelvin;
+            // Dry solid-rock cells on partially molten locked-mush crust must initialize at their authoritative
+            // cold surface skin temperature (not deep subsurface mantle temperature) so dry tiles never ignite.
+            const double initialCellTemperatureKelvin =
+                isWetCell ? mobileLayer.temperatureKelvin : initialSkinTemperatureKelvin;
+            const double initialCellLiquidFraction = isWetCell ? mobileLayer.liquidMassFraction : 0.0;
 
             patch.cellBaseElevationsMeters[index] = interpolated.elevationMeters;
             patch.cellAvailableLiquidDepthsMeters[index] = interpolated.availableLiquidDepthMeters;
@@ -212,6 +224,7 @@ void initializeLocalSurfaceFlowPatch(
             patch.cellIronFractions[index] = static_cast<float>(interpolated.ironFraction);
             patch.cellBaseMatteAlbedosRgb[index] = interpolated.matteAlbedoRgb;
             patch.cellInitialSkinTemperaturesKelvin[index] = static_cast<float>(initialSkinTemperatureKelvin);
+            patch.cellInitialBulkTemperaturesKelvin[index] = static_cast<float>(initialCellTemperatureKelvin);
 
             const std::uint32_t rimDistance = std::min({row, side - 1U - row, column, side - 1U - column});
             const bool isOpenBoundary =
@@ -224,13 +237,21 @@ void initializeLocalSurfaceFlowPatch(
                     computeTileRimOpenFaceLengthMeters(*patch.sharedGraph, row, column, side);
             }
 
-            patch.state.cells[index] =
+            auto cellState =
                 buildInitialSurfaceFlowCellState(interpolated, bedElevation, mobileLayer.mobileDepthMeters,
-                                                 mobileLayer.temperatureKelvin, mobileLayer.liquidMassFraction, 0.0);
+                                                 initialCellTemperatureKelvin, initialCellLiquidFraction, 0.0);
+            if (!isWetCell) {
+                cellState.substrateTemperatureKelvin = initialSkinTemperatureKelvin;
+                cellState.substrateConductanceWattsPerSquareMeterKelvin = 0.0;
+                cellState.boundaryTemperatureKelvin = initialSkinTemperatureKelvin;
+            } else {
+                ++wetCellCount;
+            }
+            patch.state.cells[index] = cellState;
             patch.cellSkinTemperaturesKelvin[index] = initialSkinTemperatureKelvin;
 
             maximumMobileDepth = std::max(maximumMobileDepth, mobileLayer.mobileDepthMeters);
-            maximumLiquidFraction = std::max(maximumLiquidFraction, mobileLayer.liquidMassFraction);
+            maximumLiquidFraction = std::max(maximumLiquidFraction, initialCellLiquidFraction);
             world::accumulate(gravitySum, interpolated.gravityMetersPerSecondSquared);
             world::accumulate(availableLiquidDepthSum, interpolated.availableLiquidDepthMeters);
         }
@@ -240,6 +261,8 @@ void initializeLocalSurfaceFlowPatch(
         resetPatchToInactive(patch);
         return;
     }
+
+    patch.wetCellCount = wetCellCount;
 
     patch.maximumLiquidFractionInPatch = maximumLiquidFraction;
     patch.surfaceGravityMetersPerSecondSquared = world::combined(gravitySum) / static_cast<double>(cellCount);

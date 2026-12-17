@@ -9,6 +9,7 @@ namespace derivean::engine::surfaceFlowPatch {
 struct PrecomputedOwnerOverlayCell {
     double surfaceElevationMeters = 0.0;
     float temperatureKelvin = 0.0f;
+    float bulkTemperatureKelvin = 0.0f;
     float liquidMassFraction = 0.0f;
     float mobileDepthMeters = 0.0f;
     float accretedBedThicknessMeters = 0.0f;

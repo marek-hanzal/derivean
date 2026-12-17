@@ -37,15 +37,21 @@ float3 resolveSurfaceEmissionRadiance(float surfaceTemperatureKelvin) {
     if (uniforms.ambientMoltenSkinParameters.x > 0.0 && uniforms.ambientMoltenSkinParameters.y > 0.0 &&
         uniforms.ambientMoltenSkinParameters.w > uniforms.ambientMoltenSkinParameters.z &&
         effectiveTemperatureKelvin > uniforms.ambientMoltenSkinParameters.z) {
+        const float referenceTemperatureKelvin = uniforms.ambientMoltenSkinParameters.x;
         const float meltGateStartKelvin = uniforms.ambientMoltenSkinParameters.z;
         const float meltGateEndKelvin = uniforms.ambientMoltenSkinParameters.w;
         const float meltWeight = smoothstep(meltGateStartKelvin, max(meltGateEndKelvin, meltGateStartKelvin + 1.0),
                                             effectiveTemperatureKelvin);
-        const float skinScale = min(1.0, uniforms.ambientMoltenSkinParameters.y / uniforms.ambientMoltenSkinParameters.x);
-        const float cooledTargetKelvin = effectiveTemperatureKelvin > uniforms.ambientMoltenSkinParameters.x
+        // Release fresh shock-heated impact craters well above the ambient ocean reference so legacy uniform cooling
+        // never crushes incandescent bolide melt sheets.
+        const float superheatRelease =
+            1.0 - smoothstep(referenceTemperatureKelvin + 120.0, referenceTemperatureKelvin + 280.0,
+                             effectiveTemperatureKelvin);
+        const float skinScale = min(1.0, uniforms.ambientMoltenSkinParameters.y / referenceTemperatureKelvin);
+        const float cooledTargetKelvin = effectiveTemperatureKelvin > referenceTemperatureKelvin
             ? (effectiveTemperatureKelvin * skinScale)
             : min(effectiveTemperatureKelvin, uniforms.ambientMoltenSkinParameters.y);
-        effectiveTemperatureKelvin = lerp(effectiveTemperatureKelvin, cooledTargetKelvin, meltWeight);
+        effectiveTemperatureKelvin = lerp(effectiveTemperatureKelvin, cooledTargetKelvin, meltWeight * superheatRelease);
     }
     return effectiveTemperatureKelvin > 0.0 ? computePhysicalBlackbodyLinearColor(effectiveTemperatureKelvin) :
         float3(0.0);

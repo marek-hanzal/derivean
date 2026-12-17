@@ -52,8 +52,9 @@ inline constexpr double bolideMetallicIronRadiativeEmissivity = 0.45;
 inline constexpr double ejectaCouplingExponentMu = 0.55;
 inline constexpr double ejectaMinimumLaunchSpeedMetersPerSecond = 8.0;
 inline constexpr double ejectaMaximumLaunchSpeedMetersPerSecond = 160.0;
-inline constexpr double craterFloorThermalCoolingBucketSeconds = 2.0;
+inline constexpr double craterFloorThermalCoolingBucketSeconds = 1.5;
 inline constexpr double craterFloorVisibleIncandescenceThresholdKelvin = 580.0;
+inline constexpr double craterFloorThermalInvalidationHysteresisKelvin = 40.0;
 
 // Bounded capacities for persistent craters, deposited 0.25 m columns, incoming wake voxels, and ballistic ejecta.
 inline constexpr std::size_t incomingBolideWakeVoxelCount = 28U;

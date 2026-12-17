@@ -19,15 +19,16 @@ namespace derivean::engine::surfaceFlowPatch {
 
 // Computes peak wave height, peak solidified thickness, total solidified volume, and ambient quiescent skin state.
 void populateActiveSurfaceFlowSnapshotTelemetry(const LocalSurfaceFlowPatch& patch,
-                                                surfaceExplorer::LocalSurfaceFlowSnapshot& snapshot) noexcept;
+                                                surfaceExplorer::LocalSurfaceFlowSnapshot& snapshot,
+                                                const LocalSurfaceFlowPatch* referenceWetPatch = nullptr) noexcept;
 
-// Smoothly extrapolates activePatch's nearest rim elevation and skin-temperature deltas across unvisited
-// display-apron cells outside +-64 m using a C^2 quintic taper over 24 m so zero seam cliff exists.
+// Smoothly extrapolates activePatch's nearest wet rim elevation and skin-temperature deltas across unvisited
+// wet display-apron cells outside +-64 m using a C^2 quintic taper over 24 m while keeping dry rock strictly isolated.
 void blendUnvisitedNeighborhoodApronCell(const LocalSurfaceFlowPatch& activePatch,
                                          const surfaceExplorer::LocalSurfaceFlowSnapshot& snapshot,
                                          double localEastMeters, double localSouthMeters, double baseElevationMeters,
-                                         float baseTemperatureKelvin, double& elevationMetersOut,
-                                         float& temperatureKelvinOut) noexcept;
+                                         float baseTemperatureKelvin, float baseMobileDepthMeters,
+                                         double& elevationMetersOut, float& temperatureKelvinOut) noexcept;
 
 // Publishes a lightweight ambient-only quiescent cooling snapshot when local wave simulation is detached
 // (e.g., high altitude or fast flight) so distant molten ocean cooling remains coherent without dynamic chunks.

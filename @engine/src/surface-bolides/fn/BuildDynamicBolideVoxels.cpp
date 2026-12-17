@@ -229,7 +229,7 @@ PersistentBolideCraterEdit buildPersistentBolideCraterEdit(const UpcomingBolideF
     const double floorSpecificHeat = speciesCatalog.silicateChondriticSpecificHeatJoulesPerKilogramKelvin;
     const double emissivity =
         0.75 * bolideSilicateRadiativeEmissivity + 0.25 * static_cast<double>(meteoriteProfile.radiativeEmissivity);
-    const double effectiveRadiatingCrustMeters = std::clamp(0.0008 * rimRadiusMeters, 0.005, 0.024);
+    const double effectiveRadiatingCrustMeters = std::clamp(0.0012 * rimRadiusMeters, 0.006, 0.028);
     const double coolingRateCoefficient =
         (3.0 * emissivity * stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth) /
         (std::max(floorDensity, 1000.0) * std::max(floorSpecificHeat, 300.0) * effectiveRadiatingCrustMeters);

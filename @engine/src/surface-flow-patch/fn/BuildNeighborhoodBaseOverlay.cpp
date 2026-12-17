@@ -66,10 +66,12 @@ bool populateNeighborhoodBaseOverlay(
                     ? std::clamp(interpolated.surfaceSkinTemperatureKelvin, 1.0, mobileLayer.temperatureKelvin)
                     : mobileLayer.temperatureKelvin;
 
+            const bool isWetCell =
+                mobileLayer.mobileDepthMeters > simulation::surfaceFlow::defaultWettingThresholdMeters;
             overlay.surfaceElevationMeters[index] = interpolated.elevationMeters;
             overlay.temperatureKelvin[index] = static_cast<float>(initialSkinTemperatureKelvin);
-            overlay.liquidMassFraction[index] = static_cast<float>(mobileLayer.liquidMassFraction);
-            overlay.mobileDepthMeters[index] = static_cast<float>(mobileLayer.mobileDepthMeters);
+            overlay.liquidMassFraction[index] = isWetCell ? static_cast<float>(mobileLayer.liquidMassFraction) : 0.0f;
+            overlay.mobileDepthMeters[index] = isWetCell ? static_cast<float>(mobileLayer.mobileDepthMeters) : 0.0f;
             overlay.matteAlbedoRgb[index] = interpolated.matteAlbedoRgb;
         }
     }

@@ -103,9 +103,21 @@ PlanetSurfaceSkyUniforms buildPlanetSurfaceSkyUniforms(
 
 PlanetSurfaceUniforms withAmbientMoltenSkinUniforms(PlanetSurfaceUniforms uniforms,
                                                     const engine::surfaceExplorer::SurfaceRelief* relief) noexcept {
-    if (relief != nullptr && relief->localFlow &&
+    if (relief != nullptr && relief->localFlow && relief->localFlow->useUniformAmbientShaderCooling &&
         engine::surfaceExplorer::hasValidAmbientMoltenSkinParameters(*relief->localFlow)) {
         const auto& localFlow = *relief->localFlow;
+        if (localFlow.ambientOnly && relief->planetaryCells &&
+            !relief->planetaryCells->cellSurfaceTemperaturesKelvin.empty()) {
+            const double solidusTemperatureKelvin = localFlow.ambientSkinSolidusKelvin;
+            const bool anyMoltenPlanetaryCell =
+                std::ranges::any_of(relief->planetaryCells->cellSurfaceTemperaturesKelvin,
+                                    [solidusTemperatureKelvin](float cellTemperatureKelvin) noexcept {
+                                        return static_cast<double>(cellTemperatureKelvin) > solidusTemperatureKelvin;
+                                    });
+            if (!anyMoltenPlanetaryCell) {
+                return uniforms;
+            }
+        }
         double meltGateStartKelvin = 0.0;
         double meltGateEndKelvin = 0.0;
         engine::surfaceExplorer::computeAmbientMoltenSkinGateKelvin(localFlow, meltGateStartKelvin, meltGateEndKelvin);

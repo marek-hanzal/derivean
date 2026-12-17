@@ -20,19 +20,34 @@ struct OwnerTileReadView {
 struct SampledCellOverlay {
     double surfaceElevationMeters = 0.0;
     float temperatureKelvin = 0.0f;
+    float bulkTemperatureKelvin = 0.0f;
     float liquidMassFraction = 0.0f;
     float mobileDepthMeters = 0.0f;
     float accretedBedThicknessMeters = 0.0f;
     glm::vec3 matteAlbedoRgb{0.0f};
 };
 
+[[nodiscard]] inline double resolveEffectiveMagmaBulkTemperatureKelvin(double currentBulkKelvin,
+                                                                       double initialBulkKelvin,
+                                                                       double initialSkinKelvin) noexcept {
+    if (initialBulkKelvin > 0.0 && initialSkinKelvin > 0.0) {
+        if (currentBulkKelvin > initialBulkKelvin) {
+            return initialSkinKelvin + (currentBulkKelvin - initialBulkKelvin);
+        }
+        return std::min(currentBulkKelvin, initialSkinKelvin);
+    }
+    return initialSkinKelvin > 0.0 ? std::min(currentBulkKelvin, initialSkinKelvin) : currentBulkKelvin;
+}
+
 [[nodiscard]] inline SampledCellOverlay buildCellOverlay(double elevation, double initialSkinTemperature,
-                                                         double currentSkinTemperature, double liquidFraction,
-                                                         double mobileDepth, double accretedThickness,
+                                                         double currentSkinTemperature, double effectiveBulkTemperature,
+                                                         double liquidFraction, double mobileDepth,
+                                                         double accretedThickness,
                                                          glm::vec3 baseMatteAlbedoRgb) noexcept {
     return SampledCellOverlay{
         .surfaceElevationMeters = elevation,
         .temperatureKelvin = static_cast<float>(currentSkinTemperature),
+        .bulkTemperatureKelvin = static_cast<float>(effectiveBulkTemperature),
         .liquidMassFraction = static_cast<float>(liquidFraction),
         .mobileDepthMeters = static_cast<float>(mobileDepth),
         .accretedBedThicknessMeters = static_cast<float>(accretedThickness),
@@ -52,10 +67,16 @@ struct SampledCellOverlay {
             cellIndex < view.hotPatch->cellInitialSkinTemperaturesKelvin.size()
                 ? static_cast<double>(view.hotPatch->cellInitialSkinTemperaturesKelvin[cellIndex])
                 : skin;
+        const double initialBulk =
+            cellIndex < view.hotPatch->cellInitialBulkTemperaturesKelvin.size()
+                ? static_cast<double>(view.hotPatch->cellInitialBulkTemperaturesKelvin[cellIndex])
+                : cell.temperatureKelvin;
+        const double effectiveBulk =
+            resolveEffectiveMagmaBulkTemperatureKelvin(cell.temperatureKelvin, initialBulk, initialSkin);
         const glm::vec3 baseAlbedo = cellIndex < view.hotPatch->cellBaseMatteAlbedosRgb.size()
                                          ? view.hotPatch->cellBaseMatteAlbedosRgb[cellIndex]
                                          : surfaceExplorer::defaultMatteSurfaceAlbedoRgb;
-        return buildCellOverlay(cell.bedElevationMeters + cell.mobileDepthMeters, initialSkin, skin,
+        return buildCellOverlay(cell.bedElevationMeters + cell.mobileDepthMeters, initialSkin, skin, effectiveBulk,
                                 cell.liquidMassFraction, cell.mobileDepthMeters, cell.accretedBedThicknessMeters,
                                 baseAlbedo);
     }
@@ -66,13 +87,30 @@ struct SampledCellOverlay {
     const double initialSkin = cellIndex < archived.cellInitialSkinTemperaturesKelvin.size()
                                    ? static_cast<double>(archived.cellInitialSkinTemperaturesKelvin[cellIndex])
                                    : skin;
+    const double effectiveBulk =
+        resolveEffectiveMagmaBulkTemperatureKelvin(archived.cellTemperaturesKelvin[cellIndex], 0.0, initialSkin);
     const glm::vec3 baseAlbedo = cellIndex < archived.cellBaseMatteAlbedosRgb.size()
                                      ? archived.cellBaseMatteAlbedosRgb[cellIndex]
                                      : surfaceExplorer::defaultMatteSurfaceAlbedoRgb;
     return buildCellOverlay(archived.cellBedElevationsMeters[cellIndex] + archived.cellMobileDepthsMeters[cellIndex],
-                            initialSkin, skin, archived.cellLiquidMassFractions[cellIndex],
+                            initialSkin, skin, effectiveBulk, archived.cellLiquidMassFractions[cellIndex],
                             archived.cellMobileDepthsMeters[cellIndex],
                             archived.cellAccretedBedThicknessesMeters[cellIndex], baseAlbedo);
+}
+
+template <typename CellType, typename MemberPointer>
+[[nodiscard]] inline double blendFourCornerOverlayMember(const CellType& northWest, const CellType& northEast,
+                                                         const CellType& southWest, const CellType& southEast,
+                                                         double weightEast, double weightSouth,
+                                                         MemberPointer member) noexcept {
+    const double weightNorthWest = (1.0 - weightEast) * (1.0 - weightSouth);
+    const double weightNorthEast = weightEast * (1.0 - weightSouth);
+    const double weightSouthWest = (1.0 - weightEast) * weightSouth;
+    const double weightSouthEast = weightEast * weightSouth;
+    return weightNorthWest * static_cast<double>(northWest.*member) +
+           weightNorthEast * static_cast<double>(northEast.*member) +
+           weightSouthWest * static_cast<double>(southWest.*member) +
+           weightSouthEast * static_cast<double>(southEast.*member);
 }
 
 [[nodiscard]] inline SampledCellOverlay sampleOwnerTileBilinear(const OwnerTileReadView& view,
@@ -103,18 +141,25 @@ struct SampledCellOverlay {
     const double weightNorthEast = weightEast * (1.0 - weightSouth);
     const double weightSouthWest = (1.0 - weightEast) * weightSouth;
     const double weightSouthEast = weightEast * weightSouth;
-    const auto blend = [&](auto member) noexcept {
-        return weightNorthWest * static_cast<double>(northWest.*member) +
-               weightNorthEast * static_cast<double>(northEast.*member) +
-               weightSouthWest * static_cast<double>(southWest.*member) +
-               weightSouthEast * static_cast<double>(southEast.*member);
-    };
     return SampledCellOverlay{
-        .surfaceElevationMeters = blend(&SampledCellOverlay::surfaceElevationMeters),
-        .temperatureKelvin = static_cast<float>(blend(&SampledCellOverlay::temperatureKelvin)),
-        .liquidMassFraction = static_cast<float>(blend(&SampledCellOverlay::liquidMassFraction)),
-        .mobileDepthMeters = static_cast<float>(blend(&SampledCellOverlay::mobileDepthMeters)),
-        .accretedBedThicknessMeters = static_cast<float>(blend(&SampledCellOverlay::accretedBedThicknessMeters)),
+        .surfaceElevationMeters =
+            blendFourCornerOverlayMember(northWest, northEast, southWest, southEast, weightEast, weightSouth,
+                                         &SampledCellOverlay::surfaceElevationMeters),
+        .temperatureKelvin =
+            static_cast<float>(blendFourCornerOverlayMember(northWest, northEast, southWest, southEast, weightEast,
+                                                            weightSouth, &SampledCellOverlay::temperatureKelvin)),
+        .bulkTemperatureKelvin =
+            static_cast<float>(blendFourCornerOverlayMember(northWest, northEast, southWest, southEast, weightEast,
+                                                            weightSouth, &SampledCellOverlay::bulkTemperatureKelvin)),
+        .liquidMassFraction =
+            static_cast<float>(blendFourCornerOverlayMember(northWest, northEast, southWest, southEast, weightEast,
+                                                            weightSouth, &SampledCellOverlay::liquidMassFraction)),
+        .mobileDepthMeters =
+            static_cast<float>(blendFourCornerOverlayMember(northWest, northEast, southWest, southEast, weightEast,
+                                                            weightSouth, &SampledCellOverlay::mobileDepthMeters)),
+        .accretedBedThicknessMeters = static_cast<float>(
+            blendFourCornerOverlayMember(northWest, northEast, southWest, southEast, weightEast, weightSouth,
+                                         &SampledCellOverlay::accretedBedThicknessMeters)),
         .matteAlbedoRgb = static_cast<float>(weightNorthWest) * northWest.matteAlbedoRgb +
                           static_cast<float>(weightNorthEast) * northEast.matteAlbedoRgb +
                           static_cast<float>(weightSouthWest) * southWest.matteAlbedoRgb +

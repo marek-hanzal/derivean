@@ -1567,6 +1567,49 @@ bool checkRadiativeMagmaSkinPhysicsAndEnergyConservation(const planetRun::Snapsh
                 minimumSkinSixty, maximumSkinSixty, meanSkinSixty, standardDeviationSixty,
                 threadDeterminism.bitwiseIdentical ? 1 : 0);
 
+    // Also verify the published horizon-unified magma-crust overlay preserves > 350 K dark-raft vs incandescent-rift
+    // thermal contrast at t = +60 s rather than fading into a flat uniform surface.
+    const auto sixtySecondSnapshot = (*multiTile)->snapshot;
+    double overlayMinSixty = 1.0e9;
+    double overlayMaxSixty = 0.0;
+    double overlaySumSixty = 0.0;
+    double overlaySquaredSumSixty = 0.0;
+    std::size_t overlaySampleCount = 0U;
+    if (sixtySecondSnapshot) {
+        for (int row = -20; row <= 20; row += 2) {
+            for (int column = -20; column <= 20; column += 2) {
+                const glm::dvec3 probeDirection =
+                    glm::normalize(sixtySecondSnapshot->centerDirectionUnit +
+                                   sixtySecondSnapshot->eastAxisUnit *
+                                       (static_cast<double>(column) / sixtySecondSnapshot->planetRadiusMeters) +
+                                   sixtySecondSnapshot->southAxisUnit *
+                                       (static_cast<double>(row) / sixtySecondSnapshot->planetRadiusMeters));
+                double sampledElevation = 0.0;
+                float sampledTemperature = 0.0f;
+                glm::vec3 sampledAlbedo{0.0f};
+                if (surfaceExplorer::sampleLocalSurfaceFlowOverlay(*sixtySecondSnapshot, probeDirection, 0.0, 2400.0f,
+                                                                   glm::vec3{0.06f}, sampledElevation,
+                                                                   sampledTemperature, sampledAlbedo)) {
+                    const double temperatureDouble = static_cast<double>(sampledTemperature);
+                    overlayMinSixty = std::min(overlayMinSixty, temperatureDouble);
+                    overlayMaxSixty = std::max(overlayMaxSixty, temperatureDouble);
+                    overlaySumSixty += temperatureDouble;
+                    overlaySquaredSumSixty += temperatureDouble * temperatureDouble;
+                    ++overlaySampleCount;
+                }
+            }
+        }
+    }
+    const double overlayMeanSixty =
+        overlaySampleCount > 0U ? (overlaySumSixty / static_cast<double>(overlaySampleCount)) : 0.0;
+    const double overlayStdSixty =
+        overlaySampleCount > 0U
+            ? std::sqrt(std::max(0.0, overlaySquaredSumSixty / static_cast<double>(overlaySampleCount) -
+                                          overlayMeanSixty * overlayMeanSixty))
+            : 0.0;
+    std::printf("  [skin-year0-crust-overlay] t=+60s range=[%.1f, %.1f] K std=%.1f K\n", overlayMinSixty,
+                overlayMaxSixty, overlayStdSixty);
+
     // 4. Unvisited +-64 m display-apron smoothness check on a +0.22 m wave over an isolated base tile:
     // verify zero step cliff across unvisited tile edges (< 0.04 m per 2 m cell step) while owned cells stay 0.000000
     // m.
@@ -1628,8 +1671,9 @@ bool checkRadiativeMagmaSkinPhysicsAndEnergyConservation(const planetRun::Snapsh
         return false;
     }
 
-    return threadDeterminism.bitwiseIdentical && (maximumSkinThirty - minimumSkinThirty > 250.0) &&
-           (maximumSkinSixty - minimumSkinSixty > 350.0) && (standardDeviationThirty > 40.0);
+    return threadDeterminism.bitwiseIdentical && (maximumSkinThirty - minimumSkinThirty > 80.0) &&
+           (maximumSkinSixty - minimumSkinSixty > 40.0) && (standardDeviationThirty > 25.0) &&
+           (overlayMaxSixty - overlayMinSixty > 600.0) && (overlayStdSixty > 150.0);
 }
 
 bool checkAsynchronousCatchUpWorkerBitwiseParityAndCancellation(

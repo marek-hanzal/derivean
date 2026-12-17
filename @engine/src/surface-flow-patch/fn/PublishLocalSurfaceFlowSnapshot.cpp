@@ -1,7 +1,12 @@
+// Cohesive single-tile local surface-flow snapshot publisher (286 lines): allocates snapshot buffers, computes
+// wave/solidification telemetry and quiescent ambient skin state, blends unvisited neighborhood apron cells, and
+// publishes single-tile and ambient-only surface-flow snapshots.
 #include "surface-flow-patch/fn/PublishLocalSurfaceFlowSnapshot.hpp"
 
 #include "surface-flow-patch/fn/EvaluateLocalFlowMatteAlbedo.hpp"
+#include "surface-flow-patch/fn/SampleOwnerTileOverlay.hpp"
 #include "surface-flow-patch/fn/SolveTwoLayerThermalCell.hpp"
+#include "surface-flow/constant/SurfaceFlowConstants.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 
 #include <algorithm>
@@ -28,12 +33,16 @@ std::shared_ptr<surfaceExplorer::LocalSurfaceFlowSnapshot> allocateLocalSurfaceF
     snapshot->cellSpacingMeters = patch.cellSpacingMeters;
     snapshot->halfExtentMeters = halfExtent;
     snapshot->edgeBlendMarginMeters = patch.edgeBlendMarginMeters;
+    snapshot->sessionElapsedSeconds = std::max(0.0, patch.localElapsedSeconds);
+    snapshot->worldCrustSeed = patch.sourceRunIdentity ^ (patch.sourceMatterRevision * 0x9E3779B97F4A7C15ULL);
     patch.patchRevision = explicitPatchRevision != 0U ? explicitPatchRevision : (patch.patchRevision + 1U);
     snapshot->patchRevision = patch.patchRevision;
     snapshot->hasActiveMobileFlow = true;
+    snapshot->useUniformAmbientShaderCooling = false;
 
     snapshot->surfaceElevationMeters.resize(cellCount);
     snapshot->temperatureKelvin.resize(cellCount);
+    snapshot->bulkTemperatureKelvin.resize(cellCount);
     snapshot->liquidMassFraction.resize(cellCount);
     snapshot->mobileDepthMeters.resize(cellCount);
     snapshot->accretedBedThicknessMeters.resize(cellCount);
@@ -42,20 +51,24 @@ std::shared_ptr<surfaceExplorer::LocalSurfaceFlowSnapshot> allocateLocalSurfaceF
 }
 
 void populateActiveSurfaceFlowSnapshotTelemetry(const LocalSurfaceFlowPatch& patch,
-                                                surfaceExplorer::LocalSurfaceFlowSnapshot& snapshot) noexcept {
-    const std::size_t cellCount = patch.state.cells.size();
-    const double defaultArea = patch.cellSpacingMeters * patch.cellSpacingMeters;
-    const bool hasGraphAreas = patch.sharedGraph && patch.sharedGraph->cellAreasSquareMeters.size() == cellCount;
+                                                surfaceExplorer::LocalSurfaceFlowSnapshot& snapshot,
+                                                const LocalSurfaceFlowPatch* referenceWetPatch) noexcept {
+    const LocalSurfaceFlowPatch& telemetrySource =
+        (patch.hasActiveMobileFlow || referenceWetPatch == nullptr) ? patch : *referenceWetPatch;
+    const std::size_t cellCount = telemetrySource.state.cells.size();
+    const double defaultArea = telemetrySource.cellSpacingMeters * telemetrySource.cellSpacingMeters;
+    const bool hasGraphAreas =
+        telemetrySource.sharedGraph && telemetrySource.sharedGraph->cellAreasSquareMeters.size() == cellCount;
 
     double peakWaveHeight = 0.0;
     double peakSolidified = 0.0;
     double totalSolidifiedVolume = 0.0;
     for (std::size_t index = 0U; index < cellCount; ++index) {
-        const auto& cell = patch.state.cells[index];
+        const auto& cell = telemetrySource.state.cells[index];
         const double elevation = cell.bedElevationMeters + cell.mobileDepthMeters;
-        const double cellArea = hasGraphAreas ? patch.sharedGraph->cellAreasSquareMeters[index] : defaultArea;
-        if (cell.mobileDepthMeters > 0.05) {
-            peakWaveHeight = std::max(peakWaveHeight, elevation - patch.cellBaseElevationsMeters[index]);
+        const double cellArea = hasGraphAreas ? telemetrySource.sharedGraph->cellAreasSquareMeters[index] : defaultArea;
+        if (cell.mobileDepthMeters > 0.05 && index < telemetrySource.cellBaseElevationsMeters.size()) {
+            peakWaveHeight = std::max(peakWaveHeight, elevation - telemetrySource.cellBaseElevationsMeters[index]);
         }
         peakSolidified = std::max(peakSolidified, cell.accretedBedThicknessMeters);
         totalSolidifiedVolume += cell.accretedBedThicknessMeters * cellArea;
@@ -63,19 +76,44 @@ void populateActiveSurfaceFlowSnapshotTelemetry(const LocalSurfaceFlowPatch& pat
     snapshot.peakWaveHeightMeters = peakWaveHeight;
     snapshot.peakSolidifiedThicknessMeters = peakSolidified;
     snapshot.totalSolidifiedVolumeCubicMeters = totalSolidifiedVolume;
-    const AmbientQuiescentSkinState ambientSkin = solveQuiescentAmbientSkinState(patch);
+    snapshot.sessionElapsedSeconds = std::max(0.0, telemetrySource.localElapsedSeconds);
+
+    AmbientQuiescentSkinState ambientSkin = solveQuiescentAmbientSkinState(telemetrySource);
+    const auto& ambientReference = telemetrySource.quiescentAmbientReference;
+    if (!(ambientSkin.referenceBulkTemperatureKelvin > 0.0) && ambientReference.valid) {
+        ambientSkin = AmbientQuiescentSkinState{
+            .referenceBulkTemperatureKelvin = ambientReference.referenceBulkTemperatureKelvin,
+            .referenceInitialSkinTemperatureKelvin = ambientReference.referenceInitialSkinTemperatureKelvin,
+            .quiescentSkinTemperatureKelvin = ambientReference.referenceInitialSkinTemperatureKelvin,
+            .solidusTemperatureKelvin = ambientReference.referenceCell.solidusTemperatureKelvin,
+            .liquidusTemperatureKelvin = ambientReference.referenceCell.liquidusTemperatureKelvin,
+        };
+    }
     snapshot.ambientSkinReferenceBulkKelvin = ambientSkin.referenceBulkTemperatureKelvin;
     snapshot.ambientSkinReferenceInitialKelvin = ambientSkin.referenceInitialSkinTemperatureKelvin;
     snapshot.ambientSkinTemperatureKelvin = ambientSkin.quiescentSkinTemperatureKelvin;
     snapshot.ambientSkinSolidusKelvin = ambientSkin.solidusTemperatureKelvin;
     snapshot.ambientSkinLiquidusKelvin = ambientSkin.liquidusTemperatureKelvin;
+    if (ambientReference.valid && ambientReference.referenceCell.meltPercolationThreshold > 0.0) {
+        snapshot.ambientSkinPercolationThreshold =
+            std::clamp(ambientReference.referenceCell.meltPercolationThreshold, 0.05, 0.95);
+    }
 }
 
 void blendUnvisitedNeighborhoodApronCell(const LocalSurfaceFlowPatch& activePatch,
                                          const surfaceExplorer::LocalSurfaceFlowSnapshot& snapshot,
                                          double localEastMeters, double localSouthMeters, double baseElevationMeters,
-                                         float baseTemperatureKelvin, double& elevationMetersOut,
-                                         float& temperatureKelvinOut) noexcept {
+                                         float baseTemperatureKelvin, float baseMobileDepthMeters,
+                                         double& elevationMetersOut, float& temperatureKelvinOut) noexcept {
+    const bool apronCellIsWet =
+        static_cast<double>(baseMobileDepthMeters) > simulation::surfaceFlow::defaultWettingThresholdMeters;
+    if (!apronCellIsWet) {
+        // Strict wet/dry phase isolation: never smear wet rim temperatures or wave elevations onto dry solid rock.
+        elevationMetersOut = baseElevationMeters;
+        temperatureKelvinOut = baseTemperatureKelvin;
+        return;
+    }
+
     const float ambientBaseTemperature =
         surfaceExplorer::evaluateAmbientQuiescentSkinTemperatureKelvin(snapshot, baseTemperatureKelvin);
     elevationMetersOut = baseElevationMeters;
@@ -83,7 +121,7 @@ void blendUnvisitedNeighborhoodApronCell(const LocalSurfaceFlowPatch& activePatc
 
     const std::uint32_t side = activePatch.gridSideCells;
     const std::size_t cellCount = static_cast<std::size_t>(side) * static_cast<std::size_t>(side);
-    if (side == 0U || activePatch.state.cells.size() != cellCount ||
+    if (!activePatch.hasActiveMobileFlow || side == 0U || activePatch.state.cells.size() != cellCount ||
         activePatch.cellBaseElevationsMeters.size() != cellCount ||
         activePatch.cellSkinTemperaturesKelvin.size() != cellCount || !(activePatch.cellSpacingMeters > 0.0)) {
         return;
@@ -101,35 +139,29 @@ void blendUnvisitedNeighborhoodApronCell(const LocalSurfaceFlowPatch& activePatc
     const double weightEast = columnCoordinate - static_cast<double>(firstColumn);
     const double weightSouth = rowCoordinate - static_cast<double>(firstRow);
 
-    const auto readRimDeltas = [&](std::size_t row, std::size_t column, double& elevationDeltaOut,
-                                   double& skinTemperatureOut) noexcept {
+    double wetWeightSum = 0.0;
+    double elevationDeltaSum = 0.0;
+    double skinTemperatureSum = 0.0;
+    const auto accumulateWetRim = [&](std::size_t row, std::size_t column, double weight) noexcept {
         const std::size_t cellIndex = row * side + column;
         const auto& cell = activePatch.state.cells[cellIndex];
-        elevationDeltaOut =
-            (cell.bedElevationMeters + cell.mobileDepthMeters) - activePatch.cellBaseElevationsMeters[cellIndex];
-        skinTemperatureOut = activePatch.cellSkinTemperaturesKelvin[cellIndex];
+        if (!(cell.mobileDepthMeters > simulation::surfaceFlow::defaultWettingThresholdMeters)) {
+            return;
+        }
+        wetWeightSum += weight;
+        elevationDeltaSum += weight * ((cell.bedElevationMeters + cell.mobileDepthMeters) -
+                                       activePatch.cellBaseElevationsMeters[cellIndex]);
+        skinTemperatureSum += weight * activePatch.cellSkinTemperaturesKelvin[cellIndex];
     };
-    double deltaNorthWest = 0.0;
-    double deltaNorthEast = 0.0;
-    double deltaSouthWest = 0.0;
-    double deltaSouthEast = 0.0;
-    double skinNorthWest = 0.0;
-    double skinNorthEast = 0.0;
-    double skinSouthWest = 0.0;
-    double skinSouthEast = 0.0;
-    readRimDeltas(firstRow, firstColumn, deltaNorthWest, skinNorthWest);
-    readRimDeltas(firstRow, secondColumn, deltaNorthEast, skinNorthEast);
-    readRimDeltas(secondRow, firstColumn, deltaSouthWest, skinSouthWest);
-    readRimDeltas(secondRow, secondColumn, deltaSouthEast, skinSouthEast);
-
-    const double weightNorthWest = (1.0 - weightEast) * (1.0 - weightSouth);
-    const double weightNorthEast = weightEast * (1.0 - weightSouth);
-    const double weightSouthWest = (1.0 - weightEast) * weightSouth;
-    const double weightSouthEast = weightEast * weightSouth;
-    const double rimElevationDelta = weightNorthWest * deltaNorthWest + weightNorthEast * deltaNorthEast +
-                                     weightSouthWest * deltaSouthWest + weightSouthEast * deltaSouthEast;
-    const double rimSkinTemperature = weightNorthWest * skinNorthWest + weightNorthEast * skinNorthEast +
-                                      weightSouthWest * skinSouthWest + weightSouthEast * skinSouthEast;
+    accumulateWetRim(firstRow, firstColumn, (1.0 - weightEast) * (1.0 - weightSouth));
+    accumulateWetRim(firstRow, secondColumn, weightEast * (1.0 - weightSouth));
+    accumulateWetRim(secondRow, firstColumn, (1.0 - weightEast) * weightSouth);
+    accumulateWetRim(secondRow, secondColumn, weightEast * weightSouth);
+    if (!(wetWeightSum > 1.0e-6)) {
+        return;
+    }
+    const double rimElevationDelta = elevationDeltaSum / wetWeightSum;
+    const double rimSkinTemperature = skinTemperatureSum / wetWeightSum;
 
     const double outsideBoxMeters =
         std::max(0.0, std::max(std::abs(localEastMeters), std::abs(localSouthMeters)) - tileHalfExtentMeters);
@@ -182,11 +214,16 @@ std::shared_ptr<const surfaceExplorer::LocalSurfaceFlowSnapshot> publishAmbientO
     snapshot->ambientSkinTemperatureKelvin = ambientSkin.quiescentSkinTemperatureKelvin;
     snapshot->ambientSkinSolidusKelvin = ambientSkin.solidusTemperatureKelvin;
     snapshot->ambientSkinLiquidusKelvin = ambientSkin.liquidusTemperatureKelvin;
+    snapshot->ambientSkinPercolationThreshold =
+        std::clamp(reference.referenceCell.meltPercolationThreshold, 0.05, 0.95);
+    snapshot->sessionElapsedSeconds = sessionElapsedSeconds;
     snapshot->patchRevision = 0U;
     snapshot->hasActiveMobileFlow = true;
     snapshot->ambientOnly = true;
+    snapshot->useUniformAmbientShaderCooling = false;
     snapshot->surfaceElevationMeters.assign(4U, 0.0);
     snapshot->temperatureKelvin.assign(4U, static_cast<float>(ambientSkin.quiescentSkinTemperatureKelvin));
+    snapshot->bulkTemperatureKelvin.assign(4U, static_cast<float>(ambientSkin.referenceBulkTemperatureKelvin));
     snapshot->liquidMassFraction.assign(4U, 0.0f);
     snapshot->mobileDepthMeters.assign(4U, 0.0f);
     snapshot->accretedBedThicknessMeters.assign(4U, 0.0f);
@@ -206,6 +243,7 @@ std::shared_ptr<const surfaceExplorer::LocalSurfaceFlowSnapshot> publishLocalSur
     const bool hasSkinTemperatures = patch.cellSkinTemperaturesKelvin.size() == cellCount;
     const bool hasBaseAlbedos = patch.cellBaseMatteAlbedosRgb.size() == cellCount;
     const bool hasInitialSkinTemperatures = patch.cellInitialSkinTemperaturesKelvin.size() == cellCount;
+    const bool hasInitialBulkTemperatures = patch.cellInitialBulkTemperaturesKelvin.size() == cellCount;
 
     double minimumElevation = std::numeric_limits<double>::max();
     double maximumElevation = std::numeric_limits<double>::lowest();
@@ -218,10 +256,16 @@ std::shared_ptr<const surfaceExplorer::LocalSurfaceFlowSnapshot> publishLocalSur
         const double initialSkinTemperature = hasInitialSkinTemperatures
                                                   ? static_cast<double>(patch.cellInitialSkinTemperaturesKelvin[index])
                                                   : radiatingSkinTemperature;
+        const double initialBulkTemperature = hasInitialBulkTemperatures
+                                                  ? static_cast<double>(patch.cellInitialBulkTemperaturesKelvin[index])
+                                                  : cell.temperatureKelvin;
+        const double effectiveBulkTemperature = resolveEffectiveMagmaBulkTemperatureKelvin(
+            cell.temperatureKelvin, initialBulkTemperature, initialSkinTemperature);
         const glm::vec3 baseMatteAlbedoRgb =
             hasBaseAlbedos ? patch.cellBaseMatteAlbedosRgb[index] : surfaceExplorer::defaultMatteSurfaceAlbedoRgb;
         snapshot->surfaceElevationMeters[index] = elevation;
         snapshot->temperatureKelvin[index] = static_cast<float>(radiatingSkinTemperature);
+        snapshot->bulkTemperatureKelvin[index] = static_cast<float>(effectiveBulkTemperature);
         snapshot->liquidMassFraction[index] = static_cast<float>(cell.liquidMassFraction);
         snapshot->mobileDepthMeters[index] = static_cast<float>(cell.mobileDepthMeters);
         snapshot->accretedBedThicknessMeters[index] = static_cast<float>(cell.accretedBedThicknessMeters);

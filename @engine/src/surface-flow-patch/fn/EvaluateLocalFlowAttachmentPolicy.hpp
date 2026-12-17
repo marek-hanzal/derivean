@@ -71,18 +71,18 @@ inline constexpr double horizontalSpeedSmoothingTimeConstantSeconds = 0.10;
 [[nodiscard]] inline bool preparedSurfaceFlowDomainExceedsSyncTopUpBudget(const PreparedSurfaceFlowDomain& domain,
                                                                           const WorldSurfaceFlowTileKey& primaryKey,
                                                                           double sessionElapsedSeconds) noexcept {
-    const LocalSurfaceFlowPatch* primaryTile = nullptr;
+    const LocalSurfaceFlowPatch* referenceTile = nullptr;
     for (const auto& tile : domain.tiles) {
-        if (tile.tileKey == primaryKey) {
-            primaryTile = &tile;
+        if (tile.tileKey == primaryKey && tile.hasActiveMobileFlow) {
+            referenceTile = &tile;
             break;
         }
+        if (referenceTile == nullptr && tile.hasActiveMobileFlow) {
+            referenceTile = &tile;
+        }
     }
-    if (primaryTile == nullptr && !domain.tiles.empty()) {
-        primaryTile = &domain.tiles.front();
-    }
-    return primaryTile != nullptr && primaryTile->hasActiveMobileFlow &&
-           (sessionElapsedSeconds - primaryTile->localElapsedSeconds) > maximumPollSynchronousTopUpSeconds;
+    return referenceTile != nullptr && referenceTile->hasActiveMobileFlow &&
+           (sessionElapsedSeconds - referenceTile->localElapsedSeconds) > maximumPollSynchronousTopUpSeconds;
 }
 
 } // namespace derivean::engine::surfaceFlowPatch

@@ -3,6 +3,7 @@
 #include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
 #include "regional-surface-geometry/fn/PackSurfaceAlbedo.hpp"
 #include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
+#include "surface-chunk-cache/fn/EvaluateChunkMagmaCrust.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-relief/constant/SurfaceVoxelHeight.hpp"
@@ -132,7 +133,9 @@ SurfaceChunkSampling planSurfaceChunkSampling(glm::vec4 chunk, const SurfaceReli
         temperatureSum += sampleTemperature;
     }
 
-    if (sameTriangleAndColumn) {
+    const ChunkMagmaCrustContext magmaCrustContext = makeChunkMagmaCrustContext(relief, &planetary, radiusMeters);
+    if (sameTriangleAndColumn && !(magmaCrustContext.enabled && static_cast<double>(maximumTemperature) >
+                                                                    magmaCrustContext.solidusTemperatureKelvin)) {
         const double bandCenterMeters = surfaceVoxelColumnElevationMeters(firstSample.column);
         const double safeHalfBandMeters = 0.45 * surfaceVoxelHeightMeters;
         const glm::vec3 albedoSpan = maximumAlbedo - minimumAlbedo;

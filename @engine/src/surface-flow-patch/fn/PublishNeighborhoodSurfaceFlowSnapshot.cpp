@@ -1,4 +1,4 @@
-// Cohesive neighborhood surface-flow snapshot publisher (~320 lines): builds and caches static bilinear gather
+// Cohesive neighborhood surface-flow snapshot publisher (343 lines): builds and caches static bilinear gather
 // tables across active tile + neighbors, precomputes owner cell overlays/albedos once, and publishes in parallel.
 #include "surface-flow-patch/fn/PublishLocalSurfaceFlowSnapshot.hpp"
 
@@ -24,7 +24,7 @@ constexpr std::uint32_t snapshotParallelRowsPerStrip = 8U;
                                                              const LocalSurfaceFlowPatch& activePatch,
                                                              const WorldSurfaceFlowTileKey& ownerKey) noexcept {
     if (ownerKey == activePatch.tileKey) {
-        return OwnerTileReadView{.hotPatch = &activePatch};
+        return activePatch.hasActiveMobileFlow ? OwnerTileReadView{.hotPatch = &activePatch} : OwnerTileReadView{};
     }
     const double targetElapsed = activePatch.localElapsedSeconds;
     const std::uint64_t targetSubsteps = activePatch.completedCanonicalSubsteps;
@@ -132,6 +132,7 @@ void ensureNeighborhoodSnapshotGatherTable(LocalSurfaceFlowPatch& activePatch, s
         return SampledCellOverlay{
             .surfaceElevationMeters = northWest.surfaceElevationMeters,
             .temperatureKelvin = northWest.temperatureKelvin,
+            .bulkTemperatureKelvin = northWest.bulkTemperatureKelvin,
             .liquidMassFraction = northWest.liquidMassFraction,
             .mobileDepthMeters = northWest.mobileDepthMeters,
             .accretedBedThicknessMeters = northWest.accretedBedThicknessMeters,
@@ -147,19 +148,25 @@ void ensureNeighborhoodSnapshotGatherTable(LocalSurfaceFlowPatch& activePatch, s
     const double weightNorthEast = weightEast * (1.0 - weightSouth);
     const double weightSouthWest = (1.0 - weightEast) * weightSouth;
     const double weightSouthEast = weightEast * weightSouth;
-    const auto blend = [&](auto member) noexcept {
-        return weightNorthWest * static_cast<double>(northWest.*member) +
-               weightNorthEast * static_cast<double>(northEast.*member) +
-               weightSouthWest * static_cast<double>(southWest.*member) +
-               weightSouthEast * static_cast<double>(southEast.*member);
-    };
     return SampledCellOverlay{
-        .surfaceElevationMeters = blend(&PrecomputedOwnerOverlayCell::surfaceElevationMeters),
-        .temperatureKelvin = static_cast<float>(blend(&PrecomputedOwnerOverlayCell::temperatureKelvin)),
-        .liquidMassFraction = static_cast<float>(blend(&PrecomputedOwnerOverlayCell::liquidMassFraction)),
-        .mobileDepthMeters = static_cast<float>(blend(&PrecomputedOwnerOverlayCell::mobileDepthMeters)),
-        .accretedBedThicknessMeters =
-            static_cast<float>(blend(&PrecomputedOwnerOverlayCell::accretedBedThicknessMeters)),
+        .surfaceElevationMeters =
+            blendFourCornerOverlayMember(northWest, northEast, southWest, southEast, weightEast, weightSouth,
+                                         &PrecomputedOwnerOverlayCell::surfaceElevationMeters),
+        .temperatureKelvin = static_cast<float>(
+            blendFourCornerOverlayMember(northWest, northEast, southWest, southEast, weightEast, weightSouth,
+                                         &PrecomputedOwnerOverlayCell::temperatureKelvin)),
+        .bulkTemperatureKelvin = static_cast<float>(
+            blendFourCornerOverlayMember(northWest, northEast, southWest, southEast, weightEast, weightSouth,
+                                         &PrecomputedOwnerOverlayCell::bulkTemperatureKelvin)),
+        .liquidMassFraction = static_cast<float>(
+            blendFourCornerOverlayMember(northWest, northEast, southWest, southEast, weightEast, weightSouth,
+                                         &PrecomputedOwnerOverlayCell::liquidMassFraction)),
+        .mobileDepthMeters = static_cast<float>(
+            blendFourCornerOverlayMember(northWest, northEast, southWest, southEast, weightEast, weightSouth,
+                                         &PrecomputedOwnerOverlayCell::mobileDepthMeters)),
+        .accretedBedThicknessMeters = static_cast<float>(
+            blendFourCornerOverlayMember(northWest, northEast, southWest, southEast, weightEast, weightSouth,
+                                         &PrecomputedOwnerOverlayCell::accretedBedThicknessMeters)),
         .matteAlbedoRgb = static_cast<float>(weightNorthWest) * northWest.matteAlbedoRgb +
                           static_cast<float>(weightNorthEast) * northEast.matteAlbedoRgb +
                           static_cast<float>(weightSouthWest) * southWest.matteAlbedoRgb +
@@ -172,12 +179,13 @@ void ensureNeighborhoodSnapshotGatherTable(LocalSurfaceFlowPatch& activePatch, s
 std::shared_ptr<const surfaceExplorer::LocalSurfaceFlowSnapshot> publishPersistentSurfaceFlowNeighborhoodSnapshot(
     const PersistentSurfaceFlowStore& store, LocalSurfaceFlowPatch& activePatch, std::uint64_t explicitPatchRevision,
     core::WorkQueue* workQueue) {
-    if (!activePatch.hasActiveMobileFlow) {
+    if (!activePatch.hasActiveMobileFlow && !activePatch.hasActiveNeighborhoodFlow) {
         activePatch.snapshot.reset();
         return nullptr;
     }
     if (!activePatch.usesCubeFaceLattice) {
-        return publishLocalSurfaceFlowSnapshot(activePatch, explicitPatchRevision);
+        return activePatch.hasActiveMobileFlow ? publishLocalSurfaceFlowSnapshot(activePatch, explicitPatchRevision)
+                                               : nullptr;
     }
 
     const std::uint32_t snapshotSide = defaultLocalFlowSnapshotGridSideCells;
@@ -197,12 +205,20 @@ std::shared_ptr<const surfaceExplorer::LocalSurfaceFlowSnapshot> publishPersiste
     std::vector<std::size_t> presentOwnerSlots;
     presentOwnerSlots.reserve(ownerSlotCount);
     std::vector<std::size_t> ownerOverlayOffsets(ownerSlotCount, std::numeric_limits<std::size_t>::max());
+    const LocalSurfaceFlowPatch* referenceWetPatch = activePatch.hasActiveMobileFlow ? &activePatch : nullptr;
     for (std::size_t slot = 0U; slot < ownerSlotCount; ++slot) {
         ownerViews[slot] = resolveSynchronizedOwnerTile(store, activePatch, table.ownerTileKeys[slot]);
         if (ownerViews[slot].hotPatch != nullptr || ownerViews[slot].archivedState != nullptr) {
             ownerOverlayOffsets[slot] = presentOwnerSlots.size() * cellsPerTile;
             presentOwnerSlots.push_back(slot);
+            if (referenceWetPatch == nullptr && ownerViews[slot].hotPatch != nullptr) {
+                referenceWetPatch = ownerViews[slot].hotPatch;
+            }
         }
+    }
+    if (presentOwnerSlots.empty()) {
+        activePatch.snapshot.reset();
+        return nullptr;
     }
 
     table.ownerOverlayScratch.resize(presentOwnerSlots.size() * cellsPerTile);
@@ -221,6 +237,7 @@ std::shared_ptr<const surfaceExplorer::LocalSurfaceFlowSnapshot> publishPersiste
             destination[cellIndex] = PrecomputedOwnerOverlayCell{
                 .surfaceElevationMeters = overlay.surfaceElevationMeters,
                 .temperatureKelvin = overlay.temperatureKelvin,
+                .bulkTemperatureKelvin = overlay.bulkTemperatureKelvin,
                 .liquidMassFraction = overlay.liquidMassFraction,
                 .mobileDepthMeters = overlay.mobileDepthMeters,
                 .accretedBedThicknessMeters = overlay.accretedBedThicknessMeters,
@@ -237,7 +254,7 @@ std::shared_ptr<const surfaceExplorer::LocalSurfaceFlowSnapshot> publishPersiste
     }
 
     const bool hasBaseOverlay = activePatch.neighborhoodBaseOverlay.surfaceElevationMeters.size() == cellCount;
-    populateActiveSurfaceFlowSnapshotTelemetry(activePatch, *snapshot);
+    populateActiveSurfaceFlowSnapshotTelemetry(activePatch, *snapshot, referenceWetPatch);
 
     const std::size_t stripCount = (snapshotSide + snapshotParallelRowsPerStrip - 1U) / snapshotParallelRowsPerStrip;
     std::vector<double> stripMinimumElevations(stripCount, std::numeric_limits<double>::max());
@@ -265,6 +282,7 @@ std::shared_ptr<const surfaceExplorer::LocalSurfaceFlowSnapshot> publishPersiste
                     sampled = SampledCellOverlay{
                         .surfaceElevationMeters = base.surfaceElevationMeters[index],
                         .temperatureKelvin = base.temperatureKelvin[index],
+                        .bulkTemperatureKelvin = base.temperatureKelvin[index],
                         .liquidMassFraction = base.liquidMassFraction[index],
                         .mobileDepthMeters = base.mobileDepthMeters[index],
                         .accretedBedThicknessMeters = 0.0f,
@@ -272,8 +290,9 @@ std::shared_ptr<const surfaceExplorer::LocalSurfaceFlowSnapshot> publishPersiste
                     };
                     blendUnvisitedNeighborhoodApronCell(activePatch, *snapshot, localEast, localSouth,
                                                         sampled.surfaceElevationMeters, sampled.temperatureKelvin,
-                                                        sampled.surfaceElevationMeters, sampled.temperatureKelvin);
-                } else {
+                                                        sampled.mobileDepthMeters, sampled.surfaceElevationMeters,
+                                                        sampled.temperatureKelvin);
+                } else if (activePatch.hasActiveMobileFlow) {
                     const double localEast = (static_cast<double>(column) + 0.5) * spacing - halfExtent;
                     const glm::dvec3 direction = glm::normalize(
                         activePatch.centerDirectionUnit + activePatch.eastAxisUnit * (localEast / radiusMeters) +
@@ -288,6 +307,7 @@ std::shared_ptr<const surfaceExplorer::LocalSurfaceFlowSnapshot> publishPersiste
                 }
                 snapshot->surfaceElevationMeters[index] = sampled.surfaceElevationMeters;
                 snapshot->temperatureKelvin[index] = sampled.temperatureKelvin;
+                snapshot->bulkTemperatureKelvin[index] = sampled.bulkTemperatureKelvin;
                 snapshot->liquidMassFraction[index] = sampled.liquidMassFraction;
                 snapshot->mobileDepthMeters[index] = sampled.mobileDepthMeters;
                 snapshot->accretedBedThicknessMeters[index] = sampled.accretedBedThicknessMeters;

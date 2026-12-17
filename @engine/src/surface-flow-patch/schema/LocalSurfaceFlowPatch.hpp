@@ -44,8 +44,11 @@ struct LocalSurfaceFlowPatch {
     simulation::time::SimulationClock lastSimulationClock{};
     bool enableAstronomicalForcing = true;
     bool hasActiveMobileFlow = false;
+    bool hasActiveNeighborhoodFlow = false;
+    bool neighborhoodFluidProbeCompleted = false;
     bool usesCubeFaceLattice = false;
     bool hasExternalPhysicalInput = false;
+    std::uint32_t wetCellCount = 0U;
     // Bitmask of explicitly impermeable cardinal borders (bit 0 = West, 1 = East, 2 = North, 3 = South).
     std::uint8_t impermeableBorderMask = 0U;
     std::uint64_t lastCommittedStateDigest = 0U;
@@ -63,6 +66,7 @@ struct LocalSurfaceFlowPatch {
     std::vector<float> cellIronFractions;
     std::vector<glm::vec3> cellBaseMatteAlbedosRgb;
     std::vector<float> cellInitialSkinTemperaturesKelvin;
+    std::vector<float> cellInitialBulkTemperaturesKelvin;
     std::vector<std::uint8_t> cellOpenBoundaryMask;
 
     std::shared_ptr<const simulation::surfaceFlow::SurfaceFlowGraph> sharedGraph{};

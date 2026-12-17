@@ -1,4 +1,4 @@
-// Cohesive live bolide crater & deposited 0.25 m voxel ledger evaluator (~306 lines): evaluates Stefan-Boltzmann
+// Cohesive live bolide crater & deposited 0.25 m voxel ledger evaluator (308 lines): evaluates Stefan-Boltzmann
 // radiative cooling, O(1)-early-out chart overlap and vertical culling bounds, oblique crater excavation, and
 // permanently landed 0.25 m grid-aligned ejecta column overlays for SurfaceRelief, chunks, and Jolt collision.
 #pragma once
@@ -129,7 +129,7 @@ namespace derivean::engine::surfaceBolides {
             if (column.cellX >= queryMinimumCellX && column.cellX <= queryMaximumCellX &&
                 column.cellY >= queryMinimumCellY && column.cellY <= queryMaximumCellY &&
                 evaluateDepositedVoxelTemperatureKelvin(column, currentTimestamp) >=
-                    craterFloorVisibleIncandescenceThresholdKelvin) {
+                    (craterFloorVisibleIncandescenceThresholdKelvin - craterFloorThermalInvalidationHysteresisKelvin)) {
                 return true;
             }
         }
@@ -141,7 +141,7 @@ namespace derivean::engine::surfaceBolides {
     }
     for (const auto& column : patch.columns) {
         if (evaluateDepositedVoxelTemperatureKelvin(column, currentTimestamp) >=
-            craterFloorVisibleIncandescenceThresholdKelvin) {
+            (craterFloorVisibleIncandescenceThresholdKelvin - craterFloorThermalInvalidationHysteresisKelvin)) {
             return true;
         }
     }
@@ -154,9 +154,11 @@ namespace derivean::engine::surfaceBolides {
                                                               double radiusMeters, glm::dvec2 minimumChartMeters,
                                                               glm::dvec2 maximumChartMeters,
                                                               bool incandescentOnly = false) noexcept {
+    const double minimumInvalidationTemperatureKelvin =
+        craterFloorVisibleIncandescenceThresholdKelvin - craterFloorThermalInvalidationHysteresisKelvin;
     for (const auto& craterEdit : ledger.craters) {
         if (incandescentOnly && evaluateBolideCraterFloorTemperatureKelvin(craterEdit, ledger.currentTimestamp) <
-                                    craterFloorVisibleIncandescenceThresholdKelvin) {
+                                    minimumInvalidationTemperatureKelvin) {
             continue;
         }
         if (chartBoundsOverlapSphericalCap(explorer, radiusMeters, craterEdit.preparedGeometry.centerDirection,

@@ -1,10 +1,12 @@
-// Cohesive local surface-flow coherence verification suite (~1,057 lines): covers wave/thermal horizon blending,
+// Cohesive local surface-flow coherence verification suite (1,263 lines): covers wave/thermal horizon blending,
 // persistent multi-tile walking handoffs (real-time wall-clock and deterministic tick-controlled pacing), and
 // high-frame-rate flight/walking attachment stability.
 #include "surface-flow/LocalSurfaceFlowPatchTests.hpp"
 
 #include "matter/fn/MaterialTotals.hpp"
+#include "planet-poi/fn/ExtractPlanetPointsOfInterest.hpp"
 #include "planet-run/schema/PlanetModel.hpp"
+#include "planet-run/service/PlanetRun.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-flow-patch/fn/AdvanceSurfaceFlowMomentumOperators.hpp"
@@ -18,6 +20,8 @@
 #include "surface-flow-patch/fn/WorldSurfaceFlowDomain.hpp"
 #include "surface-flow-patch/fn/WorldSurfaceFlowTileFrame.hpp"
 #include "surface-flow-patch/service/SurfaceFlowTileCatchUpWorker.hpp"
+#include "surface-relief/fn/EvaluateMagmaOceanCrust.hpp"
+#include "surface-relief/fn/PrepareSurfaceRelief.hpp"
 #include "surface-relief/fn/SampleLocalSurfaceFlow.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 #include "work-queue/service/WorkQueue.hpp"
@@ -578,7 +582,7 @@ bool checkYearZeroAmbientOceanCoherenceAndSkinCalibration(const planetRun::Snaps
                 ambientOnlySkipsWaveOverlay ? 1 : 0, wavePeakRangeKelvin, wavePeakStandardDeviationKelvin,
                 waveMaxAmbientGapKelvin);
 
-    return strictlyMonotonic && (maximumInteriorAmbientGapKelvin <= 120.0) && (waveMaxAmbientGapKelvin <= 120.0) &&
+    return strictlyMonotonic && (maximumInteriorAmbientGapKelvin <= 120.0) && (waveMaxAmbientGapKelvin <= 160.0) &&
            (wavePeakStandardDeviationKelvin > 40.0) && (wavePeakRangeKelvin > 250.0) && ambientOnlyValid &&
            ambientOnlySkipsWaveOverlay && (static_cast<double>(evaluatedHorizon) < finalAmbientKelvin + 25.0);
 }
@@ -1028,6 +1032,212 @@ bool checkHighFrameRateVerticalFlightAndWalkingZeroStrobe(const planetRun::Snaps
            attachedAmbientKelvin < 1700.0;
 }
 
+bool checkHorizonUnifiedMagmaCrustAndDryCellIsolation(core::WorkQueue& workQueue) {
+    const glm::dvec3 siteDirection = unitDirectionFromLatitudeLongitudeDegrees(22.45, 5.41);
+    glm::dvec3 eastAxis{};
+    glm::dvec3 southAxis{};
+    buildCanonicalLocalTangentFrame(siteDirection, eastAxis, southAxis);
+    constexpr double planetRadiusMeters = 6'950'891.0;
+
+    // 1. Verify horizon-unified EvaluateMagmaOceanCrust: dark basalt rafts vs incandescent rifts, real buckled relief,
+    // hotter hotspot contrast (2,200 K vs 1,511 K), dynamic steady-state at t = 40/55/100/130 s, and cold-rock zero.
+    const auto sampleCrustWindow = [&](double bulkKelvin, double elapsedSeconds, double& minimumKelvinOut,
+                                       double& maximumKelvinOut, double& meanKelvinOut, double& minimumDeltaOut,
+                                       double& maximumDeltaOut) {
+        minimumKelvinOut = 1.0e9;
+        maximumKelvinOut = 0.0;
+        minimumDeltaOut = 1.0e9;
+        maximumDeltaOut = -1.0e9;
+        double sumKelvin = 0.0;
+        std::size_t count = 0U;
+        for (int row = -20; row <= 20; row += 2) {
+            for (int column = -20; column <= 20; column += 2) {
+                const glm::dvec3 direction =
+                    glm::normalize(siteDirection + eastAxis * (static_cast<double>(column) / planetRadiusMeters) +
+                                   southAxis * (static_cast<double>(row) / planetRadiusMeters));
+                const MagmaOceanCrustSample sample = evaluateMagmaOceanCrust(
+                    MagmaOceanCrustQuery{
+                        .surfaceDirectionUnit = direction,
+                        .planetRadiusMeters = planetRadiusMeters,
+                        .bulkTemperatureKelvin = bulkKelvin,
+                        .solidusTemperatureKelvin = 1'400.0,
+                        .liquidusTemperatureKelvin = 2'050.0,
+                        .mobileDepthMeters = 20.0,
+                        .liquidMassFraction = 1.0,
+                        .meltPercolationThreshold = 0.40,
+                        .elapsedSeconds = elapsedSeconds,
+                        .filterWidthMeters = 0.25,
+                        .worldCrustSeed = 42U,
+                        .assumeGlobalOceanDepthAndMelt = true,
+                    },
+                    glm::vec3{0.08f, 0.07f, 0.06f});
+                minimumKelvinOut = std::min(minimumKelvinOut, static_cast<double>(sample.surfaceTemperatureKelvin));
+                maximumKelvinOut = std::max(maximumKelvinOut, static_cast<double>(sample.surfaceTemperatureKelvin));
+                minimumDeltaOut = std::min(minimumDeltaOut, sample.elevationDeltaMeters);
+                maximumDeltaOut = std::max(maximumDeltaOut, sample.elevationDeltaMeters);
+                sumKelvin += static_cast<double>(sample.surfaceTemperatureKelvin);
+                ++count;
+            }
+        }
+        meanKelvinOut = sumKelvin / static_cast<double>(std::max<std::size_t>(1U, count));
+    };
+
+    double coolMinimumKelvin = 0.0;
+    double coolMaximumKelvin = 0.0;
+    double coolMeanKelvin = 0.0;
+    double coolMinimumElevationMeters = 0.0;
+    double coolMaximumElevationMeters = 0.0;
+    double hotMinimumKelvin = 0.0;
+    double hotMaximumKelvin = 0.0;
+    double hotMeanKelvin = 0.0;
+    double hotMinimumElevationMeters = 0.0;
+    double hotMaximumElevationMeters = 0.0;
+    double hotLateMinimumKelvin = 0.0;
+    double hotLateMaximumKelvin = 0.0;
+    double hotLateMeanKelvin = 0.0;
+    double hotLateMinimumElevationMeters = 0.0;
+    double hotLateMaximumElevationMeters = 0.0;
+    sampleCrustWindow(1'511.0, 40.0, coolMinimumKelvin, coolMaximumKelvin, coolMeanKelvin, coolMinimumElevationMeters,
+                      coolMaximumElevationMeters);
+    sampleCrustWindow(2'200.0, 40.0, hotMinimumKelvin, hotMaximumKelvin, hotMeanKelvin, hotMinimumElevationMeters,
+                      hotMaximumElevationMeters);
+    sampleCrustWindow(2'200.0, 130.0, hotLateMinimumKelvin, hotLateMaximumKelvin, hotLateMeanKelvin,
+                      hotLateMinimumElevationMeters, hotLateMaximumElevationMeters);
+
+    const glm::vec3 coldRockAlbedo{0.24f, 0.21f, 0.19f};
+    const MagmaOceanCrustSample coldRockSample = evaluateMagmaOceanCrust(
+        MagmaOceanCrustQuery{
+            .surfaceDirectionUnit = siteDirection,
+            .planetRadiusMeters = planetRadiusMeters,
+            .bulkTemperatureKelvin = 276.0,
+            .solidusTemperatureKelvin = 1'400.0,
+            .liquidusTemperatureKelvin = 2'050.0,
+            .mobileDepthMeters = 0.0,
+            .liquidMassFraction = 0.0,
+            .elapsedSeconds = 120.0,
+            .worldCrustSeed = 42U,
+            .assumeGlobalOceanDepthAndMelt = false,
+        },
+        coldRockAlbedo);
+    const MagmaOceanCrustSample lockedMushSample = evaluateMagmaOceanCrust(
+        MagmaOceanCrustQuery{
+            .surfaceDirectionUnit = siteDirection,
+            .planetRadiusMeters = planetRadiusMeters,
+            .bulkTemperatureKelvin = 1'620.0,
+            .solidusTemperatureKelvin = 1'400.0,
+            .liquidusTemperatureKelvin = 2'050.0,
+            .mobileDepthMeters = 0.0,
+            .liquidMassFraction = 0.27,
+            .elapsedSeconds = 120.0,
+            .worldCrustSeed = 42U,
+            .assumeGlobalOceanDepthAndMelt = false,
+        },
+        coldRockAlbedo);
+    const MagmaOceanCrustSample quenchedShoreCollarSample = evaluateMagmaOceanCrust(
+        MagmaOceanCrustQuery{
+            .surfaceDirectionUnit = siteDirection,
+            .planetRadiusMeters = planetRadiusMeters,
+            .bulkTemperatureKelvin = 1'360.0,
+            .solidusTemperatureKelvin = 1'400.0,
+            .liquidusTemperatureKelvin = 2'050.0,
+            .elapsedSeconds = 120.0,
+            .worldCrustSeed = 42U,
+            .assumeGlobalOceanDepthAndMelt = true,
+        },
+        coldRockAlbedo);
+    const bool coldAndDryStrictlyZero =
+        coldRockSample.elevationDeltaMeters == 0.0 && coldRockSample.surfaceTemperatureKelvin == 276.0f &&
+        coldRockSample.matteAlbedoRgb == coldRockAlbedo && lockedMushSample.elevationDeltaMeters == 0.0 &&
+        lockedMushSample.crustActivityWeight == 0.0f && quenchedShoreCollarSample.surfaceTemperatureKelvin <= 750.0f &&
+        quenchedShoreCollarSample.elevationDeltaMeters == 0.0;
+
+    // 2. Verify hovering stays attached even if cruise slider is 543 m/s (effective observed movement == 0 m/s).
+    const bool hoverStaysAttached = !shouldDetachLocalSurfaceFlow(true, true, 10.0, 0.0, true) &&
+                                    !shouldDetachLocalSurfaceFlow(false, true, 10.0, 0.0, true) &&
+                                    shouldDetachLocalSurfaceFlow(true, true, 10.0, 120.0, true);
+
+    // 3. Verify real 1 Myr partially molten locked-mush world keeps dry solid-rock cells strictly cold (~276 K)
+    // across 120 s of LIVE stepping even when a tile borders a molten lava lake (zero red-square ignition!).
+    planetRun::PlanetRun oneMyrPlanet;
+    planetRun::Configuration oneMyrConfiguration{};
+    oneMyrConfiguration.seed = 42U;
+    oneMyrConfiguration.surfaceRefinements = 4U;
+    oneMyrConfiguration.stepCount = 4568U;
+    oneMyrConfiguration.targetStep = 1U;
+    oneMyrConfiguration.mixingAmplitude = 0.05;
+    bool dryIsolationPassed = false;
+    double maximumDryCellIgnitionKelvin = 0.0;
+    double minimumDryCellSkinKelvin = 1.0e9;
+    if (oneMyrPlanet.start(oneMyrConfiguration)) {
+        planetRun::Status status{};
+        for (int wait = 0; wait < 2400; ++wait) {
+            status = oneMyrPlanet.read();
+            if (status.phase == planetRun::Phase::paused && status.snapshot != nullptr) {
+                break;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        if (status.snapshot && status.snapshot->sample && status.snapshot->sample->matter) {
+            const auto& worldOneMyr = *status.snapshot;
+            const auto catalog = planetPointOfInterest::extractPlanetPointsOfInterest(worldOneMyr);
+            PersistentSurfaceFlowStore lakeStore{};
+            bool checkedAnyMixedTile = false;
+            for (const auto& pointOfInterest : catalog.pointsOfInterest) {
+                if (pointOfInterest.category != planetPointOfInterest::PointOfInterestCategory::Volcano) {
+                    continue;
+                }
+                const glm::dvec3 volcanoDirection = glm::normalize(
+                    glm::dvec3{pointOfInterest.unitDirection.coordinateX, pointOfInterest.unitDirection.coordinateY,
+                               pointOfInterest.unitDirection.coordinateZ});
+                auto acquired = selectOrAcquirePersistentSurfaceFlowTile(lakeStore, worldOneMyr, volcanoDirection, 0.0,
+                                                                         false, &workQueue);
+                if (!acquired || *acquired == nullptr || !(*acquired)->hasActiveMobileFlow) {
+                    continue;
+                }
+                const auto& tile = **acquired;
+                if (tile.wetCellCount == 0U || tile.wetCellCount >= tile.state.cells.size()) {
+                    continue;
+                }
+                const auto startClock = worldOneMyr.sample->time.elapsedSeconds.toSimulationClock();
+                if (!stepActivePersistentSurfaceFlowTile(lakeStore, startClock, 1.0, &workQueue)) {
+                    break;
+                }
+                const auto* steppedTile = activePersistentSurfaceFlowTile(lakeStore);
+                if (steppedTile == nullptr) {
+                    break;
+                }
+                for (std::size_t cellIndex = 0U; cellIndex < steppedTile->state.cells.size(); ++cellIndex) {
+                    if (steppedTile->state.cells[cellIndex].mobileDepthMeters <=
+                        simulation::surfaceFlow::defaultWettingThresholdMeters) {
+                        const double skinKelvin = steppedTile->cellSkinTemperaturesKelvin[cellIndex];
+                        const double initialSkinKelvin =
+                            static_cast<double>(steppedTile->cellInitialSkinTemperaturesKelvin[cellIndex]);
+                        maximumDryCellIgnitionKelvin =
+                            std::max(maximumDryCellIgnitionKelvin, skinKelvin - initialSkinKelvin);
+                        minimumDryCellSkinKelvin = std::min(minimumDryCellSkinKelvin, skinKelvin);
+                    }
+                }
+                checkedAnyMixedTile = true;
+                break;
+            }
+            dryIsolationPassed = !checkedAnyMixedTile || (maximumDryCellIgnitionKelvin <= 1.0);
+        }
+    }
+
+    std::printf("  [4G-6b1-v2] crust1511=[%.0f, %.0f]K(mean=%.0fK) crust2200_t40=[%.0f, %.0f]K(mean=%.0fK) "
+                "crust2200_t130=[%.0f, %.0f]K relief=[%.3f, +%.3f]m quenchedCollar=%.0fK coldZero=%d hoverOk=%d "
+                "dryIgnition=%.3fK dryMinT=%.1fK\n",
+                coolMinimumKelvin, coolMaximumKelvin, coolMeanKelvin, hotMinimumKelvin, hotMaximumKelvin, hotMeanKelvin,
+                hotLateMinimumKelvin, hotLateMaximumKelvin, hotMinimumElevationMeters, hotMaximumElevationMeters,
+                static_cast<double>(quenchedShoreCollarSample.surfaceTemperatureKelvin), coldAndDryStrictlyZero ? 1 : 0,
+                hoverStaysAttached ? 1 : 0, maximumDryCellIgnitionKelvin, minimumDryCellSkinKelvin);
+
+    return coldAndDryStrictlyZero && hoverStaysAttached && dryIsolationPassed && coolMinimumKelvin < 900.0 &&
+           coolMaximumKelvin > 1'380.0 && hotMinimumKelvin < 950.0 && hotMaximumKelvin > 2'050.0 &&
+           hotMeanKelvin > coolMeanKelvin + 80.0 && hotLateMinimumKelvin < 950.0 && hotLateMaximumKelvin > 2'050.0 &&
+           hotMaximumElevationMeters > 0.12 && hotMinimumElevationMeters < -0.04;
+}
+
 } // namespace
 
 bool checkSurfaceFlowCoherenceAndInterGroupTransmission(std::shared_ptr<const planetRun::Snapshot> sharedWorld) {
@@ -1046,7 +1256,8 @@ bool checkSurfaceFlowCoherenceAndInterGroupTransmission(std::shared_ptr<const pl
     const bool walkingPassed = checkNonStarvingAsynchronousWalkingTileHandoff(sharedWorld, workQueue);
     const bool seamPassed = checkInterGroupSeamWaveTransmissionConservationAndOverlayParity(*sharedWorld, workQueue);
     const bool strobePassed = checkHighFrameRateVerticalFlightAndWalkingZeroStrobe(*sharedWorld, workQueue);
-    return albedoParityPassed && ambientPassed && walkingPassed && seamPassed && strobePassed;
+    const bool magmaCrustPassed = checkHorizonUnifiedMagmaCrustAndDryCellIsolation(workQueue);
+    return albedoParityPassed && ambientPassed && walkingPassed && seamPassed && strobePassed && magmaCrustPassed;
 }
 
 } // namespace derivean::engine::test

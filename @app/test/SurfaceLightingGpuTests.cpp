@@ -5,9 +5,11 @@
 #include "desktop/fn/DrawDesktop.hpp"
 #include "desktop/schema/DesktopScene.hpp"
 #include "frame-capture/service/PresentedFrame.hpp"
+#include "planet-surface/fn/BuildPlanetSurfaceUniforms.hpp"
 #include "planet-surface/fn/EvaluatePlanetSurfaceExposure.hpp"
 #include "planet-surface/service/PlanetSurfaceRenderer.hpp"
 #include "planet-view/fn/PlanetView.hpp"
+#include "planet/fn/DetectNearbyMoltenPlanetarySurface.hpp"
 #include "space-sky/service/SpaceSkyTextures.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-relief/schema/LocalSurfaceFlowSnapshot.hpp"
@@ -480,6 +482,56 @@ constexpr double testPlanetRadiusMeters = 6'371'000.0;
     return skinMatchesInterior && exposureDeltaStops < 0.25;
 }
 
+[[nodiscard]] bool verifyBolideAndMagmaCrustAmbientUniformIsolation() {
+    using namespace engine::surfaceExplorer;
+    const auto explorer = makeTestSurfaceExplorer(true, 10.0, 0.0, -0.35);
+    auto planetary = std::make_shared<PlanetarySurfaceRelief>();
+    planetary->grid =
+        derivean::world::voronoiSphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(1U, testPlanetRadiusMeters);
+    planetary->referenceRadiusMeters = testPlanetRadiusMeters;
+    planetary->cellElevationsMeters.assign(planetary->grid->totalCellCount, 0.0);
+    planetary->cellSurfaceTemperaturesKelvin.assign(planetary->grid->totalCellCount, 276.0f);
+    planetary->cellMatteAlbedoRgb.assign(planetary->grid->totalCellCount, {0.10f, 0.09f, 0.08f});
+    planetary->isUniformElevation = true;
+    planetary->isUniformTemperature = true;
+
+    auto flowSnapshot = std::make_shared<LocalSurfaceFlowSnapshot>();
+    flowSnapshot->ambientSkinReferenceBulkKelvin = 1794.0;
+    flowSnapshot->ambientSkinTemperatureKelvin = 1328.0;
+    flowSnapshot->ambientSkinSolidusKelvin = 1400.0;
+    flowSnapshot->ambientSkinLiquidusKelvin = 2050.0;
+    flowSnapshot->ambientOnly = true;
+    flowSnapshot->useUniformAmbientShaderCooling = false;
+
+    SurfaceRelief coldContinentRelief{};
+    coldContinentRelief.planetaryCells = planetary;
+    coldContinentRelief.localFlow = flowSnapshot;
+
+    // 1. Default live flow snapshots (useUniformAmbientShaderCooling == false) never bind uniform shader cooling,
+    // preserving baked static magma crust rifts AND fresh > 1,320 K bolide craters.
+    const render::world::PlanetSurfaceUniforms baseUniforms{};
+    const auto bakedModeUniforms = render::world::withAmbientMoltenSkinUniforms(baseUniforms, &coldContinentRelief);
+    const bool bakedModeUnmodified = bakedModeUniforms.ambientMoltenSkinParameters == glm::vec4{0.0f};
+
+    // 2. Even if legacy uniform ambient cooling is enabled, cold solid continents never bind stale ocean cooling.
+    flowSnapshot->useUniformAmbientShaderCooling = true;
+    const auto coldLegacyUniforms = render::world::withAmbientMoltenSkinUniforms(baseUniforms, &coldContinentRelief);
+    const bool coldContinentProtected = coldLegacyUniforms.ambientMoltenSkinParameters == glm::vec4{0.0f};
+    const bool coldNearbyMolten =
+        hasNearbyMoltenPlanetarySurface(&coldContinentRelief, explorer, testPlanetRadiusMeters, 1400.0);
+
+    // 3. Genuine molten ocean is detected by hasNearbyMoltenPlanetarySurface.
+    planetary->cellSurfaceTemperaturesKelvin.assign(planetary->grid->totalCellCount, 2200.0f);
+    const bool hotNearbyMolten =
+        hasNearbyMoltenPlanetarySurface(&coldContinentRelief, explorer, testPlanetRadiusMeters, 1400.0);
+
+    std::printf("[surface-lighting] bolide-crust-uniform-isolation bakedUnmodified=%d coldProtected=%d "
+                "coldNearby=%d hotNearby=%d\n",
+                bakedModeUnmodified ? 1 : 0, coldContinentProtected ? 1 : 0, coldNearbyMolten ? 1 : 0,
+                hotNearbyMolten ? 1 : 0);
+    return bakedModeUnmodified && coldContinentProtected && !coldNearbyMolten && hotNearbyMolten;
+}
+
 [[nodiscard]] bool verifyHudSkinTemperatureAndProofs(render::device::GraphicsDevice& headless) {
     std::filesystem::path proofDirectory{};
     if (const char* environmentPath = std::getenv("DERIVEAN_PHASE4R2_PROOF_DIR");
@@ -579,6 +631,7 @@ bool verifySurfaceLighting(render::device::GraphicsDevice&) {
             passed &= verifyDirectMoonlightContract(headless, renderer, skyTextures);
             passed &= verifyClipmapRingSeamContinuityContract(headless, renderer, skyTextures);
             passed &= verifyPartialMeltOceanHorizonContinuity();
+            passed &= verifyBolideAndMagmaCrustAmbientUniformIsolation();
         }
         skyTextures.release();
         renderer.release();

@@ -3,6 +3,7 @@
 #include "regional-surface-geometry/schema/SampledSurfaceCell.hpp"
 #include "regional-surface-walls/fn/MergeRegionalSurfaceWalls.hpp"
 #include "regional-surface-walls/schema/SurfaceChunkContinuousGrid.hpp"
+#include "surface-chunk-cache/fn/EvaluateChunkMagmaCrust.hpp"
 #include "surface-chunk-cache/schema/CachedSurfaceChunkGeometry.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-relief/fn/EvaluatePlanetaryCascadePoint.hpp"
@@ -19,7 +20,7 @@ void bakeContinuousHeightfieldChunk(CachedSurfaceChunkGeometry& output, glm::vec
                                     const engine::surfaceExplorer::SurfaceRelief& relief,
                                     const engine::surfaceExplorer::PlanetarySurfaceRelief& planetary,
                                     const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
-                                    bool usesLocalFlow);
+                                    bool usesLocalFlow, const ChunkMagmaCrustContext* magmaCrustOverride = nullptr);
 
 void appendHeightfieldSeamSkirt(std::vector<glm::vec4>& wallWords, glm::vec4 chunk,
                                 const SurfaceBorderSideDescriptor& descriptor, const SampledChunkCells* cells,
@@ -29,6 +30,7 @@ void appendHeightfieldSeamSkirt(std::vector<glm::vec4>& wallWords, glm::vec4 chu
                                 const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
                                 bool usesLocalFlow, std::uint32_t& hintTriangleIndex,
                                 const SurfaceChunkContinuousGrid* continuousGrid = nullptr,
-                                engine::surfaceExplorer::PlanetaryCascadeTileFootprint* tileFootprint = nullptr);
+                                engine::surfaceExplorer::PlanetaryCascadeTileFootprint* tileFootprint = nullptr,
+                                const ChunkMagmaCrustContext* magmaCrustOverride = nullptr);
 
 } // namespace derivean::render::world

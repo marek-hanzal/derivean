@@ -1,4 +1,4 @@
-// Cohesive Day-Time bolide flight & closed-form ballistic ejecta integrator (~300 lines): enforces strict 250 km
+// Cohesive Day-Time bolide flight & closed-form ballistic ejecta integrator (431 lines): enforces strict 250 km
 // observer horizon gating, zero-rotation local voxel grid alignment, T = 0 crater ledger commits, zero-query
 // closed-form gravity parabolas, Stefan-Boltzmann cooling, and permanent 0.25 m grid-aligned voxel deposition.
 #include "surface-bolides/fn/AdvanceLiveSurfaceBolides.hpp"
@@ -263,8 +263,13 @@ LiveSurfaceBolideStepOutcome advanceLiveSurfaceBolideSystem(
         activateIncomingBolideForForecast(system, forecast, relief, atmosphericPressureScale, useNonBlockingFallback);
     }
 
-    const std::int64_t previousThermalBucket =
-        system.currentTimestamp.wholeSeconds / static_cast<std::int64_t>(craterFloorThermalCoolingBucketSeconds);
+    const auto computeThermalBucketIndex = [](const ExactBolideTimestamp& timestamp) noexcept -> std::int64_t {
+        return static_cast<std::int64_t>(
+            std::floor(timestamp.approximateTotalSeconds() / craterFloorThermalCoolingBucketSeconds));
+    };
+    const ExactBolideTimestamp previousTimestamp = system.currentTimestamp;
+    const std::int64_t previousThermalBucket = computeThermalBucketIndex(previousTimestamp);
+    const bool wasWarmBeforeStep = anyLiveBolideCraterVisiblyIncandescent(system.craterLedger.get(), previousTimestamp);
     system.currentTimestamp = targetTimestamp;
 
     std::shared_ptr<LiveBolideCraterLedger> mutableLedger;
@@ -374,14 +379,14 @@ LiveSurfaceBolideStepOutcome advanceLiveSurfaceBolideSystem(
         outcome.craterLedgerChanged = true;
     }
 
-    const std::int64_t nextThermalBucket =
-        system.currentTimestamp.wholeSeconds / static_cast<std::int64_t>(craterFloorThermalCoolingBucketSeconds);
+    const std::int64_t nextThermalBucket = computeThermalBucketIndex(system.currentTimestamp);
     const LiveBolideCraterLedger* activeLedgerPointer = mutableLedger ? mutableLedger.get() : system.craterLedger.get();
     const bool hasWarmCrater = anyLiveBolideCraterVisiblyIncandescent(activeLedgerPointer, system.currentTimestamp);
-    if (mutableLedger || hasWarmCrater) {
+    const bool cooledBelowThresholdOnStep = wasWarmBeforeStep && !hasWarmCrater;
+    if (mutableLedger || hasWarmCrater || cooledBelowThresholdOnStep) {
         auto& ledger = ensureMutableLedger();
         ledger.currentTimestamp = system.currentTimestamp;
-        if (hasWarmCrater && nextThermalBucket > previousThermalBucket) {
+        if ((hasWarmCrater && nextThermalBucket > previousThermalBucket) || cooledBelowThresholdOnStep) {
             ++ledger.thermalBucketRevision;
             outcome.thermalCoolingBucketChanged = true;
         }
