@@ -958,6 +958,157 @@ constexpr double earthEscapeVelocityMetersPerSecond = 11'186.0;
     return passed;
 }
 
+bool verifyBallisticGravityExactRadiativeCoolingAndEjectaConservation(const BolideSpeciesCatalog& catalog) {
+    // 1. P0-1: Incoming live bolide accelerates strictly DOWNWARD (a . n < 0) under 2-body central gravity.
+    const double planetRadiusMeters = 6.371e6;
+    const glm::dvec3 normalUnit{0.0, 1.0, 0.0};
+    const ExactBolideTimestamp impactTime{1000, 0.0};
+    ActiveIncomingBolide testBolide{};
+    testBolide.forecast.impactTimestamp = impactTime;
+    testBolide.forecast.impactDirectionUnit = {normalUnit.x, normalUnit.y, normalUnit.z};
+    testBolide.impactGroundWorldPositionMeters = normalUnit * planetRadiusMeters;
+    testBolide.impactVelocityWorldMetersPerSecond = glm::dvec3{12'000.0, -14'000.0, 0.0};
+
+    const glm::dvec3 positionBefore = evaluateIncomingBolideWorldPositionMeters(
+        testBolide, advanceBolideTimestamp(impactTime, -31.0), earthGravityMetersPerSecondSquared);
+    const glm::dvec3 positionMid = evaluateIncomingBolideWorldPositionMeters(
+        testBolide, advanceBolideTimestamp(impactTime, -30.0), earthGravityMetersPerSecondSquared);
+    const glm::dvec3 positionAfter = evaluateIncomingBolideWorldPositionMeters(
+        testBolide, advanceBolideTimestamp(impactTime, -29.0), earthGravityMetersPerSecondSquared);
+    const glm::dvec3 positionAtImpact =
+        evaluateIncomingBolideWorldPositionMeters(testBolide, impactTime, earthGravityMetersPerSecondSquared);
+    const glm::dvec3 finiteDifferenceAcceleration = positionAfter - 2.0 * positionMid + positionBefore;
+    const double radialAcceleration = glm::dot(finiteDifferenceAcceleration, glm::normalize(positionMid));
+    const double radiusMid = glm::length(positionMid);
+    const double expectedRadialAcceleration =
+        -earthGravityMetersPerSecondSquared * (planetRadiusMeters * planetRadiusMeters) / (radiusMid * radiusMid);
+    const double impactLandingErrorMeters = glm::length(positionAtImpact - testBolide.impactGroundWorldPositionMeters);
+
+    // 2. P0-2: Exact T^4 - T_amb^4 radiative cooling matches 4000-step RK4 reference to < 1e-6 at 1500 K / 1000 K.
+    constexpr double initialKelvin = 1500.0;
+    constexpr double ambientKelvin = 1000.0;
+    constexpr double coolingCoefficient = 1.0e-11;
+    const auto integrateReferenceRk4 = [](double startKelvin, double ambient, double rate,
+                                          double durationSeconds) noexcept -> double {
+        constexpr int stepCount = 4000;
+        const double stepSeconds = durationSeconds / static_cast<double>(stepCount);
+        const auto derivative = [ambient, rate](double temperature) noexcept {
+            const double t2 = temperature * temperature;
+            const double a2 = ambient * ambient;
+            return -rate * (t2 * t2 - a2 * a2);
+        };
+        double temperature = startKelvin;
+        for (int stepIndex = 0; stepIndex < stepCount; ++stepIndex) {
+            const double k1 = derivative(temperature);
+            const double k2 = derivative(temperature + 0.5 * stepSeconds * k1);
+            const double k3 = derivative(temperature + 0.5 * stepSeconds * k2);
+            const double k4 = derivative(temperature + stepSeconds * k3);
+            temperature += (stepSeconds / 6.0) * (k1 + 2.0 * k2 + 2.0 * k3 + k4);
+        }
+        return temperature;
+    };
+    double maximumCoolingRelativeError = 0.0;
+    for (const double sampleSeconds : {5.0, 25.0, 100.0}) {
+        const double analyticKelvin =
+            evaluateRadiativelyCooledTemperatureKelvin(initialKelvin, ambientKelvin, coolingCoefficient, sampleSeconds);
+        const double rk4Kelvin = integrateReferenceRk4(initialKelvin, ambientKelvin, coolingCoefficient, sampleSeconds);
+        maximumCoolingRelativeError =
+            std::max(maximumCoolingRelativeError, std::abs(analyticKelvin - rk4Kelvin) / rk4Kelvin);
+    }
+
+    // 3. P0-5: Small 0.5 m bolide conserves total volume (bowl + scaled analytical rim + discrete ejecta == V_proj).
+    const double smallDiameterMeters = 0.5;
+    const double projectileVolume =
+        (std::numbers::pi / 6.0) * smallDiameterMeters * smallDiameterMeters * smallDiameterMeters;
+    const double projectileMass = catalog.silicateChondriticDensityKilogramsPerCubicMeter * projectileVolume;
+    const PhysicalBolideImpactEvent smallEvent{
+        .impactTimeSeconds = 1000.0,
+        .impactDirectionUnit = {0.0, 1.0, 0.0},
+        .projectileMassKilograms = projectileMass,
+        .projectileDensityKilogramsPerCubicMeter = catalog.silicateChondriticDensityKilogramsPerCubicMeter,
+        .projectileSpeciesKey = catalog.silicateChondriticSpeciesKey,
+        .impactSpeedMetersPerSecond = 17'000.0,
+        .impactAngleRadians = 0.25 * std::numbers::pi,
+        .impactAzimuthRadians = 0.0,
+        .kineticEnergyJoules = 0.5 * projectileMass * 17'000.0 * 17'000.0,
+    };
+    const LocalImpactTargetProperties solidTarget{
+        .surfaceGravityMetersPerSecondSquared = earthGravityMetersPerSecondSquared,
+        .escapeVelocityMetersPerSecond = earthEscapeVelocityMetersPerSecond,
+        .planetRadiusMeters = planetRadiusMeters,
+        .surfaceSkinTemperatureKelvin = 290.0,
+        .structuralSolidusTemperatureKelvin = 1320.0,
+        .structuralLiquidusTemperatureKelvin = 1520.0,
+    };
+    const auto response = computeBolideImpactResponse(smallEvent, solidTarget);
+    const auto dimensions =
+        computeVolumeConservingCraterDimensions(response.finalRimDiameterMeters, earthGravityMetersPerSecondSquared);
+    UpcomingBolideForecast smallForecast{};
+    smallForecast.eventIdentifier = 777U;
+    smallForecast.impactTimestamp = impactTime;
+    smallForecast.impactTimeSeconds = impactTime.approximateTotalSeconds();
+    smallForecast.impactDirectionUnit = smallEvent.impactDirectionUnit;
+    smallForecast.projectileDiameterMeters = smallDiameterMeters;
+    smallForecast.projectileMassKilograms = projectileMass;
+    smallForecast.projectileDensityKilogramsPerCubicMeter = smallEvent.projectileDensityKilogramsPerCubicMeter;
+    smallForecast.projectileSpeciesKey = smallEvent.projectileSpeciesKey;
+    smallForecast.impactSpeedMetersPerSecond = smallEvent.impactSpeedMetersPerSecond;
+    smallForecast.impactAngleRadians = smallEvent.impactAngleRadians;
+    smallForecast.kineticEnergyJoules = smallEvent.kineticEnergyJoules;
+    smallForecast.hitsSolidCrust = true;
+    smallForecast.predictedPeakShockFloorTemperatureKelvin = 1950.0;
+    smallForecast.predictedCrater = ImpactCraterRecord{
+        .centerDirectionX = 0.0f,
+        .centerDirectionY = 1.0f,
+        .centerDirectionZ = 0.0f,
+        .rimRadiusMeters = static_cast<float>(dimensions.rimRadiusMeters),
+        .excavationDepthMeters = static_cast<float>(dimensions.excavationDepthMeters),
+        .rimHeightMeters = static_cast<float>(dimensions.rimHeightMeters),
+        .centralUpliftHeightMeters = static_cast<float>(dimensions.centralUpliftHeightMeters),
+        .complexityBlend = static_cast<float>(dimensions.complexityBlend),
+        .impactAngleRadians = static_cast<float>(smallEvent.impactAngleRadians),
+        .impactAzimuthRadians = 0.0f,
+    };
+
+    const SurfaceRelief flatRelief{.reference = makeSurfaceVoxelColumn(0.0)};
+    LiveSurfaceBolideSystem smallSystem{};
+    synchronizeLiveSurfaceBolideSystem(smallSystem, 1U, 1U, 12345U, planetRadiusMeters,
+                                       earthGravityMetersPerSecondSquared, earthEscapeVelocityMetersPerSecond,
+                                       advanceBolideTimestamp(impactTime, -5.0));
+    activateIncomingBolideForForecast(smallSystem, smallForecast, flatRelief, 0.0);
+    const auto impactOutcome = advanceLiveSurfaceBolideSystem(smallSystem, advanceBolideTimestamp(impactTime, 0.05),
+                                                              flatRelief, solidTarget, catalog, normalUnit, 0.0);
+    double discreteEjectaVolume = 0.0;
+    const double cellArea = depositedVoxelCellSizeMeters * depositedVoxelCellSizeMeters;
+    for (const auto& ejecta : smallSystem.ejectaVoxels) {
+        const std::uint8_t span = std::clamp<std::uint8_t>(ejecta.targetSpanCells, 1U, 4U);
+        for (std::size_t slot = 0U; slot < static_cast<std::size_t>(span) * span; ++slot) {
+            discreteEjectaVolume += static_cast<double>(ejecta.targetCellAddedHeightMeters[slot]) * cellArea;
+        }
+    }
+    const double analyticalRimVolume =
+        !impactOutcome.newlyImpactedCraters.empty()
+            ? computeCraterPositiveRimVolumeCubicMeters(impactOutcome.newlyImpactedCraters.front().crater)
+            : 0.0;
+    const double rimScale = !impactOutcome.newlyImpactedCraters.empty()
+                                ? impactOutcome.newlyImpactedCraters.front().analyticalEjectaVolumeScale
+                                : 1.0;
+    const double netAddedVolume = -analyticalRimVolume + rimScale * analyticalRimVolume + discreteEjectaVolume;
+    const double relativeVolumeError = std::abs(netAddedVolume - projectileVolume) / std::max(analyticalRimVolume, 1.0);
+
+    const bool passed = radialAcceleration < -8.0 && std::abs(radialAcceleration - expectedRadialAcceleration) < 0.05 &&
+                        impactLandingErrorMeters < 1.0e-9 && maximumCoolingRelativeError < 1.0e-6 &&
+                        !impactOutcome.newlyImpactedCraters.empty() && relativeVolumeError < 1.0e-3;
+    std::printf("  [bolide-p0-contracts] radialAccel=%.4f (expected=%.4f) m/s^2 coolRk4Err=%.2e "
+                "ejectaVol=%.3f rimScale=%.4f netVol=%.4f (proj=%.4f) relErr=%.2e\n",
+                radialAcceleration, expectedRadialAcceleration, maximumCoolingRelativeError, discreteEjectaVolume,
+                rimScale, netAddedVolume, projectileVolume, relativeVolumeError);
+    if (!passed) {
+        std::fprintf(stderr, "[surfaceBolides] P0-1/P0-2/P0-5 contract verification FAILED.\n");
+    }
+    return passed;
+}
+
 } // namespace
 
 bool checkLiveSurfaceBolides() {
@@ -966,7 +1117,8 @@ bool checkLiveSurfaceBolides() {
     const bool forecastPassed = verifyForecastDeterminismAndEpochScaling(catalog);
     const bool physicsPassed = verifyArrivalExcavationCollisionParityCoolingAndEjecta(catalog);
     const bool step5HorizonPassed = verifyStep5DistantBolideZeroCacheThrashAndZeroFlightQueries(catalog);
-    return forecastPassed && physicsPassed && step5HorizonPassed;
+    const bool p0ContractsPassed = verifyBallisticGravityExactRadiativeCoolingAndEjectaConservation(catalog);
+    return forecastPassed && physicsPassed && step5HorizonPassed && p0ContractsPassed;
 }
 
 } // namespace derivean::engine::test

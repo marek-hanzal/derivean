@@ -61,6 +61,8 @@ BolideImpactSurfaceResponse computeBolideImpactResponse(const PhysicalBolideImpa
     response.accretedVolumeCubicMeters = accretedVolumeCubicMeters;
     response.deliveredKineticEnergyJoules = kineticEnergyJoules;
     response.shockThermalEnergyJoules = shockThermalEnergyJoules;
+    response.impactMeltEnthalpyJoules = 0.0;
+    response.residualShockHeatEnergyJoules = shockThermalEnergyJoules;
     response.peakShockPressurePascals = peakShockPressurePascals;
     response.hitSolidCrust = (target.surfaceSkinTemperatureKelvin < target.structuralSolidusTemperatureKelvin);
 
@@ -105,26 +107,41 @@ BolideImpactSurfaceResponse computeBolideImpactResponse(const PhysicalBolideImpa
     const double finalRimDiameterMeters =
         std::clamp(rawFinalRimDiameterMeters, 1.0, std::max(maximumPlanetaryBasinDiameterMeters, 1.0));
 
-    // Pierazzo & Melosh (2000) / Abramov et al. (2012) shock-induced impact melt sheet volume on solid rock.
-    const double specificMeltingEnergyJoulesPerKilogram =
+    // Pierazzo, Vickery & Melosh (1997) / Pierazzo & Melosh (2000) adiabatic-release shock melting on solid rock,
+    // with exact energy conservation: impactMeltEnthalpyJoules + residualShockHeatEnergyJoules == shockThermalEnergy.
+    const double equilibriumMeltEnthalpyJoulesPerKilogram = std::max(
         std::max(target.targetSpecificHeatJoulesPerKilogramKelvin, 100.0) *
-            std::max(target.structuralLiquidusTemperatureKelvin - target.surfaceSkinTemperatureKelvin, 0.0) +
-        std::max(target.targetLatentHeatJoulesPerKilogram, 1.0e4);
+                std::max(target.structuralLiquidusTemperatureKelvin - target.surfaceSkinTemperatureKelvin, 0.0) +
+            std::max(target.targetLatentHeatJoulesPerKilogram, 1.0e4),
+        1.0e5);
+    const double effectiveShockMeltEnergyJoulesPerKilogram =
+        pierazzoShockMeltEnergyMultiplier * equilibriumMeltEnthalpyJoulesPerKilogram;
+    const double effectiveShockSpeedMetersPerSecond =
+        bolide.impactSpeedMetersPerSecond * std::pow(sineAngle, shockMeltingObliqueVelocityExponent);
     const double meltOnsetFactor =
-        evaluateCubicSmoothstep(shockMeltingOnsetVerticalSpeedMetersPerSecond,
-                                shockMeltingFullVerticalSpeedMetersPerSecond, verticalSpeedMetersPerSecond);
-    const double meltEnergyAllocation = 0.65 * meltOnsetFactor * shockThermalEnergyJoules;
-    const double transientBowlVolumeCubicMeters =
-        0.0884 * transientCraterDiameterMeters * transientCraterDiameterMeters * transientCraterDiameterMeters;
-    const double rawMeltVolumeCubicMeters =
-        meltEnergyAllocation / (targetDensity * std::max(specificMeltingEnergyJoulesPerKilogram, 1.0e5));
+        evaluateCubicSmoothstep(shockMeltingOnsetEffectiveSpeedMetersPerSecond,
+                                shockMeltingFullEffectiveSpeedMetersPerSecond, effectiveShockSpeedMetersPerSecond);
+    const double shockMeltEnergyBudgetJoules = 0.65 * meltOnsetFactor * shockThermalEnergyJoules;
+    const double transientBowlVolumeCubicMeters = transientBowlVolumeGeometricFactor * transientCraterDiameterMeters *
+                                                  transientCraterDiameterMeters * transientCraterDiameterMeters;
+    const double energyLimitedMeltVolumeCubicMeters =
+        shockMeltEnergyBudgetJoules / (targetDensity * effectiveShockMeltEnergyJoulesPerKilogram);
+    const double thermodynamicCeilingVolumeCubicMeters =
+        shockThermalEnergyJoules / (targetDensity * equilibriumMeltEnthalpyJoulesPerKilogram);
     const double impactMeltVolumeCubicMeters =
-        std::min(rawMeltVolumeCubicMeters, 0.60 * transientBowlVolumeCubicMeters);
+        std::min({energyLimitedMeltVolumeCubicMeters, thermodynamicCeilingVolumeCubicMeters,
+                  0.60 * transientBowlVolumeCubicMeters});
+    const double impactMeltEnthalpyJoules =
+        std::min(shockThermalEnergyJoules,
+                 impactMeltVolumeCubicMeters * targetDensity * equilibriumMeltEnthalpyJoulesPerKilogram);
+    const double residualShockHeatEnergyJoules = std::max(0.0, shockThermalEnergyJoules - impactMeltEnthalpyJoules);
 
     const double outerMultiple = computeEjectaOuterRadiusMultiple(complexityBlend);
-    const double semiMajorFactor = computeObliqueCraterSemiMajorFactor(bolide.impactAngleRadians);
+    const double semiMajorFactor = computeObliqueCraterSemiMajorFactor(bolide.impactAngleRadians, complexityBlend);
     response.transientCraterDiameterMeters = transientCraterDiameterMeters;
     response.finalRimDiameterMeters = finalRimDiameterMeters;
+    response.impactMeltEnthalpyJoules = impactMeltEnthalpyJoules;
+    response.residualShockHeatEnergyJoules = residualShockHeatEnergyJoules;
     response.impactMeltVolumeCubicMeters = impactMeltVolumeCubicMeters;
     response.dispersalRadiusMeters = 0.5 * finalRimDiameterMeters * outerMultiple * semiMajorFactor;
     response.triggersLithosphericPlateCracking =

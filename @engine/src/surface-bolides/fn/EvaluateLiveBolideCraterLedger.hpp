@@ -27,7 +27,8 @@ namespace derivean::engine::surfaceBolides {
 // s.
 [[nodiscard]] inline double computeMaxwellCraterExcavationDurationSeconds(
     double rimRadiusMeters, double surfaceGravityMetersPerSecondSquared) noexcept {
-    const double transientDiameterMeters = std::max(2.0 * rimRadiusMeters, 2.0);
+    const double transientDiameterMeters =
+        std::max((2.0 * rimRadiusMeters) / simulation::crustalImpacts::simpleRimToTransientDiameterRatio, 2.0);
     const double safeGravity = std::clamp(surfaceGravityMetersPerSecondSquared, 0.1, 100.0);
     return std::clamp(craterExcavationMaxwellCoefficient * std::sqrt(transientDiameterMeters / safeGravity),
                       craterExcavationMinimumDurationSeconds, craterExcavationMaximumDurationSeconds);
@@ -273,7 +274,11 @@ namespace derivean::engine::surfaceBolides {
             continue;
         }
         if (excavationProgress > 0.0) {
-            elevationMetersInOut += profile.elevationDeltaMeters * excavationProgress;
+            const double conservedElevationDelta =
+                profile.elevationDeltaMeters > 0.0
+                    ? (profile.elevationDeltaMeters * std::max(craterEdit.analyticalEjectaVolumeScale, 0.0))
+                    : profile.elevationDeltaMeters;
+            elevationMetersInOut += conservedElevationDelta * excavationProgress;
             modified = true;
         }
 

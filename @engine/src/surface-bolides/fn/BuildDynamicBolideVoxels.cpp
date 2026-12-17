@@ -231,9 +231,18 @@ PersistentBolideCraterEdit buildPersistentBolideCraterEdit(const UpcomingBolideF
     const double floorSpecificHeat = speciesCatalog.silicateChondriticSpecificHeatJoulesPerKilogramKelvin;
     const double emissivity =
         0.75 * bolideSilicateRadiativeEmissivity + 0.25 * static_cast<double>(meteoriteProfile.radiativeEmissivity);
-    const double effectiveRadiatingCrustMeters = std::clamp(0.0012 * rimRadiusMeters, 0.006, 0.028);
+    // Physical radiative-conductive chill-crust skin thickness d = 2 * sqrt(kappa * t_ref) (Turcotte & Schubert 2014)
+    // modulated gently by crater floor melt depth; exact k = eps * sigma / (rho * c_p * d) for dT/dt = -k(T^4 -
+    // T_amb^4).
+    const double conductiveChillSkinMeters = 2.0 * std::sqrt(silicateThermalDiffusivitySquareMetersPerSecond * 600.0);
+    const double meltLayerFloorAreaMetersSquared =
+        std::numbers::pi * std::max(0.25 * rimRadiusMeters * rimRadiusMeters, 1.0);
+    const double averageMeltDepthMeters =
+        forecast.predictedImpactMeltVolumeCubicMeters / meltLayerFloorAreaMetersSquared;
+    const double effectiveRadiatingCrustMeters =
+        std::clamp(std::max(conductiveChillSkinMeters, std::min(averageMeltDepthMeters, 0.08)), 0.015, 0.08);
     const double coolingRateCoefficient =
-        (3.0 * emissivity * stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth) /
+        (emissivity * stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth) /
         (std::max(floorDensity, 1000.0) * std::max(floorSpecificHeat, 300.0) * effectiveRadiatingCrustMeters);
 
     const glm::vec3 baseQuenchedFloorAlbedo =

@@ -72,9 +72,15 @@ inline void evaluateCompactSmoothMaximum(double valueA, double derivativeA, doub
 
     const double degradation = std::clamp(static_cast<double>(crater.degradationFraction), 0.0, 1.0);
     const double retentionScale = std::max(1.0 - 0.85 * degradation, 0.0);
-    const double effectiveExcavation = static_cast<double>(crater.excavationDepthMeters) * retentionScale;
-    const double effectiveRim = static_cast<double>(crater.rimHeightMeters) * retentionScale;
-    const double effectiveUplift = static_cast<double>(crater.centralUpliftHeightMeters) * retentionScale;
+    // Scale grazing crater vertical relief proportionally to the semi-minor axis b / R_rim so crossrange walls keep
+    // the exact circular angle of repose (eliminating 1.53x bathtub oversteepening) while preserving exact 2D volume.
+    const double obliqueDepthScale =
+        geometry.isElliptical ? (geometry.semiMinorAxisMeters / geometry.rimRadiusMeters) : 1.0;
+    const double effectiveExcavation =
+        static_cast<double>(crater.excavationDepthMeters) * retentionScale * obliqueDepthScale;
+    const double effectiveRim = static_cast<double>(crater.rimHeightMeters) * retentionScale * obliqueDepthScale;
+    const double effectiveUplift =
+        static_cast<double>(crater.centralUpliftHeightMeters) * retentionScale * obliqueDepthScale;
     const double burialFill = std::max(static_cast<double>(crater.burialFillMeters), 0.0);
     if (burialFill >= effectiveExcavation + effectiveRim) {
         return evaluation;

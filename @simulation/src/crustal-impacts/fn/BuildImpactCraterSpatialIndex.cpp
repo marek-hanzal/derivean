@@ -15,10 +15,7 @@ namespace derivean::simulation::crustalImpacts {
 namespace {
 
 constexpr std::array<double, mesoscaleBandCount> bandMaximumDiameterMeters{
-    4000.0,
-    1200.0,
-    400.0,
-    130.0,
+    30000.0, 4000.0, 1200.0, 400.0, 130.0,
 };
 
 [[nodiscard]] double computeMaximumCellCircumradiusMeters(const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid,
@@ -44,7 +41,7 @@ std::array<std::uint32_t, mesoscaleBandCount> computeMesoscaleBandGridResolution
         const double maximumEjectaRadius =
             0.5 * bandMaximumDiameterMeters[bandIndex] * simpleEjectaOuterRadiusMultiple * maximumObliqueFactor;
         const double rawCount = std::floor((safetyCoefficient * safeRadius) / std::max(maximumEjectaRadius, 1.0));
-        resolutions[bandIndex] = static_cast<std::uint32_t>(std::clamp(rawCount, 16.0, 32768.0));
+        resolutions[bandIndex] = static_cast<std::uint32_t>(std::clamp(rawCount, 4.0, 32768.0));
     }
     return resolutions;
 }

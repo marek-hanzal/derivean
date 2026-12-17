@@ -140,17 +140,66 @@ void synchronizeLiveSurfaceBolideSystem(LiveSurfaceBolideSystem& system, std::ui
     }
 }
 
+// Exact 2-body central-gravity backward RK4 integration from terminal impact (r_imp, v_imp) over remainingSeconds >= 0.
+// Forward ODE: dr/dt = v, dv/dt = -mu * r / |r|^3 (accelerates strictly DOWNWARD toward planet center: a . n < 0).
+// Backward ODE in tau = t_imp - t: dr/dtau = -v, dv/dtau = +mu * r / |r|^3.
 glm::dvec3 evaluateIncomingBolideWorldPositionMeters(const ActiveIncomingBolide& bolide,
                                                      const ExactBolideTimestamp& timestamp,
                                                      double surfaceGravityMetersPerSecondSquared) noexcept {
     const double remainingSeconds =
         std::max(0.0, bolideTimestampDifferenceSeconds(bolide.forecast.impactTimestamp, timestamp));
-    const glm::dvec3 normalUnit{bolide.forecast.impactDirectionUnit.coordinateX,
-                                bolide.forecast.impactDirectionUnit.coordinateY,
-                                bolide.forecast.impactDirectionUnit.coordinateZ};
-    const glm::dvec3 localGravityVector = -std::max(surfaceGravityMetersPerSecondSquared, 0.0) * normalUnit;
-    return bolide.impactGroundWorldPositionMeters - bolide.impactVelocityWorldMetersPerSecond * remainingSeconds -
-           0.5 * localGravityVector * (remainingSeconds * remainingSeconds);
+    if (!(remainingSeconds > 0.0)) {
+        return bolide.impactGroundWorldPositionMeters;
+    }
+    const double safeGravity = std::max(surfaceGravityMetersPerSecondSquared, 0.0);
+    if (!(safeGravity > 0.0)) {
+        return bolide.impactGroundWorldPositionMeters - bolide.impactVelocityWorldMetersPerSecond * remainingSeconds;
+    }
+    const double impactRadiusMeters = glm::length(bolide.impactGroundWorldPositionMeters);
+    if (!(impactRadiusMeters > 100.0)) {
+        const glm::dvec3 normalUnit{bolide.forecast.impactDirectionUnit.coordinateX,
+                                    bolide.forecast.impactDirectionUnit.coordinateY,
+                                    bolide.forecast.impactDirectionUnit.coordinateZ};
+        const glm::dvec3 downwardGravityVector = -safeGravity * normalUnit;
+        return bolide.impactGroundWorldPositionMeters - bolide.impactVelocityWorldMetersPerSecond * remainingSeconds +
+               0.5 * downwardGravityVector * (remainingSeconds * remainingSeconds);
+    }
+
+    const double gravitationalParameter = safeGravity * impactRadiusMeters * impactRadiusMeters;
+    const auto computeBackwardAcceleration = [gravitationalParameter](const glm::dvec3& positionMeters) noexcept {
+        const double radiusSquared = std::max(glm::dot(positionMeters, positionMeters), 1.0);
+        const double inverseRadiusCubed = 1.0 / (radiusSquared * std::sqrt(radiusSquared));
+        return positionMeters * (gravitationalParameter * inverseRadiusCubed);
+    };
+
+    const int stepCount = std::clamp(static_cast<int>(std::ceil(remainingSeconds / 5.0)), 1, 64);
+    const double substepSeconds = remainingSeconds / static_cast<double>(stepCount);
+    glm::dvec3 positionMeters = bolide.impactGroundWorldPositionMeters;
+    glm::dvec3 velocityMetersPerSecond = bolide.impactVelocityWorldMetersPerSecond;
+    for (int stepIndex = 0; stepIndex < stepCount; ++stepIndex) {
+        const glm::dvec3 k1Position = -velocityMetersPerSecond;
+        const glm::dvec3 k1Velocity = computeBackwardAcceleration(positionMeters);
+
+        const glm::dvec3 midPosition1 = positionMeters + 0.5 * substepSeconds * k1Position;
+        const glm::dvec3 midVelocity1 = velocityMetersPerSecond + 0.5 * substepSeconds * k1Velocity;
+        const glm::dvec3 k2Position = -midVelocity1;
+        const glm::dvec3 k2Velocity = computeBackwardAcceleration(midPosition1);
+
+        const glm::dvec3 midPosition2 = positionMeters + 0.5 * substepSeconds * k2Position;
+        const glm::dvec3 midVelocity2 = velocityMetersPerSecond + 0.5 * substepSeconds * k2Velocity;
+        const glm::dvec3 k3Position = -midVelocity2;
+        const glm::dvec3 k3Velocity = computeBackwardAcceleration(midPosition2);
+
+        const glm::dvec3 endPosition = positionMeters + substepSeconds * k3Position;
+        const glm::dvec3 endVelocity = velocityMetersPerSecond + substepSeconds * k3Velocity;
+        const glm::dvec3 k4Position = -endVelocity;
+        const glm::dvec3 k4Velocity = computeBackwardAcceleration(endPosition);
+
+        positionMeters += (substepSeconds / 6.0) * (k1Position + 2.0 * k2Position + 2.0 * k3Position + k4Position);
+        velocityMetersPerSecond +=
+            (substepSeconds / 6.0) * (k1Velocity + 2.0 * k2Velocity + 2.0 * k3Velocity + k4Velocity);
+    }
+    return positionMeters;
 }
 
 void activateIncomingBolideForForecast(LiveSurfaceBolideSystem& system, const UpcomingBolideForecast& forecast,
@@ -341,6 +390,7 @@ LiveSurfaceBolideStepOutcome advanceLiveSurfaceBolideSystem(
                 .hitMobileLiquidSurface = hitMobileLiquidSurface,
             };
 
+            std::optional<std::size_t> createdCraterLedgerIndex;
             if (!hitMobileLiquidSurface && bolide.forecast.hitsSolidCrust &&
                 bolide.forecast.predictedCrater.rimRadiusMeters > 0.0f) {
                 PersistentBolideCraterEdit craterEdit = buildPersistentBolideCraterEdit(
@@ -352,6 +402,7 @@ LiveSurfaceBolideStepOutcome advanceLiveSurfaceBolideSystem(
                 if (ledger.craters.size() >= maximumPersistentLiveBolideCraters) {
                     ledger.craters.erase(ledger.craters.begin());
                 }
+                createdCraterLedgerIndex = ledger.craters.size();
                 ledger.craters.push_back(craterEdit);
                 ledger.currentTimestamp = system.currentTimestamp;
                 effectiveRelief.liveBolideCraters = mutableLedger;
@@ -369,11 +420,66 @@ LiveSurfaceBolideStepOutcome advanceLiveSurfaceBolideSystem(
                     advanceBolideTimestamp(system.currentTimestamp, craterExcavationMaximumDurationSeconds + 1.0);
                 postExcavationRelief.liveBolideCraters = std::move(finishedLedger);
             }
+            const std::size_t ejectaCountBeforeSpawn = system.ejectaVoxels.size();
             spawnBallisticEjectaVoxels(system.planetSeed, bolide.forecast, bolide.forecast.impactTimestamp,
                                        bolide.impactGroundWorldPositionMeters, system.planetRadiusMeters,
                                        system.surfaceGravityMetersPerSecondSquared, ambientKelvin,
                                        surfaceSample.matteAlbedoRgb, speciesCatalog, postExcavationRelief,
                                        system.ejectaVoxels, samplingOptions);
+
+            // Conserve excavated + projectile volume strictly across analytical crater + discrete ballistic ejecta:
+            //   -V_bowl + analyticalEjectaVolumeScale * V_rim + V_discreteEjecta == V_projectile (zero 30x
+            //   fabrication).
+            if (createdCraterLedgerIndex.has_value() && mutableLedger &&
+                *createdCraterLedgerIndex < mutableLedger->craters.size()) {
+                const double cellAreaSquareMeters = depositedVoxelCellSizeMeters * depositedVoxelCellSizeMeters;
+                double spawnedDiscreteEjectaVolumeCubicMeters = 0.0;
+                const std::size_t firstSpawnedIndex = std::min(ejectaCountBeforeSpawn, system.ejectaVoxels.size());
+                for (std::size_t ejectaIndex = firstSpawnedIndex; ejectaIndex < system.ejectaVoxels.size();
+                     ++ejectaIndex) {
+                    const auto& spawned = system.ejectaVoxels[ejectaIndex];
+                    const std::uint8_t span = std::clamp<std::uint8_t>(spawned.targetSpanCells, 1U, 4U);
+                    const std::size_t footprintCells = static_cast<std::size_t>(span) * static_cast<std::size_t>(span);
+                    for (std::size_t cellSlot = 0U; cellSlot < footprintCells; ++cellSlot) {
+                        spawnedDiscreteEjectaVolumeCubicMeters +=
+                            static_cast<double>(std::max(spawned.targetCellAddedHeightMeters[cellSlot], 0.0f)) *
+                            cellAreaSquareMeters;
+                    }
+                }
+                auto& committedCrater = mutableLedger->craters[*createdCraterLedgerIndex];
+                const double analyticalPositiveRimVolumeCubicMeters =
+                    simulation::crustalImpacts::computeCraterPositiveRimVolumeCubicMeters(committedCrater.crater);
+                const double projectileVolumeCubicMeters =
+                    bolide.forecast.projectileMassKilograms /
+                    std::max(bolide.forecast.projectileDensityKilogramsPerCubicMeter, 1.0);
+                if (analyticalPositiveRimVolumeCubicMeters > 1.0e-6) {
+                    const double maximumDiscreteEjectaVolume =
+                        projectileVolumeCubicMeters + 0.85 * analyticalPositiveRimVolumeCubicMeters;
+                    if (spawnedDiscreteEjectaVolumeCubicMeters > maximumDiscreteEjectaVolume &&
+                        spawnedDiscreteEjectaVolumeCubicMeters > 0.0) {
+                        const double heightScale = maximumDiscreteEjectaVolume / spawnedDiscreteEjectaVolumeCubicMeters;
+                        for (std::size_t ejectaIndex = firstSpawnedIndex; ejectaIndex < system.ejectaVoxels.size();
+                             ++ejectaIndex) {
+                            auto& spawned = system.ejectaVoxels[ejectaIndex];
+                            for (float& cellAddedHeight : spawned.targetCellAddedHeightMeters) {
+                                cellAddedHeight =
+                                    static_cast<float>(static_cast<double>(cellAddedHeight) * heightScale);
+                            }
+                        }
+                        spawnedDiscreteEjectaVolumeCubicMeters = maximumDiscreteEjectaVolume;
+                    }
+                    const double conservedRimScale =
+                        std::max(0.15, 1.0 - (spawnedDiscreteEjectaVolumeCubicMeters - projectileVolumeCubicMeters) /
+                                                 analyticalPositiveRimVolumeCubicMeters);
+                    committedCrater.analyticalEjectaVolumeScale = conservedRimScale;
+                    if (!outcome.newlyImpactedCraters.empty()) {
+                        outcome.newlyImpactedCraters.back().analyticalEjectaVolumeScale = conservedRimScale;
+                    }
+                    if (!outcome.newlyImpactedEvents.empty() && outcome.newlyImpactedEvents.back().craterEdit) {
+                        outcome.newlyImpactedEvents.back().craterEdit->analyticalEjectaVolumeScale = conservedRimScale;
+                    }
+                }
+            }
         }
     }
 

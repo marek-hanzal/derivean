@@ -68,12 +68,32 @@ namespace {
     for (const auto& binding : layout.seamBindings) {
         const double* seamPointer = readDischarges.data() + binding.edgeOffset;
         const auto edgeCount = static_cast<std::uint32_t>(binding.edgeCount);
-        assignSide(
-            tileBorders[binding.firstTileIndex], binding.descriptor.firstTileBorderSide,
-            {seamPointer, edgeCount, borderAxisAlignmentSign(binding.descriptor.firstTileBorderSide, true), false});
+        const double* firstInternalPointer =
+            readDischarges.data() + binding.firstTileIndex * layout.internalEdgesPerTile;
+        const double* secondInternalPointer =
+            readDischarges.data() + binding.secondTileIndex * layout.internalEdgesPerTile;
+        assignSide(tileBorders[binding.firstTileIndex], binding.descriptor.firstTileBorderSide,
+                   TileBorderDischargeView{
+                       .discharges = seamPointer,
+                       .edgeCount = edgeCount,
+                       .axisSign = borderAxisAlignmentSign(binding.descriptor.firstTileBorderSide, true),
+                       .reverseSlotOrder = false,
+                       .neighborInternalDischarges = secondInternalPointer,
+                       .neighborBorderSide = binding.descriptor.secondTileBorderSide,
+                       .neighborGridSideCells = layout.gridSideCells,
+                       .reverseTangentialSlotOrder = binding.descriptor.reverseSecondTileSlotOrder,
+                   });
         assignSide(tileBorders[binding.secondTileIndex], binding.descriptor.secondTileBorderSide,
-                   {seamPointer, edgeCount, borderAxisAlignmentSign(binding.descriptor.secondTileBorderSide, false),
-                    binding.descriptor.reverseSecondTileSlotOrder});
+                   TileBorderDischargeView{
+                       .discharges = seamPointer,
+                       .edgeCount = edgeCount,
+                       .axisSign = borderAxisAlignmentSign(binding.descriptor.secondTileBorderSide, false),
+                       .reverseSlotOrder = binding.descriptor.reverseSecondTileSlotOrder,
+                       .neighborInternalDischarges = firstInternalPointer,
+                       .neighborBorderSide = binding.descriptor.firstTileBorderSide,
+                       .neighborGridSideCells = layout.gridSideCells,
+                       .reverseTangentialSlotOrder = binding.descriptor.reverseSecondTileSlotOrder,
+                   });
     }
     return tileBorders;
 }

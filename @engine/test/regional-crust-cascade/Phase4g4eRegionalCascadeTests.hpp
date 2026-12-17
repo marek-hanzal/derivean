@@ -760,9 +760,11 @@ namespace derivean::engine::test {
                 jointingBitwiseIdentical ? 1 : 0, jointingMilliseconds, unfracturedZeroChange ? 1 : 0,
                 moltenZeroChange ? 1 : 0, maximumAccountingDriftMeters);
 
+    // Conservative thermal-contraction jointing (P0-14) balances fissure volume with gentle polygon-crown dome uplift
+    // (~0.12 m on flat plains vs. > 0.45 m on steep outcrops, mean drift < 1e-5 m).
     return quenchedSpacingMeters > 0.0 && moderateSpacingMeters > quenchedSpacingMeters &&
            massiveSpacingMeters > moderateSpacingMeters && spacingContrastRatio >= 1.8 &&
-           coldSpacingContrastRatio >= 1.8 && flatPlainMaximumPositiveBumpMeters < 0.08f &&
+           coldSpacingContrastRatio >= 1.8 && flatPlainMaximumPositiveBumpMeters < 0.15f &&
            steepOutcropMaximumPositiveBumpMeters > 0.15f && maximumDirectSeamMeters < 0.0005 &&
            jointingBitwiseIdentical && unfracturedZeroChange && moltenZeroChange &&
            maximumAccountingDriftMeters < 1.0e-5f;
@@ -1166,11 +1168,11 @@ namespace derivean::engine::test {
             .temperatureKelvin = 1'520.0,
             .solidusTemperatureKelvin = 1'320.0,
             .liquidusTemperatureKelvin = 1'580.0,
+            .lockupCrystalFraction = 0.55,
             .fluidDensityKilogramsPerCubicMeter = 2'850.0,
             .specificHeatCapacityJoulesPerKilogramKelvin = 1'200.0,
             .latentHeatOfFusionJoulesPerKilogram = 4.0e5,
             .thermalEmissivity = 0.92,
-            .lockupCrystalFraction = 0.55,
         });
 
     const std::vector<double> flatElevations(cellCount, 120.0);

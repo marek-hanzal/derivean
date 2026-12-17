@@ -47,9 +47,14 @@ namespace derivean::simulation::crustalImpacts {
     return 1.0 - taperValue;
 }
 
-[[nodiscard]] inline double computePeakRingBlend(double craterDiameterMeters) noexcept {
-    return evaluateCubicSmoothstep(peakRingTransitionStartDiameterMeters, peakRingTransitionEndDiameterMeters,
-                                   craterDiameterMeters);
+// Gravity-scaled peak-ring transition D_pr(g) = D_pr,Earth * (9.81 / g) (Melosh 1989; Baker et al. 2011).
+[[nodiscard]] inline double computePeakRingBlend(
+    double craterDiameterMeters,
+    double surfaceGravityMetersPerSecondSquared = earthReferenceSurfaceGravityMetersPerSecondSquared) noexcept {
+    const double safeGravity = std::clamp(surfaceGravityMetersPerSecondSquared, 0.1, 100.0);
+    const double gravityScale = earthReferenceSurfaceGravityMetersPerSecondSquared / safeGravity;
+    return evaluateCubicSmoothstep(peakRingTransitionStartDiameterMeters * gravityScale,
+                                   peakRingTransitionEndDiameterMeters * gravityScale, craterDiameterMeters);
 }
 
 [[nodiscard]] inline double computeEjectaOuterRadiusMultiple(double complexityBlend) noexcept {

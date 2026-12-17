@@ -1,3 +1,4 @@
+// Cohesive single-cell surface-flow thermodynamics & enthalpy-conserving phase transfer (~255 lines).
 #include "surface-flow/fn/CellSurfaceThermodynamics.hpp"
 
 #include "material/constant/ThermodynamicConstants.hpp"
@@ -22,6 +23,27 @@ namespace {
                                       (cell.liquidusTemperatureKelvin - cell.solidusTemperatureKelvin);
     }
     return baseHeatCapacity;
+}
+
+[[nodiscard]] double computePercolationLockTemperatureKelvin(const SurfaceFlowCellState& cell,
+                                                             double percolationThreshold) noexcept {
+    if (!(cell.liquidusTemperatureKelvin > cell.solidusTemperatureKelvin)) {
+        return cell.solidusTemperatureKelvin;
+    }
+    return cell.solidusTemperatureKelvin +
+           percolationThreshold * (cell.liquidusTemperatureKelvin - cell.solidusTemperatureKelvin);
+}
+
+[[nodiscard]] double resolveAccretedBedTemperatureKelvin(const SurfaceFlowCellState& cell,
+                                                         double percolationThreshold) noexcept {
+    if (std::isfinite(cell.accretedBedTemperatureKelvin) && cell.accretedBedTemperatureKelvin > 0.0) {
+        return cell.accretedBedTemperatureKelvin;
+    }
+    const double lockTemperatureKelvin = computePercolationLockTemperatureKelvin(cell, percolationThreshold);
+    if (std::isfinite(cell.substrateTemperatureKelvin) && cell.substrateTemperatureKelvin > 0.0) {
+        return std::min(cell.substrateTemperatureKelvin, lockTemperatureKelvin);
+    }
+    return std::min(std::max(cell.temperatureKelvin, 1.0), lockTemperatureKelvin);
 }
 
 } // namespace
@@ -144,7 +166,7 @@ void applyConservativePhaseTransfer(SurfaceFlowCellState& cell, double areaSquar
                                     double& netSolidifiedVolumeOut) noexcept {
     netSolidifiedVolumeOut = 0.0;
     // Drive crystal-lock solidification and remelting strictly from the component's Costa et al. (2009)
-    // meltPercolationThreshold so locked crystalline mush solidifies onto the bed without arbitrary rate tuning.
+    // meltPercolationThreshold while conserving total column thermal enthalpy m_mob * u(T_mob) + m_bed * u(T_bed).
     const double percolationThreshold = std::clamp(cell.meltPercolationThreshold, 1.0e-6, 0.999);
     const double totalLayerThickness = cell.mobileDepthMeters + cell.accretedBedThicknessMeters;
     if (!(totalLayerThickness > 0.0)) {
@@ -162,8 +184,27 @@ void applyConservativePhaseTransfer(SurfaceFlowCellState& cell, double areaSquar
             freezeThickness = cell.mobileDepthMeters;
         }
         if (freezeThickness > 0.0) {
+            const double priorBedThickness = cell.accretedBedThicknessMeters;
+            const double nextBedThickness = priorBedThickness + freezeThickness;
+            const double frozenSpecificEnergy =
+                computeCellSpecificInternalEnergyJoulesPerKilogram(cell, cell.temperatureKelvin);
+            if (priorBedThickness > 0.0) {
+                const double priorBedTemperature = resolveAccretedBedTemperatureKelvin(cell, percolationThreshold);
+                const double priorBedSpecificEnergy =
+                    computeCellSpecificInternalEnergyJoulesPerKilogram(cell, priorBedTemperature);
+                const double blendedBedSpecificEnergy =
+                    (priorBedThickness * priorBedSpecificEnergy + freezeThickness * frozenSpecificEnergy) /
+                    nextBedThickness;
+                double blendedBedTemperature = priorBedTemperature;
+                double unusedBedLiquidFraction = 0.0;
+                recoverCellTemperatureAndLiquidFraction(cell, blendedBedSpecificEnergy, blendedBedTemperature,
+                                                        unusedBedLiquidFraction);
+                cell.accretedBedTemperatureKelvin = blendedBedTemperature;
+            } else {
+                cell.accretedBedTemperatureKelvin = cell.temperatureKelvin;
+            }
             cell.bedElevationMeters += freezeThickness;
-            cell.accretedBedThicknessMeters += freezeThickness;
+            cell.accretedBedThicknessMeters = nextBedThickness;
             cell.mobileDepthMeters = std::max(0.0, cell.mobileDepthMeters - freezeThickness);
             netSolidifiedVolumeOut = freezeThickness * areaSquareMeters;
         }
@@ -171,12 +212,43 @@ void applyConservativePhaseTransfer(SurfaceFlowCellState& cell, double areaSquar
         const double unlockFraction =
             std::clamp((cell.liquidMassFraction - percolationThreshold) / (1.0 - percolationThreshold), 0.0, 1.0);
         const double targetMobileThickness = std::max(cell.mobileDepthMeters, unlockFraction * totalLayerThickness);
-        const double remeltThickness =
-            std::min(cell.accretedBedThicknessMeters, targetMobileThickness - cell.mobileDepthMeters);
+        const double requestedRemeltThickness =
+            std::min(cell.accretedBedThicknessMeters, std::max(0.0, targetMobileThickness - cell.mobileDepthMeters));
+        if (!(requestedRemeltThickness > 0.0)) {
+            return;
+        }
+
+        const double lockTemperatureKelvin = computePercolationLockTemperatureKelvin(cell, percolationThreshold);
+        const double lockSpecificEnergy =
+            computeCellSpecificInternalEnergyJoulesPerKilogram(cell, lockTemperatureKelvin);
+        const double mobileSpecificEnergy =
+            computeCellSpecificInternalEnergyJoulesPerKilogram(cell, cell.temperatureKelvin);
+        const double bedTemperatureKelvin = resolveAccretedBedTemperatureKelvin(cell, percolationThreshold);
+        const double bedSpecificEnergy = computeCellSpecificInternalEnergyJoulesPerKilogram(cell, bedTemperatureKelvin);
+
+        // Cap remelted bed thickness strictly by available superheat above percolation lockup so total enthalpy
+        // m_mob * u(T_mob) + m_remelt * u(T_bed) == (m_mob + m_remelt) * u(T_final) is conserved to machine precision.
+        const double bedDeficitPerDepth = std::max(0.0, lockSpecificEnergy - bedSpecificEnergy);
+        double energyLimitedRemeltThickness = cell.accretedBedThicknessMeters;
+        if (bedDeficitPerDepth > 1.0e-6) {
+            const double availableSuperheatPerArea =
+                cell.mobileDepthMeters * std::max(0.0, mobileSpecificEnergy - lockSpecificEnergy);
+            energyLimitedRemeltThickness = availableSuperheatPerArea / bedDeficitPerDepth;
+        }
+        const double remeltThickness = std::min(requestedRemeltThickness, energyLimitedRemeltThickness);
         if (remeltThickness > 0.0) {
+            const double priorMobileDepth = cell.mobileDepthMeters;
+            const double combinedMobileDepth = priorMobileDepth + remeltThickness;
+            const double combinedSpecificEnergy =
+                (priorMobileDepth * mobileSpecificEnergy + remeltThickness * bedSpecificEnergy) / combinedMobileDepth;
             cell.bedElevationMeters -= remeltThickness;
             cell.accretedBedThicknessMeters = std::max(0.0, cell.accretedBedThicknessMeters - remeltThickness);
-            cell.mobileDepthMeters += remeltThickness;
+            cell.mobileDepthMeters = combinedMobileDepth;
+            recoverCellTemperatureAndLiquidFraction(cell, combinedSpecificEnergy, cell.temperatureKelvin,
+                                                    cell.liquidMassFraction);
+            if (!(cell.accretedBedThicknessMeters > 0.0)) {
+                cell.accretedBedTemperatureKelvin = cell.temperatureKelvin;
+            }
             netSolidifiedVolumeOut = -remeltThickness * areaSquareMeters;
         }
     }

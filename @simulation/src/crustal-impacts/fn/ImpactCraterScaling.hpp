@@ -30,11 +30,31 @@ struct VolumeConservingCraterDimensions {
 // Computes dimensionless signed volume integral 2*pi*R^2 * integral(u * deltaH(u) du) for direct verification.
 [[nodiscard]] double computeCraterSignedVolumeCubicMeters(const ImpactCraterRecord& crater) noexcept;
 
-// Integrates Neukum, Ivanov & Hartmann (2001) + Marchi et al. (2014) chronology flux over [beginSeconds, endSeconds].
+// Computes positive rim + continuous ejecta volume integral (equal to excavated bowl volume for fresh craters).
+[[nodiscard]] double computeCraterPositiveRimVolumeCubicMeters(const ImpactCraterRecord& crater) noexcept;
+
+// Unified Neukum, Ivanov & Hartmann (2001) bombardment chronology Phi(t) = 1 + c * exp(-t / tau) anchored to modern
+// Earth (Phi -> 1 as t -> infinity).
+[[nodiscard]] double computeBombardmentChronologyFactor(double planetAgeSeconds) noexcept;
+
+// Integrates Phi(t) over [beginSeconds, endSeconds] in effective modern-Earth equivalent seconds.
+[[nodiscard]] double integrateBombardmentChronologySeconds(double beginSeconds, double endSeconds) noexcept;
+
+// Evaluates unified Brown et al. (2002) x Neukum (2001) differential projectile flux d(N_dot)/dL [m^-1 s^-1].
+[[nodiscard]] double evaluateProjectileDifferentialFluxPerMeterPerSecond(double projectileDiameterMeters,
+                                                                         double planetAgeSeconds,
+                                                                         double planetRadiusMeters) noexcept;
+
+// Integrates expected planetary impact count for any projectile band [minimumDiameter, maximumDiameter] over
+// [beginSeconds, endSeconds] from the single continuous Brown et al. (2002) x Neukum (2001) population.
+[[nodiscard]] double integrateExpectedProjectileImpactCount(double minimumProjectileDiameterMeters,
+                                                            double maximumProjectileDiameterMeters, double beginSeconds,
+                                                            double endSeconds, double planetRadiusMeters) noexcept;
+
+// Integrates cumulative D >= 1 km crater fluence [km^-2] over [beginSeconds, endSeconds] from the unified population.
 [[nodiscard]] double integrateBombardmentFluencePerSquareKilometer(double beginSeconds, double endSeconds) noexcept;
 
-// Integrates expected planetary macro impact count (D = 4..300 km) over [beginSeconds, endSeconds] scaled by surface
-// area.
+// Integrates expected planetary explicit macro impact count (L = 2.2..30 km) over [beginSeconds, endSeconds].
 [[nodiscard]] double integrateExpectedMacroImpactCount(double beginSeconds, double endSeconds,
                                                        double planetRadiusMeters) noexcept;
 

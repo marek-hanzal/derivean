@@ -1,6 +1,6 @@
-// Cohesive impact-to-crustal-surface feedback applier (437 lines): applies conservative baked crater stratigraphy
-// excavation/ejecta transfer, bolide species accretion, O'Neill fracture damage, and impact melt/shock thermal flux
-// with staged per-layer multi-species CSR batching (single sorted merge per modified layer).
+// Cohesive impact-to-crustal-surface feedback applier (~515 lines): applies conservative baked crater stratigraphy
+// excavation/ejecta transfer, bolide species accretion, conservative impact melt sheet conversion, O'Neill fracture
+// damage, and energy-conserving partitioned shock thermal flux with staged per-layer multi-species CSR batching.
 #include "crustal-surface/fn/ApplyImpactSurfaceFeedback.hpp"
 
 #include "crustal-surface/fn/StratigraphyMultiSpeciesInventory.hpp"
@@ -175,6 +175,54 @@ struct StagedImpactInventoryOverlay {
                            std::span<const SpeciesThicknessContribution>(combined.data(), combinedCount));
     }
 
+    // Removes up to requestedThicknessMeters from [topLayerIndex .. lowerCrustLayerIndex], accumulating removed
+    // species scaled by accumulationScale (e.g. cellArea for volume or 1.0 for thickness). Returns total removed [m].
+    double excavateTopDownCrustLayers(CrustalSurfaceState& state, std::uint32_t cellIndex, std::uint32_t topLayerIndex,
+                                      double requestedThicknessMeters, double accumulationScale,
+                                      std::array<double, maximumIndexedSpeciesKey>& accumulatedBySpeciesInOut,
+                                      double& accumulatedTotalInOut) {
+        std::array<SpeciesThicknessContribution, maximumIndexedSpeciesKey> cellEntries{};
+        std::array<SpeciesThicknessContribution, maximumIndexedSpeciesKey> retainedEntries{};
+        double remainingMeters = requestedThicknessMeters;
+        double totalRemovedMeters = 0.0;
+        for (int layer = static_cast<int>(topLayerIndex);
+             layer >= static_cast<int>(lowerCrustLayerIndex) && remainingMeters > 1.0e-6; --layer) {
+            const auto layerIndex = static_cast<std::uint32_t>(layer);
+            const double layerThickness =
+                std::max(static_cast<double>(state.layerThicknessMeters[layerIndex][cellIndex]), 0.0);
+            if (!(layerThickness > 0.0)) {
+                continue;
+            }
+            const double removeThickness = std::min(layerThickness, remainingMeters);
+            const double keepFraction = std::clamp((layerThickness - removeThickness) / layerThickness, 0.0, 1.0);
+            const double takeFraction = 1.0 - keepFraction;
+            const std::uint32_t speciesCount = readLayerSpecies(state, layerIndex, cellIndex, cellEntries);
+
+            std::uint32_t retainedCount = 0U;
+            for (std::uint32_t speciesIndex = 0U; speciesIndex < speciesCount; ++speciesIndex) {
+                const auto& species = cellEntries[speciesIndex];
+                const double takenThickness = species.thicknessMeters * takeFraction;
+                const double keptThickness = species.thicknessMeters * keepFraction;
+                if (species.speciesKey > 0U && species.speciesKey < maximumIndexedSpeciesKey && takenThickness > 0.0) {
+                    const double scaledTaken = takenThickness * accumulationScale;
+                    accumulatedBySpeciesInOut[species.speciesKey] += scaledTaken;
+                    accumulatedTotalInOut += scaledTaken;
+                }
+                if (keptThickness > 1.0e-6) {
+                    retainedEntries[retainedCount++] = SpeciesThicknessContribution{
+                        .speciesKey = species.speciesKey,
+                        .thicknessMeters = keptThickness,
+                    };
+                }
+            }
+            commitLayerSpecies(state, layerIndex, cellIndex,
+                               std::span<const SpeciesThicknessContribution>(retainedEntries.data(), retainedCount));
+            remainingMeters -= removeThickness;
+            totalRemovedMeters += removeThickness;
+        }
+        return totalRemovedMeters;
+    }
+
     void flushIntoState(CrustalSurfaceState& state) {
         for (std::uint32_t layerIndex = lowerCrustLayerIndex; layerIndex < crustalStratigraphyLayerCount;
              ++layerIndex) {
@@ -202,9 +250,6 @@ void applyImpactSurfaceFeedback(const world::voronoiSphere::VoronoiSphereGrid& s
 
     // 1. Baked crater stratigraphic overturning (bowl excavation -> rim ejecta deposit, zero double-counted Airy).
     if (!feedback.bakedCraterTransfers.empty()) {
-        std::array<SpeciesThicknessContribution, maximumIndexedSpeciesKey> cellEntries{};
-        std::array<SpeciesThicknessContribution, maximumIndexedSpeciesKey> retainedEntries{};
-
         for (const auto& transfer : feedback.bakedCraterTransfers) {
             if (transfer.cells.empty()) {
                 continue;
@@ -246,48 +291,12 @@ void applyImpactSurfaceFeedback(const world::voronoiSphere::VoronoiSphereGrid& s
                 }
                 const double meanCrustDensity = crustMassPerSquareMeter / availableCrustThicknessMeters;
                 const double buoyancyRatio = std::clamp((mantleDensity - meanCrustDensity) / mantleDensity, 0.12, 0.40);
-                double remainingExcavationMeters =
+                const double requestedExcavationMeters =
                     std::min(availableCrustThicknessMeters, entry.excavationThicknessDemandMeters / buoyancyRatio);
                 const double cellArea = radiusSquared * surfaceGrid.cellSolidAnglesSteradians[entry.cellIndex];
-
-                for (int layer = static_cast<int>(crustalStratigraphyLayerCount) - 1;
-                     layer >= static_cast<int>(lowerCrustLayerIndex) && remainingExcavationMeters > 1.0e-6; --layer) {
-                    const auto layerIndex = static_cast<std::uint32_t>(layer);
-                    const double layerThickness = std::max(
-                        static_cast<double>(stateInOut.layerThicknessMeters[layerIndex][entry.cellIndex]), 0.0);
-                    if (!(layerThickness > 0.0)) {
-                        continue;
-                    }
-                    const double removeThickness = std::min(layerThickness, remainingExcavationMeters);
-                    const double keepFraction =
-                        std::clamp((layerThickness - removeThickness) / layerThickness, 0.0, 1.0);
-                    const double takeFraction = 1.0 - keepFraction;
-                    const std::uint32_t speciesCount =
-                        overlay.readLayerSpecies(stateInOut, layerIndex, entry.cellIndex, cellEntries);
-
-                    std::uint32_t retainedCount = 0U;
-                    for (std::uint32_t speciesIndex = 0U; speciesIndex < speciesCount; ++speciesIndex) {
-                        const auto& species = cellEntries[speciesIndex];
-                        const double takenThickness = species.thicknessMeters * takeFraction;
-                        const double keptThickness = species.thicknessMeters * keepFraction;
-                        if (species.speciesKey > 0U && species.speciesKey < maximumIndexedSpeciesKey &&
-                            takenThickness > 0.0) {
-                            excavatedVolumeBySpecies[species.speciesKey] += takenThickness * cellArea;
-                            totalExcavatedVolumeCubicMeters += takenThickness * cellArea;
-                        }
-                        if (keptThickness > 1.0e-6) {
-                            retainedEntries[retainedCount++] = SpeciesThicknessContribution{
-                                .speciesKey = species.speciesKey,
-                                .thicknessMeters = keptThickness,
-                            };
-                        }
-                    }
-
-                    overlay.commitLayerSpecies(
-                        stateInOut, layerIndex, entry.cellIndex,
-                        std::span<const SpeciesThicknessContribution>(retainedEntries.data(), retainedCount));
-                    remainingExcavationMeters -= removeThickness;
-                }
+                static_cast<void>(overlay.excavateTopDownCrustLayers(
+                    stateInOut, entry.cellIndex, surfaceCapLayerIndex, requestedExcavationMeters, cellArea,
+                    excavatedVolumeBySpecies, totalExcavatedVolumeCubicMeters));
 
                 const double afterAiryMeters =
                     overlay.computeAiryElevation(stateInOut, lookup, entry.cellIndex, mantleDensity);
@@ -390,9 +399,78 @@ void applyImpactSurfaceFeedback(const world::voronoiSphere::VoronoiSphereGrid& s
         }
     }
 
+    // 3. Conservative in-place & top-down impact melt sheet conversion into surfaceCap:
+    //    every cubic meter of emplaced impact melt comes from actual solid crustal stratigraphy (zero mass
+    //    fabrication).
+    if (feedback.hasAnyThermalOrMeltChange && feedback.cellImpactMeltThicknessMeters.size() == cellCount) {
+        std::array<double, maximumIndexedSpeciesKey> meltedThicknessBySpecies{};
+        std::array<SpeciesThicknessContribution, maximumIndexedSpeciesKey> meltedContributions{};
+        double unrealizedMeltVolumeCubicMeters = 0.0;
+
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            const double requestedMeltMeters =
+                std::max(static_cast<double>(feedback.cellImpactMeltThicknessMeters[cellIndex]), 0.0);
+            if (!(requestedMeltMeters > 0.0)) {
+                continue;
+            }
+            const double cellArea = radiusSquared * surfaceGrid.cellSolidAnglesSteradians[cellIndex];
+            const double existingCapMeters =
+                std::max(static_cast<double>(stateInOut.layerThicknessMeters[surfaceCapLayerIndex][cellIndex]), 0.0);
+            const double existingUpperMeters =
+                std::max(static_cast<double>(stateInOut.layerThicknessMeters[upperCrustLayerIndex][cellIndex]), 0.0);
+            const double existingLowerMeters =
+                std::max(static_cast<double>(stateInOut.layerThicknessMeters[lowerCrustLayerIndex][cellIndex]), 0.0);
+            const double availableSolidCrustMeters = existingCapMeters + existingUpperMeters + existingLowerMeters;
+            if (!(availableSolidCrustMeters > 1.0e-6)) {
+                unrealizedMeltVolumeCubicMeters += requestedMeltMeters * cellArea;
+                continue;
+            }
+
+            const double realizedMeltMeters = std::min(requestedMeltMeters, availableSolidCrustMeters);
+            if (requestedMeltMeters > realizedMeltMeters) {
+                unrealizedMeltVolumeCubicMeters += (requestedMeltMeters - realizedMeltMeters) * cellArea;
+            }
+            const double remainingSubsurfaceMeltMeters =
+                realizedMeltMeters - std::min(realizedMeltMeters, existingCapMeters);
+            if (remainingSubsurfaceMeltMeters > 1.0e-6) {
+                meltedThicknessBySpecies.fill(0.0);
+                double meltedSubsurfaceTotalMeters = 0.0;
+                static_cast<void>(overlay.excavateTopDownCrustLayers(
+                    stateInOut, cellIndex, upperCrustLayerIndex, remainingSubsurfaceMeltMeters, 1.0,
+                    meltedThicknessBySpecies, meltedSubsurfaceTotalMeters));
+
+                std::uint32_t meltedSpeciesCount = 0U;
+                for (std::uint32_t key = 1U; key < maximumIndexedSpeciesKey; ++key) {
+                    if (meltedThicknessBySpecies[key] > 0.0) {
+                        meltedContributions[meltedSpeciesCount++] = SpeciesThicknessContribution{
+                            .speciesKey = static_cast<std::uint8_t>(key),
+                            .thicknessMeters = meltedThicknessBySpecies[key],
+                        };
+                    }
+                }
+                if (meltedSpeciesCount > 0U) {
+                    overlay.mixLayerSpecies(
+                        stateInOut, surfaceCapLayerIndex, cellIndex, existingCapMeters,
+                        std::span<const SpeciesThicknessContribution>(meltedContributions.data(), meltedSpeciesCount));
+                }
+            }
+
+            // emplacedSurfaceFluidThicknessMeters tracks cumulative volcanic + impact melt history (including compacted
+            // subsurface layers), so add realizedMeltMeters without truncating historical emplaced thickness.
+            const double priorEmplaced =
+                std::max(static_cast<double>(stateInOut.emplacedSurfaceFluidThicknessMeters[cellIndex]), 0.0);
+            stateInOut.emplacedSurfaceFluidThicknessMeters[cellIndex] =
+                static_cast<float>(priorEmplaced + realizedMeltMeters);
+        }
+        if (unrealizedMeltVolumeCubicMeters > 0.0) {
+            stateInOut.impactCatalog.cumulativeImpactMeltVolumeCubicMeters = std::max(
+                0.0, stateInOut.impactCatalog.cumulativeImpactMeltVolumeCubicMeters - unrealizedMeltVolumeCubicMeters);
+        }
+    }
+
     overlay.flushIntoState(stateInOut);
 
-    // 3. Shock breccia & O'Neill (2017) radial/annular lithospheric cookie-crack plastic damage.
+    // 4. Shock breccia & O'Neill (2017) radial/annular lithospheric cookie-crack plastic damage.
     if (feedback.hasAnyDamageChange && feedback.cellPlasticDamageBoost.size() == cellCount) {
         for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
             const double boost = std::clamp(static_cast<double>(feedback.cellPlasticDamageBoost[cellIndex]), 0.0, 0.98);
@@ -405,31 +483,53 @@ void applyImpactSurfaceFeedback(const world::voronoiSphere::VoronoiSphereGrid& s
         }
     }
 
-    // 4. Impact melt emplacement and shock waste-heat radiative flux (solid crust AND molten magma oceans).
-    if (feedback.hasAnyThermalOrMeltChange) {
-        const bool hasMelt = feedback.cellImpactMeltThicknessMeters.size() == cellCount;
-        const bool hasFlux = feedback.cellShockHeatFluxWattsPerSquareMeter.size() == cellCount;
+    // 5. Energy-conserving residual shock waste-heat delivery (zero silent 2600 K blackbody deletion):
+    //    routes super-ceiling shock energy into pending mobile surface fluid enthalpy when present, or preserves full
+    //    partitioned residual flux on dry/solid cells.
+    if (feedback.hasAnyThermalOrMeltChange && feedback.cellShockHeatFluxWattsPerSquareMeter.size() == cellCount) {
+        auto& pendingCells = stateInOut.pendingMobileSurfaceFluid.cells;
+        const double stepDurationSeconds = std::max(feedback.stepDurationSeconds, 0.0);
         for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-            if (hasMelt && feedback.cellImpactMeltThicknessMeters[cellIndex] > 0.0F) {
-                stateInOut.emplacedSurfaceFluidThicknessMeters[cellIndex] +=
-                    feedback.cellImpactMeltThicknessMeters[cellIndex];
+            const double requestedFlux =
+                std::max(static_cast<double>(feedback.cellShockHeatFluxWattsPerSquareMeter[cellIndex]), 0.0);
+            if (!(requestedFlux > 0.0)) {
+                continue;
             }
-            if (hasFlux && feedback.cellShockHeatFluxWattsPerSquareMeter[cellIndex] > 0.0F) {
+            PendingMobileSurfaceFluidCell* pendingCell = nullptr;
+            if (!pendingCells.empty() && stepDurationSeconds > 0.0) {
+                const auto found =
+                    std::ranges::lower_bound(pendingCells, cellIndex, {}, &PendingMobileSurfaceFluidCell::cellIndex);
+                if (found != pendingCells.end() && found->cellIndex == cellIndex && found->thicknessMeters > 1.0e-6 &&
+                    found->fluidDensityKilogramsPerCubicMeter > 0.0 &&
+                    found->specificHeatCapacityJoulesPerKilogramKelvin > 0.0) {
+                    pendingCell = &(*found);
+                }
+            }
+            if (pendingCell != nullptr) {
                 const double ambientSkin =
                     std::max(static_cast<double>(stateInOut.surfaceSkinTemperatureKelvin[cellIndex]), 100.0);
                 const SurfaceLayerThermalProperties thermalProperties =
                     computeLayerThermalProperties(stateInOut, lookup, surfaceCapLayerIndex, cellIndex);
-                const double peakRadiativeTemperatureKelvin =
-                    std::max(shockPeakRadiativeTemperatureKelvin, ambientSkin + 250.0);
-                const double blackbodyCeiling =
+                const double peakRadiativeTemperatureKelvin = std::max(
+                    {shockPeakRadiativeTemperatureKelvin, ambientSkin + 250.0, pendingCell->temperatureKelvin});
+                const double radiativeCeiling =
                     thermalProperties.thermalEmissivity *
                     material::stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth *
                     std::max(0.0, computeFourthPower(peakRadiativeTemperatureKelvin) - computeFourthPower(ambientSkin));
-                const double realizedFlux = std::min(
-                    static_cast<double>(feedback.cellShockHeatFluxWattsPerSquareMeter[cellIndex]), blackbodyCeiling);
+                const double realizedFlux = std::min(requestedFlux, radiativeCeiling);
+                const double excessEnergyPerSquareMeter =
+                    std::max(0.0, requestedFlux - realizedFlux) * stepDurationSeconds;
+                if (excessEnergyPerSquareMeter > 0.0) {
+                    const double arealHeatCapacity = pendingCell->thicknessMeters *
+                                                     pendingCell->fluidDensityKilogramsPerCubicMeter *
+                                                     pendingCell->specificHeatCapacityJoulesPerKilogramKelvin;
+                    pendingCell->temperatureKelvin += excessEnergyPerSquareMeter / std::max(arealHeatCapacity, 1.0);
+                }
                 if (realizedFlux > 0.0) {
                     stateInOut.surfaceFluidHeatFluxWattsPerSquareMeter[cellIndex] += static_cast<float>(realizedFlux);
                 }
+            } else {
+                stateInOut.surfaceFluidHeatFluxWattsPerSquareMeter[cellIndex] += static_cast<float>(requestedFlux);
             }
         }
     }

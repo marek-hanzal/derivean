@@ -86,6 +86,11 @@ std::expected<SurfaceFlowLedger, std::string> evolveSurfaceFlow(const SurfaceFlo
     const double massResidual = (finalTotalMass - initialTotalMass) - thermalOutcome.boundaryMassFluxKilograms;
     const double massScale = std::max({std::abs(initialTotalMass), std::abs(finalTotalMass),
                                        std::abs(thermalOutcome.boundaryMassFluxKilograms), 1.0});
+    const double relativeMassError = std::abs(massResidual) / massScale;
+    if (!std::isfinite(relativeMassError) || relativeMassError > configuration.volumeConservationRelativeTolerance) {
+        return std::unexpected(std::format("Surface-flow violated mass conservation (relError {:.3e} > {:.3e})",
+                                           relativeMassError, configuration.volumeConservationRelativeTolerance));
+    }
 
     return SurfaceFlowLedger{
         .initialMobileVolumeCubicMeters = initialMobileVolume,
@@ -96,7 +101,7 @@ std::expected<SurfaceFlowLedger, std::string> evolveSurfaceFlow(const SurfaceFlo
         .volumeConservationResidualCubicMeters = volumeResidual,
         .relativeVolumeConservationError = relativeVolumeError,
         .massConservationResidualKilograms = massResidual,
-        .relativeMassConservationError = std::abs(massResidual) / massScale,
+        .relativeMassConservationError = relativeMassError,
         .maximumSubstepVolumeResidualCubicMeters = std::abs(volumeResidual),
         .maximumSubstepMassResidualKilograms = std::abs(massResidual),
         .netSolidifiedVolumeCubicMeters = thermalOutcome.netSolidifiedVolumeCubicMeters,

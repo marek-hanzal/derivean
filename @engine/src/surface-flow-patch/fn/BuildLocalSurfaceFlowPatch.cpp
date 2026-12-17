@@ -136,8 +136,10 @@ void initializeLocalSurfaceFlowPatch(
         sharedElevationSampler != nullptr
             ? *sharedElevationSampler
             : (ownedElevationSampler = surfaceExplorer::UnifiedAuthoritativeElevationSampler::create(planetSnapshot));
+    const bool hasAuthoritativePendingFluid = planetSnapshot.crustalSurface != nullptr &&
+                                              !planetSnapshot.crustalSurface->pendingMobileSurfaceFluid.cells.empty();
     if (!anyOverlappingLiquid && !authoritativeElevation.hasAnyPotentialCascadeMobileFluid &&
-        overlappingColumns.size() == 3U) {
+        !hasAuthoritativePendingFluid && overlappingColumns.size() == 3U) {
         return;
     }
 
@@ -199,8 +201,8 @@ void initializeLocalSurfaceFlowPatch(
                 resetPatchToInactive(patch);
                 return;
             }
-            applyAuthoritativeElevationAndCascadeMeltToFlowColumn(authoritativeElevation, direction,
-                                                                  authoritativeElevationHint, interpolated);
+            applyAuthoritativeElevationAndCascadeMeltToFlowColumn(
+                authoritativeElevation, direction, authoritativeElevationHint, interpolated, &planetSnapshot);
             const InitialMobileLayerSample mobileLayer = evaluateInitialMobileLayerSample(interpolated);
             const bool isWetCell = mobileLayer.mobileDepthMeters > defaultWettingThresholdMeters;
             const double bedElevation = interpolated.elevationMeters - mobileLayer.mobileDepthMeters;

@@ -52,19 +52,24 @@ inline constexpr double maximumMacroCraterDiameterMeters = 300'000.0;
 // Fixed absolute physical time bucket width for exact dt-invariant bolide flux enumeration (25 kyr).
 inline constexpr double bolideFluxTimeBucketSeconds = 25'000.0 * chronology::secondsPerJulianYear;
 
-// Physical incoming bolide population parameters (Neukum, Ivanov & Hartmann 2001; Marchi et al. 2014;
-// Shoemaker 1962; Collins, Melosh & Marcus 2005).
+// Unified physical incoming bolide population (Brown et al. 2002; Neukum, Ivanov & Hartmann 2001;
+// Shoemaker 1962; Collins, Melosh & Marcus 2005): ONE continuous projectile SFD dN/dL proportional to L^-3.70
+// multiplied by ONE chronology Phi(t) = 1 + c * exp(-t / tau) across live bolides, macro stream, and mesoscale bands.
 inline constexpr double earlyBombardmentDecayTimescaleSeconds = 144.0e6 * chronology::secondsPerJulianYear;
 inline constexpr double hadeanToPresentFluxContrastRatio = 2.0e4;
-inline constexpr double initialHadeanOneKilometerFluxPerSquareKilometerPerMegayear = 0.010;
-inline constexpr double initialHadeanMacroImpactsPerMegayearAtEarthArea = 260.0;
+inline constexpr double brownModernEarthCumulativeRateAtOneMeterPerYear = 36.982817978042; // 10^1.568 [yr^-1]
+inline constexpr double bolideDiameterCumulativeSlope = 2.70;
+inline constexpr double bolideDiameterDifferentialSlope = 3.70;
 inline constexpr double earthReferenceSurfaceAreaSquareMeters = 5.100644719e14;
+inline constexpr double earthReferenceSurfaceAreaSquareKilometers = 5.100644719e8;
+inline constexpr double earthReferenceRadiusMeters = 6.371e6;
+inline constexpr double nominalOneKilometerCraterProjectileDiameterMeters = 37.3;
 inline constexpr double differentialSizeFrequencyExponent = 3.0;
 
-// Physical projectile diameter range [220 m, 30 km] and differential slope producing D = 4..300 km craters on Earth.
-inline constexpr double minimumExplicitBolideDiameterMeters = 220.0;
+// Explicit macro bolide stream [2.2 km, 30 km] (~30..300 km craters on Earth); live local bolides span [0.5 m, 2.2 km]
+// seamlessly from the exact same differential flux density with zero discontinuity at 12 m, 220 m, or 2.2 km.
+inline constexpr double minimumExplicitBolideDiameterMeters = 2'200.0;
 inline constexpr double maximumExplicitBolideDiameterMeters = 30'000.0;
-inline constexpr double bolideDiameterDifferentialSlope = 2.75;
 // Rayleigh approach-velocity scale [m/s] yielding median v_infinity ~= 12.4 km/s and Earth impact speed ~= 17 km/s.
 inline constexpr double bolideHyperbolicApproachSpeedScaleMetersPerSecond = 10'500.0;
 inline constexpr double minimumBolideHyperbolicApproachSpeedMetersPerSecond = 1'000.0;
@@ -72,20 +77,23 @@ inline constexpr double maximumBolideHyperbolicApproachSpeedMetersPerSecond = 40
 // Metallic iron-nickel fraction of incoming planetary bolide flux (~8%; chondritic silicate ~92%).
 inline constexpr double metallicBolidePopulationFraction = 0.08;
 
-// Holsapple (1993) / Schmidt & Housen (1987) / Collins, Melosh & Marcus (2005) competent-rock Pi-group scaling.
+// Holsapple (1993) Table 1 competent-rock / Schmidt & Housen (1987) / Collins, Melosh & Marcus (2005) Pi-group scaling.
 inline constexpr double piGroupCouplingExponentMu = 0.55;
 inline constexpr double piGroupGravityExponentBeta = 0.22;
 inline constexpr double piGroupTransientDiameterCoefficient = 1.28926; // 1.161 * 1.61^0.22 (Collins et al. 2005 Eq. 21)
-inline constexpr double piGroupStrengthCouplingCoefficient = 0.25;
+inline constexpr double piGroupStrengthCouplingCoefficient = 1.0;      // Holsapple (1993) Table 1 hard rock K_2 = 1.0
+inline constexpr double transientBowlVolumeGeometricFactor = std::numbers::pi / (16.0 * std::numbers::sqrt2);
 inline constexpr double simpleRimToTransientDiameterRatio = 1.25;
 inline constexpr double complexRimToTransientDiameterCoefficient = 1.17;
 inline constexpr double complexRimTransientDiameterExponent = 1.13;
 
-// Shock heating, Pierazzo & Melosh (2000) impact melting, and O'Neill et al. (2017) lithospheric cracking thresholds.
+// Shock heating, Pierazzo, Vickery & Melosh (1997) adiabatic-release melting, and O'Neill et al. (2017) cracking.
 inline constexpr double silicateShockSoundSpeedMetersPerSecond = 5'000.0;
 inline constexpr double silicateShockHugoniotSlope = 1.30;
-inline constexpr double shockMeltingOnsetVerticalSpeedMetersPerSecond = 5'000.0;
-inline constexpr double shockMeltingFullVerticalSpeedMetersPerSecond = 14'000.0;
+inline constexpr double pierazzoShockMeltEnergyMultiplier = 3.0;
+inline constexpr double shockMeltingObliqueVelocityExponent = 0.55;
+inline constexpr double shockMeltingOnsetEffectiveSpeedMetersPerSecond = 4'500.0;
+inline constexpr double shockMeltingFullEffectiveSpeedMetersPerSecond = 14'500.0;
 inline constexpr double giantImpactPlateCrackingMinimumDiameterMeters = 25'000.0;
 inline constexpr double giantImpactFractureOuterRadiusMultiple = 3.4;
 
@@ -95,8 +103,9 @@ inline constexpr double defaultBakedResolutionDiameterFactor = 2.0;
 // Archive-safe upper bound on explicitly tracked sub-resolution macro craters.
 inline constexpr std::uint32_t maximumSurvivingMacroCraterCount = 8192U;
 
-// Mesoscale logarithmic diameter octaves (Band 0: 1.2-4 km, Band 1: 400-1200 m, Band 2: 130-400 m, Band 3: 40-130 m).
-inline constexpr std::uint32_t mesoscaleBandCount = 4U;
+// Continuous mesoscale diameter bands bridging 40 m up to the 30 km explicit macro bolide boundary:
+// Band 0: 4-30 km (Stage A & far Base LOD), Band 1: 1.2-4 km, Band 2: 400-1200 m, Band 3: 130-400 m, Band 4: 40-130 m.
+inline constexpr std::uint32_t mesoscaleBandCount = 5U;
 inline constexpr std::uint32_t mesoscaleSlotsPerTile = 8U;
 
 // Tectonic and visco-plastic relaxation timescale parameters.

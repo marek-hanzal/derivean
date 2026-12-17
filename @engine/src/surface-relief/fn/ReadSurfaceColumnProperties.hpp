@@ -150,10 +150,12 @@ struct SurfaceColumnProperties {
                         std::uint32_t exposedLayer = 0U;
                         bool foundDifferentiatedLayer = false;
                         // Only override undifferentiated magma-ocean composition when a real crustal/cap layer
-                        // (surfaceCap, upperCrust, or lowerCrust) has formed; bare basement retains mantle shell Fe.
-                        for (std::uint32_t layerIndex = 0U;
-                             layerIndex + 1U < simulation::crustalSurface::crustalStratigraphyLayerCount;
-                             ++layerIndex) {
+                        // (surfaceCap, upperCrust, or lowerCrust) has formed; bare basement (layer 0) retains mantle
+                        // Fe.
+                        for (int layer =
+                                 static_cast<int>(simulation::crustalSurface::crustalStratigraphyLayerCount) - 1;
+                             layer >= static_cast<int>(simulation::crustalSurface::lowerCrustLayerIndex); --layer) {
+                            const auto layerIndex = static_cast<std::uint32_t>(layer);
                             if (crustal->layerThicknessMeters[layerIndex][surfaceCell] > 1.0e-3f &&
                                 crustal->layerPrimarySpeciesKeys[layerIndex][surfaceCell] != 0U) {
                                 exposedLayer = layerIndex;

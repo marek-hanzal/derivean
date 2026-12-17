@@ -25,12 +25,18 @@ namespace {
 
 using namespace simulation::crustalImpacts;
 
+// Physical thermal-diffusion radiating skin d = min(L / 6, sqrt(kappa * t_flight)) bounded by cube volume-to-surface
+// ratio L / 6; exact k = eps * sigma / (rho * c_p * d) for dT/dt = -k * (T^4 - T_amb^4).
 [[nodiscard]] double computeEjectaRadiativeCoolingCoefficient(float voxelEdgeMeters, float radiativeEmissivity,
                                                               float densityKilogramsPerCubicMeter,
-                                                              float specificHeatJoulesPerKilogramKelvin) noexcept {
-    const double effectiveSkinMeters =
-        0.00035 * std::sqrt(std::max(static_cast<double>(voxelEdgeMeters) / localBolideVoxelMinimumEdgeMeters, 1.0));
-    return (3.0 * static_cast<double>(radiativeEmissivity) * stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth) /
+                                                              float specificHeatJoulesPerKilogramKelvin,
+                                                              double flightDurationSeconds) noexcept {
+    const double cubeVolumeToAreaMeters =
+        std::max(static_cast<double>(voxelEdgeMeters), localBolideVoxelMinimumEdgeMeters) / 6.0;
+    const double diffusionSkinMeters =
+        std::sqrt(silicateThermalDiffusivitySquareMetersPerSecond * std::clamp(flightDurationSeconds, 1.0, 20.0));
+    const double effectiveSkinMeters = std::clamp(std::min(cubeVolumeToAreaMeters, diffusionSkinMeters), 0.001, 0.15);
+    return (static_cast<double>(radiativeEmissivity) * stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth) /
            (std::max(static_cast<double>(densityKilogramsPerCubicMeter), 1000.0) *
             std::max(static_cast<double>(specificHeatJoulesPerKilogramKelvin), 300.0) * effectiveSkinMeters);
 }
@@ -109,7 +115,8 @@ void spawnBallisticEjectaVoxels(std::uint64_t planetSeed, const UpcomingBolideFo
         computeVoxelGridWorldOrientation(chartAnchor.east, chartAnchor.up, chartAnchor.south);
     const glm::dvec3 gravityAcceleration = -safeGravity * chartAnchor.up;
 
-    const double semiMajorFactor = computeObliqueCraterSemiMajorFactor(forecast.impactAngleRadians);
+    const double semiMajorFactor = computeObliqueCraterSemiMajorFactor(
+        forecast.impactAngleRadians, static_cast<double>(forecast.predictedCrater.complexityBlend));
     const double semiMajorMeters = rimRadiusMeters * semiMajorFactor;
     const double semiMinorMeters = rimRadiusMeters / semiMajorFactor;
     const double characteristicSpeedMetersPerSecond = std::sqrt(safeGravity * rimRadiusMeters);
@@ -417,7 +424,7 @@ void spawnBallisticEjectaVoxels(std::uint64_t planetSeed, const UpcomingBolideFo
 
         const double coolingCoefficient = computeEjectaRadiativeCoolingCoefficient(
             voxelEdgeMeters, candidate.radiativeEmissivity, candidate.densityKilogramsPerCubicMeter,
-            candidate.specificHeatJoulesPerKilogramKelvin);
+            candidate.specificHeatJoulesPerKilogramKelvin, flightDurationSeconds);
 
         ejectaVoxelsInOut.push_back(ActiveBallisticEjectaVoxel{
             .launchTimestamp = launchTimestamp,

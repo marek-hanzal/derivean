@@ -1,20 +1,26 @@
 #pragma once
 
 #include "chronology/constant/JulianTime.hpp"
+#include "crustal-impacts/constant/ImpactScalingConstants.hpp"
+#include "material/constant/ThermodynamicConstants.hpp"
 
 #include <cstddef>
 #include <cstdint>
 
 namespace derivean::engine::surfaceBolides {
 
-// Local-scale Day-Time physical bolide population bounds [0.5 m, 12.0 m] -> ~8 m to ~180 m permanent craters.
-// Modern Earth cumulative flux law log10(N(>D)) = 1.568 - 2.70 * log10(D) [yr^-1] from Brown et al. (2002),
-// Nature 420, 294-296, modulated across deep time by the Neukum, Ivanov & Hartmann (2001) chronology factor.
+// Local-scale Day-Time physical bolide population bounds [0.5 m, 2.2 km], meeting the explicit macro stream
+// seamlessly at minimumExplicitBolideDiameterMeters with ZERO 12-220 m gap or flux cliff.
+// Driven by the single continuous Brown et al. (2002) x Neukum, Ivanov & Hartmann (2001) flux law in
+// simulation::crustalImpacts.
 inline constexpr double localBolideMinimumDiameterMeters = 0.5;
-inline constexpr double localBolideMaximumDiameterMeters = 12.0;
-inline constexpr double localBolideModernEarthCumulativeRateAtOneMeterPerYear = 36.982817978042; // 10^1.568
-inline constexpr double localBolideCumulativeDiameterSlope = 2.70;
-inline constexpr double localBolideDifferentialDiameterSlope = 3.70;
+inline constexpr double localBolideMaximumDiameterMeters =
+    simulation::crustalImpacts::minimumExplicitBolideDiameterMeters;
+inline constexpr double localBolideModernEarthCumulativeRateAtOneMeterPerYear =
+    simulation::crustalImpacts::brownModernEarthCumulativeRateAtOneMeterPerYear;
+inline constexpr double localBolideCumulativeDiameterSlope = simulation::crustalImpacts::bolideDiameterCumulativeSlope;
+inline constexpr double localBolideDifferentialDiameterSlope =
+    simulation::crustalImpacts::bolideDiameterDifferentialSlope;
 
 // Fixed deterministic absolute-time bucket width [s] ensuring strict dt-invariance across arbitrary substeps.
 inline constexpr double localBolideTimeBucketSeconds = 600.0;
@@ -45,8 +51,11 @@ inline constexpr double localBolideApproachFarReferenceDistanceMeters = 600'000.
 inline constexpr double localBolideApproachFarMinimumAngularDiameterRadians = 0.0020;
 inline constexpr double localBolideApproachAngularGrowthRatio = 9.0;
 
-// Stefan-Boltzmann radiative cooling and Maxwell (1977) / Housen & Holsapple (2011) ejecta scaling constants.
-inline constexpr double stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth = 5.670374419e-8;
+// Stefan-Boltzmann radiative cooling, conductive thermal diffusivity (Turcotte & Schubert 2014), and Maxwell (1977)
+// / Housen & Holsapple (2011) ejecta scaling constants.
+inline constexpr double stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth =
+    simulation::material::stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth;
+inline constexpr double silicateThermalDiffusivitySquareMetersPerSecond = 1.0e-6;
 inline constexpr double bolideSilicateRadiativeEmissivity = 0.90;
 inline constexpr double bolideMetallicIronRadiativeEmissivity = 0.45;
 inline constexpr double ejectaCouplingExponentMu = 0.55;

@@ -32,6 +32,8 @@ struct BolideImpactSurfaceResponse {
     double accretedVolumeCubicMeters = 0.0;
     double deliveredKineticEnergyJoules = 0.0;
     double shockThermalEnergyJoules = 0.0;
+    double impactMeltEnthalpyJoules = 0.0;
+    double residualShockHeatEnergyJoules = 0.0;
     double impactMeltVolumeCubicMeters = 0.0;
     double peakShockPressurePascals = 0.0;
     double transientCraterDiameterMeters = 0.0;

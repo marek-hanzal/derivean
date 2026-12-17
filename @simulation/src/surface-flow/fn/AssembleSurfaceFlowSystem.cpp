@@ -121,8 +121,20 @@ void assembleSurfaceFlowSystem(const SurfaceFlowGraph& graph, const SurfaceFlowS
                     wetDepth =
                         std::min(0.5 * (first.mobileDepthMeters + second.mobileDepthMeters), maximumSurface - sill);
                 }
-                edgeViscosity = 0.5 * (workspace.cellEffectiveViscositiesPascalSeconds[edge.firstCellIndex] +
-                                       workspace.cellEffectiveViscositiesPascalSeconds[edge.secondCellIndex]);
+                // Depth-weighted log-linear (geometric) viscosity eliminates the 10-order wetting-front viscosity
+                // cliff at h = wettingThreshold while keeping thick frozen mush barriers strongly resistive.
+                const double firstViscosity =
+                    std::max(workspace.cellEffectiveViscositiesPascalSeconds[edge.firstCellIndex], 1.0e-12);
+                const double secondViscosity =
+                    std::max(workspace.cellEffectiveViscositiesPascalSeconds[edge.secondCellIndex], 1.0e-12);
+                if (firstViscosity == secondViscosity) {
+                    edgeViscosity = firstViscosity;
+                } else {
+                    const double depthSum = first.mobileDepthMeters + second.mobileDepthMeters;
+                    const double firstWeight = depthSum > 0.0 ? (first.mobileDepthMeters / depthSum) : 0.5;
+                    edgeViscosity = std::exp(firstWeight * std::log(firstViscosity) +
+                                             (1.0 - firstWeight) * std::log(secondViscosity));
+                }
                 edgeDensity = 0.5 * (first.densityKilogramsPerCubicMeter + second.densityKilogramsPerCubicMeter);
                 edgeGravity = 0.5 * (first.gravityMetersPerSecondSquared + second.gravityMetersPerSecondSquared);
             } else if (firstWet || secondWet) {

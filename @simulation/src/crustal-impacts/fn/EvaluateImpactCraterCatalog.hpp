@@ -20,10 +20,12 @@
 
 namespace derivean::simulation::crustalImpacts {
 
-inline constexpr std::array<double, mesoscaleBandCount> mesoscaleBandMinimumDiameterMeters{1200.0, 400.0, 130.0, 40.0};
-inline constexpr std::array<double, mesoscaleBandCount> mesoscaleBandMaximumDiameterMeters{4000.0, 1200.0, 400.0,
-                                                                                           130.0};
-inline constexpr std::array<double, mesoscaleBandCount> mesoscaleBandSaturationFluence{0.022, 0.014, 0.009, 0.006};
+inline constexpr std::array<double, mesoscaleBandCount> mesoscaleBandMinimumDiameterMeters{4000.0, 1200.0, 400.0, 130.0,
+                                                                                           40.0};
+inline constexpr std::array<double, mesoscaleBandCount> mesoscaleBandMaximumDiameterMeters{30000.0, 4000.0, 1200.0,
+                                                                                           400.0, 130.0};
+inline constexpr std::array<double, mesoscaleBandCount> mesoscaleBandSaturationFluence{0.0132, 0.0170, 0.0042, 0.0020,
+                                                                                       0.0012};
 
 // Evaluates ONLY explicit planetary sub-resolution macro craters overlapping nearestCellIndex.
 [[nodiscard]] inline ImpactCraterSample evaluateMacroImpactCratersAtDirection(

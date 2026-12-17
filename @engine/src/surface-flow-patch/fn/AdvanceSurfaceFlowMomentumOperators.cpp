@@ -225,16 +225,19 @@ void advanceTileRowStripMomentumOperators(std::span<const simulation::surfaceFlo
                     const double eastNeighbor =
                         column + 2U < side ? readInternalDischarges[horizontalInternalEdgeIndex(row, column + 1U, side)]
                                            : borderDischarges.east.readAxisAlignedDischarge(row);
+                    const bool hasNorth = (row > 0U) || borderDischarges.north.hasTangentialHalo();
                     const double northNeighbor =
-                        row > 0U ? readInternalDischarges[horizontalInternalEdgeIndex(row - 1U, column, side)] : 0.0;
+                        row > 0U ? readInternalDischarges[horizontalInternalEdgeIndex(row - 1U, column, side)]
+                                 : borderDischarges.north.readTangentialEdgeDischarge(column);
+                    const bool hasSouth = (row + 1U < side) || borderDischarges.south.hasTangentialHalo();
                     const double southNeighbor =
                         row + 1U < side ? readInternalDischarges[horizontalInternalEdgeIndex(row + 1U, column, side)]
-                                        : 0.0;
+                                        : borderDischarges.south.readTangentialEdgeDischarge(column);
                     writeInternalDischarges[edgeIndex] =
                         eastDischarge -
                         evaluateUpwindDifference(eastDischarge, courantEast, hasWest, westNeighbor, hasEast,
                                                  eastNeighbor) -
-                        evaluateUpwindDifference(eastDischarge, courantSouth, row > 0U, northNeighbor, row + 1U < side,
+                        evaluateUpwindDifference(eastDischarge, courantSouth, hasNorth, northNeighbor, hasSouth,
                                                  southNeighbor);
                 }
             }
@@ -259,17 +262,20 @@ void advanceTileRowStripMomentumOperators(std::span<const simulation::surfaceFlo
                     const double southNeighbor =
                         row + 2U < side ? readInternalDischarges[verticalInternalEdgeIndex(row + 1U, column, side)]
                                         : borderDischarges.south.readAxisAlignedDischarge(column);
+                    const bool hasWest = (column > 0U) || borderDischarges.west.hasTangentialHalo();
                     const double westNeighbor =
-                        column > 0U ? readInternalDischarges[verticalInternalEdgeIndex(row, column - 1U, side)] : 0.0;
+                        column > 0U ? readInternalDischarges[verticalInternalEdgeIndex(row, column - 1U, side)]
+                                    : borderDischarges.west.readTangentialEdgeDischarge(row);
+                    const bool hasEast = (column + 1U < side) || borderDischarges.east.hasTangentialHalo();
                     const double eastNeighbor =
                         column + 1U < side ? readInternalDischarges[verticalInternalEdgeIndex(row, column + 1U, side)]
-                                           : 0.0;
+                                           : borderDischarges.east.readTangentialEdgeDischarge(row);
                     writeInternalDischarges[edgeIndex] =
                         southDischarge -
                         evaluateUpwindDifference(southDischarge, courantSouth, hasNorth, northNeighbor, hasSouth,
                                                  southNeighbor) -
-                        evaluateUpwindDifference(southDischarge, courantEast, column > 0U, westNeighbor,
-                                                 column + 1U < side, eastNeighbor);
+                        evaluateUpwindDifference(southDischarge, courantEast, hasWest, westNeighbor, hasEast,
+                                                 eastNeighbor);
                 }
             }
         }

@@ -1,3 +1,4 @@
+// Cohesive crater morphometry quadrature & unified Brown (2002) x Neukum (2001) impact flux scaling (~290 lines).
 #include "crustal-impacts/fn/ImpactCraterScaling.hpp"
 
 #include "crustal-impacts/constant/ImpactScalingConstants.hpp"
@@ -49,21 +50,9 @@ template <typename Integrand>
     return integralSum;
 }
 
-// Analytical dimensionless bombardment integral of (1 + c * exp(-t / tau)) / (1 + c) over [begin, end] in megayears.
-[[nodiscard]] double integrateNormalizedChronologyMegayears(double beginSeconds, double endSeconds) noexcept {
-    if (!(endSeconds > beginSeconds)) {
-        return 0.0;
-    }
-    const double safeBegin = std::max(beginSeconds, 0.0);
-    const double safeEnd = std::max(endSeconds, safeBegin);
-    const double secondsPerMegayear = 1.0e6 * chronology::secondsPerJulianYear;
-    const double tauSeconds = earlyBombardmentDecayTimescaleSeconds;
-    const double contrast = hadeanToPresentFluxContrastRatio;
-
-    const double linearPartSeconds = safeEnd - safeBegin;
-    const double exponentialPartSeconds =
-        contrast * tauSeconds * (std::exp(-safeBegin / tauSeconds) - std::exp(-safeEnd / tauSeconds));
-    return (linearPartSeconds + exponentialPartSeconds) / ((1.0 + contrast) * secondsPerMegayear);
+// Modern Earth cumulative projectile arrival rate coefficient C_0 / secondsPerJulianYear [s^-1 * m^2.70].
+[[nodiscard]] double modernEarthCumulativeRateCoefficientPerSecond() noexcept {
+    return brownModernEarthCumulativeRateAtOneMeterPerYear / static_cast<double>(chronology::secondsPerJulianYear);
 }
 
 [[nodiscard]] double computeSimpleCraterRimHeightFraction() noexcept {
@@ -83,6 +72,40 @@ template <typename Integrand>
     const double volumeAtReferenceRim = evaluateUnitVolume(0.25);
     const double volumeSlope = (volumeAtReferenceRim - volumeAtZeroRim) / 0.25;
     return std::abs(volumeSlope) > 1.0e-18 ? std::clamp(-volumeAtZeroRim / volumeSlope, 0.02, 0.55) : 0.20;
+}
+
+// Integrates signed or positive-only (rim + continuous ejecta) crater volume in exact elliptical coordinates (u, psi)
+// where dA = a * b * u * du * dpsi == R_rim^2 * u * du * dpsi (8 azimuthal samples integrate harmonics <= degree 3).
+[[nodiscard]] double integrateCraterVolumeCubicMeters(const ImpactCraterRecord& crater, bool positiveOnly) noexcept {
+    const PreparedObliqueCraterGeometry geometry = prepareObliqueCraterGeometry(crater);
+    if (!(geometry.rimRadiusMeters > 0.0)) {
+        return 0.0;
+    }
+    const auto transformDelta = [positiveOnly](double elevationDelta) noexcept -> double {
+        return positiveOnly ? std::max(0.0, elevationDelta) : elevationDelta;
+    };
+    const double dimensionlessIntegral =
+        integrateRadialProfileSegments(geometry.outerMultiple, [&](double normalizedRadius) noexcept -> double {
+            if (!geometry.isOblique) {
+                return transformDelta(evaluateObliqueImpactCraterProfileWithGeometry(
+                                          crater, geometry, normalizedRadius * geometry.rimRadiusMeters, 0.0)
+                                          .elevationDeltaMeters);
+            }
+            constexpr std::uint32_t azimuthSampleCount = 8U;
+            double azimuthSum = 0.0;
+            for (std::uint32_t sampleIndex = 0U; sampleIndex < azimuthSampleCount; ++sampleIndex) {
+                const double angleRadians = (2.0 * std::numbers::pi * static_cast<double>(sampleIndex)) /
+                                            static_cast<double>(azimuthSampleCount);
+                const double downrangeMeters = normalizedRadius * geometry.semiMajorAxisMeters * std::cos(angleRadians);
+                const double crossrangeMeters =
+                    normalizedRadius * geometry.semiMinorAxisMeters * std::sin(angleRadians);
+                azimuthSum += transformDelta(
+                    evaluateObliqueImpactCraterProfileWithGeometry(crater, geometry, downrangeMeters, crossrangeMeters)
+                        .elevationDeltaMeters);
+            }
+            return azimuthSum / static_cast<double>(azimuthSampleCount);
+        });
+    return 2.0 * std::numbers::pi * geometry.rimRadiusMeters * geometry.rimRadiusMeters * dimensionlessIntegral;
 }
 
 } // namespace
@@ -110,7 +133,7 @@ VolumeConservingCraterDimensions computeVolumeConservingCraterDimensions(
     const double transitionDiameter =
         computeSimpleToComplexTransitionDiameterMeters(surfaceGravityMetersPerSecondSquared);
     const double complexityBlend = computeCraterComplexityBlend(safeDiameter, surfaceGravityMetersPerSecondSquared);
-    const double peakRingBlend = computePeakRingBlend(safeDiameter);
+    const double peakRingBlend = computePeakRingBlend(safeDiameter, surfaceGravityMetersPerSecondSquared);
     const double outerMultiple = computeEjectaOuterRadiusMultiple(complexityBlend);
 
     // Continuous rim-to-floor total depth d_total(D, g) following Pike (1977) and Melosh (1989).
@@ -179,46 +202,74 @@ VolumeConservingCraterDimensions computeVolumeConservingCraterDimensions(
 }
 
 double computeCraterSignedVolumeCubicMeters(const ImpactCraterRecord& crater) noexcept {
-    const PreparedObliqueCraterGeometry geometry = prepareObliqueCraterGeometry(crater);
-    if (!(geometry.rimRadiusMeters > 0.0)) {
+    return integrateCraterVolumeCubicMeters(crater, false);
+}
+
+double computeCraterPositiveRimVolumeCubicMeters(const ImpactCraterRecord& crater) noexcept {
+    return integrateCraterVolumeCubicMeters(crater, true);
+}
+
+double computeBombardmentChronologyFactor(double planetAgeSeconds) noexcept {
+    const double safeAgeSeconds = std::max(planetAgeSeconds, 0.0);
+    return 1.0 + hadeanToPresentFluxContrastRatio * std::exp(-safeAgeSeconds / earlyBombardmentDecayTimescaleSeconds);
+}
+
+double integrateBombardmentChronologySeconds(double beginSeconds, double endSeconds) noexcept {
+    if (!(endSeconds > beginSeconds) || !std::isfinite(beginSeconds) || !std::isfinite(endSeconds)) {
         return 0.0;
     }
-    const double dimensionlessIntegral =
-        integrateRadialProfileSegments(geometry.outerMultiple, [&](double normalizedRadius) noexcept -> double {
-            if (!geometry.isOblique) {
-                return evaluateObliqueImpactCraterProfileWithGeometry(crater, geometry,
-                                                                      normalizedRadius * geometry.rimRadiusMeters, 0.0)
-                    .elevationDeltaMeters;
-            }
-            // Exact 8-point azimuthal quadrature in elliptical coordinates (u, psi) where dA = a * b * u * du * dpsi
-            // == R_rim^2 * u * du * dpsi integrates all harmonics up to degree 3 (1, cos psi, cos 2*psi) identically.
-            constexpr std::uint32_t azimuthSampleCount = 8U;
-            double azimuthAverage = 0.0;
-            for (std::uint32_t sampleIndex = 0U; sampleIndex < azimuthSampleCount; ++sampleIndex) {
-                const double angleRadians = (2.0 * std::numbers::pi * static_cast<double>(sampleIndex)) /
-                                            static_cast<double>(azimuthSampleCount);
-                const double downrangeMeters = normalizedRadius * geometry.semiMajorAxisMeters * std::cos(angleRadians);
-                const double crossrangeMeters =
-                    normalizedRadius * geometry.semiMinorAxisMeters * std::sin(angleRadians);
-                azimuthAverage +=
-                    evaluateObliqueImpactCraterProfileWithGeometry(crater, geometry, downrangeMeters, crossrangeMeters)
-                        .elevationDeltaMeters;
-            }
-            return azimuthAverage / static_cast<double>(azimuthSampleCount);
-        });
-    return 2.0 * std::numbers::pi * geometry.rimRadiusMeters * geometry.rimRadiusMeters * dimensionlessIntegral;
+    const double safeBegin = std::max(beginSeconds, 0.0);
+    const double safeEnd = std::max(endSeconds, safeBegin);
+    const double linearSeconds = safeEnd - safeBegin;
+    const double exponentialSeconds = hadeanToPresentFluxContrastRatio * earlyBombardmentDecayTimescaleSeconds *
+                                      (std::exp(-safeBegin / earlyBombardmentDecayTimescaleSeconds) -
+                                       std::exp(-safeEnd / earlyBombardmentDecayTimescaleSeconds));
+    return linearSeconds + exponentialSeconds;
+}
+
+double evaluateProjectileDifferentialFluxPerMeterPerSecond(double projectileDiameterMeters, double planetAgeSeconds,
+                                                           double planetRadiusMeters) noexcept {
+    if (!(projectileDiameterMeters > 0.0) || !(planetRadiusMeters > 0.0) || !std::isfinite(projectileDiameterMeters) ||
+        !std::isfinite(planetRadiusMeters)) {
+        return 0.0;
+    }
+    const double areaRatio =
+        (4.0 * std::numbers::pi * planetRadiusMeters * planetRadiusMeters) / earthReferenceSurfaceAreaSquareMeters;
+    const double modernDifferentialRate = modernEarthCumulativeRateCoefficientPerSecond() *
+                                          bolideDiameterCumulativeSlope *
+                                          std::pow(projectileDiameterMeters, -bolideDiameterDifferentialSlope);
+    return modernDifferentialRate * areaRatio * computeBombardmentChronologyFactor(planetAgeSeconds);
+}
+
+double integrateExpectedProjectileImpactCount(double minimumProjectileDiameterMeters,
+                                              double maximumProjectileDiameterMeters, double beginSeconds,
+                                              double endSeconds, double planetRadiusMeters) noexcept {
+    if (!(minimumProjectileDiameterMeters > 0.0) ||
+        !(maximumProjectileDiameterMeters > minimumProjectileDiameterMeters) || !(planetRadiusMeters > 0.0)) {
+        return 0.0;
+    }
+    const double areaRatio =
+        (4.0 * std::numbers::pi * planetRadiusMeters * planetRadiusMeters) / earthReferenceSurfaceAreaSquareMeters;
+    const double cumulativeSpan = std::pow(minimumProjectileDiameterMeters, -bolideDiameterCumulativeSlope) -
+                                  std::pow(maximumProjectileDiameterMeters, -bolideDiameterCumulativeSlope);
+    if (!(cumulativeSpan > 0.0)) {
+        return 0.0;
+    }
+    return modernEarthCumulativeRateCoefficientPerSecond() * cumulativeSpan * areaRatio *
+           integrateBombardmentChronologySeconds(beginSeconds, endSeconds);
 }
 
 double integrateBombardmentFluencePerSquareKilometer(double beginSeconds, double endSeconds) noexcept {
-    return initialHadeanOneKilometerFluxPerSquareKilometerPerMegayear *
-           integrateNormalizedChronologyMegayears(beginSeconds, endSeconds);
+    const double earthOneKilometerCount = integrateExpectedProjectileImpactCount(
+        nominalOneKilometerCraterProjectileDiameterMeters, maximumExplicitBolideDiameterMeters, beginSeconds,
+        endSeconds, earthReferenceRadiusMeters);
+    return earthOneKilometerCount / earthReferenceSurfaceAreaSquareKilometers;
 }
 
 double integrateExpectedMacroImpactCount(double beginSeconds, double endSeconds, double planetRadiusMeters) noexcept {
-    const double safeRadius = std::max(planetRadiusMeters, 1.0);
-    const double areaRatio = (4.0 * std::numbers::pi * safeRadius * safeRadius) / earthReferenceSurfaceAreaSquareMeters;
-    return initialHadeanMacroImpactsPerMegayearAtEarthArea * areaRatio *
-           integrateNormalizedChronologyMegayears(beginSeconds, endSeconds);
+    return integrateExpectedProjectileImpactCount(minimumExplicitBolideDiameterMeters,
+                                                  maximumExplicitBolideDiameterMeters, beginSeconds, endSeconds,
+                                                  planetRadiusMeters);
 }
 
 std::uint64_t advanceDeterministicImpactHash(std::uint64_t value) noexcept {

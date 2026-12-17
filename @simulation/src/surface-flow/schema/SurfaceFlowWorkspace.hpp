@@ -55,6 +55,11 @@ struct SurfaceFlowWorkspace {
     std::vector<double> nextMobileMassesKilograms;
     std::vector<double> nextThermalEnergiesJoules;
     std::vector<double> cellViscousHeatingJoules;
+    std::vector<double> advectionDiagonalVolumesCubicMeters;
+    std::vector<double> advectionMassDensityCurrent;
+    std::vector<double> advectionMassDensityNext;
+    std::vector<double> advectionEnergyDensityCurrent;
+    std::vector<double> advectionEnergyDensityNext;
 };
 
 } // namespace derivean::simulation::surfaceFlow

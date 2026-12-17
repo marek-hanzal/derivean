@@ -206,7 +206,7 @@ std::expected<PlanetSurfaceFlowResult, std::string> evolvePlanetSurfaceFlow(
             nextSurfaceVolumes[donorColumn] -= movedVolume;
             nextSurfaceVolumes[receiverColumn] += movedVolume;
         }
-        const double viscousHeat = edgeScale * stepSummary->edgeViscousHeatingJoules[edgeIndex];
+        const double viscousHeat = (edgeScale * edgeScale) * stepSummary->edgeViscousHeatingJoules[edgeIndex];
         if (viscousHeat > 0.0) {
             workingFields.internalEnergyJoules[firstCell] += 0.5 * viscousHeat;
             workingFields.internalEnergyJoules[secondCell] += 0.5 * viscousHeat;

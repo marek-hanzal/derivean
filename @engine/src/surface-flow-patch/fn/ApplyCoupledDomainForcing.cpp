@@ -21,14 +21,20 @@ struct TileTemperatureStats {
     double minimumTemperature = std::numeric_limits<double>::max();
     double maximumTemperature = 0.0;
     double temperatureSum = 0.0;
+    double depthSum = 0.0;
     std::size_t wetCount = 0U;
 };
 
-[[nodiscard]] double computeDomainBoussinesqReferenceTemperatureKelvin(
+struct DomainBoussinesqReference {
+    double referenceTemperatureKelvin = 0.0;
+    double referenceDepthMeters = 0.0;
+};
+
+[[nodiscard]] DomainBoussinesqReference computeDomainBoussinesqReference(
     const simulation::surfaceFlow::SurfaceFlowState& coupledState, std::size_t tileCount, std::size_t cellsPerTile,
     core::WorkQueue* workQueue) noexcept {
     if (tileCount == 0U || cellsPerTile == 0U) {
-        return 0.0;
+        return {};
     }
     std::vector<TileTemperatureStats> tileStats(tileCount);
     const auto scanTile = [&](std::size_t tileIndex) noexcept {
@@ -37,6 +43,7 @@ struct TileTemperatureStats {
         double minimumTemperature = std::numeric_limits<double>::max();
         double maximumTemperature = 0.0;
         world::CompensatedSum temperatureSum{};
+        world::CompensatedSum depthSum{};
         std::size_t wetCount = 0U;
         for (std::size_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
             const auto& cell = coupledState.cells[cellIndex];
@@ -45,6 +52,7 @@ struct TileTemperatureStats {
                 minimumTemperature = std::min(minimumTemperature, cell.temperatureKelvin);
                 maximumTemperature = std::max(maximumTemperature, cell.temperatureKelvin);
                 world::accumulate(temperatureSum, cell.temperatureKelvin);
+                world::accumulate(depthSum, cell.mobileDepthMeters);
                 ++wetCount;
             }
         }
@@ -52,6 +60,7 @@ struct TileTemperatureStats {
             .minimumTemperature = minimumTemperature,
             .maximumTemperature = maximumTemperature,
             .temperatureSum = world::combined(temperatureSum),
+            .depthSum = world::combined(depthSum),
             .wetCount = wetCount,
         };
     };
@@ -66,6 +75,7 @@ struct TileTemperatureStats {
     double minimumTemperature = std::numeric_limits<double>::max();
     double maximumTemperature = 0.0;
     world::CompensatedSum totalTemperatureSum{};
+    world::CompensatedSum totalDepthSum{};
     std::size_t totalWetCount = 0U;
     for (const auto& stats : tileStats) {
         if (stats.wetCount == 0U) {
@@ -74,12 +84,17 @@ struct TileTemperatureStats {
         minimumTemperature = std::min(minimumTemperature, stats.minimumTemperature);
         maximumTemperature = std::max(maximumTemperature, stats.maximumTemperature);
         world::accumulate(totalTemperatureSum, stats.temperatureSum);
+        world::accumulate(totalDepthSum, stats.depthSum);
         totalWetCount += stats.wetCount;
     }
     if (totalWetCount == 0U || minimumTemperature == maximumTemperature) {
-        return 0.0;
+        return {};
     }
-    return world::combined(totalTemperatureSum) / static_cast<double>(totalWetCount);
+    const double inverseTotalWetCount = 1.0 / static_cast<double>(totalWetCount);
+    return DomainBoussinesqReference{
+        .referenceTemperatureKelvin = world::combined(totalTemperatureSum) * inverseTotalWetCount,
+        .referenceDepthMeters = world::combined(totalDepthSum) * inverseTotalWetCount,
+    };
 }
 
 } // namespace
@@ -96,8 +111,8 @@ void applyCoupledDomainAstronomicalForcing(std::span<LocalSurfaceFlowPatch* cons
     }
     const std::size_t tileCount = coupledTiles.size();
     const std::uint32_t side = layout.gridSideCells;
-    const double referenceTemperatureKelvin =
-        computeDomainBoussinesqReferenceTemperatureKelvin(coupledState, tileCount, layout.cellsPerTile, workQueue);
+    const DomainBoussinesqReference boussinesqReference =
+        computeDomainBoussinesqReference(coupledState, tileCount, layout.cellsPerTile, workQueue);
 
     constexpr std::size_t forcingStripsPerTile = 4U;
     const std::size_t stripsPerTile = side >= forcingStripsPerTile ? forcingStripsPerTile : 1U;
@@ -129,13 +144,15 @@ void applyCoupledDomainAstronomicalForcing(std::span<LocalSurfaceFlowPatch* cons
                 }
 
                 double baroclinicPotential = 0.0;
-                if (referenceTemperatureKelvin > 0.0 &&
+                if (boussinesqReference.referenceTemperatureKelvin > 0.0 &&
+                    boussinesqReference.referenceDepthMeters > 0.0 &&
                     cell.mobileDepthMeters > simulation::surfaceFlow::defaultWettingThresholdMeters &&
                     localIndex < tile.cellThermalExpansivitiesPerKelvin.size() &&
                     tile.cellThermalExpansivitiesPerKelvin[localIndex] > 0.0) {
-                    baroclinicPotential = -0.5 * cell.gravityMetersPerSecondSquared * cell.mobileDepthMeters *
+                    baroclinicPotential = -0.5 * cell.gravityMetersPerSecondSquared *
+                                          boussinesqReference.referenceDepthMeters *
                                           tile.cellThermalExpansivitiesPerKelvin[localIndex] *
-                                          (cell.temperatureKelvin - referenceTemperatureKelvin);
+                                          (cell.temperatureKelvin - boussinesqReference.referenceTemperatureKelvin);
                 }
 
                 cell.tidalPotentialJoulesPerKilogram = astronomicalPotential + baroclinicPotential;

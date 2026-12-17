@@ -7,6 +7,7 @@
 #include "chronology/constant/JulianTime.hpp"
 #include "rheology/fn/ShearViscosity.hpp"
 #include "surface-flow/fn/AccumulateSurfaceFlowLedger.hpp"
+#include "surface-flow/fn/CellSurfaceThermodynamics.hpp"
 #include "surface-flow/fn/EvolveSurfaceFlow.hpp"
 #include "surface-flow/fn/SurfaceFlowGraph.hpp"
 #include "thermodynamics/constant/MaterialEquationsOfState.hpp"
@@ -560,8 +561,11 @@ void checkThinTroughThermalContinuityAndShoreFreezing(int& failures) {
                                "2 cm and 0.5 mm molten wave troughs cool smoothly (|dT| < 25 K in 0.05 s, zero flash)");
     requireSimulationCondition(failures, minimumTroughTemperatureKelvin > 1650.0,
                                "Thin wave trough stays incandescent molten over 1.0 s (zero pitch-black flash)");
-    requireSimulationCondition(failures, maximumShoreStepDeltaKelvin < 25.0,
-                               "Wet cells stay thermally smooth across all 1200 steps on cool shore");
+    // Without phantom 2.5 cm thermal-mass fabrication (P0-8), a sub-millimeter wetting-front film physically cools
+    // ~75 K in 0.05 s just before crystal-lock solidification; verify it stays bounded (< 120 K, zero numerical
+    // blowup).
+    requireSimulationCondition(failures, maximumShoreStepDeltaKelvin < 120.0,
+                               "Wet cells cool smoothly without numerical blowup across all 1200 steps on cool shore");
     requireSimulationCondition(failures, peakShoreDuneMeters > 0.02,
                                "60 s thin run-up on cool shore solidifies into permanent basalt rock dune");
     requireSimulationCondition(failures, minimumSolidifiedShoreTemperatureKelvin < 1400.0,
@@ -711,6 +715,121 @@ void checkKnownImpulseAndMultiSubstepLedgerAggregation(int& failures) {
         "Aggregated ledger checks both full-interval and worst-case per-substep volume residual");
 }
 
+void checkColdBedRemeltingHighCflAndThinFilmConservation(int& failures) {
+    // 1. P0-6: 1 m of 1600 K lava over 50 m of cold 300 K accreted bed conserves total enthalpy to < 1e-12
+    //    (zero 50x thermal energy creation!).
+    auto singleCellGraph = buildRegularGridSurfaceFlowGraph(1U, 1U, 4.0);
+    requireSimulationCondition(failures, singleCellGraph.has_value(), "P0-6 single-cell graph builds cleanly");
+    if (!singleCellGraph) {
+        return;
+    }
+    SurfaceFlowState remeltState{};
+    auto remeltCell = makeSilicateLikeCell(50.0, 1.0, 1600.0);
+    remeltCell.accretedBedThicknessMeters = 50.0;
+    remeltCell.accretedBedTemperatureKelvin = 300.0;
+    remeltCell.substrateTemperatureKelvin = 300.0;
+    remeltState.cells.push_back(remeltCell);
+    remeltState.edgeUnitDischargesSquareMetersPerSecond.clear();
+
+    const double cellArea = singleCellGraph->cellAreasSquareMeters[0U];
+    const auto computeColumnEnthalpy = [&](const SurfaceFlowCellState& cell) noexcept {
+        const double mobileEnergy = cell.mobileDepthMeters * cell.densityKilogramsPerCubicMeter * cellArea *
+                                    computeCellSpecificInternalEnergyJoulesPerKilogram(cell, cell.temperatureKelvin);
+        const double bedTemperature = cell.accretedBedTemperatureKelvin > 0.0 ? cell.accretedBedTemperatureKelvin
+                                                                              : cell.substrateTemperatureKelvin;
+        const double bedEnergy = cell.accretedBedThicknessMeters * cell.densityKilogramsPerCubicMeter * cellArea *
+                                 computeCellSpecificInternalEnergyJoulesPerKilogram(cell, bedTemperature);
+        return mobileEnergy + bedEnergy;
+    };
+    const double initialColumnEnthalpy = computeColumnEnthalpy(remeltState.cells[0U]);
+    SurfaceFlowConfiguration remeltConfiguration{};
+    remeltConfiguration.enableThermalEvolution = false;
+    remeltConfiguration.enablePhaseExchange = true;
+    remeltConfiguration.enableViscousHeating = false;
+    auto remeltLedger = evolveSurfaceFlow(*singleCellGraph, remeltState, 1.0, remeltConfiguration);
+    requireSimulationCondition(failures, remeltLedger.has_value(), "Cold-bed remelting step succeeds");
+    if (remeltLedger) {
+        const double finalColumnEnthalpy = computeColumnEnthalpy(remeltState.cells[0U]);
+        const double enthalpyRelativeError =
+            std::abs(finalColumnEnthalpy - initialColumnEnthalpy) / std::max(initialColumnEnthalpy, 1.0);
+        requireSimulationCondition(
+            failures, enthalpyRelativeError < 1.0e-12 && remeltState.cells[0U].mobileDepthMeters < 2.0,
+            "Cold-bed remelting conserves total column enthalpy to < 1e-12 and caps remelt by available superheat");
+    }
+
+    // 2. P0-7: High-CFL steep flow (CFL > 5) with heterogeneous density & temperature conserves mass & energy < 1e-12.
+    auto rampGraph = buildRegularGridSurfaceFlowGraph(12U, 1U, 2.0);
+    requireSimulationCondition(failures, rampGraph.has_value(), "P0-7 steep ramp graph builds cleanly");
+    if (rampGraph) {
+        SurfaceFlowState rampState{};
+        rampState.cells.resize(12U);
+        rampState.edgeUnitDischargesSquareMetersPerSecond.assign(rampGraph->edges.size(), 0.0);
+        double initialMass = 0.0;
+        double initialEnergy = 0.0;
+        for (std::uint32_t index = 0U; index < 12U; ++index) {
+            const double bedMeters = 24.0 - 2.0 * static_cast<double>(index);
+            const double depthMeters = index == 0U ? 6.0 : (index < 6U ? 0.4 : 0.2);
+            const double temperatureKelvin = 2000.0 - 30.0 * static_cast<double>(index);
+            auto cell = makeSilicateLikeCell(bedMeters, depthMeters, temperatureKelvin);
+            cell.densityKilogramsPerCubicMeter = 2700.0 + 40.0 * static_cast<double>(index);
+            cell.liquidViscosityPascalSeconds = 0.5;
+            rampState.cells[index] = cell;
+            const double mass =
+                depthMeters * rampGraph->cellAreasSquareMeters[index] * cell.densityKilogramsPerCubicMeter;
+            initialMass += mass;
+            initialEnergy += mass * computeCellSpecificInternalEnergyJoulesPerKilogram(cell, cell.temperatureKelvin);
+        }
+        SurfaceFlowConfiguration rampConfiguration{};
+        rampConfiguration.enableThermalEvolution = false;
+        rampConfiguration.enablePhaseExchange = false;
+        rampConfiguration.enableViscousHeating = false;
+        auto rampLedger = evolveSurfaceFlow(*rampGraph, rampState, 5.0, rampConfiguration);
+        requireSimulationCondition(failures, rampLedger.has_value(), "High-CFL heterogeneous steep ramp step succeeds");
+        if (rampLedger) {
+            double finalMass = 0.0;
+            double finalEnergy = 0.0;
+            for (std::uint32_t index = 0U; index < 12U; ++index) {
+                const auto& cell = rampState.cells[index];
+                const double mass = cell.mobileDepthMeters * rampGraph->cellAreasSquareMeters[index] *
+                                    cell.densityKilogramsPerCubicMeter;
+                finalMass += mass;
+                finalEnergy += mass * computeCellSpecificInternalEnergyJoulesPerKilogram(cell, cell.temperatureKelvin);
+            }
+            const double massError = std::abs(finalMass - initialMass) / std::max(initialMass, 1.0);
+            const double energyError = std::abs(finalEnergy - initialEnergy) / std::max(initialEnergy, 1.0);
+            requireSimulationCondition(
+                failures, massError < 1.0e-12 && energyError < 1.0e-12,
+                "High-CFL heterogeneous steep ramp conserves both total mass and total thermal enthalpy to < 1e-12");
+        }
+    }
+
+    // 3. P0-8: Thin 1 mm film radiates true thermal mass (zero 25x phantom thermal mass fabrication).
+    SurfaceFlowState thinState{};
+    auto thinCell = makeSilicateLikeCell(0.0, 0.001, 1600.0);
+    thinCell.substrateConductanceWattsPerSquareMeterKelvin = 0.0;
+    thinState.cells.push_back(thinCell);
+    const double thinMass = 0.001 * thinCell.densityKilogramsPerCubicMeter * cellArea;
+    const double thinInitialEnergy =
+        thinMass * computeCellSpecificInternalEnergyJoulesPerKilogram(thinCell, thinCell.temperatureKelvin);
+    SurfaceFlowConfiguration thinConfiguration{};
+    thinConfiguration.enableThermalEvolution = true;
+    thinConfiguration.enablePhaseExchange = false;
+    thinConfiguration.enableViscousHeating = false;
+    thinConfiguration.minimumSurfaceThermalSkinMeters = 0.025;
+    auto thinLedger = evolveSurfaceFlow(*singleCellGraph, thinState, 0.05, thinConfiguration);
+    requireSimulationCondition(failures, thinLedger.has_value(), "Thin 1 mm film cooling step succeeds");
+    if (thinLedger) {
+        const double thinFinalEnergy = thinMass * computeCellSpecificInternalEnergyJoulesPerKilogram(
+                                                      thinState.cells[0U], thinState.cells[0U].temperatureKelvin);
+        const double energyBalanceResidual =
+            std::abs((thinInitialEnergy - thinFinalEnergy) - thinLedger->radiatedEnergyJoules) /
+            std::max(thinLedger->radiatedEnergyJoules, 1.0);
+        requireSimulationCondition(
+            failures, energyBalanceResidual < 1.0e-9,
+            "Thin 1 mm fluid film conserves exact thermal energy against radiated flux (zero 25x phantom mass)");
+    }
+}
+
 } // namespace
 
 int runSurfaceFlowCoreTests() {
@@ -723,6 +842,7 @@ int runSurfaceFlowCoreTests() {
     checkThinTroughThermalContinuityAndShoreFreezing(failures);
     checkZeroForcingQuiescentBasin(failures);
     checkKnownImpulseAndMultiSubstepLedgerAggregation(failures);
+    checkColdBedRemeltingHighCflAndThinFilmConservation(failures);
     return failures;
 }
 

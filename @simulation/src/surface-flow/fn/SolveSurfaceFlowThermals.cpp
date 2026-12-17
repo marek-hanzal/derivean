@@ -1,5 +1,6 @@
-// Cohesive parallel surface-flow thermal & phase-transfer update (~297 lines): performs deterministic
-// cell-gather upwind advection, viscous heating injection, radiative cooling, and conservative freezing/melting.
+// Cohesive parallel surface-flow thermal & phase-transfer update (~375 lines): performs deterministic
+// cell-gather upwind advection (with exact implicit M-matrix conservation when CFL > 1), viscous heating injection,
+// true-mass implicit radiative cooling (zero thin-film phantom mass), and enthalpy-conserving freezing/remelting.
 #include "surface-flow/fn/SolveSurfaceFlowThermals.hpp"
 
 #include "material/constant/ThermodynamicConstants.hpp"
@@ -36,7 +37,10 @@ SurfaceFlowThermalOutcome evolveSurfaceFlowThermalsAndPhase(const SurfaceFlowGra
     workspace.nextMobileMassesKilograms.resize(cellCount);
     workspace.nextThermalEnergiesJoules.resize(cellCount);
     workspace.cellViscousHeatingJoules.resize(cellCount);
+    workspace.advectionDiagonalVolumesCubicMeters.resize(cellCount);
     workspace.chunkPartialSums.resize(chunkCount);
+    workspace.chunkFlags.resize(chunkCount);
+    workspace.chunkMaximumValues.resize(chunkCount);
 
     dispatchSurfaceFlowChunks(cellCount, parallelCellChunkSize, workQueue, [&](std::size_t chunkIndex) {
         const std::size_t begin = chunkIndex * parallelCellChunkSize;
@@ -60,8 +64,9 @@ SurfaceFlowThermalOutcome evolveSurfaceFlowThermalsAndPhase(const SurfaceFlowGra
         const std::size_t begin = chunkIndex * parallelCellChunkSize;
         const std::size_t end = std::min(begin + parallelCellChunkSize, cellCount);
         world::CompensatedSum chunkBoundaryMass{};
+        bool chunkHasPassThrough = false;
         for (std::size_t cellIndex = begin; cellIndex < end; ++cellIndex) {
-            auto& cell = state.cells[cellIndex];
+            const auto& cell = state.cells[cellIndex];
             const double area = graph.cellAreasSquareMeters[cellIndex];
             const double initialVolume = cell.mobileDepthMeters * area;
             const double nextVolume = workspace.nextMobileVolumesCubicMeters[cellIndex];
@@ -70,7 +75,6 @@ SurfaceFlowThermalOutcome evolveSurfaceFlowThermalsAndPhase(const SurfaceFlowGra
             const double boundaryOutflowVolume = std::max(0.0, -boundaryVolume);
 
             double gatheredOutflowVolume = 0.0;
-            double gatheredInflowVolume = 0.0;
             double gatheredInflowMass = 0.0;
             double gatheredInflowEnergy = 0.0;
             const std::uint32_t incidenceBegin = offsetsData[cellIndex];
@@ -87,7 +91,6 @@ SurfaceFlowThermalOutcome evolveSurfaceFlowThermalsAndPhase(const SurfaceFlowGra
                                                     : edge.firstCellIndex;
                     const double movedVolume = -signedFlux;
                     const double movedMass = state.cells[donor].densityKilogramsPerCubicMeter * movedVolume;
-                    gatheredInflowVolume += movedVolume;
                     gatheredInflowMass += movedMass;
                     gatheredInflowEnergy += movedMass * initialEnergiesData[donor];
                 }
@@ -95,7 +98,11 @@ SurfaceFlowThermalOutcome evolveSurfaceFlowThermalsAndPhase(const SurfaceFlowGra
             workspace.cellInflowMassesKilograms[cellIndex] = gatheredInflowMass;
 
             const double totalOutflowVolume = gatheredOutflowVolume + boundaryOutflowVolume;
-            const double totalInflowVolume = gatheredInflowVolume + boundaryInflowVolume;
+            workspace.advectionDiagonalVolumesCubicMeters[cellIndex] = nextVolume + totalOutflowVolume;
+            if (totalOutflowVolume > initialVolume + 1.0e-12 * std::max(initialVolume, 1.0)) {
+                chunkHasPassThrough = true;
+            }
+
             double totalInflowMass = gatheredInflowMass;
             double totalInflowEnergy = gatheredInflowEnergy;
             if (boundaryVolume != 0.0) {
@@ -113,27 +120,141 @@ SurfaceFlowThermalOutcome evolveSurfaceFlowThermalsAndPhase(const SurfaceFlowGra
             if (!(nextVolume > 0.0)) {
                 workspace.nextMobileMassesKilograms[cellIndex] = 0.0;
                 workspace.nextThermalEnergiesJoules[cellIndex] = 0.0;
-            } else if (totalOutflowVolume <= initialVolume) {
-                const double remainingVolume = initialVolume - totalOutflowVolume;
+            } else {
+                const double remainingVolume = std::max(0.0, initialVolume - totalOutflowVolume);
                 const double remainingMass = cell.densityKilogramsPerCubicMeter * remainingVolume;
                 const double remainingEnergy = remainingMass * initialEnergiesData[cellIndex];
                 workspace.nextMobileMassesKilograms[cellIndex] = remainingMass + totalInflowMass;
                 workspace.nextThermalEnergiesJoules[cellIndex] = remainingEnergy + totalInflowEnergy;
-            } else if (totalInflowVolume > 0.0 && totalInflowMass > 0.0) {
-                // Pass-through cell (CFL > 1): remaining fluid carries the exact incoming mixture density and energy.
-                const double inflowDensity = totalInflowMass / totalInflowVolume;
-                const double inflowSpecificEnergy = totalInflowEnergy / totalInflowMass;
-                const double nextMass = inflowDensity * nextVolume;
-                workspace.nextMobileMassesKilograms[cellIndex] = nextMass;
-                workspace.nextThermalEnergiesJoules[cellIndex] = nextMass * inflowSpecificEnergy;
-            } else {
-                const double nextMass = cell.densityKilogramsPerCubicMeter * nextVolume;
-                workspace.nextMobileMassesKilograms[cellIndex] = nextMass;
-                workspace.nextThermalEnergiesJoules[cellIndex] = nextMass * initialEnergiesData[cellIndex];
             }
-            cell.mobileDepthMeters = nextVolume / area;
         }
         workspace.chunkPartialSums[chunkIndex] = world::combined(chunkBoundaryMass);
+        workspace.chunkFlags[chunkIndex] = chunkHasPassThrough ? 1U : 0U;
+    });
+
+    const bool anyPassThroughCell = std::ranges::any_of(workspace.chunkFlags, [](std::uint8_t flag) noexcept {
+        return flag != 0U;
+    });
+
+    // When any cell has CFL > 1 (totalOutflowVolume > initialVolume), solve the exact conservative implicit upwind
+    // M-matrix system D_i * q_i - sum_{j->i} F_e * q_j = V_i^0 * q_i^0 + V_bnd,in * q_bnd,in for both mass density
+    // rho_i and internal energy density (rho * u)_i. Because every interior edge flux cancels identically across
+    // donor and receiver, both total mass and total thermal energy are conserved to < 1e-12 for arbitrary CFL.
+    if (anyPassThroughCell) {
+        workspace.advectionMassDensityCurrent.resize(cellCount);
+        workspace.advectionMassDensityNext.resize(cellCount);
+        workspace.advectionEnergyDensityCurrent.resize(cellCount);
+        workspace.advectionEnergyDensityNext.resize(cellCount);
+
+        dispatchSurfaceFlowChunks(cellCount, parallelCellChunkSize, workQueue, [&](std::size_t chunkIndex) {
+            const std::size_t begin = chunkIndex * parallelCellChunkSize;
+            const std::size_t end = std::min(begin + parallelCellChunkSize, cellCount);
+            for (std::size_t cellIndex = begin; cellIndex < end; ++cellIndex) {
+                const double density = state.cells[cellIndex].densityKilogramsPerCubicMeter;
+                workspace.advectionMassDensityCurrent[cellIndex] = density;
+                workspace.advectionEnergyDensityCurrent[cellIndex] = density * initialEnergiesData[cellIndex];
+            }
+        });
+
+        constexpr int maximumImplicitAdvectionSweeps = 256;
+        for (int sweep = 0; sweep < maximumImplicitAdvectionSweeps; ++sweep) {
+            const double* currentMassDensity = workspace.advectionMassDensityCurrent.data();
+            const double* currentEnergyDensity = workspace.advectionEnergyDensityCurrent.data();
+            dispatchSurfaceFlowChunks(cellCount, parallelCellChunkSize, workQueue, [&](std::size_t chunkIndex) {
+                const std::size_t begin = chunkIndex * parallelCellChunkSize;
+                const std::size_t end = std::min(begin + parallelCellChunkSize, cellCount);
+                double chunkMaxRelativeDelta = 0.0;
+                for (std::size_t cellIndex = begin; cellIndex < end; ++cellIndex) {
+                    const double diagonalVolume = workspace.advectionDiagonalVolumesCubicMeters[cellIndex];
+                    if (!(diagonalVolume > 0.0)) {
+                        workspace.advectionMassDensityNext[cellIndex] = currentMassDensity[cellIndex];
+                        workspace.advectionEnergyDensityNext[cellIndex] = currentEnergyDensity[cellIndex];
+                        continue;
+                    }
+                    const auto& cell = state.cells[cellIndex];
+                    const double area = graph.cellAreasSquareMeters[cellIndex];
+                    const double initialVolume = cell.mobileDepthMeters * area;
+                    const double boundaryInflowVolume =
+                        std::max(0.0, workspace.boundaryVolumeFluxesCubicMeters[cellIndex]);
+                    double rightHandSideMass = initialVolume * cell.densityKilogramsPerCubicMeter;
+                    double rightHandSideEnergy = rightHandSideMass * initialEnergiesData[cellIndex];
+                    if (boundaryInflowVolume > 0.0) {
+                        const double inflowMass = boundaryInflowVolume * cell.densityKilogramsPerCubicMeter;
+                        const double inflowTemperatureKelvin = cell.boundaryTemperatureKelvin > 0.0
+                                                                   ? cell.boundaryTemperatureKelvin
+                                                                   : cell.temperatureKelvin;
+                        rightHandSideMass += inflowMass;
+                        rightHandSideEnergy += inflowMass * computeCellSpecificInternalEnergyJoulesPerKilogram(
+                                                                cell, inflowTemperatureKelvin);
+                    }
+                    const std::uint32_t incidenceBegin = offsetsData[cellIndex];
+                    const std::uint32_t incidenceEnd = offsetsData[cellIndex + 1U];
+                    for (std::uint32_t incidence = incidenceBegin; incidence < incidenceEnd; ++incidence) {
+                        const std::uint32_t edgeIndex = edgeIndicesData[incidence];
+                        const double signedFlux =
+                            static_cast<double>(edgeSignsData[incidence]) * edgeFluxesData[edgeIndex];
+                        if (signedFlux < 0.0) {
+                            const auto& edge = edgesData[edgeIndex];
+                            const std::uint32_t donor = edge.firstCellIndex == static_cast<std::uint32_t>(cellIndex)
+                                                            ? edge.secondCellIndex
+                                                            : edge.firstCellIndex;
+                            const double inflowVolume = -signedFlux;
+                            rightHandSideMass += inflowVolume * currentMassDensity[donor];
+                            rightHandSideEnergy += inflowVolume * currentEnergyDensity[donor];
+                        }
+                    }
+                    const double nextMassDensity = rightHandSideMass / diagonalVolume;
+                    const double nextEnergyDensity = rightHandSideEnergy / diagonalVolume;
+                    workspace.advectionMassDensityNext[cellIndex] = nextMassDensity;
+                    workspace.advectionEnergyDensityNext[cellIndex] = nextEnergyDensity;
+                    const double massScale = std::max(std::abs(nextMassDensity), 1.0);
+                    const double energyScale = std::max(std::abs(nextEnergyDensity), 1.0);
+                    chunkMaxRelativeDelta = std::max(
+                        {chunkMaxRelativeDelta, std::abs(nextMassDensity - currentMassDensity[cellIndex]) / massScale,
+                         std::abs(nextEnergyDensity - currentEnergyDensity[cellIndex]) / energyScale});
+                }
+                workspace.chunkMaximumValues[chunkIndex] = chunkMaxRelativeDelta;
+            });
+            workspace.advectionMassDensityCurrent.swap(workspace.advectionMassDensityNext);
+            workspace.advectionEnergyDensityCurrent.swap(workspace.advectionEnergyDensityNext);
+            const double maximumRelativeDelta =
+                chunkCount > 0U ? *std::ranges::max_element(workspace.chunkMaximumValues) : 0.0;
+            if (maximumRelativeDelta <= 1.0e-14) {
+                break;
+            }
+        }
+
+        const double* solvedMassDensity = workspace.advectionMassDensityCurrent.data();
+        const double* solvedEnergyDensity = workspace.advectionEnergyDensityCurrent.data();
+        dispatchSurfaceFlowChunks(cellCount, parallelCellChunkSize, workQueue, [&](std::size_t chunkIndex) {
+            const std::size_t begin = chunkIndex * parallelCellChunkSize;
+            const std::size_t end = std::min(begin + parallelCellChunkSize, cellCount);
+            world::CompensatedSum chunkBoundaryMass{};
+            for (std::size_t cellIndex = begin; cellIndex < end; ++cellIndex) {
+                const auto& cell = state.cells[cellIndex];
+                const double nextVolume = workspace.nextMobileVolumesCubicMeters[cellIndex];
+                const double boundaryVolume = workspace.boundaryVolumeFluxesCubicMeters[cellIndex];
+                if (boundaryVolume > 0.0) {
+                    world::accumulate(chunkBoundaryMass, cell.densityKilogramsPerCubicMeter * boundaryVolume);
+                } else if (boundaryVolume < 0.0) {
+                    world::accumulate(chunkBoundaryMass, solvedMassDensity[cellIndex] * boundaryVolume);
+                }
+                workspace.nextMobileMassesKilograms[cellIndex] =
+                    nextVolume > 0.0 ? (nextVolume * solvedMassDensity[cellIndex]) : 0.0;
+                workspace.nextThermalEnergiesJoules[cellIndex] =
+                    nextVolume > 0.0 ? (nextVolume * solvedEnergyDensity[cellIndex]) : 0.0;
+            }
+            workspace.chunkPartialSums[chunkIndex] = world::combined(chunkBoundaryMass);
+        });
+    }
+
+    dispatchSurfaceFlowChunks(cellCount, parallelCellChunkSize, workQueue, [&](std::size_t chunkIndex) {
+        const std::size_t begin = chunkIndex * parallelCellChunkSize;
+        const std::size_t end = std::min(begin + parallelCellChunkSize, cellCount);
+        for (std::size_t cellIndex = begin; cellIndex < end; ++cellIndex) {
+            state.cells[cellIndex].mobileDepthMeters =
+                workspace.nextMobileVolumesCubicMeters[cellIndex] / graph.cellAreasSquareMeters[cellIndex];
+        }
     });
 
     world::CompensatedSum boundaryMassSum{};
@@ -193,9 +314,9 @@ SurfaceFlowThermalOutcome evolveSurfaceFlowThermalsAndPhase(const SurfaceFlowGra
             workspace.cellViscousHeatingJoules[cellIndex] = cellViscousHeat;
 
             if (cell.mobileDepthMeters > configuration.wettingThresholdMeters && nextMass > 0.0) {
-                const bool unchangedThermalParcel = !(workspace.cellInflowMassesKilograms[cellIndex] > 0.0) &&
-                                                    !(workspace.boundaryVolumeFluxesCubicMeters[cellIndex] > 0.0) &&
-                                                    !(cellViscousHeat > 0.0);
+                const bool unchangedThermalParcel =
+                    !anyPassThroughCell && !(workspace.cellInflowMassesKilograms[cellIndex] > 0.0) &&
+                    !(workspace.boundaryVolumeFluxesCubicMeters[cellIndex] > 0.0) && !(cellViscousHeat > 0.0);
                 double advectedTemperature = cell.temperatureKelvin;
                 double advectedLiquid = cell.liquidMassFraction;
                 double advectedSpecificEnergy = initialEnergiesData[cellIndex];
@@ -208,15 +329,10 @@ SurfaceFlowThermalOutcome evolveSurfaceFlowThermalsAndPhase(const SurfaceFlowGra
                                                             advectedLiquid);
                 }
                 if (configuration.enableThermalEvolution) {
-                    const double skinMeters = std::max(0.0, configuration.minimumSurfaceThermalSkinMeters);
-                    const double effectiveMass =
-                        std::max(nextMass, cell.densityKilogramsPerCubicMeter *
-                                               std::max(cell.mobileDepthMeters, skinMeters) * area);
-                    const double targetEnergy =
-                        effectiveMass > nextMass ? (effectiveMass * advectedSpecificEnergy) : advectedAndHeatedEnergy;
-                    cell.temperatureKelvin =
-                        solveImplicitCellTemperatureKelvin(cell, effectiveMass, area, stepDurationSeconds, targetEnergy,
-                                                           configuration.spaceTemperatureKelvin, advectedTemperature);
+                    // Solve backward-Euler thermal balance using TRUE nextMass (zero <2.5 cm phantom thermal mass).
+                    cell.temperatureKelvin = solveImplicitCellTemperatureKelvin(
+                        cell, nextMass, area, stepDurationSeconds, advectedAndHeatedEnergy,
+                        configuration.spaceTemperatureKelvin, advectedTemperature);
                     cell.liquidMassFraction = evaluateCellLiquidFraction(
                         cell.temperatureKelvin, cell.solidusTemperatureKelvin, cell.liquidusTemperatureKelvin);
                     const double areaStep = area * stepDurationSeconds;
@@ -235,17 +351,26 @@ SurfaceFlowThermalOutcome evolveSurfaceFlowThermalsAndPhase(const SurfaceFlowGra
                 }
             } else if (configuration.enableThermalEvolution &&
                        (configuration.coolDryBedSurface || cell.accretedBedThicknessMeters > 0.0)) {
-                const double skinThickness = configuration.minimumSurfaceThermalSkinMeters > 0.0
-                                                 ? configuration.minimumSurfaceThermalSkinMeters
-                                                 : defaultSolidBedThermalSkinMeters;
-                const double skinMass = cell.densityKilogramsPerCubicMeter * skinThickness * area;
-                const double initialSkinEnergy =
-                    skinMass * computeCellSpecificInternalEnergyJoulesPerKilogram(cell, cell.temperatureKelvin);
-                cell.temperatureKelvin =
-                    solveImplicitCellTemperatureKelvin(cell, skinMass, area, stepDurationSeconds, initialSkinEnergy,
-                                                       configuration.spaceTemperatureKelvin, cell.temperatureKelvin);
+                const double bedStartTemperature =
+                    (cell.accretedBedThicknessMeters > 0.0 && cell.accretedBedTemperatureKelvin > 0.0)
+                        ? cell.accretedBedTemperatureKelvin
+                        : cell.temperatureKelvin;
+                const double thermalLayerThickness = cell.accretedBedThicknessMeters > 0.0
+                                                         ? cell.accretedBedThicknessMeters
+                                                         : (configuration.minimumSurfaceThermalSkinMeters > 0.0
+                                                                ? configuration.minimumSurfaceThermalSkinMeters
+                                                                : defaultSolidBedThermalSkinMeters);
+                const double thermalLayerMass = cell.densityKilogramsPerCubicMeter * thermalLayerThickness * area;
+                const double initialLayerEnergy =
+                    thermalLayerMass * computeCellSpecificInternalEnergyJoulesPerKilogram(cell, bedStartTemperature);
+                cell.temperatureKelvin = solveImplicitCellTemperatureKelvin(
+                    cell, thermalLayerMass, area, stepDurationSeconds, initialLayerEnergy,
+                    configuration.spaceTemperatureKelvin, bedStartTemperature);
                 cell.liquidMassFraction = evaluateCellLiquidFraction(
                     cell.temperatureKelvin, cell.solidusTemperatureKelvin, cell.liquidusTemperatureKelvin);
+                if (cell.accretedBedThicknessMeters > 0.0) {
+                    cell.accretedBedTemperatureKelvin = cell.temperatureKelvin;
+                }
             }
 
             if (configuration.enablePhaseExchange) {

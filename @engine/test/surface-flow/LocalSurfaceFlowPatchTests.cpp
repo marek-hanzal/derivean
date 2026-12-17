@@ -9,6 +9,7 @@
 #include "planet-run/schema/Snapshot.hpp"
 #include "planet-run/service/PlanetRun.hpp"
 #include "regional-crust-cascade/fn/ReadSurfaceCapMeltingWindow.hpp"
+#include "spherical-multigrid/fn/AcquireSphericalGridHierarchy.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-flow-patch/fn/AdvanceSurfaceFlowMomentumOperators.hpp"
@@ -179,7 +180,7 @@ bool stepStoreFixedSubsteps(PersistentSurfaceFlowStore& store, simulation::time:
 }
 
 bool checkZeroForcingQuiescentPatch() {
-    auto fixture = buildPlanetFixture(42U, 2U, 4U, 2600.0, 0.0);
+    auto fixture = buildPlanetFixture(42U, 2U, 8U, 2600.0, 0.0);
     if (!fixture) {
         return false;
     }
@@ -270,7 +271,7 @@ bool checkZeroForcingQuiescentPatch() {
 }
 
 bool checkTidalDrivingSubstrateAndMultiSubstepLedger() {
-    auto fixture = buildPlanetFixture(42U, 2U, 4U, 2600.0, 0.0);
+    auto fixture = buildPlanetFixture(42U, 2U, 8U, 2600.0, 0.0);
     if (!fixture) {
         return false;
     }
@@ -369,7 +370,7 @@ bool checkTidalDrivingSubstrateAndMultiSubstepLedger() {
 }
 
 bool checkZeroVisualToPhysicsContamination() {
-    auto fixture = buildPlanetFixture(42U, 3U, 4U, 2400.0, 0.05);
+    auto fixture = buildPlanetFixture(42U, 3U, 8U, 2400.0, 0.05);
     if (!fixture || !fixture->snapshot) {
         return false;
     }
@@ -1310,7 +1311,7 @@ bool checkReauditCameraPathInvarianceAndLedgerAccounting(core::WorkQueue& workQu
 }
 
 bool checkPhysicalLaplaceTidesCoriolisAndBaroclinicDriving() {
-    auto fixture = buildPlanetFixture(42U, 2U, 4U, 2600.0, 0.0);
+    auto fixture = buildPlanetFixture(42U, 2U, 8U, 2600.0, 0.0);
     if (!fixture || !fixture->snapshot) {
         return false;
     }
@@ -2037,13 +2038,137 @@ bool checkAllPhase4E1AuditReproductions() {
            checkOneMillionYearPercolationGateAndAtlasLandingParity(workQueue);
 }
 
+bool checkAuthoritativePendingMobileFluidIngestion() {
+    // P0-18: Verify surface-flow-patch directly ingests authoritative CrustalSurfaceState::pendingMobileSurfaceFluid
+    // at its TRUE surface lava temperature & basalt EOS properties (never jacked up to deep L=5 mantle temperature).
+    planetRun::PlanetRun run{};
+    planetRun::Configuration configuration{};
+    configuration.seed = 42U;
+    configuration.surfaceRefinements = 3U;
+    configuration.stepCount = 10U;
+    configuration.targetStep = 0U;
+    configuration.mixingAmplitude = 0.0;
+    if (!run.start(configuration)) {
+        return false;
+    }
+    planetRun::Status status{};
+    for (int attempt = 0; attempt < 2000; ++attempt) {
+        status = run.read();
+        if (status.phase == planetRun::Phase::paused && status.snapshot != nullptr) {
+            break;
+        }
+        if (status.phase == planetRun::Phase::failed) {
+            return false;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    if (!status.snapshot || !status.snapshot->crustalSurface || !status.snapshot->sample ||
+        !status.snapshot->sample->matter || !status.snapshot->sample->matter->grid) {
+        return false;
+    }
+
+    auto modifiedSnapshot = std::make_shared<planetRun::Snapshot>(*status.snapshot);
+    auto modifiedCrustal =
+        std::make_shared<simulation::crustalSurface::CrustalSurfaceState>(*status.snapshot->crustalSurface);
+    // Test specifically that a hotter deep mantle cell (1950 K, solid/locked) does NOT override 1480 K basalt lava!
+    const auto hierarchy =
+        simulation::sphericalMultigrid::acquireSphericalGridHierarchy(modifiedCrustal->subdivisionLevel);
+    if (!hierarchy || hierarchy->gridsByLevel.empty()) {
+        return false;
+    }
+    const auto& surfaceGrid = *hierarchy->gridsByLevel.back();
+    const std::uint32_t targetCell = surfaceGrid.totalCellCount / 7U;
+    const auto& targetDirCore = surfaceGrid.cellDirections[targetCell];
+    const glm::dvec3 targetDirection =
+        glm::normalize(glm::dvec3{targetDirCore.coordinateX, targetDirCore.coordinateY, targetDirCore.coordinateZ});
+
+    // Make elevation flat/uniform so regional cascade is inactive and pendingMobileSurfaceFluid is read directly!
+    std::fill(modifiedCrustal->surfaceElevationMeters.begin(), modifiedCrustal->surfaceElevationMeters.end(), 0.0f);
+    std::fill(modifiedCrustal->surfaceSkinTemperatureKelvin.begin(),
+              modifiedCrustal->surfaceSkinTemperatureKelvin.end(), 300.0f);
+    std::fill(modifiedCrustal->emplacedSurfaceFluidThicknessMeters.begin(),
+              modifiedCrustal->emplacedSurfaceFluidThicknessMeters.end(), 0.0f);
+    std::fill(modifiedCrustal->surfaceFluidHeatFluxWattsPerSquareMeter.begin(),
+              modifiedCrustal->surfaceFluidHeatFluxWattsPerSquareMeter.end(), 0.0f);
+    modifiedCrustal->impactCatalog.macroCraters.clear();
+    std::fill(modifiedCrustal->impactCatalog.cellImpactFluencePerSquareKilometer.begin(),
+              modifiedCrustal->impactCatalog.cellImpactFluencePerSquareKilometer.end(), 0.0f);
+    modifiedCrustal->revision += 77U;
+    modifiedCrustal->pendingMobileSurfaceFluid.cells.clear();
+    modifiedCrustal->pendingMobileSurfaceFluid.speciesEntryOffsets.clear();
+    modifiedCrustal->pendingMobileSurfaceFluid.speciesEntries.clear();
+    modifiedCrustal->pendingMobileSurfaceFluid.cells.push_back(
+        simulation::crustalSurface::PendingMobileSurfaceFluidCell{
+            .cellIndex = targetCell,
+            .thicknessMeters = 3.2,
+            .temperatureKelvin = 1480.0,
+            .sourceTemperatureKelvin = 1520.0,
+            .remainingSpreadDurationSeconds = 1200.0,
+            .solidusTemperatureKelvin = 1320.0,
+            .liquidusTemperatureKelvin = 1580.0,
+            .lockupCrystalFraction = 0.55,
+            .fluidDensityKilogramsPerCubicMeter = 2850.0,
+            .naturalLogLiquidViscosityPascalSeconds = std::log(120.0),
+            .specificHeatCapacityJoulesPerKilogramKelvin = 1220.0,
+            .latentHeatOfFusionJoulesPerKilogram = 4.0e5,
+            .thermalEmissivity = 0.91,
+        });
+    modifiedCrustal->pendingMobileSurfaceFluid.speciesEntryOffsets = {0U, 1U};
+    modifiedCrustal->pendingMobileSurfaceFluid.speciesEntries = {
+        simulation::crustalSurface::PendingMobileSurfaceFluidSpeciesEntry{
+            .speciesKey = static_cast<std::uint8_t>(simulation::thermodynamics::basaltComponent),
+            .thicknessMeters = 3.2,
+        }};
+
+    // Deliberately raise the coarse L=5 mantle cell temperature to 1950 K (while keeping it solid/locked) to prove
+    // surface-flow-patch NEVER jacks erupted surface lava up to deep mantle temperature via max(T_mantle, T_skin)!
+    planetRun::MaterialColumn::States modifiedMaterialStates(modifiedSnapshot->material.begin(),
+                                                             modifiedSnapshot->material.end());
+    for (auto& materialCell : modifiedMaterialStates) {
+        materialCell.temperatureKelvin = 1950.0;
+        for (auto& component : materialCell.components) {
+            component.solidMassKilograms += component.liquidMassKilograms;
+            component.liquidMassKilograms = 0.0;
+        }
+    }
+    modifiedSnapshot->material =
+        planetRun::MaterialColumn(status.snapshot->sample->matter->fields, std::move(modifiedMaterialStates));
+    modifiedSnapshot->crustalSurface = modifiedCrustal;
+    auto modifiedContinuation = status.snapshot->sample->continuation;
+    modifiedContinuation.crustalSurface = modifiedCrustal;
+    modifiedSnapshot->sample =
+        std::make_shared<const planetRun::PlanetSampleStore::Sample>(planetRun::PlanetSampleStore::Sample{
+            status.snapshot->sample->matter, status.snapshot->sample->time, std::move(modifiedContinuation)});
+
+    LocalSurfaceFlowPatch pendingPatch{};
+    const auto clock = modifiedSnapshot->sample->time.elapsedSeconds.toSimulationClock();
+    initializeLocalSurfaceFlowPatch(pendingPatch, *modifiedSnapshot, targetDirection, clock);
+    if (!pendingPatch.hasActiveMobileFlow || pendingPatch.state.cells.empty()) {
+        std::fprintf(stderr, "  [p0-18-pending-fluid] Patch failed to activate from pendingMobileSurfaceFluid!\n");
+        return false;
+    }
+
+    const std::size_t centerIndex =
+        static_cast<std::size_t>(pendingPatch.gridSideCells / 2U) * pendingPatch.gridSideCells +
+        (pendingPatch.gridSideCells / 2U);
+    const auto& centerCell = pendingPatch.state.cells[centerIndex];
+    const bool depthMatches = std::abs(centerCell.mobileDepthMeters - 3.2) < 0.05;
+    const bool temperatureMatches = std::abs(centerCell.temperatureKelvin - 1480.0) < 5.0;
+    const bool densityMatches = std::abs(centerCell.densityKilogramsPerCubicMeter - 2850.0) < 5.0;
+    const bool viscosityMatches = std::abs(centerCell.liquidViscosityPascalSeconds - 120.0) < 5.0;
+    std::printf("  [p0-18-pending-fluid] active=%d depth=%.3f m T=%.1f K (mantle=1950 K) rho=%.1f eta=%.1f\n",
+                pendingPatch.hasActiveMobileFlow ? 1 : 0, centerCell.mobileDepthMeters, centerCell.temperatureKelvin,
+                centerCell.densityKilogramsPerCubicMeter, centerCell.liquidViscosityPascalSeconds);
+    return depthMatches && temperatureMatches && densityMatches && viscosityMatches;
+}
+
 } // namespace
 
 bool checkLocalSurfaceFlowPatch() {
     return checkZeroForcingQuiescentPatch() && checkTidalDrivingSubstrateAndMultiSubstepLedger() &&
            checkZeroVisualToPhysicsContamination() && checkSmallHotSpotDetectionAndInvalidGravityRejection() &&
            checkCameraIndependentPersistentWorldTiles() && checkAllPhase4E1AuditReproductions() &&
-           checkCoupledFluidDomainsAndPersistence();
+           checkCoupledFluidDomainsAndPersistence() && checkAuthoritativePendingMobileFluidIngestion();
 }
 
 } // namespace derivean::engine::test

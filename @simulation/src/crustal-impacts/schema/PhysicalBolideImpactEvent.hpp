@@ -74,6 +74,7 @@ struct CrustalImpactSurfaceFeedback {
     std::vector<float> cellPlasticDamageBoost;
     std::vector<float> cellImpactMeltThicknessMeters;
     std::vector<float> cellShockHeatFluxWattsPerSquareMeter;
+    double stepDurationSeconds = 0.0;
     bool hasAnyStratigraphyOrReliefChange = false;
     bool hasAnyThermalOrMeltChange = false;
     bool hasAnyDamageChange = false;

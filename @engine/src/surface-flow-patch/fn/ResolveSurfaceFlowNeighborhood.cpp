@@ -162,7 +162,9 @@ std::vector<WetNeighborDomainTarget> detectWetMooreNeighborDomainsForDryPatch(co
                               dryPatch.southAxisUnit * (southMeters / planetRadiusMeters));
     };
 
-    bool anyPotentialFluidNearby = authoritativeElevation.hasAnyPotentialCascadeMobileFluid;
+    bool anyPotentialFluidNearby = authoritativeElevation.hasAnyPotentialCascadeMobileFluid ||
+                                   (planetSnapshot.crustalSurface != nullptr &&
+                                    !planetSnapshot.crustalSurface->pendingMobileSurfaceFluid.cells.empty());
     if (!anyPotentialFluidNearby) {
         constexpr std::array<glm::dvec2, 5U> cornerProbesMeters{
             {{0.0, 0.0}, {-124.0, -124.0}, {124.0, -124.0}, {-124.0, 124.0}, {124.0, 124.0}}};
@@ -194,7 +196,7 @@ std::vector<WetNeighborDomainTarget> detectWetMooreNeighborDomainsForDryPatch(co
                 continue;
             }
             applyAuthoritativeElevationAndCascadeMeltToFlowColumn(authoritativeElevation, direction,
-                                                                  authoritativeElevationHint, sampled);
+                                                                  authoritativeElevationHint, sampled, &planetSnapshot);
             if (evaluateInitialMobileLayerSample(sampled).mobileDepthMeters >
                 simulation::surfaceFlow::defaultWettingThresholdMeters) {
                 const WorldSurfaceFlowTileKey ownerKey = quantizeWorldSurfaceFlowTileKey(

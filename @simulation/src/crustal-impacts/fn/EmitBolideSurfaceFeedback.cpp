@@ -199,15 +199,20 @@ void emitBolidePhysicalSurfaceFeedback(const world::voronoiSphere::VoronoiSphere
         }
     }
 
-    // 3. Shock waste-heat radiative flux delivery (solid crust AND molten magma ocean).
-    if (response.shockThermalEnergyJoules > 0.0 && thermalWeightAreaSum > 0.0 && stepDurationSeconds > 0.0) {
+    // 3. Strictly partitioned residual shock waste-heat radiative flux delivery (solid crust AND molten magma ocean):
+    //    excludes impactMeltEnthalpyJoules already booked into impact melt volume (zero 165% double-counting).
+    if (stepDurationSeconds > 0.0) {
+        surfaceFeedbackOut.stepDurationSeconds = std::max(surfaceFeedbackOut.stepDurationSeconds, stepDurationSeconds);
+    }
+    const double residualHeatEnergyJoules = response.residualShockHeatEnergyJoules;
+    if (residualHeatEnergyJoules > 0.0 && thermalWeightAreaSum > 0.0 && stepDurationSeconds > 0.0) {
         const double effectiveDurationSeconds = std::max(stepDurationSeconds, 1.0);
         for (std::size_t slot = 0U; slot < footprintCells.size(); ++slot) {
             if (!(thermalWeights[slot] > 0.0)) {
                 continue;
             }
-            const double heatFluxWattsPerSquareMeter = (response.shockThermalEnergyJoules * thermalWeights[slot]) /
-                                                       (thermalWeightAreaSum * effectiveDurationSeconds);
+            const double heatFluxWattsPerSquareMeter =
+                (residualHeatEnergyJoules * thermalWeights[slot]) / (thermalWeightAreaSum * effectiveDurationSeconds);
             if (heatFluxWattsPerSquareMeter > 0.0) {
                 surfaceFeedbackOut.cellShockHeatFluxWattsPerSquareMeter[footprintCells[slot]] +=
                     static_cast<float>(heatFluxWattsPerSquareMeter);

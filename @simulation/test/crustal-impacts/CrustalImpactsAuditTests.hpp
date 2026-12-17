@@ -9,6 +9,7 @@
 #include "chronology/constant/JulianTime.hpp"
 #include "crustal-impacts/constant/ImpactScalingConstants.hpp"
 #include "crustal-impacts/fn/BakeImpactCraterOnGrid.hpp"
+#include "crustal-impacts/fn/BolideImpactPhysics.hpp"
 #include "crustal-impacts/fn/BuildImpactCraterSpatialIndex.hpp"
 #include "crustal-impacts/fn/EvaluateImpactCraterCatalog.hpp"
 #include "crustal-impacts/fn/EvaluateImpactCraterProfile.hpp"
@@ -933,6 +934,107 @@ inline void checkObliqueEllipticalCratersAndButterflyEjecta(int& failures) {
         failures,
         bakedBasinAspectRatio > 1.5 && transferVolumeRelativeError < 1.0e-12 && floatBakedVolumeRelativeError < 1.0e-8,
         "Resolved grazing L=7 basin bakes elliptically along impact azimuth (>1.5x) with <1e-8 volume error");
+
+    // P0-3: Single continuous Brown (2002) x Neukum (2001) flux across 0.5 m -> 12 m -> 220 m -> 2.2 km -> 30 km.
+    const double oneMegayearSeconds = 1.0e6 * chronology::secondsPerJulianYear;
+    const double localBandCount = integrateExpectedProjectileImpactCount(0.5, minimumExplicitBolideDiameterMeters, 0.0,
+                                                                         oneMegayearSeconds, planetRadiusMeters);
+    const double macroBandCount = integrateExpectedMacroImpactCount(0.0, oneMegayearSeconds, planetRadiusMeters);
+    const double combinedBandCount = integrateExpectedProjectileImpactCount(
+        0.5, maximumExplicitBolideDiameterMeters, 0.0, oneMegayearSeconds, planetRadiusMeters);
+    const double fluxContinuityRelativeError =
+        std::abs((localBandCount + macroBandCount) - combinedBandCount) / std::max(combinedBandCount, 1.0);
+    const double fluxLeftOfJoin = evaluateProjectileDifferentialFluxPerMeterPerSecond(
+        minimumExplicitBolideDiameterMeters * (1.0 - 1.0e-6), 0.0, planetRadiusMeters);
+    const double fluxRightOfJoin = evaluateProjectileDifferentialFluxPerMeterPerSecond(
+        minimumExplicitBolideDiameterMeters * (1.0 + 1.0e-6), 0.0, planetRadiusMeters);
+    const double joinFluxRatio = fluxLeftOfJoin / std::max(fluxRightOfJoin, 1.0e-30);
+    const double modernTwoTwentyMeterPerMegayear = integrateExpectedProjectileImpactCount(
+        220.0, maximumExplicitBolideDiameterMeters, 4.5e9 * chronology::secondsPerJulianYear,
+        4.501e9 * chronology::secondsPerJulianYear, planetRadiusMeters);
+    requireSimulationCondition(failures,
+                               fluxContinuityRelativeError < 1.0e-12 && std::abs(joinFluxRatio - 1.0) < 1.0e-4 &&
+                                   modernTwoTwentyMeterPerMegayear > 10.0 && modernTwoTwentyMeterPerMegayear < 30.0,
+                               "Unified impact flux is strictly continuous across 0.5 m -> 12 m -> 220 m -> 2.2 km -> "
+                               "30 km (zero 1200x cliff)");
+
+    // P0-12: Oblique grazing crater at 60 deg latitude has true spherical tangent aspect <= 2.5 and no crossrange
+    // oversteepening (crossrange peak slope <= circular peak slope).
+    const double sixtyDegreesRadians = std::numbers::pi / 3.0;
+    const core::Vector3Double sixtyLatCenter =
+        core::normalizeVector({std::cos(sixtyDegreesRadians), std::sin(sixtyDegreesRadians), 0.0});
+    const auto sixtyLatDims = computeVolumeConservingCraterDimensions(10'000.0, 9.81);
+    ImpactCraterRecord sixtyLatGrazing{
+        .centerDirectionX = static_cast<float>(sixtyLatCenter.coordinateX),
+        .centerDirectionY = static_cast<float>(sixtyLatCenter.coordinateY),
+        .centerDirectionZ = static_cast<float>(sixtyLatCenter.coordinateZ),
+        .rimRadiusMeters = static_cast<float>(sixtyLatDims.rimRadiusMeters),
+        .excavationDepthMeters = static_cast<float>(sixtyLatDims.excavationDepthMeters),
+        .rimHeightMeters = static_cast<float>(sixtyLatDims.rimHeightMeters),
+        .centralUpliftHeightMeters = static_cast<float>(sixtyLatDims.centralUpliftHeightMeters),
+        .complexityBlend = static_cast<float>(sixtyLatDims.complexityBlend),
+        .impactAngleRadians = static_cast<float>(6.0 * std::numbers::pi / 180.0),
+        .impactAzimuthRadians = 0.0F, // Pure east-west along 60 deg parallel where 1/cos(lat) = 2x if broken.
+    };
+    const auto sixtyLatGeometry = prepareObliqueCraterGeometry(sixtyLatGrazing);
+    const double sixtyLatAspectRatio = sixtyLatGeometry.semiMajorAxisMeters / sixtyLatGeometry.semiMinorAxisMeters;
+    ImpactCraterRecord circularReference = sixtyLatGrazing;
+    circularReference.impactAngleRadians = static_cast<float>(0.5 * std::numbers::pi);
+    double peakCircularSlope = 0.0;
+    double peakGrazingCrossSlope = 0.0;
+    for (int sampleStep = 1; sampleStep < 100; ++sampleStep) {
+        const double fraction = static_cast<double>(sampleStep) / 100.0;
+        const auto circularSample =
+            evaluateImpactCraterProfile(circularReference, fraction * sixtyLatDims.rimRadiusMeters);
+        const auto grazingCrossSample = evaluateObliqueImpactCraterProfileWithGeometry(
+            sixtyLatGrazing, sixtyLatGeometry, 0.0, fraction * sixtyLatGeometry.semiMinorAxisMeters);
+        peakCircularSlope = std::max(peakCircularSlope, std::abs(circularSample.radialSlopeMetersPerMeter));
+        peakGrazingCrossSlope =
+            std::max(peakGrazingCrossSlope, std::abs(grazingCrossSample.crossrangeSlopeMetersPerMeter));
+    }
+    requireSimulationCondition(
+        failures,
+        sixtyLatAspectRatio <= 2.5 && sixtyLatAspectRatio > 1.0 &&
+            peakGrazingCrossSlope <= peakCircularSlope * (1.0 + 1.0e-6),
+        "Oblique grazing crater at 60 deg latitude keeps aspect <= 2.5:1 with zero crossrange oversteepening");
+
+    // P0-4: Strict shock energy partition (impactMeltEnthalpy + residualShockHeat == shockThermalEnergy).
+    const BolideSpeciesCatalog partitionSpeciesCatalog =
+        resolveBolideSpeciesCatalog(thermodynamics::defaultComponentLaws());
+    const double testBolideDiameter = 8'000.0;
+    const double testBolideMass =
+        3300.0 * (std::numbers::pi / 6.0) * testBolideDiameter * testBolideDiameter * testBolideDiameter;
+    const PhysicalBolideImpactEvent partitionBolide{
+        .impactTimeSeconds = 100.0,
+        .impactDirectionUnit = {0.0, 1.0, 0.0},
+        .projectileMassKilograms = testBolideMass,
+        .projectileDensityKilogramsPerCubicMeter = 3300.0,
+        .projectileSpeciesKey = partitionSpeciesCatalog.silicateChondriticSpeciesKey,
+        .impactSpeedMetersPerSecond = 20'000.0,
+        .impactAngleRadians = 0.35 * std::numbers::pi,
+        .kineticEnergyJoules = 0.5 * testBolideMass * 20'000.0 * 20'000.0,
+    };
+    const LocalImpactTargetProperties partitionTarget{
+        .surfaceGravityMetersPerSecondSquared = 9.81,
+        .escapeVelocityMetersPerSecond = 11'186.0,
+        .planetRadiusMeters = planetRadiusMeters,
+        .targetDensityKilogramsPerCubicMeter = 2950.0,
+        .surfaceSkinTemperatureKelvin = 290.0,
+        .structuralSolidusTemperatureKelvin = 1320.0,
+        .structuralLiquidusTemperatureKelvin = 1580.0,
+        .targetSpecificHeatJoulesPerKilogramKelvin = 1250.0,
+        .targetLatentHeatJoulesPerKilogram = 4.5e5,
+    };
+    const auto partitionResponse = computeBolideImpactResponse(partitionBolide, partitionTarget);
+    const double partitionRelativeError =
+        std::abs((partitionResponse.impactMeltEnthalpyJoules + partitionResponse.residualShockHeatEnergyJoules) -
+                 partitionResponse.shockThermalEnergyJoules) /
+        std::max(partitionResponse.shockThermalEnergyJoules, 1.0);
+    requireSimulationCondition(
+        failures,
+        partitionResponse.impactMeltEnthalpyJoules > 0.0 && partitionResponse.residualShockHeatEnergyJoules > 0.0 &&
+            partitionRelativeError < 1.0e-12,
+        "Shock thermal energy strictly partitions into melt enthalpy + residual heat (zero 165% double counting)");
 
     if (currentTest.verbose) {
         std::printf("[crustalImpacts] 4G-5 oblique audit: shoemakerGrazing=%.4f grazingRatio=%.3f "

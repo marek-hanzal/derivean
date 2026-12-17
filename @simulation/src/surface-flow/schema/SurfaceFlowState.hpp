@@ -10,6 +10,8 @@ struct SurfaceFlowCellState {
     double bedElevationMeters = 0.0;
     double mobileDepthMeters = 0.0;
     double accretedBedThicknessMeters = 0.0;
+    // Temperature [K] of accretedBedThicknessMeters (<= 0 falls back to min(substrateTemperatureKelvin, T_lock)).
+    double accretedBedTemperatureKelvin = 0.0;
     double temperatureKelvin = 300.0;
     double densityKilogramsPerCubicMeter = 3300.0;
     double liquidMassFraction = 0.0;

@@ -25,6 +25,7 @@ struct PersistentBolideCraterEdit {
     double radiativeCoolingRateCoefficient = 2.0e-12;
     double impactMeltVolumeCubicMeters = 0.0;
     double shockThermalEnergyJoules = 0.0;
+    double analyticalEjectaVolumeScale = 1.0;
     double excavationDurationSeconds = 0.0;
     int lastCommittedExcavationStep = 6;
     glm::vec3 floorMatteAlbedoRgb{0.052f, 0.049f, 0.046f};

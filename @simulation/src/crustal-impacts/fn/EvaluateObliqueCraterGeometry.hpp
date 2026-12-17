@@ -38,20 +38,25 @@ struct PreparedObliqueCraterGeometry {
     return 0.5 * std::acos(std::clamp(1.0 - 2.0 * clampedUniform, -1.0, 1.0));
 }
 
-// Smooth C^2 grazing crater elongation (Gault & Wedekind 1978; Bottke et al. 2000; Collins et al. 2011):
-// exactly 1.0 for theta >= 15 deg, rising quintically up to 2.35x for ultra-grazing <= 4 deg Messier-like impacts.
-[[nodiscard]] inline double computeObliqueCraterAspectRatio(double impactAngleRadians) noexcept {
+// Smooth C^2 grazing crater elongation (Gault & Wedekind 1978; Herrick & Forsberg-Taylor 2003; Collins et al. 2011):
+// 1.0 for theta >= 15 deg, rising quintically up to 2.35x for simple grazing craters and circularized gently by
+// gravity collapse for complex craters (<= 2.01x, strictly <= 2.5x).
+[[nodiscard]] inline double computeObliqueCraterAspectRatio(double impactAngleRadians,
+                                                            double complexityBlend = 0.0) noexcept {
     if (!(impactAngleRadians < grazingEllipticityThresholdRadians)) {
         return 1.0;
     }
     const double grazingFraction = (grazingEllipticityThresholdRadians - impactAngleRadians) /
                                    (grazingEllipticityThresholdRadians - ultraGrazingReferenceAngleRadians);
-    return 1.0 + maximumGrazingAspectRatioExcess * evaluateQuinticSmoothstep(0.0, 1.0, grazingFraction);
+    const double complexityAttenuation = 1.0 - 0.25 * std::clamp(complexityBlend, 0.0, 1.0);
+    return 1.0 + maximumGrazingAspectRatioExcess * complexityAttenuation *
+                     evaluateQuinticSmoothstep(0.0, 1.0, grazingFraction);
 }
 
-[[nodiscard]] inline double computeObliqueCraterSemiMajorFactor(double impactAngleRadians) noexcept {
+[[nodiscard]] inline double computeObliqueCraterSemiMajorFactor(double impactAngleRadians,
+                                                                double complexityBlend = 0.0) noexcept {
     return impactAngleRadians < grazingEllipticityThresholdRadians
-               ? std::sqrt(computeObliqueCraterAspectRatio(impactAngleRadians))
+               ? std::sqrt(computeObliqueCraterAspectRatio(impactAngleRadians, complexityBlend))
                : 1.0;
 }
 
@@ -113,8 +118,10 @@ struct PreparedObliqueCraterGeometry {
     if (!(rimRadiusMeters > 0.0)) {
         return 0.0;
     }
-    const double outerMultiple = computeEjectaOuterRadiusMultiple(static_cast<double>(crater.complexityBlend));
-    const double semiMajorFactor = computeObliqueCraterSemiMajorFactor(static_cast<double>(crater.impactAngleRadians));
+    const double complexityBlend = std::clamp(static_cast<double>(crater.complexityBlend), 0.0, 1.0);
+    const double outerMultiple = computeEjectaOuterRadiusMultiple(complexityBlend);
+    const double semiMajorFactor =
+        computeObliqueCraterSemiMajorFactor(static_cast<double>(crater.impactAngleRadians), complexityBlend);
     return rimRadiusMeters * semiMajorFactor * outerMultiple;
 }
 
@@ -201,7 +208,7 @@ inline void computeImpactDownrangeAxes(const core::Vector3Double& centerDirectio
     prepared.isElliptical = impactAngleRadians < grazingEllipticityThresholdRadians;
 
     const double semiMajorFactor =
-        prepared.isElliptical ? computeObliqueCraterSemiMajorFactor(impactAngleRadians) : 1.0;
+        prepared.isElliptical ? computeObliqueCraterSemiMajorFactor(impactAngleRadians, complexityBlend) : 1.0;
     prepared.semiMajorAxisMeters = rimRadiusMeters * semiMajorFactor;
     prepared.semiMinorAxisMeters = rimRadiusMeters / semiMajorFactor;
     prepared.outerBoundingRadiusMeters = prepared.semiMajorAxisMeters * prepared.outerMultiple;

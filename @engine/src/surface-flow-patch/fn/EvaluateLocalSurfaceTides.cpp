@@ -32,10 +32,18 @@ namespace {
     return 0.5 * (3.0 * cosineAngle * cosineAngle - 1.0);
 }
 
+struct LocalBoussinesqReference {
+    double referenceTemperatureKelvin = 0.0;
+    double referenceDepthMeters = 0.0;
+};
+
+// Uses spatially uniform patch mean depth h_ref so grad(potential) equals the true Boussinesq baroclinic term
+// -0.5 * g * h_ref * grad(alpha * dT) without injecting a spurious +0.5 * g * alpha * dT * grad(h) bed-slope force.
 [[nodiscard]] double evaluateBoussinesqBaroclinicPotentialJoulesPerKilogram(
     const LocalSurfaceFlowPatch& patch, std::size_t cellIndex,
-    const simulation::surfaceFlow::SurfaceFlowCellState& cell, double referenceTemperatureKelvin) noexcept {
-    if (cellIndex >= patch.cellThermalExpansivitiesPerKelvin.size() || !(referenceTemperatureKelvin > 0.0) ||
+    const simulation::surfaceFlow::SurfaceFlowCellState& cell, const LocalBoussinesqReference& reference) noexcept {
+    if (cellIndex >= patch.cellThermalExpansivitiesPerKelvin.size() || !(reference.referenceTemperatureKelvin > 0.0) ||
+        !(reference.referenceDepthMeters > 0.0) ||
         !(cell.mobileDepthMeters > simulation::surfaceFlow::defaultWettingThresholdMeters)) {
         return 0.0;
     }
@@ -43,15 +51,16 @@ namespace {
     if (!(thermalExpansivity > 0.0)) {
         return 0.0;
     }
-    const double temperatureAnomalyKelvin = cell.temperatureKelvin - referenceTemperatureKelvin;
-    return -0.5 * cell.gravityMetersPerSecondSquared * cell.mobileDepthMeters * thermalExpansivity *
+    const double temperatureAnomalyKelvin = cell.temperatureKelvin - reference.referenceTemperatureKelvin;
+    return -0.5 * cell.gravityMetersPerSecondSquared * reference.referenceDepthMeters * thermalExpansivity *
            temperatureAnomalyKelvin;
 }
 
-[[nodiscard]] double computeLocalBoussinesqReferenceTemperatureKelvin(const LocalSurfaceFlowPatch& patch) noexcept {
+[[nodiscard]] LocalBoussinesqReference computeLocalBoussinesqReference(const LocalSurfaceFlowPatch& patch) noexcept {
     double minimumTemperature = std::numeric_limits<double>::max();
     double maximumTemperature = 0.0;
     double temperatureSum = 0.0;
+    double depthSum = 0.0;
     std::size_t wetCount = 0U;
     for (const auto& cell : patch.state.cells) {
         if (cell.mobileDepthMeters > simulation::surfaceFlow::defaultWettingThresholdMeters &&
@@ -59,13 +68,18 @@ namespace {
             minimumTemperature = std::min(minimumTemperature, cell.temperatureKelvin);
             maximumTemperature = std::max(maximumTemperature, cell.temperatureKelvin);
             temperatureSum += cell.temperatureKelvin;
+            depthSum += cell.mobileDepthMeters;
             ++wetCount;
         }
     }
     if (wetCount == 0U || minimumTemperature == maximumTemperature) {
-        return 0.0;
+        return {};
     }
-    return temperatureSum / static_cast<double>(wetCount);
+    const double inverseWetCount = 1.0 / static_cast<double>(wetCount);
+    return LocalBoussinesqReference{
+        .referenceTemperatureKelvin = temperatureSum * inverseWetCount,
+        .referenceDepthMeters = depthSum * inverseWetCount,
+    };
 }
 
 } // namespace
@@ -176,7 +190,7 @@ void applyPatchAstronomicalForcing(LocalSurfaceFlowPatch& patch, const simulatio
     const bool hasGraphAreas =
         patch.sharedGraph && patch.sharedGraph->cellAreasSquareMeters.size() == patch.state.cells.size();
     const double defaultCellArea = patch.cellSpacingMeters * patch.cellSpacingMeters;
-    const double boussinesqReferenceTemperatureKelvin = computeLocalBoussinesqReferenceTemperatureKelvin(patch);
+    const LocalBoussinesqReference boussinesqReference = computeLocalBoussinesqReference(patch);
 
     const auto updateRowBand = [&](std::size_t rowBegin, std::size_t rowEnd) noexcept {
         for (std::size_t row = rowBegin; row < rowEnd; ++row) {
@@ -203,8 +217,8 @@ void applyPatchAstronomicalForcing(LocalSurfaceFlowPatch& patch, const simulatio
                                       std::max(0.0, glm::dot(direction, forcing.sunDirectionUnit));
                 }
 
-                const double baroclinicPotential = evaluateBoussinesqBaroclinicPotentialJoulesPerKilogram(
-                    patch, index, cell, boussinesqReferenceTemperatureKelvin);
+                const double baroclinicPotential =
+                    evaluateBoussinesqBaroclinicPotentialJoulesPerKilogram(patch, index, cell, boussinesqReference);
                 cell.tidalPotentialJoulesPerKilogram = astronomicalPotential + baroclinicPotential;
                 cell.solarIrradianceWattsPerSquareMeter = solarIrradiance;
 

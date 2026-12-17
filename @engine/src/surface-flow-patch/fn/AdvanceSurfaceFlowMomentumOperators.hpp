@@ -2,8 +2,10 @@
 
 #include "surface-flow-patch/schema/LocalAstronomicalTidalForcing.hpp"
 #include "surface-flow-patch/schema/LocalSurfaceFlowPatch.hpp"
+#include "surface-flow-patch/schema/WorldSurfaceFlowSeamDescriptor.hpp"
 #include "time/schema/SimulationClock.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <glm/vec3.hpp>
@@ -67,14 +69,23 @@ void initializePatchPlanetaryEdgeDischarges(LocalSurfaceFlowPatch& patch,
                                             const simulation::time::SimulationClock& initialClock);
 
 // Optional coupled-border discharge reader for one tile inside a coupled multi-tile domain.
+// Carries both normal seam edges and the adjacent neighbor tile's parallel tangential edge halo.
 struct TileBorderDischargeView {
     const double* discharges = nullptr;
     std::uint32_t edgeCount = 0U;
     double axisSign = 1.0;
     bool reverseSlotOrder = false;
+    const double* neighborInternalDischarges = nullptr;
+    TileBorderSide neighborBorderSide = TileBorderSide::West;
+    std::uint32_t neighborGridSideCells = 0U;
+    bool reverseTangentialSlotOrder = false;
 
     [[nodiscard]] bool valid() const noexcept {
         return discharges != nullptr && edgeCount > 0U;
+    }
+
+    [[nodiscard]] bool hasTangentialHalo() const noexcept {
+        return neighborInternalDischarges != nullptr && neighborGridSideCells >= 2U;
     }
 
     [[nodiscard]] double readAxisAlignedDischarge(std::uint32_t slot) const noexcept {
@@ -83,6 +94,28 @@ struct TileBorderDischargeView {
         }
         const std::uint32_t mappedSlot = reverseSlotOrder ? (edgeCount - 1U - slot) : slot;
         return axisSign * discharges[mappedSlot];
+    }
+
+    [[nodiscard]] double readTangentialEdgeDischarge(std::uint32_t alongSlot) const noexcept {
+        if (!hasTangentialHalo() || alongSlot + 1U >= neighborGridSideCells) {
+            return 0.0;
+        }
+        const std::uint32_t mappedFirst =
+            reverseTangentialSlotOrder ? (neighborGridSideCells - 1U - alongSlot) : alongSlot;
+        const std::uint32_t mappedSecond =
+            reverseTangentialSlotOrder ? (neighborGridSideCells - 2U - alongSlot) : (alongSlot + 1U);
+        const std::uint32_t lowerSlot = std::min(mappedFirst, mappedSecond);
+        const double directionSign = reverseTangentialSlotOrder ? -1.0 : 1.0;
+        if (neighborBorderSide == TileBorderSide::North || neighborBorderSide == TileBorderSide::South) {
+            const std::uint32_t neighborRow =
+                neighborBorderSide == TileBorderSide::North ? 0U : (neighborGridSideCells - 1U);
+            return directionSign * neighborInternalDischarges[horizontalInternalEdgeIndex(neighborRow, lowerSlot,
+                                                                                          neighborGridSideCells)];
+        }
+        const std::uint32_t neighborColumn =
+            neighborBorderSide == TileBorderSide::West ? 0U : (neighborGridSideCells - 1U);
+        return directionSign *
+               neighborInternalDischarges[verticalInternalEdgeIndex(lowerSlot, neighborColumn, neighborGridSideCells)];
     }
 };
 

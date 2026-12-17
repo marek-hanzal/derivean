@@ -57,8 +57,8 @@ bool populateNeighborhoodBaseOverlay(
                 overlay = {};
                 return false;
             }
-            applyAuthoritativeElevationAndCascadeMeltToFlowColumn(authoritativeElevation, direction,
-                                                                  authoritativeElevationHint, interpolated);
+            applyAuthoritativeElevationAndCascadeMeltToFlowColumn(
+                authoritativeElevation, direction, authoritativeElevationHint, interpolated, &planetSnapshot);
             const InitialMobileLayerSample mobileLayer = evaluateInitialMobileLayerSample(interpolated);
             const double initialSkinTemperatureKelvin =
                 (std::isfinite(interpolated.surfaceSkinTemperatureKelvin) &&

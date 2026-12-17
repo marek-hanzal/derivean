@@ -31,14 +31,6 @@ constexpr std::uint64_t fallbackLocalBolideSeed = 0x9E3779B97F4A7C15ULL;
 constexpr std::uint64_t localBucketDomainSalt = 0xD1B54A32D192ED03ULL;
 constexpr double maximumSafePitchRadians = 89.0 * std::numbers::pi / 180.0;
 
-[[nodiscard]] double modernLocalBolideRatePerSecondAtEarthArea() noexcept {
-    const double minimumCumulative = std::pow(localBolideMinimumDiameterMeters, -localBolideCumulativeDiameterSlope);
-    const double maximumCumulative = std::pow(localBolideMaximumDiameterMeters, -localBolideCumulativeDiameterSlope);
-    const double modernAnnualCount =
-        localBolideModernEarthCumulativeRateAtOneMeterPerYear * std::max(minimumCumulative - maximumCumulative, 0.0);
-    return modernAnnualCount / static_cast<double>(simulation::chronology::secondsPerJulianYear);
-}
-
 [[nodiscard]] core::Vector3Double sampleUniformSphereDirection(std::uint64_t firstHash,
                                                                std::uint64_t secondHash) noexcept {
     const double cosinePolar = 1.0 - 2.0 * hashToUnitOpenClosedDouble(firstHash);
@@ -217,8 +209,8 @@ void generateLocalBolideBucket(std::uint64_t effectiveSeed, std::uint64_t bucket
     const bool isMetallicIron = query.speciesCatalog.metallicIronSpeciesKey != 0U &&
                                 event.projectileSpeciesKey == query.speciesCatalog.metallicIronSpeciesKey;
     const double transientVolume =
-        std::max(0.0884 * response.transientCraterDiameterMeters * response.transientCraterDiameterMeters *
-                     response.transientCraterDiameterMeters,
+        std::max(transientBowlVolumeGeometricFactor * response.transientCraterDiameterMeters *
+                     response.transientCraterDiameterMeters * response.transientCraterDiameterMeters,
                  1.0);
     const double meltFraction =
         response.hitSolidCrust ? std::clamp(response.impactMeltVolumeCubicMeters / transientVolume, 0.0, 1.0) : 1.0;
@@ -259,24 +251,12 @@ void generateLocalBolideBucket(std::uint64_t effectiveSeed, std::uint64_t bucket
 } // namespace
 
 double computeImpactorFluxRateFactor(double planetAgeSeconds) noexcept {
-    const double safeAgeSeconds = std::max(planetAgeSeconds, 0.0);
-    return 1.0 + hadeanToPresentFluxContrastRatio * std::exp(-safeAgeSeconds / earlyBombardmentDecayTimescaleSeconds);
+    return computeBombardmentChronologyFactor(planetAgeSeconds);
 }
 
 double integrateExpectedLocalBolideCount(double beginSeconds, double endSeconds, double planetRadiusMeters) noexcept {
-    if (!(endSeconds > beginSeconds) || !(planetRadiusMeters > 0.0) || !std::isfinite(beginSeconds) ||
-        !std::isfinite(endSeconds)) {
-        return 0.0;
-    }
-    const double safeBegin = std::max(beginSeconds, 0.0);
-    const double safeEnd = std::max(endSeconds, safeBegin);
-    const double areaRatio =
-        (4.0 * std::numbers::pi * planetRadiusMeters * planetRadiusMeters) / earthReferenceSurfaceAreaSquareMeters;
-    const double linearSeconds = safeEnd - safeBegin;
-    const double exponentialSeconds = hadeanToPresentFluxContrastRatio * earlyBombardmentDecayTimescaleSeconds *
-                                      (std::exp(-safeBegin / earlyBombardmentDecayTimescaleSeconds) -
-                                       std::exp(-safeEnd / earlyBombardmentDecayTimescaleSeconds));
-    return modernLocalBolideRatePerSecondAtEarthArea() * areaRatio * (linearSeconds + exponentialSeconds);
+    return integrateExpectedProjectileImpactCount(localBolideMinimumDiameterMeters, localBolideMaximumDiameterMeters,
+                                                  beginSeconds, endSeconds, planetRadiusMeters);
 }
 
 std::vector<LocalBolideArrivalEvent> generateLocalBolideImpactsInInterval(

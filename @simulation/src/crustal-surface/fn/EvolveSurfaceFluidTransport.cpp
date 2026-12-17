@@ -8,6 +8,7 @@
 #include "crustal-surface/fn/StratigraphyMultiSpeciesInventory.hpp"
 #include "crustal-surface/fn/SurfaceFluidThermalCommit.hpp"
 #include "matter/fn/MaterialTotals.hpp"
+#include "thermodynamics/fn/ComponentLaws.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
@@ -216,7 +217,8 @@ SurfaceFluidTransportSummary evolveSurfaceFluidTransport(const world::voronoiSph
     if (!activeSpeciesKeys.empty() && totalInputFluidVolume > 0.0) {
         std::ranges::sort(activeSpeciesKeys);
         const std::size_t activeSpeciesCount = activeSpeciesKeys.size();
-        const double lockupFraction = std::clamp(configuration.surfaceFluidLockupCrystalFraction, 0.25, 0.90);
+        const double defaultLockupFraction = std::clamp(configuration.surfaceFluidLockupCrystalFraction, 0.25, 0.90);
+        const auto componentLaws = thermodynamics::defaultComponentLaws();
 
         std::vector<SurfaceFluidScheduledInjection> injections;
         injections.reserve(sourceOrder.size());
@@ -226,13 +228,28 @@ SurfaceFluidTransportSummary evolveSurfaceFluidTransport(const world::voronoiSph
                 continue;
             }
             const auto& record = fluidSources[sourceIndex];
+            // Derive crystal lockup fraction (1 - meltPercolationThreshold) directly from constituent EOS laws.
+            double weightedLockupSum = 0.0;
+            double weightedFractionSum = 0.0;
+            for (std::uint32_t index = 0U; index < speciesCount; ++index) {
+                const auto& entry = resolvedSpeciesBySource[sourceIndex][index];
+                if (const auto* equation = thermodynamics::findMaterialEquationOfState(componentLaws, entry.speciesKey);
+                    equation != nullptr && equation->meltPercolationThreshold > 0.05 &&
+                    equation->meltPercolationThreshold < 0.95) {
+                    weightedLockupSum += entry.volumeFraction * (1.0 - equation->meltPercolationThreshold);
+                    weightedFractionSum += entry.volumeFraction;
+                }
+            }
+            const double sourceLockupFraction = weightedFractionSum > 1.0e-6
+                                                    ? std::clamp(weightedLockupSum / weightedFractionSum, 0.25, 0.90)
+                                                    : defaultLockupFraction;
             const double spreadDuration = resolveSurfaceFluidSpreadDurationSeconds(record, stepDurationSeconds);
             SurfaceFluidScheduledInjection injection{
                 .injectTimeSeconds = std::max(0.0, maximumSpreadTimeSeconds - spreadDuration),
                 .spreadDurationSeconds = spreadDuration,
                 .sourceTemperatureKelvin = std::max(record.sourceFluidTemperatureKelvin, 1.0),
                 .emergingFluidVolumeCubicMeters = record.emergingFluidVolumeCubicMeters,
-                .rheology = buildSurfaceFluidRecordRheology(record, lockupFraction),
+                .rheology = buildSurfaceFluidRecordRheology(record, sourceLockupFraction),
                 .speciesCount = speciesCount,
                 .distribution = &distributions[sourceIndex],
             };
@@ -406,10 +423,15 @@ SurfaceFluidTransportSummary evolveSurfaceFluidTransport(const world::voronoiSph
                 ++localWettedCount;
                 const std::uint32_t existingCapSlot =
                     capSlotLookup.empty() ? invalidStratigraphyInventorySlot : capSlotLookup[cellIndex];
+                // Pass post-cooling temperature so heat already radiated during gravity-current spreading is not
+                // double-counted when committing the residual solidification flux into surfaceCap.
+                const double postSpreadTemperatureKelvin =
+                    workspace.temperatureKelvin[cellIndex] > 0.0
+                        ? std::min(workspace.temperatureKelvin[cellIndex], workspace.sourceTemperatureKelvin[cellIndex])
+                        : workspace.sourceTemperatureKelvin[cellIndex];
                 commitDepositedSurfaceFluidCell(workspace.cellRheology[cellIndex], cellSpeciesContributions, cellIndex,
-                                                depositedThickness, workspace.sourceTemperatureKelvin[cellIndex],
-                                                stepDurationSeconds, stateInOut, localCapUpdates, existingCapSlot,
-                                                true);
+                                                depositedThickness, postSpreadTemperatureKelvin, stepDurationSeconds,
+                                                stateInOut, localCapUpdates, existingCapSlot, true);
             }
             chunkTotalVolumes[chunkIndex] = localTotalVolume;
             chunkWettedCounts[chunkIndex] = localWettedCount;
