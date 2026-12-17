@@ -475,17 +475,17 @@ CrustalChannelFlowSummary solveImplicitCrustalChannelFlow(const world::voronoiSp
                 const double baseYieldHeight =
                     (0.5 * (columnYieldStresses[first] + columnYieldStresses[second])) / stressPerMeter;
                 // Rey, Vanderhaeghe & Teyssier (2001) / Molnar & Lyon-Caen (1988): normal 35-45 km continents
-                // (+2-4.5 km) and cold 4 km mountains remain confined by their brittle upper-crustal lid (ratio < 1.65
-                // -> zero pancaking); once collisional orogenic thickening drives a warm welt above ~55-70 km (+6-9 km,
-                // ratio > 1.65), GPE stress overcomes lid confinement and activates smooth Poiseuille lower-crustal
-                // plateau spreading.
+                // (+1-4 km) and cold 4 km mountains (ratio ~0.60) remain 100% confined by their brittle upper-crustal
+                // lid (ratio < 1.22 -> zero pancaking); once collisional orogenic thickening drives a warm welt above
+                // ~55-65 km (+6-8.5 km, ratio > 1.22), GPE stress overcomes lid confinement and activates smooth
+                // Poiseuille lower-crustal plateau spreading strictly below 10 km without cliff chatter.
                 const double columnGravitationalPotentialStress =
                     stressPerMeter * std::max(0.0, currentOffsets[higherCell]);
                 const double higherYieldStress = std::max(columnYieldStresses[higherCell], 1.0e6);
                 const double gravitationalStressToStrengthRatio =
                     columnGravitationalPotentialStress / higherYieldStress;
                 const double lidConfinementFactor =
-                    std::clamp(1.0 - (gravitationalStressToStrengthRatio - 1.65) / 0.65, 0.0, 1.0);
+                    std::clamp(1.0 - (gravitationalStressToStrengthRatio - 1.22) / 0.50, 0.0, 1.0);
                 const double yieldHeight = baseYieldHeight * lidConfinementFactor;
 
                 edgeConductances[edgeIndex] = conductance;

@@ -1,4 +1,4 @@
-// Cohesive dry crustal-geology species equation-of-state catalog (~255 lines): defines basalt, felsic/granite,
+// Cohesive dry crustal-geology species equation-of-state catalog (256 lines): defines basalt, felsic/granite,
 // high-pressure eclogite, and volatile sulfur reference densities, solidus/liquidus curves, creep, and reactions.
 #pragma once
 
@@ -69,10 +69,11 @@ inline constexpr MaterialEquationOfState basaltEquationOfState{
     // Rapp & Watson (1995) hydrous/amphibolite basalt anatexis yields ~25-35% buoyant TTG/felsic melt while leaving
     // complementary dense garnet-pyroxenite/eclogitic restite (~65-75%) in the lower crust.
     .partialMeltDifferentiationFraction = 0.30,
-    // Midpoint pressure (~0.22 GPa, ~0.44 GPa at base of ~15.2 km thickened mafic arc crust; Beard & Lofgren 1991;
-    // Rapp & Watson 1995) keeps thin oceanic basalt mafic while differentiating thickened convergent arcs into felsic
-    // cratons.
-    .minimumDifferentiationPressurePascals = 0.22e9,
+    // Midpoint pressure (~0.25 GPa, ~0.50 GPa / 5.0 kbar at Moho base of ~17 km thickened mafic crust; Beard &
+    // Lofgren 1991 3-6.9 kbar; Rapp & Watson 1995 metabasalt dehydration melting onset) keeps normal oceanic basalt
+    // mafic across deep time while differentiating thickened convergent arcs and mafic plateaus into buoyant felsic
+    // cratons with complementary dense eclogitic restite.
+    .minimumDifferentiationPressurePascals = 0.25e9,
     .maximumDifferentiationPressurePascals = 4.5e9,
     .metamorphicProductComponent = eclogiteComponent,
     // Ito & Kennedy (1971) garnet-granulite/eclogite densification boundary (~1.2 GPa at 1,000 K, slope 1.6 MPa/K).

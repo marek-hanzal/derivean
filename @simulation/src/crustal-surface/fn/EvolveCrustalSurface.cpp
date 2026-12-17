@@ -1,4 +1,4 @@
-// Cohesive crustal surface evolution orchestrator (307 lines): coordinates thin-shell plate motion, conservative
+// Cohesive crustal surface evolution orchestrator (308 lines): coordinates thin-shell plate motion, conservative
 // stratigraphy advection and petrology, surface fluid transport, and physical bolide bombardment feedback.
 #include "crustal-surface/fn/EvolveCrustalSurface.hpp"
 
@@ -146,7 +146,8 @@ std::expected<CrustalSurfaceResult, std::string> evolveCrustalSurface(
     std::vector<double> thermalNegativeBuoyancyMass;
     populateThinShellInputs(surfaceGrid, *mapping, fields, states, lookup, mantleInputs, workingState, thinShellInputs,
                             upperMantleTemperatures, upperMantleDensities, dynamicTopography,
-                            thermalLithosphereThicknesses, &thermalNegativeBuoyancyMass, workQueue);
+                            thermalLithosphereThicknesses, &thermalNegativeBuoyancyMass, workQueue,
+                            configuration.lithosphericYieldStrengthScaleFactor);
     thinShellInputs.freeSurfaceStabilizationDurationSeconds = std::max(durationSeconds, 0.0);
 
     CrustalSurfaceResult result{};

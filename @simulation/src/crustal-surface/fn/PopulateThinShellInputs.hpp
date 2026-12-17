@@ -25,6 +25,6 @@ void populateThinShellInputs(const world::voronoiSphere::VoronoiSphereGrid& surf
                              std::vector<double>& upperMantleDensitiesOut, std::vector<double>& dynamicTopographyOut,
                              std::vector<double>& thermalLithosphereThicknessesOut,
                              std::vector<double>* thermalNegativeBuoyancyMassOut = nullptr,
-                             core::WorkQueue* workQueue = nullptr);
+                             core::WorkQueue* workQueue = nullptr, double oceanicYieldStrengthScaleFactor = 1.0);
 
 } // namespace derivean::simulation::crustalSurface

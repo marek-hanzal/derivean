@@ -1,6 +1,7 @@
-// Cohesive parallel stratigraphic petrology & root-removal kernel (562 lines): exact multi-species Clapeyron
-// metamorphism, lower-crustal anatexis, Rayleigh-Taylor delamination, and thermal asthenospheric ablation with
-// O(1) monotone CSR cursors, chemical-family mass conservation, and 1T == NT bitwise determinism.
+// Cohesive parallel stratigraphic petrology & root-removal kernel (585 lines): exact multi-species Clapeyron
+// metamorphism, Moho-pressure lower-crustal anatexis with igneous damage annealing, Rayleigh-Taylor delamination, and
+// thermal asthenospheric ablation with O(1) monotone CSR cursors, chemical-family mass conservation, and 1T == NT
+// bitwise determinism.
 #include "crustal-surface/fn/ApplyStratigraphicPetrology.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
@@ -416,6 +417,11 @@ StratigraphicPetrologySummary applyStratigraphicMetamorphismAndAnatexis(
                     }
                     std::uint32_t candidateAnatexisMask = lowerActiveMask & anatexisSpeciesMask;
                     if (candidateAnatexisMask != 0U) {
+                        const double priorUpperThicknessMeters =
+                            upperActiveMask != 0U
+                                ? computeSpeciesArrayMetrics(upperSpecies, upperActiveMask, lookup).totalThicknessMeters
+                                : 0.0;
+                        double newlyEmplacedBuoyantThicknessMeters = 0.0;
                         std::array<double, maximumIndexedSpeciesKey> preAnatexisLower{};
                         {
                             std::uint32_t copyMask = candidateAnatexisMask;
@@ -439,9 +445,12 @@ StratigraphicPetrologySummary applyStratigraphicMetamorphismAndAnatexis(
                                 continue;
                             }
                             const auto* productEquation = lookup.equations[equation.partialMeltProductComponent];
-                            const double solidus = thermodynamics::solidusTemperatureKelvin(equation, midpointPressure);
+                            // Evaluate Moho dehydration-melting solidus/liquidus at the same Moho-base pressure
+                            // (overburdenPressure) where lowerCrustBaseTemperature is sampled (Rapp & Watson 1995).
+                            const double solidus =
+                                thermodynamics::solidusTemperatureKelvin(equation, overburdenPressure);
                             const double liquidus =
-                                thermodynamics::liquidusTemperatureKelvin(equation, midpointPressure);
+                                thermodynamics::liquidusTemperatureKelvin(equation, overburdenPressure);
                             if (productEquation != nullptr && lowerCrustBaseTemperature > solidus &&
                                 liquidus > solidus) {
                                 const double meltFraction =
@@ -484,6 +493,7 @@ StratigraphicPetrologySummary applyStratigraphicMetamorphismAndAnatexis(
                                     } else {
                                         upperSpecies[productKey] += buoyantThickness;
                                     }
+                                    newlyEmplacedBuoyantThicknessMeters += buoyantThickness;
                                     // Rapp & Watson (1995): complementary dense mafic restite remains in lowerCrust
                                     // conserving exact chemical-family mass and driving eclogite delamination/slab
                                     // pull.
@@ -505,6 +515,19 @@ StratigraphicPetrologySummary applyStratigraphicMetamorphismAndAnatexis(
                                     upperModified = true;
                                 }
                             }
+                        }
+                        // Igneous crystallization and batholith emplacement anneals pre-existing brittle shear damage
+                        // in proportion to the freshly crystallized felsic upper-crust fraction (Bercovici & Ricard
+                        // 2014), preventing nascent continents from inheriting pre-continental oceanic damage.
+                        if (newlyEmplacedBuoyantThicknessMeters > 0.0 && cellIndex < stateInOut.plasticDamage.size()) {
+                            const double totalUpperAfterAnatexis =
+                                priorUpperThicknessMeters + newlyEmplacedBuoyantThicknessMeters;
+                            const double retainedDamageFraction =
+                                std::clamp(priorUpperThicknessMeters / totalUpperAfterAnatexis, 0.0, 1.0);
+                            const double annealedDamage =
+                                static_cast<double>(stateInOut.plasticDamage[cellIndex]) * retainedDamageFraction;
+                            stateInOut.plasticDamage[cellIndex] =
+                                static_cast<float>(std::clamp(annealedDamage, 0.0, 1.0));
                         }
                     }
                     applyRootRemoval(lowerSpecies, lowerActiveMask, lowerCrustLayerIndex, overburdenDepth,

@@ -1,7 +1,8 @@
-// Cohesive parallel 2nd-order TVD MUSCL-Hancock stratigraphic advection & crustal evolution driver (523 lines):
+// Cohesive parallel 2nd-order TVD MUSCL-Hancock stratigraphic & damage advection driver (662 lines):
 // precomputes substep-invariant Voronoi Green-Gauss gradient weights and oriented edge stencils once per step, runs
-// Van Leer (1979) / Darwish & Moukalled (2003) positivity-preserving conservative multi-species gather (1T == NT),
-// and orchestrates convergent subduction + offset arcs, petrology, and implicit ductile channel flow.
+// Van Leer (1979) / Darwish & Moukalled (2003) positivity-preserving conservative multi-species gather and strictly
+// bounded [0, 1] inherited plastic-damage transport (1T == NT), and orchestrates convergent subduction + offset arcs,
+// petrology, and implicit ductile channel flow.
 #include "crustal-surface/fn/AdvectCrustalStratigraphy.hpp"
 
 #include "crustal-surface/fn/ApplyConvergentSubductionAndArcs.hpp"
@@ -393,6 +394,135 @@ double advectLayerSlopeLimitedGather(const PrecomputedAdvectionStencil& stencil,
     return beforeVolume > 0.0 ? (std::abs(afterVolume - beforeVolume) / beforeVolume) : 0.0;
 }
 
+// Strictly bounded 2nd-order TVD MUSCL-Hancock intensive transport of inherited brittle plate damage (Bercovici &
+// Ricard 2014; Van Leer 1979): fossil sutures, rifts, and impact-fracture spokes travel rigidly with moving plates,
+// stay strictly within [0, 1] under arbitrary flow divergence, and are 1T == NT bitwise deterministic.
+void advectPlasticDamageSlopeLimitedGather(const PrecomputedAdvectionStencil& stencil, std::uint32_t cellCount,
+                                           std::size_t edgeCount, std::vector<float>& plasticDamageInOut,
+                                           LayerAdvectionScratch& scratch, core::WorkQueue* workQueue) {
+    std::vector<float> priorDamage = plasticDamageInOut;
+    scratch.gradientEastPerMeter.resize(cellCount);
+    scratch.gradientNorthPerMeter.resize(cellCount);
+    scratch.requestedEdgeVolumesCubicMeters.resize(edgeCount);
+    scratch.donorOutflowScales.resize(cellCount);
+    scratch.scaledOutflowVolumesCubicMeters.resize(cellCount);
+
+    dispatchStratigraphyChunks(
+        cellCount, workQueue, [&](std::size_t /*chunkIndex*/, std::size_t beginCell, std::size_t endCell) noexcept {
+            for (std::size_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
+                const double cellDamage = std::clamp(static_cast<double>(priorDamage[cellIndex]), 0.0, 1.0);
+                const std::uint8_t neighborCount = stencil.gradientNeighborCounts[cellIndex];
+                const GradientNeighborTerm* terms =
+                    stencil.gradientNeighborTerms.data() + cellIndex * maximumAdvectionNeighborsPerCell;
+                double gradientEast = 0.0;
+                double gradientNorth = 0.0;
+                for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
+                    const double neighborDamage =
+                        std::clamp(static_cast<double>(priorDamage[terms[slot].neighborCellIndex]), 0.0, 1.0);
+                    const double difference = neighborDamage - cellDamage;
+                    gradientEast += terms[slot].weightEastPerMeter * difference;
+                    gradientNorth += terms[slot].weightNorthPerMeter * difference;
+                }
+                scratch.gradientEastPerMeter[cellIndex] = gradientEast;
+                scratch.gradientNorthPerMeter[cellIndex] = gradientNorth;
+            }
+        });
+
+    dispatchStratigraphyChunks(
+        edgeCount, workQueue, [&](std::size_t /*chunkIndex*/, std::size_t beginEdge, std::size_t endEdge) noexcept {
+            for (std::size_t edgeIndex = beginEdge; edgeIndex < endEdge; ++edgeIndex) {
+                const double flowArea = stencil.edgeFlowAreaSquareMeters[edgeIndex];
+                if (!(flowArea > 0.0)) {
+                    scratch.requestedEdgeVolumesCubicMeters[edgeIndex] = 0.0;
+                    continue;
+                }
+                const std::uint32_t donor = stencil.edgeDonorCells[edgeIndex];
+                const std::uint32_t receiver = stencil.edgeReceiverCells[edgeIndex];
+                const double donorDamage = std::clamp(static_cast<double>(priorDamage[donor]), 0.0, 1.0);
+                const double receiverDamage = std::clamp(static_cast<double>(priorDamage[receiver]), 0.0, 1.0);
+                const double downwindJump = receiverDamage - donorDamage;
+                const double centeredJump =
+                    scratch.gradientEastPerMeter[donor] * stencil.edgeDonorToReceiverEastMeters[edgeIndex] +
+                    scratch.gradientNorthPerMeter[donor] * stencil.edgeDonorToReceiverNorthMeters[edgeIndex];
+                const double upwindJump = 2.0 * centeredJump - downwindJump;
+                double limitedHalfSlope = 0.0;
+                if (upwindJump * downwindJump > 0.0) {
+                    limitedHalfSlope = (upwindJump * downwindJump) / (upwindJump + downwindJump);
+                }
+                const double minimumPairDamage = std::min(donorDamage, receiverDamage);
+                const double maximumPairDamage = std::max(donorDamage, receiverDamage);
+                const double reconstructedDamage =
+                    std::clamp(donorDamage + stencil.edgeCharacteristicFactors[edgeIndex] * limitedHalfSlope,
+                               minimumPairDamage, maximumPairDamage);
+                scratch.requestedEdgeVolumesCubicMeters[edgeIndex] = reconstructedDamage;
+            }
+        });
+
+    dispatchStratigraphyChunks(
+        cellCount, workQueue, [&](std::size_t /*chunkIndex*/, std::size_t beginCell, std::size_t endCell) noexcept {
+            for (std::size_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
+                const std::uint8_t outgoingCount = stencil.outgoingCounts[cellIndex];
+                if (outgoingCount == 0U) {
+                    scratch.donorOutflowScales[cellIndex] = 1.0;
+                    scratch.scaledOutflowVolumesCubicMeters[cellIndex] = 0.0;
+                    continue;
+                }
+                const std::uint32_t* outgoing =
+                    stencil.outgoingEdges.data() + cellIndex * maximumAdvectionNeighborsPerCell;
+                double requestedOutflowArea = 0.0;
+                for (std::uint8_t slot = 0U; slot < outgoingCount; ++slot) {
+                    requestedOutflowArea += stencil.edgeFlowAreaSquareMeters[outgoing[slot]];
+                }
+                const double maximumSafeOutflowArea = 0.95 * stencil.cellAreaSquareMeters[cellIndex];
+                const double scale = (requestedOutflowArea > maximumSafeOutflowArea && requestedOutflowArea > 0.0)
+                                         ? (maximumSafeOutflowArea / requestedOutflowArea)
+                                         : 1.0;
+                scratch.donorOutflowScales[cellIndex] = scale;
+                scratch.scaledOutflowVolumesCubicMeters[cellIndex] = scale * requestedOutflowArea;
+            }
+        });
+
+    dispatchStratigraphyChunks(
+        cellCount, workQueue, [&](std::size_t /*chunkIndex*/, std::size_t beginCell, std::size_t endCell) noexcept {
+            for (std::size_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
+                const double cellArea = stencil.cellAreaSquareMeters[cellIndex];
+                if (!(cellArea > 0.0)) {
+                    continue;
+                }
+                const double retainedArea =
+                    std::max(0.0, cellArea - scratch.scaledOutflowVolumesCubicMeters[cellIndex]);
+                const double cellDamage = std::clamp(static_cast<double>(priorDamage[cellIndex]), 0.0, 1.0);
+                double weightedDamageSum = retainedArea * cellDamage;
+                double totalWeightArea = retainedArea;
+                const std::uint8_t incomingCount = stencil.incomingCounts[cellIndex];
+                const std::uint32_t* incoming =
+                    stencil.incomingEdges.data() + cellIndex * maximumAdvectionNeighborsPerCell;
+                for (std::uint8_t slot = 0U; slot < incomingCount; ++slot) {
+                    const std::uint32_t edgeIndex = incoming[slot];
+                    const std::uint32_t donorCell = stencil.edgeDonorCells[edgeIndex];
+                    const double incomingArea =
+                        scratch.donorOutflowScales[donorCell] * stencil.edgeFlowAreaSquareMeters[edgeIndex];
+                    if (incomingArea > 0.0) {
+                        weightedDamageSum += incomingArea * scratch.requestedEdgeVolumesCubicMeters[edgeIndex];
+                        totalWeightArea += incomingArea;
+                    }
+                }
+                // Under divergence (totalWeightArea < cellArea), newly accreted off-axis oceanic lithosphere dilutes
+                // low-level smeared damage with intact cooling rock (offAxisFreshFactor = max(0, 1 - 2 * D)), while
+                // active axial rifts and mature fault zones (D >= 0.5) retain full axial weakness without dilution
+                // (Buck 2004; Bercovici & Ricard 2014). Under rigid motion, pure shear, and convergence
+                // (totalWeightArea >= cellArea), inherited sutures advect strictly within [0, 1].
+                const double offAxisFreshFactor = std::max(0.0, 1.0 - 2.0 * cellDamage);
+                const double normalizationArea =
+                    totalWeightArea + offAxisFreshFactor * std::max(0.0, cellArea - totalWeightArea);
+                if (normalizationArea > 0.0) {
+                    plasticDamageInOut[cellIndex] =
+                        static_cast<float>(std::clamp(weightedDamageSum / normalizationArea, 0.0, 1.0));
+                }
+            }
+        });
+}
+
 } // namespace
 
 StratigraphicPetrologySummary evolveCrustalStratigraphy(
@@ -481,6 +611,15 @@ StratigraphicPetrologySummary evolveCrustalStratigraphy(
                 const double substepError = advectLayerSlopeLimitedGather(
                     advectionStencil, cellCount, edgeCount, layerIndex, stateInOut, advectionScratch, workQueue);
                 maximumAdvectionRelativeError = std::max(maximumAdvectionRelativeError, substepError);
+            }
+        }
+        if (stateInOut.plasticDamage.size() == cellCount &&
+            std::ranges::any_of(stateInOut.plasticDamage, [](float damage) noexcept {
+                return damage > 0.0F;
+            })) {
+            for (std::uint32_t substep = 0U; substep < substepCount; ++substep) {
+                advectPlasticDamageSlopeLimitedGather(advectionStencil, cellCount, edgeCount, stateInOut.plasticDamage,
+                                                      advectionScratch, workQueue);
             }
         }
     }
