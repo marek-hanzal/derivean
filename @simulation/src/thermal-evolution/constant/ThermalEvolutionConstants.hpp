@@ -16,10 +16,12 @@ inline constexpr double defaultConjugateGradientRelativeTolerance = 1.0e-13;
 inline constexpr std::uint32_t defaultMaximumConjugateGradientIterations = 1024U;
 inline constexpr double defaultEnergyBalanceRelativeTolerance = 1.0e-10;
 
-// Effective molten magma-ocean foundering chill-skin thickness [m] (Solomatov 2000; Elkins-Tanton 2008):
-// ~0.25 m gives ~20 kW/m^2 at 2000 K. Once the outer shell cools below rheological lock-up, the conductive
-// solid lid thickness grows physically via the Stefan enthalpy-deficit integral up to the cell geometric
+// Effective turbulent silicate magma-ocean thermal boundary-layer skin thickness [m] (Solomatov 2000; Elkins-Tanton
+// 2012; Lebrun et al. 2013): 10 mm (0.010 m) gives physical incandescent radiative equilibrium T_skin ~ 1,455 K
+// (~234 kW/m^2) for a 2,040 K magma ocean with exact conductive-radiative balance while keeping early magma-ocean
+// crystallization on the physical multi-century timescale. Once the outer shell cools below rheological lock-up, the
+// conductive solid lid thickness grows physically via the Stefan enthalpy-deficit integral up to the cell geometric
 // half-thickness (r_outer - r_centroid), matching Turcotte & Schubert (2014) Ch. 4 half-space cooling.
-inline constexpr double defaultMoltenConvectiveSkinMeters = 0.25;
+inline constexpr double defaultMoltenConvectiveSkinMeters = 0.010;
 
 } // namespace derivean::simulation::thermalEvolution

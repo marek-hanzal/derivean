@@ -1,4 +1,4 @@
-// Cohesive parallel 2nd-order TVD MUSCL-Hancock stratigraphic, damage & thermal-lithosphere advection driver (~989
+// Cohesive parallel 2nd-order TVD MUSCL-Hancock stratigraphic, damage & thermal-lithosphere advection driver (~1010
 // lines): precomputes substep-invariant Voronoi Green-Gauss gradient weights and oriented edge stencils once per step,
 // runs Van Leer (1979) / Darwish & Moukalled (2003) positivity-preserving conservative multi-species gather and
 // strictly bounded intensive transport for plastic damage and oceanic cooling thickness (Parsons & Sclater 1977; Stein
@@ -939,9 +939,9 @@ StratigraphicPetrologySummary evolveCrustalStratigraphy(
     std::vector<double>& trenchDrawdown =
         (trenchFlexuralDrawdownMetersOut != nullptr) ? *trenchFlexuralDrawdownMetersOut : localTrenchDrawdown;
     std::vector<double> cellColdSlabThermalDeficitJoules;
-    const ConvergentSubductionSummary subductionSummary =
-        applyConvergentSubductionAndArcMagmatism(surfaceGrid, lookup, inputs, durationSeconds, stateInOut,
-                                                 &trenchDrawdown, workQueue, &cellColdSlabThermalDeficitJoules);
+    ConvergentSubductionSummary subductionSummary = applyConvergentSubductionAndArcMagmatism(
+        surfaceGrid, lookup, inputs, durationSeconds, stateInOut, &trenchDrawdown, workQueue,
+        &cellColdSlabThermalDeficitJoules, &mapping);
 
     StratigraphicPetrologySummary petrologySummary = applyStratigraphicMetamorphismAndAnatexis(
         surfaceGrid, lookup, inputs, durationSeconds, stateInOut, workQueue, &mapping);
@@ -956,6 +956,7 @@ StratigraphicPetrologySummary evolveCrustalStratigraphy(
     petrologySummary.subductionMantleRecycledMassKilograms = subductionSummary.mantleRecycledMassKilograms;
     petrologySummary.arcEmplacedCrustVolumeCubicMeters = subductionSummary.arcEmplacedVolumeCubicMeters;
     petrologySummary.arcEmplacedCrustMassKilograms = subductionSummary.arcEmplacedMassKilograms;
+    petrologySummary.columnSubductionRecycledMasses = std::move(subductionSummary.columnSubductionRecycledMasses);
     petrologySummary.accretedRidgeBasaltVolumeCubicMeters = accretedRidgeBasaltVolumeCubicMeters;
     petrologySummary.accretedRidgeBasaltMassKilograms = accretedRidgeBasaltMassKilograms;
     petrologySummary.columnRidgeAccretedBasaltMassKilograms = std::move(columnRidgeAccretedBasaltMassKilograms);
@@ -982,6 +983,10 @@ StratigraphicPetrologySummary evolveCrustalStratigraphy(
         }
     }
     petrologySummary.channelFlowTransportedVolumeCubicMeters = channelFlowSummary.transportedCrustVolumeCubicMeters;
+    petrologySummary.channelFlowAttemptedActiveStep = channelFlowSummary.attemptedActiveStep;
+    petrologySummary.channelFlowKktSignViolationCount = channelFlowSummary.kktSignViolationCount;
+    petrologySummary.channelFlowDonorClampSubstepCount = channelFlowSummary.donorClampSubstepCount;
+    petrologySummary.channelFlowAiryOvershootSubstepCount = channelFlowSummary.airyOvershootSubstepCount;
     petrologySummary.channelFlowUnconvergedSubstepCount = channelFlowSummary.unconvergedSubstepCount;
     petrologySummary.maximumAdvectionVolumeConservationRelativeError = maximumAdvectionRelativeError;
     petrologySummary.activeSubductionTrenchCellCount = subductionSummary.activeTrenchCellCount;

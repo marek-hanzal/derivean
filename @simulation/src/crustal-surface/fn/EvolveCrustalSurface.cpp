@@ -331,6 +331,10 @@ std::expected<CrustalSurfaceResult, std::string> evolveCrustalSurface(
         result.accretedRidgeBasaltVolumeCubicMeters = petrologySummary.accretedRidgeBasaltVolumeCubicMeters;
         result.accretedRidgeBasaltMassKilograms = petrologySummary.accretedRidgeBasaltMassKilograms;
         result.channelFlowTransportedVolumeCubicMeters = petrologySummary.channelFlowTransportedVolumeCubicMeters;
+        result.channelFlowAttemptedActiveStep = petrologySummary.channelFlowAttemptedActiveStep;
+        result.channelFlowKktSignViolationCount = petrologySummary.channelFlowKktSignViolationCount;
+        result.channelFlowDonorClampSubstepCount = petrologySummary.channelFlowDonorClampSubstepCount;
+        result.channelFlowAiryOvershootSubstepCount = petrologySummary.channelFlowAiryOvershootSubstepCount;
         result.channelFlowUnconvergedSubstepCount = petrologySummary.channelFlowUnconvergedSubstepCount;
         result.activeSubductionTrenchCellCount = petrologySummary.activeSubductionTrenchCellCount;
         result.activeVolcanicArcCellCount = petrologySummary.activeVolcanicArcCellCount;
@@ -338,6 +342,7 @@ std::expected<CrustalSurfaceResult, std::string> evolveCrustalSurface(
         result.arcFluxNinetyPercentAreaFraction = petrologySummary.arcFluxNinetyPercentAreaFraction;
         result.columnColdSlabThermalDeficitJoules = petrologySummary.columnColdSlabThermalDeficitJoules;
         result.columnRecycledRootMasses = petrologySummary.columnRecycledRootMasses;
+        result.columnSubductionRecycledMasses = petrologySummary.columnSubductionRecycledMasses;
         result.columnRidgeAccretedBasaltMassKilograms = petrologySummary.columnRidgeAccretedBasaltMassKilograms;
     }
 

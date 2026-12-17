@@ -1,7 +1,8 @@
-// Cohesive implicit backward-Euler ductile lower-crustal channel-flow solver (~840 lines): strictly lower-crustal EOS
+// Cohesive implicit backward-Euler ductile lower-crustal channel-flow solver (~1090 lines): strictly lower-crustal EOS
 // brittle-ductile quadrature gated on homologous temperature T_base > 0.55 * T_solidus, cached sorted Voronoi CSR
 // topology, strictly local damped active-set SPD M-matrix solved via reusable spherical geometric multigrid PCG with
-// post-solve KKT sign/yield verification and adaptive substepping, and conservative multi-species parallel gather with
+// strict post-solve KKT sign/yield, donor-clamp, and Airy-monotonicity verification (adaptive up to 32 substeps with
+// local monotone flux damping and zero silent imperfect commits), and conservative multi-species parallel gather with
 // exact 1T == NT determinism (Bird 1991; Clark & Royden 2000; Rey et al. 2001).
 #include "crustal-surface/fn/SolveCrustalChannelFlow.hpp"
 
@@ -32,9 +33,9 @@ constexpr std::uint32_t quadratureSliceCount = 6U;
 constexpr double referenceChannelStrainRatePerSecond = 1.0e-15;
 constexpr double poiseuilleChannelFactor = 12.0;
 constexpr double ductileChannelActivationSolidusFraction = 0.55;
-constexpr std::uint32_t maximumChannelActiveSetIterations = 16U;
+constexpr std::uint32_t maximumChannelActiveSetIterations = 24U;
 constexpr std::uint32_t maximumChannelLinearIterations = 64U;
-constexpr std::uint32_t maximumChannelAdaptiveSubsteps = 8U;
+constexpr std::uint32_t maximumChannelAdaptiveSubsteps = 32U;
 constexpr double intermediateChannelLinearRelativeTolerance = 1.0e-4;
 constexpr double finalChannelLinearRelativeTolerance = 1.0e-6;
 constexpr double channelDonorScaleSubstepThreshold = 0.90;
@@ -136,23 +137,35 @@ struct IncomingChannelFlux {
     double crustVolumeCubicMeters = 0.0;
 };
 
-void applyConservativeChannelLayerTransfer(std::uint32_t cellCount, std::uint32_t layerIndex,
-                                           std::span<const double> inverseCellAreas,
-                                           std::span<const double> donorOutflowFractions,
-                                           std::span<const std::uint8_t> incomingCounts,
-                                           std::span<const IncomingChannelFlux> incomingFluxes,
-                                           std::span<const double> donorMobileThicknesses,
-                                           CrustalSurfaceState& stateInOut, core::WorkQueue* workQueue) {
+struct ChannelLayerTransferConservationError {
+    double totalVolumeRelativeError = 0.0;
+    double maximumSpeciesVolumeRelativeError = 0.0;
+};
+
+[[nodiscard]] ChannelLayerTransferConservationError applyConservativeChannelLayerTransfer(
+    std::uint32_t cellCount, std::uint32_t layerIndex, std::span<const double> cellAreas,
+    std::span<const double> inverseCellAreas, std::span<const double> donorOutflowFractions,
+    std::span<const std::uint8_t> incomingCounts, std::span<const IncomingChannelFlux> incomingFluxes,
+    std::span<const double> donorMobileThicknesses, CrustalSurfaceState& stateInOut, core::WorkQueue* workQueue) {
     StratigraphyLayerSnapshot snapshot{};
     captureStratigraphyLayerSnapshot(stateInOut, layerIndex, snapshot, workQueue);
 
     const std::size_t chunkCount = std::max<std::size_t>(
         1U, (static_cast<std::size_t>(cellCount) + channelFlowChunkSize - 1U) / channelFlowChunkSize);
     std::vector<StratigraphyChunkInventory> chunkInventories(chunkCount);
+    std::vector<double> chunkBeforeTotalVolumes(chunkCount, 0.0);
+    std::vector<double> chunkAfterTotalVolumes(chunkCount, 0.0);
+    std::vector<std::array<double, maximumIndexedSpeciesKey>> chunkBeforeSpeciesVolumes(chunkCount);
+    std::vector<std::array<double, maximumIndexedSpeciesKey>> chunkAfterSpeciesVolumes(chunkCount);
 
     dispatchChannelChunks(cellCount, workQueue, [&](std::size_t chunkIndex, std::size_t begin, std::size_t end) {
         auto& localChunk = chunkInventories[chunkIndex];
+        std::array<double, maximumIndexedSpeciesKey> priorSpeciesThicknessByKey{};
         std::array<double, maximumIndexedSpeciesKey> speciesThicknessByKey{};
+        world::CompensatedSum localBeforeTotalVolume{};
+        world::CompensatedSum localAfterTotalVolume{};
+        std::array<world::CompensatedSum, maximumIndexedSpeciesKey> localBeforeSpeciesVolumes{};
+        std::array<world::CompensatedSum, maximumIndexedSpeciesKey> localAfterSpeciesVolumes{};
 
         for (std::size_t cellIndex = begin; cellIndex < end; ++cellIndex) {
             const auto currentCell = static_cast<std::uint32_t>(cellIndex);
@@ -181,8 +194,22 @@ void applyConservativeChannelLayerTransfer(std::uint32_t cellCount, std::uint32_
                 continue;
             }
 
+            const double cellArea = cellAreas[currentCell];
             const double priorCellThickness =
                 std::max(static_cast<double>(snapshot.priorThicknessMeters[currentCell]), 0.0);
+            if (priorCellThickness > 0.0 && cellArea > 0.0) {
+                std::uint32_t priorMask = 0U;
+                accumulateSnapshotLayerSpecies(snapshot, currentCell, priorCellThickness, priorCellThickness,
+                                               priorSpeciesThicknessByKey, priorMask);
+                while (priorMask != 0U) {
+                    const auto key = static_cast<std::uint8_t>(std::countr_zero(priorMask));
+                    priorMask &= priorMask - 1U;
+                    const double speciesVolume = priorSpeciesThicknessByKey[key] * cellArea;
+                    world::accumulate(localBeforeSpeciesVolumes[key], speciesVolume);
+                    world::accumulate(localBeforeTotalVolume, speciesVolume);
+                }
+            }
+
             const double retainedThickness = priorCellThickness * std::clamp(1.0 - outflowFraction, 0.0, 1.0);
             std::uint32_t activeMask = 0U;
             if (retainedThickness > 0.0) {
@@ -208,13 +235,62 @@ void applyConservativeChannelLayerTransfer(std::uint32_t cellCount, std::uint32_
                 }
             }
 
+            if (activeMask != 0U && cellArea > 0.0) {
+                std::uint32_t auditMask = activeMask;
+                while (auditMask != 0U) {
+                    const auto key = static_cast<std::uint8_t>(std::countr_zero(auditMask));
+                    auditMask &= auditMask - 1U;
+                    const double speciesVolume = speciesThicknessByKey[key] * cellArea;
+                    world::accumulate(localAfterSpeciesVolumes[key], speciesVolume);
+                    world::accumulate(localAfterTotalVolume, speciesVolume);
+                }
+            }
+
             commitActiveSpeciesMaskToChunk(stateInOut, layerIndex, currentCell, speciesThicknessByKey, activeMask,
                                            localChunk);
+        }
+
+        chunkBeforeTotalVolumes[chunkIndex] = world::combined(localBeforeTotalVolume);
+        chunkAfterTotalVolumes[chunkIndex] = world::combined(localAfterTotalVolume);
+        for (std::size_t key = 0U; key < maximumIndexedSpeciesKey; ++key) {
+            chunkBeforeSpeciesVolumes[chunkIndex][key] = world::combined(localBeforeSpeciesVolumes[key]);
+            chunkAfterSpeciesVolumes[chunkIndex][key] = world::combined(localAfterSpeciesVolumes[key]);
         }
     });
 
     assembleStratigraphyChunkInventories(stateInOut.layerMultiSpeciesInventories[layerIndex], chunkInventories,
                                          workQueue);
+
+    world::CompensatedSum totalBeforeSum{};
+    world::CompensatedSum totalAfterSum{};
+    std::array<world::CompensatedSum, maximumIndexedSpeciesKey> beforeSpeciesSums{};
+    std::array<world::CompensatedSum, maximumIndexedSpeciesKey> afterSpeciesSums{};
+    for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {
+        world::accumulate(totalBeforeSum, chunkBeforeTotalVolumes[chunkIndex]);
+        world::accumulate(totalAfterSum, chunkAfterTotalVolumes[chunkIndex]);
+        for (std::size_t key = 0U; key < maximumIndexedSpeciesKey; ++key) {
+            world::accumulate(beforeSpeciesSums[key], chunkBeforeSpeciesVolumes[chunkIndex][key]);
+            world::accumulate(afterSpeciesSums[key], chunkAfterSpeciesVolumes[chunkIndex][key]);
+        }
+    }
+    const double totalBefore = world::combined(totalBeforeSum);
+    const double totalAfter = world::combined(totalAfterSum);
+    ChannelLayerTransferConservationError conservationError{};
+    if (totalBefore > 0.0) {
+        conservationError.totalVolumeRelativeError = std::abs(totalAfter - totalBefore) / totalBefore;
+    }
+    for (std::size_t key = 1U; key < maximumIndexedSpeciesKey; ++key) {
+        const double speciesBefore = world::combined(beforeSpeciesSums[key]);
+        const double speciesAfter = world::combined(afterSpeciesSums[key]);
+        if (speciesBefore > 0.0) {
+            conservationError.maximumSpeciesVolumeRelativeError =
+                std::max(conservationError.maximumSpeciesVolumeRelativeError,
+                         std::abs(speciesAfter - speciesBefore) / speciesBefore);
+        } else if (speciesAfter > 0.0) {
+            conservationError.maximumSpeciesVolumeRelativeError = 1.0;
+        }
+    }
+    return conservationError;
 }
 
 // Evaluates the strictly convex Bingham Poiseuille variational objective E(h) = 0.5 * sum A_i (h_i - h_i^0)^2 +
@@ -275,16 +351,20 @@ void applyConservativeChannelLayerTransfer(std::uint32_t cellCount, std::uint32_
 struct SingleChannelSubstepResult {
     bool hasPotentiallyActiveEdge = false;
     bool qualityAccepted = true;
+    bool donorClamped = false;
+    bool airyOvershoot = false;
     std::uint32_t activeEdgeCount = 0U;
     std::uint32_t activeSetIterationsCompleted = 0U;
     std::uint32_t signViolationCount = 0U;
     double transportedCrustVolumeCubicMeters = 0.0;
+    double totalVolumeConservationRelativeError = 0.0;
+    double maximumSpeciesVolumeConservationRelativeError = 0.0;
 };
 
 [[nodiscard]] SingleChannelSubstepResult solveChannelFlowSingleSubstep(
     const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid, const SpeciesPropertyLookup& lookup,
     const StratigraphyEvolutionInputs& inputs, double substepDurationSeconds, std::uint32_t totalSubstepCount,
-    bool commitEvenIfImperfect, CrustalSurfaceState& stateInOut, core::WorkQueue* workQueue) {
+    bool allowLocalFluxDamping, CrustalSurfaceState& stateInOut, core::WorkQueue* workQueue) {
     SingleChannelSubstepResult substepResult{};
     const std::uint32_t cellCount = surfaceGrid.totalCellCount;
     const std::size_t edgeCount = surfaceGrid.edges.size();
@@ -743,107 +823,136 @@ struct SingleChannelSubstepResult {
     std::vector<double> donorOutflowFractions(cellCount, 0.0);
     std::vector<double> chunkTransportedVolumes(cellChunkCount, 0.0);
     std::vector<double> chunkMinimumDonorScales(cellChunkCount, 1.0);
-    dispatchChannelChunks(
-        cellCount, workQueue, [&](std::size_t chunkIndex, std::size_t begin, std::size_t end) noexcept {
-            world::CompensatedSum localTransportedVolume{};
-            double localMinimumDonorScale = 1.0;
-            for (std::size_t cellIndex = begin; cellIndex < end; ++cellIndex) {
-                const auto currentCell = static_cast<std::uint32_t>(cellIndex);
-                const std::uint8_t neighborCount = surfaceGrid.cellPolygonVertexCounts[currentCell];
-                double requested = 0.0;
-                for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
-                    const std::uint32_t edgeIndex = surfaceGrid.cellIncidentEdgeIndices[currentCell][slot];
-                    const double edgeSign = static_cast<double>(surfaceGrid.cellIncidentEdgeSigns[currentCell][slot]);
-                    const double outwardVolume = edgeSign * signedEdgeCrustVolumes[edgeIndex];
-                    if (outwardVolume > 0.0) {
-                        requested += outwardVolume;
-                    }
-                }
-                if (!(requested > 0.0)) {
-                    continue;
-                }
-                const double availableVolume = mobileThicknesses[currentCell] * cellAreas[currentCell];
-                const double maximumSafeOutflow = 0.85 * availableVolume;
-                const double scale = (requested > maximumSafeOutflow) ? (maximumSafeOutflow / requested) : 1.0;
-                donorScales[currentCell] = scale;
-                localMinimumDonorScale = std::min(localMinimumDonorScale, scale);
-                const double actualOutflow = scale * requested;
-                donorOutflowFractions[currentCell] =
-                    availableVolume > 0.0 ? std::clamp(actualOutflow / availableVolume, 0.0, 0.85) : 0.0;
-                world::accumulate(localTransportedVolume, actualOutflow);
-            }
-            chunkTransportedVolumes[chunkIndex] = world::combined(localTransportedVolume);
-            chunkMinimumDonorScales[chunkIndex] = localMinimumDonorScale;
-        });
-    world::CompensatedSum totalTransportedVolume{};
-    double minimumDonorScale = 1.0;
-    for (std::size_t chunkIndex = 0U; chunkIndex < cellChunkCount; ++chunkIndex) {
-        world::accumulate(totalTransportedVolume, chunkTransportedVolumes[chunkIndex]);
-        minimumDonorScale = std::min(minimumDonorScale, chunkMinimumDonorScales[chunkIndex]);
-    }
-
-    substepResult.transportedCrustVolumeCubicMeters = world::combined(totalTransportedVolume);
-    if (!(substepResult.transportedCrustVolumeCubicMeters > 0.0)) {
-        substepResult.qualityAccepted = (totalSignViolations == 0U);
-        return substepResult;
-    }
-
-    // Pack canonical incoming channel-flow stencils and verify discrete Airy-elevation maximum principle locally.
     std::vector<std::uint8_t> incomingCounts(cellCount, 0U);
     std::vector<IncomingChannelFlux> incomingFluxes(static_cast<std::size_t>(cellCount) *
                                                     maximumChannelNeighborsPerCell);
     std::vector<std::uint8_t> chunkAnyAiryOvershoot(cellChunkCount, 0U);
-    dispatchChannelChunks(
-        cellCount, workQueue, [&](std::size_t chunkIndex, std::size_t begin, std::size_t end) noexcept {
-            std::uint8_t localOvershoot = 0U;
-            for (std::size_t cellIndex = begin; cellIndex < end; ++cellIndex) {
-                const auto currentCell = static_cast<std::uint32_t>(cellIndex);
-                const std::uint8_t neighborCount = surfaceGrid.cellPolygonVertexCounts[currentCell];
-                const std::size_t baseSlot = cellIndex * maximumChannelNeighborsPerCell;
-                std::uint8_t count = 0U;
-                double incomingVolumeSum = 0.0;
-                double maximumLocalInitialAiry = airyElevations[currentCell];
-                for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
-                    const std::uint32_t edgeIndex = surfaceGrid.cellIncidentEdgeIndices[currentCell][slot];
-                    const double edgeSign = static_cast<double>(surfaceGrid.cellIncidentEdgeSigns[currentCell][slot]);
-                    const double outwardVolume = edgeSign * signedEdgeCrustVolumes[edgeIndex];
-                    if (!(outwardVolume < 0.0)) {
+
+    const auto evaluateFluxQuality = [&](double fluxScale) noexcept {
+        dispatchChannelChunks(
+            cellCount, workQueue, [&](std::size_t chunkIndex, std::size_t begin, std::size_t end) noexcept {
+                world::CompensatedSum localTransportedVolume{};
+                double localMinimumDonorScale = 1.0;
+                for (std::size_t cellIndex = begin; cellIndex < end; ++cellIndex) {
+                    const auto currentCell = static_cast<std::uint32_t>(cellIndex);
+                    const std::uint8_t neighborCount = surfaceGrid.cellPolygonVertexCounts[currentCell];
+                    double requested = 0.0;
+                    for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
+                        const std::uint32_t edgeIndex = surfaceGrid.cellIncidentEdgeIndices[currentCell][slot];
+                        const double edgeSign =
+                            static_cast<double>(surfaceGrid.cellIncidentEdgeSigns[currentCell][slot]);
+                        const double outwardVolume = fluxScale * edgeSign * signedEdgeCrustVolumes[edgeIndex];
+                        if (outwardVolume > 0.0) {
+                            requested += outwardVolume;
+                        }
+                    }
+                    if (!(requested > 0.0)) {
+                        donorScales[currentCell] = 1.0;
+                        donorOutflowFractions[currentCell] = 0.0;
                         continue;
                     }
-                    const auto& edge = surfaceGrid.edges[edgeIndex];
-                    const std::uint32_t donorCell =
-                        (edge.firstCellIndex == currentCell) ? edge.secondCellIndex : edge.firstCellIndex;
-                    const double incomingVolume = donorScales[donorCell] * (-outwardVolume);
-                    if (incomingVolume > 0.0 && count < maximumChannelNeighborsPerCell) {
-                        incomingFluxes[baseSlot + count] = IncomingChannelFlux{
-                            .donorCellIndex = donorCell,
-                            .crustVolumeCubicMeters = incomingVolume,
-                        };
-                        incomingVolumeSum += incomingVolume;
-                        maximumLocalInitialAiry = std::max(maximumLocalInitialAiry, airyElevations[donorCell]);
-                        ++count;
+                    const double availableVolume = mobileThicknesses[currentCell] * cellAreas[currentCell];
+                    const double maximumSafeOutflow = 0.85 * availableVolume;
+                    const double scale = (requested > maximumSafeOutflow) ? (maximumSafeOutflow / requested) : 1.0;
+                    donorScales[currentCell] = scale;
+                    localMinimumDonorScale = std::min(localMinimumDonorScale, scale);
+                    const double actualOutflow = scale * requested;
+                    donorOutflowFractions[currentCell] =
+                        availableVolume > 0.0 ? std::clamp(actualOutflow / availableVolume, 0.0, 0.85) : 0.0;
+                    world::accumulate(localTransportedVolume, actualOutflow);
+                }
+                chunkTransportedVolumes[chunkIndex] = world::combined(localTransportedVolume);
+                chunkMinimumDonorScales[chunkIndex] = localMinimumDonorScale;
+            });
+        world::CompensatedSum totalTransportedVolume{};
+        double minimumDonorScale = 1.0;
+        for (std::size_t chunkIndex = 0U; chunkIndex < cellChunkCount; ++chunkIndex) {
+            world::accumulate(totalTransportedVolume, chunkTransportedVolumes[chunkIndex]);
+            minimumDonorScale = std::min(minimumDonorScale, chunkMinimumDonorScales[chunkIndex]);
+        }
+
+        const double transportedVolume = world::combined(totalTransportedVolume);
+        substepResult.transportedCrustVolumeCubicMeters = transportedVolume;
+        if (!(transportedVolume > 0.0)) {
+            substepResult.donorClamped = false;
+            substepResult.airyOvershoot = false;
+            substepResult.qualityAccepted = (totalSignViolations == 0U);
+            return;
+        }
+
+        // Pack canonical incoming channel-flow stencils and verify discrete Airy-elevation maximum principle locally.
+        dispatchChannelChunks(
+            cellCount, workQueue, [&](std::size_t chunkIndex, std::size_t begin, std::size_t end) noexcept {
+                std::uint8_t localOvershoot = 0U;
+                for (std::size_t cellIndex = begin; cellIndex < end; ++cellIndex) {
+                    const auto currentCell = static_cast<std::uint32_t>(cellIndex);
+                    const std::uint8_t neighborCount = surfaceGrid.cellPolygonVertexCounts[currentCell];
+                    const std::size_t baseSlot = cellIndex * maximumChannelNeighborsPerCell;
+                    std::uint8_t count = 0U;
+                    double incomingVolumeSum = 0.0;
+                    double maximumLocalInitialAiry = airyElevations[currentCell];
+                    for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
+                        const std::uint32_t edgeIndex = surfaceGrid.cellIncidentEdgeIndices[currentCell][slot];
+                        const double edgeSign =
+                            static_cast<double>(surfaceGrid.cellIncidentEdgeSigns[currentCell][slot]);
+                        const double outwardVolume = fluxScale * edgeSign * signedEdgeCrustVolumes[edgeIndex];
+                        if (!(outwardVolume < 0.0)) {
+                            continue;
+                        }
+                        const auto& edge = surfaceGrid.edges[edgeIndex];
+                        const std::uint32_t donorCell =
+                            (edge.firstCellIndex == currentCell) ? edge.secondCellIndex : edge.firstCellIndex;
+                        const double incomingVolume = donorScales[donorCell] * (-outwardVolume);
+                        if (incomingVolume > 0.0 && count < maximumChannelNeighborsPerCell) {
+                            incomingFluxes[baseSlot + count] = IncomingChannelFlux{
+                                .donorCellIndex = donorCell,
+                                .crustVolumeCubicMeters = incomingVolume,
+                            };
+                            incomingVolumeSum += incomingVolume;
+                            maximumLocalInitialAiry = std::max(maximumLocalInitialAiry, airyElevations[donorCell]);
+                            ++count;
+                        }
+                    }
+                    incomingCounts[currentCell] = count;
+                    if (count > 0U && buoyancyContrasts[currentCell] > 0.0) {
+                        const double lowerThicknessDelta =
+                            incomingVolumeSum * inverseCellAreas[currentCell] -
+                            donorOutflowFractions[currentCell] * mobileThicknesses[currentCell];
+                        const double predictedAiry =
+                            airyElevations[currentCell] + lowerThicknessDelta * buoyancyContrasts[currentCell];
+                        if (predictedAiry > maximumLocalInitialAiry + channelAiryOvershootToleranceMeters) {
+                            localOvershoot = 1U;
+                        }
                     }
                 }
-                incomingCounts[currentCell] = count;
-                if (count > 0U && buoyancyContrasts[currentCell] > 0.0) {
-                    const double lowerThicknessDelta =
-                        incomingVolumeSum * inverseCellAreas[currentCell] -
-                        donorOutflowFractions[currentCell] * mobileThicknesses[currentCell];
-                    const double predictedAiry =
-                        airyElevations[currentCell] + lowerThicknessDelta * buoyancyContrasts[currentCell];
-                    if (predictedAiry > maximumLocalInitialAiry + channelAiryOvershootToleranceMeters) {
-                        localOvershoot = 1U;
-                    }
-                }
-            }
-            chunkAnyAiryOvershoot[chunkIndex] = localOvershoot;
+                chunkAnyAiryOvershoot[chunkIndex] = localOvershoot;
+            });
+        const bool anyAiryOvershoot = std::ranges::any_of(chunkAnyAiryOvershoot, [](std::uint8_t flag) noexcept {
+            return flag != 0U;
         });
-    const bool anyAiryOvershoot = std::ranges::any_of(chunkAnyAiryOvershoot, [](std::uint8_t flag) noexcept {
-        return flag != 0U;
-    });
-    substepResult.qualityAccepted =
-        (totalSignViolations == 0U) && (minimumDonorScale >= channelDonorScaleSubstepThreshold) && !anyAiryOvershoot;
-    if (!substepResult.qualityAccepted && !commitEvenIfImperfect) {
+        substepResult.donorClamped = (minimumDonorScale < channelDonorScaleSubstepThreshold);
+        substepResult.airyOvershoot = anyAiryOvershoot;
+        substepResult.qualityAccepted =
+            (totalSignViolations == 0U) && !substepResult.donorClamped && !substepResult.airyOvershoot;
+    };
+
+    evaluateFluxQuality(1.0);
+    // On the finest adaptive substepping tier, apply up to 4 monotone flux halvings before rejecting an imperfect
+    // substep; never silently commit fluxes that violate KKT sign consistency, donor clamping, or Airy monotonicity.
+    if (!substepResult.qualityAccepted && allowLocalFluxDamping && totalSignViolations == 0U &&
+        substepResult.transportedCrustVolumeCubicMeters > 0.0) {
+        for (const double fluxDampingScale : {0.5, 0.25, 0.125, 0.0625}) {
+            evaluateFluxQuality(fluxDampingScale);
+            if (substepResult.qualityAccepted) {
+                break;
+            }
+        }
+    }
+    if (!substepResult.qualityAccepted) {
+        substepResult.transportedCrustVolumeCubicMeters = 0.0;
+        return substepResult;
+    }
+    if (!(substepResult.transportedCrustVolumeCubicMeters > 0.0)) {
         return substepResult;
     }
 
@@ -852,8 +961,12 @@ struct SingleChannelSubstepResult {
             return thickness > 0.0F;
         });
     if (lowerLayerHasMatter) {
-        applyConservativeChannelLayerTransfer(cellCount, lowerCrustLayerIndex, inverseCellAreas, donorOutflowFractions,
-                                              incomingCounts, incomingFluxes, mobileThicknesses, stateInOut, workQueue);
+        const ChannelLayerTransferConservationError conservationError = applyConservativeChannelLayerTransfer(
+            cellCount, lowerCrustLayerIndex, cellAreas, inverseCellAreas, donorOutflowFractions, incomingCounts,
+            incomingFluxes, mobileThicknesses, stateInOut, workQueue);
+        substepResult.totalVolumeConservationRelativeError = conservationError.totalVolumeRelativeError;
+        substepResult.maximumSpeciesVolumeConservationRelativeError =
+            conservationError.maximumSpeciesVolumeRelativeError;
     }
     return substepResult;
 }
@@ -881,15 +994,22 @@ CrustalChannelFlowSummary solveImplicitCrustalChannelFlow(const world::voronoiSp
     const SingleChannelSubstepResult singleAttempt =
         solveChannelFlowSingleSubstep(surfaceGrid, lookup, inputs, durationSeconds, 1U, false, stateInOut, workQueue);
     if (!singleAttempt.hasPotentiallyActiveEdge || singleAttempt.qualityAccepted) {
+        summary.attemptedActiveStep = singleAttempt.hasPotentiallyActiveEdge;
         summary.transportedCrustVolumeCubicMeters = singleAttempt.transportedCrustVolumeCubicMeters;
+        summary.maximumVolumeConservationRelativeError = singleAttempt.totalVolumeConservationRelativeError;
+        summary.maximumSpeciesVolumeConservationRelativeError =
+            singleAttempt.maximumSpeciesVolumeConservationRelativeError;
         summary.activeEdgeCount = singleAttempt.activeEdgeCount;
         summary.activeSetIterationsCompleted = singleAttempt.activeSetIterationsCompleted;
         summary.adaptiveSubstepsCompleted = 1U;
+        summary.kktSignViolationCount = singleAttempt.signViolationCount;
+        summary.donorClampSubstepCount = singleAttempt.donorClamped ? 1U : 0U;
+        summary.airyOvershootSubstepCount = singleAttempt.airyOvershoot ? 1U : 0U;
         summary.unconvergedSubstepCount = singleAttempt.qualityAccepted ? 0U : 1U;
         return summary;
     }
 
-    // Save lower-crust state once and adaptively retry with 2, 4, or 8 monotone substeps from the saved initial state.
+    // Save lower-crust state once and adaptively retry with 2, 4, 8, 16, or 32 monotone substeps from the saved state.
     const std::vector<float> initialLowerThickness = stateInOut.layerThicknessMeters[lowerCrustLayerIndex];
     const std::vector<std::uint8_t> initialLowerPrimary = stateInOut.layerPrimarySpeciesKeys[lowerCrustLayerIndex];
     const std::vector<std::uint8_t> initialLowerSecondary = stateInOut.layerSecondarySpeciesKeys[lowerCrustLayerIndex];
@@ -907,35 +1027,58 @@ CrustalChannelFlowSummary solveImplicitCrustalChannelFlow(const world::voronoiSp
             stateInOut.layerMultiSpeciesInventories[lowerCrustLayerIndex] = initialLowerInventory;
         }
 
-        const bool isFinalFallback = (substepCount >= maximumChannelAdaptiveSubsteps);
+        const bool isFinalAdaptiveAttempt = (substepCount >= maximumChannelAdaptiveSubsteps);
         const double substepDurationSeconds = durationSeconds / static_cast<double>(substepCount);
         world::CompensatedSum transportedVolumeSum{};
+        double maximumVolumeConservationError = 0.0;
+        double maximumSpeciesVolumeConservationError = 0.0;
         std::uint32_t maximumActiveEdgeCount = 0U;
         std::uint32_t totalActiveSetIterations = 0U;
+        std::uint32_t totalKktSignViolations = 0U;
+        std::uint32_t donorClampCount = 0U;
+        std::uint32_t airyOvershootCount = 0U;
         std::uint32_t unconvergedCount = 0U;
         bool allSubstepsAccepted = true;
 
         for (std::uint32_t substepIndex = 0U; substepIndex < substepCount; ++substepIndex) {
             const SingleChannelSubstepResult substepOutcome =
                 solveChannelFlowSingleSubstep(surfaceGrid, lookup, inputs, substepDurationSeconds, substepCount,
-                                              isFinalFallback, stateInOut, workQueue);
+                                              isFinalAdaptiveAttempt, stateInOut, workQueue);
             maximumActiveEdgeCount = std::max(maximumActiveEdgeCount, substepOutcome.activeEdgeCount);
             totalActiveSetIterations += substepOutcome.activeSetIterationsCompleted;
             if (!substepOutcome.qualityAccepted) {
                 ++unconvergedCount;
-                if (!isFinalFallback) {
+                totalKktSignViolations += substepOutcome.signViolationCount;
+                if (substepOutcome.donorClamped) {
+                    ++donorClampCount;
+                }
+                if (substepOutcome.airyOvershoot) {
+                    ++airyOvershootCount;
+                }
+                if (!isFinalAdaptiveAttempt) {
                     allSubstepsAccepted = false;
                     break;
                 }
+                continue;
             }
+            maximumVolumeConservationError =
+                std::max(maximumVolumeConservationError, substepOutcome.totalVolumeConservationRelativeError);
+            maximumSpeciesVolumeConservationError = std::max(
+                maximumSpeciesVolumeConservationError, substepOutcome.maximumSpeciesVolumeConservationRelativeError);
             world::accumulate(transportedVolumeSum, substepOutcome.transportedCrustVolumeCubicMeters);
         }
 
-        if (allSubstepsAccepted || isFinalFallback) {
+        if (allSubstepsAccepted || isFinalAdaptiveAttempt) {
+            summary.attemptedActiveStep = true;
             summary.transportedCrustVolumeCubicMeters = world::combined(transportedVolumeSum);
+            summary.maximumVolumeConservationRelativeError = maximumVolumeConservationError;
+            summary.maximumSpeciesVolumeConservationRelativeError = maximumSpeciesVolumeConservationError;
             summary.activeEdgeCount = maximumActiveEdgeCount;
             summary.activeSetIterationsCompleted = totalActiveSetIterations;
             summary.adaptiveSubstepsCompleted = substepCount;
+            summary.kktSignViolationCount = totalKktSignViolations;
+            summary.donorClampSubstepCount = donorClampCount;
+            summary.airyOvershootSubstepCount = airyOvershootCount;
             summary.unconvergedSubstepCount = unconvergedCount;
             return summary;
         }

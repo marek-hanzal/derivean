@@ -291,7 +291,8 @@ std::expected<CrustalTectonicsResult, std::string> evolveConvectionAndTectonics(
         auto mantleFeedback = applyCrustalSurfaceMantleFeedback(
             workingFields, laws, columnHorizontalDivergences, crustalSurfaceResult.columnRecycledRootMasses,
             crustalSurfaceResult.columnRidgeAccretedBasaltMassKilograms,
-            crustalSurfaceResult.columnColdSlabThermalDeficitJoules);
+            crustalSurfaceResult.columnColdSlabThermalDeficitJoules,
+            crustalSurfaceResult.columnSubductionRecycledMasses);
         if (!mantleFeedback) {
             return std::unexpected(std::move(mantleFeedback.error()));
         }

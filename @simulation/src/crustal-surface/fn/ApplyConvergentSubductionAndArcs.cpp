@@ -1,8 +1,9 @@
-// Cohesive continuous asymmetric subduction & offset arc magmatism kernel (~1120 lines): evaluates pre-eclogite EOS
+// Cohesive continuous asymmetric subduction & offset arc magmatism kernel (~1245 lines): evaluates pre-eclogite EOS
 // column buoyancy (Cloos 1993), frame-invariant symmetric tangent strain-rate obliquity, exact 1x physical convergent
-// flux, grid-resolved coherence-gated offset arc magmatism (Stern 2002; Clift & Vannucchi 2004), unified igneous
-// damage annealing (Bercovici & Ricard 2014), persistent trench slab-pull memory (Forsyth & Uyeda 1975), and flux-tied
-// physical flexural trench deflection smoothed over L_flex ~ 100 km with exact 1T == NT bitwise determinism.
+// flux, grid-resolved coherence-gated offset arc magmatism (Stern 2002; Clift & Vannucchi 2004; Tatsumi 2005),
+// conservative Sinkhorn 3D mantle subduction recycling, unified igneous damage annealing (Bercovici & Ricard 2014),
+// persistent trench slab-pull memory (Forsyth & Uyeda 1975), and flux-tied physical flexural trench deflection
+// smoothed over L_flex ~ 100 km with exact 1T == NT bitwise determinism.
 #include "crustal-surface/fn/ApplyConvergentSubductionAndArcs.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
@@ -34,11 +35,12 @@ constexpr double polarityBuoyancyScaleKilogramsPerSquareMeter = 0.8e6;
 // trench width (resolution-invariant across L=5 and L=7).
 constexpr double minimumRuptureClosingSpeedMetersPerSecond = 4.75e-11;
 constexpr double baselineOceanicCrustFloorMeters = 1200.0;
-// Stern (2002) & Clift & Vannucchi (2004): active oceanic subduction returns ~22% of subducted crust mass via mantle-
-// wedge flux melting into nascent island arcs, tapering smoothly to ~10% on mature 36-62 km continental margins due
-// to mantle-wedge pinching and forearc subduction erosion; felsic differentiation follows EOS metadata cleanly.
-constexpr double nascentArcMagmatismMassFraction = 0.22;
-constexpr double matureContinentalArcMagmatismMassFraction = 0.10;
+// Stern (2002), Clift & Vannucchi (2004), & Tatsumi (2005): active oceanic subduction returns ~42% of subducted crust
+// mass via mantle-wedge hydrous flux melting into nascent island arcs, tapering smoothly to ~18% on mature 36-62 km
+// continental margins due to mantle-wedge pinching and forearc subduction erosion; felsic differentiation follows EOS
+// metadata cleanly while the remaining (1 - effectiveArcMagmatismFraction) returns conservatively to the 3D mantle.
+constexpr double nascentArcMagmatismMassFraction = 0.42;
+constexpr double matureContinentalArcMagmatismMassFraction = 0.18;
 constexpr double mantleWedgePinchOnsetBuoyantThicknessMeters = 36000.0;
 constexpr double mantleWedgePinchMatureBuoyantThicknessMeters = 62000.0;
 constexpr double arcTrenchGapMeters = 180000.0;
@@ -311,7 +313,8 @@ ConvergentSubductionSummary applyConvergentSubductionAndArcMagmatism(
     const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid, const SpeciesPropertyLookup& lookup,
     const StratigraphyEvolutionInputs& inputs, double durationSeconds, CrustalSurfaceState& stateInOut,
     std::vector<double>* trenchFlexuralDrawdownMetersOut, core::WorkQueue* workQueue,
-    std::vector<double>* cellRecycledSlabThermalDeficitJoulesOut) {
+    std::vector<double>* cellRecycledSlabThermalDeficitJoulesOut,
+    const sphericalMultigrid::MantleToSurfaceGridMapping* mapping) {
     ConvergentSubductionSummary summary{};
     const std::uint32_t cellCount = surfaceGrid.totalCellCount;
     if (trenchFlexuralDrawdownMetersOut != nullptr) {
@@ -472,8 +475,15 @@ ConvergentSubductionSummary applyConvergentSubductionAndArcMagmatism(
     std::vector<std::vector<StratigraphyCellSpeciesUpdate>> chunkLowerUpdates(chunkCount);
     std::vector<std::vector<StratigraphyCellSpeciesUpdate>> chunkCapUpdates(chunkCount);
     std::vector<std::vector<PendingArcDeposit>> chunkArcDeposits(chunkCount);
+    std::vector<std::vector<ColumnRecycledCrustMass>> chunkSubductionRecycled(chunkCount);
     std::vector<ConvergentSubductionSummary> chunkSummaries(chunkCount);
     std::vector<double> rawTrenchDrawdown(cellCount, 0.0);
+    const bool hasAreaPreservingWeights = mapping != nullptr && mapping->mantleColumnCount > 0U &&
+                                          mapping->barycentricMantleColumns.size() == cellCount &&
+                                          mapping->areaPreservingMantleWeights.size() == cellCount;
+    const bool hasParentColumnFallback = mapping != nullptr && mapping->mantleColumnCount > 0U &&
+                                         mapping->parentMantleColumnBySurfaceCell.size() == cellCount;
+    const bool trackColumnSubductionRecycled = hasAreaPreservingWeights || hasParentColumnFallback;
 
     // Pass 2: Decay slab memory, evaluate frame-invariant asymmetric subduction at physical 1x convergent flux,
     // emit conserved offset arc deposits, accumulate trench slab pull, and stamp flux-tied flexural drawdown.
@@ -481,6 +491,7 @@ ConvergentSubductionSummary applyConvergentSubductionAndArcMagmatism(
         auto& localLowerUpdates = chunkLowerUpdates[chunkIndex];
         auto& localCapUpdates = chunkCapUpdates[chunkIndex];
         auto& localArcDeposits = chunkArcDeposits[chunkIndex];
+        auto& localSubductionRecycled = chunkSubductionRecycled[chunkIndex];
 
         std::size_t lowerCursor = findStratigraphyInventoryCursorStart(lowerCells, static_cast<std::uint32_t>(begin));
         std::size_t capCursor = findStratigraphyInventoryCursorStart(capCells, static_cast<std::uint32_t>(begin));
@@ -829,8 +840,48 @@ ConvergentSubductionSummary applyConvergentSubductionAndArcMagmatism(
                 const double speciesRemovedMass = removedMassBySpecies[speciesKey];
                 const double speciesRemovedVolume = removedVolumeBySpecies[speciesKey];
                 const double arcMass = effectiveArcMagmatismFraction * speciesRemovedMass;
-                world::accumulate(localRecycledMass, (1.0 - effectiveArcMagmatismFraction) * speciesRemovedMass);
-                world::accumulate(localRecycledVolume, (1.0 - effectiveArcMagmatismFraction) * speciesRemovedVolume);
+                const double recycledMass = (1.0 - effectiveArcMagmatismFraction) * speciesRemovedMass;
+                const double recycledVolume = (1.0 - effectiveArcMagmatismFraction) * speciesRemovedVolume;
+                world::accumulate(localRecycledMass, recycledMass);
+                world::accumulate(localRecycledVolume, recycledVolume);
+                if (trackColumnSubductionRecycled && recycledMass > 0.0) {
+                    if (hasAreaPreservingWeights) {
+                        const auto& stencilColumns = mapping->barycentricMantleColumns[currentCell];
+                        const auto& stencilWeights = mapping->areaPreservingMantleWeights[currentCell];
+                        double validWeightSum = 0.0;
+                        for (std::size_t corner = 0U; corner < 3U; ++corner) {
+                            if (stencilColumns[corner] < mapping->mantleColumnCount && stencilWeights[corner] > 0.0) {
+                                validWeightSum += stencilWeights[corner];
+                            }
+                        }
+                        if (validWeightSum > 0.0) {
+                            const double inverseValidWeightSum = 1.0 / validWeightSum;
+                            for (std::size_t corner = 0U; corner < 3U; ++corner) {
+                                const std::uint32_t mantleColumn = stencilColumns[corner];
+                                const double weight = stencilWeights[corner];
+                                if (mantleColumn < mapping->mantleColumnCount && weight > 0.0) {
+                                    const double columnMass = recycledMass * (weight * inverseValidWeightSum);
+                                    if (columnMass > 0.0) {
+                                        localSubductionRecycled.push_back(ColumnRecycledCrustMass{
+                                            .mantleColumnIndex = mantleColumn,
+                                            .speciesKey = speciesKey,
+                                            .massKilograms = columnMass,
+                                        });
+                                    }
+                                }
+                            }
+                        }
+                    } else if (hasParentColumnFallback) {
+                        const std::uint32_t parentColumn = mapping->parentMantleColumnBySurfaceCell[currentCell];
+                        if (parentColumn < mapping->mantleColumnCount) {
+                            localSubductionRecycled.push_back(ColumnRecycledCrustMass{
+                                .mantleColumnIndex = parentColumn,
+                                .speciesKey = speciesKey,
+                                .massKilograms = recycledMass,
+                            });
+                        }
+                    }
+                }
                 emitConservedArcProducts(lookup, speciesKey, arcMass, mantleDensity,
                                          std::span<const std::uint32_t>(arcFootprintCells.data(), arcFootprintCount),
                                          std::span<const double>(arcFootprintWeights.data(), arcFootprintCount),
@@ -1144,6 +1195,46 @@ ConvergentSubductionSummary applyConvergentSubductionAndArcMagmatism(
     summary.arcEmplacedMassKilograms = world::combined(totalArcMass);
     computeArcFluxAreaFractions(surfaceGrid, allArcCellMassRecords, summary.arcEmplacedMassKilograms,
                                 summary.arcFluxFiftyPercentAreaFraction, summary.arcFluxNinetyPercentAreaFraction);
+    if (trackColumnSubductionRecycled) {
+        std::size_t totalRecords = 0U;
+        for (const auto& chunkRecords : chunkSubductionRecycled) {
+            totalRecords += chunkRecords.size();
+        }
+        if (totalRecords > 0U) {
+            std::vector<ColumnRecycledCrustMass> merged;
+            merged.reserve(totalRecords);
+            for (const auto& chunkRecords : chunkSubductionRecycled) {
+                merged.insert(merged.end(), chunkRecords.begin(), chunkRecords.end());
+            }
+            std::ranges::stable_sort(
+                merged, [](const ColumnRecycledCrustMass& left, const ColumnRecycledCrustMass& right) noexcept {
+                    if (left.mantleColumnIndex != right.mantleColumnIndex) {
+                        return left.mantleColumnIndex < right.mantleColumnIndex;
+                    }
+                    return left.speciesKey < right.speciesKey;
+                });
+            summary.columnSubductionRecycledMasses.reserve(merged.size());
+            std::size_t cursor = 0U;
+            while (cursor < merged.size()) {
+                const std::uint32_t columnIndex = merged[cursor].mantleColumnIndex;
+                const std::uint8_t speciesKey = merged[cursor].speciesKey;
+                world::CompensatedSum groupMassSum{};
+                while (cursor < merged.size() && merged[cursor].mantleColumnIndex == columnIndex &&
+                       merged[cursor].speciesKey == speciesKey) {
+                    world::accumulate(groupMassSum, merged[cursor].massKilograms);
+                    ++cursor;
+                }
+                const double groupMass = world::combined(groupMassSum);
+                if (groupMass > 0.0) {
+                    summary.columnSubductionRecycledMasses.push_back(ColumnRecycledCrustMass{
+                        .mantleColumnIndex = columnIndex,
+                        .speciesKey = speciesKey,
+                        .massKilograms = groupMass,
+                    });
+                }
+            }
+        }
+    }
     return summary;
 }
 

@@ -523,8 +523,14 @@ bool checkYearZeroAmbientOceanCoherenceAndSkinCalibration(const planetRun::Snaps
         hasValidLocalSurfaceFlowSnapshot(*ambientOnlySnapshot) &&
         hasValidAmbientMoltenSkinParameters(*ambientOnlySnapshot) &&
         std::abs(ambientOnlySnapshot->ambientSkinTemperatureKelvin - finalAmbientKelvin) < 1.0e-6;
+    const float staticHorizonTemperatureKelvin =
+        (ambientOnlySnapshot != nullptr && ambientOnlySnapshot->ambientSkinReferenceInitialKelvin > 0.0)
+            ? static_cast<float>(ambientOnlySnapshot->ambientSkinReferenceInitialKelvin)
+            : 2042.0f;
     const float evaluatedHorizon =
-        ambientOnlySnapshot ? evaluateAmbientQuiescentSkinTemperatureKelvin(*ambientOnlySnapshot, 2042.0f) : 2042.0f;
+        ambientOnlySnapshot
+            ? evaluateAmbientQuiescentSkinTemperatureKelvin(*ambientOnlySnapshot, staticHorizonTemperatureKelvin)
+            : staticHorizonTemperatureKelvin;
     double unusedElevation = 0.0;
     float unusedTemperature = 0.0f;
     glm::vec3 unusedAlbedo{0.0f};

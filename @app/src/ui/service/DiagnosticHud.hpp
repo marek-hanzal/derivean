@@ -1,4 +1,4 @@
-// Cohesive DiagnosticHud desktop UI controller (~262 lines): owns RmlUi document lifecycle, pointer/keyboard
+// Cohesive DiagnosticHud desktop UI controller (~265 lines): owns RmlUi document lifecycle, pointer/keyboard
 // dispatch, orbital/map POI and incoming bolide overlays, inspector panels, and 3D surface HUD telemetry.
 #pragma once
 
@@ -118,6 +118,10 @@ class DiagnosticHud final : public Rml::EventListener {
         return bolidePopoverOpen_;
     }
 
+    [[nodiscard]] bool bolideMarkersVisible() const noexcept {
+        return bolideMarkersVisible_;
+    }
+
     [[nodiscard]] bool incomingBolideMarkerVisible() const noexcept {
         return incomingBolideMarkerVisible_;
     }
@@ -209,6 +213,7 @@ class DiagnosticHud final : public Rml::EventListener {
     std::optional<engine::surfaceBolides::UpcomingBolideForecast> lastUpcomingBolide_;
     engine::surfaceBolides::ExactBolideTimestamp lastEffectiveBolideTimestamp_{};
     bool incomingBolideMarkerVisible_ = false;
+    bool bolideMarkersVisible_ = true;
     bool bolidePopoverOpen_ = false;
     std::uint64_t lastBolidePinClickNanoseconds_ = 0U;
     bool dragging_ = false;

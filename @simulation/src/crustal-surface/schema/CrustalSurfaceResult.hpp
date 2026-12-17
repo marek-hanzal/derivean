@@ -33,6 +33,10 @@ struct CrustalSurfaceResult {
     double accretedRidgeBasaltVolumeCubicMeters = 0.0;
     double accretedRidgeBasaltMassKilograms = 0.0;
     double channelFlowTransportedVolumeCubicMeters = 0.0;
+    bool channelFlowAttemptedActiveStep = false;
+    std::uint32_t channelFlowKktSignViolationCount = 0U;
+    std::uint32_t channelFlowDonorClampSubstepCount = 0U;
+    std::uint32_t channelFlowAiryOvershootSubstepCount = 0U;
     std::uint32_t channelFlowUnconvergedSubstepCount = 0U;
     std::uint32_t activeSubductionTrenchCellCount = 0U;
     std::uint32_t activeVolcanicArcCellCount = 0U;
@@ -40,6 +44,7 @@ struct CrustalSurfaceResult {
     double arcFluxNinetyPercentAreaFraction = 0.0;
     std::vector<double> columnColdSlabThermalDeficitJoules;
     std::vector<ColumnRecycledCrustMass> columnRecycledRootMasses;
+    std::vector<ColumnRecycledCrustMass> columnSubductionRecycledMasses;
     std::vector<double> columnRidgeAccretedBasaltMassKilograms;
     double peakSurfaceReliefMeters = 0.0;
     double meanImpactFluencePerSquareKilometer = 0.0;

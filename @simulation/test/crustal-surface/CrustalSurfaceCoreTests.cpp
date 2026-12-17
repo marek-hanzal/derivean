@@ -648,8 +648,8 @@ void checkViscousLavaFissuresAndSkinTemperature(int& failures) {
             std::accumulate(magmaSkins.begin(), magmaSkins.end(), 0.0) / static_cast<double>(magmaSkins.size());
         const double solidMeanSkin =
             std::accumulate(solidSkins.begin(), solidSkins.end(), 0.0) / static_cast<double>(solidSkins.size());
-        requireSimulationCondition(failures, magmaMeanSkin > 700.0 && magmaMeanSkin < 1000.0 && solidMeanSkin < 320.0,
-                                   "Stefan surface lid balance radiates at true equilibrium skin (~760 K) on 2200 K "
+        requireSimulationCondition(failures, magmaMeanSkin > 1400.0 && magmaMeanSkin < 1900.0 && solidMeanSkin < 320.0,
+                                   "Stefan surface lid balance radiates incandescently (~1,580 K) on 2,400 K "
                                    "molten magma ocean and cool (< 320 K) on solid crust");
     }
 
@@ -726,6 +726,7 @@ int runCrustalSurfaceCoreTests() {
     checkGiantImpactCracksRigidPlateAndMoltenOceanAccounting(failures);
     checkRealPlanetLongWavelengthPlatesAndRelief(failures);
     checkSingleCellSpikeMonotonicityAndColdMountainRetention(failures);
+    checkExtremeLowerCrustalSpikeChannelFlowStress(failures);
     checkAllFourTectonicBoundaryRegimesAndConservation(failures);
     checkOceanicThermalLidSpinodalStability(failures);
     checkTvdStratigraphyAdvectionSharpnessAndConservation(failures);

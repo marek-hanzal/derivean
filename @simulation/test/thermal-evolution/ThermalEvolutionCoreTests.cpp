@@ -596,6 +596,8 @@ void checkSurfaceConductiveLidBalance(int& failures) {
                                moltenState.effectiveLidConductanceWattsPerKelvin >
                                    10'000.0 * matureSolidState.effectiveLidConductanceWattsPerKelvin,
                                "Molten convective lid conductance greatly exceeds mature solid crust conductance");
+    requireSimulationCondition(failures, moltenState.skinTemperatureKelvin >= 1'400.0,
+                               "Turbulent 10 mm magma-ocean skin radiates incandescently (>= 1,400 K at 2,040 K bulk)");
 
     const double equilibriumTemperature = std::pow(solarPowerWatts / radiationCoefficient + spaceFourth, 0.25);
     const auto equilibriumBalance = evaluateAtTemperature(equilibriumTemperature);

@@ -51,6 +51,10 @@ struct StratigraphicPetrologySummary {
     double accretedRidgeBasaltVolumeCubicMeters = 0.0;
     double accretedRidgeBasaltMassKilograms = 0.0;
     double channelFlowTransportedVolumeCubicMeters = 0.0;
+    bool channelFlowAttemptedActiveStep = false;
+    std::uint32_t channelFlowKktSignViolationCount = 0U;
+    std::uint32_t channelFlowDonorClampSubstepCount = 0U;
+    std::uint32_t channelFlowAiryOvershootSubstepCount = 0U;
     std::uint32_t channelFlowUnconvergedSubstepCount = 0U;
     double maximumAdvectionVolumeConservationRelativeError = 0.0;
     std::uint32_t activeSubductionTrenchCellCount = 0U;
@@ -59,6 +63,7 @@ struct StratigraphicPetrologySummary {
     double arcFluxNinetyPercentAreaFraction = 0.0;
     std::vector<double> columnColdSlabThermalDeficitJoules;
     std::vector<ColumnRecycledCrustMass> columnRecycledRootMasses;
+    std::vector<ColumnRecycledCrustMass> columnSubductionRecycledMasses;
     std::vector<double> columnRidgeAccretedBasaltMassKilograms;
 };
 

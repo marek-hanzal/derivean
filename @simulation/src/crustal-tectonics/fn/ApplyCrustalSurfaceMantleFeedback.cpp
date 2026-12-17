@@ -1,6 +1,7 @@
-// Cohesive two-way 2D-to-3D crustal-surface mantle feedback kernel (~370 lines): conservatively materializes
-// 2D-formed dense metamorphic roots (e.g. eclogite) from same-family parent/basement silicate in K-1 before
-// equal-mass K-1 <-> K-2 counter-exchange, converts ridge basalt in K-1, and balances cold-slab K-2 cooling.
+// Cohesive two-way 2D-to-3D crustal-surface mantle feedback kernel (~460 lines): conservatively materializes
+// 2D-formed dense metamorphic roots and subducted oceanic crust from same-family parent/basement silicate in K-1 before
+// column-batched equal-mass K-1 <-> K-2 counter-exchange, converts ridge basalt in K-1, and balances cold-slab K-2
+// cooling.
 #include "crustal-tectonics/fn/ApplyCrustalSurfaceMantleFeedback.hpp"
 
 #include "crustal-surface/fn/CrustalStratigraphyHelpers.hpp"
@@ -116,6 +117,154 @@ namespace {
     return totalMaterialized;
 }
 
+struct ColumnMassExchangeSummary {
+    double requestedMassKilograms = 0.0;
+    double returnedMassKilograms = 0.0;
+    double residualMassKilograms = 0.0;
+    double materializedMassKilograms = 0.0;
+    bool tableChanged = false;
+};
+
+// Conservatively counter-exchanges equal mass between the outermost shell (K-1) and upper mantle (K-2) for each
+// recycled column entry, materializing any 2D-formed species deficit inside K-1 from the same conserved chemical
+// family first so total cell mass, conserved chemical family mass, internal energy, and conserved-family radiogenic
+// power are preserved identically (< 1e-13).
+[[nodiscard]] ColumnMassExchangeSummary applyConservativeColumnCounterExchange(
+    std::uint32_t columnCount, std::uint32_t radialLayerCount, std::uint32_t upperMantleLayerIndex,
+    const crustalSurface::SpeciesPropertyLookup& lookup, std::uint8_t basementKey,
+    std::span<const crustalSurface::ColumnRecycledCrustMass> recycledMasses, matter::DenseSpeciesTable& tableInOut,
+    world::MaterialFields& fieldsInOut) {
+    ColumnMassExchangeSummary exchangeSummary{};
+    const std::size_t speciesCount = tableInOut.componentKeys.size();
+    if (recycledMasses.empty() || speciesCount == 0U) {
+        return exchangeSummary;
+    }
+
+    std::vector<double> preExchangeMantleMasses(speciesCount, 0.0);
+    world::CompensatedSum requestedMassSum{};
+    world::CompensatedSum returnedMassSum{};
+    world::CompensatedSum residualMassSum{};
+    world::CompensatedSum materializedMassSum{};
+
+    std::size_t entryIndex = 0U;
+    while (entryIndex < recycledMasses.size()) {
+        const std::uint32_t mantleColumnIndex = recycledMasses[entryIndex].mantleColumnIndex;
+        std::size_t groupEndIndex = entryIndex + 1U;
+        while (groupEndIndex < recycledMasses.size() &&
+               recycledMasses[groupEndIndex].mantleColumnIndex == mantleColumnIndex) {
+            ++groupEndIndex;
+        }
+
+        if (mantleColumnIndex >= columnCount) {
+            entryIndex = groupEndIndex;
+            continue;
+        }
+
+        const std::uint32_t surfaceCell = world::surfaceCellIndex(mantleColumnIndex, radialLayerCount);
+        const std::uint32_t mantleCell =
+            world::columnCellIndex(mantleColumnIndex, upperMantleLayerIndex, radialLayerCount);
+        const std::size_t surfaceOffset = static_cast<std::size_t>(surfaceCell) * speciesCount;
+        const std::size_t mantleOffset = static_cast<std::size_t>(mantleCell) * speciesCount;
+
+        // Snapshot pre-exchange K-2 species inventory once per column so simultaneous multi-species return
+        // (e.g. basalt + eclogite from the same subducting slab column) returns strictly pre-exchange mantle
+        // material upward into K-1 without lifting newly deposited crust back out of K-2.
+        double surfaceTotalMass = 0.0;
+        double mantleTotalMass = 0.0;
+        for (std::size_t slot = 0U; slot < speciesCount; ++slot) {
+            surfaceTotalMass += tableInOut.cellSpeciesMassesKilograms[surfaceOffset + slot];
+            const double mantleMass = tableInOut.cellSpeciesMassesKilograms[mantleOffset + slot];
+            preExchangeMantleMasses[slot] = mantleMass;
+            mantleTotalMass += mantleMass;
+        }
+
+        if (!(surfaceTotalMass > 0.0) || !(mantleTotalMass > 0.0)) {
+            for (std::size_t groupIndex = entryIndex; groupIndex < groupEndIndex; ++groupIndex) {
+                const auto& entry = recycledMasses[groupIndex];
+                if (entry.massKilograms > 0.0 && std::isfinite(entry.massKilograms)) {
+                    world::accumulate(requestedMassSum, entry.massKilograms);
+                    world::accumulate(residualMassSum, entry.massKilograms);
+                }
+            }
+            entryIndex = groupEndIndex;
+            continue;
+        }
+
+        const double surfaceSpecificEnergy = fieldsInOut.internalEnergyJoules[surfaceCell] / surfaceTotalMass;
+        const double mantleSpecificEnergy = fieldsInOut.internalEnergyJoules[mantleCell] / mantleTotalMass;
+        double remainingColumnTransferCap = std::min(0.25 * mantleTotalMass, 0.50 * surfaceTotalMass);
+        double totalColumnTransferMass = 0.0;
+
+        for (std::size_t groupIndex = entryIndex; groupIndex < groupEndIndex; ++groupIndex) {
+            const auto& entry = recycledMasses[groupIndex];
+            if (!(entry.massKilograms > 0.0) || !std::isfinite(entry.massKilograms)) {
+                continue;
+            }
+            world::accumulate(requestedMassSum, entry.massKilograms);
+            const std::size_t speciesIndex =
+                matter::findSpeciesColumnIndex(tableInOut, static_cast<std::uint32_t>(entry.speciesKey));
+            if (speciesIndex >= speciesCount) {
+                world::accumulate(residualMassSum, entry.massKilograms);
+                continue;
+            }
+
+            const double cappedRequestMass = std::min(entry.massKilograms, remainingColumnTransferCap);
+            double availableSurfaceSpecies = tableInOut.cellSpeciesMassesKilograms[surfaceOffset + speciesIndex];
+            double materializedMass = 0.0;
+            if (availableSurfaceSpecies < cappedRequestMass) {
+                materializedMass = materializeDeficitFromSameChemicalFamily(lookup, entry.speciesKey, basementKey,
+                                                                            cappedRequestMass - availableSurfaceSpecies,
+                                                                            surfaceOffset, speciesIndex, tableInOut);
+                if (materializedMass > 0.0) {
+                    availableSurfaceSpecies = tableInOut.cellSpeciesMassesKilograms[surfaceOffset + speciesIndex];
+                    exchangeSummary.tableChanged = true;
+                }
+            }
+
+            const double transferMass = std::min(cappedRequestMass, availableSurfaceSpecies);
+            if (!(transferMass > 0.0)) {
+                world::accumulate(residualMassSum, entry.massKilograms);
+                continue;
+            }
+
+            tableInOut.cellSpeciesMassesKilograms[surfaceOffset + speciesIndex] =
+                std::max(0.0, tableInOut.cellSpeciesMassesKilograms[surfaceOffset + speciesIndex] - transferMass);
+            tableInOut.cellSpeciesMassesKilograms[mantleOffset + speciesIndex] += transferMass;
+            remainingColumnTransferCap = std::max(0.0, remainingColumnTransferCap - transferMass);
+            totalColumnTransferMass += transferMass;
+            world::accumulate(returnedMassSum, transferMass);
+            world::accumulate(materializedMassSum, materializedMass);
+            world::accumulate(residualMassSum, std::max(0.0, entry.massKilograms - transferMass));
+            exchangeSummary.tableChanged = true;
+        }
+
+        if (totalColumnTransferMass > 0.0) {
+            const double returnFraction = totalColumnTransferMass / mantleTotalMass;
+            for (std::size_t slot = 0U; slot < speciesCount; ++slot) {
+                const double upwardMass = returnFraction * preExchangeMantleMasses[slot];
+                if (upwardMass > 0.0) {
+                    tableInOut.cellSpeciesMassesKilograms[mantleOffset + slot] =
+                        std::max(0.0, tableInOut.cellSpeciesMassesKilograms[mantleOffset + slot] - upwardMass);
+                    tableInOut.cellSpeciesMassesKilograms[surfaceOffset + slot] += upwardMass;
+                }
+            }
+
+            const double netSurfaceEnergyDelta =
+                totalColumnTransferMass * (mantleSpecificEnergy - surfaceSpecificEnergy);
+            fieldsInOut.internalEnergyJoules[surfaceCell] += netSurfaceEnergyDelta;
+            fieldsInOut.internalEnergyJoules[mantleCell] -= netSurfaceEnergyDelta;
+        }
+
+        entryIndex = groupEndIndex;
+    }
+
+    exchangeSummary.requestedMassKilograms = world::combined(requestedMassSum);
+    exchangeSummary.returnedMassKilograms = world::combined(returnedMassSum);
+    exchangeSummary.residualMassKilograms = world::combined(residualMassSum);
+    exchangeSummary.materializedMassKilograms = world::combined(materializedMassSum);
+    return exchangeSummary;
+}
+
 } // namespace
 
 std::expected<CrustalSurfaceMantleFeedbackSummary, std::string> applyCrustalSurfaceMantleFeedback(
@@ -123,7 +272,8 @@ std::expected<CrustalSurfaceMantleFeedbackSummary, std::string> applyCrustalSurf
     std::span<const double> columnHorizontalDivergencesPerSecond,
     std::span<const crustalSurface::ColumnRecycledCrustMass> columnRecycledRootMasses,
     std::span<const double> columnRidgeAccretedBasaltMassKilograms,
-    std::span<const double> columnColdSlabThermalDeficitJoules) {
+    std::span<const double> columnColdSlabThermalDeficitJoules,
+    std::span<const crustalSurface::ColumnRecycledCrustMass> columnSubductionRecycledMasses) {
     CrustalSurfaceMantleFeedbackSummary summary{};
     if (!fields.grid || fields.radialLayerCount == 0U) {
         return summary;
@@ -136,13 +286,14 @@ std::expected<CrustalSurfaceMantleFeedbackSummary, std::string> applyCrustalSurf
     const std::uint32_t upperMantleLayerIndex = hasUpperMantleLayer ? (radialLayerCount - 2U) : 0U;
 
     const bool hasRecycledRoots = hasUpperMantleLayer && !columnRecycledRootMasses.empty();
+    const bool hasSubductionRecycled = hasUpperMantleLayer && !columnSubductionRecycledMasses.empty();
     const bool hasRidgeAccretion =
         columnRidgeAccretedBasaltMassKilograms.size() == columnCount &&
         std::ranges::any_of(columnRidgeAccretedBasaltMassKilograms, [](double mass) noexcept {
             return mass > 0.0;
         });
 
-    if (hasRecycledRoots || hasRidgeAccretion) {
+    if (hasRecycledRoots || hasSubductionRecycled || hasRidgeAccretion) {
         const crustalSurface::SpeciesPropertyLookup lookup = crustalSurface::buildSpeciesPropertyLookup(laws);
         const std::uint8_t basementKey = lookup.defaultMantleSpeciesKey;
         const thermodynamics::MaterialEquationOfState* basementEquation =
@@ -162,11 +313,16 @@ std::expected<CrustalSurfaceMantleFeedbackSummary, std::string> applyCrustalSurf
             extraKeys.push_back(static_cast<std::uint32_t>(basementKey));
             extraKeys.push_back(ridgeProductKey);
         }
-        if (hasRecycledRoots) {
+        if (hasRecycledRoots || hasSubductionRecycled) {
             if (basementKey > 0U) {
                 extraKeys.push_back(static_cast<std::uint32_t>(basementKey));
             }
             for (const auto& entry : columnRecycledRootMasses) {
+                if (entry.speciesKey > 0U && entry.massKilograms > 0.0) {
+                    extraKeys.push_back(static_cast<std::uint32_t>(entry.speciesKey));
+                }
+            }
+            for (const auto& entry : columnSubductionRecycledMasses) {
                 if (entry.speciesKey > 0U && entry.massKilograms > 0.0) {
                     extraKeys.push_back(static_cast<std::uint32_t>(entry.speciesKey));
                 }
@@ -177,98 +333,31 @@ std::expected<CrustalSurfaceMantleFeedbackSummary, std::string> applyCrustalSurf
         const std::size_t speciesCount = table.componentKeys.size();
         bool tableChanged = false;
 
-        // 1. Equal-mass counter-exchange returning delaminated / ablated 2D crustal roots from K-1 into K-2,
-        //    conservatively materializing 2D-formed dense metamorphic products (e.g. eclogite) from parent/basement
-        //    silicate in K-1 before exchange so recycled dense roots never stall at zero 3D inventory.
-        if (hasRecycledRoots && speciesCount > 0U) {
-            std::vector<double> preExchangeMantleMasses(speciesCount, 0.0);
-            world::CompensatedSum requestedMassSum{};
-            world::CompensatedSum returnedMassSum{};
-            world::CompensatedSum residualMassSum{};
-            world::CompensatedSum materializedMassSum{};
-
-            for (const auto& entry : columnRecycledRootMasses) {
-                if (entry.mantleColumnIndex >= columnCount || !(entry.massKilograms > 0.0) ||
-                    !std::isfinite(entry.massKilograms)) {
-                    continue;
-                }
-                world::accumulate(requestedMassSum, entry.massKilograms);
-                const std::size_t speciesIndex =
-                    matter::findSpeciesColumnIndex(table, static_cast<std::uint32_t>(entry.speciesKey));
-                if (speciesIndex >= speciesCount) {
-                    world::accumulate(residualMassSum, entry.massKilograms);
-                    continue;
-                }
-                const std::uint32_t surfaceCell = world::surfaceCellIndex(entry.mantleColumnIndex, radialLayerCount);
-                const std::uint32_t mantleCell =
-                    world::columnCellIndex(entry.mantleColumnIndex, upperMantleLayerIndex, radialLayerCount);
-                const std::size_t surfaceOffset = static_cast<std::size_t>(surfaceCell) * speciesCount;
-                const std::size_t mantleOffset = static_cast<std::size_t>(mantleCell) * speciesCount;
-
-                double surfaceTotalMass = 0.0;
-                double mantleTotalMass = 0.0;
-                for (std::size_t slot = 0U; slot < speciesCount; ++slot) {
-                    surfaceTotalMass += table.cellSpeciesMassesKilograms[surfaceOffset + slot];
-                    const double mantleMass = table.cellSpeciesMassesKilograms[mantleOffset + slot];
-                    preExchangeMantleMasses[slot] = mantleMass;
-                    mantleTotalMass += mantleMass;
-                }
-                if (!(surfaceTotalMass > 0.0) || !(mantleTotalMass > 0.0)) {
-                    world::accumulate(residualMassSum, entry.massKilograms);
-                    continue;
-                }
-
-                const double cappedRequestMass =
-                    std::min({entry.massKilograms, 0.25 * mantleTotalMass, 0.50 * surfaceTotalMass});
-                double availableSurfaceSpecies = table.cellSpeciesMassesKilograms[surfaceOffset + speciesIndex];
-                double materializedMass = 0.0;
-                if (availableSurfaceSpecies < cappedRequestMass) {
-                    materializedMass = materializeDeficitFromSameChemicalFamily(
-                        lookup, entry.speciesKey, basementKey, cappedRequestMass - availableSurfaceSpecies,
-                        surfaceOffset, speciesIndex, table);
-                    if (materializedMass > 0.0) {
-                        availableSurfaceSpecies = table.cellSpeciesMassesKilograms[surfaceOffset + speciesIndex];
-                        tableChanged = true;
-                    }
-                }
-
-                const double transferMass = std::min(cappedRequestMass, availableSurfaceSpecies);
-                if (!(transferMass > 0.0)) {
-                    world::accumulate(residualMassSum, entry.massKilograms);
-                    continue;
-                }
-
-                const double surfaceSpecificEnergy = fields.internalEnergyJoules[surfaceCell] / surfaceTotalMass;
-                const double mantleSpecificEnergy = fields.internalEnergyJoules[mantleCell] / mantleTotalMass;
-                const double returnFraction = transferMass / mantleTotalMass;
-
-                table.cellSpeciesMassesKilograms[surfaceOffset + speciesIndex] =
-                    std::max(0.0, table.cellSpeciesMassesKilograms[surfaceOffset + speciesIndex] - transferMass);
-                table.cellSpeciesMassesKilograms[mantleOffset + speciesIndex] += transferMass;
-                for (std::size_t slot = 0U; slot < speciesCount; ++slot) {
-                    const double upwardMass = returnFraction * preExchangeMantleMasses[slot];
-                    if (upwardMass > 0.0) {
-                        table.cellSpeciesMassesKilograms[mantleOffset + slot] =
-                            std::max(0.0, table.cellSpeciesMassesKilograms[mantleOffset + slot] - upwardMass);
-                        table.cellSpeciesMassesKilograms[surfaceOffset + slot] += upwardMass;
-                    }
-                }
-
-                const double netSurfaceEnergyDelta = transferMass * (mantleSpecificEnergy - surfaceSpecificEnergy);
-                fields.internalEnergyJoules[surfaceCell] += netSurfaceEnergyDelta;
-                fields.internalEnergyJoules[mantleCell] -= netSurfaceEnergyDelta;
-                world::accumulate(returnedMassSum, transferMass);
-                world::accumulate(materializedMassSum, materializedMass);
-                world::accumulate(residualMassSum, std::max(0.0, entry.massKilograms - transferMass));
-                tableChanged = true;
-            }
-            summary.recycledRootMassRequestedKilograms = world::combined(requestedMassSum);
-            summary.recycledRootMassReturnedKilograms = world::combined(returnedMassSum);
-            summary.recycledRootMassResidualKilograms = world::combined(residualMassSum);
-            summary.recycledRootMassMaterializedKilograms = world::combined(materializedMassSum);
+        // 1. Equal-mass counter-exchange returning delaminated / thermally ablated 2D crustal roots from K-1 into K-2.
+        if (hasRecycledRoots) {
+            const ColumnMassExchangeSummary rootExchange =
+                applyConservativeColumnCounterExchange(columnCount, radialLayerCount, upperMantleLayerIndex, lookup,
+                                                       basementKey, columnRecycledRootMasses, table, fields);
+            summary.recycledRootMassRequestedKilograms = rootExchange.requestedMassKilograms;
+            summary.recycledRootMassReturnedKilograms = rootExchange.returnedMassKilograms;
+            summary.recycledRootMassResidualKilograms = rootExchange.residualMassKilograms;
+            summary.recycledRootMassMaterializedKilograms = rootExchange.materializedMassKilograms;
+            tableChanged = tableChanged || rootExchange.tableChanged;
         }
 
-        // 2. Conservative silicate-family conversion of mantle basement into decompression ridge basalt inside K-1.
+        // 2. Equal-mass counter-exchange returning ordinary subducted oceanic crust past the volcanic arc into K-2.
+        if (hasSubductionRecycled) {
+            const ColumnMassExchangeSummary subductionExchange =
+                applyConservativeColumnCounterExchange(columnCount, radialLayerCount, upperMantleLayerIndex, lookup,
+                                                       basementKey, columnSubductionRecycledMasses, table, fields);
+            summary.subductionRecycledMassRequestedKilograms = subductionExchange.requestedMassKilograms;
+            summary.subductionRecycledMassReturnedKilograms = subductionExchange.returnedMassKilograms;
+            summary.subductionRecycledMassResidualKilograms = subductionExchange.residualMassKilograms;
+            summary.subductionRecycledMassMaterializedKilograms = subductionExchange.materializedMassKilograms;
+            tableChanged = tableChanged || subductionExchange.tableChanged;
+        }
+
+        // 3. Conservative silicate-family conversion of mantle basement into decompression ridge basalt inside K-1.
         if (hasRidgeAccretion && basementKey > 0U && ridgeProductKey > 0U) {
             const std::size_t basementIndex =
                 matter::findSpeciesColumnIndex(table, static_cast<std::uint32_t>(basementKey));

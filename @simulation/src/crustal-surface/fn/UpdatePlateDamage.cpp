@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 #include <vector>
 
 namespace derivean::simulation::crustalSurface {
@@ -15,6 +16,14 @@ namespace {
 // Physical convective remelting timescale [s] for erasing brittle damage in a super-percolation magma ocean
 // (fluidMobility > 0.5; Costa et al. 2009), keeping solid conductive lids over deep partial melt intact.
 constexpr double magmaOceanDamageAnnealingTimescaleSeconds = 1.0e4 * chronology::secondsPerJulianYear;
+// Bažant & Oh (1983) crack-band theory / Lavier, Buck & Poliakov (2000) finite-slip fault localization:
+// a lithospheric shear band has finite physical width w_0 (~120 km, comparable to flexural wavelength and ~2x
+// lithospheric thickness); on a Voronoi mesh of cell spacing h, the numerically resolved shear-zone width adds in
+// quadrature w_eff(h) = sqrt(w_0^2 + h^2). Scaling the effective strain threshold by min(1, w_eff(h_ref) / w_eff(h))
+// keeps Earth-scale L=7 (~56 km cell) exact at 1.0 while adjusting coarse L=5 (~224 km cell, ~0.521x) to match its
+// resolved shear-zone width without over-damaging smooth early planetary deformation.
+constexpr double physicalFaultZoneWidthMeters = 120000.0;
+constexpr double referenceFaultZoneCellSpacingMeters = 56000.0;
 
 } // namespace
 
@@ -25,7 +34,18 @@ void updatePlateDamageAndMetrics(const world::voronoiSphere::VoronoiSphereGrid& 
                                  PlateMotionSolveSummary& summaryInOut, core::WorkQueue* workQueue) {
     const std::uint32_t cellCount = surfaceGrid.totalCellCount;
     const auto& topology = system.topology ? *system.topology : *acquireThinShellMeshTopology(surfaceGrid);
-    const double damageStrainScale = std::max(configuration.damageAccumulationStrainScale, 1.0e-6);
+    double meshWidthScale = 1.0;
+    if (stateInOut.planetRadiusMeters > 0.0 && cellCount > 0U) {
+        const double planetRadiusMeters = std::max(stateInOut.planetRadiusMeters, 1.0);
+        const double cellSpacingMeters =
+            planetRadiusMeters * std::sqrt((4.0 * std::numbers::pi) / static_cast<double>(cellCount));
+        const double referenceEffectiveWidthMeters =
+            std::hypot(physicalFaultZoneWidthMeters, referenceFaultZoneCellSpacingMeters);
+        const double resolvedEffectiveWidthMeters = std::hypot(physicalFaultZoneWidthMeters, cellSpacingMeters);
+        meshWidthScale = std::min(1.0, referenceEffectiveWidthMeters / std::max(resolvedEffectiveWidthMeters, 1.0));
+    }
+    const double baseDamageStrainScale = std::max(configuration.damageAccumulationStrainScale, 1.0e-6);
+    const double damageStrainScale = std::max(baseDamageStrainScale * meshWidthScale, 1.0e-6);
     const double referenceHealTimescale = std::max(configuration.damageHealingReferenceTimescaleSeconds, 1.0);
     const double inverseReferenceHealTemperature =
         1.0 / std::max(configuration.damageHealingReferenceTemperatureKelvin, 1.0);
@@ -48,14 +68,18 @@ void updatePlateDamageAndMetrics(const world::voronoiSphere::VoronoiSphereGrid& 
             localMaximumSpeed = std::max(localMaximumSpeed, std::hypot(velocityEast, velocityNorth));
 
             const std::uint8_t triangleCount = topology.cellIncidentTriangleCounts[cellIndex];
+            const bool hasDamageYieldActivities =
+                system.triangleDamageYieldActivities.size() == system.triangleStrainRateInvariantsPerSecond.size();
             double strainRateSum = 0.0;
             double plasticWorkRateSum = 0.0;
             for (std::uint8_t slot = 0U; slot < triangleCount; ++slot) {
                 const std::uint32_t triangleIndex = topology.cellIncidentTriangles[cellIndex][slot];
                 const double invariant = system.triangleStrainRateInvariantsPerSecond[triangleIndex];
-                const double yieldFraction = system.trianglePlasticYieldFractions[triangleIndex];
+                const double yieldActivity = hasDamageYieldActivities
+                                                 ? system.triangleDamageYieldActivities[triangleIndex]
+                                                 : system.trianglePlasticYieldFractions[triangleIndex];
                 strainRateSum += invariant;
-                plasticWorkRateSum += yieldFraction * yieldFraction * yieldFraction * invariant;
+                plasticWorkRateSum += yieldActivity * yieldActivity * yieldActivity * invariant;
             }
             const double inverseCount = triangleCount > 0U ? (1.0 / static_cast<double>(triangleCount)) : 0.0;
             const double cellStrainRate = strainRateSum * inverseCount;

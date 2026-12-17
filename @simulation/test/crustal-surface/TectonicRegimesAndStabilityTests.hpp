@@ -1,7 +1,8 @@
-// Cohesive Phase 4G-6a2 synthetic verification tests (~506 lines): verifies single-cell +15 km spike 2*dt
-// monotonicity (FSSA + implicit ductile channel flow), cold 4,000 m mountain 100 Myr 100.0% retention, all four
-// emergent tectonic boundary regimes (/ /, / \, \ /, | |) including active-vs-passive margins with exact mass
-// conservation, and 1T == 8T parity.
+// Cohesive Phase 4G-6a2/6h/6i synthetic verification tests (~860 lines): verifies single-cell +15 km spike 2*dt
+// monotonicity (FSSA + implicit ductile channel flow), cold 4,000 m mountain 100 Myr 100.0% retention, extreme 225 km
+// lower-crustal spike channel-flow stress convergence, all four emergent tectonic boundary regimes (/ /, / \, \ /, | |)
+// including active-vs-passive margins with exact mass conservation, oceanic thermal-lid spinodal stability, and 1T ==
+// 8T parity.
 #pragma once
 
 #include "SimulationTestSupport.hpp"
@@ -13,6 +14,8 @@
 #include "crustal-surface/fn/CrustalStratigraphyHelpers.hpp"
 #include "crustal-surface/fn/SolveCrustalChannelFlow.hpp"
 #include "crustal-surface/fn/SolveViscoPlasticPlateMotion.hpp"
+#include "crustal-surface/fn/StratigraphyMultiSpeciesInventory.hpp"
+#include "matter/fn/MaterialTotals.hpp"
 #include "spherical-multigrid/fn/AcquireSphericalGridHierarchy.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
@@ -129,8 +132,10 @@ inline void checkSingleCellSpikeMonotonicityAndColdMountainRetention(int& failur
             static_cast<double>(*std::ranges::max_element(coldMountainState.surfaceElevationMeters));
         requireSimulationCondition(
             failures,
-            peakBefore >= 3500.0 && coldSummary.transportedCrustVolumeCubicMeters == 0.0 && peakAfter == peakBefore,
-            "Cold 4,000 m mountain retains 100.0% height over 100 Myr under implicit crustal channel flow");
+            peakBefore >= 3500.0 && !coldSummary.attemptedActiveStep &&
+                coldSummary.transportedCrustVolumeCubicMeters == 0.0 && coldSummary.unconvergedSubstepCount == 0U &&
+                peakAfter == peakBefore,
+            "Cold 4,000 m mountain retains 100.0% height over 100 Myr under implicit crustal channel flow (inactive)");
     }
 
     // 2. Single-cell +15 km felsic spike decays monotonically across 8 consecutive 1 Myr FSSA + channel-flow steps
@@ -714,6 +719,147 @@ inline void checkOceanicThermalLidSpinodalStability(int& failures) {
             thinRidgeSummary.accretedRidgeBasaltVolumeCubicMeters > 0.0,
         "McKenzie & Bickle / Langmuir lithospheric lid suppresses decompression melting under 75 km cold plate "
         "(0 m^3 at 1620 K) while active 8 km spreading ridge accretes fresh basalt");
+}
+
+inline void checkExtremeLowerCrustalSpikeChannelFlowStress(int& failures) {
+    const auto laws = thermodynamics::defaultComponentLaws();
+    const auto lookup = crustalSurface::buildSpeciesPropertyLookup(laws);
+    const auto hierarchy = sphericalMultigrid::acquireSphericalGridHierarchy(4U);
+    requireSimulationCondition(failures, hierarchy && !hierarchy->gridsByLevel.empty(),
+                               "Extreme 225 km channel-flow stress test acquires L=4 Voronoi grid");
+    if (!hierarchy || hierarchy->gridsByLevel.empty()) {
+        return;
+    }
+
+    const auto& surfaceGrid = *hierarchy->gridsByLevel.back();
+    const std::uint32_t cellCount = surfaceGrid.totalCellCount;
+    constexpr double planetRadiusMeters = 6.371e6;
+    const double radiusSquared = planetRadiusMeters * planetRadiusMeters;
+    const auto mantleKey = static_cast<std::uint8_t>(thermodynamics::forsteriteComponent);
+    const auto basaltKey = static_cast<std::uint8_t>(thermodynamics::basaltComponent);
+    const auto eclogiteKey = static_cast<std::uint8_t>(thermodynamics::eclogiteComponent);
+    const auto felsicKey = static_cast<std::uint8_t>(thermodynamics::felsicComponent);
+
+    crustalSurface::CrustalSurfaceState stateSingle{};
+    stateSingle.subdivisionLevel = surfaceGrid.subdivisionLevel;
+    stateSingle.mantleSubdivisionLevel = 2U;
+    stateSingle.cellCount = cellCount;
+    stateSingle.planetRadiusMeters = planetRadiusMeters;
+    for (std::uint32_t layer = 0U; layer < crustalSurface::crustalStratigraphyLayerCount; ++layer) {
+        stateSingle.layerThicknessMeters[layer].assign(cellCount, 0.0F);
+        stateSingle.layerPrimarySpeciesKeys[layer].assign(cellCount, mantleKey);
+        stateSingle.layerSecondarySpeciesKeys[layer].assign(cellCount, 0U);
+        stateSingle.layerSecondaryFractionBytes[layer].assign(cellCount, 0U);
+    }
+    stateSingle.layerThicknessMeters[crustalSurface::basementLayerIndex].assign(cellCount, 20000.0F);
+    stateSingle.layerThicknessMeters[crustalSurface::lowerCrustLayerIndex].assign(cellCount, 15000.0F);
+    stateSingle.layerPrimarySpeciesKeys[crustalSurface::lowerCrustLayerIndex].assign(cellCount, basaltKey);
+    stateSingle.layerPrimarySpeciesKeys[crustalSurface::upperCrustLayerIndex].assign(cellCount, felsicKey);
+    stateSingle.layerPrimarySpeciesKeys[crustalSurface::surfaceCapLayerIndex].assign(cellCount, basaltKey);
+    stateSingle.plateVelocityEastMetersPerSecond.assign(cellCount, 0.0F);
+    stateSingle.plateVelocityNorthMetersPerSecond.assign(cellCount, 0.0F);
+    stateSingle.strainRateInvariantPerSecond.assign(cellCount, 0.0F);
+    stateSingle.plasticDamage.assign(cellCount, 0.0F);
+    stateSingle.surfaceElevationMeters.assign(cellCount, 0.0F);
+    stateSingle.surfaceSkinTemperatureKelvin.assign(cellCount, 270.0F);
+    stateSingle.surfaceFluidHeatFluxWattsPerSquareMeter.assign(cellCount, 0.0F);
+    stateSingle.emplacedSurfaceFluidThicknessMeters.assign(cellCount, 0.0F);
+
+    // Seed an extreme 225 km multi-species lower-crustal spike (200 km basalt + 25 km eclogite) at cell 0.
+    constexpr std::uint32_t spikeCell = 0U;
+    const std::array<crustalSurface::SpeciesThicknessContribution, 2> spikeSpecies{{
+        {.speciesKey = basaltKey, .thicknessMeters = 200000.0},
+        {.speciesKey = eclogiteKey, .thicknessMeters = 25000.0},
+    }};
+    std::vector<crustalSurface::StratigraphyCellSpeciesUpdate> seedUpdates;
+    crustalSurface::commitLayerSpeciesComposition(stateSingle, crustalSurface::lowerCrustLayerIndex, spikeCell,
+                                                  spikeSpecies, seedUpdates, false);
+    crustalSurface::applyStratigraphyMultiSpeciesUpdates(
+        stateSingle.layerMultiSpeciesInventories[crustalSurface::lowerCrustLayerIndex], seedUpdates);
+
+    const auto measureLowerCrustVolumes = [&](const crustalSurface::CrustalSurfaceState& candidate) {
+        std::array<world::CompensatedSum, crustalSurface::maximumIndexedSpeciesKey> speciesSums{};
+        world::CompensatedSum totalVolumeSum{};
+        std::array<crustalSurface::SpeciesThicknessContribution, crustalSurface::maximumIndexedSpeciesKey> entries{};
+        for (std::uint32_t cell = 0U; cell < cellCount; ++cell) {
+            const double area = radiusSquared * surfaceGrid.cellSolidAnglesSteradians[cell];
+            const std::uint32_t count = crustalSurface::readLayerSpeciesThicknesses(
+                candidate, crustalSurface::lowerCrustLayerIndex, cell, entries);
+            for (std::uint32_t slot = 0U; slot < count; ++slot) {
+                const double volume = entries[slot].thicknessMeters * area;
+                world::accumulate(speciesSums[entries[slot].speciesKey], volume);
+                world::accumulate(totalVolumeSum, volume);
+            }
+        }
+        return std::array<double, 3>{
+            world::combined(totalVolumeSum),
+            world::combined(speciesSums[basaltKey]),
+            world::combined(speciesSums[eclogiteKey]),
+        };
+    };
+
+    const auto initialVolumes = measureLowerCrustVolumes(stateSingle);
+    auto stateEight = stateSingle;
+
+    const std::vector<double> gravity(cellCount, 9.81);
+    const std::vector<double> lithosphere(cellCount, 85000.0);
+    const std::vector<double> asthenosphereViscosity(cellCount, 1.0e19);
+    const std::vector<double> mantleTemperature(cellCount, 1650.0);
+    const std::vector<double> mantleDensity(cellCount, 3300.0);
+    const std::vector<double> zeroDynamic(cellCount, 0.0);
+    const crustalSurface::StratigraphyEvolutionInputs inputs{
+        .surfaceGravityMetersPerSecondSquared = gravity,
+        .lithosphereThicknessMeters = lithosphere,
+        .asthenosphereViscosityPascalSeconds = asthenosphereViscosity,
+        .upperMantleTemperatureKelvin = mantleTemperature,
+        .upperMantleDensityKilogramsPerCubicMeter = mantleDensity,
+        .dynamicTopographyMeters = zeroDynamic,
+    };
+
+    core::WorkQueue eightThreadQueue{8U};
+    const double fiveMillionYearsSeconds = 5.0e6 * chronology::secondsPerJulianYear;
+    const auto summarySingle = crustalSurface::solveImplicitCrustalChannelFlow(
+        surfaceGrid, lookup, inputs, fiveMillionYearsSeconds, stateSingle, nullptr);
+    const auto summaryEight = crustalSurface::solveImplicitCrustalChannelFlow(
+        surfaceGrid, lookup, inputs, fiveMillionYearsSeconds, stateEight, &eightThreadQueue);
+
+    const auto finalVolumes = measureLowerCrustVolumes(stateSingle);
+    const double storedTotalRelativeError =
+        std::abs(finalVolumes[0] - initialVolumes[0]) / std::max(initialVolumes[0], 1.0);
+    const double storedBasaltRelativeError =
+        std::abs(finalVolumes[1] - initialVolumes[1]) / std::max(initialVolumes[1], 1.0);
+    const double storedEclogiteRelativeError =
+        std::abs(finalVolumes[2] - initialVolumes[2]) / std::max(initialVolumes[2], 1.0);
+    const double spikeThicknessAfterMeters =
+        static_cast<double>(stateSingle.layerThicknessMeters[crustalSurface::lowerCrustLayerIndex][spikeCell]);
+
+    if (currentTest.verbose) {
+        std::printf("[Phase 4G-6i 225 km channel stress] substeps=%u active=%d vol=%.3e m^3 spike=%.0f->%.0f m | "
+                    "unconv=%u kkt=%u donor=%u airy=%u | preFloatErr(tot=%.2e, sp=%.2e) "
+                    "postFloatErr(tot=%.2e, bas=%.2e, ecl=%.2e) | 1T==8T:%d\n",
+                    summarySingle.adaptiveSubstepsCompleted, summarySingle.attemptedActiveStep ? 1 : 0,
+                    summarySingle.transportedCrustVolumeCubicMeters, 225000.0, spikeThicknessAfterMeters,
+                    summarySingle.unconvergedSubstepCount, summarySingle.kktSignViolationCount,
+                    summarySingle.donorClampSubstepCount, summarySingle.airyOvershootSubstepCount,
+                    summarySingle.maximumVolumeConservationRelativeError,
+                    summarySingle.maximumSpeciesVolumeConservationRelativeError, storedTotalRelativeError,
+                    storedBasaltRelativeError, storedEclogiteRelativeError, stateSingle == stateEight ? 1 : 0);
+    }
+
+    requireSimulationCondition(
+        failures,
+        summarySingle.attemptedActiveStep && summarySingle.transportedCrustVolumeCubicMeters > 0.0 &&
+            summarySingle.unconvergedSubstepCount == 0U && summarySingle.kktSignViolationCount == 0U &&
+            summarySingle.donorClampSubstepCount == 0U && summarySingle.airyOvershootSubstepCount == 0U &&
+            summarySingle.maximumVolumeConservationRelativeError < 1.0e-13 &&
+            summarySingle.maximumSpeciesVolumeConservationRelativeError < 1.0e-13 &&
+            storedTotalRelativeError < 1.0e-5 && storedBasaltRelativeError < 1.0e-5 &&
+            storedEclogiteRelativeError < 1.0e-5 && spikeThicknessAfterMeters < 225000.0 && stateSingle == stateEight &&
+            summarySingle.transportedCrustVolumeCubicMeters == summaryEight.transportedCrustVolumeCubicMeters &&
+            summarySingle.adaptiveSubstepsCompleted == summaryEight.adaptiveSubstepsCompleted &&
+            summarySingle.unconvergedSubstepCount == summaryEight.unconvergedSubstepCount,
+        "Extreme 225 km lower-crustal spike channel-flow stress test converges cleanly (attemptedActiveStep == true, "
+        "transported > 0, 0 unconverged/KKT/donor/Airy violations, < 1e-13 volume/species conservation, 1T == 8T)");
 }
 
 } // namespace derivean::simulation::test

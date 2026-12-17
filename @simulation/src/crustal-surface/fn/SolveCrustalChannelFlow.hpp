@@ -6,9 +6,15 @@ namespace derivean::simulation::crustalSurface {
 
 struct CrustalChannelFlowSummary {
     double transportedCrustVolumeCubicMeters = 0.0;
+    double maximumVolumeConservationRelativeError = 0.0;
+    double maximumSpeciesVolumeConservationRelativeError = 0.0;
+    bool attemptedActiveStep = false;
     std::uint32_t activeEdgeCount = 0U;
     std::uint32_t activeSetIterationsCompleted = 0U;
     std::uint32_t adaptiveSubstepsCompleted = 1U;
+    std::uint32_t kktSignViolationCount = 0U;
+    std::uint32_t donorClampSubstepCount = 0U;
+    std::uint32_t airyOvershootSubstepCount = 0U;
     std::uint32_t unconvergedSubstepCount = 0U;
 };
 

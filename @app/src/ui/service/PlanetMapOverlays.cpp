@@ -108,7 +108,8 @@ void DiagnosticHud::refreshMapOverlays() {
         renderPointOfInterestPopover(*document_, nullptr, nullptr, 0.0, 0.0, false);
         renderIncomingBolideMarkerLayer(*document_, nullptr, nullptr, {}, 0.0, 0.0, false, false);
         renderIncomingBolidePopover(*document_, nullptr, nullptr, {}, 0.0, 0.0, false);
-        renderLegendPanel(*document_, nullptr, pointOfInterestFilter_, atlasLabelsVisible_, std::nullopt, false);
+        renderLegendPanel(*document_, nullptr, pointOfInterestFilter_, atlasLabelsVisible_, bolideMarkersVisible_,
+                          false, std::nullopt, false);
         renderMapLayersPanel(*document_, lastOverlayView_.layer, lastOverlayView_.flatMap, false);
         return;
     }
@@ -162,7 +163,8 @@ void DiagnosticHud::refreshMapOverlays() {
             lastUpcomingBolide_->impactDirectionUnit, lastUpcomingBolide_->latitudeDegrees,
             lastUpcomingBolide_->longitudeDegrees, lastOverlayView_, stageWidthLogical, stageHeightLogical);
     }
-    incomingBolideMarkerVisible_ = lastUpcomingBolide_.has_value() && projectedBolide.has_value();
+    incomingBolideMarkerVisible_ =
+        bolideMarkersVisible_ && lastUpcomingBolide_.has_value() && projectedBolide.has_value();
     if (!incomingBolideMarkerVisible_) {
         bolidePopoverOpen_ = false;
     }
@@ -176,7 +178,8 @@ void DiagnosticHud::refreshMapOverlays() {
                                 bolidePopoverOpen_ && incomingBolideMarkerVisible_);
 
     renderLegendPanel(*document_, lastPointOfInterestCatalog_.get(), pointOfInterestFilter_, atlasLabelsVisible_,
-                      lastSelectedColumnIndex_, legendPanelVisible_);
+                      bolideMarkersVisible_, lastUpcomingBolide_.has_value(), lastSelectedColumnIndex_,
+                      legendPanelVisible_);
     renderMapLayersPanel(*document_, lastOverlayView_.layer, lastOverlayView_.flatMap, mapLayersPanelVisible_);
     if (context_ != nullptr) {
         context_->Update();

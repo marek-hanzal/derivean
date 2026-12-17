@@ -1,11 +1,13 @@
 #include "SimulationTestSupport.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
+#include "crustal-surface/fn/ApplyConvergentSubductionAndArcs.hpp"
 #include "crustal-surface/fn/ApplyStratigraphicPetrology.hpp"
 #include "crustal-surface/fn/InitializeCrustalSurface.hpp"
 #include "crustal-tectonics/fn/AdvanceBuoyantMeltColumn.hpp"
 #include "crustal-tectonics/fn/ApplyBuoyantMeltAscent.hpp"
 #include "crustal-tectonics/fn/ApplyCrustalDeformation.hpp"
+#include "crustal-tectonics/fn/ApplyCrustalSurfaceMantleFeedback.hpp"
 #include "crustal-tectonics/fn/ClassifyAndersonFault.hpp"
 #include "crustal-tectonics/fn/EvaluateLithosphericStress.hpp"
 #include "crustal-tectonics/fn/EvolveConvectionAndTectonics.hpp"
@@ -14,9 +16,11 @@
 #include "matter/fn/ColumnGeometry.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "matter/fn/MaterialTotals.hpp"
+#include "matter/fn/SpeciesInventoryOperations.hpp"
 #include "planet-initialization/fn/InitializePlanet.hpp"
 #include "spherical-multigrid/fn/AcquireSphericalGridHierarchy.hpp"
 #include "thermal-evolution/fn/ComputeContinentalThermalBlanketing.hpp"
+#include "thermal-evolution/fn/ComputeRadiogenicHeating.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
 #include "thermodynamics/constant/MaterialEquationsOfState.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
@@ -1351,6 +1355,270 @@ void checkSinkhornAreaPreservingMantleSurfaceTransfer(int& failures) {
     verifyLevelPair(5U, 7U);
 }
 
+void checkOrdinarySubductionChemicalReturnToUpperMantle(int& failures) {
+    planetInitialization::PlanetInitializationConfiguration initializationConfiguration{};
+    initializationConfiguration.seed = 44U;
+    initializationConfiguration.subdivisionLevel = 1U;
+    initializationConfiguration.radialLayerCount = 6U;
+    initializationConfiguration.potentialTemperatureKelvin = 1650.0;
+    initializationConfiguration.mixingAmplitude = 0.0;
+    auto initialized = planetInitialization::initializePlanet(initializationConfiguration);
+    requireSimulationCondition(failures, initialized.has_value(),
+                               "Ordinary subduction chemical return sphere initializes");
+    if (!initialized) {
+        return;
+    }
+
+    const auto laws = thermodynamics::defaultComponentLaws();
+    const auto lookup = crustalSurface::buildSpeciesPropertyLookup(laws);
+    world::MaterialFields fields = *initialized->matter->fields;
+    const std::uint32_t mantleLevel = fields.grid->subdivisionLevel;
+    const std::uint32_t columnCount = fields.grid->totalCellCount;
+    const std::uint32_t layerCount = fields.radialLayerCount;
+    const std::uint32_t surfaceLevel = crustalSurface::computeCrustalSurfaceSubdivisionLevel(mantleLevel);
+    const auto surfaceHierarchy = sphericalMultigrid::acquireSphericalGridHierarchy(surfaceLevel);
+    const auto mapping = sphericalMultigrid::acquireMantleToSurfaceGridMapping(mantleLevel, surfaceLevel);
+    requireSimulationCondition(failures, surfaceHierarchy && mapping && !surfaceHierarchy->gridsByLevel.empty(),
+                               "Ordinary subduction chemical return acquires L=1 -> L=3 grid and Sinkhorn mapping");
+    if (!surfaceHierarchy || !mapping || surfaceHierarchy->gridsByLevel.empty()) {
+        return;
+    }
+
+    const auto& surfaceGrid = *surfaceHierarchy->gridsByLevel.back();
+    const std::uint32_t surfaceCellCount = surfaceGrid.totalCellCount;
+    const std::vector<double> coldSkinTemperatures(columnCount, 270.0);
+    auto initializedSurface =
+        crustalSurface::initializeCrustalSurface(fields, initialized->material, laws, coldSkinTemperatures);
+    requireSimulationCondition(failures, initializedSurface.has_value(),
+                               "Ordinary subduction chemical return initializes 2D crustal surface");
+    if (!initializedSurface) {
+        return;
+    }
+
+    const auto basaltKey = static_cast<std::uint8_t>(thermodynamics::basaltComponent);
+    const auto eclogiteKey = static_cast<std::uint8_t>(thermodynamics::eclogiteComponent);
+    crustalSurface::CrustalSurfaceState surfaceStateSingle = std::move(*initializedSurface);
+    surfaceStateSingle.surfaceSkinTemperatureKelvin.assign(surfaceCellCount, 270.0F);
+    surfaceStateSingle.plasticDamage.assign(surfaceCellCount, 0.90F);
+    surfaceStateSingle.layerThicknessMeters[crustalSurface::upperCrustLayerIndex].assign(surfaceCellCount, 0.0F);
+    surfaceStateSingle.layerThicknessMeters[crustalSurface::surfaceCapLayerIndex].assign(surfaceCellCount, 0.0F);
+    surfaceStateSingle.layerThicknessMeters[crustalSurface::lowerCrustLayerIndex].assign(surfaceCellCount, 14000.0F);
+    surfaceStateSingle.layerPrimarySpeciesKeys[crustalSurface::lowerCrustLayerIndex].assign(surfaceCellCount,
+                                                                                            basaltKey);
+
+    const double convergenceSpeed = 0.05 / chronology::secondsPerJulianYear;
+    std::vector<double> thermalBuoyancy(surfaceCellCount, 0.0);
+    std::vector<double> lithosphereThickness(surfaceCellCount, 60000.0);
+    for (std::uint32_t cellIndex = 0U; cellIndex < surfaceCellCount; ++cellIndex) {
+        const double latitudeSin = surfaceGrid.cellDirections[cellIndex].coordinateY;
+        surfaceStateSingle.plateVelocityEastMetersPerSecond[cellIndex] = 0.0F;
+        surfaceStateSingle.plateVelocityNorthMetersPerSecond[cellIndex] =
+            static_cast<float>(latitudeSin >= 0.0 ? -convergenceSpeed : convergenceSpeed);
+        thermalBuoyancy[cellIndex] = (latitudeSin >= 0.0) ? 7.0e6 : 1.0e6;
+        lithosphereThickness[cellIndex] = (latitudeSin >= 0.0) ? 90000.0 : 25000.0;
+    }
+
+    const std::vector<double> gravity(surfaceCellCount, 9.81);
+    const std::vector<double> asthenosphereViscosity(surfaceCellCount, 1.0e19);
+    const std::vector<double> upperMantleTemperature(surfaceCellCount, 1600.0);
+    const std::vector<double> upperMantleDensity(surfaceCellCount, 3300.0);
+    const std::vector<double> zeroDynamicTopography(surfaceCellCount, 0.0);
+    const std::vector<double> zeroFluidMobility(surfaceCellCount, 0.0);
+    const crustalSurface::StratigraphyEvolutionInputs inputs{
+        .surfaceGravityMetersPerSecondSquared = gravity,
+        .lithosphereThicknessMeters = lithosphereThickness,
+        .asthenosphereViscosityPascalSeconds = asthenosphereViscosity,
+        .upperMantleTemperatureKelvin = upperMantleTemperature,
+        .upperMantleDensityKilogramsPerCubicMeter = upperMantleDensity,
+        .dynamicTopographyMeters = zeroDynamicTopography,
+        .thermalNegativeBuoyancyMassPerSquareMeter = thermalBuoyancy,
+        .fluidMobilityFactors = zeroFluidMobility,
+    };
+
+    crustalSurface::CrustalSurfaceState surfaceStateEight = surfaceStateSingle;
+    core::WorkQueue eightThreadQueue{8U};
+    const double oneMillionYearsSeconds = 1.0e6 * chronology::secondsPerJulianYear;
+    const auto subductionSingle = crustalSurface::applyConvergentSubductionAndArcMagmatism(
+        surfaceGrid, lookup, inputs, oneMillionYearsSeconds, surfaceStateSingle, nullptr, nullptr, nullptr,
+        mapping.get());
+    const auto subductionEight = crustalSurface::applyConvergentSubductionAndArcMagmatism(
+        surfaceGrid, lookup, inputs, oneMillionYearsSeconds, surfaceStateEight, nullptr, &eightThreadQueue, nullptr,
+        mapping.get());
+
+    world::CompensatedSum mappedRecycledMassSum{};
+    bool canonicallySortedAndUnique = true;
+    bool parityMatches =
+        subductionSingle.columnSubductionRecycledMasses.size() == subductionEight.columnSubductionRecycledMasses.size();
+    for (std::size_t entryIndex = 0U; entryIndex < subductionSingle.columnSubductionRecycledMasses.size();
+         ++entryIndex) {
+        const auto& current = subductionSingle.columnSubductionRecycledMasses[entryIndex];
+        world::accumulate(mappedRecycledMassSum, current.massKilograms);
+        if (entryIndex > 0U) {
+            const auto& previous = subductionSingle.columnSubductionRecycledMasses[entryIndex - 1U];
+            if (current.mantleColumnIndex < previous.mantleColumnIndex ||
+                (current.mantleColumnIndex == previous.mantleColumnIndex &&
+                 current.speciesKey <= previous.speciesKey)) {
+                canonicallySortedAndUnique = false;
+            }
+        }
+        if (parityMatches) {
+            const auto& eightEntry = subductionEight.columnSubductionRecycledMasses[entryIndex];
+            if (current.mantleColumnIndex != eightEntry.mantleColumnIndex ||
+                current.speciesKey != eightEntry.speciesKey || current.massKilograms != eightEntry.massKilograms) {
+                parityMatches = false;
+            }
+        }
+    }
+    const double mappedSumRelativeError =
+        std::abs(world::combined(mappedRecycledMassSum) - subductionSingle.mantleRecycledMassKilograms) /
+        std::max(subductionSingle.mantleRecycledMassKilograms, 1.0);
+
+    // Confirm zero delamination on the same thin oceanic crust column setup (delaminated == 0).
+    const auto petrologySummary = crustalSurface::applyStratigraphicMetamorphismAndAnatexis(
+        surfaceGrid, lookup, inputs, oneMillionYearsSeconds, surfaceStateSingle, nullptr, mapping.get());
+
+    requireSimulationCondition(
+        failures,
+        subductionSingle.mantleRecycledMassKilograms > 1.0e17 &&
+            !subductionSingle.columnSubductionRecycledMasses.empty() && canonicallySortedAndUnique &&
+            mappedSumRelativeError < 1.0e-14 && parityMatches &&
+            petrologySummary.delaminatedCrustMassKilograms == 0.0 && petrologySummary.columnRecycledRootMasses.empty(),
+        "Sinkhorn subduction chemical return conserves exact total recycled mass (< 1e-14), is canonically sorted, "
+        "matches 1T == 8T bitwise, and runs with zero delamination");
+
+    if (subductionSingle.columnSubductionRecycledMasses.empty()) {
+        return;
+    }
+
+    // Isolate a single tagged mantle column with active subduction return (basalt + eclogite) and ZERO delamination
+    // (empty columnRecycledRootMasses), verifying K-2 gains exact recycled mass with < 1e-13 conservation across mass,
+    // conserved chemical family, internal energy, and conserved-family radiogenic power.
+    const auto taggedPrimaryEntry =
+        *std::ranges::max_element(subductionSingle.columnSubductionRecycledMasses,
+                                  [](const crustalSurface::ColumnRecycledCrustMass& left,
+                                     const crustalSurface::ColumnRecycledCrustMass& right) noexcept {
+                                      return left.massKilograms < right.massKilograms;
+                                  });
+    const std::uint32_t taggedColumn = taggedPrimaryEntry.mantleColumnIndex;
+    const double requestedBasaltMass = taggedPrimaryEntry.massKilograms;
+    const double requestedEclogiteMass = 0.25 * requestedBasaltMass;
+    const double expectedTotalRequested = requestedBasaltMass + requestedEclogiteMass;
+    const std::vector<crustalSurface::ColumnRecycledCrustMass> taggedColumnSubductionEntries{
+        crustalSurface::ColumnRecycledCrustMass{
+            .mantleColumnIndex = taggedColumn,
+            .speciesKey = basaltKey,
+            .massKilograms = requestedBasaltMass,
+        },
+        crustalSurface::ColumnRecycledCrustMass{
+            .mantleColumnIndex = taggedColumn,
+            .speciesKey = eclogiteKey,
+            .massKilograms = requestedEclogiteMass,
+        },
+    };
+
+    const auto componentMassInCell = [](const world::MaterialFields& currentFields, std::uint32_t cellIndex,
+                                        std::uint32_t componentKey) noexcept {
+        double massKilograms = 0.0;
+        for (const auto& entry : world::componentsAt(currentFields, cellIndex)) {
+            if (entry.component == componentKey) {
+                massKilograms += entry.kilograms;
+            }
+        }
+        return massKilograms;
+    };
+    const auto sumInternalEnergy = [](const world::MaterialFields& currentFields) noexcept {
+        world::CompensatedSum energySum{};
+        for (double cellEnergy : currentFields.internalEnergyJoules) {
+            world::accumulate(energySum, cellEnergy);
+        }
+        return world::combined(energySum);
+    };
+    const auto sumRadiogenicPower = [&](const world::MaterialFields& currentFields) {
+        auto powers = thermalEvolution::computeCellReferenceRadiogenicPowersWatts(currentFields, laws);
+        if (!powers) {
+            return 0.0;
+        }
+        world::CompensatedSum powerSum{};
+        for (double powerWatts : *powers) {
+            world::accumulate(powerSum, powerWatts);
+        }
+        return world::combined(powerSum);
+    };
+
+    const std::uint32_t taggedUpperMantleCell = world::columnCellIndex(taggedColumn, layerCount - 2U, layerCount);
+    const double mantleBasaltBefore =
+        componentMassInCell(fields, taggedUpperMantleCell, thermodynamics::basaltComponent);
+    const double mantleEclogiteBefore =
+        componentMassInCell(fields, taggedUpperMantleCell, thermodynamics::eclogiteComponent);
+    const world::MaterialFields beforeFields = fields;
+    const double totalMassBefore = world::componentMassKilograms(beforeFields.components);
+    const double totalEnergyBefore = sumInternalEnergy(beforeFields);
+    const double totalRadiogenicBefore = sumRadiogenicPower(beforeFields);
+
+    const std::vector<double> zeroDivergences(columnCount, 0.0);
+    const std::vector<crustalSurface::ColumnRecycledCrustMass> emptyDelaminatedRoots{};
+    const std::vector<double> zeroRidgeBasalt(columnCount, 0.0);
+    const std::vector<double> zeroSlabCooling(columnCount, 0.0);
+    const auto feedback = crustalTectonics::applyCrustalSurfaceMantleFeedback(
+        fields, laws, zeroDivergences, emptyDelaminatedRoots, zeroRidgeBasalt, zeroSlabCooling,
+        taggedColumnSubductionEntries);
+    requireSimulationCondition(failures, feedback.has_value() && feedback->fieldsModified,
+                               "Single-column subduction chemical return into 3D K-2 succeeds");
+    if (!feedback) {
+        return;
+    }
+
+    const double mantleBasaltGained =
+        componentMassInCell(fields, taggedUpperMantleCell, thermodynamics::basaltComponent) - mantleBasaltBefore;
+    const double mantleEclogiteGained =
+        componentMassInCell(fields, taggedUpperMantleCell, thermodynamics::eclogiteComponent) - mantleEclogiteBefore;
+    bool untaggedColumnsUntouched = true;
+    for (std::uint32_t columnIndex = 0U; columnIndex < columnCount; ++columnIndex) {
+        if (columnIndex == taggedColumn) {
+            continue;
+        }
+        const std::uint32_t upperMantleCell = world::columnCellIndex(columnIndex, layerCount - 2U, layerCount);
+        if (componentMassInCell(fields, upperMantleCell, thermodynamics::basaltComponent) !=
+                componentMassInCell(beforeFields, upperMantleCell, thermodynamics::basaltComponent) ||
+            componentMassInCell(fields, upperMantleCell, thermodynamics::eclogiteComponent) !=
+                componentMassInCell(beforeFields, upperMantleCell, thermodynamics::eclogiteComponent)) {
+            untaggedColumnsUntouched = false;
+            break;
+        }
+    }
+
+    const double totalMassAfter = world::componentMassKilograms(fields.components);
+    const double totalMassRelativeError = std::abs(totalMassAfter - totalMassBefore) / std::max(totalMassBefore, 1.0);
+    const auto familyAudit =
+        matter::verifyChemicalFamilyMassConservation("Subduction chemical return", beforeFields, fields, laws, 1.0e-13);
+    const double totalEnergyAfter = sumInternalEnergy(fields);
+    const double energyRelativeError =
+        std::abs(totalEnergyAfter - totalEnergyBefore) / std::max(totalEnergyBefore, 1.0);
+    const double totalRadiogenicAfter = sumRadiogenicPower(fields);
+    const double radiogenicRelativeError =
+        std::abs(totalRadiogenicAfter - totalRadiogenicBefore) / std::max(totalRadiogenicBefore, 1.0);
+    const double basaltGainRelativeError =
+        std::abs(mantleBasaltGained - requestedBasaltMass) / std::max(requestedBasaltMass, 1.0);
+    const double eclogiteGainRelativeError =
+        std::abs(mantleEclogiteGained - requestedEclogiteMass) / std::max(requestedEclogiteMass, 1.0);
+    const double returnedRelativeError = std::abs(feedback->subductionRecycledMassReturnedKilograms -
+                                                  feedback->subductionRecycledMassRequestedKilograms) /
+                                         std::max(feedback->subductionRecycledMassRequestedKilograms, 1.0);
+
+    requireSimulationCondition(
+        failures,
+        feedback->recycledRootMassRequestedKilograms == 0.0 && feedback->recycledRootMassReturnedKilograms == 0.0 &&
+            feedback->recycledRootMassResidualKilograms == 0.0 &&
+            std::abs(feedback->subductionRecycledMassRequestedKilograms - expectedTotalRequested) <=
+                1.0e-13 * expectedTotalRequested &&
+            returnedRelativeError < 1.0e-13 && feedback->subductionRecycledMassResidualKilograms == 0.0 &&
+            basaltGainRelativeError < 1.0e-13 && eclogiteGainRelativeError < 1.0e-13 && untaggedColumnsUntouched &&
+            totalMassRelativeError < 1.0e-13 && familyAudit.has_value() && energyRelativeError < 1.0e-13 &&
+            radiogenicRelativeError < 1.0e-13,
+        "Single tagged column subduction chemical return (zero delamination) transfers exact basalt and eclogite mass "
+        "into 3D K-2 (requested == returned) with < 1e-13 mass, chemical-family, energy, and radiogenic conservation");
+}
+
 } // namespace
 
 void runCrustalTectonicsPhysicsAuditCoreTests(int& failures);
@@ -1367,6 +1635,7 @@ int runCrustalTectonicsCoreTests() {
     checkParallelDeformationAndVolcanicDeterminism(failures);
     checkConservativeSurfaceContinentalCrustSync(failures);
     checkSinkhornAreaPreservingMantleSurfaceTransfer(failures);
+    checkOrdinarySubductionChemicalReturnToUpperMantle(failures);
     runCrustalTectonicsPhysicsAuditCoreTests(failures);
     return failures;
 }

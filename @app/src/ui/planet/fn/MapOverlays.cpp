@@ -164,8 +164,8 @@ void renderPointOfInterestPopover(Rml::ElementDocument& document, const PlanetPo
 }
 
 void renderLegendPanel(Rml::ElementDocument& document, const PlanetPointOfInterestCatalog* catalog,
-                       const PointOfInterestFilter& filter, bool atlasLabelsVisible,
-                       std::optional<std::uint32_t> selectedColumnIndex, bool visible) {
+                       const PointOfInterestFilter& filter, bool atlasLabelsVisible, bool bolideMarkersVisible,
+                       bool hasUpcomingBolide, std::optional<std::uint32_t> selectedColumnIndex, bool visible) {
     element(document, "toggleAtlasLabels").SetClass("chosen", atlasLabelsVisible);
     show(document, "legendPanel", visible);
     if (!visible) {
@@ -194,6 +194,13 @@ void renderLegendPanel(Rml::ElementDocument& document, const PlanetPointOfIntere
                         count == 0U ? " emptyCategory" : "", categoryStyleClass(category),
                         Rml::StringUtilities::EncodeRml(std::string{pointOfInterestCategoryLabel(category)}), count);
     }
+    const std::size_t bolideCount = hasUpcomingBolide ? 1U : 0U;
+    filterMarkup +=
+        std::format("<button id='poiFilter_bolides' class='poiFilterRow{}{}'>"
+                    "<div class='poiFilterLeft'><div class='poiDot poiBolide'></div><div>Bolides</div></div>"
+                    "<div class='poiCountBadge'>{}</div>"
+                    "</button>",
+                    bolideMarkersVisible ? " chosen" : "", bolideCount == 0U ? " emptyCategory" : "", bolideCount);
     markup(document, "legendCategoryFilters", filterMarkup);
 
     std::size_t visibleCount = 0U;

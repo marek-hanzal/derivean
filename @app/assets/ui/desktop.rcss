@@ -164,6 +164,7 @@ button.poiFilterRow.emptyCategory { color: #677a88; border-color: #1b2833; backg
 .poiDot.poiPeak { background-color: #8addca; }
 .poiDot.poiBasin { background-color: #5dade2; }
 .poiDot.poiAnomaly { background-color: #c39bd3; }
+.poiDot.poiBolide { background-color: #ff9c54; }
 .poiCountBadge {
     font-family: "JetBrains Mono"; font-size: 11dp; color: #9eb1c0;
     padding: 0 6dp; height: 17dp; line-height: 17dp; border-radius: 8dp; background-color: #0a1017;

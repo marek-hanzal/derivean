@@ -117,6 +117,18 @@ bool DiagnosticHud::handleMapOverlayAction(const std::string& action) {
         for (const PointOfInterestCategory category : orderedPointOfInterestCategories) {
             pointOfInterestFilter_.setEnabled(category, enableAll);
         }
+        bolideMarkersVisible_ = enableAll;
+        if (!bolideMarkersVisible_) {
+            bolidePopoverOpen_ = false;
+        }
+        refreshMapOverlays();
+        return true;
+    }
+    if (action == "toggleBolideMarkers" || action == "poiFilter_bolides") {
+        bolideMarkersVisible_ = !bolideMarkersVisible_;
+        if (!bolideMarkersVisible_) {
+            bolidePopoverOpen_ = false;
+        }
         refreshMapOverlays();
         return true;
     }

@@ -29,6 +29,7 @@ void renderPointOfInterestPopover(Rml::ElementDocument& document,
 void renderLegendPanel(Rml::ElementDocument& document,
                        const engine::planetPointOfInterest::PlanetPointOfInterestCatalog* catalog,
                        const engine::planetPointOfInterest::PointOfInterestFilter& filter, bool atlasLabelsVisible,
+                       bool bolideMarkersVisible, bool hasUpcomingBolide,
                        std::optional<std::uint32_t> selectedColumnIndex, bool visible);
 
 void renderMapLayersPanel(Rml::ElementDocument& document, engine::planetView::Layer activeLayer, bool flatMapActive,

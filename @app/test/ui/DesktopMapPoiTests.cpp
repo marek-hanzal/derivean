@@ -107,17 +107,24 @@ bool runMapPointOfInterestVerification(render::device::GraphicsDevice& graphics)
     if (!desktop.legendPanelVisible() || !desktop.document()->GetElementById("legendPanel")->IsVisible(true)) {
         return fail("L failed to open #legendPanel.");
     }
-    for (const char* filterIdentifier :
-         {"poiFilter_volcano", "poiFilter_fault", "poiFilter_peak", "poiFilter_basin", "poiFilter_anomaly"}) {
+    for (const char* filterIdentifier : {"poiFilter_volcano", "poiFilter_fault", "poiFilter_peak", "poiFilter_basin",
+                                         "poiFilter_anomaly", "poiFilter_bolides"}) {
         if (!desktop.document()->GetElementById(filterIdentifier)) {
             return fail("Missing POI category filter row in #legendPanel (0-count rows must remain visible).");
         }
     }
-    if (!clickElementByIdentifier(desktop, "poiFilterNone") || desktop.visiblePointOfInterestClusterCount() != 0U) {
-        return fail("None quick filter did not hide all POI pins in 1 click.");
+    if (!desktop.bolideMarkersVisible() || !clickElementByIdentifier(desktop, "poiFilter_bolides") ||
+        desktop.bolideMarkersVisible() || !clickElementByIdentifier(desktop, "poiFilter_bolides") ||
+        !desktop.bolideMarkersVisible()) {
+        return fail("poiFilter_bolides failed to toggle bolide marker visibility.");
     }
-    if (!clickElementByIdentifier(desktop, "poiFilterAll") || desktop.visiblePointOfInterestClusterCount() == 0U) {
-        return fail("All quick filter did not restore POI pins in 1 click.");
+    if (!clickElementByIdentifier(desktop, "poiFilterNone") || desktop.visiblePointOfInterestClusterCount() != 0U ||
+        desktop.bolideMarkersVisible()) {
+        return fail("None quick filter did not hide all POI pins and bolide markers in 1 click.");
+    }
+    if (!clickElementByIdentifier(desktop, "poiFilterAll") || desktop.visiblePointOfInterestClusterCount() == 0U ||
+        !desktop.bolideMarkersVisible()) {
+        return fail("All quick filter did not restore POI pins and bolide markers in 1 click.");
     }
 
     // Center flat map on the active volcanic/tectonic hemisphere so Volcanoes, Faults, Peaks & Basins cluster cleanly.
