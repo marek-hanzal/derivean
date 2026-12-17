@@ -1,4 +1,4 @@
-// Cohesive event-driven L_surface gravity-current scheduler (484 lines): seeds persisted pending mobile cells,
+// Cohesive event-driven L_surface gravity-current scheduler (486 lines): seeds persisted pending mobile cells,
 // orchestrates per-component countdown timestamps, spatial-clustered speculative waves, and dynamic edge merging.
 #include "crustal-surface/fn/AdvanceSurfaceFluidGravityCurrent.hpp"
 
@@ -478,6 +478,8 @@ SurfaceFluidGravityCurrentOutcome advanceSurfaceFluidGravityCurrent(
     }
 
     collectActiveCellsSorted(workspace.isActive, workspace.activeCells);
+    propagatePendingCarryOverToConnectedActivePatch(geometry, scratch.cellRetiredRemainingTimeSeconds, workspace,
+                                                    outcome.unfinishedMobileFluidVolumeCubicMeters);
     return outcome;
 }
 

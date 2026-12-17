@@ -64,4 +64,9 @@ void retireFluidComponent(std::uint32_t componentIndex, const SurfaceFluidTransp
                           double& unfinishedDurationMaxOut, std::uint32_t& unfinishedComponentCountOut,
                           bool countAsUnfinished = true);
 
+void propagatePendingCarryOverToConnectedActivePatch(const SurfaceFluidTransportGeometry& geometry,
+                                                     std::span<const double> cellRetiredRemainingTimeSeconds,
+                                                     SurfaceFluidTransportWorkspace& workspaceInOut,
+                                                     double& unfinishedVolumeSumInOut);
+
 } // namespace derivean::simulation::crustalSurface

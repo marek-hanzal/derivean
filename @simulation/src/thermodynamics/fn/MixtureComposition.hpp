@@ -53,6 +53,37 @@ struct VolumeTemperatureDerivative {
     double volumePressureDerivativeCubicMetersPerPascal = 0.0;
 };
 
+struct ZeroPressureAnchor {
+    double volumeCubicMeters = 0.0;
+    double temperatureKelvin = 0.0;
+    double effectiveBulkModulusPascals = 0.0;
+    double effectiveBulkModulusDerivative = 0.0;
+};
+
+// Lightweight precomputed context for constant-temperature (pure-solid or pure-liquid) bracket bisection:
+// evaluates the exact bitwise volume of evaluateVolumeTemperatureAndDerivativeAtPressure without Simon-Glatzel
+// transcendentals, temperature solves, or derivative calculations.
+struct ConstantTemperatureVolumeContext {
+    bool valid = false;
+    double temperatureKelvin = 0.0;
+    std::size_t itemCount = 0U;
+    std::size_t logarithmCount = 0U;
+    std::array<std::size_t, inlineCompositionCapacity> logarithmSlot{};
+    std::array<std::uint8_t, inlineCompositionCapacity> hasCompressionLogarithm{};
+    std::array<double, inlineCompositionCapacity> thermalExponents{};
+};
+
+[[nodiscard]] ZeroPressureAnchor evaluateZeroPressureAnchor(const BoundComposition& composition,
+                                                            double internalEnergyJoules);
+
+[[nodiscard]] ConstantTemperatureVolumeContext prepareConstantTemperatureVolumeContext(
+    const BoundComposition& composition, double lowerPressurePascals, double upperPressurePascals,
+    double internalEnergyJoules) noexcept;
+
+[[nodiscard]] double evaluateVolumeAtConstantTemperature(const BoundComposition& composition,
+                                                         const ConstantTemperatureVolumeContext& context,
+                                                         double pressurePascals) noexcept;
+
 [[nodiscard]] std::pair<double, double> evaluateVolumeAndTemperatureAtPressure(const BoundComposition& composition,
                                                                                double pressurePascals,
                                                                                double internalEnergyJoules);

@@ -1,4 +1,4 @@
-// Cohesive L_surface multi-species surface fluid transport orchestrator (522 lines): canonical source ordering,
+// Cohesive L_surface multi-species surface fluid transport orchestrator (530 lines): canonical source ordering,
 // co-eruption province synchronization, permeability evaluation, joint gravity-current solve, pending carry-over, and
 // deterministic commit.
 #include "crustal-surface/fn/EvolveSurfaceFluidTransport.hpp"
@@ -432,7 +432,8 @@ SurfaceFluidTransportSummary evolveSurfaceFluidTransport(const world::voronoiSph
         pendingOut.speciesEntryOffsets.clear();
         pendingOut.speciesEntries.clear();
         world::CompensatedSum totalPendingOutVolume{};
-        double maximumPendingRemainingSeconds = 0.0;
+        double maximumPendingMobileRemainingSeconds = 0.0;
+        double maximumPendingAnyRemainingSeconds = 0.0;
         for (const std::uint32_t cellIndex : workspace.activeCells) {
             if (workspace.isPendingMobile[cellIndex] == 0U) {
                 continue;
@@ -482,7 +483,11 @@ SurfaceFluidTransportSummary evolveSurfaceFluidTransport(const world::voronoiSph
             });
             pendingOut.speciesEntryOffsets.push_back(static_cast<std::uint32_t>(pendingOut.speciesEntries.size()));
             world::accumulate(totalPendingOutVolume, summedSpeciesThickness * cellArea);
-            maximumPendingRemainingSeconds = std::max(maximumPendingRemainingSeconds, remainingSeconds);
+            maximumPendingAnyRemainingSeconds = std::max(maximumPendingAnyRemainingSeconds, remainingSeconds);
+            if (summedSpeciesThickness > 1.0e-6 &&
+                workspace.temperatureKelvin[cellIndex] > rheology.lockupTemperatureKelvin) {
+                maximumPendingMobileRemainingSeconds = std::max(maximumPendingMobileRemainingSeconds, remainingSeconds);
+            }
         }
 
         world::CompensatedSum totalEmplacedFluidVolume{};
@@ -502,7 +507,9 @@ SurfaceFluidTransportSummary evolveSurfaceFluidTransport(const world::voronoiSph
 
         summary.totalEmplacedFluidVolumeCubicMeters = world::combined(totalEmplacedFluidVolume);
         summary.unfinishedMobileFluidVolumeCubicMeters = world::combined(totalPendingOutVolume);
-        summary.unfinishedSpreadDurationSeconds = maximumPendingRemainingSeconds;
+        summary.unfinishedSpreadDurationSeconds = (maximumPendingMobileRemainingSeconds > 0.0)
+                                                      ? maximumPendingMobileRemainingSeconds
+                                                      : maximumPendingAnyRemainingSeconds;
         summary.unfinishedFluidComponentCount =
             pendingOut.cells.empty() ? 0U : std::max(transportOutcome.unfinishedFluidComponentCount, 1U);
         for (std::uint32_t key = 0U; key < maximumIndexedSpeciesKey; ++key) {

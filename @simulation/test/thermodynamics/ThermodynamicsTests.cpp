@@ -1,13 +1,17 @@
 #include "SimulationTestSupport.hpp"
+#include "planet-initialization/fn/InitializePlanet.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
 #include "thermodynamics/constant/MaterialEquationsOfState.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
 #include "thermodynamics/fn/MaterialEvaluation.hpp"
 #include "thermodynamics/fn/Mixture.hpp"
+#include "thermodynamics/fn/MixtureComposition.hpp"
+#include "thermodynamics/fn/RecoverMaterialStates.hpp"
 #include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <format>
 #include <limits>
 #include <vector>
@@ -233,6 +237,132 @@ void checkRejectionsAndTiming(int& failures) {
                     elapsedMilliseconds, (elapsedMilliseconds * 1000.0) / static_cast<double>(volumeCount));
     }
 }
+
+bool thermodynamicStatesBitwiseEqual(const ThermodynamicState& left, const ThermodynamicState& right) noexcept {
+    if (std::memcmp(&left.pressurePascals, &right.pressurePascals, sizeof(double)) != 0 ||
+        std::memcmp(&left.temperatureKelvin, &right.temperatureKelvin, sizeof(double)) != 0 ||
+        std::memcmp(&left.volumeCubicMeters, &right.volumeCubicMeters, sizeof(double)) != 0 ||
+        std::memcmp(&left.densityKilogramsPerCubicMeter, &right.densityKilogramsPerCubicMeter, sizeof(double)) != 0 ||
+        std::memcmp(&left.internalEnergyJoules, &right.internalEnergyJoules, sizeof(double)) != 0 ||
+        std::memcmp(&left.specificEntropyJoulesPerKilogramKelvin, &right.specificEntropyJoulesPerKilogramKelvin,
+                    sizeof(double)) != 0 ||
+        left.components.size() != right.components.size()) {
+        return false;
+    }
+    for (std::size_t index = 0U; index < left.components.size(); ++index) {
+        const auto& leftComponent = left.components[index];
+        const auto& rightComponent = right.components[index];
+        if (leftComponent.component != rightComponent.component ||
+            std::memcmp(&leftComponent.solidMassKilograms, &rightComponent.solidMassKilograms, sizeof(double)) != 0 ||
+            std::memcmp(&leftComponent.liquidMassKilograms, &rightComponent.liquidMassKilograms, sizeof(double)) != 0 ||
+            std::memcmp(&leftComponent.solidVolumeCubicMeters, &rightComponent.solidVolumeCubicMeters,
+                        sizeof(double)) != 0 ||
+            std::memcmp(&leftComponent.liquidVolumeCubicMeters, &rightComponent.liquidVolumeCubicMeters,
+                        sizeof(double)) != 0 ||
+            std::memcmp(&leftComponent.specificInternalEnergyJoulesPerKilogram,
+                        &rightComponent.specificInternalEnergyJoulesPerKilogram, sizeof(double)) != 0) {
+            return false;
+        }
+    }
+    return true;
+}
+
+void checkWarmStartBitwiseParity(int& failures) {
+    const auto laws = defaultComponentLaws();
+    const auto validatedLaws = validateComponentLaws(laws);
+    requireSimulationCondition(failures, validatedLaws.has_value(),
+                               "Default component laws validate for warm-start test");
+    if (!validatedLaws) {
+        return;
+    }
+    const std::array mixtures{
+        std::vector<world::ComponentMass>{{ironComponent, 1.0}},
+        std::vector<world::ComponentMass>{{forsteriteComponent, 1.0}},
+        std::vector<world::ComponentMass>{{ironComponent, 0.30}, {forsteriteComponent, 0.70}},
+        std::vector<world::ComponentMass>{
+            {ironComponent, 0.12}, {forsteriteComponent, 0.58}, {basaltComponent, 0.20}, {felsicComponent, 0.10}},
+    };
+    const std::array pressuresPascals{0.0, 0.1e9, 1.0e9, 10.0e9, 50.0e9, 150.0e9, 300.0e9};
+    const std::array temperaturesKelvin{300.0, 1600.0, 2400.0, 4200.0, 6000.0};
+
+    std::size_t mismatchCount = 0U;
+    double maximumPressureDifferencePascals = 0.0;
+    for (const auto& mixture : mixtures) {
+        for (const double pressurePascals : pressuresPascals) {
+            for (const double temperatureKelvin : temperaturesKelvin) {
+                const auto forward =
+                    evaluateAtPressureAndTemperature(mixture, laws, pressurePascals, temperatureKelvin);
+                if (!forward) {
+                    continue;
+                }
+                const auto coldRecovered = recoverFromVolumeAndEnergy(
+                    mixture, *validatedLaws, forward->volumeCubicMeters, forward->internalEnergyJoules, -1.0);
+                if (!coldRecovered) {
+                    ++mismatchCount;
+                    continue;
+                }
+                const std::array warmGuessesPascals{
+                    0.0,
+                    std::max(1.0, pressurePascals * 0.5),
+                    std::max(1.0, pressurePascals * 0.999),
+                    pressurePascals,
+                    std::min(900.0e9, std::max(1.0e6, pressurePascals * 1.001)),
+                    std::min(900.0e9, pressurePascals * 1.5 + 1.0e8),
+                };
+                for (const double warmGuess : warmGuessesPascals) {
+                    const auto warmRecovered = recoverFromVolumeAndEnergy(
+                        mixture, *validatedLaws, forward->volumeCubicMeters, forward->internalEnergyJoules, warmGuess);
+                    if (!warmRecovered || !thermodynamicStatesBitwiseEqual(*coldRecovered, *warmRecovered)) {
+                        ++mismatchCount;
+                        if (warmRecovered) {
+                            maximumPressureDifferencePascals =
+                                std::max(maximumPressureDifferencePascals,
+                                         std::abs(coldRecovered->pressurePascals - warmRecovered->pressurePascals));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    requireSimulationCondition(
+        failures, mismatchCount == 0U,
+        std::format(
+            "recoverFromVolumeAndEnergy cold == warm bitwise across 0..300 GPa (mismatches={}, maxDiff={:.3e} Pa)",
+            mismatchCount, maximumPressureDifferencePascals)
+            .c_str());
+
+    // Also verify full planetary recoverMaterialStates cold == warm with perturbed warm-start pressures.
+    planetInitialization::PlanetInitializationConfiguration planetConfiguration{};
+    planetConfiguration.seed = 42U;
+    planetConfiguration.subdivisionLevel = 2U;
+    planetConfiguration.radialLayerCount = 8U;
+    auto planet = planetInitialization::initializePlanet(planetConfiguration);
+    requireSimulationCondition(failures, planet.has_value(), "Warm-start parity planet initializes");
+    if (planet) {
+        auto perturbedWarmStates = planet->material;
+        for (std::size_t cellIndex = 0U; cellIndex < perturbedWarmStates.size(); ++cellIndex) {
+            const double scale = (cellIndex % 2U == 0U) ? 0.985 : 1.015;
+            perturbedWarmStates[cellIndex].pressurePascals *= scale;
+        }
+        const auto coldStates = recoverMaterialStates(*planet->matter->fields, laws);
+        const auto warmStates = recoverMaterialStates(*planet->matter->fields, laws, nullptr, perturbedWarmStates);
+        std::size_t planetMismatches = 0U;
+        if (coldStates && warmStates && coldStates->size() == warmStates->size()) {
+            for (std::size_t cellIndex = 0U; cellIndex < coldStates->size(); ++cellIndex) {
+                if (!thermodynamicStatesBitwiseEqual((*coldStates)[cellIndex], (*warmStates)[cellIndex])) {
+                    ++planetMismatches;
+                }
+            }
+        } else {
+            planetMismatches = 1U;
+        }
+        requireSimulationCondition(
+            failures, planetMismatches == 0U,
+            std::format("recoverMaterialStates cold == warm bitwise across entire L=2 planet (mismatches={})",
+                        planetMismatches)
+                .c_str());
+    }
+}
 } // namespace
 
 int runThermodynamicsTests() {
@@ -241,6 +371,7 @@ int runThermodynamicsTests() {
     checkMeltingAndMonotonicity(failures);
     checkRoundTripAndConservation(failures);
     checkRejectionsAndTiming(failures);
+    checkWarmStartBitwiseParity(failures);
     return failures;
 }
 } // namespace derivean::simulation::test

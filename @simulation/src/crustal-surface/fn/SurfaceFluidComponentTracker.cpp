@@ -1,5 +1,6 @@
-// Cohesive surface-fluid connected-component tracker (309 lines): local future-injection watchlist CSR,
-// retired-cell radiative cooling, breadth-first component formation, merging, and unfinished-volume retirement.
+// Cohesive surface-fluid connected-component tracker (407 lines): local future-injection watchlist CSR,
+// retired-cell radiative cooling, breadth-first component formation, merging, unfinished retirement, and
+// downhill-reachable connected-patch carry-over closure.
 #include "crustal-surface/fn/SurfaceFluidComponentTracker.hpp"
 
 #include "crustal-surface/fn/DistributeBuoyantFluidByPermeability.hpp"
@@ -304,6 +305,102 @@ void retireFluidComponent(std::uint32_t componentIndex, const SurfaceFluidTransp
     if (activeComponentCountInOut > 0U) {
         --activeComponentCountInOut;
     }
+}
+
+void propagatePendingCarryOverToConnectedActivePatch(const SurfaceFluidTransportGeometry& geometry,
+                                                     std::span<const double> cellRetiredRemainingTimeSeconds,
+                                                     SurfaceFluidTransportWorkspace& workspaceInOut,
+                                                     double& unfinishedVolumeSumInOut) {
+    std::vector<std::uint32_t> pendingMobileSeeds;
+    for (const std::uint32_t cellIndex : workspaceInOut.activeCells) {
+        if (workspaceInOut.isPendingMobile[cellIndex] != 0U &&
+            workspaceInOut.pendingRemainingTimeSeconds[cellIndex] > 0.0 &&
+            workspaceInOut.thicknessMeters[cellIndex] > 0.0) {
+            pendingMobileSeeds.push_back(cellIndex);
+        }
+    }
+    if (pendingMobileSeeds.empty()) {
+        return;
+    }
+
+    // Group unfinished mobile seeds into connected mobile components to compute each component's exact maximum
+    // free-surface head. By the monotone maximum principle of gravity-current spreading, an unfinished component can
+    // never flow over any solidified cell whose bare bed elevation is >= its maximum free surface, while every
+    // reachable solidified rim/apron cell with bedElevation < maximumFreeSurface must be carried over to preserve
+    // exact pre-commit free surface (bed + solidified thickness), retired cooling time, and thermal quenching mass.
+    const std::size_t cellCount = workspaceInOut.isActive.size();
+    std::vector<std::uint8_t> isOriginalPendingMobile(cellCount, 0U);
+    for (const std::uint32_t seedCell : pendingMobileSeeds) {
+        isOriginalPendingMobile[seedCell] = 1U;
+    }
+
+    struct PendingMobileComponentHead {
+        double maximumFreeSurfaceMeters = 0.0;
+        std::vector<std::uint32_t> cells;
+    };
+
+    std::vector<std::uint8_t> mobileVisited(cellCount, 0U);
+    std::vector<PendingMobileComponentHead> mobileComponents;
+    for (const std::uint32_t seedCell : pendingMobileSeeds) {
+        if (mobileVisited[seedCell] != 0U) {
+            continue;
+        }
+        PendingMobileComponentHead component{};
+        component.maximumFreeSurfaceMeters = workspaceInOut.freeSurfaceMeters[seedCell];
+        mobileVisited[seedCell] = 1U;
+        component.cells.push_back(seedCell);
+
+        for (std::size_t queueHead = 0U; queueHead < component.cells.size(); ++queueHead) {
+            const std::uint32_t currentCell = component.cells[queueHead];
+            component.maximumFreeSurfaceMeters =
+                std::max(component.maximumFreeSurfaceMeters, workspaceInOut.freeSurfaceMeters[currentCell]);
+            const std::uint8_t neighborCount = geometry.neighborCounts[currentCell];
+            const std::size_t baseSlot = static_cast<std::size_t>(currentCell) * maximumSurfaceFluidNeighborSlots;
+            for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
+                const std::uint32_t neighborCell = geometry.outflowNeighborEdges[baseSlot + slot].neighborCellIndex;
+                if (mobileVisited[neighborCell] == 0U && isOriginalPendingMobile[neighborCell] != 0U) {
+                    mobileVisited[neighborCell] = 1U;
+                    component.cells.push_back(neighborCell);
+                }
+            }
+        }
+        mobileComponents.push_back(std::move(component));
+    }
+
+    // Visit highest-head components first so a shared solidified apron always receives the highest reachable head.
+    std::ranges::stable_sort(
+        mobileComponents, [](const PendingMobileComponentHead& left, const PendingMobileComponentHead& right) noexcept {
+            return left.maximumFreeSurfaceMeters > right.maximumFreeSurfaceMeters;
+        });
+
+    std::vector<std::uint32_t> carryOverQueue;
+    world::CompensatedSum additionalCarryOverVolume{};
+    for (const auto& component : mobileComponents) {
+        carryOverQueue = component.cells;
+        for (std::size_t queueHead = 0U; queueHead < carryOverQueue.size(); ++queueHead) {
+            const std::uint32_t currentCell = carryOverQueue[queueHead];
+            const double fallbackRemainingTimeSeconds = workspaceInOut.pendingRemainingTimeSeconds[currentCell];
+            const std::uint8_t neighborCount = geometry.neighborCounts[currentCell];
+            const std::size_t baseSlot = static_cast<std::size_t>(currentCell) * maximumSurfaceFluidNeighborSlots;
+            for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
+                const std::uint32_t neighborCell = geometry.outflowNeighborEdges[baseSlot + slot].neighborCellIndex;
+                if (workspaceInOut.isActive[neighborCell] == 0U ||
+                    !(workspaceInOut.thicknessMeters[neighborCell] > 0.0) ||
+                    workspaceInOut.isPendingMobile[neighborCell] != 0U ||
+                    !(geometry.bedElevationMeters[neighborCell] < component.maximumFreeSurfaceMeters)) {
+                    continue;
+                }
+                workspaceInOut.isPendingMobile[neighborCell] = 1U;
+                const double retiredTimeSeconds = cellRetiredRemainingTimeSeconds[neighborCell];
+                workspaceInOut.pendingRemainingTimeSeconds[neighborCell] =
+                    (retiredTimeSeconds > 0.0) ? retiredTimeSeconds : fallbackRemainingTimeSeconds;
+                world::accumulate(additionalCarryOverVolume, workspaceInOut.thicknessMeters[neighborCell] *
+                                                                 geometry.cellAreaSquareMeters[neighborCell]);
+                carryOverQueue.push_back(neighborCell);
+            }
+        }
+    }
+    unfinishedVolumeSumInOut += world::combined(additionalCarryOverVolume);
 }
 
 } // namespace derivean::simulation::crustalSurface

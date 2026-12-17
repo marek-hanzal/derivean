@@ -529,8 +529,14 @@ void checkViscousLavaFissuresAndSkinTemperature(int& failures) {
     double fluidWeightedEast = 0.0;
     double fluidVolumeSum = 0.0;
     for (std::uint32_t cell = 0U; cell < cellCount; ++cell) {
-        const double volume = static_cast<double>(slopedState.emplacedSurfaceFluidThicknessMeters[cell]) *
-                              surfaceGrid.cellSolidAnglesSteradians[cell];
+        double totalThicknessMeters = static_cast<double>(slopedState.emplacedSurfaceFluidThicknessMeters[cell]);
+        const auto& pendingCells = slopedState.pendingMobileSurfaceFluid.cells;
+        const auto pendingIterator =
+            std::ranges::lower_bound(pendingCells, cell, {}, &crustalSurface::PendingMobileSurfaceFluidCell::cellIndex);
+        if (pendingIterator != pendingCells.end() && pendingIterator->cellIndex == cell) {
+            totalThicknessMeters += pendingIterator->thicknessMeters;
+        }
+        const double volume = totalThicknessMeters * surfaceGrid.cellSolidAnglesSteradians[cell];
         if (volume > 0.0) {
             const core::Vector3Double offset = core::subtractVectors(surfaceGrid.cellDirections[cell], centerDirection);
             fluidWeightedEast += volume * core::computeDotProduct(offset, centerEast);

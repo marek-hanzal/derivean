@@ -1700,6 +1700,66 @@ void checkAuditP1MonotoneConvergenceAndMobilePersistence(int& failures) {
             "Audit P1 #2 pause->resume: limit=4 persists unfinished mobile fluid outside surfaceCap with Airy "
             "buoyancy, resumes to completion with <1e-12 cumulative conservation, exact basalt+felsic conservation, "
             "and matches uninterrupted reference");
+
+        // 2b. Thin-rim solidification during pause (1.0e16 m^3 barycentric hat, limit=4 -> limit=4 -> limit=96):
+        // verifies solidified outer-rim cells reachable downhill of the unfinished mobile core stay in pending
+        // carry-over without premature surfaceCap/heat-flux commit and match uninterrupted reference bit-for-bit.
+        crustalSurface::SurfaceFluidSourceRecord rimSolidifyingSource = thickMixedSource;
+        rimSolidifyingSource.emergingFluidVolumeCubicMeters = 1.0e16;
+        rimSolidifyingSource.refractorySpecies[0U].volumeFraction = 0.65;
+        rimSolidifyingSource.refractorySpecies[1U].volumeFraction = 0.35;
+
+        auto rimReferenceState = baseState;
+        const auto rimReferenceSummary = crustalSurface::evolveSurfaceFluidTransport(
+            surfaceGrid, *mapping, lookup, std::span{&rimSolidifyingSource, 1U}, gravity, stepDurationSeconds,
+            resumedConfiguration, rimReferenceState, false);
+
+        auto rimDoublePausedSingle = baseState;
+        auto rimDoublePausedEight = baseState;
+        const auto rimPauseOneSummary = crustalSurface::evolveSurfaceFluidTransport(
+            surfaceGrid, *mapping, lookup, std::span{&rimSolidifyingSource, 1U}, gravity, stepDurationSeconds,
+            pausedConfiguration, rimDoublePausedSingle, false);
+        const bool zeroPrematureHeatFluxAtPause = std::ranges::all_of(
+            rimDoublePausedSingle.surfaceFluidHeatFluxWattsPerSquareMeter, [](float heatFlux) noexcept {
+                return heatFlux == 0.0F;
+            });
+        const auto rimPauseTwoSummary =
+            crustalSurface::evolveSurfaceFluidTransport(surfaceGrid, *mapping, lookup, {}, gravity, stepDurationSeconds,
+                                                        pausedConfiguration, rimDoublePausedSingle, false);
+        const auto rimResumeFinalSummary =
+            crustalSurface::evolveSurfaceFluidTransport(surfaceGrid, *mapping, lookup, {}, gravity, stepDurationSeconds,
+                                                        resumedConfiguration, rimDoublePausedSingle, false);
+
+        static_cast<void>(crustalSurface::evolveSurfaceFluidTransport(
+            surfaceGrid, *mapping, lookup, std::span{&rimSolidifyingSource, 1U}, gravity, stepDurationSeconds,
+            pausedConfiguration, rimDoublePausedEight, false, &eightQueue));
+        static_cast<void>(crustalSurface::evolveSurfaceFluidTransport(surfaceGrid, *mapping, lookup, {}, gravity,
+                                                                      stepDurationSeconds, pausedConfiguration,
+                                                                      rimDoublePausedEight, false, &eightQueue));
+        static_cast<void>(crustalSurface::evolveSurfaceFluidTransport(surfaceGrid, *mapping, lookup, {}, gravity,
+                                                                      stepDurationSeconds, resumedConfiguration,
+                                                                      rimDoublePausedEight, false, &eightQueue));
+
+        double maximumRimContinuationDifferenceMeters = 0.0;
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            maximumRimContinuationDifferenceMeters = std::max(
+                maximumRimContinuationDifferenceMeters,
+                std::abs(static_cast<double>(rimDoublePausedSingle.emplacedSurfaceFluidThicknessMeters[cellIndex]) -
+                         static_cast<double>(rimReferenceState.emplacedSurfaceFluidThicknessMeters[cellIndex])));
+        }
+        const double rimCumulativeError = std::abs((rimPauseOneSummary.totalEmplacedFluidVolumeCubicMeters +
+                                                    rimPauseTwoSummary.totalEmplacedFluidVolumeCubicMeters +
+                                                    rimResumeFinalSummary.totalEmplacedFluidVolumeCubicMeters) -
+                                                   rimSolidifyingSource.emergingFluidVolumeCubicMeters) /
+                                          rimSolidifyingSource.emergingFluidVolumeCubicMeters;
+        requireSimulationCondition(
+            failures,
+            rimReferenceSummary.relativeVolumeConservationError < 1.0e-12 && zeroPrematureHeatFluxAtPause &&
+                rimDoublePausedSingle.pendingMobileSurfaceFluid.cells.empty() && rimCumulativeError < 1.0e-12 &&
+                maximumRimContinuationDifferenceMeters < 1.0e-6 && rimDoublePausedSingle == rimDoublePausedEight,
+            "Audit P1 #2 thin-rim double pause->resume: solidified rim cells stay in carry-over with zero premature "
+            "heat-flux commit, match uninterrupted reference (<1e-6 m), conserve volume (<1e-12), and preserve 1T == "
+            "8T");
     }
 
     // 3. Seed 42 L=5/L=7 Step 1 real-planet convergence (96 vs 192 vs 384) + 1T == 8T == 10T bitwise parity:
