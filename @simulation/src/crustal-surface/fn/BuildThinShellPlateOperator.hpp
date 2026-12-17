@@ -67,13 +67,10 @@ struct ThinShellAssembledSystem {
     std::vector<double> triangleEffectiveViscositiesPascalSeconds;
     std::vector<double> triangleStrainRateInvariantsPerSecond;
     std::vector<double> trianglePlasticYieldFractions;
-    std::vector<double> triangleDamageYieldActivities;
     // Picard-invariant per-triangle rheology and geometry caches populated on Picard iteration 0.
     std::vector<double> triangleAsthenosphereViscositiesPascalSeconds;
     std::vector<double> triangleCreepViscositiesPascalSeconds;
     std::vector<double> triangleEffectiveYieldStressesPascals;
-    std::vector<double> triangleIntactCreepViscositiesPascalSeconds;
-    std::vector<double> triangleIntactYieldStressesPascals;
     std::vector<double> triangleStiffnessFactors;
     std::vector<double> triangleStabilizationScales;
     std::vector<double> triangleSolidCoherences;

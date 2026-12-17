@@ -2194,11 +2194,69 @@ bool checkAmbientQuiescentSkinTemperatureWarmingContinuity() {
     const float atReferenceKelvin = surfaceExplorer::evaluateAmbientQuiescentSkinTemperatureKelvin(snapshot, 880.0f);
     const float atThousandKelvin = surfaceExplorer::evaluateAmbientQuiescentSkinTemperatureKelvin(snapshot, 1000.0f);
     const float atThousandOneKelvin = surfaceExplorer::evaluateAmbientQuiescentSkinTemperatureKelvin(snapshot, 1001.0f);
-    std::printf("  [ambient-skin-warming] f(880)=%.2f f(1000)=%.2f f(1001)=%.2f maxStep=%.3f K monotone=%d\n",
+
+    // Sweep ambientSkinTemperatureKelvin across referenceTemperatureKelvin (879..881 K in fine 0.01 K steps plus
+    // 880.0 -> 880.000001 K and broad 600..2200 K range) at T_static = 1200 K, 880 K, and 2200 K to verify two-axis
+    // C0 continuity and strict monotonicity in BOTH static temperature and ambient temperature.
+    bool ambientAxisMonotone = true;
+    double maximumAmbientCrossReferenceJumpKelvin = 0.0;
+    double maximumAmbientFineStepJumpKelvin = 0.0;
+    for (const float staticProbeKelvin : {880.0f, 1200.0f, 2200.0f}) {
+        auto ambientProbeSnapshot = snapshot;
+        ambientProbeSnapshot.ambientSkinTemperatureKelvin = 880.0;
+        const float belowOrAtReference =
+            surfaceExplorer::evaluateAmbientQuiescentSkinTemperatureKelvin(ambientProbeSnapshot, staticProbeKelvin);
+        ambientProbeSnapshot.ambientSkinTemperatureKelvin = 880.000001;
+        const float justAboveReference =
+            surfaceExplorer::evaluateAmbientQuiescentSkinTemperatureKelvin(ambientProbeSnapshot, staticProbeKelvin);
+        maximumAmbientCrossReferenceJumpKelvin =
+            std::max(maximumAmbientCrossReferenceJumpKelvin,
+                     std::abs(static_cast<double>(justAboveReference) - static_cast<double>(belowOrAtReference)));
+        if (static_cast<double>(justAboveReference) - static_cast<double>(belowOrAtReference) < -1.0e-4) {
+            ambientAxisMonotone = false;
+        }
+
+        ambientProbeSnapshot.ambientSkinTemperatureKelvin = 879.0;
+        float previousAmbientResult =
+            surfaceExplorer::evaluateAmbientQuiescentSkinTemperatureKelvin(ambientProbeSnapshot, staticProbeKelvin);
+        for (int stepIndex = 1; stepIndex <= 200; ++stepIndex) {
+            ambientProbeSnapshot.ambientSkinTemperatureKelvin = 879.0 + 0.01 * static_cast<double>(stepIndex);
+            const float currentAmbientResult =
+                surfaceExplorer::evaluateAmbientQuiescentSkinTemperatureKelvin(ambientProbeSnapshot, staticProbeKelvin);
+            const double deltaKelvin =
+                static_cast<double>(currentAmbientResult) - static_cast<double>(previousAmbientResult);
+            if (deltaKelvin < -1.0e-4) {
+                ambientAxisMonotone = false;
+            }
+            maximumAmbientFineStepJumpKelvin = std::max(maximumAmbientFineStepJumpKelvin, std::abs(deltaKelvin));
+            previousAmbientResult = currentAmbientResult;
+        }
+
+        ambientProbeSnapshot.ambientSkinTemperatureKelvin = 600.0;
+        previousAmbientResult =
+            surfaceExplorer::evaluateAmbientQuiescentSkinTemperatureKelvin(ambientProbeSnapshot, staticProbeKelvin);
+        for (int ambientKelvin = 601; ambientKelvin <= 2200; ++ambientKelvin) {
+            ambientProbeSnapshot.ambientSkinTemperatureKelvin = static_cast<double>(ambientKelvin);
+            const float currentAmbientResult =
+                surfaceExplorer::evaluateAmbientQuiescentSkinTemperatureKelvin(ambientProbeSnapshot, staticProbeKelvin);
+            const double deltaKelvin =
+                static_cast<double>(currentAmbientResult) - static_cast<double>(previousAmbientResult);
+            if (deltaKelvin < -1.0e-4) {
+                ambientAxisMonotone = false;
+            }
+            previousAmbientResult = currentAmbientResult;
+        }
+    }
+
+    std::printf("  [ambient-skin-warming] f(880)=%.2f f(1000)=%.2f f(1001)=%.2f maxStep=%.3f K monotone=%d | "
+                "ambientCrossRefJump=%.3e K fineStepMax=%.4f K ambientMonotone=%d\n",
                 atReferenceKelvin, atThousandKelvin, atThousandOneKelvin, maximumStepJumpKelvin,
-                strictlyNonDecreasing ? 1 : 0);
+                strictlyNonDecreasing ? 1 : 0, maximumAmbientCrossReferenceJumpKelvin, maximumAmbientFineStepJumpKelvin,
+                ambientAxisMonotone ? 1 : 0);
     return strictlyNonDecreasing && maximumStepJumpKelvin < 10.0 && std::abs(atReferenceKelvin - 1000.0f) < 1.0e-3f &&
-           std::abs(atThousandKelvin - 1000.0f) < 1.0e-3f && std::abs(atThousandOneKelvin - 1000.0f) < 1.0e-3f;
+           std::abs(atThousandKelvin - 1000.0f) < 1.0e-3f && std::abs(atThousandOneKelvin - 1001.0f) < 1.0e-3f &&
+           ambientAxisMonotone && maximumAmbientCrossReferenceJumpKelvin < 1.0e-3 &&
+           maximumAmbientFineStepJumpKelvin < 0.05;
 }
 
 } // namespace

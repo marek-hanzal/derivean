@@ -573,6 +573,66 @@ void advanceOceanicThermalLithosphereCooling(std::uint32_t cellCount, std::span<
 
 } // namespace
 
+std::vector<double> aggregateSurfaceCellQuantityToMantleColumns(
+    const sphericalMultigrid::MantleToSurfaceGridMapping& mapping, std::span<const double> cellQuantities) {
+    std::vector<double> columnTotals;
+    const std::size_t cellCount = cellQuantities.size();
+    if (mapping.mantleColumnCount == 0U || cellCount == 0U) {
+        return columnTotals;
+    }
+    const bool hasAreaPreservingWeights =
+        mapping.barycentricMantleColumns.size() == cellCount && mapping.areaPreservingMantleWeights.size() == cellCount;
+    const bool hasParentColumnFallback = mapping.parentMantleColumnBySurfaceCell.size() == cellCount;
+    if (!hasAreaPreservingWeights && !hasParentColumnFallback) {
+        return columnTotals;
+    }
+
+    std::vector<world::CompensatedSum> columnSums(mapping.mantleColumnCount);
+    bool hasAnyPositive = false;
+    for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const double value = cellQuantities[cellIndex];
+        if (!(value > 0.0)) {
+            continue;
+        }
+        if (hasAreaPreservingWeights) {
+            const auto& stencilColumns = mapping.barycentricMantleColumns[cellIndex];
+            const auto& stencilWeights = mapping.areaPreservingMantleWeights[cellIndex];
+            double validWeightSum = 0.0;
+            for (std::size_t corner = 0U; corner < 3U; ++corner) {
+                if (stencilColumns[corner] < mapping.mantleColumnCount && stencilWeights[corner] > 0.0) {
+                    validWeightSum += stencilWeights[corner];
+                }
+            }
+            if (validWeightSum > 0.0) {
+                const double inverseValidWeightSum = 1.0 / validWeightSum;
+                for (std::size_t corner = 0U; corner < 3U; ++corner) {
+                    const std::uint32_t mantleColumn = stencilColumns[corner];
+                    const double weight = stencilWeights[corner];
+                    if (mantleColumn < mapping.mantleColumnCount && weight > 0.0) {
+                        world::accumulate(columnSums[mantleColumn], value * (weight * inverseValidWeightSum));
+                        hasAnyPositive = true;
+                    }
+                }
+                continue;
+            }
+        }
+        if (hasParentColumnFallback) {
+            const std::uint32_t parentColumn = mapping.parentMantleColumnBySurfaceCell[cellIndex];
+            if (parentColumn < mapping.mantleColumnCount) {
+                world::accumulate(columnSums[parentColumn], value);
+                hasAnyPositive = true;
+            }
+        }
+    }
+    if (hasAnyPositive) {
+        columnTotals.resize(mapping.mantleColumnCount, 0.0);
+        for (std::uint32_t columnIndex = 0U; columnIndex < mapping.mantleColumnCount; ++columnIndex) {
+            columnTotals[columnIndex] = world::combined(columnSums[columnIndex]);
+        }
+    }
+    return columnTotals;
+}
+
 StratigraphicPetrologySummary evolveCrustalStratigraphy(
     const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid,
     const sphericalMultigrid::MantleToSurfaceGridMapping& mapping, const SpeciesPropertyLookup& lookup,
@@ -913,41 +973,115 @@ StratigraphicPetrologySummary evolveCrustalStratigraphy(
             accretedRidgeBasaltVolumeCubicMeters = world::combined(totalVolume);
             accretedRidgeBasaltMassKilograms = world::combined(totalMass);
 
-            if (accretedRidgeBasaltMassKilograms > 0.0 && mapping.mantleColumnCount > 0U &&
-                mapping.parentMantleColumnBySurfaceCell.size() == cellCount) {
-                std::vector<world::CompensatedSum> columnMassSums(mapping.mantleColumnCount);
-                for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-                    const double cellMass = cellAccretedMassKilograms[cellIndex];
-                    if (cellMass > 0.0) {
-                        const std::uint32_t columnIndex = mapping.parentMantleColumnBySurfaceCell[cellIndex];
-                        if (columnIndex < mapping.mantleColumnCount) {
-                            world::accumulate(columnMassSums[columnIndex], cellMass);
-                        }
-                    }
-                }
-                columnRidgeAccretedBasaltMassKilograms.resize(mapping.mantleColumnCount, 0.0);
-                for (std::uint32_t columnIndex = 0U; columnIndex < mapping.mantleColumnCount; ++columnIndex) {
-                    columnRidgeAccretedBasaltMassKilograms[columnIndex] = world::combined(columnMassSums[columnIndex]);
-                }
+            if (accretedRidgeBasaltMassKilograms > 0.0) {
+                columnRidgeAccretedBasaltMassKilograms =
+                    aggregateSurfaceCellQuantityToMantleColumns(mapping, cellAccretedMassKilograms);
             }
         }
     }
     advanceOceanicThermalLithosphereCooling(cellCount, inputs.fluidMobilityFactors, durationSeconds,
                                             stateInOut.thermalLithosphereThicknessMeters, workQueue);
 
+    // P1-02: Recompute post-advection, post-rejuvenation, post-cooling thermal negative buoyancy and consistent
+    // lithosphere thickness before subduction, petrology, and channel flow so cooling and ridge rejuvenation take
+    // effect on the same step (including Step 1 zero-to-cooled oceanic lid transitions).
+    StratigraphyEvolutionInputs postCoolingInputs = inputs;
+    std::vector<double> updatedThermalNegativeBuoyancyMass;
+    std::vector<double> updatedLithosphereThicknessMeters;
+    if (stateInOut.thermalLithosphereThicknessMeters.size() == cellCount) {
+        const bool hasFluidMobility = inputs.fluidMobilityFactors.size() == cellCount;
+        const bool hasBuoyancyPerThickness = inputs.thermalNegativeBuoyancyPerThicknessMeter.size() == cellCount;
+        const bool canDeriveBuoyancyFallback = !hasBuoyancyPerThickness &&
+                                               inputs.thermalNegativeBuoyancyMassPerSquareMeter.empty() &&
+                                               inputs.upperMantleDensityKilogramsPerCubicMeter.size() == cellCount &&
+                                               inputs.upperMantleTemperatureKelvin.size() == cellCount &&
+                                               stateInOut.surfaceSkinTemperatureKelvin.size() == cellCount;
+        if (hasBuoyancyPerThickness || canDeriveBuoyancyFallback) {
+            updatedThermalNegativeBuoyancyMass.resize(cellCount, 0.0);
+            const auto* basementEquation = (lookup.defaultMantleSpeciesKey < maximumIndexedSpeciesKey)
+                                               ? lookup.equations[lookup.defaultMantleSpeciesKey]
+                                               : nullptr;
+            const double mantleThermalExpansion =
+                (basementEquation != nullptr && basementEquation->thermalExpansionCoefficientPerKelvin > 0.0)
+                    ? basementEquation->thermalExpansionCoefficientPerKelvin
+                    : 3.0e-5;
+            double lockupTemperatureKelvin = 0.0;
+            bool hasLockupTemperature = false;
+            if (basementEquation != nullptr) {
+                const double solidusKelvin = basementEquation->solidus.referenceTemperatureKelvin;
+                const double liquidusKelvin =
+                    basementEquation->liquidus.has_value()
+                        ? basementEquation->liquidus->referenceTemperatureKelvin
+                        : (solidusKelvin + std::max(basementEquation->meltingBandKelvin, 50.0));
+                lockupTemperatureKelvin =
+                    solidusKelvin + std::clamp(basementEquation->meltPercolationThreshold, 0.0, 1.0) *
+                                        std::max(0.0, liquidusKelvin - solidusKelvin);
+                hasLockupTemperature = true;
+            }
+            dispatchStratigraphyChunks(
+                cellCount, workQueue,
+                [&](std::size_t /*chunkIndex*/, std::size_t beginCell, std::size_t endCell) noexcept {
+                    for (std::size_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
+                        const double updatedThermalThickness =
+                            std::max(static_cast<double>(stateInOut.thermalLithosphereThicknessMeters[cellIndex]), 0.0);
+                        if (hasBuoyancyPerThickness) {
+                            updatedThermalNegativeBuoyancyMass[cellIndex] =
+                                std::max(inputs.thermalNegativeBuoyancyPerThicknessMeter[cellIndex], 0.0) *
+                                updatedThermalThickness;
+                        } else {
+                            const double solidCoherence =
+                                hasFluidMobility ? std::clamp(1.0 - inputs.fluidMobilityFactors[cellIndex], 0.0, 1.0)
+                                                 : 1.0;
+                            const double safeMantleDensity =
+                                std::max(inputs.upperMantleDensityKilogramsPerCubicMeter[cellIndex], 1.0);
+                            const double skinTemperature = std::max(
+                                static_cast<double>(stateInOut.surfaceSkinTemperatureKelvin[cellIndex]), 100.0);
+                            const double mantleTemperature = inputs.upperMantleTemperatureKelvin[cellIndex];
+                            double solidBaseTemperature = mantleTemperature;
+                            if (hasLockupTemperature && lockupTemperatureKelvin > skinTemperature) {
+                                solidBaseTemperature = std::min(mantleTemperature, lockupTemperatureKelvin);
+                            }
+                            const double linearThermalDeficitKelvin =
+                                0.5 * std::max(0.0, solidBaseTemperature - skinTemperature);
+                            updatedThermalNegativeBuoyancyMass[cellIndex] = safeMantleDensity * mantleThermalExpansion *
+                                                                            linearThermalDeficitKelvin *
+                                                                            solidCoherence * updatedThermalThickness;
+                        }
+                    }
+                });
+            postCoolingInputs.thermalNegativeBuoyancyMassPerSquareMeter = updatedThermalNegativeBuoyancyMass;
+        }
+        if (inputs.lithosphereThicknessMeters.size() == cellCount) {
+            updatedLithosphereThicknessMeters.resize(cellCount, 0.0);
+            dispatchStratigraphyChunks(
+                cellCount, workQueue,
+                [&](std::size_t /*chunkIndex*/, std::size_t beginCell, std::size_t endCell) noexcept {
+                    for (std::size_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
+                        const double solidCoherence =
+                            hasFluidMobility ? std::clamp(1.0 - inputs.fluidMobilityFactors[cellIndex], 0.0, 1.0) : 1.0;
+                        const double updatedThermalThickness =
+                            std::max(static_cast<double>(stateInOut.thermalLithosphereThicknessMeters[cellIndex]), 0.0);
+                        updatedLithosphereThicknessMeters[cellIndex] = std::max(
+                            inputs.lithosphereThicknessMeters[cellIndex], solidCoherence * updatedThermalThickness);
+                    }
+                });
+            postCoolingInputs.lithosphereThicknessMeters = updatedLithosphereThicknessMeters;
+        }
+    }
+
     std::vector<double> localTrenchDrawdown;
     std::vector<double>& trenchDrawdown =
         (trenchFlexuralDrawdownMetersOut != nullptr) ? *trenchFlexuralDrawdownMetersOut : localTrenchDrawdown;
     std::vector<double> cellColdSlabThermalDeficitJoules;
     ConvergentSubductionSummary subductionSummary = applyConvergentSubductionAndArcMagmatism(
-        surfaceGrid, lookup, inputs, durationSeconds, stateInOut, &trenchDrawdown, workQueue,
+        surfaceGrid, lookup, postCoolingInputs, durationSeconds, stateInOut, &trenchDrawdown, workQueue,
         &cellColdSlabThermalDeficitJoules, &mapping);
 
     StratigraphicPetrologySummary petrologySummary = applyStratigraphicMetamorphismAndAnatexis(
-        surfaceGrid, lookup, inputs, durationSeconds, stateInOut, workQueue, &mapping);
+        surfaceGrid, lookup, postCoolingInputs, durationSeconds, stateInOut, workQueue, &mapping);
 
     const CrustalChannelFlowSummary channelFlowSummary =
-        solveImplicitCrustalChannelFlow(surfaceGrid, lookup, inputs, durationSeconds, stateInOut, workQueue);
+        solveImplicitCrustalChannelFlow(surfaceGrid, lookup, postCoolingInputs, durationSeconds, stateInOut, workQueue);
 
     // Keep Rayleigh-Taylor delaminated roots, thermal ablation, and net subducted-slab return strictly separate.
     petrologySummary.subductedCrustVolumeCubicMeters = subductionSummary.subductedCrustVolumeCubicMeters;
@@ -960,27 +1094,9 @@ StratigraphicPetrologySummary evolveCrustalStratigraphy(
     petrologySummary.accretedRidgeBasaltVolumeCubicMeters = accretedRidgeBasaltVolumeCubicMeters;
     petrologySummary.accretedRidgeBasaltMassKilograms = accretedRidgeBasaltMassKilograms;
     petrologySummary.columnRidgeAccretedBasaltMassKilograms = std::move(columnRidgeAccretedBasaltMassKilograms);
-    if (mapping.mantleColumnCount > 0U && mapping.parentMantleColumnBySurfaceCell.size() == cellCount &&
-        cellColdSlabThermalDeficitJoules.size() == cellCount) {
-        std::vector<world::CompensatedSum> columnDeficitSums(mapping.mantleColumnCount);
-        bool hasAnyDeficit = false;
-        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-            const double deficit = cellColdSlabThermalDeficitJoules[cellIndex];
-            if (deficit > 0.0) {
-                const std::uint32_t columnIndex = mapping.parentMantleColumnBySurfaceCell[cellIndex];
-                if (columnIndex < mapping.mantleColumnCount) {
-                    world::accumulate(columnDeficitSums[columnIndex], deficit);
-                    hasAnyDeficit = true;
-                }
-            }
-        }
-        if (hasAnyDeficit) {
-            petrologySummary.columnColdSlabThermalDeficitJoules.resize(mapping.mantleColumnCount, 0.0);
-            for (std::uint32_t columnIndex = 0U; columnIndex < mapping.mantleColumnCount; ++columnIndex) {
-                petrologySummary.columnColdSlabThermalDeficitJoules[columnIndex] =
-                    world::combined(columnDeficitSums[columnIndex]);
-            }
-        }
+    if (cellColdSlabThermalDeficitJoules.size() == cellCount) {
+        petrologySummary.columnColdSlabThermalDeficitJoules =
+            aggregateSurfaceCellQuantityToMantleColumns(mapping, cellColdSlabThermalDeficitJoules);
     }
     petrologySummary.channelFlowTransportedVolumeCubicMeters = channelFlowSummary.transportedCrustVolumeCubicMeters;
     petrologySummary.channelFlowAttemptedActiveStep = channelFlowSummary.attemptedActiveStep;

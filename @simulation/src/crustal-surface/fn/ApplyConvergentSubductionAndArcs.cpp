@@ -35,12 +35,12 @@ constexpr double polarityBuoyancyScaleKilogramsPerSquareMeter = 0.8e6;
 // trench width (resolution-invariant across L=5 and L=7).
 constexpr double minimumRuptureClosingSpeedMetersPerSecond = 4.75e-11;
 constexpr double baselineOceanicCrustFloorMeters = 1200.0;
-// Stern (2002), Clift & Vannucchi (2004), & Tatsumi (2005): active oceanic subduction returns ~42% of subducted crust
-// mass via mantle-wedge hydrous flux melting into nascent island arcs, tapering smoothly to ~18% on mature 36-62 km
+// Stern (2002), Clift & Vannucchi (2004), & Tatsumi (2005): active oceanic subduction returns ~22% of subducted crust
+// mass via mantle-wedge flux melting into nascent island arcs, tapering smoothly to ~10% on mature 36-62 km
 // continental margins due to mantle-wedge pinching and forearc subduction erosion; felsic differentiation follows EOS
 // metadata cleanly while the remaining (1 - effectiveArcMagmatismFraction) returns conservatively to the 3D mantle.
-constexpr double nascentArcMagmatismMassFraction = 0.42;
-constexpr double matureContinentalArcMagmatismMassFraction = 0.18;
+constexpr double nascentArcMagmatismMassFraction = 0.22;
+constexpr double matureContinentalArcMagmatismMassFraction = 0.10;
 constexpr double mantleWedgePinchOnsetBuoyantThicknessMeters = 36000.0;
 constexpr double mantleWedgePinchMatureBuoyantThicknessMeters = 62000.0;
 constexpr double arcTrenchGapMeters = 180000.0;

@@ -101,7 +101,8 @@ void populateThinShellInputs(const world::voronoiSphere::VoronoiSphereGrid& surf
                              std::vector<double>* thermalNegativeBuoyancyMassOut, core::WorkQueue* workQueue,
                              std::vector<double>* mantleDynamicTopographyMetersOut,
                              std::vector<double>* thermalSubsidenceMetersPerThicknessMeterOut,
-                             std::vector<double>* upperMantleHorizontalDivergencesPerSecondOut) {
+                             std::vector<double>* upperMantleHorizontalDivergencesPerSecondOut,
+                             std::vector<double>* thermalNegativeBuoyancyPerThicknessMeterOut) {
     const auto& mantleGrid = *fields.grid;
     const std::uint32_t mantleColumnCount = mantleGrid.totalCellCount;
     const std::uint32_t layerCount = fields.radialLayerCount;
@@ -164,6 +165,9 @@ void populateThinShellInputs(const world::voronoiSphere::VoronoiSphereGrid& surf
     thermalLithosphereThicknessesOut.resize(cellCount);
     if (thermalNegativeBuoyancyMassOut != nullptr) {
         thermalNegativeBuoyancyMassOut->resize(cellCount);
+    }
+    if (thermalNegativeBuoyancyPerThicknessMeterOut != nullptr) {
+        thermalNegativeBuoyancyPerThicknessMeterOut->resize(cellCount);
     }
     const bool hasDynamicPressure = mantleInputs.upperMantleDynamicPressurePascals.size() == mantleColumnCount;
     const bool hasUpperMantleDivergence =
@@ -448,6 +452,10 @@ void populateThinShellInputs(const world::voronoiSphere::VoronoiSphereGrid& surf
                 (1.0 / 3.0) * safeGravity * oceanicThermalThicknessMeters * thermalLithosphereNegativeBuoyancyMass;
             if (thermalNegativeBuoyancyMassOut != nullptr) {
                 (*thermalNegativeBuoyancyMassOut)[cellIndex] = thermalLithosphereNegativeBuoyancyMass;
+            }
+            if (thermalNegativeBuoyancyPerThicknessMeterOut != nullptr) {
+                (*thermalNegativeBuoyancyPerThicknessMeterOut)[cellIndex] =
+                    safeMantleDensity * mantleThermalExpansion * linearThermalDeficitKelvin * solidLithosphereCoherence;
             }
             // Hager (1984) / Hager et al. (1985) / Hoggard et al. (2016) surface dynamic topography admittance (~0.18,
             // matching observed Earth long-wavelength mantle dynamic topography amplitude ~+/-0.5-1.0 km so crustal

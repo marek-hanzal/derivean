@@ -15,10 +15,13 @@
 #include "crustal-surface/fn/CrustalStratigraphyHelpers.hpp"
 #include "crustal-surface/fn/EvolveSurfaceFluidTransport.hpp"
 #include "crustal-surface/fn/SolveViscoPlasticPlateMotion.hpp"
+#include "crustal-surface/fn/UpdatePlateDamage.hpp"
+#include "matter/fn/MaterialTotals.hpp"
 #include "spherical-multigrid/fn/AcquireSphericalGridHierarchy.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
+#include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
 #include <array>
@@ -570,6 +573,220 @@ inline void checkSubductionAndSlabPullContracts(int& failures) {
                 solved->maximumPlateSpeedMetersPerSecond > 0.0 && velocitySpectrum.toroidalEnergyFraction > 0.15,
             "One-sided trench slab pull preserves exact zero global net torque (< 1e-13) and drives genuine toroidal "
             "plate rotation (> 15% toroidal energy)");
+    }
+
+    // 4. P1-02 same-step post-cooling subduction buoyancy consistency (Step 1 zero-to-cooled transition) + Sinkhorn
+    //    ridge-basalt / cold-slab conservation and 1T == 4T parity.
+    {
+        auto zeroInitialThermalSingle = detail::makeSubductionContractState(2U, 4U, cellCount, planetRadiusMeters);
+        zeroInitialThermalSingle.thermalLithosphereThicknessMeters.assign(cellCount, 0.0F);
+        zeroInitialThermalSingle.layerThicknessMeters[crustalSurface::lowerCrustLayerIndex].assign(cellCount, 2500.0F);
+        zeroInitialThermalSingle.plasticDamage.assign(cellCount, 0.85F);
+        const double convergenceSpeed = 0.05 / chronology::secondsPerJulianYear;
+        std::vector<double> buoyancyPerThickness(cellCount, 0.0);
+        std::vector<double> fallbackSkinMantleTemperature(cellCount, 1600.0);
+        for (std::uint32_t cell = 0U; cell < cellCount; ++cell) {
+            const double latitudeSin = surfaceGrid.cellDirections[cell].coordinateY;
+            zeroInitialThermalSingle.plateVelocityNorthMetersPerSecond[cell] =
+                static_cast<float>(latitudeSin >= 0.0 ? -convergenceSpeed : convergenceSpeed);
+            buoyancyPerThickness[cell] = (latitudeSin >= 0.0) ? 80.0 : 10.0;
+        }
+        auto zeroInitialThermalFour = zeroInitialThermalSingle;
+        auto dummyStaleBuoyancyState = zeroInitialThermalSingle;
+        auto fallbackBuoyancyState = zeroInitialThermalSingle;
+        for (std::uint32_t cell = 0U; cell < cellCount; ++cell) {
+            fallbackBuoyancyState.surfaceSkinTemperatureKelvin[cell] =
+                (surfaceGrid.cellDirections[cell].coordinateY >= 0.0) ? 270.0F : 1550.0F;
+        }
+
+        const std::vector<double> thinInitialLithosphere(cellCount, 1000.0);
+        const std::vector<double> staleZeroThermalBuoyancy(cellCount, 0.0);
+        const std::vector<double> dummyThermalBuoyancy(cellCount, 1.0e5);
+        const crustalSurface::CrustalSurfaceConfiguration configuration{};
+        const crustalSurface::StratigraphyEvolutionInputs staleZeroInputs{
+            .surfaceGravityMetersPerSecondSquared = gravity,
+            .lithosphereThicknessMeters = thinInitialLithosphere,
+            .asthenosphereViscosityPascalSeconds = asthenosphere,
+            .upperMantleTemperatureKelvin = fallbackSkinMantleTemperature,
+            .upperMantleDensityKilogramsPerCubicMeter = mantleDensity,
+            .dynamicTopographyMeters = zeroDynamic,
+            .thermalNegativeBuoyancyMassPerSquareMeter = staleZeroThermalBuoyancy,
+            .thermalNegativeBuoyancyPerThicknessMeter = buoyancyPerThickness,
+            .fluidMobilityFactors = zeroMobility,
+        };
+        crustalSurface::StratigraphyEvolutionInputs dummyStaleInputs = staleZeroInputs;
+        dummyStaleInputs.thermalNegativeBuoyancyMassPerSquareMeter = dummyThermalBuoyancy;
+        const crustalSurface::StratigraphyEvolutionInputs fallbackInputs{
+            .surfaceGravityMetersPerSecondSquared = gravity,
+            .lithosphereThicknessMeters = thinInitialLithosphere,
+            .asthenosphereViscosityPascalSeconds = asthenosphere,
+            .upperMantleTemperatureKelvin = fallbackSkinMantleTemperature,
+            .upperMantleDensityKilogramsPerCubicMeter = mantleDensity,
+            .dynamicTopographyMeters = zeroDynamic,
+            .fluidMobilityFactors = zeroMobility,
+        };
+
+        core::WorkQueue fourThreadQueue{4U};
+        const double tenMillionYearsSeconds = 10.0 * oneMillionYearsSeconds;
+        const auto staleSummarySingle = crustalSurface::evolveCrustalStratigraphy(
+            surfaceGrid, *mapping, lookup, staleZeroInputs, tenMillionYearsSeconds, configuration,
+            zeroInitialThermalSingle, nullptr);
+        const auto staleSummaryFour = crustalSurface::evolveCrustalStratigraphy(
+            surfaceGrid, *mapping, lookup, staleZeroInputs, tenMillionYearsSeconds, configuration,
+            zeroInitialThermalFour, &fourThreadQueue);
+        const auto dummySummary = crustalSurface::evolveCrustalStratigraphy(
+            surfaceGrid, *mapping, lookup, dummyStaleInputs, tenMillionYearsSeconds, configuration,
+            dummyStaleBuoyancyState, nullptr);
+        const auto fallbackSummary = crustalSurface::evolveCrustalStratigraphy(
+            surfaceGrid, *mapping, lookup, fallbackInputs, tenMillionYearsSeconds, configuration, fallbackBuoyancyState,
+            nullptr);
+
+        world::CompensatedSum ridgeColumnMassSum{};
+        for (double columnMass : staleSummarySingle.columnRidgeAccretedBasaltMassKilograms) {
+            world::accumulate(ridgeColumnMassSum, columnMass);
+        }
+        const double ridgeMassRelativeError =
+            staleSummarySingle.accretedRidgeBasaltMassKilograms > 0.0
+                ? std::abs(world::combined(ridgeColumnMassSum) - staleSummarySingle.accretedRidgeBasaltMassKilograms) /
+                      staleSummarySingle.accretedRidgeBasaltMassKilograms
+                : 0.0;
+        const bool coldSlabDeficitPositive =
+            std::ranges::any_of(staleSummarySingle.columnColdSlabThermalDeficitJoules, [](double deficit) noexcept {
+                return deficit > 0.0;
+            });
+
+        requireSimulationCondition(
+            failures,
+            staleSummarySingle.subductedCrustMassKilograms > 0.0 &&
+                staleSummarySingle.arcEmplacedCrustMassKilograms > 0.0 &&
+                staleSummarySingle.thermallyAblatedCrustMassKilograms == 0.0 &&
+                staleSummarySingle.subductedCrustMassKilograms == dummySummary.subductedCrustMassKilograms &&
+                staleSummarySingle.arcEmplacedCrustMassKilograms == dummySummary.arcEmplacedCrustMassKilograms &&
+                zeroInitialThermalSingle == dummyStaleBuoyancyState &&
+                zeroInitialThermalSingle == zeroInitialThermalFour &&
+                staleSummarySingle.columnColdSlabThermalDeficitJoules ==
+                    staleSummaryFour.columnColdSlabThermalDeficitJoules &&
+                staleSummarySingle.columnRidgeAccretedBasaltMassKilograms ==
+                    staleSummaryFour.columnRidgeAccretedBasaltMassKilograms &&
+                coldSlabDeficitPositive && ridgeMassRelativeError < 1.0e-13 &&
+                fallbackSummary.subductedCrustMassKilograms > 0.0 &&
+                fallbackSummary.thermallyAblatedCrustMassKilograms == 0.0,
+            "P1-02: post-cooling thermalLithosphereThicknessMeters drives same-step subduction buoyancy and "
+            "lithosphere thickness from H_th = 0 (ignoring stale pre-cooling buoyancy, preventing spurious ablation, "
+            "preserving Sinkhorn column conservation < 1e-13, and matching 1T == 4T bitwise)");
+    }
+
+    // 5. Bercovici & Ricard (2012 PEPI Eq. 40; 2014 Nature) mechanical dissipation + Zener-pinned healing:
+    //    quiet interiors heal rapidly (< 0.30 in 50 Myr), dormant mylonitic sutures retain inheritance (> 0.70 at
+    //    50 Myr) yet heal cleanly (< 0.15 at 150 Myr), coarse L=3/L=5 active boundaries (eps = 1.5e-15 1/s, ~1 cm/yr
+    //    across 224 km) sustain D_eq > 0.90 without self-extinguishing, tiny spinodal perturbations (eps = 1e-18 1/s)
+    //    stay < 1e-3, and 1x1 Myr vs 4x0.25 Myr midpoint parity < 1e-4.
+    {
+        crustalSurface::ThinShellCellInputs zenerInputs{};
+        zenerInputs.fluidMobilityFactors.assign(cellCount, 0.0);
+        zenerInputs.midLithosphereTemperatureKelvin.assign(cellCount, 940.0);
+        zenerInputs.asthenosphereViscosityPascalSeconds.assign(cellCount, 1.0e18);
+        zenerInputs.intactCreepViscosityPascalSeconds.assign(cellCount, 1.0e23);
+        zenerInputs.intactYieldStressPascals.assign(cellCount, 2.0e8);
+
+        crustalSurface::ThinShellAssembledSystem zeroProductionSystem{};
+        zeroProductionSystem.topology = crustalSurface::acquireThinShellMeshTopology(surfaceGrid);
+        const std::size_t triangleCount = surfaceGrid.triangles.size();
+        zeroProductionSystem.triangleEffectiveViscositiesPascalSeconds.assign(triangleCount, 1.0e23);
+        zeroProductionSystem.triangleStrainRateInvariantsPerSecond.assign(triangleCount, 0.0);
+        zeroProductionSystem.trianglePlasticYieldFractions.assign(triangleCount, 0.0);
+        const std::vector<double> zeroVelocity(static_cast<std::size_t>(cellCount) * 2U, 0.0);
+        const crustalSurface::CrustalSurfaceConfiguration configuration{};
+
+        auto healingState = detail::makeSubductionContractState(2U, 4U, cellCount, planetRadiusMeters);
+        healingState.plasticDamage.assign(cellCount, 0.85F);
+        healingState.plasticDamage[0U] = 0.65F;
+        healingState.plasticDamage[1U] = 0.97F;
+
+        crustalSurface::PlateMotionSolveSummary solveSummary{};
+        for (int step = 0; step < 50; ++step) {
+            crustalSurface::updatePlateDamageAndMetrics(surfaceGrid, zenerInputs, zeroProductionSystem, zeroVelocity,
+                                                        oneMillionYearsSeconds, configuration, healingState,
+                                                        solveSummary);
+        }
+        const double interiorDamageAtFiftyMyr = static_cast<double>(healingState.plasticDamage[0U]);
+        const double boundaryDamageAtFiftyMyr = static_cast<double>(healingState.plasticDamage[1U]);
+        for (int step = 0; step < 100; ++step) {
+            crustalSurface::updatePlateDamageAndMetrics(surfaceGrid, zenerInputs, zeroProductionSystem, zeroVelocity,
+                                                        oneMillionYearsSeconds, configuration, healingState,
+                                                        solveSummary);
+        }
+        const double boundaryDamageAtOneFiftyMyr = static_cast<double>(healingState.plasticDamage[1U]);
+
+        // Coarse L=3/L=5 active mature boundary (D = 0.95, strain rate = 1.5e-15 1/s, ~1 cm/yr across a 224 km cell)
+        // sustains high equilibrium damage (> 0.90) over 100 Myr without self-extinguishing, whereas a tiny spinodal
+        // perturbation (strain rate = 1e-18 1/s) stays < 1e-3.
+        crustalSurface::ThinShellAssembledSystem activeBoundarySystem = zeroProductionSystem;
+        activeBoundarySystem.triangleStrainRateInvariantsPerSecond.assign(triangleCount, 1.5e-15);
+        auto activeBoundaryState = detail::makeSubductionContractState(2U, 4U, cellCount, planetRadiusMeters);
+        activeBoundaryState.plasticDamage.assign(cellCount, 0.95F);
+        for (int step = 0; step < 100; ++step) {
+            crustalSurface::updatePlateDamageAndMetrics(surfaceGrid, zenerInputs, activeBoundarySystem, zeroVelocity,
+                                                        oneMillionYearsSeconds, configuration, activeBoundaryState,
+                                                        solveSummary);
+        }
+        const double activeBoundaryEquilibriumDamage = static_cast<double>(activeBoundaryState.plasticDamage[0U]);
+
+        crustalSurface::ThinShellAssembledSystem spinodalPerturbationSystem = zeroProductionSystem;
+        spinodalPerturbationSystem.triangleStrainRateInvariantsPerSecond.assign(triangleCount, 1.0e-18);
+        auto spinodalPerturbationState = detail::makeSubductionContractState(2U, 4U, cellCount, planetRadiusMeters);
+        spinodalPerturbationState.plasticDamage.assign(cellCount, 0.0F);
+        for (int step = 0; step < 50; ++step) {
+            crustalSurface::updatePlateDamageAndMetrics(surfaceGrid, zenerInputs, spinodalPerturbationSystem,
+                                                        zeroVelocity, oneMillionYearsSeconds, configuration,
+                                                        spinodalPerturbationState, solveSummary);
+        }
+        const double spinodalPerturbationDamage = static_cast<double>(spinodalPerturbationState.plasticDamage[0U]);
+
+        // Compare 1 x 1 Myr vs 4 x 0.25 Myr midpoint ODE parity under intact-envelope driving-stress work + Zener
+        // pinning, plus exact 1T == 4T bitwise determinism.
+        crustalSurface::ThinShellAssembledSystem activeProductionSystem = zeroProductionSystem;
+        for (std::size_t triangleIndex = 0U; triangleIndex < triangleCount; ++triangleIndex) {
+            if ((triangleIndex & 1U) == 0U) {
+                activeProductionSystem.triangleStrainRateInvariantsPerSecond[triangleIndex] = 1.5e-15;
+            }
+        }
+        auto oneStepStateSingle = detail::makeSubductionContractState(2U, 4U, cellCount, planetRadiusMeters);
+        oneStepStateSingle.plasticDamage.assign(cellCount, 0.85F);
+        oneStepStateSingle.plasticDamage[0U] = 0.65F;
+        oneStepStateSingle.plasticDamage[1U] = 0.97F;
+        auto oneStepStateFour = oneStepStateSingle;
+        auto substeppedState = oneStepStateSingle;
+
+        core::WorkQueue fourThreadQueue{4U};
+        crustalSurface::updatePlateDamageAndMetrics(surfaceGrid, zenerInputs, activeProductionSystem, zeroVelocity,
+                                                    oneMillionYearsSeconds, configuration, oneStepStateSingle,
+                                                    solveSummary, nullptr);
+        crustalSurface::updatePlateDamageAndMetrics(surfaceGrid, zenerInputs, activeProductionSystem, zeroVelocity,
+                                                    oneMillionYearsSeconds, configuration, oneStepStateFour,
+                                                    solveSummary, &fourThreadQueue);
+        for (int substep = 0; substep < 4; ++substep) {
+            crustalSurface::updatePlateDamageAndMetrics(surfaceGrid, zenerInputs, activeProductionSystem, zeroVelocity,
+                                                        0.25 * oneMillionYearsSeconds, configuration, substeppedState,
+                                                        solveSummary, nullptr);
+        }
+        double maximumMidpointStepDifference = 0.0;
+        for (std::uint32_t cell = 0U; cell < cellCount; ++cell) {
+            maximumMidpointStepDifference = std::max(
+                maximumMidpointStepDifference, std::abs(static_cast<double>(oneStepStateSingle.plasticDamage[cell]) -
+                                                        static_cast<double>(substeppedState.plasticDamage[cell])));
+        }
+
+        requireSimulationCondition(
+            failures,
+            interiorDamageAtFiftyMyr < 0.30 && boundaryDamageAtFiftyMyr > 0.70 && boundaryDamageAtOneFiftyMyr < 0.15 &&
+                activeBoundaryEquilibriumDamage > 0.90 && spinodalPerturbationDamage < 1.0e-3 &&
+                maximumMidpointStepDifference < 1.0e-4 && oneStepStateSingle == oneStepStateFour,
+            "Bercovici & Ricard intact-envelope driving-stress work + Zener-pinned healing rapidly heals quiet "
+            "interiors (D0=0.65 -> <0.30 @ 50 Myr), retains dormant inheritance (D0=0.97 -> >0.70 @ 50 Myr, <0.15 @ "
+            "150 Myr), sustains coarse L=3/L=5 active boundaries (eps=1.5e-15 -> D_eq > 0.90), keeps spinodal "
+            "perturbations < 1e-3, matches 1x1 Myr vs 4x0.25 Myr midpoint ODE (< 1e-4), and preserves 1T == 4T "
+            "bitwise parity");
     }
 }
 

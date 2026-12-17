@@ -240,13 +240,12 @@ inline void computeAmbientMoltenSkinGateKelvin(const LocalSurfaceFlowSnapshot& s
     } else {
         const double warmingScale =
             std::clamp(snapshot.ambientSkinTemperatureKelvin / referenceTemperatureKelvin, 1.0, 4.0);
-        const double warmedReferenceKelvin = referenceTemperatureKelvin * warmingScale;
+        const double warmedReferenceKelvin =
+            std::min(snapshot.ambientSkinReferenceBulkKelvin, referenceTemperatureKelvin * warmingScale);
         if (surfaceTemperature <= referenceTemperatureKelvin) {
-            targetSkinKelvin = surfaceTemperature * warmingScale;
+            targetSkinKelvin = std::min(snapshot.ambientSkinReferenceBulkKelvin, surfaceTemperature * warmingScale);
         } else {
-            const double bulkCoolingScale =
-                std::clamp(snapshot.ambientSkinTemperatureKelvin / snapshot.ambientSkinReferenceBulkKelvin, 0.05, 1.0);
-            targetSkinKelvin = std::max(warmedReferenceKelvin, surfaceTemperature * bulkCoolingScale);
+            targetSkinKelvin = std::max(warmedReferenceKelvin, surfaceTemperature);
         }
     }
     return static_cast<float>(surfaceTemperature + meltWeight * (targetSkinKelvin - surfaceTemperature));

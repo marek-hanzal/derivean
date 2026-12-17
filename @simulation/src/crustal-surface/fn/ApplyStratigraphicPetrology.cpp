@@ -226,8 +226,12 @@ StratigraphicPetrologySummary applyStratigraphicMetamorphismAndAnatexis(
     std::vector<std::vector<StratigraphyCellSpeciesUpdate>> chunkUpperUpdates(chunkCount);
     std::vector<std::vector<StratigraphyCellSpeciesUpdate>> chunkLowerUpdates(chunkCount);
     std::vector<std::vector<ColumnRecycledCrustMass>> chunkRecycledRoots(chunkCount);
-    const bool trackColumnRecycledRoots =
-        mapping != nullptr && mapping->parentMantleColumnBySurfaceCell.size() == cellCount;
+    const bool hasAreaPreservingWeights = mapping != nullptr && mapping->mantleColumnCount > 0U &&
+                                          mapping->barycentricMantleColumns.size() == cellCount &&
+                                          mapping->areaPreservingMantleWeights.size() == cellCount;
+    const bool hasParentColumnFallback = mapping != nullptr && mapping->mantleColumnCount > 0U &&
+                                         mapping->parentMantleColumnBySurfaceCell.size() == cellCount;
+    const bool trackColumnRecycledRoots = hasAreaPreservingWeights || hasParentColumnFallback;
 
     const auto processChunk = [&](std::size_t chunkIndex) {
         const std::uint32_t beginCell = static_cast<std::uint32_t>(chunkIndex * chunkSize);
@@ -294,6 +298,51 @@ StratigraphicPetrologySummary applyStratigraphicMetamorphismAndAnatexis(
             bool upperModified = false;
             bool lowerModified = false;
 
+            const auto recordRecycledRootMass = [&](std::uint32_t surfaceCell, std::uint8_t speciesKey,
+                                                    double massKilograms) {
+                if (!trackColumnRecycledRoots || !(massKilograms > 0.0)) {
+                    return;
+                }
+                if (hasAreaPreservingWeights) {
+                    const auto& stencilColumns = mapping->barycentricMantleColumns[surfaceCell];
+                    const auto& stencilWeights = mapping->areaPreservingMantleWeights[surfaceCell];
+                    double validWeightSum = 0.0;
+                    for (std::size_t corner = 0U; corner < 3U; ++corner) {
+                        if (stencilColumns[corner] < mapping->mantleColumnCount && stencilWeights[corner] > 0.0) {
+                            validWeightSum += stencilWeights[corner];
+                        }
+                    }
+                    if (validWeightSum > 0.0) {
+                        const double inverseValidWeightSum = 1.0 / validWeightSum;
+                        for (std::size_t corner = 0U; corner < 3U; ++corner) {
+                            const std::uint32_t mantleColumn = stencilColumns[corner];
+                            const double weight = stencilWeights[corner];
+                            if (mantleColumn < mapping->mantleColumnCount && weight > 0.0) {
+                                const double columnMass = massKilograms * (weight * inverseValidWeightSum);
+                                if (columnMass > 0.0) {
+                                    localRecycledRoots.push_back(ColumnRecycledCrustMass{
+                                        .mantleColumnIndex = mantleColumn,
+                                        .speciesKey = speciesKey,
+                                        .massKilograms = columnMass,
+                                    });
+                                }
+                            }
+                        }
+                        return;
+                    }
+                }
+                if (hasParentColumnFallback) {
+                    const std::uint32_t parentColumn = mapping->parentMantleColumnBySurfaceCell[surfaceCell];
+                    if (parentColumn < mapping->mantleColumnCount) {
+                        localRecycledRoots.push_back(ColumnRecycledCrustMass{
+                            .mantleColumnIndex = parentColumn,
+                            .speciesKey = speciesKey,
+                            .massKilograms = massKilograms,
+                        });
+                    }
+                }
+            };
+
             const auto applyRootRemoval = [&](std::array<double, maximumIndexedSpeciesKey>& layerSpecies,
                                               std::uint32_t activeMask, std::uint32_t layerIndex,
                                               double depthAtLayerBase, bool& modifiedFlag) {
@@ -303,8 +352,6 @@ StratigraphicPetrologySummary applyStratigraphicMetamorphismAndAnatexis(
                 }
                 const double updatedThickness = metrics.totalThicknessMeters;
                 const double updatedDensity = metrics.meanDensityKilogramsPerCubicMeter;
-                const std::uint32_t parentColumn =
-                    trackColumnRecycledRoots ? mapping->parentMantleColumnBySurfaceCell[cellIndex] : 0U;
 
                 // 1. Houseman & Molnar (1997) Rayleigh-Taylor delamination of negatively buoyant dense lower-crustal
                 // roots: removes dense root thickness proportionally and records per-species mass for 3D mantle return.
@@ -332,13 +379,8 @@ StratigraphicPetrologySummary applyStratigraphicMetamorphismAndAnatexis(
                                         speciesReferenceDensity(lookup, static_cast<std::uint8_t>(speciesKey));
                                     world::accumulate(localDelaminatedVolume, removedVolume);
                                     world::accumulate(localDelaminatedMass, removedMass);
-                                    if (trackColumnRecycledRoots && removedMass > 0.0) {
-                                        localRecycledRoots.push_back(ColumnRecycledCrustMass{
-                                            .mantleColumnIndex = parentColumn,
-                                            .speciesKey = static_cast<std::uint8_t>(speciesKey),
-                                            .massKilograms = removedMass,
-                                        });
-                                    }
+                                    recordRecycledRootMass(cellIndex, static_cast<std::uint8_t>(speciesKey),
+                                                           removedMass);
                                 }
                             }
                         }
@@ -379,13 +421,8 @@ StratigraphicPetrologySummary applyStratigraphicMetamorphismAndAnatexis(
                                             speciesReferenceDensity(lookup, static_cast<std::uint8_t>(speciesKey));
                                         world::accumulate(localAblatedVolume, ablatedVolume);
                                         world::accumulate(localAblatedMass, ablatedMass);
-                                        if (trackColumnRecycledRoots && ablatedMass > 0.0) {
-                                            localRecycledRoots.push_back(ColumnRecycledCrustMass{
-                                                .mantleColumnIndex = parentColumn,
-                                                .speciesKey = static_cast<std::uint8_t>(speciesKey),
-                                                .massKilograms = ablatedMass,
-                                            });
-                                        }
+                                        recordRecycledRootMass(cellIndex, static_cast<std::uint8_t>(speciesKey),
+                                                               ablatedMass);
                                     }
                                 }
                             }
@@ -596,21 +633,31 @@ StratigraphicPetrologySummary applyStratigraphicMetamorphismAndAnatexis(
             for (const auto& chunkRecords : chunkRecycledRoots) {
                 merged.insert(merged.end(), chunkRecords.begin(), chunkRecords.end());
             }
-            std::ranges::sort(merged,
-                              [](const ColumnRecycledCrustMass& left, const ColumnRecycledCrustMass& right) noexcept {
-                                  if (left.mantleColumnIndex != right.mantleColumnIndex) {
-                                      return left.mantleColumnIndex < right.mantleColumnIndex;
-                                  }
-                                  return left.speciesKey < right.speciesKey;
-                              });
+            std::ranges::stable_sort(
+                merged, [](const ColumnRecycledCrustMass& left, const ColumnRecycledCrustMass& right) noexcept {
+                    if (left.mantleColumnIndex != right.mantleColumnIndex) {
+                        return left.mantleColumnIndex < right.mantleColumnIndex;
+                    }
+                    return left.speciesKey < right.speciesKey;
+                });
             summary.columnRecycledRootMasses.reserve(merged.size());
-            for (const auto& entry : merged) {
-                if (!summary.columnRecycledRootMasses.empty() &&
-                    summary.columnRecycledRootMasses.back().mantleColumnIndex == entry.mantleColumnIndex &&
-                    summary.columnRecycledRootMasses.back().speciesKey == entry.speciesKey) {
-                    summary.columnRecycledRootMasses.back().massKilograms += entry.massKilograms;
-                } else {
-                    summary.columnRecycledRootMasses.push_back(entry);
+            std::size_t cursor = 0U;
+            while (cursor < merged.size()) {
+                const std::uint32_t columnIndex = merged[cursor].mantleColumnIndex;
+                const std::uint8_t speciesKey = merged[cursor].speciesKey;
+                world::CompensatedSum groupMassSum{};
+                while (cursor < merged.size() && merged[cursor].mantleColumnIndex == columnIndex &&
+                       merged[cursor].speciesKey == speciesKey) {
+                    world::accumulate(groupMassSum, merged[cursor].massKilograms);
+                    ++cursor;
+                }
+                const double groupMass = world::combined(groupMassSum);
+                if (groupMass > 0.0) {
+                    summary.columnRecycledRootMasses.push_back(ColumnRecycledCrustMass{
+                        .mantleColumnIndex = columnIndex,
+                        .speciesKey = speciesKey,
+                        .massKilograms = groupMass,
+                    });
                 }
             }
         }

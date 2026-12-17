@@ -23,20 +23,15 @@ void evaluateThinShellTriangleRheology(const world::voronoiSphere::VoronoiSphere
     systemOut.triangleEffectiveViscositiesPascalSeconds.resize(triangleCount);
     systemOut.triangleStrainRateInvariantsPerSecond.resize(triangleCount);
     systemOut.trianglePlasticYieldFractions.resize(triangleCount);
-    systemOut.triangleDamageYieldActivities.resize(triangleCount);
 
     const bool useCachedStatic = reuseCachedStaticRheology &&
                                  systemOut.triangleAsthenosphereViscositiesPascalSeconds.size() == triangleCount &&
                                  systemOut.triangleCreepViscositiesPascalSeconds.size() == triangleCount &&
-                                 systemOut.triangleEffectiveYieldStressesPascals.size() == triangleCount &&
-                                 systemOut.triangleIntactCreepViscositiesPascalSeconds.size() == triangleCount &&
-                                 systemOut.triangleIntactYieldStressesPascals.size() == triangleCount;
+                                 systemOut.triangleEffectiveYieldStressesPascals.size() == triangleCount;
     if (!useCachedStatic) {
         systemOut.triangleAsthenosphereViscositiesPascalSeconds.resize(triangleCount);
         systemOut.triangleCreepViscositiesPascalSeconds.resize(triangleCount);
         systemOut.triangleEffectiveYieldStressesPascals.resize(triangleCount);
-        systemOut.triangleIntactCreepViscositiesPascalSeconds.resize(triangleCount);
-        systemOut.triangleIntactYieldStressesPascals.resize(triangleCount);
     }
 
     const double inverseRadius = 1.0 / std::max(planetRadiusMeters, 1.0);
@@ -54,14 +49,10 @@ void evaluateThinShellTriangleRheology(const world::voronoiSphere::VoronoiSphere
             double meanAsthenosphereViscosity = 0.0;
             double creepViscosity = 0.0;
             double effectiveYieldStress = 0.0;
-            double intactCreepViscosity = 0.0;
-            double intactYieldStress = 0.0;
             if (useCachedStatic) {
                 meanAsthenosphereViscosity = systemOut.triangleAsthenosphereViscositiesPascalSeconds[triangleIndex];
                 creepViscosity = systemOut.triangleCreepViscositiesPascalSeconds[triangleIndex];
                 effectiveYieldStress = systemOut.triangleEffectiveYieldStressesPascals[triangleIndex];
-                intactCreepViscosity = systemOut.triangleIntactCreepViscositiesPascalSeconds[triangleIndex];
-                intactYieldStress = systemOut.triangleIntactYieldStressesPascals[triangleIndex];
             } else {
                 double meanIntactCreepViscosity = 0.0;
                 double meanYieldStress = 0.0;
@@ -87,21 +78,17 @@ void evaluateThinShellTriangleRheology(const world::voronoiSphere::VoronoiSphere
                 const double localizedDamage = meanDamage * meanDamage;
                 const double cappedIntactRatio =
                     std::clamp(meanIntactCreepViscosity / meanAsthenosphereViscosity, 1.0, maximumViscosityRatio);
-                const double intactLogRatio = std::log(cappedIntactRatio);
-                const double solidDamagedLogRatio = (1.0 - damageCreepExponent * localizedDamage) * intactLogRatio;
+                const double solidDamagedLogRatio =
+                    (1.0 - damageCreepExponent * localizedDamage) * std::log(cappedIntactRatio);
                 const double solidCoherence = 1.0 - meanFluidMobility;
                 const double blendedRatio = std::exp(solidCoherence * solidDamagedLogRatio);
                 creepViscosity = meanAsthenosphereViscosity * blendedRatio;
-                intactCreepViscosity = meanAsthenosphereViscosity * std::exp(solidCoherence * intactLogRatio);
-                intactYieldStress = std::max(1.0e4, meanYieldStress * yieldStrengthScale);
-                effectiveYieldStress =
-                    std::max(1.0e4, intactYieldStress * (1.0 - damageYieldWeakening * localizedDamage));
+                effectiveYieldStress = std::max(1.0e4, meanYieldStress * yieldStrengthScale *
+                                                           (1.0 - damageYieldWeakening * localizedDamage));
 
                 systemOut.triangleAsthenosphereViscositiesPascalSeconds[triangleIndex] = meanAsthenosphereViscosity;
                 systemOut.triangleCreepViscositiesPascalSeconds[triangleIndex] = creepViscosity;
                 systemOut.triangleEffectiveYieldStressesPascals[triangleIndex] = effectiveYieldStress;
-                systemOut.triangleIntactCreepViscositiesPascalSeconds[triangleIndex] = intactCreepViscosity;
-                systemOut.triangleIntactYieldStressesPascals[triangleIndex] = intactYieldStress;
             }
 
             double strainRateInvariant = 0.0;
@@ -144,23 +131,9 @@ void evaluateThinShellTriangleRheology(const world::voronoiSphere::VoronoiSphere
                                                     ? std::clamp(1.0 - (effectiveViscosity / creepViscosity), 0.0, 1.0)
                                                     : 0.0;
 
-            // Evaluate damage-driving shear-zone yield activity against intact creep vs. intact regime yield stress
-            // (Bercovici & Ricard 2014): matches plasticYieldFraction identically on intact plates (D = 0) while
-            // preventing exponential viscosity weakening from self-extinguishing active mature boundaries (D -> 1).
-            const double intactRegimeYieldStress = std::max(1.0e4, intactYieldStress * regimeYieldScale);
-            const double intactViscousStress = 2.0 * intactCreepViscosity * strainRateInvariant;
-            const double rawIntactEffectiveViscosity =
-                intactCreepViscosity / (1.0 + intactViscousStress / intactRegimeYieldStress);
-            const double intactEffectiveViscosity = std::max(rawIntactEffectiveViscosity, meanAsthenosphereViscosity);
-            const double damageYieldActivity =
-                intactCreepViscosity > meanAsthenosphereViscosity
-                    ? std::clamp(1.0 - (intactEffectiveViscosity / intactCreepViscosity), 0.0, 1.0)
-                    : 0.0;
-
             systemOut.triangleEffectiveViscositiesPascalSeconds[triangleIndex] = effectiveViscosity;
             systemOut.triangleStrainRateInvariantsPerSecond[triangleIndex] = strainRateInvariant;
             systemOut.trianglePlasticYieldFractions[triangleIndex] = plasticYieldFraction;
-            systemOut.triangleDamageYieldActivities[triangleIndex] = damageYieldActivity;
         }
     };
 

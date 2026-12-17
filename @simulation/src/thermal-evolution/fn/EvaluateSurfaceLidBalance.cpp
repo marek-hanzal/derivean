@@ -141,12 +141,15 @@ SurfaceLidBalance evaluateSurfaceLidBalance(const SurfaceLidModel& model, std::s
         std::sqrt(std::sqrt(std::max(0.0, solarPowerWatts / radiationCoefficient + spaceTemperatureFourth)));
 
     // Stefan enthalpy-deficit conductive lid thickness (Turcotte & Schubert 2014 Ch. 4):
-    // grows continuously from molten convective skin thickness up to exact half-cell conduction distance
+    // grows continuously from a solid chill-crust reference floor decoupled from the 10 mm turbulent liquid magma-ocean
+    // boundary layer (Solomatov 2000; Elkins-Tanton 2012) up to exact half-cell conduction distance
     // (r_outer - r_centroid) as solidifying crust removes sensible + latent enthalpy below lock-up.
     double solidSkinThickness = halfThickness;
     double solidSkinDerivative = 0.0;
     if (lockupTemperature > equilibriumTemperature && specificHeat > 0.0) {
-        const double chillCrustBaseThickness = std::min(halfThickness, std::sqrt(moltenSkin * halfThickness));
+        constexpr double minimumSolidChillCrustReferenceMeters = 0.25;
+        const double chillCrustBaseThickness = std::min(
+            halfThickness, std::sqrt(std::max(moltenSkin, minimumSolidChillCrustReferenceMeters) * halfThickness));
         const double stefanEnthalpyScale =
             0.5 * specificHeat * std::max(lockupTemperature - equilibriumTemperature, 1.0) +
             latentHeat * percolationThreshold;

@@ -27,6 +27,7 @@ struct StratigraphyEvolutionInputs {
     std::span<const double> dynamicTopographyMeters;
     std::span<const ColumnCrustDifferentiationIncrement> columnDifferentiatedCrustIncrements;
     std::span<const double> thermalNegativeBuoyancyMassPerSquareMeter{};
+    std::span<const double> thermalNegativeBuoyancyPerThicknessMeter{};
     std::span<const double> fluidMobilityFactors{};
     std::span<const double> upperMantleHorizontalDivergencesPerSecond{};
     // Optional double-precision tangent velocity spans bypassing float state rounding (used by frame-invariance
@@ -86,6 +87,12 @@ struct DifferentiatedCrustDepositSummary {
     const StratigraphyEvolutionInputs& inputs, double durationSeconds, const CrustalSurfaceConfiguration& configuration,
     CrustalSurfaceState& stateInOut, core::WorkQueue* workQueue = nullptr,
     std::vector<double>* trenchFlexuralDrawdownMetersOut = nullptr);
+
+// Conservatively aggregates per-surface-cell extensive quantities (mass [kg] or energy [J]) onto coarse L_mantle
+// columns using Sinkhorn area-preserving weights (Sinkhorn 1964), preserving exact global sums (< 1e-14) and uniform
+// flux-per-area densities without nearest-parent honeycomb area bias.
+[[nodiscard]] std::vector<double> aggregateSurfaceCellQuantityToMantleColumns(
+    const sphericalMultigrid::MantleToSurfaceGridMapping& mapping, std::span<const double> cellQuantities);
 
 // Recomputes exact area-centered Airy isostatic elevation + smooth 3D dynamic topography across all L_surface cells.
 void refreshCrustalAiryElevations(const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid,

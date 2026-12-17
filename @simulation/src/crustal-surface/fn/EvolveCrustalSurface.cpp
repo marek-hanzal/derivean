@@ -258,11 +258,12 @@ std::expected<CrustalSurfaceResult, std::string> evolveCrustalSurface(
     std::vector<double> upperMantleHorizontalDivergences;
     std::vector<double> thermalLithosphereThicknesses;
     std::vector<double> thermalNegativeBuoyancyMass;
+    std::vector<double> thermalNegativeBuoyancyPerThicknessMeter;
     populateThinShellInputs(surfaceGrid, *mapping, fields, states, lookup, mantleInputs, workingState, configuration,
                             thinShellInputs, upperMantleTemperatures, upperMantleDensities, dynamicTopography,
                             thermalLithosphereThicknesses, &thermalNegativeBuoyancyMass, workQueue,
                             &mantleDynamicTopography, &thermalSubsidenceMetersPerThicknessMeter,
-                            &upperMantleHorizontalDivergences);
+                            &upperMantleHorizontalDivergences, &thermalNegativeBuoyancyPerThicknessMeter);
     thinShellInputs.freeSurfaceStabilizationDurationSeconds = std::max(durationSeconds, 0.0);
 
     CrustalSurfaceResult result{};
@@ -294,6 +295,7 @@ std::expected<CrustalSurfaceResult, std::string> evolveCrustalSurface(
             .dynamicTopographyMeters = dynamicTopography,
             .columnDifferentiatedCrustIncrements = mantleInputs.columnDifferentiatedCrustIncrements,
             .thermalNegativeBuoyancyMassPerSquareMeter = thermalNegativeBuoyancyMass,
+            .thermalNegativeBuoyancyPerThicknessMeter = thermalNegativeBuoyancyPerThicknessMeter,
             .fluidMobilityFactors = thinShellInputs.fluidMobilityFactors,
             .upperMantleHorizontalDivergencesPerSecond = upperMantleHorizontalDivergences,
         };

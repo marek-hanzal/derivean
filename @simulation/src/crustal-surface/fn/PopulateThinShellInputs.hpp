@@ -28,7 +28,8 @@ void populateThinShellInputs(const world::voronoiSphere::VoronoiSphereGrid& surf
                              core::WorkQueue* workQueue = nullptr,
                              std::vector<double>* mantleDynamicTopographyMetersOut = nullptr,
                              std::vector<double>* thermalSubsidenceMetersPerThicknessMeterOut = nullptr,
-                             std::vector<double>* upperMantleHorizontalDivergencesPerSecondOut = nullptr);
+                             std::vector<double>* upperMantleHorizontalDivergencesPerSecondOut = nullptr,
+                             std::vector<double>* thermalNegativeBuoyancyPerThicknessMeterOut = nullptr);
 
 // Composes smoothed exact zero-mean dynamic topography [m] from mantle dynamic pressure topography and current
 // thermal lithosphere thickness (Hager et al. 1985; Parsons & Sclater 1977; Stein & Stein 1992).

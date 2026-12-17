@@ -30,16 +30,18 @@ struct CrustalSurfaceConfiguration {
     double maximumDamageYieldWeakeningFraction = 0.980;
     // Exponent controlling grain-size-reduction creep softening at unit damage D = 1.
     double maximumDamageViscosityReductionExponent = 0.980;
-    // Characteristic finite plastic strain for mature shear-zone damage localization (Bercovici & Ricard 2014;
-    // Lavier, Buck & Poliakov 2000).
-    double damageAccumulationStrainScale = 0.12;
+    // Characteristic finite mylonitic shear strain (~0.95) scaling intact-envelope visco-plastic damage work density
+    // W_d = sigma_y_intact * damageStrainScale for mature shear-zone damage localization (Bercovici & Ricard 2012
+    // PEPI Eq. 40; Bercovici & Ricard 2014; Lavier, Buck & Poliakov 2000).
+    double damageAccumulationStrainScale = 0.95;
     // Reference thermal grain-growth healing timescale at oceanic mid-lithosphere temperature [s] (Bercovici &
-    // Ricard 2014): referenced to the physical solid-lid mid-lithosphere temperature (~940 K = 0.5 * (260 K + 1622 K)),
-    // yielding ~40 Myr healing of early inactive oceanic damage and ~127 Myr at cooler 895 K mature plates while
-    // keeping active 1-8 cm/yr trenches, rifts, and transforms sharply localized (D ~ 0.90-0.98) across 200+ Myr.
-    double damageHealingReferenceTimescaleSeconds = 40.0e6 * chronology::secondsPerJulianYear;
+    // Ricard 2012, 2014): unpinned quiet plate interiors (coarse grains, low/moderate damage) heal rapidly at 35 Myr
+    // at 940 K, while mature mylonitic plate boundaries (D -> 1) experience secondary-phase pyroxene Zener pinning
+    // Z(D) = (1 - zeta * D^3)^2, preserving weak-zone inheritance across 200+ Myr without keeping plate interiors soft.
+    double damageHealingReferenceTimescaleSeconds = 35.0e6 * chronology::secondsPerJulianYear;
     double damageHealingReferenceTemperatureKelvin = 940.0;
     double damageHealingActivationEnergyJoulesPerMole = 1.8e5;
+    double damageZenerPinningStrength = 0.90;
 
     // Slab-pull / lithospheric negative-buoyancy transmission efficiency to the surface plate (Forsyth & Uyeda 1975;
     // Conrad & Lithgow-Bertelloni 2002: 70-85% of plate driving torque on mature subducting plates).

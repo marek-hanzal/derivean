@@ -1,6 +1,7 @@
 #include "SimulationTestSupport.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
+#include "crustal-surface/fn/AdvectCrustalStratigraphy.hpp"
 #include "crustal-surface/fn/ApplyConvergentSubductionAndArcs.hpp"
 #include "crustal-surface/fn/ApplyStratigraphicPetrology.hpp"
 #include "crustal-surface/fn/InitializeCrustalSurface.hpp"
@@ -1326,15 +1327,115 @@ void checkSinkhornAreaPreservingMantleSurfaceTransfer(int& failures) {
                                                   std::max(depositSummary.requestedVolumeCubicMeters, 1.0);
         static_cast<void>(basaltDensity);
 
+        // 6. P1-01: Uniform ridge-basalt / cold-slab thermal-deficit flux per m^2 and uniform Rayleigh-Taylor root
+        //    delamination on L_surface map uniformly onto L_mantle columns via Sinkhorn areaPreservingMantleWeights
+        //    (< 1e-9 relative column error, < 1e-13 global sum conservation, and 1T == 4T bitwise parity).
+        constexpr double uniformFluxPerSquareMeter = 1234.5;
+        std::vector<double> uniformCellFluxes(surfaceCellCount, 0.0);
+        world::CompensatedSum expectedFluxTotalSum{};
+        for (std::uint32_t cell = 0U; cell < surfaceCellCount; ++cell) {
+            const double cellQuantity =
+                uniformFluxPerSquareMeter * radiusSquared * surfaceGrid.cellSolidAnglesSteradians[cell];
+            uniformCellFluxes[cell] = cellQuantity;
+            world::accumulate(expectedFluxTotalSum, cellQuantity);
+        }
+        const double expectedFluxTotal = world::combined(expectedFluxTotalSum);
+        const std::vector<double> aggregatedColumnFluxes =
+            crustalSurface::aggregateSurfaceCellQuantityToMantleColumns(*mapping, uniformCellFluxes);
+        double maximumFluxColumnRelativeError = 1.0;
+        world::CompensatedSum aggregatedFluxTotalSum{};
+        if (aggregatedColumnFluxes.size() == mantleColumnCount) {
+            maximumFluxColumnRelativeError = 0.0;
+            for (std::uint32_t column = 0U; column < mantleColumnCount; ++column) {
+                const double expectedColumnQuantity =
+                    uniformFluxPerSquareMeter * radiusSquared * mantleUnitGrid->cellSolidAnglesSteradians[column];
+                world::accumulate(aggregatedFluxTotalSum, aggregatedColumnFluxes[column]);
+                maximumFluxColumnRelativeError = std::max(
+                    maximumFluxColumnRelativeError, std::abs(aggregatedColumnFluxes[column] - expectedColumnQuantity) /
+                                                        std::max(expectedColumnQuantity, 1.0));
+            }
+        }
+        const double aggregatedFluxGlobalRelativeError =
+            std::abs(world::combined(aggregatedFluxTotalSum) - expectedFluxTotal) / std::max(expectedFluxTotal, 1.0);
+
+        const auto lookup = crustalSurface::buildSpeciesPropertyLookup(laws);
+        const auto eclogiteKey = static_cast<std::uint8_t>(thermodynamics::eclogiteComponent);
+        auto delaminationStateSingle = buildSurfaceState(mantleLevel, surfaceLevel, surfaceCellCount);
+        delaminationStateSingle.layerThicknessMeters[crustalSurface::lowerCrustLayerIndex].assign(surfaceCellCount,
+                                                                                                  20000.0F);
+        delaminationStateSingle.layerPrimarySpeciesKeys[crustalSurface::lowerCrustLayerIndex].assign(surfaceCellCount,
+                                                                                                     eclogiteKey);
+        auto delaminationStateFour = delaminationStateSingle;
+        const std::vector<double> uniformGravity(surfaceCellCount, 9.81);
+        const std::vector<double> uniformLithosphere(surfaceCellCount, 100000.0);
+        const std::vector<double> uniformAsthenosphereViscosity(surfaceCellCount, 1.0e19);
+        // Below eclogite 680 K blocking temperature so zero retrograde metamorphism occurs (pure uniform delamination).
+        const std::vector<double> coldMantleTemperature(surfaceCellCount, 500.0);
+        const std::vector<double> uniformMantleDensity(surfaceCellCount, 3300.0);
+        const std::vector<double> zeroDynamicTopography(surfaceCellCount, 0.0);
+        const crustalSurface::StratigraphyEvolutionInputs delaminationInputs{
+            .surfaceGravityMetersPerSecondSquared = uniformGravity,
+            .lithosphereThicknessMeters = uniformLithosphere,
+            .asthenosphereViscosityPascalSeconds = uniformAsthenosphereViscosity,
+            .upperMantleTemperatureKelvin = coldMantleTemperature,
+            .upperMantleDensityKilogramsPerCubicMeter = uniformMantleDensity,
+            .dynamicTopographyMeters = zeroDynamicTopography,
+        };
+        const double oneMillionYearsSeconds = 1.0e6 * chronology::secondsPerJulianYear;
+        const auto delaminationSingle = crustalSurface::applyStratigraphicMetamorphismAndAnatexis(
+            surfaceGrid, lookup, delaminationInputs, oneMillionYearsSeconds, delaminationStateSingle, nullptr,
+            mapping.get());
+        const auto delaminationFour = crustalSurface::applyStratigraphicMetamorphismAndAnatexis(
+            surfaceGrid, lookup, delaminationInputs, oneMillionYearsSeconds, delaminationStateFour, &workQueue,
+            mapping.get());
+
+        world::CompensatedSum totalMantleSolidAngleSum{};
+        for (double solidAngle : mantleUnitGrid->cellSolidAnglesSteradians) {
+            world::accumulate(totalMantleSolidAngleSum, solidAngle);
+        }
+        const double totalMantleAreaSquareMeters = radiusSquared * world::combined(totalMantleSolidAngleSum);
+        const double expectedRootMassPerSquareMeter =
+            delaminationSingle.delaminatedCrustMassKilograms / std::max(totalMantleAreaSquareMeters, 1.0);
+        double maximumRootColumnRelativeError = 1.0;
+        world::CompensatedSum rootColumnMassSum{};
+        bool rootParityAndOrderingValid =
+            delaminationSingle.columnRecycledRootMasses.size() == mantleColumnCount &&
+            delaminationSingle.columnRecycledRootMasses.size() == delaminationFour.columnRecycledRootMasses.size();
+        if (rootParityAndOrderingValid) {
+            maximumRootColumnRelativeError = 0.0;
+            for (std::uint32_t column = 0U; column < mantleColumnCount; ++column) {
+                const auto& singleEntry = delaminationSingle.columnRecycledRootMasses[column];
+                const auto& fourEntry = delaminationFour.columnRecycledRootMasses[column];
+                if (singleEntry.mantleColumnIndex != column || singleEntry.speciesKey != eclogiteKey ||
+                    fourEntry.mantleColumnIndex != column || fourEntry.speciesKey != eclogiteKey ||
+                    std::memcmp(&singleEntry.massKilograms, &fourEntry.massKilograms, sizeof(double)) != 0) {
+                    rootParityAndOrderingValid = false;
+                    break;
+                }
+                world::accumulate(rootColumnMassSum, singleEntry.massKilograms);
+                const double expectedColumnMass =
+                    expectedRootMassPerSquareMeter * radiusSquared * mantleUnitGrid->cellSolidAnglesSteradians[column];
+                maximumRootColumnRelativeError =
+                    std::max(maximumRootColumnRelativeError, std::abs(singleEntry.massKilograms - expectedColumnMass) /
+                                                                 std::max(expectedColumnMass, 1.0));
+            }
+        }
+        const double rootGlobalMassRelativeError =
+            std::abs(world::combined(rootColumnMassSum) - delaminationSingle.delaminatedCrustMassKilograms) /
+            std::max(delaminationSingle.delaminatedCrustMassKilograms, 1.0);
+
         if (currentTest.verbose) {
             std::printf("[Sinkhorn L%u<->L%u] rowErr=%.2e colAreaErr=%.2e | fwdMaxThickErr=%.2e m (outside=%u) "
                         "fwdMassErr=%.2e blanketCondErr=%.2e | ptCols=%u ptMassErr=%.2e | "
-                        "revMaxThickErr=%.2e m revVolErr=%.2e srcPreFloatErr=%.2e\n",
+                        "revMaxThickErr=%.2e m revVolErr=%.2e srcPreFloatErr=%.2e | "
+                        "fluxColErr=%.2e fluxSumErr=%.2e rootColErr=%.2e rootSumErr=%.2e root1T==4T:%d\n",
                         mantleLevel, surfaceLevel, maximumRowPartitionError, maximumColumnSolidAngleRelativeError,
                         maximumColumnThicknessErrorMeters, columnsOutsideTolerance, forwardGlobalMassRelativeError,
                         maximumBlanketingConductanceRelativeError, receivingColumnCount, pointMassRelativeError,
                         maximumReverseThicknessErrorMeters, reverseVolumeRelativeError,
-                        depositSummary.maximumSourceRelativeErrorBeforeFloat);
+                        depositSummary.maximumSourceRelativeErrorBeforeFloat, maximumFluxColumnRelativeError,
+                        aggregatedFluxGlobalRelativeError, maximumRootColumnRelativeError, rootGlobalMassRelativeError,
+                        rootParityAndOrderingValid ? 1 : 0);
         }
 
         requireSimulationCondition(
@@ -1345,10 +1446,14 @@ void checkSinkhornAreaPreservingMantleSurfaceTransfer(int& failures) {
                 maximumBlanketingConductanceRelativeError < 1.0e-6 && allPointMassesNonNegative &&
                 receivingColumnCount >= 1U && receivingColumnCount <= 3U && pointMassRelativeError < 1.0e-13 &&
                 maximumReverseThicknessErrorMeters < 1.0e-6 && reverseVolumeRelativeError < 1.0e-13 &&
-                depositSummary.maximumSourceRelativeErrorBeforeFloat < 1.0e-13,
+                depositSummary.maximumSourceRelativeErrorBeforeFloat < 1.0e-13 &&
+                maximumFluxColumnRelativeError < 1.0e-9 && aggregatedFluxGlobalRelativeError < 1.0e-13 &&
+                delaminationSingle.delaminatedCrustMassKilograms > 0.0 && rootParityAndOrderingValid &&
+                maximumRootColumnRelativeError < 1.0e-9 && rootGlobalMassRelativeError < 1.0e-13,
             "Sinkhorn (1964) L_surface <-> L_mantle area-preserving transfer preserves uniform 5 km crust (< 1e-6 m), "
-            "12 km blanketing conductance (< 1e-6), local single-cell compact support & mass (< 1e-13), and exact "
-            "reverse uniform deposition (< 1e-6 m, < 1e-13 volume)");
+            "12 km blanketing conductance (< 1e-6), local single-cell compact support & mass (< 1e-13), exact reverse "
+            "uniform deposition (< 1e-6 m, < 1e-13 volume), and uniform ridge/slab/root L7->L5 aggregation (< 1e-9 "
+            "column error, < 1e-13 global sum, 1T == 4T bitwise)");
     };
 
     verifyLevelPair(3U, 5U);
