@@ -3,6 +3,7 @@
 #include "SimulationTestSupport.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
+#include "crustal-impacts/fn/BolideImpactPhysics.hpp"
 #include "crustal-impacts/fn/EvolveCrustalImpacts.hpp"
 #include "crustal-impacts/fn/GenerateBolideImpactStream.hpp"
 #include "crustal-surface/fn/AdvectCrustalStratigraphy.hpp"
@@ -321,6 +322,54 @@ inline void checkGiantImpactCracksRigidPlateAndMoltenOceanAccounting(int& failur
             smallCraterSummary.stepImpactMeltVolumeCubicMeters > 0.0 && !smallCraterFeedback.hasAnyDamageChange &&
             smallCraterPeakDamage == 0.0,
         "Sub-basin ~35 km crater forms a macro crater with conserved melt and exact 0.0 through-plate plasticDamage");
+
+    // Verify uncapped rawFinalRimDiameterMeters allows giant basin-forming impacts to crack thick 100 km plates
+    // (exceeding 300 km / 3.5 = 85.7 km despite the 300 km macro-basin catalog cap), and verify a centimeter-thin
+    // chilled skin (< solidus) over a super-percolation molten ocean (fluidMobility >= 0.5) records zero solid crater.
+    {
+        const double superBasinDiameterMeters = 30'000.0;
+        const double superBasinMassKilograms = ironDensity * (std::numbers::pi / 6.0) * superBasinDiameterMeters *
+                                               superBasinDiameterMeters * superBasinDiameterMeters;
+        const PhysicalBolideImpactEvent superBasinBolide{
+            .impactTimeSeconds = 300.0,
+            .impactDirectionUnit = core::normalizeVector({1.0, 0.0, 0.0}),
+            .projectileMassKilograms = superBasinMassKilograms,
+            .projectileDensityKilogramsPerCubicMeter = ironDensity,
+            .projectileSpeciesKey = speciesCatalog.metallicIronSpeciesKey,
+            .impactSpeedMetersPerSecond = 24'000.0,
+            .impactAngleRadians = 0.45 * std::numbers::pi,
+            .kineticEnergyJoules = 0.5 * superBasinMassKilograms * 24'000.0 * 24'000.0,
+        };
+        const LocalImpactTargetProperties thickPlateTarget{
+            .surfaceGravityMetersPerSecondSquared = 9.81,
+            .escapeVelocityMetersPerSecond = 11'186.0,
+            .planetRadiusMeters = 6.371e6,
+            .targetDensityKilogramsPerCubicMeter = 2950.0,
+            .surfaceSkinTemperatureKelvin = 290.0,
+            .structuralSolidusTemperatureKelvin = 1320.0,
+            .structuralLiquidusTemperatureKelvin = 1520.0,
+            .lithosphereThicknessMeters = 100'000.0,
+            .surfaceFluidMobilityFactor = 0.0,
+        };
+        const BolideImpactSurfaceResponse thickPlateResponse =
+            computeBolideImpactResponse(superBasinBolide, thickPlateTarget);
+
+        LocalImpactTargetProperties chilledMagmaOceanTarget = thickPlateTarget;
+        chilledMagmaOceanTarget.surfaceFluidMobilityFactor = 0.85;
+        const BolideImpactSurfaceResponse chilledMagmaResponse =
+            computeBolideImpactResponse(superBasinBolide, chilledMagmaOceanTarget);
+
+        requireSimulationCondition(
+            failures,
+            thickPlateResponse.hitSolidCrust &&
+                thickPlateResponse.finalRimDiameterMeters <= maximumMacroCraterDiameterMeters + 1.0 &&
+                thickPlateResponse.triggersLithosphericPlateCracking && !chilledMagmaResponse.hitSolidCrust &&
+                chilledMagmaResponse.finalRimDiameterMeters == 0.0 &&
+                !chilledMagmaResponse.triggersLithosphericPlateCracking &&
+                chilledMagmaResponse.accretedMassKilograms == thickPlateResponse.accretedMassKilograms,
+            "Giant impact cracks thick 100 km plate using uncapped raw rim diameter despite 300 km catalog cap, while "
+            "chilled-skin molten magma ocean (fluidMobility >= 0.5) records zero solid crater");
+    }
 }
 
 } // namespace derivean::simulation::test

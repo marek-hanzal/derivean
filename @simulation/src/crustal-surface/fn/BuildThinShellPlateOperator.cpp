@@ -60,9 +60,9 @@ void assembleThinShellPlateSystem(const world::voronoiSphere::VoronoiSphereGrid&
         systemOut.triangleSolidCoherences.resize(triangleCount);
         systemOut.triangleThicknessMeters.resize(triangleCount);
         // Exact Kaus et al. (2010) minimum unconditionally stable Crank-Nicolson free-surface stabilization factor
-        // (theta = 0.5) applied to local buoyant crustal Airy GPE Gamma and coupled thermal lithosphere ridge-push
-        // potential slabCoupling * |Phi_th|: keeps thin oceanic plates and incompressible transforms fully mobile
-        // while eliminating both 2*dt crustal checkerboard sloshing and explicit 1 Myr thermal-ridge-push blowup.
+        // (theta = 0.5) applied strictly to local buoyant crustal Airy GPE Gamma (which obeys conservative thickness
+        // advection dH_c/dt = -H_c * div(v) with restoring -grad(Gamma)): eliminates 2*dt crustal checkerboard sloshing
+        // without imposing artificial bulk viscosity against subduction convergence on intensive thermal thickness.
         constexpr double freeSurfaceStabilizationImplicitnessFactor = 0.5;
         const double effectiveStabilizationDurationSeconds =
             freeSurfaceStabilizationImplicitnessFactor * std::max(inputs.freeSurfaceStabilizationDurationSeconds, 0.0);
@@ -97,20 +97,13 @@ void assembleThinShellPlateSystem(const world::voronoiSphere::VoronoiSphereGrid&
                     double maximumStabilizedPotential = 0.0;
                     for (std::size_t localVertex = 0U; localVertex < 3U; ++localVertex) {
                         const std::uint32_t vertexCell = vertices[localVertex];
-                        // Under thickness advection dH/dt = -H * div(v), both crustal GPE Gamma ~ H_c^2 and thermal
-                        // ridge-push potential Phi_th ~ H_th^2 satisfy |dPhi/dt| = 2 * |Phi| * |div(v)|. Applying
-                        // theta * dt * 2 * max(Gamma + slabCoupling * |Phi_th|) at theta = 0.5 yields Kaus et al.
-                        // (2010) unconditional FSSA stability on crustal spikes and local thermal minima while
-                        // vanishing identically on rigid rotations and incompressible shear.
+                        // Under buoyant crustal thickness advection dH_c/dt = -H_c * div(v), crustal GPE Gamma ~ H_c^2
+                        // satisfies dGamma/dt = -2 * Gamma * div(v). Applying theta * dt * 2 * max(Gamma) at
+                        // theta = 0.5 yields Kaus et al. (2010) unconditional FSSA stability on crustal spikes while
+                        // vanishing identically on rigid rotations, incompressible shear, and oceanic subduction zones.
                         const double vertexCrustalPotential =
                             computeVertexCrustalGravitationalPotential(inputs, vertexCell, hasMantleDensity);
-                        const double vertexThermalPotential =
-                            hasThermalPotential
-                                ? (slabCoupling *
-                                   std::abs(inputs.thermalLithospherePotentialNewtonsPerMeter[vertexCell]))
-                                : 0.0;
-                        maximumStabilizedPotential =
-                            std::max(maximumStabilizedPotential, vertexCrustalPotential + vertexThermalPotential);
+                        maximumStabilizedPotential = std::max(maximumStabilizedPotential, vertexCrustalPotential);
                     }
                     stabilizationScale = solidCoherence * effectiveStabilizationDurationSeconds *
                                          (2.0 * maximumStabilizedPotential) * frame.unitSphereArea;

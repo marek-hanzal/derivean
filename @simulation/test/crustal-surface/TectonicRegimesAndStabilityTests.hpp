@@ -504,4 +504,216 @@ inline void checkAllFourTectonicBoundaryRegimesAndConservation(int& failures) {
     }
 }
 
+inline void checkOceanicThermalLidSpinodalStability(int& failures) {
+    const auto laws = thermodynamics::defaultComponentLaws();
+    const auto lookup = crustalSurface::buildSpeciesPropertyLookup(laws);
+    const auto hierarchy = sphericalMultigrid::acquireSphericalGridHierarchy(4U);
+    const auto mapping = sphericalMultigrid::acquireMantleToSurfaceGridMapping(2U, 4U);
+    requireSimulationCondition(failures, hierarchy && mapping && !hierarchy->gridsByLevel.empty(),
+                               "Spinodal stability contract acquires L=2 -> L=4 grid hierarchy");
+    if (!hierarchy || !mapping || hierarchy->gridsByLevel.empty()) {
+        return;
+    }
+
+    const auto& surfaceGrid = *hierarchy->gridsByLevel.back();
+    const std::uint32_t cellCount = surfaceGrid.totalCellCount;
+    constexpr double planetRadiusMeters = 6.371e6;
+    const double oneMillionYearsSeconds = 1.0e6 * chronology::secondsPerJulianYear;
+    const auto basaltKey = static_cast<std::uint8_t>(thermodynamics::basaltComponent);
+    const auto mantleKey = static_cast<std::uint8_t>(thermodynamics::forsteriteComponent);
+    const crustalSurface::CrustalSurfaceConfiguration configuration{};
+
+    // 1. Linear spinodal stability: perturb H_th by -10 km (55 km -> 45 km) on an intact oceanic plate with 6 km
+    //    basalt crust, realistic ~200 MPa intact Byerlee strength, and 1e18 Pa*s asthenosphere. Real Earth plate
+    //    rigidity (1e5 ratio -> 1e23 Pa*s, 0.30 yield scale, lid-base decompression pressure) must heal/damp the
+    //    perturbation rather than blowing open a 360-degree radial-outflow bubble.
+    crustalSurface::CrustalSurfaceState plateState{};
+    plateState.subdivisionLevel = surfaceGrid.subdivisionLevel;
+    plateState.mantleSubdivisionLevel = 2U;
+    plateState.cellCount = cellCount;
+    plateState.planetRadiusMeters = planetRadiusMeters;
+    for (std::uint32_t layer = 0U; layer < crustalSurface::crustalStratigraphyLayerCount; ++layer) {
+        plateState.layerThicknessMeters[layer].assign(cellCount, 0.0F);
+        plateState.layerPrimarySpeciesKeys[layer].assign(cellCount, mantleKey);
+        plateState.layerSecondarySpeciesKeys[layer].assign(cellCount, 0U);
+        plateState.layerSecondaryFractionBytes[layer].assign(cellCount, 0U);
+    }
+    plateState.layerThicknessMeters[crustalSurface::basementLayerIndex].assign(cellCount, 20000.0F);
+    plateState.layerThicknessMeters[crustalSurface::lowerCrustLayerIndex].assign(cellCount, 6000.0F);
+    plateState.layerPrimarySpeciesKeys[crustalSurface::lowerCrustLayerIndex].assign(cellCount, basaltKey);
+    plateState.plateVelocityEastMetersPerSecond.assign(cellCount, 0.0F);
+    plateState.plateVelocityNorthMetersPerSecond.assign(cellCount, 0.0F);
+    plateState.strainRateInvariantPerSecond.assign(cellCount, 0.0F);
+    plateState.plasticDamage.assign(cellCount, 0.0F);
+    plateState.surfaceElevationMeters.assign(cellCount, 0.0F);
+    plateState.surfaceSkinTemperatureKelvin.assign(cellCount, 260.0F);
+    plateState.surfaceFluidHeatFluxWattsPerSquareMeter.assign(cellCount, 0.0F);
+    plateState.emplacedSurfaceFluidThicknessMeters.assign(cellCount, 0.0F);
+    plateState.thermalLithosphereThicknessMeters.assign(cellCount, 55000.0F);
+
+    constexpr double baseThermalThicknessMeters = 55000.0;
+    constexpr double perturbationAmplitudeMeters = 10000.0;
+    const core::Vector3Double perturbationCenter{1.0, 0.0, 0.0};
+    std::uint32_t centerCellIndex = 0U;
+    double bestCenterDot = -2.0;
+    for (std::uint32_t cell = 0U; cell < cellCount; ++cell) {
+        const double cosineAngle = core::computeDotProduct(surfaceGrid.cellDirections[cell], perturbationCenter);
+        if (cosineAngle > bestCenterDot) {
+            bestCenterDot = cosineAngle;
+            centerCellIndex = cell;
+        }
+        const double angleRadians = std::acos(std::clamp(cosineAngle, -1.0, 1.0));
+        const double gaussianProfile = std::exp(-0.5 * (angleRadians / 0.14) * (angleRadians / 0.14));
+        plateState.thermalLithosphereThicknessMeters[cell] =
+            static_cast<float>(baseThermalThicknessMeters - perturbationAmplitudeMeters * gaussianProfile);
+    }
+
+    const auto measureThermalDeficit = [&](const crustalSurface::CrustalSurfaceState& candidate) {
+        const auto [minimumIterator, maximumIterator] =
+            std::ranges::minmax_element(candidate.thermalLithosphereThicknessMeters);
+        return std::pair<double, double>{static_cast<double>(*minimumIterator),
+                                         static_cast<double>(*maximumIterator) - static_cast<double>(*minimumIterator)};
+    };
+    const auto [initialMinimumThicknessMeters, initialThermalDeficitMeters] = measureThermalDeficit(plateState);
+
+    const std::vector<double> gravity(cellCount, 9.81);
+    const std::vector<double> asthenosphereViscosity(cellCount, 1.0e18);
+    const std::vector<double> mantleTemperature(cellCount, 1600.0);
+    const std::vector<double> mantleDensity(cellCount, 3300.0);
+    const std::vector<double> zeroDynamic(cellCount, 0.0);
+    const std::vector<double> zeroMobility(cellCount, 0.0);
+    constexpr double mantleThermalExpansionPerKelvin = 3.0e-5;
+    constexpr double linearThermalDeficitKelvin = 0.5 * (1600.0 - 260.0);
+
+    double peakSpeedCentimetersPerYear = 0.0;
+    std::uint32_t totalNonPositiveEvents = 0U;
+    for (int stepIndex = 0; stepIndex < 10; ++stepIndex) {
+        crustalSurface::ThinShellCellInputs thinInputs{};
+        thinInputs.basalDragCoefficientsPascalSecondsPerMeter.assign(cellCount, 1.0e13);
+        thinInputs.basalMantleVelocityEastMetersPerSecond.assign(cellCount, 0.0);
+        thinInputs.basalMantleVelocityNorthMetersPerSecond.assign(cellCount, 0.0);
+        thinInputs.lithosphereThicknessMeters.resize(cellCount, 55000.0);
+        thinInputs.intactCreepViscosityPascalSeconds.assign(cellCount, 1.0e23);
+        thinInputs.intactYieldStressPascals.assign(cellCount, 2.0e8);
+        thinInputs.asthenosphereViscosityPascalSeconds = asthenosphereViscosity;
+        thinInputs.fluidMobilityFactors = zeroMobility;
+        thinInputs.crustalThicknessMeters.resize(cellCount, 6000.0);
+        thinInputs.crustalDensityKilogramsPerCubicMeter.assign(cellCount, 2950.0);
+        thinInputs.upperMantleDensityKilogramsPerCubicMeter = mantleDensity;
+        thinInputs.negativeBuoyancyMassPerSquareMeter.assign(cellCount, 0.0);
+        thinInputs.thermalLithospherePotentialNewtonsPerMeter.resize(cellCount, 0.0);
+        thinInputs.surfaceElevationMeters.resize(cellCount, 0.0);
+        thinInputs.surfaceGravityMetersPerSecondSquared = gravity;
+        thinInputs.midLithosphereTemperatureKelvin.assign(cellCount, 930.0);
+        thinInputs.freeSurfaceStabilizationDurationSeconds = oneMillionYearsSeconds;
+
+        std::vector<double> thermalNegativeBuoyancyMass(cellCount, 0.0);
+        for (std::uint32_t cell = 0U; cell < cellCount; ++cell) {
+            const double thermalThickness =
+                std::max(static_cast<double>(plateState.thermalLithosphereThicknessMeters[cell]), 1000.0);
+            const double crustThickness = std::max(
+                static_cast<double>(plateState.layerThicknessMeters[crustalSurface::lowerCrustLayerIndex][cell]), 0.0);
+            thinInputs.lithosphereThicknessMeters[cell] = std::max(thermalThickness, crustThickness);
+            thinInputs.crustalThicknessMeters[cell] = crustThickness;
+            thinInputs.surfaceElevationMeters[cell] = crustThickness * (1.0 - 2950.0 / 3300.0);
+            const double negativeMass =
+                3300.0 * mantleThermalExpansionPerKelvin * linearThermalDeficitKelvin * thermalThickness;
+            thermalNegativeBuoyancyMass[cell] = negativeMass;
+            thinInputs.thermalLithospherePotentialNewtonsPerMeter[cell] =
+                (1.0 / 3.0) * 9.81 * thermalThickness * negativeMass;
+        }
+
+        const auto plateSummary = crustalSurface::solveViscoPlasticPlateMotion(
+            surfaceGrid, thinInputs, oneMillionYearsSeconds, configuration, plateState);
+        requireSimulationCondition(failures, plateSummary.has_value(),
+                                   "Spinodal stability plate motion solve succeeds");
+        if (!plateSummary) {
+            return;
+        }
+        totalNonPositiveEvents += plateSummary->nonPositivePreconditionerEventCount;
+        peakSpeedCentimetersPerYear =
+            std::max(peakSpeedCentimetersPerYear,
+                     plateSummary->maximumPlateSpeedMetersPerSecond * chronology::secondsPerJulianYear * 100.0);
+
+        const crustalSurface::StratigraphyEvolutionInputs stratigraphyInputs{
+            .surfaceGravityMetersPerSecondSquared = gravity,
+            .lithosphereThicknessMeters = thinInputs.lithosphereThicknessMeters,
+            .asthenosphereViscosityPascalSeconds = asthenosphereViscosity,
+            .upperMantleTemperatureKelvin = mantleTemperature,
+            .upperMantleDensityKilogramsPerCubicMeter = mantleDensity,
+            .dynamicTopographyMeters = zeroDynamic,
+            .thermalNegativeBuoyancyMassPerSquareMeter = thermalNegativeBuoyancyMass,
+            .fluidMobilityFactors = zeroMobility,
+        };
+        (void)crustalSurface::evolveCrustalStratigraphy(surfaceGrid, *mapping, lookup, stratigraphyInputs,
+                                                        oneMillionYearsSeconds, configuration, plateState);
+    }
+
+    const auto [finalMinimumThicknessMeters, finalThermalDeficitMeters] = measureThermalDeficit(plateState);
+    const double maximumDamage = static_cast<double>(*std::ranges::max_element(plateState.plasticDamage));
+    const double centerThicknessAfterMeters =
+        static_cast<double>(plateState.thermalLithosphereThicknessMeters[centerCellIndex]);
+    if (currentTest.verbose) {
+        std::printf("[Phase 4G-6h spinodal-stability] HthMin=%.1f->%.1f km deficit=%.1f->%.1f km center=%.1f km | "
+                    "peakSpeed=%.3f cm/yr maxDamage=%.4f nonPos=%u\n",
+                    initialMinimumThicknessMeters * 1.0e-3, finalMinimumThicknessMeters * 1.0e-3,
+                    initialThermalDeficitMeters * 1.0e-3, finalThermalDeficitMeters * 1.0e-3,
+                    centerThicknessAfterMeters * 1.0e-3, peakSpeedCentimetersPerYear, maximumDamage,
+                    totalNonPositiveEvents);
+    }
+    requireSimulationCondition(
+        failures,
+        finalMinimumThicknessMeters > initialMinimumThicknessMeters + 5000.0 &&
+            finalThermalDeficitMeters < 0.85 * initialThermalDeficitMeters && peakSpeedCentimetersPerYear < 1.5 &&
+            maximumDamage < 0.10 && totalNonPositiveEvents == 0U,
+        "Oceanic thermal-lid -10 km perturbation on 55 km basalt plate heals monotonically without spinodal bubble "
+        "blowup (deficit decays, peakSpeed < 1.5 cm/yr, maxDamage < 0.10, nonPos == 0)");
+
+    // 2. McKenzie & Bickle (1988) / Langmuir et al. (1992) lithospheric lid effect:
+    //    Diverging 1620 K mantle beneath a cold 75 km lid (P_LAB ~= 2.43 GPa, T_solidus ~= 1652 K) produces exact
+    //    0.0 m^3 decompression basalt, whereas a thin 8 km spreading ridge (P_LAB = 0.50 GPa, T_solidus ~= 1439 K)
+    //    accretes fresh basalt crust.
+    const auto runDecompressionLidProbe = [&](double initialThermalLidMeters, float initialDamage) {
+        auto state = plateState;
+        state.layerThicknessMeters[crustalSurface::lowerCrustLayerIndex].assign(cellCount, 2000.0F);
+        state.thermalLithosphereThicknessMeters.assign(cellCount, static_cast<float>(initialThermalLidMeters));
+        state.plasticDamage.assign(cellCount, initialDamage);
+        const double outwardSpeed = 0.06 / chronology::secondsPerJulianYear;
+        for (std::uint32_t cell = 0U; cell < cellCount; ++cell) {
+            const core::Vector3Double offset =
+                core::subtractVectors(surfaceGrid.cellDirections[cell], perturbationCenter);
+            const core::Vector3Double tangent = core::projectOntoTangentPlane(offset, surfaceGrid.cellDirections[cell]);
+            const double tangentLength = core::computeVectorLength(tangent);
+            if (tangentLength > 1.0e-9) {
+                const core::Vector3Double velocity = core::scaleVector(tangent, outwardSpeed / tangentLength);
+                state.plateVelocityEastMetersPerSecond[cell] =
+                    static_cast<float>(core::computeDotProduct(velocity, surfaceGrid.cellEastTangents[cell]));
+                state.plateVelocityNorthMetersPerSecond[cell] =
+                    static_cast<float>(core::computeDotProduct(velocity, surfaceGrid.cellNorthTangents[cell]));
+            }
+        }
+        const std::vector<double> probeTemperature(cellCount, 1620.0);
+        const std::vector<double> probeLithosphere(cellCount, initialThermalLidMeters);
+        const crustalSurface::StratigraphyEvolutionInputs probeInputs{
+            .surfaceGravityMetersPerSecondSquared = gravity,
+            .lithosphereThicknessMeters = probeLithosphere,
+            .asthenosphereViscosityPascalSeconds = asthenosphereViscosity,
+            .upperMantleTemperatureKelvin = probeTemperature,
+            .upperMantleDensityKilogramsPerCubicMeter = mantleDensity,
+            .dynamicTopographyMeters = zeroDynamic,
+            .fluidMobilityFactors = zeroMobility,
+        };
+        return crustalSurface::evolveCrustalStratigraphy(surfaceGrid, *mapping, lookup, probeInputs,
+                                                         oneMillionYearsSeconds, configuration, state);
+    };
+    const auto thickLidSummary = runDecompressionLidProbe(75000.0, 0.0F);
+    const auto thinRidgeSummary = runDecompressionLidProbe(8000.0, 0.80F);
+    requireSimulationCondition(
+        failures,
+        thickLidSummary.accretedRidgeBasaltVolumeCubicMeters == 0.0 &&
+            thinRidgeSummary.accretedRidgeBasaltVolumeCubicMeters > 0.0,
+        "McKenzie & Bickle / Langmuir lithospheric lid suppresses decompression melting under 75 km cold plate "
+        "(0 m^3 at 1620 K) while active 8 km spreading ridge accretes fresh basalt");
+}
+
 } // namespace derivean::simulation::test

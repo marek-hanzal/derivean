@@ -1,3 +1,5 @@
+// Cohesive local surface-flow snapshot schema and ambient molten-skin evaluator (~255 lines): defines the
+// lock-free published patch grid, world-to-grid sampling, and C0 monotone ambient quiescent skin temperature mapping.
 #pragma once
 
 #include <algorithm>
@@ -235,14 +237,17 @@ inline void computeAmbientMoltenSkinGateKelvin(const LocalSurfaceFlowSnapshot& s
         targetSkinKelvin = (surfaceTemperature > referenceTemperatureKelvin)
                                ? (surfaceTemperature * skinScale)
                                : std::min(surfaceTemperature, snapshot.ambientSkinTemperatureKelvin);
-    } else if (surfaceTemperature <= snapshot.ambientSkinTemperatureKelvin) {
+    } else {
         const double warmingScale =
             std::clamp(snapshot.ambientSkinTemperatureKelvin / referenceTemperatureKelvin, 1.0, 4.0);
-        targetSkinKelvin = std::min(surfaceTemperature * warmingScale, snapshot.ambientSkinReferenceBulkKelvin);
-    } else {
-        const double bulkCoolingScale =
-            std::clamp(snapshot.ambientSkinTemperatureKelvin / snapshot.ambientSkinReferenceBulkKelvin, 0.05, 1.0);
-        targetSkinKelvin = surfaceTemperature * bulkCoolingScale;
+        const double warmedReferenceKelvin = referenceTemperatureKelvin * warmingScale;
+        if (surfaceTemperature <= referenceTemperatureKelvin) {
+            targetSkinKelvin = surfaceTemperature * warmingScale;
+        } else {
+            const double bulkCoolingScale =
+                std::clamp(snapshot.ambientSkinTemperatureKelvin / snapshot.ambientSkinReferenceBulkKelvin, 0.05, 1.0);
+            targetSkinKelvin = std::max(warmedReferenceKelvin, surfaceTemperature * bulkCoolingScale);
+        }
     }
     return static_cast<float>(surfaceTemperature + meltWeight * (targetSkinKelvin - surfaceTemperature));
 }

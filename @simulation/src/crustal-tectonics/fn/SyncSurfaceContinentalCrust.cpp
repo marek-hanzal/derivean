@@ -93,6 +93,11 @@ std::expected<bool, std::string> synchronizeSurfaceShellContinentalCrust(
                                                         workQueue);
     crustalSurface::populateLayerMultiSpeciesSlotLookup(capInventory, crustalSurface.cellCount, capSlots, workQueue);
 
+    const bool hasAreaPreservingSupport =
+        mapping->barycentricSupportOffsetsByMantleColumn.size() == static_cast<std::size_t>(mantleColumnCount) + 1U &&
+        mapping->areaPreservingSupportWeightsByMantleColumn.size() ==
+            mapping->barycentricSupportCellsByMantleColumn.size();
+
     constexpr std::uint32_t columnChunkSize = 256U;
     const std::size_t chunkCount = std::max<std::size_t>(
         1U, (static_cast<std::size_t>(mantleColumnCount) + columnChunkSize - 1U) / columnChunkSize);
@@ -102,13 +107,22 @@ std::expected<bool, std::string> synchronizeSurfaceShellContinentalCrust(
             std::min<std::size_t>(static_cast<std::size_t>(beginColumn) + columnChunkSize, mantleColumnCount));
         std::array<crustalSurface::SpeciesThicknessContribution, crustalSurface::maximumIndexedSpeciesKey> entries{};
         for (std::uint32_t columnIndex = beginColumn; columnIndex < endColumn; ++columnIndex) {
-            const std::uint32_t childBegin = mapping->surfaceChildrenOffsetsByMantleColumn[columnIndex];
-            const std::uint32_t childEnd = mapping->surfaceChildrenOffsetsByMantleColumn[columnIndex + 1U];
+            const std::uint32_t supportBegin = hasAreaPreservingSupport
+                                                   ? mapping->barycentricSupportOffsetsByMantleColumn[columnIndex]
+                                                   : mapping->surfaceChildrenOffsetsByMantleColumn[columnIndex];
+            const std::uint32_t supportEnd = hasAreaPreservingSupport
+                                                 ? mapping->barycentricSupportOffsetsByMantleColumn[columnIndex + 1U]
+                                                 : mapping->surfaceChildrenOffsetsByMantleColumn[columnIndex + 1U];
             world::CompensatedSum columnMassSum{};
-            for (std::uint32_t childSlot = childBegin; childSlot < childEnd; ++childSlot) {
-                const std::uint32_t surfaceCell = mapping->surfaceChildrenByMantleColumn[childSlot];
-                const double cellArea = radiusSquared * surfaceGrid.cellSolidAnglesSteradians[surfaceCell];
-                if (!(cellArea > 0.0)) {
+            for (std::uint32_t supportSlot = supportBegin; supportSlot < supportEnd; ++supportSlot) {
+                const std::uint32_t surfaceCell = hasAreaPreservingSupport
+                                                      ? mapping->barycentricSupportCellsByMantleColumn[supportSlot]
+                                                      : mapping->surfaceChildrenByMantleColumn[supportSlot];
+                const double supportWeight =
+                    hasAreaPreservingSupport ? mapping->areaPreservingSupportWeightsByMantleColumn[supportSlot] : 1.0;
+                const double weightedCellArea =
+                    supportWeight * radiusSquared * surfaceGrid.cellSolidAnglesSteradians[surfaceCell];
+                if (!(weightedCellArea > 0.0)) {
                     continue;
                 }
                 const std::array<std::uint32_t, 3> slots{
@@ -129,7 +143,7 @@ std::expected<bool, std::string> synchronizeSurfaceShellContinentalCrust(
                             crustalSurface::isSpeciesBuoyantEndmember(lookup, key, mantleDensity)) {
                             const double speciesDensity = crustalSurface::speciesReferenceDensity(lookup, key);
                             world::accumulate(columnMassSum,
-                                              entries[entryIndex].thicknessMeters * cellArea * speciesDensity);
+                                              entries[entryIndex].thicknessMeters * weightedCellArea * speciesDensity);
                         }
                     }
                 }
@@ -192,16 +206,20 @@ std::expected<bool, std::string> synchronizeSurfaceShellContinentalCrust(
             continue;
         }
         // Keep at least 15% non-buoyant basement silicate inside the coarse ~100 km surface shell so sub-crustal
-        // lithospheric mantle continuity is preserved even beneath thick 45-60 km collisional orogens.
-        const double clampedTarget =
-            std::clamp(targetBuoyantMassByColumn[columnIndex], 0.0, 0.85 * totalAdjustableSilicate);
+        // lithospheric mantle continuity is preserved even beneath thick 45-60 km collisional orogens. Snap
+        // numerical-dust targets cleanly to zero so A -> B -> A roundtrips are strictly path-independent.
+        double clampedTarget = std::clamp(targetBuoyantMassByColumn[columnIndex], 0.0, 0.85 * totalAdjustableSilicate);
+        if (clampedTarget <= 1.0e-12 * totalAdjustableSilicate) {
+            clampedTarget = 0.0;
+        }
         const double delta = clampedTarget - buoyantMass;
-        if (std::abs(delta) <= 1.0e-12 * totalAdjustableSilicate) {
+        if (std::abs(delta) <= 1.0e-15 * totalAdjustableSilicate) {
             continue;
         }
         // Exchange felsic mass strictly against the mantle basement species (forsterite) first so drifting continents
         // A -> B -> A never irreversibly convert mafic basalt into mantle peridotite; draw from mafic only if the
-        // basement reservoir is genuinely exhausted.
+        // basement reservoir is genuinely exhausted. Assign buoyantMass directly to clampedTarget whenever the full
+        // exchange succeeds so subtracting b - (b - t) for tiny boundary targets never amplifies IEEE-754 cancellation.
         if (delta > 0.0) {
             double remaining = delta;
             const double fromBasement = std::min(remaining, basementMass);
@@ -212,10 +230,14 @@ std::expected<bool, std::string> synchronizeSurfaceShellContinentalCrust(
                 table.cellSpeciesMassesKilograms[offset + maficIndex] -= fromMafic;
                 remaining -= fromMafic;
             }
-            buoyantMass += (delta - remaining);
+            if (remaining == 0.0) {
+                buoyantMass = clampedTarget;
+            } else {
+                buoyantMass += (delta - remaining);
+            }
         } else {
-            const double returnMass = std::min(-delta, buoyantMass);
-            buoyantMass -= returnMass;
+            const double returnMass = buoyantMass - clampedTarget;
+            buoyantMass = clampedTarget;
             basementMass += returnMass;
         }
         anyChanged = true;

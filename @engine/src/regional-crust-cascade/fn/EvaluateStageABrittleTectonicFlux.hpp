@@ -17,9 +17,9 @@ namespace derivean::engine::regionalCrustCascade {
 inline constexpr double minimumStageABandLimitedHalfWidthMeters = 840.0; // >= 3.28 * 256 m -> zero 256 m aliasing
 
 inline void accumulateStageAEscarpmentFlux2D(const SmoothVoronoiBrittleFieldEvaluation& evaluation,
-                                             const CrustalFabricHeterogeneitySample& fabric, double maximumScarpSlope,
-                                             double cellSpacingMeters, TangentFluxVector2D& totalFluxInOut) noexcept {
-    constexpr double squareRootOfEulerConstant = 1.6487212707001282;
+                                             const CrustalFabricHeterogeneitySample& /*fabric*/,
+                                             double maximumScarpSlope, double cellSpacingMeters,
+                                             TangentFluxVector2D& totalFluxInOut) noexcept {
     const double elevationSlopeMagnitude =
         std::hypot(evaluation.elevation.gradientAxisA, evaluation.elevation.gradientAxisB);
     const double localElevationJumpMeters = elevationSlopeMagnitude * cellSpacingMeters;
@@ -61,26 +61,32 @@ inline void accumulateStageAEscarpmentFlux2D(const SmoothVoronoiBrittleFieldEval
         }
     }
 
-    const double scarpHalfWidthMeters = std::clamp(0.16 * evaluation.flexuralSpacingMeters, 740.0, 960.0);
+    const double scarpHalfWidthMeters =
+        std::clamp(0.16 * evaluation.flexuralSpacingMeters, minimumStageABandLimitedHalfWidthMeters, 1'040.0);
     const double focusScaleMeters = (1.10 * cellSpacingMeters * cellSpacingMeters) / scarpHalfWidthMeters;
     const double regularizedSlopeDenominator = std::hypot(elevationSlopeMagnitude, 70.0 / cellSpacingMeters);
-    const double inflectionRatio =
-        (focusScaleMeters * locatorCurvature) / regularizedSlopeDenominator + 0.22 * fabric.macroFabricValue;
-    const double inflectionRatioSquared = inflectionRatio * inflectionRatio;
-    if (!(inflectionRatioSquared < 64.0)) {
+    const double inflectionRatio = (focusScaleMeters * locatorCurvature) / regularizedSlopeDenominator;
+    // Exponential flexural fault-block escarpment envelope (Turcotte & Schubert 2014): crisp band-limited scarp core
+    // (~0.84-1.04 km) transitioning smoothly into exponentially decaying footwall/hangingwall backslopes so regional
+    // ramps sharpen into a single escarpment (<= 2 cross-section extrema) without long-range Voronoi tail leakage.
+    constexpr double flexuralDecayRate = 0.255;
+    constexpr double peakDerivativeNormalization = 0.172908;
+    constexpr double peakSlopeToAmplitudeRatio = 1.474773; // flexuralDecayRate / peakDerivativeNormalization
+    const double radialShift = std::hypot(1.0, inflectionRatio) - 1.0;
+    const double decayArgument = flexuralDecayRate * radialShift;
+    if (!(decayArgument < 18.0)) {
         return;
     }
 
-    const double inflectionEnvelope = std::exp(-0.5 * inflectionRatioSquared);
+    const double inflectionEnvelope = std::exp(-decayArgument);
     const double jumpRatio = localElevationJumpMeters / 85.0;
     const double reliefActivation = (jumpRatio * jumpRatio) / (1.0 + jumpRatio * jumpRatio);
-    const double rawHalfStepMeters = 1.12 * localElevationJumpMeters * effectiveEscarpmentActivity * reliefActivation *
-                                     (0.88 + 0.18 * fabric.cohesionStrengthMultiplier);
+    const double rawHalfStepMeters = 1.12 * localElevationJumpMeters * effectiveEscarpmentActivity * reliefActivation;
     const double cappedHalfStepMeters =
         std::min({rawHalfStepMeters, 0.72 * evaluation.throwCapacityMeters * effectiveEscarpmentActivity,
-                  (0.62 * maximumScarpSlope / squareRootOfEulerConstant) * scarpHalfWidthMeters});
+                  (0.68 * maximumScarpSlope / peakSlopeToAmplitudeRatio) * scarpHalfWidthMeters});
     const double fluxMagnitude =
-        cappedHalfStepMeters * scarpHalfWidthMeters * squareRootOfEulerConstant * inflectionEnvelope;
+        (cappedHalfStepMeters * scarpHalfWidthMeters / peakDerivativeNormalization) * inflectionEnvelope;
     totalFluxInOut.fluxSquareMetersA += fluxMagnitude * locatorUnitA;
     totalFluxInOut.fluxSquareMetersB += fluxMagnitude * locatorUnitB;
 }

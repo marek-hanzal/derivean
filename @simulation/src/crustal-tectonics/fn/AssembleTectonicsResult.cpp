@@ -108,6 +108,7 @@ std::expected<CrustalTectonicsResult, std::string> finalizeTectonicsStepAndCrust
         .recycledRootMassResidualKilograms = mantleFeedbackSummary.recycledRootMassResidualKilograms,
         .channelFlowTransportedVolumeCubicMeters = crustalSurfaceResult.channelFlowTransportedVolumeCubicMeters,
         .channelFlowUnconvergedSubstepCount = crustalSurfaceResult.channelFlowUnconvergedSubstepCount,
+        .plateSolverNonPositivePreconditionerEventCount = crustalSurfaceResult.nonPositivePreconditionerEventCount,
         .activeSubductionTrenchCellCount = crustalSurfaceResult.activeSubductionTrenchCellCount,
         .activeVolcanicArcCellCount = crustalSurfaceResult.activeVolcanicArcCellCount,
         .arcFluxFiftyPercentAreaFraction = crustalSurfaceResult.arcFluxFiftyPercentAreaFraction,

@@ -462,8 +462,8 @@ void checkSeriesFaceViscosityRheologyParityAndMeshConvergentDissipation(int& fai
             "no 4x blowup) with negative adiabatic decompression work");
     }
 
-    // 3. Turcotte & Schubert (2014) Eq. 6.329 boundary-layer permeability scaling (c_u = 0.12, K = c_u * D^2 *
-    //    Ra^(-1/3)): continuous across Ra_crit and exact Ra^(-1/3) decay at high Rayleigh numbers.
+    // 3. Turcotte & Schubert (2014) Ch. 6 Eqs. 6.271, 6.362, 6.369 boundary-layer permeability scaling (effective
+    //    model prefactor c_u = 0.15, K = c_u * D^2 * Ra^(-1/3)): continuous across Ra_crit and exact Ra^(-1/3) decay.
     {
         constexpr double mantleThicknessMeters = 2.9e6;
         const double maximumPlumeDiameterMeters =
@@ -486,8 +486,8 @@ void checkSeriesFaceViscosityRheologyParityAndMeshConvergentDissipation(int& fai
             std::abs(highRayleighPermeability - expectedHighRayleighPermeability) / expectedHighRayleighPermeability <
                     1.0e-12 &&
                 std::abs(expectedScalingRatio - 10.0) < 1.0e-12 && highRayleighPermeability < subcriticalPermeability,
-            "Turcotte & Schubert (2014) Eq. 6.329 permeability matches c_u * D^2 * Ra^(-1/3) with exact 10x drop per "
-            "1000x Ra increase");
+            "Turcotte & Schubert (2014) Eqs. 6.362/6.369 permeability matches c_u * D^2 * Ra^(-1/3) with exact 10x "
+            "drop per 1000x Ra increase");
     }
 }
 

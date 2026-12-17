@@ -27,6 +27,7 @@ struct CrustalTectonicsResult {
     double recycledRootMassResidualKilograms = 0.0;
     double channelFlowTransportedVolumeCubicMeters = 0.0;
     std::uint32_t channelFlowUnconvergedSubstepCount = 0U;
+    std::uint32_t plateSolverNonPositivePreconditionerEventCount = 0U;
     std::uint32_t activeSubductionTrenchCellCount = 0U;
     std::uint32_t activeVolcanicArcCellCount = 0U;
     double arcFluxFiftyPercentAreaFraction = 0.0;

@@ -423,7 +423,7 @@ void populateThinShellInputs(const world::voronoiSphere::VoronoiSphereGrid& surf
                 std::max(0.0, crustalThickness - (crustalMass / safeMantleDensity));
             thinShellInputsOut.surfaceGravityMetersPerSecondSquared[cellIndex] = safeGravity;
             thinShellInputsOut.midLithosphereTemperatureKelvin[cellIndex] =
-                0.5 * (skinTemperature + solidLithosphereBaseTemperature);
+                0.5 * (authoritativeSkinTemperature + solidLithosphereBaseTemperature);
             upperMantleTemperaturesOut[cellIndex] = mantleTemperature;
             upperMantleDensitiesOut[cellIndex] = safeMantleDensity;
             // Physical mantle dynamic topography Delta_h_dyn = sigma_rr / (rho_mantle * g) from viscosity-stratified

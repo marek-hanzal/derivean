@@ -64,7 +64,11 @@ BolideImpactSurfaceResponse computeBolideImpactResponse(const PhysicalBolideImpa
     response.impactMeltEnthalpyJoules = 0.0;
     response.residualShockHeatEnergyJoules = shockThermalEnergyJoules;
     response.peakShockPressurePascals = peakShockPressurePascals;
-    response.hitSolidCrust = (target.surfaceSkinTemperatureKelvin < target.structuralSolidusTemperatureKelvin);
+    // A solid structural crater requires BOTH a sub-solidus skin AND a mechanically locked crust (fluidMobility < 0.5)
+    // so a centimeter-thin chilled crust floating over a super-percolation molten magma ocean cannot record a deep
+    // solid crater bowl.
+    response.hitSolidCrust = (target.surfaceSkinTemperatureKelvin < target.structuralSolidusTemperatureKelvin) &&
+                             (target.surfaceFluidMobilityFactor < 0.5);
 
     if (!response.hitSolidCrust) {
         // Molten magma ocean: full accreted mass & shock thermal energy are absorbed over the splash footprint,
@@ -102,6 +106,8 @@ BolideImpactSurfaceResponse computeBolideImpactResponse(const PhysicalBolideImpa
     const double rawFinalRimDiameterMeters =
         (1.0 - complexityBlend) * simpleFinalDiameterMeters +
         complexityBlend * std::max(complexFinalDiameterMeters, simpleFinalDiameterMeters);
+    // Catalog/mesh macro-basin diameter cap (300 km on Earth-sized planets) bounds baked/cataloged topography without
+    // censoring the physical uncapped rawFinalRimDiameterMeters used for through-lithosphere plate cracking below.
     const double maximumPlanetaryBasinDiameterMeters =
         std::min(maximumMacroCraterDiameterMeters, 0.45 * std::max(target.planetRadiusMeters, 10'000.0));
     const double finalRimDiameterMeters =
@@ -144,14 +150,13 @@ BolideImpactSurfaceResponse computeBolideImpactResponse(const PhysicalBolideImpa
     response.residualShockHeatEnergyJoules = residualShockHeatEnergyJoules;
     response.impactMeltVolumeCubicMeters = impactMeltVolumeCubicMeters;
     response.dispersalRadiusMeters = 0.5 * finalRimDiameterMeters * outerMultiple * semiMajorFactor;
-    // O'Neill et al. (2017) through-lithosphere plate cracking requires a giant basin-forming impact whose transient
-    // cavity and shock-damage zone breach the full lithospheric thickness (D_rim >= 250 km and >= 3.5 * H_lith with
-    // P_shock > 2 GPa); smaller 4-250 km craters excavate bowls, deposit rims/ejecta, and melt crust without stamping
-    // full-plate subduction rings into intact oceanic lithosphere.
+    // Model-calibrated through-lithosphere plate-cracking threshold motivated by O'Neill et al. (2017, 2020):
+    // evaluate against uncapped rawFinalRimDiameterMeters (D_raw >= 250 km and >= 3.5 * H_lith with P_shock > 2 GPa)
+    // so thick >86 km plates remain crackable by true basin-forming impacts despite the 300 km macro-basin catalog cap.
     response.triggersLithosphericPlateCracking =
-        finalRimDiameterMeters >= giantImpactPlateCrackingMinimumDiameterMeters &&
-        finalRimDiameterMeters >= giantImpactPlateCrackingMinimumDiameterToLithosphereRatio *
-                                      std::max(target.lithosphereThicknessMeters, 10'000.0) &&
+        rawFinalRimDiameterMeters >= giantImpactPlateCrackingMinimumDiameterMeters &&
+        rawFinalRimDiameterMeters >= giantImpactPlateCrackingMinimumDiameterToLithosphereRatio *
+                                         std::max(target.lithosphereThicknessMeters, 10'000.0) &&
         peakShockPressurePascals > 2.0e9;
     return response;
 }

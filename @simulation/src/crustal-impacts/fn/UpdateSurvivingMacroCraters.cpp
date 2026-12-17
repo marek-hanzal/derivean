@@ -67,7 +67,10 @@ std::vector<ImpactCraterRecord> updateSurvivingMacroCraters(const world::voronoi
         const double hostSolidusKelvin = hostCell < inputs.structuralCrustSolidusTemperatureKelvin.size()
                                              ? std::max(inputs.structuralCrustSolidusTemperatureKelvin[hostCell], 500.0)
                                              : 1320.0;
-        if (!(hostSkinKelvin < hostSolidusKelvin)) {
+        const double hostFluidMobility = hostCell < inputs.surfaceFluidMobilityFactors.size()
+                                             ? std::clamp(inputs.surfaceFluidMobilityFactors[hostCell], 0.0, 1.0)
+                                             : 0.0;
+        if (!(hostSkinKelvin < hostSolidusKelvin) || hostFluidMobility >= 0.5) {
             continue;
         }
 

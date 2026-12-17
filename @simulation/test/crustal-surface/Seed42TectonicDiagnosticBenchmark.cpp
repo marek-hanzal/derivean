@@ -148,9 +148,10 @@ int runSeed42TectonicDiagnosticBenchmark() {
         fullScaleMetrics->maximumSpeciesMassRelativeError < 1.0e-13 &&
             fullScaleMetrics->maximumEnergyBalanceRelativeError < 1.0e-10 &&
             fullScaleMetrics->stepOnePentagonRingJumpMeters < 2000.0 &&
+            fullScaleMetrics->totalNonPositivePreconditionerEventCount == 0U &&
             fullScaleMetrics->singleMatchesEightThreadBitwise,
-        "Seed 42 L=5/L=7 preserves <1e-13 mass conservation, <1e-10 energy balance, smooth Step-1 pentagons, and "
-        "1T == 8T bitwise determinism");
+        "Seed 42 L=5/L=7 preserves <1e-13 mass conservation, <1e-10 energy balance, smooth Step-1 pentagons, "
+        "nonPos == 0, and 1T == 8T bitwise determinism");
     return failures;
 }
 

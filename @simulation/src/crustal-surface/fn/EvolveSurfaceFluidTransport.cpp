@@ -1,4 +1,4 @@
-// Cohesive L_surface multi-species surface fluid transport orchestrator (529 lines): canonical source ordering,
+// Cohesive L_surface multi-species surface fluid transport orchestrator (~556 lines): canonical source ordering,
 // co-eruption province synchronization, permeability evaluation, joint gravity-current solve, pending carry-over, and
 // deterministic commit.
 #include "crustal-surface/fn/EvolveSurfaceFluidTransport.hpp"
@@ -144,8 +144,12 @@ SurfaceFluidTransportSummary evolveSurfaceFluidTransport(const world::voronoiSph
             if (supportEnd > supportBegin) {
                 supportCells = std::span<const std::uint32_t>(
                     mapping.barycentricSupportCellsByMantleColumn.data() + supportBegin, supportEnd - supportBegin);
-                supportWeights = std::span<const double>(
-                    mapping.barycentricSupportWeightsByMantleColumn.data() + supportBegin, supportEnd - supportBegin);
+                const auto& supportWeightStorage = mapping.areaPreservingSupportWeightsByMantleColumn.size() ==
+                                                           mapping.barycentricSupportCellsByMantleColumn.size()
+                                                       ? mapping.areaPreservingSupportWeightsByMantleColumn
+                                                       : mapping.barycentricSupportWeightsByMantleColumn;
+                supportWeights =
+                    std::span<const double>(supportWeightStorage.data() + supportBegin, supportEnd - supportBegin);
             }
         }
 

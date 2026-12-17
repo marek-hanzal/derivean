@@ -1,5 +1,5 @@
-// Cohesive column-to-surface crust differentiation remap and uniform surface-cap compaction (516 lines):
-// C1-smoothed conservative dual-Delaunay barycentric hat deposition and multi-species proportional burial compaction.
+// Cohesive column-to-surface crust differentiation remap and uniform surface-cap compaction (~581 lines):
+// Sinkhorn (1964) area-preserving dual-Delaunay deposition, C1 conservative smoothing, and burial compaction.
 #include "crustal-surface/fn/ApplyStratigraphicPetrology.hpp"
 
 #include "crustal-surface/fn/SmoothVoronoiScalarField.hpp"
@@ -49,11 +49,19 @@ DifferentiatedCrustDepositSummary depositNewlyDifferentiatedColumnCrust(
         return left.productSpeciesKey < right.productSpeciesKey;
     });
 
-    const bool hasBarycentricHatSupport =
-        mapping.barycentricHatSolidAnglesByMantleColumn.size() == mantleColumnCount &&
+    const bool hasAreaPreservingSupport =
+        mapping.areaPreservingSolidAnglesByMantleColumn.size() == mantleColumnCount &&
+        mapping.areaPreservingSupportWeightsByMantleColumn.size() ==
+            mapping.barycentricSupportCellsByMantleColumn.size() &&
+        mapping.areaPreservingMantleWeights.size() == surfaceCellCount &&
         mapping.barycentricSupportOffsetsByMantleColumn.size() == static_cast<std::size_t>(mantleColumnCount) + 1U &&
-        mapping.barycentricMantleColumns.size() == surfaceCellCount &&
-        mapping.barycentricMantleWeights.size() == surfaceCellCount;
+        mapping.barycentricMantleColumns.size() == surfaceCellCount;
+    const bool hasBarycentricHatSupport =
+        hasAreaPreservingSupport ||
+        (mapping.barycentricHatSolidAnglesByMantleColumn.size() == mantleColumnCount &&
+         mapping.barycentricSupportOffsetsByMantleColumn.size() == static_cast<std::size_t>(mantleColumnCount) + 1U &&
+         mapping.barycentricMantleColumns.size() == surfaceCellCount &&
+         mapping.barycentricMantleWeights.size() == surfaceCellCount);
 
     world::CompensatedSum totalRequestedVolume{};
     world::CompensatedSum totalPreFloatVolume{};
@@ -107,9 +115,13 @@ DifferentiatedCrustDepositSummary depositNewlyDifferentiatedColumnCrust(
                 continue;
             }
 
-            // Compute exact compensated normalization area over this mantle column's smooth C0 barycentric hat support.
+            // Compute exact compensated normalization area over this mantle column's Sinkhorn (1964) area-preserving
+            // support (matches mantleGrid.cellSolidAnglesSteradians to < 1e-13 while conserving exact volume < 1e-15).
             double hatAreaSquareMeters = 0.0;
-            if (hasBarycentricHatSupport) {
+            if (hasAreaPreservingSupport) {
+                hatAreaSquareMeters =
+                    radiusSquaredSquareMeters * mapping.areaPreservingSolidAnglesByMantleColumn[columnIndex];
+            } else if (hasBarycentricHatSupport) {
                 hatAreaSquareMeters =
                     radiusSquaredSquareMeters * mapping.barycentricHatSolidAnglesByMantleColumn[columnIndex];
             } else {
@@ -213,7 +225,9 @@ DifferentiatedCrustDepositSummary depositNewlyDifferentiatedColumnCrust(
                     world::CompensatedSum groupPreFloatVolume{};
                     for (std::uint32_t supportSlot = supportBegin; supportSlot < supportEnd; ++supportSlot) {
                         const std::uint32_t cellIndex = mapping.barycentricSupportCellsByMantleColumn[supportSlot];
-                        const double weight = mapping.barycentricSupportWeightsByMantleColumn[supportSlot];
+                        const double weight = hasAreaPreservingSupport
+                                                  ? mapping.areaPreservingSupportWeightsByMantleColumn[supportSlot]
+                                                  : mapping.barycentricSupportWeightsByMantleColumn[supportSlot];
                         const double cellArea =
                             radiusSquaredSquareMeters * surfaceGrid.cellSolidAnglesSteradians[cellIndex];
                         world::accumulate(groupPreFloatVolume, weight * item.columnTotalThickness * cellArea);
@@ -273,7 +287,9 @@ DifferentiatedCrustDepositSummary depositNewlyDifferentiatedColumnCrust(
             for (std::uint32_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
                 if (hasBarycentricHatSupport) {
                     const auto& stencilColumns = mapping.barycentricMantleColumns[cellIndex];
-                    const auto& stencilWeights = mapping.barycentricMantleWeights[cellIndex];
+                    const auto& stencilWeights = hasAreaPreservingSupport
+                                                     ? mapping.areaPreservingMantleWeights[cellIndex]
+                                                     : mapping.barycentricMantleWeights[cellIndex];
                     for (std::size_t corner = 0U; corner < 3U; ++corner) {
                         const double weight = stencilWeights[corner];
                         if (!(weight > 0.0)) {

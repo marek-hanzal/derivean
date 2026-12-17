@@ -78,6 +78,7 @@ struct RealPlanetEvolutionMetrics {
     double maximumSpeciesMassRelativeError = 0.0;
     double maximumEnergyBalanceRelativeError = 0.0;
     double stepOnePentagonRingJumpMeters = 0.0;
+    std::uint32_t totalNonPositivePreconditionerEventCount = 0U;
     bool singleMatchesEightThreadBitwise = false;
 };
 
@@ -397,6 +398,8 @@ inline void measureLargestQuietPlateRigidRotationFit(const world::voronoiSphere:
         metrics.cumulativeSubductedCrustMassKilograms += tectonicsResult->subductedCrustMassKilograms;
         metrics.cumulativeArcEmplacedCrustMassKilograms += tectonicsResult->arcEmplacedCrustMassKilograms;
         metrics.cumulativeChannelFlowVolumeCubicMeters += tectonicsResult->channelFlowTransportedVolumeCubicMeters;
+        metrics.totalNonPositivePreconditionerEventCount +=
+            tectonicsResult->plateSolverNonPositivePreconditionerEventCount;
 
         const auto [stepMinIterator, stepMaxIterator] =
             std::ranges::minmax_element(surfaceState.surfaceElevationMeters);
@@ -664,14 +667,27 @@ inline void measureLargestQuietPlateRigidRotationFit(const world::voronoiSphere:
                 formatSeamRoughnessSummary(metrics.continentalCrossParentEdgeCount,
                                            metrics.continentalSameParentEdgeCount,
                                            metrics.continentalParentSeamRoughnessRatio, seamSummaryBuffer);
+                double minimumThermalLithosphereMeters = 1.0e9;
+                double meanThermalLithosphereMeters = 0.0;
+                if (!surfaceState.thermalLithosphereThicknessMeters.empty()) {
+                    for (const float thickness : surfaceState.thermalLithosphereThicknessMeters) {
+                        minimumThermalLithosphereMeters =
+                            std::min(minimumThermalLithosphereMeters, static_cast<double>(thickness));
+                        meanThermalLithosphereMeters += static_cast<double>(thickness);
+                    }
+                    meanThermalLithosphereMeters /=
+                        static_cast<double>(surfaceState.thermalLithosphereThicknessMeters.size());
+                } else {
+                    minimumThermalLithosphereMeters = 0.0;
+                }
                 std::printf(
                     "[Seed 42 L=%u/L=%u @ %6.2f Myr (step %3u)] ms=%.1f | plate=%.3f rigid=%.3f "
                     "spd=%.2f(mean=%.2f p95=%.2f p99=%.2f >18=%.2f%% conv=%.1f) "
                     "pol/tor=%.2f/%.2f rotRMS=%.3f(A=%.1f%%) | "
                     "elev=%+.0f..%+.0f (span=%.0f maxRun=%.0f maxJmp=%.0f@%u pp=%.0f) | "
-                    "low=%.0f up=%.0f dmg=%.2f/%.2f felsic=%.1f%% | subM=%.2e arcM=%.2e arcA50/90=%.2f%%/%.2f%% "
-                    "chV=%.2e | %s %s %s | reg(sub=%u col=%u rift=%u trf=%u) | "
-                    "SH=%.2f | mass=%.1e E=%.1e 1T==8T:%d\n",
+                    "low=%.0f up=%.0f Hth=%.0f/%.0fkm dmg=%.2f/%.2f felsic=%.1f%% | subM=%.2e arcM=%.2e "
+                    "arcA50/90=%.2f%%/%.2f%% chV=%.2e | %s %s %s | reg(sub=%u col=%u rift=%u trf=%u) | "
+                    "SH=%.2f nonPos=%u | mass=%.1e E=%.1e 1T==8T:%d\n",
                     mantleSubdivisionLevel, mantleSubdivisionLevel + 2U, elapsedAgeMillionYears, step,
                     metrics.meanMillisecondsPerStep, metrics.platenessMetric, metrics.rigidInteriorAreaFraction,
                     metrics.maximumPlateSpeedCentimetersPerYear, metrics.meanPlateSpeedCentimetersPerYear,
@@ -682,12 +698,14 @@ inline void measureLargestQuietPlateRigidRotationFit(const world::voronoiSphere:
                     metrics.minimumElevationMeters, metrics.maximumElevationMeters, metrics.elevationSpanMeters,
                     metrics.maximumElevationAcrossRunMeters, metrics.maximumStepToStepPeakElevationJumpMeters,
                     metrics.peakJumpStepIndex, metrics.maximumTwoStepPingPongAmplitudeMeters, maximumLowerCrustMeters,
-                    maximumUpperCrustMeters, maximumDamage, meanDamage, 100.0 * metrics.felsicContinentAreaFraction,
-                    metrics.cumulativeSubductedCrustMassKilograms, metrics.cumulativeArcEmplacedCrustMassKilograms,
-                    100.0 * metrics.arcFluxFiftyPercentAreaFraction, 100.0 * metrics.arcFluxNinetyPercentAreaFraction,
-                    metrics.cumulativeChannelFlowVolumeCubicMeters, cratonSummaryBuffer, boundarySummaryBuffer,
-                    seamSummaryBuffer, subductionCount, collisionCount, riftCount, transformCount,
-                    metrics.longToShortHarmonicPowerRatio, metrics.maximumSpeciesMassRelativeError,
+                    maximumUpperCrustMeters, minimumThermalLithosphereMeters * 1.0e-3,
+                    meanThermalLithosphereMeters * 1.0e-3, maximumDamage, meanDamage,
+                    100.0 * metrics.felsicContinentAreaFraction, metrics.cumulativeSubductedCrustMassKilograms,
+                    metrics.cumulativeArcEmplacedCrustMassKilograms, 100.0 * metrics.arcFluxFiftyPercentAreaFraction,
+                    100.0 * metrics.arcFluxNinetyPercentAreaFraction, metrics.cumulativeChannelFlowVolumeCubicMeters,
+                    cratonSummaryBuffer, boundarySummaryBuffer, seamSummaryBuffer, subductionCount, collisionCount,
+                    riftCount, transformCount, metrics.longToShortHarmonicPowerRatio,
+                    metrics.totalNonPositivePreconditionerEventCount, metrics.maximumSpeciesMassRelativeError,
                     metrics.maximumEnergyBalanceRelativeError, metrics.singleMatchesEightThreadBitwise ? 1 : 0);
                 std::fflush(stdout);
             }

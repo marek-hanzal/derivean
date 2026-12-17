@@ -235,14 +235,15 @@ void stepStageAFlexuralAndDamageLocalization(const StageAKinematicFields& fields
                     (1.0f - anisotropy) * isotropicCurvature + anisotropy * anisotropicCurvature;
                 nextMomentScratch[center] = -cellArea * effectiveCurvature;
 
-                // Conservative flexural tectonic forcing flux proportional to regional topographic gradient & damage.
+                // Conservative flexural tectonic forcing flux strictly gated on active convergence so static
+                // passive escarpments (localConvergence <= 0) never pump spurious double-shoulder corrugations.
+                const float localConvergence = std::max(0.0f, convergence[center]);
                 const float slopeMagnitude = std::sqrt(isotropicSlopeSquared);
-                if (slopeMagnitude > 1.0e-5f) {
-                    const float localConvergence = convergence[center];
+                if (slopeMagnitude > 1.0e-5f && localConvergence > 1.0e-6f) {
                     const float yieldScale = fields.flexuralYieldScale[center];
-                    const float forcingStrength =
-                        activity * (0.28f + 0.22f * localConvergence) * std::min(yieldScale, 260.0f) *
-                        (slopeMagnitude / (slopeMagnitude + 0.06f)) * std::sqrt(cellArea) * 0.08f;
+                    const float forcingStrength = activity * (0.35f * localConvergence) * std::min(yieldScale, 260.0f) *
+                                                  (slopeMagnitude / (slopeMagnitude + 0.06f)) * std::sqrt(cellArea) *
+                                                  0.08f;
                     const float unitSlopeU = slopeU / slopeMagnitude;
                     const float unitSlopeV = slopeV / slopeMagnitude;
                     tectonicFluxSquareMetersU[center] = forcingStrength * unitSlopeU;

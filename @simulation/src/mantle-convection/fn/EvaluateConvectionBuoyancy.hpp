@@ -56,9 +56,9 @@ void computeEnclosedRadialShellMasses(const world::MaterialFields& fields, std::
     const CellThermalTransportProfiles& thermalProfiles, double meanSurfaceRadiusMeters) noexcept;
 
 // Evaluates global Rayleigh-Benard boundary-layer permeability scale K_global = min(d_max^2 / stokesDrag,
-// c_u * D_mantle^2 * Ra_mantle^(-1/3)) from the convecting interior mantle Rayleigh number
-// (Turcotte & Schubert 2014 Ch. 6 Eq. 6.329; u ~ c_u * (kappa / D) * Ra^(2/3)) so local face mobility scales strictly
-// as eta_face^(-1).
+// c_u * D_mantle^2 * Ra_mantle^(-1/3)) from the convecting interior mantle Rayleigh number (Turcotte & Schubert 2014
+// Ch. 6 Eqs. 6.271, 6.362, 6.369; effective model prefactor c_u = 0.15 for spherical-shell Darcy projection) so local
+// face mobility scales strictly as eta_face^(-1).
 [[nodiscard]] double computeGlobalMantlePermeabilityScaleSquareMeters(double maximumPlumeDiameterMeters,
                                                                       double silicateMantleThicknessMeters,
                                                                       double globalMantleRayleighNumber,

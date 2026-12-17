@@ -1,4 +1,4 @@
-// Cohesive parallel 2nd-order TVD MUSCL-Hancock stratigraphic, damage & thermal-lithosphere advection driver (~700
+// Cohesive parallel 2nd-order TVD MUSCL-Hancock stratigraphic, damage & thermal-lithosphere advection driver (~989
 // lines): precomputes substep-invariant Voronoi Green-Gauss gradient weights and oriented edge stencils once per step,
 // runs Van Leer (1979) / Darwish & Moukalled (2003) positivity-preserving conservative multi-species gather and
 // strictly bounded intensive transport for plastic damage and oceanic cooling thickness (Parsons & Sclater 1977; Stein
@@ -704,16 +704,24 @@ StratigraphicPetrologySummary evolveCrustalStratigraphy(
             inputs.upperMantleTemperatureKelvin.size() == cellCount;
 
         if (canAccreteRidgeBasalt) {
-            constexpr double ridgeDecompressionPressurePascals = 0.5e9;
+            // McKenzie & Bickle (1988) / Langmuir et al. (1992) lithospheric lid effect: adiabatic decompression
+            // melting terminates at the base of the local solid lithospheric lid P_LAB = max(0.5 GPa, rho_m * g *
+            // H_lid), allowing genuine thin spreading ridges (H_lid ~ 4-15 km) to decompress to 0.5 GPa and accrete
+            // ~7 km fresh basalt while thick cold 60-95 km oceanic plates suppress spontaneous mid-plate melting.
+            constexpr double minimumRidgeDecompressionPressurePascals = 0.5e9;
             constexpr double referenceOceanicRidgeCrustThicknessMeters = 7000.0;
-            const double decompressionSolidusKelvin =
-                thermodynamics::solidusTemperatureKelvin(*basementEquation, ridgeDecompressionPressurePascals);
-            const double decompressionLiquidusKelvin =
-                thermodynamics::liquidusTemperatureKelvin(*basementEquation, ridgeDecompressionPressurePascals);
-            const double meltingSpanKelvin = std::max(decompressionLiquidusKelvin - decompressionSolidusKelvin, 150.0);
+            constexpr double maximumThermalLithosphereThicknessMeters = 120000.0;
+            const double minimumDecompressionSolidusKelvin =
+                thermodynamics::solidusTemperatureKelvin(*basementEquation, minimumRidgeDecompressionPressurePascals);
+            const double minimumDecompressionLiquidusKelvin =
+                thermodynamics::liquidusTemperatureKelvin(*basementEquation, minimumRidgeDecompressionPressurePascals);
+            const double minimumMeltingSpanKelvin =
+                std::max(minimumDecompressionLiquidusKelvin - minimumDecompressionSolidusKelvin, 150.0);
             const double ridgeBasaltDensity = std::max(speciesReferenceDensity(lookup, ridgeMeltProductKey), 1.0);
             const bool hasFluidMobility = inputs.fluidMobilityFactors.size() == cellCount;
             const bool hasUpperMantleDivergence = inputs.upperMantleHorizontalDivergencesPerSecond.size() == cellCount;
+            const bool hasUpperMantleDensity = inputs.upperMantleDensityKilogramsPerCubicMeter.size() == cellCount;
+            const bool hasSurfaceGravity = inputs.surfaceGravityMetersPerSecondSquared.size() == cellCount;
 
             const auto& lowerCells = stateInOut.layerMultiSpeciesInventories[lowerCrustLayerIndex].cellIndices;
             const std::size_t chunkCount = std::max<std::size_t>(
@@ -741,7 +749,7 @@ StratigraphicPetrologySummary evolveCrustalStratigraphy(
                             continue;
                         }
                         const double mantleTemperature = inputs.upperMantleTemperatureKelvin[currentCell];
-                        if (!(mantleTemperature > decompressionSolidusKelvin)) {
+                        if (!(mantleTemperature > minimumDecompressionSolidusKelvin)) {
                             continue;
                         }
 
@@ -771,10 +779,6 @@ StratigraphicPetrologySummary evolveCrustalStratigraphy(
                             continue;
                         }
 
-                        const double superSolidusFraction = std::clamp(
-                            (mantleTemperature - decompressionSolidusKelvin) / (0.25 * meltingSpanKelvin), 0.0, 1.0);
-                        const double targetRidgeCrustThicknessMeters =
-                            referenceOceanicRidgeCrustThicknessMeters * superSolidusFraction;
                         const double existingLowerThickness = std::max(
                             static_cast<double>(stateInOut.layerThicknessMeters[lowerCrustLayerIndex][currentCell]),
                             0.0);
@@ -782,21 +786,67 @@ StratigraphicPetrologySummary evolveCrustalStratigraphy(
                             static_cast<double>(stateInOut.layerThicknessMeters[upperCrustLayerIndex][currentCell]),
                             0.0);
                         const double existingTotalCrustThickness = existingLowerThickness + existingUpperThickness;
-                        const double ridgeDeficitMeters =
-                            std::max(0.0, targetRidgeCrustThicknessMeters - existingTotalCrustThickness);
-                        const double accretedThicknessMeters =
-                            std::min(divergentAreaFraction * targetRidgeCrustThicknessMeters, ridgeDeficitMeters);
+                        const double solidCoherence =
+                            hasFluidMobility ? std::clamp(1.0 - inputs.fluidMobilityFactors[currentCell], 0.0, 1.0)
+                                             : 1.0;
+                        const double priorThermalThickness =
+                            currentCell < stateInOut.thermalLithosphereThicknessMeters.size()
+                                ? std::clamp(
+                                      static_cast<double>(stateInOut.thermalLithosphereThicknessMeters[currentCell]),
+                                      0.0, maximumThermalLithosphereThicknessMeters)
+                                : 0.0;
+                        const double cellDamage =
+                            currentCell < stateInOut.plasticDamage.size()
+                                ? std::clamp(static_cast<double>(stateInOut.plasticDamage[currentCell]), 0.0, 1.0)
+                                : 0.0;
+                        const double intactThermalLidFactor = 1.0 - cellDamage * cellDamage;
+                        const double stretchedThermalThicknessMeters =
+                            (1.0 - divergentAreaFraction) * priorThermalThickness;
+                        const double effectiveLidThicknessMeters =
+                            solidCoherence * std::max(intactThermalLidFactor * stretchedThermalThicknessMeters,
+                                                      existingTotalCrustThickness);
+                        const double localMantleDensity =
+                            hasUpperMantleDensity
+                                ? std::max(inputs.upperMantleDensityKilogramsPerCubicMeter[currentCell], 1.0)
+                                : lookup.defaultMantleDensityKilogramsPerCubicMeter;
+                        const double localGravity =
+                            hasSurfaceGravity ? std::max(inputs.surfaceGravityMetersPerSecondSquared[currentCell], 0.1)
+                                              : 9.81;
+                        const double localDecompressionPressurePascals =
+                            std::max(minimumRidgeDecompressionPressurePascals,
+                                     localMantleDensity * localGravity * effectiveLidThicknessMeters);
+                        const double localDecompressionSolidusKelvin = thermodynamics::solidusTemperatureKelvin(
+                            *basementEquation, localDecompressionPressurePascals);
+                        double accretedThicknessMeters = 0.0;
+                        double seafloorCreationFraction = 0.0;
+                        if (mantleTemperature > localDecompressionSolidusKelvin) {
+                            const double localDecompressionLiquidusKelvin = thermodynamics::liquidusTemperatureKelvin(
+                                *basementEquation, localDecompressionPressurePascals);
+                            const double localMeltingSpanKelvin =
+                                std::max(localDecompressionLiquidusKelvin - localDecompressionSolidusKelvin, 150.0);
+                            const double decompressionSuperSolidusFraction = std::clamp(
+                                (mantleTemperature - localDecompressionSolidusKelvin) / (0.25 * localMeltingSpanKelvin),
+                                0.0, 1.0);
+                            const double targetRidgeCrustThicknessMeters =
+                                referenceOceanicRidgeCrustThicknessMeters * decompressionSuperSolidusFraction;
+                            const double ridgeDeficitMeters =
+                                std::max(0.0, targetRidgeCrustThicknessMeters - existingTotalCrustThickness);
+                            accretedThicknessMeters =
+                                std::min(divergentAreaFraction * targetRidgeCrustThicknessMeters, ridgeDeficitMeters);
+                            seafloorCreationFraction =
+                                targetRidgeCrustThicknessMeters > 0.0
+                                    ? std::clamp(accretedThicknessMeters / targetRidgeCrustThicknessMeters, 0.0, 1.0)
+                                    : 0.0;
+                        }
 
                         // Couple hot 4 km spreading-ridge thermal rejuvenation strictly to actual super-solidus
                         // asthenospheric upwelling: (1) true seafloor creation when rifted crust thins below oceanic
-                        // ridge thickness (McKenzie & Bickle 1988), and (2) mantle-upwelling-supplied rifting bounded
-                        // by min(surface divergence, 3D mantle upwelling divergence). Uncoupling interior thick-crust
-                        // cells over non-upwelling mantle eliminates the self-amplifying circular thermal-ridge-push
-                        // instability while preserving long-wavelength upwelling ridges and cold sub-solidus stability.
-                        const double seafloorCreationFraction =
-                            targetRidgeCrustThicknessMeters > 0.0
-                                ? std::clamp(accretedThicknessMeters / targetRidgeCrustThicknessMeters, 0.0, 1.0)
-                                : 0.0;
+                        // ridge thickness at the local stretched-lid solidus (McKenzie & Bickle 1988; Langmuir et al.
+                        // 1992), and (2) active 3D mantle-upwelling convective thinning bounded by min(surface
+                        // divergence, 3D mantle upwelling divergence) over hot asthenosphere.
+                        const double upwellingSuperSolidusFraction = std::clamp(
+                            (mantleTemperature - minimumDecompressionSolidusKelvin) / (0.25 * minimumMeltingSpanKelvin),
+                            0.0, 1.0);
                         double mantleUpwellingThinningFraction = 0.0;
                         if (hasUpperMantleDivergence &&
                             inputs.upperMantleHorizontalDivergencesPerSecond[currentCell] > 0.0) {
@@ -804,17 +854,14 @@ StratigraphicPetrologySummary evolveCrustalStratigraphy(
                                 inputs.upperMantleHorizontalDivergencesPerSecond[currentCell] * durationSeconds, 0.0,
                                 20.0));
                             mantleUpwellingThinningFraction =
-                                std::min(divergentAreaFraction, mantleUpwellingAreaFraction) * superSolidusFraction;
+                                std::min(divergentAreaFraction, mantleUpwellingAreaFraction) *
+                                upwellingSuperSolidusFraction;
                         }
                         const double rejuvenationAreaFraction =
                             std::max(seafloorCreationFraction, mantleUpwellingThinningFraction);
                         if (currentCell < stateInOut.thermalLithosphereThicknessMeters.size() &&
                             rejuvenationAreaFraction > 1.0e-12) {
                             constexpr double spreadingRidgeAccretionThicknessMeters = 4000.0;
-                            constexpr double maximumThermalLithosphereThicknessMeters = 120000.0;
-                            const double priorThermalThickness = std::clamp(
-                                static_cast<double>(stateInOut.thermalLithosphereThicknessMeters[currentCell]), 0.0,
-                                maximumThermalLithosphereThicknessMeters);
                             const double rejuvenatedThermalThickness =
                                 (1.0 - rejuvenationAreaFraction) * priorThermalThickness +
                                 rejuvenationAreaFraction * spreadingRidgeAccretionThicknessMeters;

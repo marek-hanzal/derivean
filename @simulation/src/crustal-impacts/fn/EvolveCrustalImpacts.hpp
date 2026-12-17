@@ -31,6 +31,7 @@ struct CrustalImpactEvolutionInputs {
     std::span<const double> targetLatentHeatJoulesPerKilogram;
     std::span<const double> targetCohesionPascals;
     std::span<const double> lithosphereThicknessMeters;
+    std::span<const double> surfaceFluidMobilityFactors;
     std::span<const float> plateVelocityEastMetersPerSecond;
     std::span<const float> plateVelocityNorthMetersPerSecond;
     std::span<const float> strainRateInvariantPerSecond;

@@ -54,6 +54,13 @@ struct MantleToSurfaceGridMapping {
     std::vector<std::uint32_t> barycentricSupportCellsByMantleColumn;
     std::vector<double> barycentricSupportWeightsByMantleColumn;
     std::vector<double> barycentricHatSolidAnglesByMantleColumn;
+    // Sinkhorn (1964) doubly-stochastic non-negative weights on the same 3-corner Delaunay stencil & support CSR:
+    //   1. sum_c w_tilde(s, c) == 1.0 for every fine surface cell s (exact local & global mass conservation < 1e-13),
+    //   2. sum_{s in support(c)} w_tilde(s, c) * Omega_surface(s) == Omega_mantle(c) for every coarse column c
+    //      (exact constant-field preservation in both L_surface -> L_mantle sync and L_mantle -> L_surface deposition).
+    std::vector<std::array<double, 3>> areaPreservingMantleWeights;
+    std::vector<double> areaPreservingSupportWeightsByMantleColumn;
+    std::vector<double> areaPreservingSolidAnglesByMantleColumn;
 };
 
 } // namespace derivean::simulation::sphericalMultigrid

@@ -727,6 +727,7 @@ int runCrustalSurfaceCoreTests() {
     checkRealPlanetLongWavelengthPlatesAndRelief(failures);
     checkSingleCellSpikeMonotonicityAndColdMountainRetention(failures);
     checkAllFourTectonicBoundaryRegimesAndConservation(failures);
+    checkOceanicThermalLidSpinodalStability(failures);
     checkTvdStratigraphyAdvectionSharpnessAndConservation(failures);
     checkRheologyAndSolverContracts(failures);
     checkSubductionAndSlabPullContracts(failures);

@@ -1,7 +1,8 @@
 // Cohesive mantle convection shell mass, EOS thermal transport, silicate mantle depth, and Rayleigh-number
 // permeability evaluator (~274 lines): detects true silicate mantle thickness excluding metallic core layers and
-// computes Turcotte & Schubert (2014) Eq. 6.329 global boundary-layer permeability using convecting interior harmonic
-// viscosity so local Darcy mobility scales strictly as eta_face^(-1) without soft-asthenosphere blowup.
+// computes Turcotte & Schubert (2014) Eqs. 6.271/6.362/6.369 global boundary-layer permeability (model prefactor
+// c_u = 0.15) using convecting interior harmonic viscosity so local Darcy mobility scales strictly as eta_face^(-1)
+// without soft-asthenosphere blowup.
 #include "mantle-convection/fn/EvaluateConvectionBuoyancy.hpp"
 
 #include "matter/fn/ColumnGeometry.hpp"
@@ -259,8 +260,8 @@ double computeGlobalMantlePermeabilityScaleSquareMeters(double maximumPlumeDiame
     const double maximumPermeabilityScaleSquareMeters =
         (maximumPlumeDiameterMeters * maximumPlumeDiameterMeters) / stokesDragCoefficient;
     if (globalMantleRayleighNumber > criticalRayleighNumberRigidBoundaries && silicateMantleThicknessMeters > 0.0) {
-        // Turcotte & Schubert (2014) Ch. 6 Eq. 6.329 boundary-layer velocity scaling:
-        // u_0 = c_u * (kappa / D) * Ra^(2/3) (c_u = 0.15 for whole-mantle cell aspect ratio lambda / D ~= 1.12).
+        // Turcotte & Schubert (2014) Ch. 6 Eqs. 6.362, 6.369 boundary-layer velocity scaling with effective model
+        // prefactor c_u = 0.15 for whole-mantle spherical-shell Darcy projection: u_0 = c_u * (kappa / D) * Ra^(2/3).
         // Matching Darcy velocity v ~ (K_global / eta_eff) * (rho * g * alpha * Delta_T) = K_global * (kappa / D^3) *
         // Ra gives K_global = c_u * D^2 * Ra^(-1/3), keeping local face mobility strictly proportional to
         // eta_face^(-1).

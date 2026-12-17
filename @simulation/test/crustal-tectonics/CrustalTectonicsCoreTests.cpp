@@ -1,6 +1,7 @@
 #include "SimulationTestSupport.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
+#include "crustal-surface/fn/ApplyStratigraphicPetrology.hpp"
 #include "crustal-surface/fn/InitializeCrustalSurface.hpp"
 #include "crustal-tectonics/fn/AdvanceBuoyantMeltColumn.hpp"
 #include "crustal-tectonics/fn/ApplyBuoyantMeltAscent.hpp"
@@ -14,10 +15,13 @@
 #include "matter/fn/MaterialFields.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-initialization/fn/InitializePlanet.hpp"
+#include "spherical-multigrid/fn/AcquireSphericalGridHierarchy.hpp"
+#include "thermal-evolution/fn/ComputeContinentalThermalBlanketing.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
 #include "thermodynamics/constant/MaterialEquationsOfState.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
 #include "thermodynamics/fn/RecoverMaterialStates.hpp"
+#include "voronoi-sphere/fn/BuildVoronoiSphereGrid.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
@@ -1032,6 +1036,321 @@ void checkConservativeSurfaceContinentalCrustSync(int& failures) {
         "(< 1e-14; zero basalt-to-peridotite destruction)");
 }
 
+void checkSinkhornAreaPreservingMantleSurfaceTransfer(int& failures) {
+    const auto laws = thermodynamics::defaultComponentLaws();
+    const double felsicDensity = thermodynamics::felsicEquationOfState.referenceDensityKilogramsPerCubicMeter;
+    const double basaltDensity = thermodynamics::basaltEquationOfState.referenceDensityKilogramsPerCubicMeter;
+    constexpr double planetRadiusMeters = 6.371e6;
+    constexpr double radiusSquared = planetRadiusMeters * planetRadiusMeters;
+    constexpr double surfaceShellThicknessMeters = 100'000.0;
+    constexpr double coreRadiusMeters = 3.48e6;
+
+    const auto buildUniformSphereFields = [&](std::uint32_t mantleLevel) {
+        auto mantleGrid =
+            world::voronoiSphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(mantleLevel, planetRadiusMeters);
+        const std::uint32_t columnCount = mantleGrid->totalCellCount;
+        constexpr std::uint32_t radialLayerCount = 2U;
+        const std::size_t totalCells = world::totalColumnCellCount(columnCount, radialLayerCount);
+
+        world::MaterialFields fields{};
+        fields.revision = 1U;
+        fields.grid = mantleGrid;
+        fields.radialLayerCount = radialLayerCount;
+        fields.coreInnerRadiusMeters = coreRadiusMeters;
+        fields.surfaceRadiusMeters.assign(columnCount, planetRadiusMeters);
+        fields.columnIndexByCell.assign(totalCells, 0U);
+        fields.layerIndexByCell.assign(totalCells, 0U);
+        fields.innerRadiusMeters.assign(totalCells, 0.0);
+        fields.outerRadiusMeters.assign(totalCells, 0.0);
+        fields.volumeCubicMeters.assign(totalCells, 0.0);
+        fields.centroidMeters.assign(totalCells, {});
+        fields.internalEnergyJoules.assign(totalCells, 1.0e24);
+        fields.momentumKilogramMetersPerSecond.assign(totalCells, {});
+        fields.componentOffsets.assign(totalCells + 1U, 0U);
+        fields.components.resize(totalCells);
+
+        fields.columnIndexByCell[0U] = world::centralCoreColumnSentinel;
+        fields.outerRadiusMeters[0U] = coreRadiusMeters;
+        fields.volumeCubicMeters[0U] = world::centralCoreVolumeCubicMeters(coreRadiusMeters);
+        fields.componentOffsets[0U] = 0U;
+        fields.components[0U] = world::ComponentMass{
+            .component = thermodynamics::ironComponent,
+            .kilograms = 7874.0 * fields.volumeCubicMeters[0U],
+        };
+
+        const double interfaceRadiusMeters = planetRadiusMeters - surfaceShellThicknessMeters;
+        for (std::uint32_t columnIndex = 0U; columnIndex < columnCount; ++columnIndex) {
+            const double solidAngle = mantleGrid->cellSolidAnglesSteradians[columnIndex];
+            const std::uint32_t lowerCell = world::columnCellIndex(columnIndex, 0U, radialLayerCount);
+            const std::uint32_t surfaceCell = world::columnCellIndex(columnIndex, 1U, radialLayerCount);
+
+            fields.columnIndexByCell[lowerCell] = columnIndex;
+            fields.layerIndexByCell[lowerCell] = 0U;
+            fields.innerRadiusMeters[lowerCell] = coreRadiusMeters;
+            fields.outerRadiusMeters[lowerCell] = interfaceRadiusMeters;
+            fields.volumeCubicMeters[lowerCell] =
+                world::columnCellVolumeCubicMeters(solidAngle, coreRadiusMeters, interfaceRadiusMeters);
+            fields.componentOffsets[lowerCell] = lowerCell;
+            fields.components[lowerCell] = world::ComponentMass{
+                .component = thermodynamics::forsteriteComponent,
+                .kilograms = 3300.0 * fields.volumeCubicMeters[lowerCell],
+            };
+
+            fields.columnIndexByCell[surfaceCell] = columnIndex;
+            fields.layerIndexByCell[surfaceCell] = 1U;
+            fields.innerRadiusMeters[surfaceCell] = interfaceRadiusMeters;
+            fields.outerRadiusMeters[surfaceCell] = planetRadiusMeters;
+            fields.volumeCubicMeters[surfaceCell] =
+                world::columnCellVolumeCubicMeters(solidAngle, interfaceRadiusMeters, planetRadiusMeters);
+            fields.componentOffsets[surfaceCell] = surfaceCell;
+            fields.components[surfaceCell] = world::ComponentMass{
+                .component = thermodynamics::forsteriteComponent,
+                .kilograms = 3300.0 * fields.volumeCubicMeters[surfaceCell],
+            };
+        }
+        fields.componentOffsets[totalCells] = totalCells;
+        return fields;
+    };
+
+    const auto buildSurfaceState = [&](std::uint32_t mantleLevel, std::uint32_t surfaceLevel,
+                                       std::uint32_t surfaceCellCount) {
+        crustalSurface::CrustalSurfaceState state{};
+        state.subdivisionLevel = surfaceLevel;
+        state.mantleSubdivisionLevel = mantleLevel;
+        state.cellCount = surfaceCellCount;
+        state.planetRadiusMeters = planetRadiusMeters;
+        for (std::uint32_t layer = 0U; layer < crustalSurface::crustalStratigraphyLayerCount; ++layer) {
+            state.layerThicknessMeters[layer].assign(surfaceCellCount, 0.0F);
+            state.layerPrimarySpeciesKeys[layer].assign(surfaceCellCount,
+                                                        static_cast<std::uint8_t>(thermodynamics::forsteriteComponent));
+            state.layerSecondarySpeciesKeys[layer].assign(surfaceCellCount, 0U);
+            state.layerSecondaryFractionBytes[layer].assign(surfaceCellCount, 0U);
+        }
+        state.layerThicknessMeters[crustalSurface::basementLayerIndex].assign(surfaceCellCount, 20000.0F);
+        state.surfaceElevationMeters.assign(surfaceCellCount, 0.0F);
+        state.plateVelocityEastMetersPerSecond.assign(surfaceCellCount, 0.0F);
+        state.plateVelocityNorthMetersPerSecond.assign(surfaceCellCount, 0.0F);
+        state.plasticDamage.assign(surfaceCellCount, 0.0F);
+        state.strainRateInvariantPerSecond.assign(surfaceCellCount, 0.0F);
+        state.surfaceSkinTemperatureKelvin.assign(surfaceCellCount, 270.0F);
+        state.emplacedSurfaceFluidThicknessMeters.assign(surfaceCellCount, 0.0F);
+        state.surfaceFluidHeatFluxWattsPerSquareMeter.assign(surfaceCellCount, 0.0F);
+        return state;
+    };
+
+    const auto verifyLevelPair = [&](std::uint32_t mantleLevel, std::uint32_t surfaceLevel) {
+        const auto hierarchy = sphericalMultigrid::acquireSphericalGridHierarchy(surfaceLevel);
+        const auto mapping = sphericalMultigrid::acquireMantleToSurfaceGridMapping(mantleLevel, surfaceLevel);
+        requireSimulationCondition(failures, hierarchy && mapping && !hierarchy->gridsByLevel.empty(),
+                                   "Sinkhorn transfer test acquires spherical grid hierarchy and mapping");
+        if (!hierarchy || !mapping || hierarchy->gridsByLevel.empty()) {
+            return;
+        }
+        const auto& surfaceGrid = *hierarchy->gridsByLevel.back();
+        const std::uint32_t mantleColumnCount = mapping->mantleColumnCount;
+        const std::uint32_t surfaceCellCount = mapping->surfaceCellCount;
+
+        // 1. Direct Sinkhorn doubly-stochastic weight identities: non-negativity, row sum == 1, column solid angle
+        //    match < 1e-12.
+        std::vector<double> surfaceRowSums(surfaceCellCount, 0.0);
+        double minimumWeight = 1.0;
+        double maximumColumnSolidAngleRelativeError = 0.0;
+        const auto mantleUnitGrid =
+            world::voronoiSphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(mantleLevel, 1.0);
+        for (std::uint32_t column = 0U; column < mantleColumnCount; ++column) {
+            const std::uint32_t beginSlot = mapping->barycentricSupportOffsetsByMantleColumn[column];
+            const std::uint32_t endSlot = mapping->barycentricSupportOffsetsByMantleColumn[column + 1U];
+            world::CompensatedSum solidAngleSum{};
+            for (std::uint32_t slot = beginSlot; slot < endSlot; ++slot) {
+                const std::uint32_t cell = mapping->barycentricSupportCellsByMantleColumn[slot];
+                const double weight = mapping->areaPreservingSupportWeightsByMantleColumn[slot];
+                minimumWeight = std::min(minimumWeight, weight);
+                surfaceRowSums[cell] += weight;
+                world::accumulate(solidAngleSum, weight * surfaceGrid.cellSolidAnglesSteradians[cell]);
+            }
+            const double targetSolidAngle = mantleUnitGrid->cellSolidAnglesSteradians[column];
+            maximumColumnSolidAngleRelativeError =
+                std::max(maximumColumnSolidAngleRelativeError,
+                         std::abs(world::combined(solidAngleSum) - targetSolidAngle) / targetSolidAngle);
+        }
+        double maximumRowPartitionError = 0.0;
+        for (std::uint32_t cell = 0U; cell < surfaceCellCount; ++cell) {
+            maximumRowPartitionError = std::max(maximumRowPartitionError, std::abs(surfaceRowSums[cell] - 1.0));
+        }
+
+        // 2. Forward L_surface -> L_mantle sync on uniform 5,000 m felsic crust: max thickness error < 1e-6 m,
+        //    0 columns outside +/-0.001%, and exact global mass conservation < 1e-13.
+        core::WorkQueue workQueue{4U};
+        world::MaterialFields uniformFields = buildUniformSphereFields(mantleLevel);
+        auto uniformSurface = buildSurfaceState(mantleLevel, surfaceLevel, surfaceCellCount);
+        constexpr double uniformThicknessMeters = 5000.0;
+        uniformSurface.layerThicknessMeters[crustalSurface::upperCrustLayerIndex].assign(
+            surfaceCellCount, static_cast<float>(uniformThicknessMeters));
+        uniformSurface.layerPrimarySpeciesKeys[crustalSurface::upperCrustLayerIndex].assign(
+            surfaceCellCount, static_cast<std::uint8_t>(thermodynamics::felsicComponent));
+
+        world::CompensatedSum surfaceFelsicMassSum{};
+        for (std::uint32_t cell = 0U; cell < surfaceCellCount; ++cell) {
+            world::accumulate(surfaceFelsicMassSum, uniformThicknessMeters * radiusSquared *
+                                                        surfaceGrid.cellSolidAnglesSteradians[cell] * felsicDensity);
+        }
+        const double expectedTotalFelsicMass = world::combined(surfaceFelsicMassSum);
+
+        const auto syncedUniform =
+            crustalTectonics::synchronizeSurfaceShellContinentalCrust(uniformFields, laws, uniformSurface, &workQueue);
+        requireSimulationCondition(failures, syncedUniform.has_value() && *syncedUniform,
+                                   "Sinkhorn L_surface -> L_mantle uniform 5 km felsic sync succeeds");
+        if (!syncedUniform) {
+            return;
+        }
+        double maximumColumnThicknessErrorMeters = 0.0;
+        std::uint32_t columnsOutsideTolerance = 0U;
+        world::CompensatedSum mantleFelsicMassSum{};
+        for (std::uint32_t column = 0U; column < mantleColumnCount; ++column) {
+            const std::uint32_t surfaceCell = world::surfaceCellIndex(column, uniformFields.radialLayerCount);
+            double columnFelsicMass = 0.0;
+            for (const auto& entry : world::componentsAt(uniformFields, surfaceCell)) {
+                if (entry.component == thermodynamics::felsicComponent) {
+                    columnFelsicMass += entry.kilograms;
+                }
+            }
+            world::accumulate(mantleFelsicMassSum, columnFelsicMass);
+            const double columnArea = radiusSquared * uniformFields.grid->cellSolidAnglesSteradians[column];
+            const double reconstructedThicknessMeters = columnFelsicMass / (felsicDensity * columnArea);
+            const double thicknessErrorMeters = std::abs(reconstructedThicknessMeters - uniformThicknessMeters);
+            maximumColumnThicknessErrorMeters = std::max(maximumColumnThicknessErrorMeters, thicknessErrorMeters);
+            if (thicknessErrorMeters > 1.0e-5 * uniformThicknessMeters) {
+                ++columnsOutsideTolerance;
+            }
+        }
+        const double forwardGlobalMassRelativeError =
+            std::abs(world::combined(mantleFelsicMassSum) - expectedTotalFelsicMass) / expectedTotalFelsicMass;
+
+        // 3. 12 km continental blanketing radial conductance relative error < 1e-6 across all columns.
+        world::MaterialFields blanketFields = buildUniformSphereFields(mantleLevel);
+        auto blanketSurface = buildSurfaceState(mantleLevel, surfaceLevel, surfaceCellCount);
+        constexpr double blanketThicknessMeters = 12000.0;
+        blanketSurface.layerThicknessMeters[crustalSurface::upperCrustLayerIndex].assign(
+            surfaceCellCount, static_cast<float>(blanketThicknessMeters));
+        blanketSurface.layerPrimarySpeciesKeys[crustalSurface::upperCrustLayerIndex].assign(
+            surfaceCellCount, static_cast<std::uint8_t>(thermodynamics::felsicComponent));
+        const auto syncedBlanket =
+            crustalTectonics::synchronizeSurfaceShellContinentalCrust(blanketFields, laws, blanketSurface, &workQueue);
+        requireSimulationCondition(failures, syncedBlanket.has_value() && *syncedBlanket,
+                                   "Sinkhorn 12 km continental blanketing sync succeeds");
+        const auto blanketingResistances =
+            thermalEvolution::computeColumnContinentalBlanketingThicknessMeters(blanketFields, laws, {}, &workQueue);
+        const double expectedBlanketResistance =
+            thermalEvolution::computeContinentalBlanketingResistanceMeters(blanketThicknessMeters);
+        const double expectedConductanceDenominator = surfaceShellThicknessMeters + expectedBlanketResistance;
+        double maximumBlanketingConductanceRelativeError = 0.0;
+        for (std::uint32_t column = 0U; column < mantleColumnCount; ++column) {
+            const double actualDenominator = surfaceShellThicknessMeters + blanketingResistances[column];
+            const double conductanceRelativeError =
+                std::abs((1.0 / actualDenominator) - (1.0 / expectedConductanceDenominator)) *
+                expectedConductanceDenominator;
+            maximumBlanketingConductanceRelativeError =
+                std::max(maximumBlanketingConductanceRelativeError, conductanceRelativeError);
+        }
+
+        // 4. Single-cell local deposit on L_surface conserves exact mass < 1e-13 with non-negative compact support.
+        world::MaterialFields pointFields = buildUniformSphereFields(mantleLevel);
+        auto pointSurface = buildSurfaceState(mantleLevel, surfaceLevel, surfaceCellCount);
+        const std::uint32_t probeSurfaceCell = surfaceCellCount / 3U;
+        constexpr double probeThicknessMeters = 10000.0;
+        pointSurface.layerThicknessMeters[crustalSurface::upperCrustLayerIndex][probeSurfaceCell] =
+            static_cast<float>(probeThicknessMeters);
+        pointSurface.layerPrimarySpeciesKeys[crustalSurface::upperCrustLayerIndex][probeSurfaceCell] =
+            static_cast<std::uint8_t>(thermodynamics::felsicComponent);
+        const double expectedPointMass = probeThicknessMeters * radiusSquared *
+                                         surfaceGrid.cellSolidAnglesSteradians[probeSurfaceCell] * felsicDensity;
+        const auto syncedPoint =
+            crustalTectonics::synchronizeSurfaceShellContinentalCrust(pointFields, laws, pointSurface, &workQueue);
+        requireSimulationCondition(failures, syncedPoint.has_value() && *syncedPoint,
+                                   "Sinkhorn single-cell local continental sync succeeds");
+        world::CompensatedSum pointMantleMassSum{};
+        std::uint32_t receivingColumnCount = 0U;
+        bool allPointMassesNonNegative = true;
+        for (std::uint32_t column = 0U; column < mantleColumnCount; ++column) {
+            const std::uint32_t surfaceCell = world::surfaceCellIndex(column, pointFields.radialLayerCount);
+            double columnFelsicMass = 0.0;
+            for (const auto& entry : world::componentsAt(pointFields, surfaceCell)) {
+                if (entry.component == thermodynamics::felsicComponent) {
+                    columnFelsicMass += entry.kilograms;
+                }
+            }
+            if (columnFelsicMass < 0.0) {
+                allPointMassesNonNegative = false;
+            }
+            if (columnFelsicMass > 0.0) {
+                ++receivingColumnCount;
+                world::accumulate(pointMantleMassSum, columnFelsicMass);
+            }
+        }
+        const double pointMassRelativeError =
+            std::abs(world::combined(pointMantleMassSum) - expectedPointMass) / expectedPointMass;
+
+        // 5. Reverse L_mantle -> L_surface uniform crustal increment preserves exact uniform thickness < 1e-6 m
+        //    and exact volume conservation < 1e-13 across all fine surface cells.
+        auto reverseSurface = buildSurfaceState(mantleLevel, surfaceLevel, surfaceCellCount);
+        constexpr double reverseIncrementThicknessMeters = 2500.0;
+        std::vector<crustalSurface::ColumnCrustDifferentiationIncrement> increments;
+        increments.reserve(mantleColumnCount);
+        for (std::uint32_t column = 0U; column < mantleColumnCount; ++column) {
+            const double columnArea = radiusSquared * mantleUnitGrid->cellSolidAnglesSteradians[column];
+            increments.push_back(crustalSurface::ColumnCrustDifferentiationIncrement{
+                .mantleColumnIndex = column,
+                .targetLayerIndex = crustalSurface::lowerCrustLayerIndex,
+                .productSpeciesKey = static_cast<std::uint8_t>(thermodynamics::basaltComponent),
+                .productVolumeCubicMeters = reverseIncrementThicknessMeters * columnArea,
+            });
+        }
+        const crustalSurface::StratigraphyEvolutionInputs depositInputs{
+            .columnDifferentiatedCrustIncrements = increments,
+        };
+        const auto depositSummary = crustalSurface::depositNewlyDifferentiatedColumnCrust(
+            surfaceGrid, *mapping, depositInputs, reverseSurface, &workQueue);
+        double maximumReverseThicknessErrorMeters = 0.0;
+        for (std::uint32_t cell = 0U; cell < surfaceCellCount; ++cell) {
+            const double actualThickness =
+                static_cast<double>(reverseSurface.layerThicknessMeters[crustalSurface::lowerCrustLayerIndex][cell]);
+            maximumReverseThicknessErrorMeters = std::max(maximumReverseThicknessErrorMeters,
+                                                          std::abs(actualThickness - reverseIncrementThicknessMeters));
+        }
+        const double reverseVolumeRelativeError = std::abs(depositSummary.depositedVolumeBeforeFloatStorageCubicMeters -
+                                                           depositSummary.requestedVolumeCubicMeters) /
+                                                  std::max(depositSummary.requestedVolumeCubicMeters, 1.0);
+        static_cast<void>(basaltDensity);
+
+        if (currentTest.verbose) {
+            std::printf("[Sinkhorn L%u<->L%u] rowErr=%.2e colAreaErr=%.2e | fwdMaxThickErr=%.2e m (outside=%u) "
+                        "fwdMassErr=%.2e blanketCondErr=%.2e | ptCols=%u ptMassErr=%.2e | "
+                        "revMaxThickErr=%.2e m revVolErr=%.2e srcPreFloatErr=%.2e\n",
+                        mantleLevel, surfaceLevel, maximumRowPartitionError, maximumColumnSolidAngleRelativeError,
+                        maximumColumnThicknessErrorMeters, columnsOutsideTolerance, forwardGlobalMassRelativeError,
+                        maximumBlanketingConductanceRelativeError, receivingColumnCount, pointMassRelativeError,
+                        maximumReverseThicknessErrorMeters, reverseVolumeRelativeError,
+                        depositSummary.maximumSourceRelativeErrorBeforeFloat);
+        }
+
+        requireSimulationCondition(
+            failures,
+            minimumWeight >= 0.0 && maximumRowPartitionError < 1.0e-12 &&
+                maximumColumnSolidAngleRelativeError < 1.0e-12 && maximumColumnThicknessErrorMeters < 1.0e-6 &&
+                columnsOutsideTolerance == 0U && forwardGlobalMassRelativeError < 1.0e-13 &&
+                maximumBlanketingConductanceRelativeError < 1.0e-6 && allPointMassesNonNegative &&
+                receivingColumnCount >= 1U && receivingColumnCount <= 3U && pointMassRelativeError < 1.0e-13 &&
+                maximumReverseThicknessErrorMeters < 1.0e-6 && reverseVolumeRelativeError < 1.0e-13 &&
+                depositSummary.maximumSourceRelativeErrorBeforeFloat < 1.0e-13,
+            "Sinkhorn (1964) L_surface <-> L_mantle area-preserving transfer preserves uniform 5 km crust (< 1e-6 m), "
+            "12 km blanketing conductance (< 1e-6), local single-cell compact support & mass (< 1e-13), and exact "
+            "reverse uniform deposition (< 1e-6 m, < 1e-13 volume)");
+    };
+
+    verifyLevelPair(3U, 5U);
+    verifyLevelPair(5U, 7U);
+}
+
 } // namespace
 
 void runCrustalTectonicsPhysicsAuditCoreTests(int& failures);
@@ -1047,6 +1366,7 @@ int runCrustalTectonicsCoreTests() {
     checkExactIsostaticCompensationAndClampedTransition(failures);
     checkParallelDeformationAndVolcanicDeterminism(failures);
     checkConservativeSurfaceContinentalCrustSync(failures);
+    checkSinkhornAreaPreservingMantleSurfaceTransfer(failures);
     runCrustalTectonicsPhysicsAuditCoreTests(failures);
     return failures;
 }

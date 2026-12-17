@@ -23,9 +23,10 @@ inline constexpr double defaultViscousShearFilterRelativeTolerance = 1.0e-8;
 inline constexpr std::uint32_t defaultMaximumViscousShearFilterIterations = 128U;
 
 // Critical Rayleigh number for rigid-boundary Rayleigh-Benard thermal convection (Chandrasekhar 1961;
-// Turcotte & Schubert 2014 Ch. 6 Eq. 6.271, 6.329) and boundary-layer velocity prefactor c_u = 0.15
-// (whole-mantle aspect ratio lambda / D ~= 1.12): K_global = min(d_max^2 / C_s, c_u * D_mantle^2 * Ra_mantle^(-1/3))
-// yields global velocity u ~ c_u * (kappa / D) * Ra^(2/3) while local Darcy mobility scales strictly as eta_face^(-1).
+// Turcotte & Schubert 2014 Ch. 6 Eq. 6.271) and boundary-layer velocity scaling (Turcotte & Schubert 2014 Ch. 6
+// Eqs. 6.362, 6.369) with effective model prefactor c_u = 0.15 calibrated for whole-mantle spherical-shell Darcy
+// projection: K_global = min(d_max^2 / C_s, c_u * D_mantle^2 * Ra_mantle^(-1/3)) yields global velocity
+// u ~ c_u * (kappa / D) * Ra^(2/3) while local Darcy mobility scales strictly as eta_face^(-1).
 inline constexpr double criticalRayleighNumberRigidBoundaries = 1707.762;
 inline constexpr double boundaryLayerConvectionVelocityPrefactor = 0.15;
 inline constexpr double defaultBoundaryLayerReferenceTemperatureContrastKelvin = 1000.0;

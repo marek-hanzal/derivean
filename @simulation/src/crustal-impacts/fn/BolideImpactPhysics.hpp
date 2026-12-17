@@ -20,6 +20,7 @@ struct LocalImpactTargetProperties {
     double targetCohesionPascals = 20.0e6;
     double localPlasticDamage = 0.0;
     double lithosphereThicknessMeters = 40'000.0;
+    double surfaceFluidMobilityFactor = 0.0;
 };
 
 // Complete physical surface response of one incoming bolide (Holsapple 1993; Collins, Melosh & Marcus 2005;

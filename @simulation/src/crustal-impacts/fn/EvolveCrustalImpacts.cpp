@@ -1,4 +1,4 @@
-// Cohesive crustal impact evolution orchestrator (405 lines): coordinates material-bound advection, remelt
+// Cohesive crustal impact evolution orchestrator (~413 lines): coordinates material-bound advection, remelt
 // generation transitions, continuous burial ramps, absolute-time physical bolide impacts, and bounded global baking.
 #include "crustal-impacts/fn/EvolveCrustalImpacts.hpp"
 
@@ -154,7 +154,11 @@ CrustalImpactEvolutionSummary evolveCrustalImpacts(const world::voronoiSphere::V
                     ? std::max(inputs.structuralCrustSolidusTemperatureKelvin[cellIndex], 500.0)
                     : 1320.0;
 
-            if (!(skinKelvin < solidusKelvin)) {
+            const double fluidMobility = cellIndex < inputs.surfaceFluidMobilityFactors.size()
+                                             ? std::clamp(inputs.surfaceFluidMobilityFactors[cellIndex], 0.0, 1.0)
+                                             : 0.0;
+
+            if (!(skinKelvin < solidusKelvin) || fluidMobility >= 0.5) {
                 catalogInOut.cellImpactFluencePerSquareKilometer[cellIndex] = 0.0F;
                 catalogInOut.cellImpactBurialDepthMeters[cellIndex] = 0.0F;
                 catalogInOut.cellImpactBurialFluenceFloor[cellIndex] = 0.0F;
@@ -335,6 +339,9 @@ CrustalImpactEvolutionSummary evolveCrustalImpacts(const world::voronoiSphere::V
             .lithosphereThicknessMeters = hostCell < inputs.lithosphereThicknessMeters.size()
                                               ? std::max(inputs.lithosphereThicknessMeters[hostCell], 1000.0)
                                               : 40'000.0,
+            .surfaceFluidMobilityFactor = hostCell < inputs.surfaceFluidMobilityFactors.size()
+                                              ? std::clamp(inputs.surfaceFluidMobilityFactors[hostCell], 0.0, 1.0)
+                                              : 0.0,
         };
 
         const BolideImpactSurfaceResponse response = computeBolideImpactResponse(bolide, target);

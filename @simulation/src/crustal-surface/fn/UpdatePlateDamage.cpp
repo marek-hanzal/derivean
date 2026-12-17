@@ -63,16 +63,22 @@ void updatePlateDamageAndMetrics(const world::voronoiSphere::VoronoiSphereGrid& 
             stateInOut.strainRateInvariantPerSecond[cellIndex] = static_cast<float>(cellStrainRate);
 
             const double fluidMobility = std::clamp(inputs.fluidMobilityFactors[cellIndex], 0.0, 1.0);
-            const double superPercolationMoltenFraction = std::clamp((fluidMobility - 0.5) / 0.5, 0.0, 1.0);
+            // Coherent brittle microcracking requires locked solid rock (Costa et al. 2009; Bercovici & Ricard 2014):
+            // smoothly suppress brittle damage production across partially molten crystal-melt mush (fluidMobility in
+            // [0.10, 0.40]) and ramp mush/magma annealing once fluidMobility exceeds 0.15 so newly frozen crust starts
+            // intact without locked-in freezing damage.
+            const double solidBrittleCoherence = std::clamp((0.40 - fluidMobility) / 0.30, 0.0, 1.0);
+            const double brittleDamageProductionFactor =
+                solidBrittleCoherence * solidBrittleCoherence * (3.0 - 2.0 * solidBrittleCoherence);
+            const double mushAnnealingFraction = std::clamp((fluidMobility - 0.15) / 0.85, 0.0, 1.0);
             const double midTemperature = std::clamp(inputs.midLithosphereTemperatureKelvin[cellIndex], 200.0, 4000.0);
             const double arrheniusExponent = std::clamp(
                 healingActivationOverGas * (1.0 / midTemperature - inverseReferenceHealTemperature), -12.0, 12.0);
             const double solidHealingRate = std::exp(-arrheniusExponent) / referenceHealTimescale;
-            const double moltenAnnealingRate = (superPercolationMoltenFraction * superPercolationMoltenFraction) /
-                                               magmaOceanDamageAnnealingTimescaleSeconds;
+            const double moltenAnnealingRate =
+                (mushAnnealingFraction * mushAnnealingFraction) / magmaOceanDamageAnnealingTimescaleSeconds;
             const double healingRate = solidHealingRate + moltenAnnealingRate;
-            const double productionRate =
-                (1.0 - superPercolationMoltenFraction) * (cellPlasticWorkRate / damageStrainScale);
+            const double productionRate = brittleDamageProductionFactor * (cellPlasticWorkRate / damageStrainScale);
             const double totalRate = productionRate + healingRate;
 
             const double oldDamage = std::clamp(static_cast<double>(stateInOut.plasticDamage[cellIndex]), 0.0, 1.0);

@@ -2169,13 +2169,46 @@ bool checkAuthoritativePendingMobileFluidIngestion() {
     return depthMatches && temperatureMatches && densityMatches && viscosityMatches;
 }
 
+bool checkAmbientQuiescentSkinTemperatureWarmingContinuity() {
+    surfaceExplorer::LocalSurfaceFlowSnapshot snapshot{};
+    snapshot.ambientSkinReferenceInitialKelvin = 880.0;
+    snapshot.ambientSkinTemperatureKelvin = 1000.0;
+    snapshot.ambientSkinReferenceBulkKelvin = 2040.0;
+    snapshot.ambientSkinSolidusKelvin = 1320.0;
+    snapshot.ambientSkinLiquidusKelvin = 1580.0;
+
+    float previousTemperatureKelvin = surfaceExplorer::evaluateAmbientQuiescentSkinTemperatureKelvin(snapshot, 800.0f);
+    double maximumStepJumpKelvin = 0.0;
+    bool strictlyNonDecreasing = true;
+    for (int temperature = 801; temperature <= 2200; ++temperature) {
+        const float currentTemperatureKelvin =
+            surfaceExplorer::evaluateAmbientQuiescentSkinTemperatureKelvin(snapshot, static_cast<float>(temperature));
+        const double stepDeltaKelvin =
+            static_cast<double>(currentTemperatureKelvin) - static_cast<double>(previousTemperatureKelvin);
+        if (stepDeltaKelvin < -1.0e-4) {
+            strictlyNonDecreasing = false;
+        }
+        maximumStepJumpKelvin = std::max(maximumStepJumpKelvin, std::abs(stepDeltaKelvin));
+        previousTemperatureKelvin = currentTemperatureKelvin;
+    }
+    const float atReferenceKelvin = surfaceExplorer::evaluateAmbientQuiescentSkinTemperatureKelvin(snapshot, 880.0f);
+    const float atThousandKelvin = surfaceExplorer::evaluateAmbientQuiescentSkinTemperatureKelvin(snapshot, 1000.0f);
+    const float atThousandOneKelvin = surfaceExplorer::evaluateAmbientQuiescentSkinTemperatureKelvin(snapshot, 1001.0f);
+    std::printf("  [ambient-skin-warming] f(880)=%.2f f(1000)=%.2f f(1001)=%.2f maxStep=%.3f K monotone=%d\n",
+                atReferenceKelvin, atThousandKelvin, atThousandOneKelvin, maximumStepJumpKelvin,
+                strictlyNonDecreasing ? 1 : 0);
+    return strictlyNonDecreasing && maximumStepJumpKelvin < 10.0 && std::abs(atReferenceKelvin - 1000.0f) < 1.0e-3f &&
+           std::abs(atThousandKelvin - 1000.0f) < 1.0e-3f && std::abs(atThousandOneKelvin - 1000.0f) < 1.0e-3f;
+}
+
 } // namespace
 
 bool checkLocalSurfaceFlowPatch() {
     return checkZeroForcingQuiescentPatch() && checkTidalDrivingSubstrateAndMultiSubstepLedger() &&
            checkZeroVisualToPhysicsContamination() && checkSmallHotSpotDetectionAndInvalidGravityRejection() &&
            checkCameraIndependentPersistentWorldTiles() && checkAllPhase4E1AuditReproductions() &&
-           checkCoupledFluidDomainsAndPersistence() && checkAuthoritativePendingMobileFluidIngestion();
+           checkCoupledFluidDomainsAndPersistence() && checkAuthoritativePendingMobileFluidIngestion() &&
+           checkAmbientQuiescentSkinTemperatureWarmingContinuity();
 }
 
 } // namespace derivean::engine::test
