@@ -1,0 +1,1019 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dry-Surface Planetary Reference · DeRivean</title>
+<style>
+:root {
+  --background: #0e1116;
+  --surface: #161b23;
+  --surface-raised: #1d2430;
+  --border: #2b3545;
+  --border-strong: #3e4d63;
+  --text: #e7edf5;
+  --text-muted: #9aa9be;
+  --accent: #56b6c2;
+  --accent-strong: #73d0dc;
+  --warning: #e5b567;
+  --warning-bg: rgba(229, 181, 103, 0.14);
+  --danger: #e06c75;
+  --danger-bg: rgba(224, 108, 117, 0.15);
+  --ok: #88c999;
+  --ok-bg: rgba(136, 201, 153, 0.13);
+  --radius: 10px;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; background: var(--background); color: var(--text); }
+body {
+  font: 15px/1.5 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+a { color: var(--accent-strong); text-decoration-thickness: 1px; text-underline-offset: 2px; }
+a:hover { color: #a7e8f0; }
+.container { max-width: 1680px; margin: 0 auto; padding: clamp(16px, 2.5vw, 36px); }
+
+header {
+  display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px;
+  border-bottom: 1px solid var(--border); padding-bottom: 20px; margin-bottom: 20px;
+}
+.eyebrow {
+  font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; font-weight: 700;
+  color: var(--accent); margin-bottom: 6px;
+}
+h1 { margin: 0 0 6px; font: 600 clamp(26px, 3.2vw, 42px)/1.12 Georgia, "Times New Roman", serif; letter-spacing: -0.02em; }
+h2 { margin: 0; font: 600 22px/1.25 Georgia, "Times New Roman", serif; }
+h3 { margin: 0; font: 600 17px/1.3 system-ui, sans-serif; }
+.subtitle { margin: 0; color: var(--text-muted); max-width: 78ch; font-size: 14px; }
+
+.header-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+button, select, input[type="search"] {
+  font: inherit; font-size: 13.5px; color: var(--text); background: var(--surface);
+  border: 1px solid var(--border); border-radius: 7px; padding: 8px 13px; min-height: 36px;
+}
+button, select { cursor: pointer; }
+button:hover, select:hover { border-color: var(--accent); background: var(--surface-raised); }
+button.active { background: rgba(86, 182, 194, 0.18); border-color: var(--accent); color: #d8f6fa; }
+button.primary { background: #1d646d; border-color: #2f8a96; color: #f4feff; font-weight: 600; }
+button.primary:hover { background: #257a85; border-color: var(--accent-strong); }
+
+.toolbar {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
+  margin-bottom: 20px;
+}
+.filter-bar { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; }
+.filter-pill { padding: 6px 12px; font-size: 13px; border-radius: 999px; }
+.search-box { min-width: 240px; flex: 0 1 300px; }
+
+.notice-banner {
+  background: var(--surface); border: 1px solid var(--border); border-left: 3px solid var(--accent);
+  border-radius: var(--radius); padding: 11px 15px; margin-bottom: 22px; font-size: 13.5px; color: var(--text-muted);
+}
+.notice-banner strong { color: var(--text); }
+
+.gallery-grid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 20px;
+}
+.plate-card {
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+  overflow: hidden; display: flex; flex-direction: column;
+  transition: border-color 0.15s ease, transform 0.15s ease;
+}
+.plate-card:hover { border-color: var(--border-strong); }
+.plate-media {
+  position: relative; background: #05070a; aspect-ratio: 4 / 3; overflow: hidden; cursor: zoom-in;
+  display: flex; align-items: center; justify-content: center;
+}
+.plate-media img {
+  width: 100%; height: 100%; object-fit: cover; display: block;
+  transition: transform 0.25s ease;
+}
+.plate-media:hover img { transform: scale(1.02); }
+.media-badges {
+  position: absolute; top: 10px; left: 10px; right: 10px;
+  display: flex; justify-content: space-between; align-items: flex-start; gap: 6px; pointer-events: none;
+}
+.badge {
+  display: inline-block; padding: 3px 8px; border-radius: 5px; font-size: 11px; font-weight: 650;
+  letter-spacing: 0.04em; text-transform: uppercase; backdrop-filter: blur(6px);
+}
+.badge-body { background: rgba(14, 17, 22, 0.82); color: #dce8f5; border: 1px solid rgba(255,255,255,0.16); }
+.badge-modality { background: rgba(20, 32, 42, 0.85); color: var(--accent-strong); border: 1px solid rgba(115, 208, 220, 0.35); }
+.badge-caveat { background: rgba(45, 31, 10, 0.9); color: var(--warning); border: 1px solid rgba(229, 181, 103, 0.45); }
+
+.plate-body { padding: 15px 16px 16px; display: flex; flex-direction: column; gap: 10px; flex: 1; }
+.plate-header { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.plate-id { font-size: 12px; color: var(--text-muted); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.plate-meta { font-size: 12.5px; color: var(--text-muted); line-height: 1.45; }
+.metric-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip {
+  font-size: 12px; padding: 3px 8px; border-radius: 5px; background: var(--surface-raised);
+  border: 1px solid var(--border); color: #cfdceb;
+}
+.diagnostic-block { font-size: 13px; margin: 0; line-height: 1.45; }
+.diagnostic-block strong { color: var(--ok); font-weight: 600; }
+.caveat-block {
+  font-size: 12.5px; margin: 0; padding: 8px 10px; border-radius: 6px;
+  background: var(--warning-bg); border: 1px solid rgba(229, 181, 103, 0.28); color: #f2d7a4; line-height: 1.4;
+}
+.plate-actions {
+  margin-top: auto; padding-top: 8px; border-top: 1px solid var(--border);
+  display: flex; justify-content: space-between; align-items: center; gap: 8px;
+}
+.credit-mini { font-size: 11.5px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plate-buttons { display: flex; gap: 6px; flex-shrink: 0; }
+.plate-buttons button { padding: 5px 10px; min-height: 30px; font-size: 12.5px; }
+
+/* Compare view */
+.compare-section { display: none; }
+.compare-section.visible { display: block; }
+.compare-toolbar {
+  display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 16px;
+  padding: 12px 14px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+}
+.compare-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
+.compare-pane {
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+  padding: 14px; display: flex; flex-direction: column; gap: 12px;
+}
+.compare-pane-header { display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; align-items: center; }
+.compare-pane-header select { flex: 1; min-width: 220px; }
+.compare-stage {
+  background: #05070a; border: 1px solid var(--border); border-radius: 8px;
+  aspect-ratio: 4 / 3; display: flex; align-items: center; justify-content: center; overflow: hidden; position: relative;
+}
+.compare-stage img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.drop-zone-hint {
+  text-align: center; padding: 24px; color: var(--text-muted); font-size: 14px; max-width: 34ch;
+}
+.compare-pane.drag-over .compare-stage { border-color: var(--accent-strong); background: #0f1c22; }
+.compare-caption { font-size: 13px; color: var(--text-muted); line-height: 1.5; }
+.compare-caption p { margin: 0 0 6px; }
+.compare-caption p:last-child { margin-bottom: 0; }
+
+/* Metrics table & checklist */
+.section-divider { margin: 38px 0 18px; padding-top: 24px; border-top: 1px solid var(--border); display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 12px; }
+.table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
+th { background: var(--surface-raised); color: #cad8e8; font-weight: 650; font-size: 12px; letter-spacing: 0.03em; text-transform: uppercase; white-space: nowrap; }
+tbody tr:hover { background: rgba(86, 182, 194, 0.06); }
+tbody tr:last-child td { border-bottom: none; }
+td.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: #c7d9ec; }
+
+.checklist-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; margin-top: 16px; }
+.check-card {
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px 16px;
+}
+.check-card h3 { font-size: 15px; margin-bottom: 6px; color: var(--accent-strong); }
+.check-card p { margin: 0; font-size: 13.5px; color: var(--text-muted); line-height: 1.48; }
+
+footer {
+  margin-top: 36px; padding-top: 18px; border-top: 1px solid var(--border);
+  font-size: 13px; color: var(--text-muted); display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px;
+}
+
+/* Lightbox modal */
+.lightbox {
+  position: fixed; inset: 0; z-index: 1000; background: rgba(5, 7, 11, 0.92);
+  display: none; flex-direction: column; padding: 18px;
+}
+.lightbox.open { display: flex; }
+.lightbox-top {
+  display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 12px;
+}
+.lightbox-main {
+  flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.8fr) minmax(300px, 0.9fr); gap: 18px;
+}
+.lightbox-stage {
+  background: #020305; border: 1px solid var(--border); border-radius: var(--radius);
+  overflow: auto; display: flex; align-items: center; justify-content: center; position: relative;
+}
+.lightbox-stage img { max-width: 100%; max-height: 100%; object-fit: contain; display: block; cursor: zoom-in; }
+.lightbox-stage.zoomed { display: block; }
+.lightbox-stage.zoomed img { max-width: none; max-height: none; cursor: zoom-out; }
+.lightbox-sidebar {
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+  padding: 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px;
+}
+.detail-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.detail-list li { color: var(--text-muted); }
+.detail-list strong { color: var(--text); }
+
+[hidden] { display: none !important; }
+@media (max-width: 980px) {
+  .compare-grid, .lightbox-main { grid-template-columns: 1fr; }
+  .lightbox-main { overflow-y: auto; }
+}
+@media (max-width: 460px) {
+  .gallery-grid { grid-template-columns: 1fr; }
+}
+</style>
+</head>
+<body>
+<div class="container">
+  <header>
+    <div>
+      <div class="eyebrow">DeRivean &nbsp;/&nbsp; Dry-Surface Planetary Reference</div>
+      <h1>Dry Planetary Geodynamics</h1>
+      <p class="subtitle">14 visually verified spacecraft plates across 6 dry-surface regimes (Mercury, Moon, Mars, Venus, Io) + 21 published morphometric benchmarks. Zero liquid water, oceans, rivers, or vegetation.</p>
+    </div>
+    <div class="header-actions">
+      <button id="viewGalleryButton" class="active" type="button">Gallery (14)</button>
+      <button id="viewCompareButton" type="button">Side-by-Side Compare</button>
+      <button id="uploadScreenshotButton" class="primary" type="button">Compare Local Screenshot</button>
+      <input id="screenshotFileInput" type="file" accept="image/png,image/jpeg,image/webp" hidden>
+    </div>
+  </header>
+
+  <div class="notice-banner">
+    <strong>Documentation &amp; visual evaluation aid only.</strong> Compare real spacecraft morphologies and altimetry bounds against DeRivean views to spot physics or terrain artifacts—never treat these plates as calibration targets or simulation inputs. Watch modality badges closely (<strong>SAR</strong>, <strong>DTM perspective exaggeration</strong>, <strong>IR enhanced color</strong>, <strong>false-color thermal IR</strong>).
+  </div>
+
+  <div class="toolbar">
+    <div class="filter-bar" id="categoryFilterBar" role="tablist" aria-label="Filter by geological regime"></div>
+    <input id="searchInput" class="search-box" type="search" placeholder="Search body, feature, instrument, metric…" aria-label="Search plates and metrics">
+  </div>
+
+  <!-- Gallery View -->
+  <section id="gallerySection" aria-label="Spacecraft reference gallery">
+    <div class="gallery-grid" id="galleryGrid"></div>
+    <p id="emptyGalleryMessage" class="subtitle" hidden>No plates match the current filter.</p>
+  </section>
+
+  <!-- Side-by-Side Compare View -->
+  <section id="compareSection" class="compare-section" aria-label="Side-by-side plate comparison">
+    <div class="compare-toolbar">
+      <strong style="font-size:13px;color:var(--text-muted)">Presets:</strong>
+      <button type="button" class="preset-button" data-left="linne" data-right="tycho">Simple vs. Complex Crater</button>
+      <button type="button" class="preset-button" data-left="discovery" data-right="coprates">Thrust Scarp vs. Normal Rift</button>
+      <button type="button" class="preset-button" data-left="carnegie" data-right="maxwell">Mercury Scarp vs. Venus Orogen</button>
+      <button type="button" class="preset-button" data-left="messier" data-right="orcus">Oblique Doublet vs. Upper Bound</button>
+      <button type="button" class="preset-button" data-left="olympus" data-right="hadley">Shield Volcano vs. Lava Rille</button>
+      <button type="button" id="clearLocalScreenshotButton" hidden>Clear Local Screenshot</button>
+    </div>
+    <div class="compare-grid">
+      <div class="compare-pane" id="leftComparePane">
+        <div class="compare-pane-header">
+          <select id="leftPlateSelect" aria-label="Left reference plate"></select>
+          <button type="button" id="inspectLeftButton">Inspect</button>
+        </div>
+        <div class="compare-stage"><img id="leftCompareImage" alt=""></div>
+        <div class="compare-caption" id="leftCompareCaption"></div>
+      </div>
+      <div class="compare-pane" id="rightComparePane">
+        <div class="compare-pane-header">
+          <select id="rightPlateSelect" aria-label="Right reference plate"></select>
+          <button type="button" id="pickRightScreenshotButton">Load Screenshot…</button>
+        </div>
+        <div class="compare-stage" id="rightCompareStage">
+          <img id="rightCompareImage" alt="">
+          <div class="drop-zone-hint" id="rightDropHint" hidden>Drop a local DeRivean screenshot here or click <strong>Load Screenshot…</strong>. Files stay strictly in browser memory.</div>
+        </div>
+        <div class="compare-caption" id="rightCompareCaption"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Quantitative Baselines Table -->
+  <div class="section-divider">
+    <h2>Published Quantitative Baselines (<span id="metricsCountLabel">21</span> rows)</h2>
+    <div style="font-size:13.5px">
+      <a href="metrics.csv" download="metrics.csv">Download metrics.csv</a> &nbsp;·&nbsp;
+      <a href="README.md">Full README guide</a> &nbsp;·&nbsp;
+      <a href="README.md#primary-literature-and-spacecraft-plate-credits">Primary literature &amp; image credits</a>
+    </div>
+  </div>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Regime</th>
+          <th>Body</th>
+          <th>Feature / Law</th>
+          <th>Length (km)</th>
+          <th>Width / D (km)</th>
+          <th>Relief / Depth (km)</th>
+          <th>d/D</th>
+          <th>Aspect</th>
+          <th>Regional Slope (50–100 km)</th>
+          <th>Local Slope (0.1–2 km)</th>
+          <th>Primary Source</th>
+          <th>Key Notes</th>
+        </tr>
+      </thead>
+      <tbody id="metricsTableBody"></tbody>
+    </table>
+  </div>
+
+  <!-- DeRivean Evaluation Checklist -->
+  <div class="section-divider">
+    <h2>DeRivean Dry-Terrain Evaluation Checklist</h2>
+    <span style="font-size:13px;color:var(--text-muted)">Quick sanity bounds for orbital, regional, and surface inspection</span>
+  </div>
+  <div class="checklist-grid">
+    <div class="check-card">
+      <h3>1. Macro (1°–8°) vs. Local (15°–35°) Slope Separation</h3>
+      <p>Over 50–100 km baselines, basaltic shields (4°–5.2°), thrust backslopes (1°–4°), and even 11 km Maxwell Montes (3°–8°) stay gentle. Steep 15°–35° gradients belong at 0.1–2 km scarp/wall scales—not across 50 km cells.</p>
+    </div>
+    <div class="check-card">
+      <h3>2. Two-Layer Bedrock + Repose Rule</h3>
+      <p>Granular dry talus equilibrates at 30°–35° regardless of gravity (Atwood-Stone &amp; McEwen 2013). Steeper slopes occur only on intact bedrock ledges above talus—never as floating overhanging cliff teeth.</p>
+    </div>
+    <div class="check-card">
+      <h3>3. Gravity-Scaled Crater Morphometry</h3>
+      <p>Fresh simple bowls stay near d/D ≈ 0.20 with zero central peak below D_t (~15 km Moon, ~6.9 km Mars, ∝ 1/g). Complex craters flatten rapidly (d ∝ D^0.30) with terraced walls and broad blocky central massifs, not rubbery needle spikes.</p>
+    </div>
+    <div class="check-card">
+      <h3>4. Rare, Mildly Elliptical Oblique Craters</h3>
+      <p>~95% of craters stay circular. Ellipticity (~5%) starts only below ~10°–12° impact angle, with typical natural elongation 1.2–2.5:1 (extreme upper bound ~2.7:1 at Orcus Patera)—never common 4:1–5:1 bathtub trenches.</p>
+    </div>
+    <div class="check-card">
+      <h3>5. Zero Fluvial Lookalikes</h3>
+      <p>Dry rifts show stepped normal faults, triangular bedrock spurs, and straight talus chutes. Sinuous lava rilles (Rima Hadley) hold near-constant width with no branching dendritic tributary network or deltas.</p>
+    </div>
+    <div class="check-card">
+      <h3>6. Match Geometry &amp; Sensor Modality</h3>
+      <p>Never judge unstretched heightfields against exaggerated DTM perspectives (Coprates HRSC) or foreshortened oblique shots. Separate radar mineral brightness (Magellan) and IR false color (HiRISE, Galileo) from true optical albedo.</p>
+    </div>
+  </div>
+
+  <footer>
+    <div>12 plates NASA / U.S. Government Public Domain; 2 Mars Express HRSC plates (Coprates Chasma, Orcus Patera) credited to ESA/DLR/FU Berlin (G. Neukum) under <a href="https://creativecommons.org/licenses/by-sa/3.0/igo/">CC BY-SA 3.0 IGO</a>.</div>
+    <div>100% offline viewer · No external assets · Game binary loads none of these files.</div>
+  </footer>
+</div>
+
+<!-- Lightbox Modal -->
+<div id="lightboxModal" class="lightbox" role="dialog" aria-modal="true" aria-labelledby="lightboxTitle">
+  <div class="lightbox-top">
+    <div>
+      <strong id="lightboxTitle" style="font-size:18px"></strong>
+      <span id="lightboxCounter" style="margin-left:10px;font-size:13px;color:var(--text-muted)"></span>
+    </div>
+    <div style="display:flex;gap:8px;align-items:center">
+      <button type="button" id="lightboxPrevButton">← Prev</button>
+      <button type="button" id="lightboxNextButton">Next →</button>
+      <button type="button" id="lightboxZoomButton">Zoom 100%</button>
+      <button type="button" id="lightboxCompareButton" class="primary">Open in Compare</button>
+      <button type="button" id="lightboxCloseButton">Close (Esc)</button>
+    </div>
+  </div>
+  <div class="lightbox-main">
+    <div class="lightbox-stage" id="lightboxStage">
+      <img id="lightboxImage" alt="">
+    </div>
+    <aside class="lightbox-sidebar" id="lightboxSidebar"></aside>
+  </div>
+</div>
+
+<script>
+const CATEGORIES = [
+  { id: "all", label: "All" },
+  { id: "scarps", label: "Thrust Scarps" },
+  { id: "rifts", label: "Rifts & Talus" },
+  { id: "orogens", label: "Dry Orogens" },
+  { id: "craters", label: "Simple & Complex Craters" },
+  { id: "oblique-craters", label: "Oblique Craters" },
+  { id: "volcanism", label: "Dry Volcanism" }
+];
+
+const PLATES = [
+  {
+    id: "discovery",
+    category: "scarps",
+    body: "Mercury",
+    title: "Discovery Rupes",
+    file: "scarps/mercury-discovery-rupes.jpg",
+    sourceId: "PIA17739",
+    sourceUrl: "https://science.nasa.gov/photojournal/deformation-discovery/",
+    instrument: "MESSENGER MDIS NAC",
+    acquired: "2013-09-23 (MET 22261149, ID 4875898)",
+    scale: "246 m/px · ~260 km top-to-bottom FOV · 55.0°S, 322.2°E",
+    geometry: "Incidence 66.87° · Emission 39.74° · North top-left",
+    modality: "Low-Sun Optical",
+    modalityIsCaveat: false,
+    credit: "NASA/JHU APL/CIW (Public Domain)",
+    chips: ["~650 km total (~400 km imaged)", "1.3–2.0 km relief", "30°–35° fault dip"],
+    lookFor: "Asymmetric lobate thrust monocline cross-cutting and shortening Rameau crater, pairing a crisp foreland scarp face with a broad, gently dipping hanging-wall backslope.",
+    caveat: "Low solar angle (incidence 66.87°) casts long black shadows that visually exaggerate ~15°–25° surface scarp slopes into looking near-vertical."
+  },
+  {
+    id: "carnegie",
+    category: "scarps",
+    body: "Mercury",
+    title: "Carnegie Rupes",
+    file: "scarps/mercury-carnegie-rupes.jpg",
+    sourceId: "PIA19279",
+    sourceUrl: "https://science.nasa.gov/photojournal/carnegie-cuts-a-crater/",
+    instrument: "MESSENGER MDIS mosaic",
+    acquired: "MESSENGER orbital mosaic (released 2015-04-10)",
+    scale: "250 m/px · 57.6°N, 306.2°E · Duccio crater ~133 km",
+    geometry: "Nadir mosaic",
+    modality: "Nadir Optical",
+    modalityIsCaveat: false,
+    credit: "NASA/JHU APL/CIW (Public Domain)",
+    chips: ["~267 km length", "~2 km scarp wall", "Cuts 133 km Duccio crater"],
+    lookFor: "Curvilinear, segmented thrust scarp slicing continuously through the floor and rim of 133 km Duccio crater without opening an opposing extensional trench.",
+    caveat: "Compressional monoclines elevate one side smoothly over tens of kilometers; do not mistake the shadow band along the SW-facing scarp for a deep rift canyon."
+  },
+  {
+    id: "coprates",
+    category: "rifts",
+    body: "Mars",
+    title: "Coprates Chasma & Catena",
+    file: "rifts/mars-coprates-chasma.jpg",
+    sourceId: "ESA218399",
+    sourceUrl: "https://www.esa.int/spaceinimages/Images/2005/06/Perspective_view_of_Coprates_Chasma_and_Catena_-_looking_north",
+    instrument: "Mars Express HRSC (Orbit 449)",
+    acquired: "2004-05-28",
+    scale: "~48 m/px · ~13.5°S, 300°E · 60–100 km wide, 8–9 km deep",
+    geometry: "Oblique DTM perspective looking north",
+    modality: "DTM Perspective (Exaggerated)",
+    modalityIsCaveat: true,
+    credit: "ESA/DLR/FU Berlin (G. Neukum) (CC BY-SA 3.0 IGO)",
+    chips: ["60–100 km wide", "8–9 km deep (up to 11 km)", "Walls 15°–35° (MOLA)"],
+    lookFor: "Stepped normal-fault walls, parallel fault-bounded collapse troughs of Coprates Catena, triangular spur-and-gully bedrock chutes on upper walls, and smooth basal dry talus aprons.",
+    caveat: "HRSC perspective renderings routinely apply ~2–3× vertical stretch. Use MOLA cross-sections (15°–35° wall averages) for slope checks; spur-and-gully chutes are dry rockfall, not river valleys."
+  },
+  {
+    id: "cerberus",
+    category: "rifts",
+    body: "Mars",
+    title: "Cerberus Fossae Dry Mass Wasting",
+    file: "rifts/mars-cerberus-fossae-talus.jpg",
+    sourceId: "PIA23182",
+    sourceUrl: "https://science.nasa.gov/photojournal/landslides-in-cerberus-fossae/",
+    instrument: "MRO HiRISE",
+    acquired: "Released 2019-04-16",
+    scale: "25 cm/px map-projected (orig. 28.1 cm/px; resolves ~84 cm objects)",
+    geometry: "Nadir, North up",
+    modality: "Enhanced Color (IR-R-B)",
+    modalityIsCaveat: true,
+    credit: "NASA/JPL-Caltech/Univ. of Arizona (Public Domain)",
+    chips: ["25 cm/px", "Sub-meter boulders", "28°–35° talus & streaks"],
+    lookFor: "Two distinct dry mass-wasting regimes on one normal-fault wall: angular meter-scale boulders spalling from an intact upper bedrock ledge, alongside thin dark fine-grained granular slides.",
+    caveat: "HiRISE IR–R–B enhanced color renders dust-free basalt bedrock and boulders as light blue—this is rock, NOT ice or water. Dark slope streaks are dry granular avalanches."
+  },
+  {
+    id: "maxwell",
+    category: "orogens",
+    body: "Venus",
+    title: "Maxwell Montes & Cleopatra Crater",
+    file: "orogens/venus-maxwell-montes.jpg",
+    sourceId: "PIA00149",
+    sourceUrl: "https://science.nasa.gov/photojournal/venus-maxwell-montes-and-cleopatra-crater/",
+    instrument: "Magellan full-resolution SAR",
+    acquired: "Magellan mission (released 1996-02-05)",
+    scale: "Centered 65°N, 6°E · ~11 km above mean radius · Cleopatra 100 km wide",
+    geometry: "Left-looking SAR radar mosaic",
+    modality: "SAR Backscatter",
+    modalityIsCaveat: true,
+    credit: "NASA/JPL (Public Domain)",
+    chips: ["~11 km relief", "8°–20° km-scale W slope", "Cleopatra 100 × 2.5 km"],
+    lookFor: "Dense parallel compressional fold-and-thrust ridges along a steep western escarpment grading gently east into Fortuna Tessera, superposed by undeformed double-ring Cleopatra crater and its lava outflow channel.",
+    caveat: "Bright white highland returns are radar backscatter from an altitude-dependent high-dielectric mineral/frost phase (e.g., pyrite), NOT snow. Straight black vertical strips are missing radar orbits."
+  },
+  {
+    id: "ovda",
+    category: "orogens",
+    body: "Venus",
+    title: "Ovda Regio Tessera Plateau",
+    file: "orogens/venus-ovda-regio-tessera.jpg",
+    sourceId: "PIA00146",
+    sourceUrl: "https://science.nasa.gov/photojournal/venus-ovda-regio/",
+    instrument: "Magellan SAR mosaic",
+    acquired: "Magellan mission (released 1996-08-13)",
+    scale: "675 m/px (9× reduced) · ~2,250 × 1,300 km (8°N–12°S, 62°E–90°E)",
+    geometry: "SAR radar mosaic",
+    modality: "SAR Backscatter",
+    modalityIsCaveat: true,
+    credit: "NASA/JPL (Public Domain)",
+    chips: [">4 km plateau relief", "~2,250 × 1,300 km", "Folded ribbon tessera"],
+    lookFor: "Multi-generation dry crustal shortening: curvilinear folded mountain belt on the northern rim, intersecting orthogonal ribbon-tessera fabric, late extensional grabens, dark lava-flooded basins, and zero fluvial dissection.",
+    caveat: "SAR brightness tracks roughness and dielectric minerals (bright SE highlands), not sunlight or ice. Dark flat interiors are smooth basaltic lava plains with specular radar reflection away from the sensor."
+  },
+  {
+    id: "linne",
+    category: "craters",
+    body: "Moon",
+    title: "Linné (Fresh Simple Crater)",
+    file: "craters/moon-linne-simple.jpg",
+    sourceId: "LROC NAC M1144722673LC/RE",
+    sourceUrl: "https://commons.wikimedia.org/wiki/File:Linne_(LRO)_1.png",
+    instrument: "LRO LROC Narrow Angle Camera",
+    acquired: "2014-01-18 (altitude 131 km)",
+    scale: "D = 2.22 km · d ≈ 0.52 km · Mare Serenitatis",
+    geometry: "Nadir · Sun elevation 39.3° · North ~up",
+    modality: "Nadir Optical",
+    modalityIsCaveat: false,
+    credit: "NASA/GSFC/ASU (Public Domain)",
+    chips: ["D = 2.22 km", "d/D ≈ 0.21–0.23", "~30° walls · zero peak"],
+    lookFor: "Textbook fresh simple crater (D < D_t ≈ 15 km): sharp circular uplifted rim (h ≈ 0.036 D), smooth ~30° inverted-cone/bowl interior with zero central peak or slump terraces, and continuous radial ejecta blanket.",
+    caveat: "Contrast stretch highlights the bright immature ejecta halo. Do not extrapolate simple d/D ≈ 0.20 to large complex craters."
+  },
+  {
+    id: "tycho",
+    category: "craters",
+    body: "Moon",
+    title: "Tycho (Fresh Complex Crater)",
+    file: "craters/moon-tycho-complex.jpg",
+    sourceId: "LROC WAC Mosaic",
+    sourceUrl: "https://commons.wikimedia.org/wiki/File:Tycho_LRO.png",
+    instrument: "LRO LROC Wide Angle Camera",
+    acquired: "LROC WAC mosaic (released 2014-09-15)",
+    scale: "120 km image width · D = 85 km · d ≈ 4.7–4.8 km",
+    geometry: "Nadir mosaic",
+    modality: "Nadir Optical",
+    modalityIsCaveat: false,
+    credit: "NASA/GSFC/ASU (Public Domain)",
+    chips: ["D = 85 km", "d/D ≈ 0.056", "~2 km central massif"],
+    lookFor: "Gravity-collapsed complex crater (D > D_t): scalloped polygonal rim, concentric stair-stepped slump terraces, broad flat floor with rough impact-melt ponds, and a broad blocky central peak massif—not a narrow spire.",
+    caveat: "Because complex depth scales only as d ∝ D^0.301, an 85 km crater is ~4× shallower in aspect ratio than a 2 km simple crater."
+  },
+  {
+    id: "ada",
+    category: "craters",
+    body: "Mars",
+    title: "Ada Crater (Layered Dry Target)",
+    file: "craters/mars-ada-crater-hirise.jpg",
+    sourceId: "PIA09372 (PSP_001348_1770)",
+    sourceUrl: "https://science.nasa.gov/photojournal/ada-crater-youthful-and-enigmatic/",
+    instrument: "MRO HiRISE",
+    acquired: "2006-11-09 (range 265.9 km)",
+    scale: "25 cm/px (orig. 26.6 cm/px) · 3.1°S, 356.8°E · D ≈ 2 km",
+    geometry: "Nadir · Incidence 56° (Sun 34° W) · North up",
+    modality: "Nadir Optical",
+    modalityIsCaveat: false,
+    credit: "NASA/JPL-Caltech/Univ. of Arizona (Public Domain)",
+    chips: ["D ≈ 2 km (< D_t 6.9 km)", "25 cm/px", "Layered target bench"],
+    lookFor: "Youthful fresh crater below Mars's global 6.9 km transition showing how vertical rock-strength layering creates a recessed interior bench/ledge, scalloped wall mass wasting, and extensive hummocky radial ejecta.",
+    caveat: "The interior bench comes from subsurface target-strength contrast (or localized wall slump), not complex central-peak rebound."
+  },
+  {
+    id: "messier",
+    category: "oblique-craters",
+    body: "Moon",
+    title: "Messier & Messier A Doublet",
+    file: "oblique-craters/moon-messier-doublet.jpg",
+    sourceId: "LROC WAC Global Mosaic",
+    sourceUrl: "https://commons.wikimedia.org/wiki/File:Messier_%26_Messier_A_with_ejecta_(LROC-WAC_global_mosaic).png",
+    instrument: "LRO LROC Wide Angle Camera (via JMARS)",
+    acquired: "2009–2011 global mosaic",
+    scale: "~230 × 230 km FOV · Mare Fecunditatis · Messier ~11 × 9 km",
+    geometry: "Nadir, North up",
+    modality: "Nadir Optical",
+    modalityIsCaveat: false,
+    credit: "NASA/GSFC/ASU (Public Domain)",
+    chips: ["~11 × 9 km (~1.3–1.5:1)", "N–S butterfly wings", "Twin westward rays"],
+    lookFor: "True nadir planform of a textbook ultra-grazing ricochet impact: only mild rim elongation (~1.2–1.5:1), paired with unmistakable lateral N–S butterfly ejecta wings and twin straight downrange rays.",
+    caveat: "Oblique Apollo 11 frames (AS11-42-6305) foreshorten the minor axis and make Messier look like a ~3:1 cigar. Always check nadir views when evaluating crater aspect ratios."
+  },
+  {
+    id: "orcus",
+    category: "oblique-craters",
+    body: "Mars",
+    title: "Orcus Patera",
+    file: "oblique-craters/mars-orcus-patera.jpg",
+    sourceId: "Mars Express HRSC (2010-07-30)",
+    sourceUrl: "https://www.esa.int/Science_Exploration/Space_Science/Mars_Express/Mars_s_mysterious_elongated_crater",
+    instrument: "Mars Express HRSC",
+    acquired: "Released 2010-07-30",
+    scale: "100 km scale bar embedded · ~380 × 140 km · North to right",
+    geometry: "Nadir color mosaic",
+    modality: "Nadir Optical",
+    modalityIsCaveat: false,
+    credit: "ESA/DLR/FU Berlin (G. Neukum) (CC BY-SA 3.0 IGO)",
+    chips: ["~380 × 140 km (~2.7:1)", "0.5–1 km deep · rim ≤1.8 km", "Upper elongation bound"],
+    lookFor: "Practical natural upper bound (~2.7:1) on planetary crater-like elongation: broad flat floor, subdued rim cut by later tectonic grabens, and zero 5:1 bathtub trough geometry.",
+    caveat: "Origin remains debated between extreme grazing impact and tectonic/volcanic modification; note that North points to the right on this plate."
+  },
+  {
+    id: "olympus",
+    category: "volcanism",
+    body: "Mars",
+    title: "Olympus Mons Shield Volcano",
+    file: "volcanism/mars-olympus-mons.jpg",
+    sourceId: "PIA00300",
+    sourceUrl: "https://science.nasa.gov/photojournal/olympus-mons/",
+    instrument: "Viking Orbiter 1 digital color mosaic",
+    acquired: "Viking Orbiter 1 (released 1998-06-04)",
+    scale: "Base ~600–624 km · Summit 21.2 km above MOLA datum / 21.9 km above plains",
+    geometry: "Nadir digital mosaic",
+    modality: "Nadir Optical (Viking)",
+    modalityIsCaveat: true,
+    credit: "NASA/JPL/USGS (Public Domain)",
+    chips: ["1°–5° shield flanks", "6–8 km basal scarp", "~3 km deep caldera pit"],
+    lookFor: "Broad, ultra-low-angle basaltic shield (1°–5° flanks) built of overlapping flow aprons, abrupt 6–8 km perimeter basal scarp, surrounding grooved gravity-slide aureole, and overlapping nested summit calderas.",
+    caveat: "The 1998 Viking caption cites 27 km height; MOLA laser altimetry (Plescia 2004) revised Olympus Mons to 21.2 km above datum / 21.9 km above surrounding plains."
+  },
+  {
+    id: "hadley",
+    category: "volcanism",
+    body: "Moon",
+    title: "Rima Hadley (Hadley Rille)",
+    file: "volcanism/moon-hadley-rille.jpg",
+    sourceId: "AS15-M-0414",
+    sourceUrl: "https://commons.wikimedia.org/wiki/File:Apollo_15_Hadley_Rille.jpg",
+    instrument: "Apollo 15 CSM Endeavour Mapping (Metric) Camera",
+    acquired: "July 1971",
+    scale: "Rille ~135 km long · 1.2–1.5 km wide · 300–400 m deep",
+    geometry: "Nadir metric frame · Low sun shadowing Mons Hadley",
+    modality: "Nadir Optical",
+    modalityIsCaveat: false,
+    credit: "NASA (Public Domain)",
+    chips: ["~135 km long", "1.2–1.5 km wide", "300–400 m deep"],
+    lookFor: "Sinuous basaltic lava channel incised by thermal/mechanical erosion into flat mare plains beside steep highland massifs (Montes Apenninus)—maintains near-constant width with zero dendritic river tributaries.",
+    caveat: "Meandering sinuosity alone does not imply water: lava rilles lack branching watershed networks, floodplains, and deltas."
+  },
+  {
+    id: "tvashtar",
+    category: "volcanism",
+    body: "Io",
+    title: "Tvashtar Paterae Active Eruption",
+    file: "volcanism/io-tvashtar-paterae.jpg",
+    sourceId: "PIA02550",
+    sourceUrl: "https://science.nasa.gov/photojournal/ongoing-volcanic-eruption-at-tvashtar-catena-io/",
+    instrument: "Galileo Solid-State Imaging (SSI)",
+    acquired: "2000-02-22",
+    scale: "~250 km FOV · 60°N, 120°W · active flow >60 km long",
+    geometry: "Nadir · North up · Sun from west",
+    modality: "False-Color Thermal IR",
+    modalityIsCaveat: true,
+    credit: "NASA/JPL/Univ. of Arizona (Public Domain)",
+    chips: [">60 km lava flow", "1–2 km patera scarps", "Silicate magma >1500 K"],
+    lookFor: "Crisp 1–2 km steep caldera bounding scarps enclosing flat dark lava-flooded paterae, with incandescent silicate magma confined to active erupting vents and advancing flow toes rather than painting whole plains bright orange.",
+    caveat: "Near-IR/clear/violet mosaic overlays two extra IR bands so hot lava glows white (hottest) through yellow/orange (cooler); cooled silicate basalt and pyroclastic blankets appear dark in daylight."
+  }
+];
+
+const METRICS = [
+  ["scarps","Mercury","Discovery Rupes","650","—","1.3–2.0","—","—","1°–3° (backslope)","10°–25° (scarp); 30°–35° (dip)","Watters et al. (1998, 2002); Byrne et al. (2014)","Prominent ~400 km imaged segment cuts Rameau crater; fault penetrates ~35–40 km."],
+  ["scarps","Mercury","Carnegie Rupes","267","133 (Duccio)","~2.0","—","—","1°–3° (backslope)","10°–25° (SW scarp wall)","Byrne et al. (2014); PIA19279","Lobate thrust scarp cutting 133 km Duccio crater; SW wall ~2 km high."],
+  ["scarps","Mercury","Enterprise Rupes (benchmark)","820–1000","—",">3.0","—","—","1°–4° (flexural rise)","15°–25° (scarp); 25°–35° (dip)","Byrne et al. (2014)","Largest Mercury lobate scarp (cuts Rembrandt); ~6,000 structures imply up to ~7 km radial contraction."],
+  ["rifts","Mars","Coprates Chasma","~960","60–100","8.0–9.0 (≤11)","—","—","4°–10° (half-trough)","15°–35° (walls); >35° (cliffs); 28°–35° (talus)","Smith et al. (2001); Peulvast et al. (2001)","Stepped normal-fault walls, spur-and-gully bedrock, dry talus. Use MOLA for true slopes, not exaggerated HRSC views."],
+  ["rifts","Mars","Cerberus Fossae",">1000","~0.5–2.0","~0.3–0.5","—","—","<1° (plains)","28°–35° (talus & streaks)","PIA23182; Atwood-Stone & McEwen (2013)","HiRISE 25 cm/px; light-blue bedrock/boulders are dust-free basalt in IR-R-B stretch, not ice."],
+  ["rifts","Mars","Dry avalanche slipfaces (benchmark)","—","—","—","—","—","—","30°–34° (Gale 30°–31°; Nili 33°–34°)","Atwood-Stone & McEwen (2013)","Dynamic angle of repose at 0.38 g matches terrestrial sand (30°–35° at 1 g)."],
+  ["orogens","Venus","Maxwell Montes","~850 × 700","—","~11.0 (above datum)","—","—","3°–8° (100–250 km flanks)","8°–20° (W ridges); >30° locally (SW scarp)","Ford & Pettengill (1992); PIA00149","Radar-bright flanks are dielectric highland mineral phase (e.g. pyrite), not snow; Cleopatra is 100 × 2.5 km."],
+  ["orogens","Venus","Ovda Regio","~2250","~1300",">4.0","—","—","1°–4° (plateau margin)","10°–25° (folded N ridges & scarps)","Ford & Pettengill (1992); Hansen & Willis (1998)","Multi-generation folded ribbon tessera + late grabens + flooded basins; zero river incision."],
+  ["craters","Moon","Linné","—","2.22","~0.52","0.21–0.23","~1.0","<1° (mare plain)","30°–33° (33° mean on 4 m baseline)","Pike (1977); Garvin et al. (2011)","Fresh simple crater (D < D_t); flattened inverted truncated cone (n ~ 1.4–1.5), zero central peak."],
+  ["craters","Moon","Tycho","—","85.0","4.7–4.8","0.056","~1.0","5°–7° (42 km rim-floor chord)","25°–35° (slump terrace scarps)","Pike (1977); Melosh (1989)","Complex crater with terraced slump walls, flat melt floor, and ~2 km blocky central massif."],
+  ["craters","Moon","Simple crater scaling (benchmark)","—","0.1–15.0","d = 0.196 D^1.010; h = 0.036 D","~0.20","~1.0","n/a (<15 km)","25°–35° (walls); 5°–10° (outer rim)","Pike (1977); Melosh (1989)","Fresh lunar simple craters below D_t ≈ 15 km at g = 1.62 m/s² (all lengths in km)."],
+  ["craters","Moon","Complex crater scaling (benchmark)","—","15.0–300.0","d = 1.044 D^0.301; h = 0.236 D^0.399","0.03–0.15","~1.0","2°–7° (mean rim-floor)","20°–35° (terraces & central massif)","Pike (1977); Melosh (1989)","Gravity-collapsed complex craters above D_t ≈ 15 km; depth scales weakly with diameter."],
+  ["craters","Mars","Ada Crater","—","~2.0","~0.35–0.45","~0.18–0.22","~1.0","<1° (Meridiani)","25°–35° (upper wall & talus)","PIA09372; Robbins & Hynek (2012)","Youthful layered-target crater with interior competence bench, scalloped wall rockfall, radial ejecta."],
+  ["craters","Mars","Global transition D_t (benchmark)","—","6.9 (transition D_t)","—","—","—","—","—","Robbins & Hynek (2012)","Global Mars simple-to-complex transition (~6.9 km at 3.72 m/s²), scaling ~1/g vs Moon (~15 km)."],
+  ["oblique-craters","Moon","Messier (with Messier A)","~11.0","~9.0","~1.2","~0.12","1.2–1.5","<1° (mare plain)","20°–32° (inner walls)","Gault & Wedekind (1978); Bottke et al. (2000); Herrick & Forsberg-Taylor (2003)","Nadir LROC mosaic reveals mild true ellipticity + strong N–S butterfly ejecta & twin westward rays."],
+  ["oblique-craters","Moon","Schiller (benchmark)","179.0","71.0","2.5–3.9","0.02–0.03","2.5","2°–5° (minor axis)","15°–30° (slumped walls)","Bottke et al. (2000); Herrick & Forsberg-Taylor (2003)","Confirmed extreme grazing oblique lunar impact basin (<~5° impact angle)."],
+  ["oblique-craters","Mars","Orcus Patera","380.0","140.0","0.5–1.0 (rim ≤1.8)","—","2.7","1°–2° (140 km width)","10°–25° (rim scarps & grabens)","Bottke et al. (2000); ESA HRSC (2010)","Debated grazing-impact vs tectonic/volcanic origin; practical natural upper bound on elongation."],
+  ["oblique-craters","Terrestrial planets","Elliptical population bounds","—","—","—","—","1.2–2.5 (max ~2.5)","—","—","Gault & Wedekind (1978); Bottke et al. (2000); Herrick & Forsberg-Taylor (2003); Collins et al. (2011)","~5% of craters elliptical; onset < ~10°–12° (butterfly ejecta < ~15°). Common 4:1–5:1 bathtubs are non-physical."],
+  ["volcanism","Mars","Olympus Mons","—","600–624 (caldera 60–80)","21.2 datum / 21.9 plains; 6–8 scarp; ~3 caldera","—","—","4°–5.2° (shield flanks)","up to ~30° (basal scarp & caldera)","Plescia (2004); PIA00300","MOLA revised Viking 27 km down to 21.2/21.9 km. Broad low-angle shield + abrupt basal scarp."],
+  ["volcanism","Moon","Rima Hadley (Hadley Rille)","~135.0","1.2–1.5","0.30–0.40","—","—","<1° (mare plain)","15°–30° (incised walls)","Hurwitz et al. (2013); AS15-M-0414","Sinuous basaltic lava channel in mare plains; purely volcanic erosion, zero liquid water."],
+  ["volcanism","Io","Tvashtar Paterae",">60 (flow); ~250 FOV","—","1.0–2.0 (scarps)","—","—","<1° (flooded floors)","25°–45°+ (patera scarps)","McEwen et al. (2000); Keszthelyi et al. (2001); PIA02550","Galileo false-color IR mosaic; bright white/orange marks incandescent silicate magma thermal glow."]
+];
+
+let activeCategory = "all";
+let searchQuery = "";
+let activeMode = "gallery";
+let visiblePlateList = PLATES.slice();
+let lightboxIndex = 0;
+let localScreenshotUrl = null;
+let localScreenshotName = "";
+
+const byId = id => document.getElementById(id);
+
+function categoryLabel(categoryId) {
+  const match = CATEGORIES.find(item => item.id === categoryId);
+  return match ? match.label : categoryId;
+}
+
+function escapeHtml(text) {
+  return String(text).replace(/[&<>"']/g, ch => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[ch]));
+}
+
+function buildFilterBar() {
+  const bar = byId("categoryFilterBar");
+  bar.innerHTML = "";
+  for (const cat of CATEGORIES) {
+    const count = cat.id === "all" ? PLATES.length : PLATES.filter(p => p.category === cat.id).length;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "filter-pill" + (cat.id === activeCategory ? " active" : "");
+    button.textContent = `${cat.label} (${count})`;
+    button.setAttribute("role", "tab");
+    button.setAttribute("aria-selected", String(cat.id === activeCategory));
+    button.addEventListener("click", () => {
+      activeCategory = cat.id;
+      buildFilterBar();
+      renderGallery();
+      renderMetricsTable();
+    });
+    bar.appendChild(button);
+  }
+}
+
+function matchesFilter(textFields, category) {
+  if (activeCategory !== "all" && category !== activeCategory) return false;
+  if (!searchQuery) return true;
+  return textFields.join(" ").toLowerCase().includes(searchQuery);
+}
+
+function renderGallery() {
+  const grid = byId("galleryGrid");
+  const emptyMessage = byId("emptyGalleryMessage");
+  visiblePlateList = PLATES.filter(plate =>
+    matchesFilter([plate.body, plate.title, plate.sourceId, plate.instrument, plate.scale, plate.lookFor, plate.caveat, ...plate.chips], plate.category)
+  );
+  grid.innerHTML = "";
+  emptyMessage.hidden = visiblePlateList.length > 0;
+
+  for (const plate of visiblePlateList) {
+    const card = document.createElement("article");
+    card.className = "plate-card";
+    const modalityBadgeClass = plate.modalityIsCaveat ? "badge badge-caveat" : "badge badge-modality";
+    card.innerHTML = `
+      <div class="plate-media" data-inspect="${plate.id}" title="Click to inspect full resolution">
+        <img src="${escapeHtml(plate.file)}" alt="${escapeHtml(plate.body + ' — ' + plate.title)}" loading="lazy">
+        <div class="media-badges">
+          <span class="badge badge-body">${escapeHtml(plate.body)} · ${escapeHtml(categoryLabel(plate.category))}</span>
+          <span class="${modalityBadgeClass}">${escapeHtml(plate.modality)}</span>
+        </div>
+      </div>
+      <div class="plate-body">
+        <div class="plate-header">
+          <h3>${escapeHtml(plate.title)}</h3>
+          <span class="plate-id">${escapeHtml(plate.sourceId)}</span>
+        </div>
+        <div class="plate-meta">${escapeHtml(plate.instrument)} · ${escapeHtml(plate.scale)}</div>
+        <div class="metric-chips">${plate.chips.map(c => `<span class="chip">${escapeHtml(c)}</span>`).join("")}</div>
+        <p class="diagnostic-block"><strong>Look for:</strong> ${escapeHtml(plate.lookFor)}</p>
+        <p class="caveat-block"><strong>Watch out:</strong> ${escapeHtml(plate.caveat)}</p>
+        <div class="plate-actions">
+          <span class="credit-mini" title="${escapeHtml(plate.credit)}">${escapeHtml(plate.credit)}</span>
+          <div class="plate-buttons">
+            <button type="button" data-compare="${plate.id}">Compare</button>
+            <button type="button" class="primary" data-inspect="${plate.id}">Inspect</button>
+          </div>
+        </div>
+      </div>
+    `;
+    grid.appendChild(card);
+  }
+
+  grid.querySelectorAll("[data-inspect]").forEach(el => {
+    el.addEventListener("click", () => openLightboxByPlateId(el.getAttribute("data-inspect")));
+  });
+  grid.querySelectorAll("[data-compare]").forEach(el => {
+    el.addEventListener("click", () => {
+      byId("leftPlateSelect").value = el.getAttribute("data-compare");
+      setViewMode("compare");
+      updateComparePanes();
+    });
+  });
+}
+
+function renderMetricsTable() {
+  const tbody = byId("metricsTableBody");
+  const filtered = METRICS.filter(row => matchesFilter(row, row[0]));
+  byId("metricsCountLabel").textContent = String(filtered.length);
+  tbody.innerHTML = filtered.map(row => `
+    <tr>
+      <td>${escapeHtml(categoryLabel(row[0]))}</td>
+      <td><strong>${escapeHtml(row[1])}</strong></td>
+      <td>${escapeHtml(row[2])}</td>
+      <td class="mono">${escapeHtml(row[3])}</td>
+      <td class="mono">${escapeHtml(row[4])}</td>
+      <td class="mono">${escapeHtml(row[5])}</td>
+      <td class="mono">${escapeHtml(row[6])}</td>
+      <td class="mono">${escapeHtml(row[7])}</td>
+      <td class="mono">${escapeHtml(row[8])}</td>
+      <td class="mono">${escapeHtml(row[9])}</td>
+      <td>${escapeHtml(row[10])}</td>
+      <td>${escapeHtml(row[11])}</td>
+    </tr>
+  `).join("");
+}
+
+function setViewMode(mode) {
+  activeMode = mode;
+  const isCompare = mode === "compare";
+  byId("gallerySection").hidden = isCompare;
+  byId("compareSection").classList.toggle("visible", isCompare);
+  byId("viewGalleryButton").classList.toggle("active", !isCompare);
+  byId("viewCompareButton").classList.toggle("active", isCompare);
+  if (isCompare) updateComparePanes();
+}
+
+function populateCompareSelects() {
+  const leftSelect = byId("leftPlateSelect");
+  const rightSelect = byId("rightPlateSelect");
+  const optionHtml = PLATES.map(p =>
+    `<option value="${p.id}">${escapeHtml(p.body)} · ${escapeHtml(p.title)} (${escapeHtml(categoryLabel(p.category))})</option>`
+  ).join("");
+  leftSelect.innerHTML = optionHtml;
+  rightSelect.innerHTML = `<option value="__local__">Local DeRivean Screenshot (in-memory)</option>` + optionHtml;
+  leftSelect.value = "linne";
+  rightSelect.value = "tycho";
+}
+
+function formatCompareCaption(plate) {
+  return `
+    <p><strong>${escapeHtml(plate.body)} — ${escapeHtml(plate.title)}</strong> (${escapeHtml(plate.sourceId)} · ${escapeHtml(plate.modality)})</p>
+    <p>${escapeHtml(plate.instrument)} · ${escapeHtml(plate.scale)} · ${escapeHtml(plate.geometry)}</p>
+    <p><strong style="color:var(--ok)">Look for:</strong> ${escapeHtml(plate.lookFor)}</p>
+    <p style="color:#f2d7a4"><strong>Watch out:</strong> ${escapeHtml(plate.caveat)}</p>
+    <p style="font-size:12px">Credit: ${escapeHtml(plate.credit)} · <a href="${escapeHtml(plate.sourceUrl)}" target="_blank" rel="noopener">Official source</a></p>
+  `;
+}
+
+function updateComparePanes() {
+  const leftPlate = PLATES.find(p => p.id === byId("leftPlateSelect").value) || PLATES[0];
+  byId("leftCompareImage").src = leftPlate.file;
+  byId("leftCompareImage").alt = `${leftPlate.body} — ${leftPlate.title}`;
+  byId("leftCompareCaption").innerHTML = formatCompareCaption(leftPlate);
+
+  const rightValue = byId("rightPlateSelect").value;
+  const rightImg = byId("rightCompareImage");
+  const dropHint = byId("rightDropHint");
+  const clearBtn = byId("clearLocalScreenshotButton");
+
+  if (rightValue === "__local__") {
+    clearBtn.hidden = !localScreenshotUrl;
+    if (localScreenshotUrl) {
+      rightImg.src = localScreenshotUrl;
+      rightImg.alt = `Local DeRivean screenshot: ${localScreenshotName}`;
+      rightImg.hidden = false;
+      dropHint.hidden = true;
+      byId("rightCompareCaption").innerHTML = `
+        <p><strong>Local DeRivean Screenshot</strong> · <span style="font-family:ui-monospace,monospace">${escapeHtml(localScreenshotName)}</span></p>
+        <p>Held strictly in local browser memory (never uploaded). Check viewing geometry (nadir vs. oblique), vertical relief scale, repose slopes (30°–35°), and crater d/D ratios against the spacecraft plate on the left.</p>
+      `;
+    } else {
+      rightImg.hidden = true;
+      dropHint.hidden = false;
+      byId("rightCompareCaption").innerHTML = `<p>Select or drop a local PNG/JPEG/WebP capture from DeRivean to inspect side-by-side with any spacecraft plate.</p>`;
+    }
+  } else {
+    clearBtn.hidden = true;
+    const rightPlate = PLATES.find(p => p.id === rightValue) || PLATES[1];
+    rightImg.src = rightPlate.file;
+    rightImg.alt = `${rightPlate.body} — ${rightPlate.title}`;
+    rightImg.hidden = false;
+    dropHint.hidden = true;
+    byId("rightCompareCaption").innerHTML = formatCompareCaption(rightPlate);
+  }
+}
+
+function loadLocalScreenshotFile(file) {
+  if (!file) return;
+  if (localScreenshotUrl) URL.revokeObjectURL(localScreenshotUrl);
+  localScreenshotUrl = URL.createObjectURL(file);
+  localScreenshotName = file.name;
+  byId("rightPlateSelect").value = "__local__";
+  setViewMode("compare");
+  updateComparePanes();
+}
+
+function openLightboxByPlateId(plateId) {
+  const index = visiblePlateList.findIndex(p => p.id === plateId);
+  if (index >= 0) {
+    lightboxIndex = index;
+  } else {
+    visiblePlateList = PLATES.slice();
+    lightboxIndex = Math.max(0, visiblePlateList.findIndex(p => p.id === plateId));
+  }
+  renderLightbox();
+  byId("lightboxModal").classList.add("open");
+}
+
+function renderLightbox() {
+  const plate = visiblePlateList[lightboxIndex] || PLATES[0];
+  const stage = byId("lightboxStage");
+  stage.classList.remove("zoomed");
+  byId("lightboxZoomButton").textContent = "Zoom 100%";
+  byId("lightboxTitle").textContent = `${plate.body} — ${plate.title}`;
+  byId("lightboxCounter").textContent = `${lightboxIndex + 1} / ${visiblePlateList.length}`;
+  byId("lightboxImage").src = plate.file;
+  byId("lightboxImage").alt = `${plate.body} — ${plate.title}`;
+
+  byId("lightboxSidebar").innerHTML = `
+    <div style="display:flex;flex-wrap:wrap;gap:6px">
+      <span class="badge badge-body">${escapeHtml(plate.body)} · ${escapeHtml(categoryLabel(plate.category))}</span>
+      <span class="${plate.modalityIsCaveat ? 'badge badge-caveat' : 'badge badge-modality'}">${escapeHtml(plate.modality)}</span>
+    </div>
+    <ul class="detail-list">
+      <li><strong>Catalog ID:</strong> ${escapeHtml(plate.sourceId)}</li>
+      <li><strong>Instrument:</strong> ${escapeHtml(plate.instrument)}</li>
+      <li><strong>Acquired:</strong> ${escapeHtml(plate.acquired)}</li>
+      <li><strong>Scale / Location:</strong> ${escapeHtml(plate.scale)}</li>
+      <li><strong>Geometry:</strong> ${escapeHtml(plate.geometry)}</li>
+      <li><strong>Local file:</strong> <code>${escapeHtml(plate.file)}</code></li>
+      <li><strong>Credit:</strong> ${escapeHtml(plate.credit)}</li>
+    </ul>
+    <div class="metric-chips">${plate.chips.map(c => `<span class="chip">${escapeHtml(c)}</span>`).join("")}</div>
+    <p class="diagnostic-block"><strong>What to look for:</strong> ${escapeHtml(plate.lookFor)}</p>
+    <p class="caveat-block"><strong>Common misreading / caveat:</strong> ${escapeHtml(plate.caveat)}</p>
+    <div style="margin-top:auto;padding-top:10px;border-top:1px solid var(--border);font-size:13px">
+      <a href="${escapeHtml(plate.sourceUrl)}" target="_blank" rel="noopener">Open official spacecraft archive page ↗</a>
+    </div>
+  `;
+}
+
+function closeLightbox() {
+  byId("lightboxModal").classList.remove("open");
+}
+
+function toggleLightboxZoom() {
+  const stage = byId("lightboxStage");
+  const isZoomed = stage.classList.toggle("zoomed");
+  byId("lightboxZoomButton").textContent = isZoomed ? "Fit to Screen" : "Zoom 100%";
+}
+
+// Event wiring
+byId("viewGalleryButton").addEventListener("click", () => setViewMode("gallery"));
+byId("viewCompareButton").addEventListener("click", () => setViewMode("compare"));
+byId("uploadScreenshotButton").addEventListener("click", () => byId("screenshotFileInput").click());
+byId("pickRightScreenshotButton").addEventListener("click", () => byId("screenshotFileInput").click());
+byId("screenshotFileInput").addEventListener("change", event => {
+  const file = event.target.files && event.target.files[0];
+  loadLocalScreenshotFile(file);
+  event.target.value = "";
+});
+byId("clearLocalScreenshotButton").addEventListener("click", () => {
+  if (localScreenshotUrl) URL.revokeObjectURL(localScreenshotUrl);
+  localScreenshotUrl = null;
+  localScreenshotName = "";
+  updateComparePanes();
+});
+
+byId("searchInput").addEventListener("input", event => {
+  searchQuery = event.target.value.trim().toLowerCase();
+  renderGallery();
+  renderMetricsTable();
+});
+
+byId("leftPlateSelect").addEventListener("change", updateComparePanes);
+byId("rightPlateSelect").addEventListener("change", updateComparePanes);
+byId("inspectLeftButton").addEventListener("click", () => openLightboxByPlateId(byId("leftPlateSelect").value));
+
+document.querySelectorAll(".preset-button").forEach(btn => {
+  btn.addEventListener("click", () => {
+    byId("leftPlateSelect").value = btn.getAttribute("data-left");
+    byId("rightPlateSelect").value = btn.getAttribute("data-right");
+    updateComparePanes();
+  });
+});
+
+// Drag & drop local screenshot onto right compare pane
+const rightPane = byId("rightComparePane");
+rightPane.addEventListener("dragover", event => { event.preventDefault(); rightPane.classList.add("drag-over"); });
+rightPane.addEventListener("dragleave", () => rightPane.classList.remove("drag-over"));
+rightPane.addEventListener("drop", event => {
+  event.preventDefault();
+  rightPane.classList.remove("drag-over");
+  const file = event.dataTransfer && event.dataTransfer.files && event.dataTransfer.files[0];
+  if (file && file.type.startsWith("image/")) loadLocalScreenshotFile(file);
+});
+
+// Lightbox controls & keyboard shortcuts
+byId("lightboxCloseButton").addEventListener("click", closeLightbox);
+byId("lightboxZoomButton").addEventListener("click", toggleLightboxZoom);
+byId("lightboxImage").addEventListener("click", toggleLightboxZoom);
+byId("lightboxPrevButton").addEventListener("click", () => {
+  lightboxIndex = (lightboxIndex - 1 + visiblePlateList.length) % visiblePlateList.length;
+  renderLightbox();
+});
+byId("lightboxNextButton").addEventListener("click", () => {
+  lightboxIndex = (lightboxIndex + 1) % visiblePlateList.length;
+  renderLightbox();
+});
+byId("lightboxCompareButton").addEventListener("click", () => {
+  const plate = visiblePlateList[lightboxIndex];
+  closeLightbox();
+  if (plate) {
+    byId("leftPlateSelect").value = plate.id;
+    setViewMode("compare");
+    updateComparePanes();
+  }
+});
+byId("lightboxModal").addEventListener("click", event => {
+  if (event.target === byId("lightboxModal")) closeLightbox();
+});
+document.addEventListener("keydown", event => {
+  if (!byId("lightboxModal").classList.contains("open")) return;
+  if (event.key === "Escape") closeLightbox();
+  else if (event.key === "ArrowLeft") {
+    lightboxIndex = (lightboxIndex - 1 + visiblePlateList.length) % visiblePlateList.length;
+    renderLightbox();
+  } else if (event.key === "ArrowRight") {
+    lightboxIndex = (lightboxIndex + 1) % visiblePlateList.length;
+    renderLightbox();
+  }
+});
+
+buildFilterBar();
+populateCompareSelects();
+renderGallery();
+renderMetricsTable();
+</script>
+</body>
+</html>
