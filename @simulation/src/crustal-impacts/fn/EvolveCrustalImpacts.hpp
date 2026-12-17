@@ -9,6 +9,10 @@
 #include <cstdint>
 #include <span>
 
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
+
 namespace derivean::simulation::crustalImpacts {
 
 // Purely continuous physical inputs coupling absolute-time bolide flux, Pi-group cratering, mass/energy accretion,
@@ -69,6 +73,7 @@ struct CrustalImpactEvolutionSummary {
 //   and any evicted macro craters directly into the L_surface grid, and emits O'Neill radial/annular cracking feedback.
 [[nodiscard]] CrustalImpactEvolutionSummary evolveCrustalImpacts(
     const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid, const CrustalImpactEvolutionInputs& inputs,
-    ImpactCraterCatalog& catalogInOut, CrustalImpactSurfaceFeedback* surfaceFeedbackOut = nullptr);
+    ImpactCraterCatalog& catalogInOut, CrustalImpactSurfaceFeedback* surfaceFeedbackOut = nullptr,
+    core::WorkQueue* workQueue = nullptr);
 
 } // namespace derivean::simulation::crustalImpacts

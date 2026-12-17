@@ -1,4 +1,4 @@
-// Cohesive parallel dense/sparse gravity-current substep executor (~460 lines): runs fixed-chunk head-drop conductance,
+// Cohesive parallel dense/sparse gravity-current substep executor (489 lines): runs fixed-chunk head-drop conductance,
 // monotone outflow CFL, packed donor transfers, 2-ring collision synchronization, and deterministic cell gather.
 #include "crustal-surface/fn/SurfaceFluidSubstepExecution.hpp"
 
@@ -13,7 +13,7 @@ namespace derivean::simulation::crustalSurface {
 namespace {
 
 constexpr std::size_t denseCellChunkSize = 2048U;
-constexpr std::size_t sparseCellChunkSize = 1024U;
+constexpr std::size_t sparseCellChunkSize = 128U;
 
 template <typename Callback>
 void dispatchFixedChunks(std::size_t chunkCount, core::WorkQueue* workQueue, Callback&& callback) {
@@ -55,9 +55,34 @@ void collectSparseUpdatedCells(const SurfaceFluidTransportGeometry& geometry,
 
 } // namespace
 
+void ensureSurfaceFluidSubstepBuffersAllocated(SurfaceFluidSubstepScratch& scratch, std::uint32_t cellCount,
+                                               std::size_t activeSpeciesCount,
+                                               std::span<const double> bedElevationMeters) {
+    if (scratch.outflowRates.size() == cellCount) {
+        return;
+    }
+    scratch.nextBuffers.thicknessMeters.assign(cellCount, 0.0);
+    scratch.nextBuffers.freeSurfaceMeters.assign(bedElevationMeters.begin(), bedElevationMeters.end());
+    scratch.nextBuffers.temperatureKelvin.assign(cellCount, 0.0);
+    scratch.nextBuffers.sourceTemperatureKelvin.assign(cellCount, 0.0);
+    scratch.nextBuffers.cellRheology.assign(cellCount, SurfaceFluidRheologyParameters{});
+    scratch.nextBuffers.speciesThicknessMeters.assign(static_cast<std::size_t>(cellCount) * activeSpeciesCount, 0.0);
+    scratch.nextBuffers.isMobile.assign(cellCount, 0U);
+    scratch.cellSlotOutflowStates.assign(static_cast<std::size_t>(cellCount) * maximumSurfaceFluidNeighborSlots,
+                                         SurfaceFluidOutflowSlotState{});
+    scratch.cellSlotTransferVolumes.assign(static_cast<std::size_t>(cellCount) * maximumSurfaceFluidNeighborSlots, 0.0);
+    scratch.outflowRates.assign(cellCount, 0.0);
+    scratch.donorScalars.assign(cellCount, SurfaceFluidDonorScalarState{});
+    scratch.activeHeadDropOverArea.assign(cellCount, 0.0);
+    scratch.updatedStamp.assign(cellCount, 0U);
+}
+
 void resetSurfaceFluidDonorScratchForCells(std::span<const std::uint32_t> cells,
                                            std::vector<SurfaceFluidDonorScalarState>& donors,
                                            std::vector<double>& outflowRates) noexcept {
+    if (donors.empty() || outflowRates.empty()) {
+        return;
+    }
     for (const std::uint32_t cellIndex : cells) {
         donors[cellIndex].totalOutflowVolumeCubicMeters = 0.0;
         outflowRates[cellIndex] = 0.0;
@@ -79,6 +104,8 @@ void executeDenseSurfaceFluidSubstep(std::uint32_t componentIndex, double segmen
     }
 
     const std::uint32_t cellCount = static_cast<std::uint32_t>(geometry.neighborCounts.size());
+    ensureSurfaceFluidSubstepBuffersAllocated(scratch, cellCount, workspace.activeSpeciesCount,
+                                              geometry.bedElevationMeters);
     const std::size_t denseChunkCount =
         (static_cast<std::size_t>(cellCount) + denseCellChunkSize - 1U) / denseCellChunkSize;
     const double significantCoolingThicknessFloor = 0.15 * component.maximumMobileThicknessMeters;
@@ -220,6 +247,8 @@ void executeSparseSurfaceFluidSubstep(std::uint32_t componentIndex, double segme
     }
 
     const std::size_t activeSpeciesCount = workspace.activeSpeciesCount;
+    ensureSurfaceFluidSubstepBuffersAllocated(scratch, static_cast<std::uint32_t>(geometry.neighborCounts.size()),
+                                              activeSpeciesCount, geometry.bedElevationMeters);
     const double significantCoolingThicknessFloor = 0.15 * component.maximumMobileThicknessMeters;
     const double minimumProgressSeconds =
         std::numeric_limits<double>::epsilon() * std::max(component.remainingTimeSeconds, 1.0);

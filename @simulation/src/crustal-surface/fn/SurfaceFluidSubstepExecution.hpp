@@ -37,6 +37,10 @@ struct SurfaceFluidSubstepScratch {
     std::vector<SurfaceFluidGatherChunkSummary> chunkGatherSummaries;
 };
 
+void ensureSurfaceFluidSubstepBuffersAllocated(SurfaceFluidSubstepScratch& scratch, std::uint32_t cellCount,
+                                               std::size_t activeSpeciesCount,
+                                               std::span<const double> bedElevationMeters);
+
 void resetSurfaceFluidDonorScratchForCells(std::span<const std::uint32_t> cells,
                                            std::vector<SurfaceFluidDonorScalarState>& donors,
                                            std::vector<double>& outflowRates) noexcept;

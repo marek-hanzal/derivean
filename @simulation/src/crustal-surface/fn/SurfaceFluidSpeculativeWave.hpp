@@ -47,13 +47,19 @@ struct SpeculativeUnfinishedRetirement {
     std::uint32_t firstUnfinishedMobileGlobalCell = 0U;
 };
 
-// Compact committed-state delta for one speculatively evaluated spatial cluster of surface-fluid injections.
+// Compact committed-state delta for one speculatively evaluated spatial cluster or active fluid component.
 struct SpeculativeClusterResult {
     bool aborted = true;
+    bool retired = true;
     std::size_t abortedAtClusterStep = 0U;
     double minimumFinalRemainingTimeSeconds = 0.0;
     double maximumElapsedSpreadSeconds = 0.0;
+    double finalRemainingTimeSeconds = 0.0;
+    std::uint32_t finalRemainingSubsteps = 0U;
+    std::uint32_t finalTotalSubstepsTaken = 0U;
+    double finalMaximumMobileThicknessMeters = 0.0;
     std::vector<SpeculativeUnfinishedRetirement> unfinishedRetirements;
+    std::vector<std::uint32_t> remainingMobileGlobalCells;
 
     std::vector<std::uint32_t> localActiveSpeciesSlots;
     std::vector<std::uint32_t> localToGlobalCells;
@@ -124,6 +130,17 @@ struct SpeculativeFluidWaveScratch {
     double exposedCrustFraction, const SurfaceFluidTransportGeometry& geometry,
     const SurfaceFluidFutureInjectionWatchlist& watchlist, std::vector<std::uint8_t>& injectionConsumedInOut,
     SurfaceFluidTransportWorkspace& workspaceInOut, SurfaceFluidSubstepScratch& scratchInOut,
+    SurfaceFluidGravityCurrentOutcome& outcomeInOut, SpeculativeFluidWaveScratch& waveScratchInOut,
+    core::WorkQueue* workQueue, double activeComponentCeilingRemainingSeconds = -1.0);
+
+// Evaluates all eligible spatially disjoint active fluid components above the next global event floor concurrently
+// inside compact L1 per-worker workspaces and commits the maximal conflict-free causally closed prefix.
+[[nodiscard]] std::size_t advanceSpeculativeActiveComponentsWave(
+    std::span<const SurfaceFluidScheduledInjection> positiveInjections, std::size_t nextPendingCursor,
+    double safeMaximumSpreadTimeSeconds, double exposedCrustFraction, const SurfaceFluidTransportGeometry& geometry,
+    const SurfaceFluidFutureInjectionWatchlist& watchlist, std::span<const std::uint8_t> injectionConsumed,
+    SurfaceFluidTransportWorkspace& workspaceInOut, std::vector<SurfaceFluidActiveComponent>& componentsInOut,
+    SurfaceFluidSubstepScratch& scratchInOut, std::uint32_t& activeComponentCountInOut,
     SurfaceFluidGravityCurrentOutcome& outcomeInOut, SpeculativeFluidWaveScratch& waveScratchInOut,
     core::WorkQueue* workQueue);
 

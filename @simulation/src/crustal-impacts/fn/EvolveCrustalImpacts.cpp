@@ -1,4 +1,4 @@
-// Cohesive crustal impact evolution orchestrator (~360 lines): coordinates material-bound advection, remelt
+// Cohesive crustal impact evolution orchestrator (405 lines): coordinates material-bound advection, remelt
 // generation transitions, continuous burial ramps, absolute-time physical bolide impacts, and bounded global baking.
 #include "crustal-impacts/fn/EvolveCrustalImpacts.hpp"
 
@@ -11,6 +11,7 @@
 #include "crustal-impacts/fn/ImpactCraterScaling.hpp"
 #include "crustal-impacts/fn/UpdateSurvivingMacroCraters.hpp"
 #include "voronoi-sphere/location/fn/LocateDelaunayCell.hpp"
+#include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -89,7 +90,8 @@ void ensureCatalogArraysSized(const world::voronoiSphere::VoronoiSphereGrid& sur
 CrustalImpactEvolutionSummary evolveCrustalImpacts(const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid,
                                                    const CrustalImpactEvolutionInputs& inputs,
                                                    ImpactCraterCatalog& catalogInOut,
-                                                   CrustalImpactSurfaceFeedback* surfaceFeedbackOut) {
+                                                   CrustalImpactSurfaceFeedback* surfaceFeedbackOut,
+                                                   core::WorkQueue* workQueue) {
     CrustalImpactEvolutionSummary summary{};
     const std::uint32_t cellCount = surfaceGrid.totalCellCount;
     if (cellCount == 0U || !(inputs.stepDurationSeconds > 0.0) || !(inputs.planetRadiusMeters > 0.0)) {
@@ -115,98 +117,135 @@ CrustalImpactEvolutionSummary evolveCrustalImpacts(const world::voronoiSphere::V
     // 1. Advect material-bound per-cell impact state (Lagrangian origins, remelt generations, baked relief, fluence).
     advectImpactCatalogPerCellState(surfaceGrid, inputs.planetRadiusMeters, inputs.stepDurationSeconds,
                                     inputs.plateVelocityEastMetersPerSecond, inputs.plateVelocityNorthMetersPerSecond,
-                                    catalogInOut);
+                                    catalogInOut, workQueue);
 
-    // 2. Update per-cell solid/molten generation transitions, continuous monotonic burial ramp, and tectonic strain.
+    // 2. Update per-cell solid/molten generation transitions, continuous monotonic burial ramp, and tectonic strain
+    // in fixed chunks with deterministic chunk-order reduction (exact 1T == NT bitwise parity).
+    struct ImpactCellChunkReduction {
+        double weightedGravitySum = 0.0;
+        double solidAngleSum = 0.0;
+        double solidCrustAngleSum = 0.0;
+        double weightedFluenceSum = 0.0;
+    };
+
+    constexpr std::size_t impactUpdateChunkSize = 4096U;
+    const std::size_t chunkCount = std::max<std::size_t>(
+        1U, (static_cast<std::size_t>(cellCount) + impactUpdateChunkSize - 1U) / impactUpdateChunkSize);
+    std::vector<ImpactCellChunkReduction> chunkReductions(chunkCount);
+
+    const auto updateCellChunk = [&](std::size_t chunkIndex) noexcept {
+        const auto beginCell = static_cast<std::uint32_t>(chunkIndex * impactUpdateChunkSize);
+        const auto endCell = static_cast<std::uint32_t>(
+            std::min<std::size_t>(static_cast<std::size_t>(beginCell) + impactUpdateChunkSize, cellCount));
+        ImpactCellChunkReduction local{};
+        for (std::uint32_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
+            const double solidAngle = surfaceGrid.cellSolidAnglesSteradians[cellIndex];
+            local.solidAngleSum += solidAngle;
+            const double gravity = cellIndex < inputs.surfaceGravityMetersPerSecondSquared.size()
+                                       ? std::clamp(inputs.surfaceGravityMetersPerSecondSquared[cellIndex], 0.1, 100.0)
+                                       : earthReferenceSurfaceGravityMetersPerSecondSquared;
+            local.weightedGravitySum += solidAngle * gravity;
+
+            const double skinKelvin = cellIndex < inputs.surfaceSkinTemperatureKelvin.size()
+                                          ? static_cast<double>(inputs.surfaceSkinTemperatureKelvin[cellIndex])
+                                          : 300.0;
+            const double solidusKelvin =
+                cellIndex < inputs.structuralCrustSolidusTemperatureKelvin.size()
+                    ? std::max(inputs.structuralCrustSolidusTemperatureKelvin[cellIndex], 500.0)
+                    : 1320.0;
+
+            if (!(skinKelvin < solidusKelvin)) {
+                catalogInOut.cellImpactFluencePerSquareKilometer[cellIndex] = 0.0F;
+                catalogInOut.cellImpactBurialDepthMeters[cellIndex] = 0.0F;
+                catalogInOut.cellImpactBurialFluenceFloor[cellIndex] = 0.0F;
+                catalogInOut.cellImpactBurialFluenceCeiling[cellIndex] = 0.0F;
+                catalogInOut.cellImpactDegradation[cellIndex] = 0.0F;
+                catalogInOut.cellBakedImpactReliefMeters[cellIndex] = 0.0F;
+                const auto& direction = surfaceGrid.cellDirections[cellIndex];
+                catalogInOut.cellMaterialOriginX[cellIndex] = static_cast<float>(direction.coordinateX);
+                catalogInOut.cellMaterialOriginY[cellIndex] = static_cast<float>(direction.coordinateY);
+                catalogInOut.cellMaterialOriginZ[cellIndex] = static_cast<float>(direction.coordinateZ);
+                if ((catalogInOut.cellSurfaceGenerationId[cellIndex] & 1U) == 0U) {
+                    catalogInOut.cellSurfaceGenerationId[cellIndex] += 1U;
+                }
+                continue;
+            }
+            if ((catalogInOut.cellSurfaceGenerationId[cellIndex] & 1U) == 1U) {
+                catalogInOut.cellSurfaceGenerationId[cellIndex] += 1U;
+            }
+            local.solidCrustAngleSum += solidAngle;
+
+            const double priorFluence =
+                static_cast<double>(catalogInOut.cellImpactFluencePerSquareKilometer[cellIndex]);
+            const double updatedFluence = priorFluence + stepFluence;
+            const double depositedFluidMeters =
+                cellIndex < inputs.stepDepositedSurfaceFluidThicknessMeters.size()
+                    ? std::max(static_cast<double>(inputs.stepDepositedSurfaceFluidThicknessMeters[cellIndex]), 0.0)
+                    : 0.0;
+            if (depositedFluidMeters > 0.0) {
+                const double priorBurial =
+                    std::max(static_cast<double>(catalogInOut.cellImpactBurialDepthMeters[cellIndex]), 0.0);
+                const double priorFloor = static_cast<double>(catalogInOut.cellImpactBurialFluenceFloor[cellIndex]);
+                const double priorCeiling = static_cast<double>(catalogInOut.cellImpactBurialFluenceCeiling[cellIndex]);
+                const double updatedBurial =
+                    std::min(priorBurial + depositedFluidMeters, maximumCumulativeBurialDepthMeters);
+                if (!(priorBurial > 0.0)) {
+                    catalogInOut.cellImpactBurialFluenceFloor[cellIndex] = static_cast<float>(priorFluence);
+                    catalogInOut.cellImpactBurialFluenceCeiling[cellIndex] = static_cast<float>(updatedFluence);
+                } else {
+                    const double dryGap = std::max(0.0, priorFluence - priorCeiling);
+                    const double updatedFloor =
+                        priorFloor +
+                        (depositedFluidMeters / std::max(priorBurial + depositedFluidMeters, 1.0e-12)) * dryGap;
+                    catalogInOut.cellImpactBurialFluenceFloor[cellIndex] =
+                        static_cast<float>(std::clamp(updatedFloor, 0.0, updatedFluence));
+                    catalogInOut.cellImpactBurialFluenceCeiling[cellIndex] = static_cast<float>(updatedFluence);
+                }
+                catalogInOut.cellImpactBurialDepthMeters[cellIndex] = static_cast<float>(updatedBurial);
+            }
+
+            const double strainRate =
+                cellIndex < inputs.strainRateInvariantPerSecond.size()
+                    ? std::max(static_cast<double>(inputs.strainRateInvariantPerSecond[cellIndex]), 0.0)
+                    : 0.0;
+            const double damage = cellIndex < inputs.plasticDamage.size()
+                                      ? std::clamp(static_cast<double>(inputs.plasticDamage[cellIndex]), 0.0, 1.0)
+                                      : 0.0;
+            const double finiteStrainIncrement =
+                (strainRate * inputs.stepDurationSeconds) * (1.0 + 1.5 * damage) / craterTectonicDegradationStrainScale;
+            const double updatedDegradation =
+                std::clamp(static_cast<double>(catalogInOut.cellImpactDegradation[cellIndex]) + finiteStrainIncrement,
+                           0.0, maximumCraterDegradationFraction);
+            catalogInOut.cellImpactDegradation[cellIndex] = static_cast<float>(updatedDegradation);
+            if (finiteStrainIncrement > 0.0 && catalogInOut.cellBakedImpactReliefMeters[cellIndex] != 0.0F) {
+                catalogInOut.cellBakedImpactReliefMeters[cellIndex] =
+                    static_cast<float>(static_cast<double>(catalogInOut.cellBakedImpactReliefMeters[cellIndex]) *
+                                       std::exp(-std::min(0.5 * finiteStrainIncrement, 40.0)));
+            }
+
+            catalogInOut.cellImpactFluencePerSquareKilometer[cellIndex] = static_cast<float>(updatedFluence);
+            local.weightedFluenceSum += solidAngle * updatedFluence;
+        }
+        chunkReductions[chunkIndex] = local;
+    };
+
+    if (workQueue != nullptr && chunkCount >= 2U) {
+        workQueue->runBatch(chunkCount, updateCellChunk);
+    } else {
+        for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {
+            updateCellChunk(chunkIndex);
+        }
+    }
+
     double weightedGravitySum = 0.0;
     double solidAngleSum = 0.0;
     double solidCrustAngleSum = 0.0;
     double weightedFluenceSum = 0.0;
-    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-        const double solidAngle = surfaceGrid.cellSolidAnglesSteradians[cellIndex];
-        solidAngleSum += solidAngle;
-        const double gravity = cellIndex < inputs.surfaceGravityMetersPerSecondSquared.size()
-                                   ? std::clamp(inputs.surfaceGravityMetersPerSecondSquared[cellIndex], 0.1, 100.0)
-                                   : earthReferenceSurfaceGravityMetersPerSecondSquared;
-        weightedGravitySum += solidAngle * gravity;
-
-        const double skinKelvin = cellIndex < inputs.surfaceSkinTemperatureKelvin.size()
-                                      ? static_cast<double>(inputs.surfaceSkinTemperatureKelvin[cellIndex])
-                                      : 300.0;
-        const double solidusKelvin = cellIndex < inputs.structuralCrustSolidusTemperatureKelvin.size()
-                                         ? std::max(inputs.structuralCrustSolidusTemperatureKelvin[cellIndex], 500.0)
-                                         : 1320.0;
-
-        if (!(skinKelvin < solidusKelvin)) {
-            catalogInOut.cellImpactFluencePerSquareKilometer[cellIndex] = 0.0F;
-            catalogInOut.cellImpactBurialDepthMeters[cellIndex] = 0.0F;
-            catalogInOut.cellImpactBurialFluenceFloor[cellIndex] = 0.0F;
-            catalogInOut.cellImpactBurialFluenceCeiling[cellIndex] = 0.0F;
-            catalogInOut.cellImpactDegradation[cellIndex] = 0.0F;
-            catalogInOut.cellBakedImpactReliefMeters[cellIndex] = 0.0F;
-            const auto& direction = surfaceGrid.cellDirections[cellIndex];
-            catalogInOut.cellMaterialOriginX[cellIndex] = static_cast<float>(direction.coordinateX);
-            catalogInOut.cellMaterialOriginY[cellIndex] = static_cast<float>(direction.coordinateY);
-            catalogInOut.cellMaterialOriginZ[cellIndex] = static_cast<float>(direction.coordinateZ);
-            if ((catalogInOut.cellSurfaceGenerationId[cellIndex] & 1U) == 0U) {
-                catalogInOut.cellSurfaceGenerationId[cellIndex] += 1U;
-            }
-            continue;
-        }
-        if ((catalogInOut.cellSurfaceGenerationId[cellIndex] & 1U) == 1U) {
-            catalogInOut.cellSurfaceGenerationId[cellIndex] += 1U;
-        }
-        solidCrustAngleSum += solidAngle;
-
-        const double priorFluence = static_cast<double>(catalogInOut.cellImpactFluencePerSquareKilometer[cellIndex]);
-        const double updatedFluence = priorFluence + stepFluence;
-        const double depositedFluidMeters =
-            cellIndex < inputs.stepDepositedSurfaceFluidThicknessMeters.size()
-                ? std::max(static_cast<double>(inputs.stepDepositedSurfaceFluidThicknessMeters[cellIndex]), 0.0)
-                : 0.0;
-        if (depositedFluidMeters > 0.0) {
-            const double priorBurial =
-                std::max(static_cast<double>(catalogInOut.cellImpactBurialDepthMeters[cellIndex]), 0.0);
-            const double priorFloor = static_cast<double>(catalogInOut.cellImpactBurialFluenceFloor[cellIndex]);
-            const double priorCeiling = static_cast<double>(catalogInOut.cellImpactBurialFluenceCeiling[cellIndex]);
-            const double updatedBurial =
-                std::min(priorBurial + depositedFluidMeters, maximumCumulativeBurialDepthMeters);
-            if (!(priorBurial > 0.0)) {
-                catalogInOut.cellImpactBurialFluenceFloor[cellIndex] = static_cast<float>(priorFluence);
-                catalogInOut.cellImpactBurialFluenceCeiling[cellIndex] = static_cast<float>(updatedFluence);
-            } else {
-                const double dryGap = std::max(0.0, priorFluence - priorCeiling);
-                const double updatedFloor =
-                    priorFloor +
-                    (depositedFluidMeters / std::max(priorBurial + depositedFluidMeters, 1.0e-12)) * dryGap;
-                catalogInOut.cellImpactBurialFluenceFloor[cellIndex] =
-                    static_cast<float>(std::clamp(updatedFloor, 0.0, updatedFluence));
-                catalogInOut.cellImpactBurialFluenceCeiling[cellIndex] = static_cast<float>(updatedFluence);
-            }
-            catalogInOut.cellImpactBurialDepthMeters[cellIndex] = static_cast<float>(updatedBurial);
-        }
-
-        const double strainRate =
-            cellIndex < inputs.strainRateInvariantPerSecond.size()
-                ? std::max(static_cast<double>(inputs.strainRateInvariantPerSecond[cellIndex]), 0.0)
-                : 0.0;
-        const double damage = cellIndex < inputs.plasticDamage.size()
-                                  ? std::clamp(static_cast<double>(inputs.plasticDamage[cellIndex]), 0.0, 1.0)
-                                  : 0.0;
-        const double finiteStrainIncrement =
-            (strainRate * inputs.stepDurationSeconds) * (1.0 + 1.5 * damage) / craterTectonicDegradationStrainScale;
-        const double updatedDegradation =
-            std::clamp(static_cast<double>(catalogInOut.cellImpactDegradation[cellIndex]) + finiteStrainIncrement, 0.0,
-                       maximumCraterDegradationFraction);
-        catalogInOut.cellImpactDegradation[cellIndex] = static_cast<float>(updatedDegradation);
-        if (finiteStrainIncrement > 0.0 && catalogInOut.cellBakedImpactReliefMeters[cellIndex] != 0.0F) {
-            catalogInOut.cellBakedImpactReliefMeters[cellIndex] =
-                static_cast<float>(static_cast<double>(catalogInOut.cellBakedImpactReliefMeters[cellIndex]) *
-                                   std::exp(-std::min(0.5 * finiteStrainIncrement, 40.0)));
-        }
-
-        catalogInOut.cellImpactFluencePerSquareKilometer[cellIndex] = static_cast<float>(updatedFluence);
-        weightedFluenceSum += solidAngle * updatedFluence;
+    for (const auto& local : chunkReductions) {
+        weightedGravitySum += local.weightedGravitySum;
+        solidAngleSum += local.solidAngleSum;
+        solidCrustAngleSum += local.solidCrustAngleSum;
+        weightedFluenceSum += local.weightedFluenceSum;
     }
 
     if (solidAngleSum > 0.0) {

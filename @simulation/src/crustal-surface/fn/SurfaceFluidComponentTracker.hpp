@@ -15,6 +15,7 @@ namespace derivean::simulation::crustalSurface {
 struct SurfaceFluidActiveComponent {
     bool active = false;
     bool inDenseMode = false;
+    bool speculativeBlocked = false;
     double remainingTimeSeconds = 0.0;
     std::uint32_t remainingSubsteps = 0U;
     std::uint32_t totalSubstepsTaken = 0U;

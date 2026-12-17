@@ -1,4 +1,4 @@
-// Cohesive event-driven L_surface gravity-current scheduler (~477 lines): seeds persisted pending mobile cells,
+// Cohesive event-driven L_surface gravity-current scheduler (484 lines): seeds persisted pending mobile cells,
 // orchestrates per-component countdown timestamps, spatial-clustered speculative waves, and dynamic edge merging.
 #include "crustal-surface/fn/AdvanceSurfaceFluidGravityCurrent.hpp"
 
@@ -105,29 +105,11 @@ SurfaceFluidGravityCurrentOutcome advanceSurfaceFluidGravityCurrent(
                                            surfaceGravityMetersPerSecondSquared, preCommitState, workQueue);
     workspace.freeSurfaceMeters = geometry.bedElevationMeters;
 
+    // Defer ~58 MB full-grid dense/sparse substep scratch allocation until a non-speculative substep actually executes.
     SurfaceFluidSubstepScratch scratch{
-        .nextBuffers =
-            {
-                .thicknessMeters = std::vector<double>(cellCount, 0.0),
-                .freeSurfaceMeters = geometry.bedElevationMeters,
-                .temperatureKelvin = std::vector<double>(cellCount, 0.0),
-                .sourceTemperatureKelvin = std::vector<double>(cellCount, 0.0),
-                .cellRheology = std::vector<SurfaceFluidRheologyParameters>(cellCount),
-                .speciesThicknessMeters =
-                    std::vector<double>(static_cast<std::size_t>(cellCount) * activeSpeciesCount, 0.0),
-                .isMobile = std::vector<std::uint8_t>(cellCount, 0U),
-            },
-        .cellSlotOutflowStates = std::vector<SurfaceFluidOutflowSlotState>(static_cast<std::size_t>(cellCount) *
-                                                                           maximumSurfaceFluidNeighborSlots),
-        .cellSlotTransferVolumes =
-            std::vector<double>(static_cast<std::size_t>(cellCount) * maximumSurfaceFluidNeighborSlots, 0.0),
-        .outflowRates = std::vector<double>(cellCount, 0.0),
-        .donorScalars = std::vector<SurfaceFluidDonorScalarState>(cellCount),
-        .activeHeadDropOverArea = std::vector<double>(cellCount, 0.0),
         .isMobile = std::vector<std::uint8_t>(cellCount, 0U),
         .cellOwnerComponent = std::vector<std::int32_t>(cellCount, -1),
         .cellRetiredRemainingTimeSeconds = std::vector<double>(cellCount, -1.0),
-        .updatedStamp = std::vector<std::uint32_t>(cellCount, 0U),
         .breadthFirstSearchStamp = std::vector<std::uint32_t>(cellCount, 0U),
     };
 
@@ -142,6 +124,7 @@ SurfaceFluidGravityCurrentOutcome advanceSurfaceFluidGravityCurrent(
     std::vector<std::uint32_t> scratchUnusedMobileList;
     SpeculativeFluidWaveScratch speculativeWaveScratch{};
     std::size_t speculativeBatchSize = 96U;
+    std::size_t ceilingSpeculativeBatchSize = 24U;
 
     // Seed any carried-over unfinished mobile surface-fluid cells from the previous step or archive restoration
     // before entering the chronological event loop so they resume cleanly with exact species, temperature, and time.
@@ -365,8 +348,26 @@ SurfaceFluidGravityCurrentOutcome advanceSurfaceFluidGravityCurrent(
         if (nextPendingCursor < positiveInjections.size()) {
             const double nextInjectionRemaining = positiveInjections[nextPendingCursor].spreadDurationSeconds;
             const double bestRemaining = component.remainingTimeSeconds;
-            if (nextInjectionRemaining > bestRemaining ||
-                surfaceFluidRemainingTimesEqual(nextInjectionRemaining, bestRemaining)) {
+            if (nextInjectionRemaining > bestRemaining &&
+                !surfaceFluidRemainingTimesEqual(nextInjectionRemaining, bestRemaining)) {
+                if (!component.inDenseMode) {
+                    const std::size_t committedWaveCount = advanceSpeculativeIsolatedFluidWave(
+                        surfaceGrid, radiusSquaredSquareMeters, positiveInjections, nextPendingCursor,
+                        ceilingSpeculativeBatchSize, maximumSubsteps, safeMaximumSpreadTimeSeconds,
+                        exposedCrustFraction, geometry, watchlist, injectionConsumed, workspace, scratch, outcome,
+                        speculativeWaveScratch, workQueue, bestRemaining);
+                    if (committedWaveCount > 0U) {
+                        if (committedWaveCount >= ceilingSpeculativeBatchSize) {
+                            ceilingSpeculativeBatchSize = std::min<std::size_t>(ceilingSpeculativeBatchSize * 2U, 64U);
+                        }
+                        continue;
+                    }
+                    ceilingSpeculativeBatchSize = std::max<std::size_t>(ceilingSpeculativeBatchSize / 2U, 8U);
+                }
+                injectPendingBatchAtTime(nextInjectionRemaining);
+                continue;
+            }
+            if (surfaceFluidRemainingTimesEqual(nextInjectionRemaining, bestRemaining)) {
                 injectPendingBatchAtTime(nextInjectionRemaining);
                 continue;
             }
@@ -387,6 +388,12 @@ SurfaceFluidGravityCurrentOutcome advanceSurfaceFluidGravityCurrent(
             executeDenseSurfaceFluidSubstep(bestComponentIndex, segmentEndRemaining, safeMaximumSpreadTimeSeconds,
                                             exposedCrustFraction, denseThreshold, geometry, workspace, components,
                                             scratch, activeComponentCount, outcome, workQueue);
+            continue;
+        }
+        if (advanceSpeculativeActiveComponentsWave(positiveInjections, nextPendingCursor, safeMaximumSpreadTimeSeconds,
+                                                   exposedCrustFraction, geometry, watchlist, injectionConsumed,
+                                                   workspace, components, scratch, activeComponentCount, outcome,
+                                                   speculativeWaveScratch, workQueue) > 0U) {
             continue;
         }
 

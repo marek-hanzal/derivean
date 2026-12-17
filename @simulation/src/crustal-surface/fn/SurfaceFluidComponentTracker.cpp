@@ -1,4 +1,4 @@
-// Cohesive surface-fluid connected-component tracker (~300 lines): local future-injection watchlist CSR,
+// Cohesive surface-fluid connected-component tracker (309 lines): local future-injection watchlist CSR,
 // retired-cell radiative cooling, breadth-first component formation, merging, and unfinished-volume retirement.
 #include "crustal-surface/fn/SurfaceFluidComponentTracker.hpp"
 
@@ -121,9 +121,11 @@ void mergeFluidComponents(std::uint32_t targetIndex, std::uint32_t sourceIndex,
     target.totalSubstepsTaken = std::max(target.totalSubstepsTaken, source.totalSubstepsTaken);
     target.maximumMobileThicknessMeters =
         std::max(target.maximumMobileThicknessMeters, source.maximumMobileThicknessMeters);
+    target.speculativeBlocked = false;
     source.mobileCells.clear();
     source.active = false;
     source.inDenseMode = false;
+    source.speculativeBlocked = false;
     if (activeComponentCountInOut > 0U) {
         --activeComponentCountInOut;
     }
@@ -230,6 +232,7 @@ void assignInjectedMobileCellsToComponents(
             target.mobileCells.erase(std::unique(target.mobileCells.begin(), target.mobileCells.end()),
                                      target.mobileCells.end());
             target.maximumMobileThicknessMeters = std::max(target.maximumMobileThicknessMeters, groupMaximumThickness);
+            target.speculativeBlocked = false;
             if (target.totalSubstepsTaken > 0U && target.totalSubstepsTaken < maximumSubsteps * 8U) {
                 target.remainingSubsteps = maximumSubsteps;
             }

@@ -5,6 +5,10 @@
 
 #include <span>
 
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
+
 namespace derivean::simulation::crustalImpacts {
 
 // Advects material-bound per-cell impact state across one Deep-Time step with horizontal plate velocity:
@@ -16,6 +20,6 @@ void advectImpactCatalogPerCellState(const world::voronoiSphere::VoronoiSphereGr
                                      double planetRadiusMeters, double stepDurationSeconds,
                                      std::span<const float> plateVelocityEastMetersPerSecond,
                                      std::span<const float> plateVelocityNorthMetersPerSecond,
-                                     ImpactCraterCatalog& catalogInOut);
+                                     ImpactCraterCatalog& catalogInOut, core::WorkQueue* workQueue = nullptr);
 
 } // namespace derivean::simulation::crustalImpacts

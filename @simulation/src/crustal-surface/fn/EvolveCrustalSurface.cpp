@@ -1,4 +1,4 @@
-// Cohesive crustal surface evolution orchestrator (~283 lines): coordinates thin-shell plate motion, conservative
+// Cohesive crustal surface evolution orchestrator (307 lines): coordinates thin-shell plate motion, conservative
 // stratigraphy advection and petrology, surface fluid transport, and physical bolide bombardment feedback.
 #include "crustal-surface/fn/EvolveCrustalSurface.hpp"
 
@@ -16,6 +16,7 @@
 #include "matter/fn/MaterialFields.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "spherical-multigrid/fn/AcquireSphericalGridHierarchy.hpp"
+#include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -33,48 +34,70 @@ struct CellTargetImpactProperties {
     std::vector<double> cohesionPascals;
 };
 
-// Resolves each cell's topmost non-volatile structural rock EOS properties strictly from metadata (zero species
-// checks).
+// Resolves each cell's topmost non-volatile structural rock EOS properties strictly from metadata in parallel.
 [[nodiscard]] CellTargetImpactProperties resolveCellTargetImpactProperties(const CrustalSurfaceState& state,
-                                                                           const SpeciesPropertyLookup& lookup) {
+                                                                           const SpeciesPropertyLookup& lookup,
+                                                                           core::WorkQueue* workQueue) {
     const std::uint32_t cellCount = state.cellCount;
-    CellTargetImpactProperties properties{
-        .solidusTemperatureKelvin = std::vector<double>(cellCount, 1320.0),
-        .liquidusTemperatureKelvin = std::vector<double>(cellCount, 1520.0),
-        .rockDensityKilogramsPerCubicMeter = std::vector<double>(cellCount, 2950.0),
-        .specificHeatJoulesPerKilogramKelvin = std::vector<double>(cellCount, 1250.0),
-        .latentHeatJoulesPerKilogram = std::vector<double>(cellCount, 5.5e5),
-        .cohesionPascals = std::vector<double>(cellCount, 20.0e6),
-    };
-    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-        for (int layer = static_cast<int>(crustalStratigraphyLayerCount) - 1; layer >= 0; --layer) {
-            const auto layerIndex = static_cast<std::uint32_t>(layer);
-            const float thickness = state.layerThicknessMeters[layerIndex][cellIndex];
-            if (layerIndex != basementLayerIndex && !(thickness > 1.0F)) {
-                continue;
+    CellTargetImpactProperties properties{};
+    properties.solidusTemperatureKelvin.resize(cellCount);
+    properties.liquidusTemperatureKelvin.resize(cellCount);
+    properties.rockDensityKilogramsPerCubicMeter.resize(cellCount);
+    properties.specificHeatJoulesPerKilogramKelvin.resize(cellCount);
+    properties.latentHeatJoulesPerKilogram.resize(cellCount);
+    properties.cohesionPascals.resize(cellCount);
+
+    constexpr std::size_t chunkSize = 4096U;
+    const std::size_t chunkCount =
+        std::max<std::size_t>(1U, (static_cast<std::size_t>(cellCount) + chunkSize - 1U) / chunkSize);
+    const auto resolveChunk = [&](std::size_t chunkIndex) noexcept {
+        const auto beginCell = static_cast<std::uint32_t>(chunkIndex * chunkSize);
+        const auto endCell = static_cast<std::uint32_t>(
+            std::min<std::size_t>(static_cast<std::size_t>(beginCell) + chunkSize, cellCount));
+        for (std::uint32_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
+            double solidusKelvin = 1320.0;
+            double liquidusKelvin = 1520.0;
+            double rockDensity = 2950.0;
+            double specificHeat = 1250.0;
+            double latentHeat = 5.5e5;
+            double cohesion = 20.0e6;
+            for (int layer = static_cast<int>(crustalStratigraphyLayerCount) - 1; layer >= 0; --layer) {
+                const auto layerIndex = static_cast<std::uint32_t>(layer);
+                const float thickness = state.layerThicknessMeters[layerIndex][cellIndex];
+                if (layerIndex != basementLayerIndex && !(thickness > 1.0F)) {
+                    continue;
+                }
+                const std::uint8_t primaryKey = state.layerPrimarySpeciesKeys[layerIndex][cellIndex];
+                if (primaryKey >= maximumIndexedSpeciesKey || lookup.equations[primaryKey] == nullptr) {
+                    continue;
+                }
+                const auto& equation = *lookup.equations[primaryKey];
+                if (equation.volatileCondensationTemperatureKelvin > 0.0 && layerIndex != basementLayerIndex) {
+                    continue;
+                }
+                solidusKelvin = std::max(equation.solidus.referenceTemperatureKelvin, 500.0);
+                liquidusKelvin = equation.liquidus.has_value()
+                                     ? std::max(equation.liquidus->referenceTemperatureKelvin, solidusKelvin)
+                                     : (solidusKelvin + std::max(equation.meltingBandKelvin, 50.0));
+                rockDensity = std::max(equation.referenceDensityKilogramsPerCubicMeter, 500.0);
+                specificHeat = std::max(equation.specificHeatCapacityJoulesPerKilogramKelvin, 100.0);
+                latentHeat = std::max(equation.latentHeatOfFusionJoulesPerKilogram, 0.0);
+                cohesion = std::max(equation.cohesionPascals, 1.0e5);
+                break;
             }
-            const std::uint8_t primaryKey = state.layerPrimarySpeciesKeys[layerIndex][cellIndex];
-            if (primaryKey >= maximumIndexedSpeciesKey || lookup.equations[primaryKey] == nullptr) {
-                continue;
-            }
-            const auto& equation = *lookup.equations[primaryKey];
-            if (equation.volatileCondensationTemperatureKelvin > 0.0 && layerIndex != basementLayerIndex) {
-                continue;
-            }
-            const double solidusKelvin = std::max(equation.solidus.referenceTemperatureKelvin, 500.0);
-            const double liquidusKelvin = equation.liquidus.has_value()
-                                              ? std::max(equation.liquidus->referenceTemperatureKelvin, solidusKelvin)
-                                              : (solidusKelvin + std::max(equation.meltingBandKelvin, 50.0));
             properties.solidusTemperatureKelvin[cellIndex] = solidusKelvin;
             properties.liquidusTemperatureKelvin[cellIndex] = liquidusKelvin;
-            properties.rockDensityKilogramsPerCubicMeter[cellIndex] =
-                std::max(equation.referenceDensityKilogramsPerCubicMeter, 500.0);
-            properties.specificHeatJoulesPerKilogramKelvin[cellIndex] =
-                std::max(equation.specificHeatCapacityJoulesPerKilogramKelvin, 100.0);
-            properties.latentHeatJoulesPerKilogram[cellIndex] =
-                std::max(equation.latentHeatOfFusionJoulesPerKilogram, 0.0);
-            properties.cohesionPascals[cellIndex] = std::max(equation.cohesionPascals, 1.0e5);
-            break;
+            properties.rockDensityKilogramsPerCubicMeter[cellIndex] = rockDensity;
+            properties.specificHeatJoulesPerKilogramKelvin[cellIndex] = specificHeat;
+            properties.latentHeatJoulesPerKilogram[cellIndex] = latentHeat;
+            properties.cohesionPascals[cellIndex] = cohesion;
+        }
+    };
+    if (workQueue != nullptr && chunkCount >= 2U) {
+        workQueue->runBatch(chunkCount, resolveChunk);
+    } else {
+        for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {
+            resolveChunk(chunkIndex);
         }
     }
     return properties;
@@ -219,7 +242,8 @@ std::expected<CrustalSurfaceResult, std::string> evolveCrustalSurface(
         if (workingState.impactCatalog.bombardmentSeed == 0U) {
             workingState.impactCatalog = crustalImpacts::initializeImpactCraterCatalog(fields, surfaceGrid);
         }
-        const CellTargetImpactProperties targetProperties = resolveCellTargetImpactProperties(workingState, lookup);
+        const CellTargetImpactProperties targetProperties =
+            resolveCellTargetImpactProperties(workingState, lookup, workQueue);
         const double totalPlanetMassKilograms = world::componentMassKilograms(fields.components);
         const double escapeVelocityMetersPerSecond =
             std::sqrt((2.0 * gravity::newtonianGravitationalConstantCubicMetersPerKilogramSecondSquared *
@@ -246,8 +270,8 @@ std::expected<CrustalSurfaceResult, std::string> evolveCrustalSurface(
             .stepDepositedSurfaceFluidThicknessMeters = stepDepositedFluidThicknessMeters,
         };
         crustalImpacts::CrustalImpactSurfaceFeedback impactFeedback{};
-        const auto impactSummary = crustalImpacts::evolveCrustalImpacts(surfaceGrid, impactInputs,
-                                                                        workingState.impactCatalog, &impactFeedback);
+        const auto impactSummary = crustalImpacts::evolveCrustalImpacts(
+            surfaceGrid, impactInputs, workingState.impactCatalog, &impactFeedback, workQueue);
         applyImpactSurfaceFeedback(surfaceGrid, lookup, upperMantleDensities, impactFeedback, workingState);
 
         if (impactFeedback.hasAnyStratigraphyOrReliefChange || impactSummary.newlyBakedBasinCount > 0U ||

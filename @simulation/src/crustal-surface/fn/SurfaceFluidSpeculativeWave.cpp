@@ -1,4 +1,4 @@
-// Cohesive spatial-clustered speculative parallel wave scheduler (~500 lines): groups a wide chronological
+// Cohesive spatial-clustered speculative parallel wave scheduler (745 lines): groups a wide chronological
 // batch of surface-fluid injections into spatially separated clusters via geodesic proximity Union-Find,
 // evaluates all clusters concurrently in LPT order inside compact per-worker L1 workspaces, and commits
 // the maximal conflict-free causally closed chronological prefix with 100% bit-exact sequential equivalence.
@@ -9,22 +9,124 @@
 #include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <limits>
-#include <mutex>
 #include <numeric>
 #include <vector>
 
 namespace derivean::simulation::crustalSurface {
 namespace {
 
+constexpr std::size_t maximumSpeculativeActiveComponentCells = 2048U;
+
 struct InjectionCluster {
     std::vector<std::size_t> injectionIndices;
     std::vector<std::size_t> batchSlots;
     std::size_t minimumBatchSlot = 0U;
     std::size_t maximumBatchSlot = 0U;
-    double totalVolumeCubicMeters = 0.0;
+    double estimatedWorkScore = 0.0;
 };
+
+[[nodiscard]] bool hasAnyActiveOwnerInOneRing(const SurfaceFluidTransportGeometry& geometry,
+                                              std::span<const std::uint32_t> sourceCells,
+                                              std::span<const std::int32_t> cellOwnerComponent) noexcept {
+    if (cellOwnerComponent.empty()) {
+        return false;
+    }
+    for (const std::uint32_t cellIndex : sourceCells) {
+        if (cellOwnerComponent[cellIndex] >= 0) {
+            return true;
+        }
+        const std::uint8_t neighborCount = geometry.neighborCounts[cellIndex];
+        const std::size_t baseSlot = static_cast<std::size_t>(cellIndex) * maximumSurfaceFluidNeighborSlots;
+        for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
+            if (cellOwnerComponent[geometry.outflowNeighborEdges[baseSlot + slot].neighborCellIndex] >= 0) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+template <typename RunTask>
+void runLockFreeSpeculativePool(std::size_t taskCount, std::size_t workerScratchCount, core::WorkQueue* workQueue,
+                                RunTask&& runTask) {
+    if (taskCount == 0U) {
+        return;
+    }
+    if (workQueue == nullptr || taskCount < 2U || workerScratchCount < 2U) {
+        for (std::size_t taskIndex = 0U; taskIndex < taskCount; ++taskIndex) {
+            runTask(taskIndex, 0U);
+        }
+        return;
+    }
+    const std::size_t workerSlots = std::min(taskCount, workerScratchCount);
+    std::atomic<std::size_t> nextTaskIndex{0U};
+    workQueue->runBatch(workerSlots, [&](std::size_t workerSlot) {
+        for (;;) {
+            const std::size_t taskIndex = nextTaskIndex.fetch_add(1U, std::memory_order_relaxed);
+            if (taskIndex >= taskCount) {
+                break;
+            }
+            runTask(taskIndex, workerSlot);
+        }
+    });
+}
+
+void commitSpeculativeResultCellsToWorkspace(const SpeculativeClusterResult& result,
+                                             SurfaceFluidTransportWorkspace& workspaceInOut,
+                                             SurfaceFluidSubstepScratch& scratchInOut,
+                                             SurfaceFluidGravityCurrentOutcome& outcomeInOut,
+                                             std::vector<SpeculativeUnfinishedRetirement>& allUnfinishedRetirements) {
+    const std::size_t globalSpeciesCount = workspaceInOut.activeSpeciesCount;
+    const std::size_t localSpeciesCount = result.localActiveSpeciesSlots.size();
+    for (std::size_t localIndex = 0U; localIndex < result.localToGlobalCells.size(); ++localIndex) {
+        const std::uint32_t globalCell = result.localToGlobalCells[localIndex];
+        workspaceInOut.thicknessMeters[globalCell] = result.thicknessMeters[localIndex];
+        workspaceInOut.freeSurfaceMeters[globalCell] = result.freeSurfaceMeters[localIndex];
+        workspaceInOut.temperatureKelvin[globalCell] = result.temperatureKelvin[localIndex];
+        workspaceInOut.sourceTemperatureKelvin[globalCell] = result.sourceTemperatureKelvin[localIndex];
+        workspaceInOut.cellRheology[globalCell] = result.cellRheology[localIndex];
+        double* targetSpecies =
+            workspaceInOut.speciesThicknessMeters.data() + static_cast<std::size_t>(globalCell) * globalSpeciesCount;
+        const double* sourceSpecies = result.localSpeciesThicknessMeters.data() + localIndex * localSpeciesCount;
+        for (std::size_t localSlot = 0U; localSlot < localSpeciesCount; ++localSlot) {
+            targetSpecies[result.localActiveSpeciesSlots[localSlot]] = sourceSpecies[localSlot];
+        }
+        if (result.thicknessMeters[localIndex] > 0.0) {
+            workspaceInOut.isActive[globalCell] = 1U;
+        }
+        workspaceInOut.isPendingMobile[globalCell] = result.isPendingMobile[localIndex];
+        workspaceInOut.pendingRemainingTimeSeconds[globalCell] = result.pendingRemainingTimeSeconds[localIndex];
+        scratchInOut.isMobile[globalCell] = 0U;
+        scratchInOut.cellOwnerComponent[globalCell] = -1;
+        scratchInOut.cellRetiredRemainingTimeSeconds[globalCell] = result.retiredRemainingTimeSeconds[localIndex];
+    }
+    outcomeInOut.elapsedSpreadSeconds = std::max(outcomeInOut.elapsedSpreadSeconds, result.maximumElapsedSpreadSeconds);
+    allUnfinishedRetirements.insert(allUnfinishedRetirements.end(), result.unfinishedRetirements.begin(),
+                                    result.unfinishedRetirements.end());
+}
+
+void commitCanonicalUnfinishedRetirements(std::vector<SpeculativeUnfinishedRetirement>& allUnfinishedRetirements,
+                                          SurfaceFluidGravityCurrentOutcome& outcomeInOut) {
+    if (allUnfinishedRetirements.size() > 1U) {
+        std::ranges::sort(allUnfinishedRetirements, [](const SpeculativeUnfinishedRetirement& left,
+                                                       const SpeculativeUnfinishedRetirement& right) noexcept {
+            if (!surfaceFluidRemainingTimesEqual(left.unfinishedRemainingTimeSeconds,
+                                                 right.unfinishedRemainingTimeSeconds)) {
+                return left.unfinishedRemainingTimeSeconds > right.unfinishedRemainingTimeSeconds;
+            }
+            return left.firstUnfinishedMobileGlobalCell < right.firstUnfinishedMobileGlobalCell;
+        });
+    }
+    for (const auto& retirement : allUnfinishedRetirements) {
+        outcomeInOut.unfinishedMobileFluidVolumeCubicMeters += retirement.unfinishedVolumeCubicMeters;
+        outcomeInOut.unfinishedSpreadDurationSeconds =
+            std::max(outcomeInOut.unfinishedSpreadDurationSeconds, retirement.unfinishedRemainingTimeSeconds);
+        ++outcomeInOut.unfinishedFluidComponentCount;
+    }
+}
 
 [[nodiscard]] bool footprintConflictsWithCommittedWave(const SurfaceFluidTransportGeometry& geometry,
                                                        std::span<const std::uint32_t> localToGlobalCells,
@@ -204,7 +306,7 @@ std::size_t advanceSpeculativeIsolatedFluidWave(
     const SurfaceFluidFutureInjectionWatchlist& watchlist, std::vector<std::uint8_t>& injectionConsumedInOut,
     SurfaceFluidTransportWorkspace& workspaceInOut, SurfaceFluidSubstepScratch& scratchInOut,
     SurfaceFluidGravityCurrentOutcome& outcomeInOut, SpeculativeFluidWaveScratch& waveScratchInOut,
-    core::WorkQueue* workQueue) {
+    core::WorkQueue* workQueue, double activeComponentCeilingRemainingSeconds) {
     initializeInjectionGeometryIfNeeded(surfaceGrid, positiveInjections, waveScratchInOut);
 
     const std::size_t totalPositive = positiveInjections.size();
@@ -212,11 +314,15 @@ std::size_t advanceSpeculativeIsolatedFluidWave(
     if (waveScratchInOut.dirtyCellStamp.size() != cellCount) {
         waveScratchInOut.dirtyCellStamp.assign(cellCount, 0U);
     }
+    const bool hasActiveComponentCeiling = activeComponentCeilingRemainingSeconds >= 0.0;
+    const std::span<const std::int32_t> activeOwnerSpan =
+        hasActiveComponentCeiling ? std::span<const std::int32_t>(scratchInOut.cellOwnerComponent)
+                                  : std::span<const std::int32_t>{};
 
     // Build a contiguous unconsumed batch and cluster spatially close injections so nearby chronological
     // eruptions execute sequentially in one L1 workspace while distant clusters run in parallel without barriers.
     constexpr double clusterProximityBaseRadians = 0.22;
-    constexpr std::size_t maximumInjectionsPerCluster = 8U;
+    constexpr std::size_t maximumInjectionsPerCluster = 4U;
     std::vector<std::size_t> batchIndices;
     batchIndices.reserve(maximumBatchSize);
     std::vector<std::size_t> unionParents;
@@ -228,7 +334,18 @@ std::size_t advanceSpeculativeIsolatedFluidWave(
         if (injectionConsumedInOut[index] != 0U) {
             continue;
         }
-        if (!areExpectedMobileSourceCellsConnected(surfaceGrid, radiusSquaredSquareMeters, positiveInjections[index],
+        const auto& candidateInjection = positiveInjections[index];
+        if (hasActiveComponentCeiling &&
+            (!(candidateInjection.spreadDurationSeconds > activeComponentCeilingRemainingSeconds) ||
+             surfaceFluidRemainingTimesEqual(candidateInjection.spreadDurationSeconds,
+                                             activeComponentCeilingRemainingSeconds))) {
+            break;
+        }
+        if (hasActiveComponentCeiling && candidateInjection.distribution != nullptr &&
+            hasAnyActiveOwnerInOneRing(geometry, candidateInjection.distribution->sourceCells, activeOwnerSpan)) {
+            break;
+        }
+        if (!areExpectedMobileSourceCellsConnected(surfaceGrid, radiusSquaredSquareMeters, candidateInjection,
                                                    exposedCrustFraction, geometry, workspaceInOut,
                                                    scratchInOut.cellRetiredRemainingTimeSeconds)) {
             break;
@@ -284,10 +401,12 @@ std::size_t advanceSpeculativeIsolatedFluidWave(
             clusters.push_back(InjectionCluster{.minimumBatchSlot = slot, .maximumBatchSlot = slot});
         }
         auto& cluster = clusters[clusterId];
-        cluster.injectionIndices.push_back(batchIndices[slot]);
+        const std::size_t injectionIndex = batchIndices[slot];
+        cluster.injectionIndices.push_back(injectionIndex);
         cluster.batchSlots.push_back(slot);
         cluster.maximumBatchSlot = slot;
-        cluster.totalVolumeCubicMeters += positiveInjections[batchIndices[slot]].emergingFluidVolumeCubicMeters;
+        cluster.estimatedWorkScore += positiveInjections[injectionIndex].emergingFluidVolumeCubicMeters *
+                                      std::max(positiveInjections[injectionIndex].spreadDurationSeconds, 1.0);
     }
 
     if (waveScratchInOut.clusterResults.size() < clusters.size()) {
@@ -296,8 +415,8 @@ std::size_t advanceSpeculativeIsolatedFluidWave(
     std::vector<std::size_t> executionOrder(clusters.size());
     std::iota(executionOrder.begin(), executionOrder.end(), 0U);
     std::ranges::sort(executionOrder, [&](std::size_t leftId, std::size_t rightId) noexcept {
-        if (clusters[leftId].totalVolumeCubicMeters != clusters[rightId].totalVolumeCubicMeters) {
-            return clusters[leftId].totalVolumeCubicMeters > clusters[rightId].totalVolumeCubicMeters;
+        if (clusters[leftId].estimatedWorkScore != clusters[rightId].estimatedWorkScore) {
+            return clusters[leftId].estimatedWorkScore > clusters[rightId].estimatedWorkScore;
         }
         return leftId < rightId;
     });
@@ -306,36 +425,18 @@ std::size_t advanceSpeculativeIsolatedFluidWave(
     if (waveScratchInOut.workerExecutionScratches.size() < workerScratchCount) {
         waveScratchInOut.workerExecutionScratches.resize(workerScratchCount);
     }
-    std::vector<std::size_t> freeScratchIndices(workerScratchCount);
-    std::iota(freeScratchIndices.begin(), freeScratchIndices.end(), 0U);
-    std::mutex scratchPoolMutex;
 
     const auto dispatchClusterEvaluations = [&](std::span<const std::size_t> clusterIds) {
-        const auto runSingleCluster = [&](std::size_t taskIndex) {
-            const std::size_t clusterId = clusterIds[taskIndex];
-            std::size_t scratchIndex = 0U;
-            if (workerScratchCount > 1U) {
-                const std::lock_guard lock{scratchPoolMutex};
-                scratchIndex = freeScratchIndices.back();
-                freeScratchIndices.pop_back();
-            }
-            runClusteredSpeculativeInjections(
-                clusters[clusterId].injectionIndices, startCursor, surfaceGrid, radiusSquaredSquareMeters,
-                positiveInjections, maximumSubsteps, safeMaximumSpreadTimeSeconds, exposedCrustFraction, geometry,
-                watchlist, injectionConsumedInOut, workspaceInOut, scratchInOut.cellRetiredRemainingTimeSeconds,
-                waveScratchInOut.workerExecutionScratches[scratchIndex], waveScratchInOut.clusterResults[clusterId]);
-            if (workerScratchCount > 1U) {
-                const std::lock_guard lock{scratchPoolMutex};
-                freeScratchIndices.push_back(scratchIndex);
-            }
-        };
-        if (workQueue != nullptr && clusterIds.size() >= 2U) {
-            workQueue->runBatch(clusterIds.size(), runSingleCluster);
-        } else {
-            for (std::size_t taskIndex = 0U; taskIndex < clusterIds.size(); ++taskIndex) {
-                runSingleCluster(taskIndex);
-            }
-        }
+        runLockFreeSpeculativePool(
+            clusterIds.size(), workerScratchCount, workQueue, [&](std::size_t taskIndex, std::size_t workerSlot) {
+                const std::size_t clusterId = clusterIds[taskIndex];
+                runClusteredSpeculativeInjections(
+                    clusters[clusterId].injectionIndices, startCursor, surfaceGrid, radiusSquaredSquareMeters,
+                    positiveInjections, maximumSubsteps, safeMaximumSpreadTimeSeconds, exposedCrustFraction, geometry,
+                    watchlist, injectionConsumedInOut, workspaceInOut, scratchInOut.cellRetiredRemainingTimeSeconds,
+                    activeOwnerSpan, activeComponentCeilingRemainingSeconds,
+                    waveScratchInOut.workerExecutionScratches[workerSlot], waveScratchInOut.clusterResults[clusterId]);
+            });
     };
 
     dispatchClusterEvaluations(executionOrder);
@@ -372,8 +473,6 @@ std::size_t advanceSpeculativeIsolatedFluidWave(
 
     std::size_t commitLimit = validateClusterPrefix(batchIndices.size());
 
-    // If an abort/conflict occurred mid-batch, truncate and re-evaluate ONLY the few straddling clusters
-    // so the entire clean prefix [0, commitLimit) still commits in this wave without wasting the batch.
     if (commitLimit > 0U && commitLimit < batchIndices.size()) {
         std::vector<std::size_t> straddlingClusters;
         for (std::size_t clusterId = 0U; clusterId < clusters.size(); ++clusterId) {
@@ -398,7 +497,7 @@ std::size_t advanceSpeculativeIsolatedFluidWave(
         }
     }
 
-    // Phase 2: enforce unsplit clusters and exact causal closure before next uncommitted injection.
+    // Phase 2: enforce unsplit clusters and exact causal closure before next uncommitted injection or active component.
     bool changed = true;
     while (changed && commitLimit > 0U) {
         changed = false;
@@ -424,16 +523,21 @@ std::size_t advanceSpeculativeIsolatedFluidWave(
                 ++nextUncommitted;
             }
         }
-        if (nextUncommitted < totalPositive) {
-            const double nextRemaining = positiveInjections[nextUncommitted].spreadDurationSeconds;
+        const bool hasBarrier = (nextUncommitted < totalPositive) || hasActiveComponentCeiling;
+        if (hasBarrier) {
+            double barrierRemaining = hasActiveComponentCeiling ? activeComponentCeilingRemainingSeconds : -1.0;
+            if (nextUncommitted < totalPositive) {
+                barrierRemaining =
+                    std::max(barrierRemaining, positiveInjections[nextUncommitted].spreadDurationSeconds);
+            }
             for (std::size_t clusterId = 0U; clusterId < clusters.size(); ++clusterId) {
                 if (clusters[clusterId].minimumBatchSlot >= commitLimit) {
                     break;
                 }
                 const double earliestFinish =
                     waveScratchInOut.clusterResults[clusterId].minimumFinalRemainingTimeSeconds;
-                if (!(earliestFinish > nextRemaining) ||
-                    surfaceFluidRemainingTimesEqual(earliestFinish, nextRemaining)) {
+                if (!(earliestFinish > barrierRemaining) ||
+                    surfaceFluidRemainingTimesEqual(earliestFinish, barrierRemaining)) {
                     commitLimit = clusters[clusterId].minimumBatchSlot;
                     changed = true;
                     break;
@@ -447,7 +551,6 @@ std::size_t advanceSpeculativeIsolatedFluidWave(
     }
 
     // Phase 3: commit every cluster completely contained in [0, commitLimit).
-    const std::size_t globalSpeciesCount = workspaceInOut.activeSpeciesCount;
     std::vector<SpeculativeUnfinishedRetirement> allUnfinishedRetirements;
     for (std::size_t clusterId = 0U; clusterId < clusters.size(); ++clusterId) {
         if (clusters[clusterId].minimumBatchSlot >= commitLimit) {
@@ -456,53 +559,186 @@ std::size_t advanceSpeculativeIsolatedFluidWave(
         for (const std::size_t injectionIndex : clusters[clusterId].injectionIndices) {
             injectionConsumedInOut[injectionIndex] = 1U;
         }
-        const auto& result = waveScratchInOut.clusterResults[clusterId];
-        const std::size_t localSpeciesCount = result.localActiveSpeciesSlots.size();
-        for (std::size_t localIndex = 0U; localIndex < result.localToGlobalCells.size(); ++localIndex) {
-            const std::uint32_t globalCell = result.localToGlobalCells[localIndex];
-            workspaceInOut.thicknessMeters[globalCell] = result.thicknessMeters[localIndex];
-            workspaceInOut.freeSurfaceMeters[globalCell] = result.freeSurfaceMeters[localIndex];
-            workspaceInOut.temperatureKelvin[globalCell] = result.temperatureKelvin[localIndex];
-            workspaceInOut.sourceTemperatureKelvin[globalCell] = result.sourceTemperatureKelvin[localIndex];
-            workspaceInOut.cellRheology[globalCell] = result.cellRheology[localIndex];
-            double* targetSpecies = workspaceInOut.speciesThicknessMeters.data() +
-                                    static_cast<std::size_t>(globalCell) * globalSpeciesCount;
-            const double* sourceSpecies = result.localSpeciesThicknessMeters.data() + localIndex * localSpeciesCount;
-            for (std::size_t localSlot = 0U; localSlot < localSpeciesCount; ++localSlot) {
-                targetSpecies[result.localActiveSpeciesSlots[localSlot]] = sourceSpecies[localSlot];
-            }
-            if (result.thicknessMeters[localIndex] > 0.0) {
-                workspaceInOut.isActive[globalCell] = 1U;
-            }
-            workspaceInOut.isPendingMobile[globalCell] = result.isPendingMobile[localIndex];
-            workspaceInOut.pendingRemainingTimeSeconds[globalCell] = result.pendingRemainingTimeSeconds[localIndex];
-            scratchInOut.isMobile[globalCell] = 0U;
-            scratchInOut.cellOwnerComponent[globalCell] = -1;
-            scratchInOut.cellRetiredRemainingTimeSeconds[globalCell] = result.retiredRemainingTimeSeconds[localIndex];
+        commitSpeculativeResultCellsToWorkspace(waveScratchInOut.clusterResults[clusterId], workspaceInOut,
+                                                scratchInOut, outcomeInOut, allUnfinishedRetirements);
+    }
+    commitCanonicalUnfinishedRetirements(allUnfinishedRetirements, outcomeInOut);
+    return commitLimit;
+}
+
+std::size_t advanceSpeculativeActiveComponentsWave(
+    std::span<const SurfaceFluidScheduledInjection> positiveInjections, std::size_t nextPendingCursor,
+    double safeMaximumSpreadTimeSeconds, double exposedCrustFraction, const SurfaceFluidTransportGeometry& geometry,
+    const SurfaceFluidFutureInjectionWatchlist& watchlist, std::span<const std::uint8_t> injectionConsumed,
+    SurfaceFluidTransportWorkspace& workspaceInOut, std::vector<SurfaceFluidActiveComponent>& componentsInOut,
+    SurfaceFluidSubstepScratch& scratchInOut, std::uint32_t& activeComponentCountInOut,
+    SurfaceFluidGravityCurrentOutcome& outcomeInOut, SpeculativeFluidWaveScratch& waveScratchInOut,
+    core::WorkQueue* workQueue) {
+    const std::uint32_t cellCount = static_cast<std::uint32_t>(geometry.neighborCounts.size());
+    if (waveScratchInOut.dirtyCellStamp.size() != cellCount) {
+        waveScratchInOut.dirtyCellStamp.assign(cellCount, 0U);
+    }
+
+    double waveFloorRemaining = (nextPendingCursor < positiveInjections.size())
+                                    ? positiveInjections[nextPendingCursor].spreadDurationSeconds
+                                    : 0.0;
+    for (std::uint32_t componentIndex = 0U; componentIndex < componentsInOut.size(); ++componentIndex) {
+        const auto& component = componentsInOut[componentIndex];
+        if (!component.active) {
+            continue;
         }
-        outcomeInOut.elapsedSpreadSeconds =
-            std::max(outcomeInOut.elapsedSpreadSeconds, result.maximumElapsedSpreadSeconds);
-        allUnfinishedRetirements.insert(allUnfinishedRetirements.end(), result.unfinishedRetirements.begin(),
-                                        result.unfinishedRetirements.end());
+        if (component.inDenseMode || component.speculativeBlocked ||
+            component.mobileCells.size() > maximumSpeculativeActiveComponentCells) {
+            waveFloorRemaining = std::max(waveFloorRemaining, component.remainingTimeSeconds);
+        }
     }
 
-    if (allUnfinishedRetirements.size() > 1U) {
-        std::ranges::sort(allUnfinishedRetirements, [](const SpeculativeUnfinishedRetirement& left,
-                                                       const SpeculativeUnfinishedRetirement& right) noexcept {
-            if (!surfaceFluidRemainingTimesEqual(left.unfinishedRemainingTimeSeconds,
-                                                 right.unfinishedRemainingTimeSeconds)) {
-                return left.unfinishedRemainingTimeSeconds > right.unfinishedRemainingTimeSeconds;
-            }
-            return left.firstUnfinishedMobileGlobalCell < right.firstUnfinishedMobileGlobalCell;
+    std::vector<std::uint32_t> candidateComponents;
+    candidateComponents.reserve(componentsInOut.size());
+    for (std::uint32_t componentIndex = 0U; componentIndex < componentsInOut.size(); ++componentIndex) {
+        const auto& component = componentsInOut[componentIndex];
+        if (!component.active || component.inDenseMode || component.speculativeBlocked ||
+            component.mobileCells.empty() || component.mobileCells.size() > maximumSpeculativeActiveComponentCells ||
+            component.remainingSubsteps == 0U || !(component.remainingTimeSeconds > waveFloorRemaining) ||
+            (waveFloorRemaining > 0.0 &&
+             surfaceFluidRemainingTimesEqual(component.remainingTimeSeconds, waveFloorRemaining))) {
+            continue;
+        }
+        candidateComponents.push_back(componentIndex);
+    }
+    if (candidateComponents.empty()) {
+        return 0U;
+    }
+
+    std::ranges::sort(candidateComponents, [&](std::uint32_t leftIndex, std::uint32_t rightIndex) noexcept {
+        const auto& left = componentsInOut[leftIndex];
+        const auto& right = componentsInOut[rightIndex];
+        if (!surfaceFluidRemainingTimesEqual(left.remainingTimeSeconds, right.remainingTimeSeconds)) {
+            return left.remainingTimeSeconds > right.remainingTimeSeconds;
+        }
+        return left.mobileCells.front() < right.mobileCells.front();
+    });
+
+    if (waveScratchInOut.clusterResults.size() < candidateComponents.size()) {
+        waveScratchInOut.clusterResults.resize(candidateComponents.size());
+    }
+    std::vector<std::size_t> executionOrder(candidateComponents.size());
+    std::iota(executionOrder.begin(), executionOrder.end(), 0U);
+    std::ranges::sort(executionOrder, [&](std::size_t leftSlot, std::size_t rightSlot) noexcept {
+        const std::size_t leftSize = componentsInOut[candidateComponents[leftSlot]].mobileCells.size();
+        const std::size_t rightSize = componentsInOut[candidateComponents[rightSlot]].mobileCells.size();
+        if (leftSize != rightSize) {
+            return leftSize > rightSize;
+        }
+        return leftSlot < rightSlot;
+    });
+
+    const std::size_t workerScratchCount = workQueue != nullptr ? workQueue->threadCount() : 1U;
+    if (waveScratchInOut.workerExecutionScratches.size() < workerScratchCount) {
+        waveScratchInOut.workerExecutionScratches.resize(workerScratchCount);
+    }
+
+    runLockFreeSpeculativePool(
+        executionOrder.size(), workerScratchCount, workQueue, [&](std::size_t taskIndex, std::size_t workerSlot) {
+            const std::size_t candidateSlot = executionOrder[taskIndex];
+            const std::uint32_t componentIndex = candidateComponents[candidateSlot];
+            runSpeculativeExistingFluidComponent(
+                componentIndex, componentsInOut[componentIndex], waveFloorRemaining, positiveInjections,
+                safeMaximumSpreadTimeSeconds, exposedCrustFraction, geometry, watchlist, injectionConsumed,
+                workspaceInOut, scratchInOut.cellRetiredRemainingTimeSeconds, scratchInOut.cellOwnerComponent,
+                waveScratchInOut.workerExecutionScratches[workerSlot], waveScratchInOut.clusterResults[candidateSlot]);
         });
-    }
-    for (const auto& retirement : allUnfinishedRetirements) {
-        outcomeInOut.unfinishedMobileFluidVolumeCubicMeters += retirement.unfinishedVolumeCubicMeters;
-        outcomeInOut.unfinishedSpreadDurationSeconds =
-            std::max(outcomeInOut.unfinishedSpreadDurationSeconds, retirement.unfinishedRemainingTimeSeconds);
-        ++outcomeInOut.unfinishedFluidComponentCount;
+
+    const std::uint32_t checkStamp = ++waveScratchInOut.waveStampCounter;
+    std::size_t commitLimit = candidateComponents.size();
+    bool stampedAny = false;
+    std::size_t firstFailureSlot = candidateComponents.size();
+    for (std::size_t candidateSlot = 0U; candidateSlot < candidateComponents.size(); ++candidateSlot) {
+        const auto& result = waveScratchInOut.clusterResults[candidateSlot];
+        if (result.aborted) {
+            componentsInOut[candidateComponents[candidateSlot]].speculativeBlocked = true;
+            if (commitLimit == candidateComponents.size()) {
+                commitLimit = candidateSlot;
+                firstFailureSlot = candidateSlot;
+            }
+            continue;
+        }
+        if (commitLimit < candidateComponents.size()) {
+            continue;
+        }
+        if (stampedAny && footprintConflictsWithCommittedWave(geometry, result.localToGlobalCells,
+                                                              waveScratchInOut.dirtyCellStamp, checkStamp)) {
+            commitLimit = candidateSlot;
+            firstFailureSlot = candidateSlot;
+            continue;
+        }
+        for (const std::uint32_t globalCell : result.localToGlobalCells) {
+            waveScratchInOut.dirtyCellStamp[globalCell] = checkStamp;
+        }
+        stampedAny = true;
     }
 
+    // If any candidate aborted or conflicted, enforce causal closure before its start remaining time.
+    while (commitLimit > 0U && commitLimit < candidateComponents.size()) {
+        const double barrierRemaining = componentsInOut[candidateComponents[commitLimit]].remainingTimeSeconds;
+        bool shrunk = false;
+        for (std::size_t candidateSlot = 0U; candidateSlot < commitLimit; ++candidateSlot) {
+            const double earliestFinish =
+                waveScratchInOut.clusterResults[candidateSlot].minimumFinalRemainingTimeSeconds;
+            if (!(earliestFinish > barrierRemaining) ||
+                surfaceFluidRemainingTimesEqual(earliestFinish, barrierRemaining)) {
+                commitLimit = candidateSlot;
+                shrunk = true;
+                break;
+            }
+        }
+        if (!shrunk) {
+            break;
+        }
+    }
+
+    if (commitLimit == 0U) {
+        if (firstFailureSlot < candidateComponents.size()) {
+            componentsInOut[candidateComponents[firstFailureSlot]].speculativeBlocked = true;
+        } else {
+            componentsInOut[candidateComponents[0U]].speculativeBlocked = true;
+        }
+        return 0U;
+    }
+
+    std::vector<SpeculativeUnfinishedRetirement> allUnfinishedRetirements;
+    for (std::size_t candidateSlot = 0U; candidateSlot < commitLimit; ++candidateSlot) {
+        const std::uint32_t componentIndex = candidateComponents[candidateSlot];
+        auto& component = componentsInOut[componentIndex];
+        const auto& result = waveScratchInOut.clusterResults[candidateSlot];
+        for (const std::uint32_t oldCell : component.mobileCells) {
+            scratchInOut.cellOwnerComponent[oldCell] = -1;
+            scratchInOut.isMobile[oldCell] = 0U;
+        }
+        commitSpeculativeResultCellsToWorkspace(result, workspaceInOut, scratchInOut, outcomeInOut,
+                                                allUnfinishedRetirements);
+        if (result.retired) {
+            component.mobileCells.clear();
+            component.active = false;
+            component.inDenseMode = false;
+            component.denseMobileCellCount = 0U;
+            if (activeComponentCountInOut > 0U) {
+                --activeComponentCountInOut;
+            }
+        } else {
+            component.remainingTimeSeconds = result.finalRemainingTimeSeconds;
+            component.remainingSubsteps = result.finalRemainingSubsteps;
+            component.totalSubstepsTaken = result.finalTotalSubstepsTaken;
+            component.maximumMobileThicknessMeters = result.finalMaximumMobileThicknessMeters;
+            component.mobileCells = result.remainingMobileGlobalCells;
+            for (const std::uint32_t mobileCell : component.mobileCells) {
+                scratchInOut.isMobile[mobileCell] = 1U;
+                scratchInOut.cellOwnerComponent[mobileCell] = static_cast<std::int32_t>(componentIndex);
+                scratchInOut.cellRetiredRemainingTimeSeconds[mobileCell] = -1.0;
+            }
+        }
+    }
+    commitCanonicalUnfinishedRetirements(allUnfinishedRetirements, outcomeInOut);
     return commitLimit;
 }
 

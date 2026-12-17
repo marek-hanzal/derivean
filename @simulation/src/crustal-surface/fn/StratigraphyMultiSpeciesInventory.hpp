@@ -76,6 +76,12 @@ void commitLayerSpeciesComposition(CrustalSurfaceState& state, std::uint32_t lay
                                    std::vector<StratigraphyCellSpeciesUpdate>& updatesOut,
                                    bool cellPreviouslyInInventory);
 
+// Rescales pre-read existing species thicknesses if needed to match existingThicknessMeters, merges incoming
+// positive contributions in-place into existingInOut, and returns the resulting species entry count.
+[[nodiscard]] std::uint32_t mergeExistingAndIncomingSpeciesContributions(
+    std::span<SpeciesThicknessContribution> existingInOut, std::uint32_t existingCount, std::uint8_t fallbackPrimaryKey,
+    double existingThicknessMeters, std::span<const SpeciesThicknessContribution> incomingContributions) noexcept;
+
 // Thread-safe buffered variant of mixLayerMultiSpeciesComposition: reads the full prior species inventory
 // (read-only), mixes incomingContributions in double precision, updates the cell's cached scalar/top-2 fields,
 // and emits any sparse inventory update into updatesOut for deterministic post-pass merging.

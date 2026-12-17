@@ -1,5 +1,6 @@
-// Cohesive impact-to-crustal-surface feedback applier (~275 lines): applies conservative baked crater stratigraphy
-// excavation/ejecta transfer, bolide species accretion, O'Neill fracture damage, and impact melt/shock thermal flux.
+// Cohesive impact-to-crustal-surface feedback applier (437 lines): applies conservative baked crater stratigraphy
+// excavation/ejecta transfer, bolide species accretion, O'Neill fracture damage, and impact melt/shock thermal flux
+// with staged per-layer multi-species CSR batching (single sorted merge per modified layer).
 #include "crustal-surface/fn/ApplyImpactSurfaceFeedback.hpp"
 
 #include "crustal-surface/fn/StratigraphyMultiSpeciesInventory.hpp"
@@ -21,6 +22,170 @@ constexpr double shockPeakRadiativeTemperatureKelvin = 2600.0;
     return squared * squared;
 }
 
+// Stages per-cell multi-species CSR modifications across all craters and bolides so every layer inventory is merged at
+// most once while preserving bit-exact intermediate readback for overlapping footprints and Airy relief accounting.
+struct StagedImpactInventoryOverlay {
+    std::uint32_t cellCount = 0U;
+    std::array<std::vector<StratigraphyCellSpeciesUpdate>, crustalStratigraphyLayerCount> updatesByLayer{};
+    std::array<std::vector<std::uint32_t>, crustalStratigraphyLayerCount> stagedSlotByLayer{};
+    std::vector<StratigraphyCellSpeciesUpdate> scratchSingleUpdate;
+
+    [[nodiscard]] const StratigraphyCellSpeciesUpdate* findStagedUpdate(std::uint32_t layerIndex,
+                                                                        std::uint32_t cellIndex) const noexcept {
+        const auto& slots = stagedSlotByLayer[layerIndex];
+        if (slots.empty() || cellIndex >= slots.size()) {
+            return nullptr;
+        }
+        const std::uint32_t stagedSlot = slots[cellIndex];
+        if (stagedSlot == invalidStratigraphyInventorySlot) {
+            return nullptr;
+        }
+        return &updatesByLayer[layerIndex][stagedSlot];
+    }
+
+    [[nodiscard]] std::uint32_t readLayerSpecies(const CrustalSurfaceState& state, std::uint32_t layerIndex,
+                                                 std::uint32_t cellIndex,
+                                                 std::span<SpeciesThicknessContribution> entriesOut) const noexcept {
+        const StratigraphyCellSpeciesUpdate* staged = findStagedUpdate(layerIndex, cellIndex);
+        if (staged == nullptr) {
+            return readLayerSpeciesThicknesses(state, layerIndex, cellIndex, entriesOut);
+        }
+        if (staged->entryCount < 2U) {
+            return readLayerSpeciesThicknesses(state, layerIndex, cellIndex, entriesOut,
+                                               invalidStratigraphyInventorySlot, true);
+        }
+        const double totalThickness =
+            std::max(static_cast<double>(state.layerThicknessMeters[layerIndex][cellIndex]), 0.0);
+        if (!(totalThickness > 0.0) || entriesOut.empty()) {
+            return 0U;
+        }
+        std::uint32_t count = 0U;
+        double thicknessSum = 0.0;
+        for (std::uint8_t entryIndex = 0U; entryIndex < staged->entryCount && count < entriesOut.size(); ++entryIndex) {
+            const auto& entry = staged->entries[entryIndex];
+            const double thickness = std::max(static_cast<double>(entry.thicknessMeters), 0.0);
+            if (entry.speciesKey != 0U && thickness > 0.0) {
+                entriesOut[count++] = SpeciesThicknessContribution{
+                    .speciesKey = entry.speciesKey,
+                    .thicknessMeters = thickness,
+                };
+                thicknessSum += thickness;
+            }
+        }
+        if (count > 0U && thicknessSum > 0.0) {
+            if (std::abs(thicknessSum - totalThickness) > 1.0e-5 * std::max(totalThickness, 1.0e-12)) {
+                const double scaleFactor = totalThickness / thicknessSum;
+                for (std::uint32_t index = 0U; index < count; ++index) {
+                    entriesOut[index].thicknessMeters *= scaleFactor;
+                }
+            }
+            return count;
+        }
+        return readLayerSpeciesThicknesses(state, layerIndex, cellIndex, entriesOut, invalidStratigraphyInventorySlot,
+                                           true);
+    }
+
+    [[nodiscard]] double computeLayerDensity(const CrustalSurfaceState& state, const SpeciesPropertyLookup& lookup,
+                                             std::uint32_t layerIndex, std::uint32_t cellIndex) const noexcept {
+        const StratigraphyCellSpeciesUpdate* staged = findStagedUpdate(layerIndex, cellIndex);
+        if (staged == nullptr) {
+            return computeLayerDensityKilogramsPerCubicMeter(state, lookup, layerIndex, cellIndex);
+        }
+        if (staged->entryCount >= 2U) {
+            double weightedDensitySum = 0.0;
+            double thicknessSum = 0.0;
+            for (std::uint8_t entryIndex = 0U; entryIndex < staged->entryCount; ++entryIndex) {
+                const auto& entry = staged->entries[entryIndex];
+                const double thickness = std::max(static_cast<double>(entry.thicknessMeters), 0.0);
+                if (entry.speciesKey != 0U && thickness > 0.0) {
+                    weightedDensitySum += thickness * speciesReferenceDensity(lookup, entry.speciesKey);
+                    thicknessSum += thickness;
+                }
+            }
+            if (thicknessSum > 0.0) {
+                return weightedDensitySum / thicknessSum;
+            }
+        }
+        return computeLayerDensityKilogramsPerCubicMeterWithSlot(state, lookup, layerIndex, cellIndex,
+                                                                 invalidStratigraphyInventorySlot, true);
+    }
+
+    [[nodiscard]] double computeAiryElevation(const CrustalSurfaceState& state, const SpeciesPropertyLookup& lookup,
+                                              std::uint32_t cellIndex, double mantleDensity) const noexcept {
+        const double safeMantleDensity = std::max(mantleDensity, 1.0);
+        double elevationMeters = 0.0;
+        for (std::uint32_t layerIndex = lowerCrustLayerIndex; layerIndex < crustalStratigraphyLayerCount;
+             ++layerIndex) {
+            const double thickness =
+                std::max(static_cast<double>(state.layerThicknessMeters[layerIndex][cellIndex]), 0.0);
+            if (thickness > 0.0) {
+                const double density = computeLayerDensity(state, lookup, layerIndex, cellIndex);
+                elevationMeters += ((safeMantleDensity - density) / safeMantleDensity) * thickness;
+            }
+        }
+        const auto& pendingCells = state.pendingMobileSurfaceFluid.cells;
+        if (!pendingCells.empty()) {
+            const auto found =
+                std::ranges::lower_bound(pendingCells, cellIndex, {}, &PendingMobileSurfaceFluidCell::cellIndex);
+            if (found != pendingCells.end() && found->cellIndex == cellIndex && found->thicknessMeters > 0.0) {
+                elevationMeters +=
+                    ((safeMantleDensity - found->fluidDensityKilogramsPerCubicMeter) / safeMantleDensity) *
+                    found->thicknessMeters;
+            }
+        }
+        return elevationMeters;
+    }
+
+    void commitLayerSpecies(CrustalSurfaceState& state, std::uint32_t layerIndex, std::uint32_t cellIndex,
+                            std::span<const SpeciesThicknessContribution> resolvedContributions) {
+        auto& slots = stagedSlotByLayer[layerIndex];
+        auto& layerUpdates = updatesByLayer[layerIndex];
+        if (slots.empty()) {
+            slots.assign(cellCount, invalidStratigraphyInventorySlot);
+        }
+        const std::uint32_t existingStagedSlot = slots[cellIndex];
+        if (existingStagedSlot == invalidStratigraphyInventorySlot) {
+            const bool originallyInInventory = findLayerMultiSpeciesSlot(state.layerMultiSpeciesInventories[layerIndex],
+                                                                         cellIndex) != invalidStratigraphyInventorySlot;
+            const std::size_t previousSize = layerUpdates.size();
+            commitLayerSpeciesComposition(state, layerIndex, cellIndex, resolvedContributions, layerUpdates,
+                                          originallyInInventory);
+            if (layerUpdates.size() > previousSize) {
+                slots[cellIndex] = static_cast<std::uint32_t>(previousSize);
+            }
+            return;
+        }
+        scratchSingleUpdate.clear();
+        commitLayerSpeciesComposition(state, layerIndex, cellIndex, resolvedContributions, scratchSingleUpdate, true);
+        if (!scratchSingleUpdate.empty()) {
+            layerUpdates[existingStagedSlot] = scratchSingleUpdate.front();
+        }
+    }
+
+    void mixLayerSpecies(CrustalSurfaceState& state, std::uint32_t layerIndex, std::uint32_t cellIndex,
+                         double existingThicknessMeters,
+                         std::span<const SpeciesThicknessContribution> incomingContributions) {
+        std::array<SpeciesThicknessContribution, maximumIndexedSpeciesKey> combined{};
+        const std::uint32_t existingCount =
+            (existingThicknessMeters > 0.0) ? readLayerSpecies(state, layerIndex, cellIndex, combined) : 0U;
+        const std::uint32_t combinedCount = mergeExistingAndIncomingSpeciesContributions(
+            combined, existingCount, state.layerPrimarySpeciesKeys[layerIndex][cellIndex], existingThicknessMeters,
+            incomingContributions);
+        commitLayerSpecies(state, layerIndex, cellIndex,
+                           std::span<const SpeciesThicknessContribution>(combined.data(), combinedCount));
+    }
+
+    void flushIntoState(CrustalSurfaceState& state) {
+        for (std::uint32_t layerIndex = lowerCrustLayerIndex; layerIndex < crustalStratigraphyLayerCount;
+             ++layerIndex) {
+            if (!updatesByLayer[layerIndex].empty()) {
+                applyStratigraphyMultiSpeciesUpdates(state.layerMultiSpeciesInventories[layerIndex],
+                                                     updatesByLayer[layerIndex]);
+            }
+        }
+    }
+};
+
 } // namespace
 
 void applyImpactSurfaceFeedback(const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid,
@@ -33,6 +198,7 @@ void applyImpactSurfaceFeedback(const world::voronoiSphere::VoronoiSphereGrid& s
         return;
     }
     const double radiusSquared = stateInOut.planetRadiusMeters * stateInOut.planetRadiusMeters;
+    StagedImpactInventoryOverlay overlay{.cellCount = cellCount};
 
     // 1. Baked crater stratigraphic overturning (bowl excavation -> rim ejecta deposit, zero double-counted Airy).
     if (!feedback.bakedCraterTransfers.empty()) {
@@ -63,7 +229,7 @@ void applyImpactSurfaceFeedback(const world::voronoiSphere::VoronoiSphereGrid& s
                         ? std::max(upperMantleDensityKilogramsPerCubicMeter[entry.cellIndex], 1.0)
                         : lookup.defaultMantleDensityKilogramsPerCubicMeter;
                 const double beforeAiryMeters =
-                    computeCellAiryElevationMeters(stateInOut, lookup, entry.cellIndex, mantleDensity);
+                    overlay.computeAiryElevation(stateInOut, lookup, entry.cellIndex, mantleDensity);
 
                 double availableCrustThicknessMeters = 0.0;
                 double crustMassPerSquareMeter = 0.0;
@@ -72,8 +238,8 @@ void applyImpactSurfaceFeedback(const world::voronoiSphere::VoronoiSphereGrid& s
                     const double thickness = std::max(
                         static_cast<double>(stateInOut.layerThicknessMeters[layerIndex][entry.cellIndex]), 0.0);
                     availableCrustThicknessMeters += thickness;
-                    crustMassPerSquareMeter += thickness * computeLayerDensityKilogramsPerCubicMeter(
-                                                               stateInOut, lookup, layerIndex, entry.cellIndex);
+                    crustMassPerSquareMeter +=
+                        thickness * overlay.computeLayerDensity(stateInOut, lookup, layerIndex, entry.cellIndex);
                 }
                 if (!(availableCrustThicknessMeters > 1.0e-3)) {
                     continue;
@@ -97,7 +263,7 @@ void applyImpactSurfaceFeedback(const world::voronoiSphere::VoronoiSphereGrid& s
                         std::clamp((layerThickness - removeThickness) / layerThickness, 0.0, 1.0);
                     const double takeFraction = 1.0 - keepFraction;
                     const std::uint32_t speciesCount =
-                        readLayerSpeciesThicknesses(stateInOut, layerIndex, entry.cellIndex, cellEntries);
+                        overlay.readLayerSpecies(stateInOut, layerIndex, entry.cellIndex, cellEntries);
 
                     std::uint32_t retainedCount = 0U;
                     for (std::uint32_t speciesIndex = 0U; speciesIndex < speciesCount; ++speciesIndex) {
@@ -117,23 +283,14 @@ void applyImpactSurfaceFeedback(const world::voronoiSphere::VoronoiSphereGrid& s
                         }
                     }
 
-                    std::vector<StratigraphyCellSpeciesUpdate> updates;
-                    const bool wasInInventory =
-                        findLayerMultiSpeciesSlot(stateInOut.layerMultiSpeciesInventories[layerIndex],
-                                                  entry.cellIndex) != invalidStratigraphyInventorySlot;
-                    commitLayerSpeciesComposition(
+                    overlay.commitLayerSpecies(
                         stateInOut, layerIndex, entry.cellIndex,
-                        std::span<const SpeciesThicknessContribution>(retainedEntries.data(), retainedCount), updates,
-                        wasInInventory);
-                    if (!updates.empty()) {
-                        applyStratigraphyMultiSpeciesUpdates(stateInOut.layerMultiSpeciesInventories[layerIndex],
-                                                             updates);
-                    }
+                        std::span<const SpeciesThicknessContribution>(retainedEntries.data(), retainedCount));
                     remainingExcavationMeters -= removeThickness;
                 }
 
                 const double afterAiryMeters =
-                    computeCellAiryElevationMeters(stateInOut, lookup, entry.cellIndex, mantleDensity);
+                    overlay.computeAiryElevation(stateInOut, lookup, entry.cellIndex, mantleDensity);
                 realizedAiryDeltaMeters[slot] = afterAiryMeters - beforeAiryMeters;
             }
 
@@ -172,15 +329,15 @@ void applyImpactSurfaceFeedback(const world::voronoiSphere::VoronoiSphereGrid& s
                             ? std::max(upperMantleDensityKilogramsPerCubicMeter[entry.cellIndex], 1.0)
                             : lookup.defaultMantleDensityKilogramsPerCubicMeter;
                     const double beforeAiryMeters =
-                        computeCellAiryElevationMeters(stateInOut, lookup, entry.cellIndex, mantleDensity);
+                        overlay.computeAiryElevation(stateInOut, lookup, entry.cellIndex, mantleDensity);
                     const double existingCap = std::max(
                         static_cast<double>(stateInOut.layerThicknessMeters[surfaceCapLayerIndex][entry.cellIndex]),
                         0.0);
-                    mixLayerMultiSpeciesComposition(
+                    overlay.mixLayerSpecies(
                         stateInOut, surfaceCapLayerIndex, entry.cellIndex, existingCap,
                         std::span<const SpeciesThicknessContribution>(depositContributions.data(), depositCount));
                     const double afterAiryMeters =
-                        computeCellAiryElevationMeters(stateInOut, lookup, entry.cellIndex, mantleDensity);
+                        overlay.computeAiryElevation(stateInOut, lookup, entry.cellIndex, mantleDensity);
                     realizedAiryDeltaMeters[slot] += afterAiryMeters - beforeAiryMeters;
                 }
             }
@@ -228,11 +385,12 @@ void applyImpactSurfaceFeedback(const world::voronoiSphere::VoronoiSphereGrid& s
                 const std::array<SpeciesThicknessContribution, 1U> incoming{{
                     {.speciesKey = deposit.projectileSpeciesKey, .thicknessMeters = cellDeposit.thicknessMeters},
                 }};
-                mixLayerMultiSpeciesComposition(stateInOut, surfaceCapLayerIndex, cellDeposit.cellIndex, existingCap,
-                                                incoming);
+                overlay.mixLayerSpecies(stateInOut, surfaceCapLayerIndex, cellDeposit.cellIndex, existingCap, incoming);
             }
         }
     }
+
+    overlay.flushIntoState(stateInOut);
 
     // 3. Shock breccia & O'Neill (2017) radial/annular lithospheric cookie-crack plastic damage.
     if (feedback.hasAnyDamageChange && feedback.cellPlasticDamageBoost.size() == cellCount) {

@@ -1,4 +1,4 @@
-// Cohesive gravity-current chunk kernels (~495 lines): Pass 1a head-drop-weighted spectral conductance, Pass 1
+// Cohesive gravity-current chunk kernels (524 lines): Pass 1a head-drop-weighted spectral conductance, Pass 1
 // outflow discharge + monotone CFL, Pass 2 packed donor transfers, and Pass 3 templated gather + radiative cooling.
 #include "crustal-surface/fn/SurfaceFluidGravityCurrentKernel.hpp"
 
@@ -165,8 +165,11 @@ template <std::size_t FixedSpeciesCount>
     double inflow = 0.0;
     double incomingEnthalpy = 0.0;
     double incomingSourceEnthalpy = 0.0;
-    for (std::size_t activeSlot = 0U; activeSlot < activeSpeciesCount; ++activeSlot) {
-        incomingSpeciesScratch[activeSlot] = 0.0;
+    std::array<double, (FixedSpeciesCount > 0U) ? FixedSpeciesCount : 1U> fixedIncomingSpecies{};
+    if constexpr (FixedSpeciesCount == 0U) {
+        for (std::size_t activeSlot = 0U; activeSlot < activeSpeciesCount; ++activeSlot) {
+            incomingSpeciesScratch[activeSlot] = 0.0;
+        }
     }
     bool allRheologiesEqual = true;
     double matchedInflowWeight = 0.0;
@@ -193,10 +196,16 @@ template <std::size_t FixedSpeciesCount>
 
         const double* neighborSpecies = oldSpeciesData + static_cast<std::size_t>(neighbor) * activeSpeciesCount;
         const double volumeOverThickness = transferredVolume * neighborDonor.inverseThicknessPerMeter;
-        for (std::size_t activeSlot = 0U; activeSlot < activeSpeciesCount; ++activeSlot) {
-            const double speciesThickness = neighborSpecies[activeSlot];
-            if (speciesThickness > 0.0) {
-                incomingSpeciesScratch[activeSlot] += volumeOverThickness * speciesThickness;
+        if constexpr (FixedSpeciesCount > 0U) {
+            for (std::size_t activeSlot = 0U; activeSlot < FixedSpeciesCount; ++activeSlot) {
+                fixedIncomingSpecies[activeSlot] += volumeOverThickness * neighborSpecies[activeSlot];
+            }
+        } else {
+            for (std::size_t activeSlot = 0U; activeSlot < activeSpeciesCount; ++activeSlot) {
+                const double speciesThickness = neighborSpecies[activeSlot];
+                if (speciesThickness > 0.0) {
+                    incomingSpeciesScratch[activeSlot] += volumeOverThickness * speciesThickness;
+                }
             }
         }
 
@@ -233,11 +242,20 @@ template <std::size_t FixedSpeciesCount>
     const double* selfOldSpecies = oldSpeciesData + selfSpeciesOffset;
     double* selfNextSpecies = nextBuffers.speciesThicknessMeters.data() + selfSpeciesOffset;
     double updatedThicknessMeters = 0.0;
-    for (std::size_t activeSlot = 0U; activeSlot < activeSpeciesCount; ++activeSlot) {
-        const double nextSpeciesThickness = std::max(0.0, selfOldSpecies[activeSlot] * retainScale +
-                                                              incomingSpeciesScratch[activeSlot] * inverseCellArea);
-        selfNextSpecies[activeSlot] = nextSpeciesThickness;
-        updatedThicknessMeters += nextSpeciesThickness;
+    if constexpr (FixedSpeciesCount > 0U) {
+        for (std::size_t activeSlot = 0U; activeSlot < FixedSpeciesCount; ++activeSlot) {
+            const double nextSpeciesThickness = std::max(0.0, selfOldSpecies[activeSlot] * retainScale +
+                                                                  fixedIncomingSpecies[activeSlot] * inverseCellArea);
+            selfNextSpecies[activeSlot] = nextSpeciesThickness;
+            updatedThicknessMeters += nextSpeciesThickness;
+        }
+    } else {
+        for (std::size_t activeSlot = 0U; activeSlot < activeSpeciesCount; ++activeSlot) {
+            const double nextSpeciesThickness = std::max(0.0, selfOldSpecies[activeSlot] * retainScale +
+                                                                  incomingSpeciesScratch[activeSlot] * inverseCellArea);
+            selfNextSpecies[activeSlot] = nextSpeciesThickness;
+            updatedThicknessMeters += nextSpeciesThickness;
+        }
     }
 
     auto& targetRheology = nextBuffers.cellRheology[cellIndex];
@@ -324,6 +342,29 @@ template <std::size_t FixedSpeciesCount>
     return summary;
 }
 
+template <typename MobilePredicate>
+[[nodiscard]] double computeCellActiveHeadDropOverArea(std::uint32_t cellIndex,
+                                                       const SurfaceFluidTransportGeometry& geometry,
+                                                       const double* freeSurfaceData,
+                                                       MobilePredicate&& isCellMobile) noexcept {
+    const bool selfMobile = isCellMobile(cellIndex);
+    const double selfFreeSurface = freeSurfaceData[cellIndex];
+    const std::uint8_t neighborCount = geometry.neighborCounts[cellIndex];
+    const std::size_t baseSlot = static_cast<std::size_t>(cellIndex) * maximumSurfaceFluidNeighborSlots;
+    const SurfaceFluidOutflowNeighborEdge* edges = geometry.outflowNeighborEdges.data() + baseSlot;
+    double headDropSumMeters = 0.0;
+    for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
+        const std::uint32_t neighbor = edges[slot].neighborCellIndex;
+        const double neighborFreeSurface = freeSurfaceData[neighbor];
+        if (selfMobile && selfFreeSurface > neighborFreeSurface) {
+            headDropSumMeters += selfFreeSurface - neighborFreeSurface;
+        } else if (isCellMobile(neighbor) && neighborFreeSurface > selfFreeSurface) {
+            headDropSumMeters += neighborFreeSurface - selfFreeSurface;
+        }
+    }
+    return headDropSumMeters * geometry.inverseCellAreaPerSquareMeter[cellIndex];
+}
+
 } // namespace
 
 void computeDenseActiveHeadDropSumsRange(std::uint32_t beginCell, std::uint32_t endCell,
@@ -331,23 +372,12 @@ void computeDenseActiveHeadDropSumsRange(std::uint32_t beginCell, std::uint32_t 
                                          const SurfaceFluidTransportWorkspace& workspace, const std::uint8_t* isMobile,
                                          double* activeHeadDropOverAreaOut) noexcept {
     const double* freeSurfaceData = workspace.freeSurfaceMeters.data();
+    const auto isCellMobile = [isMobile](std::uint32_t cell) noexcept {
+        return isMobile[cell] != 0U;
+    };
     for (std::uint32_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
-        const bool selfMobile = isMobile[cellIndex] != 0U;
-        const double selfFreeSurface = freeSurfaceData[cellIndex];
-        const std::uint8_t neighborCount = geometry.neighborCounts[cellIndex];
-        const std::size_t baseSlot = static_cast<std::size_t>(cellIndex) * maximumSurfaceFluidNeighborSlots;
-        const SurfaceFluidOutflowNeighborEdge* edges = geometry.outflowNeighborEdges.data() + baseSlot;
-        double headDropSumMeters = 0.0;
-        for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
-            const std::uint32_t neighbor = edges[slot].neighborCellIndex;
-            const double neighborFreeSurface = freeSurfaceData[neighbor];
-            if (selfMobile && selfFreeSurface > neighborFreeSurface) {
-                headDropSumMeters += selfFreeSurface - neighborFreeSurface;
-            } else if (isMobile[neighbor] != 0U && neighborFreeSurface > selfFreeSurface) {
-                headDropSumMeters += neighborFreeSurface - selfFreeSurface;
-            }
-        }
-        activeHeadDropOverAreaOut[cellIndex] = headDropSumMeters * geometry.inverseCellAreaPerSquareMeter[cellIndex];
+        activeHeadDropOverAreaOut[cellIndex] =
+            computeCellActiveHeadDropOverArea(cellIndex, geometry, freeSurfaceData, isCellMobile);
     }
 }
 
@@ -357,23 +387,12 @@ void computeSparseActiveHeadDropSumsRange(std::span<const std::uint32_t> cellInd
                                           const std::int32_t* cellOwnerComponent, std::int32_t ownerComponentIndex,
                                           double* activeHeadDropOverAreaOut) noexcept {
     const double* freeSurfaceData = workspace.freeSurfaceMeters.data();
+    const auto isCellMobile = [cellOwnerComponent, ownerComponentIndex](std::uint32_t cell) noexcept {
+        return cellOwnerComponent[cell] == ownerComponentIndex;
+    };
     for (const std::uint32_t cellIndex : cellIndices) {
-        const bool selfMobile = cellOwnerComponent[cellIndex] == ownerComponentIndex;
-        const double selfFreeSurface = freeSurfaceData[cellIndex];
-        const std::uint8_t neighborCount = geometry.neighborCounts[cellIndex];
-        const std::size_t baseSlot = static_cast<std::size_t>(cellIndex) * maximumSurfaceFluidNeighborSlots;
-        const SurfaceFluidOutflowNeighborEdge* edges = geometry.outflowNeighborEdges.data() + baseSlot;
-        double headDropSumMeters = 0.0;
-        for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
-            const std::uint32_t neighbor = edges[slot].neighborCellIndex;
-            const double neighborFreeSurface = freeSurfaceData[neighbor];
-            if (selfMobile && selfFreeSurface > neighborFreeSurface) {
-                headDropSumMeters += selfFreeSurface - neighborFreeSurface;
-            } else if (cellOwnerComponent[neighbor] == ownerComponentIndex && neighborFreeSurface > selfFreeSurface) {
-                headDropSumMeters += neighborFreeSurface - selfFreeSurface;
-            }
-        }
-        activeHeadDropOverAreaOut[cellIndex] = headDropSumMeters * geometry.inverseCellAreaPerSquareMeter[cellIndex];
+        activeHeadDropOverAreaOut[cellIndex] =
+            computeCellActiveHeadDropOverArea(cellIndex, geometry, freeSurfaceData, isCellMobile);
     }
 }
 
@@ -453,6 +472,16 @@ SurfaceFluidGatherChunkSummary dispatchGatherAndCoolBySpeciesCount(std::size_t a
         return runFixedSpeciesLoop(std::integral_constant<std::size_t, 2U>{}, speciesScratchPointer);
     case 3U:
         return runFixedSpeciesLoop(std::integral_constant<std::size_t, 3U>{}, speciesScratchPointer);
+    case 4U:
+        return runFixedSpeciesLoop(std::integral_constant<std::size_t, 4U>{}, speciesScratchPointer);
+    case 5U:
+        return runFixedSpeciesLoop(std::integral_constant<std::size_t, 5U>{}, speciesScratchPointer);
+    case 6U:
+        return runFixedSpeciesLoop(std::integral_constant<std::size_t, 6U>{}, speciesScratchPointer);
+    case 7U:
+        return runFixedSpeciesLoop(std::integral_constant<std::size_t, 7U>{}, speciesScratchPointer);
+    case 8U:
+        return runFixedSpeciesLoop(std::integral_constant<std::size_t, 8U>{}, speciesScratchPointer);
     default:
         return runFixedSpeciesLoop(std::integral_constant<std::size_t, 0U>{}, speciesScratchPointer);
     }

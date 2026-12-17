@@ -1,4 +1,4 @@
-// Cohesive sparse CSR multi-species stratigraphy inventory owner (~742 lines): O(1) slot lookup construction,
+// Cohesive sparse CSR multi-species stratigraphy inventory owner (755 lines): O(1) slot lookup construction,
 // exact multi-species readback, synchronized top-2 display summary updates, canonical sorted CSR merging, and scaling.
 #include "crustal-surface/fn/StratigraphyMultiSpeciesInventory.hpp"
 #include "work-queue/service/WorkQueue.hpp"
@@ -437,6 +437,52 @@ void commitLayerSpeciesComposition(CrustalSurfaceState& state, std::uint32_t lay
     }
 }
 
+std::uint32_t mergeExistingAndIncomingSpeciesContributions(
+    std::span<SpeciesThicknessContribution> existingInOut, std::uint32_t existingCount, std::uint8_t fallbackPrimaryKey,
+    double existingThicknessMeters, std::span<const SpeciesThicknessContribution> incomingContributions) noexcept {
+    std::uint32_t combinedCount = existingCount;
+    const double safeExisting = std::max(existingThicknessMeters, 0.0);
+    if (safeExisting > 0.0) {
+        double readSum = 0.0;
+        for (std::uint32_t index = 0U; index < combinedCount; ++index) {
+            readSum += existingInOut[index].thicknessMeters;
+        }
+        if (readSum > 0.0) {
+            if (std::abs(readSum - safeExisting) > 1.0e-5 * std::max(safeExisting, 1.0e-12)) {
+                const double scaleFactor = safeExisting / readSum;
+                for (std::uint32_t index = 0U; index < combinedCount; ++index) {
+                    existingInOut[index].thicknessMeters *= scaleFactor;
+                }
+            }
+        } else if (fallbackPrimaryKey != 0U && !existingInOut.empty()) {
+            existingInOut[0U] =
+                SpeciesThicknessContribution{.speciesKey = fallbackPrimaryKey, .thicknessMeters = safeExisting};
+            combinedCount = 1U;
+        }
+    } else {
+        combinedCount = 0U;
+    }
+
+    const auto maximumEntries = static_cast<std::uint32_t>(existingInOut.size());
+    for (const auto& entry : incomingContributions) {
+        if (entry.speciesKey == 0U || !(entry.thicknessMeters > 0.0) || !std::isfinite(entry.thicknessMeters)) {
+            continue;
+        }
+        bool merged = false;
+        for (std::uint32_t index = 0U; index < combinedCount; ++index) {
+            if (existingInOut[index].speciesKey == entry.speciesKey) {
+                existingInOut[index].thicknessMeters += entry.thicknessMeters;
+                merged = true;
+                break;
+            }
+        }
+        if (!merged && combinedCount < maximumEntries) {
+            existingInOut[combinedCount++] = entry;
+        }
+    }
+    return combinedCount;
+}
+
 void mixLayerMultiSpeciesCompositionIntoBuffer(CrustalSurfaceState& state, std::uint32_t layerIndex,
                                                std::uint32_t cellIndex, double existingThicknessMeters,
                                                std::span<const SpeciesThicknessContribution> incomingContributions,
@@ -448,46 +494,13 @@ void mixLayerMultiSpeciesCompositionIntoBuffer(CrustalSurfaceState& state, std::
     const bool cellPreviouslyInInventory = (slot != invalidStratigraphyInventorySlot);
 
     std::array<SpeciesThicknessContribution, maximumIndexedSpeciesKey> combined{};
-    std::uint32_t combinedCount = 0U;
-    const double safeExisting = std::max(existingThicknessMeters, 0.0);
-    if (safeExisting > 0.0) {
-        combinedCount = readLayerSpeciesThicknesses(state, layerIndex, cellIndex, combined, slot, true);
-        double readSum = 0.0;
-        for (std::uint32_t index = 0U; index < combinedCount; ++index) {
-            readSum += combined[index].thicknessMeters;
-        }
-        if (readSum > 0.0) {
-            if (std::abs(readSum - safeExisting) > 1.0e-5 * std::max(safeExisting, 1.0e-12)) {
-                const double scaleFactor = safeExisting / readSum;
-                for (std::uint32_t index = 0U; index < combinedCount; ++index) {
-                    combined[index].thicknessMeters *= scaleFactor;
-                }
-            }
-        } else {
-            const std::uint8_t primaryKey = state.layerPrimarySpeciesKeys[layerIndex][cellIndex];
-            if (primaryKey != 0U) {
-                combined[0] = SpeciesThicknessContribution{.speciesKey = primaryKey, .thicknessMeters = safeExisting};
-                combinedCount = 1U;
-            }
-        }
-    }
-
-    for (const auto& entry : incomingContributions) {
-        if (entry.speciesKey == 0U || !(entry.thicknessMeters > 0.0) || !std::isfinite(entry.thicknessMeters)) {
-            continue;
-        }
-        bool merged = false;
-        for (std::uint32_t index = 0U; index < combinedCount; ++index) {
-            if (combined[index].speciesKey == entry.speciesKey) {
-                combined[index].thicknessMeters += entry.thicknessMeters;
-                merged = true;
-                break;
-            }
-        }
-        if (!merged && combinedCount < maximumIndexedSpeciesKey) {
-            combined[combinedCount++] = entry;
-        }
-    }
+    const std::uint32_t existingCount =
+        (existingThicknessMeters > 0.0)
+            ? readLayerSpeciesThicknesses(state, layerIndex, cellIndex, combined, slot, true)
+            : 0U;
+    const std::uint32_t combinedCount = mergeExistingAndIncomingSpeciesContributions(
+        combined, existingCount, state.layerPrimarySpeciesKeys[layerIndex][cellIndex], existingThicknessMeters,
+        incomingContributions);
 
     commitLayerSpeciesComposition(state, layerIndex, cellIndex,
                                   std::span<const SpeciesThicknessContribution>(combined.data(), combinedCount),

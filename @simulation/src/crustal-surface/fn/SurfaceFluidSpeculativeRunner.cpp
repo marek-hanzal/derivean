@@ -1,4 +1,4 @@
-// Cohesive L1-resident clustered surface-fluid speculative runner (~1095 lines): back-links local
+// Cohesive L1-resident clustered surface-fluid speculative runner (1273 lines): back-links local
 // neighbor indices and caches per-cell geometry once on acquisition (zero hash lookups or global geometry
 // reads inside the substep loop), compiles fixed-species (1..6 + dynamic) register-unrolled gather/writeback,
 // fast-paths uniform-rheology currents, and uses portable Google Highway SIMD radiative cooling (docs/credits.md).
@@ -66,10 +66,16 @@ void resetSpeculativeRunState(SpeculativeExecutionScratch& executionScratch,
     executionScratch.updatedLocalCells.clear();
 
     resultOut.aborted = true;
+    resultOut.retired = true;
     resultOut.abortedAtClusterStep = 0U;
     resultOut.minimumFinalRemainingTimeSeconds = 0.0;
     resultOut.maximumElapsedSpreadSeconds = 0.0;
+    resultOut.finalRemainingTimeSeconds = 0.0;
+    resultOut.finalRemainingSubsteps = 0U;
+    resultOut.finalTotalSubstepsTaken = 0U;
+    resultOut.finalMaximumMobileThicknessMeters = 0.0;
     resultOut.unfinishedRetirements.clear();
+    resultOut.remainingMobileGlobalCells.clear();
     resultOut.localActiveSpeciesSlots.clear();
     resultOut.localToGlobalCells.clear();
     resultOut.thicknessMeters.clear();
@@ -403,30 +409,45 @@ double commitSpeculativeSubstepCells(std::size_t runtimeSpeciesCount, bool works
     return maximumMobileThicknessMeters;
 }
 
-} // namespace
+struct SpeculativeRunnerSession {
+    std::span<const SurfaceFluidScheduledInjection> positiveInjections;
+    const SurfaceFluidTransportGeometry& geometry;
+    const SurfaceFluidFutureInjectionWatchlist& watchlist;
+    std::span<const std::uint8_t> injectionConsumed;
+    const SurfaceFluidTransportWorkspace& committedWorkspace;
+    std::span<const double> committedRetiredRemainingTimeSeconds;
+    std::span<const std::int32_t> committedCellOwners;
+    std::int32_t selfOwnerComponentIndex = -1;
+    SpeculativeExecutionScratch& executionScratch;
+    SpeculativeClusterResult& resultOut;
 
-void runClusteredSpeculativeInjections(
-    std::span<const std::size_t> clusterInjectionIndices, std::size_t startCursor,
-    const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid, double radiusSquaredSquareMeters,
-    std::span<const SurfaceFluidScheduledInjection> positiveInjections, std::uint32_t maximumSubsteps,
-    double safeMaximumSpreadTimeSeconds, double exposedCrustFraction, const SurfaceFluidTransportGeometry& geometry,
-    const SurfaceFluidFutureInjectionWatchlist& watchlist, std::span<const std::uint8_t> injectionConsumed,
-    const SurfaceFluidTransportWorkspace& committedWorkspace,
-    std::span<const double> committedRetiredRemainingTimeSeconds, SpeculativeExecutionScratch& executionScratch,
-    SpeculativeClusterResult& resultOut) {
-    resetSpeculativeRunState(executionScratch, resultOut);
-    if (clusterInjectionIndices.empty()) {
-        resultOut.aborted = false;
-        return;
-    }
-
-    const std::size_t globalSpeciesCount = committedWorkspace.activeSpeciesCount;
+    std::size_t globalSpeciesCount = 0U;
     bool workspaceHasUniformRheology = true;
     bool uniformRheologyInitialized = false;
     SurfaceFluidRheologyParameters uniformRheology{};
     std::uint32_t substepStamp = 0U;
 
-    const auto ensureLocalSpeciesSlot = [&](std::uint32_t globalSlot) -> std::size_t {
+    [[nodiscard]] bool hasForeignOwnerInOneRing(std::uint32_t globalCellIndex) const noexcept {
+        if (committedCellOwners.empty()) {
+            return false;
+        }
+        const std::int32_t selfOwner = committedCellOwners[globalCellIndex];
+        if (selfOwner >= 0 && selfOwner != selfOwnerComponentIndex) {
+            return true;
+        }
+        const std::uint8_t neighborCount = geometry.neighborCounts[globalCellIndex];
+        const std::size_t baseSlot = static_cast<std::size_t>(globalCellIndex) * maximumSurfaceFluidNeighborSlots;
+        for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
+            const std::int32_t neighborOwner =
+                committedCellOwners[geometry.outflowNeighborEdges[baseSlot + slot].neighborCellIndex];
+            if (neighborOwner >= 0 && neighborOwner != selfOwnerComponentIndex) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    std::size_t ensureLocalSpeciesSlot(std::uint32_t globalSlot) {
         auto& localSlots = resultOut.localActiveSpeciesSlots;
         const auto iterator = std::ranges::lower_bound(localSlots, globalSlot);
         const auto insertPosition = static_cast<std::size_t>(std::distance(localSlots.begin(), iterator));
@@ -453,12 +474,15 @@ void runClusteredSpeculativeInjections(
         }
         resultOut.localSpeciesThicknessMeters.swap(executionScratch.expandedSpeciesScratch);
         return insertPosition;
-    };
+    }
 
-    const auto acquireLocalCell = [&](std::uint32_t globalCellIndex) -> std::uint32_t {
+    std::uint32_t acquireLocalCell(std::uint32_t globalCellIndex) {
         const std::uint32_t existing = findLocalCell(executionScratch, globalCellIndex);
         if (existing != speculativeInvalidLocalCell) {
             return existing;
+        }
+        if (hasForeignOwnerInOneRing(globalCellIndex)) {
+            return speculativeInvalidLocalCell;
         }
         const auto nextLocalIndex = static_cast<std::uint32_t>(resultOut.localToGlobalCells.size());
         if (nextLocalIndex >= speculativeLocalCellCapacityLimit) {
@@ -558,179 +582,60 @@ void runClusteredSpeculativeInjections(
         executionScratch.localWatchlistMaximumFutureSeconds.push_back(0.0);
         executionScratch.localWatchlistChecked.push_back(0U);
         return nextLocalIndex;
-    };
-
-    std::array<double, maximumIndexedSpeciesKey> stackIncomingSpecies{};
-    std::vector<double> overflowIncomingSpecies;
-    double* incomingSpeciesScratch = stackIncomingSpecies.data();
-    if (globalSpeciesCount > stackIncomingSpecies.size()) {
-        overflowIncomingSpecies.resize(globalSpeciesCount, 0.0);
-        incomingSpeciesScratch = overflowIncomingSpecies.data();
     }
 
-    double previousFinalRemaining = std::numeric_limits<double>::infinity();
-    double minimumFinalRemaining = std::numeric_limits<double>::infinity();
-    bool hasExecutedAnyInjection = false;
-
-    for (std::size_t stepInCluster = 0U; stepInCluster < clusterInjectionIndices.size(); ++stepInCluster) {
-        resultOut.abortedAtClusterStep = stepInCluster;
-        const std::size_t injectionIndex = clusterInjectionIndices[stepInCluster];
-        const auto& injection = positiveInjections[injectionIndex];
-        if (hasExecutedAnyInjection) {
-            if (!(previousFinalRemaining > injection.spreadDurationSeconds) ||
-                surfaceFluidRemainingTimesEqual(previousFinalRemaining, injection.spreadDurationSeconds)) {
-                return;
+    // Advances the active mobileLocalCells inside this L1 workspace down to stopFloorRemainingSeconds.
+    // Returns false if a watchlist collision, foreign active-component contact, or local capacity overflow aborts it.
+    [[nodiscard]] bool advanceComponentSubsteps(
+        std::size_t injectionIndex, std::size_t startCursor, std::span<const std::size_t> clusterExecutedInjections,
+        double stopFloorRemainingSeconds, double earliestAbortRemainingSeconds, double safeMaximumSpreadTimeSeconds,
+        double exposedCrustFraction, double* incomingSpeciesScratch, double& remainingTimeSecondsInOut,
+        std::uint32_t& remainingSubstepsInOut, std::uint32_t& totalSubstepsTakenInOut,
+        double& maximumMobileThicknessMetersInOut, bool& stoppedForZeroSubstepLimitOut) {
+        stoppedForZeroSubstepLimitOut = false;
+        while (remainingSubstepsInOut > 0U && remainingTimeSecondsInOut > stopFloorRemainingSeconds &&
+               !(stopFloorRemainingSeconds > 0.0 &&
+                 surfaceFluidRemainingTimesEqual(remainingTimeSecondsInOut, stopFloorRemainingSeconds)) &&
+               !executionScratch.mobileLocalCells.empty()) {
+            if (earliestAbortRemainingSeconds >= 0.0 &&
+                (!(remainingTimeSecondsInOut > earliestAbortRemainingSeconds) ||
+                 surfaceFluidRemainingTimesEqual(remainingTimeSecondsInOut, earliestAbortRemainingSeconds))) {
+                return false;
             }
-        }
-        if (injection.distribution == nullptr || !(injection.emergingFluidVolumeCubicMeters > 0.0)) {
-            previousFinalRemaining = injection.spreadDurationSeconds;
-            minimumFinalRemaining = std::min(minimumFinalRemaining, injection.spreadDurationSeconds);
-            hasExecutedAnyInjection = true;
-            continue;
-        }
-        if (!uniformRheologyInitialized) {
-            uniformRheology = injection.rheology;
-            uniformRheologyInitialized = true;
-        } else if (workspaceHasUniformRheology &&
-                   std::memcmp(&uniformRheology, &injection.rheology, sizeof(SurfaceFluidRheologyParameters)) != 0) {
-            workspaceHasUniformRheology = false;
-        }
-
-        for (std::uint32_t speciesIndex = 0U; speciesIndex < injection.speciesCount; ++speciesIndex) {
-            const std::uint32_t globalSlot = injection.activeSpeciesSlots[speciesIndex];
-            if (globalSlot < globalSpeciesCount) {
-                (void)ensureLocalSpeciesSlot(globalSlot);
-            }
-        }
-        std::ranges::fill(executionScratch.localWatchlistChecked, 0U);
-        executionScratch.mobileLocalCells.clear();
-
-        double remainingTimeSeconds = injection.spreadDurationSeconds;
-        const auto& distribution = *injection.distribution;
-        double maximumMobileThicknessMeters = 0.0;
-
-        for (std::size_t slot = 0U; slot < distribution.sourceCells.size(); ++slot) {
-            const std::uint32_t globalCellIndex = distribution.sourceCells[slot];
-            const std::uint32_t localIndex = acquireLocalCell(globalCellIndex);
-            if (localIndex == speculativeInvalidLocalCell) {
-                return;
-            }
-            coolLocalRetiredCell(localIndex, remainingTimeSeconds, exposedCrustFraction, executionScratch, resultOut);
-            const double cellArea = radiusSquaredSquareMeters * surfaceGrid.cellSolidAnglesSteradians[globalCellIndex];
-            if (!(cellArea > 0.0)) {
-                continue;
-            }
-            const double addedThickness =
-                (injection.emergingFluidVolumeCubicMeters * distribution.sourceWeights[slot]) / cellArea;
-            if (!(addedThickness > 0.0)) {
-                continue;
-            }
-            const double existingThickness = resultOut.thicknessMeters[localIndex];
-            const double combinedThickness = existingThickness + addedThickness;
-            if (!(existingThickness > 0.0)) {
-                resultOut.temperatureKelvin[localIndex] = injection.sourceTemperatureKelvin;
-                resultOut.sourceTemperatureKelvin[localIndex] = injection.sourceTemperatureKelvin;
-                resultOut.cellRheology[localIndex] = injection.rheology;
-            } else {
-                resultOut.temperatureKelvin[localIndex] = (existingThickness * resultOut.temperatureKelvin[localIndex] +
-                                                           addedThickness * injection.sourceTemperatureKelvin) /
-                                                          combinedThickness;
-                resultOut.sourceTemperatureKelvin[localIndex] =
-                    (existingThickness * resultOut.sourceTemperatureKelvin[localIndex] +
-                     addedThickness * injection.sourceTemperatureKelvin) /
-                    combinedThickness;
-                if (!surfaceFluidRheologyPrimaryFieldsEqual(resultOut.cellRheology[localIndex], injection.rheology)) {
-                    workspaceHasUniformRheology = false;
-                    WeightedSurfaceFluidRheologyAccumulator addedRheology{};
-                    accumulateWeightedSurfaceFluidRheology(addedRheology, injection.rheology, addedThickness);
-                    blendSurfaceFluidCellRheology(resultOut.cellRheology[localIndex], existingThickness, addedRheology,
-                                                  combinedThickness);
-                }
-            }
-            const std::size_t localSpeciesCount = resultOut.localActiveSpeciesSlots.size();
-            double* cellSpecies =
-                resultOut.localSpeciesThicknessMeters.data() + static_cast<std::size_t>(localIndex) * localSpeciesCount;
-            for (std::uint32_t speciesIndex = 0U; speciesIndex < injection.speciesCount; ++speciesIndex) {
-                const std::uint32_t globalSlot = injection.activeSpeciesSlots[speciesIndex];
-                if (globalSlot < globalSpeciesCount) {
-                    const auto iterator = std::ranges::lower_bound(resultOut.localActiveSpeciesSlots, globalSlot);
-                    const auto localSlot =
-                        static_cast<std::size_t>(std::distance(resultOut.localActiveSpeciesSlots.begin(), iterator));
-                    cellSpecies[localSlot] += addedThickness * injection.speciesVolumeFractions[speciesIndex];
-                }
-            }
-            double updatedThickness = 0.0;
-            for (std::size_t localSlot = 0U; localSlot < localSpeciesCount; ++localSlot) {
-                updatedThickness += cellSpecies[localSlot];
-            }
-            resultOut.thicknessMeters[localIndex] = updatedThickness;
-            resultOut.freeSurfaceMeters[localIndex] =
-                executionScratch.localCellGeometry[localIndex].bedElevationMeters + updatedThickness;
-            resultOut.isPendingMobile[localIndex] = 0U;
-            resultOut.pendingRemainingTimeSeconds[localIndex] = 0.0;
-            const bool newlyMobile =
-                updatedThickness > 1.0e-6 &&
-                resultOut.temperatureKelvin[localIndex] > resultOut.cellRheology[localIndex].lockupTemperatureKelvin;
-            if (newlyMobile && executionScratch.localIsMobile[localIndex] == 0U) {
-                executionScratch.localIsMobile[localIndex] = 1U;
-                executionScratch.localOwned[localIndex] = 1U;
-                resultOut.retiredRemainingTimeSeconds[localIndex] = -1.0;
-                executionScratch.mobileLocalCells.push_back(localIndex);
-            }
-            if (executionScratch.localIsMobile[localIndex] != 0U) {
-                maximumMobileThicknessMeters = std::max(maximumMobileThicknessMeters, updatedThickness);
-            }
-        }
-
-        if (executionScratch.mobileLocalCells.empty()) {
-            previousFinalRemaining = remainingTimeSeconds;
-            minimumFinalRemaining = std::min(minimumFinalRemaining, remainingTimeSeconds);
-            hasExecutedAnyInjection = true;
-            continue;
-        }
-        if (!areMobileSourceCellsConnected(executionScratch, resultOut.localToGlobalCells.size())) {
-            return;
-        }
-
-        const std::span<const std::size_t> clusterExecutedInjections = clusterInjectionIndices.first(stepInCluster);
-        std::uint32_t remainingSubsteps = maximumSubsteps;
-        while (remainingSubsteps > 0U && remainingTimeSeconds > 0.0 && !executionScratch.mobileLocalCells.empty()) {
-            double segmentEndRemaining = 0.0;
+            double segmentEndRemaining = stopFloorRemainingSeconds;
             for (const std::uint32_t localIndex : executionScratch.mobileLocalCells) {
                 if (executionScratch.localWatchlistChecked[localIndex] == 0U) {
                     double maximumFutureSeconds = 0.0;
                     if (!evaluateCellNeighborhoodWatchlist(
                             localIndex, injectionIndex, startCursor, clusterExecutedInjections, positiveInjections,
                             watchlist, injectionConsumed, executionScratch, resultOut, maximumFutureSeconds)) {
-                        return;
+                        return false;
                     }
                     executionScratch.localWatchlistMaximumFutureSeconds[localIndex] = maximumFutureSeconds;
                     executionScratch.localWatchlistChecked[localIndex] = 1U;
                 }
                 const double cellFutureSeconds = executionScratch.localWatchlistMaximumFutureSeconds[localIndex];
-                if (cellFutureSeconds > remainingTimeSeconds ||
+                if (cellFutureSeconds > remainingTimeSecondsInOut ||
                     (cellFutureSeconds > 0.0 &&
-                     surfaceFluidRemainingTimesEqual(cellFutureSeconds, remainingTimeSeconds))) {
-                    return;
+                     surfaceFluidRemainingTimesEqual(cellFutureSeconds, remainingTimeSecondsInOut))) {
+                    return false;
                 }
                 segmentEndRemaining = std::max(segmentEndRemaining, cellFutureSeconds);
             }
 
-            const double remainingDurationSeconds = remainingTimeSeconds - segmentEndRemaining;
+            const double remainingDurationSeconds = remainingTimeSecondsInOut - segmentEndRemaining;
             if (!(remainingDurationSeconds > 0.0)) {
-                if (segmentEndRemaining > 0.0) {
-                    return;
+                if (segmentEndRemaining > stopFloorRemainingSeconds) {
+                    return false;
                 }
-                remainingTimeSeconds = segmentEndRemaining;
-                continue;
+                remainingTimeSecondsInOut = segmentEndRemaining;
+                break;
             }
 
-            const double significantCoolingThicknessFloor = 0.15 * maximumMobileThicknessMeters;
+            const double significantCoolingThicknessFloor = 0.15 * maximumMobileThicknessMetersInOut;
             const double minimumProgressSeconds =
-                std::numeric_limits<double>::epsilon() * std::max(remainingTimeSeconds, 1.0);
+                std::numeric_limits<double>::epsilon() * std::max(remainingTimeSecondsInOut, 1.0);
 
-            // Pass 1a: acquire any dry downhill neighbor cells and compute exact active incident head-drop sums in
-            // canonical Voronoi slot order (bit-exact with computeSparseActiveHeadDropSumsRange).
             ++substepStamp;
             executionScratch.localActiveHeadDropCells.clear();
             for (const std::uint32_t localIndex : executionScratch.mobileLocalCells) {
@@ -752,7 +657,7 @@ void runClusteredSpeculativeInjections(
                         if (neighborLocal == speculativeInvalidLocalCell) {
                             neighborLocal = acquireLocalCell(neighbor.neighborGlobalIndex);
                             if (neighborLocal == speculativeInvalidLocalCell) {
-                                return;
+                                return false;
                             }
                         }
                         if (executionScratch.localUpdatedStamp[neighborLocal] != substepStamp) {
@@ -794,7 +699,6 @@ void runClusteredSpeculativeInjections(
             double minimumSubstepSeconds = remainingDurationSeconds;
             double maximumHeadDropMeters = 0.0;
             bool anyCellCanCoolOrAboveAmbient = false;
-
             const double* activeHeadDropOverAreaData = executionScratch.localActiveHeadDropOverArea.data();
 
             for (const std::uint32_t localIndex : executionScratch.mobileLocalCells) {
@@ -861,12 +765,13 @@ void runClusteredSpeculativeInjections(
                     executionScratch.localOwned[localIndex] = 0U;
                     executionScratch.localOutflowRates[localIndex] = 0.0;
                     executionScratch.localDonorScalars[localIndex].totalOutflowVolumeCubicMeters = 0.0;
-                    resultOut.retiredRemainingTimeSeconds[localIndex] = remainingTimeSeconds;
+                    resultOut.retiredRemainingTimeSeconds[localIndex] = remainingTimeSecondsInOut;
                 }
                 executionScratch.mobileLocalCells.clear();
                 break;
             }
             if (!(minimumSubstepSeconds > 0.0)) {
+                stoppedForZeroSubstepLimitOut = true;
                 break;
             }
             const double substepSeconds =
@@ -931,7 +836,7 @@ void runClusteredSpeculativeInjections(
                                 neighborLocal = acquireLocalCell(
                                     executionScratch.localNeighbors[localSlotBase + slot].neighborGlobalIndex);
                                 if (neighborLocal == speculativeInvalidLocalCell) {
-                                    return;
+                                    return false;
                                 }
                             }
                             if (executionScratch.localUpdatedStamp[neighborLocal] != substepStamp) {
@@ -963,7 +868,7 @@ void runClusteredSpeculativeInjections(
             }
 
             for (const std::uint32_t localIndex : executionScratch.updatedLocalCells) {
-                coolLocalRetiredCell(localIndex, remainingTimeSeconds, exposedCrustFraction, executionScratch,
+                coolLocalRetiredCell(localIndex, remainingTimeSecondsInOut, exposedCrustFraction, executionScratch,
                                      resultOut);
             }
 
@@ -1014,81 +919,354 @@ void runClusteredSpeculativeInjections(
 
             const double nextRemaining = (substepSeconds >= remainingDurationSeconds)
                                              ? segmentEndRemaining
-                                             : std::max(0.0, remainingTimeSeconds - substepSeconds);
-            remainingTimeSeconds = nextRemaining;
-            --remainingSubsteps;
+                                             : std::max(0.0, remainingTimeSecondsInOut - substepSeconds);
+            remainingTimeSecondsInOut = nextRemaining;
+            --remainingSubstepsInOut;
+            ++totalSubstepsTakenInOut;
             resultOut.maximumElapsedSpreadSeconds =
                 std::max(resultOut.maximumElapsedSpreadSeconds, safeMaximumSpreadTimeSeconds - nextRemaining);
 
             switch (localSpeciesCount) {
             case 1U:
-                maximumMobileThicknessMeters = commitSpeculativeSubstepCells<1U>(
+                maximumMobileThicknessMetersInOut = commitSpeculativeSubstepCells<1U>(
                     1U, workspaceHasUniformRheology, uniformRheology, nextRemaining, executionScratch, resultOut);
                 break;
             case 2U:
-                maximumMobileThicknessMeters = commitSpeculativeSubstepCells<2U>(
+                maximumMobileThicknessMetersInOut = commitSpeculativeSubstepCells<2U>(
                     2U, workspaceHasUniformRheology, uniformRheology, nextRemaining, executionScratch, resultOut);
                 break;
             case 3U:
-                maximumMobileThicknessMeters = commitSpeculativeSubstepCells<3U>(
+                maximumMobileThicknessMetersInOut = commitSpeculativeSubstepCells<3U>(
                     3U, workspaceHasUniformRheology, uniformRheology, nextRemaining, executionScratch, resultOut);
                 break;
             case 4U:
-                maximumMobileThicknessMeters = commitSpeculativeSubstepCells<4U>(
+                maximumMobileThicknessMetersInOut = commitSpeculativeSubstepCells<4U>(
                     4U, workspaceHasUniformRheology, uniformRheology, nextRemaining, executionScratch, resultOut);
                 break;
             case 5U:
-                maximumMobileThicknessMeters = commitSpeculativeSubstepCells<5U>(
+                maximumMobileThicknessMetersInOut = commitSpeculativeSubstepCells<5U>(
                     5U, workspaceHasUniformRheology, uniformRheology, nextRemaining, executionScratch, resultOut);
                 break;
             case 6U:
-                maximumMobileThicknessMeters = commitSpeculativeSubstepCells<6U>(
+                maximumMobileThicknessMetersInOut = commitSpeculativeSubstepCells<6U>(
                     6U, workspaceHasUniformRheology, uniformRheology, nextRemaining, executionScratch, resultOut);
                 break;
             default:
-                maximumMobileThicknessMeters =
+                maximumMobileThicknessMetersInOut =
                     commitSpeculativeSubstepCells<0U>(localSpeciesCount, workspaceHasUniformRheology, uniformRheology,
                                                       nextRemaining, executionScratch, resultOut);
                 break;
             }
         }
+        return true;
+    }
 
-        if (!executionScratch.mobileLocalCells.empty()) {
-            std::ranges::sort(
-                executionScratch.mobileLocalCells, [&](std::uint32_t leftLocal, std::uint32_t rightLocal) noexcept {
-                    return resultOut.localToGlobalCells[leftLocal] < resultOut.localToGlobalCells[rightLocal];
-                });
-            world::CompensatedSum unfinishedVolume{};
-            const bool hasUnfinishedTime = remainingTimeSeconds > 0.0;
-            for (const std::uint32_t localIndex : executionScratch.mobileLocalCells) {
-                if (hasUnfinishedTime) {
-                    world::accumulate(unfinishedVolume,
-                                      resultOut.thicknessMeters[localIndex] *
-                                          executionScratch.localCellGeometry[localIndex].cellAreaSquareMeters);
-                    resultOut.isPendingMobile[localIndex] = 1U;
-                    resultOut.pendingRemainingTimeSeconds[localIndex] = remainingTimeSeconds;
-                }
-                executionScratch.localIsMobile[localIndex] = 0U;
-                executionScratch.localOwned[localIndex] = 0U;
-                resultOut.retiredRemainingTimeSeconds[localIndex] = remainingTimeSeconds;
-            }
+    void retireRemainingMobileCells(double remainingTimeSeconds) {
+        if (executionScratch.mobileLocalCells.empty()) {
+            return;
+        }
+        std::ranges::sort(executionScratch.mobileLocalCells,
+                          [&](std::uint32_t leftLocal, std::uint32_t rightLocal) noexcept {
+                              return resultOut.localToGlobalCells[leftLocal] < resultOut.localToGlobalCells[rightLocal];
+                          });
+        world::CompensatedSum unfinishedVolume{};
+        const bool hasUnfinishedTime = remainingTimeSeconds > 0.0;
+        for (const std::uint32_t localIndex : executionScratch.mobileLocalCells) {
             if (hasUnfinishedTime) {
-                resultOut.unfinishedRetirements.push_back(SpeculativeUnfinishedRetirement{
-                    .unfinishedVolumeCubicMeters = world::combined(unfinishedVolume),
-                    .unfinishedRemainingTimeSeconds = remainingTimeSeconds,
-                    .firstUnfinishedMobileGlobalCell =
-                        resultOut.localToGlobalCells[executionScratch.mobileLocalCells.front()],
-                });
+                world::accumulate(unfinishedVolume,
+                                  resultOut.thicknessMeters[localIndex] *
+                                      executionScratch.localCellGeometry[localIndex].cellAreaSquareMeters);
+                resultOut.isPendingMobile[localIndex] = 1U;
+                resultOut.pendingRemainingTimeSeconds[localIndex] = remainingTimeSeconds;
             }
-            executionScratch.mobileLocalCells.clear();
+            executionScratch.localIsMobile[localIndex] = 0U;
+            executionScratch.localOwned[localIndex] = 0U;
+            resultOut.retiredRemainingTimeSeconds[localIndex] = remainingTimeSeconds;
+        }
+        if (hasUnfinishedTime) {
+            resultOut.unfinishedRetirements.push_back(SpeculativeUnfinishedRetirement{
+                .unfinishedVolumeCubicMeters = world::combined(unfinishedVolume),
+                .unfinishedRemainingTimeSeconds = remainingTimeSeconds,
+                .firstUnfinishedMobileGlobalCell =
+                    resultOut.localToGlobalCells[executionScratch.mobileLocalCells.front()],
+            });
+        }
+        executionScratch.mobileLocalCells.clear();
+    }
+};
+
+} // namespace
+
+void runClusteredSpeculativeInjections(
+    std::span<const std::size_t> clusterInjectionIndices, std::size_t startCursor,
+    const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid, double radiusSquaredSquareMeters,
+    std::span<const SurfaceFluidScheduledInjection> positiveInjections, std::uint32_t maximumSubsteps,
+    double safeMaximumSpreadTimeSeconds, double exposedCrustFraction, const SurfaceFluidTransportGeometry& geometry,
+    const SurfaceFluidFutureInjectionWatchlist& watchlist, std::span<const std::uint8_t> injectionConsumed,
+    const SurfaceFluidTransportWorkspace& committedWorkspace,
+    std::span<const double> committedRetiredRemainingTimeSeconds, std::span<const std::int32_t> committedCellOwners,
+    double earliestAbortRemainingSeconds, SpeculativeExecutionScratch& executionScratch,
+    SpeculativeClusterResult& resultOut) {
+    resetSpeculativeRunState(executionScratch, resultOut);
+    if (clusterInjectionIndices.empty()) {
+        resultOut.aborted = false;
+        return;
+    }
+
+    SpeculativeRunnerSession session{
+        .positiveInjections = positiveInjections,
+        .geometry = geometry,
+        .watchlist = watchlist,
+        .injectionConsumed = injectionConsumed,
+        .committedWorkspace = committedWorkspace,
+        .committedRetiredRemainingTimeSeconds = committedRetiredRemainingTimeSeconds,
+        .committedCellOwners = committedCellOwners,
+        .selfOwnerComponentIndex = -1,
+        .executionScratch = executionScratch,
+        .resultOut = resultOut,
+        .globalSpeciesCount = committedWorkspace.activeSpeciesCount,
+    };
+
+    std::array<double, maximumIndexedSpeciesKey> stackIncomingSpecies{};
+    std::vector<double> overflowIncomingSpecies;
+    double* incomingSpeciesScratch = stackIncomingSpecies.data();
+    if (session.globalSpeciesCount > stackIncomingSpecies.size()) {
+        overflowIncomingSpecies.resize(session.globalSpeciesCount, 0.0);
+        incomingSpeciesScratch = overflowIncomingSpecies.data();
+    }
+
+    double previousFinalRemaining = std::numeric_limits<double>::infinity();
+    double minimumFinalRemaining = std::numeric_limits<double>::infinity();
+    bool hasExecutedAnyInjection = false;
+
+    for (std::size_t stepInCluster = 0U; stepInCluster < clusterInjectionIndices.size(); ++stepInCluster) {
+        resultOut.abortedAtClusterStep = stepInCluster;
+        const std::size_t injectionIndex = clusterInjectionIndices[stepInCluster];
+        const auto& injection = positiveInjections[injectionIndex];
+        if (hasExecutedAnyInjection) {
+            if (!(previousFinalRemaining > injection.spreadDurationSeconds) ||
+                surfaceFluidRemainingTimesEqual(previousFinalRemaining, injection.spreadDurationSeconds)) {
+                return;
+            }
+        }
+        if (injection.distribution == nullptr || !(injection.emergingFluidVolumeCubicMeters > 0.0)) {
+            previousFinalRemaining = injection.spreadDurationSeconds;
+            minimumFinalRemaining = std::min(minimumFinalRemaining, injection.spreadDurationSeconds);
+            hasExecutedAnyInjection = true;
+            continue;
+        }
+        if (!session.uniformRheologyInitialized) {
+            session.uniformRheology = injection.rheology;
+            session.uniformRheologyInitialized = true;
+        } else if (session.workspaceHasUniformRheology && std::memcmp(&session.uniformRheology, &injection.rheology,
+                                                                      sizeof(SurfaceFluidRheologyParameters)) != 0) {
+            session.workspaceHasUniformRheology = false;
         }
 
+        for (std::uint32_t speciesIndex = 0U; speciesIndex < injection.speciesCount; ++speciesIndex) {
+            const std::uint32_t globalSlot = injection.activeSpeciesSlots[speciesIndex];
+            if (globalSlot < session.globalSpeciesCount) {
+                (void)session.ensureLocalSpeciesSlot(globalSlot);
+            }
+        }
+        std::ranges::fill(executionScratch.localWatchlistChecked, 0U);
+        executionScratch.mobileLocalCells.clear();
+
+        double remainingTimeSeconds = injection.spreadDurationSeconds;
+        const auto& distribution = *injection.distribution;
+        double maximumMobileThicknessMeters = 0.0;
+
+        for (std::size_t slot = 0U; slot < distribution.sourceCells.size(); ++slot) {
+            const std::uint32_t globalCellIndex = distribution.sourceCells[slot];
+            const std::uint32_t localIndex = session.acquireLocalCell(globalCellIndex);
+            if (localIndex == speculativeInvalidLocalCell) {
+                return;
+            }
+            coolLocalRetiredCell(localIndex, remainingTimeSeconds, exposedCrustFraction, executionScratch, resultOut);
+            const double cellArea = radiusSquaredSquareMeters * surfaceGrid.cellSolidAnglesSteradians[globalCellIndex];
+            if (!(cellArea > 0.0)) {
+                continue;
+            }
+            const double addedThickness =
+                (injection.emergingFluidVolumeCubicMeters * distribution.sourceWeights[slot]) / cellArea;
+            if (!(addedThickness > 0.0)) {
+                continue;
+            }
+            const double existingThickness = resultOut.thicknessMeters[localIndex];
+            const double combinedThickness = existingThickness + addedThickness;
+            if (!(existingThickness > 0.0)) {
+                resultOut.temperatureKelvin[localIndex] = injection.sourceTemperatureKelvin;
+                resultOut.sourceTemperatureKelvin[localIndex] = injection.sourceTemperatureKelvin;
+                resultOut.cellRheology[localIndex] = injection.rheology;
+            } else {
+                resultOut.temperatureKelvin[localIndex] = (existingThickness * resultOut.temperatureKelvin[localIndex] +
+                                                           addedThickness * injection.sourceTemperatureKelvin) /
+                                                          combinedThickness;
+                resultOut.sourceTemperatureKelvin[localIndex] =
+                    (existingThickness * resultOut.sourceTemperatureKelvin[localIndex] +
+                     addedThickness * injection.sourceTemperatureKelvin) /
+                    combinedThickness;
+                if (!surfaceFluidRheologyPrimaryFieldsEqual(resultOut.cellRheology[localIndex], injection.rheology)) {
+                    session.workspaceHasUniformRheology = false;
+                    WeightedSurfaceFluidRheologyAccumulator addedRheology{};
+                    accumulateWeightedSurfaceFluidRheology(addedRheology, injection.rheology, addedThickness);
+                    blendSurfaceFluidCellRheology(resultOut.cellRheology[localIndex], existingThickness, addedRheology,
+                                                  combinedThickness);
+                }
+            }
+            const std::size_t localSpeciesCount = resultOut.localActiveSpeciesSlots.size();
+            double* cellSpecies =
+                resultOut.localSpeciesThicknessMeters.data() + static_cast<std::size_t>(localIndex) * localSpeciesCount;
+            for (std::uint32_t speciesIndex = 0U; speciesIndex < injection.speciesCount; ++speciesIndex) {
+                const std::uint32_t globalSlot = injection.activeSpeciesSlots[speciesIndex];
+                if (globalSlot < session.globalSpeciesCount) {
+                    const auto iterator = std::ranges::lower_bound(resultOut.localActiveSpeciesSlots, globalSlot);
+                    const auto localSlot =
+                        static_cast<std::size_t>(std::distance(resultOut.localActiveSpeciesSlots.begin(), iterator));
+                    cellSpecies[localSlot] += addedThickness * injection.speciesVolumeFractions[speciesIndex];
+                }
+            }
+            double updatedThickness = 0.0;
+            for (std::size_t localSlot = 0U; localSlot < localSpeciesCount; ++localSlot) {
+                updatedThickness += cellSpecies[localSlot];
+            }
+            resultOut.thicknessMeters[localIndex] = updatedThickness;
+            resultOut.freeSurfaceMeters[localIndex] =
+                executionScratch.localCellGeometry[localIndex].bedElevationMeters + updatedThickness;
+            resultOut.isPendingMobile[localIndex] = 0U;
+            resultOut.pendingRemainingTimeSeconds[localIndex] = 0.0;
+            const bool newlyMobile =
+                updatedThickness > 1.0e-6 &&
+                resultOut.temperatureKelvin[localIndex] > resultOut.cellRheology[localIndex].lockupTemperatureKelvin;
+            if (newlyMobile && executionScratch.localIsMobile[localIndex] == 0U) {
+                executionScratch.localIsMobile[localIndex] = 1U;
+                executionScratch.localOwned[localIndex] = 1U;
+                resultOut.retiredRemainingTimeSeconds[localIndex] = -1.0;
+                executionScratch.mobileLocalCells.push_back(localIndex);
+            }
+            if (executionScratch.localIsMobile[localIndex] != 0U) {
+                maximumMobileThicknessMeters = std::max(maximumMobileThicknessMeters, updatedThickness);
+            }
+        }
+
+        if (executionScratch.mobileLocalCells.empty()) {
+            previousFinalRemaining = remainingTimeSeconds;
+            minimumFinalRemaining = std::min(minimumFinalRemaining, remainingTimeSeconds);
+            hasExecutedAnyInjection = true;
+            continue;
+        }
+        if (!areMobileSourceCellsConnected(executionScratch, resultOut.localToGlobalCells.size())) {
+            return;
+        }
+
+        const std::span<const std::size_t> clusterExecutedInjections = clusterInjectionIndices.first(stepInCluster);
+        std::uint32_t remainingSubsteps = maximumSubsteps;
+        std::uint32_t totalSubstepsTaken = 0U;
+        bool stoppedForZeroSubstepLimit = false;
+        if (!session.advanceComponentSubsteps(
+                injectionIndex, startCursor, clusterExecutedInjections, 0.0, earliestAbortRemainingSeconds,
+                safeMaximumSpreadTimeSeconds, exposedCrustFraction, incomingSpeciesScratch, remainingTimeSeconds,
+                remainingSubsteps, totalSubstepsTaken, maximumMobileThicknessMeters, stoppedForZeroSubstepLimit)) {
+            return;
+        }
+        if (earliestAbortRemainingSeconds >= 0.0 &&
+            (!(remainingTimeSeconds > earliestAbortRemainingSeconds) ||
+             surfaceFluidRemainingTimesEqual(remainingTimeSeconds, earliestAbortRemainingSeconds))) {
+            return;
+        }
+        session.retireRemainingMobileCells(remainingTimeSeconds);
         previousFinalRemaining = remainingTimeSeconds;
         minimumFinalRemaining = std::min(minimumFinalRemaining, remainingTimeSeconds);
         hasExecutedAnyInjection = true;
     }
 
     resultOut.minimumFinalRemainingTimeSeconds = hasExecutedAnyInjection ? minimumFinalRemaining : 0.0;
+    resultOut.finalRemainingTimeSeconds = resultOut.minimumFinalRemainingTimeSeconds;
+    resultOut.retired = true;
+    resultOut.aborted = false;
+}
+
+void runSpeculativeExistingFluidComponent(
+    std::uint32_t componentIndex, const SurfaceFluidActiveComponent& component, double stopFloorRemainingSeconds,
+    std::span<const SurfaceFluidScheduledInjection> positiveInjections, double safeMaximumSpreadTimeSeconds,
+    double exposedCrustFraction, const SurfaceFluidTransportGeometry& geometry,
+    const SurfaceFluidFutureInjectionWatchlist& watchlist, std::span<const std::uint8_t> injectionConsumed,
+    const SurfaceFluidTransportWorkspace& committedWorkspace,
+    std::span<const double> committedRetiredRemainingTimeSeconds, std::span<const std::int32_t> committedCellOwners,
+    SpeculativeExecutionScratch& executionScratch, SpeculativeClusterResult& resultOut) {
+    resetSpeculativeRunState(executionScratch, resultOut);
+    if (!component.active || component.inDenseMode || component.mobileCells.empty()) {
+        resultOut.aborted = false;
+        resultOut.retired = true;
+        return;
+    }
+
+    SpeculativeRunnerSession session{
+        .positiveInjections = positiveInjections,
+        .geometry = geometry,
+        .watchlist = watchlist,
+        .injectionConsumed = injectionConsumed,
+        .committedWorkspace = committedWorkspace,
+        .committedRetiredRemainingTimeSeconds = committedRetiredRemainingTimeSeconds,
+        .committedCellOwners = committedCellOwners,
+        .selfOwnerComponentIndex = static_cast<std::int32_t>(componentIndex),
+        .executionScratch = executionScratch,
+        .resultOut = resultOut,
+        .globalSpeciesCount = committedWorkspace.activeSpeciesCount,
+    };
+    session.uniformRheology = committedWorkspace.cellRheology[component.mobileCells.front()];
+    session.uniformRheologyInitialized = true;
+
+    for (const std::uint32_t globalCellIndex : component.mobileCells) {
+        const std::uint32_t localIndex = session.acquireLocalCell(globalCellIndex);
+        if (localIndex == speculativeInvalidLocalCell) {
+            return;
+        }
+        executionScratch.localIsMobile[localIndex] = 1U;
+        executionScratch.localOwned[localIndex] = 1U;
+        resultOut.retiredRemainingTimeSeconds[localIndex] = -1.0;
+        executionScratch.mobileLocalCells.push_back(localIndex);
+    }
+
+    std::array<double, maximumIndexedSpeciesKey> stackIncomingSpecies{};
+    std::vector<double> overflowIncomingSpecies;
+    double* incomingSpeciesScratch = stackIncomingSpecies.data();
+    if (session.globalSpeciesCount > stackIncomingSpecies.size()) {
+        overflowIncomingSpecies.resize(session.globalSpeciesCount, 0.0);
+        incomingSpeciesScratch = overflowIncomingSpecies.data();
+    }
+
+    double remainingTimeSeconds = component.remainingTimeSeconds;
+    std::uint32_t remainingSubsteps = component.remainingSubsteps;
+    std::uint32_t totalSubstepsTaken = component.totalSubstepsTaken;
+    double maximumMobileThicknessMeters = component.maximumMobileThicknessMeters;
+    bool stoppedForZeroSubstepLimit = false;
+    const std::size_t noInjectionSentinel = std::numeric_limits<std::size_t>::max();
+    if (!session.advanceComponentSubsteps(
+            noInjectionSentinel, noInjectionSentinel, {}, std::max(stopFloorRemainingSeconds, 0.0), -1.0,
+            safeMaximumSpreadTimeSeconds, exposedCrustFraction, incomingSpeciesScratch, remainingTimeSeconds,
+            remainingSubsteps, totalSubstepsTaken, maximumMobileThicknessMeters, stoppedForZeroSubstepLimit)) {
+        return;
+    }
+
+    const bool shouldRetire = executionScratch.mobileLocalCells.empty() || remainingSubsteps == 0U ||
+                              !(remainingTimeSeconds > 0.0) || stoppedForZeroSubstepLimit;
+    if (shouldRetire) {
+        session.retireRemainingMobileCells(remainingTimeSeconds);
+        resultOut.retired = true;
+    } else {
+        resultOut.retired = false;
+        resultOut.remainingMobileGlobalCells.reserve(executionScratch.mobileLocalCells.size());
+        for (const std::uint32_t localIndex : executionScratch.mobileLocalCells) {
+            resultOut.remainingMobileGlobalCells.push_back(resultOut.localToGlobalCells[localIndex]);
+        }
+        std::ranges::sort(resultOut.remainingMobileGlobalCells);
+    }
+    resultOut.minimumFinalRemainingTimeSeconds = remainingTimeSeconds;
+    resultOut.finalRemainingTimeSeconds = remainingTimeSeconds;
+    resultOut.finalRemainingSubsteps = remainingSubsteps;
+    resultOut.finalTotalSubstepsTaken = totalSubstepsTaken;
+    resultOut.finalMaximumMobileThicknessMeters = maximumMobileThicknessMeters;
     resultOut.aborted = false;
 }
 
