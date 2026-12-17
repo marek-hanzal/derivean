@@ -110,6 +110,27 @@ inline constexpr double farStaticMagmaCrustRefreshSeconds = 8.0;
     return glm::dvec3(blended);
 }
 
+// Recovers the authoritative molten silicate bulk temperature [K] for planetary samples whose 10 mm convective skin
+// has cooled modestly below solidus (while remaining an exposed hot magmatic skin above the quenched-collar floor)
+// above a genuinely molten column exceeding the percolation threshold. Leaves cold solid rock, cold solid caps over
+// deep partial melt (e.g. 268 K granite cap), sub-percolation mush, and non-silicate liquids completely untouched.
+[[nodiscard]] inline double resolveAuthoritativeMoltenBulkTemperatureKelvin(
+    double surfaceTemperatureKelvin, double solidusTemperatureKelvin, double liquidusTemperatureKelvin,
+    double mobileDepthMeters, double liquidMassFraction, double meltPercolationThreshold) noexcept {
+    const double minimumExposedMagmaSkinKelvin =
+        std::max(minimumSilicateMagmaSolidusKelvin, solidusTemperatureKelvin - magmaCrustQuenchedCollarSpanKelvin);
+    if (surfaceTemperatureKelvin > minimumExposedMagmaSkinKelvin &&
+        solidusTemperatureKelvin >= minimumSilicateMagmaSolidusKelvin &&
+        liquidusTemperatureKelvin > solidusTemperatureKelvin && mobileDepthMeters > magmaCrustMinimumDepthMeters &&
+        liquidMassFraction > meltPercolationThreshold) {
+        const double clampedLiquidFraction = std::clamp(liquidMassFraction, 0.0, 1.0);
+        const double inferredBulkTemperatureKelvin =
+            solidusTemperatureKelvin + clampedLiquidFraction * (liquidusTemperatureKelvin - solidusTemperatureKelvin);
+        return std::max(surfaceTemperatureKelvin, inferredBulkTemperatureKelvin);
+    }
+    return surfaceTemperatureKelvin;
+}
+
 // Fast O(1) gate returning true only when a planetary or flow sample represents genuinely molten silicate rock above
 // the silicate solidus floor (strictly false for volatile water/ice oceans and cold solid rock).
 [[nodiscard]] inline bool canEvaluateMagmaOceanCrust(double bulkTemperatureKelvin, double solidusTemperatureKelvin,

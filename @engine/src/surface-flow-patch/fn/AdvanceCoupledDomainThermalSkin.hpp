@@ -1,5 +1,6 @@
 #pragma once
 
+#include "history/schema/HistoryConsumerCursor.hpp"
 #include "surface-flow-patch/schema/CoupledSurfaceFlowDomainLayout.hpp"
 #include "surface-flow-patch/schema/LocalSurfaceFlowPatch.hpp"
 #include "surface-flow-patch/schema/PreStepThermalSkinSnapshot.hpp"
@@ -11,7 +12,9 @@
 #include "surface-flow/schema/SurfaceFlowWorkspace.hpp"
 
 #include <cstdint>
+#include <expected>
 #include <span>
+#include <string>
 #include <vector>
 
 namespace derivean::core {
@@ -61,17 +64,22 @@ void advanceCoupledDomainRadiativeSkinAndLedgers(
 
 // Replays a recorded per-tick seam flux history with exact opposite sign (+Q for secondTile, -Q for firstTile)
 // onto a deferred neighbor tile, conserving volume, mass, bulk enthalpy, and radiative skin enthalpy.
+// When consumerCursor is supplied, consumes strictly unpublished-to-cursor records sequentially in O(1) per record
+// up to maximumCanonicalSubstep (0 = replay all remaining records).
 [[nodiscard]] DeferredSeamReplayTotals applyOppositeSignSeamFluxHistoryToDeferredTile(
     LocalSurfaceFlowPatch& deferredTile, const WorldSurfaceFlowSeamDescriptor& descriptor,
-    bool deferredTileIsSecondSide, std::span<const SurfaceFlowSeamFluxRecord> fluxRecords) noexcept;
+    bool deferredTileIsSecondSide, const SurfaceFlowSeamFluxHistoryChannel& fluxHistory,
+    simulation::history::HistoryConsumerCursor* consumerCursor = nullptr,
+    std::uint64_t maximumCanonicalSubstep = 0U) noexcept;
 
 // Aggregates spatially partitioned per-tile ledgers from one coupled substep into a single domain ledger.
 [[nodiscard]] simulation::surfaceFlow::SurfaceFlowLedger aggregateSpatialTileLedgers(
     std::span<const simulation::surfaceFlow::SurfaceFlowLedger> tileLedgers,
     std::uint32_t linearSolverIterations) noexcept;
 
-// Persists final coupled seam discharges and bounded per-tick seam flux histories into the persistent store.
-void recordCoupledSeamFluxHistory(PersistentSurfaceFlowStore& store, const CoupledSurfaceFlowDomainLayout& layout,
-                                  std::span<const std::vector<SurfaceFlowSeamFluxRecord>> substepSeamRecords);
+// Persists final coupled seam discharges and unbounded paged per-tick seam flux histories into the persistent store.
+[[nodiscard]] std::expected<void, std::string> recordCoupledSeamFluxHistory(
+    PersistentSurfaceFlowStore& store, const CoupledSurfaceFlowDomainLayout& layout,
+    std::span<const std::vector<SurfaceFlowSeamFluxRecord>> substepSeamRecords);
 
 } // namespace derivean::engine::surfaceFlowPatch

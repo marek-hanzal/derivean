@@ -254,8 +254,13 @@ ArchivedSurfaceFlowDomainBundle archivePreparedSurfaceFlowDomainIntoStore(
         bundle.seamEdgeDischargesSquareMetersPerSecond.emplace(seamKey, discharges);
     }
     for (const auto& [seamKey, records] : preparedDomain.seamFluxHistories) {
-        store.seamFluxHistories[seamKey] = records;
-        bundle.seamFluxHistories.emplace(seamKey, records);
+        auto [iterator, inserted] = store.seamFluxHistories.try_emplace(seamKey);
+        if (inserted) {
+            iterator->second = records;
+        } else {
+            static_cast<void>(mergeSeamFluxHistoryChannel(iterator->second, records));
+        }
+        bundle.seamFluxHistories.emplace(seamKey, iterator->second);
     }
     return bundle;
 }

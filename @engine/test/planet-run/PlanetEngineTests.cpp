@@ -1,4 +1,5 @@
 #include "planet-run/PlanetEngineTests.hpp"
+#include "planet-run/PlanetRunHistoryTests.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
 #include "matter/fn/ColumnGeometry.hpp"
@@ -512,6 +513,10 @@ bool checkPlanetEngine() {
 
     // 7. Verify Year-0 molten start, short-timescale magma retention, Strang splitting convergence & differentiation.
     ok &= checkStrangSplittingAndMagmaEvolution();
+
+    // 8. Verify atomic HistoryView publication, clock-mode logging, O(1) rollback with zero ghosts & restart isolation.
+    ok &= checkFailure(checkPlanetRunHistoryViewRollbackAndRestartIsolation(),
+                       "PlanetRun atomic HistoryView publication, clock transitions, rollback, and restart isolation");
 
     return ok;
 }

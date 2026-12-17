@@ -1,5 +1,6 @@
 #pragma once
 
+#include "history/schema/HistoryConsumerCursor.hpp"
 #include "surface-flow-patch/constant/SurfaceFlowPatchSettings.hpp"
 #include "surface-flow-patch/schema/ArchivedSurfaceFlowTileState.hpp"
 #include "surface-flow-patch/schema/CoupledSurfaceFlowDomainLayout.hpp"
@@ -19,6 +20,7 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <utility>
 #include <vector>
 
 namespace derivean::engine::surfaceFlowPatch {
@@ -37,7 +39,6 @@ struct PersistentSurfaceFlowStore {
     std::size_t maximumCachedActiveTiles = defaultLocalFlowMaximumCachedActiveTiles;
     std::size_t maximumCachedInactiveTiles = defaultLocalFlowMaximumCachedInactiveTiles;
     std::size_t maximumArchivedTiles = defaultLocalFlowMaximumArchivedTiles;
-    std::size_t maximumSeamHistoryRecordsPerSeam = defaultLocalFlowMaximumSeamHistoryRecordsPerSeam;
     std::uint64_t nextAccessSequence = 0U;
     std::uint64_t nextPatchRevision = 0U;
     std::uint64_t evictedActiveTileCount = 0U;
@@ -62,7 +63,9 @@ struct PersistentSurfaceFlowStore {
     std::map<WorldSurfaceFlowTileKey, PersistentSurfaceFlowTileEntry> tiles{};
     std::map<WorldSurfaceFlowTileKey, ArchivedSurfaceFlowTileState> archivedTiles{};
     std::map<WorldSurfaceFlowSeamKey, std::vector<double>> seamEdgeDischargesSquareMetersPerSecond{};
-    std::map<WorldSurfaceFlowSeamKey, std::vector<SurfaceFlowSeamFluxRecord>> seamFluxHistories{};
+    std::map<WorldSurfaceFlowSeamKey, SurfaceFlowSeamFluxHistoryChannel> seamFluxHistories{};
+    std::map<std::pair<WorldSurfaceFlowTileKey, WorldSurfaceFlowSeamKey>, simulation::history::HistoryConsumerCursor>
+        seamConsumerCursors{};
     std::set<WorldSurfaceFlowSeamKey> deferredOuterSeamKeys{};
 };
 

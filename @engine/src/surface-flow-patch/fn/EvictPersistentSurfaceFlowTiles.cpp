@@ -41,6 +41,10 @@ void pruneOrphanedSeamRecords(PersistentSurfaceFlowStore& store) {
     std::erase_if(store.seamFluxHistories, [&](const auto& pair) noexcept {
         return !tileExists(pair.first.firstTileKey) && !tileExists(pair.first.secondTileKey);
     });
+    std::erase_if(store.seamConsumerCursors, [&](const auto& pair) noexcept {
+        return !tileExists(pair.first.first) && !tileExists(pair.first.second.firstTileKey) &&
+               !tileExists(pair.first.second.secondTileKey);
+    });
     std::erase_if(store.deferredOuterSeamKeys, [&](const auto& seamKey) noexcept {
         return !tileExists(seamKey.firstTileKey) && !tileExists(seamKey.secondTileKey);
     });

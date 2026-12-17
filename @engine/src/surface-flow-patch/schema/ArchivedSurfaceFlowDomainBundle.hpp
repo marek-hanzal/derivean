@@ -15,7 +15,7 @@ namespace derivean::engine::surfaceFlowPatch {
 struct ArchivedSurfaceFlowDomainBundle {
     std::map<WorldSurfaceFlowTileKey, ArchivedSurfaceFlowTileState> archivedTiles{};
     std::map<WorldSurfaceFlowSeamKey, std::vector<double>> seamEdgeDischargesSquareMetersPerSecond{};
-    std::map<WorldSurfaceFlowSeamKey, std::vector<SurfaceFlowSeamFluxRecord>> seamFluxHistories{};
+    std::map<WorldSurfaceFlowSeamKey, SurfaceFlowSeamFluxHistoryChannel> seamFluxHistories{};
 };
 
 } // namespace derivean::engine::surfaceFlowPatch

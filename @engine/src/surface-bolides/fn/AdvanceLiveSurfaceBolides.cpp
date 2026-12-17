@@ -6,6 +6,7 @@
 #include "crustal-impacts/fn/EvaluateFreshCraterShape.hpp"
 #include "crustal-impacts/fn/EvaluateObliqueCraterGeometry.hpp"
 #include "crustal-impacts/fn/ImpactCraterScaling.hpp"
+#include "history/service/CausalHistoryLedger.hpp"
 #include "regional-crust-cascade/schema/RegionalCrustTileKey.hpp"
 #include "surface-bolides/constant/SurfaceBolideConstants.hpp"
 #include "surface-bolides/fn/BuildDynamicBolideVoxels.hpp"
@@ -28,8 +29,13 @@ namespace {
 using namespace simulation::crustalImpacts;
 
 [[nodiscard]] bool hasProcessedEvent(const LiveSurfaceBolideSystem& system, std::uint64_t eventIdentifier) noexcept {
-    return std::ranges::find(system.processedImpactEventIdentifiers, eventIdentifier) !=
-           system.processedImpactEventIdentifiers.end();
+    return system.processedImpactEventIdentifierIndex.contains(eventIdentifier);
+}
+
+void recordProcessedImpactEvent(LiveSurfaceBolideSystem& system, std::uint64_t eventIdentifier) {
+    if (system.processedImpactEventIdentifierIndex.insert(eventIdentifier).second) {
+        static_cast<void>(system.processedImpactEventIdentifiers.append(eventIdentifier));
+    }
 }
 
 [[nodiscard]] bool hasActiveIncomingEvent(const LiveSurfaceBolideSystem& system,
@@ -112,6 +118,7 @@ void synchronizeLiveSurfaceBolideSystem(LiveSurfaceBolideSystem& system, std::ui
         if (!sameRun) {
             system.forcedWatchEventIdentifier = 0U;
             system.processedImpactEventIdentifiers.clear();
+            system.processedImpactEventIdentifierIndex.clear();
             system.craterLedger.reset();
         } else if (system.craterLedger && hasActiveLiveBolideCraters(system.craterLedger.get())) {
             auto updatedLedger = std::make_shared<LiveBolideCraterLedger>(*system.craterLedger);
@@ -267,12 +274,15 @@ LiveSurfaceBolideStepOutcome advanceLiveSurfaceBolideSystem(
     LiveSurfaceBolideSystem& system, const ExactBolideTimestamp& targetTimestamp,
     const surfaceExplorer::SurfaceRelief& relief, const LocalImpactTargetProperties& defaultTarget,
     const BolideSpeciesCatalog& speciesCatalog, const glm::dvec3& observerDirectionUnit,
-    double atmosphericPressureScale, std::uint64_t forcedWatchEventIdentifier) {
+    double atmosphericPressureScale, std::uint64_t forcedWatchEventIdentifier,
+    simulation::history::CausalHistoryLedger* historyLedger) {
     LiveSurfaceBolideStepOutcome outcome{};
     const double totalDeltaSeconds = bolideTimestampDifferenceSeconds(targetTimestamp, system.currentTimestamp);
     if (!system.initialized || !(totalDeltaSeconds > 0.0)) {
         return outcome;
     }
+    simulation::history::CausalHistoryLedger* effectiveHistoryLedger =
+        historyLedger != nullptr ? historyLedger : system.historyLedger;
 
     const std::uint64_t effectiveWatchIdentifier =
         forcedWatchEventIdentifier != 0U ? forcedWatchEventIdentifier : system.forcedWatchEventIdentifier;
@@ -349,9 +359,33 @@ LiveSurfaceBolideStepOutcome advanceLiveSurfaceBolideSystem(
         if (remainingSeconds <= 0.0) {
             bolide.impacted = true;
             bolide.currentWorldPositionMeters = bolide.impactGroundWorldPositionMeters;
-            system.processedImpactEventIdentifiers.push_back(bolide.forecast.eventIdentifier);
+            recordProcessedImpactEvent(system, bolide.forecast.eventIdentifier);
             if (system.forcedWatchEventIdentifier == bolide.forecast.eventIdentifier) {
                 system.forcedWatchEventIdentifier = 0U;
+            }
+
+            std::uint64_t bolideEntryEventIdentifier = simulation::history::invalidHistoryEventIdentifier;
+            if (effectiveHistoryLedger != nullptr) {
+                const simulation::history::HistoryEventRecord bolideEntryEvent{
+                    .domainKind = simulation::history::HistoryDomainKind::SurfaceBolides,
+                    .eventKind = simulation::history::HistoryEventKind::BolideEntry,
+                    .position =
+                        simulation::history::HistoryPosition{
+                            .runIdentifier = system.sourceRunIdentity,
+                            .exactTimeSeconds =
+                                simulation::time::ExactSeconds{bolide.forecast.impactTimestamp.wholeSeconds},
+                            .clockModeIdentifier = 1U,
+                        },
+                    .carrier =
+                        simulation::history::CarrierReference{
+                            .carrierKind = simulation::history::CarrierKind::BolideBody,
+                        },
+                    .primaryQuantity = bolide.forecast.projectileMassKilograms,
+                    .secondaryQuantity = bolide.forecast.kineticEnergyJoules,
+                };
+                if (const auto recordedEntry = effectiveHistoryLedger->recordEvent(bolideEntryEvent); recordedEntry) {
+                    bolideEntryEventIdentifier = *recordedEntry;
+                }
             }
 
             const double surfaceDistanceMeters = computeSurfaceDistanceMeters(
@@ -391,6 +425,7 @@ LiveSurfaceBolideStepOutcome advanceLiveSurfaceBolideSystem(
             };
 
             std::optional<std::size_t> createdCraterLedgerIndex;
+            std::uint64_t craterHistoryEventIdentifier = simulation::history::invalidHistoryEventIdentifier;
             if (!hitMobileLiquidSurface && bolide.forecast.hitsSolidCrust &&
                 bolide.forecast.predictedCrater.rimRadiusMeters > 0.0f) {
                 PersistentBolideCraterEdit craterEdit = buildPersistentBolideCraterEdit(
@@ -398,17 +433,42 @@ LiveSurfaceBolideStepOutcome advanceLiveSurfaceBolideSystem(
                     speciesCatalog, system.surfaceGravityMetersPerSecondSquared);
                 craterEdit.lastCommittedExcavationStep =
                     evaluateBolideCraterExcavationStep(craterEdit, system.currentTimestamp);
+                craterEdit.causeEventIdentifier = bolideEntryEventIdentifier;
                 auto& ledger = ensureMutableLedger();
-                if (ledger.craters.size() >= maximumPersistentLiveBolideCraters) {
-                    ledger.craters.erase(ledger.craters.begin());
+                const std::size_t nextCraterIndex = ledger.craters.size();
+                if (effectiveHistoryLedger != nullptr) {
+                    const simulation::history::HistoryEventRecord craterEvent{
+                        .causeEventIdentifier = bolideEntryEventIdentifier,
+                        .domainKind = simulation::history::HistoryDomainKind::SurfaceBolides,
+                        .eventKind = simulation::history::HistoryEventKind::CraterFormation,
+                        .position =
+                            simulation::history::HistoryPosition{
+                                .runIdentifier = system.sourceRunIdentity,
+                                .exactTimeSeconds =
+                                    simulation::time::ExactSeconds{craterEdit.impactTimestamp.wholeSeconds},
+                                .clockModeIdentifier = 1U,
+                            },
+                        .carrier =
+                            simulation::history::CarrierReference{
+                                .carrierKind = simulation::history::CarrierKind::SurfaceTile,
+                            },
+                        .primaryQuantity = static_cast<double>(craterEdit.crater.rimRadiusMeters),
+                        .secondaryQuantity = craterEdit.shockThermalEnergyJoules,
+                        .payloadChannelIndex = nextCraterIndex,
+                    };
+                    if (const auto recordedCrater = effectiveHistoryLedger->recordEvent(craterEvent); recordedCrater) {
+                        craterHistoryEventIdentifier = *recordedCrater;
+                        craterEdit.historyEventIdentifier = craterHistoryEventIdentifier;
+                    }
                 }
-                createdCraterLedgerIndex = ledger.craters.size();
-                ledger.craters.push_back(craterEdit);
-                ledger.currentTimestamp = system.currentTimestamp;
-                effectiveRelief.liveBolideCraters = mutableLedger;
-                ledgerGeometryModified = true;
-                impactRecord.craterEdit = craterEdit;
-                outcome.newlyImpactedCraters.push_back(std::move(craterEdit));
+                if (const auto appendedCraterIndex = ledger.craters.append(craterEdit); appendedCraterIndex) {
+                    createdCraterLedgerIndex = *appendedCraterIndex;
+                    ledger.currentTimestamp = system.currentTimestamp;
+                    effectiveRelief.liveBolideCraters = mutableLedger;
+                    ledgerGeometryModified = true;
+                    impactRecord.craterEdit = craterEdit;
+                    outcome.newlyImpactedCraters.push_back(std::move(craterEdit));
+                }
             }
             outcome.newlyImpactedEvents.push_back(std::move(impactRecord));
 
@@ -426,6 +486,14 @@ LiveSurfaceBolideStepOutcome advanceLiveSurfaceBolideSystem(
                                        system.surfaceGravityMetersPerSecondSquared, ambientKelvin,
                                        surfaceSample.matteAlbedoRgb, speciesCatalog, postExcavationRelief,
                                        system.ejectaVoxels, samplingOptions);
+            const std::uint64_t ejectaCauseIdentifier =
+                craterHistoryEventIdentifier != simulation::history::invalidHistoryEventIdentifier
+                    ? craterHistoryEventIdentifier
+                    : bolideEntryEventIdentifier;
+            for (std::size_t ejectaIndex = std::min(ejectaCountBeforeSpawn, system.ejectaVoxels.size());
+                 ejectaIndex < system.ejectaVoxels.size(); ++ejectaIndex) {
+                system.ejectaVoxels[ejectaIndex].causeHistoryEventIdentifier = ejectaCauseIdentifier;
+            }
 
             // Conserve excavated + projectile volume strictly across analytical crater + discrete ballistic ejecta:
             //   -V_bowl + analyticalEjectaVolumeScale * V_rim + V_discreteEjecta == V_projectile (zero 30x
@@ -505,7 +573,8 @@ LiveSurfaceBolideStepOutcome advanceLiveSurfaceBolideSystem(
             // Any unabsorbed liquid-landing ejecta left unresolved from a prior step falls back conservatively to solid
             // depositedVoxelPatches so zero ejecta packets can ever be silently dropped.
             auto& ledger = ensureMutableLedger();
-            commitLandedBallisticEjectaIntoLedger(ledger, ejecta, system.planetRadiusMeters);
+            commitLandedBallisticEjectaIntoLedger(ledger, ejecta, system.planetRadiusMeters, effectiveHistoryLedger,
+                                                  system.sourceRunIdentity);
             ledgerGeometryModified = true;
             ejecta.pendingLiquidAbsorption = false;
             ejecta.settled = true;
@@ -609,11 +678,14 @@ LiveSurfaceBolideStepOutcome advanceLiveSurfaceBolideSystem(
 
 void resolveLandedLiquidEjectaHandoff(LiveSurfaceBolideSystem& system,
                                       std::span<const LandedLiquidEjectaPacket> landedPackets,
-                                      std::span<const std::uint8_t> absorbedByFlowPatch, bool& craterLedgerChangedOut) {
+                                      std::span<const std::uint8_t> absorbedByFlowPatch, bool& craterLedgerChangedOut,
+                                      simulation::history::CausalHistoryLedger* historyLedger) {
     craterLedgerChangedOut = false;
     if (landedPackets.empty() || system.ejectaVoxels.empty()) {
         return;
     }
+    simulation::history::CausalHistoryLedger* effectiveHistoryLedger =
+        historyLedger != nullptr ? historyLedger : system.historyLedger;
     std::shared_ptr<LiveBolideCraterLedger> mutableLedger;
     const auto ensureMutableLedger = [&]() -> LiveBolideCraterLedger& {
         if (!mutableLedger) {
@@ -635,7 +707,8 @@ void resolveLandedLiquidEjectaHandoff(LiveSurfaceBolideSystem& system,
         const bool wasAbsorbed = packetIndex < absorbedByFlowPatch.size() && absorbedByFlowPatch[packetIndex] != 0U;
         if (!wasAbsorbed) {
             auto& ledger = ensureMutableLedger();
-            commitLandedBallisticEjectaIntoLedger(ledger, ejecta, system.planetRadiusMeters);
+            commitLandedBallisticEjectaIntoLedger(ledger, ejecta, system.planetRadiusMeters, effectiveHistoryLedger,
+                                                  system.sourceRunIdentity);
             craterLedgerChangedOut = true;
         }
         ejecta.pendingLiquidAbsorption = false;

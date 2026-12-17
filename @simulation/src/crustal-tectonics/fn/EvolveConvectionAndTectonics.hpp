@@ -18,6 +18,10 @@ namespace derivean::core {
 class WorkQueue;
 } // namespace derivean::core
 
+namespace derivean::simulation::history {
+class CausalHistoryLedger;
+} // namespace derivean::simulation::history
+
 namespace derivean::simulation::crustalTectonics {
 
 [[nodiscard]] CrustalTectonicsConfiguration makeDefaultCrustalTectonicsConfiguration() noexcept;
@@ -33,13 +37,17 @@ namespace derivean::simulation::crustalTectonics {
     const time::PhysicalInterval& interval, std::span<const thermodynamics::ComponentLaw> laws,
     const CrustalTectonicsConfiguration& configuration, std::stop_token cancellation = {},
     core::WorkQueue* workQueue = nullptr, const PlanetaryMorphologyMemory* priorMorphologyMemory = nullptr,
-    const crustalSurface::CrustalSurfaceState* priorCrustalSurface = nullptr);
+    const crustalSurface::CrustalSurfaceState* priorCrustalSurface = nullptr,
+    history::CausalHistoryLedger* historyLedger = nullptr, std::uint64_t historyRunIdentifier = 0U,
+    std::uint64_t historyPublishSequence = 0U);
 
 // Convenience overload using the default planetary equations of state and orbit configuration.
 [[nodiscard]] std::expected<CrustalTectonicsResult, std::string> evolveConvectionAndTectonics(
     const world::MaterialFields& fields, std::span<const thermodynamics::ThermodynamicState> initialStates,
     const time::PhysicalInterval& interval, std::stop_token cancellation = {}, core::WorkQueue* workQueue = nullptr,
     const PlanetaryMorphologyMemory* priorMorphologyMemory = nullptr,
-    const crustalSurface::CrustalSurfaceState* priorCrustalSurface = nullptr);
+    const crustalSurface::CrustalSurfaceState* priorCrustalSurface = nullptr,
+    history::CausalHistoryLedger* historyLedger = nullptr, std::uint64_t historyRunIdentifier = 0U,
+    std::uint64_t historyPublishSequence = 0U);
 
 } // namespace derivean::simulation::crustalTectonics

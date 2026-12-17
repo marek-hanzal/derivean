@@ -1,5 +1,6 @@
 #pragma once
 
+#include "history/constant/HistoryConstants.hpp"
 #include "surface-bolides/schema/ExactBolideTimestamp.hpp"
 
 #include <cstdint>
@@ -15,6 +16,7 @@ enum class SeismicEventSourceKind : std::uint8_t {
 // Authoritative physical seismic wave source propagating P, S, and Rayleigh waves across the planetary crust.
 struct SeismicWaveEvent {
     std::uint64_t eventIdentifier = 0U;
+    std::uint64_t historyEventIdentifier = simulation::history::invalidHistoryEventIdentifier;
     SeismicEventSourceKind sourceKind = SeismicEventSourceKind::TectonicFaultRupture;
     surfaceBolides::ExactBolideTimestamp originTimestamp{};
     glm::dvec3 epicenterDirectionUnit{0.0, 1.0, 0.0};

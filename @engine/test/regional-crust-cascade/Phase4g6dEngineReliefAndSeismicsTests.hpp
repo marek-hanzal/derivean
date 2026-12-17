@@ -473,7 +473,7 @@ namespace derivean::engine::test {
                                      surfaceBolides::packDepositedVoxelCoordinateKey(0, 0))) &
                                  3U;
     patch.cellHashSlots[hashSlot] = 0U;
-    talusLedger.depositedTalusPatches.push_back(std::move(patch));
+    static_cast<void>(talusLedger.depositedTalusPatches.append(std::move(patch)));
     const glm::dvec3 talusDirection = glm::normalize(glm::dvec3{0.125 / 6.371e6, 1.0, 0.125 / 6.371e6});
     double elevationVoxelSide = 10.0;
     double elevationHeightfieldSide = 10.0;

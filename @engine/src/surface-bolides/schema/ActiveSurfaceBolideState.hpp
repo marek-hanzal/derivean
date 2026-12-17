@@ -1,5 +1,8 @@
 #pragma once
 
+#include "history/constant/HistoryConstants.hpp"
+#include "history/service/PagedHistoryChannel.hpp"
+#include "surface-bolides/constant/SurfaceBolideConstants.hpp"
 #include "surface-bolides/schema/LiveBolideCraterLedger.hpp"
 #include "surface-bolides/schema/UpcomingBolideForecast.hpp"
 
@@ -8,7 +11,12 @@
 #include <glm/gtc/quaternion.hpp>
 #include <glm/vec3.hpp>
 #include <memory>
+#include <unordered_set>
 #include <vector>
+
+namespace derivean::simulation::history {
+class CausalHistoryLedger;
+} // namespace derivean::simulation::history
 
 namespace derivean::engine::surfaceBolides {
 
@@ -68,9 +76,13 @@ struct ActiveBallisticEjectaVoxel {
     std::array<float, 16U> targetCellAddedHeightMeters{};
     std::uint32_t materialSeed = 0U;
     std::uint8_t bounceCount = 0U;
+    std::uint64_t causeHistoryEventIdentifier = simulation::history::invalidHistoryEventIdentifier;
     bool pendingLiquidAbsorption = false;
     bool settled = false;
 };
+
+using ProcessedBolideEventHistoryChannel =
+    simulation::history::PagedHistoryChannel<std::uint64_t, bolideProcessedEventHistoryRecordsPerPage>;
 
 // Runtime Day-Time bolide flight, permanent crater excavation ledger, and ballistic ejecta state.
 struct LiveSurfaceBolideSystem {
@@ -84,8 +96,10 @@ struct LiveSurfaceBolideSystem {
     ExactBolideTimestamp currentTimestamp{};
     std::vector<ActiveIncomingBolide> incomingBolides;
     std::vector<ActiveBallisticEjectaVoxel> ejectaVoxels;
-    std::vector<std::uint64_t> processedImpactEventIdentifiers;
+    ProcessedBolideEventHistoryChannel processedImpactEventIdentifiers{};
+    std::unordered_set<std::uint64_t> processedImpactEventIdentifierIndex{};
     std::shared_ptr<const LiveBolideCraterLedger> craterLedger;
+    simulation::history::CausalHistoryLedger* historyLedger = nullptr;
     std::uint64_t visualRevision = 0U;
     bool initialized = false;
 };

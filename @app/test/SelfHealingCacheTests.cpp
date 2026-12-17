@@ -1256,8 +1256,8 @@ struct SharedEdgeAuditMetrics {
     ledger->ledgerRevision = 1U;
     ledger->thermalBucketRevision = 1U;
     ledger->currentTimestamp = forecast.impactTimestamp;
-    ledger->craters.push_back(engine::surfaceBolides::buildPersistentBolideCraterEdit(
-        forecast, fixture.radiusMeters, 290.0, {0.14f, 0.13f, 0.12f}, catalog));
+    static_cast<void>(ledger->craters.append(engine::surfaceBolides::buildPersistentBolideCraterEdit(
+        forecast, fixture.radiusMeters, 290.0, {0.14f, 0.13f, 0.12f}, catalog)));
 
     relief = attachLiveBolideCraterLedger(relief, ledger);
     cache.beginFrame();

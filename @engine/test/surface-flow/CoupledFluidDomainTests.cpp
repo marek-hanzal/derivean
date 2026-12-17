@@ -1,4 +1,5 @@
 #include "surface-flow/LocalSurfaceFlowPatchTests.hpp"
+#include "surface-flow/SeamHistoryAndStepZeroMagmaTests.hpp"
 
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-run/schema/PlanetModel.hpp"
@@ -549,6 +550,8 @@ bool checkCoupledFluidDomainsAndPersistence() {
            checkRotatedCubeFaceSeamPulseConservationAndCameraInvariance(world, workQueue) &&
            checkPausedPublishedNeighborhoodOverlayStability(world, workQueue) &&
            checkDeferredSeamFluxHistoryExactOppositeSignReplay(world, workQueue) &&
+           checkDelayedSeamCatchUpAcross1024SubstepsAndLookupSemantics(world, workQueue) &&
+           checkStepZeroHorizonMagmaContinuityOutsideLocalFlowDisc(world, workQueue) &&
            checkColdArchiveMemoryBudget(world, workQueue) &&
            checkSurfaceFlowCoherenceAndInterGroupTransmission(*worldResult);
 }

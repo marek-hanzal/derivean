@@ -1,5 +1,6 @@
 #pragma once
 
+#include "history/schema/HistoryEventRecord.hpp"
 #include "surface-bolides/constant/SurfaceBolideConstants.hpp"
 #include "surface-bolides/schema/ActiveSurfaceBolideState.hpp"
 #include "surface-bolides/schema/LiveBolideCraterLedger.hpp"
@@ -210,7 +211,16 @@ inline constexpr double depositedVoxelCellSizeMeters = 0.25;
     return total;
 }
 
+void commitLandedVoxelIntoDepositedPatchChannel(
+    DepositedBolideVoxelPatchHistoryChannel& patches, const ActiveBallisticEjectaVoxel& ejecta,
+    double planetRadiusMeters, simulation::history::CausalHistoryLedger* historyLedger = nullptr,
+    std::uint64_t runIdentifier = 0U,
+    simulation::history::HistoryDomainKind domainKind = simulation::history::HistoryDomainKind::SurfaceBolides,
+    simulation::history::HistoryEventKind eventKind = simulation::history::HistoryEventKind::EjectaDeposition);
+
 void commitLandedBallisticEjectaIntoLedger(LiveBolideCraterLedger& ledger, const ActiveBallisticEjectaVoxel& ejecta,
-                                           double planetRadiusMeters);
+                                           double planetRadiusMeters,
+                                           simulation::history::CausalHistoryLedger* historyLedger = nullptr,
+                                           std::uint64_t runIdentifier = 0U);
 
 } // namespace derivean::engine::surfaceBolides

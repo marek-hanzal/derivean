@@ -3,6 +3,7 @@
 // eviction settling, and mid-flight same-run matter revision & clock-jump talus settlement.
 #include "seismic-mechanics/SeismicMechanicsTests.hpp"
 
+#include "history/service/CausalHistoryLedger.hpp"
 #include "jolt/service/JoltLibrary.hpp"
 #include "seismic-mechanics/constant/SeismicMechanicsConstants.hpp"
 #include "seismic-mechanics/fn/AdvanceLiveSeismicSystem.hpp"
@@ -198,13 +199,18 @@ bool checkSeismicNewmarkRockfallAndJoltParity() {
         }
     };
 
+    // Unconditional volume conservation across > 100 rockfalls (unbounded PagedHistoryChannel), 257 airborne
+    // boulders, same-run revision bump, and same-run clock jump: totalCarvedVolume == inFlight + deposited always!
+    constexpr std::uint64_t unboundedRockfallBurstCount = 105U;
+    simulation::history::CausalHistoryLedger rockfallHistoryLedger{};
     LiveSeismicSystem capSystem{};
+    capSystem.historyLedger = &rockfallHistoryLedger;
     synchronizeLiveSeismicSystem(capSystem, 1U, 1U, 42U, rockfallTestRadiusMeters,
                                  rockfallTestGravityMetersPerSecondSquared, startTimestamp);
     auto baseCliffRelief = buildSyntheticSteepCliffRelief(explorer);
     bool capAndEvictionConserved = true;
     bool hitAirborneBoulderCap = false;
-    for (std::uint64_t eventIndex = 0U; eventIndex < maximumPersistentRockfallCarves + 1U; ++eventIndex) {
+    for (std::uint64_t eventIndex = 0U; eventIndex < unboundedRockfallBurstCount; ++eventIndex) {
         const ExactBolideTimestamp eventTime =
             advanceBolideTimestamp(startTimestamp, 0.01 * static_cast<double>(eventIndex));
         const SeismicWaveEvent burstQuake = buildTectonicSeismicWaveEvent(
@@ -224,7 +230,7 @@ bool checkSeismicNewmarkRockfallAndJoltParity() {
     }
     const bool sixtyFifthRejectedCleanly =
         capSystem.seismicLedger != nullptr &&
-        capSystem.seismicLedger->rockfallCarves.size() == maximumPersistentRockfallCarves &&
+        capSystem.seismicLedger->rockfallCarves.size() == unboundedRockfallBurstCount &&
         capSystem.rockfallBoulders.size() <= maximumActiveRockfallBoulders;
 
     // Mid-flight same-run matter revision change must settle all airborne boulders into talus before clearing.
@@ -236,9 +242,18 @@ bool checkSeismicNewmarkRockfallAndJoltParity() {
     double inFlightAfterRev = 0.0;
     double depositedAfterRev = 0.0;
     computeSystemVolumeBalance(capSystem, carvedAfterRev, inFlightAfterRev, depositedAfterRev);
-    const bool matterRevisionSettled = capSystem.rockfallBoulders.empty() &&
-                                       capSystem.seismicLedger->ledgerRevision > revisionBeforeSync &&
-                                       inFlightAfterRev == 0.0 && std::abs(carvedAfterRev - depositedAfterRev) < 1.0e-5;
+    const bool matterRevisionSettled =
+        capSystem.rockfallBoulders.empty() && capSystem.seismicLedger->ledgerRevision > revisionBeforeSync &&
+        inFlightAfterRev == 0.0 && std::abs(carvedAfterRev - depositedAfterRev) < 1.0e-5 &&
+        !capSystem.seismicLedger->rockfallCarves.empty() &&
+        capSystem.seismicLedger->rockfallCarves.front().historyEventIdentifier !=
+            simulation::history::invalidHistoryEventIdentifier &&
+        !rockfallHistoryLedger
+             .collectCausalAncestors(capSystem.seismicLedger->rockfallCarves.front().historyEventIdentifier)
+             .empty() &&
+        !rockfallHistoryLedger
+             .collectCausalDescendants(capSystem.seismicLedger->rockfallCarves.front().causeEventIdentifier)
+             .empty();
 
     // Mid-flight same-run clock discontinuity must also settle all airborne boulders into talus before clearing.
     LiveSeismicSystem jumpSystem{};

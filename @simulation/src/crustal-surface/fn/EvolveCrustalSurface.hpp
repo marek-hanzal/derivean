@@ -20,6 +20,10 @@ namespace derivean::core {
 class WorkQueue;
 } // namespace derivean::core
 
+namespace derivean::simulation::history {
+class CausalHistoryLedger;
+} // namespace derivean::simulation::history
+
 namespace derivean::simulation::crustalSurface {
 
 struct SpeciesPropertyLookup;
@@ -38,6 +42,9 @@ struct MantleColumnCouplingInputs {
     std::span<const ColumnCrustDifferentiationIncrement> columnDifferentiatedCrustIncrements;
     std::span<const double> upperMantleDynamicPressurePascals{};
     std::span<const double> upperMantleHorizontalDivergencesPerSecond{};
+    history::CausalHistoryLedger* historyLedger = nullptr;
+    std::uint64_t historyRunIdentifier = 0U;
+    std::uint64_t historyPublishSequence = 0U;
 };
 
 // Evolves the authoritative L_surface 2D crustal tier across one physical step:

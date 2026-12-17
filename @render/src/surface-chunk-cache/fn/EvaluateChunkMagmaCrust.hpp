@@ -88,8 +88,13 @@ struct ChunkMagmaCrustContext {
         (sample.meltPercolationThreshold > 0.0f && sample.meltPercolationThreshold < 1.0f)
             ? static_cast<double>(sample.meltPercolationThreshold)
             : context.meltPercolationThreshold;
-    if (!engine::surfaceExplorer::canEvaluateMagmaOceanCrust(
+    const double resolvedBulkTemperatureKelvin =
+        engine::surfaceExplorer::resolveAuthoritativeMoltenBulkTemperatureKelvin(
             static_cast<double>(sample.surfaceTemperatureKelvin), resolvedSolidusKelvin, resolvedLiquidusKelvin,
+            static_cast<double>(sample.mobileFluidDepthMeters), static_cast<double>(sample.liquidMassFraction),
+            resolvedPercolation);
+    if (!engine::surfaceExplorer::canEvaluateMagmaOceanCrust(
+            resolvedBulkTemperatureKelvin, resolvedSolidusKelvin, resolvedLiquidusKelvin,
             static_cast<double>(sample.mobileFluidDepthMeters), sample.hasNearbyMoltenFluid)) {
         return false;
     }
@@ -97,7 +102,7 @@ struct ChunkMagmaCrustContext {
         engine::surfaceExplorer::MagmaOceanCrustQuery{
             .surfaceDirectionUnit = surfaceDirectionUnit,
             .planetRadiusMeters = context.planetRadiusMeters,
-            .bulkTemperatureKelvin = static_cast<double>(sample.surfaceTemperatureKelvin),
+            .bulkTemperatureKelvin = resolvedBulkTemperatureKelvin,
             .solidusTemperatureKelvin = resolvedSolidusKelvin,
             .liquidusTemperatureKelvin = resolvedLiquidusKelvin,
             .mobileDepthMeters = static_cast<double>(sample.mobileFluidDepthMeters),

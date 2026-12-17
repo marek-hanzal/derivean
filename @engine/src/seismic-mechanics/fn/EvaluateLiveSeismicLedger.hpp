@@ -64,6 +64,8 @@ namespace derivean::engine::seismicMechanics {
 // Commits a landed rockfall boulder permanently into LiveSeismicLedger::depositedTalusPatches.
 void commitLandedRockfallBoulderIntoLedger(LiveSeismicLedger& ledger,
                                            const surfaceBolides::ActiveBallisticEjectaVoxel& boulder,
-                                           double planetRadiusMeters);
+                                           double planetRadiusMeters,
+                                           simulation::history::CausalHistoryLedger* historyLedger = nullptr,
+                                           std::uint64_t runIdentifier = 0U);
 
 } // namespace derivean::engine::seismicMechanics

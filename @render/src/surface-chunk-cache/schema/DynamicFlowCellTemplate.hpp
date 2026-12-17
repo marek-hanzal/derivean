@@ -15,6 +15,7 @@ struct DynamicFlowCellTemplate {
     float blendWeight = 0.0f;
     double baseElevationMeters = 0.0;
     float baseTemperatureKelvin = 0.0f;
+    float baseMoltenBulkTemperatureKelvin = 0.0f;
     glm::vec3 baseMatteAlbedoRgb{0.14f, 0.125f, 0.105f};
     glm::dvec3 surfaceDirectionUnit{0.0, 0.0, 0.0};
 };

@@ -416,6 +416,9 @@ std::expected<CrustalSurfaceResult, std::string> evolveCrustalSurface(
             .strainRateInvariantPerSecond = workingState.strainRateInvariantPerSecond,
             .plasticDamage = workingState.plasticDamage,
             .stepDepositedSurfaceFluidThicknessMeters = stepDepositedFluidThicknessMeters,
+            .historyLedger = mantleInputs.historyLedger,
+            .historyRunIdentifier = mantleInputs.historyRunIdentifier,
+            .historyPublishSequence = mantleInputs.historyPublishSequence,
         };
         crustalImpacts::CrustalImpactSurfaceFeedback impactFeedback{};
         const auto impactSummary = crustalImpacts::evolveCrustalImpacts(

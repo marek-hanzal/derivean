@@ -1,5 +1,7 @@
 #pragma once
 
+#include "history/service/PagedHistoryChannel.hpp"
+#include "seismic-mechanics/constant/SeismicMechanicsConstants.hpp"
 #include "seismic-mechanics/schema/LiveSeismicLedger.hpp"
 #include "seismic-mechanics/schema/SeismicWaveEvent.hpp"
 #include "seismic-mechanics/schema/SubsurfaceMeltDonorReservoir.hpp"
@@ -10,7 +12,12 @@
 #include <cstdint>
 #include <memory>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
+
+namespace derivean::simulation::history {
+class CausalHistoryLedger;
+} // namespace derivean::simulation::history
 
 namespace derivean::engine::seismicMechanics {
 
@@ -27,6 +34,11 @@ struct SeismicRegionCatchUpRecord {
     surfaceBolides::ExactBolideTimestamp lastProcessedTimestamp{};
 };
 
+using ProcessedSeismicEventHistoryChannel =
+    simulation::history::PagedHistoryChannel<std::uint64_t, seismicProcessedEventHistoryRecordsPerPage>;
+using SeismicRegionCatchUpHistoryChannel =
+    simulation::history::PagedHistoryChannel<SeismicRegionCatchUpRecord, seismicCatchUpRegionHistoryRecordsPerPage>;
+
 // Runtime Day-Time physical seismics, permanent brittle ground fissuring, Newmark rockfall boulders, and 3D plumes.
 struct LiveSeismicSystem {
     std::uint64_t sourceRunIdentity = 0U;
@@ -38,14 +50,16 @@ struct LiveSeismicSystem {
     std::vector<SeismicWaveEvent> activeWaves;
     std::vector<surfaceBolides::ActiveBallisticEjectaVoxel> rockfallBoulders;
     std::vector<ActiveVolumetricPlumeTrack> activePlumes;
-    std::vector<std::uint64_t> processedTectonicEventIdentifiers;
+    ProcessedSeismicEventHistoryChannel processedTectonicEventIdentifiers{};
+    std::unordered_set<std::uint64_t> processedTectonicEventIdentifierIndex{};
     std::unordered_map<std::uint32_t, SubsurfaceMeltDonorReservoir> subsurfaceMeltDonors;
     std::shared_ptr<const LiveSeismicLedger> seismicLedger;
+    simulation::history::CausalHistoryLedger* historyLedger = nullptr;
     SeismicGroundMotionSample latestObserverGroundMotion{};
     double latestStrongestMagnitude = 0.0;
     std::uint64_t visualRevision = 0U;
     glm::dvec3 lastCatchUpRegionDirectionUnit{0.0, 1.0, 0.0};
-    std::vector<SeismicRegionCatchUpRecord> caughtUpRegionRecords;
+    SeismicRegionCatchUpHistoryChannel caughtUpRegionRecords{};
     std::uint64_t caughtUpRegionsRunIdentity = 0U;
     bool hasCaughtUpRegion = false;
     bool initialized = false;

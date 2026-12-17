@@ -127,8 +127,16 @@ SurfaceChunkSampling planSurfaceChunkSampling(glm::vec4 chunk, const SurfaceReli
                                                        : magmaCrustContext.solidusTemperatureKelvin;
         const double resolvedLiquidus = hasSampleWindow ? static_cast<double>(cornerSample.liquidusTemperatureKelvin)
                                                         : magmaCrustContext.liquidusTemperatureKelvin;
-        return canEvaluateMagmaOceanCrust(static_cast<double>(cornerSample.surfaceTemperatureKelvin), resolvedSolidus,
-                                          resolvedLiquidus, static_cast<double>(cornerSample.mobileFluidDepthMeters),
+        const double resolvedPercolation =
+            (cornerSample.meltPercolationThreshold > 0.0f && cornerSample.meltPercolationThreshold < 1.0f)
+                ? static_cast<double>(cornerSample.meltPercolationThreshold)
+                : magmaCrustContext.meltPercolationThreshold;
+        const double resolvedBulkTemperatureKelvin = resolveAuthoritativeMoltenBulkTemperatureKelvin(
+            static_cast<double>(cornerSample.surfaceTemperatureKelvin), resolvedSolidus, resolvedLiquidus,
+            static_cast<double>(cornerSample.mobileFluidDepthMeters),
+            static_cast<double>(cornerSample.liquidMassFraction), resolvedPercolation);
+        return canEvaluateMagmaOceanCrust(resolvedBulkTemperatureKelvin, resolvedSolidus, resolvedLiquidus,
+                                          static_cast<double>(cornerSample.mobileFluidDepthMeters),
                                           cornerSample.hasNearbyMoltenFluid);
     };
     bool anyCornerCanEvaluateMagmaCrust = cornerCanEvaluateMagmaCrust(firstSample);

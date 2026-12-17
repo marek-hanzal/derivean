@@ -1,5 +1,8 @@
 #pragma once
 
+#include "history/constant/HistoryConstants.hpp"
+#include "history/service/PagedHistoryChannel.hpp"
+#include "seismic-mechanics/constant/SeismicMechanicsConstants.hpp"
 #include "surface-bolides/schema/ExactBolideTimestamp.hpp"
 #include "surface-bolides/schema/LiveBolideCraterLedger.hpp"
 #include "vector/schema/Vector3Double.hpp"
@@ -14,6 +17,8 @@ namespace derivean::engine::seismicMechanics {
 // Strictly material-first: emergentMelt fields stay zero unless authoritative shallow melt exists at the site.
 struct PersistentSeismicFissureEdit {
     std::uint64_t eventIdentifier = 0U;
+    std::uint64_t historyEventIdentifier = simulation::history::invalidHistoryEventIdentifier;
+    std::uint64_t causeEventIdentifier = simulation::history::invalidHistoryEventIdentifier;
     surfaceBolides::ExactBolideTimestamp ruptureTimestamp{};
     glm::dvec3 centerDirectionUnit{0.0, 1.0, 0.0};
     glm::dvec3 strikeAxisUnit{1.0, 0.0, 0.0};
@@ -50,6 +55,8 @@ struct RockfallCarvedVoxelColumn {
 // Planet-fixed tangent chart patch holding exact carved cliff-lip columns with O(1) hash lookup.
 struct PersistentRockfallCarveEdit {
     std::uint64_t eventIdentifier = 0U;
+    std::uint64_t historyEventIdentifier = simulation::history::invalidHistoryEventIdentifier;
+    std::uint64_t causeEventIdentifier = simulation::history::invalidHistoryEventIdentifier;
     double planetRadiusMeters = 6.371e6;
     double totalCarvedVolumeCubicMeters = 0.0;
     float maximumRemovedHeightMeters = 0.0f;
@@ -68,14 +75,19 @@ struct PersistentRockfallCarveEdit {
     std::int32_t maximumCellY = 0;
 };
 
+using SeismicFissureHistoryChannel =
+    simulation::history::PagedHistoryChannel<PersistentSeismicFissureEdit, seismicFissureHistoryRecordsPerPage>;
+using SeismicRockfallCarveHistoryChannel =
+    simulation::history::PagedHistoryChannel<PersistentRockfallCarveEdit, seismicRockfallCarveHistoryRecordsPerPage>;
+
 // Immutable copy-on-write ledger of permanent brittle fissures, carved rockfall scarps, and deposited 0.25 m talus.
 struct LiveSeismicLedger {
     std::uint64_t ledgerRevision = 0U;
     std::uint64_t thermalBucketRevision = 0U;
     surfaceBolides::ExactBolideTimestamp currentTimestamp{};
-    std::vector<PersistentSeismicFissureEdit> fissures;
-    std::vector<PersistentRockfallCarveEdit> rockfallCarves;
-    std::vector<surfaceBolides::DepositedBolideVoxelChartPatch> depositedTalusPatches;
+    SeismicFissureHistoryChannel fissures{};
+    SeismicRockfallCarveHistoryChannel rockfallCarves{};
+    surfaceBolides::DepositedBolideVoxelPatchHistoryChannel depositedTalusPatches{};
 };
 
 } // namespace derivean::engine::seismicMechanics

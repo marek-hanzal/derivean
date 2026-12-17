@@ -13,6 +13,7 @@
 #include "planet-run/fn/CheckConfiguration.hpp"
 #include "planet-run/schema/PlanetBindings.hpp"
 #include "planet-run/schema/PlanetQueue.hpp"
+#include "planet-run/schema/PlanetRunHistory.hpp"
 #include "sample-time/fn/SampleTimeOperations.hpp"
 #include "thermal-evolution/fn/EvaluateSurfaceLidBalance.hpp"
 #include "thermal-evolution/fn/EvolveThermalState.hpp"
@@ -172,7 +173,8 @@ PlanetModel::Result PlanetModel::initialize(Configuration configuration, std::ui
 }
 
 PlanetModel::Result PlanetModel::advance(const Snapshot& base, const simulation::time::PreparedSample& prepared,
-                                         core::WorkQueue& queue, std::stop_token cancellation) try {
+                                         core::WorkQueue& queue, std::stop_token cancellation,
+                                         PlanetRunHistory* runHistory, std::uint64_t nextPublishSequence) try {
     if (!base.sample || !base.sample->matter || !base.sample->matter->fields) {
         return std::unexpected("Planet step requires committed material fields");
     }
@@ -184,7 +186,13 @@ PlanetModel::Result PlanetModel::advance(const Snapshot& base, const simulation:
     execution::ExecutionCounts counts{};
     {
         PlanetSampleStore store(*base.sample);
-        PlanetBindings bindings{cancellation, prepared.physical, base.material.values, &queue};
+        PlanetBindings bindings{cancellation,
+                                prepared.physical,
+                                base.material.values,
+                                &queue,
+                                runHistory != nullptr ? &runHistory->ledger : nullptr,
+                                base.runIdentity,
+                                nextPublishSequence};
         PlanetQueue workers{queue, cancellation};
         const auto root = simulation::interval::rootInterval(base.sample->matter->fields->revision);
         const std::vector<execution::Activation> activations{

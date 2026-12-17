@@ -1,3 +1,4 @@
+// Cohesive persistent surface-flow store session lifecycle and stepping orchestrator (~253 lines).
 #include "surface-flow-patch/fn/PersistentSurfaceFlowStore.hpp"
 
 #include "surface-flow-patch/fn/ArchiveSurfaceFlowTileState.hpp"
@@ -47,6 +48,7 @@ void clearPersistentSurfaceFlowStore(PersistentSurfaceFlowStore& store) noexcept
     store.archivedTiles.clear();
     store.seamEdgeDischargesSquareMetersPerSecond.clear();
     store.seamFluxHistories.clear();
+    store.seamConsumerCursors.clear();
     store.deferredOuterSeamKeys.clear();
 }
 

@@ -46,6 +46,7 @@ template <class Model> class RunController final {
             return valid;
         }
         std::stop_source replacement;
+        auto replacementHistory = std::make_shared<PlanetRunHistory>();
         RunStatus<State> next{0, configuration, configuration.targetStep, Phase::initializing, {}, {}};
         {
             const std::lock_guard lock(mutex);
@@ -53,7 +54,9 @@ template <class Model> class RunController final {
                 return std::unexpected("Planet run identity exhausted");
             }
             next.runIdentity = status.runIdentity + 1;
-            replaceStatus(next, replacement);
+            replacementHistory->runIdentifier = next.runIdentity;
+            next.history = makeHistoryView(replacementHistory, 0U);
+            replaceStatus(next, replacement, replacementHistory);
         }
         replacement.request_stop();
         changed.notify_one();
@@ -129,10 +132,13 @@ template <class Model> class RunController final {
     CommandResult advanceDayTime(std::floating_point auto) = delete;
 
   private:
-    // The caller owns retirement of the superseded status and cancellation outside the lock.
-    void replaceStatus(RunStatus<State>& next, std::stop_source& replacement) {
+    // The caller owns retirement of the superseded status, history, and cancellation outside the lock.
+    void replaceStatus(RunStatus<State>& next, std::stop_source& replacement,
+                       std::shared_ptr<PlanetRunHistory>& nextHistory) {
         std::swap(status, next);
+        std::swap(activeRunHistory, nextHistory);
         cancellation.swap(replacement);
+        publishSequence = 0U;
         computing = false;
         requestedMode.reset();
         dayDuration.reset();
@@ -191,17 +197,31 @@ template <class Model> class RunController final {
             const auto token = cancellation.get_token();
             const auto duration = dayDuration;
             const auto transition = requestedMode;
+            auto runHistory = activeRunHistory;
+            const std::uint64_t nextPublishSequence = publishSequence + 1U;
             lock.unlock();
 
-            auto result = computeBoundary(model, queue, base, token, duration, transition);
+            if (runHistory) {
+                runHistory->beginCandidate();
+            }
+            auto result =
+                computeBoundary(model, queue, base, token, duration, transition, runHistory.get(), nextPublishSequence);
             lock.lock();
             if (!closing && status.runIdentity == base.runIdentity) {
                 computing = false;
                 if (!result) {
+                    if (runHistory) {
+                        runHistory->rollbackCandidate();
+                    }
                     status.phase = Phase::failed;
                     status.error = std::move(result.error());
                 } else {
+                    if (runHistory) {
+                        runHistory->commitCandidate();
+                    }
+                    publishSequence = nextPublishSequence;
                     status.snapshot = std::move(*result);
+                    status.history = makeHistoryView(runHistory, publishSequence);
                     requestedMode.reset();
                     dayDuration.reset();
                     const std::uint64_t step = status.snapshot->sample->time.step;
@@ -209,6 +229,8 @@ template <class Model> class RunController final {
                     const bool reached = transition || duration || step >= status.targetStep;
                     status.phase = reached || status.phase == Phase::pauseRequested ? Phase::paused : Phase::running;
                 }
+            } else if (runHistory) {
+                runHistory->rollbackCandidate();
             }
             // Release old or superseded snapshots outside the reader lock.
             lock.unlock();
@@ -239,6 +261,8 @@ template <class Model> class RunController final {
     mutable std::mutex mutex;
     std::condition_variable changed;
     RunStatus<State> status;
+    std::shared_ptr<PlanetRunHistory> activeRunHistory{};
+    std::uint64_t publishSequence = 0U;
     std::stop_source cancellation;
     std::optional<simulation::time::ExactSeconds> dayDuration;
     std::optional<simulation::time::TimeMode> requestedMode;

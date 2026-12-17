@@ -21,6 +21,10 @@ namespace derivean::core {
 class WorkQueue;
 } // namespace derivean::core
 
+namespace derivean::simulation::history {
+class CausalHistoryLedger;
+} // namespace derivean::simulation::history
+
 namespace derivean::engine::planetRun {
 struct PlanetBindings {
     using SpatialFieldProjection = execution::SpatialFieldProjectionFor<PlanetGraph, PlanetBindings>;
@@ -29,6 +33,9 @@ struct PlanetBindings {
     simulation::time::PhysicalInterval physicalInterval{};
     std::shared_ptr<const std::vector<simulation::thermodynamics::ThermodynamicState>> initialMaterial{};
     core::WorkQueue* workQueue = nullptr;
+    simulation::history::CausalHistoryLedger* historyLedger = nullptr;
+    std::uint64_t historyRunIdentifier = 0U;
+    std::uint64_t historyPublishSequence = 0U;
     std::shared_ptr<const std::vector<simulation::thermodynamics::ThermodynamicState>> material{};
     std::shared_ptr<const simulation::thermalEvolution::ThermalEnergyLedger> firstHalfThermalLedger{};
     std::shared_ptr<const simulation::thermalEvolution::ThermalEnergyLedger> secondHalfThermalLedger{};
@@ -79,7 +86,8 @@ struct PlanetBindings {
                                                  const execution::WorkingState<Continuation>&,
                                                  const execution::Occurrence& occurrence) const {
         return StepContext{{occurrence.area, occurrence.interval, physicalInterval,
-                            simulation::thermalEvolution::defaultNewtonRelativeTolerance, workQueue}};
+                            simulation::thermalEvolution::defaultNewtonRelativeTolerance, workQueue, historyLedger,
+                            historyRunIdentifier, historyPublishSequence}};
     }
 
     template <class Continuation>

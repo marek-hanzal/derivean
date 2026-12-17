@@ -1,6 +1,7 @@
 #include "surface-flow-patch/fn/AdvanceCoupledDomainThermalSkin.hpp"
 
 #include "matter/fn/MaterialTotals.hpp"
+#include "surface-flow-patch/fn/InterDomainSeamFluxExchange.hpp"
 #include "surface-flow-patch/fn/SolveTwoLayerThermalCell.hpp"
 #include "surface-flow-patch/fn/WorldSurfaceFlowDomain.hpp"
 #include "surface-flow-patch/schema/PersistentSurfaceFlowStore.hpp"
@@ -14,9 +15,45 @@ namespace derivean::engine::surfaceFlowPatch {
 
 using namespace simulation::surfaceFlow;
 
+void applyConservativeSeamFluxDeltaToCell(SurfaceFlowCellState& cell, double cellAreaSquareMeters,
+                                          double* skinTemperatureKelvinInOut, double deltaVolumeCubicMeters,
+                                          double deltaMassKilograms, double deltaBulkEnthalpyJoules,
+                                          double deltaSkinEnthalpyJoules) noexcept {
+    const double initialVolume = cell.mobileDepthMeters * cellAreaSquareMeters;
+    const double initialMass = cell.densityKilogramsPerCubicMeter * initialVolume;
+    const double initialBulkSpecific = computeCellSpecificInternalEnergyJoulesPerKilogram(cell, cell.temperatureKelvin);
+    const double initialSkinThickness = computeRadiativeSkinThicknessMeters(cell.mobileDepthMeters);
+    const double initialSkinMass = cell.densityKilogramsPerCubicMeter * initialSkinThickness * cellAreaSquareMeters;
+    const double initialSkinTemperature =
+        skinTemperatureKelvinInOut != nullptr ? *skinTemperatureKelvinInOut : cell.temperatureKelvin;
+    const double initialSkinAnomaly =
+        initialSkinMass *
+        (computeCellSpecificInternalEnergyJoulesPerKilogram(cell, initialSkinTemperature) - initialBulkSpecific);
+
+    const double nextVolume = std::max(0.0, initialVolume + deltaVolumeCubicMeters);
+    const double nextMass = std::max(0.0, initialMass + deltaMassKilograms);
+    cell.mobileDepthMeters = nextVolume / cellAreaSquareMeters;
+    if (nextVolume > 0.0 && nextMass > 0.0) {
+        cell.densityKilogramsPerCubicMeter = nextMass / nextVolume;
+        const double nextBulkSpecific = (initialMass * initialBulkSpecific + deltaBulkEnthalpyJoules) / nextMass;
+        recoverCellTemperatureAndLiquidFraction(cell, nextBulkSpecific, cell.temperatureKelvin,
+                                                cell.liquidMassFraction);
+        if (skinTemperatureKelvinInOut != nullptr) {
+            const double nextSkinThickness = computeRadiativeSkinThicknessMeters(cell.mobileDepthMeters);
+            const double nextSkinMass = cell.densityKilogramsPerCubicMeter * nextSkinThickness * cellAreaSquareMeters;
+            const double nextSkinSpecific =
+                nextSkinMass > 0.0 ? (nextBulkSpecific + (initialSkinAnomaly + deltaSkinEnthalpyJoules) / nextSkinMass)
+                                   : nextBulkSpecific;
+            double unusedLiquid = 0.0;
+            recoverCellTemperatureAndLiquidFraction(cell, nextSkinSpecific, *skinTemperatureKelvinInOut, unusedLiquid);
+        }
+    }
+}
+
 DeferredSeamReplayTotals applyOppositeSignSeamFluxHistoryToDeferredTile(
     LocalSurfaceFlowPatch& deferredTile, const WorldSurfaceFlowSeamDescriptor& descriptor,
-    bool deferredTileIsSecondSide, std::span<const SurfaceFlowSeamFluxRecord> fluxRecords) noexcept {
+    bool deferredTileIsSecondSide, const SurfaceFlowSeamFluxHistoryChannel& fluxHistory,
+    simulation::history::HistoryConsumerCursor* consumerCursor, std::uint64_t maximumCanonicalSubstep) noexcept {
     DeferredSeamReplayTotals totals{};
     if (!deferredTile.sharedGraph || deferredTile.gridSideCells < 2U) {
         return totals;
@@ -32,7 +69,17 @@ DeferredSeamReplayTotals applyOppositeSignSeamFluxHistoryToDeferredTile(
     world::CompensatedSum bulkEnthalpySum{};
     world::CompensatedSum skinEnthalpySum{};
 
-    for (const auto& record : fluxRecords) {
+    const std::size_t startIndex = consumerCursor != nullptr ? consumerCursor->nextRecordIndex : 0U;
+    const std::size_t publishedCount = fluxHistory.publishedCount();
+    for (std::size_t recordIndex = startIndex; recordIndex < publishedCount; ++recordIndex) {
+        const auto& record = fluxHistory[recordIndex];
+        if (maximumCanonicalSubstep > 0U && record.canonicalSubstepIndex > maximumCanonicalSubstep) {
+            break;
+        }
+        if (consumerCursor != nullptr) {
+            consumerCursor->nextRecordIndex = recordIndex + 1U;
+            consumerCursor->lastConsumedSubstep = record.canonicalSubstepIndex;
+        }
         if (record.edgeVolumeFluxesCubicMeters.size() != side || record.edgeMassFluxesKilograms.size() != side ||
             record.edgeBulkEnthalpyFluxesJoules.size() != side || record.edgeSkinEnthalpyFluxesJoules.size() != side) {
             continue;
@@ -55,39 +102,11 @@ DeferredSeamReplayTotals applyOppositeSignSeamFluxHistoryToDeferredTile(
             world::accumulate(bulkEnthalpySum, deltaBulkEnthalpy);
             world::accumulate(skinEnthalpySum, deltaSkinEnthalpy);
 
-            const double initialVolume = cell.mobileDepthMeters * area;
-            const double initialMass = cell.densityKilogramsPerCubicMeter * initialVolume;
-            const double initialBulkSpecific =
-                computeCellSpecificInternalEnergyJoulesPerKilogram(cell, cell.temperatureKelvin);
-            const double initialSkinThickness = computeRadiativeSkinThicknessMeters(cell.mobileDepthMeters);
-            const double initialSkinMass = cell.densityKilogramsPerCubicMeter * initialSkinThickness * area;
-            const double initialSkinTemperature = cellIndex < deferredTile.cellSkinTemperaturesKelvin.size()
-                                                      ? deferredTile.cellSkinTemperaturesKelvin[cellIndex]
-                                                      : cell.temperatureKelvin;
-            const double initialSkinAnomaly =
-                initialSkinMass * (computeCellSpecificInternalEnergyJoulesPerKilogram(cell, initialSkinTemperature) -
-                                   initialBulkSpecific);
-
-            const double nextVolume = std::max(0.0, initialVolume + deltaVolume);
-            const double nextMass = std::max(0.0, initialMass + deltaMass);
-            cell.mobileDepthMeters = nextVolume / area;
-            if (nextVolume > 0.0 && nextMass > 0.0) {
-                cell.densityKilogramsPerCubicMeter = nextMass / nextVolume;
-                const double nextBulkSpecific = (initialMass * initialBulkSpecific + deltaBulkEnthalpy) / nextMass;
-                recoverCellTemperatureAndLiquidFraction(cell, nextBulkSpecific, cell.temperatureKelvin,
-                                                        cell.liquidMassFraction);
-                if (cellIndex < deferredTile.cellSkinTemperaturesKelvin.size()) {
-                    const double nextSkinThickness = computeRadiativeSkinThicknessMeters(cell.mobileDepthMeters);
-                    const double nextSkinMass = cell.densityKilogramsPerCubicMeter * nextSkinThickness * area;
-                    const double nextSkinSpecific =
-                        nextSkinMass > 0.0
-                            ? (nextBulkSpecific + (initialSkinAnomaly + deltaSkinEnthalpy) / nextSkinMass)
-                            : nextBulkSpecific;
-                    double unusedLiquid = 0.0;
-                    recoverCellTemperatureAndLiquidFraction(
-                        cell, nextSkinSpecific, deferredTile.cellSkinTemperaturesKelvin[cellIndex], unusedLiquid);
-                }
-            }
+            double* skinTemperaturePointer = cellIndex < deferredTile.cellSkinTemperaturesKelvin.size()
+                                                 ? &deferredTile.cellSkinTemperaturesKelvin[cellIndex]
+                                                 : nullptr;
+            applyConservativeSeamFluxDeltaToCell(cell, area, skinTemperaturePointer, deltaVolume, deltaMass,
+                                                 deltaBulkEnthalpy, deltaSkinEnthalpy);
         }
     }
 
@@ -157,9 +176,9 @@ simulation::surfaceFlow::SurfaceFlowLedger aggregateSpatialTileLedgers(
     };
 }
 
-void recordCoupledSeamFluxHistory(PersistentSurfaceFlowStore& store, const CoupledSurfaceFlowDomainLayout& layout,
-                                  std::span<const std::vector<SurfaceFlowSeamFluxRecord>> substepSeamRecords) {
-    const std::size_t maximumHistoryRecords = store.maximumSeamHistoryRecordsPerSeam;
+std::expected<void, std::string> recordCoupledSeamFluxHistory(
+    PersistentSurfaceFlowStore& store, const CoupledSurfaceFlowDomainLayout& layout,
+    std::span<const std::vector<SurfaceFlowSeamFluxRecord>> substepSeamRecords) {
     for (std::size_t bindingIndex = 0U; bindingIndex < layout.seamBindings.size(); ++bindingIndex) {
         const auto& binding = layout.seamBindings[bindingIndex];
         auto& seamDischarges = store.seamEdgeDischargesSquareMetersPerSecond[binding.descriptor.seamKey];
@@ -168,20 +187,16 @@ void recordCoupledSeamFluxHistory(PersistentSurfaceFlowStore& store, const Coupl
                         static_cast<std::ptrdiff_t>(binding.edgeOffset),
                     binding.edgeCount, seamDischarges.begin());
 
-        if (maximumHistoryRecords == 0U) {
-            continue;
-        }
         auto& history = store.seamFluxHistories[binding.descriptor.seamKey];
         for (const auto& stepRecords : substepSeamRecords) {
             if (bindingIndex < stepRecords.size()) {
-                history.push_back(stepRecords[bindingIndex]);
+                if (auto appended = appendSeamFluxRecordChecked(history, stepRecords[bindingIndex]); !appended) {
+                    return appended;
+                }
             }
         }
-        if (history.size() > maximumHistoryRecords) {
-            const std::size_t excess = history.size() - maximumHistoryRecords;
-            history.erase(history.begin(), history.begin() + static_cast<std::ptrdiff_t>(excess));
-        }
     }
+    return {};
 }
 
 } // namespace derivean::engine::surfaceFlowPatch

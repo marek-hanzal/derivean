@@ -5,6 +5,7 @@
 #include "seismic-mechanics/SeismicMechanicsTests.hpp"
 
 #include "crustal-surface/schema/CrustalSurfaceState.hpp"
+#include "history/service/CausalHistoryLedger.hpp"
 #include "seismic-mechanics/constant/SeismicMechanicsConstants.hpp"
 #include "seismic-mechanics/fn/AdvanceLiveSeismicSystem.hpp"
 #include "seismic-mechanics/fn/EvaluateCrustalElasticProperties.hpp"
@@ -224,7 +225,7 @@ constexpr double testEarthGravityMetersPerSecondSquared = 9.81;
     auto coldLedger = std::make_shared<LiveSeismicLedger>();
     coldLedger->ledgerRevision = 1U;
     coldLedger->currentTimestamp = startTimestamp;
-    coldLedger->fissures.push_back(coldFissure);
+    static_cast<void>(coldLedger->fissures.append(coldFissure));
     double coldElevation = 0.0;
     float coldTemperature = 285.0f;
     glm::vec3 coldAlbedo{0.16f, 0.15f, 0.14f};
@@ -242,7 +243,7 @@ constexpr double testEarthGravityMetersPerSecondSquared = 9.81;
     auto hotLedger = std::make_shared<LiveSeismicLedger>();
     hotLedger->ledgerRevision = 1U;
     hotLedger->currentTimestamp = startTimestamp;
-    hotLedger->fissures.push_back(hotFissure);
+    static_cast<void>(hotLedger->fissures.append(hotFissure));
     double hotElevation = 0.0;
     float hotInitialTemperature = 1080.0f;
     glm::vec3 hotAlbedo{0.16f, 0.15f, 0.14f};
@@ -724,13 +725,135 @@ constexpr double testEarthGravityMetersPerSecondSquared = 9.81;
            truncatedGrExact && phase4g6dSeismicPassed;
 }
 
+bool verifyUnboundedSeismicHistoryAndCausalLinks() {
+    using namespace simulation::history;
+
+    constexpr double radiusMeters = 6.371e6;
+    constexpr double gravityMetersPerSecondSquared = 9.81;
+    constexpr std::uint64_t targetFissureCount = 110U;
+    constexpr std::size_t minimumProcessedIdentifierCount = 620U;
+
+    const glm::dvec3 siteDirection{0.0, 1.0, 0.0};
+    const SurfaceExplorer explorer = placeSurfaceExplorer(siteDirection);
+    const LocalCrustalElasticProperties elastic{};
+    const SurfaceRelief flatRelief{.reference = makeSurfaceVoxelColumn(0.0)};
+
+    // 1. Retain > 100 persistent fissures with causal EarthquakeRupture -> FissureFormation links intact.
+    CausalHistoryLedger historyLedger{};
+    LiveSeismicSystem fissureSystem{};
+    fissureSystem.historyLedger = &historyLedger;
+    const ExactBolideTimestamp startTimestamp{5'000, 0.0};
+    synchronizeLiveSeismicSystem(fissureSystem, 21U, 1U, 77U, radiusMeters, gravityMetersPerSecondSquared,
+                                 startTimestamp);
+
+    for (std::uint64_t fissureIndex = 0U; fissureIndex < targetFissureCount; ++fissureIndex) {
+        const double offsetRadians = 0.0001 * static_cast<double>(fissureIndex);
+        const glm::dvec3 ruptureUnit = glm::normalize(explorer.up + explorer.east * offsetRadians);
+        const ExactBolideTimestamp eventTimestamp =
+            advanceBolideTimestamp(startTimestamp, 0.1 * static_cast<double>(fissureIndex));
+        const SeismicWaveEvent wave = buildTectonicSeismicWaveEvent(
+            900'000U + fissureIndex, eventTimestamp, ruptureUnit, explorer.east, 6.2, 1'000.0, elastic, radiusMeters);
+        static_cast<void>(injectPhysicalNearFieldSeismicEvent(fissureSystem, wave, nullptr, flatRelief, ruptureUnit,
+                                                              0.0, true, false, &historyLedger));
+    }
+
+    const bool fissuresRetained = fissureSystem.seismicLedger != nullptr &&
+                                  fissureSystem.seismicLedger->fissures.size() == targetFissureCount &&
+                                  fissureSystem.seismicLedger->fissures.pageCount() >= 2U;
+    bool fissureCausalLinksIntact = fissuresRetained;
+    if (fissuresRetained) {
+        const auto& firstFissure = fissureSystem.seismicLedger->fissures.front();
+        const auto& lastFissure = fissureSystem.seismicLedger->fissures.back();
+        const auto firstAncestors = historyLedger.collectCausalAncestors(firstFissure.historyEventIdentifier);
+        const auto lastAncestors = historyLedger.collectCausalAncestors(lastFissure.historyEventIdentifier);
+        fissureCausalLinksIntact =
+            firstFissure.historyEventIdentifier != invalidHistoryEventIdentifier &&
+            firstFissure.causeEventIdentifier != invalidHistoryEventIdentifier && firstAncestors.size() == 1U &&
+            firstAncestors[0U].eventKind == HistoryEventKind::EarthquakeRupture && lastAncestors.size() == 1U &&
+            lastAncestors[0U].eventKind == HistoryEventKind::EarthquakeRupture;
+    }
+
+    // 2. Retain > 600 processed tectonic seismic event identifiers with zero eviction and O(1) deduplication.
+    const auto activeGrid = world::voronoiSphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(2U, radiusMeters);
+    bool processedIdentifiersRetained = false;
+    bool earlyEventNeverEvicted = false;
+    std::size_t processedCount = 0U;
+    if (activeGrid && activeGrid->totalCellCount > 0U) {
+        const std::uint32_t cellCount = activeGrid->totalCellCount;
+        auto activeCrustal = std::make_shared<simulation::crustalSurface::CrustalSurfaceState>();
+        activeCrustal->subdivisionLevel = 2U;
+        activeCrustal->mantleSubdivisionLevel = 2U;
+        activeCrustal->cellCount = cellCount;
+        activeCrustal->planetRadiusMeters = radiusMeters;
+        activeCrustal->surfaceElevationMeters.assign(cellCount, 0.0f);
+        activeCrustal->surfaceSkinTemperatureKelvin.assign(cellCount, 300.0f);
+        activeCrustal->plasticDamage.assign(cellCount, 0.85f);
+        activeCrustal->strainRateInvariantPerSecond.assign(cellCount, 2.0e-12f);
+        for (std::uint32_t layer = 0U; layer < simulation::crustalSurface::crustalStratigraphyLayerCount; ++layer) {
+            activeCrustal->layerThicknessMeters[layer].assign(cellCount, 4'500.0f);
+            activeCrustal->layerPrimarySpeciesKeys[layer].assign(
+                cellCount, static_cast<std::uint8_t>(simulation::thermodynamics::basaltComponent));
+            activeCrustal->layerSecondarySpeciesKeys[layer].assign(cellCount, 0U);
+            activeCrustal->layerSecondaryFractionBytes[layer].assign(cellCount, 0U);
+        }
+        auto planetary = std::make_shared<PlanetarySurfaceRelief>(buildPlanetarySurfaceRelief(
+            activeGrid, radiusMeters, std::vector<double>(cellCount, 0.0), std::vector<double>(cellCount, 300.0),
+            std::vector<glm::vec3>(cellCount, {0.10f, 0.10f, 0.10f}), false));
+        planetary->crustalSurface = activeCrustal;
+        planetary->cellPlasticDamages = activeCrustal->plasticDamage;
+        SurfaceRelief highStrainRelief{.reference = makeSurfaceVoxelColumn(0.0), .planetaryCells = planetary};
+
+        const auto& cellDirection = activeGrid->cellDirections[0U];
+        const glm::dvec3 faultSite =
+            glm::normalize(glm::dvec3{cellDirection.coordinateX, cellDirection.coordinateY, cellDirection.coordinateZ});
+        LiveSeismicSystem catalogSystem{};
+        synchronizeLiveSeismicSystem(catalogSystem, 22U, 1U, 19U, radiusMeters, gravityMetersPerSecondSquared,
+                                     ExactBolideTimestamp{0, 0.0});
+        // Replay in 18,000 s windows until > 620 unique tectonic events are processed (keeps test fast &
+        // deterministic).
+        std::int64_t windowStartSeconds = 0;
+        constexpr std::int64_t windowStrideSeconds = 18'000;
+        for (int windowIndex = 0; windowIndex < 20 && catalogSystem.processedTectonicEventIdentifiers.size() <
+                                                          minimumProcessedIdentifierCount;
+             ++windowIndex) {
+            const std::int64_t windowEndSeconds = windowStartSeconds + windowStrideSeconds;
+            static_cast<void>(catchUpLiveSeismicHistoryAtRegion(catalogSystem,
+                                                                ExactBolideTimestamp{windowStartSeconds, 0.0},
+                                                                ExactBolideTimestamp{windowEndSeconds, 0.0}, nullptr,
+                                                                highStrainRelief, faultSite, 0.0, &historyLedger));
+            windowStartSeconds = windowEndSeconds;
+        }
+        processedCount = catalogSystem.processedTectonicEventIdentifiers.size();
+        processedIdentifiersRetained = processedCount >= minimumProcessedIdentifierCount &&
+                                       catalogSystem.processedTectonicEventIdentifierIndex.size() == processedCount &&
+                                       catalogSystem.processedTectonicEventIdentifiers.pageCount() >= 2U;
+
+        // Clear region watermarks and replay the early interval: first event must remain deduplicated (never evicted).
+        if (processedIdentifiersRetained) {
+            const std::uint64_t earliestIdentifier = catalogSystem.processedTectonicEventIdentifiers.front();
+            catalogSystem.caughtUpRegionRecords.clear();
+            static_cast<void>(catchUpLiveSeismicHistoryAtRegion(catalogSystem, ExactBolideTimestamp{0, 0.0},
+                                                                ExactBolideTimestamp{3'600, 0.0}, nullptr,
+                                                                highStrainRelief, faultSite, 0.0, &historyLedger));
+            earlyEventNeverEvicted = catalogSystem.processedTectonicEventIdentifiers.size() == processedCount &&
+                                     catalogSystem.processedTectonicEventIdentifierIndex.contains(earliestIdentifier);
+        }
+    }
+
+    std::printf("  [4G-6j-b seismic-history] fissures=%zu(pages=%zu) causalOk=%d processedIds=%zu(dedupOk=%d)\n",
+                fissureSystem.seismicLedger ? fissureSystem.seismicLedger->fissures.size() : 0U,
+                fissureSystem.seismicLedger ? fissureSystem.seismicLedger->fissures.pageCount() : 0U,
+                fissureCausalLinksIntact ? 1 : 0, processedCount, earlyEventNeverEvicted ? 1 : 0);
+    return fissuresRetained && fissureCausalLinksIntact && processedIdentifiersRetained && earlyEventNeverEvicted;
+}
+
 } // namespace
 
 bool checkSeismicMechanics() {
     return verifyWaveCausalityOrderingAttenuationAndScaling() &&
            verifyTectonicDeterminismAndMaterialFirstFissureMelt() && verifyStrictlyCausalSeismicFailureTiming() &&
            verifyPlumeBasesObserverIndependenceAndKostrovExpectation() && checkSeismicNewmarkRockfallAndJoltParity() &&
-           checkSeismicSplashTsunamiAndLiquidEjectaConservation();
+           checkSeismicSplashTsunamiAndLiquidEjectaConservation() && verifyUnboundedSeismicHistoryAndCausalLinks();
 }
 
 } // namespace derivean::engine::test

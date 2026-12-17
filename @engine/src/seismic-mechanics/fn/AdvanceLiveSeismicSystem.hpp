@@ -44,7 +44,8 @@ void registerVolumetricPlumeTrack(LiveSeismicSystem& system, std::uint64_t event
 [[nodiscard]] LiveSeismicStepOutcome injectPhysicalNearFieldSeismicEvent(
     LiveSeismicSystem& system, const SeismicWaveEvent& waveEvent, const planetRun::Snapshot* snapshot,
     const surfaceExplorer::SurfaceRelief& relief, const glm::dvec3& observerDirectionUnit,
-    double atmosphericPressureScale, bool allowGroundFissure = true, bool allowNewmarkRockfall = true);
+    double atmosphericPressureScale, bool allowGroundFissure = true, bool allowNewmarkRockfall = true,
+    simulation::history::CausalHistoryLedger* historyLedger = nullptr);
 
 // Deterministically synthesizes permanent coseismic fissures, carved rockfall scarps, and settled talus from the
 // world-fixed fault-recurrence schedule over the full [historyStartTimestamp, targetTimestamp) interval in
@@ -53,14 +54,15 @@ void registerVolumetricPlumeTrack(LiveSeismicSystem& system, std::uint64_t event
     LiveSeismicSystem& system, const surfaceBolides::ExactBolideTimestamp& historyStartTimestamp,
     const surfaceBolides::ExactBolideTimestamp& targetTimestamp, const planetRun::Snapshot* snapshot,
     const surfaceExplorer::SurfaceRelief& relief, const glm::dvec3& regionDirectionUnit,
-    double atmosphericPressureScale);
+    double atmosphericPressureScale, simulation::history::CausalHistoryLedger* historyLedger = nullptr);
 
 // Advances tectonic seismic scheduling, P/S/Rayleigh wave superposition, closed-form rockfall boulder flight,
 // permanent talus deposition, fissure melt cooling, and 3D volumetric plume aging.
 [[nodiscard]] LiveSeismicStepOutcome advanceLiveSeismicSystem(
     LiveSeismicSystem& system, const surfaceBolides::ExactBolideTimestamp& targetTimestamp,
     const planetRun::Snapshot* snapshot, const surfaceExplorer::SurfaceRelief& relief,
-    const surfaceExplorer::SurfaceExplorer& explorer, double atmosphericPressureScale);
+    const surfaceExplorer::SurfaceExplorer& explorer, double atmosphericPressureScale,
+    simulation::history::CausalHistoryLedger* historyLedger = nullptr);
 
 void appendRockfallDynamicVoxelInstances(const LiveSeismicSystem& system,
                                          std::vector<surfaceBolides::DynamicSurfaceVoxelInstance>& instancesOut);

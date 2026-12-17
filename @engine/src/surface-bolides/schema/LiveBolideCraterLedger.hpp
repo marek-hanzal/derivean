@@ -2,6 +2,9 @@
 
 #include "crustal-impacts/fn/EvaluateObliqueCraterGeometry.hpp"
 #include "crustal-impacts/schema/ImpactCraterRecord.hpp"
+#include "history/constant/HistoryConstants.hpp"
+#include "history/service/PagedHistoryChannel.hpp"
+#include "surface-bolides/constant/SurfaceBolideConstants.hpp"
 #include "surface-bolides/schema/ExactBolideTimestamp.hpp"
 
 #include <cstdint>
@@ -14,6 +17,8 @@ namespace derivean::engine::surfaceBolides {
 // UnifiedAuthoritativeElevationSampler, SurfaceChunkGeometryCache, and Jolt collision tiles.
 struct PersistentBolideCraterEdit {
     std::uint64_t eventIdentifier = 0U;
+    std::uint64_t historyEventIdentifier = simulation::history::invalidHistoryEventIdentifier;
+    std::uint64_t causeEventIdentifier = simulation::history::invalidHistoryEventIdentifier;
     ExactBolideTimestamp impactTimestamp{};
     simulation::crustalImpacts::ImpactCraterRecord crater{};
     simulation::crustalImpacts::PreparedObliqueCraterGeometry preparedGeometry{};
@@ -50,6 +55,8 @@ struct DepositedBolideVoxelColumn {
 
 // Planet-fixed tangent chart patch holding permanently landed 0.25 m ejecta columns with O(1) lookup and tight bounds.
 struct DepositedBolideVoxelChartPatch {
+    std::uint64_t historyEventIdentifier = simulation::history::invalidHistoryEventIdentifier;
+    std::uint64_t causeEventIdentifier = simulation::history::invalidHistoryEventIdentifier;
     glm::dvec3 chartUpUnit{0.0, 1.0, 0.0};
     glm::dvec3 chartEastUnit{1.0, 0.0, 0.0};
     glm::dvec3 chartSouthUnit{0.0, 0.0, 1.0};
@@ -67,13 +74,18 @@ struct DepositedBolideVoxelChartPatch {
     std::vector<std::uint64_t> occupiedBlockKeys;
 };
 
+using BolideCraterHistoryChannel =
+    simulation::history::PagedHistoryChannel<PersistentBolideCraterEdit, bolideCraterHistoryRecordsPerPage>;
+using DepositedBolideVoxelPatchHistoryChannel =
+    simulation::history::PagedHistoryChannel<DepositedBolideVoxelChartPatch, bolideDepositedPatchHistoryRecordsPerPage>;
+
 // Immutable copy-on-write ledger of permanent Day-Time bolide excavations and landed 0.25 m ejecta columns.
 struct LiveBolideCraterLedger {
     std::uint64_t ledgerRevision = 0U;
     std::uint64_t thermalBucketRevision = 0U;
     ExactBolideTimestamp currentTimestamp{};
-    std::vector<PersistentBolideCraterEdit> craters;
-    std::vector<DepositedBolideVoxelChartPatch> depositedVoxelPatches;
+    BolideCraterHistoryChannel craters{};
+    DepositedBolideVoxelPatchHistoryChannel depositedVoxelPatches{};
 };
 
 } // namespace derivean::engine::surfaceBolides

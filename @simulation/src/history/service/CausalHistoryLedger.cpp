@@ -62,6 +62,25 @@ const HistoryEventRecord* CausalHistoryLedger::findEventByIdentifier(std::uint64
     return candidate.eventIdentifier == eventIdentifier ? &candidate : nullptr;
 }
 
+const HistoryEventRecord* CausalHistoryLedger::findPublishedEventByIdentifier(
+    std::uint64_t eventIdentifier, std::size_t publishedLimit) const noexcept {
+    const std::size_t effectiveLimit = std::min(publishedLimit, events_.publishedCount());
+    if (eventIdentifier == invalidHistoryEventIdentifier || effectiveLimit == 0U) {
+        return nullptr;
+    }
+    const std::size_t index = events_.lowerBoundByKeyPublished(
+        eventIdentifier,
+        [](const HistoryEventRecord& record) noexcept {
+            return record.eventIdentifier;
+        },
+        effectiveLimit);
+    if (index >= effectiveLimit) {
+        return nullptr;
+    }
+    const HistoryEventRecord& candidate = events_[index];
+    return candidate.eventIdentifier == eventIdentifier ? &candidate : nullptr;
+}
+
 std::vector<HistoryEventRecord> CausalHistoryLedger::collectCausalAncestors(std::uint64_t eventIdentifier) const {
     std::vector<HistoryEventRecord> ancestors;
     const HistoryEventRecord* current = findEventByIdentifier(eventIdentifier);

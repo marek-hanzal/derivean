@@ -65,12 +65,13 @@ inline constexpr double newmarkMinimumCliffReliefMeters = 2.0;
 inline constexpr double newmarkRockfallMinimumFlightDurationSeconds = 0.85;
 inline constexpr double newmarkRockfallMaximumFlightDurationSeconds = 12.0;
 
-// Bounded capacities ensuring O(1) memory and real-time frame times.
+// Transient in-flight live-physics caps and persistent paged-history page sizes (no artificial history caps).
 inline constexpr std::size_t maximumActiveSeismicWaves = 24U;
-inline constexpr std::size_t maximumPersistentSeismicFissures = 64U;
-inline constexpr std::size_t maximumPersistentRockfallCarves = 64U;
 inline constexpr std::size_t maximumActiveRockfallBoulders = 256U;
 inline constexpr std::size_t maximumActiveVolumetricPlumes = 16U;
-inline constexpr std::size_t maximumProcessedSeismicEventIdentifiers = 512U;
+inline constexpr std::size_t seismicFissureHistoryRecordsPerPage = 64U;
+inline constexpr std::size_t seismicRockfallCarveHistoryRecordsPerPage = 64U;
+inline constexpr std::size_t seismicProcessedEventHistoryRecordsPerPage = 512U;
+inline constexpr std::size_t seismicCatchUpRegionHistoryRecordsPerPage = 64U;
 
 } // namespace derivean::engine::seismicMechanics

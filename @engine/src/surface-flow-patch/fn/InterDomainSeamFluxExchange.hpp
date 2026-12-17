@@ -1,5 +1,6 @@
 #pragma once
 
+#include "history/schema/HistoryConsumerCursor.hpp"
 #include "surface-flow-patch/schema/CoupledSurfaceFlowDomainLayout.hpp"
 #include "surface-flow-patch/schema/LocalSurfaceFlowPatch.hpp"
 #include "surface-flow-patch/schema/PersistentSurfaceFlowStore.hpp"
@@ -11,7 +12,9 @@
 #include "surface-flow/schema/SurfaceFlowWorkspace.hpp"
 
 #include <cstdint>
+#include <expected>
 #include <span>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -37,10 +40,35 @@ void detectExternalPhysicalInputsInStore(PersistentSurfaceFlowStore& store,
 void expandCoupledWavefrontGroup(PersistentSurfaceFlowStore& store, std::vector<LocalSurfaceFlowPatch*>& groupInOut,
                                  core::WorkQueue* workQueue = nullptr);
 
+// Appends a canonical substep seam flux record into a PagedHistoryChannel in O(1) on contiguous tail or O(log pages)
+// on duplicate verification: accepts identical duplicates idempotently and rejects conflicting amounts or
+// non-monotonic out-of-order substeps.
+[[nodiscard]] std::expected<void, std::string> appendSeamFluxRecordChecked(SurfaceFlowSeamFluxHistoryChannel& channel,
+                                                                           const SurfaceFlowSeamFluxRecord& record);
+
+// Merges all records from source into destination via appendSeamFluxRecordChecked so no historical records are lost.
+[[nodiscard]] std::expected<void, std::string> mergeSeamFluxHistoryChannel(
+    SurfaceFlowSeamFluxHistoryChannel& destination, const SurfaceFlowSeamFluxHistoryChannel& source);
+
+// Looks up a canonical substep record on seamKey using O(1) sequential cursor check with O(log pages) lowerBoundByKey
+// fallback, explicitly distinguishing no-expected-flux, explicit-zero, available, pending, and coverage errors.
+[[nodiscard]] SeamFluxLookupResult lookupSeamFluxRecordWithCursor(const PersistentSurfaceFlowStore& store,
+                                                                  const WorldSurfaceFlowSeamKey& seamKey,
+                                                                  std::uint64_t canonicalSubstepIndex,
+                                                                  simulation::history::HistoryConsumerCursor& cursor,
+                                                                  std::uint64_t expectedProducerCompletedSubsteps = 0U,
+                                                                  std::uint64_t minimumRequiredSubstep = 0U);
+
+// Applies one signed volume, mass, bulk-enthalpy, and skin-enthalpy seam flux increment conservatively to a cell.
+void applyConservativeSeamFluxDeltaToCell(simulation::surfaceFlow::SurfaceFlowCellState& cell,
+                                          double cellAreaSquareMeters, double* skinTemperatureKelvinInOut,
+                                          double deltaVolumeCubicMeters, double deltaMassKilograms,
+                                          double deltaBulkEnthalpyJoules, double deltaSkinEnthalpyJoules) noexcept;
+
 // Consumes any committed deferred outer-seam flux records matching runningCanonicalSubstep with exact opposite
 // sign (+Q for secondTile, -Q for firstTile), masking out consumed border sides from Flather open boundaries.
-void applyCommittedDeferredOuterSeamFluxesForSubstep(
-    const PersistentSurfaceFlowStore& store, std::span<LocalSurfaceFlowPatch* const> coupledTiles,
+[[nodiscard]] std::expected<void, std::string> applyCommittedDeferredOuterSeamFluxesForSubstep(
+    PersistentSurfaceFlowStore& store, std::span<LocalSurfaceFlowPatch* const> coupledTiles,
     const CoupledSurfaceFlowDomainLayout& layout, const simulation::surfaceFlow::SurfaceFlowGraph& coupledGraph,
     simulation::surfaceFlow::SurfaceFlowState& coupledState, std::span<double> coupledSkinTemperaturesKelvin,
     std::uint64_t runningCanonicalSubstep, std::vector<std::uint8_t>& tileConsumedBorderMasksOut,
@@ -57,7 +85,7 @@ void collectOutgoingDeferredOuterSeamFluxesForSubstep(
     std::vector<std::pair<WorldSurfaceFlowSeamKey, SurfaceFlowSeamFluxRecord>>& pendingRecordsOut);
 
 // Commits collected outgoing deferred outer-seam flux records into store after a validated coupled step.
-void commitOutgoingDeferredOuterSeamFluxRecords(
+[[nodiscard]] std::expected<void, std::string> commitOutgoingDeferredOuterSeamFluxRecords(
     PersistentSurfaceFlowStore& store,
     std::span<const std::pair<WorldSurfaceFlowSeamKey, SurfaceFlowSeamFluxRecord>> pendingRecords);
 

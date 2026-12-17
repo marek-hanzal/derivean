@@ -49,7 +49,8 @@ std::expected<CrustalTectonicsResult, std::string> evolveConvectionAndTectonics(
     const time::PhysicalInterval& interval, std::span<const thermodynamics::ComponentLaw> laws,
     const CrustalTectonicsConfiguration& configuration, std::stop_token cancellation, core::WorkQueue* workQueue,
     const PlanetaryMorphologyMemory* priorMorphologyMemory,
-    const crustalSurface::CrustalSurfaceState* priorCrustalSurface) {
+    const crustalSurface::CrustalSurfaceState* priorCrustalSurface, history::CausalHistoryLedger* historyLedger,
+    std::uint64_t historyRunIdentifier, std::uint64_t historyPublishSequence) {
     if (cancellation.stop_requested()) {
         return std::unexpected("Convection and crustal tectonics cancelled");
     }
@@ -279,6 +280,9 @@ std::expected<CrustalTectonicsResult, std::string> evolveConvectionAndTectonics(
             .columnDifferentiatedCrustIncrements = petrologicSummary.columnDifferentiatedCrustIncrements,
             .upperMantleDynamicPressurePascals = convectionNetwork.upperMantleDynamicPressurePascals,
             .upperMantleHorizontalDivergencesPerSecond = columnHorizontalDivergences,
+            .historyLedger = historyLedger,
+            .historyRunIdentifier = historyRunIdentifier,
+            .historyPublishSequence = historyPublishSequence,
         };
         auto surfaceEvolved = crustalSurface::evolveCrustalSurface(
             workingFields, preSurfaceStates, laws, mantleInputs, durationSeconds,
@@ -387,10 +391,12 @@ std::expected<CrustalTectonicsResult, std::string> evolveConvectionAndTectonics(
     const world::MaterialFields& fields, std::span<const thermodynamics::ThermodynamicState> initialStates,
     const time::PhysicalInterval& interval, std::stop_token cancellation, core::WorkQueue* workQueue,
     const PlanetaryMorphologyMemory* priorMorphologyMemory,
-    const crustalSurface::CrustalSurfaceState* priorCrustalSurface) {
+    const crustalSurface::CrustalSurfaceState* priorCrustalSurface, history::CausalHistoryLedger* historyLedger,
+    std::uint64_t historyRunIdentifier, std::uint64_t historyPublishSequence) {
     return evolveConvectionAndTectonics(fields, initialStates, interval, thermodynamics::defaultComponentLaws(),
                                         makeDefaultCrustalTectonicsConfiguration(), std::move(cancellation), workQueue,
-                                        priorMorphologyMemory, priorCrustalSurface);
+                                        priorMorphologyMemory, priorCrustalSurface, historyLedger, historyRunIdentifier,
+                                        historyPublishSequence);
 }
 
 } // namespace derivean::simulation::crustalTectonics

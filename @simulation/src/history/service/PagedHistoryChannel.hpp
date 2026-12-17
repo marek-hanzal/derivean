@@ -1,5 +1,6 @@
-// Cohesive pointer-stable 64-byte-aligned paged history channel (~330 lines): append-only pages with O(1)
-// candidate rollback, O(log pages) binary seek, consumer cursor reads, and ASan slot poisoning.
+// Cohesive pointer-stable 64-byte-aligned paged history channel (~370 lines): append-only pages backed by a
+// non-reallocating power-of-2 bucket directory for lock-free concurrent published reads, O(1) candidate rollback,
+// O(log pages) binary seek, consumer cursor reads, and ASan slot poisoning.
 #pragma once
 
 #include "history/constant/HistoryConstants.hpp"
@@ -8,6 +9,9 @@
 #include "history/service/PagedHistoryChannelIterator.hpp"
 
 #include <algorithm>
+#include <array>
+#include <atomic>
+#include <bit>
 #include <cstddef>
 #include <expected>
 #include <memory>
@@ -16,7 +20,6 @@
 #include <string>
 #include <type_traits>
 #include <utility>
-#include <vector>
 
 namespace derivean::simulation::history {
 
@@ -50,7 +53,7 @@ class PagedHistoryChannel final {
                 throw std::bad_alloc();
             }
         }
-        publishedCount_ = other.publishedCount_;
+        publishedCount_.store(other.publishedCount_.load(std::memory_order_acquire), std::memory_order_release);
     }
 
     PagedHistoryChannel& operator=(const PagedHistoryChannel& other) {
@@ -62,23 +65,36 @@ class PagedHistoryChannel final {
     }
 
     PagedHistoryChannel(PagedHistoryChannel&& other) noexcept
-        : pages_(std::move(other.pages_)), totalCount_(other.totalCount_), publishedCount_(other.publishedCount_),
+        : allocatedPageCount_(other.allocatedPageCount_), totalCount_(other.totalCount_),
+          publishedCount_(other.publishedCount_.load(std::memory_order_acquire)),
           maximumRecordCount_(other.maximumRecordCount_), candidateActive_(other.candidateActive_) {
+        for (std::size_t bucketIndex = 0U; bucketIndex < bucketDirectoryCount; ++bucketIndex) {
+            pageBuckets_[bucketIndex].store(
+                other.pageBuckets_[bucketIndex].exchange(nullptr, std::memory_order_acq_rel),
+                std::memory_order_release);
+        }
+        other.allocatedPageCount_ = 0U;
         other.totalCount_ = 0U;
-        other.publishedCount_ = 0U;
+        other.publishedCount_.store(0U, std::memory_order_release);
         other.candidateActive_ = false;
     }
 
     PagedHistoryChannel& operator=(PagedHistoryChannel&& other) noexcept {
         if (this != &other) {
             releaseAllPages();
-            pages_ = std::move(other.pages_);
+            for (std::size_t bucketIndex = 0U; bucketIndex < bucketDirectoryCount; ++bucketIndex) {
+                pageBuckets_[bucketIndex].store(
+                    other.pageBuckets_[bucketIndex].exchange(nullptr, std::memory_order_acq_rel),
+                    std::memory_order_release);
+            }
+            allocatedPageCount_ = other.allocatedPageCount_;
             totalCount_ = other.totalCount_;
-            publishedCount_ = other.publishedCount_;
+            publishedCount_.store(other.publishedCount_.load(std::memory_order_acquire), std::memory_order_release);
             maximumRecordCount_ = other.maximumRecordCount_;
             candidateActive_ = other.candidateActive_;
+            other.allocatedPageCount_ = 0U;
             other.totalCount_ = 0U;
-            other.publishedCount_ = 0U;
+            other.publishedCount_.store(0U, std::memory_order_release);
             other.candidateActive_ = false;
         }
         return *this;
@@ -92,40 +108,56 @@ class PagedHistoryChannel final {
             return std::unexpected("PagedHistoryChannel failed to allocate aligned storage page");
         }
         if (!candidateActive_) {
-            publishedCount_ = totalCount_;
+            publishedCount_.store(totalCount_, std::memory_order_release);
         }
         return totalCount_ - 1U;
     }
 
     void beginCandidate() noexcept {
         if (!candidateActive_) {
-            publishedCount_ = totalCount_;
+            publishedCount_.store(totalCount_, std::memory_order_release);
             candidateActive_ = true;
         }
     }
 
     void commitCandidate() noexcept {
-        publishedCount_ = totalCount_;
+        publishedCount_.store(totalCount_, std::memory_order_release);
         candidateActive_ = false;
     }
 
     void rollbackCandidate() noexcept {
-        truncateToCount(publishedCount_);
+        truncateToCount(publishedCount_.load(std::memory_order_acquire));
         candidateActive_ = false;
     }
 
     void clear() noexcept {
         truncateToCount(0U);
-        publishedCount_ = 0U;
+        publishedCount_.store(0U, std::memory_order_release);
         candidateActive_ = false;
     }
 
     [[nodiscard]] Record& operator[](std::size_t index) noexcept {
-        return pages_[index / RecordsPerPage].records[index % RecordsPerPage];
+        return loadPageRecords(index / RecordsPerPage)[index % RecordsPerPage];
     }
 
     [[nodiscard]] const Record& operator[](std::size_t index) const noexcept {
-        return pages_[index / RecordsPerPage].records[index % RecordsPerPage];
+        return loadPageRecords(index / RecordsPerPage)[index % RecordsPerPage];
+    }
+
+    [[nodiscard]] Record& front() noexcept {
+        return (*this)[0U];
+    }
+
+    [[nodiscard]] const Record& front() const noexcept {
+        return (*this)[0U];
+    }
+
+    [[nodiscard]] Record& back() noexcept {
+        return (*this)[totalCount_ - 1U];
+    }
+
+    [[nodiscard]] const Record& back() const noexcept {
+        return (*this)[totalCount_ - 1U];
     }
 
     [[nodiscard]] const Record& at(std::size_t index) const {
@@ -149,50 +181,28 @@ class PagedHistoryChannel final {
     template <typename Key, typename KeyProjection>
     [[nodiscard]] std::size_t lowerBoundByKey(const Key& targetKey, KeyProjection&& keyProjection,
                                               std::size_t recordLimit) const {
-        const std::size_t clampedLimit = std::min(recordLimit, totalCount_);
-        if (clampedLimit == 0U) {
-            return 0U;
-        }
-        const std::size_t activePageCount = (clampedLimit + RecordsPerPage - 1U) / RecordsPerPage;
-        std::size_t lowPage = 0U;
-        std::size_t highPage = activePageCount;
-        while (lowPage < highPage) {
-            const std::size_t middlePage = lowPage + ((highPage - lowPage) / 2U);
-            const std::size_t lastSlotInPage =
-                std::min((middlePage + 1U) * RecordsPerPage, clampedLimit) - (middlePage * RecordsPerPage) - 1U;
-            if (keyProjection(pages_[middlePage].records[lastSlotInPage]) < targetKey) {
-                lowPage = middlePage + 1U;
-            } else {
-                highPage = middlePage;
-            }
-        }
-        if (lowPage >= activePageCount) {
-            return clampedLimit;
-        }
-        const std::size_t pageStartIndex = lowPage * RecordsPerPage;
-        const std::size_t pageRecordCount = std::min(RecordsPerPage, clampedLimit - pageStartIndex);
-        std::size_t lowSlot = 0U;
-        std::size_t highSlot = pageRecordCount;
-        while (lowSlot < highSlot) {
-            const std::size_t middleSlot = lowSlot + ((highSlot - lowSlot) / 2U);
-            if (keyProjection(pages_[lowPage].records[middleSlot]) < targetKey) {
-                lowSlot = middleSlot + 1U;
-            } else {
-                highSlot = middleSlot;
-            }
-        }
-        return pageStartIndex + lowSlot;
+        return lowerBoundByKeyWithinLimit(targetKey, std::forward<KeyProjection>(keyProjection),
+                                          std::min(recordLimit, totalCount_));
     }
 
     template <typename Key, typename KeyProjection>
     [[nodiscard]] std::size_t lowerBoundByKey(const Key& targetKey, KeyProjection&& keyProjection) const {
-        return lowerBoundByKey(targetKey, std::forward<KeyProjection>(keyProjection), totalCount_);
+        return lowerBoundByKeyWithinLimit(targetKey, std::forward<KeyProjection>(keyProjection), totalCount_);
+    }
+
+    template <typename Key, typename KeyProjection>
+    [[nodiscard]] std::size_t lowerBoundByKeyPublished(const Key& targetKey, KeyProjection&& keyProjection,
+                                                       std::size_t publishedLimit) const {
+        const std::size_t safePublishedCount = publishedCount_.load(std::memory_order_acquire);
+        return lowerBoundByKeyWithinLimit(targetKey, std::forward<KeyProjection>(keyProjection),
+                                          std::min(publishedLimit, safePublishedCount));
     }
 
     template <typename Callback>
     std::size_t consumePublished(HistoryConsumerCursor& cursor, Callback&& callback) const {
+        const std::size_t safePublishedCount = publishedCount_.load(std::memory_order_acquire);
         std::size_t consumedCount = 0U;
-        while (cursor.nextRecordIndex < publishedCount_) {
+        while (cursor.nextRecordIndex < safePublishedCount) {
             const std::size_t recordIndex = cursor.nextRecordIndex;
             callback(recordIndex, (*this)[recordIndex]);
             ++cursor.nextRecordIndex;
@@ -206,7 +216,7 @@ class PagedHistoryChannel final {
     }
 
     [[nodiscard]] std::size_t publishedCount() const noexcept {
-        return publishedCount_;
+        return publishedCount_.load(std::memory_order_acquire);
     }
 
     [[nodiscard]] bool empty() const noexcept {
@@ -214,7 +224,7 @@ class PagedHistoryChannel final {
     }
 
     [[nodiscard]] std::size_t pageCount() const noexcept {
-        return pages_.size();
+        return allocatedPageCount_;
     }
 
     [[nodiscard]] std::size_t maximumRecordCount() const noexcept {
@@ -266,22 +276,101 @@ class PagedHistoryChannel final {
     }
 
   private:
-    struct Page {
-        Record* records = nullptr;
-    };
+    static constexpr std::size_t bucketDirectoryCount = 20U;
+    static constexpr std::size_t maximumAddressablePages = (std::size_t{1U} << bucketDirectoryCount) - 1U;
+
+    static void decodePageDirectoryAddress(std::size_t pageIndex, std::size_t& bucketIndexOut,
+                                           std::size_t& offsetInBucketOut) noexcept {
+        const std::size_t shifted = pageIndex + 1U;
+        bucketIndexOut = static_cast<std::size_t>(std::bit_width(shifted) - 1U);
+        offsetInBucketOut = shifted - (std::size_t{1U} << bucketIndexOut);
+    }
+
+    [[nodiscard]] Record* loadPageRecords(std::size_t pageIndex) const noexcept {
+        std::size_t bucketIndex = 0U;
+        std::size_t offsetInBucket = 0U;
+        decodePageDirectoryAddress(pageIndex, bucketIndex, offsetInBucket);
+        const auto* bucket = pageBuckets_[bucketIndex].load(std::memory_order_acquire);
+        return bucket[offsetInBucket].load(std::memory_order_acquire);
+    }
+
+    template <typename Key, typename KeyProjection>
+    [[nodiscard]] std::size_t lowerBoundByKeyWithinLimit(const Key& targetKey, KeyProjection&& keyProjection,
+                                                         std::size_t clampedLimit) const {
+        if (clampedLimit == 0U) {
+            return 0U;
+        }
+        const std::size_t activePageCount = (clampedLimit + RecordsPerPage - 1U) / RecordsPerPage;
+        std::size_t lowPage = 0U;
+        std::size_t highPage = activePageCount;
+        while (lowPage < highPage) {
+            const std::size_t middlePage = lowPage + ((highPage - lowPage) / 2U);
+            const std::size_t lastSlotInPage =
+                std::min((middlePage + 1U) * RecordsPerPage, clampedLimit) - (middlePage * RecordsPerPage) - 1U;
+            if (keyProjection(loadPageRecords(middlePage)[lastSlotInPage]) < targetKey) {
+                lowPage = middlePage + 1U;
+            } else {
+                highPage = middlePage;
+            }
+        }
+        if (lowPage >= activePageCount) {
+            return clampedLimit;
+        }
+        const std::size_t pageStartIndex = lowPage * RecordsPerPage;
+        const std::size_t pageRecordCount = std::min(RecordsPerPage, clampedLimit - pageStartIndex);
+        const Record* pageRecords = loadPageRecords(lowPage);
+        std::size_t lowSlot = 0U;
+        std::size_t highSlot = pageRecordCount;
+        while (lowSlot < highSlot) {
+            const std::size_t middleSlot = lowSlot + ((highSlot - lowSlot) / 2U);
+            if (keyProjection(pageRecords[middleSlot]) < targetKey) {
+                lowSlot = middleSlot + 1U;
+            } else {
+                highSlot = middleSlot;
+            }
+        }
+        return pageStartIndex + lowSlot;
+    }
+
+    [[nodiscard]] bool ensurePageAllocated(std::size_t pageIndex) noexcept {
+        if (pageIndex < allocatedPageCount_) {
+            return true;
+        }
+        if (pageIndex >= maximumAddressablePages) {
+            return false;
+        }
+        std::size_t bucketIndex = 0U;
+        std::size_t offsetInBucket = 0U;
+        decodePageDirectoryAddress(pageIndex, bucketIndex, offsetInBucket);
+        std::atomic<Record*>* bucket = pageBuckets_[bucketIndex].load(std::memory_order_relaxed);
+        if (bucket == nullptr) {
+            const std::size_t bucketCapacity = std::size_t{1U} << bucketIndex;
+            bucket = new (std::nothrow) std::atomic<Record*>[bucketCapacity];
+            if (bucket == nullptr) {
+                return false;
+            }
+            for (std::size_t slot = 0U; slot < bucketCapacity; ++slot) {
+                bucket[slot].store(nullptr, std::memory_order_relaxed);
+            }
+            pageBuckets_[bucketIndex].store(bucket, std::memory_order_release);
+        }
+        void* rawMemory = ::operator new(pageByteCount, std::align_val_t{pageAlignmentBytes}, std::nothrow);
+        if (rawMemory == nullptr) {
+            return false;
+        }
+        poisonMemoryRegion(rawMemory, pageByteCount);
+        bucket[offsetInBucket].store(static_cast<Record*>(rawMemory), std::memory_order_release);
+        allocatedPageCount_ = pageIndex + 1U;
+        return true;
+    }
 
     template <typename ValueType> [[nodiscard]] bool appendInternal(ValueType&& record) {
         const std::size_t pageIndex = totalCount_ / RecordsPerPage;
         const std::size_t slotIndex = totalCount_ % RecordsPerPage;
-        if (pageIndex >= pages_.size()) {
-            void* rawMemory = ::operator new(pageByteCount, std::align_val_t{pageAlignmentBytes}, std::nothrow);
-            if (rawMemory == nullptr) {
-                return false;
-            }
-            poisonMemoryRegion(rawMemory, pageByteCount);
-            pages_.push_back(Page{.records = static_cast<Record*>(rawMemory)});
+        if (!ensurePageAllocated(pageIndex)) {
+            return false;
         }
-        Record* destination = pages_[pageIndex].records + slotIndex;
+        Record* destination = loadPageRecords(pageIndex) + slotIndex;
         unpoisonMemoryRegion(destination, sizeof(Record));
         std::construct_at(destination, std::forward<ValueType>(record));
         ++totalCount_;
@@ -299,10 +388,11 @@ class PagedHistoryChannel final {
         for (std::size_t pageIndex = firstPageIndex; pageIndex <= lastPageIndex; ++pageIndex) {
             const std::size_t slotBegin = (pageIndex == firstPageIndex) ? firstSlotIndex : 0U;
             const std::size_t slotEnd = (pageIndex == lastPageIndex) ? lastSlotEnd : RecordsPerPage;
-            Record* basePointer = pages_[pageIndex].records + slotBegin;
+            Record* pageRecords = loadPageRecords(pageIndex);
+            Record* basePointer = pageRecords + slotBegin;
             if constexpr (!std::is_trivially_destructible_v<Record>) {
                 for (std::size_t slot = slotBegin; slot < slotEnd; ++slot) {
-                    std::destroy_at(pages_[pageIndex].records + slot);
+                    std::destroy_at(pageRecords + slot);
                 }
             }
             poisonMemoryRegion(basePointer, (slotEnd - slotBegin) * sizeof(Record));
@@ -312,20 +402,26 @@ class PagedHistoryChannel final {
 
     void releaseAllPages() noexcept {
         truncateToCount(0U);
-        for (Page& page : pages_) {
-            if (page.records != nullptr) {
-                unpoisonMemoryRegion(page.records, pageByteCount);
-                ::operator delete(page.records, std::align_val_t{pageAlignmentBytes});
+        for (std::size_t pageIndex = 0U; pageIndex < allocatedPageCount_; ++pageIndex) {
+            Record* pageRecords = loadPageRecords(pageIndex);
+            if (pageRecords != nullptr) {
+                unpoisonMemoryRegion(pageRecords, pageByteCount);
+                ::operator delete(pageRecords, std::align_val_t{pageAlignmentBytes});
             }
         }
-        pages_.clear();
-        publishedCount_ = 0U;
+        for (std::size_t bucketIndex = 0U; bucketIndex < bucketDirectoryCount; ++bucketIndex) {
+            auto* bucket = pageBuckets_[bucketIndex].exchange(nullptr, std::memory_order_acq_rel);
+            delete[] bucket;
+        }
+        allocatedPageCount_ = 0U;
+        publishedCount_.store(0U, std::memory_order_release);
         candidateActive_ = false;
     }
 
-    std::vector<Page> pages_{};
+    std::array<std::atomic<std::atomic<Record*>*>, bucketDirectoryCount> pageBuckets_{};
+    std::size_t allocatedPageCount_ = 0U;
     std::size_t totalCount_ = 0U;
-    std::size_t publishedCount_ = 0U;
+    std::atomic<std::size_t> publishedCount_{0U};
     std::size_t maximumRecordCount_ = defaultMaximumTechnicalRecordsPerChannel;
     bool candidateActive_ = false;
 };

@@ -64,7 +64,7 @@ inline constexpr std::int64_t defaultLocalFlowDomainSideTiles = 3;
 inline constexpr std::size_t defaultLocalFlowMaximumCachedActiveTiles = 18U;
 inline constexpr std::size_t defaultLocalFlowMaximumCachedInactiveTiles = 256U;
 inline constexpr std::size_t defaultLocalFlowMaximumArchivedTiles = 256U;
-inline constexpr std::size_t defaultLocalFlowMaximumSeamHistoryRecordsPerSeam = 256U;
+inline constexpr std::size_t surfaceFlowSeamHistoryRecordsPerPage = 128U;
 // Internal catch-up batch chunk duration [s]; catch-up loops across batches until physics reaches session time.
 inline constexpr double defaultLocalFlowMaximumCatchUpSeconds = 30.0;
 

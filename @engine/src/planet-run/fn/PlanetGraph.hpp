@@ -110,7 +110,8 @@ evolvePlanetConvectionAndTectonics(const RadialFields& fields, const RadialMater
     }
     auto evolved = simulation::crustalTectonics::evolveConvectionAndTectonics(
         *fields.value, *radialMaterial.value, context.value.physicalInterval, cancellation.value,
-        context.value.workQueue, priorMorphology.value.get(), priorCrustalSurface.value.get());
+        context.value.workQueue, priorMorphology.value.get(), priorCrustalSurface.value.get(),
+        context.value.historyLedger, context.value.historyRunIdentifier, context.value.historyPublishSequence);
     if (!evolved) {
         return {{}, {}, {}, {}, {}, {}, {rejectPlanetStep(std::move(evolved.error()))}};
     }

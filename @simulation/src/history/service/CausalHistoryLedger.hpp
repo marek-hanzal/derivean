@@ -46,6 +46,13 @@ class CausalHistoryLedger final {
 
     [[nodiscard]] const HistoryEventRecord* findEventByIdentifier(std::uint64_t eventIdentifier) const noexcept;
 
+    [[nodiscard]] const HistoryEventRecord* findPublishedEventByIdentifier(std::uint64_t eventIdentifier,
+                                                                           std::size_t publishedLimit) const noexcept;
+
+    [[nodiscard]] bool hasActiveCandidate() const noexcept {
+        return candidateActive_;
+    }
+
     // Walks causeEventIdentifier from immediate parent back to root (ordered parent -> root).
     [[nodiscard]] std::vector<HistoryEventRecord> collectCausalAncestors(std::uint64_t eventIdentifier) const;
 

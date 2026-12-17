@@ -43,9 +43,12 @@ void buildDynamicChunkBase(CachedDynamicChunkBase& baseOutput, glm::vec4 chunk, 
         const glm::dvec3 direction =
             computeSurfaceChartDirection(explorer, origin + centerCell * spacingMeters, radiusMeters);
         float blendBaseTemperature = 0.0f;
+        float blendBaseMoltenBulkTemperature = 0.0f;
         if (planetary != nullptr) {
             const auto sample = samplePlanetarySurfaceWithHint(*planetary, direction, hintTriangleIndex, &elevationOut);
             blendBaseTemperature = sample.surfaceTemperatureKelvin;
+            blendBaseMoltenBulkTemperature =
+                static_cast<float>(resolvePlanetarySampleMoltenBulkTemperatureKelvin(sample, &localFlow));
             cellOut = {sample.column, sample.surfaceTemperatureKelvin, sample.matteAlbedoRgb,
                        packSurfaceMatteAlbedoToSafeFloat(sample.matteAlbedoRgb),
                        makeStratigraphicWallProfile(sample.stratigraphy)};
@@ -86,6 +89,7 @@ void buildDynamicChunkBase(CachedDynamicChunkBase& baseOutput, glm::vec4 chunk, 
         }
         templateOut = buildDynamicFlowCellTemplate(localFlow, direction, elevationOut, blendBaseTemperature,
                                                    cellOut.matteAlbedoRgb, baseOutput.hasAnyBlendedCell);
+        templateOut.baseMoltenBulkTemperatureKelvin = blendBaseMoltenBulkTemperature;
     };
 
     constexpr std::size_t sideCells = static_cast<std::size_t>(cellsPerSide);

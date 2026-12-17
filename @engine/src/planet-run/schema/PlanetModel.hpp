@@ -6,6 +6,8 @@
 #include <stop_token>
 
 namespace derivean::engine::planetRun {
+struct PlanetRunHistory;
+
 struct PlanetModel {
     using Snapshot = planetRun::Snapshot;
     using Result = std::expected<std::shared_ptr<const Snapshot>, std::string>;
@@ -13,7 +15,8 @@ struct PlanetModel {
     static Result initialize(Configuration configuration, std::uint64_t runIdentity, std::stop_token cancellation,
                              core::WorkQueue& queue);
     static Result advance(const Snapshot& base, const simulation::time::PreparedSample& prepared,
-                          core::WorkQueue& queue, std::stop_token cancellation = {});
+                          core::WorkQueue& queue, std::stop_token cancellation = {},
+                          PlanetRunHistory* runHistory = nullptr, std::uint64_t nextPublishSequence = 0U);
 };
 
 } // namespace derivean::engine::planetRun

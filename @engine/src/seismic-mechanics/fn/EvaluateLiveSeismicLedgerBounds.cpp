@@ -75,11 +75,13 @@ double computeLiveSeismicVerticalExpansionMeters(const LiveSeismicLedger& ledger
 
 void commitLandedRockfallBoulderIntoLedger(LiveSeismicLedger& ledger,
                                            const surfaceBolides::ActiveBallisticEjectaVoxel& boulder,
-                                           double planetRadiusMeters) {
-    surfaceBolides::LiveBolideCraterLedger adapterLedger{};
-    adapterLedger.depositedVoxelPatches = std::move(ledger.depositedTalusPatches);
-    surfaceBolides::commitLandedBallisticEjectaIntoLedger(adapterLedger, boulder, planetRadiusMeters);
-    ledger.depositedTalusPatches = std::move(adapterLedger.depositedVoxelPatches);
+                                           double planetRadiusMeters,
+                                           simulation::history::CausalHistoryLedger* historyLedger,
+                                           std::uint64_t runIdentifier) {
+    surfaceBolides::commitLandedVoxelIntoDepositedPatchChannel(ledger.depositedTalusPatches, boulder,
+                                                               planetRadiusMeters, historyLedger, runIdentifier,
+                                                               simulation::history::HistoryDomainKind::SeismicMechanics,
+                                                               simulation::history::HistoryEventKind::TalusDeposition);
 }
 
 } // namespace derivean::engine::seismicMechanics

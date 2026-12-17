@@ -56,15 +56,11 @@ namespace {
     double runningElapsedSeconds = coupledTiles.front()->localElapsedSeconds;
     simulation::time::SimulationClock stepClock = startClock;
 
-    const std::size_t maximumHistoryRecords = store.maximumSeamHistoryRecordsPerSeam;
-    const int historyStartSubstep = maximumHistoryRecords == 0U
-                                        ? substepCount
-                                        : std::max(0, substepCount - static_cast<int>(maximumHistoryRecords));
     std::vector<simulation::surfaceFlow::SurfaceFlowLedger> domainSubstepLedgers;
     domainSubstepLedgers.reserve(static_cast<std::size_t>(substepCount));
     std::vector<std::vector<simulation::surfaceFlow::SurfaceFlowLedger>> perTileSubstepLedgers(tileCount);
     std::vector<std::vector<SurfaceFlowSeamFluxRecord>> substepSeamRecords(
-        static_cast<std::size_t>(substepCount - historyStartSubstep));
+        isCanonicalSubstep ? static_cast<std::size_t>(substepCount) : 0U);
     std::vector<TileVolumeTotals> initialTileTotals;
     std::vector<TileVolumeTotals> postInjectionTotalsScratch;
     std::vector<std::uint8_t> tileConsumedDeferredBorderMasks;
@@ -84,9 +80,12 @@ namespace {
                                             store.coupledMomentumScratchDischarges, workQueue);
         captureCoupledDomainThermalSkinSnapshot(graph, coupledState, coupledSkinTemperatures, layout, baseConfiguration,
                                                 store.coupledThermalSkinSnapshot, initialTileTotals, workQueue);
-        applyCommittedDeferredOuterSeamFluxesForSubstep(store, coupledTiles, layout, graph, coupledState,
-                                                        coupledSkinTemperatures, runningCanonicalSubstep,
-                                                        tileConsumedDeferredBorderMasks, tileDeferredBoundaryVolumes);
+        if (auto appliedDeferred = applyCommittedDeferredOuterSeamFluxesForSubstep(
+                store, coupledTiles, layout, graph, coupledState, coupledSkinTemperatures, runningCanonicalSubstep,
+                tileConsumedDeferredBorderMasks, tileDeferredBoundaryVolumes);
+            !appliedDeferred) {
+            return std::unexpected(std::move(appliedDeferred.error()));
+        }
         const bool anyConsumedDeferredBorder =
             std::ranges::any_of(tileConsumedDeferredBorderMasks, [](std::uint8_t mask) noexcept {
                 return mask != 0U;
@@ -106,9 +105,7 @@ namespace {
         }
 
         std::vector<SurfaceFlowSeamFluxRecord>* recordTarget =
-            substep >= historyStartSubstep
-                ? &substepSeamRecords[static_cast<std::size_t>(substep - historyStartSubstep)]
-                : nullptr;
+            isCanonicalSubstep ? &substepSeamRecords[static_cast<std::size_t>(substep)] : nullptr;
         advanceCoupledDomainRadiativeSkinAndLedgers(
             coupledTiles, layout, graph, coupledState, coupledSkinTemperatures, store.coupledThermalSkinSnapshot,
             initialTileTotals, tileDeferredBoundaryVolumes, store.sharedWorkspace, substepSeconds,
@@ -174,8 +171,13 @@ namespace {
     } else {
         workQueue->runBatch(tileCount, commitTile);
     }
-    recordCoupledSeamFluxHistory(store, layout, substepSeamRecords);
-    commitOutgoingDeferredOuterSeamFluxRecords(store, pendingDeferredOuterRecords);
+    if (auto recordedCoupled = recordCoupledSeamFluxHistory(store, layout, substepSeamRecords); !recordedCoupled) {
+        return std::unexpected(std::move(recordedCoupled.error()));
+    }
+    if (auto committedDeferred = commitOutgoingDeferredOuterSeamFluxRecords(store, pendingDeferredOuterRecords);
+        !committedDeferred) {
+        return std::unexpected(std::move(committedDeferred.error()));
+    }
 
     store.residentCoupledTilePointers.resize(tileCount);
     store.residentCoupledTileDigests.resize(tileCount);

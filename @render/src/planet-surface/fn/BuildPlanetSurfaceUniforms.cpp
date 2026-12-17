@@ -110,6 +110,7 @@ PlanetSurfaceUniforms withAmbientMoltenSkinUniforms(PlanetSurfaceUniforms unifor
             !relief->planetaryCells->cellSurfaceTemperaturesKelvin.empty()) {
             const double solidusTemperatureKelvin = localFlow.ambientSkinSolidusKelvin;
             const bool anyMoltenPlanetaryCell =
+                relief->planetaryCells->hasAuthoritativeMoltenSurface ||
                 std::ranges::any_of(relief->planetaryCells->cellSurfaceTemperaturesKelvin,
                                     [solidusTemperatureKelvin](float cellTemperatureKelvin) noexcept {
                                         return static_cast<double>(cellTemperatureKelvin) > solidusTemperatureKelvin;

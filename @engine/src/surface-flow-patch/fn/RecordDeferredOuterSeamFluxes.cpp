@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <format>
 #include <utility>
 
 namespace derivean::engine::surfaceFlowPatch {
@@ -20,6 +21,48 @@ constexpr std::array<TileBorderSide, 4> allCardinalBorders{
 };
 
 } // namespace
+
+std::expected<void, std::string> appendSeamFluxRecordChecked(SurfaceFlowSeamFluxHistoryChannel& channel,
+                                                             const SurfaceFlowSeamFluxRecord& record) {
+    if (channel.empty() || record.canonicalSubstepIndex > channel.back().canonicalSubstepIndex) {
+        if (auto appended = channel.append(record); !appended) {
+            return std::unexpected(std::move(appended.error()));
+        }
+        return {};
+    }
+    if (record.canonicalSubstepIndex == channel.back().canonicalSubstepIndex) {
+        if (channel.back() == record) {
+            return {};
+        }
+        return std::unexpected(std::format("Conflicting surface-flow seam flux record at canonical substep {}",
+                                           record.canonicalSubstepIndex));
+    }
+    const std::size_t existingIndex =
+        channel.lowerBoundByKey(record.canonicalSubstepIndex, [](const SurfaceFlowSeamFluxRecord& candidate) noexcept {
+            return candidate.canonicalSubstepIndex;
+        });
+    if (existingIndex < channel.size() &&
+        channel[existingIndex].canonicalSubstepIndex == record.canonicalSubstepIndex) {
+        if (channel[existingIndex] == record) {
+            return {};
+        }
+        return std::unexpected(std::format("Conflicting surface-flow seam flux record at canonical substep {}",
+                                           record.canonicalSubstepIndex));
+    }
+    return std::unexpected(
+        std::format("Non-monotonic out-of-order surface-flow seam flux record at canonical substep {} (tail is {})",
+                    record.canonicalSubstepIndex, channel.back().canonicalSubstepIndex));
+}
+
+std::expected<void, std::string> mergeSeamFluxHistoryChannel(SurfaceFlowSeamFluxHistoryChannel& destination,
+                                                             const SurfaceFlowSeamFluxHistoryChannel& source) {
+    for (std::size_t index = 0U; index < source.size(); ++index) {
+        if (auto merged = appendSeamFluxRecordChecked(destination, source[index]); !merged) {
+            return merged;
+        }
+    }
+    return {};
+}
 
 void collectOutgoingDeferredOuterSeamFluxesForSubstep(
     const PersistentSurfaceFlowStore& store, std::span<LocalSurfaceFlowPatch* const> coupledTiles,
@@ -117,27 +160,17 @@ void collectOutgoingDeferredOuterSeamFluxesForSubstep(
     }
 }
 
-void commitOutgoingDeferredOuterSeamFluxRecords(
+std::expected<void, std::string> commitOutgoingDeferredOuterSeamFluxRecords(
     PersistentSurfaceFlowStore& store,
     std::span<const std::pair<WorldSurfaceFlowSeamKey, SurfaceFlowSeamFluxRecord>> pendingRecords) {
-    const std::size_t maximumHistoryRecords = store.maximumSeamHistoryRecordsPerSeam;
-    if (maximumHistoryRecords == 0U) {
-        return;
-    }
     for (const auto& [seamKey, record] : pendingRecords) {
         auto& history = store.seamFluxHistories[seamKey];
-        const bool alreadyRecorded = std::ranges::any_of(history, [&](const SurfaceFlowSeamFluxRecord& existing) {
-            return existing.canonicalSubstepIndex == record.canonicalSubstepIndex;
-        });
-        if (!alreadyRecorded) {
-            history.push_back(record);
-            if (history.size() > maximumHistoryRecords) {
-                const std::size_t excess = history.size() - maximumHistoryRecords;
-                history.erase(history.begin(), history.begin() + static_cast<std::ptrdiff_t>(excess));
-            }
+        if (auto appended = appendSeamFluxRecordChecked(history, record); !appended) {
+            return appended;
         }
         store.deferredOuterSeamKeys.insert(seamKey);
     }
+    return {};
 }
 
 } // namespace derivean::engine::surfaceFlowPatch

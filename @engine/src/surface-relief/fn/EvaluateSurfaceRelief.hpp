@@ -323,6 +323,36 @@ struct DualStageSurfaceMaterialSample {
     return surfaceVoxelColumnElevationMeters(readPlanetarySurfaceVoxelColumn(relief, surfaceDirection));
 }
 
+[[nodiscard]] inline double resolvePlanetarySampleMoltenBulkTemperatureKelvin(
+    const SurfaceMaterialSample& sample, const LocalSurfaceFlowSnapshot* localFlow,
+    double surfaceTemperatureOverrideKelvin = -1.0, double fallbackSolidusKelvin = defaultMagmaCrustSolidusKelvin,
+    double fallbackLiquidusKelvin = defaultMagmaCrustLiquidusKelvin, double fallbackPercolation = 0.40) noexcept {
+    const double effectiveSurfaceTemperatureKelvin = surfaceTemperatureOverrideKelvin >= 0.0
+                                                         ? surfaceTemperatureOverrideKelvin
+                                                         : static_cast<double>(sample.surfaceTemperatureKelvin);
+    const bool hasSampleMeltingWindow =
+        sample.solidusTemperatureKelvin > 0.0f && sample.liquidusTemperatureKelvin > sample.solidusTemperatureKelvin;
+    const bool hasFlowMeltingWindow = localFlow != nullptr && localFlow->ambientSkinSolidusKelvin > 0.0 &&
+                                      localFlow->ambientSkinLiquidusKelvin > localFlow->ambientSkinSolidusKelvin;
+    const double resolvedSolidusKelvin =
+        hasSampleMeltingWindow ? static_cast<double>(sample.solidusTemperatureKelvin)
+                               : (hasFlowMeltingWindow ? localFlow->ambientSkinSolidusKelvin : fallbackSolidusKelvin);
+    const double resolvedLiquidusKelvin =
+        hasSampleMeltingWindow ? static_cast<double>(sample.liquidusTemperatureKelvin)
+                               : (hasFlowMeltingWindow ? localFlow->ambientSkinLiquidusKelvin : fallbackLiquidusKelvin);
+    const double resolvedPercolation =
+        (sample.meltPercolationThreshold > 0.0f && sample.meltPercolationThreshold < 1.0f)
+            ? static_cast<double>(sample.meltPercolationThreshold)
+            : ((localFlow != nullptr && localFlow->ambientSkinPercolationThreshold > 0.0 &&
+                localFlow->ambientSkinPercolationThreshold < 1.0)
+                   ? localFlow->ambientSkinPercolationThreshold
+                   : fallbackPercolation);
+    return resolveAuthoritativeMoltenBulkTemperatureKelvin(
+        effectiveSurfaceTemperatureKelvin, resolvedSolidusKelvin, resolvedLiquidusKelvin,
+        static_cast<double>(sample.mobileFluidDepthMeters), static_cast<double>(sample.liquidMassFraction),
+        resolvedPercolation);
+}
+
 [[nodiscard]] inline SurfaceMaterialSample sampleSurfaceReliefWithHint(
     const SurfaceRelief& relief, glm::dvec3 surfaceDirection, std::uint32_t& hintTriangleIndex,
     double* continuousElevationOut = nullptr,
@@ -355,7 +385,9 @@ struct DualStageSurfaceMaterialSample {
             sample.matteAlbedoRgb = blendedAlbedo;
             sample.stratigraphy.valid = false;
         } else if (applyMagmaOceanCrustToFlowOverlay(
-                       *relief.localFlow, surfaceDirection, 0.25, static_cast<double>(rawPlanetaryTemperatureKelvin),
+                       *relief.localFlow, surfaceDirection, 0.25,
+                       resolvePlanetarySampleMoltenBulkTemperatureKelvin(
+                           sample, relief.localFlow.get(), static_cast<double>(rawPlanetaryTemperatureKelvin)),
                        static_cast<double>(sample.mobileFluidDepthMeters),
                        static_cast<double>(sample.liquidMassFraction), elevationMeters, blendedTemperature,
                        blendedAlbedo, sample.hasNearbyMoltenFluid, usePhotometricAreaAverage,
@@ -379,8 +411,12 @@ struct DualStageSurfaceMaterialSample {
             (sample.meltPercolationThreshold > 0.0f && sample.meltPercolationThreshold < 1.0f)
                 ? static_cast<double>(sample.meltPercolationThreshold)
                 : 0.40;
-        if (canEvaluateMagmaOceanCrust(static_cast<double>(sample.surfaceTemperatureKelvin), resolvedSolidusKelvin,
-                                       resolvedLiquidusKelvin, static_cast<double>(sample.mobileFluidDepthMeters),
+        const double resolvedBulkTemperatureKelvin = resolveAuthoritativeMoltenBulkTemperatureKelvin(
+            static_cast<double>(sample.surfaceTemperatureKelvin), resolvedSolidusKelvin, resolvedLiquidusKelvin,
+            static_cast<double>(sample.mobileFluidDepthMeters), static_cast<double>(sample.liquidMassFraction),
+            resolvedPercolation);
+        if (canEvaluateMagmaOceanCrust(resolvedBulkTemperatureKelvin, resolvedSolidusKelvin, resolvedLiquidusKelvin,
+                                       static_cast<double>(sample.mobileFluidDepthMeters),
                                        sample.hasNearbyMoltenFluid)) {
             const std::uint64_t planetarySeed =
                 (0x4D41474D413031ULL ^ planetary.planetSeed) ^ (planetary.sourceMatterRevision * 0x9E3779B97F4A7C15ULL);
@@ -388,7 +424,7 @@ struct DualStageSurfaceMaterialSample {
                 MagmaOceanCrustQuery{
                     .surfaceDirectionUnit = surfaceDirection,
                     .planetRadiusMeters = planetary.referenceRadiusMeters,
-                    .bulkTemperatureKelvin = static_cast<double>(sample.surfaceTemperatureKelvin),
+                    .bulkTemperatureKelvin = resolvedBulkTemperatureKelvin,
                     .solidusTemperatureKelvin = resolvedSolidusKelvin,
                     .liquidusTemperatureKelvin = resolvedLiquidusKelvin,
                     .mobileDepthMeters = static_cast<double>(sample.mobileFluidDepthMeters),
@@ -466,7 +502,9 @@ struct DualStageSurfaceMaterialSample {
                     stageSample.stratigraphy.valid = false;
                 } else if (applyMagmaOceanCrustToFlowOverlay(
                                *relief.localFlow, surfaceDirection, 0.25,
-                               static_cast<double>(rawPlanetaryTemperatureKelvin),
+                               resolvePlanetarySampleMoltenBulkTemperatureKelvin(
+                                   stageSample, relief.localFlow.get(),
+                                   static_cast<double>(rawPlanetaryTemperatureKelvin)),
                                static_cast<double>(stageSample.mobileFluidDepthMeters),
                                static_cast<double>(stageSample.liquidMassFraction), stageElevationMeters,
                                blendedTemperature, blendedAlbedo, stageSample.hasNearbyMoltenFluid, false,

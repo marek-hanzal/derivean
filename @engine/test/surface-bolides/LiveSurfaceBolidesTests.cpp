@@ -6,6 +6,7 @@
 
 #include "chronology/constant/JulianTime.hpp"
 #include "crustal-impacts/fn/GenerateBolideImpactStream.hpp"
+#include "history/service/CausalHistoryLedger.hpp"
 #include "jolt/service/JoltLibrary.hpp"
 #include "planet-run/service/PlanetRun.hpp"
 #include "regional-crust-cascade/service/RegionalCrustCascadeCache.hpp"
@@ -696,7 +697,7 @@ constexpr double earthEscapeVelocityMetersPerSecond = 11'186.0;
     grazingLedger->ledgerRevision = 1U;
     grazingLedger->currentTimestamp =
         advanceBolideTimestamp(impactTimestamp, grazingEdit.excavationDurationSeconds + 0.1);
-    grazingLedger->craters.push_back(grazingEdit);
+    static_cast<void>(grazingLedger->craters.append(grazingEdit));
     grazingRelief = attachLiveBolideCraterLedger(grazingRelief, grazingLedger);
     const double rimRadius = grazingEdit.preparedGeometry.rimRadiusMeters;
     const glm::dvec3 alongAxisPoint = glm::normalize(impactUnit + downrangeUnit * (rimRadius / earthRadiusMeters));
@@ -1109,6 +1110,123 @@ bool verifyBallisticGravityExactRadiativeCoolingAndEjectaConservation(const Boli
     return passed;
 }
 
+bool verifyUnboundedBolideHistoryAndCausalLinks(const BolideSpeciesCatalog& catalog) {
+    using namespace simulation::history;
+
+    constexpr double planetRadiusMeters = 6.371e6;
+    constexpr double earthGravityMetersPerSecondSquared = 9.81;
+    constexpr double earthEscapeVelocityMetersPerSecond = 11'186.0;
+    constexpr std::uint64_t targetCraterCount = 310U;
+    constexpr std::uint64_t targetDepositedPatchCount = 90U;
+
+    const LocalImpactTargetProperties solidTarget{
+        .surfaceGravityMetersPerSecondSquared = earthGravityMetersPerSecondSquared,
+        .escapeVelocityMetersPerSecond = earthEscapeVelocityMetersPerSecond,
+        .planetRadiusMeters = planetRadiusMeters,
+        .surfaceSkinTemperatureKelvin = 290.0,
+    };
+    const SurfaceRelief flatRelief{.reference = makeSurfaceVoxelColumn(0.0)};
+    CausalHistoryLedger historyLedger{};
+    LiveSurfaceBolideSystem system{};
+    system.historyLedger = &historyLedger;
+    const ExactBolideTimestamp startTimestamp{10'000, 0.0};
+    synchronizeLiveSurfaceBolideSystem(system, 11U, 1U, 999U, planetRadiusMeters, earthGravityMetersPerSecondSquared,
+                                       earthEscapeVelocityMetersPerSecond, startTimestamp);
+
+    // 1. Impact > 300 persistent craters without truncation and preserve BolideEntry -> CraterFormation causal links.
+    for (std::uint64_t craterIndex = 0U; craterIndex < targetCraterCount; ++craterIndex) {
+        const double angleRadians = 0.0002 * static_cast<double>(craterIndex);
+        const glm::dvec3 impactUnit = glm::normalize(glm::dvec3{std::cos(angleRadians), std::sin(angleRadians), 0.0});
+        const ExactBolideTimestamp impactTime =
+            advanceBolideTimestamp(startTimestamp, 2.0 * static_cast<double>(craterIndex + 1U));
+        UpcomingBolideForecast forecast{
+            .eventIdentifier = 500'000U + craterIndex,
+            .impactTimestamp = impactTime,
+            .impactDirectionUnit = {impactUnit.x, impactUnit.y, impactUnit.z},
+            .projectileDiameterMeters = 1.6,
+            .projectileMassKilograms = 6'500.0,
+            .projectileDensityKilogramsPerCubicMeter = 3'100.0,
+            .impactSpeedMetersPerSecond = 17'000.0,
+            .impactAngleRadians = 0.78,
+            .impactAzimuthRadians = 0.25,
+            .kineticEnergyJoules = 9.3925e11,
+            .predictedCrater =
+                ImpactCraterRecord{
+                    .centerDirectionX = static_cast<float>(impactUnit.x),
+                    .centerDirectionY = static_cast<float>(impactUnit.y),
+                    .centerDirectionZ = static_cast<float>(impactUnit.z),
+                    .rimRadiusMeters = 12.0f,
+                    .excavationDepthMeters = 4.2f,
+                    .rimHeightMeters = 1.1f,
+                    .impactAngleRadians = 0.78f,
+                    .impactAzimuthRadians = 0.25f,
+                },
+            .predictedPeakShockFloorTemperatureKelvin = 1'950.0,
+            .hitsSolidCrust = true,
+        };
+        activateIncomingBolideForForecast(system, forecast, flatRelief, 0.0);
+        static_cast<void>(advanceLiveSurfaceBolideSystem(system, advanceBolideTimestamp(impactTime, 0.05), flatRelief,
+                                                         solidTarget, catalog, impactUnit, 0.0,
+                                                         forecast.eventIdentifier, &historyLedger));
+    }
+
+    // 2. Commit > 80 distinct deposited ejecta chart patches without truncation and verify EjectaDeposition links.
+    if (!system.craterLedger || system.craterLedger->craters.empty()) {
+        return false;
+    }
+    auto mutableLedger = std::make_shared<LiveBolideCraterLedger>(*system.craterLedger);
+    const std::uint64_t sampleCraterHistoryIdentifier = mutableLedger->craters.front().historyEventIdentifier;
+    for (std::uint64_t patchIndex = 0U; patchIndex < targetDepositedPatchCount; ++patchIndex) {
+        const double longitudeRadians = 0.04 * static_cast<double>(patchIndex);
+        const double latitudeRadians = 0.02 * static_cast<double>(patchIndex % 17U) - 0.16;
+        const glm::dvec3 patchDirection =
+            glm::normalize(glm::dvec3{std::cos(latitudeRadians) * std::cos(longitudeRadians), std::sin(latitudeRadians),
+                                      std::cos(latitudeRadians) * std::sin(longitudeRadians)});
+        const auto chartAnchor = resolvePlanetFixedVoxelGridAnchor(patchDirection, planetRadiusMeters);
+        ActiveBallisticEjectaVoxel landedVoxel{
+            .launchTimestamp = startTimestamp,
+            .chartUpUnit = chartAnchor.up,
+            .chartEastUnit = chartAnchor.east,
+            .chartSouthUnit = chartAnchor.south,
+            .flightDurationSeconds = 1.0,
+            .targetBaseCellX = static_cast<std::int32_t>(patchIndex),
+            .targetBaseCellY = 0,
+            .targetSpanCells = 1U,
+            .targetCellAddedHeightMeters = {0.25f},
+            .causeHistoryEventIdentifier = sampleCraterHistoryIdentifier,
+        };
+        commitLandedBallisticEjectaIntoLedger(*mutableLedger, landedVoxel, planetRadiusMeters, &historyLedger,
+                                              system.sourceRunIdentity);
+    }
+    system.craterLedger = std::move(mutableLedger);
+
+    const bool cratersRetained =
+        system.craterLedger->craters.size() == targetCraterCount && system.craterLedger->craters.pageCount() >= 3U;
+    const bool patchesRetained = system.craterLedger->depositedVoxelPatches.size() >= targetDepositedPatchCount &&
+                                 system.craterLedger->depositedVoxelPatches.pageCount() >= 2U;
+    const auto& firstCrater = system.craterLedger->craters.front();
+    const auto& lastCrater = system.craterLedger->craters.back();
+    const auto firstAncestors = historyLedger.collectCausalAncestors(firstCrater.historyEventIdentifier);
+    const auto lastAncestors = historyLedger.collectCausalAncestors(lastCrater.historyEventIdentifier);
+    const auto firstBolideDescendants = historyLedger.collectCausalDescendants(firstCrater.causeEventIdentifier);
+    const bool hasDepositionDescendant =
+        std::ranges::any_of(firstBolideDescendants, [](const HistoryEventRecord& record) noexcept {
+            return record.eventKind == HistoryEventKind::EjectaDeposition;
+        });
+    const bool causalLinksIntact =
+        firstCrater.historyEventIdentifier != invalidHistoryEventIdentifier &&
+        firstCrater.causeEventIdentifier != invalidHistoryEventIdentifier &&
+        lastCrater.historyEventIdentifier != invalidHistoryEventIdentifier && firstAncestors.size() == 1U &&
+        firstAncestors[0U].eventKind == HistoryEventKind::BolideEntry && lastAncestors.size() == 1U &&
+        lastAncestors[0U].eventKind == HistoryEventKind::BolideEntry && hasDepositionDescendant;
+
+    std::printf("  [4G-6j-b bolide-history] craters=%zu(pages=%zu) patches=%zu(pages=%zu) causalOk=%d\n",
+                system.craterLedger->craters.size(), system.craterLedger->craters.pageCount(),
+                system.craterLedger->depositedVoxelPatches.size(),
+                system.craterLedger->depositedVoxelPatches.pageCount(), causalLinksIntact ? 1 : 0);
+    return cratersRetained && patchesRetained && causalLinksIntact;
+}
+
 } // namespace
 
 bool checkLiveSurfaceBolides() {
@@ -1118,7 +1236,8 @@ bool checkLiveSurfaceBolides() {
     const bool physicsPassed = verifyArrivalExcavationCollisionParityCoolingAndEjecta(catalog);
     const bool step5HorizonPassed = verifyStep5DistantBolideZeroCacheThrashAndZeroFlightQueries(catalog);
     const bool p0ContractsPassed = verifyBallisticGravityExactRadiativeCoolingAndEjectaConservation(catalog);
-    return forecastPassed && physicsPassed && step5HorizonPassed && p0ContractsPassed;
+    const bool unboundedHistoryPassed = verifyUnboundedBolideHistoryAndCausalLinks(catalog);
+    return forecastPassed && physicsPassed && step5HorizonPassed && p0ContractsPassed && unboundedHistoryPassed;
 }
 
 } // namespace derivean::engine::test

@@ -1,5 +1,7 @@
 #include "surface-bolides/fn/DepositedBolideVoxelGrid.hpp"
 
+#include "history/service/CausalHistoryLedger.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -56,29 +58,34 @@ void refreshDepositedVoxelPatchBounds(DepositedBolideVoxelChartPatch& patch) noe
 
 } // namespace
 
-void commitLandedBallisticEjectaIntoLedger(LiveBolideCraterLedger& ledger, const ActiveBallisticEjectaVoxel& ejecta,
-                                           double planetRadiusMeters) {
+void commitLandedVoxelIntoDepositedPatchChannel(DepositedBolideVoxelPatchHistoryChannel& patches,
+                                                const ActiveBallisticEjectaVoxel& ejecta, double planetRadiusMeters,
+                                                simulation::history::CausalHistoryLedger* historyLedger,
+                                                std::uint64_t runIdentifier,
+                                                simulation::history::HistoryDomainKind domainKind,
+                                                simulation::history::HistoryEventKind eventKind) {
     const std::uint8_t spanCells = std::clamp<std::uint8_t>(ejecta.targetSpanCells, 1U, 4U);
-    std::size_t targetPatchIndex = ledger.depositedVoxelPatches.size();
-    for (std::size_t patchIndex = 0U; patchIndex < ledger.depositedVoxelPatches.size(); ++patchIndex) {
-        const auto& candidate = ledger.depositedVoxelPatches[patchIndex];
+    std::size_t targetPatchIndex = patches.size();
+    for (std::size_t patchIndex = 0U; patchIndex < patches.size(); ++patchIndex) {
+        const auto& candidate = patches[patchIndex];
         if (glm::dot(candidate.chartUpUnit, ejecta.chartUpUnit) > 0.999999999 &&
             glm::dot(candidate.chartEastUnit, ejecta.chartEastUnit) > 0.999999999) {
             targetPatchIndex = patchIndex;
             break;
         }
     }
-    if (targetPatchIndex == ledger.depositedVoxelPatches.size()) {
-        if (ledger.depositedVoxelPatches.size() >= maximumDepositedBolideVoxelPatches) {
-            ledger.depositedVoxelPatches.erase(ledger.depositedVoxelPatches.begin());
-        }
-        ledger.depositedVoxelPatches.push_back(DepositedBolideVoxelChartPatch{
+    if (targetPatchIndex == patches.size()) {
+        auto appended = patches.append(DepositedBolideVoxelChartPatch{
+            .causeEventIdentifier = ejecta.causeHistoryEventIdentifier,
             .chartUpUnit = ejecta.chartUpUnit,
             .chartEastUnit = ejecta.chartEastUnit,
             .chartSouthUnit = ejecta.chartSouthUnit,
             .planetRadiusMeters = std::max(planetRadiusMeters, 10'000.0),
         });
-        targetPatchIndex = ledger.depositedVoxelPatches.size() - 1U;
+        if (!appended) {
+            return;
+        }
+        targetPatchIndex = *appended;
     }
 
     const ExactBolideTimestamp arrivalTimestamp =
@@ -86,7 +93,10 @@ void commitLandedBallisticEjectaIntoLedger(LiveBolideCraterLedger& ledger, const
     const double arrivalTemperatureKelvin = evaluateRadiativelyCooledTemperatureKelvin(
         static_cast<double>(ejecta.initialTemperatureKelvin), static_cast<double>(ejecta.ambientTemperatureKelvin),
         ejecta.radiativeCoolingRateCoefficient, ejecta.flightDurationSeconds);
+    const double cellAreaSquareMeters = depositedVoxelCellSizeMeters * depositedVoxelCellSizeMeters;
+    double depositedVolumeCubicMeters = 0.0;
 
+    auto& activePatch = patches[targetPatchIndex];
     for (std::uint8_t offsetY = 0U; offsetY < spanCells; ++offsetY) {
         for (std::uint8_t offsetX = 0U; offsetX < spanCells; ++offsetX) {
             const std::size_t slot = static_cast<std::size_t>(offsetY) * spanCells + offsetX;
@@ -94,15 +104,15 @@ void commitLandedBallisticEjectaIntoLedger(LiveBolideCraterLedger& ledger, const
             if (!(addedDeltaMeters > 0.0f)) {
                 continue;
             }
+            depositedVolumeCubicMeters += static_cast<double>(addedDeltaMeters) * cellAreaSquareMeters;
             const std::int32_t cellX = ejecta.targetBaseCellX + static_cast<std::int32_t>(offsetX);
             const std::int32_t cellY = ejecta.targetBaseCellY + static_cast<std::int32_t>(offsetY);
 
-            auto& targetPatch = ledger.depositedVoxelPatches[targetPatchIndex];
-            if (const auto* existingReadOnly = findDepositedVoxelColumn(targetPatch, cellX, cellY);
+            if (const auto* existingReadOnly = findDepositedVoxelColumn(activePatch, cellX, cellY);
                 existingReadOnly != nullptr) {
                 const std::size_t existingIndex =
-                    static_cast<std::size_t>(existingReadOnly - targetPatch.columns.data());
-                auto& existing = targetPatch.columns[existingIndex];
+                    static_cast<std::size_t>(existingReadOnly - activePatch.columns.data());
+                auto& existing = activePatch.columns[existingIndex];
                 const double existingTemperature = evaluateDepositedVoxelTemperatureKelvin(existing, arrivalTimestamp);
                 existing.addedHeightMeters += addedDeltaMeters;
                 existing.depositionTemperatureKelvin =
@@ -111,21 +121,11 @@ void commitLandedBallisticEjectaIntoLedger(LiveBolideCraterLedger& ledger, const
                 existing.radiativeCoolingRateCoefficient = ejecta.radiativeCoolingRateCoefficient;
                 existing.depositionTimestamp = arrivalTimestamp;
                 existing.matteAlbedoRgb = ejecta.matteAlbedoRgb;
-                targetPatch.maximumAddedHeightMeters =
-                    std::max(targetPatch.maximumAddedHeightMeters, existing.addedHeightMeters);
+                activePatch.maximumAddedHeightMeters =
+                    std::max(activePatch.maximumAddedHeightMeters, existing.addedHeightMeters);
                 continue;
             }
 
-            if (countTotalDepositedBolideVoxelColumns(ledger) >= maximumDepositedBolideVoxelColumns) {
-                if (ledger.depositedVoxelPatches.size() > 1U && targetPatchIndex > 0U) {
-                    ledger.depositedVoxelPatches.erase(ledger.depositedVoxelPatches.begin());
-                    --targetPatchIndex;
-                } else {
-                    continue;
-                }
-            }
-
-            auto& activePatch = ledger.depositedVoxelPatches[targetPatchIndex];
             const bool wasEmpty = activePatch.columns.empty();
             const std::uint32_t newColumnIndex = static_cast<std::uint32_t>(activePatch.columns.size());
             activePatch.columns.push_back(DepositedBolideVoxelColumn{
@@ -173,7 +173,45 @@ void commitLandedBallisticEjectaIntoLedger(LiveBolideCraterLedger& ledger, const
             }
         }
     }
-    refreshDepositedVoxelPatchBounds(ledger.depositedVoxelPatches[targetPatchIndex]);
+
+    if (historyLedger != nullptr && depositedVolumeCubicMeters > 0.0) {
+        const simulation::history::HistoryEventRecord depositionEvent{
+            .causeEventIdentifier = ejecta.causeHistoryEventIdentifier,
+            .domainKind = domainKind,
+            .eventKind = eventKind,
+            .position =
+                simulation::history::HistoryPosition{
+                    .runIdentifier = runIdentifier,
+                    .exactTimeSeconds = simulation::time::ExactSeconds{arrivalTimestamp.wholeSeconds},
+                    .clockModeIdentifier = 1U,
+                },
+            .carrier =
+                simulation::history::CarrierReference{
+                    .carrierKind = simulation::history::CarrierKind::SurfaceTile,
+                },
+            .primaryQuantity = depositedVolumeCubicMeters,
+            .secondaryQuantity = arrivalTemperatureKelvin,
+            .payloadChannelIndex = targetPatchIndex,
+        };
+        if (const auto recorded = historyLedger->recordEvent(depositionEvent); recorded) {
+            if (activePatch.historyEventIdentifier == simulation::history::invalidHistoryEventIdentifier) {
+                activePatch.historyEventIdentifier = *recorded;
+            }
+            if (activePatch.causeEventIdentifier == simulation::history::invalidHistoryEventIdentifier) {
+                activePatch.causeEventIdentifier = ejecta.causeHistoryEventIdentifier;
+            }
+        }
+    }
+    refreshDepositedVoxelPatchBounds(activePatch);
+}
+
+void commitLandedBallisticEjectaIntoLedger(LiveBolideCraterLedger& ledger, const ActiveBallisticEjectaVoxel& ejecta,
+                                           double planetRadiusMeters,
+                                           simulation::history::CausalHistoryLedger* historyLedger,
+                                           std::uint64_t runIdentifier) {
+    commitLandedVoxelIntoDepositedPatchChannel(ledger.depositedVoxelPatches, ejecta, planetRadiusMeters, historyLedger,
+                                               runIdentifier, simulation::history::HistoryDomainKind::SurfaceBolides,
+                                               simulation::history::HistoryEventKind::EjectaDeposition);
 }
 
 } // namespace derivean::engine::surfaceBolides

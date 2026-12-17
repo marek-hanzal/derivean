@@ -34,6 +34,7 @@ DynamicFlowCellTemplate buildDynamicFlowCellTemplate(const LocalSurfaceFlowSnaps
         .blendWeight = 0.0f,
         .baseElevationMeters = baseElevationMeters,
         .baseTemperatureKelvin = baseTemperatureKelvin,
+        .baseMoltenBulkTemperatureKelvin = baseTemperatureKelvin,
         .baseMatteAlbedoRgb = baseMatteAlbedoRgb,
         .surfaceDirectionUnit = surfaceDirection,
     };
@@ -78,10 +79,13 @@ SampledSurfaceCell evaluateDynamicFlowCell(const LocalSurfaceFlowSnapshot& local
     if (cellTemplate.southWestIndex == invalidLocalFlowCellIndex) {
         SampledSurfaceCell outerCell = baseCell;
         double outerElevation = cellTemplate.baseElevationMeters;
+        const double outerBulkTemperatureKelvin =
+            cellTemplate.baseMoltenBulkTemperatureKelvin > 0.0f
+                ? static_cast<double>(cellTemplate.baseMoltenBulkTemperatureKelvin)
+                : static_cast<double>(outerCell.surfaceTemperatureKelvin);
         if (applyMagmaOceanCrustToFlowOverlay(localFlow, cellTemplate.surfaceDirectionUnit, 0.25,
-                                              static_cast<double>(outerCell.surfaceTemperatureKelvin), 1.0, 1.0,
-                                              outerElevation, outerCell.surfaceTemperatureKelvin,
-                                              outerCell.matteAlbedoRgb, true)) {
+                                              outerBulkTemperatureKelvin, 1.0, 1.0, outerElevation,
+                                              outerCell.surfaceTemperatureKelvin, outerCell.matteAlbedoRgb, true)) {
             outerCell.column = makeSurfaceVoxelColumn(outerElevation);
             outerCell.packedMatteAlbedo = albedoCache.pack(outerCell.matteAlbedoRgb);
             outerCell.stratigraphy = StratigraphicWallProfile{};
@@ -115,8 +119,12 @@ SampledSurfaceCell evaluateDynamicFlowCell(const LocalSurfaceFlowSnapshot& local
         double outerBaseElevation = cellTemplate.baseElevationMeters;
         float outerBaseTemperature = cellTemplate.baseTemperatureKelvin;
         glm::vec3 outerBaseAlbedo = cellTemplate.baseMatteAlbedoRgb;
+        const double outerBulkTemperatureKelvin =
+            cellTemplate.baseMoltenBulkTemperatureKelvin > 0.0f
+                ? static_cast<double>(cellTemplate.baseMoltenBulkTemperatureKelvin)
+                : static_cast<double>(outerBaseTemperature);
         if (!applyMagmaOceanCrustToFlowOverlay(localFlow, cellTemplate.surfaceDirectionUnit, 0.25,
-                                               static_cast<double>(outerBaseTemperature), 1.0, 1.0, outerBaseElevation,
+                                               outerBulkTemperatureKelvin, 1.0, 1.0, outerBaseElevation,
                                                outerBaseTemperature, outerBaseAlbedo, true) &&
             localFlow.useUniformAmbientShaderCooling) {
             outerBaseTemperature =
@@ -140,9 +148,13 @@ float evaluateDynamicFlowCornerElevationMeters(const LocalSurfaceFlowSnapshot& l
         double outerElevation = cornerTemplate.baseElevationMeters;
         float outerTemperature = cornerTemplate.baseTemperatureKelvin;
         glm::vec3 outerAlbedo = cornerTemplate.baseMatteAlbedoRgb;
+        const double outerBulkTemperatureKelvin =
+            cornerTemplate.baseMoltenBulkTemperatureKelvin > 0.0f
+                ? static_cast<double>(cornerTemplate.baseMoltenBulkTemperatureKelvin)
+                : static_cast<double>(outerTemperature);
         static_cast<void>(applyMagmaOceanCrustToFlowOverlay(localFlow, cornerTemplate.surfaceDirectionUnit, 0.25,
-                                                            static_cast<double>(outerTemperature), 1.0, 1.0,
-                                                            outerElevation, outerTemperature, outerAlbedo, true));
+                                                            outerBulkTemperatureKelvin, 1.0, 1.0, outerElevation,
+                                                            outerTemperature, outerAlbedo, true));
         return static_cast<float>(outerElevation);
     }
 
@@ -165,9 +177,13 @@ float evaluateDynamicFlowCornerElevationMeters(const LocalSurfaceFlowSnapshot& l
     if (blendDouble < 1.0) {
         float outerTemperature = cornerTemplate.baseTemperatureKelvin;
         glm::vec3 outerAlbedo = cornerTemplate.baseMatteAlbedoRgb;
+        const double outerBulkTemperatureKelvin =
+            cornerTemplate.baseMoltenBulkTemperatureKelvin > 0.0f
+                ? static_cast<double>(cornerTemplate.baseMoltenBulkTemperatureKelvin)
+                : static_cast<double>(outerTemperature);
         static_cast<void>(applyMagmaOceanCrustToFlowOverlay(localFlow, cornerTemplate.surfaceDirectionUnit, 0.25,
-                                                            static_cast<double>(outerTemperature), 1.0, 1.0,
-                                                            outerBaseElevation, outerTemperature, outerAlbedo, true));
+                                                            outerBulkTemperatureKelvin, 1.0, 1.0, outerBaseElevation,
+                                                            outerTemperature, outerAlbedo, true));
     }
     return static_cast<float>(outerBaseElevation + blendDouble * (patchElevation - outerBaseElevation));
 }

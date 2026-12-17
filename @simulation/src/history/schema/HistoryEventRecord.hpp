@@ -32,6 +32,10 @@ enum class HistoryEventKind : std::uint16_t {
     ChannelFlowTransfer = 10U,
     CohortInjection = 11U,
     IntervalCommit = 12U,
+    EjectaDeposition = 13U,
+    FissureFormation = 14U,
+    TalusDeposition = 15U,
+    ClockModeTransition = 16U,
 };
 
 struct HistoryEventRecord {

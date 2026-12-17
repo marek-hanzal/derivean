@@ -72,12 +72,12 @@ inline constexpr double craterExcavationMinimumDurationSeconds = 0.35;
 inline constexpr double craterExcavationMaximumDurationSeconds = 1.40;
 inline constexpr int craterExcavationQuantizedStepCount = 6;
 
-// Bounded capacities for persistent craters, deposited 0.25 m columns, incoming wake voxels, and ballistic ejecta.
+// Transient in-flight capacities and persistent paged-history page sizes (no artificial history truncation caps).
 inline constexpr std::size_t incomingBolideWakeVoxelCount = 28U;
-inline constexpr std::size_t maximumPersistentLiveBolideCraters = 256U;
 inline constexpr std::size_t maximumActiveBallisticEjectaVoxels = 512U;
-inline constexpr std::size_t maximumDepositedBolideVoxelColumns = 16'384U;
-inline constexpr std::size_t maximumDepositedBolideVoxelPatches = 64U;
+inline constexpr std::size_t bolideCraterHistoryRecordsPerPage = 128U;
+inline constexpr std::size_t bolideDepositedPatchHistoryRecordsPerPage = 64U;
+inline constexpr std::size_t bolideProcessedEventHistoryRecordsPerPage = 512U;
 inline constexpr float maximumDepositedColumnHeightMeters = 64.0f;
 
 } // namespace derivean::engine::surfaceBolides

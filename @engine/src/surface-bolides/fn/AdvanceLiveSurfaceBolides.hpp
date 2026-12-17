@@ -12,6 +12,10 @@
 #include <span>
 #include <vector>
 
+namespace derivean::simulation::history {
+class CausalHistoryLedger;
+} // namespace derivean::simulation::history
+
 namespace derivean::engine::surfaceBolides {
 
 struct LiveBolideImpactEventRecord {
@@ -77,14 +81,16 @@ void activateIncomingBolideForForecast(LiveSurfaceBolideSystem& system, const Up
     const surfaceExplorer::SurfaceRelief& relief,
     const simulation::crustalImpacts::LocalImpactTargetProperties& defaultTarget,
     const simulation::crustalImpacts::BolideSpeciesCatalog& speciesCatalog, const glm::dvec3& observerDirectionUnit,
-    double atmosphericPressureScale = 0.0, std::uint64_t forcedWatchEventIdentifier = 0U);
+    double atmosphericPressureScale = 0.0, std::uint64_t forcedWatchEventIdentifier = 0U,
+    simulation::history::CausalHistoryLedger* historyLedger = nullptr);
 
 // Finalizes ownership handoff for landed liquid ejecta emitted by advanceLiveSurfaceBolideSystem: erases packets
 // absorbed by an active wet LocalSurfaceFlowPatch and conservatively commits every unabsorbed packet into
 // LiveBolideCraterLedger::depositedVoxelPatches so zero mass or volume is ever dropped.
 void resolveLandedLiquidEjectaHandoff(LiveSurfaceBolideSystem& system,
                                       std::span<const LandedLiquidEjectaPacket> landedPackets,
-                                      std::span<const std::uint8_t> absorbedByFlowPatch, bool& craterLedgerChangedOut);
+                                      std::span<const std::uint8_t> absorbedByFlowPatch, bool& craterLedgerChangedOut,
+                                      simulation::history::CausalHistoryLedger* historyLedger = nullptr);
 
 // Finds the closest active inbound bolide within the warning window and 50 km of the observer for the 3D HUD pill.
 [[nodiscard]] std::optional<ActiveInboundBolideWarning> findNearbyInboundBolideWarning(

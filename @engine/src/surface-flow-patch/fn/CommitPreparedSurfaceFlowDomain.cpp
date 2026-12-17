@@ -3,6 +3,7 @@
 #include "surface-flow-patch/constant/SurfaceFlowPatchSettings.hpp"
 #include "surface-flow-patch/fn/ArchiveSurfaceFlowTileState.hpp"
 #include "surface-flow-patch/fn/BuildNeighborhoodBaseOverlay.hpp"
+#include "surface-flow-patch/fn/InterDomainSeamFluxExchange.hpp"
 #include "surface-flow-patch/fn/LocalizedNeighborhoodSurfaceFlowDomains.hpp"
 #include "surface-flow-patch/fn/PublishLocalSurfaceFlowSnapshot.hpp"
 
@@ -57,7 +58,12 @@ std::expected<LocalSurfaceFlowPatch*, std::string> commitPreparedPersistentSurfa
         store.seamEdgeDischargesSquareMetersPerSecond.insert_or_assign(seamKey, std::move(discharges));
     }
     for (auto& [seamKey, records] : preparedDomain.seamFluxHistories) {
-        store.seamFluxHistories.insert_or_assign(seamKey, std::move(records));
+        auto [iterator, inserted] = store.seamFluxHistories.try_emplace(seamKey);
+        if (inserted) {
+            iterator->second = std::move(records);
+        } else if (auto merged = mergeSeamFluxHistoryChannel(iterator->second, records); !merged) {
+            return std::unexpected(std::move(merged.error()));
+        }
     }
 
     const auto activeIterator = store.tiles.find(activeKey);

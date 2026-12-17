@@ -19,7 +19,8 @@ void settleAirborneRockfallBouldersIntoLedger(LiveSeismicSystem& system,
     bool settledAnyBoulder = false;
     for (const auto& boulder : system.rockfallBoulders) {
         if (!boulder.settled) {
-            commitLandedRockfallBoulderIntoLedger(*updated, boulder, system.planetRadiusMeters);
+            commitLandedRockfallBoulderIntoLedger(*updated, boulder, system.planetRadiusMeters, system.historyLedger,
+                                                  system.sourceRunIdentity);
             settledAnyBoulder = true;
         }
     }
@@ -60,6 +61,8 @@ void synchronizeLiveSeismicSystem(LiveSeismicSystem& system, std::uint64_t runId
             system.subsurfaceMeltDonors.clear();
             system.rockfallBoulders.clear();
             system.processedTectonicEventIdentifiers.clear();
+            system.processedTectonicEventIdentifierIndex.clear();
+            system.caughtUpRegionRecords.clear();
             system.seismicLedger.reset();
             system.latestStrongestMagnitude = 0.0;
             system.hasCaughtUpRegion = false;
