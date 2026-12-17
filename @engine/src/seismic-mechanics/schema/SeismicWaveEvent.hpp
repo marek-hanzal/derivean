@@ -39,7 +39,9 @@ struct SeismicWaveEvent {
     double maximumPropagationLifetimeSeconds = 35.0;
     std::uint32_t sourceSurfaceCellIndex = 0U;
     bool hasSourceSurfaceCellIndex = false;
-    bool triggeredNearFieldEffects = false;
+    bool triggeredNearFieldFissure = false;
+    bool triggeredNearFieldRockfall = false;
+    double highestEvaluatedRockfallAccelerationMetersPerSecondSquared = 0.0;
     bool injectedSeabedTsunami = false;
 };
 

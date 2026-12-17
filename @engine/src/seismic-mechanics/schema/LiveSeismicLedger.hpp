@@ -32,6 +32,7 @@ struct PersistentSeismicFissureEdit {
     glm::vec3 fracturedWallMatteAlbedoRgb{0.085f, 0.080f, 0.075f};
     glm::vec3 floorMatteAlbedoRgb{0.060f, 0.056f, 0.052f};
     bool hasEmergentMelt = false;
+    bool meltTransferredToSurfaceFlow = false;
     double emergentMeltInitialTemperatureKelvin = 0.0;
     double ambientFloorTemperatureKelvin = 290.0;
     double radiativeCoolingRateCoefficient = 0.0;

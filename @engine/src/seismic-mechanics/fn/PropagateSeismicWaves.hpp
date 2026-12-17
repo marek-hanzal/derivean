@@ -30,14 +30,4 @@ struct SeismicWaveArrivalTimesSeconds {
 [[nodiscard]] SeismicWaveArrivalTimesSeconds computeSeismicWaveArrivalTimesSeconds(
     const SeismicWaveEvent& waveEvent, double epicentralDistanceMeters) noexcept;
 
-// Deterministically evaluates peak near-field acceleration and dynamic shear stress at the wave's own world-fixed
-// epicenter (zero dependence on observer position or simulation substep size).
-struct EpicenterNearFieldPeakMotion {
-    double peakGroundAccelerationMetersPerSecondSquared = 0.0;
-    double peakDynamicShearStressPascals = 0.0;
-};
-
-[[nodiscard]] EpicenterNearFieldPeakMotion evaluateNearFieldEpicenterPeakMotion(
-    const SeismicWaveEvent& waveEvent) noexcept;
-
 } // namespace derivean::engine::seismicMechanics

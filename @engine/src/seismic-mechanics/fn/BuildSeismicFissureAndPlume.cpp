@@ -1,4 +1,4 @@
-// Cohesive coseismic fissure, donor-backed melt withdrawal, and right-handed volumetric plume builder (275 lines):
+// Cohesive coseismic fissure, donor-backed melt withdrawal/rollback, and volumetric plume builder (296 lines):
 // derives fissure geometry, physical peak temperatures, and orthonormal east/up/south plume boxes.
 #include "seismic-mechanics/fn/TriggerCoseismicFissureAndRockfall.hpp"
 
@@ -110,6 +110,27 @@ ConservedFissureMeltTransaction withdrawSubsurfaceMeltFromDonorLedger(
     transaction.derivedFissureFillDepthMeters =
         std::clamp(withdrawnVolumeCubicMeters / safeFloorAreaSquareMeters, 0.0, 1.0);
     return transaction;
+}
+
+void rollbackSubsurfaceMeltToDonorLedger(std::unordered_map<std::uint32_t, SubsurfaceMeltDonorReservoir>& donorLedger,
+                                         const ConservedFissureMeltTransaction& transaction) {
+    if (!transaction.authorized || !(transaction.withdrawnVolumeCubicMeters > 0.0) ||
+        !(transaction.withdrawnMassKilograms > 0.0)) {
+        return;
+    }
+    const auto iterator = donorLedger.find(transaction.donorCellIndex);
+    if (iterator == donorLedger.end()) {
+        return;
+    }
+    SubsurfaceMeltDonorReservoir& reservoir = iterator->second;
+    reservoir.remainingVolumeCubicMeters =
+        std::min(reservoir.initialVolumeCubicMeters,
+                 reservoir.remainingVolumeCubicMeters + transaction.withdrawnVolumeCubicMeters);
+    reservoir.remainingMassKilograms =
+        std::min(reservoir.initialMassKilograms, reservoir.remainingMassKilograms + transaction.withdrawnMassKilograms);
+    reservoir.remainingEnthalpyJoules =
+        std::min(reservoir.initialEnthalpyJoules,
+                 reservoir.remainingEnthalpyJoules + std::max(transaction.withdrawnEnthalpyJoules, 0.0));
 }
 
 PersistentSeismicFissureEdit buildBrittleSeismicFissureEdit(

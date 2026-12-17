@@ -20,7 +20,8 @@ namespace derivean::engine::seismicMechanics {
 [[nodiscard]] inline double evaluateFissureEmergentMeltTemperatureKelvin(
     const PersistentSeismicFissureEdit& fissure,
     const surfaceBolides::ExactBolideTimestamp& currentTimestamp) noexcept {
-    if (!fissure.hasEmergentMelt || !(fissure.emergentMeltInitialTemperatureKelvin > 0.0)) {
+    if (!fissure.hasEmergentMelt || fissure.meltTransferredToSurfaceFlow ||
+        !(fissure.emergentMeltInitialTemperatureKelvin > 0.0)) {
         return 0.0;
     }
     const double elapsedSeconds =

@@ -1,6 +1,6 @@
-// Cohesive seismic wave, scheduling, plume basis, and fissure mechanics tests (459 lines): verifies wave causality
-// including r_epi=0 C^0 onset, right-handed plume bases across all 3 builders, observer-independent event & terrain
-// replay, exact Kostrov 2*mu*V*eps_dot + truncated Gutenberg-Richter E[M_0], and material-first fissure melt gating.
+// Cohesive seismic wave, scheduling, causal failure, plume basis, and fissure tests (555 lines): verifies wave
+// causality including r_epi=0 C^0 onset, strictly causal fissure/rockfall timing (zero future lookahead), right-handed
+// plume bases, observer-independent replay, exact Kostrov + truncated Gutenberg-Richter E[M_0], and fissure melt.
 #include "seismic-mechanics/SeismicMechanicsTests.hpp"
 
 #include "crustal-surface/schema/CrustalSurfaceState.hpp"
@@ -263,6 +263,130 @@ constexpr double testEarthGravityMetersPerSecondSquared = 9.81;
     return deterministicSchedule && coldDryRockPure && hotMeltGenuine;
 }
 
+[[nodiscard]] SurfaceRelief buildSteepCliffTestRelief(const glm::dvec3& siteUnit) {
+    auto cliffSnapshot = std::make_shared<LocalSurfaceFlowSnapshot>();
+    const SurfaceExplorer cliffExplorer = placeSurfaceExplorer(siteUnit);
+    cliffSnapshot->centerDirectionUnit = cliffExplorer.up;
+    cliffSnapshot->eastAxisUnit = cliffExplorer.east;
+    cliffSnapshot->southAxisUnit = cliffExplorer.south;
+    cliffSnapshot->planetRadiusMeters = testEarthRadiusMeters;
+    cliffSnapshot->cellSpacingMeters = 2.0;
+    cliffSnapshot->gridSideCells = 32U;
+    cliffSnapshot->halfExtentMeters = 32.0;
+    cliffSnapshot->edgeBlendMarginMeters = 2.0;
+    cliffSnapshot->minimumNormalDot = std::cos(64.0 / testEarthRadiusMeters);
+    cliffSnapshot->patchRevision = 1U;
+    cliffSnapshot->hasActiveMobileFlow = true;
+    cliffSnapshot->surfaceElevationMeters.resize(32U * 32U, 0.0);
+    cliffSnapshot->temperatureKelvin.assign(32U * 32U, 285.0f);
+    cliffSnapshot->liquidMassFraction.assign(32U * 32U, 0.0f);
+    cliffSnapshot->mobileDepthMeters.assign(32U * 32U, 0.0f);
+    cliffSnapshot->accretedBedThicknessMeters.assign(32U * 32U, 0.0f);
+    cliffSnapshot->matteAlbedoRgb.assign(32U * 32U, glm::vec3{0.18f, 0.17f, 0.16f});
+    for (std::uint32_t row = 0U; row < 32U; ++row) {
+        for (std::uint32_t column = 0U; column < 32U; ++column) {
+            const double eastMeters = (static_cast<double>(column) + 0.5) * 2.0 - 32.0;
+            cliffSnapshot->surfaceElevationMeters[static_cast<std::size_t>(row) * 32U + column] =
+                eastMeters < 6.0 ? 0.0 : std::min((eastMeters - 6.0) * 1.15, 18.0);
+        }
+    }
+    SurfaceRelief cliffRelief{};
+    cliffRelief.reference = makeSurfaceVoxelColumn(0.0);
+    cliffRelief.localFlow = cliffSnapshot;
+    return cliffRelief;
+}
+
+[[nodiscard]] bool verifyStrictlyCausalSeismicFailureTiming() {
+    const glm::dvec3 epicenterUnit{0.0, 1.0, 0.0};
+    const SurfaceExplorer explorer = placeSurfaceExplorer(epicenterUnit);
+    const SurfaceRelief cliffRelief = buildSteepCliffTestRelief(epicenterUnit);
+    const LocalCrustalElasticProperties elastic =
+        sampleLocalCrustalElasticProperties(nullptr, &cliffRelief, epicenterUnit);
+    const double effectiveFailureThreshold =
+        fissureBrittleFailureStressDropPascals * (1.0 - 0.55 * elastic.plasticDamage);
+
+    const ExactBolideTimestamp originTimestamp{70'000, 0.0};
+    const SeismicWaveEvent wave = buildTectonicSeismicWaveEvent(9501U, originTimestamp, epicenterUnit, explorer.east,
+                                                                7.2, 2500.0, elastic, testEarthRadiusMeters);
+    const SeismicWaveArrivalTimesSeconds arrivals = computeSeismicWaveArrivalTimesSeconds(wave, 0.0);
+    const ExactBolideTimestamp earlyPrimaryTimestamp =
+        advanceBolideTimestamp(originTimestamp, arrivals.primaryWaveSeconds + 0.005);
+
+    const SeismicGroundMotionSample earlyMotion = evaluateSingleSeismicWaveMotion(
+        wave, earlyPrimaryTimestamp, epicenterUnit, explorer.east, epicenterUnit, explorer.south);
+    const bool earlyMotionSubThreshold = earlyMotion.primaryWaveArrived && !earlyMotion.shearWaveArrived &&
+                                         !earlyMotion.rayleighWaveArrived &&
+                                         earlyMotion.peakGroundAccelerationMetersPerSecondSquared < 0.25 &&
+                                         earlyMotion.peakGroundAccelerationMetersPerSecondSquared <
+                                             fissureMinimumPeakGroundAccelerationMetersPerSecondSquared &&
+                                         earlyMotion.dynamicShearStressPascals < effectiveFailureThreshold;
+
+    LiveSeismicSystem system{};
+    synchronizeLiveSeismicSystem(system, 1U, 1U, 42U, testEarthRadiusMeters, testEarthGravityMetersPerSecondSquared,
+                                 originTimestamp);
+    registerSeismicWaveEvent(system, wave);
+
+    static_cast<void>(advanceLiveSeismicSystem(system, earlyPrimaryTimestamp, nullptr, cliffRelief, explorer, 0.0));
+    const bool zeroEarlyFailures = !system.seismicLedger || (system.seismicLedger->fissures.empty() &&
+                                                             system.seismicLedger->rockfallCarves.empty());
+
+    bool fissureCommitted = false;
+    bool rockfallCommitted = false;
+    ExactBolideTimestamp fissureCommittedAtStep{};
+    ExactBolideTimestamp fissureRuptureTimestamp{};
+    ExactBolideTimestamp rockfallCommittedAtStep{};
+    ExactBolideTimestamp rockfallTriggerTimestamp{};
+
+    constexpr double causalStepSeconds = 0.02;
+    const double scanEndOffsetSeconds = arrivals.rayleighWaveSeconds + 12.0;
+    for (double offsetSeconds = arrivals.primaryWaveSeconds + 0.005 + causalStepSeconds;
+         offsetSeconds <= scanEndOffsetSeconds && (!fissureCommitted || !rockfallCommitted);
+         offsetSeconds += causalStepSeconds) {
+        const ExactBolideTimestamp stepTimestamp = advanceBolideTimestamp(originTimestamp, offsetSeconds);
+        static_cast<void>(advanceLiveSeismicSystem(system, stepTimestamp, nullptr, cliffRelief, explorer, 0.0));
+        if (system.seismicLedger && !fissureCommitted && !system.seismicLedger->fissures.empty()) {
+            fissureCommitted = true;
+            fissureCommittedAtStep = stepTimestamp;
+            fissureRuptureTimestamp = system.seismicLedger->fissures.front().ruptureTimestamp;
+        }
+        if (system.seismicLedger && !rockfallCommitted && !system.seismicLedger->rockfallCarves.empty() &&
+            !system.rockfallBoulders.empty()) {
+            rockfallCommitted = true;
+            rockfallCommittedAtStep = stepTimestamp;
+            rockfallTriggerTimestamp = system.rockfallBoulders.front().launchTimestamp;
+        }
+    }
+
+    const SeismicGroundMotionSample fissureMotion = evaluateSingleSeismicWaveMotion(
+        wave, fissureRuptureTimestamp, epicenterUnit, explorer.east, epicenterUnit, explorer.south);
+    const SeismicGroundMotionSample preFissureMotion =
+        evaluateSingleSeismicWaveMotion(wave, advanceBolideTimestamp(fissureRuptureTimestamp, -causalStepSeconds),
+                                        epicenterUnit, explorer.east, epicenterUnit, explorer.south);
+    const SeismicGroundMotionSample rockfallMotion = evaluateSingleSeismicWaveMotion(
+        wave, rockfallTriggerTimestamp, epicenterUnit, explorer.east, epicenterUnit, explorer.south);
+    const bool fissureStrictlyCausal = fissureCommitted && fissureRuptureTimestamp > earlyPrimaryTimestamp &&
+                                       fissureRuptureTimestamp <= fissureCommittedAtStep &&
+                                       preFissureMotion.peakGroundAccelerationMetersPerSecondSquared <
+                                           fissureMinimumPeakGroundAccelerationMetersPerSecondSquared &&
+                                       preFissureMotion.dynamicShearStressPascals < effectiveFailureThreshold &&
+                                       (fissureMotion.peakGroundAccelerationMetersPerSecondSquared >=
+                                            fissureMinimumPeakGroundAccelerationMetersPerSecondSquared ||
+                                        fissureMotion.dynamicShearStressPascals >= effectiveFailureThreshold);
+    const bool rockfallStrictlyCausal = rockfallCommitted && rockfallTriggerTimestamp > earlyPrimaryTimestamp &&
+                                        rockfallTriggerTimestamp <= rockfallCommittedAtStep &&
+                                        rockfallMotion.peakGroundAccelerationMetersPerSecondSquared > 0.25;
+
+    std::printf("  [seismic-causal-timing] earlySubThresh=%d zeroEarly=%d | "
+                "fissureDt=%.3fs(pga=%.3f stress=%.2e ok=%d) | rockfallDt=%.3fs(pga=%.3f ok=%d)\n",
+                earlyMotionSubThreshold ? 1 : 0, zeroEarlyFailures ? 1 : 0,
+                bolideTimestampDifferenceSeconds(fissureRuptureTimestamp, originTimestamp),
+                fissureMotion.peakGroundAccelerationMetersPerSecondSquared, fissureMotion.dynamicShearStressPascals,
+                fissureStrictlyCausal ? 1 : 0,
+                bolideTimestampDifferenceSeconds(rockfallTriggerTimestamp, originTimestamp),
+                rockfallMotion.peakGroundAccelerationMetersPerSecondSquared, rockfallStrictlyCausal ? 1 : 0);
+    return earlyMotionSubThreshold && zeroEarlyFailures && fissureStrictlyCausal && rockfallStrictlyCausal;
+}
+
 [[nodiscard]] bool verifyPlumeBasesObserverIndependenceAndKostrovExpectation() {
     // 1. Right-handed volumetric plume basis det(east, up, south) > 0.99 across all 3 plume builders + physical temps.
     const auto rightHandedBasis = [](const VolumetricPlumeInstance& plume) noexcept {
@@ -293,35 +417,7 @@ constexpr double testEarthGravityMetersPerSecondSquared = 9.81;
         coldFissure, siteUnit * testEarthRadiusMeters, testEarthGravityMetersPerSecondSquared, 0.0);
 
     // Build a steep synthetic cliff to spawn a genuine rockfall dust plume and verify its handedness too.
-    auto cliffSnapshot = std::make_shared<LocalSurfaceFlowSnapshot>();
-    const SurfaceExplorer cliffExplorer = placeSurfaceExplorer(siteUnit);
-    cliffSnapshot->centerDirectionUnit = cliffExplorer.up;
-    cliffSnapshot->eastAxisUnit = cliffExplorer.east;
-    cliffSnapshot->southAxisUnit = cliffExplorer.south;
-    cliffSnapshot->planetRadiusMeters = testEarthRadiusMeters;
-    cliffSnapshot->cellSpacingMeters = 2.0;
-    cliffSnapshot->gridSideCells = 32U;
-    cliffSnapshot->halfExtentMeters = 32.0;
-    cliffSnapshot->edgeBlendMarginMeters = 2.0;
-    cliffSnapshot->minimumNormalDot = std::cos(64.0 / testEarthRadiusMeters);
-    cliffSnapshot->patchRevision = 1U;
-    cliffSnapshot->hasActiveMobileFlow = true;
-    cliffSnapshot->surfaceElevationMeters.resize(32U * 32U, 0.0);
-    cliffSnapshot->temperatureKelvin.assign(32U * 32U, 285.0f);
-    cliffSnapshot->liquidMassFraction.assign(32U * 32U, 0.0f);
-    cliffSnapshot->mobileDepthMeters.assign(32U * 32U, 0.0f);
-    cliffSnapshot->accretedBedThicknessMeters.assign(32U * 32U, 0.0f);
-    cliffSnapshot->matteAlbedoRgb.assign(32U * 32U, glm::vec3{0.18f, 0.17f, 0.16f});
-    for (std::uint32_t row = 0U; row < 32U; ++row) {
-        for (std::uint32_t column = 0U; column < 32U; ++column) {
-            const double eastMeters = (static_cast<double>(column) + 0.5) * 2.0 - 32.0;
-            cliffSnapshot->surfaceElevationMeters[static_cast<std::size_t>(row) * 32U + column] =
-                eastMeters < 6.0 ? 0.0 : std::min((eastMeters - 6.0) * 1.15, 18.0);
-        }
-    }
-    SurfaceRelief cliffRelief{};
-    cliffRelief.reference = makeSurfaceVoxelColumn(0.0);
-    cliffRelief.localFlow = cliffSnapshot;
+    const SurfaceRelief cliffRelief = buildSteepCliffTestRelief(siteUnit);
     const auto rockfallSpawn =
         triggerCoseismicNewmarkRockfall(9003U, 42U, startTimestamp, siteUnit, 8.0, testEarthRadiusMeters,
                                         testEarthGravityMetersPerSecondSquared, 0.0, elastic, cliffRelief, 30.0);
@@ -451,7 +547,7 @@ constexpr double testEarthGravityMetersPerSecondSquared = 9.81;
 
 bool checkSeismicMechanics() {
     return verifyWaveCausalityOrderingAttenuationAndScaling() &&
-           verifyTectonicDeterminismAndMaterialFirstFissureMelt() &&
+           verifyTectonicDeterminismAndMaterialFirstFissureMelt() && verifyStrictlyCausalSeismicFailureTiming() &&
            verifyPlumeBasesObserverIndependenceAndKostrovExpectation() && checkSeismicNewmarkRockfallAndJoltParity() &&
            checkSeismicSplashTsunamiAndLiquidEjectaConservation();
 }

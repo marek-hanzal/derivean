@@ -120,7 +120,7 @@ void PlanetControl::advanceLiveSeismicStateForStep(const engine::planetRun::Snap
     const auto outcome =
         advanceLiveSeismicSystem(*liveSeismicSystem_, computeEffectiveBolideTimestamp(snapshot), &snapshot,
                                  *surface_.relief, surface_.explorer, atmosphericPressureScale);
-    applySeismicOutcomeToSurfaceAndFlow(surface_, liveSeismicSystem_->seismicLedger, outcome, radiusMeters,
+    applySeismicOutcomeToSurfaceAndFlow(surface_, liveSeismicSystem_.get(), outcome, radiusMeters,
                                         surfaceCollision_.get(), surfaceFlowStore_.get(), surfaceFlowWorkQueue_.get(),
                                         seismicTerrainChangedOut);
 
@@ -189,7 +189,7 @@ PlanetControl::Result PlanetControl::triggerLocalSeismicEvent(double momentMagni
         injectPhysicalNearFieldSeismicEvent(*liveSeismicSystem_, wave, &snapshot, *surface_.relief, observerUnit,
                                             atmosphericPressureScale, allowGroundFissure, allowNewmarkRockfall);
     bool terrainChanged = false;
-    applySeismicOutcomeToSurfaceAndFlow(surface_, liveSeismicSystem_->seismicLedger, outcome, radiusMeters,
+    applySeismicOutcomeToSurfaceAndFlow(surface_, liveSeismicSystem_.get(), outcome, radiusMeters,
                                         surfaceCollision_.get(), surfaceFlowStore_.get(), surfaceFlowWorkQueue_.get(),
                                         terrainChanged);
     refreshSurfaceDynamicBolidePresentation(snapshot);

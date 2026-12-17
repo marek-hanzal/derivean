@@ -1,14 +1,17 @@
-// Cohesive seismic & bolide flow coupling conservation tests (383 lines): verifies single- and multi-tile world-space
-// splash & tsunami mass/volume/enthalpy conservation, donor-backed conservative fissure melt exhaustion, and liquid
-// ejecta full kinetic-energy accounting + conservative fallback to solid depositedVoxelPatches.
+// Cohesive seismic & bolide flow coupling conservation tests (596 lines): verifies single- and multi-tile world-space
+// splash & tsunami mass/volume/enthalpy conservation, donor-backed conservative fissure melt exhaustion & atomic
+// rollback, no localFlow self-copy donor fabrication, and exact ejecta mechanical KE + enthalpy conservation across
+// quiescent, velocity-clamped, and pre-existing non-zero flow regimes.
 #include "seismic-mechanics/SeismicMechanicsTests.hpp"
 
 #include "crustal-surface/schema/CrustalSurfaceState.hpp"
 #include "seismic-mechanics/fn/EvaluateCrustalElasticProperties.hpp"
+#include "seismic-mechanics/fn/EvaluateLiveSeismicLedger.hpp"
 #include "seismic-mechanics/fn/GenerateSeismicEvents.hpp"
 #include "seismic-mechanics/fn/TriggerCoseismicFissureAndRockfall.hpp"
 #include "surface-bolides/fn/AdvanceLiveSurfaceBolides.hpp"
 #include "surface-bolides/schema/ExactBolideTimestamp.hpp"
+#include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-flow-patch/fn/AbsorbLandedBolideEjecta.hpp"
 #include "surface-flow-patch/fn/InjectBolideSplashWave.hpp"
 #include "surface-flow-patch/fn/InjectSeismicFlowCoupling.hpp"
@@ -16,6 +19,7 @@
 #include "surface-flow-patch/fn/TransferSurfaceFlowCellMassAndEnthalpy.hpp"
 #include "surface-flow/fn/SurfaceFlowGraph.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
+#include "surface-relief/fn/SampleLocalSurfaceFlow.hpp"
 #include "time/schema/SimulationClock.hpp"
 #include "voronoi-sphere/fn/BuildVoronoiSphereGrid.hpp"
 
@@ -124,6 +128,175 @@ struct PatchBudgetTotals {
     return sumPatchBudgets(single).volumeCubicMeters;
 }
 
+struct EjectaEnergyVerificationResult {
+    bool passed = false;
+    double volumeErrorCubicMeters = 0.0;
+    double totalEnergyRelativeError = 0.0;
+    double actualMechanicalDeltaJoules = 0.0;
+    double actualEnthalpyDeltaJoules = 0.0;
+    LandedEjectaAbsorptionAccounting accounting{};
+};
+
+[[nodiscard]] EjectaEnergyVerificationResult verifyEjectaEnergyConservationCase(
+    LocalSurfaceFlowPatch& patch, const LandedLiquidEjectaPacket& packet) noexcept {
+    EjectaEnergyVerificationResult result{};
+    const std::array<LocalSurfaceFlowPatch*, 1U> single{&patch};
+    const PatchBudgetTotals preBudgets = sumPatchBudgets(single);
+    const double preMechanicalKineticEnergyJoules = computeSurfaceFlowPatchEdgeKineticEnergyJoules(patch);
+    const bool absorbed = absorbLandedEjectaIntoSurfaceFlowPatch(patch, packet, &result.accounting);
+    const PatchBudgetTotals postBudgets = sumPatchBudgets(single);
+    const double postMechanicalKineticEnergyJoules = computeSurfaceFlowPatchEdgeKineticEnergyJoules(patch);
+
+    result.volumeErrorCubicMeters =
+        std::abs((postBudgets.volumeCubicMeters - preBudgets.volumeCubicMeters) - packet.volumeCubicMeters);
+    const double massErrorKilograms =
+        std::abs((postBudgets.massKilograms - preBudgets.massKilograms) - packet.massKilograms);
+    result.actualMechanicalDeltaJoules = postMechanicalKineticEnergyJoules - preMechanicalKineticEnergyJoules;
+    result.actualEnthalpyDeltaJoules = postBudgets.enthalpyJoules - preBudgets.enthalpyJoules;
+
+    const double expectedIncomingKineticEnergyJoules =
+        0.5 * packet.massKilograms * packet.impactSpeedMetersPerSecond * packet.impactSpeedMetersPerSecond;
+    const double expectedIncomingThermalEnthalpyJoules =
+        packet.massKilograms * packet.specificHeatJoulesPerKilogramKelvin * packet.temperatureKelvin;
+    const double expectedTotalAddedEnergyJoules =
+        expectedIncomingKineticEnergyJoules + expectedIncomingThermalEnthalpyJoules;
+    result.totalEnergyRelativeError = std::abs((result.actualMechanicalDeltaJoules + result.actualEnthalpyDeltaJoules) -
+                                               expectedTotalAddedEnergyJoules) /
+                                      std::max(expectedTotalAddedEnergyJoules, 1.0);
+    const double mechanicalAccountingErrorJoules =
+        std::abs(result.actualMechanicalDeltaJoules - result.accounting.committedMechanicalKineticEnergyChangeJoules);
+
+    result.passed =
+        absorbed && result.volumeErrorCubicMeters < 1.0e-9 && massErrorKilograms < 1.0e-6 &&
+        result.totalEnergyRelativeError <= 1.0e-6 &&
+        mechanicalAccountingErrorJoules <= 1.0e-6 * std::max(std::abs(result.actualMechanicalDeltaJoules), 1.0);
+    return result;
+}
+
+[[nodiscard]] bool verifyDonorRollbackAndNoLocalFlowDoubleCounting() {
+    AuthoritativeMeltAvailabilitySample shallowMeltAvailability{};
+    shallowMeltAvailability.hasAuthoritativeShallowMelt = true;
+    shallowMeltAvailability.donorCellIndex = 88U;
+    shallowMeltAvailability.donorCatchmentAreaSquareMeters = 100.0;
+    shallowMeltAvailability.initialTransferableMeltVolumeCubicMeters = 40.0;
+    shallowMeltAvailability.initialTransferableMeltMassKilograms = 40.0 * 2900.0;
+    shallowMeltAvailability.meltTemperatureKelvin = 1650.0;
+    shallowMeltAvailability.solidusTemperatureKelvin = 1380.0;
+    shallowMeltAvailability.liquidusTemperatureKelvin = 1680.0;
+    shallowMeltAvailability.densityKilogramsPerCubicMeter = 2900.0;
+    shallowMeltAvailability.specificHeatJoulesPerKilogramKelvin = 1200.0;
+    shallowMeltAvailability.liquidMassFraction = 0.90;
+    shallowMeltAvailability.initialTransferableMeltEnthalpyJoules =
+        shallowMeltAvailability.initialTransferableMeltMassKilograms * 1200.0 * 1650.0;
+    shallowMeltAvailability.availableMeltThicknessMeters = 0.40;
+
+    std::unordered_map<std::uint32_t, SubsurfaceMeltDonorReservoir> rollbackLedger;
+    const auto verifyRejectedCase = [&](std::span<LocalSurfaceFlowPatch*> candidatePatches,
+                                        std::uint64_t eventIdentifier) -> bool {
+        const ConservedFissureMeltTransaction transaction =
+            withdrawSubsurfaceMeltFromDonorLedger(rollbackLedger, shallowMeltAvailability, 64.0);
+        const PersistentSeismicFissureEdit fissureEdit = buildBrittleSeismicFissureEdit(
+            eventIdentifier, {200, 0.0}, {0.0, 1.0, 0.0}, {1.0, 0.0, 0.0}, flowTestRadiusMeters, 6.2,
+            LocalCrustalElasticProperties{}, shallowMeltAvailability, &transaction);
+        double transferredMassKilograms = 1.0;
+        double transferredEnthalpyJoules = 1.0;
+        const bool injected = injectEmergentFissureMeltAcrossSurfaceFlowPatches(
+            candidatePatches, fissureEdit, transaction, &transferredMassKilograms, &transferredEnthalpyJoules,
+            &rollbackLedger);
+        const auto& reservoir = rollbackLedger.at(88U);
+        return transaction.authorized && !injected && transferredMassKilograms == 0.0 &&
+               transferredEnthalpyJoules == 0.0 &&
+               reservoir.remainingVolumeCubicMeters ==
+                   shallowMeltAvailability.initialTransferableMeltVolumeCubicMeters &&
+               reservoir.remainingMassKilograms == shallowMeltAvailability.initialTransferableMeltMassKilograms &&
+               reservoir.remainingEnthalpyJoules == shallowMeltAvailability.initialTransferableMeltEnthalpyJoules;
+    };
+
+    const bool emptyPatchesRollbackExact = verifyRejectedCase({}, 8801U);
+
+    LocalSurfaceFlowPatch inactivePatch = buildFlatLiquidFlowPatchFixture();
+    inactivePatch.hasActiveMobileFlow = false;
+    std::array<LocalSurfaceFlowPatch*, 1U> inactiveSpan{&inactivePatch};
+    const bool inactivePatchRollbackExact = verifyRejectedCase(inactiveSpan, 8802U);
+
+    LocalSurfaceFlowPatch distantPatch = buildFlatLiquidFlowPatchFixture(500.0, 500.0);
+    std::array<LocalSurfaceFlowPatch*, 1U> distantSpan{&distantPatch};
+    const bool distantPatchRollbackExact = verifyRejectedCase(distantSpan, 8803U);
+
+    // Single-owner transferred fissure flag blocks duplicate static cleft glow and second flow injection.
+    LocalSurfaceFlowPatch acceptingPatch = buildFlatLiquidFlowPatchFixture();
+    std::array<LocalSurfaceFlowPatch*, 1U> acceptingSpan{&acceptingPatch};
+    const ConservedFissureMeltTransaction singleOwnerTransaction =
+        withdrawSubsurfaceMeltFromDonorLedger(rollbackLedger, shallowMeltAvailability, 64.0);
+    PersistentSeismicFissureEdit singleOwnerFissure = buildBrittleSeismicFissureEdit(
+        8804U, {200, 0.0}, {0.0, 1.0, 0.0}, {1.0, 0.0, 0.0}, flowTestRadiusMeters, 6.2, LocalCrustalElasticProperties{},
+        shallowMeltAvailability, &singleOwnerTransaction);
+    const bool firstAccepted =
+        injectEmergentFissureMeltAcrossSurfaceFlowPatches(acceptingSpan, singleOwnerFissure, singleOwnerTransaction);
+    singleOwnerFissure.meltTransferredToSurfaceFlow = true;
+    singleOwnerFissure.emergentMeltFillDepthMeters = 0.0;
+    const bool secondInjectionBlocked =
+        !injectEmergentFissureMeltAcrossSurfaceFlowPatches(acceptingSpan, singleOwnerFissure, singleOwnerTransaction) &&
+        evaluateFissureEmergentMeltTemperatureKelvin(singleOwnerFissure, {200, 0.0}) == 0.0;
+
+    // SurfaceRelief with ONLY hot localFlow on cold dry planetary crust MUST NOT fabricate a subsurface melt donor.
+    const glm::dvec3 siteUnit{0.0, 1.0, 0.0};
+    const SurfaceExplorer explorer = placeSurfaceExplorer(siteUnit);
+    auto hotLocalFlowSnapshot = std::make_shared<LocalSurfaceFlowSnapshot>();
+    hotLocalFlowSnapshot->centerDirectionUnit = explorer.up;
+    hotLocalFlowSnapshot->eastAxisUnit = explorer.east;
+    hotLocalFlowSnapshot->southAxisUnit = explorer.south;
+    hotLocalFlowSnapshot->planetRadiusMeters = flowTestRadiusMeters;
+    hotLocalFlowSnapshot->cellSpacingMeters = 2.0;
+    hotLocalFlowSnapshot->gridSideCells = 16U;
+    hotLocalFlowSnapshot->halfExtentMeters = 16.0;
+    hotLocalFlowSnapshot->edgeBlendMarginMeters = 2.0;
+    hotLocalFlowSnapshot->minimumNormalDot = std::cos(32.0 / flowTestRadiusMeters);
+    hotLocalFlowSnapshot->patchRevision = 1U;
+    hotLocalFlowSnapshot->hasActiveMobileFlow = true;
+    hotLocalFlowSnapshot->ambientOnly = false;
+    hotLocalFlowSnapshot->ambientSkinSolidusKelvin = 1350.0;
+    hotLocalFlowSnapshot->ambientSkinLiquidusKelvin = 1620.0;
+    hotLocalFlowSnapshot->ambientSkinReferenceBulkKelvin = 1650.0;
+    const std::size_t flowCellCount = 16U * 16U;
+    hotLocalFlowSnapshot->surfaceElevationMeters.assign(flowCellCount, 3.0);
+    hotLocalFlowSnapshot->temperatureKelvin.assign(flowCellCount, 1650.0f);
+    hotLocalFlowSnapshot->liquidMassFraction.assign(flowCellCount, 1.0f);
+    hotLocalFlowSnapshot->mobileDepthMeters.assign(flowCellCount, 3.0f);
+    hotLocalFlowSnapshot->accretedBedThicknessMeters.assign(flowCellCount, 0.0f);
+    hotLocalFlowSnapshot->matteAlbedoRgb.assign(flowCellCount, glm::vec3{0.08f, 0.07f, 0.06f});
+
+    auto coldGrid = world::voronoiSphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(2U, flowTestRadiusMeters);
+    auto coldCrustal = std::make_shared<simulation::crustalSurface::CrustalSurfaceState>();
+    coldCrustal->subdivisionLevel = 2U;
+    coldCrustal->cellCount = static_cast<std::uint32_t>(coldGrid->totalCellCount);
+    coldCrustal->planetRadiusMeters = flowTestRadiusMeters;
+    coldCrustal->surfaceElevationMeters.assign(coldGrid->totalCellCount, 0.0f);
+    coldCrustal->surfaceSkinTemperatureKelvin.assign(coldGrid->totalCellCount, 285.0f);
+    coldCrustal->surfaceFluidHeatFluxWattsPerSquareMeter.assign(coldGrid->totalCellCount, 0.0f);
+    auto coldPlanetary = std::make_shared<PlanetarySurfaceRelief>();
+    coldPlanetary->grid = coldGrid;
+    coldPlanetary->crustalSurface = coldCrustal;
+    coldPlanetary->cellSurfaceTemperaturesKelvin.assign(coldGrid->totalCellCount, 285.0f);
+    coldPlanetary->cellElevationsMeters.assign(coldGrid->totalCellCount, 0.0);
+    coldPlanetary->cellMatteAlbedoRgb.assign(coldGrid->totalCellCount, glm::vec3{0.16f, 0.15f, 0.14f});
+    SurfaceRelief localFlowOnlyRelief{};
+    localFlowOnlyRelief.planetaryCells = coldPlanetary;
+    localFlowOnlyRelief.localFlow = hotLocalFlowSnapshot;
+
+    const double sampledFlowDepthMeters =
+        sampleLocalSurfaceFlowMobileDepthMeters(*localFlowOnlyRelief.localFlow, siteUnit);
+    const AuthoritativeMeltAvailabilitySample localFlowOnlyAvailability =
+        sampleAuthoritativeShallowMeltAvailability(nullptr, &localFlowOnlyRelief, siteUnit);
+    const bool localFlowNeverFabricatesDonor =
+        sampledFlowDepthMeters > 2.5 && !localFlowOnlyAvailability.hasAuthoritativeShallowMelt &&
+        localFlowOnlyAvailability.initialTransferableMeltVolumeCubicMeters == 0.0 &&
+        localFlowOnlyAvailability.initialTransferableMeltMassKilograms == 0.0;
+
+    return emptyPatchesRollbackExact && inactivePatchRollbackExact && distantPatchRollbackExact && firstAccepted &&
+           secondInjectionBlocked && localFlowNeverFabricatesDonor;
+}
+
 } // namespace
 
 bool checkSeismicSplashTsunamiAndLiquidEjectaConservation() {
@@ -172,9 +345,8 @@ bool checkSeismicSplashTsunamiAndLiquidEjectaConservation() {
         maximumTsunamiDepth = std::max(maximumTsunamiDepth, cell.mobileDepthMeters);
     }
 
-    // 3. Liquid-landing ejecta mass, enthalpy, and full kinetic energy accounting + unabsorbed solid fallback.
-    LocalSurfaceFlowPatch ejectaPatch = buildFlatLiquidFlowPatchFixture();
-    const double preEjectaVolume = sumPatchMobileVolumeCubicMeters(ejectaPatch);
+    // 3. Liquid-landing ejecta exact mechanical KE + enthalpy conservation across quiescent, velocity-clamped,
+    //    and pre-existing non-zero flow (both co-directional and opposing edges) + unabsorbed solid fallback.
     LandedLiquidEjectaPacket packet{};
     packet.landingDirectionUnit = {0.0, 1.0, 0.0};
     packet.volumeCubicMeters = 0.5;
@@ -182,18 +354,54 @@ bool checkSeismicSplashTsunamiAndLiquidEjectaConservation() {
     packet.specificHeatJoulesPerKilogramKelvin = 1200.0;
     packet.temperatureKelvin = 1600.0;
     packet.impactSpeedMetersPerSecond = 80.0;
-    LandedEjectaAbsorptionAccounting ejectaAccounting{};
-    const bool ejectaAbsorbed = absorbLandedEjectaIntoSurfaceFlowPatch(ejectaPatch, packet, &ejectaAccounting);
-    const double postEjectaVolume = sumPatchMobileVolumeCubicMeters(ejectaPatch);
-    const double ejectaVolumeError = std::abs((postEjectaVolume - preEjectaVolume) - packet.volumeCubicMeters);
-    const double expectedKineticEnergy = 0.5 * packet.massKilograms * 80.0 * 80.0;
-    const bool ejectaKineticEnergyExact =
-        std::abs((ejectaAccounting.thermalizedKineticEnergyJoules + ejectaAccounting.waveMomentumEnergyBudgetJoules) -
-                 expectedKineticEnergy) <= 1.0e-6 * expectedKineticEnergy &&
-        ejectaAccounting.waveMomentumEnergyBudgetJoules > 0.0 &&
-        std::abs(ejectaAccounting.netCellEnthalpyChangeJoules -
-                 (ejectaAccounting.incomingThermalEnthalpyJoules + ejectaAccounting.thermalizedKineticEnergyJoules)) <=
-            1.0e-5 * std::max(ejectaAccounting.incomingThermalEnthalpyJoules, 1.0);
+
+    // 3a. Quiescent pool (v_before == 0, impactSpeed = 80 m/s).
+    LocalSurfaceFlowPatch quiescentEjectaPatch = buildFlatLiquidFlowPatchFixture();
+    const EjectaEnergyVerificationResult quiescentResult =
+        verifyEjectaEnergyConservationCase(quiescentEjectaPatch, packet);
+    const bool quiescentKineticEnergyExact =
+        quiescentResult.passed && quiescentResult.actualMechanicalDeltaJoules > 0.0;
+
+    // 3b. Velocity-clamped high-speed impact (impactSpeed = 600 m/s saturates incident wet edges at 12.0 m/s,
+    //     forcing clipped excess kinetic energy into cell thermal enthalpy).
+    LocalSurfaceFlowPatch clampedEjectaPatch = buildFlatLiquidFlowPatchFixture();
+    LandedLiquidEjectaPacket hypervelocityPacket = packet;
+    hypervelocityPacket.impactSpeedMetersPerSecond = 600.0;
+    const double hypervelocityIncomingKineticEnergy = 0.5 * hypervelocityPacket.massKilograms * 600.0 * 600.0;
+    const EjectaEnergyVerificationResult clampedResult =
+        verifyEjectaEnergyConservationCase(clampedEjectaPatch, hypervelocityPacket);
+    const bool clampedKineticEnergyExact =
+        clampedResult.passed && clampedResult.actualMechanicalDeltaJoules > 0.0 &&
+        clampedResult.actualMechanicalDeltaJoules < 0.25 * hypervelocityIncomingKineticEnergy &&
+        clampedResult.accounting.thermalizedKineticEnergyJoules > 0.75 * hypervelocityIncomingKineticEnergy;
+
+    // 3c. Pre-existing non-zero flow (both co-directional & opposing edges on uniform background current, plus
+    //     converging head-on opposing collision where lost bulk KE dissipates into thermal enthalpy).
+    LocalSurfaceFlowPatch movingEjectaPatch = buildFlatLiquidFlowPatchFixture();
+    std::ranges::fill(movingEjectaPatch.state.edgeUnitDischargesSquareMetersPerSecond, 8.0 * 5.0);
+    const EjectaEnergyVerificationResult movingFlowResult =
+        verifyEjectaEnergyConservationCase(movingEjectaPatch, packet);
+
+    LocalSurfaceFlowPatch opposingEjectaPatch = buildFlatLiquidFlowPatchFixture();
+    const std::size_t centerLandingCellIndex = 16U * 32U + 16U;
+    for (std::size_t edgeIndex = 0U; edgeIndex < opposingEjectaPatch.sharedGraph->edges.size(); ++edgeIndex) {
+        const auto& edge = opposingEjectaPatch.sharedGraph->edges[edgeIndex];
+        if (edge.firstCellIndex == centerLandingCellIndex) {
+            opposingEjectaPatch.state.edgeUnitDischargesSquareMetersPerSecond[edgeIndex] = -8.0 * 6.0;
+        } else if (edge.secondCellIndex == centerLandingCellIndex) {
+            opposingEjectaPatch.state.edgeUnitDischargesSquareMetersPerSecond[edgeIndex] = 8.0 * 6.0;
+        }
+    }
+    LandedLiquidEjectaPacket opposingPacket = packet;
+    opposingPacket.landingDirectionUnit = opposingEjectaPatch.cellDirectionsUnit[centerLandingCellIndex];
+    const EjectaEnergyVerificationResult opposingFlowResult =
+        verifyEjectaEnergyConservationCase(opposingEjectaPatch, opposingPacket);
+
+    const bool ejectaAbsorbed = quiescentResult.passed;
+    const double ejectaVolumeError = quiescentResult.volumeErrorCubicMeters;
+    const bool ejectaKineticEnergyExact = quiescentKineticEnergyExact && clampedKineticEnergyExact &&
+                                          movingFlowResult.passed && opposingFlowResult.passed &&
+                                          opposingFlowResult.actualMechanicalDeltaJoules < 0.0;
 
     LiveSurfaceBolideSystem fallbackBolideSystem{};
     fallbackBolideSystem.initialized = true;
@@ -364,20 +572,25 @@ bool checkSeismicSplashTsunamiAndLiquidEjectaConservation() {
         std::abs(postQuadTsunami.enthalpyJoules - preQuadTsunami.enthalpyJoules) <=
             1.0e-6 * std::max(preQuadTsunami.enthalpyJoules, 1.0);
 
+    const bool donorRollbackAndNoSelfCopyExact = verifyDonorRollbackAndNoLocalFlowDoubleCounting();
+
     std::printf("  [seismic-flow] splash(dV=%.2e m^3 hCenter=%.2fm hRim=%.2fm maxQ=%.2f) | "
-                "tsunami(dV=%.2e m^3 range=[%.2f,%.2f]m) | ejectaAbsorbErr=%.2e m^3 keExact=%d fallback=%d | "
-                "donorConserved=%d quadSplash=%d edgeTsunami=%d quadTsunami=%d\n",
+                "tsunami(dV=%.2e m^3 range=[%.2f,%.2f]m) | ejectaErr(q=%.2e c=%.2e m=%.2e o=%.2e ok=%d) fallback=%d | "
+                "donorConserved=%d donorRollbackNoSelfCopy=%d quadSplash=%d edgeTsunami=%d quadTsunami=%d\n",
                 postSplashVolume - initialSplashVolume, centerDepth, maximumRimDepth, maximumDischarge,
-                postTsunamiVolume - initialTsunamiVolume, minimumTsunamiDepth, maximumTsunamiDepth, ejectaVolumeError,
+                postTsunamiVolume - initialTsunamiVolume, minimumTsunamiDepth, maximumTsunamiDepth,
+                quiescentResult.totalEnergyRelativeError, clampedResult.totalEnergyRelativeError,
+                movingFlowResult.totalEnergyRelativeError, opposingFlowResult.totalEnergyRelativeError,
                 ejectaKineticEnergyExact ? 1 : 0, unabsorbedFallbackExact ? 1 : 0, donorConservationExact ? 1 : 0,
-                quadSplashConserved ? 1 : 0, edgeTsunamiConserved ? 1 : 0, quadTsunamiConserved ? 1 : 0);
+                donorRollbackAndNoSelfCopyExact ? 1 : 0, quadSplashConserved ? 1 : 0, edgeTsunamiConserved ? 1 : 0,
+                quadTsunamiConserved ? 1 : 0);
     return splashInjected && std::abs(splashNetVolumeDelta) < 1.0e-9 &&
            std::abs(postSplashVolume - initialSplashVolume) < 1.0e-9 && centerDepth < 7.0 && maximumRimDepth > 8.15 &&
            maximumDischarge > 1.0 && tsunamiInjected && std::abs(tsunamiNetVolumeDelta) < 1.0e-9 &&
            std::abs(postTsunamiVolume - initialTsunamiVolume) < 1.0e-9 &&
            (maximumTsunamiDepth - minimumTsunamiDepth) > 0.05 && ejectaAbsorbed && ejectaVolumeError < 1.0e-9 &&
-           ejectaKineticEnergyExact && unabsorbedFallbackExact && donorConservationExact && quadSplashConserved &&
-           edgeTsunamiConserved && quadTsunamiConserved;
+           ejectaKineticEnergyExact && unabsorbedFallbackExact && donorConservationExact &&
+           donorRollbackAndNoSelfCopyExact && quadSplashConserved && edgeTsunamiConserved && quadTsunamiConserved;
 }
 
 } // namespace derivean::engine::test

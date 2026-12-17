@@ -1,5 +1,3 @@
-// Cohesive seismic P/S/Rayleigh wave arrival & Berlage wavelet propagator (265 lines): computes causal hypocentral
-// arrival times and C^2-displacement / C^0-acceleration ground motion for observer and near-field sites.
 #include "seismic-mechanics/fn/PropagateSeismicWaves.hpp"
 
 #include "seismic-mechanics/constant/SeismicMechanicsConstants.hpp"
@@ -69,42 +67,6 @@ SeismicWaveArrivalTimesSeconds computeSeismicWaveArrivalTimesSeconds(const Seism
         .shearWaveSeconds = hypocentralDistanceMeters / safeShearSpeed,
         .rayleighWaveSeconds = hypocentralDistanceMeters / safeRayleighSpeed,
     };
-}
-
-EpicenterNearFieldPeakMotion evaluateNearFieldEpicenterPeakMotion(const SeismicWaveEvent& waveEvent) noexcept {
-    EpicenterNearFieldPeakMotion result{};
-    if (!(waveEvent.seismicMomentNewtonMeters > 0.0)) {
-        return result;
-    }
-    const double epicenterLength = glm::length(waveEvent.epicenterDirectionUnit);
-    if (!(epicenterLength > 1.0e-9)) {
-        return result;
-    }
-    const glm::dvec3 epicenterUnit = waveEvent.epicenterDirectionUnit / epicenterLength;
-    const glm::dvec3 projectedStrike =
-        waveEvent.strikeAxisUnit - glm::dot(waveEvent.strikeAxisUnit, epicenterUnit) * epicenterUnit;
-    const glm::dvec3 reference =
-        std::abs(epicenterUnit.y) < 0.9 ? glm::dvec3{0.0, 1.0, 0.0} : glm::dvec3{1.0, 0.0, 0.0};
-    const glm::dvec3 chartEastUnit = glm::length(projectedStrike) > 1.0e-6
-                                         ? glm::normalize(projectedStrike)
-                                         : glm::normalize(glm::cross(reference, epicenterUnit));
-    const glm::dvec3 chartSouthUnit = glm::cross(chartEastUnit, epicenterUnit);
-    const SeismicWaveArrivalTimesSeconds arrivals = computeSeismicWaveArrivalTimesSeconds(waveEvent, 0.0);
-    const double safeSourceDuration = std::clamp(waveEvent.sourceDurationSeconds, 0.20, 8.0);
-    const double probeSpanSeconds = std::max(2.5 * safeSourceDuration, 2.0);
-    constexpr int sampleSteps = 32;
-    for (int stepIndex = 1; stepIndex <= sampleSteps; ++stepIndex) {
-        const double offsetSeconds = arrivals.primaryWaveSeconds + (probeSpanSeconds * static_cast<double>(stepIndex)) /
-                                                                       static_cast<double>(sampleSteps);
-        const auto sample = evaluateSingleSeismicWaveMotion(
-            waveEvent, surfaceBolides::advanceBolideTimestamp(waveEvent.originTimestamp, offsetSeconds), epicenterUnit,
-            chartEastUnit, epicenterUnit, chartSouthUnit);
-        result.peakGroundAccelerationMetersPerSecondSquared = std::max(
-            result.peakGroundAccelerationMetersPerSecondSquared, sample.peakGroundAccelerationMetersPerSecondSquared);
-        result.peakDynamicShearStressPascals =
-            std::max(result.peakDynamicShearStressPascals, sample.dynamicShearStressPascals);
-    }
-    return result;
 }
 
 SeismicGroundMotionSample evaluateSingleSeismicWaveMotion(const SeismicWaveEvent& waveEvent,

@@ -1,9 +1,10 @@
-// Cohesive multi-patch seismic tsunami & donor-backed fissure melt injector (319 lines): jointly conserves tsunami
-// volume, mass, and enthalpy across resident tiles and injects exact donor-withdrawn fissure melt.
+// Cohesive multi-patch seismic tsunami & donor-backed fissure melt injector (334 lines): jointly conserves tsunami
+// volume, mass, and enthalpy across resident tiles and injects exact donor-withdrawn fissure melt with rollback.
 #pragma once
 
 #include "matter/fn/MaterialTotals.hpp"
 #include "seismic-mechanics/fn/EvaluateCrustalElasticProperties.hpp"
+#include "seismic-mechanics/fn/TriggerCoseismicFissureAndRockfall.hpp"
 #include "seismic-mechanics/schema/LiveSeismicLedger.hpp"
 #include "seismic-mechanics/schema/SeismicWaveEvent.hpp"
 #include "seismic-mechanics/schema/SubsurfaceMeltDonorReservoir.hpp"
@@ -17,8 +18,10 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <glm/geometric.hpp>
 #include <span>
+#include <unordered_map>
 #include <vector>
 
 namespace derivean::engine::surfaceFlowPatch {
@@ -207,25 +210,34 @@ namespace derivean::engine::surfaceFlowPatch {
 
 // Transfers the exact donor-withdrawn ConservedFissureMeltTransaction mass, volume, and enthalpy ONCE across all
 // owning resident LocalSurfaceFlowPatch cells inside the fissure footprint. Strictly returns false with 0.000000
-// change on cold dry rock or exhausted subsurface melt donor reservoirs.
+// change on cold dry rock or exhausted subsurface melt donor reservoirs, and atomically rolls back
+// donorLedgerForRollback when supplied and no resident active patch covers the fissure footprint.
 [[nodiscard]] inline bool injectEmergentFissureMeltAcrossSurfaceFlowPatches(
     std::span<LocalSurfaceFlowPatch*> patches, const seismicMechanics::PersistentSeismicFissureEdit& fissure,
     const seismicMechanics::ConservedFissureMeltTransaction& transaction, double* transferredMassKilogramsOut = nullptr,
-    double* transferredEnthalpyJoulesOut = nullptr) noexcept {
+    double* transferredEnthalpyJoulesOut = nullptr,
+    std::unordered_map<std::uint32_t, seismicMechanics::SubsurfaceMeltDonorReservoir>* donorLedgerForRollback =
+        nullptr) {
     if (transferredMassKilogramsOut != nullptr) {
         *transferredMassKilogramsOut = 0.0;
     }
     if (transferredEnthalpyJoulesOut != nullptr) {
         *transferredEnthalpyJoulesOut = 0.0;
     }
-    if (!fissure.hasEmergentMelt || !transaction.authorized || !(transaction.withdrawnVolumeCubicMeters > 0.0) ||
-        !(transaction.withdrawnMassKilograms > 0.0) ||
-        !(transaction.meltTemperatureKelvin >= transaction.solidusTemperatureKelvin)) {
+    const auto rejectAndRollback = [&]() -> bool {
+        if (donorLedgerForRollback != nullptr) {
+            seismicMechanics::rollbackSubsurfaceMeltToDonorLedger(*donorLedgerForRollback, transaction);
+        }
         return false;
+    };
+    if (!fissure.hasEmergentMelt || fissure.meltTransferredToSurfaceFlow || !transaction.authorized ||
+        !(transaction.withdrawnVolumeCubicMeters > 0.0) || !(transaction.withdrawnMassKilograms > 0.0) ||
+        !(transaction.meltTemperatureKelvin >= transaction.solidusTemperatureKelvin)) {
+        return rejectAndRollback();
     }
     const std::vector<LocalSurfaceFlowPatch*> activePatches = collectUniqueActiveSurfaceFlowPatches(patches);
     if (activePatches.empty()) {
-        return false;
+        return rejectAndRollback();
     }
 
     struct FootprintCell {
@@ -262,7 +274,7 @@ namespace derivean::engine::surfaceFlowPatch {
 
     const double totalWeightedArea = world::combined(totalWeightedAreaSum);
     if (!(totalWeightedArea > 0.0) || footprintCells.empty()) {
-        return false;
+        return rejectAndRollback();
     }
 
     std::vector<bool> patchModified(activePatches.size(), false);
@@ -310,10 +322,13 @@ namespace derivean::engine::surfaceFlowPatch {
 [[nodiscard]] inline bool injectEmergentFissureMeltIntoSurfaceFlowPatch(
     LocalSurfaceFlowPatch& patch, const seismicMechanics::PersistentSeismicFissureEdit& fissure,
     const seismicMechanics::ConservedFissureMeltTransaction& transaction, double* transferredMassKilogramsOut = nullptr,
-    double* transferredEnthalpyJoulesOut = nullptr) noexcept {
+    double* transferredEnthalpyJoulesOut = nullptr,
+    std::unordered_map<std::uint32_t, seismicMechanics::SubsurfaceMeltDonorReservoir>* donorLedgerForRollback =
+        nullptr) {
     LocalSurfaceFlowPatch* singlePatch = &patch;
     return injectEmergentFissureMeltAcrossSurfaceFlowPatches(std::span{&singlePatch, 1U}, fissure, transaction,
-                                                             transferredMassKilogramsOut, transferredEnthalpyJoulesOut);
+                                                             transferredMassKilogramsOut, transferredEnthalpyJoulesOut,
+                                                             donorLedgerForRollback);
 }
 
 } // namespace derivean::engine::surfaceFlowPatch

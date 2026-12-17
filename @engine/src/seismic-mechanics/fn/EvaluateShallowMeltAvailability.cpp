@@ -1,12 +1,10 @@
-// Cohesive shallow crustal melt availability & donor reservoir withdrawal evaluator (297 lines): queries
+// Cohesive shallow crustal melt availability & donor reservoir withdrawal evaluator (258 lines): queries
 // authoritative mantle/crustal melt columns and enforces monotonic finite donor inventory exhaustion.
 #include "seismic-mechanics/fn/EvaluateCrustalElasticProperties.hpp"
 
 #include "matter/fn/ColumnGeometry.hpp"
 #include "seismic-mechanics/constant/SeismicMechanicsConstants.hpp"
-#include "surface-flow/constant/SurfaceFlowConstants.hpp"
 #include "surface-flow/fn/EvaluateSurfaceFlowMixture.hpp"
-#include "surface-relief/fn/SampleLocalSurfaceFlow.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
 #include "voronoi-sphere/location/fn/LocateDelaunayCell.hpp"
 
@@ -83,45 +81,8 @@ AuthoritativeMeltAvailabilitySample sampleAuthoritativeShallowMeltAvailability(
     const double catchmentAreaSquareMeters =
         std::clamp(donorCellAreaSquareMeters, 1.0, maximumFissureMeltCatchmentAreaSquareMeters);
 
-    // 1. Check active local surface flow snapshot for genuine mobile liquid depth.
-    if (relief != nullptr && relief->localFlow &&
-        surfaceExplorer::hasValidLocalSurfaceFlowSnapshot(*relief->localFlow) && !relief->localFlow->ambientOnly) {
-        const double sampledMobileDepthMeters =
-            surfaceExplorer::sampleLocalSurfaceFlowMobileDepthMeters(*relief->localFlow, normalized);
-        double flowElevation = 0.0;
-        float flowTemperature = 0.0f;
-        glm::vec3 flowAlbedo = result.meltMatteAlbedoRgb;
-        if (sampledMobileDepthMeters > simulation::surfaceFlow::defaultWettingThresholdMeters &&
-            surfaceExplorer::sampleLocalSurfaceFlowOverlay(*relief->localFlow, normalized, 0.0, 0.0f, flowAlbedo,
-                                                           flowElevation, flowTemperature, flowAlbedo) &&
-            static_cast<double>(flowTemperature) > std::max(relief->localFlow->ambientSkinSolidusKelvin, 900.0)) {
-            const double solidusKelvin = relief->localFlow->ambientSkinSolidusKelvin;
-            const double liquidusKelvin = std::max(relief->localFlow->ambientSkinLiquidusKelvin, solidusKelvin + 50.0);
-            const double meltKelvin =
-                std::max(static_cast<double>(flowTemperature), relief->localFlow->ambientSkinReferenceBulkKelvin);
-            const double liquidFraction = computePiecewiseMeltLiquidFraction(meltKelvin, solidusKelvin, liquidusKelvin);
-            const double transferableThicknessMeters = std::min(sampledMobileDepthMeters, 1.5);
-            const double volumeCubicMeters = transferableThicknessMeters * catchmentAreaSquareMeters;
-            const double massKilograms = volumeCubicMeters * result.densityKilogramsPerCubicMeter;
-            result.hasAuthoritativeShallowMelt = true;
-            result.donorCatchmentAreaSquareMeters = catchmentAreaSquareMeters;
-            result.meltTemperatureKelvin = meltKelvin;
-            result.solidusTemperatureKelvin = solidusKelvin;
-            result.liquidusTemperatureKelvin = liquidusKelvin;
-            result.availableMeltThicknessMeters = transferableThicknessMeters;
-            result.initialTransferableMeltVolumeCubicMeters = volumeCubicMeters;
-            result.initialTransferableMeltMassKilograms = massKilograms;
-            result.liquidMassFraction = liquidFraction;
-            result.initialTransferableMeltEnthalpyJoules =
-                massKilograms * computeSpecificMeltEnthalpyJoulesPerKilogram(
-                                    meltKelvin, result.specificHeatJoulesPerKilogramKelvin,
-                                    result.latentHeatOfFusionJoulesPerKilogram, liquidFraction);
-            result.surfaceSkinTemperatureKelvin = static_cast<double>(flowTemperature);
-            return result;
-        }
-    }
-
-    // 2. Check authoritative L_surface crustal state and 3D radial mantle column equation-of-state partial melt.
+    // Query authoritative L_surface crustal state and 3D radial mantle column equation-of-state partial melt.
+    // Never copy pre-existing surface liquid from relief->localFlow as a subsurface donor.
     double skinKelvin = 290.0;
     double solidusKelvin = 1320.0;
     double liquidusKelvin = 1580.0;

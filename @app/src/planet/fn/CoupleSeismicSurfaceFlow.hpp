@@ -60,17 +60,65 @@ inline void republishActiveSurfaceFlowSnapshot(PlanetSurfaceFrame& surface,
     }
 }
 
-inline void applySeismicOutcomeToSurfaceAndFlow(
-    PlanetSurfaceFrame& surface,
-    const std::shared_ptr<const engine::seismicMechanics::LiveSeismicLedger>& updatedLedger,
-    const engine::seismicMechanics::LiveSeismicStepOutcome& outcome, double radiusMeters,
-    engine::surfaceExplorer::SurfacePlayerCollision* surfaceCollision,
-    engine::surfaceFlowPatch::PersistentSurfaceFlowStore* surfaceFlowStore, core::WorkQueue* workQueue,
-    bool& seismicTerrainChangedOut) {
-    if (outcome.seismicLedgerChanged || outcome.thermalCoolingBucketChanged) {
+inline void applySeismicOutcomeToSurfaceAndFlow(PlanetSurfaceFrame& surface,
+                                                engine::seismicMechanics::LiveSeismicSystem* liveSeismicSystem,
+                                                const engine::seismicMechanics::LiveSeismicStepOutcome& outcome,
+                                                double radiusMeters,
+                                                engine::surfaceExplorer::SurfacePlayerCollision* surfaceCollision,
+                                                engine::surfaceFlowPatch::PersistentSurfaceFlowStore* surfaceFlowStore,
+                                                core::WorkQueue* workQueue, bool& seismicTerrainChangedOut) {
+    bool flowMutated = false;
+    bool ledgerMeltTransferredToFlow = false;
+    if (surfaceFlowStore != nullptr) {
+        auto residentPatches = collectResidentSurfaceFlowPatches(*surfaceFlowStore);
+        for (const auto& wave : outcome.newlyActivatedWaves) {
+            if (wave.coseismicVerticalOffsetMeters > 0.01) {
+                flowMutated |=
+                    engine::surfaceFlowPatch::injectCoseismicTsunamiAcrossSurfaceFlowPatches(residentPatches, wave);
+            }
+        }
+        std::shared_ptr<engine::seismicMechanics::LiveSeismicLedger> mutableLedger;
+        for (const auto& openedFissure : outcome.newlyOpenedFissures) {
+            if (!openedFissure.fissure.hasEmergentMelt || openedFissure.fissure.meltTransferredToSurfaceFlow ||
+                !openedFissure.meltTransaction.authorized) {
+                continue;
+            }
+            // Single-owner melt transfer: when a resident active LocalSurfaceFlowPatch covers the fissure footprint,
+            // transfer withdrawn melt to the flow patch and clear static cleft fill so it is never double-counted.
+            // On dry hot crust with no covering active flow patch, the fissure cleft remains the sole physical owner.
+            if (engine::surfaceFlowPatch::injectEmergentFissureMeltAcrossSurfaceFlowPatches(
+                    residentPatches, openedFissure.fissure, openedFissure.meltTransaction)) {
+                flowMutated = true;
+                if (liveSeismicSystem != nullptr && liveSeismicSystem->seismicLedger) {
+                    if (!mutableLedger) {
+                        mutableLedger = std::make_shared<engine::seismicMechanics::LiveSeismicLedger>(
+                            *liveSeismicSystem->seismicLedger);
+                    }
+                    for (auto& ledgerFissure : mutableLedger->fissures) {
+                        if (ledgerFissure.eventIdentifier == openedFissure.fissure.eventIdentifier) {
+                            ledgerFissure.meltTransferredToSurfaceFlow = true;
+                            ledgerFissure.emergentMeltFillDepthMeters = 0.0;
+                            ledgerMeltTransferredToFlow = true;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        if (ledgerMeltTransferredToFlow && liveSeismicSystem != nullptr && mutableLedger) {
+            ++mutableLedger->ledgerRevision;
+            liveSeismicSystem->seismicLedger = std::move(mutableLedger);
+            ++liveSeismicSystem->visualRevision;
+        }
+    }
+
+    const auto updatedLedger = liveSeismicSystem != nullptr
+                                   ? liveSeismicSystem->seismicLedger
+                                   : std::shared_ptr<const engine::seismicMechanics::LiveSeismicLedger>{};
+    if (outcome.seismicLedgerChanged || outcome.thermalCoolingBucketChanged || ledgerMeltTransferredToFlow) {
         const auto previousRelief = surface.relief;
         surface.relief = engine::surfaceExplorer::attachLiveSeismicLedger(surface.relief, updatedLedger);
-        if (outcome.seismicLedgerChanged) {
+        if (outcome.seismicLedgerChanged || ledgerMeltTransferredToFlow) {
             seismicTerrainChangedOut = true;
             if (surfaceCollision != nullptr) {
                 surfaceCollision->invalidateTerrain();
@@ -81,24 +129,7 @@ inline void applySeismicOutcomeToSurfaceAndFlow(
             }
         }
     }
-    if (surfaceFlowStore == nullptr) {
-        return;
-    }
-    bool flowMutated = false;
-    auto residentPatches = collectResidentSurfaceFlowPatches(*surfaceFlowStore);
-    for (const auto& wave : outcome.newlyActivatedWaves) {
-        if (wave.coseismicVerticalOffsetMeters > 0.01) {
-            flowMutated |=
-                engine::surfaceFlowPatch::injectCoseismicTsunamiAcrossSurfaceFlowPatches(residentPatches, wave);
-        }
-    }
-    for (const auto& openedFissure : outcome.newlyOpenedFissures) {
-        if (openedFissure.fissure.hasEmergentMelt && openedFissure.meltTransaction.authorized) {
-            flowMutated |= engine::surfaceFlowPatch::injectEmergentFissureMeltAcrossSurfaceFlowPatches(
-                residentPatches, openedFissure.fissure, openedFissure.meltTransaction);
-        }
-    }
-    if (flowMutated) {
+    if (flowMutated && surfaceFlowStore != nullptr) {
         republishActiveSurfaceFlowSnapshot(surface, *surfaceFlowStore, workQueue);
     }
 }

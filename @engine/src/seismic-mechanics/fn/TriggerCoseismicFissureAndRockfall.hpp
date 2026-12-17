@@ -30,6 +30,11 @@ namespace derivean::engine::seismicMechanics {
     std::unordered_map<std::uint32_t, SubsurfaceMeltDonorReservoir>& donorLedger,
     const AuthoritativeMeltAvailabilitySample& meltAvailability, double fissureFloorAreaSquareMeters);
 
+// Atomically restores an unaccepted ConservedFissureMeltTransaction back into its donor reservoir, clamped at
+// initial reservoir capacity so zero subsurface volume, mass, or enthalpy is lost on rejected placement.
+void rollbackSubsurfaceMeltToDonorLedger(std::unordered_map<std::uint32_t, SubsurfaceMeltDonorReservoir>& donorLedger,
+                                         const ConservedFissureMeltTransaction& transaction);
+
 // Builds a permanent 0.25 m brittle ground fissure at centerDirectionUnit with strictly material-first melt gating.
 // When conservedMeltTransaction is provided, emergent melt fill depth and temperature derive strictly from it.
 [[nodiscard]] PersistentSeismicFissureEdit buildBrittleSeismicFissureEdit(

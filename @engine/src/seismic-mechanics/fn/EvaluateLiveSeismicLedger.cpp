@@ -134,13 +134,14 @@ bool applyLiveSeismicLedgerOverlay(const LiveSeismicLedger& ledger, glm::dvec3 s
         if (!best.insideCleft) {
             continue;
         }
-        const double netDepthMeters = fissure.hasEmergentMelt
+        const bool holdsStaticCleftMelt = fissure.hasEmergentMelt && !fissure.meltTransferredToSurfaceFlow;
+        const double netDepthMeters = holdsStaticCleftMelt
                                           ? std::max(0.25, best.carveDepthMeters - fissure.emergentMeltFillDepthMeters)
                                           : best.carveDepthMeters;
         elevationMetersInOut -= netDepthMeters;
         const bool onFloor = best.normalizedCrossDistance < 0.52;
         matteAlbedoRgbInOut = onFloor ? fissure.floorMatteAlbedoRgb : fissure.fracturedWallMatteAlbedoRgb;
-        if (fissure.hasEmergentMelt && best.normalizedCrossDistance < 0.62) {
+        if (holdsStaticCleftMelt && best.normalizedCrossDistance < 0.62) {
             const double meltKelvin = evaluateFissureEmergentMeltTemperatureKelvin(fissure, ledger.currentTimestamp);
             if (meltKelvin > static_cast<double>(surfaceTemperatureKelvinInOut)) {
                 const double floorGlowWeight = onFloor ? 1.0 : (1.0 - (best.normalizedCrossDistance - 0.52) / 0.10);
