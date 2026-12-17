@@ -1,3 +1,5 @@
+// Cohesive unified 6-rock terrain and globe GPU visual contract test suite (1,344 lines): verifies orbital globe,
+// 2:1 flat map, aerial/cliff/eye-level 3D terrain rendering, relief cliffs, and live frame budgets.
 #include "GpuContractTests.hpp"
 
 #include "desktop/fn/DrawDesktop.hpp"
@@ -1213,7 +1215,6 @@ bool verifyUnifiedSixRockTerrainGpu(render::device::GraphicsDevice&) {
                         evolvedSurfaceConfiguration.surfaceRefinements = 4U;
                         evolvedSurfaceConfiguration.stepCount = 4568U;
                         evolvedSurfaceConfiguration.targetStep = 15U;
-                        evolvedSurfaceConfiguration.potentialTemperatureKelvin = 1750.0;
                         evolvedSurfaceConfiguration.mixingAmplitude = 0.08;
                         passed &= scene.planet.start(evolvedSurfaceConfiguration) &&
                                   waitPlanetReadyWithTimeout(scene.planet, 60);

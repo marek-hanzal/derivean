@@ -100,6 +100,7 @@ bool PlanetControl::hasCompletedMapPreparation() const noexcept {
     }
     const bool hasCachedForRun = cachedSurfaceMap_ != nullptr && cachedMapRunIdentity_ == status.runIdentity;
     return mapPreparationWorker_->hasCompletedNewerThan(status.runIdentity, hasCachedForRun ? cachedMapRevision_ : 0U,
+                                                        hasCachedForRun ? cachedMapPublicationSerial_ : 0U,
                                                         hasCachedForRun);
 }
 
@@ -126,20 +127,25 @@ std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare(bool all
             cachedPointOfInterestCatalog_.reset();
             cachedMapRunIdentity_ = 0U;
             cachedMapRevision_ = 0U;
+            cachedMapPublicationSerial_ = 0U;
             cachedPointOfInterestRunIdentity_ = 0U;
             cachedPointOfInterestRevision_ = 0U;
         }
         if (mapPreparationWorker_) {
             std::uint64_t completedRevision = 0U;
+            std::uint64_t completedPublicationSerial = 0U;
             std::shared_ptr<const render::world::PlanetSurfaceMap> completedSurfaceMap;
             std::shared_ptr<const engine::planetPointOfInterest::PlanetPointOfInterestCatalog> completedCatalog;
-            if (mapPreparationWorker_->pollCompleted(status.runIdentity, completedRevision, completedSurfaceMap,
-                                                     completedCatalog) &&
-                (!cachedSurfaceMap_ || completedRevision >= cachedMapRevision_)) {
+            if (mapPreparationWorker_->pollCompleted(status.runIdentity, completedRevision, completedPublicationSerial,
+                                                     completedSurfaceMap, completedCatalog) &&
+                (!cachedSurfaceMap_ || completedRevision > cachedMapRevision_ ||
+                 (completedRevision == cachedMapRevision_ &&
+                  completedPublicationSerial > cachedMapPublicationSerial_))) {
                 cachedSurfaceMap_ = std::move(completedSurfaceMap);
                 cachedPointOfInterestCatalog_ = std::move(completedCatalog);
                 cachedMapRunIdentity_ = status.runIdentity;
                 cachedMapRevision_ = completedRevision;
+                cachedMapPublicationSerial_ = completedPublicationSerial;
                 cachedPointOfInterestRunIdentity_ = status.runIdentity;
                 cachedPointOfInterestRevision_ = completedRevision;
             }
@@ -157,10 +163,13 @@ std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare(bool all
                 mapPreparationWorker_->requestLatest(status.runIdentity, revision, status.configuration.seed,
                                                      status.snapshot);
             } else {
+                std::uint64_t exactPublicationSerial = 0U;
                 mapPreparationWorker_->waitForExact(status.runIdentity, revision, status.configuration.seed,
-                                                    status.snapshot, cachedSurfaceMap_, cachedPointOfInterestCatalog_);
+                                                    status.snapshot, cachedSurfaceMap_, cachedPointOfInterestCatalog_,
+                                                    &exactPublicationSerial);
                 cachedMapRunIdentity_ = status.runIdentity;
                 cachedMapRevision_ = revision;
+                cachedMapPublicationSerial_ = exactPublicationSerial;
                 cachedPointOfInterestRunIdentity_ = status.runIdentity;
                 cachedPointOfInterestRevision_ = revision;
             }

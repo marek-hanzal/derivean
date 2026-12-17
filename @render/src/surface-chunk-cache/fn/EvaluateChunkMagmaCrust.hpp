@@ -18,8 +18,9 @@ namespace derivean::render::world {
 
 struct ChunkMagmaCrustContext {
     double planetRadiusMeters = 6'371'000.0;
-    double solidusTemperatureKelvin = engine::surfaceExplorer::defaultMagmaCrustSolidusKelvin;
-    double liquidusTemperatureKelvin = engine::surfaceExplorer::defaultMagmaCrustLiquidusKelvin;
+    double solidusTemperatureKelvin = 0.0;
+    double liquidusTemperatureKelvin = 0.0;
+    double meltPercolationThreshold = 0.40;
     double elapsedSeconds = 0.0;
     std::uint64_t worldCrustSeed = 0U;
     bool enabled = false;
@@ -38,33 +39,27 @@ struct ChunkMagmaCrustContext {
         localFlow->ambientSkinLiquidusKelvin > localFlow->ambientSkinSolidusKelvin) {
         context.solidusTemperatureKelvin = localFlow->ambientSkinSolidusKelvin;
         context.liquidusTemperatureKelvin = localFlow->ambientSkinLiquidusKelvin;
+        context.meltPercolationThreshold = std::clamp(localFlow->ambientSkinPercolationThreshold, 0.05, 0.95);
     }
     if (localFlow != nullptr && std::isfinite(localFlow->sessionElapsedSeconds) &&
         localFlow->sessionElapsedSeconds > 0.0) {
         context.elapsedSeconds = localFlow->sessionElapsedSeconds;
     }
+    // Derive the world-fixed basalt crust seed strictly from persistent planetSeed + matterRevision (never
+    // process-local sourceRunIdentity), matching PublishLocalSurfaceFlowSnapshot identically across save/load.
     const std::uint64_t planetarySeed =
-        planetary->sourceRunIdentity ^ (planetary->sourceMatterRevision * 0x9E3779B97F4A7C15ULL);
+        (0x4D41474D413031ULL ^ planetary->planetSeed) ^ (planetary->sourceMatterRevision * 0x9E3779B97F4A7C15ULL);
     context.worldCrustSeed =
         (localFlow != nullptr && localFlow->worldCrustSeed != 0U) ? localFlow->worldCrustSeed : planetarySeed;
-    context.enabled =
-        planetary->sourceRunIdentity != 0U || (localFlow != nullptr && !localFlow->useUniformAmbientShaderCooling &&
-                                               localFlow->ambientSkinSolidusKelvin > 0.0);
+    context.enabled = planetary->hasAuthoritativeMoltenSurface ||
+                      (localFlow != nullptr && !localFlow->useUniformAmbientShaderCooling &&
+                       localFlow->ambientSkinSolidusKelvin > 0.0);
     return context;
 }
 
 [[nodiscard]] inline bool planetaryHasAnyMoltenSurface(const engine::surfaceExplorer::PlanetarySurfaceRelief* planetary,
-                                                       double solidusTemperatureKelvin) noexcept {
-    if (planetary == nullptr || planetary->cellSurfaceTemperaturesKelvin.empty() || !(solidusTemperatureKelvin > 0.0)) {
-        return false;
-    }
-    if (planetary->isUniformTemperature) {
-        return static_cast<double>(planetary->cellSurfaceTemperaturesKelvin.front()) > solidusTemperatureKelvin;
-    }
-    return std::ranges::any_of(planetary->cellSurfaceTemperaturesKelvin,
-                               [solidusTemperatureKelvin](float kelvin) noexcept {
-                                   return static_cast<double>(kelvin) > solidusTemperatureKelvin;
-                               });
+                                                       double /*solidusTemperatureKelvin*/) noexcept {
+    return planetary != nullptr && planetary->hasAuthoritativeMoltenSurface;
 }
 
 [[nodiscard]] inline std::uint64_t computeStaticChunkMagmaCrustEpoch(float chunkEdgeMeters,
@@ -80,9 +75,22 @@ struct ChunkMagmaCrustContext {
                                                                 double filterWidthMeters,
                                                                 engine::surfaceExplorer::SurfaceMaterialSample& sample,
                                                                 double& elevationMetersInOut) noexcept {
-    if (!context.enabled ||
-        !(static_cast<double>(sample.surfaceTemperatureKelvin) >
-          (context.solidusTemperatureKelvin - engine::surfaceExplorer::magmaCrustQuenchedCollarSpanKelvin))) {
+    if (!context.enabled) {
+        return false;
+    }
+    const bool hasSampleMeltingWindow =
+        sample.solidusTemperatureKelvin > 0.0f && sample.liquidusTemperatureKelvin > sample.solidusTemperatureKelvin;
+    const double resolvedSolidusKelvin = hasSampleMeltingWindow ? static_cast<double>(sample.solidusTemperatureKelvin)
+                                                                : context.solidusTemperatureKelvin;
+    const double resolvedLiquidusKelvin = hasSampleMeltingWindow ? static_cast<double>(sample.liquidusTemperatureKelvin)
+                                                                 : context.liquidusTemperatureKelvin;
+    const double resolvedPercolation =
+        (sample.meltPercolationThreshold > 0.0f && sample.meltPercolationThreshold < 1.0f)
+            ? static_cast<double>(sample.meltPercolationThreshold)
+            : context.meltPercolationThreshold;
+    if (!engine::surfaceExplorer::canEvaluateMagmaOceanCrust(
+            static_cast<double>(sample.surfaceTemperatureKelvin), resolvedSolidusKelvin, resolvedLiquidusKelvin,
+            static_cast<double>(sample.mobileFluidDepthMeters), sample.hasNearbyMoltenFluid)) {
         return false;
     }
     const engine::surfaceExplorer::MagmaOceanCrustSample crust = engine::surfaceExplorer::evaluateMagmaOceanCrust(
@@ -90,12 +98,15 @@ struct ChunkMagmaCrustContext {
             .surfaceDirectionUnit = surfaceDirectionUnit,
             .planetRadiusMeters = context.planetRadiusMeters,
             .bulkTemperatureKelvin = static_cast<double>(sample.surfaceTemperatureKelvin),
-            .solidusTemperatureKelvin = context.solidusTemperatureKelvin,
-            .liquidusTemperatureKelvin = context.liquidusTemperatureKelvin,
+            .solidusTemperatureKelvin = resolvedSolidusKelvin,
+            .liquidusTemperatureKelvin = resolvedLiquidusKelvin,
+            .mobileDepthMeters = static_cast<double>(sample.mobileFluidDepthMeters),
+            .liquidMassFraction = static_cast<double>(sample.liquidMassFraction),
+            .meltPercolationThreshold = resolvedPercolation,
             .elapsedSeconds = context.elapsedSeconds,
             .filterWidthMeters = filterWidthMeters,
             .worldCrustSeed = context.worldCrustSeed,
-            .assumeGlobalOceanDepthAndMelt = true,
+            .hasNearbyMoltenFluid = sample.hasNearbyMoltenFluid,
         },
         sample.matteAlbedoRgb);
     if (!(crust.crustActivityWeight > 1.0e-5f)) {

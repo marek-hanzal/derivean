@@ -19,6 +19,19 @@ namespace derivean::engine::seismicMechanics {
 // Inverse Kanamori (1977) seismic moment M0 = 10^(1.5 * Mw + 9.1) [N*m].
 [[nodiscard]] double computeSeismicMomentFromMagnitude(double momentMagnitude) noexcept;
 
+// Kostrov (1974) seismic moment release rate [N*m/s] for one crustal cell: 2 * mu * V * eps_dot * brittleCoupling.
+[[nodiscard]] double computeKostrovCellMomentRateNewtonMetersPerSecond(double shearModulusPascals,
+                                                                       double cellAreaSquareMeters,
+                                                                       double seismogenicThicknessMeters,
+                                                                       double strainRateInvariantPerSecond,
+                                                                       double plasticDamage) noexcept;
+
+// Exact analytical expected seismic moment E[M_0] [N*m] for truncated Gutenberg-Richter sampling
+// M_w = M_min - log10(max(u, u_min)) / b with u ~ Uniform(0, 1), including the upper-tail truncation point mass.
+[[nodiscard]] double computeTruncatedGutenbergRichterMeanMomentNewtonMeters(
+    double minimumMomentMagnitude, double minimumUniformTailProbability,
+    double gutenbergRichterSlopeValue = 1.0) noexcept;
+
 // Builds an authoritative physical seismic wave source from a live bolide impact using empirical
 // seismic coupling efficiency eta_seismic = 1e-4 (Teanby & Wookey 2011) and local EOS elastic speeds.
 [[nodiscard]] SeismicWaveEvent buildSeismicWaveFromBolideImpact(const surfaceBolides::UpcomingBolideForecast& forecast,

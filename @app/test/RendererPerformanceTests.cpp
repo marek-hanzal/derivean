@@ -1,3 +1,5 @@
+// Cohesive renderer frame-time and relief gradient performance test suite (612 lines): benchmarks orbital globe,
+// flat-map, hillshade relief, and 3D terrain rendering budgets across representative planetary epochs.
 #include "GpuContractTests.hpp"
 
 #include "desktop/fn/DrawDesktop.hpp"
@@ -422,14 +424,13 @@ bool verifyRendererPerformance(render::device::GraphicsDevice&) {
             desktop.bindPlanet(scene.planet);
             PresentedFrame frame;
 
-            // Production 2,562-column cooled rocky alpine planet for Proof 3 (orbital relief hillshading) and Proof 2
-            // (Alt 14 km).
+            // Production 2,562-column convective rocky alpine planet for Proof 3 (orbital relief hillshading) and
+            // Proof 2 (Alt 14 km).
             engine::planetRun::Configuration detailedAlpineConfiguration{};
             detailedAlpineConfiguration.seed = 42U;
             detailedAlpineConfiguration.surfaceRefinements = 4U;
             detailedAlpineConfiguration.stepCount = 4568U;
-            detailedAlpineConfiguration.targetStep = 40U;
-            detailedAlpineConfiguration.potentialTemperatureKelvin = 1750.0;
+            detailedAlpineConfiguration.targetStep = 20U;
             detailedAlpineConfiguration.mixingAmplitude = 0.08;
             passed &= scene.planet.start(detailedAlpineConfiguration) && waitPlanetReady(scene.planet);
             const auto detailedPrepared = scene.planet.prepare();

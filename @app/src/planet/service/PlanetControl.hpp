@@ -1,4 +1,4 @@
-// Cohesive PlanetControl application controller (~280 lines): declares authoritative planet run lifecycle,
+// Cohesive PlanetControl application controller (279 lines): declares authoritative planet run lifecycle,
 // orbital/flat-map navigation, 3D surface exploration, local surface flow, live bolides, and physical seismics.
 #pragma once
 
@@ -241,6 +241,7 @@ class PlanetControl final {
 
     std::uint64_t cachedMapRunIdentity_ = 0U;
     std::uint64_t cachedMapRevision_ = 0U;
+    std::uint64_t cachedMapPublicationSerial_ = 0U;
     std::shared_ptr<const render::world::PlanetSurfaceMap> cachedSurfaceMap_;
     std::uint64_t cachedPointOfInterestRunIdentity_ = 0U;
     std::uint64_t cachedPointOfInterestRevision_ = 0U;

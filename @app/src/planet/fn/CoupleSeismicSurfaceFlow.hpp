@@ -16,8 +16,20 @@
 #include <cmath>
 #include <memory>
 #include <utility>
+#include <vector>
 
 namespace derivean::application {
+
+[[nodiscard]] inline std::vector<engine::surfaceFlowPatch::LocalSurfaceFlowPatch*> collectResidentSurfaceFlowPatches(
+    engine::surfaceFlowPatch::PersistentSurfaceFlowStore& store) {
+    std::vector<engine::surfaceFlowPatch::LocalSurfaceFlowPatch*> patches;
+    patches.reserve(store.tiles.size());
+    for (auto& [tileKey, entry] : store.tiles) {
+        static_cast<void>(tileKey);
+        patches.push_back(&entry.patch);
+    }
+    return patches;
+}
 
 [[nodiscard]] inline double resolvePlanetSurfaceGravityMetersPerSecondSquared(
     const engine::planetRun::Snapshot& snapshot) noexcept {
@@ -73,22 +85,17 @@ inline void applySeismicOutcomeToSurfaceAndFlow(
         return;
     }
     bool flowMutated = false;
+    auto residentPatches = collectResidentSurfaceFlowPatches(*surfaceFlowStore);
     for (const auto& wave : outcome.newlyActivatedWaves) {
         if (wave.coseismicVerticalOffsetMeters > 0.01) {
-            for (auto& [tileKey, entry] : surfaceFlowStore->tiles) {
-                static_cast<void>(tileKey);
-                flowMutated |=
-                    engine::surfaceFlowPatch::injectCoseismicTsunamiOffsetIntoSurfaceFlowPatch(entry.patch, wave);
-            }
+            flowMutated |=
+                engine::surfaceFlowPatch::injectCoseismicTsunamiAcrossSurfaceFlowPatches(residentPatches, wave);
         }
     }
-    for (const auto& [fissure, melt] : outcome.newlyOpenedFissures) {
-        if (fissure.hasEmergentMelt) {
-            for (auto& [tileKey, entry] : surfaceFlowStore->tiles) {
-                static_cast<void>(tileKey);
-                flowMutated |=
-                    engine::surfaceFlowPatch::injectEmergentFissureMeltIntoSurfaceFlowPatch(entry.patch, fissure, melt);
-            }
+    for (const auto& openedFissure : outcome.newlyOpenedFissures) {
+        if (openedFissure.fissure.hasEmergentMelt && openedFissure.meltTransaction.authorized) {
+            flowMutated |= engine::surfaceFlowPatch::injectEmergentFissureMeltAcrossSurfaceFlowPatches(
+                residentPatches, openedFissure.fissure, openedFissure.meltTransaction);
         }
     }
     if (flowMutated) {

@@ -82,15 +82,24 @@ PlumeEvaluationParameters preparePlumeEvaluationParameters(uint plumeKind, float
     parameters.fissureHalfStrike = parameters.safeRadius * (0.95 + 0.15 * normalizedAge);
     parameters.fissureHalfCross = max(0.24 * parameters.safeRadius, 1.8) * (0.55 + 0.85 * sqrtNormalizedAge);
 
-    const float plasmaTemperatureKelvin = lerp(950.0, peakTemperatureKelvin, saturate(parameters.plasmaPhase * 0.95));
+    const float safePeakTemperatureKelvin = max(peakTemperatureKelvin, 0.0);
+    const float safeEmergentMeltTemperatureKelvin = max(emergentMeltTemperatureKelvin, 0.0);
+    const float plasmaTemperatureKelvin =
+        safePeakTemperatureKelvin > 0.0
+            ? (safePeakTemperatureKelvin * (0.28 + 0.72 * saturate(parameters.plasmaPhase * 0.95)))
+            : 0.0;
     parameters.plasmaBlackbodyColor =
         (plumeKind == 0u && parameters.plasmaPhase > 0.002 && plasmaTemperatureKelvin > 550.0)
             ? computePhysicalBlackbodyLinearColor(plasmaTemperatureKelvin)
             : float3(0.0, 0.0, 0.0);
+    const float impactCurtainPeakKelvin = min(safePeakTemperatureKelvin * 0.52, 1850.0);
+    const float impactCurtainTemperatureKelvin =
+        impactCurtainPeakKelvin * (0.44 + 0.56 * parameters.hotCurtainPhase);
+    const float impactWarmTemperatureKelvin =
+        max(impactCurtainTemperatureKelvin, safeEmergentMeltTemperatureKelvin * parameters.liquidGlowPhase);
     const float warmTemperatureKelvin = (plumeKind == 0u)
-                                            ? max(lerp(820.0, 1850.0, parameters.hotCurtainPhase),
-                                                  emergentMeltTemperatureKelvin * parameters.liquidGlowPhase)
-                                            : ((plumeKind == 2u) ? emergentMeltTemperatureKelvin : 0.0);
+                                            ? impactWarmTemperatureKelvin
+                                            : ((plumeKind == 2u) ? safeEmergentMeltTemperatureKelvin : 0.0);
     parameters.warmCurtainBlackbodyColor =
         (warmTemperatureKelvin > 580.0) ? computePhysicalBlackbodyLinearColor(warmTemperatureKelvin) : float3(0.0, 0.0, 0.0);
     return parameters;
@@ -209,7 +218,7 @@ PlumeMediumSample evaluatePlumeMediumAtLocalPoint(float3 localPointMeters, Plume
                 const float shaped = saturate((ribbonShape * (0.30 + 1.25 * billow) - 0.16) * 1.55);
                 medium.dustExtinctionPerMeter =
                     shaped * parameters.fissureFade * parameters.dustDensityScale * (0.85 / max(parameters.fissureHalfCross, 1.5));
-                if (sampleTurbulence) {
+                if (sampleTurbulence && dot(parameters.warmCurtainBlackbodyColor, float3(1.0, 1.0, 1.0)) > 0.0) {
                     const float underGlow = (1.0 - smoothstep(0.06, 0.58, normalizedHeight)) * shaped * parameters.fissureFade;
                     medium.emissionRadiance +=
                         parameters.warmCurtainBlackbodyColor * (underGlow * (0.18 / max(parameters.fissureHalfCross, 1.2)));

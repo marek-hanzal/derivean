@@ -1,3 +1,5 @@
+// Cohesive unified crustal surface relief test suite (899 lines): verifies orbital/surface parity, smooth
+// Lipschitz response, crater stratigraphy, Jolt heightfield parity, and diagnostic map layer invariants.
 #include "surface-relief/UnifiedSurfaceReliefTests.hpp"
 #include "surface-relief/SharedSeed42SnapshotCache.hpp"
 #include "surface-relief/fn/BuildDiagnosticSurfaceMapLayers.hpp"
@@ -278,8 +280,11 @@ using namespace derivean::engine::surfaceFlowPatch;
         return wrapped;
     };
 
-    const SurfaceRelief perturbedHalfElevation = makePerturbedRelief(0.0005, 0.0f);
-    const SurfaceRelief perturbedElevation = makePerturbedRelief(0.001, 0.0f);
+    // Tile elevations are stored in float32 (1 ULP = 0.244 mm at 3,590 m alpine peaks), so test linear half-scaling
+    // well above float32 ULP quantization (+5 mm vs +10 mm) while also checking +1 mm for zero sub-millimeter jump.
+    const SurfaceRelief perturbedOneMillimeterElevation = makePerturbedRelief(0.001, 0.0f);
+    const SurfaceRelief perturbedHalfElevation = makePerturbedRelief(0.005, 0.0f);
+    const SurfaceRelief perturbedElevation = makePerturbedRelief(0.010, 0.0f);
     const SurfaceRelief perturbedDamage = makePerturbedRelief(0.0, 0.001f);
 
     const glm::dvec3 referenceAxis =
@@ -287,10 +292,12 @@ using namespace derivean::engine::surfaceFlowPatch;
     const glm::dvec3 tangentEast = glm::normalize(glm::cross(referenceAxis, targetDirection));
     const glm::dvec3 tangentNorth = glm::normalize(glm::cross(targetDirection, tangentEast));
 
+    double maximumOneMillimeterPerturbationMeters = 0.0;
     double maximumHalfElevationPerturbationMeters = 0.0;
     double maximumElevationPerturbationMeters = 0.0;
     double maximumDamagePerturbationMeters = 0.0;
     std::uint32_t baseHint = invalidDelaunayTriangleHint;
+    std::uint32_t oneMillimeterHint = invalidDelaunayTriangleHint;
     std::uint32_t halfHeightHint = invalidDelaunayTriangleHint;
     std::uint32_t heightHint = invalidDelaunayTriangleHint;
     std::uint32_t damageHint = invalidDelaunayTriangleHint;
@@ -307,17 +314,22 @@ using namespace derivean::engine::surfaceFlowPatch;
                 glm::normalize(targetDirection + tangentEast * (offsetEastMeters / radiusMeters) +
                                tangentNorth * (offsetNorthMeters / radiusMeters));
             double baselineHeight = 0.0;
+            double oneMillimeterHeight = 0.0;
             double halfPerturbedHeight = 0.0;
             double perturbedHeight = 0.0;
             double damagedHeight = 0.0;
             static_cast<void>(
                 sampleSurfaceReliefWithHint(*baselineRelief, direction, baseHint, &baselineHeight, &stageAOptions));
+            static_cast<void>(sampleSurfaceReliefWithHint(perturbedOneMillimeterElevation, direction, oneMillimeterHint,
+                                                          &oneMillimeterHeight, &stageAOptions));
             static_cast<void>(sampleSurfaceReliefWithHint(perturbedHalfElevation, direction, halfHeightHint,
                                                           &halfPerturbedHeight, &stageAOptions));
             static_cast<void>(sampleSurfaceReliefWithHint(perturbedElevation, direction, heightHint, &perturbedHeight,
                                                           &stageAOptions));
             static_cast<void>(
                 sampleSurfaceReliefWithHint(perturbedDamage, direction, damageHint, &damagedHeight, &stageAOptions));
+            maximumOneMillimeterPerturbationMeters =
+                std::max(maximumOneMillimeterPerturbationMeters, std::abs(oneMillimeterHeight - baselineHeight));
             maximumHalfElevationPerturbationMeters =
                 std::max(maximumHalfElevationPerturbationMeters, std::abs(halfPerturbedHeight - baselineHeight));
             maximumElevationPerturbationMeters =
@@ -333,23 +345,34 @@ using namespace derivean::engine::surfaceFlowPatch;
                 glm::normalize(targetDirection + tangentEast * ((static_cast<double>(column) * 500.0) / radiusMeters) +
                                tangentNorth * ((static_cast<double>(row) * 500.0) / radiusMeters));
             double baselineHeight = 0.0;
+            double oneMillimeterHeight = 0.0;
+            double halfPerturbedHeight = 0.0;
             double perturbedHeight = 0.0;
             double damagedHeight = 0.0;
             static_cast<void>(sampleSurfaceReliefWithHint(*baselineRelief, direction, baseHint, &baselineHeight));
+            static_cast<void>(sampleSurfaceReliefWithHint(perturbedOneMillimeterElevation, direction, oneMillimeterHint,
+                                                          &oneMillimeterHeight));
+            static_cast<void>(
+                sampleSurfaceReliefWithHint(perturbedHalfElevation, direction, halfHeightHint, &halfPerturbedHeight));
             static_cast<void>(sampleSurfaceReliefWithHint(perturbedElevation, direction, heightHint, &perturbedHeight));
             static_cast<void>(sampleSurfaceReliefWithHint(perturbedDamage, direction, damageHint, &damagedHeight));
+            maximumOneMillimeterPerturbationMeters =
+                std::max(maximumOneMillimeterPerturbationMeters, std::abs(oneMillimeterHeight - baselineHeight));
+            maximumHalfElevationPerturbationMeters =
+                std::max(maximumHalfElevationPerturbationMeters, std::abs(halfPerturbedHeight - baselineHeight));
             maximumElevationPerturbationMeters =
                 std::max(maximumElevationPerturbationMeters, std::abs(perturbedHeight - baselineHeight));
             maximumDamagePerturbationMeters =
                 std::max(maximumDamagePerturbationMeters, std::abs(damagedHeight - baselineHeight));
         }
     }
-    std::printf("  [unified-relief] lipschitz +0.5mm->%.6f m +1mmHeight->%.6f m +0.001damage->%.6f m\n",
-                maximumHalfElevationPerturbationMeters, maximumElevationPerturbationMeters,
-                maximumDamagePerturbationMeters);
+    std::printf("  [unified-relief] lipschitz +1mm->%.6f m +5mm->%.6f m +10mmHeight->%.6f m +0.001damage->%.6f m\n",
+                maximumOneMillimeterPerturbationMeters, maximumHalfElevationPerturbationMeters,
+                maximumElevationPerturbationMeters, maximumDamagePerturbationMeters);
     const bool linearHalfScaling =
         maximumHalfElevationPerturbationMeters <= 0.60 * std::max(maximumElevationPerturbationMeters, 1.0e-6);
-    return linearHalfScaling && maximumElevationPerturbationMeters <= 0.030 && maximumDamagePerturbationMeters <= 10.0;
+    return linearHalfScaling && maximumOneMillimeterPerturbationMeters <= 0.010 &&
+           maximumElevationPerturbationMeters <= 0.030 && maximumDamagePerturbationMeters <= 10.0;
 }
 
 [[nodiscard]] bool checkExactCrossSystemUnification(const planetRun::Snapshot& evolvedSnapshot) {

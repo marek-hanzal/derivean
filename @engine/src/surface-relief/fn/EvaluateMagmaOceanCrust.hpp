@@ -22,7 +22,7 @@ struct MagmaOceanCrustQuery {
     double elapsedSeconds = 0.0;
     double filterWidthMeters = 0.25;
     std::uint64_t worldCrustSeed = 0U;
-    bool assumeGlobalOceanDepthAndMelt = false;
+    bool hasNearbyMoltenFluid = false;
     bool photometricAreaAverageOnly = false;
 };
 
@@ -110,14 +110,15 @@ inline constexpr double farStaticMagmaCrustRefreshSeconds = 8.0;
 // Fast O(1) gate returning true only when a planetary or flow sample can produce nonzero basaltic crust modulation.
 [[nodiscard]] inline bool canEvaluateMagmaOceanCrust(double bulkTemperatureKelvin, double solidusTemperatureKelvin,
                                                      double liquidusTemperatureKelvin, double mobileDepthMeters,
-                                                     bool assumeGlobalOceanDepthAndMelt) noexcept {
+                                                     bool hasNearbyMoltenFluid) noexcept {
     if (!(solidusTemperatureKelvin > 0.0) || !(liquidusTemperatureKelvin > solidusTemperatureKelvin)) {
         return false;
     }
-    if (assumeGlobalOceanDepthAndMelt) {
-        return bulkTemperatureKelvin > (solidusTemperatureKelvin - magmaCrustQuenchedCollarSpanKelvin);
+    if (bulkTemperatureKelvin > solidusTemperatureKelvin && mobileDepthMeters > magmaCrustMinimumDepthMeters) {
+        return true;
     }
-    return bulkTemperatureKelvin > solidusTemperatureKelvin && mobileDepthMeters > magmaCrustMinimumDepthMeters;
+    return hasNearbyMoltenFluid &&
+           bulkTemperatureKelvin > (solidusTemperatureKelvin - magmaCrustQuenchedCollarSpanKelvin);
 }
 
 struct MagmaCrustScaleDescriptor {

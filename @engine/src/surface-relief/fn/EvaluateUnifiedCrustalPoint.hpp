@@ -1,4 +1,4 @@
-// Cohesive single-owner unified crustal surface point evaluator (~345 lines): combines regional cascade elevation,
+// Cohesive single-owner unified crustal surface point evaluator (358 lines): combines regional cascade elevation,
 // exposed-bedrock vs. granular optical stratigraphy, dark quenched-crust albedo, horizon-aligned vertical wall
 // stratigraphy with roof-matched surface drape, and effective radiative skin temperature.
 #pragma once
@@ -31,6 +31,7 @@ struct UnifiedCrustalPointEvaluation {
     float effectiveTemperatureKelvin = 0.0f;
     glm::vec3 matteAlbedoRgb{0.14f, 0.125f, 0.105f};
     StratigraphicColumnSample stratigraphy{};
+    float mobileFluidDepthMeters = 0.0f;
     float overhangFloorElevationMeters = 0.0f;
     float overhangCeilingElevationMeters = 0.0f;
     float overhangRoofElevationMeters = 0.0f;
@@ -149,6 +150,7 @@ struct UnifiedCrustalPointEvaluation {
     const float effectiveTemperature =
         std::max(surfaceTemperatureKelvin, cascadeSample.radiantTemperatureOverrideKelvin);
     result.effectiveTemperatureKelvin = effectiveTemperature;
+    result.mobileFluidDepthMeters = std::max(0.0f, cascadeSample.mobileFluidThicknessMeters);
 
     const double granularThickness = std::max(static_cast<double>(cascadeSample.granularThicknessMeters), 0.0);
     const double granularCoverFraction =

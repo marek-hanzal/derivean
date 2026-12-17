@@ -59,25 +59,29 @@ void computeVolumetricPlumeLocalBoxBounds(uint plumeKind, float radiusMeters, fl
 // Fast C-infinity 3-octave non-periodic 3D trigonometric turbulence (zero grid artifacts, rich billowing lobes).
 float sampleVolumetricTurbulence3D(float3 coordinates, float seedOffset) {
     const float3 phase = float3(seedOffset * 17.3, seedOffset * 29.1, seedOffset * 43.7);
-    const float3 p0 = coordinates + phase;
-    const float3 s0 = sin(p0);
-    const float3 c0 = cos(p0.yzx * 1.13 + float3(1.7, 3.1, 0.9));
-    const float octave0 = dot(s0, c0) * (1.0 / 3.0);
+    const float3 firstOctaveCoordinates = coordinates + phase;
+    const float3 firstOctaveSine = sin(firstOctaveCoordinates);
+    const float3 firstOctaveCosine = cos(firstOctaveCoordinates.yzx * 1.13 + float3(1.7, 3.1, 0.9));
+    const float firstOctave = dot(firstOctaveSine, firstOctaveCosine) * (1.0 / 3.0);
 
-    const float3 p1 = float3(
-        p0.x * 1.62 + p0.y * 1.18 - p0.z * 0.74,
-        -p0.x * 0.91 + p0.y * 1.54 + p0.z * 1.29,
-        p0.x * 1.12 - p0.y * 0.86 + p0.z * 1.68) + s0 * 0.82;
-    const float3 s1 = sin(p1);
-    const float octave1 = dot(s1, cos(p1.zxy * 1.07 + float3(2.3, 0.5, 4.1))) * (1.0 / 3.0);
+    const float3 secondOctaveCoordinates = float3(
+        firstOctaveCoordinates.x * 1.62 + firstOctaveCoordinates.y * 1.18 - firstOctaveCoordinates.z * 0.74,
+        -firstOctaveCoordinates.x * 0.91 + firstOctaveCoordinates.y * 1.54 + firstOctaveCoordinates.z * 1.29,
+        firstOctaveCoordinates.x * 1.12 - firstOctaveCoordinates.y * 0.86 + firstOctaveCoordinates.z * 1.68) +
+        firstOctaveSine * 0.82;
+    const float3 secondOctaveSine = sin(secondOctaveCoordinates);
+    const float secondOctave =
+        dot(secondOctaveSine, cos(secondOctaveCoordinates.zxy * 1.07 + float3(2.3, 0.5, 4.1))) * (1.0 / 3.0);
 
-    const float3 p2 = p1 * 1.94 + float3(-1.9, 2.7, 1.3) + s1 * 0.55;
-    const float octave2 = dot(sin(p2), cos(p2.yzx * 1.11 + float3(0.4, 3.7, 1.9))) * (1.0 / 3.0);
-    return saturate(0.5 + 0.34 * octave0 + 0.24 * octave1 + 0.14 * octave2);
+    const float3 thirdOctaveCoordinates =
+        secondOctaveCoordinates * 1.94 + float3(-1.9, 2.7, 1.3) + secondOctaveSine * 0.55;
+    const float thirdOctave =
+        dot(sin(thirdOctaveCoordinates), cos(thirdOctaveCoordinates.yzx * 1.11 + float3(0.4, 3.7, 1.9))) * (1.0 / 3.0);
+    return saturate(0.5 + 0.34 * firstOctave + 0.24 * secondOctave + 0.14 * thirdOctave);
 }
 
-float evaluateHenyeyGreensteinPhase(float cosineTheta, float asymmetryG) {
-    const float gSquared = asymmetryG * asymmetryG;
-    const float denominator = max(1.0 + gSquared - 2.0 * asymmetryG * cosineTheta, 0.05);
-    return (1.0 - gSquared) / (4.0 * 3.14159265 * denominator * sqrt(denominator));
+float evaluateHenyeyGreensteinPhase(float cosineTheta, float asymmetryFactor) {
+    const float asymmetrySquared = asymmetryFactor * asymmetryFactor;
+    const float denominator = max(1.0 + asymmetrySquared - 2.0 * asymmetryFactor * cosineTheta, 0.05);
+    return (1.0 - asymmetrySquared) / (4.0 * 3.14159265 * denominator * sqrt(denominator));
 }

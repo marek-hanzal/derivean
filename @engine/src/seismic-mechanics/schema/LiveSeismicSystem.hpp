@@ -2,12 +2,14 @@
 
 #include "seismic-mechanics/schema/LiveSeismicLedger.hpp"
 #include "seismic-mechanics/schema/SeismicWaveEvent.hpp"
+#include "seismic-mechanics/schema/SubsurfaceMeltDonorReservoir.hpp"
 #include "seismic-mechanics/schema/VolumetricPlumeInstance.hpp"
 #include "surface-bolides/schema/ActiveSurfaceBolideState.hpp"
 #include "surface-bolides/schema/ExactBolideTimestamp.hpp"
 
 #include <cstdint>
 #include <memory>
+#include <unordered_map>
 #include <vector>
 
 namespace derivean::engine::seismicMechanics {
@@ -31,6 +33,7 @@ struct LiveSeismicSystem {
     std::vector<surfaceBolides::ActiveBallisticEjectaVoxel> rockfallBoulders;
     std::vector<ActiveVolumetricPlumeTrack> activePlumes;
     std::vector<std::uint64_t> processedTectonicEventIdentifiers;
+    std::unordered_map<std::uint32_t, SubsurfaceMeltDonorReservoir> subsurfaceMeltDonors;
     std::shared_ptr<const LiveSeismicLedger> seismicLedger;
     SeismicGroundMotionSample latestObserverGroundMotion{};
     double latestStrongestMagnitude = 0.0;

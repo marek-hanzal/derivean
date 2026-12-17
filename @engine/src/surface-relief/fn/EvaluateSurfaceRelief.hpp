@@ -1,4 +1,4 @@
-// Cohesive unified surface relief sampler (385 lines): owns Delaunay triangle barycentric gathering, single- and
+// Cohesive unified surface relief sampler (486 lines): owns Delaunay triangle barycentric gathering, single- and
 // dual-stage planetary cascade sampling, local surface-flow, live bolide crater, and live seismic overlay composition.
 #pragma once
 
@@ -52,6 +52,12 @@ struct LocatedPlanetaryDelaunayTriangle {
     std::array<CellStratigraphySummary, 3U> vertexStratigraphy{};
     float surfaceTemperatureKelvin = 0.0f;
     glm::vec3 fallbackAlbedo = defaultMatteSurfaceAlbedoRgb;
+    float mobileFluidDepthMeters = 0.0f;
+    float liquidMassFraction = 0.0f;
+    float solidusTemperatureKelvin = 0.0f;
+    float liquidusTemperatureKelvin = 0.0f;
+    float meltPercolationThreshold = 0.40f;
+    bool hasNearbyMoltenFluid = false;
 };
 
 [[nodiscard]] inline LocatedPlanetaryDelaunayTriangle locatePlanetaryDelaunayTriangleWithHint(
@@ -112,20 +118,62 @@ struct LocatedPlanetaryDelaunayTriangle {
                                  static_cast<float>(secondWeight) * relief.cellMatteAlbedoRgb[secondVertexIndex] +
                                  static_cast<float>(thirdWeight) * relief.cellMatteAlbedoRgb[thirdVertexIndex];
     }
+    if (relief.hasAuthoritativeMoltenSurface) {
+        located.mobileFluidDepthMeters = static_cast<float>(
+            firstWeight * static_cast<double>(relief.cellMobileFluidDepthMeters[firstVertexIndex]) +
+            secondWeight * static_cast<double>(relief.cellMobileFluidDepthMeters[secondVertexIndex]) +
+            thirdWeight * static_cast<double>(relief.cellMobileFluidDepthMeters[thirdVertexIndex]));
+        located.liquidMassFraction = static_cast<float>(
+            std::clamp(firstWeight * static_cast<double>(relief.cellLiquidMassFractions[firstVertexIndex]) +
+                           secondWeight * static_cast<double>(relief.cellLiquidMassFractions[secondVertexIndex]) +
+                           thirdWeight * static_cast<double>(relief.cellLiquidMassFractions[thirdVertexIndex]),
+                       0.0, 1.0));
+        located.hasNearbyMoltenFluid = relief.cellHasNearbyMoltenFluid[firstVertexIndex] != 0U ||
+                                       relief.cellHasNearbyMoltenFluid[secondVertexIndex] != 0U ||
+                                       relief.cellHasNearbyMoltenFluid[thirdVertexIndex] != 0U;
+        const std::array<std::uint32_t, 3U> vertices{firstVertexIndex, secondVertexIndex, thirdVertexIndex};
+        double validWeightSum = 0.0;
+        double solidusSum = 0.0;
+        double liquidusSum = 0.0;
+        double percolationSum = 0.0;
+        for (std::size_t corner = 0U; corner < 3U; ++corner) {
+            const std::uint32_t vertex = vertices[corner];
+            const double weight = location.barycentricWeights[corner];
+            const float vertexSolidus = relief.cellSolidusTemperaturesKelvin[vertex];
+            const float vertexLiquidus = relief.cellLiquidusTemperaturesKelvin[vertex];
+            if (weight > 0.0 && vertexSolidus > 0.0f && vertexLiquidus > vertexSolidus) {
+                solidusSum += weight * static_cast<double>(vertexSolidus);
+                liquidusSum += weight * static_cast<double>(vertexLiquidus);
+                percolationSum += weight * static_cast<double>(relief.cellMeltPercolationThresholds[vertex]);
+                validWeightSum += weight;
+            }
+        }
+        if (validWeightSum > 1.0e-6) {
+            located.solidusTemperatureKelvin = static_cast<float>(solidusSum / validWeightSum);
+            located.liquidusTemperatureKelvin = static_cast<float>(liquidusSum / validWeightSum);
+            located.meltPercolationThreshold =
+                static_cast<float>(std::clamp(percolationSum / validWeightSum, 0.05, 0.95));
+        }
+    }
     return located;
 }
 
-[[nodiscard]] inline SurfaceMaterialSample buildPlanetaryMaterialSample(const PlanetarySurfaceRelief& relief,
-                                                                        const UnifiedCrustalPointEvaluation& evaluated,
-                                                                        std::uint32_t nearestCellIndex,
-                                                                        std::uint32_t triangleIndex) noexcept {
+[[nodiscard]] inline SurfaceMaterialSample buildPlanetaryMaterialSample(
+    const PlanetarySurfaceRelief& relief, const UnifiedCrustalPointEvaluation& evaluated,
+    const LocatedPlanetaryDelaunayTriangle& located) noexcept {
     SurfaceMaterialSample sample{};
-    sample.nearestColumnIndex = nearestCellIndex;
-    sample.triangleIndex = triangleIndex;
+    sample.nearestColumnIndex = located.nearestCellIndex;
+    sample.triangleIndex = located.triangleIndex;
     sample.column = makeSurfaceVoxelColumn(evaluated.elevationMeters);
     sample.surfaceTemperatureKelvin = evaluated.effectiveTemperatureKelvin;
     sample.matteAlbedoRgb = evaluated.matteAlbedoRgb;
     sample.stratigraphy = evaluated.stratigraphy;
+    sample.mobileFluidDepthMeters = std::max(located.mobileFluidDepthMeters, evaluated.mobileFluidDepthMeters);
+    sample.liquidMassFraction = located.liquidMassFraction;
+    sample.solidusTemperatureKelvin = located.solidusTemperatureKelvin;
+    sample.liquidusTemperatureKelvin = located.liquidusTemperatureKelvin;
+    sample.meltPercolationThreshold = located.meltPercolationThreshold;
+    sample.hasNearbyMoltenFluid = located.hasNearbyMoltenFluid;
     if (evaluated.hasOverhangGap && evaluated.overhangCeilingElevationMeters > evaluated.overhangFloorElevationMeters) {
         constexpr std::int32_t minimumRoofSlabLayers = 4; // >= 1.0 m solid intact bedrock roof slab
         const std::int32_t floorLayer =
@@ -142,13 +190,23 @@ struct LocatedPlanetaryDelaunayTriangle {
             sample.column.ceilingLayer = clampedCeilingLayer;
         }
     } else if (relief.hasSurfaceGaps) {
-        const auto& nearestColumn = relief.cellColumns[nearestCellIndex];
+        const auto& nearestColumn = relief.cellColumns[located.nearestCellIndex];
         if (hasSurfaceGap(nearestColumn) && nearestColumn.ceilingLayer < sample.column.topLayer) {
             sample.column.floorLayer = nearestColumn.floorLayer;
             sample.column.ceilingLayer = nearestColumn.ceilingLayer;
         }
     }
     return sample;
+}
+
+[[nodiscard]] inline SurfaceMaterialSample buildPlanetaryMaterialSample(const PlanetarySurfaceRelief& relief,
+                                                                        const UnifiedCrustalPointEvaluation& evaluated,
+                                                                        std::uint32_t nearestCellIndex,
+                                                                        std::uint32_t triangleIndex) noexcept {
+    LocatedPlanetaryDelaunayTriangle located{};
+    located.nearestCellIndex = nearestCellIndex;
+    located.triangleIndex = triangleIndex;
+    return buildPlanetaryMaterialSample(relief, evaluated, located);
 }
 
 struct DualStageSurfaceMaterialSample {
@@ -180,6 +238,14 @@ struct DualStageSurfaceMaterialSample {
         sample.column = relief.cellColumns[cellIndex];
         sample.surfaceTemperatureKelvin = readPlanetaryCellTemperatureKelvin(relief, cellIndex);
         sample.matteAlbedoRgb = readPlanetaryCellMatteAlbedoRgb(relief, cellIndex);
+        if (relief.hasAuthoritativeMoltenSurface) {
+            sample.mobileFluidDepthMeters = relief.cellMobileFluidDepthMeters[cellIndex];
+            sample.liquidMassFraction = relief.cellLiquidMassFractions[cellIndex];
+            sample.solidusTemperatureKelvin = relief.cellSolidusTemperaturesKelvin[cellIndex];
+            sample.liquidusTemperatureKelvin = relief.cellLiquidusTemperaturesKelvin[cellIndex];
+            sample.meltPercolationThreshold = relief.cellMeltPercolationThresholds[cellIndex];
+            sample.hasNearbyMoltenFluid = relief.cellHasNearbyMoltenFluid[cellIndex] != 0U;
+        }
         if (continuousElevationOut != nullptr) {
             *continuousElevationOut = relief.cellElevationsMeters[cellIndex];
         }
@@ -192,7 +258,7 @@ struct DualStageSurfaceMaterialSample {
     if (continuousElevationOut != nullptr) {
         *continuousElevationOut = evaluated.elevationMeters;
     }
-    return buildPlanetaryMaterialSample(relief, evaluated, located.nearestCellIndex, located.triangleIndex);
+    return buildPlanetaryMaterialSample(relief, evaluated, located);
 }
 
 [[nodiscard]] inline DualStageSurfaceMaterialSample samplePlanetarySurfaceDualStageWithHint(
@@ -211,6 +277,14 @@ struct DualStageSurfaceMaterialSample {
         output.primary.column = relief.cellColumns[cellIndex];
         output.primary.surfaceTemperatureKelvin = readPlanetaryCellTemperatureKelvin(relief, cellIndex);
         output.primary.matteAlbedoRgb = readPlanetaryCellMatteAlbedoRgb(relief, cellIndex);
+        if (relief.hasAuthoritativeMoltenSurface) {
+            output.primary.mobileFluidDepthMeters = relief.cellMobileFluidDepthMeters[cellIndex];
+            output.primary.liquidMassFraction = relief.cellLiquidMassFractions[cellIndex];
+            output.primary.solidusTemperatureKelvin = relief.cellSolidusTemperaturesKelvin[cellIndex];
+            output.primary.liquidusTemperatureKelvin = relief.cellLiquidusTemperaturesKelvin[cellIndex];
+            output.primary.meltPercolationThreshold = relief.cellMeltPercolationThresholds[cellIndex];
+            output.primary.hasNearbyMoltenFluid = relief.cellHasNearbyMoltenFluid[cellIndex] != 0U;
+        }
         output.primaryElevationMeters = relief.cellElevationsMeters[cellIndex];
         output.secondary = output.primary;
         output.secondaryElevationMeters = output.primaryElevationMeters;
@@ -222,12 +296,10 @@ struct DualStageSurfaceMaterialSample {
         located.surfaceTemperatureKelvin, located.fallbackAlbedo, evaluationMode, cacheOnlyNonBlocking, footprint);
     output.primaryElevationMeters = evaluated.primary.elevationMeters;
     output.secondaryElevationMeters = evaluated.secondary.elevationMeters;
-    output.primary =
-        buildPlanetaryMaterialSample(relief, evaluated.primary, located.nearestCellIndex, located.triangleIndex);
-    output.secondary =
-        evaluated.hasDistinctSecondary
-            ? buildPlanetaryMaterialSample(relief, evaluated.secondary, located.nearestCellIndex, located.triangleIndex)
-            : output.primary;
+    output.primary = buildPlanetaryMaterialSample(relief, evaluated.primary, located);
+    output.secondary = evaluated.hasDistinctSecondary
+                           ? buildPlanetaryMaterialSample(relief, evaluated.secondary, located)
+                           : output.primary;
     output.hasDistinctSecondary = evaluated.hasDistinctSecondary;
     return output;
 }
@@ -282,7 +354,12 @@ struct DualStageSurfaceMaterialSample {
             sample.stratigraphy.valid = false;
         } else if (applyMagmaOceanCrustToFlowOverlay(
                        *relief.localFlow, surfaceDirection, 0.25, static_cast<double>(rawPlanetaryTemperatureKelvin),
-                       1.0, 1.0, elevationMeters, blendedTemperature, blendedAlbedo, true, usePhotometricAreaAverage)) {
+                       static_cast<double>(sample.mobileFluidDepthMeters),
+                       static_cast<double>(sample.liquidMassFraction), elevationMeters, blendedTemperature,
+                       blendedAlbedo, sample.hasNearbyMoltenFluid, usePhotometricAreaAverage,
+                       static_cast<double>(sample.solidusTemperatureKelvin),
+                       static_cast<double>(sample.liquidusTemperatureKelvin),
+                       static_cast<double>(sample.meltPercolationThreshold))) {
             sample.column = makeSurfaceVoxelColumn(elevationMeters);
             sample.surfaceTemperatureKelvin = blendedTemperature;
             sample.matteAlbedoRgb = blendedAlbedo;
@@ -347,10 +424,15 @@ struct DualStageSurfaceMaterialSample {
                     stageSample.surfaceTemperatureKelvin = blendedTemperature;
                     stageSample.matteAlbedoRgb = blendedAlbedo;
                     stageSample.stratigraphy.valid = false;
-                } else if (applyMagmaOceanCrustToFlowOverlay(*relief.localFlow, surfaceDirection, 0.25,
-                                                             static_cast<double>(rawPlanetaryTemperatureKelvin), 1.0,
-                                                             1.0, stageElevationMeters, blendedTemperature,
-                                                             blendedAlbedo, true)) {
+                } else if (applyMagmaOceanCrustToFlowOverlay(
+                               *relief.localFlow, surfaceDirection, 0.25,
+                               static_cast<double>(rawPlanetaryTemperatureKelvin),
+                               static_cast<double>(stageSample.mobileFluidDepthMeters),
+                               static_cast<double>(stageSample.liquidMassFraction), stageElevationMeters,
+                               blendedTemperature, blendedAlbedo, stageSample.hasNearbyMoltenFluid, false,
+                               static_cast<double>(stageSample.solidusTemperatureKelvin),
+                               static_cast<double>(stageSample.liquidusTemperatureKelvin),
+                               static_cast<double>(stageSample.meltPercolationThreshold))) {
                     stageSample.column = makeSurfaceVoxelColumn(stageElevationMeters);
                     stageSample.surfaceTemperatureKelvin = blendedTemperature;
                     stageSample.matteAlbedoRgb = blendedAlbedo;

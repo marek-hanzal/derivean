@@ -28,12 +28,20 @@ struct AuthoritativeCrustalReliefData {
     std::shared_ptr<const simulation::sphericalMultigrid::MantleToSurfaceGridMapping> mantleMapping;
     double meanSurfaceRadiusMeters = 0.0;
     double characteristicCellSpacingMeters = 0.0;
+    std::uint64_t planetSeed = 0U;
     std::uint64_t sourceCrustalSurfaceRevision = 0U;
     bool usesCrustalSurfaceGrid = false;
+    bool hasAuthoritativeMoltenSurface = false;
 
     std::vector<double> cellElevationsMeters;
     std::vector<double> cellHorizonElevationsMeters;
     std::vector<double> cellSurfaceTemperaturesKelvin;
+    std::vector<float> cellMobileFluidDepthMeters;
+    std::vector<float> cellLiquidMassFractions;
+    std::vector<float> cellSolidusTemperaturesKelvin;
+    std::vector<float> cellLiquidusTemperaturesKelvin;
+    std::vector<float> cellMeltPercolationThresholds;
+    std::vector<std::uint8_t> cellHasNearbyMoltenFluid;
     std::vector<float> cellPlasticDamages;
     std::vector<float> cellSlopeMagnitudes;
     std::vector<glm::vec3> cellTopMatteAlbedosRgb;

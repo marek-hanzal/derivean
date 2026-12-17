@@ -53,6 +53,10 @@ void PlanetControl::coupleBolideImpactsToSeismicsAndFlow(
         cachedSurfaceMap_ ? cachedSurfaceMap_->surfaceAtmosphericPressureScale : 0.0;
 
     bool flowMutated = false;
+    std::vector<engine::surfaceFlowPatch::LocalSurfaceFlowPatch*> residentPatches;
+    if (surfaceFlowStore_) {
+        residentPatches = collectResidentSurfaceFlowPatches(*surfaceFlowStore_);
+    }
     for (const auto& impactEvent : outcome.newlyImpactedEvents) {
         const glm::dvec3 impactUnit = glm::normalize(glm::dvec3{impactEvent.forecast.impactDirectionUnit.coordinateX,
                                                                 impactEvent.forecast.impactDirectionUnit.coordinateY,
@@ -67,21 +71,31 @@ void PlanetControl::coupleBolideImpactsToSeismicsAndFlow(
             buildImpactVolumetricPlumeInstance(impactEvent.forecast, impactEvent.impactGroundWorldPositionMeters,
                                                impactEvent.targetMatteAlbedoRgb, impactEvent.peakShockTemperatureKelvin,
                                                gravity, atmosphericPressureScale, impactEvent.hitMobileLiquidSurface));
-        if (impactEvent.hitMobileLiquidSurface && surfaceFlowStore_) {
-            for (auto& [tileKey, entry] : surfaceFlowStore_->tiles) {
-                static_cast<void>(tileKey);
-                flowMutated |=
-                    engine::surfaceFlowPatch::injectBolideSplashWaveIntoSurfaceFlowPatch(entry.patch, impactEvent);
-            }
+        if (impactEvent.hitMobileLiquidSurface && !residentPatches.empty()) {
+            flowMutated |=
+                engine::surfaceFlowPatch::injectBolideSplashWaveAcrossSurfaceFlowPatches(residentPatches, impactEvent);
         }
     }
-    if (surfaceFlowStore_ && !outcome.landedIntoLiquidEjecta.empty()) {
-        for (const auto& packet : outcome.landedIntoLiquidEjecta) {
-            for (auto& [tileKey, entry] : surfaceFlowStore_->tiles) {
-                static_cast<void>(tileKey);
-                if (engine::surfaceFlowPatch::absorbLandedEjectaIntoSurfaceFlowPatch(entry.patch, packet)) {
+    if (!outcome.landedIntoLiquidEjecta.empty()) {
+        std::vector<std::uint8_t> absorbedFlags(outcome.landedIntoLiquidEjecta.size(), 0U);
+        for (std::size_t packetIndex = 0U; packetIndex < outcome.landedIntoLiquidEjecta.size(); ++packetIndex) {
+            const auto& packet = outcome.landedIntoLiquidEjecta[packetIndex];
+            for (auto* patch : residentPatches) {
+                if (engine::surfaceFlowPatch::absorbLandedEjectaIntoSurfaceFlowPatch(*patch, packet)) {
+                    absorbedFlags[packetIndex] = 1U;
                     flowMutated = true;
                     break;
+                }
+            }
+        }
+        if (liveBolideSystem_) {
+            bool fallbackCraterLedgerChanged = false;
+            engine::surfaceBolides::resolveLandedLiquidEjectaHandoff(*liveBolideSystem_, outcome.landedIntoLiquidEjecta,
+                                                                     absorbedFlags, fallbackCraterLedgerChanged);
+            if (fallbackCraterLedgerChanged && liveBolideSystem_->craterLedger) {
+                surface_.relief = attachLiveBolideCraterLedger(surface_.relief, liveBolideSystem_->craterLedger);
+                if (surfaceCollision_) {
+                    surfaceCollision_->invalidateTerrain();
                 }
             }
         }

@@ -13,6 +13,12 @@ struct SurfaceMaterialSample {
     float surfaceTemperatureKelvin = 0.0f;
     glm::vec3 matteAlbedoRgb{0.14f, 0.125f, 0.105f};
     StratigraphicColumnSample stratigraphy{};
+    float mobileFluidDepthMeters = 0.0f;
+    float liquidMassFraction = 0.0f;
+    float solidusTemperatureKelvin = 0.0f;
+    float liquidusTemperatureKelvin = 0.0f;
+    float meltPercolationThreshold = 0.40f;
+    bool hasNearbyMoltenFluid = false;
     std::uint32_t nearestColumnIndex = 0U;
     std::uint32_t triangleIndex = 0U;
 };

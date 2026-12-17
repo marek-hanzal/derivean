@@ -33,13 +33,13 @@ class PlanetMapPreparationWorker final {
 
     // Non-blocking poll that retrieves the newest completed pair for runIdentity when available.
     [[nodiscard]] bool pollCompleted(
-        std::uint64_t runIdentity, std::uint64_t& revisionOut,
+        std::uint64_t runIdentity, std::uint64_t& revisionOut, std::uint64_t& publicationSerialOut,
         std::shared_ptr<const render::world::PlanetSurfaceMap>& surfaceMapOut,
         std::shared_ptr<const engine::planetPointOfInterest::PlanetPointOfInterestCatalog>& catalogOut);
 
-    // Non-blocking check whether a newer completed result is ready for runIdentity.
+    // Non-blocking check whether a newer completed result (Phase A or Phase B refinement) is ready for runIdentity.
     [[nodiscard]] bool hasCompletedNewerThan(std::uint64_t runIdentity, std::uint64_t cachedRevision,
-                                             bool hasCachedMap) const noexcept;
+                                             std::uint64_t cachedPublicationSerial, bool hasCachedMap) const noexcept;
 
     // Non-blocking check whether a background map preparation job is currently queued or running.
     [[nodiscard]] bool isWorkInFlight() const noexcept;
@@ -48,7 +48,8 @@ class PlanetMapPreparationWorker final {
     void waitForExact(std::uint64_t runIdentity, std::uint64_t revision, std::uint64_t planetSeed,
                       std::shared_ptr<const engine::planetRun::Snapshot> snapshot,
                       std::shared_ptr<const render::world::PlanetSurfaceMap>& surfaceMapOut,
-                      std::shared_ptr<const engine::planetPointOfInterest::PlanetPointOfInterestCatalog>& catalogOut);
+                      std::shared_ptr<const engine::planetPointOfInterest::PlanetPointOfInterestCatalog>& catalogOut,
+                      std::uint64_t* publicationSerialOut = nullptr);
 
     // Discards any pending or stale completed results when resetting to a new planet run.
     void cancelAndReset();
@@ -66,6 +67,7 @@ class PlanetMapPreparationWorker final {
         std::uint64_t generation = 0U;
         std::uint64_t runIdentity = 0U;
         std::uint64_t revision = 0U;
+        std::uint64_t publicationSerial = 0U;
         std::shared_ptr<const render::world::PlanetSurfaceMap> surfaceMap;
         std::shared_ptr<const engine::planetPointOfInterest::PlanetPointOfInterestCatalog> pointOfInterestCatalog;
     };
@@ -79,7 +81,9 @@ class PlanetMapPreparationWorker final {
     std::condition_variable completedCondition_;
     bool stopRequested_ = false;
     bool busy_ = false;
+    bool refining_ = false;
     std::uint64_t generation_ = 0U;
+    std::uint64_t nextPublicationSerial_ = 1U;
     std::uint64_t activeRunIdentity_ = 0U;
     std::uint64_t activeRevision_ = 0U;
     std::optional<PreparationRequest> pendingRequest_;

@@ -40,6 +40,13 @@ inline constexpr double tectonicSeismicObserverRangeMeters = 250'000.0;
 inline constexpr double tectonicSeismicNearFieldTriggerRangeMeters = 4'500.0;
 inline constexpr double seismogenicBrittleCrustThicknessMeters = 12'000.0;
 inline constexpr double minimumSeismicStrainRatePerSecond = 1.0e-18;
+inline constexpr double minimumScheduledTectonicMomentMagnitude = 3.2;
+inline constexpr double maximumScheduledTectonicMomentMagnitude = 7.6;
+inline constexpr double minimumMagnitudeUniformTailProbability = 1.0e-4;
+inline constexpr double gutenbergRichterDefaultSlopeValue = 1.0;
+
+// Maximum fault-zone magma conduit throat catchment area [m^2] transferable through a single local seismic fissure.
+inline constexpr double maximumFissureMeltCatchmentAreaSquareMeters = 256.0;
 
 // Brittle ground fissuring and Newmark (1965, Geotechnique 15, 139-160) sliding-block rockfall thresholds.
 inline constexpr double fissureBrittleFailureStressDropPascals = 1.8e6;

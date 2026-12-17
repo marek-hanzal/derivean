@@ -25,6 +25,7 @@ struct PlanetarySurfaceRelief {
     std::shared_ptr<const world::voronoiSphere::VoronoiSphereGrid> grid;
     double referenceRadiusMeters = 0.0;
     double characteristicCellSpacingMeters = 0.0;
+    std::uint64_t planetSeed = 0U;
     std::uint64_t sourceRunIdentity = 0U;
     std::uint64_t sourceMatterRevision = 0U;
     std::uint64_t sourceCrustalSurfaceRevision = 0U;
@@ -32,6 +33,12 @@ struct PlanetarySurfaceRelief {
     std::vector<double> cellHorizonElevationsMeters;
     std::vector<SurfaceVoxelColumn> cellColumns;
     std::vector<float> cellSurfaceTemperaturesKelvin;
+    std::vector<float> cellMobileFluidDepthMeters;
+    std::vector<float> cellLiquidMassFractions;
+    std::vector<float> cellSolidusTemperaturesKelvin;
+    std::vector<float> cellLiquidusTemperaturesKelvin;
+    std::vector<float> cellMeltPercolationThresholds;
+    std::vector<std::uint8_t> cellHasNearbyMoltenFluid;
     std::vector<float> cellPlasticDamages;
     std::vector<float> cellSlopeMagnitudes;
     std::vector<glm::vec3> cellMatteAlbedoRgb;
@@ -49,6 +56,7 @@ struct PlanetarySurfaceRelief {
     bool hasPlasticDamage = false;
     bool hasStratigraphy = false;
     bool hasImpactCraters = false;
+    bool hasAuthoritativeMoltenSurface = false;
     bool usesCrustalSurfaceGrid = false;
     bool interpolateDelaunay = true;
 };

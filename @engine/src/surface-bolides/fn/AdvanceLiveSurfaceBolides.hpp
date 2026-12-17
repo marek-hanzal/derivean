@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <glm/vec3.hpp>
 #include <optional>
+#include <span>
 #include <vector>
 
 namespace derivean::engine::surfaceBolides {
@@ -26,8 +27,12 @@ struct LiveBolideImpactEventRecord {
 };
 
 // Mass- and thermal-energy-conserving packet emitted when a flying ballistic ejecta voxel lands into liquid.
+// The originating ejecta stays owned in LiveSurfaceBolideSystem::ejectaVoxels (pendingLiquidAbsorption == true)
+// until resolveLandedLiquidEjectaHandoff confirms absorption by an active flow tile or falls back to solid deposition.
 struct LandedLiquidEjectaPacket {
+    std::size_t ejectaVoxelIndex = 0U;
     glm::dvec3 landingDirectionUnit{0.0, 1.0, 0.0};
+    glm::dvec3 impactVelocityWorldMetersPerSecond{0.0, 0.0, 0.0};
     double volumeCubicMeters = 0.0;
     double massKilograms = 0.0;
     double temperatureKelvin = 1200.0;
@@ -73,6 +78,13 @@ void activateIncomingBolideForForecast(LiveSurfaceBolideSystem& system, const Up
     const simulation::crustalImpacts::LocalImpactTargetProperties& defaultTarget,
     const simulation::crustalImpacts::BolideSpeciesCatalog& speciesCatalog, const glm::dvec3& observerDirectionUnit,
     double atmosphericPressureScale = 0.0, std::uint64_t forcedWatchEventIdentifier = 0U);
+
+// Finalizes ownership handoff for landed liquid ejecta emitted by advanceLiveSurfaceBolideSystem: erases packets
+// absorbed by an active wet LocalSurfaceFlowPatch and conservatively commits every unabsorbed packet into
+// LiveBolideCraterLedger::depositedVoxelPatches so zero mass or volume is ever dropped.
+void resolveLandedLiquidEjectaHandoff(LiveSurfaceBolideSystem& system,
+                                      std::span<const LandedLiquidEjectaPacket> landedPackets,
+                                      std::span<const std::uint8_t> absorbedByFlowPatch, bool& craterLedgerChangedOut);
 
 // Finds the closest active inbound bolide within the warning window and 50 km of the observer for the 3D HUD pill.
 [[nodiscard]] std::optional<ActiveInboundBolideWarning> findNearbyInboundBolideWarning(

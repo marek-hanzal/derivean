@@ -68,6 +68,7 @@ struct ActiveBallisticEjectaVoxel {
     std::array<float, 16U> targetCellAddedHeightMeters{};
     std::uint32_t materialSeed = 0U;
     std::uint8_t bounceCount = 0U;
+    bool pendingLiquidAbsorption = false;
     bool settled = false;
 };
 

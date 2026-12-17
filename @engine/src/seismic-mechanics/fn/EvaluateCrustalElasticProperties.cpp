@@ -19,12 +19,10 @@ namespace {
 
 } // namespace
 
-LocalCrustalElasticProperties computeElasticWaveSpeedsFromEos(double densityKilogramsPerCubicMeter,
-                                                              double bulkModulusPascals,
-                                                              double internalFrictionCoefficient,
-                                                              double cohesionPascals, double plasticDamage,
-                                                              double strainRateInvariantPerSecond,
-                                                              const glm::vec3& surfaceMatteAlbedoRgb) noexcept {
+LocalCrustalElasticProperties computeElasticWaveSpeedsFromEquationOfState(
+    double densityKilogramsPerCubicMeter, double bulkModulusPascals, double internalFrictionCoefficient,
+    double cohesionPascals, double plasticDamage, double strainRateInvariantPerSecond,
+    const glm::vec3& surfaceMatteAlbedoRgb) noexcept {
     const double safeDensity = std::clamp(densityKilogramsPerCubicMeter, 900.0, 9000.0);
     const double safeBulkModulus = std::clamp(bulkModulusPascals, 1.0e10, 3.0e11);
     const double shearModulus = silicateShearToBulkModulusRatio * safeBulkModulus;
@@ -51,11 +49,9 @@ LocalCrustalElasticProperties computeElasticWaveSpeedsFromEos(double densityKilo
     };
 }
 
-LocalCrustalElasticProperties sampleLocalCrustalElasticProperties(const planetRun::Snapshot* snapshot,
-                                                                  const surfaceExplorer::SurfaceRelief* relief,
-                                                                  const glm::dvec3& unitDirection) noexcept {
-    const glm::dvec3 normalized = normalizeDirectionOrDefault(unitDirection);
-    const core::Vector3Double directionCore{normalized.x, normalized.y, normalized.z};
+LocalCrustalElasticProperties sampleCrustalElasticPropertiesForCell(const planetRun::Snapshot* snapshot,
+                                                                    const surfaceExplorer::SurfaceRelief* relief,
+                                                                    std::uint32_t surfaceCellIndex) noexcept {
     double density = fallbackCrustDensityKilogramsPerCubicMeter;
     double bulkModulus = fallbackCrustBulkModulusPascals;
     double friction = fallbackCrustInternalFrictionCoefficient;
@@ -67,24 +63,24 @@ LocalCrustalElasticProperties sampleLocalCrustalElasticProperties(const planetRu
     const auto laws = simulation::thermodynamics::defaultComponentLaws();
     const auto* planetary =
         (relief != nullptr && relief->planetaryCells != nullptr) ? relief->planetaryCells.get() : nullptr;
-    if (planetary != nullptr && planetary->grid != nullptr && planetary->grid->totalCellCount > 0U) {
-        const std::uint32_t cellIndex = world::voronoiSphere::locateVoronoiCell(*planetary->grid, directionCore);
-        if (cellIndex < planetary->cellPlasticDamages.size()) {
-            damage = std::max(0.0, static_cast<double>(planetary->cellPlasticDamages[cellIndex]));
+    if (planetary != nullptr && planetary->grid != nullptr && surfaceCellIndex < planetary->grid->totalCellCount) {
+        if (surfaceCellIndex < planetary->cellPlasticDamages.size()) {
+            damage = std::max(0.0, static_cast<double>(planetary->cellPlasticDamages[surfaceCellIndex]));
         }
-        if (cellIndex < planetary->cellMatteAlbedoRgb.size()) {
-            albedo = planetary->cellMatteAlbedoRgb[cellIndex];
+        if (surfaceCellIndex < planetary->cellMatteAlbedoRgb.size()) {
+            albedo = planetary->cellMatteAlbedoRgb[surfaceCellIndex];
         }
         if (planetary->crustalSurface != nullptr) {
             const auto& crustal = *planetary->crustalSurface;
-            if (cellIndex < crustal.strainRateInvariantPerSecond.size()) {
-                strainRate = std::max(0.0, static_cast<double>(crustal.strainRateInvariantPerSecond[cellIndex]));
+            if (surfaceCellIndex < crustal.strainRateInvariantPerSecond.size()) {
+                strainRate = std::max(0.0, static_cast<double>(crustal.strainRateInvariantPerSecond[surfaceCellIndex]));
             }
             const auto& upperKeys = crustal.layerPrimarySpeciesKeys[simulation::crustalSurface::upperCrustLayerIndex];
             const auto& capKeys = crustal.layerPrimarySpeciesKeys[simulation::crustalSurface::surfaceCapLayerIndex];
-            const std::uint8_t speciesKey = (cellIndex < capKeys.size() && capKeys[cellIndex] != 0U)
-                                                ? capKeys[cellIndex]
-                                                : ((cellIndex < upperKeys.size()) ? upperKeys[cellIndex] : 0U);
+            const std::uint8_t speciesKey =
+                (surfaceCellIndex < capKeys.size() && capKeys[surfaceCellIndex] != 0U)
+                    ? capKeys[surfaceCellIndex]
+                    : ((surfaceCellIndex < upperKeys.size()) ? upperKeys[surfaceCellIndex] : 0U);
             if (speciesKey != 0U) {
                 if (const auto* equation = simulation::thermodynamics::findMaterialEquationOfState(laws, speciesKey);
                     equation != nullptr && equation->referenceDensityKilogramsPerCubicMeter > 0.0) {
@@ -101,17 +97,42 @@ LocalCrustalElasticProperties sampleLocalCrustalElasticProperties(const planetRu
                 }
             }
         }
-    } else if (snapshot != nullptr && snapshot->sample && snapshot->sample->matter && snapshot->sample->matter->grid &&
-               snapshot->sample->matter->fields && snapshot->sample->matter->grid->totalCellCount > 0U) {
+        return computeElasticWaveSpeedsFromEquationOfState(density, bulkModulus, friction, cohesion, damage, strainRate,
+                                                           albedo);
+    }
+
+    if (snapshot != nullptr && snapshot->sample && snapshot->sample->matter && snapshot->sample->matter->grid &&
+        snapshot->sample->matter->fields && surfaceCellIndex < snapshot->sample->matter->grid->totalCellCount) {
         const auto& matter = *snapshot->sample->matter;
-        const std::uint32_t columnIndex = world::voronoiSphere::locateVoronoiCell(*matter.grid, directionCore);
-        const std::uint32_t topCell = world::surfaceCellIndex(columnIndex, matter.fields->radialLayerCount);
+        const std::uint32_t topCell = world::surfaceCellIndex(surfaceCellIndex, matter.fields->radialLayerCount);
         if (topCell < snapshot->material.size() && snapshot->material[topCell].densityKilogramsPerCubicMeter > 0.0) {
             density = snapshot->material[topCell].densityKilogramsPerCubicMeter;
         }
     }
+    return computeElasticWaveSpeedsFromEquationOfState(density, bulkModulus, friction, cohesion, damage, strainRate,
+                                                       albedo);
+}
 
-    return computeElasticWaveSpeedsFromEos(density, bulkModulus, friction, cohesion, damage, strainRate, albedo);
+LocalCrustalElasticProperties sampleLocalCrustalElasticProperties(const planetRun::Snapshot* snapshot,
+                                                                  const surfaceExplorer::SurfaceRelief* relief,
+                                                                  const glm::dvec3& unitDirection) noexcept {
+    const glm::dvec3 normalized = normalizeDirectionOrDefault(unitDirection);
+    const core::Vector3Double directionCore{normalized.x, normalized.y, normalized.z};
+    const auto* planetary =
+        (relief != nullptr && relief->planetaryCells != nullptr) ? relief->planetaryCells.get() : nullptr;
+    if (planetary != nullptr && planetary->grid != nullptr && planetary->grid->totalCellCount > 0U) {
+        const std::uint32_t cellIndex = world::voronoiSphere::locateVoronoiCell(*planetary->grid, directionCore);
+        return sampleCrustalElasticPropertiesForCell(snapshot, relief, cellIndex);
+    }
+    if (snapshot != nullptr && snapshot->sample && snapshot->sample->matter && snapshot->sample->matter->grid &&
+        snapshot->sample->matter->fields && snapshot->sample->matter->grid->totalCellCount > 0U) {
+        const std::uint32_t columnIndex =
+            world::voronoiSphere::locateVoronoiCell(*snapshot->sample->matter->grid, directionCore);
+        return sampleCrustalElasticPropertiesForCell(snapshot, relief, columnIndex);
+    }
+    return computeElasticWaveSpeedsFromEquationOfState(
+        fallbackCrustDensityKilogramsPerCubicMeter, fallbackCrustBulkModulusPascals,
+        fallbackCrustInternalFrictionCoefficient, fallbackCrustCohesionPascals, 0.0, 0.0, {0.14f, 0.125f, 0.105f});
 }
 
 } // namespace derivean::engine::seismicMechanics

@@ -52,7 +52,7 @@ struct ThermalGlobeUniforms {
     float4 atmosphericShellParameters;
     uint4 regionalGridCountsAndFlags;
     uint4 rootHierarchyNodeIndices[5];
-    // x: linear HDR radiance output (>0), yzw: reserved.
+    // x: linear HDR radiance output (>0), y: scalar Elevation diagnostic layer (>0), zw: reserved.
     uint4 outputModeAndPadding;
 };
 

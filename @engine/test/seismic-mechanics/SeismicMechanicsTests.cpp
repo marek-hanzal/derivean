@@ -1,3 +1,6 @@
+// Cohesive seismic wave, scheduling, plume basis, and fissure mechanics tests (459 lines): verifies wave causality
+// including r_epi=0 C^0 onset, right-handed plume bases across all 3 builders, observer-independent event & terrain
+// replay, exact Kostrov 2*mu*V*eps_dot + truncated Gutenberg-Richter E[M_0], and material-first fissure melt gating.
 #include "seismic-mechanics/SeismicMechanicsTests.hpp"
 
 #include "crustal-surface/schema/CrustalSurfaceState.hpp"
@@ -9,6 +12,7 @@
 #include "seismic-mechanics/fn/PropagateSeismicWaves.hpp"
 #include "seismic-mechanics/fn/TriggerCoseismicFissureAndRockfall.hpp"
 #include "surface-bolides/schema/ExactBolideTimestamp.hpp"
+#include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "voronoi-sphere/fn/BuildVoronoiSphereGrid.hpp"
 
@@ -107,12 +111,44 @@ constexpr double testEarthGravityMetersPerSecondSquared = 9.81;
     const double peakFar = samplePeakAccelerationAtDistance(12000.0);
     const bool attenuationValid = peakNear > 0.01 && peakFar > 0.0 && peakFar < peakNear * 0.5;
 
-    std::printf("  [seismic-waves] Mw=%.2f bolideMw=%.2f tP/tS/tR=(%.2f/%.2f/%.2f s) causal=%d "
-                "pga3km=%.4f pga12km=%.4f m/s^2\n",
+    // Near-epicenter (r_epi = 0, z_hypo = 5000 m) strict causality & C^0 onset: 0 < t_P < t_S < t_R, exact zero before
+    // t_P, and smooth C^0 onset at t_P + 1e-4 s with zero acausal Rayleigh jump.
+    const SeismicWaveEvent deepEpicenterWave = buildTectonicSeismicWaveEvent(
+        102U, origin, epicenterUnit, strikeUnit, 5.8, 5000.0, elastic, testEarthRadiusMeters);
+    const SeismicWaveArrivalTimesSeconds zeroEpicentralArrivals =
+        computeSeismicWaveArrivalTimesSeconds(deepEpicenterWave, 0.0);
+    const bool nearEpicenterOrderingValid =
+        zeroEpicentralArrivals.primaryWaveSeconds > 0.5 &&
+        zeroEpicentralArrivals.primaryWaveSeconds < zeroEpicentralArrivals.shearWaveSeconds &&
+        zeroEpicentralArrivals.shearWaveSeconds < zeroEpicentralArrivals.rayleighWaveSeconds;
+    const auto zeroPreArrival = evaluateSingleSeismicWaveMotion(
+        deepEpicenterWave, advanceBolideTimestamp(origin, zeroEpicentralArrivals.primaryWaveSeconds - 1.0e-3),
+        epicenterUnit, strikeUnit, epicenterUnit, southUnit);
+    const auto zeroExactOnset = evaluateSingleSeismicWaveMotion(
+        deepEpicenterWave, advanceBolideTimestamp(origin, zeroEpicentralArrivals.primaryWaveSeconds + 1.0e-4),
+        epicenterUnit, strikeUnit, epicenterUnit, southUnit);
+    const auto zeroPeakRayleigh = evaluateSingleSeismicWaveMotion(
+        deepEpicenterWave, advanceBolideTimestamp(origin, zeroEpicentralArrivals.rayleighWaveSeconds + 0.30),
+        epicenterUnit, strikeUnit, epicenterUnit, southUnit);
+    const bool nearEpicenterContinuousOnset =
+        nearEpicenterOrderingValid && !zeroPreArrival.primaryWaveArrived && !zeroPreArrival.shearWaveArrived &&
+        !zeroPreArrival.rayleighWaveArrived && glm::length(zeroPreArrival.displacementChartMeters) == 0.0 &&
+        zeroPreArrival.peakGroundAccelerationMetersPerSecondSquared == 0.0 && zeroExactOnset.primaryWaveArrived &&
+        !zeroExactOnset.shearWaveArrived && !zeroExactOnset.rayleighWaveArrived &&
+        zeroPeakRayleigh.rayleighWaveArrived &&
+        glm::length(zeroExactOnset.displacementChartMeters) <=
+            0.05 * std::max(glm::length(zeroPeakRayleigh.displacementChartMeters), 1.0e-4) &&
+        zeroExactOnset.peakGroundAccelerationMetersPerSecondSquared <=
+            0.05 * std::max(zeroPeakRayleigh.peakGroundAccelerationMetersPerSecondSquared, 1.0e-3);
+
+    std::printf("  [seismic-waves] Mw=%.2f bolideMw=%.2f tP/tS/tR=(%.2f/%.2f/%.2f s) zeroEpi=(%.2f/%.2f/%.2f s) "
+                "causal=%d c0=%d pga3km=%.4f pga12km=%.4f m/s^2\n",
                 recomputedMagnitude, bolideWave.momentMagnitude, arrivals.primaryWaveSeconds, arrivals.shearWaveSeconds,
-                arrivals.rayleighWaveSeconds, strictCausality ? 1 : 0, peakNear, peakFar);
+                arrivals.rayleighWaveSeconds, zeroEpicentralArrivals.primaryWaveSeconds,
+                zeroEpicentralArrivals.shearWaveSeconds, zeroEpicentralArrivals.rayleighWaveSeconds,
+                strictCausality ? 1 : 0, nearEpicenterContinuousOnset ? 1 : 0, peakNear, peakFar);
     return kanamoriExact && bolideCouplingValid && arrivalOrderingValid && strictCausality && wavePhasesValid &&
-           attenuationValid;
+           attenuationValid && nearEpicenterContinuousOnset;
 }
 
 [[nodiscard]] std::shared_ptr<SurfaceRelief> buildTectonicCrustReliefFixture(double skinTemperatureKelvin,
@@ -227,11 +263,196 @@ constexpr double testEarthGravityMetersPerSecondSquared = 9.81;
     return deterministicSchedule && coldDryRockPure && hotMeltGenuine;
 }
 
+[[nodiscard]] bool verifyPlumeBasesObserverIndependenceAndKostrovExpectation() {
+    // 1. Right-handed volumetric plume basis det(east, up, south) > 0.99 across all 3 plume builders + physical temps.
+    const auto rightHandedBasis = [](const VolumetricPlumeInstance& plume) noexcept {
+        return glm::dot(glm::cross(plume.localEastUnit, plume.localUpUnit), plume.localSouthUnit) > 0.99;
+    };
+    const glm::dvec3 siteUnit{0.0, 1.0, 0.0};
+    const LocalCrustalElasticProperties elastic{};
+    const ExactBolideTimestamp startTimestamp{60'000, 0.0};
+
+    UpcomingBolideForecast coldForecast{};
+    coldForecast.eventIdentifier = 9001U;
+    coldForecast.impactTimestamp = startTimestamp;
+    coldForecast.impactDirectionUnit = {siteUnit.x, siteUnit.y, siteUnit.z};
+    coldForecast.projectileDiameterMeters = 1.0;
+    coldForecast.impactSpeedMetersPerSecond = 200.0;
+    coldForecast.kineticEnergyJoules = 1.0e8;
+    coldForecast.predictedCrater.rimRadiusMeters = 5.0f;
+    const VolumetricPlumeInstance coldImpactPlume =
+        buildImpactVolumetricPlumeInstance(coldForecast, siteUnit * testEarthRadiusMeters, {0.20f, 0.19f, 0.18f}, 250.0,
+                                           testEarthGravityMetersPerSecondSquared, 0.0, false);
+
+    const auto hotRelief = buildTectonicCrustReliefFixture(1080.0, true);
+    const auto coldRelief = buildTectonicCrustReliefFixture(285.0, false);
+    const PersistentSeismicFissureEdit coldFissure = buildBrittleSeismicFissureEdit(
+        9002U, startTimestamp, siteUnit, {1.0, 0.0, 0.0}, testEarthRadiusMeters, 6.2, elastic,
+        sampleAuthoritativeShallowMeltAvailability(nullptr, coldRelief.get(), siteUnit));
+    const VolumetricPlumeInstance coldFissurePlume = buildFissureVolumetricPlumeInstance(
+        coldFissure, siteUnit * testEarthRadiusMeters, testEarthGravityMetersPerSecondSquared, 0.0);
+
+    // Build a steep synthetic cliff to spawn a genuine rockfall dust plume and verify its handedness too.
+    auto cliffSnapshot = std::make_shared<LocalSurfaceFlowSnapshot>();
+    const SurfaceExplorer cliffExplorer = placeSurfaceExplorer(siteUnit);
+    cliffSnapshot->centerDirectionUnit = cliffExplorer.up;
+    cliffSnapshot->eastAxisUnit = cliffExplorer.east;
+    cliffSnapshot->southAxisUnit = cliffExplorer.south;
+    cliffSnapshot->planetRadiusMeters = testEarthRadiusMeters;
+    cliffSnapshot->cellSpacingMeters = 2.0;
+    cliffSnapshot->gridSideCells = 32U;
+    cliffSnapshot->halfExtentMeters = 32.0;
+    cliffSnapshot->edgeBlendMarginMeters = 2.0;
+    cliffSnapshot->minimumNormalDot = std::cos(64.0 / testEarthRadiusMeters);
+    cliffSnapshot->patchRevision = 1U;
+    cliffSnapshot->hasActiveMobileFlow = true;
+    cliffSnapshot->surfaceElevationMeters.resize(32U * 32U, 0.0);
+    cliffSnapshot->temperatureKelvin.assign(32U * 32U, 285.0f);
+    cliffSnapshot->liquidMassFraction.assign(32U * 32U, 0.0f);
+    cliffSnapshot->mobileDepthMeters.assign(32U * 32U, 0.0f);
+    cliffSnapshot->accretedBedThicknessMeters.assign(32U * 32U, 0.0f);
+    cliffSnapshot->matteAlbedoRgb.assign(32U * 32U, glm::vec3{0.18f, 0.17f, 0.16f});
+    for (std::uint32_t row = 0U; row < 32U; ++row) {
+        for (std::uint32_t column = 0U; column < 32U; ++column) {
+            const double eastMeters = (static_cast<double>(column) + 0.5) * 2.0 - 32.0;
+            cliffSnapshot->surfaceElevationMeters[static_cast<std::size_t>(row) * 32U + column] =
+                eastMeters < 6.0 ? 0.0 : std::min((eastMeters - 6.0) * 1.15, 18.0);
+        }
+    }
+    SurfaceRelief cliffRelief{};
+    cliffRelief.reference = makeSurfaceVoxelColumn(0.0);
+    cliffRelief.localFlow = cliffSnapshot;
+    const auto rockfallSpawn =
+        triggerCoseismicNewmarkRockfall(9003U, 42U, startTimestamp, siteUnit, 8.0, testEarthRadiusMeters,
+                                        testEarthGravityMetersPerSecondSquared, 0.0, elastic, cliffRelief, 30.0);
+    const bool allPlumesRightHanded = rightHandedBasis(coldImpactPlume) && rightHandedBasis(coldFissurePlume) &&
+                                      rockfallSpawn.triggered && rightHandedBasis(rockfallSpawn.dustPlume);
+    const bool physicalPlumeTemperatures = coldImpactPlume.peakTemperatureKelvin <= 250.01f &&
+                                           coldImpactPlume.emergentMeltGlowTemperatureKelvin == 0.0f &&
+                                           coldFissurePlume.emergentMeltGlowTemperatureKelvin == 0.0f;
+
+    // 2. Observer-independent autonomous earthquakes & permanent terrain edits: stationary vs moving observer replay.
+    const auto& surfaceGrid = *coldRelief->planetaryCells->grid;
+    const std::uint32_t centralCell = 0U;
+    const glm::dvec3 centralUnit = glm::normalize(glm::dvec3{surfaceGrid.cellDirections[centralCell].coordinateX,
+                                                             surfaceGrid.cellDirections[centralCell].coordinateY,
+                                                             surfaceGrid.cellDirections[centralCell].coordinateZ});
+    const std::uint32_t neighborCell = surfaceGrid.cellNeighborIndices[centralCell][0U];
+    const glm::dvec3 neighborUnit = glm::normalize(glm::dvec3{surfaceGrid.cellDirections[neighborCell].coordinateX,
+                                                              surfaceGrid.cellDirections[neighborCell].coordinateY,
+                                                              surfaceGrid.cellDirections[neighborCell].coordinateZ});
+    // Zero strain rate everywhere EXCEPT centralCell so both stationary (at centralCell) and moving observers
+    // (walking ~45 km toward neighborCell, strictly within horizon of every centralCell event) see identical cells.
+    auto isolatedRelief = buildTectonicCrustReliefFixture(285.0, false);
+    auto mutableCrustal = std::make_shared<simulation::crustalSurface::CrustalSurfaceState>(
+        *isolatedRelief->planetaryCells->crustalSurface);
+    std::ranges::fill(mutableCrustal->strainRateInvariantPerSecond, 0.0f);
+    std::ranges::fill(mutableCrustal->plasticDamage, 0.0f);
+    mutableCrustal->strainRateInvariantPerSecond[centralCell] = 8.0e-11f;
+    mutableCrustal->plasticDamage[centralCell] = 0.90f;
+    auto mutablePlanetary = std::make_shared<PlanetarySurfaceRelief>(*isolatedRelief->planetaryCells);
+    mutablePlanetary->crustalSurface = mutableCrustal;
+    std::ranges::fill(mutablePlanetary->cellPlasticDamages, 0.0f);
+    mutablePlanetary->cellPlasticDamages[centralCell] = 0.90f;
+    isolatedRelief->planetaryCells = mutablePlanetary;
+
+    LiveSeismicSystem stationarySystem{};
+    LiveSeismicSystem movingSystem{};
+    synchronizeLiveSeismicSystem(stationarySystem, 1U, 1U, 42U, testEarthRadiusMeters,
+                                 testEarthGravityMetersPerSecondSquared, startTimestamp);
+    synchronizeLiveSeismicSystem(movingSystem, 1U, 1U, 42U, testEarthRadiusMeters,
+                                 testEarthGravityMetersPerSecondSquared, startTimestamp);
+    std::vector<SeismicWaveEvent> stationaryScheduledWaves;
+    std::vector<SeismicWaveEvent> movingScheduledWaves;
+    const SurfaceExplorer stationaryExplorer = placeSurfaceExplorer(centralUnit);
+    for (int step = 1; step <= 260; ++step) {
+        const auto stepTime = advanceBolideTimestamp(startTimestamp, 60.0 * static_cast<double>(step));
+        const double walkFraction = 0.5 * (1.0 - std::cos(static_cast<double>(step) * 0.08));
+        const glm::dvec3 movingUnit =
+            glm::normalize(centralUnit * (1.0 - 0.05 * walkFraction) + neighborUnit * (0.05 * walkFraction));
+        const SurfaceExplorer movingExplorer = placeSurfaceExplorer(movingUnit);
+        const auto stationaryOutcome =
+            advanceLiveSeismicSystem(stationarySystem, stepTime, nullptr, *isolatedRelief, stationaryExplorer, 0.0);
+        const auto movingOutcome =
+            advanceLiveSeismicSystem(movingSystem, stepTime, nullptr, *isolatedRelief, movingExplorer, 0.0);
+        stationaryScheduledWaves.insert(stationaryScheduledWaves.end(), stationaryOutcome.newlyActivatedWaves.begin(),
+                                        stationaryOutcome.newlyActivatedWaves.end());
+        movingScheduledWaves.insert(movingScheduledWaves.end(), movingOutcome.newlyActivatedWaves.begin(),
+                                    movingOutcome.newlyActivatedWaves.end());
+    }
+    bool observerReplayBitExact =
+        !stationaryScheduledWaves.empty() && stationaryScheduledWaves.size() == movingScheduledWaves.size() &&
+        stationarySystem.seismicLedger != nullptr && movingSystem.seismicLedger != nullptr &&
+        !stationarySystem.seismicLedger->fissures.empty() &&
+        stationarySystem.seismicLedger->fissures.size() == movingSystem.seismicLedger->fissures.size() &&
+        stationarySystem.processedTectonicEventIdentifiers == movingSystem.processedTectonicEventIdentifiers;
+    for (std::size_t index = 0U; observerReplayBitExact && index < stationaryScheduledWaves.size(); ++index) {
+        const auto& left = stationaryScheduledWaves[index];
+        const auto& right = movingScheduledWaves[index];
+        observerReplayBitExact = left.eventIdentifier == right.eventIdentifier &&
+                                 left.originTimestamp == right.originTimestamp &&
+                                 left.epicenterDirectionUnit == right.epicenterDirectionUnit &&
+                                 left.momentMagnitude == right.momentMagnitude;
+    }
+    for (std::size_t index = 0U; observerReplayBitExact && index < stationarySystem.seismicLedger->fissures.size();
+         ++index) {
+        const auto& left = stationarySystem.seismicLedger->fissures[index];
+        const auto& right = movingSystem.seismicLedger->fissures[index];
+        observerReplayBitExact =
+            left.eventIdentifier == right.eventIdentifier && left.centerDirectionUnit == right.centerDirectionUnit &&
+            left.strikeAxisUnit == right.strikeAxisUnit && left.halfLengthMeters == right.halfLengthMeters;
+    }
+
+    // 3. Exact Kostrov (1974) 2 * mu * V * eps_dot * coupling & truncated Gutenberg-Richter E[M_0] quadrature check.
+    const double shearModulus = 3.5e10;
+    const double cellAreaSquareMeters = 2.5e9;
+    const double seismogenicThicknessMeters = 15'000.0;
+    const double strainRate = 1.0e-14;
+    const double plasticDamage = 0.65;
+    const double brittleCoupling = 0.25 + 0.75 * plasticDamage;
+    const double kostrovRate = computeKostrovCellMomentRateNewtonMetersPerSecond(
+        shearModulus, cellAreaSquareMeters, seismogenicThicknessMeters, strainRate, plasticDamage);
+    const double expectedKostrovRate =
+        2.0 * shearModulus * (cellAreaSquareMeters * seismogenicThicknessMeters) * strainRate * brittleCoupling;
+    const bool kostrovExact = std::abs(kostrovRate - expectedKostrovRate) / expectedKostrovRate < 1.0e-12;
+
+    const double minimumMoment = computeSeismicMomentFromMagnitude(minimumScheduledTectonicMomentMagnitude);
+    const double analyticalMeanMoment = computeTruncatedGutenbergRichterMeanMomentNewtonMeters(
+        minimumScheduledTectonicMomentMagnitude, minimumMagnitudeUniformTailProbability,
+        gutenbergRichterDefaultSlopeValue);
+    const double beta = (2.0 / 3.0) * gutenbergRichterDefaultSlopeValue;
+    const double exponent = 1.0 / beta;
+    constexpr int quadratureSteps = 10'000;
+    const double logMinimumU = std::log(minimumMagnitudeUniformTailProbability);
+    const double deltaLogU = (0.0 - logMinimumU) / static_cast<double>(quadratureSteps);
+    double numericalIntegral = 0.0;
+    for (int step = 0; step < quadratureSteps; ++step) {
+        const double logMidpoint = logMinimumU + (static_cast<double>(step) + 0.5) * deltaLogU;
+        const double uMidpoint = std::exp(logMidpoint);
+        numericalIntegral += std::pow(uMidpoint, -exponent) * uMidpoint * deltaLogU;
+    }
+    const double tailClampContribution =
+        minimumMagnitudeUniformTailProbability * std::pow(minimumMagnitudeUniformTailProbability, -exponent);
+    const double numericalMeanMoment = minimumMoment * (numericalIntegral + tailClampContribution);
+    const double meanMomentRatio = analyticalMeanMoment / minimumMoment;
+    const double quadratureRelativeError = std::abs(analyticalMeanMoment - numericalMeanMoment) / numericalMeanMoment;
+    const bool truncatedGrExact =
+        meanMomentRatio > 290.0 && meanMomentRatio < 305.0 && quadratureRelativeError < 1.0e-6;
+
+    std::printf("  [seismic-remediation] rightHanded=%d coldPlumeOk=%d observerIndependent=%d "
+                "kostrovOk=%d grMeanRatio=%.2f (quadErr=%.2e)\n",
+                allPlumesRightHanded ? 1 : 0, physicalPlumeTemperatures ? 1 : 0, observerReplayBitExact ? 1 : 0,
+                kostrovExact ? 1 : 0, meanMomentRatio, quadratureRelativeError);
+    return allPlumesRightHanded && physicalPlumeTemperatures && observerReplayBitExact && kostrovExact &&
+           truncatedGrExact;
+}
+
 } // namespace
 
 bool checkSeismicMechanics() {
     return verifyWaveCausalityOrderingAttenuationAndScaling() &&
-           verifyTectonicDeterminismAndMaterialFirstFissureMelt() && checkSeismicNewmarkRockfallAndJoltParity() &&
+           verifyTectonicDeterminismAndMaterialFirstFissureMelt() &&
+           verifyPlumeBasesObserverIndependenceAndKostrovExpectation() && checkSeismicNewmarkRockfallAndJoltParity() &&
            checkSeismicSplashTsunamiAndLiquidEjectaConservation();
 }
 

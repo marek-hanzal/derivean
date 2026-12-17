@@ -75,6 +75,15 @@ inline void refreshPlanetarySurfaceReliefBounds(PlanetarySurfaceRelief& relief) 
                               });
     relief.hasStratigraphy =
         relief.cellStratigraphy.size() == cellCount && relief.cellHorizonElevationsMeters.size() == cellCount;
+    relief.hasAuthoritativeMoltenSurface =
+        relief.cellMobileFluidDepthMeters.size() == cellCount && relief.cellLiquidMassFractions.size() == cellCount &&
+        relief.cellSolidusTemperaturesKelvin.size() == cellCount &&
+        relief.cellLiquidusTemperaturesKelvin.size() == cellCount &&
+        relief.cellMeltPercolationThresholds.size() == cellCount &&
+        relief.cellHasNearbyMoltenFluid.size() == cellCount &&
+        std::ranges::any_of(relief.cellHasNearbyMoltenFluid, [](std::uint8_t flag) noexcept {
+            return flag != 0U;
+        });
 
     if (relief.cellSurfaceTemperaturesKelvin.empty()) {
         relief.isUniformTemperature = true;
@@ -114,7 +123,7 @@ inline void refreshPlanetarySurfaceReliefBounds(PlanetarySurfaceRelief& relief) 
     std::shared_ptr<const simulation::crustalImpacts::ImpactCraterCatalog> impactCatalog = nullptr,
     std::shared_ptr<const simulation::crustalImpacts::ImpactCraterSpatialIndex> impactSpatialIndex = nullptr,
     std::shared_ptr<const simulation::crustalSurface::CrustalSurfaceState> crustalSurface = nullptr,
-    std::uint64_t sourceRunIdentity = 0U, std::uint64_t sourceMatterRevision = 0U) {
+    std::uint64_t sourceRunIdentity = 0U, std::uint64_t sourceMatterRevision = 0U, std::uint64_t planetSeed = 0U) {
     PlanetarySurfaceRelief relief{};
     if (grid == nullptr || grid->totalCellCount == 0U) {
         return relief;
@@ -127,6 +136,7 @@ inline void refreshPlanetarySurfaceReliefBounds(PlanetarySurfaceRelief& relief) 
         relief.referenceRadiusMeters > 0.0
             ? relief.referenceRadiusMeters * std::sqrt((4.0 * std::numbers::pi) / static_cast<double>(cellCount))
             : 0.0;
+    relief.planetSeed = planetSeed;
     relief.sourceRunIdentity = sourceRunIdentity;
     relief.sourceMatterRevision = sourceMatterRevision;
     relief.sourceCrustalSurfaceRevision = sourceCrustalSurfaceRevision;

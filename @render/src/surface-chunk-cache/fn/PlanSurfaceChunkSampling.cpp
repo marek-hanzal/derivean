@@ -116,6 +116,23 @@ SurfaceChunkSampling planSurfaceChunkSampling(glm::vec4 chunk, const SurfaceReli
     float temperatureSum = firstTemperature;
     bool sameTriangleAndColumn = true;
 
+    const ChunkMagmaCrustContext magmaCrustContext = makeChunkMagmaCrustContext(relief, &planetary, radiusMeters);
+    const auto cornerCanEvaluateMagmaCrust = [&](const SurfaceMaterialSample& cornerSample) noexcept -> bool {
+        if (!magmaCrustContext.enabled) {
+            return false;
+        }
+        const bool hasSampleWindow = cornerSample.solidusTemperatureKelvin > 0.0f &&
+                                     cornerSample.liquidusTemperatureKelvin > cornerSample.solidusTemperatureKelvin;
+        const double resolvedSolidus = hasSampleWindow ? static_cast<double>(cornerSample.solidusTemperatureKelvin)
+                                                       : magmaCrustContext.solidusTemperatureKelvin;
+        const double resolvedLiquidus = hasSampleWindow ? static_cast<double>(cornerSample.liquidusTemperatureKelvin)
+                                                        : magmaCrustContext.liquidusTemperatureKelvin;
+        return canEvaluateMagmaOceanCrust(static_cast<double>(cornerSample.surfaceTemperatureKelvin), resolvedSolidus,
+                                          resolvedLiquidus, static_cast<double>(cornerSample.mobileFluidDepthMeters),
+                                          cornerSample.hasNearbyMoltenFluid);
+    };
+    bool anyCornerCanEvaluateMagmaCrust = cornerCanEvaluateMagmaCrust(firstSample);
+
     for (std::size_t cornerIndex = 1U; cornerIndex < corners.size(); ++cornerIndex) {
         double cornerElevationMeters = 0.0;
         const engine::regionalCrustCascade::RegionalCascadeSamplingOptions cornerCascadeOptions{
@@ -129,6 +146,7 @@ SurfaceChunkSampling planSurfaceChunkSampling(glm::vec4 chunk, const SurfaceReli
             sameTriangleAndColumn = false;
             break;
         }
+        anyCornerCanEvaluateMagmaCrust = anyCornerCanEvaluateMagmaCrust || cornerCanEvaluateMagmaCrust(sample);
         const float sampleTemperature = sample.surfaceTemperatureKelvin;
         minimumElevation = std::min(minimumElevation, cornerElevationMeters);
         maximumElevation = std::max(maximumElevation, cornerElevationMeters);
@@ -140,9 +158,7 @@ SurfaceChunkSampling planSurfaceChunkSampling(glm::vec4 chunk, const SurfaceReli
         temperatureSum += sampleTemperature;
     }
 
-    const ChunkMagmaCrustContext magmaCrustContext = makeChunkMagmaCrustContext(relief, &planetary, radiusMeters);
-    if (sameTriangleAndColumn && !(magmaCrustContext.enabled && static_cast<double>(maximumTemperature) >
-                                                                    magmaCrustContext.solidusTemperatureKelvin)) {
+    if (sameTriangleAndColumn && !anyCornerCanEvaluateMagmaCrust) {
         const double bandCenterMeters = surfaceVoxelColumnElevationMeters(firstSample.column);
         const double safeHalfBandMeters = 0.45 * surfaceVoxelHeightMeters;
         const glm::vec3 albedoSpan = maximumAlbedo - minimumAlbedo;

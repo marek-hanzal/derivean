@@ -2,6 +2,7 @@
 
 #include "seismic-mechanics/fn/EvaluateCrustalElasticProperties.hpp"
 #include "seismic-mechanics/schema/LiveSeismicLedger.hpp"
+#include "seismic-mechanics/schema/SubsurfaceMeltDonorReservoir.hpp"
 #include "seismic-mechanics/schema/VolumetricPlumeInstance.hpp"
 #include "surface-bolides/schema/ActiveSurfaceBolideState.hpp"
 #include "surface-bolides/schema/ExactBolideTimestamp.hpp"
@@ -11,6 +12,7 @@
 #include <cstdint>
 #include <glm/vec3.hpp>
 #include <optional>
+#include <unordered_map>
 #include <vector>
 
 namespace derivean::engine::seismicMechanics {
@@ -19,12 +21,23 @@ namespace derivean::engine::seismicMechanics {
 [[nodiscard]] double computeNewmarkCriticalAccelerationRatio(double slopeAngleRadians,
                                                              double internalFrictionCoefficient) noexcept;
 
+// Computes planform floor area [m^2] of a brittle ground fissure (main cleft + branch) for conserved melt budgeting.
+[[nodiscard]] double computeBrittleFissureFloorAreaSquareMeters(double momentMagnitude) noexcept;
+
+// Withdraws a conserved finite mass, volume, and enthalpy budget from the ruptured physical L_surface cell's
+// subsurface melt donor ledger, depleting remaining inventory monotonically down to exact 0.0 exhaustion.
+[[nodiscard]] ConservedFissureMeltTransaction withdrawSubsurfaceMeltFromDonorLedger(
+    std::unordered_map<std::uint32_t, SubsurfaceMeltDonorReservoir>& donorLedger,
+    const AuthoritativeMeltAvailabilitySample& meltAvailability, double fissureFloorAreaSquareMeters);
+
 // Builds a permanent 0.25 m brittle ground fissure at centerDirectionUnit with strictly material-first melt gating.
+// When conservedMeltTransaction is provided, emergent melt fill depth and temperature derive strictly from it.
 [[nodiscard]] PersistentSeismicFissureEdit buildBrittleSeismicFissureEdit(
     std::uint64_t eventIdentifier, const surfaceBolides::ExactBolideTimestamp& ruptureTimestamp,
     const glm::dvec3& centerDirectionUnit, const glm::dvec3& strikeAxisUnit, double planetRadiusMeters,
     double momentMagnitude, const LocalCrustalElasticProperties& elasticProperties,
-    const AuthoritativeMeltAvailabilitySample& meltAvailability) noexcept;
+    const AuthoritativeMeltAvailabilitySample& meltAvailability,
+    const ConservedFissureMeltTransaction* conservedMeltTransaction = nullptr) noexcept;
 
 // Builds a 3D volumetric plume descriptor for a live bolide impact (plasma core + 45 deg Maxwell dust curtain).
 [[nodiscard]] VolumetricPlumeInstance buildImpactVolumetricPlumeInstance(

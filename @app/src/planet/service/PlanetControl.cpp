@@ -1,4 +1,4 @@
-// Cohesive PlanetControl view & lifecycle operations (~298 lines): owns orbital/2:1 flat-map view edits,
+// Cohesive PlanetControl view & lifecycle operations (325 lines): owns orbital/2:1 flat-map view edits,
 // clamping, picking, landing delegation, and simulation stepping forwards.
 #include "planet/service/PlanetControl.hpp"
 
@@ -99,6 +99,7 @@ void PlanetControl::resetView(std::uint64_t runIdentity) {
     view_ = {};
     cachedMapRunIdentity_ = 0U;
     cachedMapRevision_ = 0U;
+    cachedMapPublicationSerial_ = 0U;
     cachedSurfaceMap_.reset();
     cachedPointOfInterestRunIdentity_ = 0U;
     cachedPointOfInterestRevision_ = 0U;

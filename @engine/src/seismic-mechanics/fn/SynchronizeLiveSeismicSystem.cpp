@@ -1,11 +1,36 @@
 #include "seismic-mechanics/fn/AdvanceLiveSeismicSystem.hpp"
 
 #include "seismic-mechanics/constant/SeismicMechanicsConstants.hpp"
+#include "seismic-mechanics/fn/EvaluateLiveSeismicLedger.hpp"
 
 #include <algorithm>
 #include <cmath>
 
 namespace derivean::engine::seismicMechanics {
+namespace {
+
+void settleAirborneRockfallBouldersIntoLedger(LiveSeismicSystem& system,
+                                              const surfaceBolides::ExactBolideTimestamp& safeTimestamp) {
+    if (!system.seismicLedger && system.rockfallBoulders.empty()) {
+        return;
+    }
+    auto updated = system.seismicLedger ? std::make_shared<LiveSeismicLedger>(*system.seismicLedger)
+                                        : std::make_shared<LiveSeismicLedger>();
+    bool settledAnyBoulder = false;
+    for (const auto& boulder : system.rockfallBoulders) {
+        if (!boulder.settled) {
+            commitLandedRockfallBoulderIntoLedger(*updated, boulder, system.planetRadiusMeters);
+            settledAnyBoulder = true;
+        }
+    }
+    if (settledAnyBoulder) {
+        ++updated->ledgerRevision;
+    }
+    updated->currentTimestamp = safeTimestamp;
+    system.seismicLedger = std::move(updated);
+}
+
+} // namespace
 
 void synchronizeLiveSeismicSystem(LiveSeismicSystem& system, std::uint64_t runIdentity, std::uint64_t matterRevision,
                                   std::uint64_t planetSeed, double planetRadiusMeters,
@@ -29,17 +54,18 @@ void synchronizeLiveSeismicSystem(LiveSeismicSystem& system, std::uint64_t runId
         system.surfaceGravityMetersPerSecondSquared = std::clamp(surfaceGravityMetersPerSecondSquared, 0.1, 100.0);
         system.currentTimestamp = safeTimestamp;
         system.activeWaves.clear();
-        system.rockfallBoulders.clear();
         system.activePlumes.clear();
+        system.subsurfaceMeltDonors.clear();
         system.latestObserverGroundMotion = {};
         if (!sameRun) {
+            system.rockfallBoulders.clear();
             system.processedTectonicEventIdentifiers.clear();
             system.seismicLedger.reset();
             system.latestStrongestMagnitude = 0.0;
-        } else if (system.seismicLedger) {
-            auto updated = std::make_shared<LiveSeismicLedger>(*system.seismicLedger);
-            updated->currentTimestamp = safeTimestamp;
-            system.seismicLedger = std::move(updated);
+        } else {
+            // Preserve unconditional rockfall volume conservation across same-run matter revisions.
+            settleAirborneRockfallBouldersIntoLedger(system, safeTimestamp);
+            system.rockfallBoulders.clear();
         }
         system.initialized = true;
         ++system.visualRevision;
@@ -51,14 +77,10 @@ void synchronizeLiveSeismicSystem(LiveSeismicSystem& system, std::uint64_t runId
     if (clockJumped) {
         system.currentTimestamp = safeTimestamp;
         system.activeWaves.clear();
+        settleAirborneRockfallBouldersIntoLedger(system, safeTimestamp);
         system.rockfallBoulders.clear();
         system.activePlumes.clear();
         system.latestObserverGroundMotion = {};
-        if (system.seismicLedger) {
-            auto updated = std::make_shared<LiveSeismicLedger>(*system.seismicLedger);
-            updated->currentTimestamp = safeTimestamp;
-            system.seismicLedger = std::move(updated);
-        }
         ++system.visualRevision;
     }
 }

@@ -1,3 +1,5 @@
+// Cohesive coseismic fissure, donor-backed melt withdrawal, and right-handed volumetric plume builder (275 lines):
+// derives fissure geometry, physical peak temperatures, and orthonormal east/up/south plume boxes.
 #include "seismic-mechanics/fn/TriggerCoseismicFissureAndRockfall.hpp"
 
 #include "crustal-impacts/fn/ImpactCraterScaling.hpp"
@@ -17,11 +19,105 @@ double computeNewmarkCriticalAccelerationRatio(double slopeAngleRadians, double 
     return (std::max(internalFrictionCoefficient, 0.1) - std::tan(clampedSlope)) * std::cos(clampedSlope);
 }
 
+double computeBrittleFissureFloorAreaSquareMeters(double momentMagnitude) noexcept {
+    const double magnitudeScale = std::clamp((momentMagnitude - 3.0) / 3.0, 0.25, 1.5);
+    const double halfLengthMeters = std::clamp(12.0 + 14.0 * magnitudeScale, 12.0, 32.0);
+    const double maximumHalfWidthMeters = std::clamp(0.85 + 0.75 * magnitudeScale, 0.75, 2.0);
+    const double branchHalfLengthMeters = 0.42 * halfLengthMeters;
+    const double mainCleftArea = std::numbers::pi * halfLengthMeters * maximumHalfWidthMeters * 0.5;
+    const double branchCleftArea = std::numbers::pi * branchHalfLengthMeters * (0.72 * maximumHalfWidthMeters) * 0.5;
+    return std::max(mainCleftArea + branchCleftArea, 1.0);
+}
+
+ConservedFissureMeltTransaction withdrawSubsurfaceMeltFromDonorLedger(
+    std::unordered_map<std::uint32_t, SubsurfaceMeltDonorReservoir>& donorLedger,
+    const AuthoritativeMeltAvailabilitySample& meltAvailability, double fissureFloorAreaSquareMeters) {
+    ConservedFissureMeltTransaction transaction{};
+    if (!meltAvailability.hasAuthoritativeShallowMelt ||
+        !(meltAvailability.meltTemperatureKelvin >= meltAvailability.solidusTemperatureKelvin) ||
+        !(meltAvailability.initialTransferableMeltVolumeCubicMeters > 1.0e-9) ||
+        !(meltAvailability.initialTransferableMeltMassKilograms > 1.0e-9)) {
+        return transaction;
+    }
+
+    const std::uint32_t donorKey = meltAvailability.donorCellIndex;
+    auto iterator = donorLedger.find(donorKey);
+    if (iterator == donorLedger.end()) {
+        SubsurfaceMeltDonorReservoir initialReservoir{
+            .donorCellIndex = donorKey,
+            .initialVolumeCubicMeters = meltAvailability.initialTransferableMeltVolumeCubicMeters,
+            .remainingVolumeCubicMeters = meltAvailability.initialTransferableMeltVolumeCubicMeters,
+            .initialMassKilograms = meltAvailability.initialTransferableMeltMassKilograms,
+            .remainingMassKilograms = meltAvailability.initialTransferableMeltMassKilograms,
+            .initialEnthalpyJoules = meltAvailability.initialTransferableMeltEnthalpyJoules,
+            .remainingEnthalpyJoules = meltAvailability.initialTransferableMeltEnthalpyJoules,
+            .meltTemperatureKelvin = meltAvailability.meltTemperatureKelvin,
+            .solidusTemperatureKelvin = meltAvailability.solidusTemperatureKelvin,
+            .liquidusTemperatureKelvin = meltAvailability.liquidusTemperatureKelvin,
+            .densityKilogramsPerCubicMeter = meltAvailability.densityKilogramsPerCubicMeter,
+            .specificHeatJoulesPerKilogramKelvin = meltAvailability.specificHeatJoulesPerKilogramKelvin,
+            .latentHeatOfFusionJoulesPerKilogram = meltAvailability.latentHeatOfFusionJoulesPerKilogram,
+            .liquidMassFraction = meltAvailability.liquidMassFraction,
+        };
+        iterator = donorLedger.emplace(donorKey, initialReservoir).first;
+    }
+
+    SubsurfaceMeltDonorReservoir& reservoir = iterator->second;
+    if (!(reservoir.remainingVolumeCubicMeters > 1.0e-9) || !(reservoir.remainingMassKilograms > 1.0e-9)) {
+        reservoir.remainingVolumeCubicMeters = 0.0;
+        reservoir.remainingMassKilograms = 0.0;
+        reservoir.remainingEnthalpyJoules = 0.0;
+        return transaction;
+    }
+
+    const double safeFloorAreaSquareMeters = std::max(fissureFloorAreaSquareMeters, 1.0);
+    const double targetFillDepthMeters = std::clamp(meltAvailability.availableMeltThicknessMeters, 0.25, 1.0);
+    const double requestedVolumeCubicMeters = safeFloorAreaSquareMeters * targetFillDepthMeters;
+    const bool exhaustsReservoir = requestedVolumeCubicMeters >= reservoir.remainingVolumeCubicMeters - 1.0e-9;
+
+    const double withdrawnVolumeCubicMeters =
+        exhaustsReservoir ? reservoir.remainingVolumeCubicMeters : requestedVolumeCubicMeters;
+    const double withdrawalFraction =
+        exhaustsReservoir ? 1.0 : (withdrawnVolumeCubicMeters / reservoir.remainingVolumeCubicMeters);
+    const double withdrawnMassKilograms =
+        exhaustsReservoir ? reservoir.remainingMassKilograms : (reservoir.remainingMassKilograms * withdrawalFraction);
+    const double withdrawnEnthalpyJoules = exhaustsReservoir ? reservoir.remainingEnthalpyJoules
+                                                             : (reservoir.remainingEnthalpyJoules * withdrawalFraction);
+
+    if (exhaustsReservoir) {
+        reservoir.remainingVolumeCubicMeters = 0.0;
+        reservoir.remainingMassKilograms = 0.0;
+        reservoir.remainingEnthalpyJoules = 0.0;
+    } else {
+        reservoir.remainingVolumeCubicMeters =
+            std::max(0.0, reservoir.remainingVolumeCubicMeters - withdrawnVolumeCubicMeters);
+        reservoir.remainingMassKilograms = std::max(0.0, reservoir.remainingMassKilograms - withdrawnMassKilograms);
+        reservoir.remainingEnthalpyJoules = std::max(0.0, reservoir.remainingEnthalpyJoules - withdrawnEnthalpyJoules);
+    }
+
+    transaction.donorCellIndex = donorKey;
+    transaction.authorized = withdrawnVolumeCubicMeters > 0.0 && withdrawnMassKilograms > 0.0;
+    transaction.withdrawnVolumeCubicMeters = withdrawnVolumeCubicMeters;
+    transaction.withdrawnMassKilograms = withdrawnMassKilograms;
+    transaction.withdrawnEnthalpyJoules = withdrawnEnthalpyJoules;
+    transaction.meltTemperatureKelvin = reservoir.meltTemperatureKelvin;
+    transaction.solidusTemperatureKelvin = reservoir.solidusTemperatureKelvin;
+    transaction.liquidusTemperatureKelvin = reservoir.liquidusTemperatureKelvin;
+    transaction.densityKilogramsPerCubicMeter = reservoir.densityKilogramsPerCubicMeter;
+    transaction.specificHeatJoulesPerKilogramKelvin = reservoir.specificHeatJoulesPerKilogramKelvin;
+    transaction.latentHeatOfFusionJoulesPerKilogram = reservoir.latentHeatOfFusionJoulesPerKilogram;
+    transaction.liquidMassFraction = reservoir.liquidMassFraction;
+    transaction.derivedFissureFillDepthMeters =
+        std::clamp(withdrawnVolumeCubicMeters / safeFloorAreaSquareMeters, 0.0, 1.0);
+    return transaction;
+}
+
 PersistentSeismicFissureEdit buildBrittleSeismicFissureEdit(
     std::uint64_t eventIdentifier, const surfaceBolides::ExactBolideTimestamp& ruptureTimestamp,
     const glm::dvec3& centerDirectionUnit, const glm::dvec3& strikeAxisUnit, double planetRadiusMeters,
     double momentMagnitude, const LocalCrustalElasticProperties& elasticProperties,
-    const AuthoritativeMeltAvailabilitySample& meltAvailability) noexcept {
+    const AuthoritativeMeltAvailabilitySample& meltAvailability,
+    const ConservedFissureMeltTransaction* conservedMeltTransaction) noexcept {
     const glm::dvec3 normalUnit = glm::normalize(centerDirectionUnit);
     const glm::dvec3 projectedStrike = strikeAxisUnit - glm::dot(strikeAxisUnit, normalUnit) * normalUnit;
     const glm::dvec3 reference = std::abs(normalUnit.y) < 0.9 ? glm::dvec3{0.0, 1.0, 0.0} : glm::dvec3{1.0, 0.0, 0.0};
@@ -40,17 +136,35 @@ PersistentSeismicFissureEdit buildBrittleSeismicFissureEdit(
     const std::uint64_t roughnessSeed =
         simulation::crustalImpacts::advanceDeterministicImpactHash(eventIdentifier ^ 0xF15504EULL);
 
-    const bool emergentMelt = meltAvailability.hasAuthoritativeShallowMelt &&
-                              meltAvailability.meltTemperatureKelvin >= meltAvailability.solidusTemperatureKelvin &&
-                              meltAvailability.availableMeltThicknessMeters > 0.0;
+    const bool hasConservedTransaction = conservedMeltTransaction != nullptr;
+    const bool emergentMelt =
+        hasConservedTransaction
+            ? (conservedMeltTransaction->authorized && conservedMeltTransaction->withdrawnMassKilograms > 0.0 &&
+               conservedMeltTransaction->derivedFissureFillDepthMeters > 0.0 &&
+               conservedMeltTransaction->meltTemperatureKelvin >= conservedMeltTransaction->solidusTemperatureKelvin)
+            : (meltAvailability.hasAuthoritativeShallowMelt &&
+               meltAvailability.meltTemperatureKelvin >= meltAvailability.solidusTemperatureKelvin &&
+               meltAvailability.availableMeltThicknessMeters > 0.0);
+    const double emergentMeltTemperatureKelvin =
+        emergentMelt ? (hasConservedTransaction ? conservedMeltTransaction->meltTemperatureKelvin
+                                                : meltAvailability.meltTemperatureKelvin)
+                     : 0.0;
+    const double emergentMeltFillDepthMeters =
+        emergentMelt ? (hasConservedTransaction ? conservedMeltTransaction->derivedFissureFillDepthMeters
+                                                : std::clamp(meltAvailability.availableMeltThicknessMeters, 0.25, 1.0))
+                     : 0.0;
     double radiativeCoolingRate = 0.0;
     if (emergentMelt) {
         constexpr double effectiveCrustMeters = 0.012;
+        const double meltDensity = hasConservedTransaction ? conservedMeltTransaction->densityKilogramsPerCubicMeter
+                                                           : meltAvailability.densityKilogramsPerCubicMeter;
+        const double meltSpecificHeat = hasConservedTransaction
+                                            ? conservedMeltTransaction->specificHeatJoulesPerKilogramKelvin
+                                            : meltAvailability.specificHeatJoulesPerKilogramKelvin;
         radiativeCoolingRate =
             (3.0 * meltAvailability.thermalEmissivity *
              surfaceBolides::stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth) /
-            (std::max(meltAvailability.densityKilogramsPerCubicMeter, 1000.0) *
-             std::max(meltAvailability.specificHeatJoulesPerKilogramKelvin, 300.0) * effectiveCrustMeters);
+            (std::max(meltDensity, 1000.0) * std::max(meltSpecificHeat, 300.0) * effectiveCrustMeters);
     }
 
     const glm::vec3 wallAlbedo =
@@ -77,11 +191,10 @@ PersistentSeismicFissureEdit buildBrittleSeismicFissureEdit(
         .fracturedWallMatteAlbedoRgb = wallAlbedo,
         .floorMatteAlbedoRgb = floorAlbedo,
         .hasEmergentMelt = emergentMelt,
-        .emergentMeltInitialTemperatureKelvin = emergentMelt ? meltAvailability.meltTemperatureKelvin : 0.0,
+        .emergentMeltInitialTemperatureKelvin = emergentMeltTemperatureKelvin,
         .ambientFloorTemperatureKelvin = std::max(meltAvailability.surfaceSkinTemperatureKelvin, 120.0),
         .radiativeCoolingRateCoefficient = radiativeCoolingRate,
-        .emergentMeltFillDepthMeters =
-            emergentMelt ? std::clamp(meltAvailability.availableMeltThicknessMeters, 0.25, 1.0) : 0.0,
+        .emergentMeltFillDepthMeters = emergentMeltFillDepthMeters,
     };
 }
 
@@ -102,6 +215,9 @@ VolumetricPlumeInstance buildImpactVolumetricPlumeInstance(
     const glm::vec3 plumeAlbedo = hitMobileLiquid
                                       ? glm::vec3{0.08f, 0.055f, 0.042f}
                                       : glm::clamp(targetMatteAlbedoRgb * 1.12f, glm::vec3{0.08f}, glm::vec3{0.34f});
+    // Strictly physical impact shock temperature: zero artificial glow floor on cold inputs.
+    const double physicalShockTemperatureKelvin =
+        std::isfinite(peakShockTemperatureKelvin) ? std::clamp(peakShockTemperatureKelvin, 0.0, 4500.0) : 0.0;
 
     return VolumetricPlumeInstance{
         .worldCenterMeters = impactGroundWorldPositionMeters,
@@ -113,14 +229,14 @@ VolumetricPlumeInstance buildImpactVolumetricPlumeInstance(
         .totalLifetimeSeconds = lifetimeSeconds,
         .characteristicRadiusMeters = characteristicRadius,
         .characteristicHeightMeters = characteristicHeight,
-        .peakTemperatureKelvin =
-            static_cast<float>(std::clamp(std::max(peakShockTemperatureKelvin + 900.0, 2900.0), 2400.0, 3600.0)),
+        .peakTemperatureKelvin = static_cast<float>(physicalShockTemperatureKelvin),
         .surfaceGravityMetersPerSecondSquared =
             static_cast<float>(std::clamp(surfaceGravityMetersPerSecondSquared, 0.5, 50.0)),
         .atmosphericPressureScale = static_cast<float>(std::max(atmosphericPressureScale, 0.0)),
         .dustDensityScale = hitMobileLiquid ? 0.90f : 1.15f,
-        .emergentMeltGlowTemperatureKelvin =
-            hitMobileLiquid ? static_cast<float>(std::max(peakShockTemperatureKelvin, 1850.0)) : 0.0f,
+        .emergentMeltGlowTemperatureKelvin = (hitMobileLiquid && physicalShockTemperatureKelvin > 0.0)
+                                                 ? static_cast<float>(physicalShockTemperatureKelvin)
+                                                 : 0.0f,
         .dustMatteAlbedoRgb = plumeAlbedo,
         .randomSeed = static_cast<std::uint32_t>(forecast.eventIdentifier & 0xFFFFFFFFULL),
     };
@@ -130,11 +246,13 @@ VolumetricPlumeInstance buildFissureVolumetricPlumeInstance(const PersistentSeis
                                                             const glm::dvec3& groundWorldPositionMeters,
                                                             double surfaceGravityMetersPerSecondSquared,
                                                             double atmosphericPressureScale) noexcept {
+    // crossAxisUnit = cross(centerDirectionUnit, strikeAxisUnit) = cross(up, east) = -south,
+    // so localSouthUnit = -crossAxisUnit guarantees right-handed det(east, up, south) == +1.
     return VolumetricPlumeInstance{
         .worldCenterMeters = groundWorldPositionMeters,
         .localUpUnit = fissure.centerDirectionUnit,
         .localEastUnit = fissure.strikeAxisUnit,
-        .localSouthUnit = fissure.crossAxisUnit,
+        .localSouthUnit = -fissure.crossAxisUnit,
         .plumeKind = VolumetricPlumeKind::FissureDustAndVapor,
         .elapsedAgeSeconds = 0.0f,
         .totalLifetimeSeconds = fissure.hasEmergentMelt ? 8.5f : 5.0f,

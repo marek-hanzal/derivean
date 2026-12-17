@@ -3,6 +3,7 @@
 #include "planet-run/schema/Snapshot.hpp"
 #include "seismic-mechanics/fn/EvaluateCrustalElasticProperties.hpp"
 #include "seismic-mechanics/schema/LiveSeismicSystem.hpp"
+#include "seismic-mechanics/schema/SubsurfaceMeltDonorReservoir.hpp"
 #include "surface-bolides/schema/DynamicSurfaceVoxelInstance.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
@@ -13,11 +14,17 @@
 
 namespace derivean::engine::seismicMechanics {
 
+struct OpenedSeismicFissureRecord {
+    PersistentSeismicFissureEdit fissure{};
+    AuthoritativeMeltAvailabilitySample meltAvailability{};
+    ConservedFissureMeltTransaction meltTransaction{};
+};
+
 struct LiveSeismicStepOutcome {
     bool seismicLedgerChanged = false;
     bool thermalCoolingBucketChanged = false;
     std::vector<SeismicWaveEvent> newlyActivatedWaves;
-    std::vector<std::pair<PersistentSeismicFissureEdit, AuthoritativeMeltAvailabilitySample>> newlyOpenedFissures;
+    std::vector<OpenedSeismicFissureRecord> newlyOpenedFissures;
 };
 
 void synchronizeLiveSeismicSystem(LiveSeismicSystem& system, std::uint64_t runIdentity, std::uint64_t matterRevision,

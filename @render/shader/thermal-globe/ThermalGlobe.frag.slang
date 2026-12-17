@@ -1,4 +1,4 @@
-// Cohesive orbital globe, 2:1 flat map, and space-sky fragment entry point (304 lines): unifies natural
+// Cohesive orbital globe, 2:1 flat map, and space-sky fragment entry point (301 lines): unifies natural
 // Lambertian + Planck blackbody radiance, atmospheric shell, linear-HDR output, smooth barycentric hillshaded
 // elevation diagnostic rendering, and crisp non-interpolated cyclic diagnostic overlays.
 #include "globe-axis/GlobeAxis.slang"
@@ -46,20 +46,17 @@ float3 evaluateObliqueInspectionLightDirection(float3 geometricNormal) {
 }
 
 // Evaluates diagnostic map color: applies smooth C0 barycentric hypsometric interpolation + subtle Lambertian
-// topographic hillshading on Elevation (identified unambiguously by colorAndScalar.w == surfaceElevationMeters
-// across the dual triangle), while preserving discrete nearest-cell hues on cyclic azimuth layers (Crustal Motion).
+// topographic hillshading on Elevation (explicitly flagged via uniforms.outputModeAndPadding.y), while preserving
+// discrete nearest-cell hues on cyclic azimuth layers (Crustal Motion) and non-elevation diagnostics.
 float3 evaluateDiagnosticSurfaceColor(float3 geometricNormal, ThermalGlobeRegionSample regionSample,
                                       float2 pixelPosition) {
-    const GlobeCellVisualRecord visual0 = loadGlobeCellVisual(regionSample.triangleVertices.x);
-    const GlobeCellVisualRecord visual1 = loadGlobeCellVisual(regionSample.triangleVertices.y);
-    const GlobeCellVisualRecord visual2 = loadGlobeCellVisual(regionSample.triangleVertices.z);
-    const bool isElevationLayer =
-        abs(visual0.colorAndScalar.w - visual0.surfaceElevationGradientAndMeters.w) <= 1.0e-3 &&
-        abs(visual1.colorAndScalar.w - visual1.surfaceElevationGradientAndMeters.w) <= 1.0e-3 &&
-        abs(visual2.colorAndScalar.w - visual2.surfaceElevationGradientAndMeters.w) <= 1.0e-3;
+    const bool isElevationLayer = uniforms.outputModeAndPadding.y != 0u;
     if (!isElevationLayer) {
         return loadGlobeCellVisual(regionSample.nearestCell).colorAndScalar.xyz;
     }
+    const GlobeCellVisualRecord visual0 = loadGlobeCellVisual(regionSample.triangleVertices.x);
+    const GlobeCellVisualRecord visual1 = loadGlobeCellVisual(regionSample.triangleVertices.y);
+    const GlobeCellVisualRecord visual2 = loadGlobeCellVisual(regionSample.triangleVertices.z);
     const float3 weights = regionSample.barycentricWeights;
     const float3 linearBaseColor =
         decodeSrgbToLinear(saturate(visual0.colorAndScalar.xyz)) * weights.x +

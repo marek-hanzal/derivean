@@ -68,7 +68,7 @@ inline constexpr std::size_t incomingBolideWakeVoxelCount = 28U;
 inline constexpr std::size_t maximumPersistentLiveBolideCraters = 256U;
 inline constexpr std::size_t maximumActiveBallisticEjectaVoxels = 512U;
 inline constexpr std::size_t maximumDepositedBolideVoxelColumns = 16'384U;
-inline constexpr std::size_t maximumDepositedBolideVoxelPatches = 32U;
-inline constexpr float maximumDepositedColumnHeightMeters = 1.5f;
+inline constexpr std::size_t maximumDepositedBolideVoxelPatches = 64U;
+inline constexpr float maximumDepositedColumnHeightMeters = 64.0f;
 
 } // namespace derivean::engine::surfaceBolides

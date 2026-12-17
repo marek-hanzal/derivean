@@ -1,4 +1,4 @@
-// Cohesive Day-Time bolide flight & closed-form ballistic ejecta integrator (502 lines): enforces strict 250 km
+// Cohesive Day-Time bolide flight & closed-form ballistic ejecta integrator (578 lines): enforces strict 250 km
 // observer horizon gating, zero-rotation local voxel grid alignment, Maxwell (1977) quantized excavation ramps,
 // liquid-impact & liquid-landing conservation handoff, closed-form gravity parabolas, and Stefan-Boltzmann cooling.
 #include "surface-bolides/fn/AdvanceLiveSurfaceBolides.hpp"
@@ -392,8 +392,19 @@ LiveSurfaceBolideStepOutcome advanceLiveSurfaceBolideSystem(
     }
 
     // Closed-form ballistic flight integration: ZERO per-frame terrain queries, ZERO substep snowball,
-    // ZERO rotated cubes, liquid-landing conservation handoff, and exact 0.000000 m solid ledger commits!
-    for (auto& ejecta : system.ejectaVoxels) {
+    // ZERO rotated cubes, deferred liquid-landing conservation handoff, and exact 0.000000 m solid ledger commits!
+    for (std::size_t ejectaIndex = 0U; ejectaIndex < system.ejectaVoxels.size(); ++ejectaIndex) {
+        auto& ejecta = system.ejectaVoxels[ejectaIndex];
+        if (ejecta.pendingLiquidAbsorption) {
+            // Any unabsorbed liquid-landing ejecta left unresolved from a prior step falls back conservatively to solid
+            // depositedVoxelPatches so zero ejecta packets can ever be silently dropped.
+            auto& ledger = ensureMutableLedger();
+            commitLandedBallisticEjectaIntoLedger(ledger, ejecta, system.planetRadiusMeters);
+            ledgerGeometryModified = true;
+            ejecta.pendingLiquidAbsorption = false;
+            ejecta.settled = true;
+            continue;
+        }
         ejecta.ageSeconds =
             std::max(0.0, bolideTimestampDifferenceSeconds(system.currentTimestamp, ejecta.launchTimestamp));
         const double clampedFlightSeconds = std::min(ejecta.ageSeconds, ejecta.flightDurationSeconds);
@@ -417,8 +428,11 @@ LiveSurfaceBolideStepOutcome advanceLiveSurfaceBolideSystem(
                 const double edgeMeters = static_cast<double>(ejecta.voxelEdgeMeters);
                 const double volumeCubicMeters = edgeMeters * edgeMeters * edgeMeters;
                 const double density = static_cast<double>(ejecta.densityKilogramsPerCubicMeter);
+                ejecta.pendingLiquidAbsorption = true;
                 outcome.landedIntoLiquidEjecta.push_back(LandedLiquidEjectaPacket{
+                    .ejectaVoxelIndex = ejectaIndex,
                     .landingDirectionUnit = landingDirectionUnit,
+                    .impactVelocityWorldMetersPerSecond = ejecta.worldVelocityMetersPerSecond,
                     .volumeCubicMeters = volumeCubicMeters,
                     .massKilograms = volumeCubicMeters * density,
                     .temperatureKelvin = static_cast<double>(ejecta.temperatureKelvin),
@@ -431,17 +445,33 @@ LiveSurfaceBolideStepOutcome advanceLiveSurfaceBolideSystem(
                 auto& ledger = ensureMutableLedger();
                 commitLandedBallisticEjectaIntoLedger(ledger, ejecta, system.planetRadiusMeters);
                 ledgerGeometryModified = true;
+                ejecta.settled = true;
             }
-            ejecta.settled = true;
         }
     }
 
     std::erase_if(system.incomingBolides, [](const ActiveIncomingBolide& entry) noexcept {
         return entry.impacted;
     });
-    std::erase_if(system.ejectaVoxels, [](const ActiveBallisticEjectaVoxel& entry) noexcept {
-        return entry.settled;
-    });
+    // Only erase settled solid ejecta; remap pending liquid packet indices if earlier solid entries were erased.
+    std::vector<std::size_t> remappedIndices(system.ejectaVoxels.size(), system.ejectaVoxels.size());
+    std::size_t writeIndex = 0U;
+    for (std::size_t readIndex = 0U; readIndex < system.ejectaVoxels.size(); ++readIndex) {
+        if (system.ejectaVoxels[readIndex].settled) {
+            continue;
+        }
+        remappedIndices[readIndex] = writeIndex;
+        if (writeIndex != readIndex) {
+            system.ejectaVoxels[writeIndex] = std::move(system.ejectaVoxels[readIndex]);
+        }
+        ++writeIndex;
+    }
+    system.ejectaVoxels.resize(writeIndex);
+    for (auto& packet : outcome.landedIntoLiquidEjecta) {
+        if (packet.ejectaVoxelIndex < remappedIndices.size()) {
+            packet.ejectaVoxelIndex = remappedIndices[packet.ejectaVoxelIndex];
+        }
+    }
 
     if (ledgerGeometryModified) {
         auto& ledger = ensureMutableLedger();
@@ -469,6 +499,52 @@ LiveSurfaceBolideStepOutcome advanceLiveSurfaceBolideSystem(
         ++system.visualRevision;
     }
     return outcome;
+}
+
+void resolveLandedLiquidEjectaHandoff(LiveSurfaceBolideSystem& system,
+                                      std::span<const LandedLiquidEjectaPacket> landedPackets,
+                                      std::span<const std::uint8_t> absorbedByFlowPatch, bool& craterLedgerChangedOut) {
+    craterLedgerChangedOut = false;
+    if (landedPackets.empty() || system.ejectaVoxels.empty()) {
+        return;
+    }
+    std::shared_ptr<LiveBolideCraterLedger> mutableLedger;
+    const auto ensureMutableLedger = [&]() -> LiveBolideCraterLedger& {
+        if (!mutableLedger) {
+            mutableLedger = system.craterLedger ? std::make_shared<LiveBolideCraterLedger>(*system.craterLedger)
+                                                : std::make_shared<LiveBolideCraterLedger>();
+        }
+        return *mutableLedger;
+    };
+
+    for (std::size_t packetIndex = 0U; packetIndex < landedPackets.size(); ++packetIndex) {
+        const std::size_t ejectaIndex = landedPackets[packetIndex].ejectaVoxelIndex;
+        if (ejectaIndex >= system.ejectaVoxels.size()) {
+            continue;
+        }
+        auto& ejecta = system.ejectaVoxels[ejectaIndex];
+        if (!ejecta.pendingLiquidAbsorption) {
+            continue;
+        }
+        const bool wasAbsorbed = packetIndex < absorbedByFlowPatch.size() && absorbedByFlowPatch[packetIndex] != 0U;
+        if (!wasAbsorbed) {
+            auto& ledger = ensureMutableLedger();
+            commitLandedBallisticEjectaIntoLedger(ledger, ejecta, system.planetRadiusMeters);
+            craterLedgerChangedOut = true;
+        }
+        ejecta.pendingLiquidAbsorption = false;
+        ejecta.settled = true;
+    }
+
+    std::erase_if(system.ejectaVoxels, [](const ActiveBallisticEjectaVoxel& entry) noexcept {
+        return entry.settled;
+    });
+    if (mutableLedger) {
+        ++mutableLedger->ledgerRevision;
+        mutableLedger->currentTimestamp = system.currentTimestamp;
+        system.craterLedger = std::move(mutableLedger);
+        ++system.visualRevision;
+    }
 }
 
 std::optional<ActiveInboundBolideWarning> findNearbyInboundBolideWarning(

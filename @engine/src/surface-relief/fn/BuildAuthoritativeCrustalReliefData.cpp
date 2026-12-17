@@ -1,4 +1,4 @@
-// Cohesive authoritative crustal relief data extractor and 2-entry cache (~290 lines): extracts unified
+// Cohesive authoritative crustal relief data extractor and 2-entry cache (317 lines): extracts unified
 // surface elevations, skin temperatures, stratigraphy, crater index, and optical properties in parallel.
 #include "surface-relief/fn/BuildAuthoritativeCrustalReliefData.hpp"
 
@@ -8,6 +8,7 @@
 #include "spherical-multigrid/fn/AcquireSphericalGridHierarchy.hpp"
 #include "surface-relief/fn/EvaluateCrustalStratigraphyOptical.hpp"
 #include "surface-relief/fn/EvaluateUnifiedCrustalPoint.hpp"
+#include "surface-relief/fn/ExtractAuthoritativeMoltenSurface.hpp"
 #include "surface-relief/fn/ReadSurfaceColumnProperties.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
 #include "work-queue/service/WorkQueue.hpp"
@@ -47,6 +48,7 @@ struct CachedAuthoritativeReliefEntry {
     std::weak_ptr<const void> matterFieldsOwner;
     const void* crustalSurfacePointer = nullptr;
     const void* matterFieldsPointer = nullptr;
+    std::uint64_t planetSeed = 0U;
     std::uint64_t crustalSurfaceRevision = 0U;
     std::uint64_t matterRevision = 0U;
     double meanSurfaceRadiusMeters = 0.0;
@@ -98,6 +100,9 @@ void runWithOptionalSharedWorkQueue(core::WorkQueue* explicitWorkQueue, std::siz
     const auto& mantleGrid = *matter.grid;
     const double meanRadiusMeters = matter.reference.meanSurfaceRadiusMeters;
     data.meanSurfaceRadiusMeters = meanRadiusMeters;
+    data.planetSeed = snapshot.planetSeed;
+    const auto componentLaws = simulation::thermodynamics::defaultComponentLaws();
+    const auto mantleMoltenStates = evaluateMantleColumnMoltenStates(snapshot, componentLaws);
 
     if (hasUsableCrustalSurfaceState(snapshot)) {
         const auto& sharedCrustalOwner =
@@ -113,7 +118,6 @@ void runWithOptionalSharedWorkQueue(core::WorkQueue* explicitWorkQueue, std::siz
             mapping->mantleColumnCount == mantleGrid.totalCellCount) {
             const auto& surfaceGrid = hierarchy->gridsByLevel.back();
             const std::uint32_t cellCount = crustalSurface.cellCount;
-            const auto componentLaws = simulation::thermodynamics::defaultComponentLaws();
             const SpeciesOpticalLookup opticalLookup = buildSpeciesOpticalLookup(componentLaws);
             const auto speciesLookup = simulation::crustalSurface::buildSpeciesPropertyLookup(componentLaws);
 
@@ -157,6 +161,19 @@ void runWithOptionalSharedWorkQueue(core::WorkQueue* explicitWorkQueue, std::siz
                 }
             }
 
+            // Extract authoritative per-cell molten fluid depth, liquid fraction, EOS melting window, and 1-ring
+            // shoreline adjacency strictly from simulation mantle columns + CrustalSurfaceState fluid inventories.
+            AuthoritativeMoltenSurfaceFields moltenFields = extractAuthoritativeMoltenSurfaceFields(
+                *surfaceGrid, data.cellSurfaceTemperaturesKelvin, mantleMoltenStates, mapping.get(), &crustalSurface,
+                &speciesLookup);
+            data.hasAuthoritativeMoltenSurface = moltenFields.hasAnyMoltenSurface;
+            data.cellMobileFluidDepthMeters = std::move(moltenFields.cellMobileFluidDepthMeters);
+            data.cellLiquidMassFractions = std::move(moltenFields.cellLiquidMassFractions);
+            data.cellSolidusTemperaturesKelvin = std::move(moltenFields.cellSolidusTemperaturesKelvin);
+            data.cellLiquidusTemperaturesKelvin = std::move(moltenFields.cellLiquidusTemperaturesKelvin);
+            data.cellMeltPercolationThresholds = std::move(moltenFields.cellMeltPercolationThresholds);
+            data.cellHasNearbyMoltenFluid = std::move(moltenFields.cellHasNearbyMoltenFluid);
+
             // Alias authoritative ImpactCraterCatalog via shared_ptr aliasing constructor (zero copy!) and build
             // derived spatial acceleration index once for all views and queries.
             auto spatialIndex = std::make_shared<const simulation::crustalImpacts::ImpactCraterSpatialIndex>(
@@ -184,6 +201,15 @@ void runWithOptionalSharedWorkQueue(core::WorkQueue* explicitWorkQueue, std::siz
         data.cellSurfaceTemperaturesKelvin[columnIndex] = properties.temperatureKelvin;
         data.cellTopMatteAlbedosRgb[columnIndex] = properties.matteAlbedoRgb;
     }
+    AuthoritativeMoltenSurfaceFields fallbackMoltenFields = extractAuthoritativeMoltenSurfaceFields(
+        mantleGrid, data.cellSurfaceTemperaturesKelvin, mantleMoltenStates, nullptr, nullptr, nullptr);
+    data.hasAuthoritativeMoltenSurface = fallbackMoltenFields.hasAnyMoltenSurface;
+    data.cellMobileFluidDepthMeters = std::move(fallbackMoltenFields.cellMobileFluidDepthMeters);
+    data.cellLiquidMassFractions = std::move(fallbackMoltenFields.cellLiquidMassFractions);
+    data.cellSolidusTemperaturesKelvin = std::move(fallbackMoltenFields.cellSolidusTemperaturesKelvin);
+    data.cellLiquidusTemperaturesKelvin = std::move(fallbackMoltenFields.cellLiquidusTemperaturesKelvin);
+    data.cellMeltPercolationThresholds = std::move(fallbackMoltenFields.cellMeltPercolationThresholds);
+    data.cellHasNearbyMoltenFluid = std::move(fallbackMoltenFields.cellHasNearbyMoltenFluid);
     return data;
 }
 
@@ -242,6 +268,7 @@ std::shared_ptr<const AuthoritativeCrustalReliefData> acquireAuthoritativeCrusta
     const auto& matter = *snapshot.sample->matter;
     const void* crustalPointer = sharedCrustalOwner.get();
     const void* fieldsPointer = matter.fields.get();
+    const std::uint64_t planetSeed = snapshot.planetSeed;
     const std::uint64_t crustalRevision = sharedCrustalOwner->revision;
     const std::uint64_t matterRevision = matter.fields->revision;
     const double meanRadiusMeters = matter.reference.meanSurfaceRadiusMeters;
@@ -251,8 +278,9 @@ std::shared_ptr<const AuthoritativeCrustalReliefData> acquireAuthoritativeCrusta
         const std::lock_guard lock(cache.mutex);
         for (const auto& entry : cache.entries) {
             if (entry.data && entry.crustalSurfacePointer == crustalPointer &&
-                entry.matterFieldsPointer == fieldsPointer && entry.crustalSurfaceRevision == crustalRevision &&
-                entry.matterRevision == matterRevision && entry.meanSurfaceRadiusMeters == meanRadiusMeters &&
+                entry.matterFieldsPointer == fieldsPointer && entry.planetSeed == planetSeed &&
+                entry.crustalSurfaceRevision == crustalRevision && entry.matterRevision == matterRevision &&
+                entry.meanSurfaceRadiusMeters == meanRadiusMeters &&
                 entry.crustalSurfaceOwner.lock().get() == crustalPointer &&
                 entry.matterFieldsOwner.lock().get() == fieldsPointer) {
                 return entry.data;
@@ -269,6 +297,7 @@ std::shared_ptr<const AuthoritativeCrustalReliefData> acquireAuthoritativeCrusta
             .matterFieldsOwner = matter.fields,
             .crustalSurfacePointer = crustalPointer,
             .matterFieldsPointer = fieldsPointer,
+            .planetSeed = planetSeed,
             .crustalSurfaceRevision = crustalRevision,
             .matterRevision = matterRevision,
             .meanSurfaceRadiusMeters = meanRadiusMeters,

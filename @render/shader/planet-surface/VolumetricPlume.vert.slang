@@ -12,7 +12,7 @@ float4 loadVolumetricPlumeWord(uint wordIndex) {
     return plumeInstances.words[min(wordIndex, 111u)];
 }
 
-static const float3 kPlumeBoxFaceNormals[6] = {
+static const float3 plumeBoxFaceNormals[6] = {
     float3(1.0, 0.0, 0.0),
     float3(-1.0, 0.0, 0.0),
     float3(0.0, 1.0, 0.0),
@@ -21,7 +21,7 @@ static const float3 kPlumeBoxFaceNormals[6] = {
     float3(0.0, 0.0, -1.0),
 };
 
-static const float3 kPlumeBoxTangentsU[6] = {
+static const float3 plumeBoxTangentsHorizontal[6] = {
     float3(0.0, 1.0, 0.0),
     float3(0.0, 0.0, 1.0),
     float3(0.0, 0.0, 1.0),
@@ -30,7 +30,7 @@ static const float3 kPlumeBoxTangentsU[6] = {
     float3(0.0, 1.0, 0.0),
 };
 
-static const float3 kPlumeBoxTangentsV[6] = {
+static const float3 plumeBoxTangentsVertical[6] = {
     float3(0.0, 0.0, 1.0),
     float3(0.0, 1.0, 0.0),
     float3(1.0, 0.0, 0.0),
@@ -39,7 +39,7 @@ static const float3 kPlumeBoxTangentsV[6] = {
     float3(1.0, 0.0, 0.0),
 };
 
-static const float2 kPlumeFaceQuadCorners[6] = {
+static const float2 plumeFaceQuadCorners[6] = {
     float2(-1.0, -1.0),
     float2(1.0, -1.0),
     float2(1.0, 1.0),
@@ -70,9 +70,9 @@ VolumetricPlumeVertexOutput vertexMain(uint vertexIdentifier : SV_VertexID, uint
 
     const uint faceIndex = min(vertexIdentifier / 6u, 5u);
     const uint cornerIndex = vertexIdentifier % 6u;
-    const float2 corner = kPlumeFaceQuadCorners[cornerIndex];
-    const float3 unitCorner =
-        kPlumeBoxFaceNormals[faceIndex] + corner.x * kPlumeBoxTangentsU[faceIndex] + corner.y * kPlumeBoxTangentsV[faceIndex];
+    const float2 corner = plumeFaceQuadCorners[cornerIndex];
+    const float3 unitCorner = plumeBoxFaceNormals[faceIndex] + corner.x * plumeBoxTangentsHorizontal[faceIndex] +
+                              corner.y * plumeBoxTangentsVertical[faceIndex];
     const float3 localPointMeters = lerp(boxMinimumMeters, boxMaximumMeters, unitCorner * 0.5 + 0.5);
 
     const float3 eyeRelativeVertexMeters =

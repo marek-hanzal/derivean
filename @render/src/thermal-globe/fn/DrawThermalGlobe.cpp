@@ -92,6 +92,8 @@ bool drawThermalGlobe(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* color
 
     const auto inverseViewProjection = glm::inverse(viewProjection);
     const bool diagnosticOverlayActive = hasPlanet && selectPlanetSurfaceMapLayer(*regionalMap, mapMode) != nullptr;
+    const bool isElevationLayer =
+        diagnosticOverlayActive && mapMode == engine::camera::OrbitalDiagnosticOverlayMode::Elevation;
     const float targetExposureScale = evaluateOrbitalGlobeCameraExposure(
         hasPlanet ? regionalMap : nullptr, clampedCamera, inverseViewProjection, observer, globeRadius, mapScale,
         emissivity, spaceSky, diagnosticOverlayActive);
@@ -134,7 +136,7 @@ bool drawThermalGlobe(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* color
             },
         .regionalGridCountsAndFlags = {0U, 0U, 0U, 0U},
         .rootHierarchyNodeIndices = {},
-        .outputModeAndPadding = {outputLinearHdr ? 1U : 0U, 0U, 0U, 0U},
+        .outputModeAndPadding = {outputLinearHdr ? 1U : 0U, isElevationLayer ? 1U : 0U, 0U, 0U},
     };
 
     if (hasPlanet && marker) {

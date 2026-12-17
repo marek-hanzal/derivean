@@ -29,7 +29,8 @@ std::shared_ptr<const SurfaceRelief> prepareSurfaceRelief(const planetRun::Snaps
                                 previous->planetaryCells->grid->subdivisionLevel == crustalSurface->subdivisionLevel &&
                                 previous->planetaryCells->grid->totalCellCount == crustalSurface->cellCount));
     if (previous && previous->sourceRunIdentity == snapshot.runIdentity &&
-        previous->sourceMatterRevision == fields.revision && crustalMatches &&
+        previous->sourceMatterRevision == fields.revision &&
+        previous->planetaryCells->planetSeed == snapshot.planetSeed && crustalMatches &&
         hasValidPlanetarySurfaceRelief(*previous->planetaryCells)) {
         return previous;
     }
@@ -45,7 +46,16 @@ std::shared_ptr<const SurfaceRelief> prepareSurfaceRelief(const planetRun::Snaps
         extracted->cellHorizonElevationsMeters, extracted->cellPlasticDamages, extracted->cellStratigraphy,
         extracted->usesCrustalSurfaceGrid, extracted->sourceCrustalSurfaceRevision, extracted->cellSlopeMagnitudes,
         extracted->impactCatalog, extracted->impactSpatialIndex, extracted->crustalSurface, snapshot.runIdentity,
-        fields.revision);
+        fields.revision, extracted->planetSeed);
+    if (extracted->hasAuthoritativeMoltenSurface) {
+        builtPlanetary.cellMobileFluidDepthMeters = extracted->cellMobileFluidDepthMeters;
+        builtPlanetary.cellLiquidMassFractions = extracted->cellLiquidMassFractions;
+        builtPlanetary.cellSolidusTemperaturesKelvin = extracted->cellSolidusTemperaturesKelvin;
+        builtPlanetary.cellLiquidusTemperaturesKelvin = extracted->cellLiquidusTemperaturesKelvin;
+        builtPlanetary.cellMeltPercolationThresholds = extracted->cellMeltPercolationThresholds;
+        builtPlanetary.cellHasNearbyMoltenFluid = extracted->cellHasNearbyMoltenFluid;
+        refreshPlanetarySurfaceReliefBounds(builtPlanetary);
+    }
     if (builtPlanetary.regionalCascadeCache != nullptr) {
         builtPlanetary.hasSurfaceGaps = true;
     }

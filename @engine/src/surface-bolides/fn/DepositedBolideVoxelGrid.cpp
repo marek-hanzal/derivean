@@ -104,8 +104,7 @@ void commitLandedBallisticEjectaIntoLedger(LiveBolideCraterLedger& ledger, const
                     static_cast<std::size_t>(existingReadOnly - targetPatch.columns.data());
                 auto& existing = targetPatch.columns[existingIndex];
                 const double existingTemperature = evaluateDepositedVoxelTemperatureKelvin(existing, arrivalTimestamp);
-                existing.addedHeightMeters =
-                    std::min(existing.addedHeightMeters + addedDeltaMeters, maximumDepositedColumnHeightMeters);
+                existing.addedHeightMeters += addedDeltaMeters;
                 existing.depositionTemperatureKelvin =
                     static_cast<float>(std::max(existingTemperature, arrivalTemperatureKelvin));
                 existing.ambientTemperatureKelvin = ejecta.ambientTemperatureKelvin;
@@ -132,7 +131,7 @@ void commitLandedBallisticEjectaIntoLedger(LiveBolideCraterLedger& ledger, const
             activePatch.columns.push_back(DepositedBolideVoxelColumn{
                 .cellX = cellX,
                 .cellY = cellY,
-                .addedHeightMeters = std::min(addedDeltaMeters, maximumDepositedColumnHeightMeters),
+                .addedHeightMeters = addedDeltaMeters,
                 .depositionTemperatureKelvin = static_cast<float>(arrivalTemperatureKelvin),
                 .ambientTemperatureKelvin = ejecta.ambientTemperatureKelvin,
                 .radiativeCoolingRateCoefficient = ejecta.radiativeCoolingRateCoefficient,

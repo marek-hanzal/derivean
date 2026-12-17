@@ -24,28 +24,42 @@ struct LocalCrustalElasticProperties {
 };
 
 // Strictly material-first probe of whether authoritative planetary state has genuine shallow molten silicate.
-// On cold dry rock, hasAuthoritativeShallowMelt is strictly false and all melt/heat fields are identically zero.
+// On cold dry rock, hasAuthoritativeShallowMelt is strictly false and all melt/heat/donor fields are identically zero.
 struct AuthoritativeMeltAvailabilitySample {
     bool hasAuthoritativeShallowMelt = false;
+    bool hasValidDonorCellIndex = false;
+    std::uint32_t donorCellIndex = 0U;
+    double donorCatchmentAreaSquareMeters = 0.0;
     double meltTemperatureKelvin = 0.0;
     double solidusTemperatureKelvin = 0.0;
     double liquidusTemperatureKelvin = 0.0;
     double availableMeltThicknessMeters = 0.0;
+    double initialTransferableMeltVolumeCubicMeters = 0.0;
+    double initialTransferableMeltMassKilograms = 0.0;
+    double initialTransferableMeltEnthalpyJoules = 0.0;
+    double liquidMassFraction = 0.0;
     double surfaceSkinTemperatureKelvin = 290.0;
     double densityKilogramsPerCubicMeter = 2950.0;
     double specificHeatJoulesPerKilogramKelvin = 1200.0;
+    double latentHeatOfFusionJoulesPerKilogram = 4.0e5;
     double liquidViscosityPascalSeconds = 100.0;
     double thermalEmissivity = 0.90;
     glm::vec3 meltMatteAlbedoRgb{0.052f, 0.044f, 0.038f};
 };
 
 // Computes exact isotropic elastic moduli and body/surface wave speeds from density and bulk modulus (nu = 0.25).
-[[nodiscard]] LocalCrustalElasticProperties computeElasticWaveSpeedsFromEos(
+[[nodiscard]] LocalCrustalElasticProperties computeElasticWaveSpeedsFromEquationOfState(
     double densityKilogramsPerCubicMeter, double bulkModulusPascals, double internalFrictionCoefficient,
     double cohesionPascals, double plasticDamage, double strainRateInvariantPerSecond,
     const glm::vec3& surfaceMatteAlbedoRgb) noexcept;
 
-// Queries authoritative L_surface crustal species, strain rate, damage, and EOS moduli at unitDirection.
+// Queries authoritative L_surface crustal species, strain rate, damage, and equation-of-state moduli for a world-fixed
+// surface Voronoi cell index.
+[[nodiscard]] LocalCrustalElasticProperties sampleCrustalElasticPropertiesForCell(
+    const planetRun::Snapshot* snapshot, const surfaceExplorer::SurfaceRelief* relief,
+    std::uint32_t surfaceCellIndex) noexcept;
+
+// Queries authoritative L_surface crustal species, strain rate, damage, and equation-of-state moduli at unitDirection.
 [[nodiscard]] LocalCrustalElasticProperties sampleLocalCrustalElasticProperties(
     const planetRun::Snapshot* snapshot, const surfaceExplorer::SurfaceRelief* relief,
     const glm::dvec3& unitDirection) noexcept;

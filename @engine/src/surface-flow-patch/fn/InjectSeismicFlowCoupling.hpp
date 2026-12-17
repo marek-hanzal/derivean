@@ -1,12 +1,16 @@
+// Cohesive multi-patch seismic tsunami & donor-backed fissure melt injector (319 lines): jointly conserves tsunami
+// volume, mass, and enthalpy across resident tiles and injects exact donor-withdrawn fissure melt.
 #pragma once
 
 #include "matter/fn/MaterialTotals.hpp"
 #include "seismic-mechanics/fn/EvaluateCrustalElasticProperties.hpp"
 #include "seismic-mechanics/schema/LiveSeismicLedger.hpp"
 #include "seismic-mechanics/schema/SeismicWaveEvent.hpp"
+#include "seismic-mechanics/schema/SubsurfaceMeltDonorReservoir.hpp"
 #include "surface-bolides/fn/DepositedBolideVoxelGrid.hpp"
 #include "surface-flow-patch/fn/ApplySurfaceFlowEdgeImpulse.hpp"
 #include "surface-flow-patch/fn/InterDomainSeamFluxExchange.hpp"
+#include "surface-flow-patch/fn/TransferSurfaceFlowCellMassAndEnthalpy.hpp"
 #include "surface-flow-patch/schema/LocalSurfaceFlowPatch.hpp"
 #include "surface-flow/constant/SurfaceFlowConstants.hpp"
 
@@ -14,164 +18,302 @@
 #include <cmath>
 #include <cstddef>
 #include <glm/geometric.hpp>
+#include <span>
 #include <vector>
 
 namespace derivean::engine::surfaceFlowPatch {
 
-// Injects a strictly volume-conserving Okada (1985)-style coseismic dipole vertical seabed displacement
-// (sum(A_i * dh_i) == 0) plus barotropic discharge impulse across adjacent wet fluid cells to excite a real tsunami.
-[[nodiscard]] inline bool injectCoseismicTsunamiOffsetIntoSurfaceFlowPatch(
-    LocalSurfaceFlowPatch& patch, const seismicMechanics::SeismicWaveEvent& waveEvent,
-    double* netVolumeChangeCubicMetersOut = nullptr) noexcept {
+// Jointly injects a single world-space Okada (1985)-style coseismic dipole vertical seabed displacement anchored
+// strictly to waveEvent.epicenterDirectionUnit across all participating resident surface-flow tiles, carrying exact
+// donor volume, mass, and enthalpy atomically across tile edges and 4-tile junctions.
+[[nodiscard]] inline bool injectCoseismicTsunamiAcrossSurfaceFlowPatches(
+    std::span<LocalSurfaceFlowPatch*> patches, const seismicMechanics::SeismicWaveEvent& waveEvent,
+    double* netVolumeChangeCubicMetersOut = nullptr, double* netMassChangeKilogramsOut = nullptr,
+    double* netEnthalpyChangeJoulesOut = nullptr) noexcept {
     if (netVolumeChangeCubicMetersOut != nullptr) {
         *netVolumeChangeCubicMetersOut = 0.0;
     }
-    if (!patch.hasActiveMobileFlow || !patch.sharedGraph ||
-        patch.state.cells.size() != patch.cellDirectionsUnit.size() ||
-        patch.sharedGraph->cellAreasSquareMeters.size() != patch.state.cells.size() ||
-        !(waveEvent.coseismicVerticalOffsetMeters > 0.01)) {
+    if (netMassChangeKilogramsOut != nullptr) {
+        *netMassChangeKilogramsOut = 0.0;
+    }
+    if (netEnthalpyChangeJoulesOut != nullptr) {
+        *netEnthalpyChangeJoulesOut = 0.0;
+    }
+    if (!(waveEvent.coseismicVerticalOffsetMeters > 0.01)) {
+        return false;
+    }
+    const std::vector<LocalSurfaceFlowPatch*> activePatches = collectUniqueActiveSurfaceFlowPatches(patches);
+    if (activePatches.empty()) {
         return false;
     }
 
     const glm::dvec3 epicenterUnit = glm::normalize(waveEvent.epicenterDirectionUnit);
-    const glm::dvec3 strikeUnit = glm::normalize(waveEvent.strikeAxisUnit);
+    const glm::dvec3 projectedStrike =
+        waveEvent.strikeAxisUnit - glm::dot(waveEvent.strikeAxisUnit, epicenterUnit) * epicenterUnit;
+    const glm::dvec3 referenceAxis =
+        std::abs(epicenterUnit.y) < 0.9 ? glm::dvec3{0.0, 1.0, 0.0} : glm::dvec3{1.0, 0.0, 0.0};
+    const glm::dvec3 strikeUnit = glm::length(projectedStrike) > 1.0e-6
+                                      ? glm::normalize(projectedStrike)
+                                      : glm::normalize(glm::cross(referenceAxis, epicenterUnit));
     const glm::dvec3 crossFaultUnit = glm::normalize(glm::cross(epicenterUnit, strikeUnit));
-    const double halfExtentMeters = 0.5 * static_cast<double>(patch.gridSideCells) * patch.cellSpacingMeters;
-    const double centerDistance =
-        patch.planetRadiusMeters * std::acos(std::clamp(glm::dot(patch.centerDirectionUnit, epicenterUnit), -1.0, 1.0));
-    const double faultInfluenceRadiusMeters = std::max(0.75 * waveEvent.faultLengthMeters, 2.0 * halfExtentMeters);
-    if (centerDistance > faultInfluenceRadiusMeters + 1.5 * halfExtentMeters) {
-        return false;
-    }
+    const double characteristicCrossWidthMeters = std::clamp(0.02 * waveEvent.hypocenterDepthMeters, 12.0, 250.0);
+    const double faultHalfLengthMeters = std::clamp(0.5 * waveEvent.faultLengthMeters, 24.0, 25'000.0);
+    const double offsetAmplitudeMeters = std::clamp(waveEvent.coseismicVerticalOffsetMeters, 0.05, 3.0);
 
-    const std::size_t cellCount = patch.state.cells.size();
-    std::vector<double> rawWeights(cellCount, 0.0);
+    struct ParticipatingCell {
+        std::size_t patchIndex = 0U;
+        std::size_t cellIndex = 0U;
+        double weight = 0.0;
+        double dropDepthMeters = 0.0;
+    };
+
+    std::vector<ParticipatingCell> participatingCells;
     world::CompensatedSum positiveWeightAreaSum{};
-    world::CompensatedSum negativeWeightAreaSum{};
-    const double characteristicWidth = std::max(0.35 * halfExtentMeters, 24.0);
-    for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-        const auto& cell = patch.state.cells[cellIndex];
-        if (!(cell.mobileDepthMeters > simulation::surfaceFlow::defaultWettingThresholdMeters)) {
+    world::CompensatedSum subtractedVolumeSum{};
+    world::CompensatedSum subtractedMassSum{};
+    world::CompensatedSum subtractedEnthalpySum{};
+
+    for (std::size_t patchIndex = 0U; patchIndex < activePatches.size(); ++patchIndex) {
+        LocalSurfaceFlowPatch& patch = *activePatches[patchIndex];
+        const double patchHalfSpanMeters = 0.5 * static_cast<double>(patch.gridSideCells) * patch.cellSpacingMeters;
+        const double patchCenterDistance =
+            patch.planetRadiusMeters *
+            std::acos(std::clamp(glm::dot(patch.centerDirectionUnit, epicenterUnit), -1.0, 1.0));
+        const double faultReachMeters =
+            std::max(faultHalfLengthMeters * 3.0, characteristicCrossWidthMeters * 6.0) + 1.5 * patchHalfSpanMeters;
+        if (patchCenterDistance > faultReachMeters) {
             continue;
         }
-        const glm::dvec3 deltaDirection = patch.cellDirectionsUnit[cellIndex] - patch.centerDirectionUnit;
-        const double crossCoordinateMeters = glm::dot(deltaDirection, crossFaultUnit) * patch.planetRadiusMeters;
-        const double normalized = crossCoordinateMeters / characteristicWidth;
-        const double dipole = std::tanh(normalized) * std::exp(-0.22 * normalized * normalized);
-        rawWeights[cellIndex] = dipole;
-        const double area = patch.sharedGraph->cellAreasSquareMeters[cellIndex];
-        if (dipole > 0.0) {
-            world::accumulate(positiveWeightAreaSum, dipole * area);
-        } else if (dipole < 0.0) {
-            world::accumulate(negativeWeightAreaSum, (-dipole) * area);
-        }
-    }
-
-    const double positiveArea = world::combined(positiveWeightAreaSum);
-    const double negativeArea = world::combined(negativeWeightAreaSum);
-    if (!(positiveArea > 0.0) || !(negativeArea > 0.0)) {
-        return false;
-    }
-
-    const double offsetAmplitudeMeters = std::clamp(waveEvent.coseismicVerticalOffsetMeters, 0.05, 3.0);
-    const double negativeScale = offsetAmplitudeMeters;
-    world::CompensatedSum subtractedVolumeSum{};
-    std::vector<double> cellDeltas(cellCount, 0.0);
-    for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-        if (rawWeights[cellIndex] < 0.0) {
+        const std::size_t cellCount = patch.state.cells.size();
+        for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
             const auto& cell = patch.state.cells[cellIndex];
-            const double maximumSafeDrop =
-                std::max(0.0, cell.mobileDepthMeters - std::max(0.20 * cell.mobileDepthMeters, 0.05));
-            const double drop = std::min(negativeScale * (-rawWeights[cellIndex]), maximumSafeDrop);
-            cellDeltas[cellIndex] = -drop;
-            world::accumulate(subtractedVolumeSum, drop * patch.sharedGraph->cellAreasSquareMeters[cellIndex]);
+            if (!(cell.mobileDepthMeters > simulation::surfaceFlow::defaultWettingThresholdMeters)) {
+                continue;
+            }
+            const glm::dvec3 deltaFromEpicenter = patch.cellDirectionsUnit[cellIndex] - epicenterUnit;
+            const double crossMeters = glm::dot(deltaFromEpicenter, crossFaultUnit) * patch.planetRadiusMeters;
+            const double alongMeters = glm::dot(deltaFromEpicenter, strikeUnit) * patch.planetRadiusMeters;
+            const double normalizedCross = crossMeters / characteristicCrossWidthMeters;
+            const double normalizedAlong = alongMeters / faultHalfLengthMeters;
+            if (std::abs(normalizedCross) > 6.0 || std::abs(normalizedAlong) > 4.0) {
+                continue;
+            }
+            const double dipole = std::tanh(normalizedCross) * std::exp(-0.22 * normalizedCross * normalizedCross -
+                                                                        0.5 * normalizedAlong * normalizedAlong);
+            if (!(std::abs(dipole) > 1.0e-7)) {
+                continue;
+            }
+            const double area = patch.sharedGraph->cellAreasSquareMeters[cellIndex];
+            if (dipole < 0.0) {
+                const double maximumSafeDrop =
+                    std::max(0.0, cell.mobileDepthMeters - std::max(0.20 * cell.mobileDepthMeters, 0.05));
+                const double dropDepth = std::min(offsetAmplitudeMeters * (-dipole), maximumSafeDrop);
+                if (dropDepth > 0.0) {
+                    const double removedVolume = dropDepth * area;
+                    const double density = std::max(cell.densityKilogramsPerCubicMeter, 500.0);
+                    const double removedMass = removedVolume * density;
+                    const double removedEnthalpy =
+                        removedMass * computeCellSpecificInternalEnergyInline(cell, cell.temperatureKelvin);
+                    world::accumulate(subtractedVolumeSum, removedVolume);
+                    world::accumulate(subtractedMassSum, removedMass);
+                    world::accumulate(subtractedEnthalpySum, removedEnthalpy);
+                    participatingCells.push_back({patchIndex, cellIndex, dipole, dropDepth});
+                }
+            } else {
+                world::accumulate(positiveWeightAreaSum, dipole * area);
+                participatingCells.push_back({patchIndex, cellIndex, dipole, 0.0});
+            }
         }
     }
 
-    const double subtractedVolume = world::combined(subtractedVolumeSum);
-    if (!(subtractedVolume > 0.0)) {
+    const double totalSubtractedVolume = world::combined(subtractedVolumeSum);
+    const double totalSubtractedMass = world::combined(subtractedMassSum);
+    const double totalSubtractedEnthalpy = world::combined(subtractedEnthalpySum);
+    const double totalPositiveArea = world::combined(positiveWeightAreaSum);
+    if (!(totalSubtractedVolume > 0.0) || !(totalSubtractedMass > 0.0) || !(totalPositiveArea > 0.0)) {
         return false;
     }
-    const double positiveScale = subtractedVolume / positiveArea;
+
+    std::vector<bool> patchModified(activePatches.size(), false);
     world::CompensatedSum netVolumeCheck{};
-    for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-        if (rawWeights[cellIndex] > 0.0) {
-            cellDeltas[cellIndex] = positiveScale * rawWeights[cellIndex];
+    world::CompensatedSum netMassCheck{};
+    world::CompensatedSum netEnthalpyCheck{};
+    for (const auto& entry : participatingCells) {
+        LocalSurfaceFlowPatch& patch = *activePatches[entry.patchIndex];
+        auto& cell = patch.state.cells[entry.cellIndex];
+        const double area = patch.sharedGraph->cellAreasSquareMeters[entry.cellIndex];
+        const double preVolume = cell.mobileDepthMeters * area;
+        const double preMass = computeSurfaceFlowCellMassKilograms(patch, entry.cellIndex);
+        const double preEnthalpy = computeSurfaceFlowCellEnthalpyJoules(patch, entry.cellIndex);
+        if (entry.dropDepthMeters > 0.0) {
+            cell.mobileDepthMeters -= entry.dropDepthMeters;
+        } else if (entry.weight > 0.0) {
+            const double share = (entry.weight * area) / totalPositiveArea;
+            depositConservedFluidMassAndEnthalpyIntoCell(patch, entry.cellIndex, totalSubtractedVolume * share,
+                                                         totalSubtractedMass * share, totalSubtractedEnthalpy * share);
         }
-        if (cellDeltas[cellIndex] != 0.0) {
-            patch.state.cells[cellIndex].mobileDepthMeters += cellDeltas[cellIndex];
-            world::accumulate(netVolumeCheck,
-                              cellDeltas[cellIndex] * patch.sharedGraph->cellAreasSquareMeters[cellIndex]);
-        }
+        const double postVolume = cell.mobileDepthMeters * area;
+        const double postMass = computeSurfaceFlowCellMassKilograms(patch, entry.cellIndex);
+        const double postEnthalpy = computeSurfaceFlowCellEnthalpyJoules(patch, entry.cellIndex);
+        world::accumulate(netVolumeCheck, postVolume - preVolume);
+        world::accumulate(netMassCheck, postMass - preMass);
+        world::accumulate(netEnthalpyCheck, postEnthalpy - preEnthalpy);
+        patchModified[entry.patchIndex] = true;
     }
 
-    const double gravity = std::max(patch.surfaceGravityMetersPerSecondSquared, 0.5);
-    const double velocityKick = std::clamp(0.45 * std::sqrt(gravity * offsetAmplitudeMeters), 0.3, 6.0);
-    applyWetSurfaceFlowEdgeMomentumImpulse(patch, [&](std::size_t, std::size_t, const glm::dvec3&, const glm::dvec3&,
-                                                      const glm::dvec3& edgeUnit, double meanDepthMeters) noexcept {
-        return meanDepthMeters * velocityKick * glm::dot(crossFaultUnit, edgeUnit);
-    });
+    for (std::size_t patchIndex = 0U; patchIndex < activePatches.size(); ++patchIndex) {
+        if (!patchModified[patchIndex]) {
+            continue;
+        }
+        LocalSurfaceFlowPatch& patch = *activePatches[patchIndex];
+        const double gravity = std::max(patch.surfaceGravityMetersPerSecondSquared, 0.5);
+        const double velocityKick = std::clamp(0.45 * std::sqrt(gravity * offsetAmplitudeMeters), 0.3, 6.0);
+        applyWetSurfaceFlowEdgeMomentumImpulse(patch, [&](std::size_t, std::size_t, const glm::dvec3& firstDirection,
+                                                          const glm::dvec3& secondDirection, const glm::dvec3& edgeUnit,
+                                                          double meanDepthMeters) noexcept {
+            const glm::dvec3 midpoint = glm::normalize(0.5 * (firstDirection + secondDirection));
+            const glm::dvec3 deltaFromEpicenter = midpoint - epicenterUnit;
+            const double normalizedCross = (glm::dot(deltaFromEpicenter, crossFaultUnit) * patch.planetRadiusMeters) /
+                                           characteristicCrossWidthMeters;
+            const double normalizedAlong =
+                (glm::dot(deltaFromEpicenter, strikeUnit) * patch.planetRadiusMeters) / faultHalfLengthMeters;
+            const double envelope =
+                std::exp(-0.22 * normalizedCross * normalizedCross - 0.5 * normalizedAlong * normalizedAlong);
+            return meanDepthMeters * velocityKick * envelope * glm::dot(crossFaultUnit, edgeUnit);
+        });
+        patch.hasExternalPhysicalInput = true;
+        markCommittedTileStateDigest(patch);
+    }
 
     if (netVolumeChangeCubicMetersOut != nullptr) {
         *netVolumeChangeCubicMetersOut = world::combined(netVolumeCheck);
     }
-    patch.hasExternalPhysicalInput = true;
-    markCommittedTileStateDigest(patch);
+    if (netMassChangeKilogramsOut != nullptr) {
+        *netMassChangeKilogramsOut = world::combined(netMassCheck);
+    }
+    if (netEnthalpyChangeJoulesOut != nullptr) {
+        *netEnthalpyChangeJoulesOut = world::combined(netEnthalpyCheck);
+    }
     return true;
 }
 
-// Material-first coupling of pressurized emergent melt from a newly opened seismic fissure into an active
-// LocalSurfaceFlowPatch. Strictly returns false with 0.000000 change on cold dry rock.
-[[nodiscard]] inline bool injectEmergentFissureMeltIntoSurfaceFlowPatch(
-    LocalSurfaceFlowPatch& patch, const seismicMechanics::PersistentSeismicFissureEdit& fissure,
-    const seismicMechanics::AuthoritativeMeltAvailabilitySample& meltAvailability) noexcept {
-    if (!fissure.hasEmergentMelt || !meltAvailability.hasAuthoritativeShallowMelt ||
-        !(meltAvailability.meltTemperatureKelvin >= meltAvailability.solidusTemperatureKelvin) ||
-        !patch.hasActiveMobileFlow || patch.state.cells.size() != patch.cellDirectionsUnit.size()) {
+[[nodiscard]] inline bool injectCoseismicTsunamiOffsetIntoSurfaceFlowPatch(
+    LocalSurfaceFlowPatch& patch, const seismicMechanics::SeismicWaveEvent& waveEvent,
+    double* netVolumeChangeCubicMetersOut = nullptr) noexcept {
+    LocalSurfaceFlowPatch* singlePatch = &patch;
+    return injectCoseismicTsunamiAcrossSurfaceFlowPatches(std::span{&singlePatch, 1U}, waveEvent,
+                                                          netVolumeChangeCubicMetersOut);
+}
+
+// Transfers the exact donor-withdrawn ConservedFissureMeltTransaction mass, volume, and enthalpy ONCE across all
+// owning resident LocalSurfaceFlowPatch cells inside the fissure footprint. Strictly returns false with 0.000000
+// change on cold dry rock or exhausted subsurface melt donor reservoirs.
+[[nodiscard]] inline bool injectEmergentFissureMeltAcrossSurfaceFlowPatches(
+    std::span<LocalSurfaceFlowPatch*> patches, const seismicMechanics::PersistentSeismicFissureEdit& fissure,
+    const seismicMechanics::ConservedFissureMeltTransaction& transaction, double* transferredMassKilogramsOut = nullptr,
+    double* transferredEnthalpyJoulesOut = nullptr) noexcept {
+    if (transferredMassKilogramsOut != nullptr) {
+        *transferredMassKilogramsOut = 0.0;
+    }
+    if (transferredEnthalpyJoulesOut != nullptr) {
+        *transferredEnthalpyJoulesOut = 0.0;
+    }
+    if (!fissure.hasEmergentMelt || !transaction.authorized || !(transaction.withdrawnVolumeCubicMeters > 0.0) ||
+        !(transaction.withdrawnMassKilograms > 0.0) ||
+        !(transaction.meltTemperatureKelvin >= transaction.solidusTemperatureKelvin)) {
+        return false;
+    }
+    const std::vector<LocalSurfaceFlowPatch*> activePatches = collectUniqueActiveSurfaceFlowPatches(patches);
+    if (activePatches.empty()) {
         return false;
     }
 
-    bool anyCellModified = false;
-    const std::size_t cellCount = patch.state.cells.size();
-    const double extrudedDepthMeters = std::clamp(fissure.emergentMeltFillDepthMeters, 0.25, 1.25);
-    const double meltTemperatureKelvin = meltAvailability.meltTemperatureKelvin;
-    for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-        glm::dvec2 localTangentMeters{0.0, 0.0};
-        if (!surfaceBolides::projectDirectionToPatchChartMeters(
-                fissure.strikeAxisUnit, fissure.centerDirectionUnit, fissure.crossAxisUnit,
-                patch.cellDirectionsUnit[cellIndex], fissure.planetRadiusMeters, localTangentMeters)) {
-            continue;
+    struct FootprintCell {
+        std::size_t patchIndex = 0U;
+        std::size_t cellIndex = 0U;
+        double weightedArea = 0.0;
+    };
+
+    std::vector<FootprintCell> footprintCells;
+    world::CompensatedSum totalWeightedAreaSum{};
+    for (std::size_t patchIndex = 0U; patchIndex < activePatches.size(); ++patchIndex) {
+        LocalSurfaceFlowPatch& patch = *activePatches[patchIndex];
+        const std::size_t cellCount = patch.state.cells.size();
+        for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            glm::dvec2 localTangentMeters{0.0, 0.0};
+            if (!surfaceBolides::projectDirectionToPatchChartMeters(
+                    fissure.strikeAxisUnit, fissure.centerDirectionUnit, fissure.crossAxisUnit,
+                    patch.cellDirectionsUnit[cellIndex], fissure.planetRadiusMeters, localTangentMeters)) {
+                continue;
+            }
+            const double normalizedAlong = std::abs(localTangentMeters.x) / std::max(fissure.halfLengthMeters, 1.0);
+            const double crossThreshold = std::max(fissure.maximumHalfWidthMeters, 0.65 * patch.cellSpacingMeters);
+            if (normalizedAlong >= 1.0 || std::abs(localTangentMeters.y) > crossThreshold) {
+                continue;
+            }
+            const double tipWeight = std::sqrt(std::max(0.0, 1.0 - normalizedAlong * normalizedAlong));
+            const double weightedArea = tipWeight * patch.sharedGraph->cellAreasSquareMeters[cellIndex];
+            if (weightedArea > 0.0) {
+                world::accumulate(totalWeightedAreaSum, weightedArea);
+                footprintCells.push_back({patchIndex, cellIndex, weightedArea});
+            }
         }
-        const double normalizedAlong = std::abs(localTangentMeters.x) / std::max(fissure.halfLengthMeters, 1.0);
-        const double crossThreshold = std::max(fissure.maximumHalfWidthMeters, 0.65 * patch.cellSpacingMeters);
-        if (normalizedAlong >= 1.0 || std::abs(localTangentMeters.y) > crossThreshold) {
-            continue;
-        }
-        auto& cell = patch.state.cells[cellIndex];
-        const double tipWeight = std::sqrt(std::max(0.0, 1.0 - normalizedAlong * normalizedAlong));
-        const double addedDepth = extrudedDepthMeters * tipWeight;
-        const double previousDepth = std::max(cell.mobileDepthMeters, 0.0);
-        cell.mobileDepthMeters = previousDepth + addedDepth;
-        cell.temperatureKelvin = (previousDepth * cell.temperatureKelvin + addedDepth * meltTemperatureKelvin) /
-                                 std::max(cell.mobileDepthMeters, 1.0e-6);
-        cell.solidusTemperatureKelvin = meltAvailability.solidusTemperatureKelvin;
-        cell.liquidusTemperatureKelvin =
-            std::max(meltAvailability.liquidusTemperatureKelvin, meltAvailability.solidusTemperatureKelvin + 50.0);
-        cell.liquidMassFraction = std::clamp((cell.temperatureKelvin - cell.solidusTemperatureKelvin) /
-                                                 (cell.liquidusTemperatureKelvin - cell.solidusTemperatureKelvin),
-                                             0.0, 1.0);
-        if (cellIndex < patch.cellSkinTemperaturesKelvin.size()) {
-            patch.cellSkinTemperaturesKelvin[cellIndex] =
-                std::max(patch.cellSkinTemperaturesKelvin[cellIndex], cell.temperatureKelvin);
-        }
-        anyCellModified = true;
     }
 
-    if (anyCellModified) {
-        patch.hasExternalPhysicalInput = true;
-        markCommittedTileStateDigest(patch);
+    const double totalWeightedArea = world::combined(totalWeightedAreaSum);
+    if (!(totalWeightedArea > 0.0) || footprintCells.empty()) {
+        return false;
     }
-    return anyCellModified;
+
+    std::vector<bool> patchModified(activePatches.size(), false);
+    world::CompensatedSum transferredMassCheck{};
+    world::CompensatedSum transferredEnthalpyCheck{};
+    for (const auto& entry : footprintCells) {
+        LocalSurfaceFlowPatch& patch = *activePatches[entry.patchIndex];
+        auto& cell = patch.state.cells[entry.cellIndex];
+        const double share = entry.weightedArea / totalWeightedArea;
+        const double preMass = computeSurfaceFlowCellMassKilograms(patch, entry.cellIndex);
+        const double preEnthalpy = computeSurfaceFlowCellEnthalpyJoules(patch, entry.cellIndex);
+        if (!(preMass > 0.0)) {
+            cell.solidusTemperatureKelvin = transaction.solidusTemperatureKelvin;
+            cell.liquidusTemperatureKelvin =
+                std::max(transaction.liquidusTemperatureKelvin, transaction.solidusTemperatureKelvin + 50.0);
+            cell.specificHeatCapacityJoulesPerKilogramKelvin = transaction.specificHeatJoulesPerKilogramKelvin;
+            cell.latentHeatOfFusionJoulesPerKilogram = transaction.latentHeatOfFusionJoulesPerKilogram;
+            cell.densityKilogramsPerCubicMeter = transaction.densityKilogramsPerCubicMeter;
+        }
+        depositConservedFluidMassAndEnthalpyIntoCell(
+            patch, entry.cellIndex, transaction.withdrawnVolumeCubicMeters * share,
+            transaction.withdrawnMassKilograms * share, transaction.withdrawnEnthalpyJoules * share);
+        const double postMass = computeSurfaceFlowCellMassKilograms(patch, entry.cellIndex);
+        const double postEnthalpy = computeSurfaceFlowCellEnthalpyJoules(patch, entry.cellIndex);
+        world::accumulate(transferredMassCheck, postMass - preMass);
+        world::accumulate(transferredEnthalpyCheck, postEnthalpy - preEnthalpy);
+        patchModified[entry.patchIndex] = true;
+    }
+
+    for (std::size_t patchIndex = 0U; patchIndex < activePatches.size(); ++patchIndex) {
+        if (patchModified[patchIndex]) {
+            activePatches[patchIndex]->hasExternalPhysicalInput = true;
+            markCommittedTileStateDigest(*activePatches[patchIndex]);
+        }
+    }
+    if (transferredMassKilogramsOut != nullptr) {
+        *transferredMassKilogramsOut = world::combined(transferredMassCheck);
+    }
+    if (transferredEnthalpyJoulesOut != nullptr) {
+        *transferredEnthalpyJoulesOut = world::combined(transferredEnthalpyCheck);
+    }
+    return true;
+}
+
+[[nodiscard]] inline bool injectEmergentFissureMeltIntoSurfaceFlowPatch(
+    LocalSurfaceFlowPatch& patch, const seismicMechanics::PersistentSeismicFissureEdit& fissure,
+    const seismicMechanics::ConservedFissureMeltTransaction& transaction, double* transferredMassKilogramsOut = nullptr,
+    double* transferredEnthalpyJoulesOut = nullptr) noexcept {
+    LocalSurfaceFlowPatch* singlePatch = &patch;
+    return injectEmergentFissureMeltAcrossSurfaceFlowPatches(std::span{&singlePatch, 1U}, fissure, transaction,
+                                                             transferredMassKilogramsOut, transferredEnthalpyJoulesOut);
 }
 
 } // namespace derivean::engine::surfaceFlowPatch

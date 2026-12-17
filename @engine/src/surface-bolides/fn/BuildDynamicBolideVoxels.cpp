@@ -1,4 +1,4 @@
-// Cohesive dynamic bolide voxel & crater edit builder (~333 lines): generates irregular 3D bolide clusters,
+// Cohesive dynamic bolide voxel & crater edit builder (338 lines): generates irregular 3D bolide clusters,
 // persistent crater records with meteorite-class albedo/emissivity profiles, and non-rotating grid-aligned GPU
 // instances including blazing progressively tapered incoming wake trails and flying ballistic ejecta.
 #include "surface-bolides/fn/BuildDynamicBolideVoxels.hpp"
@@ -321,7 +321,7 @@ void collectDynamicSurfaceVoxelInstances(const LiveSurfaceBolideSystem& system,
     }
 
     for (const auto& ejecta : system.ejectaVoxels) {
-        if (ejecta.settled) {
+        if (ejecta.settled || ejecta.pendingLiquidAbsorption) {
             continue;
         }
         instancesOut.push_back(DynamicSurfaceVoxelInstance{

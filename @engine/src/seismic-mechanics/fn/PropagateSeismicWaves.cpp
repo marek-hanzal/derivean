@@ -1,3 +1,5 @@
+// Cohesive seismic P/S/Rayleigh wave arrival & Berlage wavelet propagator (265 lines): computes causal hypocentral
+// arrival times and C^2-displacement / C^0-acceleration ground motion for observer and near-field sites.
 #include "seismic-mechanics/fn/PropagateSeismicWaves.hpp"
 
 #include "seismic-mechanics/constant/SeismicMechanicsConstants.hpp"
@@ -17,8 +19,8 @@ struct CausalWaveletDerivatives {
     double acceleration = 0.0;
 };
 
-// Strictly causal Berlage-modulated sinusoid: zero for tau <= 0, smooth C1 onset, finite energy decay,
-// with exact analytical 1st and 2nd time derivatives for physical velocity and peak ground acceleration.
+// Strictly causal n=2 Berlage-modulated sinusoid: zero for tau <= 0, smooth C^2 displacement / C^1 velocity / C^0
+// acceleration onset at tau = 0+ (zero onset jump), finite energy decay, and exact analytical time derivatives.
 [[nodiscard]] CausalWaveletDerivatives evaluateCausalSeismicWavelet(double timeSinceArrivalSeconds,
                                                                     double angularFrequencyRadiansPerSecond,
                                                                     double envelopeDecaySeconds,
@@ -27,14 +29,15 @@ struct CausalWaveletDerivatives {
         return {};
     }
     const double scaledTime = timeSinceArrivalSeconds / envelopeDecaySeconds;
-    if (scaledTime > 14.0) {
+    if (scaledTime > 10.0) {
         return {};
     }
-    const double decay = std::exp(1.0 - scaledTime);
-    const double envelope = scaledTime * decay;
-    const double envelopeFirstDerivative = ((1.0 - scaledTime) / envelopeDecaySeconds) * decay;
-    const double envelopeSecondDerivative =
-        ((scaledTime - 2.0) / (envelopeDecaySeconds * envelopeDecaySeconds)) * decay;
+    const double decay = std::exp(2.0 * (1.0 - scaledTime));
+    const double envelope = scaledTime * scaledTime * decay;
+    const double envelopeFirstDerivative = ((2.0 * scaledTime * (1.0 - scaledTime)) / envelopeDecaySeconds) * decay;
+    const double envelopeSecondDerivative = ((2.0 * (1.0 - 4.0 * scaledTime + 2.0 * scaledTime * scaledTime)) /
+                                             (envelopeDecaySeconds * envelopeDecaySeconds)) *
+                                            decay;
 
     const double phase = angularFrequencyRadiansPerSecond * timeSinceArrivalSeconds + phaseShiftRadians;
     const double sineValue = std::sin(phase);
@@ -58,13 +61,50 @@ SeismicWaveArrivalTimesSeconds computeSeismicWaveArrivalTimesSeconds(const Seism
     const double safeEpicentral = std::max(epicentralDistanceMeters, 0.0);
     const double hypocentralDistanceMeters = std::hypot(safeEpicentral, std::max(waveEvent.hypocenterDepthMeters, 0.0));
     const double safePrimarySpeed = std::max(waveEvent.primaryWaveSpeedMetersPerSecond, 500.0);
-    const double safeShearSpeed = std::max(waveEvent.shearWaveSpeedMetersPerSecond, 300.0);
-    const double safeRayleighSpeed = std::max(waveEvent.rayleighWaveSpeedMetersPerSecond, 250.0);
+    const double safeShearSpeed = std::clamp(waveEvent.shearWaveSpeedMetersPerSecond, 300.0, 0.99 * safePrimarySpeed);
+    const double safeRayleighSpeed =
+        std::clamp(waveEvent.rayleighWaveSpeedMetersPerSecond, 250.0, 0.99 * safeShearSpeed);
     return SeismicWaveArrivalTimesSeconds{
         .primaryWaveSeconds = hypocentralDistanceMeters / safePrimarySpeed,
         .shearWaveSeconds = hypocentralDistanceMeters / safeShearSpeed,
-        .rayleighWaveSeconds = safeEpicentral / safeRayleighSpeed,
+        .rayleighWaveSeconds = hypocentralDistanceMeters / safeRayleighSpeed,
     };
+}
+
+EpicenterNearFieldPeakMotion evaluateNearFieldEpicenterPeakMotion(const SeismicWaveEvent& waveEvent) noexcept {
+    EpicenterNearFieldPeakMotion result{};
+    if (!(waveEvent.seismicMomentNewtonMeters > 0.0)) {
+        return result;
+    }
+    const double epicenterLength = glm::length(waveEvent.epicenterDirectionUnit);
+    if (!(epicenterLength > 1.0e-9)) {
+        return result;
+    }
+    const glm::dvec3 epicenterUnit = waveEvent.epicenterDirectionUnit / epicenterLength;
+    const glm::dvec3 projectedStrike =
+        waveEvent.strikeAxisUnit - glm::dot(waveEvent.strikeAxisUnit, epicenterUnit) * epicenterUnit;
+    const glm::dvec3 reference =
+        std::abs(epicenterUnit.y) < 0.9 ? glm::dvec3{0.0, 1.0, 0.0} : glm::dvec3{1.0, 0.0, 0.0};
+    const glm::dvec3 chartEastUnit = glm::length(projectedStrike) > 1.0e-6
+                                         ? glm::normalize(projectedStrike)
+                                         : glm::normalize(glm::cross(reference, epicenterUnit));
+    const glm::dvec3 chartSouthUnit = glm::cross(chartEastUnit, epicenterUnit);
+    const SeismicWaveArrivalTimesSeconds arrivals = computeSeismicWaveArrivalTimesSeconds(waveEvent, 0.0);
+    const double safeSourceDuration = std::clamp(waveEvent.sourceDurationSeconds, 0.20, 8.0);
+    const double probeSpanSeconds = std::max(2.5 * safeSourceDuration, 2.0);
+    constexpr int sampleSteps = 32;
+    for (int stepIndex = 1; stepIndex <= sampleSteps; ++stepIndex) {
+        const double offsetSeconds = arrivals.primaryWaveSeconds + (probeSpanSeconds * static_cast<double>(stepIndex)) /
+                                                                       static_cast<double>(sampleSteps);
+        const auto sample = evaluateSingleSeismicWaveMotion(
+            waveEvent, surfaceBolides::advanceBolideTimestamp(waveEvent.originTimestamp, offsetSeconds), epicenterUnit,
+            chartEastUnit, epicenterUnit, chartSouthUnit);
+        result.peakGroundAccelerationMetersPerSecondSquared = std::max(
+            result.peakGroundAccelerationMetersPerSecondSquared, sample.peakGroundAccelerationMetersPerSecondSquared);
+        result.peakDynamicShearStressPascals =
+            std::max(result.peakDynamicShearStressPascals, sample.dynamicShearStressPascals);
+    }
+    return result;
 }
 
 SeismicGroundMotionSample evaluateSingleSeismicWaveMotion(const SeismicWaveEvent& waveEvent,

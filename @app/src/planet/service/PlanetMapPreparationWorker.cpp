@@ -1,3 +1,5 @@
+// Cohesive background planet map & POI preparation worker (259 lines): manages Phase-A map generation,
+// Phase-B asynchronous Stage-C POI refinement, and monotonic publication serial notifications.
 #include "planet/service/PlanetMapPreparationWorker.hpp"
 
 #include "planet-poi/fn/ExtractPlanetPointsOfInterest.hpp"
@@ -75,7 +77,7 @@ void PlanetMapPreparationWorker::requestLatest(std::uint64_t runIdentity, std::u
 }
 
 bool PlanetMapPreparationWorker::pollCompleted(
-    std::uint64_t runIdentity, std::uint64_t& revisionOut,
+    std::uint64_t runIdentity, std::uint64_t& revisionOut, std::uint64_t& publicationSerialOut,
     std::shared_ptr<const render::world::PlanetSurfaceMap>& surfaceMapOut,
     std::shared_ptr<const engine::planetPointOfInterest::PlanetPointOfInterestCatalog>& catalogOut) {
     const std::lock_guard lock(mutex_);
@@ -84,31 +86,35 @@ bool PlanetMapPreparationWorker::pollCompleted(
         return false;
     }
     revisionOut = completedResult_->revision;
+    publicationSerialOut = completedResult_->publicationSerial;
     surfaceMapOut = completedResult_->surfaceMap;
     catalogOut = completedResult_->pointOfInterestCatalog;
     return true;
 }
 
 bool PlanetMapPreparationWorker::hasCompletedNewerThan(std::uint64_t runIdentity, std::uint64_t cachedRevision,
+                                                       std::uint64_t cachedPublicationSerial,
                                                        bool hasCachedMap) const noexcept {
     const std::lock_guard lock(mutex_);
     if (!completedResult_.has_value() || completedResult_->generation != generation_ ||
         completedResult_->runIdentity != runIdentity) {
         return false;
     }
-    return !hasCachedMap || completedResult_->revision > cachedRevision;
+    return !hasCachedMap || completedResult_->revision > cachedRevision ||
+           completedResult_->publicationSerial > cachedPublicationSerial;
 }
 
 bool PlanetMapPreparationWorker::isWorkInFlight() const noexcept {
     const std::lock_guard lock(mutex_);
-    return busy_ || pendingRequest_.has_value();
+    return busy_ || refining_ || pendingRequest_.has_value();
 }
 
 void PlanetMapPreparationWorker::waitForExact(
     std::uint64_t runIdentity, std::uint64_t revision, std::uint64_t planetSeed,
     std::shared_ptr<const engine::planetRun::Snapshot> snapshot,
     std::shared_ptr<const render::world::PlanetSurfaceMap>& surfaceMapOut,
-    std::shared_ptr<const engine::planetPointOfInterest::PlanetPointOfInterestCatalog>& catalogOut) {
+    std::shared_ptr<const engine::planetPointOfInterest::PlanetPointOfInterestCatalog>& catalogOut,
+    std::uint64_t* publicationSerialOut) {
     if (!snapshot) {
         return;
     }
@@ -126,6 +132,9 @@ void PlanetMapPreparationWorker::waitForExact(
         completedResult_->runIdentity == runIdentity && completedResult_->revision == revision) {
         surfaceMapOut = completedResult_->surfaceMap;
         catalogOut = completedResult_->pointOfInterestCatalog;
+        if (publicationSerialOut != nullptr) {
+            *publicationSerialOut = completedResult_->publicationSerial;
+        }
     }
 }
 
@@ -182,6 +191,7 @@ void PlanetMapPreparationWorker::runWorkerLoop() {
                 }
                 request = std::move(*pendingRefinementRequest);
                 pendingRefinementRequest.reset();
+                refining_ = true;
                 runRefinementPass = true;
             } else {
                 continue;
@@ -200,13 +210,19 @@ void PlanetMapPreparationWorker::runWorkerLoop() {
                             *request.snapshot, request.planetSeed, true, preparationWorkQueue_.get(),
                             shouldCancelRefinement));
                 const std::lock_guard lock(mutex_);
+                refining_ = false;
                 if (!stopRequested_ && !pendingRequest_.has_value() && request.generation == generation_ &&
                     completedResult_.has_value() && completedResult_->generation == request.generation &&
                     completedResult_->runIdentity == request.runIdentity &&
                     completedResult_->revision == request.revision) {
                     completedResult_->pointOfInterestCatalog = std::move(refinedCatalog);
+                    completedResult_->publicationSerial = nextPublicationSerial_++;
                 }
+            } else {
+                const std::lock_guard lock(mutex_);
+                refining_ = false;
             }
+            completedCondition_.notify_all();
             continue;
         }
 
@@ -227,6 +243,7 @@ void PlanetMapPreparationWorker::runWorkerLoop() {
                     .generation = request.generation,
                     .runIdentity = request.runIdentity,
                     .revision = request.revision,
+                    .publicationSerial = nextPublicationSerial_++,
                     .surfaceMap = std::move(builtSurfaceMap),
                     .pointOfInterestCatalog = std::move(builtCatalog),
                 };

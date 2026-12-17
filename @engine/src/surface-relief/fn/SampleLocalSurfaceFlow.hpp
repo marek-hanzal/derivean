@@ -1,4 +1,4 @@
-// Cohesive local surface-flow overlay sampler (~253 lines): owns gnomonic patch projection, bilinear shoreline
+// Cohesive local surface-flow overlay sampler (265 lines): owns gnomonic patch projection, bilinear shoreline
 // attribute blending, basaltic magma-ocean crust composition, and mobile depth queries.
 #pragma once
 
@@ -79,13 +79,27 @@ namespace derivean::engine::surfaceExplorer {
 [[nodiscard]] inline bool applyMagmaOceanCrustToFlowOverlay(
     const LocalSurfaceFlowSnapshot& patch, glm::dvec3 surfaceDirectionUnit, double filterWidthMeters,
     double bulkTemperatureKelvin, double mobileDepthMeters, double liquidMassFraction, double& elevationMetersInOut,
-    float& temperatureKelvinInOut, glm::vec3& matteAlbedoRgbInOut, bool assumeGlobalOceanDepthAndMelt = false,
-    bool photometricAreaAverageOnly = false) noexcept {
-    if (patch.useUniformAmbientShaderCooling || !hasValidAmbientMoltenSkinParameters(patch) ||
-        !(patch.planetRadiusMeters > 0.0)) {
+    float& temperatureKelvinInOut, glm::vec3& matteAlbedoRgbInOut, bool hasNearbyMoltenFluid = false,
+    bool photometricAreaAverageOnly = false, double solidusTemperatureOverrideKelvin = 0.0,
+    double liquidusTemperatureOverrideKelvin = 0.0, double meltPercolationOverride = 0.0) noexcept {
+    if (patch.useUniformAmbientShaderCooling || !(patch.planetRadiusMeters > 0.0)) {
         return false;
     }
-    if (!assumeGlobalOceanDepthAndMelt && !(mobileDepthMeters > magmaCrustMinimumDepthMeters)) {
+    const double resolvedSolidusKelvin =
+        (solidusTemperatureOverrideKelvin > 0.0 && liquidusTemperatureOverrideKelvin > solidusTemperatureOverrideKelvin)
+            ? solidusTemperatureOverrideKelvin
+            : patch.ambientSkinSolidusKelvin;
+    const double resolvedLiquidusKelvin =
+        (solidusTemperatureOverrideKelvin > 0.0 && liquidusTemperatureOverrideKelvin > solidusTemperatureOverrideKelvin)
+            ? liquidusTemperatureOverrideKelvin
+            : patch.ambientSkinLiquidusKelvin;
+    const double resolvedPercolation = (meltPercolationOverride > 0.0 && meltPercolationOverride < 1.0)
+                                           ? meltPercolationOverride
+                                           : patch.ambientSkinPercolationThreshold;
+    if (!(resolvedSolidusKelvin > 0.0) || !(resolvedLiquidusKelvin > resolvedSolidusKelvin)) {
+        return false;
+    }
+    if (!hasNearbyMoltenFluid && !(mobileDepthMeters > magmaCrustMinimumDepthMeters)) {
         return false;
     }
     const double directionLength = glm::length(surfaceDirectionUnit);
@@ -96,15 +110,15 @@ namespace derivean::engine::surfaceExplorer {
         .surfaceDirectionUnit = surfaceDirectionUnit / directionLength,
         .planetRadiusMeters = patch.planetRadiusMeters,
         .bulkTemperatureKelvin = bulkTemperatureKelvin,
-        .solidusTemperatureKelvin = patch.ambientSkinSolidusKelvin,
-        .liquidusTemperatureKelvin = patch.ambientSkinLiquidusKelvin,
+        .solidusTemperatureKelvin = resolvedSolidusKelvin,
+        .liquidusTemperatureKelvin = resolvedLiquidusKelvin,
         .mobileDepthMeters = mobileDepthMeters,
         .liquidMassFraction = liquidMassFraction,
-        .meltPercolationThreshold = patch.ambientSkinPercolationThreshold,
+        .meltPercolationThreshold = resolvedPercolation,
         .elapsedSeconds = patch.sessionElapsedSeconds,
         .filterWidthMeters = filterWidthMeters,
         .worldCrustSeed = patch.worldCrustSeed,
-        .assumeGlobalOceanDepthAndMelt = assumeGlobalOceanDepthAndMelt,
+        .hasNearbyMoltenFluid = hasNearbyMoltenFluid,
         .photometricAreaAverageOnly = photometricAreaAverageOnly,
     };
     const MagmaOceanCrustSample crust = evaluateMagmaOceanCrust(crustQuery, matteAlbedoRgbInOut);
@@ -218,8 +232,9 @@ namespace derivean::engine::surfaceExplorer {
         const double outerBulkTemperatureKelvin =
             std::max(static_cast<double>(baseTemperatureKelvin), static_cast<double>(blended.bulkTemperatureKelvin));
         static_cast<void>(applyMagmaOceanCrustToFlowOverlay(
-            patch, surfaceDirection, filterWidthMeters, outerBulkTemperatureKelvin, 1.0, 1.0, outerBaseElevation,
-            outerBaseTemperature, outerBaseAlbedo, true, photometricAreaAverageOnly));
+            patch, surfaceDirection, filterWidthMeters, outerBulkTemperatureKelvin,
+            static_cast<double>(blended.mobileDepthMeters), static_cast<double>(blended.liquidMassFraction),
+            outerBaseElevation, outerBaseTemperature, outerBaseAlbedo, true, photometricAreaAverageOnly));
     }
 
     outElevationMeters = outerBaseElevation + blendWeight * (patchElevation - outerBaseElevation);

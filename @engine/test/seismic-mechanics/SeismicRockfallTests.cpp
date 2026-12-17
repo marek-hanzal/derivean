@@ -1,6 +1,10 @@
+// Cohesive seismic Newmark rockfall, Jolt parity, and unconditional volume conservation tests (274 lines): verifies
+// sub-threshold invariance, zero-rotation voxel alignment, Jolt raycast parity, 65-carve cap rejection, 257-boulder
+// eviction settling, and mid-flight same-run matter revision & clock-jump talus settlement.
 #include "seismic-mechanics/SeismicMechanicsTests.hpp"
 
 #include "jolt/service/JoltLibrary.hpp"
+#include "seismic-mechanics/constant/SeismicMechanicsConstants.hpp"
 #include "seismic-mechanics/fn/AdvanceLiveSeismicSystem.hpp"
 #include "seismic-mechanics/fn/EvaluateCrustalElasticProperties.hpp"
 #include "seismic-mechanics/fn/GenerateSeismicEvents.hpp"
@@ -169,14 +173,102 @@ bool checkSeismicNewmarkRockfallAndJoltParity() {
     const bool joltFissureOk = verifyTile({-8, -8});
     const bool joltCliffOk = verifyTile({48, -8});
 
+    // Unconditional volume conservation across 65 rockfalls (cap at 64), 257 airborne boulders, same-run revision
+    // bump, and same-run clock jump: totalCarvedVolume == totalInFlightVolume + totalDepositedTalusVolume always!
+    const auto computeSystemVolumeBalance = [](const LiveSeismicSystem& candidate, double& carvedOut,
+                                               double& inFlightOut, double& depositedOut) noexcept {
+        carvedOut = 0.0;
+        inFlightOut = 0.0;
+        depositedOut = 0.0;
+        if (candidate.seismicLedger) {
+            for (const auto& carve : candidate.seismicLedger->rockfallCarves) {
+                for (const auto& column : carve.columns) {
+                    carvedOut += static_cast<double>(column.removedHeightMeters) * 0.25 * 0.25;
+                }
+            }
+            for (const auto& patch : candidate.seismicLedger->depositedTalusPatches) {
+                for (const auto& column : patch.columns) {
+                    depositedOut += static_cast<double>(column.addedHeightMeters) * 0.25 * 0.25;
+                }
+            }
+        }
+        for (const auto& boulder : candidate.rockfallBoulders) {
+            const double edge = static_cast<double>(boulder.voxelEdgeMeters);
+            inFlightOut += edge * edge * edge;
+        }
+    };
+
+    LiveSeismicSystem capSystem{};
+    synchronizeLiveSeismicSystem(capSystem, 1U, 1U, 42U, rockfallTestRadiusMeters,
+                                 rockfallTestGravityMetersPerSecondSquared, startTimestamp);
+    auto baseCliffRelief = buildSyntheticSteepCliffRelief(explorer);
+    bool capAndEvictionConserved = true;
+    bool hitAirborneBoulderCap = false;
+    for (std::uint64_t eventIndex = 0U; eventIndex < maximumPersistentRockfallCarves + 1U; ++eventIndex) {
+        const ExactBolideTimestamp eventTime =
+            advanceBolideTimestamp(startTimestamp, 0.01 * static_cast<double>(eventIndex));
+        const SeismicWaveEvent burstQuake = buildTectonicSeismicWaveEvent(
+            7000U + eventIndex, eventTime, explorer.up, explorer.east, 6.6, 800.0, elastic, rockfallTestRadiusMeters);
+        static_cast<void>(injectPhysicalNearFieldSeismicEvent(capSystem, burstQuake, nullptr, *baseCliffRelief,
+                                                              explorer.up, 0.0, false, true));
+        if (capSystem.rockfallBoulders.size() >= maximumActiveRockfallBoulders) {
+            hitAirborneBoulderCap = true;
+        }
+        double carved = 0.0;
+        double inFlight = 0.0;
+        double deposited = 0.0;
+        computeSystemVolumeBalance(capSystem, carved, inFlight, deposited);
+        if (std::abs(carved - (inFlight + deposited)) > 1.0e-5) {
+            capAndEvictionConserved = false;
+        }
+    }
+    const bool sixtyFifthRejectedCleanly =
+        capSystem.seismicLedger != nullptr &&
+        capSystem.seismicLedger->rockfallCarves.size() == maximumPersistentRockfallCarves &&
+        capSystem.rockfallBoulders.size() <= maximumActiveRockfallBoulders;
+
+    // Mid-flight same-run matter revision change must settle all airborne boulders into talus before clearing.
+    const std::uint64_t revisionBeforeSync = capSystem.seismicLedger->ledgerRevision;
+    synchronizeLiveSeismicSystem(capSystem, 1U, 2U, 42U, rockfallTestRadiusMeters,
+                                 rockfallTestGravityMetersPerSecondSquared,
+                                 advanceBolideTimestamp(startTimestamp, 1.0));
+    double carvedAfterRev = 0.0;
+    double inFlightAfterRev = 0.0;
+    double depositedAfterRev = 0.0;
+    computeSystemVolumeBalance(capSystem, carvedAfterRev, inFlightAfterRev, depositedAfterRev);
+    const bool matterRevisionSettled = capSystem.rockfallBoulders.empty() &&
+                                       capSystem.seismicLedger->ledgerRevision > revisionBeforeSync &&
+                                       inFlightAfterRev == 0.0 && std::abs(carvedAfterRev - depositedAfterRev) < 1.0e-5;
+
+    // Mid-flight same-run clock discontinuity must also settle all airborne boulders into talus before clearing.
+    LiveSeismicSystem jumpSystem{};
+    synchronizeLiveSeismicSystem(jumpSystem, 1U, 1U, 42U, rockfallTestRadiusMeters,
+                                 rockfallTestGravityMetersPerSecondSquared, startTimestamp);
+    static_cast<void>(injectPhysicalNearFieldSeismicEvent(jumpSystem, quake, nullptr, *baseCliffRelief, explorer.up,
+                                                          0.0, false, true));
+    const std::uint64_t revisionBeforeJump = jumpSystem.seismicLedger->ledgerRevision;
+    const bool hadAirborneBeforeJump = !jumpSystem.rockfallBoulders.empty();
+    synchronizeLiveSeismicSystem(jumpSystem, 1U, 1U, 42U, rockfallTestRadiusMeters,
+                                 rockfallTestGravityMetersPerSecondSquared,
+                                 advanceBolideTimestamp(startTimestamp, 5000.0));
+    double carvedAfterJump = 0.0;
+    double inFlightAfterJump = 0.0;
+    double depositedAfterJump = 0.0;
+    computeSystemVolumeBalance(jumpSystem, carvedAfterJump, inFlightAfterJump, depositedAfterJump);
+    const bool clockJumpSettled = hadAirborneBeforeJump && jumpSystem.rockfallBoulders.empty() &&
+                                  jumpSystem.seismicLedger->ledgerRevision > revisionBeforeJump &&
+                                  inFlightAfterJump == 0.0 && std::abs(carvedAfterJump - depositedAfterJump) < 1.0e-5;
+
     std::printf("  [seismic-rockfall] carvedVol=%.3f detachedVol=%.3f talusVol=%.3f m^3 (err=%.2e) "
-                "tilt=%.6frad spun=%zu joltErr=%.6fm\n",
+                "tilt=%.6frad spun=%zu joltErr=%.6fm | cap64=%d hit256=%d capCons=%d revSettle=%d jumpSettle=%d\n",
                 totalCarvedVolume, totalDetachedVolume, totalDepositedTalusVolume,
                 std::max(carveVolumeError, talusVolumeError), maximumTiltRadians, spunBoulderCount,
-                maximumJoltParityErrorMeters);
+                maximumJoltParityErrorMeters, sixtyFifthRejectedCleanly ? 1 : 0, hitAirborneBoulderCap ? 1 : 0,
+                capAndEvictionConserved ? 1 : 0, matterRevisionSettled ? 1 : 0, clockJumpSettled ? 1 : 0);
     return settleOutcome.seismicLedgerChanged && system.rockfallBoulders.empty() && spunBoulderCount == 0U &&
            maximumTiltRadians < 1.0e-5 && carveVolumeError < 1.0e-6 && talusVolumeError < 1.0e-5 && joltFissureOk &&
-           joltCliffOk && maximumJoltParityErrorMeters < 1.0e-4;
+           joltCliffOk && maximumJoltParityErrorMeters < 1.0e-4 && sixtyFifthRejectedCleanly && hitAirborneBoulderCap &&
+           capAndEvictionConserved && matterRevisionSettled && clockJumpSettled;
 }
 
 } // namespace derivean::engine::test

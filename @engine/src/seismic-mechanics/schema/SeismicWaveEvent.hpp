@@ -37,6 +37,8 @@ struct SeismicWaveEvent {
     double faultLengthMeters = 120.0;
     double faultWidthMeters = 60.0;
     double maximumPropagationLifetimeSeconds = 35.0;
+    std::uint32_t sourceSurfaceCellIndex = 0U;
+    bool hasSourceSurfaceCellIndex = false;
     bool triggeredNearFieldEffects = false;
     bool injectedSeabedTsunami = false;
 };

@@ -1,4 +1,4 @@
-// Cohesive horizon-unified basaltic magma-ocean crust evaluator (~325 lines): 4-scale domain-warped 3D Voronoi plates
+// Cohesive horizon-unified basaltic magma-ocean crust evaluator (320 lines): 4-scale domain-warped 3D Voronoi plates
 // with exact bounding-box cell pruning, cyclic Rayleigh-Taylor foundering, and O(1) visible-band photometric averaging.
 #include "surface-relief/fn/EvaluateMagmaOceanCrust.hpp"
 
@@ -196,32 +196,29 @@ MagmaOceanCrustSample evaluateMagmaOceanCrust(const MagmaOceanCrustQuery& query,
                                  baseMatteAlbedoRgb, 0.0f, 0.0f};
     if (!canEvaluateMagmaOceanCrust(query.bulkTemperatureKelvin, query.solidusTemperatureKelvin,
                                     query.liquidusTemperatureKelvin, query.mobileDepthMeters,
-                                    query.assumeGlobalOceanDepthAndMelt)) {
+                                    query.hasNearbyMoltenFluid)) {
         return result;
     }
 
-    // On static chunks crossing a lava-lake shoreline, bilinearly interpolated sub-solidus collar cells
-    // [solidus - 320 K, solidus] represent quenched solid basalt shore margins and must never outshine the molten lake.
+    // On static chunks crossing a lava-lake shoreline with authoritative nearby molten fluid, bilinearly interpolated
+    // sub-solidus collar cells [solidus - 320 K, solidus] represent quenched solid basalt shore margins and must never
+    // outshine the molten lake. Isolated dry solid rock (hasNearbyMoltenFluid == false) receives exact 0.000000 change.
     const double temperatureWeight =
         magmaCrustSmoothRamp(query.bulkTemperatureKelvin, query.solidusTemperatureKelvin,
                              query.solidusTemperatureKelvin + magmaCrustTemperatureGateSpanKelvin);
+    const double depthWeight =
+        magmaCrustSmoothRamp(query.mobileDepthMeters, magmaCrustMinimumDepthMeters, magmaCrustFullDepthMeters);
+    const double percolationWeight =
+        magmaCrustSmoothRamp(query.liquidMassFraction, std::max(0.0, query.meltPercolationThreshold - 0.02),
+                             std::min(1.0, query.meltPercolationThreshold + 0.08));
+    const double crustWeight = temperatureWeight * depthWeight * percolationWeight;
     const double quenchedCollarWeight =
-        query.assumeGlobalOceanDepthAndMelt
+        query.hasNearbyMoltenFluid
             ? magmaCrustSmoothRamp(query.bulkTemperatureKelvin,
                                    query.solidusTemperatureKelvin - magmaCrustQuenchedCollarSpanKelvin,
                                    query.solidusTemperatureKelvin - 60.0) *
-                  (1.0 - temperatureWeight)
+                  (1.0 - crustWeight)
             : 0.0;
-    const double depthWeight =
-        query.assumeGlobalOceanDepthAndMelt
-            ? 1.0
-            : magmaCrustSmoothRamp(query.mobileDepthMeters, magmaCrustMinimumDepthMeters, magmaCrustFullDepthMeters);
-    const double percolationWeight =
-        query.assumeGlobalOceanDepthAndMelt
-            ? 1.0
-            : magmaCrustSmoothRamp(query.liquidMassFraction, std::max(0.0, query.meltPercolationThreshold - 0.02),
-                                   std::min(1.0, query.meltPercolationThreshold + 0.08));
-    const double crustWeight = temperatureWeight * depthWeight * percolationWeight;
     const double baseBeforeCrustKelvin =
         query.bulkTemperatureKelvin + quenchedCollarWeight * std::min(0.0, 640.0 - query.bulkTemperatureKelvin);
     constexpr glm::vec3 chilledBasaltAlbedoRgb{0.048f, 0.045f, 0.043f};

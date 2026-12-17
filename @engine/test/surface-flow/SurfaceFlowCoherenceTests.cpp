@@ -1,4 +1,4 @@
-// Cohesive local surface-flow coherence verification suite (1,263 lines): covers wave/thermal horizon blending,
+// Cohesive local surface-flow coherence verification suite (1,316 lines): covers wave/thermal horizon blending,
 // persistent multi-tile walking handoffs (real-time wall-clock and deterministic tick-controlled pacing), and
 // high-frame-rate flight/walking attachment stability.
 #include "surface-flow/LocalSurfaceFlowPatchTests.hpp"
@@ -21,6 +21,7 @@
 #include "surface-flow-patch/fn/WorldSurfaceFlowTileFrame.hpp"
 #include "surface-flow-patch/service/SurfaceFlowTileCatchUpWorker.hpp"
 #include "surface-relief/fn/EvaluateMagmaOceanCrust.hpp"
+#include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "surface-relief/fn/PrepareSurfaceRelief.hpp"
 #include "surface-relief/fn/SampleLocalSurfaceFlow.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
@@ -1032,7 +1033,8 @@ bool checkHighFrameRateVerticalFlightAndWalkingZeroStrobe(const planetRun::Snaps
            attachedAmbientKelvin < 1700.0;
 }
 
-bool checkHorizonUnifiedMagmaCrustAndDryCellIsolation(core::WorkQueue& workQueue) {
+bool checkHorizonUnifiedMagmaCrustAndDryCellIsolation(const planetRun::Snapshot& moltenYearZeroWorld,
+                                                      core::WorkQueue& workQueue) {
     const glm::dvec3 siteDirection = unitDirectionFromLatitudeLongitudeDegrees(22.45, 5.41);
     glm::dvec3 eastAxis{};
     glm::dvec3 southAxis{};
@@ -1068,7 +1070,7 @@ bool checkHorizonUnifiedMagmaCrustAndDryCellIsolation(core::WorkQueue& workQueue
                         .elapsedSeconds = elapsedSeconds,
                         .filterWidthMeters = 0.25,
                         .worldCrustSeed = 42U,
-                        .assumeGlobalOceanDepthAndMelt = true,
+                        .hasNearbyMoltenFluid = true,
                     },
                     glm::vec3{0.08f, 0.07f, 0.06f});
                 minimumKelvinOut = std::min(minimumKelvinOut, static_cast<double>(sample.surfaceTemperatureKelvin));
@@ -1116,7 +1118,21 @@ bool checkHorizonUnifiedMagmaCrustAndDryCellIsolation(core::WorkQueue& workQueue
             .liquidMassFraction = 0.0,
             .elapsedSeconds = 120.0,
             .worldCrustSeed = 42U,
-            .assumeGlobalOceanDepthAndMelt = false,
+            .hasNearbyMoltenFluid = false,
+        },
+        coldRockAlbedo);
+    const MagmaOceanCrustSample isolatedHotDryRockSample = evaluateMagmaOceanCrust(
+        MagmaOceanCrustQuery{
+            .surfaceDirectionUnit = siteDirection,
+            .planetRadiusMeters = planetRadiusMeters,
+            .bulkTemperatureKelvin = 1'340.0,
+            .solidusTemperatureKelvin = 1'400.0,
+            .liquidusTemperatureKelvin = 2'050.0,
+            .mobileDepthMeters = 0.0,
+            .liquidMassFraction = 0.0,
+            .elapsedSeconds = 120.0,
+            .worldCrustSeed = 42U,
+            .hasNearbyMoltenFluid = false,
         },
         coldRockAlbedo);
     const MagmaOceanCrustSample lockedMushSample = evaluateMagmaOceanCrust(
@@ -1130,24 +1146,29 @@ bool checkHorizonUnifiedMagmaCrustAndDryCellIsolation(core::WorkQueue& workQueue
             .liquidMassFraction = 0.27,
             .elapsedSeconds = 120.0,
             .worldCrustSeed = 42U,
-            .assumeGlobalOceanDepthAndMelt = false,
+            .hasNearbyMoltenFluid = false,
         },
         coldRockAlbedo);
     const MagmaOceanCrustSample quenchedShoreCollarSample = evaluateMagmaOceanCrust(
         MagmaOceanCrustQuery{
             .surfaceDirectionUnit = siteDirection,
             .planetRadiusMeters = planetRadiusMeters,
-            .bulkTemperatureKelvin = 1'360.0,
+            .bulkTemperatureKelvin = 1'340.0,
             .solidusTemperatureKelvin = 1'400.0,
             .liquidusTemperatureKelvin = 2'050.0,
+            .mobileDepthMeters = 0.0,
+            .liquidMassFraction = 0.0,
             .elapsedSeconds = 120.0,
             .worldCrustSeed = 42U,
-            .assumeGlobalOceanDepthAndMelt = true,
+            .hasNearbyMoltenFluid = true,
         },
         coldRockAlbedo);
     const bool coldAndDryStrictlyZero =
         coldRockSample.elevationDeltaMeters == 0.0 && coldRockSample.surfaceTemperatureKelvin == 276.0f &&
-        coldRockSample.matteAlbedoRgb == coldRockAlbedo && lockedMushSample.elevationDeltaMeters == 0.0 &&
+        coldRockSample.matteAlbedoRgb == coldRockAlbedo && isolatedHotDryRockSample.elevationDeltaMeters == 0.0 &&
+        isolatedHotDryRockSample.surfaceTemperatureKelvin == 1'340.0f &&
+        isolatedHotDryRockSample.matteAlbedoRgb == coldRockAlbedo &&
+        isolatedHotDryRockSample.crustActivityWeight == 0.0f && lockedMushSample.elevationDeltaMeters == 0.0 &&
         lockedMushSample.crustActivityWeight == 0.0f && quenchedShoreCollarSample.surfaceTemperatureKelvin <= 750.0f &&
         quenchedShoreCollarSample.elevationDeltaMeters == 0.0;
 
@@ -1156,30 +1177,30 @@ bool checkHorizonUnifiedMagmaCrustAndDryCellIsolation(core::WorkQueue& workQueue
                                     !shouldDetachLocalSurfaceFlow(false, true, 10.0, 0.0, true) &&
                                     shouldDetachLocalSurfaceFlow(true, true, 10.0, 120.0, true);
 
-    // 3. Verify real 1 Myr partially molten locked-mush world keeps dry solid-rock cells strictly cold (~276 K)
-    // across 120 s of LIVE stepping even when a tile borders a molten lava lake (zero red-square ignition!).
-    planetRun::PlanetRun oneMyrPlanet;
-    planetRun::Configuration oneMyrConfiguration{};
-    oneMyrConfiguration.seed = 42U;
-    oneMyrConfiguration.surfaceRefinements = 4U;
-    oneMyrConfiguration.stepCount = 4568U;
-    oneMyrConfiguration.targetStep = 1U;
-    oneMyrConfiguration.mixingAmplitude = 0.05;
+    // 3. Verify real 1-million-year partially molten locked-mush world keeps dry solid-rock cells strictly cold
+    // (~276 K) across 120 s of LIVE stepping even when a tile borders a molten lava lake (zero red-square ignition!).
+    planetRun::PlanetRun oneMillionYearPlanet;
+    planetRun::Configuration oneMillionYearConfiguration{};
+    oneMillionYearConfiguration.seed = 42U;
+    oneMillionYearConfiguration.surfaceRefinements = 4U;
+    oneMillionYearConfiguration.stepCount = 4568U;
+    oneMillionYearConfiguration.targetStep = 1U;
+    oneMillionYearConfiguration.mixingAmplitude = 0.05;
     bool dryIsolationPassed = false;
     double maximumDryCellIgnitionKelvin = 0.0;
     double minimumDryCellSkinKelvin = 1.0e9;
-    if (oneMyrPlanet.start(oneMyrConfiguration)) {
+    if (oneMillionYearPlanet.start(oneMillionYearConfiguration)) {
         planetRun::Status status{};
         for (int wait = 0; wait < 2400; ++wait) {
-            status = oneMyrPlanet.read();
+            status = oneMillionYearPlanet.read();
             if (status.phase == planetRun::Phase::paused && status.snapshot != nullptr) {
                 break;
             }
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
         }
         if (status.snapshot && status.snapshot->sample && status.snapshot->sample->matter) {
-            const auto& worldOneMyr = *status.snapshot;
-            const auto catalog = planetPointOfInterest::extractPlanetPointsOfInterest(worldOneMyr);
+            const auto& worldOneMillionYear = *status.snapshot;
+            const auto catalog = planetPointOfInterest::extractPlanetPointsOfInterest(worldOneMillionYear);
             PersistentSurfaceFlowStore lakeStore{};
             bool checkedAnyMixedTile = false;
             for (const auto& pointOfInterest : catalog.pointsOfInterest) {
@@ -1189,8 +1210,8 @@ bool checkHorizonUnifiedMagmaCrustAndDryCellIsolation(core::WorkQueue& workQueue
                 const glm::dvec3 volcanoDirection = glm::normalize(
                     glm::dvec3{pointOfInterest.unitDirection.coordinateX, pointOfInterest.unitDirection.coordinateY,
                                pointOfInterest.unitDirection.coordinateZ});
-                auto acquired = selectOrAcquirePersistentSurfaceFlowTile(lakeStore, worldOneMyr, volcanoDirection, 0.0,
-                                                                         false, &workQueue);
+                auto acquired = selectOrAcquirePersistentSurfaceFlowTile(lakeStore, worldOneMillionYear,
+                                                                         volcanoDirection, 0.0, false, &workQueue);
                 if (!acquired || *acquired == nullptr || !(*acquired)->hasActiveMobileFlow) {
                     continue;
                 }
@@ -1198,7 +1219,7 @@ bool checkHorizonUnifiedMagmaCrustAndDryCellIsolation(core::WorkQueue& workQueue
                 if (tile.wetCellCount == 0U || tile.wetCellCount >= tile.state.cells.size()) {
                     continue;
                 }
-                const auto startClock = worldOneMyr.sample->time.elapsedSeconds.toSimulationClock();
+                const auto startClock = worldOneMillionYear.sample->time.elapsedSeconds.toSimulationClock();
                 if (!stepActivePersistentSurfaceFlowTile(lakeStore, startClock, 1.0, &workQueue)) {
                     break;
                 }
@@ -1224,18 +1245,50 @@ bool checkHorizonUnifiedMagmaCrustAndDryCellIsolation(core::WorkQueue& workQueue
         }
     }
 
+    // 4. Verify authoritative molten extraction on Step 0 magma ocean & cross-sourceRunIdentity reload parity.
+    const auto moltenReliefFirstRun = surfaceExplorer::prepareSurfaceRelief(moltenYearZeroWorld);
+    planetRun::Snapshot reloadedSnapshot = moltenYearZeroWorld;
+    reloadedSnapshot.runIdentity = moltenYearZeroWorld.runIdentity + 987'654U;
+    const auto moltenReliefReloadedRun = surfaceExplorer::prepareSurfaceRelief(reloadedSnapshot);
+    bool reloadParityPassed = moltenReliefFirstRun != nullptr && moltenReliefReloadedRun != nullptr &&
+                              moltenReliefFirstRun->planetaryCells != nullptr &&
+                              moltenReliefReloadedRun->planetaryCells != nullptr &&
+                              moltenReliefFirstRun->planetaryCells->hasAuthoritativeMoltenSurface &&
+                              moltenReliefFirstRun->planetaryCells->planetSeed == moltenYearZeroWorld.planetSeed &&
+                              moltenReliefReloadedRun->planetaryCells->planetSeed == moltenYearZeroWorld.planetSeed &&
+                              moltenReliefFirstRun->planetaryCells->sourceRunIdentity !=
+                                  moltenReliefReloadedRun->planetaryCells->sourceRunIdentity;
+    if (reloadParityPassed) {
+        std::uint32_t firstHint = surfaceExplorer::invalidDelaunayTriangleHint;
+        std::uint32_t secondHint = surfaceExplorer::invalidDelaunayTriangleHint;
+        double firstElevation = 0.0;
+        double secondElevation = 0.0;
+        const auto firstSample = surfaceExplorer::sampleSurfaceReliefWithHint(*moltenReliefFirstRun, siteDirection,
+                                                                              firstHint, &firstElevation);
+        const auto secondSample = surfaceExplorer::sampleSurfaceReliefWithHint(*moltenReliefReloadedRun, siteDirection,
+                                                                               secondHint, &secondElevation);
+        reloadParityPassed = firstSample.mobileFluidDepthMeters > 0.2f && firstSample.solidusTemperatureKelvin > 0.0f &&
+                             firstSample.liquidusTemperatureKelvin > firstSample.solidusTemperatureKelvin &&
+                             firstSample.hasNearbyMoltenFluid && firstElevation == secondElevation &&
+                             firstSample.surfaceTemperatureKelvin == secondSample.surfaceTemperatureKelvin &&
+                             firstSample.matteAlbedoRgb == secondSample.matteAlbedoRgb &&
+                             firstSample.mobileFluidDepthMeters == secondSample.mobileFluidDepthMeters &&
+                             firstSample.solidusTemperatureKelvin == secondSample.solidusTemperatureKelvin;
+    }
+
     std::printf("  [4G-6b1-v2] crust1511=[%.0f, %.0f]K(mean=%.0fK) crust2200_t40=[%.0f, %.0f]K(mean=%.0fK) "
                 "crust2200_t130=[%.0f, %.0f]K relief=[%.3f, +%.3f]m quenchedCollar=%.0fK coldZero=%d hoverOk=%d "
-                "dryIgnition=%.3fK dryMinT=%.1fK\n",
+                "dryIgnition=%.3fK dryMinT=%.1fK reloadParity=%d\n",
                 coolMinimumKelvin, coolMaximumKelvin, coolMeanKelvin, hotMinimumKelvin, hotMaximumKelvin, hotMeanKelvin,
                 hotLateMinimumKelvin, hotLateMaximumKelvin, hotMinimumElevationMeters, hotMaximumElevationMeters,
                 static_cast<double>(quenchedShoreCollarSample.surfaceTemperatureKelvin), coldAndDryStrictlyZero ? 1 : 0,
-                hoverStaysAttached ? 1 : 0, maximumDryCellIgnitionKelvin, minimumDryCellSkinKelvin);
+                hoverStaysAttached ? 1 : 0, maximumDryCellIgnitionKelvin, minimumDryCellSkinKelvin,
+                reloadParityPassed ? 1 : 0);
 
-    return coldAndDryStrictlyZero && hoverStaysAttached && dryIsolationPassed && coolMinimumKelvin < 900.0 &&
-           coolMaximumKelvin > 1'380.0 && hotMinimumKelvin < 950.0 && hotMaximumKelvin > 2'050.0 &&
-           hotMeanKelvin > coolMeanKelvin + 80.0 && hotLateMinimumKelvin < 950.0 && hotLateMaximumKelvin > 2'050.0 &&
-           hotMaximumElevationMeters > 0.12 && hotMinimumElevationMeters < -0.04;
+    return coldAndDryStrictlyZero && hoverStaysAttached && dryIsolationPassed && reloadParityPassed &&
+           coolMinimumKelvin < 900.0 && coolMaximumKelvin > 1'380.0 && hotMinimumKelvin < 950.0 &&
+           hotMaximumKelvin > 2'050.0 && hotMeanKelvin > coolMeanKelvin + 80.0 && hotLateMinimumKelvin < 950.0 &&
+           hotLateMaximumKelvin > 2'050.0 && hotMaximumElevationMeters > 0.12 && hotMinimumElevationMeters < -0.04;
 }
 
 } // namespace
@@ -1256,7 +1309,7 @@ bool checkSurfaceFlowCoherenceAndInterGroupTransmission(std::shared_ptr<const pl
     const bool walkingPassed = checkNonStarvingAsynchronousWalkingTileHandoff(sharedWorld, workQueue);
     const bool seamPassed = checkInterGroupSeamWaveTransmissionConservationAndOverlayParity(*sharedWorld, workQueue);
     const bool strobePassed = checkHighFrameRateVerticalFlightAndWalkingZeroStrobe(*sharedWorld, workQueue);
-    const bool magmaCrustPassed = checkHorizonUnifiedMagmaCrustAndDryCellIsolation(workQueue);
+    const bool magmaCrustPassed = checkHorizonUnifiedMagmaCrustAndDryCellIsolation(*sharedWorld, workQueue);
     return albedoParityPassed && ambientPassed && walkingPassed && seamPassed && strobePassed && magmaCrustPassed;
 }
 
