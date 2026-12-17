@@ -12,13 +12,16 @@
 #include "crustal-surface/fn/InitializeCrustalSurface.hpp"
 #include "crustal-surface/fn/PopulateThinShellInputs.hpp"
 #include "crustal-surface/fn/SolveViscoPlasticPlateMotion.hpp"
+#include "crustal-surface/fn/StratigraphyMultiSpeciesInventory.hpp"
 #include "gravity/constant/NewtonianGravitationalConstant.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "spherical-multigrid/fn/AcquireSphericalGridHierarchy.hpp"
+#include "thermodynamics/constant/ComponentKeys.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <vector>
 
@@ -34,7 +37,8 @@ struct CellTargetImpactProperties {
     std::vector<double> cohesionPascals;
 };
 
-// Resolves each cell's topmost non-volatile structural rock EOS properties strictly from metadata in parallel.
+// Resolves each cell's topmost non-volatile structural rock EOS properties via mass-weighted multi-species
+// averaging strictly from EOS metadata in parallel (with EOS default-mantle fallback rather than hardcoded basalt).
 [[nodiscard]] CellTargetImpactProperties resolveCellTargetImpactProperties(const CrustalSurfaceState& state,
                                                                            const SpeciesPropertyLookup& lookup,
                                                                            core::WorkQueue* workQueue) {
@@ -47,6 +51,36 @@ struct CellTargetImpactProperties {
     properties.latentHeatJoulesPerKilogram.resize(cellCount);
     properties.cohesionPascals.resize(cellCount);
 
+    const thermodynamics::MaterialEquationOfState* fallbackEquation =
+        (lookup.defaultMantleSpeciesKey < maximumIndexedSpeciesKey) ? lookup.equations[lookup.defaultMantleSpeciesKey]
+                                                                    : nullptr;
+    if (fallbackEquation == nullptr) {
+        for (std::uint32_t key = 1U; key < maximumIndexedSpeciesKey; ++key) {
+            if (lookup.equations[key] != nullptr) {
+                fallbackEquation = lookup.equations[key];
+                break;
+            }
+        }
+    }
+    const double defaultSolidusKelvin =
+        fallbackEquation != nullptr ? std::max(fallbackEquation->solidus.referenceTemperatureKelvin, 200.0) : 1370.0;
+    const double defaultLiquidusKelvin =
+        fallbackEquation != nullptr
+            ? (fallbackEquation->liquidus.has_value()
+                   ? std::max(fallbackEquation->liquidus->referenceTemperatureKelvin, defaultSolidusKelvin)
+                   : (defaultSolidusKelvin + std::max(fallbackEquation->meltingBandKelvin, 50.0)))
+            : 2000.0;
+    const double defaultRockDensity = fallbackEquation != nullptr
+                                          ? std::max(fallbackEquation->referenceDensityKilogramsPerCubicMeter, 500.0)
+                                          : lookup.defaultMantleDensityKilogramsPerCubicMeter;
+    const double defaultSpecificHeat =
+        fallbackEquation != nullptr ? std::max(fallbackEquation->specificHeatCapacityJoulesPerKilogramKelvin, 100.0)
+                                    : 1200.0;
+    const double defaultLatentHeat =
+        fallbackEquation != nullptr ? std::max(fallbackEquation->latentHeatOfFusionJoulesPerKilogram, 0.0) : 4.5e5;
+    const double defaultCohesion =
+        fallbackEquation != nullptr ? std::max(fallbackEquation->cohesionPascals, 1.0e5) : 20.0e6;
+
     constexpr std::size_t chunkSize = 4096U;
     const std::size_t chunkCount =
         std::max<std::size_t>(1U, (static_cast<std::size_t>(cellCount) + chunkSize - 1U) / chunkSize);
@@ -54,36 +88,81 @@ struct CellTargetImpactProperties {
         const auto beginCell = static_cast<std::uint32_t>(chunkIndex * chunkSize);
         const auto endCell = static_cast<std::uint32_t>(
             std::min<std::size_t>(static_cast<std::size_t>(beginCell) + chunkSize, cellCount));
+        std::array<std::size_t, crustalStratigraphyLayerCount> layerCursors{};
+        for (std::uint32_t layerIndex = 0U; layerIndex < crustalStratigraphyLayerCount; ++layerIndex) {
+            layerCursors[layerIndex] = findStratigraphyInventoryCursorStart(
+                state.layerMultiSpeciesInventories[layerIndex].cellIndices, beginCell);
+        }
+        std::array<SpeciesThicknessContribution, maximumIndexedSpeciesKey> speciesEntries{};
+
         for (std::uint32_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
-            double solidusKelvin = 1320.0;
-            double liquidusKelvin = 1520.0;
-            double rockDensity = 2950.0;
-            double specificHeat = 1250.0;
-            double latentHeat = 5.5e5;
-            double cohesion = 20.0e6;
+            std::array<std::uint32_t, crustalStratigraphyLayerCount> layerSlots{};
+            for (std::uint32_t layerIndex = 0U; layerIndex < crustalStratigraphyLayerCount; ++layerIndex) {
+                layerSlots[layerIndex] = advanceStratigraphyInventoryCursor(
+                    state.layerMultiSpeciesInventories[layerIndex].cellIndices, layerCursors[layerIndex], cellIndex);
+            }
+
+            double solidusKelvin = defaultSolidusKelvin;
+            double liquidusKelvin = defaultLiquidusKelvin;
+            double rockDensity = defaultRockDensity;
+            double specificHeat = defaultSpecificHeat;
+            double latentHeat = defaultLatentHeat;
+            double cohesion = defaultCohesion;
             for (int layer = static_cast<int>(crustalStratigraphyLayerCount) - 1; layer >= 0; --layer) {
                 const auto layerIndex = static_cast<std::uint32_t>(layer);
                 const float thickness = state.layerThicknessMeters[layerIndex][cellIndex];
                 if (layerIndex != basementLayerIndex && !(thickness > 1.0F)) {
                     continue;
                 }
-                const std::uint8_t primaryKey = state.layerPrimarySpeciesKeys[layerIndex][cellIndex];
-                if (primaryKey >= maximumIndexedSpeciesKey || lookup.equations[primaryKey] == nullptr) {
-                    continue;
+                const std::uint32_t entryCount = readLayerSpeciesThicknesses(
+                    state, layerIndex, cellIndex, speciesEntries, layerSlots[layerIndex], true);
+                double totalThickness = 0.0;
+                double totalMassPerSquareMeter = 0.0;
+                double weightedSolidus = 0.0;
+                double weightedLiquidus = 0.0;
+                double weightedSpecificHeat = 0.0;
+                double weightedLatentHeat = 0.0;
+                double weightedCohesion = 0.0;
+                for (std::uint32_t slot = 0U; slot < entryCount; ++slot) {
+                    const std::uint8_t key = speciesEntries[slot].speciesKey;
+                    const double speciesThickness = speciesEntries[slot].thicknessMeters;
+                    if (key == 0U || key >= maximumIndexedSpeciesKey || lookup.equations[key] == nullptr ||
+                        !(speciesThickness > 0.0)) {
+                        continue;
+                    }
+                    const auto& equation = *lookup.equations[key];
+                    if (layerIndex != basementLayerIndex &&
+                        (equation.conservedChemicalFamily == thermodynamics::volatileChemicalFamily ||
+                         equation.volatileCondensationTemperatureKelvin > 0.0)) {
+                        continue;
+                    }
+                    const double speciesDensity = std::max(equation.referenceDensityKilogramsPerCubicMeter, 500.0);
+                    const double speciesMassPerArea = speciesThickness * speciesDensity;
+                    const double speciesSolidus = std::max(equation.solidus.referenceTemperatureKelvin, 200.0);
+                    const double speciesLiquidus =
+                        equation.liquidus.has_value()
+                            ? std::max(equation.liquidus->referenceTemperatureKelvin, speciesSolidus)
+                            : (speciesSolidus + std::max(equation.meltingBandKelvin, 50.0));
+                    totalThickness += speciesThickness;
+                    totalMassPerSquareMeter += speciesMassPerArea;
+                    weightedSolidus += speciesMassPerArea * speciesSolidus;
+                    weightedLiquidus += speciesMassPerArea * speciesLiquidus;
+                    weightedSpecificHeat +=
+                        speciesMassPerArea * std::max(equation.specificHeatCapacityJoulesPerKilogramKelvin, 100.0);
+                    weightedLatentHeat +=
+                        speciesMassPerArea * std::max(equation.latentHeatOfFusionJoulesPerKilogram, 0.0);
+                    weightedCohesion += speciesMassPerArea * std::max(equation.cohesionPascals, 1.0e5);
                 }
-                const auto& equation = *lookup.equations[primaryKey];
-                if (equation.volatileCondensationTemperatureKelvin > 0.0 && layerIndex != basementLayerIndex) {
-                    continue;
+                if (totalThickness > 0.0 && totalMassPerSquareMeter > 0.0) {
+                    const double inverseMass = 1.0 / totalMassPerSquareMeter;
+                    solidusKelvin = weightedSolidus * inverseMass;
+                    liquidusKelvin = std::max(weightedLiquidus * inverseMass, solidusKelvin);
+                    rockDensity = totalMassPerSquareMeter / totalThickness;
+                    specificHeat = weightedSpecificHeat * inverseMass;
+                    latentHeat = weightedLatentHeat * inverseMass;
+                    cohesion = weightedCohesion * inverseMass;
+                    break;
                 }
-                solidusKelvin = std::max(equation.solidus.referenceTemperatureKelvin, 500.0);
-                liquidusKelvin = equation.liquidus.has_value()
-                                     ? std::max(equation.liquidus->referenceTemperatureKelvin, solidusKelvin)
-                                     : (solidusKelvin + std::max(equation.meltingBandKelvin, 50.0));
-                rockDensity = std::max(equation.referenceDensityKilogramsPerCubicMeter, 500.0);
-                specificHeat = std::max(equation.specificHeatCapacityJoulesPerKilogramKelvin, 100.0);
-                latentHeat = std::max(equation.latentHeatOfFusionJoulesPerKilogram, 0.0);
-                cohesion = std::max(equation.cohesionPascals, 1.0e5);
-                break;
             }
             properties.solidusTemperatureKelvin[cellIndex] = solidusKelvin;
             properties.liquidusTemperatureKelvin[cellIndex] = liquidusKelvin;
@@ -229,11 +308,16 @@ std::expected<CrustalSurfaceResult, std::string> evolveCrustalSurface(
         result.subductedCrustMassKilograms = petrologySummary.subductedCrustMassKilograms;
         result.arcEmplacedCrustVolumeCubicMeters = petrologySummary.arcEmplacedCrustVolumeCubicMeters;
         result.arcEmplacedCrustMassKilograms = petrologySummary.arcEmplacedCrustMassKilograms;
+        result.accretedRidgeBasaltVolumeCubicMeters = petrologySummary.accretedRidgeBasaltVolumeCubicMeters;
+        result.accretedRidgeBasaltMassKilograms = petrologySummary.accretedRidgeBasaltMassKilograms;
         result.channelFlowTransportedVolumeCubicMeters = petrologySummary.channelFlowTransportedVolumeCubicMeters;
         result.activeSubductionTrenchCellCount = petrologySummary.activeSubductionTrenchCellCount;
         result.activeVolcanicArcCellCount = petrologySummary.activeVolcanicArcCellCount;
         result.arcFluxFiftyPercentAreaFraction = petrologySummary.arcFluxFiftyPercentAreaFraction;
         result.arcFluxNinetyPercentAreaFraction = petrologySummary.arcFluxNinetyPercentAreaFraction;
+        result.columnColdSlabThermalDeficitJoules = petrologySummary.columnColdSlabThermalDeficitJoules;
+        result.columnRecycledRootMasses = petrologySummary.columnRecycledRootMasses;
+        result.columnRidgeAccretedBasaltMassKilograms = petrologySummary.columnRidgeAccretedBasaltMassKilograms;
     }
 
     std::vector<float> stepDepositedFluidThicknessMeters(workingState.cellCount, 0.0F);

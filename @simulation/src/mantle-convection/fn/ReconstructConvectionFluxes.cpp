@@ -61,22 +61,27 @@ PressureProjectionSummary reconstructDivergenceFreeFluxes(ConvectionNetwork& net
         }
     }
 
-    // Extract zero-mean upper-mantle dynamic pressure anomaly P_dyn [Pa] at the base of the lithosphere
-    // (upperMantleLayer = K - 2) from the exact divergence-free Brinkman-Stokes pressure projection.
+    // Extract volume-weighted zero-mean upper-mantle dynamic pressure anomaly P_dyn [Pa] at the base of the
+    // lithosphere (upperMantleLayer = K - 2) from the exact divergence-free Brinkman-Stokes pressure projection.
     network.upperMantleDynamicPressurePascals.assign(network.columnCount, 0.0);
     if (network.columnCount > 0U && network.radialLayerCount > 0U) {
         const std::uint32_t upperMantleLayer = network.radialLayerCount >= 2U ? (network.radialLayerCount - 2U) : 0U;
-        world::CompensatedSum pressureSum{};
+        const bool hasCellVolumes = network.upperMantleCellVolumesCubicMeters.size() == network.columnCount;
+        world::CompensatedSum weightedPressureSum{};
+        world::CompensatedSum volumeSum{};
         for (std::uint32_t columnIndex = 0U; columnIndex < network.columnCount; ++columnIndex) {
             const std::uint32_t upperCell =
                 world::columnCellIndex(columnIndex, upperMantleLayer, network.radialLayerCount);
             if (upperCell < dynamicPressurePascals.size()) {
                 const double cellPressure = dynamicPressurePascals[upperCell];
+                const double weight = hasCellVolumes ? network.upperMantleCellVolumesCubicMeters[columnIndex] : 1.0;
                 network.upperMantleDynamicPressurePascals[columnIndex] = cellPressure;
-                world::accumulate(pressureSum, cellPressure);
+                world::accumulate(weightedPressureSum, weight * cellPressure);
+                world::accumulate(volumeSum, weight);
             }
         }
-        const double meanPressure = world::combined(pressureSum) / static_cast<double>(network.columnCount);
+        const double totalWeight = world::combined(volumeSum);
+        const double meanPressure = totalWeight > 0.0 ? (world::combined(weightedPressureSum) / totalWeight) : 0.0;
         if (meanPressure != 0.0) {
             for (double& entry : network.upperMantleDynamicPressurePascals) {
                 entry -= meanPressure;

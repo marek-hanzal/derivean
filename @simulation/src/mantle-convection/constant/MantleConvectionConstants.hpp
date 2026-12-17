@@ -17,14 +17,15 @@ inline constexpr double defaultConvectiveLengthFraction = 0.40;
 // Brinkman-Stokes horizontal viscous-shear coupling length as a fraction of mean planetary surface radius
 // (Brinkman 1947; Bunge et al. 1996; Zhong et al. 2000): filtering shell buoyancy via SPD
 // (I - L_visc^2 * laplacian_S) b_eff = b_raw introduces Stokes horizontal viscous dissipation ~ l(l+1),
-// suppressing short-wavelength (l >= 6) Darcy cellularity so long-wavelength l = 1..3 cells organize globally.
-inline constexpr double defaultViscousShearCouplingLengthFraction = 0.33;
+// preserving sharp ~950 km mantle plumes and linear slab downwellings while suppressing grid-scale Darcy chatter.
+inline constexpr double defaultViscousShearCouplingLengthFraction = 0.15;
 inline constexpr double defaultViscousShearFilterRelativeTolerance = 1.0e-8;
 inline constexpr std::uint32_t defaultMaximumViscousShearFilterIterations = 128U;
 
 // Critical Rayleigh number for rigid-boundary Rayleigh-Benard thermal convection (Chandrasekhar 1961;
-// Turcotte & Schubert 2014 Ch. 6 Eq. 6.271) governing convective thermal boundary-layer plume width
-// d_plume = min(convectiveLengthFraction * D, 2 * D * (Ra_crit / Ra_local)^(1/3)).
+// Turcotte & Schubert 2014 Ch. 6 Eq. 6.271, 6.329) governing convective thermal boundary-layer plume width
+// d_plume = min(convectiveLengthFraction * D_mantle, D_mantle * (Ra_crit / Ra_mantle)^(1/6)) so global
+// velocity scales as Ra^(2/3) while local Darcy mobility scales strictly as eta_face^(-1).
 inline constexpr double criticalRayleighNumberRigidBoundaries = 1707.762;
 inline constexpr double defaultBoundaryLayerReferenceTemperatureContrastKelvin = 1000.0;
 

@@ -310,11 +310,15 @@ void computeArcFluxAreaFractions(const world::voronoiSphere::VoronoiSphereGrid& 
 ConvergentSubductionSummary applyConvergentSubductionAndArcMagmatism(
     const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid, const SpeciesPropertyLookup& lookup,
     const StratigraphyEvolutionInputs& inputs, double durationSeconds, CrustalSurfaceState& stateInOut,
-    std::vector<double>* trenchFlexuralDrawdownMetersOut, core::WorkQueue* workQueue) {
+    std::vector<double>* trenchFlexuralDrawdownMetersOut, core::WorkQueue* workQueue,
+    std::vector<double>* cellRecycledSlabThermalDeficitJoulesOut) {
     ConvergentSubductionSummary summary{};
     const std::uint32_t cellCount = surfaceGrid.totalCellCount;
     if (trenchFlexuralDrawdownMetersOut != nullptr) {
         trenchFlexuralDrawdownMetersOut->assign(cellCount, 0.0);
+    }
+    if (cellRecycledSlabThermalDeficitJoulesOut != nullptr) {
+        cellRecycledSlabThermalDeficitJoulesOut->assign(cellCount, 0.0);
     }
     const bool hasDoubleVelocityOverride = inputs.plateVelocityEastMetersPerSecondOverride.size() == cellCount &&
                                            inputs.plateVelocityNorthMetersPerSecondOverride.size() == cellCount;
@@ -350,6 +354,10 @@ ConvergentSubductionSummary applyConvergentSubductionAndArcMagmatism(
         (basementEquation != nullptr && basementEquation->thermalExpansionCoefficientPerKelvin > 0.0)
             ? basementEquation->thermalExpansionCoefficientPerKelvin
             : 3.0e-5;
+    const double mantleSpecificHeatCapacity =
+        (basementEquation != nullptr && basementEquation->specificHeatCapacityJoulesPerKilogramKelvin > 0.0)
+            ? basementEquation->specificHeatCapacityJoulesPerKilogramKelvin
+            : 1200.0;
 
     std::vector<double> velocityEastDouble(cellCount, 0.0);
     std::vector<double> velocityNorthDouble(cellCount, 0.0);
@@ -793,6 +801,26 @@ ConvergentSubductionSummary applyConvergentSubductionAndArcMagmatism(
             const double effectiveArcMagmatismFraction =
                 nascentArcMagmatismMassFraction +
                 smoothWedgePinch * (matureContinentalArcMagmatismMassFraction - nascentArcMagmatismMassFraction);
+
+            if (cellRecycledSlabThermalDeficitJoulesOut != nullptr) {
+                const double recycledCrustMass = (1.0 - effectiveArcMagmatismFraction) * cellSubductedMassKilograms;
+                const double lithosphereThickness = currentCell < inputs.lithosphereThicknessMeters.size()
+                                                        ? std::max(inputs.lithosphereThicknessMeters[currentCell], 0.0)
+                                                        : 0.0;
+                const double subductedLithosphereMass =
+                    rawSubductionFraction * cellArea * mantleDensity * lithosphereThickness;
+                const double slabMassKilograms = std::max(subductedLithosphereMass, recycledCrustMass);
+                const double skinTemperature =
+                    std::max(static_cast<double>(stateInOut.surfaceSkinTemperatureKelvin[currentCell]), 100.0);
+                const double upperMantleTemperature =
+                    currentCell < inputs.upperMantleTemperatureKelvin.size()
+                        ? std::max(inputs.upperMantleTemperatureKelvin[currentCell], skinTemperature)
+                        : skinTemperature;
+                const double meanSlabTemperatureDeficitKelvin =
+                    0.5 * std::max(0.0, upperMantleTemperature - skinTemperature);
+                (*cellRecycledSlabThermalDeficitJoulesOut)[currentCell] =
+                    slabMassKilograms * mantleSpecificHeatCapacity * meanSlabTemperatureDeficitKelvin;
+            }
 
             std::uint32_t remainingMask = removedSpeciesMask;
             while (remainingMask != 0U) {

@@ -1,8 +1,10 @@
 #pragma once
 
+#include "crustal-surface/schema/ColumnRecycledCrustMass.hpp"
 #include "crustal-surface/schema/CrustalSurfaceState.hpp"
 
 #include <cstdint>
+#include <vector>
 
 namespace derivean::simulation::crustalSurface {
 
@@ -26,11 +28,16 @@ struct CrustalSurfaceResult {
     double subductedCrustMassKilograms = 0.0;
     double arcEmplacedCrustVolumeCubicMeters = 0.0;
     double arcEmplacedCrustMassKilograms = 0.0;
+    double accretedRidgeBasaltVolumeCubicMeters = 0.0;
+    double accretedRidgeBasaltMassKilograms = 0.0;
     double channelFlowTransportedVolumeCubicMeters = 0.0;
     std::uint32_t activeSubductionTrenchCellCount = 0U;
     std::uint32_t activeVolcanicArcCellCount = 0U;
     double arcFluxFiftyPercentAreaFraction = 0.0;
     double arcFluxNinetyPercentAreaFraction = 0.0;
+    std::vector<double> columnColdSlabThermalDeficitJoules;
+    std::vector<ColumnRecycledCrustMass> columnRecycledRootMasses;
+    std::vector<double> columnRidgeAccretedBasaltMassKilograms;
     double peakSurfaceReliefMeters = 0.0;
     double meanImpactFluencePerSquareKilometer = 0.0;
     std::uint32_t survivingMacroCraterCount = 0U;

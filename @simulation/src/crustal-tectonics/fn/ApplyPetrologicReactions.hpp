@@ -32,6 +32,7 @@ struct PetrologicReactionSummary {
 // family and cell internal energy identically.
 [[nodiscard]] std::expected<PetrologicReactionSummary, std::string> applyPetrologicReactions(
     world::MaterialFields& fields, std::span<const thermodynamics::ThermodynamicState> states,
-    std::span<const thermodynamics::ComponentLaw> laws, double durationSeconds, core::WorkQueue* workQueue = nullptr);
+    std::span<const thermodynamics::ComponentLaw> laws, double durationSeconds, core::WorkQueue* workQueue = nullptr,
+    bool enableSurfaceShellIntracrustalAnatexis = true);
 
 } // namespace derivean::simulation::crustalTectonics

@@ -21,7 +21,8 @@ struct SurfaceLidThermalUpdate {
 [[nodiscard]] SurfaceLidThermalUpdate probeDenseLiveSurfaceLidState(
     const world::MaterialFields& fields, const BuoyantMeltSpeciesCatalog& catalog,
     std::span<const double> surfaceSpeciesMassesKilograms, std::uint32_t surfaceCell, double surfacePressurePascals,
-    double initialConductiveLidThicknessMeters, BuoyantMeltColumnScratch& scratch) {
+    double initialConductiveLidThicknessMeters, double surfaceSkinTemperatureKelvin,
+    BuoyantMeltColumnScratch& scratch) {
     SurfaceLidThermalUpdate update{
         .solidFraction = 1.0,
         .conductiveLidThicknessMeters = initialConductiveLidThicknessMeters,
@@ -71,7 +72,9 @@ struct SurfaceLidThermalUpdate {
         const double specificHeat = weightedSpecificHeat / snapshot.totalMassKilograms;
         const double latentHeat = weightedLatentHeat / snapshot.totalMassKilograms;
         const double lockupTemperature = weightedLockup / snapshot.totalMassKilograms;
-        const double solidSkinTemperature = std::min(temperature, 260.0);
+        const double solidSkinTemperature = surfaceSkinTemperatureKelvin > 0.0
+                                                ? std::min(temperature, surfaceSkinTemperatureKelvin)
+                                                : std::min(temperature, 260.0);
         const double skinTemperature = solidSkinTemperature + mobility * (temperature - solidSkinTemperature);
         const double stefanScale =
             0.5 * specificHeat * std::max(lockupTemperature - skinTemperature, 1.0) + latentHeat * percolationThreshold;
@@ -103,9 +106,10 @@ BuoyantMeltRateSample evaluateDenseBuoyantMeltColumnRate(
     double activeSolidFraction = std::clamp(context.surfaceSolidFraction, 0.0, 1.0);
     double activeConductiveLid = context.conductiveCrustThicknessMeters;
     if (updateSurfaceLid && activeConductiveLid > 0.0) {
-        const auto liveLid = probeDenseLiveSurfaceLidState(
-            fields, catalog, surfaceSpeciesMassesKilograms, context.surfaceCellIndex,
-            states[context.surfaceCellIndex].pressurePascals, activeConductiveLid, scratch);
+        const auto liveLid =
+            probeDenseLiveSurfaceLidState(fields, catalog, surfaceSpeciesMassesKilograms, context.surfaceCellIndex,
+                                          states[context.surfaceCellIndex].pressurePascals, activeConductiveLid,
+                                          context.surfaceSkinTemperatureKelvin, scratch);
         activeSolidFraction = liveLid.solidFraction;
         activeConductiveLid = liveLid.conductiveLidThicknessMeters;
     }
@@ -149,13 +153,13 @@ BuoyantMeltRateSample evaluateDenseBuoyantMeltColumnRate(
                                                         states[sourceCell].pressurePascals,
                                                         fields.internalEnergyJoules[sourceCell], scratch);
     const auto& meltProbe = sample.meltProbe;
-    if (!(meltProbe.liquidMassFraction > meltProbe.percolationThreshold) || !(meltProbe.liquidMassKilograms > 0.0) ||
+    if (!(meltProbe.liquidVolumeFraction > meltProbe.percolationThreshold) || !(meltProbe.liquidMassKilograms > 0.0) ||
         !(meltProbe.liquidVolumeCubicMeters > 0.0) || !(meltProbe.meltDensityContrastKilogramsPerCubicMeter > 0.0)) {
         return sample;
     }
 
     constexpr double gravitationalConstant = gravity::newtonianGravitationalConstantCubicMetersPerKilogramSecondSquared;
-    const double excessMeltFraction = meltProbe.liquidMassFraction - meltProbe.percolationThreshold;
+    const double excessMeltFraction = meltProbe.liquidVolumeFraction - meltProbe.percolationThreshold;
     const double sourceMidpointRadius =
         0.5 * (fields.innerRadiusMeters[sourceCell] + fields.outerRadiusMeters[sourceCell]);
     const double sourceThickness =
@@ -206,8 +210,8 @@ BuoyantMeltRateSample evaluateDenseBuoyantMeltColumnRate(
 
     sample.darcyEruptionSpeedMetersPerSecond = darcySpeed;
     sample.excessMeltVolumeCubicMeters =
-        meltProbe.liquidMassFraction > 0.0
-            ? (meltProbe.liquidVolumeCubicMeters * (excessMeltFraction / meltProbe.liquidMassFraction))
+        meltProbe.liquidVolumeFraction > 0.0
+            ? (meltProbe.liquidVolumeCubicMeters * (excessMeltFraction / meltProbe.liquidVolumeFraction))
             : 0.0;
     return sample;
 }

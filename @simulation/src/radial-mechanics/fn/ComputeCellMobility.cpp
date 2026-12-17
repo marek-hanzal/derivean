@@ -23,9 +23,12 @@ namespace {
 
 struct MobilityAccumulator {
     double totalVolumeCubicMeters = 0.0;
+    double solidVolumeCubicMeters = 0.0;
     double liquidVolumeCubicMeters = 0.0;
-    double viscosityVolumeCubicMeters = 0.0;
-    double weightedLogEffectiveViscosity = 0.0;
+    double liquidViscosityVolumeCubicMeters = 0.0;
+    double weightedLogSolidViscosity = 0.0;
+    double weightedLogLiquidViscosity = 0.0;
+    double percolationVolumeCubicMeters = 0.0;
     double weightedPercolationThreshold = 0.0;
 };
 
@@ -35,41 +38,59 @@ void accumulateSpeciesMobilityWithBounds(MobilityAccumulator& accumulator,
                                          double clampedPressure, double temperatureKelvin, double solidusKelvin,
                                          double liquidusKelvin, double solidVolumeCubicMeters,
                                          double liquidVolumeCubicMeters) noexcept {
-    const double speciesVolume = solidVolumeCubicMeters + liquidVolumeCubicMeters;
+    const double safeSolidVolume = std::max(solidVolumeCubicMeters, 0.0);
+    const double safeLiquidVolume = std::max(liquidVolumeCubicMeters, 0.0);
+    const double speciesVolume = safeSolidVolume + safeLiquidVolume;
     accumulator.totalVolumeCubicMeters += speciesVolume;
-    accumulator.liquidVolumeCubicMeters += liquidVolumeCubicMeters;
+    accumulator.liquidVolumeCubicMeters += safeLiquidVolume;
 
     if (!(equation.liquidViscosityPascalSeconds > 0.0) || !(equation.solidReferenceViscosityPascalSeconds > 0.0) ||
         !(speciesVolume > 0.0)) {
         return;
     }
 
-    const double speciesLiquidFraction = std::clamp(liquidVolumeCubicMeters / speciesVolume, 0.0, 1.0);
-    // Data-driven Karato & Wu (1993) pressure-temperature solid creep + Costa et al. (2009) phase transition
-    // evaluated directly in log space without exp->log roundtrips.
-    const double logSpeciesViscosity = rheology::computeLogEffectiveShearViscosityWithCachedLogs(
-        rheology::ShearViscosityInputs{
-            .temperatureKelvin = temperatureKelvin,
-            .solidusTemperatureKelvin = solidusKelvin,
-            .liquidusTemperatureKelvin = liquidusKelvin,
-            .liquidFraction = speciesLiquidFraction,
-            .liquidViscosityPascalSeconds = equation.liquidViscosityPascalSeconds,
-            .solidReferenceViscosityPascalSeconds = equation.solidReferenceViscosityPascalSeconds,
-            .meltPercolationThreshold = equation.meltPercolationThreshold,
-            .pressurePascals = clampedPressure,
-            .solidActivationEnergyJoulesPerMole = equation.solidActivationEnergyJoulesPerMole,
-            .activationVolumeCubicMetersPerMole = equation.activationVolumeCubicMetersPerMole,
-            .solidReferenceTemperatureKelvin = equation.solidReferenceTemperatureKelvin,
-            .solidReferencePressurePascals = equation.solidReferencePressurePascals,
-        },
-        logLiquidReferenceViscosity, logSolidReferenceViscosity);
-    if (!std::isfinite(logSpeciesViscosity)) {
-        return;
-    }
-
-    accumulator.viscosityVolumeCubicMeters += speciesVolume;
-    accumulator.weightedLogEffectiveViscosity += speciesVolume * logSpeciesViscosity;
+    accumulator.percolationVolumeCubicMeters += speciesVolume;
     accumulator.weightedPercolationThreshold += speciesVolume * equation.meltPercolationThreshold;
+
+    // Unified two-phase suspension rheology matching mantle-convection/fn/EvaluateConvectionBuoyancy.cpp:
+    // include the 660 km high-pressure phase-transition creep jump and pool pure solid-framework vs pure liquid
+    // log-viscosities separately, then apply ONE Costa et al. (2009) transition across the cell's total melt fraction.
+    rheology::ShearViscosityInputs phaseInputs{
+        .temperatureKelvin = temperatureKelvin,
+        .solidusTemperatureKelvin = solidusKelvin,
+        .liquidusTemperatureKelvin = liquidusKelvin,
+        .liquidFraction = 0.0,
+        .liquidViscosityPascalSeconds = equation.liquidViscosityPascalSeconds,
+        .solidReferenceViscosityPascalSeconds = equation.solidReferenceViscosityPascalSeconds,
+        .meltPercolationThreshold = equation.meltPercolationThreshold,
+        .pressurePascals = clampedPressure,
+        .solidActivationEnergyJoulesPerMole = equation.solidActivationEnergyJoulesPerMole,
+        .activationVolumeCubicMetersPerMole = equation.activationVolumeCubicMetersPerMole,
+        .solidReferenceTemperatureKelvin = equation.solidReferenceTemperatureKelvin,
+        .solidReferencePressurePascals = equation.solidReferencePressurePascals,
+        .highPressureCreepTransitionPressurePascals = equation.highPressureCreepTransitionPressurePascals,
+        .highPressureCreepTransitionWidthPascals = equation.highPressureCreepTransitionWidthPascals,
+        .highPressureCreepViscosityMultiplier = equation.highPressureCreepViscosityMultiplier,
+    };
+
+    if (safeSolidVolume > 0.0) {
+        phaseInputs.liquidFraction = 0.0;
+        const double logSolidViscosity = rheology::computeLogEffectiveShearViscosityWithCachedLogs(
+            phaseInputs, logLiquidReferenceViscosity, logSolidReferenceViscosity);
+        if (std::isfinite(logSolidViscosity)) {
+            accumulator.solidVolumeCubicMeters += safeSolidVolume;
+            accumulator.weightedLogSolidViscosity += safeSolidVolume * logSolidViscosity;
+        }
+    }
+    if (safeLiquidVolume > 0.0) {
+        phaseInputs.liquidFraction = 1.0;
+        const double logLiquidViscosity = rheology::computeLogEffectiveShearViscosityWithCachedLogs(
+            phaseInputs, logLiquidReferenceViscosity, logSolidReferenceViscosity);
+        if (std::isfinite(logLiquidViscosity)) {
+            accumulator.liquidViscosityVolumeCubicMeters += safeLiquidVolume;
+            accumulator.weightedLogLiquidViscosity += safeLiquidVolume * logLiquidViscosity;
+        }
+    }
 }
 
 void accumulateSpeciesRangeMobility(MobilityAccumulator& accumulator, std::span<const double> speciesMassesKilograms,
@@ -136,24 +157,38 @@ void accumulateSpeciesRangeMobility(MobilityAccumulator& accumulator, std::span<
     }
 }
 
+[[nodiscard]] double evaluatePooledEffectiveViscosityPascalSeconds(const MobilityAccumulator& accumulator,
+                                                                   double fluidMobility) noexcept {
+    if (accumulator.solidVolumeCubicMeters > 0.0 && accumulator.liquidViscosityVolumeCubicMeters > 0.0) {
+        const double logLiquid = accumulator.weightedLogLiquidViscosity / accumulator.liquidViscosityVolumeCubicMeters;
+        const double logSolid =
+            std::max(logLiquid, accumulator.weightedLogSolidViscosity / accumulator.solidVolumeCubicMeters);
+        const double logEffective = (1.0 - fluidMobility) * logSolid + fluidMobility * logLiquid;
+        return std::min(std::exp(logEffective), rheology::maximumShearViscosityPascalSeconds);
+    }
+    if (accumulator.solidVolumeCubicMeters > 0.0) {
+        return std::min(std::exp(accumulator.weightedLogSolidViscosity / accumulator.solidVolumeCubicMeters),
+                        rheology::maximumShearViscosityPascalSeconds);
+    }
+    if (accumulator.liquidViscosityVolumeCubicMeters > 0.0) {
+        return std::min(std::exp(accumulator.weightedLogLiquidViscosity / accumulator.liquidViscosityVolumeCubicMeters),
+                        rheology::maximumShearViscosityPascalSeconds);
+    }
+    return 0.0;
+}
+
 [[nodiscard]] CellMechanicalMobility finalizeMobility(const MobilityAccumulator& accumulator) noexcept {
     const double liquidFraction =
         accumulator.totalVolumeCubicMeters > 0.0
             ? std::clamp(accumulator.liquidVolumeCubicMeters / accumulator.totalVolumeCubicMeters, 0.0, 1.0)
             : 0.0;
     const double percolationThreshold =
-        accumulator.viscosityVolumeCubicMeters > 0.0
-            ? std::clamp(accumulator.weightedPercolationThreshold / accumulator.viscosityVolumeCubicMeters, 0.0, 1.0)
+        accumulator.percolationVolumeCubicMeters > 0.0
+            ? std::clamp(accumulator.weightedPercolationThreshold / accumulator.percolationVolumeCubicMeters, 0.0, 1.0)
             : 0.40;
     const double fluidMobility = rheology::computeSmoothFluidMobilityFactor(liquidFraction, percolationThreshold);
     const double tidalYield = solidElasticTidalYieldFactor + (1.0 - solidElasticTidalYieldFactor) * fluidMobility;
-
-    double effectiveViscosity = 0.0;
-    if (accumulator.viscosityVolumeCubicMeters > 0.0) {
-        const double meanLogViscosity =
-            accumulator.weightedLogEffectiveViscosity / accumulator.viscosityVolumeCubicMeters;
-        effectiveViscosity = std::min(std::exp(meanLogViscosity), rheology::maximumShearViscosityPascalSeconds);
-    }
+    const double effectiveViscosity = evaluatePooledEffectiveViscosityPascalSeconds(accumulator, fluidMobility);
 
     return CellMechanicalMobility{
         .liquidVolumeFraction = liquidFraction,
@@ -189,11 +224,7 @@ double evaluateCellEffectiveViscosityFromSpecies(
     accumulateSpeciesRangeMobility(accumulator, speciesMassesKilograms, speciesEquations, speciesLogLiquidViscosities,
                                    speciesLogSolidReferenceViscosities, pressurePascals, temperatureKelvin,
                                    precomputedPressures, speciesMeltingExpansionFactors);
-    if (!(accumulator.viscosityVolumeCubicMeters > 0.0)) {
-        return 0.0;
-    }
-    const double meanLogViscosity = accumulator.weightedLogEffectiveViscosity / accumulator.viscosityVolumeCubicMeters;
-    return std::min(std::exp(meanLogViscosity), rheology::maximumShearViscosityPascalSeconds);
+    return finalizeMobility(accumulator).effectiveViscosityPascalSeconds;
 }
 
 std::expected<std::vector<CellMechanicalMobility>, std::string> computeCellMobilities(

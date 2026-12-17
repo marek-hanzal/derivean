@@ -55,6 +55,7 @@ struct BuoyantMeltColumnScratch {
     std::vector<double> depositedMassBySpeciesKilograms;
     std::vector<std::uint32_t> probeSpeciesSlots;
     std::vector<double> probeLiquidMassesKilograms;
+    std::vector<double> probeLiquidVolumesCubicMeters;
     std::vector<double> probeLiquidSpecificEnergiesJoulesPerKilogram;
 };
 

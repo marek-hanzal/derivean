@@ -7,6 +7,7 @@
 #include "crustal-surface/fn/EvolveCrustalSurface.hpp"
 #include "crustal-surface/fn/EvolveSurfaceFluidTransport.hpp"
 #include "crustal-surface/fn/InitializeCrustalSurface.hpp"
+#include "crustal-surface/fn/SolveCrustalChannelFlow.hpp"
 #include "crustal-surface/fn/StratigraphyMultiSpeciesInventory.hpp"
 #include "crustal-tectonics/fn/BuoyantMeltPetrologyHelpers.hpp"
 #include "crustal-tectonics/fn/EvolveConvectionAndTectonics.hpp"
@@ -1322,13 +1323,27 @@ void checkReauditP1SulfurSurvivalAndP2SingleFluxCondensation(int& failures) {
         const double felsicBeforeMetamorphism = volumesAfterAdvection[thermodynamics::felsicComponent];
         const double sulfurBeforeMetamorphism = volumesAfterAdvection[thermodynamics::sulfurComponent];
         const double eclogiteBeforeMetamorphism = volumesAfterAdvection[thermodynamics::eclogiteComponent];
+        std::vector<crustalSurface::StratigraphyCellSpeciesUpdate> overburdenUpdates;
+        const crustalSurface::SpeciesThicknessContribution overburdenEntry{
+            .speciesKey = static_cast<std::uint8_t>(thermodynamics::forsteriteComponent),
+            .thicknessMeters = 55000.0,
+        };
         for (std::uint32_t cell = 0U; cell < cellCount; ++cell) {
             if (state.layerThicknessMeters[crustalSurface::lowerCrustLayerIndex][cell] > 1.0F) {
-                state.layerThicknessMeters[crustalSurface::upperCrustLayerIndex][cell] = 55000.0F;
-                state.layerPrimarySpeciesKeys[crustalSurface::upperCrustLayerIndex][cell] =
-                    static_cast<std::uint8_t>(thermodynamics::forsteriteComponent);
+                const double existingUpper = std::max(
+                    static_cast<double>(state.layerThicknessMeters[crustalSurface::upperCrustLayerIndex][cell]), 0.0);
+                crustalSurface::mixLayerMultiSpeciesCompositionIntoBuffer(
+                    state, crustalSurface::upperCrustLayerIndex, cell, existingUpper,
+                    std::span<const crustalSurface::SpeciesThicknessContribution>(&overburdenEntry, 1U),
+                    overburdenUpdates);
                 state.surfaceSkinTemperatureKelvin[cell] = 750.0F;
             }
+        }
+        if (!overburdenUpdates.empty()) {
+            std::vector<std::vector<crustalSurface::StratigraphyCellSpeciesUpdate>> singleChunkUpdates(1U);
+            singleChunkUpdates[0] = std::move(overburdenUpdates);
+            crustalSurface::applyStratigraphyMultiSpeciesUpdates(
+                state.layerMultiSpeciesInventories[crustalSurface::upperCrustLayerIndex], singleChunkUpdates);
         }
         const std::vector<double> highGravity(cellCount, 12.0);
         const std::vector<double> warmMantle(cellCount, 1250.0);
@@ -1987,6 +2002,128 @@ void checkAuditP1MonotoneConvergenceAndMobilePersistence(int& failures) {
     }
 }
 
+void checkPhase4g6b2VolatileCompactionGuardAndLocalChannelFlow(int& failures) {
+    const auto laws = thermodynamics::defaultComponentLaws();
+    const auto lookup = crustalSurface::buildSpeciesPropertyLookup(laws);
+    const auto hierarchy = sphericalMultigrid::acquireSphericalGridHierarchy(3U);
+    requireSimulationCondition(failures, hierarchy && !hierarchy->gridsByLevel.empty(),
+                               "Phase 4G-6b2 volatile & channel-flow contract acquires L=3 grid");
+    if (!hierarchy || hierarchy->gridsByLevel.empty()) {
+        return;
+    }
+    const auto& surfaceGrid = *hierarchy->gridsByLevel.back();
+    const std::uint32_t cellCount = surfaceGrid.totalCellCount;
+    const auto sulfurKey = static_cast<std::uint8_t>(thermodynamics::sulfurComponent);
+    const auto basaltKey = static_cast<std::uint8_t>(thermodynamics::basaltComponent);
+    const auto felsicKey = static_cast<std::uint8_t>(thermodynamics::felsicComponent);
+
+    // 1. B P0-10: 4 km volatile surfaceCap NEVER compacts into granite/upperCrust or lowerCrust.
+    {
+        auto state = makeFlatAuditSurfaceState(1U, 3U, cellCount);
+        state.layerThicknessMeters[crustalSurface::surfaceCapLayerIndex][0] = 4000.0F;
+        state.layerPrimarySpeciesKeys[crustalSurface::surfaceCapLayerIndex][0] = sulfurKey;
+
+        std::vector<crustalSurface::StratigraphyCellSpeciesUpdate> mixedUpdates;
+        const std::array<crustalSurface::SpeciesThicknessContribution, 2> mixedEntries{
+            crustalSurface::SpeciesThicknessContribution{.speciesKey = sulfurKey, .thicknessMeters = 4000.0},
+            crustalSurface::SpeciesThicknessContribution{.speciesKey = basaltKey, .thicknessMeters = 4000.0},
+        };
+        crustalSurface::mixLayerMultiSpeciesCompositionIntoBuffer(state, crustalSurface::surfaceCapLayerIndex, 1U, 0.0,
+                                                                  mixedEntries, mixedUpdates);
+        std::vector<std::vector<crustalSurface::StratigraphyCellSpeciesUpdate>> chunkUpdates(1U);
+        chunkUpdates[0] = std::move(mixedUpdates);
+        crustalSurface::applyStratigraphyMultiSpeciesUpdates(
+            state.layerMultiSpeciesInventories[crustalSurface::surfaceCapLayerIndex], chunkUpdates);
+
+        const bool compacted = crustalSurface::compactSurfaceCapStratigraphy(lookup, state);
+        const double cellZeroCap =
+            static_cast<double>(state.layerThicknessMeters[crustalSurface::surfaceCapLayerIndex][0]);
+        const double cellZeroUpper =
+            static_cast<double>(state.layerThicknessMeters[crustalSurface::upperCrustLayerIndex][0]);
+        const double cellZeroLower =
+            static_cast<double>(state.layerThicknessMeters[crustalSurface::lowerCrustLayerIndex][0]);
+        const double cellOneCap =
+            static_cast<double>(state.layerThicknessMeters[crustalSurface::surfaceCapLayerIndex][1]);
+        const double cellOneUpper =
+            static_cast<double>(state.layerThicknessMeters[crustalSurface::upperCrustLayerIndex][1]);
+        const double cellOneLower =
+            static_cast<double>(state.layerThicknessMeters[crustalSurface::lowerCrustLayerIndex][1]);
+        requireSimulationCondition(
+            failures,
+            compacted && std::abs(cellZeroCap - 4000.0) < 1.0e-3 && cellZeroUpper == 0.0 && cellZeroLower == 0.0 &&
+                std::abs(cellOneCap - 6000.0) < 1.0e-2 && cellOneUpper == 0.0 &&
+                std::abs(cellOneLower - 2000.0) < 1.0e-2 &&
+                state.layerPrimarySpeciesKeys[crustalSurface::lowerCrustLayerIndex][1] == basaltKey,
+            "B P0-10: 4 km volatile surfaceCap never compacts into upperCrust or lowerCrust (0 m moved); mixed "
+            "volatile + basalt cap retains 100% of volatiles in surfaceCap and buries only excess basalt");
+    }
+
+    // 2. Krok 3: SolveCrustalChannelFlow is strictly local (zero global meanAiryElevation coupling) and confines flow
+    //    strictly to hot ductile lowerCrustLayerIndex (0 m^3 moved from upperCrustLayerIndex).
+    {
+        auto buildState = [&](bool addAntipodalPerturbation) {
+            auto state = makeFlatAuditSurfaceState(1U, 3U, cellCount);
+            state.surfaceSkinTemperatureKelvin.assign(cellCount, 270.0F);
+            for (std::uint32_t cell = 0U; cell < cellCount; ++cell) {
+                const double latitudeSin = surfaceGrid.cellDirections[cell].coordinateY;
+                state.layerThicknessMeters[crustalSurface::lowerCrustLayerIndex][cell] = 15000.0F;
+                state.layerPrimarySpeciesKeys[crustalSurface::lowerCrustLayerIndex][cell] = basaltKey;
+                if (latitudeSin > 0.70) {
+                    state.layerThicknessMeters[crustalSurface::upperCrustLayerIndex][cell] = 60000.0F;
+                    state.layerPrimarySpeciesKeys[crustalSurface::upperCrustLayerIndex][cell] = felsicKey;
+                } else if (addAntipodalPerturbation && latitudeSin < -0.70) {
+                    state.layerThicknessMeters[crustalSurface::upperCrustLayerIndex][cell] = 30000.0F;
+                    state.layerPrimarySpeciesKeys[crustalSurface::upperCrustLayerIndex][cell] = felsicKey;
+                }
+            }
+            return state;
+        };
+
+        auto baselineState = buildState(false);
+        auto perturbedState = buildState(true);
+        const auto initialUpperBaseline = baselineState.layerThicknessMeters[crustalSurface::upperCrustLayerIndex];
+        const std::vector<double> gravity(cellCount, 9.81);
+        const std::vector<double> lithosphere(cellCount, 75000.0);
+        const std::vector<double> asthenosphere(cellCount, 1.0e19);
+        const std::vector<double> mantleTemperature(cellCount, 1650.0);
+        const std::vector<double> mantleDensity(cellCount, 3300.0);
+        const std::vector<double> zeroDynamic(cellCount, 0.0);
+        const crustalSurface::StratigraphyEvolutionInputs inputs{
+            .surfaceGravityMetersPerSecondSquared = gravity,
+            .lithosphereThicknessMeters = lithosphere,
+            .asthenosphereViscosityPascalSeconds = asthenosphere,
+            .upperMantleTemperatureKelvin = mantleTemperature,
+            .upperMantleDensityKilogramsPerCubicMeter = mantleDensity,
+            .dynamicTopographyMeters = zeroDynamic,
+        };
+        const double stepSeconds = 5.0e6 * chronology::secondsPerJulianYear;
+        const auto baselineSummary =
+            crustalSurface::solveImplicitCrustalChannelFlow(surfaceGrid, lookup, inputs, stepSeconds, baselineState);
+        const auto perturbedSummary =
+            crustalSurface::solveImplicitCrustalChannelFlow(surfaceGrid, lookup, inputs, stepSeconds, perturbedState);
+
+        double maximumNorthernDifference = 0.0;
+        for (std::uint32_t cell = 0U; cell < cellCount; ++cell) {
+            if (surfaceGrid.cellDirections[cell].coordinateY > 0.40) {
+                maximumNorthernDifference = std::max(
+                    maximumNorthernDifference,
+                    std::abs(static_cast<double>(
+                                 baselineState.layerThicknessMeters[crustalSurface::lowerCrustLayerIndex][cell]) -
+                             static_cast<double>(
+                                 perturbedState.layerThicknessMeters[crustalSurface::lowerCrustLayerIndex][cell])));
+            }
+        }
+        requireSimulationCondition(
+            failures,
+            baselineSummary.transportedCrustVolumeCubicMeters > 0.0 &&
+                perturbedSummary.transportedCrustVolumeCubicMeters > 0.0 &&
+                baselineState.layerThicknessMeters[crustalSurface::upperCrustLayerIndex] == initialUpperBaseline &&
+                maximumNorthernDifference == 0.0,
+            "Krok 3: SolveCrustalChannelFlow is strictly local (0.0 m northern delta under antipodal perturbation) "
+            "and strictly confines flow to hot ductile lowerCrustLayerIndex (upperCrust bitwise unchanged)");
+    }
+}
+
 } // namespace
 
 void runCrustalSurfacePhysicsAuditTests(int& failures) {
@@ -1998,6 +2135,7 @@ void runCrustalSurfacePhysicsAuditTests(int& failures) {
     checkReauditP1DistantPairAndStaggeredSubstepBudget(failures);
     checkReauditP1SulfurSurvivalAndP2SingleFluxCondensation(failures);
     checkAuditP1MonotoneConvergenceAndMobilePersistence(failures);
+    checkPhase4g6b2VolatileCompactionGuardAndLocalChannelFlow(failures);
 }
 
 } // namespace derivean::simulation::test

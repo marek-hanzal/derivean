@@ -4,6 +4,7 @@
 #include "crustal-surface/fn/CrustalStratigraphyHelpers.hpp"
 
 #include "crustal-surface/fn/StratigraphyMultiSpeciesInventory.hpp"
+#include "thermodynamics/constant/ComponentKeys.hpp"
 #include "thermodynamics/fn/MaterialEvaluation.hpp"
 #include "voronoi-sphere/constant/PlanetaryGridResolution.hpp"
 
@@ -96,7 +97,8 @@ bool isSpeciesBuoyantEndmember(const SpeciesPropertyLookup& lookup, std::uint8_t
         return false;
     }
     const auto& equation = *lookup.equations[speciesKey];
-    if (equation.volatileCondensationTemperatureKelvin > 0.0) {
+    if (equation.conservedChemicalFamily == thermodynamics::volatileChemicalFamily ||
+        equation.volatileCondensationTemperatureKelvin > 0.0) {
         return false;
     }
     const double slabDensity = speciesSubductedSlabDensityKilogramsPerCubicMeter(lookup, speciesKey);

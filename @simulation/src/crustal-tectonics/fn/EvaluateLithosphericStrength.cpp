@@ -14,6 +14,7 @@ namespace {
 constexpr int crustalSegmentSampleCount = 8;
 constexpr double referenceDuctileStrainRatePerSecond = 1.0e-15;
 constexpr double nominalRadiativeEquilibriumTemperatureKelvin = 260.0;
+constexpr double maximumLithosphericCreepViscosityPascalSeconds = 1.0e25;
 
 [[nodiscard]] double computeLocalConductiveCrustThicknessMeters(double cellThicknessMeters,
                                                                 double cellTemperatureKelvin, double liquidFraction,
@@ -67,7 +68,7 @@ std::expected<LithosphericStrengthProfile, std::string> evaluateLithosphericStre
     const world::MaterialFields& fields, std::span<const thermodynamics::ThermodynamicState> states,
     std::span<const thermodynamics::ComponentLaw> laws, std::uint32_t /*columnIndex*/, std::uint32_t surfaceCellIndex,
     std::uint32_t upperMantleCellIndex, double surfaceGravityMetersPerSecondSquared,
-    double strainRateInvariantPerSecond) {
+    double strainRateInvariantPerSecond, double surfaceSkinTemperatureKelvin) {
     const auto& surfaceState = states[surfaceCellIndex];
     const auto& mantleState = states[upperMantleCellIndex];
     const double cellThickness =
@@ -126,8 +127,10 @@ std::expected<LithosphericStrengthProfile, std::string> evaluateLithosphericStre
 
     // Smoothly blend outer radiating skin temperature and conductive lid across Costa (2009) solid fraction
     // (1 - fluidMobility) so there is zero discontinuous jump at liquidFraction == percolationThreshold.
-    const double solidSkinTemperature =
-        std::min(surfaceState.temperatureKelvin, nominalRadiativeEquilibriumTemperatureKelvin);
+    const double nominalSkinTemperature = surfaceSkinTemperatureKelvin > 0.0
+                                              ? surfaceSkinTemperatureKelvin
+                                              : nominalRadiativeEquilibriumTemperatureKelvin;
+    const double solidSkinTemperature = std::min(surfaceState.temperatureKelvin, nominalSkinTemperature);
     const double skinTemperature =
         solidSkinTemperature + fluidMobility * (surfaceState.temperatureKelvin - solidSkinTemperature);
     if (!(solidFraction > 1.0e-6)) {
@@ -204,7 +207,8 @@ std::expected<LithosphericStrengthProfile, std::string> evaluateLithosphericStre
             const double ductileStress = 2.0 * localCreepViscosity * referenceStrainRate;
             const double localEnvelope = std::min(brittleStress, ductileStress);
             integratedStrengthPascalsMeters += localEnvelope * sliceThickness;
-            integratedCreepViscosityMeters += localCreepViscosity * sliceThickness;
+            integratedCreepViscosityMeters +=
+                std::min(localCreepViscosity, maximumLithosphericCreepViscosityPascalSeconds) * sliceThickness;
             peakStrengthPascals = std::max(peakStrengthPascals, localEnvelope);
 
             if (!crossedIntoDuctile) {
@@ -221,7 +225,9 @@ std::expected<LithosphericStrengthProfile, std::string> evaluateLithosphericStre
     const double depthAveragedYieldStress =
         cohesionPascals + solidFraction * (rawDepthAveragedYieldStress - cohesionPascals);
     const double blendedPeakStrength = cohesionPascals + solidFraction * (peakStrengthPascals - cohesionPascals);
-    const double depthAveragedCreepViscosity = integratedCreepViscosityMeters / cellThickness;
+    // Parallel thin-viscous-sheet depth average of intact creep viscosity capped at the geophysical lithospheric
+    // ceiling (1e25 Pa*s) so cold shallow slices neither peg at 1e30 Pa*s nor pre-yield intact plates to sigma_y.
+    const double depthAveragedCreepViscosity = std::max(1.0, integratedCreepViscosityMeters / cellThickness);
     return LithosphericStrengthProfile{
         .frictionCoefficient = frictionCoefficient,
         .cohesionPascals = cohesionPascals,

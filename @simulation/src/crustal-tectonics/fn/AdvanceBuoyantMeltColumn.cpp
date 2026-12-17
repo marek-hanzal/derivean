@@ -152,28 +152,33 @@ BuoyantMeltColumnOutcome advanceBuoyantMeltColumnWithDenseSpecies(
         const double meltFractionOfLiquid = substepEruptVolume / sample.meltProbe.liquidVolumeCubicMeters;
         double eruptedMass = 0.0;
         double eruptedEnergy = 0.0;
+        double actualSubstepEruptVolume = 0.0;
         for (std::size_t index = 0U; index < probedSpeciesCount; ++index) {
             const std::uint32_t speciesSlot = scratch.probeSpeciesSlots[index];
+            const double speciesLiquidMass = scratch.probeLiquidMassesKilograms[index];
+            const double speciesLiquidVolume = scratch.probeLiquidVolumesCubicMeters[index];
             const double exsolutionBoost = catalog.entries[speciesSlot].exsolutionPartitionBoost;
-            const double rawDeltaMass =
-                exsolutionBoost * meltFractionOfLiquid * scratch.probeLiquidMassesKilograms[index];
-            const double cappedDeltaMass = std::min(rawDeltaMass, 0.5 * scratch.probeLiquidMassesKilograms[index]);
+            const double rawDeltaMass = exsolutionBoost * meltFractionOfLiquid * speciesLiquidMass;
+            const double cappedDeltaMass = std::min(rawDeltaMass, 0.5 * speciesLiquidMass);
             if (cappedDeltaMass > 0.0) {
                 depositDenseExtractedMeltWithDifferentiation(
                     catalog, sourceSpeciesMassesKilograms, surfaceSpeciesMassesKilograms, speciesSlot, cappedDeltaMass,
                     sourcePressurePascals, scratch.depositedMassBySpeciesKilograms);
                 eruptedMass += cappedDeltaMass;
                 eruptedEnergy += cappedDeltaMass * scratch.probeLiquidSpecificEnergiesJoulesPerKilogram[index];
+                if (speciesLiquidMass > 0.0 && speciesLiquidVolume > 0.0) {
+                    actualSubstepEruptVolume += cappedDeltaMass * (speciesLiquidVolume / speciesLiquidMass);
+                }
             }
         }
-        if (!(eruptedMass > 0.0)) {
+        if (!(eruptedMass > 0.0) || !(actualSubstepEruptVolume > 0.0)) {
             break;
         }
 
         const double crustalDensity = std::max(states[surfaceCell].densityKilogramsPerCubicMeter, 1.0);
         const double sourceDensity = std::max(sample.meltProbe.sourceBulkDensityKilogramsPerCubicMeter, crustalDensity);
         const double airyReturnRatio = std::clamp(crustalDensity / sourceDensity, 0.0, 1.0);
-        const double returnVolumeTarget = airyReturnRatio * substepEruptVolume;
+        const double returnVolumeTarget = airyReturnRatio * actualSubstepEruptVolume;
         const double energySafeReturnFraction = (surfaceSnapshotMass * basalCrustSpecificEnergy > 0.0)
                                                     ? ((maximumSurfaceExchangeFraction * surfaceBeforeEnergy) /
                                                        (surfaceSnapshotMass * basalCrustSpecificEnergy))
@@ -207,9 +212,9 @@ BuoyantMeltColumnOutcome advanceBuoyantMeltColumnWithDenseSpecies(
         // (airyReturnRatio == 1) yields bit-exact 0.0 instead of floating-point roundoff from v - (v / V) * V.
         const double actualReturnVolume =
             returnFractionClamped ? (returnFraction * currentSurfaceVolume) : returnVolumeTarget;
-        const double netSubstepRadialVolumeDelta = returnFractionClamped
-                                                       ? std::max(0.0, substepEruptVolume - actualReturnVolume)
-                                                       : (substepEruptVolume * std::max(0.0, 1.0 - airyReturnRatio));
+        const double netSubstepRadialVolumeDelta =
+            returnFractionClamped ? std::max(0.0, actualSubstepEruptVolume - actualReturnVolume)
+                                  : (actualSubstepEruptVolume * std::max(0.0, 1.0 - airyReturnRatio));
         fields.internalEnergyJoules[sourceCell] += returnedEnergy - eruptedEnergy;
         fields.internalEnergyJoules[surfaceCell] += eruptedEnergy - returnedEnergy;
         restackBuoyantMeltColumnVolumes(fields, context.columnIndex, sourceCell, surfaceCell,
@@ -218,16 +223,16 @@ BuoyantMeltColumnOutcome advanceBuoyantMeltColumnWithDenseSpecies(
         outcome.energyResidualJoules += (fields.internalEnergyJoules[sourceCell] - sourceBeforeEnergy) +
                                         (fields.internalEnergyJoules[surfaceCell] - surfaceBeforeEnergy);
         outcome.eruptedMassKilograms += eruptedMass;
-        outcome.eruptedVolumeCubicMeters += substepEruptVolume;
+        outcome.eruptedVolumeCubicMeters += actualSubstepEruptVolume;
         returnedBasalVolumeCubicMeters += actualReturnVolume;
         netRadialVolumeDeltaCubicMeters += netSubstepRadialVolumeDelta;
         basalCrustRetentionFactor *= std::clamp(1.0 - returnFraction, 0.0, 1.0);
-        weightedMagmaTemperatureSum += substepEruptVolume * sample.meltProbe.sourceTemperatureKelvin;
+        weightedMagmaTemperatureSum += actualSubstepEruptVolume * sample.meltProbe.sourceTemperatureKelvin;
         const double substepRemainingCoolingSeconds =
             (substep + 1U >= substepCount)
                 ? 0.0
                 : std::max(0.0, context.durationSeconds - static_cast<double>(substep + 1U) * substepDurationSeconds);
-        weightedRemainingCoolingDurationSum += substepEruptVolume * substepRemainingCoolingSeconds;
+        weightedRemainingCoolingDurationSum += actualSubstepEruptVolume * substepRemainingCoolingSeconds;
         outcome.massTransferred = true;
     }
 

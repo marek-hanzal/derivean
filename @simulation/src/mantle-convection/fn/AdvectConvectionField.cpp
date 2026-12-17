@@ -24,31 +24,27 @@ struct PrecomputedFaceAdvection {
     std::uint32_t receiverCell = 0U;
     double requestedMassKilograms = 0.0;
     double realizedMassKilograms = 0.0;
-    double initialDonorMassKilograms = 0.0;
     double baseViscousEnergyJoules = 0.0;
-    double cachedViscousEnergyJoules = 0.0;
-    double overturnCourantNumerator = 0.0;
+    double adiabaticWorkCoefficientJoulesPerKilogramKelvin = 0.0;
     bool outwardPositive = false;
     bool isNonCoreRadialFace = false;
 };
 
 struct AdvectionChunkReduction {
     double viscousDissipationJoules = 0.0;
+    double adiabaticWorkJoules = 0.0;
     double clippedMassKilograms = 0.0;
     bool anyMassTransferred = false;
 };
 
-[[nodiscard]] double evaluateFaceViscousEnergy(const PrecomputedFaceAdvection& faceData, double donorMass) noexcept {
-    if (!(faceData.baseViscousEnergyJoules > 0.0)) {
+[[nodiscard]] double evaluateRealizedFaceViscousEnergy(const PrecomputedFaceAdvection& faceData,
+                                                       double movedMassKilograms) noexcept {
+    if (!(faceData.baseViscousEnergyJoules > 0.0) || !(faceData.realizedMassKilograms > 0.0) ||
+        !(movedMassKilograms > 0.0)) {
         return 0.0;
     }
-    if (std::abs(donorMass - faceData.initialDonorMassKilograms) <= 1.0e-12 * faceData.initialDonorMassKilograms) {
-        return faceData.cachedViscousEnergyJoules;
-    }
-    const double localOverturnCourant = faceData.overturnCourantNumerator / donorMass;
-    const double localOverturnDecayFactor =
-        localOverturnCourant > 1.0e-6 ? (-std::expm1(-2.0 * localOverturnCourant) / (2.0 * localOverturnCourant)) : 1.0;
-    const double viscousEnergy = localOverturnDecayFactor * faceData.baseViscousEnergyJoules;
+    const double velocityScale = std::min(1.0, movedMassKilograms / faceData.realizedMassKilograms);
+    const double viscousEnergy = faceData.baseViscousEnergyJoules * velocityScale * velocityScale;
     return (std::isfinite(viscousEnergy) && viscousEnergy > 0.0) ? viscousEnergy : 0.0;
 }
 
@@ -72,6 +68,59 @@ struct AdvectionChunkReduction {
 }
 
 } // namespace
+
+std::vector<double> estimateInstantaneousColumnConvectiveHeatFluxes(const world::MaterialFields& fields,
+                                                                    const ConvectionNetwork& network) {
+    if (!fields.grid || fields.radialLayerCount == 0U) {
+        return {};
+    }
+    const std::uint32_t columnCount = fields.grid->totalCellCount;
+    const std::uint32_t radialLayerCount = fields.radialLayerCount;
+    const std::size_t totalCells = world::cellCount(fields);
+    std::vector<double> cellMasses(totalCells, 0.0);
+    for (std::size_t cellIndex = 0U; cellIndex < totalCells; ++cellIndex) {
+        cellMasses[cellIndex] = world::cellMassKilograms(fields, cellIndex);
+    }
+    const auto shellMeanSpecificEnergies =
+        computeShellMeanSpecificEnergies(cellMasses, fields.internalEnergyJoules, columnCount, radialLayerCount);
+
+    std::vector<world::CompensatedSum> columnUpwardPowerSums(columnCount);
+    std::vector<std::uint32_t> columnRadialFaceCounts(columnCount, 0U);
+    for (const auto& face : network.faces) {
+        if (!face.isRadialFace || face.firstCellIndex == 0U || face.projectedMassFluxKilogramsPerSecond == 0.0) {
+            continue;
+        }
+        const bool outwardPositive = face.projectedMassFluxKilogramsPerSecond > 0.0;
+        const std::uint32_t donorCell = outwardPositive ? face.firstCellIndex : face.secondCellIndex;
+        const double donorMass = cellMasses[donorCell];
+        if (!(donorMass > 0.0)) {
+            continue;
+        }
+        const std::uint32_t columnIndex = fields.columnIndexByCell[face.secondCellIndex];
+        const std::uint32_t lowerLayer = fields.layerIndexByCell[face.firstCellIndex];
+        const std::uint32_t upperLayer = fields.layerIndexByCell[face.secondCellIndex];
+        const double donorSpecificEnergy = fields.internalEnergyJoules[donorCell] / donorMass;
+        const double referenceSpecificEnergy =
+            0.5 * (shellMeanSpecificEnergies[lowerLayer] + shellMeanSpecificEnergies[upperLayer]);
+        const double signedPowerWatts =
+            face.projectedMassFluxKilogramsPerSecond * (donorSpecificEnergy - referenceSpecificEnergy);
+        if (columnIndex < columnCount) {
+            world::accumulate(columnUpwardPowerSums[columnIndex], signedPowerWatts);
+            ++columnRadialFaceCounts[columnIndex];
+        }
+    }
+
+    std::vector<double> columnHeatFluxes(columnCount, 0.0);
+    for (std::uint32_t columnIndex = 0U; columnIndex < columnCount; ++columnIndex) {
+        const std::uint32_t radialFaceCount = std::max<std::uint32_t>(columnRadialFaceCounts[columnIndex], 1U);
+        const double columnPowerWatts =
+            world::combined(columnUpwardPowerSums[columnIndex]) / static_cast<double>(radialFaceCount);
+        const double surfaceArea = world::radialFaceAreaSquareMeters(
+            fields.grid->cellSolidAnglesSteradians[columnIndex], fields.surfaceRadiusMeters[columnIndex]);
+        columnHeatFluxes[columnIndex] = surfaceArea > 0.0 ? (columnPowerWatts / surfaceArea) : 0.0;
+    }
+    return columnHeatFluxes;
+}
 
 std::expected<ConvectionAdvectionSummary, std::string> advectConvectionField(
     world::MaterialFields& fields, const ConvectionNetwork& network, double durationSeconds,
@@ -150,28 +199,21 @@ std::expected<ConvectionAdvectionSummary, std::string> advectConvectionField(
         const double absMassFlux = std::abs(massFlux);
         const double requestedMass = absMassFlux * substepDurationSeconds;
         const double realizedMass = globalCourantScale * requestedMass;
-        const double initialDonorMass = previousCellMasses[donorCell];
 
         double baseViscousEnergy = 0.0;
-        double cachedViscousEnergy = 0.0;
         const double massAreaFactor = face.referenceDensityKilogramsPerCubicMeter * face.faceAreaSquareMeters;
         if (configuration.enableViscousDissipationHeating && massAreaFactor > 0.0 && face.centerDistanceMeters > 0.0 &&
-            face.faceViscosityPascalSeconds > 0.0) {
+            face.mobilityMetersSquaredPerPascalSecond > 0.0) {
+            // Exact Perot-mimetic discrete Darcy dissipation rate Phi_f = (v_f^2 / M_f) * A_f * dx_f [W]:
+            // O(1) mesh-convergent across subdivision levels (zero O(4^L) blowup) and satisfies the discrete
+            // mechanical power identity sum_f Phi_f == sum_f b_f * v_f * A_f * dx_f (Turcotte & Schubert 2014 Ch. 6).
             const double realizedVelocity = (realizedMass / substepDurationSeconds) / massAreaFactor;
-            const double strainRate = realizedVelocity / face.centerDistanceMeters;
-            const double dualFaceVolume = (1.0 / 3.0) * face.faceAreaSquareMeters * face.centerDistanceMeters;
-            baseViscousEnergy =
-                face.faceViscosityPascalSeconds * strainRate * strainRate * dualFaceVolume * substepDurationSeconds;
-            if (initialDonorMass > 0.0) {
-                const double localOverturnCourant = (absMassFlux * durationSeconds) / initialDonorMass;
-                const double localOverturnDecayFactor =
-                    localOverturnCourant > 1.0e-6
-                        ? (-std::expm1(-2.0 * localOverturnCourant) / (2.0 * localOverturnCourant))
-                        : 1.0;
-                const double rawViscous = localOverturnDecayFactor * baseViscousEnergy;
-                if (std::isfinite(rawViscous) && rawViscous > 0.0) {
-                    cachedViscousEnergy = rawViscous;
-                }
+            const double facePowerWatts =
+                ((realizedVelocity * realizedVelocity) / face.mobilityMetersSquaredPerPascalSecond) *
+                face.faceAreaSquareMeters * face.centerDistanceMeters;
+            const double rawViscous = facePowerWatts * substepDurationSeconds;
+            if (std::isfinite(rawViscous) && rawViscous > 0.0) {
+                baseViscousEnergy = rawViscous;
             }
         }
 
@@ -181,10 +223,9 @@ std::expected<ConvectionAdvectionSummary, std::string> advectConvectionField(
             .receiverCell = receiverCell,
             .requestedMassKilograms = requestedMass,
             .realizedMassKilograms = realizedMass,
-            .initialDonorMassKilograms = initialDonorMass,
             .baseViscousEnergyJoules = baseViscousEnergy,
-            .cachedViscousEnergyJoules = cachedViscousEnergy,
-            .overturnCourantNumerator = absMassFlux * durationSeconds,
+            .adiabaticWorkCoefficientJoulesPerKilogramKelvin =
+                face.isRadialFace ? face.adiabaticWorkCoefficientJoulesPerKilogramKelvin : 0.0,
             .outwardPositive = outwardPositive,
             .isNonCoreRadialFace = face.isRadialFace && face.firstCellIndex > 0U,
         });
@@ -200,6 +241,7 @@ std::expected<ConvectionAdvectionSummary, std::string> advectConvectionField(
     std::vector<world::CompensatedSum> cellEnergyDeltas(totalCells);
 
     world::CompensatedSum totalViscousDissipationSum{};
+    world::CompensatedSum totalAdiabaticWorkSum{};
     world::CompensatedSum clippedMassTransferSum{};
     std::vector<world::CompensatedSum> columnUpwardHeatEnergySums(columnCount);
     std::vector<std::uint32_t> columnRadialFaceCounts(columnCount, 0U);
@@ -210,6 +252,7 @@ std::expected<ConvectionAdvectionSummary, std::string> advectConvectionField(
     const PrecomputedFaceAdvection* facesData = activeFaces.data();
     const std::size_t* faceOffsetsData = cellFaceOffsets.data();
     const std::uint32_t* faceIndicesData = cellFaceIndices.data();
+    const bool hasThermalRatios = network.cellTemperaturePerSpecificEnergyKelvinKilogramsPerJoule.size() == totalCells;
 
     for (std::uint32_t substep = 0U; substep < substepCount; ++substep) {
         if (cancellation.stop_requested()) {
@@ -219,7 +262,8 @@ std::expected<ConvectionAdvectionSummary, std::string> advectConvectionField(
             computeShellMeanSpecificEnergies(previousCellMasses, previousEnergies, columnCount, radialLayerCount);
 
         const auto advectSingleCell = [&](std::size_t cellIndex, world::CompensatedSum& viscousOut,
-                                          world::CompensatedSum& clippedOut, bool& transferredOut) noexcept {
+                                          world::CompensatedSum& adiabaticOut, world::CompensatedSum& clippedOut,
+                                          bool& transferredOut) noexcept {
             const std::size_t cellOffset = cellIndex * speciesCount;
             double* currentCellSpecies = currentSpeciesMasses.data() + cellOffset;
             const double* previousCellSpecies = previousSpeciesMasses.data() + cellOffset;
@@ -296,7 +340,29 @@ std::expected<ConvectionAdvectionSummary, std::string> advectConvectionField(
                     }
                 }
 
-                const double viscousEnergy = evaluateFaceViscousEnergy(faceData, donorMass);
+                if (!isDonor && hasThermalRatios && faceData.adiabaticWorkCoefficientJoulesPerKilogramKelvin > 0.0 &&
+                    movedMassKilograms > 0.0) {
+                    // Radial adiabatic decompression cooling / compression heating:
+                    // dQ_adiab = -sign * dm * alpha * g * T_donor * dr (Hewitt, McKenzie & Weiss 1975;
+                    // Turcotte & Schubert 2014 Ch. 6), balancing viscous dissipation on thermal overturns so
+                    // steady thermal convection does not fabricate unbounded net planetary internal energy.
+                    const double donorSpecificEnergy = previousEnergies[donorCell] / donorMass;
+                    const double donorTemperature =
+                        donorSpecificEnergy *
+                        network.cellTemperaturePerSpecificEnergyKelvinKilogramsPerJoule[donorCell];
+                    const double rawAdiabaticEnergy = -(faceData.outwardPositive ? 1.0 : -1.0) * movedMassKilograms *
+                                                      faceData.adiabaticWorkCoefficientJoulesPerKilogramKelvin *
+                                                      donorTemperature;
+                    const double transportedEnergy = donorFraction * previousEnergies[donorCell];
+                    const double boundedAdiabaticEnergy =
+                        std::clamp(rawAdiabaticEnergy, -0.5 * transportedEnergy, 0.5 * transportedEnergy);
+                    if (std::isfinite(boundedAdiabaticEnergy) && boundedAdiabaticEnergy != 0.0) {
+                        world::accumulate(energyDelta, boundedAdiabaticEnergy);
+                        world::accumulate(adiabaticOut, boundedAdiabaticEnergy);
+                    }
+                }
+
+                const double viscousEnergy = evaluateRealizedFaceViscousEnergy(faceData, movedMassKilograms);
                 if (viscousEnergy > 0.0) {
                     world::accumulate(energyDelta, 0.5 * viscousEnergy);
                     if (isDonor) {
@@ -315,23 +381,26 @@ std::expected<ConvectionAdvectionSummary, std::string> advectConvectionField(
         };
 
         // Central core cell 0 runs first, then all independent columns run in parallel with fixed chunk reductions.
-        advectSingleCell(0U, totalViscousDissipationSum, clippedMassTransferSum, anyMassTransferred);
+        advectSingleCell(0U, totalViscousDissipationSum, totalAdiabaticWorkSum, clippedMassTransferSum,
+                         anyMassTransferred);
 
         const auto runColumnChunk = [&](std::size_t chunkIndex) noexcept {
             const std::uint32_t beginColumn = static_cast<std::uint32_t>(chunkIndex * advectionColumnChunkSize);
             const std::uint32_t endColumn = std::min<std::uint32_t>(
                 beginColumn + static_cast<std::uint32_t>(advectionColumnChunkSize), columnCount);
             world::CompensatedSum chunkViscous{};
+            world::CompensatedSum chunkAdiabatic{};
             world::CompensatedSum chunkClipped{};
             bool chunkTransferred = false;
             for (std::uint32_t columnIndex = beginColumn; columnIndex < endColumn; ++columnIndex) {
                 for (std::uint32_t layerIndex = 0U; layerIndex < radialLayerCount; ++layerIndex) {
                     const std::size_t cellIndex = world::columnCellIndex(columnIndex, layerIndex, radialLayerCount);
-                    advectSingleCell(cellIndex, chunkViscous, chunkClipped, chunkTransferred);
+                    advectSingleCell(cellIndex, chunkViscous, chunkAdiabatic, chunkClipped, chunkTransferred);
                 }
             }
             chunkReductions[chunkIndex] = AdvectionChunkReduction{
                 .viscousDissipationJoules = world::combined(chunkViscous),
+                .adiabaticWorkJoules = world::combined(chunkAdiabatic),
                 .clippedMassKilograms = world::combined(chunkClipped),
                 .anyMassTransferred = chunkTransferred,
             };
@@ -346,6 +415,7 @@ std::expected<ConvectionAdvectionSummary, std::string> advectConvectionField(
         }
         for (const auto& reduction : chunkReductions) {
             world::accumulate(totalViscousDissipationSum, reduction.viscousDissipationJoules);
+            world::accumulate(totalAdiabaticWorkSum, reduction.adiabaticWorkJoules);
             world::accumulate(clippedMassTransferSum, reduction.clippedMassKilograms);
             anyMassTransferred = anyMassTransferred || reduction.anyMassTransferred;
         }
@@ -385,9 +455,11 @@ std::expected<ConvectionAdvectionSummary, std::string> advectConvectionField(
     }
 
     const double viscousJoules = world::combined(totalViscousDissipationSum);
+    const double adiabaticWorkJoules = world::combined(totalAdiabaticWorkSum);
     return ConvectionAdvectionSummary{
         .viscousDissipationEnergyJoules = viscousJoules,
-        .advectionEnergyResidualJoules = world::combined(netEnergyChangeSum) - viscousJoules,
+        .adiabaticAdvectionWorkJoules = adiabaticWorkJoules,
+        .advectionEnergyResidualJoules = world::combined(netEnergyChangeSum) - (viscousJoules + adiabaticWorkJoules),
         .convectiveHeatTransportWatts = world::combined(totalConvectivePowerSum),
         .realizedVelocityScaleFactor = globalCourantScale,
         .clippedMassTransferKilograms = world::combined(clippedMassTransferSum),

@@ -57,6 +57,7 @@ std::expected<BuoyantMeltAscentSummary, std::string> applyBuoyantMeltAscent(
         scratch.depositedMassBySpeciesKilograms.reserve(speciesCount);
         scratch.probeSpeciesSlots.reserve(speciesCount);
         scratch.probeLiquidMassesKilograms.reserve(speciesCount);
+        scratch.probeLiquidVolumesCubicMeters.reserve(speciesCount);
         scratch.probeLiquidSpecificEnergiesJoulesPerKilogram.reserve(speciesCount);
 
         for (std::uint32_t column = beginColumn; column < endColumn; ++column) {
@@ -109,6 +110,9 @@ std::expected<BuoyantMeltAscentSummary, std::string> applyBuoyantMeltAscent(
                     .accumulatedPlasticStrain = accumulatedStrain,
                     .totalPlanetMassKilograms = totalPlanetMass,
                     .durationSeconds = durationSeconds,
+                    .surfaceSkinTemperatureKelvin = column < stressField.surfaceSkinTemperaturesKelvin.size()
+                                                        ? stressField.surfaceSkinTemperaturesKelvin[column]
+                                                        : 0.0,
                 };
                 const std::size_t speciesOffset = static_cast<std::size_t>(column) * speciesCount;
                 outcome = advanceBuoyantMeltColumnWithDenseSpecies(

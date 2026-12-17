@@ -5,6 +5,7 @@
 #include "crustal-surface/fn/SmoothVoronoiScalarField.hpp"
 #include "crustal-surface/fn/StratigraphyMultiSpeciesInventory.hpp"
 #include "matter/fn/MaterialTotals.hpp"
+#include "thermodynamics/constant/ComponentKeys.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
@@ -435,57 +436,105 @@ bool compactSurfaceCapStratigraphy(const SpeciesPropertyLookup& lookup, CrustalS
         auto& lowerUpdates = chunkLowerUpdates[chunkIndex];
         auto& upperUpdates = chunkUpperUpdates[chunkIndex];
         std::array<SpeciesThicknessContribution, maximumIndexedSpeciesKey> capSpecies{};
-        std::array<SpeciesThicknessContribution, maximumIndexedSpeciesKey> buriedSpecies{};
+        std::array<SpeciesThicknessContribution, maximumIndexedSpeciesKey> buriedLowerSpecies{};
+        std::array<SpeciesThicknessContribution, maximumIndexedSpeciesKey> buriedUpperSpecies{};
         std::array<SpeciesThicknessContribution, maximumIndexedSpeciesKey> retainedSpecies{};
+
+        const auto isVolatileCapSpecies = [&](std::uint8_t speciesKey) noexcept -> bool {
+            if (speciesKey == 0U || speciesKey >= maximumIndexedSpeciesKey || lookup.equations[speciesKey] == nullptr) {
+                return false;
+            }
+            const auto& equation = *lookup.equations[speciesKey];
+            return equation.conservedChemicalFamily == thermodynamics::volatileChemicalFamily ||
+                   equation.volatileCondensationTemperatureKelvin > 0.0;
+        };
 
         for (std::uint32_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
             const double existingCap = std::max(static_cast<double>(capThicknesses[cellIndex]), 0.0);
             if (!(existingCap > surfaceCapBurialTransferThresholdMeters)) {
                 continue;
             }
-            const double buriedFraction =
-                std::clamp((existingCap - surfaceCapBurialTransferThresholdMeters) / existingCap, 0.0, 1.0);
-            const double retainedFraction = 1.0 - buriedFraction;
-            const std::uint8_t capPrimaryKey = stateInOut.layerPrimarySpeciesKeys[surfaceCapLayerIndex][cellIndex];
-            std::uint32_t burialLayer = lowerCrustLayerIndex;
-            if (capPrimaryKey < maximumIndexedSpeciesKey && lookup.equations[capPrimaryKey] != nullptr) {
-                const auto& equation = *lookup.equations[capPrimaryKey];
-                const bool isBuoyantEndmember = equation.referenceDensityKilogramsPerCubicMeter <
-                                                    lookup.defaultMantleDensityKilogramsPerCubicMeter &&
-                                                equation.partialMeltProductComponent == 0U &&
-                                                equation.metamorphicProductComponent == 0U;
-                if (isBuoyantEndmember) {
-                    burialLayer = upperCrustLayerIndex;
-                }
-            }
-
             const std::uint32_t capSlot = advanceSlot(capCells, capCursor, cellIndex);
             const std::uint32_t speciesCount =
                 readLayerSpeciesThicknesses(stateInOut, surfaceCapLayerIndex, cellIndex, capSpecies, capSlot, true);
+
+            // Exclude all volatile chemical-family species (sulfur, future water/ice) from lithification burial into
+            // continental upperCrust or mafic lowerCrust; evaluate the compaction threshold strictly on non-volatile
+            // solid surface-cap constituents and route each non-volatile species by its own EOS classification.
+            double nonVolatileThicknessMeters = 0.0;
             for (std::uint32_t index = 0U; index < speciesCount; ++index) {
-                buriedSpecies[index] = SpeciesThicknessContribution{
-                    .speciesKey = capSpecies[index].speciesKey,
-                    .thicknessMeters = capSpecies[index].thicknessMeters * buriedFraction,
-                };
-                retainedSpecies[index] = SpeciesThicknessContribution{
-                    .speciesKey = capSpecies[index].speciesKey,
-                    .thicknessMeters = capSpecies[index].thicknessMeters * retainedFraction,
-                };
+                if (!isVolatileCapSpecies(capSpecies[index].speciesKey)) {
+                    nonVolatileThicknessMeters += capSpecies[index].thicknessMeters;
+                }
+            }
+            if (!(nonVolatileThicknessMeters > surfaceCapBurialTransferThresholdMeters)) {
+                continue;
             }
 
-            const double existingTarget =
-                std::max(static_cast<double>(stateInOut.layerThicknessMeters[burialLayer][cellIndex]), 0.0);
-            const std::uint32_t targetSlot = (burialLayer == upperCrustLayerIndex)
-                                                 ? advanceSlot(upperCells, upperCursor, cellIndex)
-                                                 : advanceSlot(lowerCells, lowerCursor, cellIndex);
-            auto& targetUpdates = (burialLayer == upperCrustLayerIndex) ? upperUpdates : lowerUpdates;
-            mixLayerMultiSpeciesCompositionIntoBuffer(
-                stateInOut, burialLayer, cellIndex, existingTarget,
-                std::span<const SpeciesThicknessContribution>(buriedSpecies.data(), speciesCount), targetUpdates,
-                targetSlot, true);
+            const double nonVolatileBuriedFraction = std::clamp(
+                (nonVolatileThicknessMeters - surfaceCapBurialTransferThresholdMeters) / nonVolatileThicknessMeters,
+                0.0, 1.0);
+            const double nonVolatileRetainedFraction = 1.0 - nonVolatileBuriedFraction;
+            std::uint32_t buriedLowerCount = 0U;
+            std::uint32_t buriedUpperCount = 0U;
+            std::uint32_t retainedCount = 0U;
+            for (std::uint32_t index = 0U; index < speciesCount; ++index) {
+                const std::uint8_t key = capSpecies[index].speciesKey;
+                const double thickness = capSpecies[index].thicknessMeters;
+                if (!(thickness > 0.0)) {
+                    continue;
+                }
+                if (isVolatileCapSpecies(key)) {
+                    retainedSpecies[retainedCount++] = SpeciesThicknessContribution{
+                        .speciesKey = key,
+                        .thicknessMeters = thickness,
+                    };
+                    continue;
+                }
+                const double buriedThickness = thickness * nonVolatileBuriedFraction;
+                const double retainedThickness = thickness * nonVolatileRetainedFraction;
+                if (retainedThickness > 0.0) {
+                    retainedSpecies[retainedCount++] = SpeciesThicknessContribution{
+                        .speciesKey = key,
+                        .thicknessMeters = retainedThickness,
+                    };
+                }
+                if (buriedThickness > 0.0) {
+                    if (isSpeciesBuoyantEndmember(lookup, key, lookup.defaultMantleDensityKilogramsPerCubicMeter)) {
+                        buriedUpperSpecies[buriedUpperCount++] = SpeciesThicknessContribution{
+                            .speciesKey = key,
+                            .thicknessMeters = buriedThickness,
+                        };
+                    } else {
+                        buriedLowerSpecies[buriedLowerCount++] = SpeciesThicknessContribution{
+                            .speciesKey = key,
+                            .thicknessMeters = buriedThickness,
+                        };
+                    }
+                }
+            }
+
+            if (buriedLowerCount > 0U) {
+                const double existingLower = std::max(
+                    static_cast<double>(stateInOut.layerThicknessMeters[lowerCrustLayerIndex][cellIndex]), 0.0);
+                const std::uint32_t lowerSlot = advanceSlot(lowerCells, lowerCursor, cellIndex);
+                mixLayerMultiSpeciesCompositionIntoBuffer(
+                    stateInOut, lowerCrustLayerIndex, cellIndex, existingLower,
+                    std::span<const SpeciesThicknessContribution>(buriedLowerSpecies.data(), buriedLowerCount),
+                    lowerUpdates, lowerSlot, true);
+            }
+            if (buriedUpperCount > 0U) {
+                const double existingUpper = std::max(
+                    static_cast<double>(stateInOut.layerThicknessMeters[upperCrustLayerIndex][cellIndex]), 0.0);
+                const std::uint32_t upperSlot = advanceSlot(upperCells, upperCursor, cellIndex);
+                mixLayerMultiSpeciesCompositionIntoBuffer(
+                    stateInOut, upperCrustLayerIndex, cellIndex, existingUpper,
+                    std::span<const SpeciesThicknessContribution>(buriedUpperSpecies.data(), buriedUpperCount),
+                    upperUpdates, upperSlot, true);
+            }
             commitLayerSpeciesComposition(
                 stateInOut, surfaceCapLayerIndex, cellIndex,
-                std::span<const SpeciesThicknessContribution>(retainedSpecies.data(), speciesCount), capUpdates,
+                std::span<const SpeciesThicknessContribution>(retainedSpecies.data(), retainedCount), capUpdates,
                 capSlot != invalidStratigraphyInventorySlot);
             chunkCompacted[chunkIndex] = 1U;
         }

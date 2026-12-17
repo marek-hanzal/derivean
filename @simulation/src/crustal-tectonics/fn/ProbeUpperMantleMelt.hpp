@@ -13,6 +13,7 @@ struct UpperMantleMeltProbe {
     std::uint32_t sourceCellIndex = 0U;
     double sourceTemperatureKelvin = 0.0;
     double liquidMassFraction = 0.0;
+    double liquidVolumeFraction = 0.0;
     double percolationThreshold = 0.40;
     double liquidMassKilograms = 0.0;
     double liquidVolumeCubicMeters = 0.0;

@@ -129,7 +129,9 @@ std::expected<MantleConvectionResult, std::string> evolveMantleConvection(
         return std::unexpected(std::move(advectionResult.error()));
     }
 
-    auto balanceAudit = verifyConvectionBalance(fields, workingFields, advectionResult->viscousDissipationEnergyJoules,
+    const double expectedEnergyInputJoules =
+        advectionResult->viscousDissipationEnergyJoules + advectionResult->adiabaticAdvectionWorkJoules;
+    auto balanceAudit = verifyConvectionBalance(fields, workingFields, expectedEnergyInputJoules,
                                                 configuration.speciesMassConservationRelativeTolerance,
                                                 configuration.energyBalanceRelativeTolerance);
     if (!balanceAudit) {
@@ -147,6 +149,7 @@ std::expected<MantleConvectionResult, std::string> evolveMantleConvection(
         .ledger =
             MantleConvectionLedger{
                 .viscousDissipationEnergyJoules = advectionResult->viscousDissipationEnergyJoules,
+                .adiabaticAdvectionWorkJoules = advectionResult->adiabaticAdvectionWorkJoules,
                 .advectionEnergyResidualJoules = advectionResult->advectionEnergyResidualJoules,
                 .netInternalEnergyChangeJoules = balanceAudit->netInternalEnergyChangeJoules,
                 .balanceResidualJoules = balanceAudit->energyBalanceResidualJoules,

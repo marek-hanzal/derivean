@@ -29,6 +29,7 @@ struct BuoyantMeltColumnContext {
     double accumulatedPlasticStrain = 0.0;
     double totalPlanetMassKilograms = 0.0;
     double durationSeconds = 0.0;
+    double surfaceSkinTemperatureKelvin = 0.0;
 };
 
 struct BuoyantMeltColumnOutcome {

@@ -10,7 +10,7 @@ namespace derivean::simulation::crustalSurface {
 [[nodiscard]] StratigraphicPetrologySummary applyStratigraphicMetamorphismAndAnatexis(
     const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid, const SpeciesPropertyLookup& lookup,
     const StratigraphyEvolutionInputs& inputs, double durationSeconds, CrustalSurfaceState& stateInOut,
-    core::WorkQueue* workQueue = nullptr);
+    core::WorkQueue* workQueue = nullptr, const sphericalMultigrid::MantleToSurfaceGridMapping* mapping = nullptr);
 
 // Conservatively distributes newly differentiated 3D petrologic crustal product volumes [m^3] produced in the
 // current step onto each mantle column's L_surface children using normalized child-area weights (sum w_i == 1),

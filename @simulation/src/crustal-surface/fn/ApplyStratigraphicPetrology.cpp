@@ -5,6 +5,7 @@
 #include "crustal-surface/fn/ApplyStratigraphicPetrology.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
+#include "crustal-surface/fn/EvaluateDifferentiationEligibility.hpp"
 #include "crustal-surface/fn/StratigraphyMultiSpeciesInventory.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "thermodynamics/fn/MaterialEvaluation.hpp"
@@ -177,12 +178,11 @@ bool applyMetamorphismToLayerSpecies(std::array<double, maximumIndexedSpeciesKey
 StratigraphicPetrologySummary applyStratigraphicMetamorphismAndAnatexis(
     const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid, const SpeciesPropertyLookup& lookup,
     const StratigraphyEvolutionInputs& inputs, double durationSeconds, CrustalSurfaceState& stateInOut,
-    core::WorkQueue* workQueue) {
+    core::WorkQueue* workQueue, const sphericalMultigrid::MantleToSurfaceGridMapping* mapping) {
     StratigraphicPetrologySummary summary{};
     if (!(durationSeconds > 0.0)) {
         return summary;
     }
-    const double anatexisStepFactor = -std::expm1(-std::min(durationSeconds / crustalAnatexisTimescaleSeconds, 60.0));
     // Conductive thermal erosion timescale for a submerged orogenic crustal root (~5 Myr; Turcotte & Schubert 2014
     // Ch. 4; Houseman & Molnar 1997), allowing 45-55 km mountain roots while preventing runaway global crustal
     // thickening.
@@ -225,6 +225,9 @@ StratigraphicPetrologySummary applyStratigraphicMetamorphismAndAnatexis(
     std::vector<StratigraphicPetrologySummary> chunkSummaries(chunkCount);
     std::vector<std::vector<StratigraphyCellSpeciesUpdate>> chunkUpperUpdates(chunkCount);
     std::vector<std::vector<StratigraphyCellSpeciesUpdate>> chunkLowerUpdates(chunkCount);
+    std::vector<std::vector<ColumnRecycledCrustMass>> chunkRecycledRoots(chunkCount);
+    const bool trackColumnRecycledRoots =
+        mapping != nullptr && mapping->parentMantleColumnBySurfaceCell.size() == cellCount;
 
     const auto processChunk = [&](std::size_t chunkIndex) {
         const std::uint32_t beginCell = static_cast<std::uint32_t>(chunkIndex * chunkSize);
@@ -232,6 +235,7 @@ StratigraphicPetrologySummary applyStratigraphicMetamorphismAndAnatexis(
             static_cast<std::uint32_t>(std::min<std::size_t>(beginCell + chunkSize, cellCount));
         auto& localUpperUpdates = chunkUpperUpdates[chunkIndex];
         auto& localLowerUpdates = chunkLowerUpdates[chunkIndex];
+        auto& localRecycledRoots = chunkRecycledRoots[chunkIndex];
         world::CompensatedSum localDelaminatedVolume{};
         world::CompensatedSum localDelaminatedMass{};
         world::CompensatedSum localAblatedVolume{};
@@ -292,63 +296,101 @@ StratigraphicPetrologySummary applyStratigraphicMetamorphismAndAnatexis(
 
             const auto applyRootRemoval = [&](std::array<double, maximumIndexedSpeciesKey>& layerSpecies,
                                               std::uint32_t activeMask, std::uint32_t layerIndex,
-                                              double depthAtLayerBase, bool& modifiedFlag) noexcept {
+                                              double depthAtLayerBase, bool& modifiedFlag) {
                 const auto metrics = computeSpeciesArrayMetrics(layerSpecies, activeMask, lookup);
                 if (!(metrics.totalThicknessMeters > 0.0)) {
                     return;
                 }
                 const double updatedThickness = metrics.totalThicknessMeters;
                 const double updatedDensity = metrics.meanDensityKilogramsPerCubicMeter;
-                double nextLayerThickness = updatedThickness;
+                const std::uint32_t parentColumn =
+                    trackColumnRecycledRoots ? mapping->parentMantleColumnBySurfaceCell[cellIndex] : 0U;
 
-                // Houseman & Molnar (1997) Rayleigh-Taylor delamination of negatively buoyant dense lower-crustal
-                // roots plus thermal asthenospheric ablation below the thermal lithosphere base. Records 2D L_surface
-                // stratigraphic root-removal diagnostics without double-counting authoritative 3D mantle mass.
-                if (layerIndex == lowerCrustLayerIndex && nextLayerThickness > 0.0 && updatedDensity > mantleDensity) {
+                // 1. Houseman & Molnar (1997) Rayleigh-Taylor delamination of negatively buoyant dense lower-crustal
+                // roots: removes dense root thickness proportionally and records per-species mass for 3D mantle return.
+                double currentLayerThickness = updatedThickness;
+                if (layerIndex == lowerCrustLayerIndex && currentLayerThickness > 0.0 &&
+                    updatedDensity > mantleDensity) {
                     const double negativeBuoyancy = updatedDensity - mantleDensity;
                     const double dripRatePerSecond =
-                        (negativeBuoyancy * gravity * nextLayerThickness) /
+                        (negativeBuoyancy * gravity * currentLayerThickness) /
                         (rayleighTaylorDelaminationGeometricFactor * asthenosphereViscosity);
                     const double retainedFactor = std::exp(-std::min(dripRatePerSecond * durationSeconds, 60.0));
-                    const double afterDelamination = nextLayerThickness * retainedFactor;
-                    const double delaminatedThickness = std::max(0.0, nextLayerThickness - afterDelamination);
-                    if (delaminatedThickness > 0.0 && cellArea > 0.0) {
-                        const double delaminatedVolume = delaminatedThickness * cellArea;
-                        world::accumulate(localDelaminatedVolume, delaminatedVolume);
-                        world::accumulate(localDelaminatedMass, delaminatedVolume * updatedDensity);
-                    }
-                    nextLayerThickness = afterDelamination;
-                }
-                const std::uint8_t dominantKey = metrics.dominantSpeciesKey;
-                const auto* dominantEquation =
-                    (dominantKey < maximumIndexedSpeciesKey) ? lookup.equations[dominantKey] : nullptr;
-                if (dominantEquation != nullptr && depthAtLayerBase > lithosphereThickness) {
-                    const double lithosphereBasePressure = mantleDensity * gravity * lithosphereThickness;
-                    const double baseSolidus =
-                        thermodynamics::solidusTemperatureKelvin(*dominantEquation, lithosphereBasePressure);
-                    if (mantleTemperature > baseSolidus) {
-                        const double submergedRoot =
-                            std::min(nextLayerThickness, depthAtLayerBase - lithosphereThickness);
-                        const double ablated = submergedRoot * thermalAblationStepFactor;
-                        const double afterAblation = std::max(0.0, nextLayerThickness - ablated);
-                        const double actualAblatedThickness = std::max(0.0, nextLayerThickness - afterAblation);
-                        if (actualAblatedThickness > 0.0 && cellArea > 0.0) {
-                            const double ablatedVolume = actualAblatedThickness * cellArea;
-                            world::accumulate(localAblatedVolume, ablatedVolume);
-                            world::accumulate(localAblatedMass, ablatedVolume * updatedDensity);
+                    const double removedFactor = std::clamp(1.0 - retainedFactor, 0.0, 1.0);
+                    if (removedFactor > 0.0) {
+                        std::uint32_t mask = activeMask;
+                        while (mask != 0U) {
+                            const std::uint32_t speciesKey = static_cast<std::uint32_t>(std::countr_zero(mask));
+                            mask &= (mask - 1U);
+                            const double removedThickness = layerSpecies[speciesKey] * removedFactor;
+                            if (removedThickness > 0.0) {
+                                layerSpecies[speciesKey] = std::max(0.0, layerSpecies[speciesKey] - removedThickness);
+                                if (cellArea > 0.0) {
+                                    const double removedVolume = removedThickness * cellArea;
+                                    const double removedMass =
+                                        removedVolume *
+                                        speciesReferenceDensity(lookup, static_cast<std::uint8_t>(speciesKey));
+                                    world::accumulate(localDelaminatedVolume, removedVolume);
+                                    world::accumulate(localDelaminatedMass, removedMass);
+                                    if (trackColumnRecycledRoots && removedMass > 0.0) {
+                                        localRecycledRoots.push_back(ColumnRecycledCrustMass{
+                                            .mantleColumnIndex = parentColumn,
+                                            .speciesKey = static_cast<std::uint8_t>(speciesKey),
+                                            .massKilograms = removedMass,
+                                        });
+                                    }
+                                }
+                            }
                         }
-                        nextLayerThickness = afterAblation;
+                        currentLayerThickness *= retainedFactor;
+                        modifiedFlag = true;
                     }
                 }
-                if (nextLayerThickness != updatedThickness) {
-                    const double retainedScale = std::clamp(nextLayerThickness / updatedThickness, 0.0, 1.0);
-                    std::uint32_t mask = activeMask;
-                    while (mask != 0U) {
-                        const std::uint32_t speciesKey = static_cast<std::uint32_t>(std::countr_zero(mask));
-                        mask &= (mask - 1U);
-                        layerSpecies[speciesKey] *= retainedScale;
+
+                // 2. Per-species thermal asthenospheric ablation below the thermal lithosphere base: gate each
+                // constituent against its own EOS solidus at lithosphere-base pressure so refractory species are never
+                // ablated merely because a more fusible co-existing species dominates the layer.
+                if (currentLayerThickness > 0.0 && depthAtLayerBase > lithosphereThickness) {
+                    const double lithosphereBasePressure = mantleDensity * gravity * lithosphereThickness;
+                    const double submergedFraction =
+                        std::clamp((depthAtLayerBase - lithosphereThickness) / currentLayerThickness, 0.0, 1.0);
+                    const double speciesAblationFraction = submergedFraction * thermalAblationStepFactor;
+                    if (speciesAblationFraction > 0.0) {
+                        std::uint32_t mask = activeMask;
+                        while (mask != 0U) {
+                            const std::uint32_t speciesKey = static_cast<std::uint32_t>(std::countr_zero(mask));
+                            mask &= (mask - 1U);
+                            const double speciesThickness = layerSpecies[speciesKey];
+                            const auto* speciesEquation = lookup.equations[speciesKey];
+                            if (!(speciesThickness > 0.0) || speciesEquation == nullptr) {
+                                continue;
+                            }
+                            const double speciesSolidus =
+                                thermodynamics::solidusTemperatureKelvin(*speciesEquation, lithosphereBasePressure);
+                            if (mantleTemperature > speciesSolidus) {
+                                const double ablatedThickness = speciesThickness * speciesAblationFraction;
+                                if (ablatedThickness > 0.0) {
+                                    layerSpecies[speciesKey] = std::max(0.0, speciesThickness - ablatedThickness);
+                                    modifiedFlag = true;
+                                    if (cellArea > 0.0) {
+                                        const double ablatedVolume = ablatedThickness * cellArea;
+                                        const double ablatedMass =
+                                            ablatedVolume *
+                                            speciesReferenceDensity(lookup, static_cast<std::uint8_t>(speciesKey));
+                                        world::accumulate(localAblatedVolume, ablatedVolume);
+                                        world::accumulate(localAblatedMass, ablatedMass);
+                                        if (trackColumnRecycledRoots && ablatedMass > 0.0) {
+                                            localRecycledRoots.push_back(ColumnRecycledCrustMass{
+                                                .mantleColumnIndex = parentColumn,
+                                                .speciesKey = static_cast<std::uint8_t>(speciesKey),
+                                                .massKilograms = ablatedMass,
+                                            });
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
-                    modifiedFlag = true;
                 }
             };
 
@@ -427,56 +469,33 @@ StratigraphicPetrologySummary applyStratigraphicMetamorphismAndAnatexis(
                                 continue;
                             }
                             const auto& equation = *lookup.equations[speciesKey];
-                            // Gate basal dehydration melting strictly at the Moho base pressure (overburdenPressure)
-                            // matching the Moho solidus/liquidus and base temperature below (Rapp & Watson 1995;
-                            // Moyen & Martin 2012): thin oceanic basalt stays mafic while >= 28 km thickened arcs and
-                            // collisional orogens differentiate.
-                            if (overburdenPressure < equation.minimumDifferentiationPressurePascals ||
-                                overburdenPressure > equation.maximumDifferentiationPressurePascals) {
-                                continue;
-                            }
                             const auto* productEquation = lookup.equations[equation.partialMeltProductComponent];
-                            // Evaluate Moho dehydration-melting solidus/liquidus at the same Moho-base pressure
-                            // (overburdenPressure) where lowerCrustBaseTemperature is sampled (Rapp & Watson 1995).
-                            const double solidus =
-                                thermodynamics::solidusTemperatureKelvin(equation, overburdenPressure);
-                            const double liquidus =
-                                thermodynamics::liquidusTemperatureKelvin(equation, overburdenPressure);
-                            if (productEquation != nullptr && lowerCrustBaseTemperature > solidus &&
-                                liquidus > solidus) {
-                                const double meltFraction =
-                                    std::clamp((lowerCrustBaseTemperature - solidus) / (liquidus - solidus), 0.0, 1.0);
-                                const auto* restiteEquation =
-                                    (equation.metamorphicProductComponent != 0U &&
-                                     equation.metamorphicProductComponent < maximumIndexedSpeciesKey)
-                                        ? lookup.equations[equation.metamorphicProductComponent]
-                                        : nullptr;
-                                const bool hasDenseRestite =
-                                    restiteEquation != nullptr &&
-                                    restiteEquation->conservedChemicalFamily == equation.conservedChemicalFamily &&
-                                    restiteEquation->referenceDensityKilogramsPerCubicMeter >
-                                        equation.referenceDensityKilogramsPerCubicMeter;
-                                const double reactionFraction =
-                                    hasDenseRestite
-                                        ? std::clamp(meltFraction * anatexisStepFactor, 0.0, 0.45)
-                                        : std::clamp(meltFraction * equation.partialMeltDifferentiationFraction *
-                                                         anatexisStepFactor,
-                                                     0.0, 0.35);
+                            const auto* restiteEquation =
+                                (equation.metamorphicProductComponent != 0U &&
+                                 equation.metamorphicProductComponent < maximumIndexedSpeciesKey)
+                                    ? lookup.equations[equation.metamorphicProductComponent]
+                                    : nullptr;
+                            // Unified EOS partial-melt differentiation eligibility at Moho-base (P, T) with exact
+                            // dt-invariant exponential kinetics (zero per-step 0.45/0.35 hard clamps; Rapp & Watson
+                            // 1995; Moyen & Martin 2012).
+                            const auto eligibility = evaluatePartialMeltDifferentiationEligibility(
+                                equation, restiteEquation, overburdenPressure, lowerCrustBaseTemperature, true, false);
+                            if (productEquation != nullptr && eligibility.eligible) {
+                                const double reactionFraction = computeDifferentiationReactedParentFraction(
+                                    eligibility, equation.partialMeltDifferentiationFraction,
+                                    crustalAnatexisTimescaleSeconds, durationSeconds);
                                 const double reactedThickness = reactionFraction * speciesThickness;
                                 if (reactedThickness > 0.0) {
                                     const double parentDensity =
                                         std::max(equation.referenceDensityKilogramsPerCubicMeter, 1.0);
                                     const double productDensity =
                                         std::max(productEquation->referenceDensityKilogramsPerCubicMeter, 1.0);
-                                    const double meltMassFraction =
-                                        hasDenseRestite
-                                            ? std::clamp(equation.partialMeltDifferentiationFraction, 0.0, 1.0)
-                                            : 1.0;
+                                    const double meltMassFraction = eligibility.productMassFractionOfReacted;
                                     const double buoyantThickness =
                                         (meltMassFraction * reactedThickness) * (parentDensity / productDensity);
                                     lowerSpecies[speciesKey] =
                                         std::max(0.0, lowerSpecies[speciesKey] - reactedThickness);
-                                    const std::uint32_t productKey = equation.partialMeltProductComponent;
+                                    const std::uint32_t productKey = eligibility.meltProductComponent;
                                     const std::uint32_t productBit = 1U << productKey;
                                     if ((upperActiveMask & productBit) == 0U) {
                                         upperSpecies[productKey] = buoyantThickness;
@@ -488,12 +507,12 @@ StratigraphicPetrologySummary applyStratigraphicMetamorphismAndAnatexis(
                                     // Rapp & Watson (1995): complementary dense mafic restite remains in lowerCrust
                                     // conserving exact chemical-family mass and driving eclogite delamination/slab
                                     // pull.
-                                    if (hasDenseRestite && meltMassFraction < 1.0) {
+                                    if (eligibility.hasDenseRestite && meltMassFraction < 1.0) {
                                         const double restiteDensity =
                                             std::max(restiteEquation->referenceDensityKilogramsPerCubicMeter, 1.0);
                                         const double restiteThickness = ((1.0 - meltMassFraction) * reactedThickness) *
                                                                         (parentDensity / restiteDensity);
-                                        const std::uint32_t restiteKey = equation.metamorphicProductComponent;
+                                        const std::uint32_t restiteKey = eligibility.restiteProductComponent;
                                         const std::uint32_t restiteBit = 1U << restiteKey;
                                         if ((lowerActiveMask & restiteBit) == 0U) {
                                             lowerSpecies[restiteKey] = restiteThickness;
@@ -565,6 +584,37 @@ StratigraphicPetrologySummary applyStratigraphicMetamorphismAndAnatexis(
     summary.delaminatedCrustMassKilograms = world::combined(totalDelaminatedMass);
     summary.thermallyAblatedCrustVolumeCubicMeters = world::combined(totalAblatedVolume);
     summary.thermallyAblatedCrustMassKilograms = world::combined(totalAblatedMass);
+
+    if (trackColumnRecycledRoots) {
+        std::size_t totalRecords = 0U;
+        for (const auto& chunkRecords : chunkRecycledRoots) {
+            totalRecords += chunkRecords.size();
+        }
+        if (totalRecords > 0U) {
+            std::vector<ColumnRecycledCrustMass> merged;
+            merged.reserve(totalRecords);
+            for (const auto& chunkRecords : chunkRecycledRoots) {
+                merged.insert(merged.end(), chunkRecords.begin(), chunkRecords.end());
+            }
+            std::ranges::sort(merged,
+                              [](const ColumnRecycledCrustMass& left, const ColumnRecycledCrustMass& right) noexcept {
+                                  if (left.mantleColumnIndex != right.mantleColumnIndex) {
+                                      return left.mantleColumnIndex < right.mantleColumnIndex;
+                                  }
+                                  return left.speciesKey < right.speciesKey;
+                              });
+            summary.columnRecycledRootMasses.reserve(merged.size());
+            for (const auto& entry : merged) {
+                if (!summary.columnRecycledRootMasses.empty() &&
+                    summary.columnRecycledRootMasses.back().mantleColumnIndex == entry.mantleColumnIndex &&
+                    summary.columnRecycledRootMasses.back().speciesKey == entry.speciesKey) {
+                    summary.columnRecycledRootMasses.back().massKilograms += entry.massKilograms;
+                } else {
+                    summary.columnRecycledRootMasses.push_back(entry);
+                }
+            }
+        }
+    }
     return summary;
 }
 

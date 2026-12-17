@@ -1,10 +1,7 @@
 #include "crustal-tectonics/fn/AssembleTectonicsResult.hpp"
 
-#include "crustal-surface/fn/EvolveCrustalSurface.hpp"
-#include "thermal-evolution/fn/EvaluateSurfaceLidBalance.hpp"
-#include "thermal-evolution/fn/EvolveThermalState.hpp"
-
 #include <algorithm>
+#include <span>
 #include <utility>
 
 namespace derivean::simulation::crustalTectonics {
@@ -23,40 +20,13 @@ namespace {
 std::expected<CrustalTectonicsResult, std::string> finalizeTectonicsStepAndCrustalSurface(
     world::MaterialFields workingFields, std::vector<thermodynamics::ThermodynamicState> finalStates,
     PlanetaryMorphologyMemory workingMorphology, LithosphericStressField stressField,
-    std::span<const double> upperMantleDynamicPressurePascals,
+    crustalSurface::CrustalSurfaceResult crustalSurfaceResult,
     const mantleConvection::MantleConvectionLedger& convectionLedger, const CrustalDeformationSummary& crustalSummary,
     const BuoyantMeltAscentSummary& volcanicSummary, const PetrologicReactionSummary& petrologicSummary,
     const radialMechanics::HydrostaticRelaxationSummary& hydrostaticSummary,
-    const TectonicsConservationAudit& conservation, const time::PhysicalInterval& interval, double durationSeconds,
-    std::span<const thermodynamics::ComponentLaw> laws, const CrustalTectonicsConfiguration& configuration,
-    const crustalSurface::CrustalSurfaceState* priorCrustalSurface, std::stop_token cancellation,
-    core::WorkQueue* workQueue) {
-    crustalSurface::CrustalSurfaceResult crustalSurfaceResult{};
+    const TectonicsConservationAudit& conservation, const CrustalTectonicsConfiguration& configuration) {
     if (configuration.enableCrustalSurface) {
-        auto thermalConfiguration = thermalEvolution::makeDefaultThermalStepConfiguration();
-        thermalConfiguration.orbitConfiguration = configuration.orbitConfiguration;
-        const auto columnSkinTemperatures = thermalEvolution::computeColumnRadiatingSurfaceTemperaturesKelvin(
-            workingFields, finalStates, laws, interval, thermalConfiguration, workQueue);
-        const crustalSurface::MantleColumnCouplingInputs mantleInputs{
-            .basalVelocitiesMetersPerSecond = stressField.basalVelocitiesMetersPerSecond,
-            .upperMantleViscositiesPascalSeconds = stressField.upperMantleViscositiesPascalSeconds,
-            .basalShearThicknessesMeters = stressField.basalShearThicknessesMeters,
-            .conductiveCrustThicknessesMeters = stressField.conductiveCrustThicknessesMeters,
-            .intactYieldStressPascals = stressField.intactYieldStressPascals,
-            .lithosphereCreepViscositiesPascalSeconds = stressField.lithosphereCreepViscositiesPascalSeconds,
-            .surfaceFluidMobilityFactors = stressField.surfaceFluidMobilityFactors,
-            .columnRadiatingSurfaceTemperaturesKelvin = columnSkinTemperatures,
-            .surfaceFluidSources = volcanicSummary.surfaceFluidSources,
-            .columnDifferentiatedCrustIncrements = petrologicSummary.columnDifferentiatedCrustIncrements,
-            .upperMantleDynamicPressurePascals = upperMantleDynamicPressurePascals,
-        };
-        auto surfaceEvolved = crustalSurface::evolveCrustalSurface(
-            workingFields, finalStates, laws, mantleInputs, durationSeconds, configuration.crustalSurfaceConfiguration,
-            priorCrustalSurface, cancellation, workQueue);
-        if (!surfaceEvolved) {
-            return std::unexpected(std::move(surfaceEvolved.error()));
-        }
-        crustalSurfaceResult = std::move(*surfaceEvolved);
+        crustalSurfaceResult.state.revision = workingFields.revision;
     }
 
     const double coarseSurfaceReliefMeters = computeSurfaceReliefMeters(workingFields.surfaceRadiusMeters);
@@ -71,7 +41,8 @@ std::expected<CrustalTectonicsResult, std::string> finalizeTectonicsStepAndCrust
                                          crustalSummary.advectionEnergyResidualJoules +
                                          volcanicSummary.advectionEnergyResidualJoules,
         .viscousDissipationEnergyJoules = convectionLedger.viscousDissipationEnergyJoules,
-        .pressureVolumeWorkJoules = hydrostaticSummary.pressureVolumeWorkJoules,
+        .pressureVolumeWorkJoules =
+            hydrostaticSummary.pressureVolumeWorkJoules + convectionLedger.adiabaticAdvectionWorkJoules,
         .netInternalEnergyChangeJoules = conservation.netInternalEnergyChangeJoules,
         .balanceResidualJoules = conservation.energyBalanceResidualJoules,
         .convectiveHeatTransportWatts = convectionLedger.convectiveHeatTransportWatts,

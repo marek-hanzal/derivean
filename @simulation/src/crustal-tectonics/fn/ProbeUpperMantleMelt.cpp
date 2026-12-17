@@ -44,6 +44,7 @@ UpperMantleMeltProbe probeDenseUpperMantlePartialMelt(const BuoyantMeltSpeciesCa
     probe.sourceCellIndex = cellIndex;
     scratch.probeSpeciesSlots.clear();
     scratch.probeLiquidMassesKilograms.clear();
+    scratch.probeLiquidVolumesCubicMeters.clear();
     scratch.probeLiquidSpecificEnergiesJoulesPerKilogram.clear();
 
     const auto snapshot = solveDenseCellTemperatureSnapshot(catalog, speciesMassesKilograms, pressurePascals,
@@ -60,6 +61,8 @@ UpperMantleMeltProbe probeDenseUpperMantlePartialMelt(const BuoyantMeltSpeciesCa
     double weightedPercolation = 0.0;
     double weightedLogLiquidViscosity = 0.0;
     double liquidViscosityVolume = 0.0;
+    double fallbackLogLiquidViscosity = 0.0;
+    double fallbackViscosityVolume = 0.0;
     double weightedDroplet = 0.0;
     double weightedMeltBuoyancyContrast = 0.0;
     double weightedMeltingBandWidth = 0.0;
@@ -103,14 +106,19 @@ UpperMantleMeltProbe probeDenseUpperMantlePartialMelt(const BuoyantMeltSpeciesCa
                 *equation, clampedPressure, probe.sourceTemperatureKelvin, 1.0);
             weightedMeltBuoyancyContrast +=
                 speciesLiquidVolume * std::max(0.0, speciesSolidDensity - speciesLiquidDensity);
+            if (equation->liquidViscosityPascalSeconds > 0.0) {
+                liquidViscosityVolume += speciesLiquidVolume;
+                weightedLogLiquidViscosity += speciesLiquidVolume * catalogEntry.rawLogLiquidViscosity;
+            }
         }
         if (equation->liquidViscosityPascalSeconds > 0.0 && speciesVolume > 0.0) {
-            liquidViscosityVolume += speciesVolume;
-            weightedLogLiquidViscosity += speciesVolume * catalogEntry.rawLogLiquidViscosity;
+            fallbackViscosityVolume += speciesVolume;
+            fallbackLogLiquidViscosity += speciesVolume * catalogEntry.rawLogLiquidViscosity;
         }
 
         scratch.probeSpeciesSlots.push_back(static_cast<std::uint32_t>(slot));
         scratch.probeLiquidMassesKilograms.push_back(speciesLiquidMass);
+        scratch.probeLiquidVolumesCubicMeters.push_back(speciesLiquidVolume);
         scratch.probeLiquidSpecificEnergiesJoulesPerKilogram.push_back(
             equation->specificHeatCapacityJoulesPerKilogramKelvin * probe.sourceTemperatureKelvin +
             equation->latentHeatOfFusionJoulesPerKilogram);
@@ -118,6 +126,7 @@ UpperMantleMeltProbe probeDenseUpperMantlePartialMelt(const BuoyantMeltSpeciesCa
 
     probe.liquidMassFraction = std::clamp(probe.liquidMassKilograms / totalMass, 0.0, 1.0);
     if (totalVolume > 0.0) {
+        probe.liquidVolumeFraction = std::clamp(probe.liquidVolumeCubicMeters / totalVolume, 0.0, 1.0);
         probe.percolationThreshold = std::clamp(weightedPercolation / totalVolume, 0.0, 1.0);
         probe.meanDropletDiameterMeters = std::max(weightedDroplet / totalVolume, 1.0e-4);
         probe.sourceBulkDensityKilogramsPerCubicMeter = totalMass / totalVolume;
@@ -129,6 +138,8 @@ UpperMantleMeltProbe probeDenseUpperMantlePartialMelt(const BuoyantMeltSpeciesCa
     }
     if (liquidViscosityVolume > 0.0) {
         probe.meanLiquidViscosityPascalSeconds = std::exp(weightedLogLiquidViscosity / liquidViscosityVolume);
+    } else if (fallbackViscosityVolume > 0.0) {
+        probe.meanLiquidViscosityPascalSeconds = std::exp(fallbackLogLiquidViscosity / fallbackViscosityVolume);
     }
     return probe;
 }

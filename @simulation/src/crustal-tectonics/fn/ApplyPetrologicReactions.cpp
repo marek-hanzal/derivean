@@ -4,6 +4,7 @@
 #include "crustal-tectonics/fn/ApplyPetrologicReactions.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
+#include "crustal-surface/fn/EvaluateDifferentiationEligibility.hpp"
 #include "crustal-surface/schema/CrustalSurfaceState.hpp"
 #include "crustal-tectonics/fn/CompilePetrologicRules.hpp"
 #include "matter/fn/MaterialFields.hpp"
@@ -28,7 +29,8 @@ constexpr double metamorphicOverstepPressureScalePascals = 2.5e8;
 
 std::expected<PetrologicReactionSummary, std::string> applyPetrologicReactions(
     world::MaterialFields& fields, std::span<const thermodynamics::ThermodynamicState> states,
-    std::span<const thermodynamics::ComponentLaw> laws, double durationSeconds, core::WorkQueue* workQueue) {
+    std::span<const thermodynamics::ComponentLaw> laws, double durationSeconds, core::WorkQueue* workQueue,
+    bool enableSurfaceShellIntracrustalAnatexis) {
     const std::size_t totalCells = world::cellCount(fields);
     if (totalCells == 0U || states.size() != totalCells || !(durationSeconds > 0.0) ||
         !std::isfinite(durationSeconds)) {
@@ -49,7 +51,6 @@ std::expected<PetrologicReactionSummary, std::string> applyPetrologicReactions(
 
     const double differentiationTimescaleSeconds =
         igneousFractionalCrystallizationTimescaleYears * chronology::secondsPerJulianYear;
-    const double differentiationStepFactor = -std::expm1(-durationSeconds / differentiationTimescaleSeconds);
 
     const std::uint32_t columnCount = fields.grid ? fields.grid->totalCellCount : 0U;
     const std::uint32_t surfaceLayerIndex = fields.radialLayerCount > 0U ? (fields.radialLayerCount - 1U) : 0U;
@@ -146,85 +147,85 @@ std::expected<PetrologicReactionSummary, std::string> applyPetrologicReactions(
                     equation.volatileCondensationTemperatureKelvin <= 0.0;
                 const double differentiationPressurePascals =
                     isBuoyantCrustSource ? surfaceBuoyantCrustPressurePascals : pressurePascals;
+                const auto* restiteEquation =
+                    rule.hasMetamorphicReaction ? speciesEquations[rule.metamorphicProductSpeciesIndex] : nullptr;
                 const auto [solidusKelvin, liquidusKelvin] =
                     thermodynamics::solidusAndLiquidusTemperaturesKelvin(equation, differentiationPressurePascals);
                 const double liquidFraction =
                     thermodynamics::liquidMassFraction(temperatureKelvin, solidusKelvin, liquidusKelvin);
 
                 double convertedTotal = 0.0;
-                if (rule.hasMeltReaction &&
-                    differentiationPressurePascals >= equation.minimumDifferentiationPressurePascals &&
-                    differentiationPressurePascals <= equation.maximumDifferentiationPressurePascals &&
-                    liquidFraction > equation.porousMeltExtractionThreshold && liquidFraction < 0.85) {
-                    const auto* restiteEquation =
-                        rule.hasMetamorphicReaction ? speciesEquations[rule.metamorphicProductSpeciesIndex] : nullptr;
-                    const bool hasDenseRestite =
-                        restiteEquation != nullptr &&
-                        restiteEquation->conservedChemicalFamily == equation.conservedChemicalFamily &&
-                        restiteEquation->referenceDensityKilogramsPerCubicMeter >
-                            equation.referenceDensityKilogramsPerCubicMeter;
-                    const double mushWindowWeight = 4.0 * liquidFraction * (1.0 - liquidFraction);
-                    const double reactionFraction =
-                        hasDenseRestite ? std::clamp(mushWindowWeight * differentiationStepFactor, 0.0, 0.45)
-                                        : std::clamp(equation.partialMeltDifferentiationFraction * mushWindowWeight *
-                                                         differentiationStepFactor,
-                                                     0.0, 0.35);
-                    const double extractionGate =
-                        (!isBuoyantCrustSource && isSurfaceShellCell) ? surfaceCrustalLidExtractionFactor : 1.0;
-                    const double deltaMass = extractionGate * reactionFraction * (sourceMass * liquidFraction);
-                    if (deltaMass > 0.0 && deltaMass < sourceMass) {
-                        // Rapp & Watson (1995): metabasalt partial melting splits conservatively into buoyant felsic
-                        // TTG melt (~30%) plus complementary dense garnet-pyroxenite/eclogitic restite (~70%), matching
-                        // ApplyStratigraphicPetrology so normal continental upper crust stays ~12-18 km rather than
-                        // converting 100% of basalt into 35-40 km pure granite plateaus.
-                        const double meltMassFraction =
-                            hasDenseRestite ? std::clamp(equation.partialMeltDifferentiationFraction, 0.0, 1.0) : 1.0;
-                        const double meltMass = deltaMass * meltMassFraction;
-                        const double restiteMass = deltaMass - meltMass;
-                        cellDeltas[rule.sourceSpeciesIndex] -= deltaMass;
-                        cellDeltas[rule.meltProductSpeciesIndex] += meltMass;
-                        if (restiteMass > 0.0) {
-                            cellDeltas[rule.metamorphicProductSpeciesIndex] += restiteMass;
-                        }
-                        convertedTotal += deltaMass;
-                        world::accumulate(localDifferentiated, deltaMass);
-                        cellModified = true;
-                        // Emit 2D L_surface crust increments strictly for primary mantle-to-crust melt extraction
-                        // (!isBuoyantCrustSource, e.g. peridotite -> basalt); intracrustal basalt -> felsic + eclogite
-                        // anatexis is modeled once at full L_surface resolution in ApplyStratigraphicPetrology without
-                        // double-depositing coarse L_mantle granite domes on top of existing lower crust.
-                        if (!isBuoyantCrustSource && fields.grid && cellIndex < fields.layerIndexByCell.size() &&
-                            fields.layerIndexByCell[cellIndex] == surfaceLayerIndex &&
-                            rule.meltProductEquation != nullptr && meltMass > 0.0) {
-                            const std::uint32_t columnIndex = fields.columnIndexByCell[cellIndex];
-                            if (columnIndex < columnCount) {
-                                const double productDensity =
-                                    std::max(rule.meltProductEquation->referenceDensityKilogramsPerCubicMeter, 1.0);
-                                const double productVolumeCubicMeters = meltMass / productDensity;
-                                const bool isBuoyantEndmember =
-                                    productDensity < referenceMantleDensity &&
-                                    rule.meltProductEquation->partialMeltProductComponent == 0U &&
-                                    rule.meltProductEquation->metamorphicProductComponent == 0U;
-                                const std::uint8_t productKey = static_cast<std::uint8_t>(
-                                    std::min<std::uint32_t>(rule.meltProductEquation->component, 255U));
-                                const std::uint32_t targetLayerIndex = isBuoyantEndmember
-                                                                           ? crustalSurface::upperCrustLayerIndex
-                                                                           : crustalSurface::lowerCrustLayerIndex;
-                                if (productVolumeCubicMeters > 0.0 && productKey != 0U) {
-                                    localIncrements.push_back(crustalSurface::ColumnCrustDifferentiationIncrement{
-                                        .mantleColumnIndex = columnIndex,
-                                        .targetLayerIndex = targetLayerIndex,
-                                        .productSpeciesKey = productKey,
-                                        .productVolumeCubicMeters = productVolumeCubicMeters,
-                                        .productReferenceDensityKilogramsPerCubicMeter = productDensity,
-                                    });
+                const bool allowMeltDifferentiation =
+                    rule.hasMeltReaction && !(isBuoyantCrustSource && !enableSurfaceShellIntracrustalAnatexis);
+                if (allowMeltDifferentiation) {
+                    const auto eligibility = crustalSurface::evaluatePartialMeltDifferentiationEligibility(
+                        equation, restiteEquation, differentiationPressurePascals, temperatureKelvin, true, true);
+                    if (eligibility.eligible) {
+                        const double extractionGate =
+                            (!isBuoyantCrustSource && isSurfaceShellCell) ? surfaceCrustalLidExtractionFactor : 1.0;
+                        const double reactedFraction = crustalSurface::computeDifferentiationReactedParentFraction(
+                            eligibility, equation.partialMeltDifferentiationFraction, differentiationTimescaleSeconds,
+                            durationSeconds, extractionGate);
+                        const double deltaMass = std::min(reactedFraction * sourceMass, sourceMass);
+                        if (deltaMass > 0.0) {
+                            // Rapp & Watson (1995): metabasalt partial melting splits conservatively into buoyant
+                            // felsic TTG melt (~30%) plus complementary dense garnet-pyroxenite/eclogitic restite
+                            // (~70%), matching ApplyStratigraphicPetrology.
+                            const double meltMass = deltaMass * eligibility.productMassFractionOfReacted;
+                            const double restiteMass = deltaMass - meltMass;
+                            cellDeltas[rule.sourceSpeciesIndex] -= deltaMass;
+                            cellDeltas[rule.meltProductSpeciesIndex] += meltMass;
+                            if (restiteMass > 0.0) {
+                                cellDeltas[rule.metamorphicProductSpeciesIndex] += restiteMass;
+                            }
+                            convertedTotal += deltaMass;
+                            world::accumulate(localDifferentiated, deltaMass);
+                            cellModified = true;
+                            // Emit 2D L_surface crust increments strictly for primary mantle-to-crust melt extraction
+                            // (!isBuoyantCrustSource, e.g. peridotite -> basalt); intracrustal basalt -> felsic +
+                            // eclogite anatexis is modeled once at full L_surface resolution in
+                            // ApplyStratigraphicPetrology without double-depositing coarse L_mantle granite domes.
+                            if (!isBuoyantCrustSource && fields.grid && cellIndex < fields.layerIndexByCell.size() &&
+                                fields.layerIndexByCell[cellIndex] == surfaceLayerIndex &&
+                                rule.meltProductEquation != nullptr && meltMass > 0.0) {
+                                const std::uint32_t columnIndex = fields.columnIndexByCell[cellIndex];
+                                if (columnIndex < columnCount) {
+                                    const double productDensity =
+                                        std::max(rule.meltProductEquation->referenceDensityKilogramsPerCubicMeter, 1.0);
+                                    const double productVolumeCubicMeters = meltMass / productDensity;
+                                    const bool isBuoyantEndmember =
+                                        productDensity < referenceMantleDensity &&
+                                        rule.meltProductEquation->partialMeltProductComponent == 0U &&
+                                        rule.meltProductEquation->metamorphicProductComponent == 0U;
+                                    const std::uint8_t productKey = static_cast<std::uint8_t>(
+                                        std::min<std::uint32_t>(rule.meltProductEquation->component, 255U));
+                                    const std::uint32_t targetLayerIndex = isBuoyantEndmember
+                                                                               ? crustalSurface::upperCrustLayerIndex
+                                                                               : crustalSurface::lowerCrustLayerIndex;
+                                    if (productVolumeCubicMeters > 0.0 && productKey != 0U) {
+                                        localIncrements.push_back(crustalSurface::ColumnCrustDifferentiationIncrement{
+                                            .mantleColumnIndex = columnIndex,
+                                            .targetLayerIndex = targetLayerIndex,
+                                            .productSpeciesKey = productKey,
+                                            .productVolumeCubicMeters = productVolumeCubicMeters,
+                                            .productReferenceDensityKilogramsPerCubicMeter = productDensity,
+                                        });
+                                    }
                                 }
                             }
                         }
                     }
                 }
 
-                const double remainingSolidMass = std::max(0.0, sourceMass * (1.0 - liquidFraction) - convertedTotal);
+                // Liquid-extracted mass comes from the melt pool; never subtract liquid extraction from the unmelted
+                // solid pool (bounded only by remaining total source mass).
+                const double remainingSolidMass =
+                    std::max(0.0, std::min(sourceMass * (1.0 - liquidFraction), sourceMass - convertedTotal));
+                // Evaluate buoyant crustal metamorphism in the coarse outermost shell at crustal midpoint overburden
+                // (~0.1-0.4 GPa for 7-25 km crust) rather than the ~100 km shell midpoint (~1.5 GPa > 1.2 GPa),
+                // preventing 7 km surface oceanic basalt from spontaneously eclogitizing at the surface.
+                const double metamorphicPressurePascals =
+                    isBuoyantCrustSource ? (0.5 * surfaceBuoyantCrustPressurePascals) : pressurePascals;
                 if (rule.hasMetamorphicReaction && remainingSolidMass > 0.0 &&
                     temperatureKelvin >= equation.metamorphicMinimumReactionTemperatureKelvin) {
                     const double equilibriumPressure =
@@ -232,15 +233,15 @@ std::expected<PetrologicReactionSummary, std::string> applyPetrologicReactions(
                                           equation.metamorphicClapeyronSlopePascalsPerKelvin *
                                               (temperatureKelvin - equation.metamorphicTransitionTemperatureKelvin));
                     const double pressureOverstep = equation.metamorphicConvertsAbovePressure
-                                                        ? (pressurePascals - equilibriumPressure)
-                                                        : (equilibriumPressure - pressurePascals);
+                                                        ? (metamorphicPressurePascals - equilibriumPressure)
+                                                        : (equilibriumPressure - metamorphicPressurePascals);
                     if (pressureOverstep > 0.0) {
                         const double overstepFactor =
                             pressureOverstep / (pressureOverstep + metamorphicOverstepPressureScalePascals);
                         const double kineticProgress =
                             -std::expm1(-durationSeconds / equation.metamorphicTimescaleSeconds);
                         const double deltaMass = remainingSolidMass * overstepFactor * kineticProgress;
-                        if (deltaMass > 0.0 && convertedTotal + deltaMass < sourceMass) {
+                        if (deltaMass > 0.0 && convertedTotal + deltaMass <= sourceMass) {
                             cellDeltas[rule.sourceSpeciesIndex] -= deltaMass;
                             cellDeltas[rule.metamorphicProductSpeciesIndex] += deltaMass;
                             world::accumulate(localMetamorphosed, deltaMass);

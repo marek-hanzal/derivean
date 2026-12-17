@@ -105,9 +105,36 @@ struct ColumnCrustalInventory {
     // Partition differentiated crustal species strictly by data-driven EOS properties (zero species-name checks):
     // - Refractory species lighter than mantle with no further melt product -> Upper Crust (buoyant differentiated
     // rock)
-    // - Refractory species lighter than mantle with a melt product or dense metamorphic species -> Lower Crust
-    // - Volatile condensing species -> Surface Cap
+    // - Refractory species lighter than mantle with a melt product, metamorphic species, or same-family dense
+    //   refractory crust -> Lower Crust
+    // - Volatile condensing species stay dissolved in deep interior at init until exsolved volcanically
     const double basementReferenceDensity = speciesReferenceDensity(lookup, inventory.basementSpecies);
+    const std::uint32_t basementChemicalFamily =
+        (inventory.basementSpecies < maximumIndexedSpeciesKey && lookup.equations[inventory.basementSpecies] != nullptr)
+            ? lookup.equations[inventory.basementSpecies]->conservedChemicalFamily
+            : 0U;
+    double dominantSurfaceVolume = 0.0;
+    std::uint8_t dominantSurfaceSpecies = inventory.basementSpecies;
+    for (const auto& phase : states[surfaceCell].components) {
+        const double speciesVolume = phase.solidVolumeCubicMeters + phase.liquidVolumeCubicMeters;
+        if (speciesVolume > dominantSurfaceVolume && phase.component < maximumIndexedSpeciesKey &&
+            lookup.equations[phase.component] != nullptr &&
+            lookup.equations[phase.component]->volatileCondensationTemperatureKelvin <= 0.0) {
+            dominantSurfaceVolume = speciesVolume;
+            dominantSurfaceSpecies = static_cast<std::uint8_t>(phase.component);
+        }
+    }
+    if (dominantSurfaceVolume > 0.0 && lookup.equations[dominantSurfaceSpecies] != nullptr &&
+        lookup.equations[dominantSurfaceSpecies]->conservedChemicalFamily != basementChemicalFamily) {
+        // Core-exposed or non-silicate-dominated surface shell uses its dominant exposed refractory species as
+        // basement rather than silently dropping dense non-silicate surface constituents.
+        inventory.basementSpecies = dominantSurfaceSpecies;
+    }
+    const std::uint32_t resolvedBasementFamily =
+        (inventory.basementSpecies < maximumIndexedSpeciesKey && lookup.equations[inventory.basementSpecies] != nullptr)
+            ? lookup.equations[inventory.basementSpecies]->conservedChemicalFamily
+            : basementChemicalFamily;
+
     for (const auto& phase : states[surfaceCell].components) {
         const double speciesVolume = phase.solidVolumeCubicMeters + phase.liquidVolumeCubicMeters;
         if (!(speciesVolume > 0.0) || phase.component >= maximumIndexedSpeciesKey) {
@@ -130,12 +157,11 @@ struct ColumnCrustalInventory {
             continue;
         }
         const double speciesDensity = equation->referenceDensityKilogramsPerCubicMeter;
-        const bool isBuoyantEndmember = speciesDensity < basementReferenceDensity &&
-                                        equation->partialMeltProductComponent == 0U &&
-                                        equation->metamorphicProductComponent == 0U;
+        const bool isBuoyantEndmember = isSpeciesBuoyantEndmember(lookup, key, basementReferenceDensity);
         if (isBuoyantEndmember) {
             inventory.upper.add(key, equivalentThickness);
-        } else if (speciesDensity < basementReferenceDensity || equation->metamorphicProductComponent != 0U) {
+        } else if (speciesDensity < basementReferenceDensity || equation->metamorphicProductComponent != 0U ||
+                   equation->conservedChemicalFamily == resolvedBasementFamily) {
             inventory.lower.add(key, equivalentThickness);
         }
     }

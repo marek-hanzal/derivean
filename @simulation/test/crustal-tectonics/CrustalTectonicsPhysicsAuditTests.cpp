@@ -4,16 +4,19 @@
 #include "crustal-surface/fn/ApplyStratigraphicPetrology.hpp"
 #include "crustal-surface/fn/InitializeCrustalSurface.hpp"
 #include "crustal-tectonics/fn/AdvanceBuoyantMeltColumn.hpp"
+#include "crustal-tectonics/fn/ApplyCrustalSurfaceMantleFeedback.hpp"
 #include "crustal-tectonics/fn/ApplyPetrologicReactions.hpp"
 #include "crustal-tectonics/fn/EvolveConvectionAndTectonics.hpp"
 #include "matter/fn/ColumnGeometry.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "matter/fn/MaterialTotals.hpp"
+#include "matter/fn/SpeciesInventoryOperations.hpp"
 #include "planet-initialization/fn/InitializePlanet.hpp"
 #include "radial-mechanics/fn/EvolveRadialMechanics.hpp"
 #include "sample-time/fn/SampleTimeOperations.hpp"
 #include "spherical-multigrid/fn/AcquireSphericalGridHierarchy.hpp"
 #include "surface-flow/fn/EvolvePlanetSurfaceFlow.hpp"
+#include "thermal-evolution/fn/ComputeRadiogenicHeating.hpp"
 #include "thermal-evolution/fn/EvolveThermalState.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
@@ -262,12 +265,263 @@ void checkSeparateCoarseAndCrustalReliefDiagnostics(int& failures) {
         "without std::max grid mixing");
 }
 
+void checkPhase4g6b2PetrologySyncAndTwoWayMantleFeedback(int& failures) {
+    const auto laws = thermodynamics::defaultComponentLaws();
+
+    // 1. B P0-11: 7 km surface oceanic basalt in a ~100 km surface shell NEVER spontaneously eclogitizes even when
+    //    the shell midpoint pressure exceeds 1.2 GPa; deep subducted interior basalt at 2.0 GPa DOES eclogitize.
+    {
+        planetInitialization::PlanetInitializationConfiguration initializationConfiguration{};
+        initializationConfiguration.seed = 31U;
+        initializationConfiguration.subdivisionLevel = 1U;
+        initializationConfiguration.radialLayerCount = 6U;
+        initializationConfiguration.potentialTemperatureKelvin = 1650.0;
+        initializationConfiguration.mixingAmplitude = 0.0;
+        auto initialized = planetInitialization::initializePlanet(initializationConfiguration);
+        requireSimulationCondition(failures, initialized.has_value(), "B P0-11 petrology sphere initializes");
+        if (!initialized) {
+            return;
+        }
+        world::MaterialFields fields = *initialized->matter->fields;
+        std::vector<thermodynamics::ThermodynamicState> states = initialized->material;
+        const std::uint32_t layerCount = fields.radialLayerCount;
+        const std::uint32_t surfaceCell = world::surfaceCellIndex(0U, layerCount);
+        const std::uint32_t interiorCell = world::columnCellIndex(1U, layerCount - 2U, layerCount);
+
+        // Place ~7% volume (~7 km) basalt into the coarse surface shell and basalt into an interior cell.
+        const double surfaceMass = world::cellMassKilograms(fields, surfaceCell);
+        const double interiorMass = world::cellMassKilograms(fields, interiorCell);
+        const double surfaceBasaltMass = 0.065 * surfaceMass;
+        const double interiorBasaltMass = 0.25 * interiorMass;
+        static_cast<void>(matter::adjustCellComponentMass(fields, surfaceCell, thermodynamics::forsteriteComponent,
+                                                          -surfaceBasaltMass));
+        static_cast<void>(
+            matter::adjustCellComponentMass(fields, surfaceCell, thermodynamics::basaltComponent, surfaceBasaltMass));
+        static_cast<void>(matter::adjustCellComponentMass(fields, interiorCell, thermodynamics::forsteriteComponent,
+                                                          -interiorBasaltMass));
+        static_cast<void>(
+            matter::adjustCellComponentMass(fields, interiorCell, thermodynamics::basaltComponent, interiorBasaltMass));
+
+        states[surfaceCell].pressurePascals = 1.6e9;
+        states[surfaceCell].temperatureKelvin = 950.0;
+        states[interiorCell].pressurePascals = 2.0e9;
+        states[interiorCell].temperatureKelvin = 950.0;
+
+        const double stepSeconds = 50.0e6 * chronology::secondsPerJulianYear;
+        auto reacted = crustalTectonics::applyPetrologicReactions(fields, states, laws, stepSeconds);
+        requireSimulationCondition(failures, reacted.has_value(), "B P0-11 petrologic reaction step succeeds");
+        if (!reacted) {
+            return;
+        }
+        double surfaceEclogiteMass = 0.0;
+        for (const auto& entry : world::componentsAt(fields, surfaceCell)) {
+            if (entry.component == thermodynamics::eclogiteComponent) {
+                surfaceEclogiteMass += entry.kilograms;
+            }
+        }
+        double interiorEclogiteMass = 0.0;
+        for (const auto& entry : world::componentsAt(fields, interiorCell)) {
+            if (entry.component == thermodynamics::eclogiteComponent) {
+                interiorEclogiteMass += entry.kilograms;
+            }
+        }
+        requireSimulationCondition(
+            failures, surfaceEclogiteMass == 0.0 && interiorEclogiteMass > 0.0,
+            "B P0-11: 7 km surface oceanic basalt never spontaneously eclogitizes in coarse surface shell (0 kg "
+            "eclogite), while deep 2.0 GPa interior basalt metamorphoses to eclogite");
+    }
+
+    // 2. A P1-1, A P1-4, Krok 3 Single Owner: Zero 1-step lag in 2D->3D continental sync, non-zero wired convective
+    //    heat flux, single crustal owner (0 legacy coarse deformation substeps), and exact silicate & radiogenic
+    //    conservation.
+    {
+        planetInitialization::PlanetInitializationConfiguration initializationConfiguration{};
+        initializationConfiguration.seed = 37U;
+        initializationConfiguration.subdivisionLevel = 1U;
+        initializationConfiguration.radialLayerCount = 6U;
+        initializationConfiguration.potentialTemperatureKelvin = 1800.0;
+        initializationConfiguration.mixingAmplitude = 0.02;
+        auto initialized = planetInitialization::initializePlanet(initializationConfiguration);
+        requireSimulationCondition(failures, initialized.has_value(), "Zero-lag sync & flux sphere initializes");
+        if (!initialized) {
+            return;
+        }
+        const auto& initialFields = *initialized->matter->fields;
+        const std::vector<double> baselineSkins(initialFields.grid->totalCellCount, 280.0);
+        auto surfaceInit =
+            crustalSurface::initializeCrustalSurface(initialFields, initialized->material, laws, baselineSkins);
+        requireSimulationCondition(failures, surfaceInit.has_value(), "Initial crustal surface builds cleanly");
+        if (!surfaceInit) {
+            return;
+        }
+        crustalSurface::CrustalSurfaceState continentSurface = *surfaceInit;
+        const auto surfaceHierarchy =
+            sphericalMultigrid::acquireSphericalGridHierarchy(continentSurface.subdivisionLevel);
+        requireSimulationCondition(failures, surfaceHierarchy && !surfaceHierarchy->gridsByLevel.empty(),
+                                   "Zero-lag sync acquires surface grid");
+        if (!surfaceHierarchy || surfaceHierarchy->gridsByLevel.empty()) {
+            return;
+        }
+        const auto& surfaceGrid = *surfaceHierarchy->gridsByLevel.back();
+        const auto felsicKey = static_cast<std::uint8_t>(thermodynamics::felsicComponent);
+        for (std::uint32_t cell = 0U; cell < continentSurface.cellCount; ++cell) {
+            if (surfaceGrid.cellDirections[cell].coordinateY > 0.45) {
+                continentSurface.layerThicknessMeters[crustalSurface::upperCrustLayerIndex][cell] = 35000.0F;
+                continentSurface.layerPrimarySpeciesKeys[crustalSurface::upperCrustLayerIndex][cell] = felsicKey;
+            }
+        }
+
+        auto sumRadiogenicPower = [&](const world::MaterialFields& currentFields) {
+            auto powers = thermalEvolution::computeCellReferenceRadiogenicPowersWatts(currentFields, laws);
+            if (!powers) {
+                return 0.0;
+            }
+            world::CompensatedSum sum{};
+            for (double power : *powers) {
+                world::accumulate(sum, power);
+            }
+            return world::combined(sum);
+        };
+        const double initialRadiogenicPower = sumRadiogenicPower(initialFields);
+        const time::PhysicalInterval interval{
+            .beginSeconds = time::ExactSeconds{0},
+            .durationSeconds = time::ExactSeconds{static_cast<std::int64_t>(1.0e6 * chronology::secondsPerJulianYear)},
+        };
+        auto configuration = crustalTectonics::makeDefaultCrustalTectonicsConfiguration();
+        configuration.enableCrustalSurface = true;
+        configuration.enableCrustalDeformation = true;
+        configuration.crustalSurfaceConfiguration.enableImpactBombardment = false;
+
+        auto evolved =
+            crustalTectonics::evolveConvectionAndTectonics(initialFields, initialized->material, interval, laws,
+                                                           configuration, {}, nullptr, nullptr, &continentSurface);
+        requireSimulationCondition(failures, evolved.has_value(), "Zero-lag coupled tectonics step succeeds");
+        if (!evolved) {
+            return;
+        }
+
+        double syncedNorthernFelsicMass = 0.0;
+        double maxAbsConvectiveHeatFlux = 0.0;
+        const std::uint32_t columnCount = evolved->fields.grid->totalCellCount;
+        for (std::uint32_t column = 0U; column < columnCount; ++column) {
+            maxAbsConvectiveHeatFlux =
+                std::max(maxAbsConvectiveHeatFlux,
+                         std::abs(evolved->surfaceState.columns[column].convectiveHeatFluxWattsPerSquareMeter));
+            if (evolved->fields.grid->cellDirections[column].coordinateY > 0.45) {
+                const std::uint32_t surfaceCell = world::surfaceCellIndex(column, evolved->fields.radialLayerCount);
+                for (const auto& entry : world::componentsAt(evolved->fields, surfaceCell)) {
+                    if (entry.component == thermodynamics::felsicComponent) {
+                        syncedNorthernFelsicMass += entry.kilograms;
+                    }
+                }
+            }
+        }
+        const double finalRadiogenicPower = sumRadiogenicPower(evolved->fields);
+        const double radiogenicRelativeError =
+            std::abs(finalRadiogenicPower - initialRadiogenicPower) / std::max(initialRadiogenicPower, 1.0);
+        requireSimulationCondition(
+            failures,
+            syncedNorthernFelsicMass > 1.0e18 && maxAbsConvectiveHeatFlux > 0.0 &&
+                evolved->ledger.crustalDeformationSubstepCount == 0U &&
+                evolved->ledger.totalSpeciesMassRelativeError < 1.0e-13 && radiogenicRelativeError < 1.0e-12,
+            "A P1-1 / A P1-4 / Krok 3: 2D->3D continental sync has zero 1-step lag, convective heat flux is wired "
+            "non-zero, legacy coarse deformation is disabled when 2D crust is active, and silicate + radiogenic "
+            "inventories are conserved to < 1e-12");
+    }
+
+    // 3. Krok 3 Two-Way Cold-Slab Thermal Feedback & Delamination/Ridge 2D->3D Conservation.
+    {
+        planetInitialization::PlanetInitializationConfiguration initializationConfiguration{};
+        initializationConfiguration.seed = 41U;
+        initializationConfiguration.subdivisionLevel = 1U;
+        initializationConfiguration.radialLayerCount = 6U;
+        initializationConfiguration.potentialTemperatureKelvin = 1750.0;
+        initializationConfiguration.mixingAmplitude = 0.0;
+        auto initialized = planetInitialization::initializePlanet(initializationConfiguration);
+        requireSimulationCondition(failures, initialized.has_value(), "Two-way mantle feedback sphere initializes");
+        if (!initialized) {
+            return;
+        }
+        world::MaterialFields fields = *initialized->matter->fields;
+        const std::uint32_t columnCount = fields.grid->totalCellCount;
+        const std::uint32_t layerCount = fields.radialLayerCount;
+        const std::uint32_t surfaceCellZero = world::surfaceCellIndex(0U, layerCount);
+        const std::uint32_t mantleCellZero = world::columnCellIndex(0U, layerCount - 2U, layerCount);
+        const std::uint32_t surfaceCellOne = world::surfaceCellIndex(1U, layerCount);
+        const std::uint32_t mantleCellTwo = world::columnCellIndex(2U, layerCount - 2U, layerCount);
+
+        const double seededBasalt = 0.10 * world::cellMassKilograms(fields, surfaceCellZero);
+        static_cast<void>(matter::adjustCellComponentMass(fields, surfaceCellZero, thermodynamics::forsteriteComponent,
+                                                          -seededBasalt));
+        static_cast<void>(
+            matter::adjustCellComponentMass(fields, surfaceCellZero, thermodynamics::basaltComponent, seededBasalt));
+
+        const world::MaterialFields beforeFields = fields;
+        world::CompensatedSum energyBeforeSum{};
+        for (double cellEnergy : beforeFields.internalEnergyJoules) {
+            world::accumulate(energyBeforeSum, cellEnergy);
+        }
+        const double energyBefore = world::combined(energyBeforeSum);
+        const double mantleTwoEnergyBefore = beforeFields.internalEnergyJoules[mantleCellTwo];
+
+        std::vector<double> divergences(columnCount, 0.0);
+        divergences[3U] = 1.0e-14;
+        std::vector<crustalSurface::ColumnRecycledCrustMass> recycledRoots{
+            crustalSurface::ColumnRecycledCrustMass{
+                .mantleColumnIndex = 0U,
+                .speciesKey = static_cast<std::uint8_t>(thermodynamics::basaltComponent),
+                .massKilograms = 0.25 * seededBasalt,
+            },
+        };
+        std::vector<double> ridgeBasaltMass(columnCount, 0.0);
+        ridgeBasaltMass[1U] = 0.05 * world::cellMassKilograms(fields, surfaceCellOne);
+        std::vector<double> slabCoolingJoules(columnCount, 0.0);
+        slabCoolingJoules[2U] = 0.05 * mantleTwoEnergyBefore;
+
+        auto feedback = crustalTectonics::applyCrustalSurfaceMantleFeedback(fields, laws, divergences, recycledRoots,
+                                                                            ridgeBasaltMass, slabCoolingJoules);
+        requireSimulationCondition(failures, feedback.has_value() && feedback->fieldsModified,
+                                   "Two-way crustal-surface mantle feedback succeeds");
+        if (!feedback) {
+            return;
+        }
+        auto familyAudit =
+            matter::verifyChemicalFamilyMassConservation("Two-way feedback", beforeFields, fields, laws, 1.0e-13);
+        world::CompensatedSum energyAfterSum{};
+        for (double cellEnergy : fields.internalEnergyJoules) {
+            world::accumulate(energyAfterSum, cellEnergy);
+        }
+        const double energyAfter = world::combined(energyAfterSum);
+        const double energyRelativeError = std::abs(energyAfter - energyBefore) / std::max(energyBefore, 1.0);
+        double mantleZeroBasaltAfter = 0.0;
+        for (const auto& entry : world::componentsAt(fields, mantleCellZero)) {
+            if (entry.component == thermodynamics::basaltComponent) {
+                mantleZeroBasaltAfter += entry.kilograms;
+            }
+        }
+        double surfaceOneBasaltAfter = 0.0;
+        for (const auto& entry : world::componentsAt(fields, surfaceCellOne)) {
+            if (entry.component == thermodynamics::basaltComponent) {
+                surfaceOneBasaltAfter += entry.kilograms;
+            }
+        }
+        requireSimulationCondition(
+            failures,
+            familyAudit.has_value() && energyRelativeError < 1.0e-13 && mantleZeroBasaltAfter > 0.0 &&
+                surfaceOneBasaltAfter > 0.0 && fields.internalEnergyJoules[mantleCellTwo] < mantleTwoEnergyBefore &&
+                feedback->appliedColdSlabCoolingEnergyJoules > 0.0,
+            "Krok 3: Two-way delamination root return, ridge basalt conversion, and cold-slab upper-mantle cooling "
+            "conserve chemical-family mass (<1e-13) and exact planetary internal energy (<1e-13)");
+    }
+}
+
 } // namespace
 
 void runCrustalTectonicsPhysicsAuditCoreTests(int& failures) {
     checkMultiProductThreeDimensionalPetrologyAccumulation(failures);
     checkVolumeWeightedSubstepRemainingCoolingDuration(failures);
     checkSeparateCoarseAndCrustalReliefDiagnostics(failures);
+    checkPhase4g6b2PetrologySyncAndTwoWayMantleFeedback(failures);
 }
 
 void runCrustalTectonicsSeed42L5L7VolumeConservationTest(core::WorkQueue& workQueue, int& failures) {

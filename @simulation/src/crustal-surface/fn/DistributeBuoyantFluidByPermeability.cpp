@@ -11,11 +11,11 @@ namespace {
 
 // Continuous local crustal hydraulic permeability weights:
 // k_i = k_base + k_damage * D_i^2 + k_strain * (strainRate_i / (strainRate_i + strainRateReference)).
-// Undamaged columns receive uniform area-weighted fluid delivery; continuous tectonic damage/strain
-// belts concentrate fluid smoothly across adjacent mantle columns without column-scale artifacts.
-constexpr double baselinePermeabilityFactor = 0.05;
-constexpr double damagePermeabilityFactor = 1.0;
-constexpr double strainRatePermeabilityFactor = 0.5;
+// Moderated ~4.4x peak-to-baseline permeability contrast focuses eruptions along fractures and rifts while preventing
+// broad mantle plumes from draining exclusively into narrow damaged perimeters.
+constexpr double baselinePermeabilityFactor = 0.35;
+constexpr double damagePermeabilityFactor = 0.85;
+constexpr double strainRatePermeabilityFactor = 0.35;
 constexpr double referenceTectonicStrainRatePerSecond = 1.0e-15;
 
 } // namespace

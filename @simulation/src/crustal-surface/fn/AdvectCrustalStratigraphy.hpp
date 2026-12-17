@@ -2,6 +2,7 @@
 
 #include "crustal-surface/fn/CrustalStratigraphyHelpers.hpp"
 #include "crustal-surface/schema/ColumnCrustDifferentiationIncrement.hpp"
+#include "crustal-surface/schema/ColumnRecycledCrustMass.hpp"
 #include "crustal-surface/schema/CrustalSurfaceConfiguration.hpp"
 #include "crustal-surface/schema/CrustalSurfaceState.hpp"
 #include "spherical-multigrid/schema/SphericalGridHierarchy.hpp"
@@ -33,11 +34,8 @@ struct StratigraphyEvolutionInputs {
     std::span<const double> plateVelocityNorthMetersPerSecondOverride{};
 };
 
-// Accounting of 2D crustal stratigraphy root material returned to the 3D mantle reservoir.
-// The 2D L_surface stratigraphy is a surface-crust projection above the authoritative 3D mantle:
-// negatively buoyant delaminated roots, subducted dense oceanic slabs, and thermally ablated
-// sub-lithospheric roots exit the 2D crustal projection as recycled mantle material and are explicitly
-// accounted for here alongside conserved arc magmatism and implicit ductile channel flow.
+// Accounting of 2D crustal stratigraphy root material returned to the 3D mantle reservoir,
+// spreading-ridge decompression basalt accreted from the mantle, and cold-slab thermal feedback.
 struct StratigraphicPetrologySummary {
     double delaminatedCrustVolumeCubicMeters = 0.0;
     double delaminatedCrustMassKilograms = 0.0;
@@ -47,12 +45,17 @@ struct StratigraphicPetrologySummary {
     double subductedCrustMassKilograms = 0.0;
     double arcEmplacedCrustVolumeCubicMeters = 0.0;
     double arcEmplacedCrustMassKilograms = 0.0;
+    double accretedRidgeBasaltVolumeCubicMeters = 0.0;
+    double accretedRidgeBasaltMassKilograms = 0.0;
     double channelFlowTransportedVolumeCubicMeters = 0.0;
     double maximumAdvectionVolumeConservationRelativeError = 0.0;
     std::uint32_t activeSubductionTrenchCellCount = 0U;
     std::uint32_t activeVolcanicArcCellCount = 0U;
     double arcFluxFiftyPercentAreaFraction = 0.0;
     double arcFluxNinetyPercentAreaFraction = 0.0;
+    std::vector<double> columnColdSlabThermalDeficitJoules;
+    std::vector<ColumnRecycledCrustMass> columnRecycledRootMasses;
+    std::vector<double> columnRidgeAccretedBasaltMassKilograms;
 };
 
 // Conservation diagnostics for remapping 3D differentiated column volumes onto L_surface child cells.

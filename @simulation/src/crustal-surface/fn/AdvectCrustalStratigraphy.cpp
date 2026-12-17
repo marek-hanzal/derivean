@@ -11,6 +11,8 @@
 #include "crustal-surface/fn/SolveCrustalChannelFlow.hpp"
 #include "crustal-surface/fn/StratigraphyMultiSpeciesInventory.hpp"
 #include "matter/fn/MaterialTotals.hpp"
+#include "thermodynamics/constant/ComponentKeys.hpp"
+#include "thermodynamics/fn/MaterialEvaluation.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
@@ -395,13 +397,16 @@ double advectLayerSlopeLimitedGather(const PrecomputedAdvectionStencil& stencil,
     return beforeVolume > 0.0 ? (std::abs(afterVolume - beforeVolume) / beforeVolume) : 0.0;
 }
 
-// Strictly bounded 2nd-order TVD MUSCL-Hancock intensive transport for inherited scalar fields (brittle plastic
-// damage D in [0, 1] with intact divergent accretion 0, and oceanic thermal lithosphere thickness H_th with hot
-// 4 km spreading-ridge accretion; Bercovici & Ricard 2014; Parsons & Sclater 1977; Stein & Stein 1992; Van Leer 1979).
+// Strictly bounded 2nd-order TVD MUSCL-Hancock intensive transport for inherited scalar fields.
+// When diluteDivergentDeficit is true (thermal lithosphere thickness), newly opened divergent seafloor area resets
+// toward divergentAccretionValue (H_ridge = 4 km hot young spreading-ridge lid; Parsons & Sclater 1977; Stein & Stein
+// 1992). When false (material plasticDamage), pure mechanical stretching without new rock accretion preserves existing
+// damage until explicit decompression basalt emplacement anneals it (Bercovici & Ricard 2014; Van Leer 1979).
 void advectIntensiveScalarSlopeLimitedGather(const PrecomputedAdvectionStencil& stencil, std::uint32_t cellCount,
                                              std::size_t edgeCount, std::vector<float>& scalarFieldInOut,
                                              double minimumValue, double maximumValue, double divergentAccretionValue,
-                                             LayerAdvectionScratch& scratch, core::WorkQueue* workQueue) {
+                                             bool diluteDivergentDeficit, LayerAdvectionScratch& scratch,
+                                             core::WorkQueue* workQueue) {
     std::vector<float> priorValues = scalarFieldInOut;
     scratch.gradientEastPerMeter.resize(cellCount);
     scratch.gradientNorthPerMeter.resize(cellCount);
@@ -513,14 +518,17 @@ void advectIntensiveScalarSlopeLimitedGather(const PrecomputedAdvectionStencil& 
                         totalWeightArea += incomingArea;
                     }
                 }
-                // Under divergence (totalWeightArea < cellArea), newly accreted lithosphere fills the area deficit
-                // with divergentAccretionValue (D = 0 intact rock; H_ridge = 4 km hot young spreading-ridge lid).
-                const double divergentDeficitArea = std::max(0.0, cellArea - totalWeightArea);
-                const double totalWeightedSum = weightedValueSum + divergentDeficitArea * divergentAccretionValue;
-                const double normalizationArea = std::max(cellArea, totalWeightArea);
-                if (normalizationArea > 0.0) {
-                    scalarFieldInOut[cellIndex] = static_cast<float>(
-                        std::clamp(totalWeightedSum / normalizationArea, minimumValue, maximumValue));
+                if (diluteDivergentDeficit) {
+                    const double divergentDeficitArea = std::max(0.0, cellArea - totalWeightArea);
+                    const double totalWeightedSum = weightedValueSum + divergentDeficitArea * divergentAccretionValue;
+                    const double normalizationArea = std::max(cellArea, totalWeightArea);
+                    if (normalizationArea > 0.0) {
+                        scalarFieldInOut[cellIndex] = static_cast<float>(
+                            std::clamp(totalWeightedSum / normalizationArea, minimumValue, maximumValue));
+                    }
+                } else if (totalWeightArea > 0.0) {
+                    scalarFieldInOut[cellIndex] =
+                        static_cast<float>(std::clamp(weightedValueSum / totalWeightArea, minimumValue, maximumValue));
                 }
             }
         });
@@ -637,6 +645,9 @@ StratigraphicPetrologySummary evolveCrustalStratigraphy(
         maximumCourant = std::max(maximumCourant, courant);
     }
 
+    double accretedRidgeBasaltVolumeCubicMeters = 0.0;
+    double accretedRidgeBasaltMassKilograms = 0.0;
+    std::vector<double> columnRidgeAccretedBasaltMassKilograms;
     double maximumAdvectionRelativeError = 0.0;
     if (maximumCourant > 0.0 && durationSeconds > 0.0) {
         const double targetCourant = std::max(configuration.maximumAdvectionCourantNumber, 0.05);
@@ -669,8 +680,8 @@ StratigraphicPetrologySummary evolveCrustalStratigraphy(
             })) {
             for (std::uint32_t substep = 0U; substep < substepCount; ++substep) {
                 advectIntensiveScalarSlopeLimitedGather(advectionStencil, cellCount, edgeCount,
-                                                        stateInOut.plasticDamage, 0.0, 1.0, 0.0, advectionScratch,
-                                                        workQueue);
+                                                        stateInOut.plasticDamage, 0.0, 1.0, 0.0, false,
+                                                        advectionScratch, workQueue);
             }
         }
         if (stateInOut.thermalLithosphereThicknessMeters.size() == cellCount) {
@@ -679,8 +690,173 @@ StratigraphicPetrologySummary evolveCrustalStratigraphy(
             for (std::uint32_t substep = 0U; substep < substepCount; ++substep) {
                 advectIntensiveScalarSlopeLimitedGather(
                     advectionStencil, cellCount, edgeCount, stateInOut.thermalLithosphereThicknessMeters, 0.0,
-                    maximumThermalLithosphereThicknessMeters, spreadingRidgeAccretionThicknessMeters, advectionScratch,
-                    workQueue);
+                    maximumThermalLithosphereThicknessMeters, spreadingRidgeAccretionThicknessMeters, true,
+                    advectionScratch, workQueue);
+            }
+        }
+
+        // Physical decompression basalt accretion at active spreading ridges (McKenzie & Bickle 1988): hot upwelling
+        // asthenosphere (T_mantle > T_solidus(0.5 GPa)) beneath diverging oceanic plates accretes up to ~7 km fresh
+        // basalt into lowerCrustLayerIndex and couples plasticDamage dilution explicitly to the newly accreted rock.
+        const auto* basementEquation = (lookup.defaultMantleSpeciesKey < maximumIndexedSpeciesKey)
+                                           ? lookup.equations[lookup.defaultMantleSpeciesKey]
+                                           : nullptr;
+        const std::uint8_t ridgeMeltProductKey =
+            (basementEquation != nullptr && basementEquation->partialMeltProductComponent > 0U &&
+             basementEquation->partialMeltProductComponent < maximumIndexedSpeciesKey)
+                ? static_cast<std::uint8_t>(basementEquation->partialMeltProductComponent)
+                : 0U;
+        const auto* ridgeMeltEquation = (ridgeMeltProductKey > 0U && ridgeMeltProductKey < maximumIndexedSpeciesKey)
+                                            ? lookup.equations[ridgeMeltProductKey]
+                                            : nullptr;
+        const bool canAccreteRidgeBasalt =
+            basementEquation != nullptr && ridgeMeltEquation != nullptr &&
+            ridgeMeltEquation->conservedChemicalFamily != thermodynamics::volatileChemicalFamily &&
+            !(ridgeMeltEquation->volatileCondensationTemperatureKelvin > 0.0) &&
+            inputs.upperMantleTemperatureKelvin.size() == cellCount;
+
+        if (canAccreteRidgeBasalt) {
+            constexpr double ridgeDecompressionPressurePascals = 0.5e9;
+            constexpr double referenceOceanicRidgeCrustThicknessMeters = 7000.0;
+            const double decompressionSolidusKelvin =
+                thermodynamics::solidusTemperatureKelvin(*basementEquation, ridgeDecompressionPressurePascals);
+            const double decompressionLiquidusKelvin =
+                thermodynamics::liquidusTemperatureKelvin(*basementEquation, ridgeDecompressionPressurePascals);
+            const double meltingSpanKelvin = std::max(decompressionLiquidusKelvin - decompressionSolidusKelvin, 150.0);
+            const double ridgeBasaltDensity = std::max(speciesReferenceDensity(lookup, ridgeMeltProductKey), 1.0);
+            const bool hasFluidMobility = inputs.fluidMobilityFactors.size() == cellCount;
+
+            const auto& lowerCells = stateInOut.layerMultiSpeciesInventories[lowerCrustLayerIndex].cellIndices;
+            const std::size_t chunkCount = std::max<std::size_t>(
+                1U, (static_cast<std::size_t>(cellCount) + stratigraphyChunkSize - 1U) / stratigraphyChunkSize);
+            std::vector<std::vector<StratigraphyCellSpeciesUpdate>> chunkLowerUpdates(chunkCount);
+            std::vector<double> chunkAccretedVolumes(chunkCount, 0.0);
+            std::vector<double> chunkAccretedMasses(chunkCount, 0.0);
+            std::vector<double> cellAccretedMassKilograms(cellCount, 0.0);
+
+            dispatchStratigraphyChunks(
+                cellCount, workQueue, [&](std::size_t chunkIndex, std::size_t beginCell, std::size_t endCell) {
+                    auto& localUpdates = chunkLowerUpdates[chunkIndex];
+                    std::size_t lowerCursor =
+                        findStratigraphyInventoryCursorStart(lowerCells, static_cast<std::uint32_t>(beginCell));
+                    world::CompensatedSum localVolume{};
+                    world::CompensatedSum localMass{};
+
+                    for (std::size_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
+                        const auto currentCell = static_cast<std::uint32_t>(cellIndex);
+                        const double cellArea = advectionStencil.cellAreaSquareMeters[currentCell];
+                        if (!(cellArea > 0.0)) {
+                            continue;
+                        }
+                        if (hasFluidMobility && inputs.fluidMobilityFactors[currentCell] >= 0.85) {
+                            continue;
+                        }
+                        const double mantleTemperature = inputs.upperMantleTemperatureKelvin[currentCell];
+                        if (!(mantleTemperature > decompressionSolidusKelvin)) {
+                            continue;
+                        }
+
+                        const std::size_t baseSlot = cellIndex * maximumAdvectionNeighborsPerCell;
+                        const std::uint8_t outgoingCount = advectionStencil.outgoingCounts[currentCell];
+                        const std::uint8_t incomingCount = advectionStencil.incomingCounts[currentCell];
+                        double substepOutflowArea = 0.0;
+                        for (std::uint8_t slot = 0U; slot < outgoingCount; ++slot) {
+                            substepOutflowArea +=
+                                advectionStencil
+                                    .edgeFlowAreaSquareMeters[advectionStencil.outgoingEdges[baseSlot + slot]];
+                        }
+                        double substepInflowArea = 0.0;
+                        for (std::uint8_t slot = 0U; slot < incomingCount; ++slot) {
+                            substepInflowArea +=
+                                advectionStencil
+                                    .edgeFlowAreaSquareMeters[advectionStencil.incomingEdges[baseSlot + slot]];
+                        }
+                        const double netDivergentArea =
+                            static_cast<double>(substepCount) * (substepOutflowArea - substepInflowArea);
+                        if (!(netDivergentArea > 0.0)) {
+                            continue;
+                        }
+                        const double divergentAreaFraction =
+                            -std::expm1(-std::clamp(netDivergentArea / cellArea, 0.0, 20.0));
+                        if (!(divergentAreaFraction > 1.0e-12)) {
+                            continue;
+                        }
+
+                        const double superSolidusFraction = std::clamp(
+                            (mantleTemperature - decompressionSolidusKelvin) / (0.25 * meltingSpanKelvin), 0.0, 1.0);
+                        const double targetRidgeCrustThicknessMeters =
+                            referenceOceanicRidgeCrustThicknessMeters * superSolidusFraction;
+                        const double existingLowerThickness = std::max(
+                            static_cast<double>(stateInOut.layerThicknessMeters[lowerCrustLayerIndex][currentCell]),
+                            0.0);
+                        const double existingUpperThickness = std::max(
+                            static_cast<double>(stateInOut.layerThicknessMeters[upperCrustLayerIndex][currentCell]),
+                            0.0);
+                        const double existingTotalCrustThickness = existingLowerThickness + existingUpperThickness;
+                        const double ridgeDeficitMeters =
+                            std::max(0.0, targetRidgeCrustThicknessMeters - existingTotalCrustThickness);
+                        const double accretedThicknessMeters =
+                            std::min(divergentAreaFraction * targetRidgeCrustThicknessMeters, ridgeDeficitMeters);
+                        if (!(accretedThicknessMeters > 1.0e-6)) {
+                            continue;
+                        }
+
+                        const std::uint32_t existingSlot =
+                            advanceStratigraphyInventoryCursor(lowerCells, lowerCursor, currentCell);
+                        const SpeciesThicknessContribution ridgeBasaltEntry{
+                            .speciesKey = ridgeMeltProductKey,
+                            .thicknessMeters = accretedThicknessMeters,
+                        };
+                        mixLayerMultiSpeciesCompositionIntoBuffer(
+                            stateInOut, lowerCrustLayerIndex, currentCell, existingLowerThickness,
+                            std::span<const SpeciesThicknessContribution>(&ridgeBasaltEntry, 1U), localUpdates,
+                            existingSlot, true);
+
+                        if (currentCell < stateInOut.plasticDamage.size()) {
+                            const double annealedDamage = annealDamageFromNewIntactCrustalEmplacement(
+                                static_cast<double>(stateInOut.plasticDamage[currentCell]), existingTotalCrustThickness,
+                                accretedThicknessMeters);
+                            stateInOut.plasticDamage[currentCell] = static_cast<float>(annealedDamage);
+                        }
+
+                        const double addedVolume = accretedThicknessMeters * cellArea;
+                        const double addedMass = addedVolume * ridgeBasaltDensity;
+                        cellAccretedMassKilograms[currentCell] = addedMass;
+                        world::accumulate(localVolume, addedVolume);
+                        world::accumulate(localMass, addedMass);
+                    }
+                    chunkAccretedVolumes[chunkIndex] = world::combined(localVolume);
+                    chunkAccretedMasses[chunkIndex] = world::combined(localMass);
+                });
+
+            applyStratigraphyMultiSpeciesUpdates(stateInOut.layerMultiSpeciesInventories[lowerCrustLayerIndex],
+                                                 chunkLowerUpdates);
+
+            world::CompensatedSum totalVolume{};
+            world::CompensatedSum totalMass{};
+            for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {
+                world::accumulate(totalVolume, chunkAccretedVolumes[chunkIndex]);
+                world::accumulate(totalMass, chunkAccretedMasses[chunkIndex]);
+            }
+            accretedRidgeBasaltVolumeCubicMeters = world::combined(totalVolume);
+            accretedRidgeBasaltMassKilograms = world::combined(totalMass);
+
+            if (accretedRidgeBasaltMassKilograms > 0.0 && mapping.mantleColumnCount > 0U &&
+                mapping.parentMantleColumnBySurfaceCell.size() == cellCount) {
+                std::vector<world::CompensatedSum> columnMassSums(mapping.mantleColumnCount);
+                for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+                    const double cellMass = cellAccretedMassKilograms[cellIndex];
+                    if (cellMass > 0.0) {
+                        const std::uint32_t columnIndex = mapping.parentMantleColumnBySurfaceCell[cellIndex];
+                        if (columnIndex < mapping.mantleColumnCount) {
+                            world::accumulate(columnMassSums[columnIndex], cellMass);
+                        }
+                    }
+                }
+                columnRidgeAccretedBasaltMassKilograms.resize(mapping.mantleColumnCount, 0.0);
+                for (std::uint32_t columnIndex = 0U; columnIndex < mapping.mantleColumnCount; ++columnIndex) {
+                    columnRidgeAccretedBasaltMassKilograms[columnIndex] = world::combined(columnMassSums[columnIndex]);
+                }
             }
         }
     }
@@ -690,11 +866,13 @@ StratigraphicPetrologySummary evolveCrustalStratigraphy(
     std::vector<double> localTrenchDrawdown;
     std::vector<double>& trenchDrawdown =
         (trenchFlexuralDrawdownMetersOut != nullptr) ? *trenchFlexuralDrawdownMetersOut : localTrenchDrawdown;
-    const ConvergentSubductionSummary subductionSummary = applyConvergentSubductionAndArcMagmatism(
-        surfaceGrid, lookup, inputs, durationSeconds, stateInOut, &trenchDrawdown, workQueue);
+    std::vector<double> cellColdSlabThermalDeficitJoules;
+    const ConvergentSubductionSummary subductionSummary =
+        applyConvergentSubductionAndArcMagmatism(surfaceGrid, lookup, inputs, durationSeconds, stateInOut,
+                                                 &trenchDrawdown, workQueue, &cellColdSlabThermalDeficitJoules);
 
-    StratigraphicPetrologySummary petrologySummary =
-        applyStratigraphicMetamorphismAndAnatexis(surfaceGrid, lookup, inputs, durationSeconds, stateInOut, workQueue);
+    StratigraphicPetrologySummary petrologySummary = applyStratigraphicMetamorphismAndAnatexis(
+        surfaceGrid, lookup, inputs, durationSeconds, stateInOut, workQueue, &mapping);
 
     const CrustalChannelFlowSummary channelFlowSummary =
         solveImplicitCrustalChannelFlow(surfaceGrid, lookup, inputs, durationSeconds, stateInOut, workQueue);
@@ -705,6 +883,31 @@ StratigraphicPetrologySummary evolveCrustalStratigraphy(
     petrologySummary.subductedCrustMassKilograms = subductionSummary.subductedCrustMassKilograms;
     petrologySummary.arcEmplacedCrustVolumeCubicMeters = subductionSummary.arcEmplacedVolumeCubicMeters;
     petrologySummary.arcEmplacedCrustMassKilograms = subductionSummary.arcEmplacedMassKilograms;
+    petrologySummary.accretedRidgeBasaltVolumeCubicMeters = accretedRidgeBasaltVolumeCubicMeters;
+    petrologySummary.accretedRidgeBasaltMassKilograms = accretedRidgeBasaltMassKilograms;
+    petrologySummary.columnRidgeAccretedBasaltMassKilograms = std::move(columnRidgeAccretedBasaltMassKilograms);
+    if (mapping.mantleColumnCount > 0U && mapping.parentMantleColumnBySurfaceCell.size() == cellCount &&
+        cellColdSlabThermalDeficitJoules.size() == cellCount) {
+        std::vector<world::CompensatedSum> columnDeficitSums(mapping.mantleColumnCount);
+        bool hasAnyDeficit = false;
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            const double deficit = cellColdSlabThermalDeficitJoules[cellIndex];
+            if (deficit > 0.0) {
+                const std::uint32_t columnIndex = mapping.parentMantleColumnBySurfaceCell[cellIndex];
+                if (columnIndex < mapping.mantleColumnCount) {
+                    world::accumulate(columnDeficitSums[columnIndex], deficit);
+                    hasAnyDeficit = true;
+                }
+            }
+        }
+        if (hasAnyDeficit) {
+            petrologySummary.columnColdSlabThermalDeficitJoules.resize(mapping.mantleColumnCount, 0.0);
+            for (std::uint32_t columnIndex = 0U; columnIndex < mapping.mantleColumnCount; ++columnIndex) {
+                petrologySummary.columnColdSlabThermalDeficitJoules[columnIndex] =
+                    world::combined(columnDeficitSums[columnIndex]);
+            }
+        }
+    }
     petrologySummary.channelFlowTransportedVolumeCubicMeters = channelFlowSummary.transportedCrustVolumeCubicMeters;
     petrologySummary.maximumAdvectionVolumeConservationRelativeError = maximumAdvectionRelativeError;
     petrologySummary.activeSubductionTrenchCellCount = subductionSummary.activeTrenchCellCount;

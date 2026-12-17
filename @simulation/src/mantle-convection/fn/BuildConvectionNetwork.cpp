@@ -23,9 +23,24 @@
 namespace derivean::simulation::mantleConvection {
 namespace {
 
-[[nodiscard]] double computeHarmonicMeanViscosity(double firstViscosity, double secondViscosity) noexcept {
-    const double sum = firstViscosity + secondViscosity;
-    return sum > 0.0 ? ((2.0 * firstViscosity * secondViscosity) / sum) : 0.0;
+// Series Darcy/Stokes mobility M ~ 1/eta across two half-cells of thicknesses (h_1, h_2) requires harmonic
+// averaging of mobility, which is distance-weighted ARITHMETIC averaging of viscosity:
+//   eta_face = (h_1 * eta_1 + h_2 * eta_2) / (h_1 + h_2).
+// Matching EvaluateSettlingInterface.cpp prevents a 10^7x LAB/CMB viscosity leak across stiff/soft boundaries.
+[[nodiscard]] double computeSeriesFaceViscosityPascalSeconds(double firstViscosityPascalSeconds,
+                                                             double secondViscosityPascalSeconds,
+                                                             double firstHalfDistanceMeters,
+                                                             double secondHalfDistanceMeters) noexcept {
+    if (!(firstViscosityPascalSeconds > 0.0) || !(secondViscosityPascalSeconds > 0.0)) {
+        return 0.0;
+    }
+    const double totalDistanceMeters = firstHalfDistanceMeters + secondHalfDistanceMeters;
+    if (!(totalDistanceMeters > 0.0)) {
+        return 0.5 * (firstViscosityPascalSeconds + secondViscosityPascalSeconds);
+    }
+    return (firstHalfDistanceMeters * firstViscosityPascalSeconds +
+            secondHalfDistanceMeters * secondViscosityPascalSeconds) /
+           totalDistanceMeters;
 }
 
 } // namespace
@@ -66,12 +81,38 @@ std::expected<ConvectionNetwork, std::string> buildConvectionNetwork(
     const double meanSurfaceRadius = world::combined(solidAngleSum) > 0.0
                                          ? (world::combined(weightedSurfaceRadiusSum) / world::combined(solidAngleSum))
                                          : grid.planetRadiusMeters;
-    const double radialSpanMeters = std::max(meanSurfaceRadius - fields.coreInnerRadiusMeters, 1.0);
-    network.characteristicLengthMeters = configuration.convectiveLengthFraction * radialSpanMeters;
 
     const auto thermalProfiles = computeCellThermalTransportProfiles(states, laws, workQueue);
     const auto& cellThermalExpansions = thermalProfiles.thermalExpansionsPerKelvin;
-    const auto& cellThermalDiffusivities = thermalProfiles.thermalDiffusivitiesSquareMetersPerSecond;
+    const SilicateMantleDepthProfile mantleProfile =
+        computeSilicateMantleDepthProfile(fields, states, laws, network, thermalProfiles, meanSurfaceRadius);
+    network.mantleBaseLayerIndex = mantleProfile.mantleBaseLayerIndex;
+    network.coreMantleBoundaryRadiusMeters = mantleProfile.coreMantleBoundaryRadiusMeters;
+    network.silicateMantleThicknessMeters = mantleProfile.silicateMantleThicknessMeters;
+    network.mantleRayleighNumber = mantleProfile.globalMantleRayleighNumber;
+    network.characteristicLengthMeters =
+        configuration.convectiveLengthFraction * mantleProfile.silicateMantleThicknessMeters;
+    network.globalPermeabilityScaleSquareMeters = computeGlobalMantlePermeabilityScaleSquareMeters(
+        network.characteristicLengthMeters, mantleProfile.silicateMantleThicknessMeters,
+        mantleProfile.globalMantleRayleighNumber, configuration.stokesDragCoefficient);
+    const double globalPermeabilityScale = network.globalPermeabilityScaleSquareMeters;
+
+    network.cellTemperaturePerSpecificEnergyKelvinKilogramsPerJoule.assign(totalCells, 0.0);
+    for (std::size_t cellIndex = 0U; cellIndex < totalCells; ++cellIndex) {
+        const double cellEnergy = fields.internalEnergyJoules[cellIndex];
+        if (cellEnergy > 0.0 && states[cellIndex].temperatureKelvin > 0.0) {
+            const double cellMass = world::cellMassKilograms(fields, cellIndex);
+            if (cellMass > 0.0) {
+                network.cellTemperaturePerSpecificEnergyKelvinKilogramsPerJoule[cellIndex] =
+                    (states[cellIndex].temperatureKelvin * cellMass) / cellEnergy;
+            }
+        }
+    }
+    network.upperMantleCellVolumesCubicMeters.assign(columnCount, 0.0);
+    for (std::uint32_t columnIndex = 0U; columnIndex < columnCount; ++columnIndex) {
+        const std::uint32_t upperCell = world::columnCellIndex(columnIndex, upperMantleLayer, radialLayerCount);
+        network.upperMantleCellVolumesCubicMeters[columnIndex] = std::max(fields.volumeCubicMeters[upperCell], 0.0);
+    }
 
     std::vector<double> centroidRadiiMeters(totalCells, 0.0);
     if (workQueue != nullptr && totalCells >= 8192U) {
@@ -110,14 +151,14 @@ std::expected<ConvectionNetwork, std::string> buildConvectionNetwork(
     };
 
     const auto buildRadialFace = [&](std::uint32_t lowerCell, std::uint32_t upperCell, std::uint32_t upperLayer,
-                                     double faceArea, double centerDistance,
-                                     std::vector<ConvectionFace>& outFaces) noexcept {
+                                     double faceArea, double centerDistance, double lowerHalfDistance,
+                                     double upperHalfDistance, std::vector<ConvectionFace>& outFaces) noexcept {
         if (!(faceArea > 0.0) || !(centerDistance > 0.0)) {
             return;
         }
-        const double faceViscosity =
-            computeHarmonicMeanViscosity(network.cellCreepingViscositiesPascalSeconds[lowerCell],
-                                         network.cellCreepingViscositiesPascalSeconds[upperCell]);
+        const double faceViscosity = computeSeriesFaceViscosityPascalSeconds(
+            network.cellCreepingViscositiesPascalSeconds[lowerCell],
+            network.cellCreepingViscositiesPascalSeconds[upperCell], lowerHalfDistance, upperHalfDistance);
         if (!(faceViscosity > 0.0)) {
             return;
         }
@@ -130,15 +171,11 @@ std::expected<ConvectionNetwork, std::string> buildConvectionNetwork(
         const double faceGravity = 0.5 * (network.cellGravityMetersPerSecondSquared[lowerCell] +
                                           network.cellGravityMetersPerSecondSquared[upperCell]);
         const double faceExpansion = 0.5 * (cellThermalExpansions[lowerCell] + cellThermalExpansions[upperCell]);
-        const double faceDiffusivity =
-            0.5 * (cellThermalDiffusivities[lowerCell] + cellThermalDiffusivities[upperCell]);
-        const double permeabilityScale = computeFacePermeabilityScaleSquareMeters(
-            network.characteristicLengthMeters, radialSpanMeters, referenceDensity, faceGravity, faceExpansion,
-            faceDiffusivity, faceViscosity, configuration.stokesDragCoefficient);
-        const double mobility = stratificationDamping * (permeabilityScale / faceViscosity);
+        const double mobility = stratificationDamping * (globalPermeabilityScale / faceViscosity);
         const double faceBuoyancy = 0.5 * (network.cellRadialBuoyancyNewtonsPerCubicMeter[lowerCell] +
                                            network.cellRadialBuoyancyNewtonsPerCubicMeter[upperCell]);
         const double conductance = referenceDensity * faceArea * (mobility / centerDistance);
+        const double adiabaticCoefficient = faceExpansion * faceGravity * centerDistance;
         outFaces.push_back(ConvectionFace{
             .firstCellIndex = lowerCell,
             .secondCellIndex = upperCell,
@@ -151,6 +188,7 @@ std::expected<ConvectionNetwork, std::string> buildConvectionNetwork(
             .faceViscosityPascalSeconds = faceViscosity,
             .mobilityMetersSquaredPerPascalSecond = mobility,
             .pressureConductanceKilogramsPerPascalSecond = conductance,
+            .adiabaticWorkCoefficientJoulesPerKilogramKelvin = adiabaticCoefficient,
             .preliminaryVelocityMetersPerSecond = mobility * faceBuoyancy,
         });
     };
@@ -181,16 +219,22 @@ std::expected<ConvectionNetwork, std::string> buildConvectionNetwork(
             const double solidAngle = grid.cellSolidAnglesSteradians[columnIndex];
             const std::uint32_t innerCell = world::columnCellIndex(columnIndex, 0U, radialLayerCount);
             const double coreArea = world::radialFaceAreaSquareMeters(solidAngle, coreRadiusMeters);
-            const double coreDistance = std::max(centroidRadiiMeters[innerCell] - 0.5 * coreRadiusMeters,
+            const double coreCentroidRadius = world::columnCellCentroidRadiusMeters(0.0, coreRadiusMeters);
+            const double coreHalfDistance = std::max(coreRadiusMeters - coreCentroidRadius, 0.0);
+            const double innerHalfDistance = std::max(centroidRadiiMeters[innerCell] - coreRadiusMeters, 0.0);
+            const double coreDistance = std::max(centroidRadiiMeters[innerCell] - coreCentroidRadius,
                                                  0.5 * (fields.outerRadiusMeters[innerCell] - coreRadiusMeters));
-            buildRadialFace(0U, innerCell, 0U, coreArea, coreDistance, coreOut);
+            buildRadialFace(0U, innerCell, 0U, coreArea, coreDistance, coreHalfDistance, innerHalfDistance, coreOut);
             for (std::uint32_t layerIndex = 0U; layerIndex + 1U < radialLayerCount; ++layerIndex) {
                 const std::uint32_t lowerCell = world::columnCellIndex(columnIndex, layerIndex, radialLayerCount);
                 const std::uint32_t upperCell = world::columnCellIndex(columnIndex, layerIndex + 1U, radialLayerCount);
                 const double faceRadius = fields.outerRadiusMeters[lowerCell];
                 const double faceArea = world::radialFaceAreaSquareMeters(solidAngle, faceRadius);
+                const double lowerHalfDistance = std::max(faceRadius - centroidRadiiMeters[lowerCell], 0.0);
+                const double upperHalfDistance = std::max(centroidRadiiMeters[upperCell] - faceRadius, 0.0);
                 const double centerDistance = centroidRadiiMeters[upperCell] - centroidRadiiMeters[lowerCell];
-                buildRadialFace(lowerCell, upperCell, layerIndex + 1U, faceArea, centerDistance, radialOut);
+                buildRadialFace(lowerCell, upperCell, layerIndex + 1U, faceArea, centerDistance, lowerHalfDistance,
+                                upperHalfDistance, radialOut);
             }
         }
     };
@@ -222,22 +266,14 @@ std::expected<ConvectionNetwork, std::string> buildConvectionNetwork(
                 const double midpointRadius = 0.5 * (centroidRadiiMeters[firstCell] + centroidRadiiMeters[secondCell]);
                 const double centerDistance = midpointRadius * centerArcRadians;
                 const double faceViscosity =
-                    computeHarmonicMeanViscosity(network.cellCreepingViscositiesPascalSeconds[firstCell],
-                                                 network.cellCreepingViscositiesPascalSeconds[secondCell]);
+                    computeSeriesFaceViscosityPascalSeconds(network.cellCreepingViscositiesPascalSeconds[firstCell],
+                                                            network.cellCreepingViscositiesPascalSeconds[secondCell],
+                                                            0.5 * centerDistance, 0.5 * centerDistance);
                 const double referenceDensity = network.shellMeanDensitiesKilogramsPerCubicMeter[layerIndex];
                 if (!(centerDistance > 0.0) || !(faceViscosity > 0.0) || !(referenceDensity > 0.0)) {
                     continue;
                 }
-                const double faceGravity = 0.5 * (network.cellGravityMetersPerSecondSquared[firstCell] +
-                                                  network.cellGravityMetersPerSecondSquared[secondCell]);
-                const double faceExpansion =
-                    0.5 * (cellThermalExpansions[firstCell] + cellThermalExpansions[secondCell]);
-                const double faceDiffusivity =
-                    0.5 * (cellThermalDiffusivities[firstCell] + cellThermalDiffusivities[secondCell]);
-                const double permeabilityScale = computeFacePermeabilityScaleSquareMeters(
-                    network.characteristicLengthMeters, radialSpanMeters, referenceDensity, faceGravity, faceExpansion,
-                    faceDiffusivity, faceViscosity, configuration.stokesDragCoefficient);
-                const double mobility = permeabilityScale / faceViscosity;
+                const double mobility = globalPermeabilityScale / faceViscosity;
                 const double conductance = referenceDensity * faceArea * (mobility / centerDistance);
                 lateralOut.push_back(ConvectionFace{
                     .firstCellIndex = firstCell,
@@ -251,6 +287,7 @@ std::expected<ConvectionNetwork, std::string> buildConvectionNetwork(
                     .faceViscosityPascalSeconds = faceViscosity,
                     .mobilityMetersSquaredPerPascalSecond = mobility,
                     .pressureConductanceKilogramsPerPascalSecond = conductance,
+                    .adiabaticWorkCoefficientJoulesPerKilogramKelvin = 0.0,
                     .preliminaryVelocityMetersPerSecond = 0.0,
                 });
             }

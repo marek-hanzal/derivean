@@ -31,6 +31,6 @@ struct LithosphericStrengthProfile {
     const world::MaterialFields& fields, std::span<const thermodynamics::ThermodynamicState> states,
     std::span<const thermodynamics::ComponentLaw> laws, std::uint32_t columnIndex, std::uint32_t surfaceCellIndex,
     std::uint32_t upperMantleCellIndex, double surfaceGravityMetersPerSecondSquared,
-    double strainRateInvariantPerSecond);
+    double strainRateInvariantPerSecond, double surfaceSkinTemperatureKelvin = 0.0);
 
 } // namespace derivean::simulation::crustalTectonics

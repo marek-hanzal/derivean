@@ -1,13 +1,15 @@
-// Cohesive implicit backward-Euler ductile crustal channel-flow solver (747 lines): EOS brittle-ductile quadrature,
-// cached sorted Voronoi CSR topology, active-set SPD M-matrix solved via reusable spherical geometric multigrid PCG,
-// and conservative multi-species parallel gather with exact 1T == NT determinism (Bird 1991; Clark & Royden 2000; Rey
-// et al. 2001).
+// Cohesive implicit backward-Euler ductile lower-crustal channel-flow solver (~710 lines): strictly lower-crustal EOS
+// brittle-ductile quadrature gated on homologous temperature T_base > 0.55 * T_solidus, cached sorted Voronoi CSR
+// topology, strictly local active-set SPD M-matrix solved via reusable spherical geometric multigrid PCG, and
+// conservative multi-species parallel gather with exact 1T == NT determinism (Bird 1991; Clark & Royden 2000; Rey et
+// al. 2001).
 #include "crustal-surface/fn/SolveCrustalChannelFlow.hpp"
 
 #include "crustal-surface/fn/StratigraphyMultiSpeciesInventory.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "rheology/fn/ShearViscosity.hpp"
 #include "spherical-multigrid/fn/SolveScalarMultigridSystem.hpp"
+#include "thermodynamics/fn/MaterialEvaluation.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 #include "voronoi-sphere/constant/PlanetaryGridResolution.hpp"
 #include "work-queue/service/WorkQueue.hpp"
@@ -29,6 +31,7 @@ constexpr std::size_t channelFlowChunkSize = 2048U;
 constexpr std::uint32_t quadratureSliceCount = 6U;
 constexpr double referenceChannelStrainRatePerSecond = 1.0e-15;
 constexpr double poiseuilleChannelFactor = 12.0;
+constexpr double ductileChannelActivationSolidusFraction = 0.55;
 constexpr std::uint32_t maximumChannelActiveSetIterations = 4U;
 constexpr std::uint32_t maximumChannelLinearIterations = 48U;
 constexpr double intermediateChannelLinearRelativeTolerance = 1.0e-4;
@@ -295,24 +298,23 @@ CrustalChannelFlowSummary solveImplicitCrustalChannelFlow(const world::voronoiSp
                                        : mantleDensity;
 
                 const double totalThickness = lowerThickness + upperThickness + capThickness;
-                const double mobileThickness = lowerThickness + upperThickness;
-                mobileThicknesses[currentCell] = mobileThickness;
+                // Strictly confine ductile channel flow to hot lowerCrustLayerIndex; brittle upperCrustLayerIndex
+                // never enters Poiseuille channel transport.
+                mobileThicknesses[currentCell] = lowerThickness;
 
                 const double mobileAiry = ((mantleDensity - lowerDensity) / mantleDensity) * lowerThickness +
                                           ((mantleDensity - upperDensity) / mantleDensity) * upperThickness;
                 const double capAiry = ((mantleDensity - capDensity) / mantleDensity) * capThickness;
                 airyElevations[currentCell] = mobileAiry + capAiry;
 
-                if (totalThickness > 1.0) {
-                    crustalDensities[currentCell] =
-                        (lowerThickness * lowerDensity + upperThickness * upperDensity + capThickness * capDensity) /
-                        totalThickness;
+                if (lowerThickness > 1.0) {
+                    crustalDensities[currentCell] = lowerDensity;
+                    buoyancyContrasts[currentCell] =
+                        std::clamp((mantleDensity - lowerDensity) / mantleDensity, 0.0, 0.5);
                 }
-                buoyancyContrasts[currentCell] =
-                    mobileThickness > 1.0 ? std::clamp(mobileAiry / mobileThickness, 0.0, 0.5) : 0.0;
 
                 const double gravity = std::max(inputs.surfaceGravityMetersPerSecondSquared[currentCell], 0.0);
-                if (!(mobileThickness > 1000.0) || !(gravity > 0.0)) {
+                if (!(lowerThickness > 1000.0) || !(gravity > 0.0)) {
                     continue;
                 }
 
@@ -328,99 +330,78 @@ CrustalChannelFlowSummary solveImplicitCrustalChannelFlow(const world::voronoiSp
                         ? std::max(inputs.asthenosphereViscosityPascalSeconds[currentCell], 1.0e17)
                         : 1.0e19;
 
-                const auto resolveLayerEquation =
-                    [&](std::uint32_t layerIndex) noexcept -> const thermodynamics::MaterialEquationOfState* {
-                    const std::uint8_t primaryKey = stateInOut.layerPrimarySpeciesKeys[layerIndex][currentCell];
-                    if (primaryKey < maximumIndexedSpeciesKey && lookup.equations[primaryKey] != nullptr) {
-                        return lookup.equations[primaryKey];
-                    }
-                    return (lookup.defaultMantleSpeciesKey < maximumIndexedSpeciesKey)
+                const std::uint8_t lowerPrimaryKey =
+                    stateInOut.layerPrimarySpeciesKeys[lowerCrustLayerIndex][currentCell];
+                const thermodynamics::MaterialEquationOfState* lowerEquation =
+                    (lowerPrimaryKey < maximumIndexedSpeciesKey && lookup.equations[lowerPrimaryKey] != nullptr)
+                        ? lookup.equations[lowerPrimaryKey]
+                        : ((lookup.defaultMantleSpeciesKey < maximumIndexedSpeciesKey)
                                ? lookup.equations[lookup.defaultMantleSpeciesKey]
-                               : nullptr;
-                };
+                               : nullptr);
+                if (lowerEquation == nullptr) {
+                    continue;
+                }
 
-                const double sliceThickness = totalThickness / static_cast<double>(quadratureSliceCount);
-                double pressurePascals = 0.0;
+                const double overburdenDepthMeters = capThickness + upperThickness;
+                const double overburdenPressurePascals =
+                    (capThickness * capDensity + upperThickness * upperDensity) * gravity;
+                const double lowerCrustBasePressurePascals =
+                    overburdenPressurePascals + lowerThickness * lowerDensity * gravity;
+                const double lowerCrustBaseDepthFraction = std::clamp(totalThickness / lithosphereThickness, 0.0, 1.0);
+                const double lowerCrustBaseTemperatureKelvin =
+                    skinTemperature + lowerCrustBaseDepthFraction * (solidLithosphereBaseTemperature - skinTemperature);
+                const double lowerCrustBaseSolidusKelvin =
+                    thermodynamics::solidusTemperatureKelvin(*lowerEquation, lowerCrustBasePressurePascals);
+                if (!(lowerCrustBaseTemperatureKelvin >
+                      ductileChannelActivationSolidusFraction * lowerCrustBaseSolidusKelvin)) {
+                    continue;
+                }
+
+                const double sliceThickness = lowerThickness / static_cast<double>(quadratureSliceCount);
+                double pressurePascals = overburdenPressurePascals;
                 double integratedStrength = 0.0;
                 double channelThickness = 0.0;
                 double inverseViscosityIntegral = 0.0;
 
                 for (std::uint32_t sliceIndex = 0U; sliceIndex < quadratureSliceCount; ++sliceIndex) {
-                    const double depthMeters = (static_cast<double>(sliceIndex) + 0.5) * sliceThickness;
-                    std::uint32_t sliceLayer = lowerCrustLayerIndex;
-                    double sliceDensity = lowerDensity;
-                    if (depthMeters < capThickness) {
-                        sliceLayer = surfaceCapLayerIndex;
-                        sliceDensity = capDensity;
-                    } else if (depthMeters < capThickness + upperThickness) {
-                        sliceLayer = upperCrustLayerIndex;
-                        sliceDensity = upperDensity;
-                    }
-                    const double midpointPressure = pressurePascals + 0.5 * sliceDensity * gravity * sliceThickness;
-                    pressurePascals += sliceDensity * gravity * sliceThickness;
+                    const double depthMeters =
+                        overburdenDepthMeters + (static_cast<double>(sliceIndex) + 0.5) * sliceThickness;
+                    const double midpointPressure = pressurePascals + 0.5 * lowerDensity * gravity * sliceThickness;
+                    pressurePascals += lowerDensity * gravity * sliceThickness;
 
                     const double depthFraction = std::clamp(depthMeters / lithosphereThickness, 0.0, 1.0);
                     const double localTemperature =
                         skinTemperature + depthFraction * (solidLithosphereBaseTemperature - skinTemperature);
+                    const double localSolidus =
+                        thermodynamics::solidusTemperatureKelvin(*lowerEquation, midpointPressure);
 
-                    const auto* equation = resolveLayerEquation(sliceLayer);
-                    if (equation == nullptr) {
-                        continue;
-                    }
                     const double brittleStress =
-                        equation->cohesionPascals + equation->internalFrictionCoefficient * midpointPressure;
+                        lowerEquation->cohesionPascals + lowerEquation->internalFrictionCoefficient * midpointPressure;
                     const double creepViscosity = std::max(rheology::computeSolidCreepViscosityFromEquationOfState(
-                                                               *equation, midpointPressure, localTemperature),
+                                                               *lowerEquation, midpointPressure, localTemperature),
                                                            asthenosphereViscosity);
                     const double ductileStress = 2.0 * creepViscosity * referenceChannelStrainRatePerSecond;
                     integratedStrength += std::min(brittleStress, ductileStress) * sliceThickness;
-                    if (ductileStress < brittleStress) {
+                    if (ductileStress < brittleStress &&
+                        localTemperature > ductileChannelActivationSolidusFraction * localSolidus) {
                         channelThickness += sliceThickness;
                         inverseViscosityIntegral += sliceThickness / creepViscosity;
                     }
                 }
 
-                columnYieldStresses[currentCell] = std::max(1.0e6, integratedStrength / totalThickness);
+                columnYieldStresses[currentCell] = std::max(1.0e6, integratedStrength / lowerThickness);
                 ductileChannelThicknesses[currentCell] = channelThickness;
                 ductileInverseViscositySums[currentCell] = inverseViscosityIntegral;
             }
         });
 
-    // Global area-weighted mean Airy elevation to evaluate each column's excess GPE height above planetary mean.
+    // Strictly local Airy elevation field (zero global meanAiryElevation subtraction or non-local height reference).
     const std::size_t cellChunkCount = std::max<std::size_t>(
         1U, (static_cast<std::size_t>(cellCount) + channelFlowChunkSize - 1U) / channelFlowChunkSize);
-    std::vector<double> chunkWeightedAiry(cellChunkCount, 0.0);
-    std::vector<double> chunkAreas(cellChunkCount, 0.0);
-    dispatchChannelChunks(cellCount, workQueue,
-                          [&](std::size_t chunkIndex, std::size_t begin, std::size_t end) noexcept {
-                              world::CompensatedSum localWeighted{};
-                              world::CompensatedSum localArea{};
-                              for (std::size_t index = begin; index < end; ++index) {
-                                  world::accumulate(localWeighted, cellAreas[index] * airyElevations[index]);
-                                  world::accumulate(localArea, cellAreas[index]);
-                              }
-                              chunkWeightedAiry[chunkIndex] = world::combined(localWeighted);
-                              chunkAreas[chunkIndex] = world::combined(localArea);
-                          });
-    world::CompensatedSum weightedAirySum{};
-    world::CompensatedSum totalAreaSum{};
-    for (std::size_t chunkIndex = 0U; chunkIndex < cellChunkCount; ++chunkIndex) {
-        world::accumulate(weightedAirySum, chunkWeightedAiry[chunkIndex]);
-        world::accumulate(totalAreaSum, chunkAreas[chunkIndex]);
-    }
-    const double totalArea = world::combined(totalAreaSum);
-    const double meanAiryElevation = totalArea > 0.0 ? (world::combined(weightedAirySum) / totalArea) : 0.0;
+    std::vector<double> currentOffsets = airyElevations;
 
-    std::vector<double> currentOffsets(cellCount);
-    dispatchChannelChunks(cellCount, workQueue,
-                          [&](std::size_t /*chunkIndex*/, std::size_t begin, std::size_t end) noexcept {
-                              for (std::size_t index = begin; index < end; ++index) {
-                                  currentOffsets[index] = airyElevations[index] - meanAiryElevation;
-                              }
-                          });
-
-    // Pass 2: Evaluate per-edge Poiseuille channel-flow conductance and Bingham yield height in parallel (Rey et al.
-    // 2001).
+    // Pass 2: Evaluate strictly local per-edge Poiseuille lower-crustal channel conductance and Bingham yield height
+    // in parallel (Bird 1991; Clark & Royden 2000; Rey et al. 2001).
     const std::size_t edgeChunkCount =
         std::max<std::size_t>(1U, (edgeCount + channelFlowChunkSize - 1U) / channelFlowChunkSize);
     std::vector<double> edgeConductances(edgeCount, 0.0);
@@ -433,8 +414,9 @@ CrustalChannelFlowSummary solveImplicitCrustalChannelFlow(const world::voronoiSp
                 const auto& edge = surfaceGrid.edges[edgeIndex];
                 const std::uint32_t first = edge.firstCellIndex;
                 const std::uint32_t second = edge.secondCellIndex;
-                const double edgeChannelThickness =
-                    0.5 * (ductileChannelThicknesses[first] + ductileChannelThicknesses[second]);
+                const double firstChannelThickness = ductileChannelThicknesses[first];
+                const double secondChannelThickness = ductileChannelThicknesses[second];
+                const double edgeChannelThickness = 0.5 * (firstChannelThickness + secondChannelThickness);
                 const double edgeInverseViscositySum =
                     0.5 * (ductileInverseViscositySums[first] + ductileInverseViscositySums[second]);
                 if (!(edgeChannelThickness > 100.0) || !(edgeInverseViscositySum > 0.0)) {
@@ -472,32 +454,12 @@ CrustalChannelFlowSummary solveImplicitCrustalChannelFlow(const world::voronoiSp
                     continue;
                 }
 
-                const std::uint32_t higherCell = (currentOffsets[first] >= currentOffsets[second]) ? first : second;
+                // Purely local channel-thickness-weighted Bingham yield stress of the active lower-crustal channel.
                 const double stressPerMeter = std::max(edgeDensity * edgeGravity, 1.0);
-                const double baseYieldHeight =
-                    (0.5 * (columnYieldStresses[first] + columnYieldStresses[second])) / stressPerMeter;
-                // Literature physics (Bird 1991; Molnar & Lyon-Caen 1988; Clark & Royden 2000; Beaumont et al. 2001;
-                // Rey, Vanderhaeghe & Teyssier 2001): lower-crustal Poiseuille conductance scales as
-                // rho * g * beta * H_c^3 / (12 * eta), while an intact brittle upper-crustal lid confines lower-crustal
-                // flow until column gravitational potential stress rho * g * h_Airy [Pa] exceeds integrated column
-                // strength sigma_y [Pa].
-                // DeRivean continuum confinement assumption: dimensionless stress-to-strength ratio
-                // R = (rho * g * h_Airy) / sigma_y ramps lidConfinementFactor linearly from 1.0 (R <= 1.22, full
-                // brittle-lid Bingham yield height retained) to 0.0 (R >= 1.72, unconfined Poiseuille plateau
-                // spreading) across width 0.50. Rationale & limiting behavior: normal 35-45 km cratons (+1-4 km) and
-                // cold 4 km mountain ridges (R ~ 0.60 << 1.22) retain 100% elevation without cliff chatter, whereas
-                // over-thickened warm collisional orogens (~55-65 km, +6-8.5 km, R > 1.22) smoothly relax below ~9-10
-                // km. Sensitivity: lowering the onset below 1.0 erodes 100 Myr cold 4 km ridge retention and craton
-                // margins; raising it above 1.5 allows Seed 42 L=5/L=7 collisional peaks to exceed 10 km before channel
-                // flow engages.
-                const double columnGravitationalPotentialStress =
-                    stressPerMeter * std::max(0.0, currentOffsets[higherCell]);
-                const double higherYieldStress = std::max(columnYieldStresses[higherCell], 1.0e6);
-                const double gravitationalStressToStrengthRatio =
-                    columnGravitationalPotentialStress / higherYieldStress;
-                const double lidConfinementFactor =
-                    std::clamp(1.0 - (gravitationalStressToStrengthRatio - 1.22) / 0.50, 0.0, 1.0);
-                const double yieldHeight = baseYieldHeight * lidConfinementFactor;
+                const double weightedChannelYieldStress = (firstChannelThickness * columnYieldStresses[first] +
+                                                           secondChannelThickness * columnYieldStresses[second]) /
+                                                          std::max(firstChannelThickness + secondChannelThickness, 1.0);
+                const double yieldHeight = weightedChannelYieldStress / stressPerMeter;
 
                 edgeConductances[edgeIndex] = conductance;
                 edgeYieldHeights[edgeIndex] = yieldHeight;
@@ -731,15 +693,12 @@ CrustalChannelFlowSummary solveImplicitCrustalChannelFlow(const world::voronoiSp
             }
         });
 
-    for (std::uint32_t layerIndex : {lowerCrustLayerIndex, upperCrustLayerIndex}) {
-        const bool layerHasMatter =
-            std::ranges::any_of(stateInOut.layerThicknessMeters[layerIndex], [](float thickness) noexcept {
-                return thickness > 0.0F;
-            });
-        if (!layerHasMatter) {
-            continue;
-        }
-        applyConservativeChannelLayerTransfer(cellCount, layerIndex, inverseCellAreas, donorOutflowFractions,
+    const bool lowerLayerHasMatter =
+        std::ranges::any_of(stateInOut.layerThicknessMeters[lowerCrustLayerIndex], [](float thickness) noexcept {
+            return thickness > 0.0F;
+        });
+    if (lowerLayerHasMatter) {
+        applyConservativeChannelLayerTransfer(cellCount, lowerCrustLayerIndex, inverseCellAreas, donorOutflowFractions,
                                               incomingCounts, incomingFluxes, mobileThicknesses, stateInOut, workQueue);
     }
 

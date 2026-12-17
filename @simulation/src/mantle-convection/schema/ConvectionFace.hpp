@@ -19,6 +19,7 @@ struct ConvectionFace {
     double faceViscosityPascalSeconds = 0.0;
     double mobilityMetersSquaredPerPascalSecond = 0.0;
     double pressureConductanceKilogramsPerPascalSecond = 0.0;
+    double adiabaticWorkCoefficientJoulesPerKilogramKelvin = 0.0;
     double preliminaryVelocityMetersPerSecond = 0.0;
     double projectedMassFluxKilogramsPerSecond = 0.0;
 };

@@ -242,36 +242,45 @@ inline void checkRheologyAndSolverContracts(int& failures) {
             "Mohr-Coulomb asymmetry yields at 0.40x in extension and 0.70x in strike-slip vs 1.00x compression");
     }
 
-    // 4. Divergence fresh-rock damage dilution: diverging cell at D = 0.9 dilutes strictly downward (no D >= 0.5 lock).
+    // 4. Divergence damage-dilution mass balance (DeRivean_Krok1 §5): pure mechanical stretching over a cold mantle
+    //    (0 m decompression basalt accreted) preserves material plasticDamage, while hot asthenospheric spreading
+    //    accretes fresh decompression ridge basalt into lowerCrustLayerIndex and explicitly dilutes damage below 0.85.
     {
         const auto mapping = sphericalMultigrid::acquireMantleToSurfaceGridMapping(1U, 3U);
         const auto laws = thermodynamics::defaultComponentLaws();
         const auto lookup = crustalSurface::buildSpeciesPropertyLookup(laws);
-        auto divergingState = detail::makeUniformPlateTestState(1U, 3U, cellCountThree, planetRadiusMeters);
-        divergingState.plasticDamage.assign(cellCountThree, 0.90F);
-        const core::Vector3Double originDirection = gridLevelThree.cellDirections[0];
-        const double outwardSpeed = 0.10 / chronology::secondsPerJulianYear;
-        for (std::uint32_t cell = 0U; cell < cellCountThree; ++cell) {
-            const core::Vector3Double offset =
-                core::subtractVectors(gridLevelThree.cellDirections[cell], originDirection);
-            const core::Vector3Double tangent =
-                core::projectOntoTangentPlane(offset, gridLevelThree.cellDirections[cell]);
-            const double tangentLength = core::computeVectorLength(tangent);
-            if (tangentLength > 1.0e-9) {
-                const core::Vector3Double velocity = core::scaleVector(tangent, outwardSpeed / tangentLength);
-                divergingState.plateVelocityEastMetersPerSecond[cell] =
-                    static_cast<float>(core::computeDotProduct(velocity, gridLevelThree.cellEastTangents[cell]));
-                divergingState.plateVelocityNorthMetersPerSecond[cell] =
-                    static_cast<float>(core::computeDotProduct(velocity, gridLevelThree.cellNorthTangents[cell]));
+        auto makeDivergingState = [&]() {
+            auto state = detail::makeUniformPlateTestState(1U, 3U, cellCountThree, planetRadiusMeters);
+            state.plasticDamage.assign(cellCountThree, 0.90F);
+            const core::Vector3Double originDirection = gridLevelThree.cellDirections[0];
+            const double outwardSpeed = 0.10 / chronology::secondsPerJulianYear;
+            for (std::uint32_t cell = 0U; cell < cellCountThree; ++cell) {
+                const core::Vector3Double offset =
+                    core::subtractVectors(gridLevelThree.cellDirections[cell], originDirection);
+                const core::Vector3Double tangent =
+                    core::projectOntoTangentPlane(offset, gridLevelThree.cellDirections[cell]);
+                const double tangentLength = core::computeVectorLength(tangent);
+                if (tangentLength > 1.0e-9) {
+                    const core::Vector3Double velocity = core::scaleVector(tangent, outwardSpeed / tangentLength);
+                    state.plateVelocityEastMetersPerSecond[cell] =
+                        static_cast<float>(core::computeDotProduct(velocity, gridLevelThree.cellEastTangents[cell]));
+                    state.plateVelocityNorthMetersPerSecond[cell] =
+                        static_cast<float>(core::computeDotProduct(velocity, gridLevelThree.cellNorthTangents[cell]));
+                }
             }
-        }
+            return state;
+        };
+
         const std::vector<double> gravity(cellCountThree, 9.81);
         const std::vector<double> lithosphere(cellCountThree, 120000.0);
         const std::vector<double> asthenosphere(cellCountThree, 1.0e21);
         const std::vector<double> coldMantle(cellCountThree, 300.0);
+        const std::vector<double> hotMantle(cellCountThree, 1650.0);
         const std::vector<double> mantleDensity(cellCountThree, 3300.0);
         const std::vector<double> zeroDynamic(cellCountThree, 0.0);
-        const crustalSurface::StratigraphyEvolutionInputs stratigraphyInputs{
+
+        auto coldDivergingState = makeDivergingState();
+        const crustalSurface::StratigraphyEvolutionInputs coldInputs{
             .surfaceGravityMetersPerSecondSquared = gravity,
             .lithosphereThicknessMeters = lithosphere,
             .asthenosphereViscosityPascalSeconds = asthenosphere,
@@ -279,12 +288,34 @@ inline void checkRheologyAndSolverContracts(int& failures) {
             .upperMantleDensityKilogramsPerCubicMeter = mantleDensity,
             .dynamicTopographyMeters = zeroDynamic,
         };
-        (void)crustalSurface::evolveCrustalStratigraphy(gridLevelThree, *mapping, lookup, stratigraphyInputs,
-                                                        2.0e6 * chronology::secondsPerJulianYear, defaultConfiguration,
-                                                        divergingState);
+        const auto coldSummary = crustalSurface::evolveCrustalStratigraphy(gridLevelThree, *mapping, lookup, coldInputs,
+                                                                           2.0e6 * chronology::secondsPerJulianYear,
+                                                                           defaultConfiguration, coldDivergingState);
+
+        auto hotDivergingState = makeDivergingState();
+        hotDivergingState.layerThicknessMeters[crustalSurface::lowerCrustLayerIndex][0] = 2000.0F;
+        const crustalSurface::StratigraphyEvolutionInputs hotInputs{
+            .surfaceGravityMetersPerSecondSquared = gravity,
+            .lithosphereThicknessMeters = lithosphere,
+            .asthenosphereViscosityPascalSeconds = asthenosphere,
+            .upperMantleTemperatureKelvin = hotMantle,
+            .upperMantleDensityKilogramsPerCubicMeter = mantleDensity,
+            .dynamicTopographyMeters = zeroDynamic,
+        };
+        const auto hotSummary = crustalSurface::evolveCrustalStratigraphy(gridLevelThree, *mapping, lookup, hotInputs,
+                                                                          2.0e6 * chronology::secondsPerJulianYear,
+                                                                          defaultConfiguration, hotDivergingState);
+        const double hotLowerCrustAfter =
+            static_cast<double>(hotDivergingState.layerThicknessMeters[crustalSurface::lowerCrustLayerIndex][0]);
+
         requireSimulationCondition(
-            failures, divergingState.plasticDamage[0] < 0.85F && divergingState.plasticDamage[0] >= 0.0F,
-            "Divergence fresh-rock dilution reduces cell damage below 0.85 from D=0.90 (zero D >= 0.5 lock-in)");
+            failures,
+            coldSummary.accretedRidgeBasaltVolumeCubicMeters == 0.0 && coldDivergingState.plasticDamage[0] >= 0.89F &&
+                hotSummary.accretedRidgeBasaltVolumeCubicMeters > 0.0 &&
+                hotSummary.accretedRidgeBasaltMassKilograms > 0.0 && hotLowerCrustAfter > 2000.0 &&
+                hotDivergingState.plasticDamage[0] < 0.85F && hotDivergingState.plasticDamage[0] >= 0.0F,
+            "Divergence damage dilution is coupled strictly to newly accreted ridge basalt (cold 300 K divergence "
+            "preserves D >= 0.89 with 0 m accretion; hot 1650 K spreading accretes basalt and dilutes D < 0.85)");
     }
 
     // 5. Strict locality: changing mantle temperature in the southern hemisphere causes exact 0.0 change in northern

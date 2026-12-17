@@ -8,6 +8,8 @@
 #include "matter/fn/ColumnGeometry.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "matter/fn/MaterialTotals.hpp"
+#include "thermodynamics/constant/ComponentKeys.hpp"
+#include "thermodynamics/fn/ComponentLaws.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
@@ -28,7 +30,7 @@ std::expected<LithosphericStressField, std::string> evaluateLithosphericStress(
     std::span<const double> cellCreepingViscositiesPascalSeconds,
     std::span<const double> columnConvectiveHeatFluxWattsPerSquareMeter,
     const CrustalTectonicsConfiguration& configuration, const PlanetaryMorphologyMemory* priorMorphologyMemory,
-    core::WorkQueue* workQueue) {
+    core::WorkQueue* workQueue, std::span<const double> columnRadiatingSurfaceTemperaturesKelvin) {
     const auto& grid = *fields.grid;
     const std::uint32_t columnCount = grid.totalCellCount;
     const std::uint32_t radialLayerCount = fields.radialLayerCount;
@@ -124,8 +126,12 @@ std::expected<LithosphericStressField, std::string> evaluateLithosphericStress(
             const double surfaceRadius = std::max(fields.surfaceRadiusMeters[columnIndex], 1.0);
             const double surfaceGravity = gravitationalConstant * totalPlanetMass / (surfaceRadius * surfaceRadius);
 
-            auto strengthResult = evaluateLithosphericStrengthProfile(
-                fields, states, laws, columnIndex, surfaceCell, mantleCell, surfaceGravity, secondStrainRateInvariant);
+            const double columnSkinTemperature = columnIndex < columnRadiatingSurfaceTemperaturesKelvin.size()
+                                                     ? columnRadiatingSurfaceTemperaturesKelvin[columnIndex]
+                                                     : 0.0;
+            auto strengthResult =
+                evaluateLithosphericStrengthProfile(fields, states, laws, columnIndex, surfaceCell, mantleCell,
+                                                    surfaceGravity, secondStrainRateInvariant, columnSkinTemperature);
             if (!strengthResult) {
                 const std::lock_guard lock{strengthErrorMutex};
                 if (columnIndex < firstFailedColumn.load(std::memory_order_relaxed)) {
@@ -149,7 +155,65 @@ std::expected<LithosphericStressField, std::string> evaluateLithosphericStress(
                                                                solidCoherence * std::log(solidLidViscosity))
                                                     : surfaceCellViscosity;
             const double mantleViscosity = cellCreepingViscositiesPascalSeconds[mantleCell];
-            const double mantleDepthMeters = std::max(surfaceRadius - fields.coreInnerRadiusMeters, 1.0);
+            // Resolve true per-column silicate mantle thickness excluding metallic core shells, and evaluate
+            // EOS thermal expansion, diffusivity, and actual mantle-to-skin temperature contrast.
+            double silicateMantleBaseRadiusMeters = fields.coreInnerRadiusMeters;
+            for (std::uint32_t layer = 0U; layer < radialLayerCount; ++layer) {
+                const std::uint32_t layerCell = world::columnCellIndex(columnIndex, layer, radialLayerCount);
+                double layerVolume = 0.0;
+                double metallicVolume = 0.0;
+                for (const auto& phase : states[layerCell].components) {
+                    const double speciesVolume = phase.solidVolumeCubicMeters + phase.liquidVolumeCubicMeters;
+                    if (!(speciesVolume > 0.0)) {
+                        continue;
+                    }
+                    layerVolume += speciesVolume;
+                    const auto* equation = thermodynamics::findMaterialEquationOfState(laws, phase.component);
+                    if (equation != nullptr &&
+                        equation->conservedChemicalFamily == thermodynamics::metallicChemicalFamily) {
+                        metallicVolume += speciesVolume;
+                    }
+                }
+                if (layerVolume > 0.0 && metallicVolume < 0.5 * layerVolume) {
+                    silicateMantleBaseRadiusMeters = fields.innerRadiusMeters[layerCell];
+                    break;
+                }
+            }
+            const double mantleDepthMeters = std::max(surfaceRadius - silicateMantleBaseRadiusMeters, 1.0);
+            double mantleVolumeSum = 0.0;
+            double mantleMassSum = 0.0;
+            double weightedThermalExpansion = 0.0;
+            double weightedThermalConductivity = 0.0;
+            double weightedSpecificHeat = 0.0;
+            for (const auto& phase : states[mantleCell].components) {
+                const auto* equation = thermodynamics::findMaterialEquationOfState(laws, phase.component);
+                if (equation == nullptr) {
+                    continue;
+                }
+                const double speciesVolume = phase.solidVolumeCubicMeters + phase.liquidVolumeCubicMeters;
+                const double speciesMass = phase.solidMassKilograms + phase.liquidMassKilograms;
+                if (speciesVolume > 0.0) {
+                    mantleVolumeSum += speciesVolume;
+                    weightedThermalExpansion += speciesVolume * equation->thermalExpansionCoefficientPerKelvin;
+                    weightedThermalConductivity += speciesVolume * equation->thermalConductivityWattsPerMeterKelvin;
+                }
+                if (speciesMass > 0.0) {
+                    mantleMassSum += speciesMass;
+                    weightedSpecificHeat += speciesMass * equation->specificHeatCapacityJoulesPerKilogramKelvin;
+                }
+            }
+            const double mantleThermalExpansion =
+                mantleVolumeSum > 0.0 ? std::max(weightedThermalExpansion / mantleVolumeSum, 1.0e-7) : 3.0e-5;
+            const double mantleThermalConductivity =
+                mantleVolumeSum > 0.0 ? std::max(weightedThermalConductivity / mantleVolumeSum, 1.0e-3) : 4.0;
+            const double mantleSpecificHeat =
+                mantleMassSum > 0.0 ? std::max(weightedSpecificHeat / mantleMassSum, 100.0) : 1200.0;
+            const double mantleThermalDiffusivity =
+                std::max(mantleThermalConductivity /
+                             std::max(states[mantleCell].densityKilogramsPerCubicMeter * mantleSpecificHeat, 1.0),
+                         1.0e-9);
+            const double mantleTemperatureContrastKelvin = std::max(
+                states[mantleCell].temperatureKelvin - strengthResult->estimatedSurfaceSkinTemperatureKelvin, 1.0);
             const double brinkmanHalfWavelengthMeters =
                 configuration.convectionConfiguration.enableHorizontalViscousShearCoupling
                     ? (2.75 * std::max(configuration.convectionConfiguration.viscousShearCouplingLengthFraction, 0.0) *
@@ -167,9 +231,9 @@ std::expected<LithosphericStressField, std::string> evaluateLithosphericStress(
                 std::max(fields.outerRadiusMeters[mantleCell] - fields.innerRadiusMeters[mantleCell], 1.0);
             constexpr double freeSlipCriticalRayleighNumber = 657.5113644795163; // 27 * pi^4 / 4 (Rayleigh 1916)
             const double asthenosphereRayleigh =
-                (states[mantleCell].densityKilogramsPerCubicMeter * surfaceGravity * 3.0e-5 * 1000.0 *
-                 mantleDepthMeters * mantleDepthMeters * mantleDepthMeters) /
-                std::max(1.0e-6 * mantleViscosity, 1.0);
+                (states[mantleCell].densityKilogramsPerCubicMeter * surfaceGravity * mantleThermalExpansion *
+                 mantleTemperatureContrastKelvin * mantleDepthMeters * mantleDepthMeters * mantleDepthMeters) /
+                std::max(mantleThermalDiffusivity * mantleViscosity, 1.0);
             const double basalShearThicknessMeters =
                 asthenosphereRayleigh > freeSlipCriticalRayleighNumber
                     ? std::clamp(mantleDepthMeters * std::cbrt(freeSlipCriticalRayleighNumber / asthenosphereRayleigh),

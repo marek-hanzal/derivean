@@ -241,13 +241,10 @@ struct SharedShellCsrTopology {
     }
     const double totalVolume = world::combined(volumeSum);
     const double solutionMean = totalVolume > 0.0 ? (world::combined(weightedSolutionSum) / totalVolume) : 0.0;
-    // Normalize the Brinkman-Stokes filter across the dominant planetary whole-mantle convective modes (l = 1..2) so
-    // long-wavelength l = 1..3 supercells preserve physical Stokes vigor while l >= 6 Darcy eddies decay strongly.
-    constexpr double stokesAspectRatioUnityGain = 1.25;
+    // Preserve exact unity gain for the tightened Brinkman-Stokes filter (L_visc = 0.15 R): zero artificial boost.
     for (std::uint32_t column = 0U; column < columnCount; ++column) {
         const std::uint32_t cell = world::columnCellIndex(column, layerIndex, radialLayerCount);
-        network.cellRadialBuoyancyNewtonsPerCubicMeter[cell] =
-            stokesAspectRatioUnityGain * (solution[column] - solutionMean);
+        network.cellRadialBuoyancyNewtonsPerCubicMeter[cell] = solution[column] - solutionMean;
     }
     return {};
 }

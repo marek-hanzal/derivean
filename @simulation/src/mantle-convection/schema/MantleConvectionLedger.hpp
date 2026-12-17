@@ -6,6 +6,7 @@ namespace derivean::simulation::mantleConvection {
 
 struct MantleConvectionLedger {
     double viscousDissipationEnergyJoules = 0.0;
+    double adiabaticAdvectionWorkJoules = 0.0;
     double advectionEnergyResidualJoules = 0.0;
     double netInternalEnergyChangeJoules = 0.0;
     double balanceResidualJoules = 0.0;

@@ -51,6 +51,7 @@ struct LithosphericStressField {
     std::span<const double> cellCreepingViscositiesPascalSeconds,
     std::span<const double> columnConvectiveHeatFluxWattsPerSquareMeter,
     const CrustalTectonicsConfiguration& configuration,
-    const PlanetaryMorphologyMemory* priorMorphologyMemory = nullptr, core::WorkQueue* workQueue = nullptr);
+    const PlanetaryMorphologyMemory* priorMorphologyMemory = nullptr, core::WorkQueue* workQueue = nullptr,
+    std::span<const double> columnRadiatingSurfaceTemperaturesKelvin = {});
 
 } // namespace derivean::simulation::crustalTectonics

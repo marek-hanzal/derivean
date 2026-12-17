@@ -1,5 +1,6 @@
 #include "crustal-tectonics/fn/BuoyantMeltPetrologyHelpers.hpp"
 
+#include "crustal-surface/fn/EvaluateDifferentiationEligibility.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
 #include "thermodynamics/fn/MaterialEvaluation.hpp"
 
@@ -26,6 +27,9 @@ struct SurfaceFluidRecordAccumulator {
     double weightedSpecificHeat = 0.0;
     double weightedLatentHeat = 0.0;
     double weightedEmissivity = 0.0;
+    double totalVolatileVolumeCubicMeters = 0.0;
+    double weightedVolatileCondensationTemperature = 0.0;
+    double dominantVolatileVolumeCubicMeters = 0.0;
 };
 
 void initializeSurfaceFluidSourceRecordHeader(crustalSurface::SurfaceFluidSourceRecord& record,
@@ -40,6 +44,9 @@ void initializeSurfaceFluidSourceRecordHeader(crustalSurface::SurfaceFluidSource
     record.sourceFluidTemperatureKelvin = sourceFluidTemperatureKelvin;
     record.remainingCoolingDurationSeconds = std::max(remainingCoolingDurationSeconds, 0.0);
     record.dominantFluidComponent = 0U;
+    record.condensableVolatileComponent = 0U;
+    record.exsolvedVolatileVolumeCubicMeters = 0.0;
+    record.volatileCondensationTemperatureKelvin = 0.0;
     record.refractorySpeciesCount = 0U;
     record.refractorySpecies = {};
 }
@@ -51,10 +58,14 @@ void accumulateSpeciesIntoRecord(SurfaceFluidRecordAccumulator& accumulator,
                                  double massKilograms) noexcept {
     if (equation.volatileCondensationTemperatureKelvin > 0.0 && equation.volcanicExsolutionPartitionFactor > 0.0) {
         const double volatileVolume = massKilograms / referenceDensity;
-        if (volatileVolume > record.exsolvedVolatileVolumeCubicMeters) {
-            record.condensableVolatileComponent = componentKey;
-            record.exsolvedVolatileVolumeCubicMeters = volatileVolume;
-            record.volatileCondensationTemperatureKelvin = equation.volatileCondensationTemperatureKelvin;
+        if (volatileVolume > 0.0) {
+            accumulator.totalVolatileVolumeCubicMeters += volatileVolume;
+            accumulator.weightedVolatileCondensationTemperature +=
+                volatileVolume * equation.volatileCondensationTemperatureKelvin;
+            if (volatileVolume > accumulator.dominantVolatileVolumeCubicMeters) {
+                accumulator.dominantVolatileVolumeCubicMeters = volatileVolume;
+                record.condensableVolatileComponent = componentKey;
+            }
         }
         return;
     }
@@ -79,6 +90,11 @@ void accumulateSpeciesIntoRecord(SurfaceFluidRecordAccumulator& accumulator,
 
 void finalizeSurfaceFluidSourceRecord(SurfaceFluidRecordAccumulator& accumulator,
                                       crustalSurface::SurfaceFluidSourceRecord& record) noexcept {
+    if (accumulator.totalVolatileVolumeCubicMeters > 0.0) {
+        record.exsolvedVolatileVolumeCubicMeters = accumulator.totalVolatileVolumeCubicMeters;
+        record.volatileCondensationTemperatureKelvin =
+            accumulator.weightedVolatileCondensationTemperature / accumulator.totalVolatileVolumeCubicMeters;
+    }
     if (!(accumulator.refractoryMassSum > 0.0) || !(accumulator.refractoryVolumeSum > 0.0)) {
         return;
     }
@@ -142,10 +158,12 @@ void depositDenseExtractedMeltWithDifferentiation(const BuoyantMeltSpeciesCatalo
     sourceSpeciesMasses[speciesSlot] = nextSourceMass;
 
     const auto& entry = catalog.entries[speciesSlot];
+    const auto eligibility = entry.equation != nullptr
+                                 ? crustalSurface::evaluatePartialMeltDifferentiationEligibility(
+                                       *entry.equation, nullptr, sourcePressurePascals, 0.0, false, false)
+                                 : crustalSurface::PartialMeltDifferentiationEligibility{};
     const bool differentiates = entry.differentiationProductSlot != invalidBuoyantMeltSpeciesSlot &&
-                                entry.differentiationFraction > 0.0 &&
-                                sourcePressurePascals >= entry.minimumDifferentiationPressurePascals &&
-                                sourcePressurePascals <= entry.maximumDifferentiationPressurePascals;
+                                eligibility.eligible && entry.differentiationFraction > 0.0;
     const double productMass = differentiates ? (entry.differentiationFraction * deltaMeltMass) : 0.0;
     const double parentResidualMass = deltaMeltMass - productMass;
     if (parentResidualMass > 0.0) {
