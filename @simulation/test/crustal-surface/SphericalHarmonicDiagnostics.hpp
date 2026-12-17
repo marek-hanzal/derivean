@@ -1,5 +1,6 @@
 #pragma once
 
+#include "vector/fn/Vector3DoubleOperations.hpp"
 #include "voronoi-sphere/schema/VoronoiSphereGrid.hpp"
 
 #include <algorithm>
@@ -9,6 +10,7 @@
 #include <cstdint>
 #include <numbers>
 #include <span>
+#include <vector>
 
 namespace derivean::simulation::test {
 
@@ -129,6 +131,92 @@ template <typename ScalarType>
             ? (spectrum.longWavelengthPowerOneToFour / spectrum.shortWavelengthPowerSixToTen)
             : 0.0;
     return spectrum;
+}
+
+struct HelmholtzHodgeVelocitySpectrum {
+    double poloidalEnergy = 0.0;
+    double toroidalEnergy = 0.0;
+    double poloidalEnergyFraction = 0.0;
+    double toroidalEnergyFraction = 0.0;
+    double differentialToroidalEnergyFraction = 0.0;
+};
+
+// Computes spherical Helmholtz-Hodge poloidal vs toroidal kinetic-energy fractions over degrees l = 1..10 via
+// integration by parts on S^2: E_pol(l) = P_{div}(l) / (l*(l+1)), E_tor(l) = P_{curl}(l) / (l*(l+1)).
+[[nodiscard]] inline HelmholtzHodgeVelocitySpectrum computeHelmholtzHodgeVelocitySpectrum(
+    const world::voronoiSphere::VoronoiSphereGrid& grid, std::span<const double> velocityEastMetersPerSecond,
+    std::span<const double> velocityNorthMetersPerSecond) {
+    HelmholtzHodgeVelocitySpectrum result{};
+    const std::uint32_t cellCount = grid.totalCellCount;
+    if (cellCount == 0U || velocityEastMetersPerSecond.size() != cellCount ||
+        velocityNorthMetersPerSecond.size() != cellCount) {
+        return result;
+    }
+
+    std::vector<core::Vector3Double> velocities3D(cellCount);
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        velocities3D[cellIndex] = core::addVectors(
+            core::scaleVector(grid.cellEastTangents[cellIndex], velocityEastMetersPerSecond[cellIndex]),
+            core::scaleVector(grid.cellNorthTangents[cellIndex], velocityNorthMetersPerSecond[cellIndex]));
+    }
+
+    std::vector<double> unitSphereDivergence(cellCount, 0.0);
+    std::vector<double> unitSphereVorticity(cellCount, 0.0);
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const double solidAngle = grid.cellSolidAnglesSteradians[cellIndex];
+        if (!(solidAngle > 0.0)) {
+            continue;
+        }
+        const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[cellIndex];
+        const core::Vector3Double& selfNormal = grid.cellDirections[cellIndex];
+        double outwardFlux = 0.0;
+        double circulation = 0.0;
+        for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
+            const std::uint32_t edgeIndex = grid.cellIncidentEdgeIndices[cellIndex][slot];
+            const std::int8_t edgeSign = grid.cellIncidentEdgeSigns[cellIndex][slot];
+            const auto& edge = grid.edges[edgeIndex];
+            const std::uint32_t neighborCell =
+                (edge.firstCellIndex == cellIndex) ? edge.secondCellIndex : edge.firstCellIndex;
+            const core::Vector3Double& outward =
+                (edgeSign > 0) ? edge.outwardTangentFromFirst : edge.outwardTangentFromSecond;
+            const core::Vector3Double edgeTangent = core::computeCrossProduct(selfNormal, outward);
+            const core::Vector3Double midpointVelocity =
+                core::scaleVector(core::addVectors(velocities3D[cellIndex], velocities3D[neighborCell]), 0.5);
+            outwardFlux += core::computeDotProduct(midpointVelocity, outward) * edge.edgeArcRadians;
+            circulation += core::computeDotProduct(midpointVelocity, edgeTangent) * edge.edgeArcRadians;
+        }
+        unitSphereDivergence[cellIndex] = outwardFlux / solidAngle;
+        unitSphereVorticity[cellIndex] = circulation / solidAngle;
+    }
+
+    const auto divergenceSpectrum =
+        computeSphericalHarmonicPowerSpectrum(grid, std::span<const double>(unitSphereDivergence));
+    const auto vorticitySpectrum =
+        computeSphericalHarmonicPowerSpectrum(grid, std::span<const double>(unitSphereVorticity));
+
+    double differentialPoloidal = 0.0;
+    double differentialToroidal = 0.0;
+    for (std::size_t degree = 1U; degree <= maximumDiagnosticHarmonicDegree; ++degree) {
+        const double eigenvalue = static_cast<double>(degree * (degree + 1U));
+        const double degreePoloidal = divergenceSpectrum.powerByDegree[degree] / eigenvalue;
+        const double degreeToroidal = vorticitySpectrum.powerByDegree[degree] / eigenvalue;
+        result.poloidalEnergy += degreePoloidal;
+        result.toroidalEnergy += degreeToroidal;
+        if (degree >= 2U) {
+            differentialPoloidal += degreePoloidal;
+            differentialToroidal += degreeToroidal;
+        }
+    }
+    const double totalEnergy = result.poloidalEnergy + result.toroidalEnergy;
+    if (totalEnergy > 0.0) {
+        result.poloidalEnergyFraction = result.poloidalEnergy / totalEnergy;
+        result.toroidalEnergyFraction = result.toroidalEnergy / totalEnergy;
+    }
+    const double differentialTotal = differentialPoloidal + differentialToroidal;
+    if (differentialTotal > 0.0) {
+        result.differentialToroidalEnergyFraction = differentialToroidal / differentialTotal;
+    }
+    return result;
 }
 
 } // namespace derivean::simulation::test

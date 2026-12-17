@@ -932,6 +932,104 @@ void checkConservativeSurfaceContinentalCrustSync(int& failures) {
                                "2D->3D continental crust synchronization conserves silicate family mass to < 1e-15");
     requireSimulationCondition(failures, exactBitwiseParity,
                                "2D->3D continental crust synchronization is 1T == 4T bitwise deterministic");
+
+    // Verify exact A -> B -> A reversibility: drifting a continent over a basaltic oceanic shell and returning it must
+    // preserve basalt, forsterite, and felsic masses in every column (< 1e-14), never turning basalt into peridotite.
+    world::MaterialFields roundtripFields = baseFields;
+    const std::uint32_t layerCount = roundtripFields.radialLayerCount;
+    for (std::uint32_t columnIndex = 0U; columnIndex < columnCount; ++columnIndex) {
+        const std::uint32_t surfaceCell = world::surfaceCellIndex(columnIndex, layerCount);
+        const std::uint32_t offsetBegin = roundtripFields.componentOffsets[surfaceCell];
+        const std::uint32_t offsetEnd = roundtripFields.componentOffsets[surfaceCell + 1U];
+        double totalColumnSilicate = 0.0;
+        for (std::uint32_t slot = offsetBegin; slot < offsetEnd; ++slot) {
+            if (roundtripFields.components[slot].component == thermodynamics::forsteriteComponent) {
+                totalColumnSilicate += roundtripFields.components[slot].kilograms;
+            }
+        }
+        if (totalColumnSilicate > 0.0) {
+            for (std::uint32_t slot = offsetBegin; slot < offsetEnd; ++slot) {
+                if (roundtripFields.components[slot].component == thermodynamics::forsteriteComponent) {
+                    roundtripFields.components[slot].kilograms *= 0.90;
+                    break;
+                }
+            }
+            bool mergedExistingBasalt = false;
+            for (std::uint32_t slot = offsetBegin; slot < offsetEnd; ++slot) {
+                if (roundtripFields.components[slot].component == thermodynamics::basaltComponent) {
+                    roundtripFields.components[slot].kilograms += 0.10 * totalColumnSilicate;
+                    mergedExistingBasalt = true;
+                    break;
+                }
+            }
+            if (!mergedExistingBasalt) {
+                roundtripFields.components.insert(roundtripFields.components.begin() +
+                                                      static_cast<std::ptrdiff_t>(offsetEnd),
+                                                  world::ComponentMass{
+                                                      .component = thermodynamics::basaltComponent,
+                                                      .kilograms = 0.10 * totalColumnSilicate,
+                                                  });
+                for (std::size_t cellOffsetIndex = static_cast<std::size_t>(surfaceCell) + 1U;
+                     cellOffsetIndex < roundtripFields.componentOffsets.size(); ++cellOffsetIndex) {
+                    ++roundtripFields.componentOffsets[cellOffsetIndex];
+                }
+            }
+        }
+    }
+
+    auto stateZoneA =
+        *crustalSurface::initializeCrustalSurface(roundtripFields, initialized->material, laws, skinTemperatures);
+    stateZoneA.layerMultiSpeciesInventories[crustalSurface::upperCrustLayerIndex] = {};
+    auto stateZoneB = stateZoneA;
+    for (std::uint32_t cell = 0U; cell < stateZoneA.cellCount; ++cell) {
+        stateZoneA.layerThicknessMeters[crustalSurface::upperCrustLayerIndex][cell] = 0.0F;
+        stateZoneB.layerThicknessMeters[crustalSurface::upperCrustLayerIndex][cell] = 0.0F;
+        if (cell < stateZoneA.cellCount / 4U) {
+            stateZoneA.layerThicknessMeters[crustalSurface::upperCrustLayerIndex][cell] = 28000.0F;
+            stateZoneA.layerPrimarySpeciesKeys[crustalSurface::upperCrustLayerIndex][cell] =
+                static_cast<std::uint8_t>(thermodynamics::felsicComponent);
+        } else if (cell >= stateZoneA.cellCount / 4U && cell < stateZoneA.cellCount / 2U) {
+            stateZoneB.layerThicknessMeters[crustalSurface::upperCrustLayerIndex][cell] = 28000.0F;
+            stateZoneB.layerPrimarySpeciesKeys[crustalSurface::upperCrustLayerIndex][cell] =
+                static_cast<std::uint8_t>(thermodynamics::felsicComponent);
+        }
+    }
+
+    const auto syncFirstA =
+        crustalTectonics::synchronizeSurfaceShellContinentalCrust(roundtripFields, laws, stateZoneA, nullptr);
+    const world::MaterialFields snapshotAtA = roundtripFields;
+    const auto syncToB =
+        crustalTectonics::synchronizeSurfaceShellContinentalCrust(roundtripFields, laws, stateZoneB, nullptr);
+    const auto syncBackToA =
+        crustalTectonics::synchronizeSurfaceShellContinentalCrust(roundtripFields, laws, stateZoneA, nullptr);
+
+    double maximumSpeciesRoundtripRelativeError = 0.0;
+    for (std::uint32_t columnIndex = 0U; columnIndex < columnCount; ++columnIndex) {
+        const std::uint32_t surfaceCell = world::surfaceCellIndex(columnIndex, layerCount);
+        const auto readSpeciesMass = [&](const world::MaterialFields& candidate, std::uint32_t componentKey) noexcept {
+            double mass = 0.0;
+            for (const auto& entry : world::componentsAt(candidate, surfaceCell)) {
+                if (entry.component == componentKey) {
+                    mass += entry.kilograms;
+                }
+            }
+            return mass;
+        };
+        for (const std::uint32_t componentKey :
+             {thermodynamics::forsteriteComponent, thermodynamics::basaltComponent, thermodynamics::felsicComponent}) {
+            const double beforeMass = readSpeciesMass(snapshotAtA, componentKey);
+            const double afterMass = readSpeciesMass(roundtripFields, componentKey);
+            const double scale = std::max({beforeMass, afterMass, 1.0});
+            maximumSpeciesRoundtripRelativeError =
+                std::max(maximumSpeciesRoundtripRelativeError, std::abs(afterMass - beforeMass) / scale);
+        }
+    }
+    requireSimulationCondition(
+        failures,
+        syncFirstA.has_value() && syncToB.has_value() && syncBackToA.has_value() && *syncToB && *syncBackToA &&
+            maximumSpeciesRoundtripRelativeError < 1.0e-14,
+        "2D->3D continental crust sync A -> B -> A roundtrip preserves forsterite, basalt, and felsic in every column "
+        "(< 1e-14; zero basalt-to-peridotite destruction)");
 }
 
 } // namespace

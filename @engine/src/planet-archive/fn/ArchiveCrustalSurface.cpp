@@ -1,6 +1,6 @@
-// Cohesive crustal-surface archive codec (~516 lines): canonical single-format serialization of 4-layer stratigraphy,
-// cached top-2 display keys, physical state fields, impact crater catalog, "CMSP" multi-species inventories, and
-// "CMOB" pending unfinished mobile surface-fluid carry-over state.
+// Cohesive crustal-surface archive codec (~585 lines): canonical single-format serialization of 4-layer stratigraphy,
+// cached top-2 display keys, physical state fields, impact crater catalog, "CMSP" multi-species inventories, "CMOB"
+// pending unfinished mobile surface-fluid carry-over state, and "CLTH" oceanic lithosphere & trench slab-pull state.
 #include "planet-archive/fn/ArchiveCrustalSurface.hpp"
 
 #include "crustal-surface/fn/CrustalStratigraphyHelpers.hpp"
@@ -19,6 +19,7 @@ namespace {
 constexpr std::uint32_t crustalSurfaceRecordSignature = 0x54535243U;     // "CRST" little-endian
 constexpr std::uint32_t multiSpeciesStratigraphySignature = 0x50534D43U; // "CMSP" little-endian
 constexpr std::uint32_t pendingMobileFluidSignature = 0x424F4D43U;       // "CMOB" little-endian
+constexpr std::uint32_t lithosphereAndSlabPullSignature = 0x48544C43U;   // "CLTH" little-endian
 constexpr std::size_t crustalSurfaceHeaderBytes =
     sizeof(std::uint32_t) * 4U + sizeof(std::uint64_t) + sizeof(double) * 3U;
 constexpr std::size_t crustalSurfaceBytesPerCell =
@@ -126,6 +127,19 @@ constexpr std::size_t pendingMobileSpeciesEntryBytes = sizeof(std::uint8_t) + si
     return true;
 }
 
+[[nodiscard]] bool hasConsistentLithosphereAndSlabArrays(
+    const simulation::crustalSurface::CrustalSurfaceState& state) noexcept {
+    const std::size_t count = state.cellCount;
+    const bool allEmpty = state.thermalLithosphereThicknessMeters.empty() &&
+                          state.subductedSlabNegativeBuoyancyKilogramsPerSquareMeter.empty() &&
+                          state.subductedSlabPullDirectionEast.empty() && state.subductedSlabPullDirectionNorth.empty();
+    const bool allSized = state.thermalLithosphereThicknessMeters.size() == count &&
+                          state.subductedSlabNegativeBuoyancyKilogramsPerSquareMeter.size() == count &&
+                          state.subductedSlabPullDirectionEast.size() == count &&
+                          state.subductedSlabPullDirectionNorth.size() == count;
+    return allEmpty || allSized;
+}
+
 [[nodiscard]] bool hasConsistentCellArrays(const simulation::crustalSurface::CrustalSurfaceState& state) noexcept {
     const std::size_t count = state.cellCount;
     for (std::uint32_t layerIndex = 0U; layerIndex < simulation::crustalSurface::crustalStratigraphyLayerCount;
@@ -142,7 +156,8 @@ constexpr std::size_t pendingMobileSpeciesEntryBytes = sizeof(std::uint8_t) + si
            state.strainRateInvariantPerSecond.size() == count && state.surfaceSkinTemperatureKelvin.size() == count &&
            state.emplacedSurfaceFluidThicknessMeters.size() == count &&
            state.surfaceFluidHeatFluxWattsPerSquareMeter.size() == count &&
-           hasConsistentMultiSpeciesInventories(state) && hasConsistentPendingMobileFluid(state);
+           hasConsistentLithosphereAndSlabArrays(state) && hasConsistentMultiSpeciesInventories(state) &&
+           hasConsistentPendingMobileFluid(state);
 }
 
 [[nodiscard]] std::size_t computePendingMobileFluidArchiveBytes(
@@ -248,9 +263,6 @@ void appendPendingMobileFluid(std::vector<std::byte>& bytes,
             }
         }
         pending.speciesEntryOffsets.push_back(static_cast<std::uint32_t>(pending.speciesEntries.size()));
-    }
-    if (!cursor.empty()) {
-        return std::unexpected("Unexpected trailing bytes after archived crustal pending mobile fluid");
     }
     return {};
 }
@@ -385,6 +397,57 @@ void takeByteArray(std::span<const std::byte>& cursor, std::vector<std::uint8_t>
     }
 }
 
+[[nodiscard]] std::size_t computeLithosphereAndSlabArchiveBytes(
+    const simulation::crustalSurface::CrustalSurfaceState& state) noexcept {
+    const std::size_t payloadCount = state.thermalLithosphereThicknessMeters.size();
+    return sizeof(std::uint32_t) * 2U + payloadCount * sizeof(float) * 4U;
+}
+
+[[nodiscard]] bool appendLithosphereAndSlabState(std::vector<std::byte>& bytes,
+                                                 const simulation::crustalSurface::CrustalSurfaceState& state) {
+    number::append(bytes, lithosphereAndSlabPullSignature);
+    const auto payloadCount = static_cast<std::uint32_t>(state.thermalLithosphereThicknessMeters.size());
+    number::append(bytes, payloadCount);
+    if (payloadCount == 0U) {
+        return true;
+    }
+    return appendFiniteFloatArray(bytes, state.thermalLithosphereThicknessMeters) &&
+           appendFiniteFloatArray(bytes, state.subductedSlabNegativeBuoyancyKilogramsPerSquareMeter) &&
+           appendFiniteFloatArray(bytes, state.subductedSlabPullDirectionEast) &&
+           appendFiniteFloatArray(bytes, state.subductedSlabPullDirectionNorth);
+}
+
+[[nodiscard]] std::expected<void, std::string> takeLithosphereAndSlabState(
+    std::span<const std::byte>& cursor, simulation::crustalSurface::CrustalSurfaceState& stateOut) {
+    if (cursor.size() < sizeof(std::uint32_t) * 2U) {
+        return std::unexpected("Truncated archived crustal lithosphere and slab-pull header");
+    }
+    if (number::take<std::uint32_t>(cursor) != lithosphereAndSlabPullSignature) {
+        return std::unexpected("Unknown archived crustal lithosphere and slab-pull signature");
+    }
+    const std::uint32_t payloadCount = number::take<std::uint32_t>(cursor);
+    if (payloadCount != 0U && payloadCount != stateOut.cellCount) {
+        return std::unexpected("Archived crustal lithosphere and slab-pull count does not match grid size");
+    }
+    if (payloadCount > 0U) {
+        const std::size_t requiredBytes = static_cast<std::size_t>(payloadCount) * sizeof(float) * 4U;
+        if (cursor.size() < requiredBytes) {
+            return std::unexpected("Truncated archived crustal lithosphere and slab-pull payload");
+        }
+        if (!takeFiniteFloatArray(cursor, stateOut.thermalLithosphereThicknessMeters, payloadCount) ||
+            !takeFiniteFloatArray(cursor, stateOut.subductedSlabNegativeBuoyancyKilogramsPerSquareMeter,
+                                  payloadCount) ||
+            !takeFiniteFloatArray(cursor, stateOut.subductedSlabPullDirectionEast, payloadCount) ||
+            !takeFiniteFloatArray(cursor, stateOut.subductedSlabPullDirectionNorth, payloadCount)) {
+            return std::unexpected("Archived crustal lithosphere or slab-pull field contains non-finite values");
+        }
+    }
+    if (!cursor.empty()) {
+        return std::unexpected("Unexpected trailing bytes after archived crustal lithosphere and slab-pull state");
+    }
+    return {};
+}
+
 } // namespace
 
 std::expected<std::vector<std::byte>, std::string> encodeCrustalSurfaceState(
@@ -396,7 +459,8 @@ std::expected<std::vector<std::byte>, std::string> encodeCrustalSurfaceState(
     const std::size_t totalBytes =
         crustalSurfaceHeaderBytes + static_cast<std::size_t>(crustalSurface.cellCount) * crustalSurfaceBytesPerCell +
         computeImpactCraterCatalogArchiveBytes(crustalSurface.impactCatalog, crustalSurface.cellCount) +
-        computeMultiSpeciesArchiveBytes(crustalSurface) + computePendingMobileFluidArchiveBytes(crustalSurface);
+        computeMultiSpeciesArchiveBytes(crustalSurface) + computePendingMobileFluidArchiveBytes(crustalSurface) +
+        computeLithosphereAndSlabArchiveBytes(crustalSurface);
     if (totalBytes > maximumArchiveBytes) {
         return std::unexpected("Crustal surface continuation exceeds maximum archive size");
     }
@@ -437,6 +501,9 @@ std::expected<std::vector<std::byte>, std::string> encodeCrustalSurfaceState(
     }
     appendMultiSpeciesInventories(bytes, crustalSurface);
     appendPendingMobileFluid(bytes, crustalSurface);
+    if (!appendLithosphereAndSlabState(bytes, crustalSurface)) {
+        return std::unexpected("Crustal surface lithosphere or slab-pull field contains non-finite values");
+    }
     return bytes;
 } catch (const std::exception& failure) {
     return std::unexpected(failure.what());
@@ -507,6 +574,9 @@ std::expected<simulation::crustalSurface::CrustalSurfaceState, std::string> deco
     }
     if (auto pendingMobile = takePendingMobileFluid(cursor, state); !pendingMobile) {
         return std::unexpected(std::move(pendingMobile.error()));
+    }
+    if (auto lithosphereAndSlab = takeLithosphereAndSlabState(cursor, state); !lithosphereAndSlab) {
+        return std::unexpected(std::move(lithosphereAndSlab.error()));
     }
     return state;
 } catch (const std::exception& failure) {

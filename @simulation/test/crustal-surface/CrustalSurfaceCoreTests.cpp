@@ -2,6 +2,7 @@
 #include "crustal-surface/GiantImpactPlateCrackingTests.hpp"
 #include "crustal-surface/RealPlanetTectonicPlatesTests.hpp"
 #include "crustal-surface/RheologyAndSolverContractTests.hpp"
+#include "crustal-surface/SubductionAndSlabPullContractTests.hpp"
 #include "crustal-surface/TectonicRegimesAndStabilityTests.hpp"
 #include "crustal-surface/TvdStratigraphyAdvectionTests.hpp"
 
@@ -726,6 +727,7 @@ int runCrustalSurfaceCoreTests() {
     checkAllFourTectonicBoundaryRegimesAndConservation(failures);
     checkTvdStratigraphyAdvectionSharpnessAndConservation(failures);
     checkRheologyAndSolverContracts(failures);
+    checkSubductionAndSlabPullContracts(failures);
     runCrustalSurfacePhysicsAuditTests(failures);
     return failures;
 }

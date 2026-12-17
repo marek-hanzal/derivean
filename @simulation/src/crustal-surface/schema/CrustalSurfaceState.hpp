@@ -120,6 +120,15 @@ struct CrustalSurfaceState {
     std::vector<float> emplacedSurfaceFluidThicknessMeters;
     // Area-averaged radiative surface heat flux [W/m^2] from emplaced/cooling surface fluid (0 when equilibrated).
     std::vector<float> surfaceFluidHeatFluxWattsPerSquareMeter;
+    // Advected 2D oceanic thermal boundary-layer lithosphere thickness [m] (Parsons & Sclater 1977; Stein & Stein
+    // 1992): grows by half-space/plate conductive cooling and resets at divergent spreading ridges.
+    std::vector<float> thermalLithosphereThicknessMeters;
+    // Persistent trench-localized subducted negative-buoyancy slab mass per unit area [kg/m^2] and local tangent unit
+    // pull direction (east, north) driving one-sided oceanic slab pull (Forsyth & Uyeda 1975; Conrad & Lithgow-
+    // Bertelloni 2002; Turcotte & Schubert 2014 Ch. 6).
+    std::vector<float> subductedSlabNegativeBuoyancyKilogramsPerSquareMeter;
+    std::vector<float> subductedSlabPullDirectionEast;
+    std::vector<float> subductedSlabPullDirectionNorth;
     // Persisted unfinished mobile surface-fluid state carried across step boundaries and archive save/load.
     PendingMobileSurfaceFluidInventory pendingMobileSurfaceFluid{};
     // Authoritative physical impact crater catalog (macro basins 4-300 km + per-cell mesoscale bombardment state).

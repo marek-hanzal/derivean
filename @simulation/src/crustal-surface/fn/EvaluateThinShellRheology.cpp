@@ -94,24 +94,21 @@ void evaluateThinShellTriangleRheology(const world::voronoiSphere::VoronoiSphere
             double strainRateInvariant = 0.0;
             double horizontalDivergence = 0.0;
             if (frame.valid && hasVelocity) {
-                double strainAxisUU = 0.0;
-                double strainAxisWW = 0.0;
-                double engineeringShearUW = 0.0;
-                for (std::size_t localVertex = 0U; localVertex < 3U; ++localVertex) {
-                    const std::uint32_t cell = vertices[localVertex];
-                    const double velocityEast = velocityEastNorthInterleaved[2U * cell];
-                    const double velocityNorth = velocityEastNorthInterleaved[2U * cell + 1U];
-                    const auto& projection = frame.tangentProjectionMatrices[localVertex];
-                    const double velocityU = projection[0] * velocityEast + projection[1] * velocityNorth;
-                    const double velocityW = projection[2] * velocityEast + projection[3] * velocityNorth;
-                    strainAxisUU += frame.gradientAlongAxisU[localVertex] * velocityU;
-                    strainAxisWW += frame.gradientAlongAxisW[localVertex] * velocityW;
-                    engineeringShearUW += frame.gradientAlongAxisW[localVertex] * velocityU +
-                                          frame.gradientAlongAxisU[localVertex] * velocityW;
-                }
-                strainAxisUU *= inverseRadius;
-                strainAxisWW *= inverseRadius;
-                const double shearStrainUW = 0.5 * engineeringShearUW * inverseRadius;
+                const std::array<double, 3> vertexVelocityEast{
+                    velocityEastNorthInterleaved[2U * vertices[0]],
+                    velocityEastNorthInterleaved[2U * vertices[1]],
+                    velocityEastNorthInterleaved[2U * vertices[2]],
+                };
+                const std::array<double, 3> vertexVelocityNorth{
+                    velocityEastNorthInterleaved[2U * vertices[0] + 1U],
+                    velocityEastNorthInterleaved[2U * vertices[1] + 1U],
+                    velocityEastNorthInterleaved[2U * vertices[2] + 1U],
+                };
+                const TriangleSymmetricStrainRate strain =
+                    evaluateTriangleSymmetricStrainRate(frame, inverseRadius, vertexVelocityEast, vertexVelocityNorth);
+                const double strainAxisUU = strain.epsilonAxisUUPerSecond;
+                const double strainAxisWW = strain.epsilonAxisWWPerSecond;
+                const double shearStrainUW = strain.epsilonAxisUWPerSecond;
                 horizontalDivergence = strainAxisUU + strainAxisWW;
                 const double invariantSquared = strainAxisUU * strainAxisUU + strainAxisWW * strainAxisWW +
                                                 strainAxisUU * strainAxisWW + shearStrainUW * shearStrainUW;

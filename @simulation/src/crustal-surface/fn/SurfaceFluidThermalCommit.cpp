@@ -91,12 +91,19 @@ void commitDepositedSurfaceFluidCell(const SurfaceFluidRheologyParameters& rheol
                                      CrustalSurfaceState& stateInOut,
                                      std::vector<StratigraphyCellSpeciesUpdate>& capUpdatesOut,
                                      std::uint32_t knownCapInventorySlot, bool useKnownCapSlot) {
+    const double priorTotalCrustalThicknessMeters = computeCellTotalCrustalThicknessMeters(stateInOut, cellIndex);
     stateInOut.emplacedSurfaceFluidThicknessMeters[cellIndex] += static_cast<float>(depositedThickness);
     const double existingCap =
         std::max(static_cast<double>(stateInOut.layerThicknessMeters[surfaceCapLayerIndex][cellIndex]), 0.0);
     mixLayerMultiSpeciesCompositionIntoBuffer(stateInOut, surfaceCapLayerIndex, cellIndex, existingCap,
                                               speciesContributions, capUpdatesOut, knownCapInventorySlot,
                                               useKnownCapSlot);
+    if (depositedThickness > 0.0 && cellIndex < stateInOut.plasticDamage.size()) {
+        const double annealedDamage =
+            annealDamageFromNewIntactCrustalEmplacement(static_cast<double>(stateInOut.plasticDamage[cellIndex]),
+                                                        priorTotalCrustalThicknessMeters, depositedThickness);
+        stateInOut.plasticDamage[cellIndex] = static_cast<float>(annealedDamage);
+    }
 
     if (stepDurationSeconds > 0.0) {
         const double ambientSkin =

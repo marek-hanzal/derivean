@@ -1,5 +1,6 @@
-// Cohesive initial L_surface crustal stratigraphy builder (~282 lines): extracts per-column EOS species inventories
-// into 4 stratigraphic layers with full multi-species preservation and initial Airy isostatic elevations.
+// Cohesive initial L_surface crustal stratigraphy builder (~310 lines): extracts per-column EOS species inventories
+// into 4 stratigraphic layers with full multi-species preservation, initial conductive lithosphere thickness, and Airy
+// isostatic elevations.
 #include "crustal-surface/fn/InitializeCrustalSurface.hpp"
 
 #include "crustal-impacts/fn/EvolveCrustalImpacts.hpp"
@@ -46,6 +47,7 @@ struct LayerSpeciesAccumulator {
 struct ColumnCrustalInventory {
     std::uint8_t basementSpecies = 0U;
     double mantleDensity = 3300.0;
+    double initialThermalLithosphereMeters = 0.0;
     LayerSpeciesAccumulator lower{};
     LayerSpeciesAccumulator upper{};
     LayerSpeciesAccumulator surfaceCap{};
@@ -82,12 +84,23 @@ struct ColumnCrustalInventory {
     const double surfaceShellThickness =
         std::max(fields.outerRadiusMeters[surfaceCell] - fields.innerRadiusMeters[surfaceCell], 1.0);
     double totalSurfaceVolume = 0.0;
+    double liquidSurfaceVolume = 0.0;
     for (const auto& phase : states[surfaceCell].components) {
         totalSurfaceVolume += phase.solidVolumeCubicMeters + phase.liquidVolumeCubicMeters;
+        liquidSurfaceVolume += phase.liquidVolumeCubicMeters;
     }
     if (!(totalSurfaceVolume > 0.0)) {
         return inventory;
     }
+    const double liquidFraction = std::clamp(liquidSurfaceVolume / totalSurfaceVolume, 0.0, 1.0);
+    const double percolationThreshold =
+        (inventory.basementSpecies < maximumIndexedSpeciesKey && lookup.equations[inventory.basementSpecies] != nullptr)
+            ? std::clamp(lookup.equations[inventory.basementSpecies]->meltPercolationThreshold, 0.05, 0.95)
+            : 0.40;
+    const double initialSolidCoherence = std::clamp(1.0 - liquidFraction / percolationThreshold, 0.0, 1.0);
+    // Initialize solid conductive oceanic lid thickness (~12 km on cool solid crust, tapering to 0 on molten magma
+    // oceans; Parsons & Sclater 1977; Stein & Stein 1992).
+    inventory.initialThermalLithosphereMeters = 12000.0 * initialSolidCoherence;
 
     // Partition differentiated crustal species strictly by data-driven EOS properties (zero species-name checks):
     // - Refractory species lighter than mantle with no further melt product -> Upper Crust (buoyant differentiated
@@ -192,6 +205,10 @@ std::expected<CrustalSurfaceState, std::string> initializeCrustalSurface(
     state.surfaceSkinTemperatureKelvin.assign(surfaceCellCount, 260.0F);
     state.emplacedSurfaceFluidThicknessMeters.assign(surfaceCellCount, 0.0F);
     state.surfaceFluidHeatFluxWattsPerSquareMeter.assign(surfaceCellCount, 0.0F);
+    state.thermalLithosphereThicknessMeters.assign(surfaceCellCount, 0.0F);
+    state.subductedSlabNegativeBuoyancyKilogramsPerSquareMeter.assign(surfaceCellCount, 0.0F);
+    state.subductedSlabPullDirectionEast.assign(surfaceCellCount, 0.0F);
+    state.subductedSlabPullDirectionNorth.assign(surfaceCellCount, 0.0F);
     state.impactCatalog = crustalImpacts::initializeImpactCraterCatalog(fields, surfaceGrid);
 
     std::vector<double> rawAiryElevations(surfaceCellCount, 0.0);
@@ -243,13 +260,18 @@ std::expected<CrustalSurfaceState, std::string> initializeCrustalSurface(
                                      inventory.basementSpecies);
 
         double interpolatedSkinTemperature = 0.0;
+        double interpolatedThermalLithosphere = 0.0;
         for (std::size_t corner = 0U; corner < 3U; ++corner) {
             const std::uint32_t mantleColumn = stencilColumns[corner];
             interpolatedSkinTemperature +=
                 stencilWeights[corner] * columnRadiatingSurfaceTemperaturesKelvin[mantleColumn];
+            interpolatedThermalLithosphere +=
+                stencilWeights[corner] * inventories[mantleColumn].initialThermalLithosphereMeters;
         }
 
         state.surfaceSkinTemperatureKelvin[cellIndex] = static_cast<float>(std::max(interpolatedSkinTemperature, 1.0));
+        state.thermalLithosphereThicknessMeters[cellIndex] =
+            static_cast<float>(std::max(interpolatedThermalLithosphere, 0.0));
     }
     for (std::uint32_t layerIndex = lowerCrustLayerIndex; layerIndex < crustalStratigraphyLayerCount; ++layerIndex) {
         applyStratigraphyMultiSpeciesUpdates(state.layerMultiSpeciesInventories[layerIndex],

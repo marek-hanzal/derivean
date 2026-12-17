@@ -23,16 +23,38 @@ int runCrustalSurfaceIntegrationTests() {
         return failures;
     }
 
-    std::printf("[Seed 42 L=3/L=5 200 Myr Summary] maxElevRun=%.0f m | maxStepJump=%.0f m (@step %u) | "
-                "max2dtPingPong=%.0f m | subMass=%.2e kg | arcMass=%.2e kg | chVol=%.2e m^3 | "
-                "craton/bnd=%.2e/%.2e | seamRatio=%.2f | reg(sub=%u col=%u rift=%u trf=%u)\n",
-                metrics->maximumElevationAcrossRunMeters, metrics->maximumStepToStepPeakElevationJumpMeters,
-                metrics->peakJumpStepIndex, metrics->maximumTwoStepPingPongAmplitudeMeters,
-                metrics->cumulativeSubductedCrustMassKilograms, metrics->cumulativeArcEmplacedCrustMassKilograms,
-                metrics->cumulativeChannelFlowVolumeCubicMeters, metrics->cratonInteriorMeanStrainRatePerSecond,
-                metrics->activeBoundaryMeanStrainRatePerSecond, metrics->continentalParentSeamRoughnessRatio,
-                metrics->activeSubductionCellCount, metrics->collisionalOrogenCellCount,
-                metrics->divergentRiftCellCount, metrics->strikeSlipTransformCellCount);
+    if (metrics->cratonInteriorCellCount == 0U) {
+        std::printf("[Seed 42 L=3/L=5 200 Myr Summary] maxElevRun=%.0f m | maxStepJump=%.0f m (@step %u) | "
+                    "max2dtPingPong=%.0f m | subMass=%.2e kg | arcMass=%.2e kg | arcA50/90=%.2f%%/%.2f%% | "
+                    "chVol=%.2e m^3 | pol/tor=%.2f/%.2f rotRMS=%.3f(A=%.1f%%) | craton=0(N/A) bnd=%.2e | "
+                    "seamRatio=%.2f | reg(sub=%u col=%u rift=%u trf=%u)\n",
+                    metrics->maximumElevationAcrossRunMeters, metrics->maximumStepToStepPeakElevationJumpMeters,
+                    metrics->peakJumpStepIndex, metrics->maximumTwoStepPingPongAmplitudeMeters,
+                    metrics->cumulativeSubductedCrustMassKilograms, metrics->cumulativeArcEmplacedCrustMassKilograms,
+                    100.0 * metrics->arcFluxFiftyPercentAreaFraction, 100.0 * metrics->arcFluxNinetyPercentAreaFraction,
+                    metrics->cumulativeChannelFlowVolumeCubicMeters, metrics->poloidalVelocityEnergyFraction,
+                    metrics->toroidalVelocityEnergyFraction, metrics->largestQuietPlateRigidRotationRmsError,
+                    100.0 * metrics->largestQuietPlateAreaFraction, metrics->activeBoundaryMeanStrainRatePerSecond,
+                    metrics->continentalParentSeamRoughnessRatio, metrics->activeSubductionCellCount,
+                    metrics->collisionalOrogenCellCount, metrics->divergentRiftCellCount,
+                    metrics->strikeSlipTransformCellCount);
+    } else {
+        std::printf("[Seed 42 L=3/L=5 200 Myr Summary] maxElevRun=%.0f m | maxStepJump=%.0f m (@step %u) | "
+                    "max2dtPingPong=%.0f m | subMass=%.2e kg | arcMass=%.2e kg | arcA50/90=%.2f%%/%.2f%% | "
+                    "chVol=%.2e m^3 | pol/tor=%.2f/%.2f rotRMS=%.3f(A=%.1f%%) | craton=%zu(%.2e) bnd=%.2e | "
+                    "seamRatio=%.2f | reg(sub=%u col=%u rift=%u trf=%u)\n",
+                    metrics->maximumElevationAcrossRunMeters, metrics->maximumStepToStepPeakElevationJumpMeters,
+                    metrics->peakJumpStepIndex, metrics->maximumTwoStepPingPongAmplitudeMeters,
+                    metrics->cumulativeSubductedCrustMassKilograms, metrics->cumulativeArcEmplacedCrustMassKilograms,
+                    100.0 * metrics->arcFluxFiftyPercentAreaFraction, 100.0 * metrics->arcFluxNinetyPercentAreaFraction,
+                    metrics->cumulativeChannelFlowVolumeCubicMeters, metrics->poloidalVelocityEnergyFraction,
+                    metrics->toroidalVelocityEnergyFraction, metrics->largestQuietPlateRigidRotationRmsError,
+                    100.0 * metrics->largestQuietPlateAreaFraction, metrics->cratonInteriorCellCount,
+                    metrics->cratonInteriorMeanStrainRatePerSecond, metrics->activeBoundaryMeanStrainRatePerSecond,
+                    metrics->continentalParentSeamRoughnessRatio, metrics->activeSubductionCellCount,
+                    metrics->collisionalOrogenCellCount, metrics->divergentRiftCellCount,
+                    metrics->strikeSlipTransformCellCount);
+    }
     std::fflush(stdout);
 
     // Coarse 224 km L=3/L=5 cells with unified local rheology prior to Krok 2 slab pull reach ~2.6 km peak relief,

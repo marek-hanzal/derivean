@@ -404,6 +404,10 @@ StratigraphicPetrologySummary applyStratigraphicMetamorphismAndAnatexis(
                             upperActiveMask != 0U
                                 ? computeSpeciesArrayMetrics(upperSpecies, upperActiveMask, lookup).totalThicknessMeters
                                 : 0.0;
+                        const double priorLowerThicknessMeters =
+                            computeSpeciesArrayMetrics(lowerSpecies, lowerActiveMask, lookup).totalThicknessMeters;
+                        const double priorTotalCrustalThicknessMeters =
+                            capThickness + priorUpperThicknessMeters + priorLowerThicknessMeters;
                         double newlyEmplacedBuoyantThicknessMeters = 0.0;
                         std::array<double, maximumIndexedSpeciesKey> preAnatexisLower{};
                         {
@@ -503,18 +507,13 @@ StratigraphicPetrologySummary applyStratigraphicMetamorphismAndAnatexis(
                                 }
                             }
                         }
-                        // Igneous crystallization and batholith emplacement anneals pre-existing brittle shear damage
-                        // in proportion to the freshly crystallized felsic upper-crust fraction (Bercovici & Ricard
-                        // 2014), preventing nascent continents from inheriting pre-continental oceanic damage.
+                        // Unified continuous algebraic-semigroup igneous damage annealing across subduction arcs,
+                        // lower-crustal anatexis, and surface volcanism (Bercovici & Ricard 2014).
                         if (newlyEmplacedBuoyantThicknessMeters > 0.0 && cellIndex < stateInOut.plasticDamage.size()) {
-                            const double totalUpperAfterAnatexis =
-                                priorUpperThicknessMeters + newlyEmplacedBuoyantThicknessMeters;
-                            const double retainedDamageFraction =
-                                std::clamp(priorUpperThicknessMeters / totalUpperAfterAnatexis, 0.0, 1.0);
-                            const double annealedDamage =
-                                static_cast<double>(stateInOut.plasticDamage[cellIndex]) * retainedDamageFraction;
-                            stateInOut.plasticDamage[cellIndex] =
-                                static_cast<float>(std::clamp(annealedDamage, 0.0, 1.0));
+                            const double annealedDamage = annealDamageFromNewIntactCrustalEmplacement(
+                                static_cast<double>(stateInOut.plasticDamage[cellIndex]),
+                                priorTotalCrustalThicknessMeters, newlyEmplacedBuoyantThicknessMeters);
+                            stateInOut.plasticDamage[cellIndex] = static_cast<float>(annealedDamage);
                         }
                     }
                     applyRootRemoval(lowerSpecies, lowerActiveMask, lowerCrustLayerIndex, overburdenDepth,

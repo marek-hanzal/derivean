@@ -29,6 +29,8 @@ struct CrustalSurfaceResult {
     double channelFlowTransportedVolumeCubicMeters = 0.0;
     std::uint32_t activeSubductionTrenchCellCount = 0U;
     std::uint32_t activeVolcanicArcCellCount = 0U;
+    double arcFluxFiftyPercentAreaFraction = 0.0;
+    double arcFluxNinetyPercentAreaFraction = 0.0;
     double peakSurfaceReliefMeters = 0.0;
     double meanImpactFluencePerSquareKilometer = 0.0;
     std::uint32_t survivingMacroCraterCount = 0U;

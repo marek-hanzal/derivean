@@ -27,6 +27,10 @@ struct StratigraphyEvolutionInputs {
     std::span<const ColumnCrustDifferentiationIncrement> columnDifferentiatedCrustIncrements;
     std::span<const double> thermalNegativeBuoyancyMassPerSquareMeter{};
     std::span<const double> fluidMobilityFactors{};
+    // Optional double-precision tangent velocity spans bypassing float state rounding (used by frame-invariance
+    // checks).
+    std::span<const double> plateVelocityEastMetersPerSecondOverride{};
+    std::span<const double> plateVelocityNorthMetersPerSecondOverride{};
 };
 
 // Accounting of 2D crustal stratigraphy root material returned to the 3D mantle reservoir.
@@ -47,6 +51,8 @@ struct StratigraphicPetrologySummary {
     double maximumAdvectionVolumeConservationRelativeError = 0.0;
     std::uint32_t activeSubductionTrenchCellCount = 0U;
     std::uint32_t activeVolcanicArcCellCount = 0U;
+    double arcFluxFiftyPercentAreaFraction = 0.0;
+    double arcFluxNinetyPercentAreaFraction = 0.0;
 };
 
 // Conservation diagnostics for remapping 3D differentiated column volumes onto L_surface child cells.

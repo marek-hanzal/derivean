@@ -1,10 +1,11 @@
-// Cohesive parallel 2nd-order TVD MUSCL-Hancock stratigraphic & damage advection driver (659 lines):
-// precomputes substep-invariant Voronoi Green-Gauss gradient weights and oriented edge stencils once per step, runs
-// Van Leer (1979) / Darwish & Moukalled (2003) positivity-preserving conservative multi-species gather and strictly
-// bounded [0, 1] inherited plastic-damage transport (1T == NT), and orchestrates convergent subduction + offset arcs,
-// petrology, and implicit ductile channel flow.
+// Cohesive parallel 2nd-order TVD MUSCL-Hancock stratigraphic, damage & thermal-lithosphere advection driver (~700
+// lines): precomputes substep-invariant Voronoi Green-Gauss gradient weights and oriented edge stencils once per step,
+// runs Van Leer (1979) / Darwish & Moukalled (2003) positivity-preserving conservative multi-species gather and
+// strictly bounded intensive transport for plastic damage and oceanic cooling thickness (Parsons & Sclater 1977; Stein
+// & Stein 1992), and orchestrates convergent subduction + offset arcs, petrology, and implicit ductile channel flow.
 #include "crustal-surface/fn/AdvectCrustalStratigraphy.hpp"
 
+#include "chronology/constant/JulianTime.hpp"
 #include "crustal-surface/fn/ApplyConvergentSubductionAndArcs.hpp"
 #include "crustal-surface/fn/ApplyStratigraphicPetrology.hpp"
 #include "crustal-surface/fn/SolveCrustalChannelFlow.hpp"
@@ -394,13 +395,14 @@ double advectLayerSlopeLimitedGather(const PrecomputedAdvectionStencil& stencil,
     return beforeVolume > 0.0 ? (std::abs(afterVolume - beforeVolume) / beforeVolume) : 0.0;
 }
 
-// Strictly bounded 2nd-order TVD MUSCL-Hancock intensive transport of inherited brittle plate damage (Bercovici &
-// Ricard 2014; Van Leer 1979): fossil sutures, rifts, and impact-fracture spokes travel rigidly with moving plates,
-// stay strictly within [0, 1] under arbitrary flow divergence, and are 1T == NT bitwise deterministic.
-void advectPlasticDamageSlopeLimitedGather(const PrecomputedAdvectionStencil& stencil, std::uint32_t cellCount,
-                                           std::size_t edgeCount, std::vector<float>& plasticDamageInOut,
-                                           LayerAdvectionScratch& scratch, core::WorkQueue* workQueue) {
-    std::vector<float> priorDamage = plasticDamageInOut;
+// Strictly bounded 2nd-order TVD MUSCL-Hancock intensive transport for inherited scalar fields (brittle plastic
+// damage D in [0, 1] with intact divergent accretion 0, and oceanic thermal lithosphere thickness H_th with hot
+// 4 km spreading-ridge accretion; Bercovici & Ricard 2014; Parsons & Sclater 1977; Stein & Stein 1992; Van Leer 1979).
+void advectIntensiveScalarSlopeLimitedGather(const PrecomputedAdvectionStencil& stencil, std::uint32_t cellCount,
+                                             std::size_t edgeCount, std::vector<float>& scalarFieldInOut,
+                                             double minimumValue, double maximumValue, double divergentAccretionValue,
+                                             LayerAdvectionScratch& scratch, core::WorkQueue* workQueue) {
+    std::vector<float> priorValues = scalarFieldInOut;
     scratch.gradientEastPerMeter.resize(cellCount);
     scratch.gradientNorthPerMeter.resize(cellCount);
     scratch.requestedEdgeVolumesCubicMeters.resize(edgeCount);
@@ -410,16 +412,17 @@ void advectPlasticDamageSlopeLimitedGather(const PrecomputedAdvectionStencil& st
     dispatchStratigraphyChunks(
         cellCount, workQueue, [&](std::size_t /*chunkIndex*/, std::size_t beginCell, std::size_t endCell) noexcept {
             for (std::size_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
-                const double cellDamage = std::clamp(static_cast<double>(priorDamage[cellIndex]), 0.0, 1.0);
+                const double cellValue =
+                    std::clamp(static_cast<double>(priorValues[cellIndex]), minimumValue, maximumValue);
                 const std::uint8_t neighborCount = stencil.gradientNeighborCounts[cellIndex];
                 const GradientNeighborTerm* terms =
                     stencil.gradientNeighborTerms.data() + cellIndex * maximumAdvectionNeighborsPerCell;
                 double gradientEast = 0.0;
                 double gradientNorth = 0.0;
                 for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
-                    const double neighborDamage =
-                        std::clamp(static_cast<double>(priorDamage[terms[slot].neighborCellIndex]), 0.0, 1.0);
-                    const double difference = neighborDamage - cellDamage;
+                    const double neighborValue = std::clamp(
+                        static_cast<double>(priorValues[terms[slot].neighborCellIndex]), minimumValue, maximumValue);
+                    const double difference = neighborValue - cellValue;
                     gradientEast += terms[slot].weightEastPerMeter * difference;
                     gradientNorth += terms[slot].weightNorthPerMeter * difference;
                 }
@@ -438,9 +441,11 @@ void advectPlasticDamageSlopeLimitedGather(const PrecomputedAdvectionStencil& st
                 }
                 const std::uint32_t donor = stencil.edgeDonorCells[edgeIndex];
                 const std::uint32_t receiver = stencil.edgeReceiverCells[edgeIndex];
-                const double donorDamage = std::clamp(static_cast<double>(priorDamage[donor]), 0.0, 1.0);
-                const double receiverDamage = std::clamp(static_cast<double>(priorDamage[receiver]), 0.0, 1.0);
-                const double downwindJump = receiverDamage - donorDamage;
+                const double donorValue =
+                    std::clamp(static_cast<double>(priorValues[donor]), minimumValue, maximumValue);
+                const double receiverValue =
+                    std::clamp(static_cast<double>(priorValues[receiver]), minimumValue, maximumValue);
+                const double downwindJump = receiverValue - donorValue;
                 const double centeredJump =
                     scratch.gradientEastPerMeter[donor] * stencil.edgeDonorToReceiverEastMeters[edgeIndex] +
                     scratch.gradientNorthPerMeter[donor] * stencil.edgeDonorToReceiverNorthMeters[edgeIndex];
@@ -449,12 +454,12 @@ void advectPlasticDamageSlopeLimitedGather(const PrecomputedAdvectionStencil& st
                 if (upwindJump * downwindJump > 0.0) {
                     limitedHalfSlope = (upwindJump * downwindJump) / (upwindJump + downwindJump);
                 }
-                const double minimumPairDamage = std::min(donorDamage, receiverDamage);
-                const double maximumPairDamage = std::max(donorDamage, receiverDamage);
-                const double reconstructedDamage =
-                    std::clamp(donorDamage + stencil.edgeCharacteristicFactors[edgeIndex] * limitedHalfSlope,
-                               minimumPairDamage, maximumPairDamage);
-                scratch.requestedEdgeVolumesCubicMeters[edgeIndex] = reconstructedDamage;
+                const double minimumPairValue = std::min(donorValue, receiverValue);
+                const double maximumPairValue = std::max(donorValue, receiverValue);
+                const double reconstructedValue =
+                    std::clamp(donorValue + stencil.edgeCharacteristicFactors[edgeIndex] * limitedHalfSlope,
+                               minimumPairValue, maximumPairValue);
+                scratch.requestedEdgeVolumesCubicMeters[edgeIndex] = reconstructedValue;
             }
         });
 
@@ -491,8 +496,9 @@ void advectPlasticDamageSlopeLimitedGather(const PrecomputedAdvectionStencil& st
                 }
                 const double retainedArea =
                     std::max(0.0, cellArea - scratch.scaledOutflowVolumesCubicMeters[cellIndex]);
-                const double cellDamage = std::clamp(static_cast<double>(priorDamage[cellIndex]), 0.0, 1.0);
-                double weightedDamageSum = retainedArea * cellDamage;
+                const double cellValue =
+                    std::clamp(static_cast<double>(priorValues[cellIndex]), minimumValue, maximumValue);
+                double weightedValueSum = retainedArea * cellValue;
                 double totalWeightArea = retainedArea;
                 const std::uint8_t incomingCount = stencil.incomingCounts[cellIndex];
                 const std::uint32_t* incoming =
@@ -503,19 +509,66 @@ void advectPlasticDamageSlopeLimitedGather(const PrecomputedAdvectionStencil& st
                     const double incomingArea =
                         scratch.donorOutflowScales[donorCell] * stencil.edgeFlowAreaSquareMeters[edgeIndex];
                     if (incomingArea > 0.0) {
-                        weightedDamageSum += incomingArea * scratch.requestedEdgeVolumesCubicMeters[edgeIndex];
+                        weightedValueSum += incomingArea * scratch.requestedEdgeVolumesCubicMeters[edgeIndex];
                         totalWeightArea += incomingArea;
                     }
                 }
-                // Under divergence (totalWeightArea < cellArea), newly accreted intact rock (D = 0) unconditionally
-                // fills the divergent area deficit and dilutes cell damage (Bercovici & Ricard 2014). Under rigid
-                // motion, pure shear, and convergence (totalWeightArea >= cellArea), inherited sutures advect strictly
-                // within [0, 1].
+                // Under divergence (totalWeightArea < cellArea), newly accreted lithosphere fills the area deficit
+                // with divergentAccretionValue (D = 0 intact rock; H_ridge = 4 km hot young spreading-ridge lid).
+                const double divergentDeficitArea = std::max(0.0, cellArea - totalWeightArea);
+                const double totalWeightedSum = weightedValueSum + divergentDeficitArea * divergentAccretionValue;
                 const double normalizationArea = std::max(cellArea, totalWeightArea);
                 if (normalizationArea > 0.0) {
-                    plasticDamageInOut[cellIndex] =
-                        static_cast<float>(std::clamp(weightedDamageSum / normalizationArea, 0.0, 1.0));
+                    scalarFieldInOut[cellIndex] = static_cast<float>(
+                        std::clamp(totalWeightedSum / normalizationArea, minimumValue, maximumValue));
                 }
+            }
+        });
+}
+
+// Advances the advected 2D oceanic thermal boundary-layer thickness via the exact closed-form semigroup solution of
+// Parsons & Sclater (1977) / Stein & Stein (1992) plate cooling d(H^2)/dt = 4 * kappa * (1 - (H / H_eq)^2) with
+// kappa = 1.15e-6 m^2/s and H_eq = 95 km (~60 km at 30 Myr, ~85-90 km at 100 Myr), relaxing downward on molten magma
+// oceans.
+void advanceOceanicThermalLithosphereCooling(std::uint32_t cellCount, std::span<const double> fluidMobilityFactors,
+                                             double durationSeconds, std::vector<float>& thermalThicknessMetersInOut,
+                                             core::WorkQueue* workQueue) {
+    if (!(durationSeconds > 0.0) || thermalThicknessMetersInOut.size() != cellCount) {
+        return;
+    }
+    constexpr double effectiveThermalDiffusivitySquareMetersPerSecond = 1.15e-6;
+    constexpr double asymptoticPlateThicknessMeters = 95000.0;
+    constexpr double maximumThermalLithosphereThicknessMeters = 120000.0;
+    constexpr double spreadingRidgeThicknessMeters = 4000.0;
+    constexpr double magmaOceanRemeltTimescaleSeconds = 0.5e6 * chronology::secondsPerJulianYear;
+    const bool hasFluidMobility = fluidMobilityFactors.size() == cellCount;
+    const double baseCoolingRatePerSecond = (4.0 * effectiveThermalDiffusivitySquareMetersPerSecond) /
+                                            (asymptoticPlateThicknessMeters * asymptoticPlateThicknessMeters);
+    const double magmaRemeltDecay = std::exp(-std::min(durationSeconds / magmaOceanRemeltTimescaleSeconds, 60.0));
+
+    dispatchStratigraphyChunks(
+        cellCount, workQueue, [&](std::size_t /*chunkIndex*/, std::size_t beginCell, std::size_t endCell) noexcept {
+            for (std::size_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
+                const double solidCoherence =
+                    hasFluidMobility ? std::clamp(1.0 - fluidMobilityFactors[cellIndex], 0.0, 1.0) : 1.0;
+                const double currentThickness = std::clamp(static_cast<double>(thermalThicknessMetersInOut[cellIndex]),
+                                                           0.0, maximumThermalLithosphereThicknessMeters);
+                double updatedThickness = currentThickness;
+                if (solidCoherence > 0.5) {
+                    const double equilibriumThickness = asymptoticPlateThicknessMeters * solidCoherence;
+                    const double equilibriumSquared = equilibriumThickness * equilibriumThickness;
+                    const double decayFactor =
+                        std::exp(-std::min(baseCoolingRatePerSecond * solidCoherence * durationSeconds, 60.0));
+                    const double updatedSquared =
+                        equilibriumSquared + (currentThickness * currentThickness - equilibriumSquared) * decayFactor;
+                    updatedThickness = std::sqrt(std::max(updatedSquared, 0.0));
+                } else {
+                    const double targetMoltenThickness = spreadingRidgeThicknessMeters * solidCoherence;
+                    updatedThickness =
+                        targetMoltenThickness + (currentThickness - targetMoltenThickness) * magmaRemeltDecay;
+                }
+                thermalThicknessMetersInOut[cellIndex] =
+                    static_cast<float>(std::clamp(updatedThickness, 0.0, maximumThermalLithosphereThicknessMeters));
             }
         });
 }
@@ -615,11 +668,24 @@ StratigraphicPetrologySummary evolveCrustalStratigraphy(
                 return damage > 0.0F;
             })) {
             for (std::uint32_t substep = 0U; substep < substepCount; ++substep) {
-                advectPlasticDamageSlopeLimitedGather(advectionStencil, cellCount, edgeCount, stateInOut.plasticDamage,
-                                                      advectionScratch, workQueue);
+                advectIntensiveScalarSlopeLimitedGather(advectionStencil, cellCount, edgeCount,
+                                                        stateInOut.plasticDamage, 0.0, 1.0, 0.0, advectionScratch,
+                                                        workQueue);
+            }
+        }
+        if (stateInOut.thermalLithosphereThicknessMeters.size() == cellCount) {
+            constexpr double spreadingRidgeAccretionThicknessMeters = 4000.0;
+            constexpr double maximumThermalLithosphereThicknessMeters = 120000.0;
+            for (std::uint32_t substep = 0U; substep < substepCount; ++substep) {
+                advectIntensiveScalarSlopeLimitedGather(
+                    advectionStencil, cellCount, edgeCount, stateInOut.thermalLithosphereThicknessMeters, 0.0,
+                    maximumThermalLithosphereThicknessMeters, spreadingRidgeAccretionThicknessMeters, advectionScratch,
+                    workQueue);
             }
         }
     }
+    advanceOceanicThermalLithosphereCooling(cellCount, inputs.fluidMobilityFactors, durationSeconds,
+                                            stateInOut.thermalLithosphereThicknessMeters, workQueue);
 
     std::vector<double> localTrenchDrawdown;
     std::vector<double>& trenchDrawdown =
@@ -643,6 +709,8 @@ StratigraphicPetrologySummary evolveCrustalStratigraphy(
     petrologySummary.maximumAdvectionVolumeConservationRelativeError = maximumAdvectionRelativeError;
     petrologySummary.activeSubductionTrenchCellCount = subductionSummary.activeTrenchCellCount;
     petrologySummary.activeVolcanicArcCellCount = subductionSummary.activeArcCellCount;
+    petrologySummary.arcFluxFiftyPercentAreaFraction = subductionSummary.arcFluxFiftyPercentAreaFraction;
+    petrologySummary.arcFluxNinetyPercentAreaFraction = subductionSummary.arcFluxNinetyPercentAreaFraction;
 
     std::vector<double> effectiveDynamicTopography(inputs.dynamicTopographyMeters.begin(),
                                                    inputs.dynamicTopographyMeters.end());

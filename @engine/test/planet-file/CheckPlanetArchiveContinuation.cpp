@@ -135,6 +135,11 @@ bool checkCrustalSurfaceMultiSpeciesRoundTripAndRestoration() {
     crustal::mixLayerMultiSpeciesComposition(state, crustal::surfaceCapLayerIndex, 2U, 0.0, ironCap);
     state.surfaceFluidHeatFluxWattsPerSquareMeter[2U] = 10000.0F;
     state.emplacedSurfaceFluidThicknessMeters[2U] = 25.0F;
+    state.thermalLithosphereThicknessMeters[0U] = 62500.0F;
+    state.thermalLithosphereThicknessMeters[1U] = 4000.0F;
+    state.subductedSlabNegativeBuoyancyKilogramsPerSquareMeter[0U] = 1.85e7F;
+    state.subductedSlabPullDirectionEast[0U] = 0.6F;
+    state.subductedSlabPullDirectionNorth[0U] = 0.8F;
 
     // Populate material-bound Phase 4G-3e impact catalog fields (drifted origins, remelt generation, baked relief,
     // continuous burial ramp, macro crater, and bolide mass/energy totals) to verify canonical archive round-trip.
@@ -204,9 +209,10 @@ bool checkCrustalSurfaceMultiSpeciesRoundTripAndRestoration() {
         return false;
     }
 
-    // Clean-slate canonical format: archives missing "CMSP" or missing "CMOB" must be rejected cleanly.
+    // Clean-slate canonical format: archives missing "CMSP", "CMOB", or "CLTH" must be rejected cleanly.
     std::size_t multiSpeciesSignatureOffset = encodedCrust->size();
     std::size_t pendingMobileSignatureOffset = encodedCrust->size();
+    std::size_t lithosphereSlabSignatureOffset = encodedCrust->size();
     for (std::size_t offset = 0U; offset + 4U <= encodedCrust->size(); ++offset) {
         if (multiSpeciesSignatureOffset == encodedCrust->size() && (*encodedCrust)[offset] == std::byte{'C'} &&
             (*encodedCrust)[offset + 1U] == std::byte{'M'} && (*encodedCrust)[offset + 2U] == std::byte{'S'} &&
@@ -218,18 +224,29 @@ bool checkCrustalSurfaceMultiSpeciesRoundTripAndRestoration() {
             (*encodedCrust)[offset + 3U] == std::byte{'B'}) {
             pendingMobileSignatureOffset = offset;
         }
+        if (lithosphereSlabSignatureOffset == encodedCrust->size() && (*encodedCrust)[offset] == std::byte{'C'} &&
+            (*encodedCrust)[offset + 1U] == std::byte{'L'} && (*encodedCrust)[offset + 2U] == std::byte{'T'} &&
+            (*encodedCrust)[offset + 3U] == std::byte{'H'}) {
+            lithosphereSlabSignatureOffset = offset;
+        }
     }
     if (!requireArchiveCondition(multiSpeciesSignatureOffset < pendingMobileSignatureOffset &&
-                                     pendingMobileSignatureOffset < encodedCrust->size(),
-                                 "encoded crustal buffer contains canonical CMSP and CMOB sections")) {
+                                     pendingMobileSignatureOffset < lithosphereSlabSignatureOffset &&
+                                     lithosphereSlabSignatureOffset < encodedCrust->size(),
+                                 "encoded crustal buffer contains canonical CMSP, CMOB, and CLTH sections")) {
         return false;
     }
     auto decodedMissingMultiSpecies = planetArchive::decodeCrustalSurfaceState(
         std::span<const std::byte>(encodedCrust->data(), multiSpeciesSignatureOffset), fields.grid->subdivisionLevel);
     auto decodedMissingPendingMobile = planetArchive::decodeCrustalSurfaceState(
         std::span<const std::byte>(encodedCrust->data(), pendingMobileSignatureOffset), fields.grid->subdivisionLevel);
-    if (!requireArchiveCondition(!decodedMissingMultiSpecies.has_value() && !decodedMissingPendingMobile.has_value(),
-                                 "clean-slate crustal decoder rejects truncated archives missing CMSP or CMOB")) {
+    auto decodedMissingLithosphereSlab = planetArchive::decodeCrustalSurfaceState(
+        std::span<const std::byte>(encodedCrust->data(), lithosphereSlabSignatureOffset),
+        fields.grid->subdivisionLevel);
+    if (!requireArchiveCondition(
+            !decodedMissingMultiSpecies.has_value() && !decodedMissingPendingMobile.has_value() &&
+                !decodedMissingLithosphereSlab.has_value(),
+            "clean-slate crustal decoder rejects truncated archives missing CMSP, CMOB, or CLTH")) {
         return false;
     }
 

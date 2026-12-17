@@ -199,16 +199,19 @@ std::expected<bool, std::string> synchronizeSurfaceShellContinentalCrust(
         if (std::abs(delta) <= 1.0e-12 * totalAdjustableSilicate) {
             continue;
         }
+        // Exchange felsic mass strictly against the mantle basement species (forsterite) first so drifting continents
+        // A -> B -> A never irreversibly convert mafic basalt into mantle peridotite; draw from mafic only if the
+        // basement reservoir is genuinely exhausted.
         if (delta > 0.0) {
             double remaining = delta;
-            if (maficIndex < speciesCount && maficMass > 0.0) {
+            const double fromBasement = std::min(remaining, basementMass);
+            basementMass -= fromBasement;
+            remaining -= fromBasement;
+            if (remaining > 0.0 && maficIndex < speciesCount && maficMass > 0.0) {
                 const double fromMafic = std::min(remaining, table.cellSpeciesMassesKilograms[offset + maficIndex]);
                 table.cellSpeciesMassesKilograms[offset + maficIndex] -= fromMafic;
                 remaining -= fromMafic;
             }
-            const double fromBasement = std::min(remaining, basementMass);
-            basementMass -= fromBasement;
-            remaining -= fromBasement;
             buoyantMass += (delta - remaining);
         } else {
             const double returnMass = std::min(-delta, buoyantMass);

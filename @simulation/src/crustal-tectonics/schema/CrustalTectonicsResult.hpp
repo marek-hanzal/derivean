@@ -24,6 +24,8 @@ struct CrustalTectonicsResult {
     double channelFlowTransportedVolumeCubicMeters = 0.0;
     std::uint32_t activeSubductionTrenchCellCount = 0U;
     std::uint32_t activeVolcanicArcCellCount = 0U;
+    double arcFluxFiftyPercentAreaFraction = 0.0;
+    double arcFluxNinetyPercentAreaFraction = 0.0;
 };
 
 } // namespace derivean::simulation::crustalTectonics

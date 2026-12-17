@@ -16,15 +16,18 @@ struct ConvergentSubductionSummary {
     double arcEmplacedMassKilograms = 0.0;
     std::uint32_t activeTrenchCellCount = 0U;
     std::uint32_t activeArcCellCount = 0U;
+    double arcFluxFiftyPercentAreaFraction = 0.0;
+    double arcFluxNinetyPercentAreaFraction = 0.0;
 };
 
-// Evaluates continuous EOS slab-depth buoyancy (Cloos 1993; Stern 2002) along every converging Voronoi edge
-// (v_close > 0) with zero discrete boundary-type switch statements or species-name checks:
-// - Negatively buoyant mafic/eclogitic lithosphere subducts asymmetrically beneath the more buoyant overriding plate,
-//   conservatively partitioning subducted mass between deep-mantle recycling and smooth barycentric offset arc
-//   magmatism ~180 km inland behind the trench (generating ocean-ocean island arcs and one-sided Andean cordilleras).
-// - Positively buoyant felsic continental crust resists subduction smoothly, producing double-vergent collisions.
-// - Emits zero-mean flexural slab-pull trench deflection [m] when trenchFlexuralDrawdownMetersOut != nullptr.
+// Evaluates pre-eclogite EOS column buoyancy (Cloos 1993) and frame-invariant symmetric tangent strain-rate obliquity
+// along every converging Voronoi edge with zero discrete boundary-type switch statements or species-name checks:
+// - Cold negatively buoyant oceanic lithosphere subducts asymmetrically at physical 1x convergent flux beneath the
+//   more buoyant overriding plate, conservatively partitioning subducted mass between deep-mantle recycling and
+//   grid-resolved coherence-gated offset arc magmatism (Stern 2002; Clift & Vannucchi 2004), uniformly annealing
+//   plasticDamage and accumulating persistent trench-localized slab pull (Forsyth & Uyeda 1975).
+// - Positively buoyant hot basalt over plumes and felsic continental crust have strictly zero subductability.
+// - Emits flux-tied zero-mean flexural slab-bending trench deflection [m] smoothed over physical L_flex ~ 100 km.
 [[nodiscard]] ConvergentSubductionSummary applyConvergentSubductionAndArcMagmatism(
     const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid, const SpeciesPropertyLookup& lookup,
     const StratigraphyEvolutionInputs& inputs, double durationSeconds, CrustalSurfaceState& stateInOut,

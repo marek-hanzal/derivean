@@ -1,5 +1,6 @@
-// Cohesive crustal-stratigraphy property helpers (342 lines): species equation lookup, multi-species density and
-// thermal aggregation, EOS slab/buoyant-endmember queries, layer mixing wrappers, and Airy isostasy helpers.
+// Cohesive crustal-stratigraphy property helpers (365 lines): species equation lookup, multi-species density and
+// thermal aggregation, EOS slab/buoyant-endmember queries, layer mixing wrappers, unified igneous damage annealing,
+// and Airy isostasy helpers.
 #include "crustal-surface/fn/CrustalStratigraphyHelpers.hpp"
 
 #include "crustal-surface/fn/StratigraphyMultiSpeciesInventory.hpp"
@@ -309,6 +310,31 @@ double computeCellAiryElevationMeters(const CrustalSurfaceState& state, const Sp
         }
     }
     return airyElevationMeters;
+}
+
+double computeCellTotalCrustalThicknessMeters(const CrustalSurfaceState& state, std::uint32_t cellIndex) noexcept {
+    double totalThicknessMeters = 0.0;
+    for (std::uint32_t layerIndex = lowerCrustLayerIndex; layerIndex < crustalStratigraphyLayerCount; ++layerIndex) {
+        if (cellIndex < state.layerThicknessMeters[layerIndex].size()) {
+            totalThicknessMeters +=
+                std::max(static_cast<double>(state.layerThicknessMeters[layerIndex][cellIndex]), 0.0);
+        }
+    }
+    return totalThicknessMeters;
+}
+
+double annealDamageFromNewIntactCrustalEmplacement(double currentDamage, double priorTotalCrustalThicknessMeters,
+                                                   double addedIntactThicknessMeters) noexcept {
+    constexpr double loadBearingBasementSupportMeters = 12000.0;
+    const double clampedDamage = std::clamp(currentDamage, 0.0, 1.0);
+    const double safeAddedThickness = std::max(addedIntactThicknessMeters, 0.0);
+    if (!(clampedDamage > 0.0) || !(safeAddedThickness > 0.0)) {
+        return clampedDamage;
+    }
+    const double loadBearingColumnThickness =
+        std::max(priorTotalCrustalThicknessMeters, 0.0) + loadBearingBasementSupportMeters;
+    const double retainedFraction = loadBearingColumnThickness / (loadBearingColumnThickness + safeAddedThickness);
+    return std::clamp(clampedDamage * retainedFraction, 0.0, 1.0);
 }
 
 double computeCellNegativeBuoyancyMassPerSquareMeter(const CrustalSurfaceState& state,

@@ -134,6 +134,8 @@ std::expected<CrustalTectonicsResult, std::string> finalizeTectonicsStepAndCrust
         .channelFlowTransportedVolumeCubicMeters = crustalSurfaceResult.channelFlowTransportedVolumeCubicMeters,
         .activeSubductionTrenchCellCount = crustalSurfaceResult.activeSubductionTrenchCellCount,
         .activeVolcanicArcCellCount = crustalSurfaceResult.activeVolcanicArcCellCount,
+        .arcFluxFiftyPercentAreaFraction = crustalSurfaceResult.arcFluxFiftyPercentAreaFraction,
+        .arcFluxNinetyPercentAreaFraction = crustalSurfaceResult.arcFluxNinetyPercentAreaFraction,
     };
 }
 

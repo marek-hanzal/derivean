@@ -1,11 +1,16 @@
-// Cohesive continuous asymmetric subduction & offset arc magmatism kernel (934 lines): evaluates EOS slab-depth
-// buoyancy (Cloos 1993), smooth one-sided polarity across closing Voronoi edges, mass-conserving deep-mantle return
-// plus ~180 km overriding-plate Gaussian ~120 km arc-belt magmatism (Stern 2002; Clift & Vannucchi 2004), and zero-mean
-// flexural trench deflection with exact 1T == NT bitwise determinism.
+// Cohesive continuous asymmetric subduction & offset arc magmatism kernel (~1120 lines): evaluates pre-eclogite EOS
+// column buoyancy (Cloos 1993), frame-invariant symmetric tangent strain-rate obliquity, exact 1x physical convergent
+// flux, grid-resolved coherence-gated offset arc magmatism (Stern 2002; Clift & Vannucchi 2004), unified igneous
+// damage annealing (Bercovici & Ricard 2014), persistent trench slab-pull memory (Forsyth & Uyeda 1975), and flux-tied
+// physical flexural trench deflection smoothed over L_flex ~ 100 km with exact 1T == NT bitwise determinism.
 #include "crustal-surface/fn/ApplyConvergentSubductionAndArcs.hpp"
 
+#include "chronology/constant/JulianTime.hpp"
+#include "crustal-surface/fn/ComputeCellSymmetricStrainRateTensors.hpp"
+#include "crustal-surface/fn/SmoothVoronoiScalarField.hpp"
 #include "crustal-surface/fn/StratigraphyMultiSpeciesInventory.hpp"
 #include "matter/fn/MaterialTotals.hpp"
+#include "thermodynamics/fn/MaterialEvaluation.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 #include "voronoi-sphere/location/fn/LocateDelaunayCell.hpp"
 #include "work-queue/service/WorkQueue.hpp"
@@ -22,33 +27,35 @@ namespace derivean::simulation::crustalSurface {
 namespace {
 
 constexpr std::size_t subductionChunkSize = 2048U;
-// Cloos (1993) lithospheric slab-buoyancy transition scale [kg/m^2] separating negatively buoyant subducting mafic
-// lithosphere from positively buoyant continental crust, plus asymmetric polarity transition width [kg/m^2].
-constexpr double subductabilityBuoyancyScaleKilogramsPerSquareMeter = 2.0e6;
+// Cloos (1993) pre-eclogite lithospheric buoyancy transition scale [kg/m^2] and asymmetric polarity transition width.
+constexpr double subductabilityBuoyancyScaleKilogramsPerSquareMeter = 1.5e6;
 constexpr double polarityBuoyancyScaleKilogramsPerSquareMeter = 0.8e6;
-// Stern (2002): subduction trench localization requires net horizontal convergence (div(v) < 0) exceeding a physical
-// closing speed (~1.5 mm/yr = 4.75e-11 m/s across the trench cell width, resolution-invariant across L=5 and L=7).
+// Stern (2002): subduction trench localization requires net horizontal convergence exceeding ~1.5 mm/yr across the
+// trench width (resolution-invariant across L=5 and L=7).
 constexpr double minimumRuptureClosingSpeedMetersPerSecond = 4.75e-11;
 constexpr double baselineOceanicCrustFloorMeters = 1200.0;
-// Stern (2002) / Clift & Vannucchi (2004) / Moyen & Martin (2012) / Profeta et al. (2015): active oceanic subduction
-// channels hydrous slab dehydration + mantle-wedge flux melts into focused (~47 km FWHM) island-arc belts ~180 km
-// behind trenches; once the overriding plate matures into thick 28-52 km continental lithosphere, mantle-wedge
-// pinching and forearc subduction erosion smoothly taper net arc retention down to ~12% (conserving exact subducted
-// == recycled + arc mass and stabilizing continental coverage around Earth's ~30-40% without runaway granite bloat).
-constexpr double nascentArcMagmatismMassFraction = 0.78;
-constexpr double matureContinentalArcMagmatismMassFraction = 0.14;
+// Stern (2002) & Clift & Vannucchi (2004): active oceanic subduction returns ~22% of subducted crust mass via mantle-
+// wedge flux melting into nascent island arcs, tapering smoothly to ~10% on mature 36-62 km continental margins due
+// to mantle-wedge pinching and forearc subduction erosion; felsic differentiation follows EOS metadata cleanly.
+constexpr double nascentArcMagmatismMassFraction = 0.22;
+constexpr double matureContinentalArcMagmatismMassFraction = 0.10;
 constexpr double mantleWedgePinchOnsetBuoyantThicknessMeters = 36000.0;
 constexpr double mantleWedgePinchMatureBuoyantThicknessMeters = 62000.0;
-constexpr double hydrousArcDifferentiationEnhancement = 3.2;
-constexpr double subductionRateEfficiencyMultiplier = 26.0;
 constexpr double arcTrenchGapMeters = 180000.0;
-constexpr double arcBeltGaussianHalfWidthMeters = 20000.0; // FWHM ~47 km (Stern 2002) builds sharp tall volcanic arcs
-constexpr std::size_t maximumArcFootprintCells = 24U;
-// Turcotte & Schubert (2014, §3.16) / Stern (2002): flexural slab-bending trench deflection amplitude [m] and
-// characteristic active subduction convergence & negative-buoyancy scales.
-constexpr double maximumTrenchFlexuralDrawdownMeters = 5500.0;
-constexpr double referenceSubductionConvergenceRatePerSecond = 1.5e-15;
+constexpr double minimumArcBeltGaussianSigmaMeters = 75000.0;
+constexpr double arcCoherenceSaturationThreshold = 0.35;
+constexpr std::size_t maximumArcFootprintCells = 32U;
+// Turcotte & Schubert (2014, §3.16) / Stern (2002): flux-tied flexural slab-bending trench deflection amplitude [m],
+// resolution-invariant subducted mass-flux scale [kg/(m*s)], and physical flexural length scale L_flex = 100 km.
+constexpr double maximumTrenchFlexuralDrawdownMeters = 5000.0;
+constexpr double referenceSubductedMassFluxPerUnitTrenchLength = 8.0e-3;
 constexpr double referenceSlabNegativeBuoyancyKilogramsPerSquareMeter = 2.0e6;
+constexpr double trenchFlexuralLengthScaleMeters = 100000.0;
+// Forsyth & Uyeda (1975) / Turcotte & Schubert (2014 Ch. 6): upper-mantle slab recycling timescale (~20 Myr) and
+// transition-zone maximum hanging slab length (660 km).
+constexpr double slabRecyclingTimescaleSeconds = 20.0e6 * chronology::secondsPerJulianYear;
+constexpr double maximumHangingSlabLengthMeters = 660000.0;
+constexpr double referenceHangingSlabNegativeBuoyancyKilogramsPerSquareMeter = 5.0e6;
 
 struct PendingArcDeposit {
     std::uint32_t targetCellIndex = 0U;
@@ -60,6 +67,11 @@ struct PendingArcDeposit {
 struct CompactArcSpeciesDeposit {
     std::uint8_t speciesKey = 0U;
     double volumeCubicMeters = 0.0;
+};
+
+struct CellArcMassRecord {
+    std::uint32_t cellIndex = 0U;
+    double massKilograms = 0.0;
 };
 
 template <typename Callback>
@@ -80,86 +92,76 @@ void dispatchSubductionChunks(std::size_t count, core::WorkQueue* workQueue, Cal
     }
 }
 
-// Builds a normalized C0 Gaussian arc-belt footprint (~47 km FWHM) around the barycentric ~180 km inland target
-// triangle so concave trenches cannot focus multiple trench cells onto one single L=7 cell, while smoothly
-// sharpening triangle barycentric weights on coarser meshes (dx >> arc width) so narrow volcanic arcs are not smeared
-// across 400+ km (exact sum of weights == 1.0).
+// Builds a normalized grid-resolved isotropic Gaussian arc-belt footprint (sigma = max(75 km, 1.0 * dx)) around the
+// continuous coherence-gated overriding-plate arc point so arcs are 100-200 km wide with zero polka-dot beading and
+// exact volume/mass conservation (sum of weights == 1.0).
 std::size_t buildArcBeltFootprint(const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid, double planetRadiusMeters,
-                                  double meanCellSpacingMeters, const std::array<std::uint32_t, 3>& targetVertices,
-                                  const std::array<double, 3>& targetWeights,
+                                  double arcGaussianSigmaMeters, const core::Vector3Double& trenchDirection,
+                                  const core::Vector3Double& unitSlabDirection, double offsetDistanceMeters,
+                                  double coherenceScale, const core::Vector3Double& arcPointDirection,
+                                  const std::array<std::uint32_t, 3>& targetVertices,
                                   std::array<std::uint32_t, maximumArcFootprintCells>& footprintCellsOut,
                                   std::array<double, maximumArcFootprintCells>& footprintWeightsOut) noexcept {
-    constexpr double inverseTwoSigmaSquared = 0.5 / (arcBeltGaussianHalfWidthMeters * arcBeltGaussianHalfWidthMeters);
-    const double coarseSharpeningExponent = std::clamp(meanCellSpacingMeters / 75000.0, 1.0, 4.5);
-    std::array<double, 3> effectiveTargetWeights = targetWeights;
-    if (coarseSharpeningExponent > 1.0) {
-        double sharpenedSum = 0.0;
-        for (std::size_t corner = 0U; corner < 3U; ++corner) {
-            const double clampedWeight = std::max(targetWeights[corner], 0.0);
-            effectiveTargetWeights[corner] =
-                clampedWeight > 0.0 ? std::pow(clampedWeight, coarseSharpeningExponent) : 0.0;
-            sharpenedSum += effectiveTargetWeights[corner];
-        }
-        if (sharpenedSum > 0.0) {
-            const double inverseSum = 1.0 / sharpenedSum;
-            for (std::size_t corner = 0U; corner < 3U; ++corner) {
-                effectiveTargetWeights[corner] *= inverseSum;
-            }
-        }
-    }
+    const double inverseTwoSigmaSquared = 0.5 / std::max(arcGaussianSigmaMeters * arcGaussianSigmaMeters, 1.0);
     std::size_t footprintCount = 0U;
-    const auto accumulateFootprintWeight = [&](std::uint32_t cellIndex, double weight) noexcept {
-        if (!(weight > 0.0)) {
-            return;
-        }
+    const auto addCandidateCell = [&](std::uint32_t cellIndex) noexcept {
         for (std::size_t slot = 0U; slot < footprintCount; ++slot) {
             if (footprintCellsOut[slot] == cellIndex) {
-                footprintWeightsOut[slot] += weight;
                 return;
             }
         }
         if (footprintCount < maximumArcFootprintCells) {
-            footprintCellsOut[footprintCount] = cellIndex;
-            footprintWeightsOut[footprintCount] = weight;
-            ++footprintCount;
+            footprintCellsOut[footprintCount++] = cellIndex;
         }
     };
 
     for (std::size_t corner = 0U; corner < 3U; ++corner) {
-        const double cornerWeight = effectiveTargetWeights[corner];
-        if (!(cornerWeight > 0.0)) {
-            continue;
-        }
         const std::uint32_t vertexCell = targetVertices[corner];
-        const auto& vertexDirection = surfaceGrid.cellDirections[vertexCell];
+        addCandidateCell(vertexCell);
         const std::uint8_t neighborCount = surfaceGrid.cellPolygonVertexCounts[vertexCell];
-        std::array<double, 6> neighborKernels{};
-        double localKernelSum = 1.0;
         for (std::uint8_t neighborSlot = 0U; neighborSlot < neighborCount; ++neighborSlot) {
-            const std::uint32_t neighborCell = surfaceGrid.cellNeighborIndices[vertexCell][neighborSlot];
-            const core::Vector3Double chord =
-                core::subtractVectors(surfaceGrid.cellDirections[neighborCell], vertexDirection);
-            const double chordDistanceMeters = planetRadiusMeters * core::computeVectorLength(chord);
-            const double exponent = -(chordDistanceMeters * chordDistanceMeters) * inverseTwoSigmaSquared;
-            const double kernel = (exponent > -30.0) ? std::exp(exponent) : 0.0;
-            neighborKernels[neighborSlot] = kernel;
-            localKernelSum += kernel;
-        }
-        const double normalizedScale = cornerWeight / localKernelSum;
-        accumulateFootprintWeight(vertexCell, normalizedScale);
-        for (std::uint8_t neighborSlot = 0U; neighborSlot < neighborCount; ++neighborSlot) {
-            if (neighborKernels[neighborSlot] > 0.0) {
-                const std::uint32_t neighborCell = surfaceGrid.cellNeighborIndices[vertexCell][neighborSlot];
-                accumulateFootprintWeight(neighborCell, normalizedScale * neighborKernels[neighborSlot]);
-            }
+            addCandidateCell(surfaceGrid.cellNeighborIndices[vertexCell][neighborSlot]);
         }
     }
 
-    world::CompensatedSum totalWeightSum{};
+    const bool applyOverridingHalfSpace = coherenceScale > 0.0 && offsetDistanceMeters > 1.0;
+    const double halfGapRampMeters = std::max(0.5 * offsetDistanceMeters, 1.0);
+    std::array<double, maximumArcFootprintCells> isotropicWeights{};
+    world::CompensatedSum weightedSum{};
+    world::CompensatedSum isotropicSum{};
+
     for (std::size_t slot = 0U; slot < footprintCount; ++slot) {
-        world::accumulate(totalWeightSum, footprintWeightsOut[slot]);
+        const std::uint32_t cellIndex = footprintCellsOut[slot];
+        const auto& cellDirection = surfaceGrid.cellDirections[cellIndex];
+        const double cellSolidAngle = surfaceGrid.cellSolidAnglesSteradians[cellIndex];
+        const core::Vector3Double chord = core::subtractVectors(cellDirection, arcPointDirection);
+        const double chordDistanceMeters = planetRadiusMeters * core::computeVectorLength(chord);
+        const double exponent = -(chordDistanceMeters * chordDistanceMeters) * inverseTwoSigmaSquared;
+        const double gaussianKernel = (exponent > -30.0) ? std::exp(exponent) : 0.0;
+        const double baseWeight = cellSolidAngle * gaussianKernel;
+        isotropicWeights[slot] = baseWeight;
+        world::accumulate(isotropicSum, baseWeight);
+
+        double directionalWeight = 1.0;
+        if (applyOverridingHalfSpace) {
+            const core::Vector3Double fromTrench = core::subtractVectors(cellDirection, trenchDirection);
+            const double inlandDistanceMeters =
+                planetRadiusMeters * core::computeDotProduct(fromTrench, unitSlabDirection);
+            const double overridingFactor = std::clamp(inlandDistanceMeters / halfGapRampMeters, 0.0, 1.0);
+            directionalWeight = 1.0 + coherenceScale * (overridingFactor - 1.0);
+        }
+        const double finalWeight = baseWeight * directionalWeight;
+        footprintWeightsOut[slot] = finalWeight;
+        world::accumulate(weightedSum, finalWeight);
     }
-    const double totalWeight = world::combined(totalWeightSum);
+
+    double totalWeight = world::combined(weightedSum);
+    if (!(totalWeight > 0.0)) {
+        totalWeight = world::combined(isotropicSum);
+        for (std::size_t slot = 0U; slot < footprintCount; ++slot) {
+            footprintWeightsOut[slot] = isotropicWeights[slot];
+        }
+    }
     if (totalWeight > 0.0) {
         const double inverseTotalWeight = 1.0 / totalWeight;
         for (std::size_t slot = 0U; slot < footprintCount; ++slot) {
@@ -170,7 +172,8 @@ std::size_t buildArcBeltFootprint(const world::voronoiSphere::VoronoiSphereGrid&
 }
 
 // Resolves EOS-driven arc partial-melt differentiation products conserving exact species mass (upperMass + lowerMass ==
-// arcMassKilograms). Zero species-name checks: follows equation.partialMeltProductComponent metadata only.
+// arcMassKilograms). Zero species-name checks or magic boost factors: follows
+// equation.partialMeltDifferentiationFraction.
 void emitConservedArcProducts(const SpeciesPropertyLookup& lookup, std::uint8_t parentSpeciesKey,
                               double arcMassKilograms, double ambientMantleDensity,
                               std::span<const std::uint32_t> targetCells, std::span<const double> targetWeights,
@@ -189,8 +192,7 @@ void emitConservedArcProducts(const SpeciesPropertyLookup& lookup, std::uint8_t 
         parentEquation->partialMeltProductComponent < maximumIndexedSpeciesKey &&
         lookup.equations[parentEquation->partialMeltProductComponent] != nullptr) {
         const auto firstProductKey = static_cast<std::uint8_t>(parentEquation->partialMeltProductComponent);
-        const double firstFraction = std::clamp(
-            parentEquation->partialMeltDifferentiationFraction * hydrousArcDifferentiationEnhancement, 0.0, 0.85);
+        const double firstFraction = std::clamp(parentEquation->partialMeltDifferentiationFraction, 0.0, 0.85);
         if (isSpeciesBuoyantEndmember(lookup, firstProductKey, ambientMantleDensity)) {
             upperProductKey = firstProductKey;
             upperProductMass = firstFraction * arcMassKilograms;
@@ -207,9 +209,7 @@ void emitConservedArcProducts(const SpeciesPropertyLookup& lookup, std::uint8_t 
                     static_cast<std::uint8_t>(firstProductEquation->partialMeltProductComponent);
                 if (isSpeciesBuoyantEndmember(lookup, secondProductKey, ambientMantleDensity)) {
                     const double secondFraction =
-                        std::clamp(firstFraction * firstProductEquation->partialMeltDifferentiationFraction *
-                                       hydrousArcDifferentiationEnhancement,
-                                   0.0, 0.85);
+                        std::clamp(firstFraction * firstProductEquation->partialMeltDifferentiationFraction, 0.0, 0.85);
                     upperProductKey = secondProductKey;
                     upperProductMass = secondFraction * arcMassKilograms;
                     lowerProductMass = (1.0 - secondFraction) * arcMassKilograms;
@@ -244,6 +244,67 @@ void emitConservedArcProducts(const SpeciesPropertyLookup& lookup, std::uint8_t 
     emitLayerDeposit(lowerCrustLayerIndex, lowerProductKey, lowerProductMass);
 }
 
+void computeArcFluxAreaFractions(const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid,
+                                 std::vector<CellArcMassRecord>& arcCellMassRecords, double totalArcMassKilograms,
+                                 double& fiftyPercentAreaFractionOut, double& ninetyPercentAreaFractionOut) {
+    fiftyPercentAreaFractionOut = 0.0;
+    ninetyPercentAreaFractionOut = 0.0;
+    if (arcCellMassRecords.empty() || !(totalArcMassKilograms > 0.0)) {
+        return;
+    }
+    world::CompensatedSum totalSolidAngleSum{};
+    for (double solidAngle : surfaceGrid.cellSolidAnglesSteradians) {
+        world::accumulate(totalSolidAngleSum, solidAngle);
+    }
+    const double totalSolidAngle = world::combined(totalSolidAngleSum);
+    if (!(totalSolidAngle > 0.0)) {
+        return;
+    }
+
+    std::ranges::sort(arcCellMassRecords, [&](const CellArcMassRecord& left, const CellArcMassRecord& right) noexcept {
+        const double leftDensity =
+            left.massKilograms / std::max(surfaceGrid.cellSolidAnglesSteradians[left.cellIndex], 1.0e-30);
+        const double rightDensity =
+            right.massKilograms / std::max(surfaceGrid.cellSolidAnglesSteradians[right.cellIndex], 1.0e-30);
+        if (leftDensity != rightDensity) {
+            return leftDensity > rightDensity;
+        }
+        return left.cellIndex < right.cellIndex;
+    });
+
+    const double targetFifty = 0.50 * totalArcMassKilograms;
+    const double targetNinety = 0.90 * totalArcMassKilograms;
+    double cumulativeMass = 0.0;
+    double cumulativeSolidAngle = 0.0;
+    bool recordedFifty = false;
+    bool recordedNinety = false;
+    for (const auto& record : arcCellMassRecords) {
+        const double solidAngle = surfaceGrid.cellSolidAnglesSteradians[record.cellIndex];
+        const double nextMass = cumulativeMass + record.massKilograms;
+        if (!recordedFifty && nextMass >= targetFifty && record.massKilograms > 0.0) {
+            const double fraction = std::clamp((targetFifty - cumulativeMass) / record.massKilograms, 0.0, 1.0);
+            fiftyPercentAreaFractionOut =
+                std::clamp((cumulativeSolidAngle + fraction * solidAngle) / totalSolidAngle, 0.0, 1.0);
+            recordedFifty = true;
+        }
+        if (!recordedNinety && nextMass >= targetNinety && record.massKilograms > 0.0) {
+            const double fraction = std::clamp((targetNinety - cumulativeMass) / record.massKilograms, 0.0, 1.0);
+            ninetyPercentAreaFractionOut =
+                std::clamp((cumulativeSolidAngle + fraction * solidAngle) / totalSolidAngle, 0.0, 1.0);
+            recordedNinety = true;
+            break;
+        }
+        cumulativeMass = nextMass;
+        cumulativeSolidAngle += solidAngle;
+    }
+    if (!recordedFifty) {
+        fiftyPercentAreaFractionOut = std::clamp(cumulativeSolidAngle / totalSolidAngle, 0.0, 1.0);
+    }
+    if (!recordedNinety) {
+        ninetyPercentAreaFractionOut = std::clamp(cumulativeSolidAngle / totalSolidAngle, 0.0, 1.0);
+    }
+}
+
 } // namespace
 
 ConvergentSubductionSummary applyConvergentSubductionAndArcMagmatism(
@@ -255,10 +316,12 @@ ConvergentSubductionSummary applyConvergentSubductionAndArcMagmatism(
     if (trenchFlexuralDrawdownMetersOut != nullptr) {
         trenchFlexuralDrawdownMetersOut->assign(cellCount, 0.0);
     }
+    const bool hasDoubleVelocityOverride = inputs.plateVelocityEastMetersPerSecondOverride.size() == cellCount &&
+                                           inputs.plateVelocityNorthMetersPerSecondOverride.size() == cellCount;
     if (!(durationSeconds > 0.0) || cellCount <= 1U ||
         inputs.upperMantleDensityKilogramsPerCubicMeter.size() != cellCount ||
-        stateInOut.plateVelocityEastMetersPerSecond.size() != cellCount ||
-        stateInOut.plateVelocityNorthMetersPerSecond.size() != cellCount) {
+        (!hasDoubleVelocityOverride && (stateInOut.plateVelocityEastMetersPerSecond.size() != cellCount ||
+                                        stateInOut.plateVelocityNorthMetersPerSecond.size() != cellCount))) {
         return summary;
     }
 
@@ -268,19 +331,18 @@ ConvergentSubductionSummary applyConvergentSubductionAndArcMagmatism(
         planetRadiusMeters * std::sqrt((4.0 * 3.14159265358979323846) / static_cast<double>(cellCount));
     const double minimumRuptureConvergenceScalePerSecond =
         minimumRuptureClosingSpeedMetersPerSecond / std::max(meanCellSpacingMeters, 1.0);
-    // Resolution-invariant physical trench convergence width (~56 km; Stern 2002): coarse meshes dilute div(v) ~ v/dx
-    // proportionally to dx, so scaling the trench throughput rate by clamp(dx / 56 km, 1, 4) keeps physical slab flux
-    // consistent across L=5 and L=7 while leaving L=7 identically at 1.0x.
-    const double coarseTrenchResolutionScale = std::clamp(meanCellSpacingMeters / 56000.0, 1.0, 4.0);
-    // Place arc magmatism at the physical ~180 km trench-arc gap (Stern 2002), clearing at least one cell spacing on
-    // coarser meshes so arc melts land cleanly on the overriding plate rather than back on the trench cell itself.
     const double effectiveArcGapMeters = std::max(arcTrenchGapMeters, 1.05 * meanCellSpacingMeters);
-    const double arcOffsetRadians = std::clamp(effectiveArcGapMeters / planetRadiusMeters, 1.0e-5, 0.25);
-    const double cosineArcOffset = std::cos(arcOffsetRadians);
-    const double sineArcOffset = std::sin(arcOffsetRadians);
+    const double arcGaussianSigmaMeters = std::max(minimumArcBeltGaussianSigmaMeters, 1.0 * meanCellSpacingMeters);
+    const double slabDecayFactor = std::exp(-std::min(durationSeconds / slabRecyclingTimescaleSeconds, 60.0));
+    const double maximumSlabNegativeBuoyancyPerArea =
+        (maximumHangingSlabLengthMeters / std::max(meanCellSpacingMeters, 1.0)) *
+        referenceHangingSlabNegativeBuoyancyKilogramsPerSquareMeter;
 
     const bool hasThermalNegativeBuoyancy = inputs.thermalNegativeBuoyancyMassPerSquareMeter.size() == cellCount;
     const bool hasFluidMobility = inputs.fluidMobilityFactors.size() == cellCount;
+    const bool hasSlabPullState = stateInOut.subductedSlabNegativeBuoyancyKilogramsPerSquareMeter.size() == cellCount &&
+                                  stateInOut.subductedSlabPullDirectionEast.size() == cellCount &&
+                                  stateInOut.subductedSlabPullDirectionNorth.size() == cellCount;
     const auto* basementEquation = (lookup.defaultMantleSpeciesKey < maximumIndexedSpeciesKey)
                                        ? lookup.equations[lookup.defaultMantleSpeciesKey]
                                        : nullptr;
@@ -289,6 +351,8 @@ ConvergentSubductionSummary applyConvergentSubductionAndArcMagmatism(
             ? basementEquation->thermalExpansionCoefficientPerKelvin
             : 3.0e-5;
 
+    std::vector<double> velocityEastDouble(cellCount, 0.0);
+    std::vector<double> velocityNorthDouble(cellCount, 0.0);
     std::vector<double> cellAreas(cellCount, 0.0);
     std::vector<double> slabNetBuoyancyMass(cellCount, 0.0);
     std::vector<double> subductabilityFactors(cellCount, 0.0);
@@ -298,7 +362,7 @@ ConvergentSubductionSummary applyConvergentSubductionAndArcMagmatism(
     const auto& upperCells = stateInOut.layerMultiSpeciesInventories[upperCrustLayerIndex].cellIndices;
     const auto& capCells = stateInOut.layerMultiSpeciesInventories[surfaceCapLayerIndex].cellIndices;
 
-    // Pass 1: Evaluate continuous Cloos (1993) EOS slab-depth buoyancy and 3D tangent velocity per cell.
+    // Pass 1: Evaluate pre-eclogite Cloos (1993) surface-density column buoyancy and 3D tangent velocity per cell.
     dispatchSubductionChunks(
         cellCount, workQueue, [&](std::size_t /*chunkIndex*/, std::size_t begin, std::size_t end) noexcept {
             std::size_t lowerCursor =
@@ -311,15 +375,32 @@ ConvergentSubductionSummary applyConvergentSubductionAndArcMagmatism(
             for (std::size_t index = begin; index < end; ++index) {
                 const auto currentCell = static_cast<std::uint32_t>(index);
                 cellAreas[currentCell] = radiusSquared * surfaceGrid.cellSolidAnglesSteradians[currentCell];
-                tangentVelocities[currentCell] = core::addVectors(
-                    core::scaleVector(surfaceGrid.cellEastTangents[currentCell],
-                                      static_cast<double>(stateInOut.plateVelocityEastMetersPerSecond[currentCell])),
-                    core::scaleVector(surfaceGrid.cellNorthTangents[currentCell],
-                                      static_cast<double>(stateInOut.plateVelocityNorthMetersPerSecond[currentCell])));
+                const double velocityEast =
+                    hasDoubleVelocityOverride
+                        ? inputs.plateVelocityEastMetersPerSecondOverride[currentCell]
+                        : static_cast<double>(stateInOut.plateVelocityEastMetersPerSecond[currentCell]);
+                const double velocityNorth =
+                    hasDoubleVelocityOverride
+                        ? inputs.plateVelocityNorthMetersPerSecondOverride[currentCell]
+                        : static_cast<double>(stateInOut.plateVelocityNorthMetersPerSecond[currentCell]);
+                velocityEastDouble[currentCell] = velocityEast;
+                velocityNorthDouble[currentCell] = velocityNorth;
+                tangentVelocities[currentCell] =
+                    core::addVectors(core::scaleVector(surfaceGrid.cellEastTangents[currentCell], velocityEast),
+                                     core::scaleVector(surfaceGrid.cellNorthTangents[currentCell], velocityNorth));
 
                 const double mantleDensity =
                     std::max(inputs.upperMantleDensityKilogramsPerCubicMeter[currentCell], 1.0);
-                double crustalSlabBuoyancy = 0.0;
+                // Compare 0-1 GPa crustal reference densities against shallow asthenosphere density (~1.0 GPa, Cloos
+                // 1993) rather than ~220 km depth-compressed coarse top-shell density (~7 GPa).
+                const double shallowAsthenosphereDensity =
+                    (basementEquation != nullptr && inputs.upperMantleTemperatureKelvin.size() == cellCount)
+                        ? std::min(mantleDensity,
+                                   thermodynamics::densityKilogramsPerCubicMeter(
+                                       *basementEquation, 1.0e9,
+                                       std::max(inputs.upperMantleTemperatureKelvin[currentCell], 300.0), 0.0))
+                        : mantleDensity;
+                double crustalColumnBuoyancy = 0.0;
                 const std::array<std::uint32_t, 3> layerSlots{
                     advanceStratigraphyInventoryCursor(lowerCells, lowerCursor, currentCell),
                     advanceStratigraphyInventoryCursor(upperCells, upperCursor, currentCell),
@@ -338,12 +419,11 @@ ConvergentSubductionSummary applyConvergentSubductionAndArcMagmatism(
                         if (key == 0U || !(thickness > 0.0)) {
                             continue;
                         }
+                        // Pre-eclogite initiation buoyancy uses actual surface EOS reference density (Cloos 1993),
+                        // ensuring hot young basalt over plumes stays positively buoyant and never initiates
+                        // subduction.
                         const double referenceDensity = speciesReferenceDensity(lookup, key);
-                        const double slabDensity =
-                            std::max(speciesSubductedSlabDensityKilogramsPerCubicMeter(lookup, key), 1.0);
-                        // High-pressure slab density compression conserves mass: H_slab = H_ref * (rho_ref / rho_slab).
-                        crustalSlabBuoyancy +=
-                            (mantleDensity - slabDensity) * (referenceDensity / slabDensity) * thickness;
+                        crustalColumnBuoyancy += (shallowAsthenosphereDensity - referenceDensity) * thickness;
                     }
                 }
 
@@ -361,15 +441,23 @@ ConvergentSubductionSummary applyConvergentSubductionAndArcMagmatism(
                                               std::max(inputs.lithosphereThicknessMeters[currentCell], 0.0);
                 }
 
-                const double netSlabBuoyancy = crustalSlabBuoyancy - thermalNegativeBuoyancy;
+                const double netSlabBuoyancy = crustalColumnBuoyancy - thermalNegativeBuoyancy;
                 slabNetBuoyancyMass[currentCell] = netSlabBuoyancy;
                 const double solidCoherence =
                     hasFluidMobility ? std::clamp(1.0 - inputs.fluidMobilityFactors[currentCell], 0.0, 1.0) : 1.0;
+                // Strictly zero subductability for all positively buoyant columns (netSlabBuoyancy >= 0).
                 const double rawSubductability =
-                    0.5 * (1.0 - std::tanh(netSlabBuoyancy / subductabilityBuoyancyScaleKilogramsPerSquareMeter));
+                    (netSlabBuoyancy < 0.0)
+                        ? std::tanh((-netSlabBuoyancy) / subductabilityBuoyancyScaleKilogramsPerSquareMeter)
+                        : 0.0;
                 subductabilityFactors[currentCell] = solidCoherence * rawSubductability;
             }
         });
+
+    // Compute exact frame-invariant symmetric tangent strain-rate tensors per cell (invariant to Omega x r).
+    std::vector<CellSymmetricStrainRateTensor> cellStrainTensors;
+    computeCellSymmetricStrainRateTensors(surfaceGrid, planetRadiusMeters, velocityEastDouble, velocityNorthDouble,
+                                          cellStrainTensors, workQueue);
 
     const std::size_t chunkCount = std::max<std::size_t>(
         1U, (static_cast<std::size_t>(cellCount) + subductionChunkSize - 1U) / subductionChunkSize);
@@ -379,9 +467,8 @@ ConvergentSubductionSummary applyConvergentSubductionAndArcMagmatism(
     std::vector<ConvergentSubductionSummary> chunkSummaries(chunkCount);
     std::vector<double> rawTrenchDrawdown(cellCount, 0.0);
 
-    // Pass 2: Evaluate continuous asymmetric closing subduction along incident edges, remove dense subductable crust
-    // from lowerCrust & surfaceCap, emit conserved offset arc deposits onto the overriding plate, and compute flexural
-    // slab-bending trench deflection.
+    // Pass 2: Decay slab memory, evaluate frame-invariant asymmetric subduction at physical 1x convergent flux,
+    // emit conserved offset arc deposits, accumulate trench slab pull, and stamp flux-tied flexural drawdown.
     dispatchSubductionChunks(cellCount, workQueue, [&](std::size_t chunkIndex, std::size_t begin, std::size_t end) {
         auto& localLowerUpdates = chunkLowerUpdates[chunkIndex];
         auto& localCapUpdates = chunkCapUpdates[chunkIndex];
@@ -406,18 +493,48 @@ ConvergentSubductionSummary applyConvergentSubductionAndArcMagmatism(
             const std::uint32_t lowerSlot = advanceStratigraphyInventoryCursor(lowerCells, lowerCursor, currentCell);
             const std::uint32_t capSlot = advanceStratigraphyInventoryCursor(capCells, capCursor, currentCell);
 
+            if (hasSlabPullState) {
+                const double decayedMagnitude =
+                    std::max(static_cast<double>(
+                                 stateInOut.subductedSlabNegativeBuoyancyKilogramsPerSquareMeter[currentCell]),
+                             0.0) *
+                    slabDecayFactor;
+                if (decayedMagnitude > 1.0e-3) {
+                    stateInOut.subductedSlabNegativeBuoyancyKilogramsPerSquareMeter[currentCell] =
+                        static_cast<float>(decayedMagnitude);
+                } else {
+                    stateInOut.subductedSlabNegativeBuoyancyKilogramsPerSquareMeter[currentCell] = 0.0F;
+                    stateInOut.subductedSlabPullDirectionEast[currentCell] = 0.0F;
+                    stateInOut.subductedSlabPullDirectionNorth[currentCell] = 0.0F;
+                }
+            }
+
             const double subductability = subductabilityFactors[currentCell];
             const double cellArea = cellAreas[currentCell];
-            if (!(subductability > 1.0e-4) || !(cellArea > 0.0)) {
+            if (!(subductability > 1.0e-6) || !(cellArea > 0.0)) {
                 continue;
             }
 
+            // Frame-invariant symmetric strain-rate decomposition: convergence C = max(0, -(e_ee + e_nn)) and
+            // deviatoric shear rate gamma_dev = sqrt(0.5*(e_ee - e_nn)^2 + 2*e_en^2) are identically invariant under
+            // arbitrary 3D rigid solid-body rotations Omega x r.
+            const auto& strain = cellStrainTensors[currentCell];
+            const double netConvergenceRate =
+                std::max(0.0, -(strain.epsilonEastEastPerSecond + strain.epsilonNorthNorthPerSecond));
+            if (!(netConvergenceRate > 0.0)) {
+                continue;
+            }
+            const double normalDifference = strain.epsilonEastEastPerSecond - strain.epsilonNorthNorthPerSecond;
+            const double deviatoricShearSquared =
+                0.5 * normalDifference * normalDifference +
+                2.0 * strain.epsilonEastNorthPerSecond * strain.epsilonEastNorthPerSecond;
+            const double convergenceSquared = netConvergenceRate * netConvergenceRate;
+            const double obliquityConvergenceWeight =
+                convergenceSquared / std::max(convergenceSquared + deviatoricShearSquared, 1.0e-40);
+
             const std::uint8_t neighborCount = surfaceGrid.cellPolygonVertexCounts[currentCell];
-            const core::Vector3Double& selfNormal = surfaceGrid.cellDirections[currentCell];
             const core::Vector3Double& velocitySelf = tangentVelocities[currentCell];
             const double buoyancySelf = slabNetBuoyancyMass[currentCell];
-            double outwardFluxIntegral = 0.0;
-            double circulationIntegral = 0.0;
             double polarityWeightedClosingFlux = 0.0;
             double totalClosingFlux = 0.0;
             core::Vector3Double slabDirectionSum{0.0, 0.0, 0.0};
@@ -436,22 +553,12 @@ ConvergentSubductionSummary applyConvergentSubductionAndArcMagmatism(
                 const double selfTowardNeighbor = core::computeDotProduct(velocitySelf, outwardFromSelf);
                 const double neighborTowardSelf =
                     core::computeDotProduct(tangentVelocities[neighborCell], outwardFromNeighbor);
-                const double edgeLength = planetRadiusMeters * edge.edgeArcRadians;
-                const double edgeNormalOutwardSpeed = 0.5 * (selfTowardNeighbor - neighborTowardSelf);
-                outwardFluxIntegral += edgeNormalOutwardSpeed * edgeLength;
-
-                const core::Vector3Double edgeTangent = core::computeCrossProduct(selfNormal, outwardFromSelf);
-                const core::Vector3Double midpointVelocity =
-                    core::scaleVector(core::addVectors(velocitySelf, tangentVelocities[neighborCell]), 0.5);
-                circulationIntegral += core::computeDotProduct(midpointVelocity, edgeTangent) * edgeLength;
-
                 const double closingSpeed = selfTowardNeighbor + neighborTowardSelf;
                 if (!(closingSpeed > 0.0)) {
                     continue;
                 }
 
-                // Continuous asymmetric polarity: denser (more negatively buoyant) plate subducts under the lighter
-                // overriding plate without discrete boundary-type switches.
+                const double edgeLength = planetRadiusMeters * edge.edgeArcRadians;
                 const double buoyancyDifference = slabNetBuoyancyMass[neighborCell] - buoyancySelf;
                 const double polarityWeight =
                     0.5 * (1.0 + std::tanh(buoyancyDifference / polarityBuoyancyScaleKilogramsPerSquareMeter));
@@ -465,17 +572,9 @@ ConvergentSubductionSummary applyConvergentSubductionAndArcMagmatism(
                 }
             }
 
-            // Require genuine net horizontal convergence (-div(v) > 0) weighted smoothly by the continuous
-            // convergence-vs-shear tensor obliquity so pure strike-slip transforms (|curl(v)| >> |div(v)|) and
-            // divergent rifts never subduct, while head-on and oblique subduction zones operate seamlessly.
-            const double netConvergenceRate = std::max(0.0, -outwardFluxIntegral / cellArea);
-            if (!(netConvergenceRate > 0.0) || !(totalClosingFlux > 0.0) || !(polarityWeightedClosingFlux > 0.0)) {
+            if (!(totalClosingFlux > 0.0) || !(polarityWeightedClosingFlux > 0.0)) {
                 continue;
             }
-            const double vorticityRate = circulationIntegral / cellArea;
-            const double convergenceSquared = netConvergenceRate * netConvergenceRate;
-            const double obliquityConvergenceWeight =
-                convergenceSquared / std::max(convergenceSquared + vorticityRate * vorticityRate, 1.0e-40);
             const double meanAsymmetricPolarity = std::clamp(polarityWeightedClosingFlux / totalClosingFlux, 0.0, 1.0);
             const double localDamage =
                 currentCell < stateInOut.plasticDamage.size()
@@ -484,7 +583,7 @@ ConvergentSubductionSummary applyConvergentSubductionAndArcMagmatism(
             const double convergenceActivation =
                 netConvergenceRate / (netConvergenceRate + minimumRuptureConvergenceScalePerSecond);
             const double ruptureLocalization =
-                std::clamp(localDamage * localDamage + 0.35 * convergenceActivation * convergenceActivation, 0.0, 1.0);
+                std::clamp(localDamage * localDamage + convergenceActivation * convergenceActivation, 0.0, 1.0);
             const double subductionConvergenceRate = subductability * meanAsymmetricPolarity *
                                                      obliquityConvergenceWeight * ruptureLocalization *
                                                      netConvergenceRate;
@@ -492,21 +591,8 @@ ConvergentSubductionSummary applyConvergentSubductionAndArcMagmatism(
                 continue;
             }
 
-            const double slabNegativeBuoyancy = std::max(0.0, -buoyancySelf);
-            if (slabNegativeBuoyancy > 0.0) {
-                const double rateFactor = subductionConvergenceRate /
-                                          (subductionConvergenceRate + referenceSubductionConvergenceRatePerSecond);
-                const double buoyancyFactor =
-                    slabNegativeBuoyancy /
-                    (slabNegativeBuoyancy + referenceSlabNegativeBuoyancyKilogramsPerSquareMeter);
-                rawTrenchDrawdown[currentCell] = -maximumTrenchFlexuralDrawdownMeters * rateFactor * buoyancyFactor;
-                if (rateFactor * buoyancyFactor > 0.05) {
-                    ++localTrenchCount;
-                }
-            }
-
-            // Subduct converging mafic crust at the exact net asymmetric convergence rate while preserving a thin
-            // baseline oceanic floor so trenches stay deep and clean without stripping undamaged crust to bare mantle.
+            // Subduct converging dense mafic crust at physical 1.0x convergent strain rate while preserving a thin
+            // baseline oceanic floor (resolution-invariant integrated trench flux without any artificial multiplier).
             const double currentLowerThickness =
                 std::max(static_cast<double>(stateInOut.layerThicknessMeters[lowerCrustLayerIndex][currentCell]), 0.0);
             const double currentCapThickness =
@@ -519,18 +605,25 @@ ConvergentSubductionSummary applyConvergentSubductionAndArcMagmatism(
                                  0.0, 1.0)
                     : 0.0;
             const double rawSubductionFraction =
-                -std::expm1(-std::min(subductionRateEfficiencyMultiplier * coarseTrenchResolutionScale *
-                                          subductionConvergenceRate * durationSeconds,
-                                      60.0));
+                -std::expm1(-std::min(subductionConvergenceRate * durationSeconds, 60.0));
             const double subductionFraction = rawSubductionFraction * excessThicknessFraction;
             if (!(subductionFraction > 1.0e-12)) {
                 continue;
             }
 
             const double mantleDensity = std::max(inputs.upperMantleDensityKilogramsPerCubicMeter[currentCell], 1.0);
+            const double shallowAsthenosphereDensity =
+                (basementEquation != nullptr && inputs.upperMantleTemperatureKelvin.size() == cellCount)
+                    ? std::min(mantleDensity,
+                               thermodynamics::densityKilogramsPerCubicMeter(
+                                   *basementEquation, 1.0e9,
+                                   std::max(inputs.upperMantleTemperatureKelvin[currentCell], 300.0), 0.0))
+                    : mantleDensity;
             std::array<double, maximumIndexedSpeciesKey> removedMassBySpecies{};
             std::array<double, maximumIndexedSpeciesKey> removedVolumeBySpecies{};
             std::uint32_t removedSpeciesMask = 0U;
+            double cellSubductedMassKilograms = 0.0;
+            double cellSubductedEclogiteExcessPerArea = 0.0;
 
             const auto subductLayerDenseSpecies = [&](std::uint32_t layerIndex, std::uint32_t knownSlot,
                                                       std::vector<StratigraphyCellSpeciesUpdate>& updatesOut) {
@@ -550,13 +643,19 @@ ConvergentSubductionSummary applyConvergentSubductionAndArcMagmatism(
                     if (key == 0U || key >= maximumIndexedSpeciesKey || !(thickness > 0.0)) {
                         continue;
                     }
+                    // Once subduction initiates from pre-eclogite negative buoyancy, mafic crust descends to depth and
+                    // eclogitizes (slabDensity > shallowAsthenosphereDensity), whereas buoyant felsic crust is scraped
+                    // off cleanly.
                     const double slabDensity = speciesSubductedSlabDensityKilogramsPerCubicMeter(lookup, key);
-                    if (slabDensity > mantleDensity) {
+                    if (slabDensity > shallowAsthenosphereDensity) {
                         const double removedThickness = subductionFraction * thickness;
                         const double keptThickness = std::max(0.0, thickness - removedThickness);
                         const double referenceDensity = std::max(speciesReferenceDensity(lookup, key), 1.0);
                         const double removedVolume = removedThickness * cellArea;
                         const double removedMass = removedVolume * referenceDensity;
+                        cellSubductedMassKilograms += removedMass;
+                        cellSubductedEclogiteExcessPerArea += (slabDensity - shallowAsthenosphereDensity) *
+                                                              (referenceDensity / slabDensity) * removedThickness;
                         world::accumulate(localSubductedVolume, removedVolume);
                         world::accumulate(localSubductedMass, removedMass);
                         const std::uint32_t bit = std::uint32_t{1U} << key;
@@ -590,33 +689,92 @@ ConvergentSubductionSummary applyConvergentSubductionAndArcMagmatism(
             subductLayerDenseSpecies(lowerCrustLayerIndex, lowerSlot, localLowerUpdates);
             subductLayerDenseSpecies(surfaceCapLayerIndex, capSlot, localCapUpdates);
 
-            if (removedSpeciesMask == 0U) {
+            if (removedSpeciesMask == 0U || !(cellSubductedMassKilograms > 0.0)) {
                 continue;
             }
 
-            // Project arc emplacement ~180 km inland along the slab descent direction into the overriding plate.
+            // Compute flux-tied flexural trench drawdown strictly AFTER confirming actual subducted mass > 0.
+            const double slabNegativeBuoyancy = std::max(0.0, -buoyancySelf);
+            const double subductedMassFluxPerUnitLength =
+                (cellSubductedMassKilograms / (cellArea * durationSeconds)) * meanCellSpacingMeters;
+            if (slabNegativeBuoyancy > 0.0 && subductedMassFluxPerUnitLength > 0.0) {
+                const double fluxFactor =
+                    subductedMassFluxPerUnitLength /
+                    (subductedMassFluxPerUnitLength + referenceSubductedMassFluxPerUnitTrenchLength);
+                const double buoyancyFactor =
+                    slabNegativeBuoyancy /
+                    (slabNegativeBuoyancy + referenceSlabNegativeBuoyancyKilogramsPerSquareMeter);
+                rawTrenchDrawdown[currentCell] = -maximumTrenchFlexuralDrawdownMeters * fluxFactor * buoyancyFactor;
+                if (fluxFactor * buoyancyFactor > 0.05) {
+                    ++localTrenchCount;
+                }
+            }
+
+            // Gate arc offset smoothly by directional coherence so symmetric radial convergence never teleports 180 km
+            // in an arbitrary noise direction.
             const core::Vector3Double& selfDirection = surfaceGrid.cellDirections[currentCell];
             const core::Vector3Double tangentSlabDirection =
                 core::projectOntoTangentPlane(slabDirectionSum, selfDirection);
             const double directionLength = core::computeVectorLength(tangentSlabDirection);
+            const double directionalCoherence =
+                std::clamp(directionLength / std::max(polarityWeightedClosingFlux, 1.0e-30), 0.0, 1.0);
+            const double coherenceScale = std::clamp(directionalCoherence / arcCoherenceSaturationThreshold, 0.0, 1.0);
+            const double offsetDistanceMeters = effectiveArcGapMeters * coherenceScale;
+
+            core::Vector3Double unitSlabDirection{0.0, 0.0, 0.0};
             core::Vector3Double arcPointDirection = selfDirection;
-            if (directionLength > 1.0e-12) {
-                const core::Vector3Double unitSlabDirection =
-                    core::scaleVector(tangentSlabDirection, 1.0 / directionLength);
-                arcPointDirection =
-                    core::normalizeVector(core::addVectors(core::scaleVector(selfDirection, cosineArcOffset),
-                                                           core::scaleVector(unitSlabDirection, sineArcOffset)));
+            if (directionLength > 1.0e-12 && offsetDistanceMeters > 0.0) {
+                unitSlabDirection = core::scaleVector(tangentSlabDirection, 1.0 / directionLength);
+                const double offsetRadians = std::clamp(offsetDistanceMeters / planetRadiusMeters, 0.0, 0.25);
+                arcPointDirection = core::normalizeVector(
+                    core::addVectors(core::scaleVector(selfDirection, std::cos(offsetRadians)),
+                                     core::scaleVector(unitSlabDirection, std::sin(offsetRadians))));
             }
+
+            // Accumulate persistent trench-localized negative-buoyancy slab pull along unitSlabDirection.
+            if (hasSlabPullState && directionLength > 1.0e-12 && coherenceScale > 0.0) {
+                const double priorMagnitude = std::max(
+                    static_cast<double>(stateInOut.subductedSlabNegativeBuoyancyKilogramsPerSquareMeter[currentCell]),
+                    0.0);
+                const double priorEast =
+                    priorMagnitude * static_cast<double>(stateInOut.subductedSlabPullDirectionEast[currentCell]);
+                const double priorNorth =
+                    priorMagnitude * static_cast<double>(stateInOut.subductedSlabPullDirectionNorth[currentCell]);
+                const double unitEast =
+                    core::computeDotProduct(unitSlabDirection, surfaceGrid.cellEastTangents[currentCell]);
+                const double unitNorth =
+                    core::computeDotProduct(unitSlabDirection, surfaceGrid.cellNorthTangents[currentCell]);
+                const double addedSlabBuoyancyPerArea =
+                    (rawSubductionFraction * slabNegativeBuoyancy + cellSubductedEclogiteExcessPerArea) *
+                    coherenceScale;
+                double updatedEast = priorEast + addedSlabBuoyancyPerArea * unitEast;
+                double updatedNorth = priorNorth + addedSlabBuoyancyPerArea * unitNorth;
+                double updatedMagnitude = std::hypot(updatedEast, updatedNorth);
+                if (updatedMagnitude > maximumSlabNegativeBuoyancyPerArea) {
+                    const double clampScale = maximumSlabNegativeBuoyancyPerArea / updatedMagnitude;
+                    updatedEast *= clampScale;
+                    updatedNorth *= clampScale;
+                    updatedMagnitude = maximumSlabNegativeBuoyancyPerArea;
+                }
+                if (updatedMagnitude > 1.0e-3) {
+                    stateInOut.subductedSlabNegativeBuoyancyKilogramsPerSquareMeter[currentCell] =
+                        static_cast<float>(updatedMagnitude);
+                    stateInOut.subductedSlabPullDirectionEast[currentCell] =
+                        static_cast<float>(updatedEast / updatedMagnitude);
+                    stateInOut.subductedSlabPullDirectionNorth[currentCell] =
+                        static_cast<float>(updatedNorth / updatedMagnitude);
+                }
+            }
+
             const auto arcLocation =
                 world::voronoiSphere::locateDelaunayBarycentricWithHint(surfaceGrid, arcPointDirection, hintTriangle);
             std::array<std::uint32_t, maximumArcFootprintCells> arcFootprintCells{};
             std::array<double, maximumArcFootprintCells> arcFootprintWeights{};
-            const std::size_t arcFootprintCount = buildArcBeltFootprint(
-                surfaceGrid, planetRadiusMeters, meanCellSpacingMeters, arcLocation.vertexCellIndices,
-                arcLocation.barycentricWeights, arcFootprintCells, arcFootprintWeights);
-            // Mantle-wedge pinching & forearc subduction erosion feedback (Stern 2002; Clift & Vannucchi 2004):
-            // thin oceanic overriding plates host a wide asthenospheric mantle wedge for vigorous island-arc growth,
-            // while mature thickened continental margins taper net arc retention and recycle more slab mass to mantle.
+            const std::size_t arcFootprintCount =
+                buildArcBeltFootprint(surfaceGrid, planetRadiusMeters, arcGaussianSigmaMeters, selfDirection,
+                                      unitSlabDirection, offsetDistanceMeters, coherenceScale, arcPointDirection,
+                                      arcLocation.vertexCellIndices, arcFootprintCells, arcFootprintWeights);
+
             double overridingBuoyantCrustThicknessMeters = 0.0;
             for (std::size_t slot = 0U; slot < arcFootprintCount; ++slot) {
                 const std::uint32_t targetCell = arcFootprintCells[slot];
@@ -635,6 +793,7 @@ ConvergentSubductionSummary applyConvergentSubductionAndArcMagmatism(
             const double effectiveArcMagmatismFraction =
                 nascentArcMagmatismMassFraction +
                 smoothWedgePinch * (matureContinentalArcMagmatismMassFraction - nascentArcMagmatismMassFraction);
+
             std::uint32_t remainingMask = removedSpeciesMask;
             while (remainingMask != 0U) {
                 const auto speciesKey = static_cast<std::uint8_t>(std::countr_zero(remainingMask));
@@ -668,8 +827,9 @@ ConvergentSubductionSummary applyConvergentSubductionAndArcMagmatism(
     applyStratigraphyMultiSpeciesUpdates(stateInOut.layerMultiSpeciesInventories[surfaceCapLayerIndex],
                                          chunkCapUpdates);
 
-    // Pass 3: Deterministically bucket-partition and commit conserved offset arc magmatism onto the overriding plate
-    // in O(N) parallel passes, preserving exact ascending source-cell summation order (1T == NT bitwise).
+    // Pass 3: Deterministically bucket-partition and commit conserved offset arc magmatism onto the overriding plate,
+    // applying unified igneous damage annealing once per cell across both arc crustal layers (1T == NT bitwise).
+    std::vector<CellArcMassRecord> allArcCellMassRecords;
     std::size_t totalArcDeposits = 0U;
     for (const auto& chunkDeposits : chunkArcDeposits) {
         totalArcDeposits += chunkDeposits.size();
@@ -735,6 +895,7 @@ ConvergentSubductionSummary applyConvergentSubductionAndArcMagmatism(
             arcLayerChunkUpdates[0].resize(chunkCount);
             arcLayerChunkUpdates[1].resize(chunkCount);
             std::vector<std::uint32_t> chunkActiveArcCellCounts(chunkCount, 0U);
+            std::vector<std::vector<CellArcMassRecord>> chunkArcMassRecords(chunkCount);
             const std::array<const std::vector<std::uint32_t>*, 2> targetLayerInventoryCells{
                 &stateInOut.layerMultiSpeciesInventories[lowerCrustLayerIndex].cellIndices,
                 &stateInOut.layerMultiSpeciesInventories[upperCrustLayerIndex].cellIndices,
@@ -746,6 +907,9 @@ ConvergentSubductionSummary applyConvergentSubductionAndArcMagmatism(
                     static_cast<std::uint32_t>(std::min<std::size_t>(beginCell + subductionChunkSize, cellCount));
                 const std::uint32_t localCellCount = endCell - beginCell;
                 std::array<std::uint8_t, subductionChunkSize> touchedLocalCells{};
+                std::array<double, subductionChunkSize> priorCrustalThicknessByLocalCell{};
+                std::array<double, subductionChunkSize> addedArcThicknessByLocalCell{};
+                std::array<double, subductionChunkSize> addedArcMassByLocalCell{};
                 std::array<std::uint32_t, subductionChunkSize + 1U> cellDepositOffsets{};
                 std::array<std::uint32_t, subductionChunkSize> cellDepositWriteCursors{};
                 std::array<world::CompensatedSum, maximumIndexedSpeciesKey> speciesVolumeSums{};
@@ -813,20 +977,34 @@ ConvergentSubductionSummary applyConvergentSubductionAndArcMagmatism(
                         }
 
                         std::uint32_t contributionCount = 0U;
+                        double layerAddedThickness = 0.0;
+                        double layerAddedMass = 0.0;
                         std::uint32_t remainingMask = activeSpeciesMask;
                         while (remainingMask != 0U) {
                             const auto speciesKey = static_cast<std::uint8_t>(std::countr_zero(remainingMask));
                             remainingMask &= remainingMask - 1U;
-                            const double thicknessMeters = world::combined(speciesVolumeSums[speciesKey]) / cellArea;
+                            const double speciesVolume = world::combined(speciesVolumeSums[speciesKey]);
+                            const double thicknessMeters = speciesVolume / cellArea;
                             if (thicknessMeters > 0.0 && contributionCount < maximumIndexedSpeciesKey) {
                                 cellContributions[contributionCount++] = SpeciesThicknessContribution{
                                     .speciesKey = speciesKey,
                                     .thicknessMeters = thicknessMeters,
                                 };
+                                layerAddedThickness += thicknessMeters;
+                                layerAddedMass += speciesVolume * speciesReferenceDensity(lookup, speciesKey);
                             }
                         }
 
                         if (contributionCount > 0U) {
+                            if (touchedLocalCells[localCell] == 0U) {
+                                touchedLocalCells[localCell] = 1U;
+                                priorCrustalThicknessByLocalCell[localCell] =
+                                    computeCellTotalCrustalThicknessMeters(stateInOut, targetCell);
+                                ++localActiveArcCount;
+                            }
+                            addedArcThicknessByLocalCell[localCell] += layerAddedThickness;
+                            addedArcMassByLocalCell[localCell] += layerAddedMass;
+
                             const double existingThickness = std::max(
                                 static_cast<double>(stateInOut.layerThicknessMeters[layerIndex][targetCell]), 0.0);
                             const std::uint32_t existingSlot =
@@ -836,11 +1014,29 @@ ConvergentSubductionSummary applyConvergentSubductionAndArcMagmatism(
                                                                       std::span<const SpeciesThicknessContribution>(
                                                                           cellContributions.data(), contributionCount),
                                                                       localUpdates, existingSlot, true);
-                            if (touchedLocalCells[localCell] == 0U) {
-                                touchedLocalCells[localCell] = 1U;
-                                ++localActiveArcCount;
-                            }
                         }
+                    }
+                }
+
+                auto& localMassRecords = chunkArcMassRecords[targetBucket];
+                localMassRecords.reserve(localActiveArcCount);
+                for (std::uint32_t localCell = 0U; localCell < localCellCount; ++localCell) {
+                    if (touchedLocalCells[localCell] == 0U) {
+                        continue;
+                    }
+                    const std::uint32_t targetCell = beginCell + localCell;
+                    const double addedThickness = addedArcThicknessByLocalCell[localCell];
+                    if (addedThickness > 0.0 && targetCell < stateInOut.plasticDamage.size()) {
+                        const double annealedDamage = annealDamageFromNewIntactCrustalEmplacement(
+                            static_cast<double>(stateInOut.plasticDamage[targetCell]),
+                            priorCrustalThicknessByLocalCell[localCell], addedThickness);
+                        stateInOut.plasticDamage[targetCell] = static_cast<float>(annealedDamage);
+                    }
+                    if (addedArcMassByLocalCell[localCell] > 0.0) {
+                        localMassRecords.push_back(CellArcMassRecord{
+                            .cellIndex = targetCell,
+                            .massKilograms = addedArcMassByLocalCell[localCell],
+                        });
                     }
                 }
                 chunkActiveArcCellCounts[targetBucket] = localActiveArcCount;
@@ -854,8 +1050,10 @@ ConvergentSubductionSummary applyConvergentSubductionAndArcMagmatism(
                 }
             }
 
-            for (std::uint32_t count : chunkActiveArcCellCounts) {
-                summary.activeArcCellCount += count;
+            for (std::size_t bucketIndex = 0U; bucketIndex < chunkCount; ++bucketIndex) {
+                summary.activeArcCellCount += chunkActiveArcCellCounts[bucketIndex];
+                allArcCellMassRecords.insert(allArcCellMassRecords.end(), chunkArcMassRecords[bucketIndex].begin(),
+                                             chunkArcMassRecords[bucketIndex].end());
             }
             for (std::uint32_t layerSlot = 0U; layerSlot < 2U; ++layerSlot) {
                 applyStratigraphyMultiSpeciesUpdates(
@@ -865,33 +1063,21 @@ ConvergentSubductionSummary applyConvergentSubductionAndArcMagmatism(
         }
     }
 
-    // Smooth raw flexural trench drawdown across 2 elastic plate flexural half-widths (Turcotte & Schubert 2014 §3.16)
-    // and enforce exact spherical area-weighted zero mean before adding to dynamic relief.
-    if (trenchFlexuralDrawdownMetersOut != nullptr) {
+    // Smooth flux-tied flexural trench drawdown over physical flexural length scale L_flex = 100 km reusing
+    // conservative Voronoi diffusion, then enforce exact spherical area-weighted zero mean.
+    if (trenchFlexuralDrawdownMetersOut != nullptr &&
+        std::ranges::any_of(rawTrenchDrawdown, [](double drawdown) noexcept {
+            return drawdown != 0.0;
+        })) {
         std::vector<double> smoothedDrawdown = rawTrenchDrawdown;
-        std::vector<double> scratchDrawdown(cellCount, 0.0);
-        constexpr std::uint32_t flexuralSmoothingPasses = 2U;
-        for (std::uint32_t pass = 0U; pass < flexuralSmoothingPasses; ++pass) {
-            dispatchSubductionChunks(
-                cellCount, workQueue, [&](std::size_t /*chunkIndex*/, std::size_t begin, std::size_t end) noexcept {
-                    for (std::size_t index = begin; index < end; ++index) {
-                        const auto currentCell = static_cast<std::uint32_t>(index);
-                        const std::uint8_t neighborCount = surfaceGrid.cellPolygonVertexCounts[currentCell];
-                        double neighborSum = 0.0;
-                        for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
-                            const std::uint32_t edgeIndex = surfaceGrid.cellIncidentEdgeIndices[currentCell][slot];
-                            const auto& edge = surfaceGrid.edges[edgeIndex];
-                            const std::uint32_t neighborCell =
-                                (edge.firstCellIndex == currentCell) ? edge.secondCellIndex : edge.firstCellIndex;
-                            neighborSum += smoothedDrawdown[neighborCell];
-                        }
-                        const double neighborMean =
-                            neighborCount > 0U ? (neighborSum / static_cast<double>(neighborCount)) : 0.0;
-                        scratchDrawdown[currentCell] = 0.5 * smoothedDrawdown[currentCell] + 0.5 * neighborMean;
-                    }
-                });
-            smoothedDrawdown.swap(scratchDrawdown);
-        }
+        const double totalDiffusionWeight = 0.5 * (trenchFlexuralLengthScaleMeters * trenchFlexuralLengthScaleMeters) /
+                                            std::max(meanCellSpacingMeters * meanCellSpacingMeters, 1.0);
+        const std::uint32_t flexuralPassCount =
+            std::clamp<std::uint32_t>(static_cast<std::uint32_t>(std::ceil(totalDiffusionWeight / 0.70)), 1U, 16U);
+        const double flexuralSmoothingStrength =
+            std::clamp(totalDiffusionWeight / static_cast<double>(flexuralPassCount), 0.0, 0.75);
+        smoothVoronoiScalarFieldConservatively(surfaceGrid, smoothedDrawdown, flexuralPassCount,
+                                               flexuralSmoothingStrength, workQueue);
 
         world::CompensatedSum weightedSum{};
         world::CompensatedSum solidAngleSum{};
@@ -928,6 +1114,8 @@ ConvergentSubductionSummary applyConvergentSubductionAndArcMagmatism(
     summary.mantleRecycledMassKilograms = world::combined(totalRecycledMass);
     summary.arcEmplacedVolumeCubicMeters = world::combined(totalArcVolume);
     summary.arcEmplacedMassKilograms = world::combined(totalArcMass);
+    computeArcFluxAreaFractions(surfaceGrid, allArcCellMassRecords, summary.arcEmplacedMassKilograms,
+                                summary.arcFluxFiftyPercentAreaFraction, summary.arcFluxNinetyPercentAreaFraction);
     return summary;
 }
 

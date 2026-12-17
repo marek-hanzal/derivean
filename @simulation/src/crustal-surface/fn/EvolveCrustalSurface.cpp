@@ -1,4 +1,4 @@
-// Cohesive crustal surface evolution orchestrator (307 lines): coordinates thin-shell plate motion, conservative
+// Cohesive crustal surface evolution orchestrator (332 lines): coordinates thin-shell plate motion, conservative
 // stratigraphy advection and petrology, surface fluid transport, and physical bolide bombardment feedback.
 #include "crustal-surface/fn/EvolveCrustalSurface.hpp"
 
@@ -137,6 +137,29 @@ std::expected<CrustalSurfaceResult, std::string> evolveCrustalSurface(
         workingState = std::move(*initialized);
     }
     workingState.revision = fields.revision;
+    if (workingState.thermalLithosphereThicknessMeters.size() != surfaceGrid.totalCellCount) {
+        workingState.thermalLithosphereThicknessMeters.resize(surfaceGrid.totalCellCount, 0.0F);
+        for (std::uint32_t cellIndex = 0U; cellIndex < surfaceGrid.totalCellCount; ++cellIndex) {
+            const auto& stencilColumns = mapping->barycentricMantleColumns[cellIndex];
+            const auto& stencilWeights = mapping->barycentricMantleWeights[cellIndex];
+            double initialThickness = 0.0;
+            for (std::size_t corner = 0U; corner < 3U; ++corner) {
+                initialThickness +=
+                    stencilWeights[corner] * mantleInputs.conductiveCrustThicknessesMeters[stencilColumns[corner]];
+            }
+            workingState.thermalLithosphereThicknessMeters[cellIndex] =
+                static_cast<float>(std::max(initialThickness, 0.0));
+        }
+    }
+    if (workingState.subductedSlabNegativeBuoyancyKilogramsPerSquareMeter.size() != surfaceGrid.totalCellCount) {
+        workingState.subductedSlabNegativeBuoyancyKilogramsPerSquareMeter.assign(surfaceGrid.totalCellCount, 0.0F);
+    }
+    if (workingState.subductedSlabPullDirectionEast.size() != surfaceGrid.totalCellCount) {
+        workingState.subductedSlabPullDirectionEast.assign(surfaceGrid.totalCellCount, 0.0F);
+    }
+    if (workingState.subductedSlabPullDirectionNorth.size() != surfaceGrid.totalCellCount) {
+        workingState.subductedSlabPullDirectionNorth.assign(surfaceGrid.totalCellCount, 0.0F);
+    }
 
     // Decay prior-step residual surface fluid heat flux using actual EOS surface-cap thermal properties and refresh
     // surfaceSkinTemperatureKelvin BEFORE populating thin-shell rheology inputs, plate motion, or stratigraphy so
@@ -204,6 +227,8 @@ std::expected<CrustalSurfaceResult, std::string> evolveCrustalSurface(
         result.channelFlowTransportedVolumeCubicMeters = petrologySummary.channelFlowTransportedVolumeCubicMeters;
         result.activeSubductionTrenchCellCount = petrologySummary.activeSubductionTrenchCellCount;
         result.activeVolcanicArcCellCount = petrologySummary.activeVolcanicArcCellCount;
+        result.arcFluxFiftyPercentAreaFraction = petrologySummary.arcFluxFiftyPercentAreaFraction;
+        result.arcFluxNinetyPercentAreaFraction = petrologySummary.arcFluxNinetyPercentAreaFraction;
     }
 
     std::vector<float> stepDepositedFluidThicknessMeters(workingState.cellCount, 0.0F);
