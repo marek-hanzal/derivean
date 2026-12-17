@@ -1,3 +1,5 @@
+// Cohesive horizon-unified basaltic magma-ocean crust evaluator (~325 lines): 4-scale domain-warped 3D Voronoi plates
+// with exact bounding-box cell pruning, cyclic Rayleigh-Taylor foundering, and O(1) visible-band photometric averaging.
 #include "surface-relief/fn/EvaluateMagmaOceanCrust.hpp"
 
 #include <algorithm>
@@ -13,51 +15,95 @@ namespace {
 [[nodiscard]] MagmaCrustVoronoiPlateHit evaluateVoronoiPlate3d(const glm::dvec3& worldMeters, double cellSizeMeters,
                                                                std::uint64_t seed) noexcept {
     // Three-octave jagged non-periodic 3D domain warp (|grad warp| < 0.64) producing crisp angular basalt fractures.
+    const double inverseCellSize = 1.0 / cellSizeMeters;
+    const glm::dvec3 scaledBase = worldMeters * inverseCellSize;
     const glm::dvec3 coarseNoise =
-        evaluateMagmaCrustVectorNoise3d(worldMeters / (0.64 * cellSizeMeters), seed ^ 0x11A2B3C4D5E6F701ULL);
+        evaluateMagmaCrustVectorNoise3d(scaledBase * (1.0 / 0.64), seed ^ 0x11A2B3C4D5E6F701ULL);
     const glm::dvec3 fineNoise =
-        evaluateMagmaCrustVectorNoise3d(worldMeters / (0.23 * cellSizeMeters), seed ^ 0x44D5E6F708192A34ULL);
+        evaluateMagmaCrustVectorNoise3d(scaledBase * (1.0 / 0.23), seed ^ 0x44D5E6F708192A34ULL);
     const glm::dvec3 microNoise =
-        evaluateMagmaCrustVectorNoise3d(worldMeters / (0.10 * cellSizeMeters), seed ^ 0x77E8F90A1B2C3D45ULL);
-    const glm::dvec3 scaled = (worldMeters + (0.16 * cellSizeMeters) * coarseNoise +
-                               (0.055 * cellSizeMeters) * fineNoise + (0.018 * cellSizeMeters) * microNoise) /
-                              cellSizeMeters;
+        evaluateMagmaCrustVectorNoise3d(scaledBase * (1.0 / 0.10), seed ^ 0x77E8F90A1B2C3D45ULL);
+    const glm::dvec3 scaled = scaledBase + 0.16 * coarseNoise + 0.055 * fineNoise + 0.018 * microNoise;
     const glm::dvec3 cellOrigin = glm::floor(scaled);
     const auto baseX = static_cast<std::int64_t>(cellOrigin.x);
     const auto baseY = static_cast<std::int64_t>(cellOrigin.y);
     const auto baseZ = static_cast<std::int64_t>(cellOrigin.z);
+    const glm::vec3 localPosition = glm::vec3(scaled - cellOrigin);
 
-    double bestDistanceSquared = 1.0e18, secondDistanceSquared = 1.0e18;
-    glm::dvec3 bestOffset{0.0}, secondOffset{1.0, 0.0, 0.0};
+    float bestDistanceSquared = 1.0e18f;
+    float secondDistanceSquared = 1.0e18f;
+    glm::vec3 bestOffset{0.0f};
+    glm::vec3 secondOffset{1.0f, 0.0f, 0.0f};
     std::uint64_t bestCellHash = 0U;
+
+    const auto evaluateCell = [&](std::int64_t offsetX, std::int64_t offsetY, std::int64_t offsetZ) noexcept {
+        const std::uint64_t hash0 = hashMagmaCrustLattice3d(baseX + offsetX, baseY + offsetY, baseZ + offsetZ, seed);
+        const glm::vec3 offset =
+            glm::vec3{static_cast<float>(offsetX), static_cast<float>(offsetY), static_cast<float>(offsetZ)} +
+            (0.5f + 0.40f * magmaCrustHashToSignedTripleFloat(hash0)) - localPosition;
+        const float distanceSquared = glm::dot(offset, offset);
+        if (distanceSquared < bestDistanceSquared) {
+            secondDistanceSquared = bestDistanceSquared;
+            secondOffset = bestOffset;
+            bestDistanceSquared = distanceSquared;
+            bestOffset = offset;
+            bestCellHash = hash0;
+        } else if (distanceSquared < secondDistanceSquared) {
+            secondDistanceSquared = distanceSquared;
+            secondOffset = offset;
+        }
+    };
+
+    // Probe the owning cell and its two nearest face-adjacent neighbors first to tighten secondDistanceSquared, then
+    // exact-prune the remaining 3x3x3 neighborhood using the guaranteed [0.10, 0.90] feature-point bounds.
+    const std::int64_t nearX = localPosition.x < 0.5f ? -1 : 1;
+    const std::int64_t nearY = localPosition.y < 0.5f ? -1 : 1;
+    const std::int64_t nearZ = localPosition.z < 0.5f ? -1 : 1;
+    evaluateCell(0, 0, 0);
+    evaluateCell(nearX, 0, 0);
+    evaluateCell(0, nearY, 0);
+    evaluateCell(0, 0, nearZ);
+
+    const std::array<float, 3U> axisMinimumSquaredX{(localPosition.x + 0.10f) * (localPosition.x + 0.10f), 0.0f,
+                                                    (1.10f - localPosition.x) * (1.10f - localPosition.x)};
+    const std::array<float, 3U> axisMinimumSquaredY{(localPosition.y + 0.10f) * (localPosition.y + 0.10f), 0.0f,
+                                                    (1.10f - localPosition.y) * (1.10f - localPosition.y)};
+    const std::array<float, 3U> axisMinimumSquaredZ{(localPosition.z + 0.10f) * (localPosition.z + 0.10f), 0.0f,
+                                                    (1.10f - localPosition.z) * (1.10f - localPosition.z)};
+
     for (std::int64_t offsetZ = -1; offsetZ <= 1; ++offsetZ) {
+        const float minimumZSquared = axisMinimumSquaredZ[static_cast<std::size_t>(offsetZ + 1)];
+        if (minimumZSquared >= secondDistanceSquared) {
+            continue;
+        }
         for (std::int64_t offsetY = -1; offsetY <= 1; ++offsetY) {
+            const float minimumYZSquared = minimumZSquared + axisMinimumSquaredY[static_cast<std::size_t>(offsetY + 1)];
+            if (minimumYZSquared >= secondDistanceSquared) {
+                continue;
+            }
             for (std::int64_t offsetX = -1; offsetX <= 1; ++offsetX) {
-                const std::uint64_t hash0 =
-                    hashMagmaCrustLattice3d(baseX + offsetX, baseY + offsetY, baseZ + offsetZ, seed);
-                const glm::dvec3 offset =
-                    glm::dvec3{static_cast<double>(baseX + offsetX), static_cast<double>(baseY + offsetY),
-                               static_cast<double>(baseZ + offsetZ)} +
-                    (0.5 + 0.40 * magmaCrustHashToSignedTriple(hash0)) - scaled;
-                const double distanceSquared = glm::dot(offset, offset);
-                if (distanceSquared < bestDistanceSquared) {
-                    secondDistanceSquared = bestDistanceSquared;
-                    secondOffset = bestOffset;
-                    bestDistanceSquared = distanceSquared;
-                    bestOffset = offset;
-                    bestCellHash = hash0;
-                } else if (distanceSquared < secondDistanceSquared) {
-                    secondDistanceSquared = distanceSquared;
-                    secondOffset = offset;
+                if ((offsetX == 0 && offsetY == 0 && offsetZ == 0) ||
+                    (offsetX == nearX && offsetY == 0 && offsetZ == 0) ||
+                    (offsetX == 0 && offsetY == nearY && offsetZ == 0) ||
+                    (offsetX == 0 && offsetY == 0 && offsetZ == nearZ)) {
+                    continue;
                 }
+                if (minimumYZSquared + axisMinimumSquaredX[static_cast<std::size_t>(offsetX + 1)] >=
+                    secondDistanceSquared) {
+                    continue;
+                }
+                evaluateCell(offsetX, offsetY, offsetZ);
             }
         }
     }
 
-    const glm::dvec3 separation = secondOffset - bestOffset;
+    const glm::dvec3 bestOffsetDouble = glm::dvec3(bestOffset);
+    const glm::dvec3 secondOffsetDouble = glm::dvec3(secondOffset);
+    const glm::dvec3 separation = secondOffsetDouble - bestOffsetDouble;
     const double separationLength = glm::length(separation);
-    const double normalizedEdge =
-        separationLength > 1.0e-9 ? glm::dot(0.5 * (bestOffset + secondOffset), separation / separationLength) : 0.0;
+    const double normalizedEdge = separationLength > 1.0e-9 ? glm::dot(0.5 * (bestOffsetDouble + secondOffsetDouble),
+                                                                       separation / separationLength)
+                                                            : 0.0;
     const std::uint64_t phaseHash = advanceMagmaCrustSplitMix64(bestCellHash ^ 0xA24BAED4963EE407ULL);
     const std::uint64_t periodHash = advanceMagmaCrustSplitMix64(phaseHash);
     return {std::max(0.0, normalizedEdge) * cellSizeMeters,
@@ -95,7 +141,10 @@ namespace {
                                    riftHalfWidth + transitionMeters);
     const double widthConservation =
         std::min(1.0, (2.4 * riftHalfWidth) / std::max(2.4 * riftHalfWidth, filterWidthMeters));
-    const double resolvedRift = std::pow(std::clamp(rawRift, 0.0, 1.0), 0.80) * (0.68 + 0.32 * widthConservation);
+    const double clampedRawRift = std::clamp(rawRift, 0.0, 1.0);
+    const double shapedRift =
+        (clampedRawRift > 0.0 && clampedRawRift < 1.0) ? std::pow(clampedRawRift, 0.80) : clampedRawRift;
+    const double resolvedRift = shapedRift * (0.68 + 0.32 * widthConservation);
 
     const double effectivePeriod =
         std::max(20.0, descriptor.cyclePeriodSeconds * hit.platePeriodJitter * (1.20 - 0.40 * superheatFraction));
@@ -109,7 +158,9 @@ namespace {
     const double resolvedFoundering = std::clamp(
         std::max(founderingPulse * marginBias, magmaCrustSmoothRamp(cycle, 0.93, 1.0) * 0.30 * marginBias), 0.0, 1.0);
     const double coolingProgress = std::clamp((cycle - founderingEnd) / std::max(0.1, 0.93 - founderingEnd), 0.0, 1.0);
-    const double resolvedAge = std::clamp(std::pow(coolingProgress, 0.45) * (1.0 - 0.85 * resolvedFoundering) +
+    const double shapedCooling =
+        (coolingProgress > 0.0 && coolingProgress < 1.0) ? std::pow(coolingProgress, 0.45) : coolingProgress;
+    const double resolvedAge = std::clamp(shapedCooling * (1.0 - 0.85 * resolvedFoundering) +
                                               0.14 * hit.plateThicknessBias + 0.08 * hit.surfaceRoughness,
                                           0.0, 1.0);
 
@@ -188,6 +239,32 @@ MagmaOceanCrustSample evaluateMagmaOceanCrust(const MagmaOceanCrustQuery& query,
         std::clamp((query.bulkTemperatureKelvin - query.solidusTemperatureKelvin) /
                        std::max(1.0, query.liquidusTemperatureKelvin - query.solidusTemperatureKelvin),
                    0.0, 1.0);
+    constexpr glm::vec3 hotMagmaScoriaAlbedoRgb{0.064f, 0.053f, 0.047f};
+    const double exposedArea = std::clamp(0.11 + 0.11 * superheatFraction, 0.05, 0.25);
+    const double incandescentRiftKelvin = query.bulkTemperatureKelvin * (0.95 + 0.05 * superheatFraction);
+    const double chilledFloorKelvin = 610.0 + 140.0 * superheatFraction;
+    const double youngCrustCeilingKelvin = 910.0 + 210.0 * superheatFraction;
+    if (query.photometricAreaAverageOnly) {
+        const double meanAgeUnit = 0.72 - 0.14 * superheatFraction;
+        const double crustSkinKelvin =
+            youngCrustCeilingKelvin - meanAgeUnit * (youngCrustCeilingKelvin - chilledFloorKelvin);
+        // Visible-band (555 nm, hc/(lambda*k_B) ~ 26,000 K) Wien photometric area average over chilled plates and
+        // exposed incandescent rifts so discrete camera exposure metering rays never alias on 0.22 m cracks.
+        const double photometricKelvin =
+            std::clamp(incandescentRiftKelvin / (1.0 - (incandescentRiftKelvin * std::log(exposedArea)) / 26'000.0),
+                       crustSkinKelvin, incandescentRiftKelvin);
+        const float crustWeightFloat = static_cast<float>(std::max(crustWeight, 0.65 * quenchedCollarWeight));
+        result.surfaceTemperatureKelvin = static_cast<float>(
+            std::max(1.0, baseBeforeCrustKelvin + crustWeight * (photometricKelvin - baseBeforeCrustKelvin)));
+        result.matteAlbedoRgb =
+            glm::mix(baseMatteAlbedoRgb,
+                     glm::mix(chilledBasaltAlbedoRgb, hotMagmaScoriaAlbedoRgb, static_cast<float>(exposedArea)),
+                     crustWeightFloat);
+        result.crustActivityWeight = crustWeightFloat;
+        result.exposedMagmaFraction = static_cast<float>(exposedArea);
+        return result;
+    }
+
     const glm::dvec3 worldMeters = query.surfaceDirectionUnit * std::max(query.planetRadiusMeters, 10'000.0);
     const double filterWidthMeters = std::max(0.25, query.filterWidthMeters);
     const std::uint64_t seed = query.worldCrustSeed != 0U ? query.worldCrustSeed : 0x4D41474D413031ULL;
@@ -209,11 +286,8 @@ MagmaOceanCrustSample evaluateMagmaOceanCrust(const MagmaOceanCrustQuery& query,
     const double safeAttributeWeight = std::max(1.0e-5, attributeWeightSum);
     const double combinedFoundering = std::clamp(weightedFoundering / safeAttributeWeight, 0.0, 1.0);
     const double combinedAge = std::clamp(weightedAge / safeAttributeWeight, 0.0, 1.0);
-    const double chilledFloorKelvin = 610.0 + 140.0 * superheatFraction;
-    const double youngCrustCeilingKelvin = 910.0 + 210.0 * superheatFraction;
     const double crustSkinKelvin =
         youngCrustCeilingKelvin - combinedAge * (youngCrustCeilingKelvin - chilledFloorKelvin);
-    const double incandescentRiftKelvin = query.bulkTemperatureKelvin * (0.95 + 0.05 * superheatFraction);
     const double founderingKelvin =
         crustSkinKelvin +
         combinedFoundering * (query.bulkTemperatureKelvin * (0.86 + 0.09 * superheatFraction) - crustSkinKelvin);
@@ -221,17 +295,20 @@ MagmaOceanCrustSample evaluateMagmaOceanCrust(const MagmaOceanCrustQuery& query,
         founderingKelvin +
         std::clamp(combinedRift, 0.0, 1.0) * std::max(0.0, incandescentRiftKelvin - founderingKelvin);
 
-    const double exposedArea = std::clamp(0.11 + 0.11 * superheatFraction, 0.05, 0.25);
-    const double radiativeMeanKelvin =
-        std::pow(std::pow(crustSkinKelvin, 4.0) +
-                     exposedArea * (std::pow(incandescentRiftKelvin, 4.0) - std::pow(crustSkinKelvin, 4.0)),
-                 0.25);
-    const double targetTemperatureKelvin =
-        radiativeMeanKelvin + std::clamp(visibilitySum, 0.0, 1.0) * (resolvedTemperatureKelvin - radiativeMeanKelvin);
+    const double clampedVisibility = std::clamp(visibilitySum, 0.0, 1.0);
+    double targetTemperatureKelvin = resolvedTemperatureKelvin;
+    if (clampedVisibility < 1.0) {
+        const double crustSquared = crustSkinKelvin * crustSkinKelvin;
+        const double riftSquared = incandescentRiftKelvin * incandescentRiftKelvin;
+        const double crustFourth = crustSquared * crustSquared;
+        const double riftFourth = riftSquared * riftSquared;
+        const double radiativeMeanKelvin = std::sqrt(std::sqrt(crustFourth + exposedArea * (riftFourth - crustFourth)));
+        targetTemperatureKelvin =
+            radiativeMeanKelvin + clampedVisibility * (resolvedTemperatureKelvin - radiativeMeanKelvin);
+    }
     const double finalTemperatureKelvin =
         baseBeforeCrustKelvin + crustWeight * (targetTemperatureKelvin - baseBeforeCrustKelvin);
 
-    constexpr glm::vec3 hotMagmaScoriaAlbedoRgb{0.064f, 0.053f, 0.047f};
     const float exposedMagma = static_cast<float>(std::clamp(std::max(combinedRift, combinedFoundering), 0.0, 1.0));
     const float crustWeightFloat = static_cast<float>(std::max(crustWeight, 0.65 * quenchedCollarWeight));
     result.elevationDeltaMeters = crustWeight * totalElevationDelta;

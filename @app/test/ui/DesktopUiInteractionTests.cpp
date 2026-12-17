@@ -5,9 +5,11 @@
 #include "camera/fn/OrbitalOrientationOperations.hpp"
 #include "ui/DesktopUiTestHelpers.hpp"
 
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <numbers>
+#include <utility>
 
 namespace derivean::application::test {
 namespace {
@@ -156,8 +158,34 @@ bool checkSingleClickAndDrag(render::device::GraphicsDevice& graphics) {
     // 4. Orbital globe left-drag & right-drag rotate in natural grab direction AND freely cross the pole (>180 deg).
     const auto viewport = desktop.planetViewport();
     const float density = desktop.displayDensityScale();
-    const float dragStartX = (static_cast<float>(viewport.x) + static_cast<float>(viewport.w) * 0.5f) / density;
-    const float dragStartY = (static_cast<float>(viewport.y) + static_cast<float>(viewport.h) * 0.5f) / density;
+    const float centerX = (static_cast<float>(viewport.x) + static_cast<float>(viewport.w) * 0.5f) / density;
+    const float centerY = (static_cast<float>(viewport.y) + static_cast<float>(viewport.h) * 0.5f) / density;
+    float dragStartX = centerX;
+    float dragStartY = centerY;
+    // Choose an unobstructed planet-canvas point near viewport center so an overlapping POI/bolide pin button does not
+    // intercept the initial pointer press.
+    const std::array<std::pair<float, float>, 9> candidateOffsets{{
+        {0.0f, 0.0f},
+        {42.0f, 0.0f},
+        {-42.0f, 0.0f},
+        {0.0f, 36.0f},
+        {0.0f, -36.0f},
+        {48.0f, 36.0f},
+        {-48.0f, 36.0f},
+        {48.0f, -36.0f},
+        {-48.0f, -36.0f},
+    }};
+    for (const auto& [offsetX, offsetY] : candidateOffsets) {
+        const float candidateX = centerX + offsetX;
+        const float candidateY = centerY + offsetY;
+        sendMouseMotion(desktop, candidateX, candidateY);
+        const auto* hovered = desktop.context() ? desktop.context()->GetHoverElement() : nullptr;
+        if (hovered == nullptr || hovered->GetTagName() != "button") {
+            dragStartX = candidateX;
+            dragStartY = candidateY;
+            break;
+        }
+    }
     const auto beforeLeftDrag = scene.planet.view();
     sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, dragStartX, dragStartY);
     sendMouseMotion(desktop, dragStartX + 90.0f, dragStartY + 45.0f);

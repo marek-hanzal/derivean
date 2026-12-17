@@ -78,6 +78,11 @@ struct ImageRegionStatistics {
     double meanGreen = 0.0;
     double meanBlue = 0.0;
     double luminanceStandardDeviation = 0.0;
+    double darkCrustPixelFraction = 0.0;
+    double incandescentPixelFraction = 0.0;
+    double incandescentMeanRed = 0.0;
+    double incandescentMeanGreen = 0.0;
+    double incandescentMeanBlue = 0.0;
 };
 
 [[nodiscard]] ImageRegionStatistics measureLowerHalfImageStatistics(const SDL_Surface& surface) {
@@ -92,7 +97,12 @@ struct ImageRegionStatistics {
     double sumBlue = 0.0;
     double sumLuminance = 0.0;
     double sumLuminanceSquared = 0.0;
+    double incandescentSumRed = 0.0;
+    double incandescentSumGreen = 0.0;
+    double incandescentSumBlue = 0.0;
     std::size_t sampleCount = 0U;
+    std::size_t darkCrustCount = 0U;
+    std::size_t incandescentCount = 0U;
     for (int row = rowBegin; row < rowEnd; ++row) {
         const auto* rowPixels = static_cast<const std::uint8_t*>(surface.pixels) + row * surface.pitch;
         for (int column = 0; column < surface.w; ++column) {
@@ -105,6 +115,15 @@ struct ImageRegionStatistics {
             sumBlue += blue;
             sumLuminance += luminance;
             sumLuminanceSquared += luminance * luminance;
+            if (luminance < 70.0) {
+                ++darkCrustCount;
+            }
+            if (luminance > 120.0) {
+                incandescentSumRed += red;
+                incandescentSumGreen += green;
+                incandescentSumBlue += blue;
+                ++incandescentCount;
+            }
             ++sampleCount;
         }
     }
@@ -118,6 +137,14 @@ struct ImageRegionStatistics {
     statistics.meanGreen = sumGreen * inverseCount;
     statistics.meanBlue = sumBlue * inverseCount;
     statistics.luminanceStandardDeviation = std::sqrt(variance);
+    statistics.darkCrustPixelFraction = static_cast<double>(darkCrustCount) * inverseCount;
+    statistics.incandescentPixelFraction = static_cast<double>(incandescentCount) * inverseCount;
+    if (incandescentCount > 0U) {
+        const double inverseIncandescent = 1.0 / static_cast<double>(incandescentCount);
+        statistics.incandescentMeanRed = incandescentSumRed * inverseIncandescent;
+        statistics.incandescentMeanGreen = incandescentSumGreen * inverseIncandescent;
+        statistics.incandescentMeanBlue = incandescentSumBlue * inverseIncandescent;
+    }
     return statistics;
 }
 
@@ -209,6 +236,8 @@ struct ImageRegionStatistics {
 struct PerimeterContinuityMetrics {
     double maximumOuterElevationStepMeters = 0.0;
     double maximumOuterTemperatureStepKelvin = 0.0;
+    double maximumBoundaryCrossingElevationJumpMeters = 0.0;
+    double maximumBoundaryCrossingTemperatureJumpKelvin = 0.0;
 };
 
 [[nodiscard]] PerimeterContinuityMetrics measurePatchPerimeterContinuity(
@@ -219,6 +248,11 @@ struct PerimeterContinuityMetrics {
     }
     const auto& flow = *relief.localFlow;
     std::uint32_t hint = engine::surfaceExplorer::invalidDelaunayTriangleHint;
+    const engine::regionalCrustCascade::RegionalCascadeSamplingOptions photometricOptions{
+        .anchorDistanceMeters = flow.halfExtentMeters,
+        .forceAuthoritativeStageB = false,
+        .allowNonBlockingVisualFallback = true,
+    };
     constexpr int rayCount = 8;
     constexpr double radialStepMeters = 0.5;
     for (int rayIndex = 0; rayIndex < rayCount; ++rayIndex) {
@@ -236,8 +270,8 @@ struct PerimeterContinuityMetrics {
                                flow.eastAxisUnit * ((radiusOffset * cosineAngle) / flow.planetRadiusMeters) +
                                flow.southAxisUnit * ((radiusOffset * sineAngle) / flow.planetRadiusMeters));
             double continuousElevation = 0.0;
-            const auto sample =
-                engine::surfaceExplorer::sampleSurfaceReliefWithHint(relief, direction, hint, &continuousElevation);
+            const auto sample = engine::surfaceExplorer::sampleSurfaceReliefWithHint(
+                relief, direction, hint, &continuousElevation, &photometricOptions);
             if (hasPrevious) {
                 metrics.maximumOuterElevationStepMeters = std::max(metrics.maximumOuterElevationStepMeters,
                                                                    std::abs(continuousElevation - previousElevation));
@@ -249,6 +283,29 @@ struct PerimeterContinuityMetrics {
             previousTemperature = sample.surfaceTemperatureKelvin;
             hasPrevious = true;
         }
+        // Directly verify the full 0.25 m crusted surface has zero temperature/elevation seam jump across the exact
+        // circular r = halfExtentMeters perimeter boundary (20-micrometer straddle isolates any true seam cliff from
+        // the continuous 8,400 K/m incandescent rift gradient).
+        const glm::dvec3 insideDirection = glm::normalize(
+            flow.centerDirectionUnit +
+            flow.eastAxisUnit * (((flow.halfExtentMeters - 1.0e-5) * cosineAngle) / flow.planetRadiusMeters) +
+            flow.southAxisUnit * (((flow.halfExtentMeters - 1.0e-5) * sineAngle) / flow.planetRadiusMeters));
+        const glm::dvec3 outsideDirection = glm::normalize(
+            flow.centerDirectionUnit +
+            flow.eastAxisUnit * (((flow.halfExtentMeters + 1.0e-5) * cosineAngle) / flow.planetRadiusMeters) +
+            flow.southAxisUnit * (((flow.halfExtentMeters + 1.0e-5) * sineAngle) / flow.planetRadiusMeters));
+        double insideElevation = 0.0;
+        double outsideElevation = 0.0;
+        const auto insideSample =
+            engine::surfaceExplorer::sampleSurfaceReliefWithHint(relief, insideDirection, hint, &insideElevation);
+        const auto outsideSample =
+            engine::surfaceExplorer::sampleSurfaceReliefWithHint(relief, outsideDirection, hint, &outsideElevation);
+        metrics.maximumBoundaryCrossingElevationJumpMeters =
+            std::max(metrics.maximumBoundaryCrossingElevationJumpMeters, std::abs(outsideElevation - insideElevation));
+        metrics.maximumBoundaryCrossingTemperatureJumpKelvin =
+            std::max(metrics.maximumBoundaryCrossingTemperatureJumpKelvin,
+                     static_cast<double>(
+                         std::abs(outsideSample.surfaceTemperatureKelvin - insideSample.surfaceTemperatureKelvin)));
     }
     return metrics;
 }
@@ -497,15 +554,23 @@ bool verifySurfaceFlowStress(render::device::GraphicsDevice&) {
         if (initialSurface) {
             const auto statistics = measureLowerHalfImageStatistics(*initialSurface);
             std::printf("[surface-flow-stress] Year-0 2261K auto-exposure: scale=%.4f (%.2f EV) groundRGB=(%.1f, %.1f, "
-                        "%.1f) lumStd=%.2f\n",
+                        "%.1f) lumStd=%.2f | darkCrust=%.1f%% incandescent=%.1f%% incRGB=(%.1f, %.1f, %.1f)\n",
                         initialMagmaExposureScale, std::log2(std::max(initialMagmaExposureScale / 0.94f, 1.0e-6f)),
                         statistics.meanRed, statistics.meanGreen, statistics.meanBlue,
-                        statistics.luminanceStandardDeviation);
+                        statistics.luminanceStandardDeviation, 100.0 * statistics.darkCrustPixelFraction,
+                        100.0 * statistics.incandescentPixelFraction, statistics.incandescentMeanRed,
+                        statistics.incandescentMeanGreen, statistics.incandescentMeanBlue);
             checkStep(initialMagmaExposureScale > 0.005f && initialMagmaExposureScale < 0.12f,
                       "auto-exposure stops down 2261 K magma ocean (zero static white-out)");
-            checkStep(statistics.meanBlue < 130.0 && statistics.meanRed > statistics.meanBlue + 80.0,
-                      "2261 K magma renders rich golden-amber instead of clipped cream-white");
-            checkStep(statistics.luminanceStandardDeviation > 1.0, "2261 K voxel step relief retains visible contrast");
+            checkStep(statistics.meanBlue < 130.0 && statistics.meanRed > statistics.meanGreen &&
+                          statistics.meanGreen > statistics.meanBlue &&
+                          statistics.meanRed > statistics.meanBlue + 40.0 &&
+                          statistics.incandescentPixelFraction > 0.10 && statistics.darkCrustPixelFraction > 0.20 &&
+                          statistics.incandescentMeanBlue < 150.0 &&
+                          statistics.incandescentMeanRed > statistics.incandescentMeanBlue + 90.0,
+                      "2261 K crusted magma renders dark basalt slabs with rich golden-amber incandescent rifts");
+            checkStep(statistics.luminanceStandardDeviation > 25.0,
+                      "2261 K basaltic crust + incandescent rifts retain strong visual contrast");
         }
         checkStep(verifyHorizonPitchExposureSmoothnessAndAdaptation(scene),
                   "horizon pitch exposure sweep (+10 deg -> -20 deg) C1 smooth + temporal eye adaptation");
@@ -613,11 +678,16 @@ bool verifySurfaceFlowStress(render::device::GraphicsDevice&) {
         }
         if (scene.planet.surfaceState().relief && scene.planet.surfaceState().relief->localFlow) {
             const auto perimeter = measurePatchPerimeterContinuity(*scene.planet.surfaceState().relief);
-            std::printf("[surface-flow-stress] perimeter continuity: maxOuterElevStep=%.4f m maxOuterTempStep=%.3f K\n",
-                        perimeter.maximumOuterElevationStepMeters, perimeter.maximumOuterTemperatureStepKelvin);
-            checkStep(perimeter.maximumOuterElevationStepMeters < 0.30,
+            std::printf("[surface-flow-stress] perimeter continuity: maxOuterElevStep=%.4f m maxOuterTempStep=%.3f K "
+                        "boundaryCross=(%.4f m, %.3f K)\n",
+                        perimeter.maximumOuterElevationStepMeters, perimeter.maximumOuterTemperatureStepKelvin,
+                        perimeter.maximumBoundaryCrossingElevationJumpMeters,
+                        perimeter.maximumBoundaryCrossingTemperatureJumpKelvin);
+            checkStep(perimeter.maximumOuterElevationStepMeters < 0.30 &&
+                          perimeter.maximumBoundaryCrossingElevationJumpMeters < 0.05,
                       "smooth circular C^2 patch perimeter (< 0.30 m per 0.5 m step, zero box cliff)");
-            checkStep(perimeter.maximumOuterTemperatureStepKelvin < 5.0,
+            checkStep(perimeter.maximumOuterTemperatureStepKelvin < 5.0 &&
+                          perimeter.maximumBoundaryCrossingTemperatureJumpKelvin < 5.0,
                       "smooth patch perimeter temperature (< 5 K per 0.5 m step, zero temperature cliff)");
         }
         const auto surgeSurface = renderAndDownload("01_wave_trough_smooth_thermal");

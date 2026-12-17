@@ -160,7 +160,14 @@ PlanetControl::Result PlanetControl::stepSurfaceMotion(const SurfaceMotion& moti
         surfaceCollision_ = std::make_unique<SurfacePlayerCollision>();
     }
     const auto& snapshot = *status.snapshot;
-    synchronizeSurfaceWithSnapshot(snapshot);
+    const std::uint64_t snapshotMatterRevision =
+        (snapshot.sample && snapshot.sample->matter && snapshot.sample->matter->fields)
+            ? snapshot.sample->matter->fields->revision
+            : 0U;
+    if (!surface_.relief || surface_.relief->sourceRunIdentity != snapshot.runIdentity ||
+        surface_.relief->sourceMatterRevision != snapshotMatterRevision) {
+        synchronizeSurfaceWithSnapshot(snapshot);
+    }
     SurfaceMotion effectiveMotion = motion;
     effectiveMotion.cruiseMetersPerSecond = surface_.cruiseMetersPerSecond;
     const double radiusMeters = snapshot.reference.meanSurfaceRadiusMeters;

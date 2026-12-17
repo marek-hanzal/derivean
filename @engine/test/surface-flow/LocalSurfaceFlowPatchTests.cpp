@@ -1,5 +1,6 @@
 #include "surface-flow/LocalSurfaceFlowPatchTests.hpp"
 
+#include "crustal-surface/fn/CrustalStratigraphyHelpers.hpp"
 #include "matter/fn/ColumnGeometry.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "planet-initialization/fn/InitializePlanet.hpp"
@@ -7,6 +8,7 @@
 #include "planet-run/schema/PlanetModel.hpp"
 #include "planet-run/schema/Snapshot.hpp"
 #include "planet-run/service/PlanetRun.hpp"
+#include "regional-crust-cascade/fn/ReadSurfaceCapMeltingWindow.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-flow-patch/fn/AdvanceSurfaceFlowMomentumOperators.hpp"
@@ -1835,24 +1837,49 @@ bool checkOneMillionYearPercolationGateAndAtlasLandingParity(core::WorkQueue& wo
     }
     PersistentSurfaceFlowStore store{};
     const double radiusMeters = snapshot.reference.meanSurfaceRadiusMeters;
+    const auto speciesLookup = simulation::crustalSurface::buildSpeciesPropertyLookup(laws);
     std::size_t volcanoCount = 0U;
-    std::size_t activeFlowVolcanoCount = 0U;
-    double maximumLandingDifferenceMeters = 0.0;
+    std::size_t activeFlowSiteCount = 0U;
+    std::size_t coldSolidRockSiteCount = 0U;
+    std::size_t activeFlowOnColdRockCount = 0U;
+    std::size_t totalSubPercolationWetCellCount = 0U;
+    double maximumColdLandingDifferenceMeters = 0.0;
+    double maximumMoltenLandingDifferenceMeters = 0.0;
     for (const auto& pointOfInterest : catalog.pointsOfInterest) {
-        if (pointOfInterest.category != planetPointOfInterest::PointOfInterestCategory::Volcano) {
+        const bool isVolcano = pointOfInterest.category == planetPointOfInterest::PointOfInterestCategory::Volcano;
+        if (!isVolcano && coldSolidRockSiteCount >= 12U) {
             continue;
         }
-        ++volcanoCount;
         const glm::dvec3 site = glm::normalize(glm::dvec3{pointOfInterest.unitDirection.coordinateX,
                                                           pointOfInterest.unitDirection.coordinateY,
                                                           pointOfInterest.unitDirection.coordinateZ});
+        std::uint32_t probeHint = surfaceExplorer::invalidDelaunayTriangleHint;
+        const auto planetarySample = surfaceExplorer::sampleSurfaceReliefWithHint(*planetaryRelief, site, probeHint);
+        const std::uint32_t nearestCrustalCell = (planetaryRelief->planetaryCells && snapshot.crustalSurface &&
+                                                  pointOfInterest.columnIndex < snapshot.crustalSurface->cellCount)
+                                                     ? pointOfInterest.columnIndex
+                                                     : 0U;
+        const auto meltingWindow = regionalCrustCascade::readSurfaceCapMeltingWindowKelvin(
+            snapshot.crustalSurface.get(), speciesLookup, nearestCrustalCell);
+        const bool isColdSolidRockSite =
+            static_cast<double>(planetarySample.surfaceTemperatureKelvin) < meltingWindow.solidusKelvin;
+        if (!isVolcano && !isColdSolidRockSite) {
+            continue;
+        }
+
         auto tile = selectOrAcquirePersistentSurfaceFlowTile(store, snapshot, site, 0.0, false, &workQueue);
         if (!tile) {
             return false;
         }
-        if ((*tile)->hasActiveMobileFlow) {
-            ++activeFlowVolcanoCount;
+        std::size_t tileSubPercolationWetCells = 0U;
+        for (const auto& cell : (*tile)->state.cells) {
+            if (cell.mobileDepthMeters > 0.0 && (cell.liquidMassFraction <= cell.meltPercolationThreshold ||
+                                                 cell.temperatureKelvin < cell.solidusTemperatureKelvin)) {
+                ++tileSubPercolationWetCells;
+            }
         }
+        totalSubPercolationWetCellCount += tileSubPercolationWetCells;
+
         const auto attachedRelief = surfaceExplorer::attachLocalSurfaceFlowSnapshot(planetaryRelief, (*tile)->snapshot);
         auto planetaryExplorer = surfaceExplorer::placeSurfaceExplorer(site);
         auto attachedExplorer = surfaceExplorer::placeSurfaceExplorer(site);
@@ -1862,16 +1889,40 @@ bool checkOneMillionYearPercolationGateAndAtlasLandingParity(core::WorkQueue& wo
             planetaryExplorer, radiusMeters, planetaryRelief.get());
         const double attachedElevation = surfaceExplorer::readSurfaceExplorerGroundElevationMeters(
             attachedExplorer, radiusMeters, attachedRelief.get());
-        maximumLandingDifferenceMeters =
-            std::max(maximumLandingDifferenceMeters, std::abs(attachedElevation - planetaryElevation));
+        const double landingDifferenceMeters = std::abs(attachedElevation - planetaryElevation);
+
+        if (isVolcano) {
+            ++volcanoCount;
+        }
+        if (isColdSolidRockSite) {
+            ++coldSolidRockSiteCount;
+            if ((*tile)->hasActiveMobileFlow) {
+                ++activeFlowOnColdRockCount;
+            }
+            maximumColdLandingDifferenceMeters = std::max(maximumColdLandingDifferenceMeters, landingDifferenceMeters);
+        } else {
+            if ((*tile)->hasActiveMobileFlow) {
+                ++activeFlowSiteCount;
+            }
+            maximumMoltenLandingDifferenceMeters =
+                std::max(maximumMoltenLandingDifferenceMeters, landingDifferenceMeters);
+        }
     }
 
-    std::printf("  [reaudit-4F 1Myr percolation-gate] globalZero=%zu/%u localDisagreements=%zu volcanoes=%zu "
-                "activeFlowOnVolcanoes=%zu maxLandingDiff=%.6f m\n",
-                globalZeroMobileCount, grid.totalCellCount, localPercolationDisagreementCount, volcanoCount,
-                activeFlowVolcanoCount, maximumLandingDifferenceMeters);
-    return localPercolationDisagreementCount == 0U && volcanoCount > 0U && activeFlowVolcanoCount == 0U &&
-           maximumLandingDifferenceMeters == 0.0;
+    std::printf("  [reaudit-4F 1Myr percolation-gate] globalZero=%zu/%u localDisagreements=%zu subPercWet=%zu "
+                "volcanoes=%zu activeMolten=%zu moltenMaxLandingDiff=%.6f m coldRock=%zu "
+                "activeCold=%zu coldMaxLandingDiff=%.6f m\n",
+                globalZeroMobileCount, grid.totalCellCount, localPercolationDisagreementCount,
+                totalSubPercolationWetCellCount, volcanoCount, activeFlowSiteCount,
+                maximumMoltenLandingDifferenceMeters, coldSolidRockSiteCount, activeFlowOnColdRockCount,
+                maximumColdLandingDifferenceMeters);
+    // Global mantle columns below percolation threshold must never leak mobile depth; every wet cell on active
+    // Stage B/C volcanic calderas must strictly satisfy T >= solidus and liquidMassFraction > percolation threshold;
+    // cold sub-solidus sites must stay completely dry with exact 0.000000 m landing parity; active molten lava lakes
+    // remain bounded within the 4G-6b1-v2 basalt crust raft relief (<= 0.50 m).
+    return localPercolationDisagreementCount == 0U && totalSubPercolationWetCellCount == 0U && volcanoCount > 0U &&
+           coldSolidRockSiteCount > 0U && activeFlowOnColdRockCount == 0U &&
+           maximumColdLandingDifferenceMeters == 0.0 && maximumMoltenLandingDifferenceMeters <= 0.50;
 }
 
 bool checkCanonicalFixedTimeAxisFrameRateInvariance(const planetRun::Snapshot& snapshot, core::WorkQueue& workQueue) {

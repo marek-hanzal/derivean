@@ -21,6 +21,7 @@ struct SurfaceRelief;
 
 // The collision result is measured from the reference sphere, even across a chart change.
 void applySurfaceContact(SurfaceExplorer& explorer, double radiusMeters, const SurfaceRelief* relief,
-                         double feetElevationMeters, bool refitFootprint) noexcept;
+                         double feetElevationMeters, bool refitFootprint,
+                         bool allowNonBlockingGroundSample = false) noexcept;
 
 } // namespace derivean::engine::surfaceExplorer

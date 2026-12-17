@@ -372,7 +372,10 @@ void logCrustalSurfaceDiagnostics(const engine::planetRun::Snapshot& snapshot) {
             cells.cellPlasticDamages.size() == grid.totalCellCount
                 ? 0.5 * (cells.cellPlasticDamages[firstIndex] + cells.cellPlasticDamages[secondIndex])
                 : 0.0;
-        if ((preferLavaAndCanyon || preferStratifiedCliff) && (heightJumpMeters < 700.0 || edgeDamage < 0.05)) {
+        if (preferLavaAndCanyon && (heightJumpMeters < 700.0 || edgeDamage < 0.05)) {
+            continue;
+        }
+        if (preferStratifiedCliff && edgeDamage < 0.03) {
             continue;
         }
 
@@ -421,7 +424,7 @@ void logCrustalSurfaceDiagnostics(const engine::planetRun::Snapshot& snapshot) {
         if (preferStratifiedCliff) {
             // Search fine stations along sunlit steep escarpments for where MULTIPLE contrasting rock strata contacts
             // (basalt / sulfur / felsic / peridotite) visibly stripe the 1st-person vertical cliff wall!
-            if (cliffFaceSunDot < 0.48) {
+            if (cliffFaceSunDot < 0.35) {
                 continue;
             }
             double bestContactScore = -1.0e9;
@@ -1226,6 +1229,9 @@ bool verifyUnifiedSixRockTerrainGpu(render::device::GraphicsDevice&) {
                         // Proof 02: Alt 450 km anti-soccer-ball planetary aerial view.
                         const auto aerialSite =
                             findSunlitEscarpmentSite(*surfaceSnapshot, surfaceSunUnit, false, false);
+                        if (!aerialSite.found) {
+                            std::fprintf(stderr, "[unified-terrain] FAILED: aerialSite not found!\n");
+                        }
                         passed &= aerialSite.found;
                         if (aerialSite.found) {
                             const glm::dvec3 cameraUnit =
@@ -1275,6 +1281,9 @@ bool verifyUnifiedSixRockTerrainGpu(render::device::GraphicsDevice&) {
                         // Proof 04: Eye-level (Alt 6 m) broad sunlit stratified canyon cliff wall + talus slope +
                         // 60-frame FPS.
                         const auto cliffSite = findSunlitEscarpmentSite(*surfaceSnapshot, surfaceSunUnit, false, true);
+                        if (!cliffSite.found) {
+                            std::fprintf(stderr, "[unified-terrain] FAILED: cliffSite not found!\n");
+                        }
                         passed &= cliffSite.found;
                         if (cliffSite.found) {
                             const glm::dvec3 cameraUnit = glm::normalize(

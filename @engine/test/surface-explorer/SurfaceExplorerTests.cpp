@@ -23,6 +23,7 @@
 #include "surface-relief/fn/ComputeMatteSurfaceAlbedo.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "surface-relief/fn/PrepareSurfaceRelief.hpp"
+#include "thermodynamics/constant/ComponentKeys.hpp"
 #include "voronoi-sphere/fn/BuildVoronoiSphereGrid.hpp"
 
 #include <cmath>
@@ -363,14 +364,25 @@ bool checkAbsoluteFlightElevationAndCacheParity() {
     std::vector<double> elevations(cellCount, -50.0);
     std::vector<double> temperatures(cellCount, 290.0);
     std::vector<glm::vec3> albedos(cellCount, {0.22f, 0.21f, 0.20f});
-    std::vector<float> damages(cellCount, 0.45f);
+    std::vector<float> damages(cellCount, 0.05f);
     std::vector<CellStratigraphySummary> stratigraphy(cellCount);
+    for (auto& cell : stratigraphy) {
+        cell.upperLayerThicknessesMeters = {120.0f, 350.0f, 600.0f};
+        cell.layerCompetence = {0.92f, 0.55f, 0.80f, 0.85f};
+    }
 
     std::uint32_t peakCellIndex = 0U;
     double bestDotProduct = -2.0;
     for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
         const auto& direction = grid->cellDirections[cellIndex];
-        elevations[cellIndex] = -50.0 + 180.0 * direction.coordinateY;
+        const double latitude = std::asin(std::clamp(direction.coordinateY, -1.0, 1.0));
+        if (direction.coordinateZ > 0.35 && std::abs(latitude) < 0.65) {
+            const double envelope = std::exp(-((latitude * latitude) / (0.28 * 0.28)));
+            elevations[cellIndex] = 900.0 * envelope;
+            damages[cellIndex] = static_cast<float>(0.80 * envelope);
+        } else {
+            elevations[cellIndex] = -50.0 + 180.0 * direction.coordinateY;
+        }
         const double alignment = direction.coordinateZ;
         if (alignment > bestDotProduct) {
             bestDotProduct = alignment;
@@ -385,23 +397,36 @@ bool checkAbsoluteFlightElevationAndCacheParity() {
     crustalSurface->revision = 1U;
     crustalSurface->planetRadiusMeters = radiusMeters;
     crustalSurface->surfaceElevationMeters.resize(cellCount);
+    crustalSurface->plateVelocityEastMetersPerSecond.assign(cellCount, 0.0f);
+    crustalSurface->plateVelocityNorthMetersPerSecond.assign(cellCount, 0.0f);
+    crustalSurface->strainRateInvariantPerSecond.assign(cellCount, 0.0f);
     for (std::size_t index = 0U; index < cellCount; ++index) {
         crustalSurface->surfaceElevationMeters[index] = static_cast<float>(elevations[index]);
+        const auto& direction = grid->cellDirections[index];
+        const double latitude = std::asin(std::clamp(direction.coordinateY, -1.0, 1.0));
+        if (direction.coordinateZ > 0.35 && std::abs(latitude) < 0.65) {
+            const double envelope = std::exp(-((latitude * latitude) / (0.28 * 0.28)));
+            crustalSurface->plateVelocityNorthMetersPerSecond[index] =
+                static_cast<float>(-1.8e-9 * std::tanh(latitude / 0.14));
+            crustalSurface->strainRateInvariantPerSecond[index] = static_cast<float>(3.5e-15 * envelope);
+        }
     }
-    crustalSurface->plateVelocityEastMetersPerSecond.assign(cellCount, 0.03f);
-    crustalSurface->plateVelocityNorthMetersPerSecond.assign(cellCount, 0.01f);
     crustalSurface->plasticDamage = damages;
-    crustalSurface->strainRateInvariantPerSecond.assign(cellCount, 2.0e-15f);
     crustalSurface->surfaceSkinTemperatureKelvin.assign(cellCount, 290.0f);
     crustalSurface->emplacedSurfaceFluidThicknessMeters.assign(cellCount, 0.0f);
     crustalSurface->surfaceFluidHeatFluxWattsPerSquareMeter.assign(cellCount, 0.0f);
     for (std::uint32_t layerIndex = 0U; layerIndex < simulation::crustalSurface::crustalStratigraphyLayerCount;
          ++layerIndex) {
-        crustalSurface->layerThicknessMeters[layerIndex].assign(cellCount, layerIndex == 0U ? 20'000.0f : 0.0f);
-        crustalSurface->layerPrimarySpeciesKeys[layerIndex].assign(cellCount, 1U);
+        crustalSurface->layerThicknessMeters[layerIndex].assign(cellCount, 4'500.0f);
+        crustalSurface->layerPrimarySpeciesKeys[layerIndex].assign(
+            cellCount, static_cast<std::uint8_t>(simulation::thermodynamics::basaltComponent));
         crustalSurface->layerSecondarySpeciesKeys[layerIndex].assign(cellCount, 0U);
         crustalSurface->layerSecondaryFractionBytes[layerIndex].assign(cellCount, 0U);
     }
+    // Active molten basalt volcanic arc on the convergent suture at peakCellIndex (T > liquidus so fluid mobility
+    // is physically active; cold 290 K rock elsewhere remains rigidly immobile under 4G-4d/4e melt-mobility gating).
+    temperatures[peakCellIndex] = 1'700.0;
+    crustalSurface->surfaceSkinTemperatureKelvin[peakCellIndex] = 1'700.0f;
     crustalSurface->emplacedSurfaceFluidThicknessMeters[peakCellIndex] = 2'600.0f;
     crustalSurface->surfaceFluidHeatFluxWattsPerSquareMeter[peakCellIndex] = 220.0f;
     crustalSurface->layerThicknessMeters[simulation::crustalSurface::surfaceCapLayerIndex][peakCellIndex] = 2'600.0f;

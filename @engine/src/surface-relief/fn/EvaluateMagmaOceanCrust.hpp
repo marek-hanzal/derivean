@@ -23,6 +23,7 @@ struct MagmaOceanCrustQuery {
     double filterWidthMeters = 0.25;
     std::uint64_t worldCrustSeed = 0U;
     bool assumeGlobalOceanDepthAndMelt = false;
+    bool photometricAreaAverageOnly = false;
 };
 
 struct MagmaOceanCrustSample {
@@ -63,6 +64,13 @@ inline constexpr double farStaticMagmaCrustRefreshSeconds = 8.0;
     return static_cast<double>(bits >> 11U) * (1.0 / 9007199254740992.0);
 }
 
+[[nodiscard]] inline glm::vec3 magmaCrustHashToSignedTripleFloat(std::uint64_t bits) noexcept {
+    constexpr float inverseChannel = 2.0f / 2097151.0f;
+    return {static_cast<float>(bits & 0x1FFFFFULL) * inverseChannel - 1.0f,
+            static_cast<float>((bits >> 21U) & 0x1FFFFFULL) * inverseChannel - 1.0f,
+            static_cast<float>((bits >> 42U) & 0x1FFFFFULL) * inverseChannel - 1.0f};
+}
+
 [[nodiscard]] inline glm::dvec3 magmaCrustHashToSignedTriple(std::uint64_t bits) noexcept {
     constexpr double inverseChannel = 2.0 / 2097151.0;
     return {static_cast<double>(bits & 0x1FFFFFULL) * inverseChannel - 1.0,
@@ -81,24 +89,22 @@ inline constexpr double farStaticMagmaCrustRefreshSeconds = 8.0;
 
 [[nodiscard]] inline glm::dvec3 evaluateMagmaCrustVectorNoise3d(const glm::dvec3& point, std::uint64_t seed) noexcept {
     const glm::dvec3 floored = glm::floor(point);
-    const glm::dvec3 fraction = point - floored;
-    const glm::dvec3 smooth = fraction * fraction * (3.0 - 2.0 * fraction);
+    const glm::vec3 fraction = glm::vec3(point - floored);
+    const glm::vec3 smooth = fraction * fraction * (3.0f - 2.0f * fraction);
     const auto baseX = static_cast<std::int64_t>(floored.x);
     const auto baseY = static_cast<std::int64_t>(floored.y);
     const auto baseZ = static_cast<std::int64_t>(floored.z);
-    glm::dvec3 accumulated{0.0, 0.0, 0.0};
-    for (std::int64_t offsetZ = 0; offsetZ <= 1; ++offsetZ) {
-        const double weightZ = offsetZ == 0 ? (1.0 - smooth.z) : smooth.z;
-        for (std::int64_t offsetY = 0; offsetY <= 1; ++offsetY) {
-            const double weightYZ = weightZ * (offsetY == 0 ? (1.0 - smooth.y) : smooth.y);
-            for (std::int64_t offsetX = 0; offsetX <= 1; ++offsetX) {
-                const double weight = weightYZ * (offsetX == 0 ? (1.0 - smooth.x) : smooth.x);
-                accumulated += weight * magmaCrustHashToSignedTriple(hashMagmaCrustLattice3d(
-                                            baseX + offsetX, baseY + offsetY, baseZ + offsetZ, seed));
-            }
-        }
-    }
-    return accumulated;
+    const auto sampleCorner = [&](std::int64_t offsetX, std::int64_t offsetY, std::int64_t offsetZ) noexcept {
+        return magmaCrustHashToSignedTripleFloat(
+            hashMagmaCrustLattice3d(baseX + offsetX, baseY + offsetY, baseZ + offsetZ, seed));
+    };
+    const glm::vec3 corner00 = glm::mix(sampleCorner(0, 0, 0), sampleCorner(1, 0, 0), smooth.x);
+    const glm::vec3 corner10 = glm::mix(sampleCorner(0, 1, 0), sampleCorner(1, 1, 0), smooth.x);
+    const glm::vec3 corner01 = glm::mix(sampleCorner(0, 0, 1), sampleCorner(1, 0, 1), smooth.x);
+    const glm::vec3 corner11 = glm::mix(sampleCorner(0, 1, 1), sampleCorner(1, 1, 1), smooth.x);
+    const glm::vec3 blended =
+        glm::mix(glm::mix(corner00, corner10, smooth.y), glm::mix(corner01, corner11, smooth.y), smooth.z);
+    return glm::dvec3(blended);
 }
 
 // Fast O(1) gate returning true only when a planetary or flow sample can produce nonzero basaltic crust modulation.

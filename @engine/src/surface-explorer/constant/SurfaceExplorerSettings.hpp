@@ -10,6 +10,7 @@ inline constexpr double flightMetersPerSecond = 12.0;
 inline constexpr double boostedFlightMetersPerSecond = 75.0;
 inline constexpr double flightBoostHeightMeters = 1000.0;
 inline constexpr double maximumFlightBoostScale = 64.0;
+inline constexpr double highSpeedFlightNonBlockingSpeedMetersPerSecond = 150.0;
 inline constexpr double eyeHeightMeters = 1.65;
 // Physical maximum stair climb height [meters]. Derives layer count from surfaceCellsPerMeter so 0.25 m voxels
 // climb 1 layer (0.25 m) and 0.125 m voxels climb 3 layers (0.375 m) while taller ledges drop under gravity.

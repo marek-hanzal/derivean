@@ -26,6 +26,7 @@ namespace derivean::engine::surfaceFlowPatch {
 // upwind momentum advection, Flather open-boundary radiation, and Moon + Sun degree-2 tidal forcing.
 struct LocalSurfaceFlowPatch {
     WorldSurfaceFlowTileKey tileKey{};
+    std::uint64_t planetSeed = 0U;
     std::uint64_t sourceRunIdentity = 0U;
     std::uint64_t sourceMatterRevision = 0U;
     std::uint64_t patchRevision = 0U;

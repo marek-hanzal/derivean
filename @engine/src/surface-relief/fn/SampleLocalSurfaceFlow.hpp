@@ -1,3 +1,5 @@
+// Cohesive local surface-flow overlay sampler (~253 lines): owns gnomonic patch projection, bilinear shoreline
+// attribute blending, basaltic magma-ocean crust composition, and mobile depth queries.
 #pragma once
 
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
@@ -74,13 +76,11 @@ namespace derivean::engine::surfaceExplorer {
 // Evaluates the world-fixed basaltic magma-ocean crust modulation for an already-interpolated local flow point.
 // Activates strictly when the snapshot carries valid silicate melting bounds and genuine molten fluid depth/melt;
 // returns false (exact 0.000000 perturbation) on synthetic test grids without melting bounds or on dry solid rock.
-[[nodiscard]] inline bool applyMagmaOceanCrustToFlowOverlay(const LocalSurfaceFlowSnapshot& patch,
-                                                            glm::dvec3 surfaceDirectionUnit, double filterWidthMeters,
-                                                            double bulkTemperatureKelvin, double mobileDepthMeters,
-                                                            double liquidMassFraction, double& elevationMetersInOut,
-                                                            float& temperatureKelvinInOut,
-                                                            glm::vec3& matteAlbedoRgbInOut,
-                                                            bool assumeGlobalOceanDepthAndMelt = false) noexcept {
+[[nodiscard]] inline bool applyMagmaOceanCrustToFlowOverlay(
+    const LocalSurfaceFlowSnapshot& patch, glm::dvec3 surfaceDirectionUnit, double filterWidthMeters,
+    double bulkTemperatureKelvin, double mobileDepthMeters, double liquidMassFraction, double& elevationMetersInOut,
+    float& temperatureKelvinInOut, glm::vec3& matteAlbedoRgbInOut, bool assumeGlobalOceanDepthAndMelt = false,
+    bool photometricAreaAverageOnly = false) noexcept {
     if (patch.useUniformAmbientShaderCooling || !hasValidAmbientMoltenSkinParameters(patch) ||
         !(patch.planetRadiusMeters > 0.0)) {
         return false;
@@ -105,6 +105,7 @@ namespace derivean::engine::surfaceExplorer {
         .filterWidthMeters = filterWidthMeters,
         .worldCrustSeed = patch.worldCrustSeed,
         .assumeGlobalOceanDepthAndMelt = assumeGlobalOceanDepthAndMelt,
+        .photometricAreaAverageOnly = photometricAreaAverageOnly,
     };
     const MagmaOceanCrustSample crust = evaluateMagmaOceanCrust(crustQuery, matteAlbedoRgbInOut);
     if (!(crust.crustActivityWeight > 1.0e-5f)) {
@@ -165,8 +166,8 @@ namespace derivean::engine::surfaceExplorer {
                                                         glm::dvec3 surfaceDirection, double baseElevationMeters,
                                                         float baseTemperatureKelvin, glm::vec3 baseAlbedoRgb,
                                                         double& outElevationMeters, float& outTemperatureKelvin,
-                                                        glm::vec3& outAlbedoRgb,
-                                                        double filterWidthMeters = 0.25) noexcept {
+                                                        glm::vec3& outAlbedoRgb, double filterWidthMeters = 0.25,
+                                                        bool photometricAreaAverageOnly = false) noexcept {
     glm::dvec2 localMeters{};
     if (!projectDirectionOntoLocalFlowPatch(patch, surfaceDirection, localMeters)) {
         return false;
@@ -201,7 +202,7 @@ namespace derivean::engine::surfaceExplorer {
     static_cast<void>(applyMagmaOceanCrustToFlowOverlay(
         patch, surfaceDirection, filterWidthMeters, static_cast<double>(blended.bulkTemperatureKelvin),
         static_cast<double>(blended.mobileDepthMeters), static_cast<double>(blended.liquidMassFraction), patchElevation,
-        patchTemperature, patchAlbedo, false));
+        patchTemperature, patchAlbedo, false, photometricAreaAverageOnly));
 
     const double radialClearance = patch.halfExtentMeters - radialDistance;
     double blendWeight = 1.0;
@@ -216,9 +217,9 @@ namespace derivean::engine::surfaceExplorer {
     if (blendWeight < 1.0 && static_cast<double>(blended.mobileDepthMeters) > magmaCrustMinimumDepthMeters) {
         const double outerBulkTemperatureKelvin =
             std::max(static_cast<double>(baseTemperatureKelvin), static_cast<double>(blended.bulkTemperatureKelvin));
-        static_cast<void>(applyMagmaOceanCrustToFlowOverlay(patch, surfaceDirection, filterWidthMeters,
-                                                            outerBulkTemperatureKelvin, 1.0, 1.0, outerBaseElevation,
-                                                            outerBaseTemperature, outerBaseAlbedo, true));
+        static_cast<void>(applyMagmaOceanCrustToFlowOverlay(
+            patch, surfaceDirection, filterWidthMeters, outerBulkTemperatureKelvin, 1.0, 1.0, outerBaseElevation,
+            outerBaseTemperature, outerBaseAlbedo, true, photometricAreaAverageOnly));
     }
 
     outElevationMeters = outerBaseElevation + blendWeight * (patchElevation - outerBaseElevation);

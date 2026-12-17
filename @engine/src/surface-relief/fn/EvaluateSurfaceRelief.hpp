@@ -264,15 +264,25 @@ struct DualStageSurfaceMaterialSample {
                                                 &elevationMeters, cascadeOptions);
     }
     if (relief.localFlow && hasValidLocalSurfaceFlowSnapshot(*relief.localFlow)) {
+        const bool usePhotometricAreaAverage =
+            cascadeOptions != nullptr && cascadeOptions->allowNonBlockingVisualFallback;
+        const float rawPlanetaryTemperatureKelvin = sample.surfaceTemperatureKelvin;
         sample.surfaceTemperatureKelvin =
-            evaluateAmbientQuiescentSkinTemperatureKelvin(*relief.localFlow, sample.surfaceTemperatureKelvin);
+            evaluateAmbientQuiescentSkinTemperatureKelvin(*relief.localFlow, rawPlanetaryTemperatureKelvin);
         double blendedElevation = elevationMeters;
         float blendedTemperature = sample.surfaceTemperatureKelvin;
         glm::vec3 blendedAlbedo = sample.matteAlbedoRgb;
         if (sampleLocalSurfaceFlowOverlay(*relief.localFlow, surfaceDirection, elevationMeters,
                                           sample.surfaceTemperatureKelvin, sample.matteAlbedoRgb, blendedElevation,
-                                          blendedTemperature, blendedAlbedo)) {
+                                          blendedTemperature, blendedAlbedo, 0.25, usePhotometricAreaAverage)) {
             elevationMeters = blendedElevation;
+            sample.column = makeSurfaceVoxelColumn(elevationMeters);
+            sample.surfaceTemperatureKelvin = blendedTemperature;
+            sample.matteAlbedoRgb = blendedAlbedo;
+            sample.stratigraphy.valid = false;
+        } else if (applyMagmaOceanCrustToFlowOverlay(
+                       *relief.localFlow, surfaceDirection, 0.25, static_cast<double>(rawPlanetaryTemperatureKelvin),
+                       1.0, 1.0, elevationMeters, blendedTemperature, blendedAlbedo, true, usePhotometricAreaAverage)) {
             sample.column = makeSurfaceVoxelColumn(elevationMeters);
             sample.surfaceTemperatureKelvin = blendedTemperature;
             sample.matteAlbedoRgb = blendedAlbedo;
@@ -323,8 +333,9 @@ struct DualStageSurfaceMaterialSample {
     if (hasFlow || hasLiveBolideCraters || hasLiveSeismicEdits) {
         const auto applyOverlays = [&](SurfaceMaterialSample& stageSample, double& stageElevationMeters) noexcept {
             if (hasFlow) {
-                stageSample.surfaceTemperatureKelvin = evaluateAmbientQuiescentSkinTemperatureKelvin(
-                    *relief.localFlow, stageSample.surfaceTemperatureKelvin);
+                const float rawPlanetaryTemperatureKelvin = stageSample.surfaceTemperatureKelvin;
+                stageSample.surfaceTemperatureKelvin =
+                    evaluateAmbientQuiescentSkinTemperatureKelvin(*relief.localFlow, rawPlanetaryTemperatureKelvin);
                 double blendedElevation = stageElevationMeters;
                 float blendedTemperature = stageSample.surfaceTemperatureKelvin;
                 glm::vec3 blendedAlbedo = stageSample.matteAlbedoRgb;
@@ -333,6 +344,14 @@ struct DualStageSurfaceMaterialSample {
                                                   blendedElevation, blendedTemperature, blendedAlbedo)) {
                     stageElevationMeters = blendedElevation;
                     stageSample.column = makeSurfaceVoxelColumn(blendedElevation);
+                    stageSample.surfaceTemperatureKelvin = blendedTemperature;
+                    stageSample.matteAlbedoRgb = blendedAlbedo;
+                    stageSample.stratigraphy.valid = false;
+                } else if (applyMagmaOceanCrustToFlowOverlay(*relief.localFlow, surfaceDirection, 0.25,
+                                                             static_cast<double>(rawPlanetaryTemperatureKelvin), 1.0,
+                                                             1.0, stageElevationMeters, blendedTemperature,
+                                                             blendedAlbedo, true)) {
+                    stageSample.column = makeSurfaceVoxelColumn(stageElevationMeters);
                     stageSample.surfaceTemperatureKelvin = blendedTemperature;
                     stageSample.matteAlbedoRgb = blendedAlbedo;
                     stageSample.stratigraphy.valid = false;

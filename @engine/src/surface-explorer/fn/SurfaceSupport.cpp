@@ -1,4 +1,4 @@
-// Cohesive surface explorer support & footprint fitting module (~267 lines): owns authoritative column ground
+// Cohesive surface explorer support & footprint fitting module (~281 lines): owns authoritative column ground
 // sampling, overhang gap clearance, landing/contact elevation fitting, and flight elevation synchronization.
 #include "surface-explorer/fn/SurfaceSupport.hpp"
 
@@ -252,9 +252,22 @@ bool fitsSurfaceFootprint(const SurfaceExplorer& explorer, double radiusMeters, 
 }
 
 void applySurfaceContact(SurfaceExplorer& explorer, double radiusMeters, const SurfaceRelief* relief,
-                         double feetElevationMeters, bool refitFootprint) noexcept {
-    const auto column = relief ? sampleSurfaceVoxelColumn(*relief, surfaceGroundDirection(explorer, radiusMeters))
-                               : SurfaceVoxelColumn{};
+                         double feetElevationMeters, bool refitFootprint, bool allowNonBlockingGroundSample) noexcept {
+    SurfaceVoxelColumn column{};
+    if (relief != nullptr) {
+        const glm::dvec3 direction = surfaceGroundDirection(explorer, radiusMeters);
+        if (allowNonBlockingGroundSample && !refitFootprint) {
+            std::uint32_t hint = invalidDelaunayTriangleHint;
+            const regionalCrustCascade::RegionalCascadeSamplingOptions nonBlockingOptions{
+                .anchorDistanceMeters = 0.0,
+                .forceAuthoritativeStageB = false,
+                .allowNonBlockingVisualFallback = true,
+            };
+            column = sampleSurfaceReliefWithHint(*relief, direction, hint, nullptr, &nonBlockingOptions).column;
+        } else {
+            column = sampleSurfaceVoxelColumn(*relief, direction);
+        }
+    }
     double fitted = feetElevationMeters;
     if (refitFootprint && relief) {
         fitted = fitSurfaceFootprintMeters(explorer, radiusMeters, *relief, feetElevationMeters);

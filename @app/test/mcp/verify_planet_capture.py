@@ -7,7 +7,18 @@ from mcp_client import connected, discover, game_process
 from verify_planet_control import IDENTITY, MAXIMUM, START, boundary, paused, start_planet, vacuum_position
 
 
-LAYERS = {"natural", "temperature", "iron", "pressure", "density", "liquid", "gravity"}
+LAYERS = {
+    "natural",
+    "elevation",
+    "crustalMotion",
+    "crustalStrain",
+    "temperature",
+    "iron",
+    "pressure",
+    "density",
+    "liquid",
+    "gravity",
+}
 
 
 def wait_storage(client, operation_number):

@@ -96,6 +96,7 @@ void initializeLocalSurfaceFlowPatch(
     const double halfExtent = 0.5 * tileStrideMeters;
     const bool isCanonicalWorldTile = patch.tileKey.sourceRunIdentity != 0U;
 
+    patch.planetSeed = planetSnapshot.planetSeed;
     patch.sourceRunIdentity = planetSnapshot.runIdentity;
     patch.sourceMatterRevision = fields.revision;
     patch.planetRadiusMeters = radiusMeters;

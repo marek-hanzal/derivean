@@ -60,6 +60,12 @@ namespace derivean::engine::surfaceExplorer {
     if (!(freeAirStep > 1.0e-6)) {
         return std::nullopt;
     }
+    const bool highSpeedFlight = horizontalSpeed > highSpeedFlightNonBlockingSpeedMetersPerSecond;
+    const regionalCrustCascade::RegionalCascadeSamplingOptions highSpeedOptions{
+        .anchorDistanceMeters = 0.0,
+        .forceAuthoritativeStageB = false,
+        .allowNonBlockingVisualFallback = true,
+    };
     const double nextFeetElevation = feetElevationMeters + totalVerticalVelocity * freeAirStep;
     bool clearOfTerrain = aboveAllPeaks && nextFeetElevation >= freeAirFloorElevationMeters;
     if (!clearOfTerrain && relief != nullptr) {
@@ -67,7 +73,14 @@ namespace derivean::engine::surfaceExplorer {
             const glm::dvec2 sampleChart = explorer.chartMeters + projectedVelocity * (freeAirStep * fraction);
             const glm::dvec3 sampleDirection = glm::normalize(
                 surfaceDirectionToWorld(explorer, {sampleChart.x / radiusMeters, 1.0, sampleChart.y / radiusMeters}));
-            const double sampleGround = sampleSurfaceReliefElevationMeters(*relief, sampleDirection, radiusMeters);
+            double sampleGround = 0.0;
+            if (highSpeedFlight) {
+                std::uint32_t hint = invalidDelaunayTriangleHint;
+                sampleGround = surfaceVoxelColumnElevationMeters(
+                    sampleSurfaceReliefWithHint(*relief, sampleDirection, hint, nullptr, &highSpeedOptions).column);
+            } else {
+                sampleGround = sampleSurfaceReliefElevationMeters(*relief, sampleDirection, radiusMeters);
+            }
             const double sampleFeet = feetElevationMeters + totalVerticalVelocity * (freeAirStep * fraction);
             return sampleFeet >= sampleGround + 4.0;
         };

@@ -1,5 +1,7 @@
 // Cohesive surface explorer motion integrator (~255 lines): owns chart reanchoring, free-air absolute-elevation
 // flight stepping, Jolt collision substeps with tangent sliding, and grounded walking feel updates.
+// Cohesive surface explorer motion integrator (~259 lines): owns horizontal/vertical walking, jumping, free-air
+// flight stepping, chart reanchoring, and Jolt collision fallback resolution.
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 
 #include "surface-chart/fn/EquiangularChartAnchor.hpp"
@@ -157,9 +159,12 @@ void advanceSurfaceExplorer(SurfacePlayerCollision& collision, SurfaceExplorer& 
                                                 projectedVelocity, verticalSpeed + radialMotion, remaining)) {
             remaining -= *freeAirStep;
             const double targetFeetElevationMeters = feet.y + (verticalSpeed + radialMotion) * (*freeAirStep);
+            const bool highSpeedFlight =
+                explorer.hasAbsoluteFlightElevation &&
+                glm::length(projectedVelocity) > highSpeedFlightNonBlockingSpeedMetersPerSecond;
             explorer.chartMeters += projectedVelocity * (*freeAirStep);
             reanchorSurfaceExplorer(explorer, radiusMeters, relief);
-            applySurfaceContact(explorer, radiusMeters, relief, targetFeetElevationMeters, false);
+            applySurfaceContact(explorer, radiusMeters, relief, targetFeetElevationMeters, false, highSpeedFlight);
             synchronizeFlightElevationState(explorer, explorer.absoluteFlightElevationMeters, maximumAltitudeMeters);
             explorer.grounded = false;
             resetSurfaceExplorerMotionState(explorer);
