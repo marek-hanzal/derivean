@@ -13,12 +13,23 @@
 #include <cmath>
 #include <cstddef>
 #include <optional>
+#include <span>
 #include <vector>
 
 namespace derivean::simulation::crustalSurface {
 namespace {
 
 constexpr std::size_t parallelDegreeChunkSize = 4096U;
+constexpr double plasticYieldActivityThreshold = 1.0e-4;
+
+[[nodiscard]] bool hasAnyYieldingTriangle(std::span<const double> trianglePlasticYieldFractions) noexcept {
+    for (double yieldFraction : trianglePlasticYieldFractions) {
+        if (yieldFraction > plasticYieldActivityThreshold) {
+            return true;
+        }
+    }
+    return false;
+}
 
 template <typename Callback>
 void dispatchDegreeRanges(std::size_t count, core::WorkQueue* workQueue, Callback&& callback) {
@@ -70,21 +81,31 @@ std::expected<PlateMotionSolveSummary, std::string> solveViscoPlasticPlateMotion
     const std::uint32_t coarseCycleCount = 1U;
     std::uint32_t lastLinearIterations = 0U;
     double referenceEnergyNorm = 0.0;
+    double rightHandSideNormSquared = 0.0;
+    bool rheologyEvaluatedForCurrentVelocity = false;
+    bool exitedPurelyLinearPicardZero = false;
 
     for (std::uint32_t picardIteration = 0U; picardIteration < maximumPicard; ++picardIteration) {
         if (cancellation.stop_requested()) {
             return std::unexpected("Crustal plate motion solver cancelled");
         }
-        evaluateThinShellTriangleRheology(surfaceGrid, planetRadiusMeters, inputs, stateInOut.plasticDamage, velocity,
-                                          configuration, system, workQueue, picardIteration > 0U);
+        if (!rheologyEvaluatedForCurrentVelocity) {
+            evaluateThinShellTriangleRheology(surfaceGrid, planetRadiusMeters, inputs, stateInOut.plasticDamage,
+                                              velocity, configuration, system, workQueue, picardIteration > 0U);
+        }
+        const bool preSolveAnyYielding =
+            picardIteration == 0U && hasAnyYieldingTriangle(system.trianglePlasticYieldFractions);
         assembleThinShellPlateSystem(surfaceGrid, planetRadiusMeters, inputs, configuration, picardIteration == 0U,
                                      system, workQueue);
 
-        const double rightHandSideNormSquared = computeDeterministicInnerProduct(
-            system.rightHandSideNewtons, system.rightHandSideNewtons, innerProductScratch, workQueue);
+        if (picardIteration == 0U) {
+            rightHandSideNormSquared = computeDeterministicInnerProduct(
+                system.rightHandSideNewtons, system.rightHandSideNewtons, innerProductScratch, workQueue);
+        }
         if (!(rightHandSideNormSquared > 0.0)) {
             std::fill(velocity.begin(), velocity.end(), 0.0);
             summary.picardIterationsCompleted = 1U;
+            rheologyEvaluatedForCurrentVelocity = false;
             break;
         }
 
@@ -172,6 +193,7 @@ std::expected<PlateMotionSolveSummary, std::string> solveViscoPlasticPlateMotion
             }
         }
 
+        rheologyEvaluatedForCurrentVelocity = false;
         if (picardIteration > 0U) {
             double deltaSquared = 0.0;
             double velocitySquared = 0.0;
@@ -184,22 +206,41 @@ std::expected<PlateMotionSolveSummary, std::string> solveViscoPlasticPlateMotion
             }
         } else {
             summary.picardIterationsCompleted = 1U;
-            // On a linear purely viscous shell with zero plastic yielding, Picard 0 is already exact.
-            bool anyYielding = false;
-            for (double yieldFraction : system.trianglePlasticYieldFractions) {
-                if (yieldFraction > 1.0e-4) {
-                    anyYielding = true;
-                    break;
-                }
-            }
-            if (!anyYielding) {
+            // Re-evaluate rheology at the newly solved velocity before testing whether the shell is purely linear;
+            // checking stale pre-solve yield fractions would prematurely exit Picard 0 from a zero initial guess.
+            evaluateThinShellTriangleRheology(surfaceGrid, planetRadiusMeters, inputs, stateInOut.plasticDamage,
+                                              velocity, configuration, system, workQueue, true);
+            rheologyEvaluatedForCurrentVelocity = true;
+            const bool postSolveAnyYielding = hasAnyYieldingTriangle(system.trianglePlasticYieldFractions);
+            if (!preSolveAnyYielding && !postSolveAnyYielding) {
+                exitedPurelyLinearPicardZero = true;
                 break;
             }
         }
     }
 
-    evaluateThinShellTriangleRheology(surfaceGrid, planetRadiusMeters, inputs, stateInOut.plasticDamage, velocity,
-                                      configuration, system, workQueue, true);
+    for (double velocityComponent : velocity) {
+        if (!std::isfinite(velocityComponent)) {
+            return std::unexpected("Crustal plate motion solver produced non-finite velocity");
+        }
+    }
+    if (!rheologyEvaluatedForCurrentVelocity) {
+        evaluateThinShellTriangleRheology(surfaceGrid, planetRadiusMeters, inputs, stateInOut.plasticDamage, velocity,
+                                          configuration, system, workQueue, true);
+    }
+    if (rightHandSideNormSquared > 0.0) {
+        if (!exitedPurelyLinearPicardZero) {
+            assembleThinShellPlateSystem(surfaceGrid, planetRadiusMeters, inputs, configuration, false, system,
+                                         workQueue);
+        }
+        const double finalResidualNormSquared = computeTangentBlockResidualAndNormSquared(
+            system.matrixView(), velocity, system.rightHandSideNewtons, residual, innerProductScratch, workQueue);
+        const double finalRelativeResidual = std::sqrt(finalResidualNormSquared / rightHandSideNormSquared);
+        if (!std::isfinite(finalRelativeResidual)) {
+            return std::unexpected("Crustal plate motion solver produced non-finite nonlinear residual");
+        }
+        summary.finalRelativeNonlinearResidual = finalRelativeResidual;
+    }
     updatePlateDamageAndMetrics(surfaceGrid, inputs, system, velocity, durationSeconds, configuration, stateInOut,
                                 summary, workQueue);
     return summary;

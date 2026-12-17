@@ -20,6 +20,7 @@ struct PlateMotionSolveSummary {
     double platenessMetric = 0.0;
     double rigidInteriorAreaFraction = 0.0;
     double maximumPlateSpeedMetersPerSecond = 0.0;
+    double finalRelativeNonlinearResidual = 0.0;
     std::uint32_t picardIterationsCompleted = 0U;
     std::uint32_t totalLinearSolverIterations = 0U;
 };

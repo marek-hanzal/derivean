@@ -1,4 +1,4 @@
-// Cohesive parallel 2nd-order TVD MUSCL-Hancock stratigraphic & damage advection driver (662 lines):
+// Cohesive parallel 2nd-order TVD MUSCL-Hancock stratigraphic & damage advection driver (659 lines):
 // precomputes substep-invariant Voronoi Green-Gauss gradient weights and oriented edge stencils once per step, runs
 // Van Leer (1979) / Darwish & Moukalled (2003) positivity-preserving conservative multi-species gather and strictly
 // bounded [0, 1] inherited plastic-damage transport (1T == NT), and orchestrates convergent subduction + offset arcs,
@@ -507,14 +507,11 @@ void advectPlasticDamageSlopeLimitedGather(const PrecomputedAdvectionStencil& st
                         totalWeightArea += incomingArea;
                     }
                 }
-                // Under divergence (totalWeightArea < cellArea), newly accreted off-axis oceanic lithosphere dilutes
-                // low-level smeared damage with intact cooling rock (offAxisFreshFactor = max(0, 1 - 2 * D)), while
-                // active axial rifts and mature fault zones (D >= 0.5) retain full axial weakness without dilution
-                // (Buck 2004; Bercovici & Ricard 2014). Under rigid motion, pure shear, and convergence
-                // (totalWeightArea >= cellArea), inherited sutures advect strictly within [0, 1].
-                const double offAxisFreshFactor = std::max(0.0, 1.0 - 2.0 * cellDamage);
-                const double normalizationArea =
-                    totalWeightArea + offAxisFreshFactor * std::max(0.0, cellArea - totalWeightArea);
+                // Under divergence (totalWeightArea < cellArea), newly accreted intact rock (D = 0) unconditionally
+                // fills the divergent area deficit and dilutes cell damage (Bercovici & Ricard 2014). Under rigid
+                // motion, pure shear, and convergence (totalWeightArea >= cellArea), inherited sutures advect strictly
+                // within [0, 1].
+                const double normalizationArea = std::max(cellArea, totalWeightArea);
                 if (normalizationArea > 0.0) {
                     plasticDamageInOut[cellIndex] =
                         static_cast<float>(std::clamp(weightedDamageSum / normalizationArea, 0.0, 1.0));

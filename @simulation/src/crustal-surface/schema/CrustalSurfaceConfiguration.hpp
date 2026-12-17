@@ -26,8 +26,9 @@ struct CrustalSurfaceConfiguration {
     double maximumDamageYieldWeakeningFraction = 0.968;
     // Exponent controlling grain-size-reduction creep softening at unit damage D = 1.
     double maximumDamageViscosityReductionExponent = 0.965;
-    // Characteristic finite plastic strain for mature shear-zone damage accumulation (Lavier, Buck & Poliakov 2000).
-    double damageAccumulationStrainScale = 0.015;
+    // Characteristic finite plastic strain for mature shear-zone damage localization (Bercovici & Ricard 2014;
+    // Lavier, Buck & Poliakov 2000).
+    double damageAccumulationStrainScale = 0.12;
     // Reference thermal grain-growth healing timescale at 1000 K [s] (Bercovici & Ricard 2014: heals inactive
     // sub-yield plate interiors while keeping active 2-5 cm/yr rifts, trenches, and transforms localized and sharp).
     double damageHealingReferenceTimescaleSeconds = 82.0e6 * chronology::secondsPerJulianYear;

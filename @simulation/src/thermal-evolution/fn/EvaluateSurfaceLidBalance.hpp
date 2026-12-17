@@ -31,13 +31,13 @@ struct SurfaceLidObservableSummary {
 };
 
 // Builds per-cell radiative and Stefan-integral conductive boundary-layer parameters from committed cell geometry,
-// pressures, continental thermal blanketing (Gurnis 1988; Coltice et al. 2007; Lenardic et al. 2011), and 100%
-// data-driven component laws (Turcotte & Schubert 2014 Ch. 4; Solomatov 2000; Elkins-Tanton 2008).
-[[nodiscard]] SurfaceLidModel buildSurfaceLidModel(
-    const world::MaterialFields& fields, std::span<const thermodynamics::ThermodynamicState> states,
-    std::span<const thermodynamics::ComponentLaw> laws, std::span<const CellThermalProperties> cellProperties,
-    const ThermalStepConfiguration& configuration, core::WorkQueue* workQueue = nullptr,
-    std::span<const double> columnContinentalInsulationThicknessMeters = {});
+// pressures, and 100% data-driven component laws (Turcotte & Schubert 2014 Ch. 4; Solomatov 2000; Elkins-Tanton 2008).
+[[nodiscard]] SurfaceLidModel buildSurfaceLidModel(const world::MaterialFields& fields,
+                                                   std::span<const thermodynamics::ThermodynamicState> states,
+                                                   std::span<const thermodynamics::ComponentLaw> laws,
+                                                   std::span<const CellThermalProperties> cellProperties,
+                                                   const ThermalStepConfiguration& configuration,
+                                                   core::WorkQueue* workQueue = nullptr);
 
 // Solves the exact conservative local skin flux balance at the radiating outer surface:
 //   G_lid(T_cell, phi_liq) * (T_cell - T_skin) + P_solar = R * (T_skin^4 - T_space^4)

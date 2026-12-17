@@ -1,4 +1,4 @@
-// Cohesive crustal surface evolution orchestrator (308 lines): coordinates thin-shell plate motion, conservative
+// Cohesive crustal surface evolution orchestrator (307 lines): coordinates thin-shell plate motion, conservative
 // stratigraphy advection and petrology, surface fluid transport, and physical bolide bombardment feedback.
 #include "crustal-surface/fn/EvolveCrustalSurface.hpp"
 
@@ -138,6 +138,15 @@ std::expected<CrustalSurfaceResult, std::string> evolveCrustalSurface(
     }
     workingState.revision = fields.revision;
 
+    // Decay prior-step residual surface fluid heat flux using actual EOS surface-cap thermal properties and refresh
+    // surfaceSkinTemperatureKelvin BEFORE populating thin-shell rheology inputs, plate motion, or stratigraphy so
+    // stale prior volcanic skin heat cannot perturb step-n crustalThermalSolidity or rock metamorphism.
+    if (durationSeconds > 0.0) {
+        decayResidualSurfaceFluidHeatFlux(lookup, durationSeconds, workingState, workQueue);
+    }
+    (void)refreshSurfaceSkinTemperaturesAndAggregateColumns(mantleInputs.columnRadiatingSurfaceTemperaturesKelvin,
+                                                            workingState, &lookup, workQueue);
+
     ThinShellCellInputs thinShellInputs{};
     std::vector<double> upperMantleTemperatures;
     std::vector<double> upperMantleDensities;
@@ -146,8 +155,7 @@ std::expected<CrustalSurfaceResult, std::string> evolveCrustalSurface(
     std::vector<double> thermalNegativeBuoyancyMass;
     populateThinShellInputs(surfaceGrid, *mapping, fields, states, lookup, mantleInputs, workingState, thinShellInputs,
                             upperMantleTemperatures, upperMantleDensities, dynamicTopography,
-                            thermalLithosphereThicknesses, &thermalNegativeBuoyancyMass, workQueue,
-                            configuration.lithosphericYieldStrengthScaleFactor);
+                            thermalLithosphereThicknesses, &thermalNegativeBuoyancyMass, workQueue);
     thinShellInputs.freeSurfaceStabilizationDurationSeconds = std::max(durationSeconds, 0.0);
 
     CrustalSurfaceResult result{};
@@ -163,15 +171,6 @@ std::expected<CrustalSurfaceResult, std::string> evolveCrustalSurface(
         result.picardIterationsCompleted = plateResult->picardIterationsCompleted;
         result.totalLinearSolverIterations = plateResult->totalLinearSolverIterations;
     }
-
-    // Decay prior-step residual surface fluid heat flux using actual EOS surface-cap thermal properties and refresh
-    // surfaceSkinTemperatureKelvin BEFORE stratigraphic metamorphism reads it so stale prior flux cannot perturb rock
-    // metamorphism or crustal anatexis.
-    if (durationSeconds > 0.0) {
-        decayResidualSurfaceFluidHeatFlux(lookup, durationSeconds, workingState, workQueue);
-    }
-    (void)refreshSurfaceSkinTemperaturesAndAggregateColumns(mantleInputs.columnRadiatingSurfaceTemperaturesKelvin,
-                                                            workingState, &lookup, workQueue);
 
     if (configuration.enableStratigraphyAdvection) {
         const StratigraphyEvolutionInputs stratigraphyInputs{

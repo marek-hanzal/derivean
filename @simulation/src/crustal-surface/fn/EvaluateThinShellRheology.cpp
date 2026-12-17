@@ -74,13 +74,14 @@ void evaluateThinShellTriangleRheology(const world::voronoiSphere::VoronoiSphere
 
                 // Percolation-localized grain-size reduction (Bercovici & Ricard 2014): isolated sub-yield microcracks
                 // (D << 1) leave intact plate interiors rigid while connected shear-zone damage (D -> 1) collapses
-                // viscosity.
+                // viscosity, and partial-melt fluidMobility blends strictly in log-viscosity space (Costa et al. 2009).
                 const double localizedDamage = meanDamage * meanDamage;
                 const double cappedIntactRatio =
                     std::clamp(meanIntactCreepViscosity / meanAsthenosphereViscosity, 1.0, maximumViscosityRatio);
-                const double solidDamagedRatio =
-                    std::pow(cappedIntactRatio, 1.0 - damageCreepExponent * localizedDamage);
-                const double blendedRatio = 1.0 + (1.0 - meanFluidMobility) * (solidDamagedRatio - 1.0);
+                const double solidDamagedLogRatio =
+                    (1.0 - damageCreepExponent * localizedDamage) * std::log(cappedIntactRatio);
+                const double solidCoherence = 1.0 - meanFluidMobility;
+                const double blendedRatio = std::exp(solidCoherence * solidDamagedLogRatio);
                 creepViscosity = meanAsthenosphereViscosity * blendedRatio;
                 effectiveYieldStress = std::max(1.0e4, meanYieldStress * yieldStrengthScale *
                                                            (1.0 - damageYieldWeakening * localizedDamage));
@@ -91,6 +92,7 @@ void evaluateThinShellTriangleRheology(const world::voronoiSphere::VoronoiSphere
             }
 
             double strainRateInvariant = 0.0;
+            double horizontalDivergence = 0.0;
             if (frame.valid && hasVelocity) {
                 double strainAxisUU = 0.0;
                 double strainAxisWW = 0.0;
@@ -110,14 +112,23 @@ void evaluateThinShellTriangleRheology(const world::voronoiSphere::VoronoiSphere
                 strainAxisUU *= inverseRadius;
                 strainAxisWW *= inverseRadius;
                 const double shearStrainUW = 0.5 * engineeringShearUW * inverseRadius;
+                horizontalDivergence = strainAxisUU + strainAxisWW;
                 const double invariantSquared = strainAxisUU * strainAxisUU + strainAxisWW * strainAxisWW +
                                                 strainAxisUU * strainAxisWW + shearStrainUW * shearStrainUW;
                 strainRateInvariant = std::sqrt(std::max(0.0, invariantSquared));
             }
 
+            // Andersonian / Mohr-Coulomb depth-integrated brittle yield asymmetry (Byerlee 1978; Brace & Kohlstedt
+            // 1980; Turcotte & Schubert 2014): for friction mu ~ 0.6, normal faulting (extensionFactor = +1) yields
+            // at ~0.40x thrust compression (extensionFactor = -1), with strike-slip intermediate at 0.70x.
+            const double extensionFactor =
+                strainRateInvariant > 1.0e-30 ? std::clamp(horizontalDivergence / strainRateInvariant, -1.0, 1.0) : 0.0;
+            const double regimeYieldScale = 0.70 - 0.30 * extensionFactor;
+            const double regimeEffectiveYieldStress = std::max(1.0e4, effectiveYieldStress * regimeYieldScale);
+
             const double unconstrainedViscousStress = 2.0 * creepViscosity * strainRateInvariant;
             const double rawEffectiveViscosity =
-                creepViscosity / (1.0 + unconstrainedViscousStress / effectiveYieldStress);
+                creepViscosity / (1.0 + unconstrainedViscousStress / regimeEffectiveYieldStress);
             const double effectiveViscosity = std::max(rawEffectiveViscosity, meanAsthenosphereViscosity);
             const double plasticYieldFraction = creepViscosity > meanAsthenosphereViscosity
                                                     ? std::clamp(1.0 - (effectiveViscosity / creepViscosity), 0.0, 1.0)

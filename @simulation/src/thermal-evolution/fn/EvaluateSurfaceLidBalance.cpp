@@ -5,7 +5,6 @@
 #include "matter/fn/MaterialFields.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "rheology/fn/ShearViscosity.hpp"
-#include "thermal-evolution/fn/ComputeContinentalThermalBlanketing.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
 #include "thermodynamics/fn/MaterialEvaluation.hpp"
 #include "work-queue/service/WorkQueue.hpp"
@@ -46,14 +45,12 @@ SurfaceLidModel buildSurfaceLidModel(const world::MaterialFields& fields,
                                      std::span<const thermodynamics::ThermodynamicState> states,
                                      std::span<const thermodynamics::ComponentLaw> laws,
                                      std::span<const CellThermalProperties> cellProperties,
-                                     const ThermalStepConfiguration& configuration, core::WorkQueue* workQueue,
-                                     std::span<const double> columnContinentalInsulationThicknessMeters) {
+                                     const ThermalStepConfiguration& configuration, core::WorkQueue* workQueue) {
     const std::size_t totalCells = world::cellCount(fields);
     SurfaceLidModel model{};
     model.radiationCoefficientsWattsPerKelvinFourth.assign(totalCells, 0.0);
     model.areaConductivitiesWattsMetersPerKelvin.assign(totalCells, 0.0);
     model.halfCellThicknessMeters.assign(totalCells, 0.0);
-    model.continentalBlanketingThicknessMeters.assign(totalCells, 0.0);
     model.moltenSkinThicknessMeters.assign(totalCells, 0.0);
     model.lockupTemperaturesKelvin.assign(totalCells, 0.0);
     model.specificHeatCapacitiesJoulesPerKilogramKelvin.assign(totalCells, 0.0);
@@ -67,10 +64,6 @@ SurfaceLidModel buildSurfaceLidModel(const world::MaterialFields& fields,
     const auto& grid = *fields.grid;
     const std::uint32_t columnCount = grid.totalCellCount;
     const bool useConductiveLid = configuration.enableThermalConduction && configuration.enableSurfaceConductiveLid;
-    const std::vector<double> columnBlanketingMeters =
-        useConductiveLid ? computeColumnContinentalBlanketingThicknessMeters(
-                               fields, laws, columnContinentalInsulationThicknessMeters, workQueue)
-                         : std::vector<double>{};
     constexpr std::uint32_t columnChunkSize = 512U;
     const std::size_t chunkCount =
         std::max<std::size_t>(1U, (static_cast<std::size_t>(columnCount) + columnChunkSize - 1U) / columnChunkSize);
@@ -101,8 +94,6 @@ SurfaceLidModel buildSurfaceLidModel(const world::MaterialFields& fields,
             model.areaConductivitiesWattsMetersPerKelvin[surfaceCell] =
                 surfaceArea * cellProperty.thermalConductivityWattsPerMeterKelvin;
             model.halfCellThicknessMeters[surfaceCell] = halfCellThickness;
-            model.continentalBlanketingThicknessMeters[surfaceCell] =
-                columnIndex < columnBlanketingMeters.size() ? columnBlanketingMeters[columnIndex] : 0.0;
             model.moltenSkinThicknessMeters[surfaceCell] =
                 std::min(halfCellThickness, configuration.moltenConvectiveSkinMeters);
             model.lockupTemperaturesKelvin[surfaceCell] = computeCellLockupTemperatureKelvin(
