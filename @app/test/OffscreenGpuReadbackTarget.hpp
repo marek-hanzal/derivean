@@ -50,7 +50,7 @@ class OffscreenGpuReadbackTarget {
         if (createDepthTexture) {
             auto depthInformation = colorInformation;
             depthInformation.format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
-            depthInformation.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
+            depthInformation.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
             depthTexture_ = SDL_CreateGPUTexture(device_, &depthInformation);
         }
         if (colorTexture_ == nullptr || downloadBuffer_ == nullptr ||

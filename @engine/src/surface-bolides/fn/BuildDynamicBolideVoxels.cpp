@@ -8,6 +8,7 @@
 #include "crustal-impacts/fn/ImpactCraterScaling.hpp"
 #include "surface-bolides/constant/SurfaceBolideConstants.hpp"
 #include "surface-bolides/fn/ClassifyBolideMeteorite.hpp"
+#include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 
 #include <algorithm>
@@ -216,7 +217,8 @@ PersistentBolideCraterEdit buildPersistentBolideCraterEdit(const UpcomingBolideF
                                                            double planetRadiusMeters,
                                                            double ambientSurfaceTemperatureKelvin,
                                                            const glm::vec3& targetMatteAlbedoRgb,
-                                                           const BolideSpeciesCatalog& speciesCatalog) noexcept {
+                                                           const BolideSpeciesCatalog& speciesCatalog,
+                                                           double surfaceGravityMetersPerSecondSquared) noexcept {
     const PreparedObliqueCraterGeometry preparedGeometry = prepareObliqueCraterGeometry(forecast.predictedCrater);
     const double safeRadiusMeters = std::max(planetRadiusMeters, 10'000.0);
     const double outerRadiusMeters = preparedGeometry.outerBoundingRadiusMeters;
@@ -254,6 +256,9 @@ PersistentBolideCraterEdit buildPersistentBolideCraterEdit(const UpcomingBolideF
         .impactMeltVolumeCubicMeters = forecast.predictedImpactMeltVolumeCubicMeters,
         .shockThermalEnergyJoules = 0.35 * forecast.kineticEnergyJoules *
                                     (0.40 + 0.60 * std::clamp(std::sin(forecast.impactAngleRadians), 0.05, 1.0)),
+        .excavationDurationSeconds =
+            computeMaxwellCraterExcavationDurationSeconds(rimRadiusMeters, surfaceGravityMetersPerSecondSquared),
+        .lastCommittedExcavationStep = 0,
         .floorMatteAlbedoRgb = quenchedFloorAlbedo,
         .ejectaMatteAlbedoRgb = excavatedEjectaAlbedo,
         .isMetallicIron = forecast.isMetallicIron,

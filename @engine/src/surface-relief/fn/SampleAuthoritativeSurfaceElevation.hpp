@@ -1,4 +1,4 @@
-// Cohesive zero-drift single-point authoritative elevation, skin temperature, and EOS albedo sampler (~325 lines).
+// Cohesive zero-drift single-point authoritative elevation, skin temperature, and EOS albedo sampler (~350 lines).
 #pragma once
 
 #include "crustal-impacts/fn/BuildImpactCraterSpatialIndex.hpp"
@@ -9,6 +9,8 @@
 #include "regional-crust-cascade/fn/ReadSurfaceCapMeltingWindow.hpp"
 #include "regional-crust-cascade/schema/RegionalCrustSourceView.hpp"
 #include "regional-crust-cascade/service/RegionalCrustCascadeCache.hpp"
+#include "seismic-mechanics/fn/EvaluateLiveSeismicLedger.hpp"
+#include "seismic-mechanics/schema/LiveSeismicLedger.hpp"
 #include "spherical-multigrid/fn/AcquireSphericalGridHierarchy.hpp"
 #include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
 #include "surface-bolides/schema/LiveBolideCraterLedger.hpp"
@@ -41,6 +43,7 @@ struct UnifiedAuthoritativeElevationSampler {
     std::shared_ptr<const simulation::sphericalMultigrid::MantleToSurfaceGridMapping> mantleMapping;
     std::shared_ptr<const simulation::crustalImpacts::ImpactCraterSpatialIndex> impactSpatialIndex;
     std::shared_ptr<const surfaceBolides::LiveBolideCraterLedger> liveBolideCraters;
+    std::shared_ptr<const seismicMechanics::LiveSeismicLedger> liveSeismicEdits;
     mutable std::shared_ptr<regionalCrustCascade::RegionalCrustCascadeCache> regionalCascadeCache;
     simulation::crustalSurface::SpeciesPropertyLookup speciesLookup{};
     SpeciesOpticalLookup opticalLookup{};
@@ -219,12 +222,17 @@ struct UnifiedAuthoritativeElevationSampler {
 
         const auto applyLiveBolideEdits = [&](double elevationMeters, double& skinKelvinInOut,
                                               glm::vec3& albedoInOut) noexcept -> double {
-            if (!liveBolideCraters || !surfaceBolides::hasActiveLiveBolideCraters(liveBolideCraters.get())) {
-                return elevationMeters;
-            }
             float skinKelvinFloat = static_cast<float>(skinKelvinInOut);
-            if (surfaceBolides::applyLiveBolideCraterLedgerOverlay(*liveBolideCraters, unitDirection, elevationMeters,
-                                                                   skinKelvinFloat, albedoInOut)) {
+            bool modified = false;
+            if (liveBolideCraters && surfaceBolides::hasActiveLiveBolideCraters(liveBolideCraters.get())) {
+                modified |= surfaceBolides::applyLiveBolideCraterLedgerOverlay(
+                    *liveBolideCraters, unitDirection, elevationMeters, skinKelvinFloat, albedoInOut);
+            }
+            if (liveSeismicEdits && seismicMechanics::hasActiveLiveSeismicEdits(liveSeismicEdits.get())) {
+                modified |= seismicMechanics::applyLiveSeismicLedgerOverlay(
+                    *liveSeismicEdits, unitDirection, elevationMeters, skinKelvinFloat, albedoInOut);
+            }
+            if (modified) {
                 skinKelvinInOut = static_cast<double>(skinKelvinFloat);
             }
             return elevationMeters;

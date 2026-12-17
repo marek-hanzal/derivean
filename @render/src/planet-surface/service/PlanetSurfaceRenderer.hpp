@@ -4,6 +4,8 @@
 #include "planet-surface/schema/SurfaceFlashlightMode.hpp"
 #include "planet-surface/schema/SurfaceGeometryGpuBuffer.hpp"
 #include "planet-surface/service/DynamicSurfaceVoxelRenderer.hpp"
+#include "planet-surface/service/VolumetricPlumeRenderer.hpp"
+#include "seismic-mechanics/schema/VolumetricPlumeInstance.hpp"
 #include "space-sky/service/SpaceSkyTextures.hpp"
 #include "surface-bolides/schema/DynamicSurfaceVoxelInstance.hpp"
 #include "surface-chunk-cache/schema/CachedSurfaceChunkGeometry.hpp"
@@ -47,8 +49,15 @@ struct PlanetSurfaceDrawOptions {
     // negative uses measured wall-clock frame intervals, zero snaps directly to target exposure,
     // and positive applies deterministic exponential adaptation for that exact duration.
     float exposureAdaptationDeltaSeconds = -1.0f;
-    // Active 3D physical dynamic voxels (incoming bolide clusters + flying/settled ballistic ejecta).
+    // Active 3D physical dynamic voxels (incoming bolide clusters + flying/settled ballistic ejecta + rockfalls).
     std::span<const engine::surfaceBolides::DynamicSurfaceVoxelInstance> dynamicVoxels{};
+    // Active 3D GPU raymarched volumetric impact, rockfall, and fissure plumes (zero 2D billboards).
+    std::span<const engine::seismicMechanics::VolumetricPlumeInstance> volumetricPlumes{};
+    // Instantaneous physical P/S/Rayleigh seismic displacement in chart (east, up, south) meters.
+    glm::dvec3 seismicCameraDisplacementChartMeters{0.0, 0.0, 0.0};
+    // Optional explicit depth target dimensions for offscreen passes whose depth texture is not device-owned.
+    std::uint32_t depthTargetWidthPixels = 0U;
+    std::uint32_t depthTargetHeightPixels = 0U;
 };
 
 class PlanetSurfaceRenderer {
@@ -149,6 +158,7 @@ class PlanetSurfaceRenderer {
     SDL_GPUBuffer* indices_ = nullptr;
     HdrBloomPostProcess hdrBloom_{};
     DynamicSurfaceVoxelRenderer dynamicVoxelRenderer_{};
+    VolumetricPlumeRenderer volumetricPlumeRenderer_{};
     SurfaceGeometryGpuBuffer staticBuffer_{};
     SurfaceGeometryGpuBuffer dynamicBuffer_{};
     std::unique_ptr<core::WorkQueue> workQueue_;

@@ -54,11 +54,14 @@ std::shared_ptr<const SurfaceRelief> prepareSurfaceRelief(const planetRun::Snaps
     const std::uint64_t nextBaseRevision = previous ? (previous->baseRevision + 1U) : 1U;
     const auto preservedBolideCraters =
         (previous && previous->sourceRunIdentity == snapshot.runIdentity) ? previous->liveBolideCraters : nullptr;
+    const auto preservedSeismicEdits =
+        (previous && previous->sourceRunIdentity == snapshot.runIdentity) ? previous->liveSeismicEdits : nullptr;
     return std::make_shared<const SurfaceRelief>(SurfaceRelief{
         .reference = {},
         .planetaryCells = std::move(planetary),
         .localFlow = nullptr,
         .liveBolideCraters = preservedBolideCraters,
+        .liveSeismicEdits = preservedSeismicEdits,
         .sourceRunIdentity = snapshot.runIdentity,
         .sourceMatterRevision = fields.revision,
         .baseRevision = nextBaseRevision,
@@ -79,6 +82,7 @@ std::shared_ptr<const SurfaceRelief> attachLocalSurfaceFlowSnapshot(
         .planetaryCells = baseRelief->planetaryCells,
         .localFlow = std::move(localFlow),
         .liveBolideCraters = baseRelief->liveBolideCraters,
+        .liveSeismicEdits = baseRelief->liveSeismicEdits,
         .sourceRunIdentity = baseRelief->sourceRunIdentity,
         .sourceMatterRevision = baseRelief->sourceMatterRevision,
         .baseRevision = baseRelief->baseRevision,
@@ -100,6 +104,29 @@ std::shared_ptr<const SurfaceRelief> attachLiveBolideCraterLedger(
         .planetaryCells = baseRelief->planetaryCells,
         .localFlow = baseRelief->localFlow,
         .liveBolideCraters = std::move(liveBolideCraters),
+        .liveSeismicEdits = baseRelief->liveSeismicEdits,
+        .sourceRunIdentity = baseRelief->sourceRunIdentity,
+        .sourceMatterRevision = baseRelief->sourceMatterRevision,
+        .baseRevision = baseRelief->baseRevision,
+        .revision = baseRelief->revision + 1U,
+    });
+}
+
+std::shared_ptr<const SurfaceRelief> attachLiveSeismicLedger(
+    const std::shared_ptr<const SurfaceRelief>& baseRelief,
+    std::shared_ptr<const seismicMechanics::LiveSeismicLedger> liveSeismicEdits) {
+    if (!baseRelief) {
+        return nullptr;
+    }
+    if (baseRelief->liveSeismicEdits == liveSeismicEdits) {
+        return baseRelief;
+    }
+    return std::make_shared<const SurfaceRelief>(SurfaceRelief{
+        .reference = baseRelief->reference,
+        .planetaryCells = baseRelief->planetaryCells,
+        .localFlow = baseRelief->localFlow,
+        .liveBolideCraters = baseRelief->liveBolideCraters,
+        .liveSeismicEdits = std::move(liveSeismicEdits),
         .sourceRunIdentity = baseRelief->sourceRunIdentity,
         .sourceMatterRevision = baseRelief->sourceMatterRevision,
         .baseRevision = baseRelief->baseRevision,

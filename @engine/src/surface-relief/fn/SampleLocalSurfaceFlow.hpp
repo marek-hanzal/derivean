@@ -228,4 +228,22 @@ namespace derivean::engine::surfaceExplorer {
     return true;
 }
 
+[[nodiscard]] inline double sampleLocalSurfaceFlowMobileDepthMeters(const LocalSurfaceFlowSnapshot& patch,
+                                                                    glm::dvec3 surfaceDirection) noexcept {
+    if (!hasValidLocalSurfaceFlowSnapshot(patch) || patch.ambientOnly || patch.mobileDepthMeters.empty()) {
+        return 0.0;
+    }
+    glm::dvec2 localMeters{};
+    if (!projectDirectionOntoLocalFlowPatch(patch, surfaceDirection, localMeters)) {
+        return 0.0;
+    }
+    const double side = static_cast<double>(patch.gridSideCells);
+    const std::size_t columnIndex = static_cast<std::size_t>(
+        std::clamp((localMeters.x + patch.halfExtentMeters) / patch.cellSpacingMeters, 0.0, side - 1.000001));
+    const std::size_t rowIndex = static_cast<std::size_t>(
+        std::clamp((localMeters.y + patch.halfExtentMeters) / patch.cellSpacingMeters, 0.0, side - 1.000001));
+    const std::size_t index = rowIndex * static_cast<std::size_t>(patch.gridSideCells) + columnIndex;
+    return index < patch.mobileDepthMeters.size() ? static_cast<double>(patch.mobileDepthMeters[index]) : 0.0;
+}
+
 } // namespace derivean::engine::surfaceExplorer

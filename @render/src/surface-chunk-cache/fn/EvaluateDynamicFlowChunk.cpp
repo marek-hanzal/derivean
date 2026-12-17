@@ -3,6 +3,7 @@
 #include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
 #include "regional-surface-geometry/fn/PackSurfaceAlbedo.hpp"
 #include "regional-surface-walls/fn/MergeRegionalSurfaceWalls.hpp"
+#include "seismic-mechanics/fn/EvaluateLiveSeismicLedger.hpp"
 #include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
 #include "surface-chunk-cache/fn/BakeContinuousHeightfieldChunk.hpp"
 #include "surface-chunk-cache/fn/BakeSurfaceChunkGeometry.hpp"
@@ -65,6 +66,21 @@ void buildDynamicChunkBase(CachedDynamicChunkBase& baseOutput, glm::vec4 chunk, 
                 cellOut.surfaceTemperatureKelvin = craterTemperatureKelvin;
                 cellOut.matteAlbedoRgb = craterAlbedoRgb;
                 cellOut.packedMatteAlbedo = packSurfaceMatteAlbedoToSafeFloat(craterAlbedoRgb);
+                cellOut.stratigraphy = StratigraphicWallProfile{};
+            }
+        }
+        if (relief.liveSeismicEdits &&
+            engine::seismicMechanics::hasActiveLiveSeismicEdits(relief.liveSeismicEdits.get())) {
+            float seismicTemperatureKelvin = cellOut.surfaceTemperatureKelvin;
+            glm::vec3 seismicAlbedoRgb = cellOut.matteAlbedoRgb;
+            if (engine::seismicMechanics::applyLiveSeismicLedgerOverlay(
+                    *relief.liveSeismicEdits, direction, elevationOut, seismicTemperatureKelvin, seismicAlbedoRgb,
+                    includeDepositedBolideVoxels)) {
+                blendBaseTemperature = seismicTemperatureKelvin;
+                cellOut.column = makeSurfaceVoxelColumn(elevationOut);
+                cellOut.surfaceTemperatureKelvin = seismicTemperatureKelvin;
+                cellOut.matteAlbedoRgb = seismicAlbedoRgb;
+                cellOut.packedMatteAlbedo = packSurfaceMatteAlbedoToSafeFloat(seismicAlbedoRgb);
                 cellOut.stratigraphy = StratigraphicWallProfile{};
             }
         }

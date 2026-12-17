@@ -1,6 +1,6 @@
-// Cohesive live bolide crater & deposited 0.25 m voxel ledger evaluator (308 lines): evaluates Stefan-Boltzmann
-// radiative cooling, O(1)-early-out chart overlap and vertical culling bounds, oblique crater excavation, and
-// permanently landed 0.25 m grid-aligned ejecta column overlays for SurfaceRelief, chunks, and Jolt collision.
+// Cohesive live bolide crater & deposited 0.25 m voxel ledger evaluator (355 lines): evaluates Maxwell (1977)
+// quantized crater excavation ramps, Stefan-Boltzmann radiative cooling, O(1)-early-out chart overlap and vertical
+// culling bounds, oblique crater excavation, and permanently landed 0.25 m grid-aligned ejecta column overlays.
 #pragma once
 
 #include "crustal-impacts/fn/AccumulateImpactCraterSample.hpp"
@@ -21,6 +21,48 @@ namespace derivean::engine::surfaceBolides {
 
 [[nodiscard]] inline bool hasActiveLiveBolideCraters(const LiveBolideCraterLedger* ledger) noexcept {
     return ledger != nullptr && (!ledger->craters.empty() || !ledger->depositedVoxelPatches.empty());
+}
+
+// Maxwell (1977) / Melosh (1989) gravity-regime excavation duration tau_exc = clamp(0.7 * sqrt(D_tc / g), 0.35, 1.40)
+// s.
+[[nodiscard]] inline double computeMaxwellCraterExcavationDurationSeconds(
+    double rimRadiusMeters, double surfaceGravityMetersPerSecondSquared) noexcept {
+    const double transientDiameterMeters = std::max(2.0 * rimRadiusMeters, 2.0);
+    const double safeGravity = std::clamp(surfaceGravityMetersPerSecondSquared, 0.1, 100.0);
+    return std::clamp(craterExcavationMaxwellCoefficient * std::sqrt(transientDiameterMeters / safeGravity),
+                      craterExcavationMinimumDurationSeconds, craterExcavationMaximumDurationSeconds);
+}
+
+[[nodiscard]] inline int evaluateBolideCraterExcavationStep(const PersistentBolideCraterEdit& craterEdit,
+                                                            const ExactBolideTimestamp& currentTimestamp) noexcept {
+    if (!(craterEdit.excavationDurationSeconds > 1.0e-6)) {
+        return craterExcavationQuantizedStepCount;
+    }
+    const double elapsedSeconds =
+        std::max(0.0, bolideTimestampDifferenceSeconds(currentTimestamp, craterEdit.impactTimestamp));
+    if (elapsedSeconds >= craterEdit.excavationDurationSeconds) {
+        return craterExcavationQuantizedStepCount;
+    }
+    if (!(elapsedSeconds > 0.0)) {
+        return 0;
+    }
+    const double fraction = elapsedSeconds / craterEdit.excavationDurationSeconds;
+    return std::clamp(static_cast<int>(std::ceil(fraction * static_cast<double>(craterExcavationQuantizedStepCount))),
+                      1, craterExcavationQuantizedStepCount);
+}
+
+// Melosh (1989) parabolic gravity-regime excavation arrest p(u) = 2u - u^2 evaluated on quantized steps 0..6.
+[[nodiscard]] inline double evaluateBolideCraterExcavationProgress(
+    const PersistentBolideCraterEdit& craterEdit, const ExactBolideTimestamp& currentTimestamp) noexcept {
+    const int step = evaluateBolideCraterExcavationStep(craterEdit, currentTimestamp);
+    if (step <= 0) {
+        return 0.0;
+    }
+    if (step >= craterExcavationQuantizedStepCount) {
+        return 1.0;
+    }
+    const double normalizedTime = static_cast<double>(step) / static_cast<double>(craterExcavationQuantizedStepCount);
+    return std::clamp(2.0 * normalizedTime - normalizedTime * normalizedTime, 0.0, 1.0);
 }
 
 // Analytical Stefan-Boltzmann radiative-conductive cooling of the fresh shock-heated crater floor:
@@ -225,13 +267,15 @@ namespace derivean::engine::surfaceBolides {
         double radialDistanceMeters = 0.0;
         const auto profile = simulation::crustalImpacts::evaluatePreparedObliqueCraterAtDirection(
             craterEdit.crater, geometry, queryDirection, craterEdit.planetRadiusMeters, &radialDistanceMeters);
+        const double excavationProgress = evaluateBolideCraterExcavationProgress(craterEdit, ledger.currentTimestamp);
         if (profile.elevationDeltaMeters == 0.0 && profile.ejectaThicknessMeters == 0.0 &&
             profile.brecciaDamageBoost == 0.0) {
             continue;
         }
-
-        elevationMetersInOut += profile.elevationDeltaMeters;
-        modified = true;
+        if (excavationProgress > 0.0) {
+            elevationMetersInOut += profile.elevationDeltaMeters * excavationProgress;
+            modified = true;
+        }
 
         double ellipticalNormalizedRadius = radialDistanceMeters / std::max(geometry.rimRadiusMeters, 1.0e-6);
         if (geometry.isOblique) {
@@ -259,16 +303,19 @@ namespace derivean::engine::surfaceBolides {
                 ambientKelvin + thermalRadialWeight * std::max(0.0, centerFloorKelvin - ambientKelvin);
             surfaceTemperatureKelvinInOut =
                 std::max(surfaceTemperatureKelvinInOut, static_cast<float>(localTemperatureKelvin));
+            modified = true;
         }
 
-        if (ellipticalNormalizedRadius < 0.96) {
+        const float progressFloat = static_cast<float>(excavationProgress);
+        if (ellipticalNormalizedRadius < 0.96 && progressFloat > 0.0f) {
             const float floorWeight = static_cast<float>(
                 1.0 - simulation::crustalImpacts::evaluateCubicSmoothstep(0.62, 0.96, ellipticalNormalizedRadius));
-            matteAlbedoRgbInOut = glm::mix(matteAlbedoRgbInOut, craterEdit.floorMatteAlbedoRgb, 0.88f * floorWeight);
+            matteAlbedoRgbInOut =
+                glm::mix(matteAlbedoRgbInOut, craterEdit.floorMatteAlbedoRgb, 0.88f * floorWeight * progressFloat);
         }
-        if (profile.ejectaThicknessMeters > 0.0) {
-            const float ejectaOpacity =
-                static_cast<float>(-std::expm1(-std::min(profile.ejectaThicknessMeters / 0.85, 24.0)));
+        if (profile.ejectaThicknessMeters > 0.0 && progressFloat > 0.0f) {
+            const float ejectaOpacity = static_cast<float>(
+                -std::expm1(-std::min((profile.ejectaThicknessMeters * excavationProgress) / 0.85, 24.0)));
             matteAlbedoRgbInOut = glm::mix(matteAlbedoRgbInOut, craterEdit.ejectaMatteAlbedoRgb, 0.78f * ejectaOpacity);
         }
     }

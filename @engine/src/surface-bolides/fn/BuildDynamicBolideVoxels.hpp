@@ -18,11 +18,12 @@ namespace derivean::engine::surfaceBolides {
 [[nodiscard]] std::vector<BolideClusterVoxelOffset> buildBolideClusterVoxels(std::uint64_t seed,
                                                                              double projectileDiameterMeters);
 
-// Converts a predicted bolide impact into an immutable permanent crater excavation record with radiative cooling.
+// Converts a predicted bolide impact into an immutable permanent crater excavation record with radiative cooling
+// and Maxwell (1977) gravity-regime excavation duration.
 [[nodiscard]] PersistentBolideCraterEdit buildPersistentBolideCraterEdit(
     const UpcomingBolideForecast& forecast, double planetRadiusMeters, double ambientSurfaceTemperatureKelvin,
-    const glm::vec3& targetMatteAlbedoRgb,
-    const simulation::crustalImpacts::BolideSpeciesCatalog& speciesCatalog) noexcept;
+    const glm::vec3& targetMatteAlbedoRgb, const simulation::crustalImpacts::BolideSpeciesCatalog& speciesCatalog,
+    double surfaceGravityMetersPerSecondSquared = 9.81) noexcept;
 
 // Spawns deterministic non-rotating 3D ballistic ejecta voxels following Maxwell (1977) / Housen & Holsapple (2011)
 // oblique scaling with exact pre-targeted 0.25 m grid-aligned landing trajectories and dry granular angle-of-repose

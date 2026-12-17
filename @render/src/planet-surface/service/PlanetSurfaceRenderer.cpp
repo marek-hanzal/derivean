@@ -1,5 +1,5 @@
-// Cohesive 3D planetary surface renderer (~283 lines): owns chunk geometry caches, clipmap lighting updates,
-// reversed-Z linear HDR surface/sky pass recording, and pre-AgX Jimenez (2014) optical bloom resolve.
+// Cohesive 3D planetary surface renderer (322 lines): owns chunk geometry caches, clipmap lighting updates,
+// reversed-Z linear HDR surface/sky/volumetric-plume pass recording, and pre-AgX Jimenez (2014) optical bloom resolve.
 #include "planet-surface/service/PlanetSurfaceRenderer.hpp"
 
 #include "device/fn/UploadDeviceResources.hpp"
@@ -33,6 +33,7 @@ PlanetSurfaceRenderer::~PlanetSurfaceRenderer() {
 }
 
 void PlanetSurfaceRenderer::release() noexcept {
+    volumetricPlumeRenderer_.release();
     dynamicVoxelRenderer_.release();
     hdrBloom_.release();
     surfaceClipmap_.release();
@@ -132,7 +133,8 @@ bool PlanetSurfaceRenderer::initialize(const device::GraphicsDevice& graphicsDev
     indices_ = device::uploadGpuBuffer(device_, SDL_GPU_BUFFERUSAGE_INDEX, std::as_bytes(std::span{indices}));
     if (surfacePipeline_ == nullptr || skyPipeline_ == nullptr || sdrSurfacePipeline_ == nullptr ||
         sdrSkyPipeline_ == nullptr || indices_ == nullptr || !surfaceClipmap_.initialize(graphicsDevice) ||
-        !hdrBloom_.initialize(graphicsDevice) || !dynamicVoxelRenderer_.initialize(graphicsDevice)) {
+        !hdrBloom_.initialize(graphicsDevice) || !dynamicVoxelRenderer_.initialize(graphicsDevice) ||
+        !volumetricPlumeRenderer_.initialize(graphicsDevice)) {
         release();
         return false;
     }
@@ -164,7 +166,8 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
     const double displayTimeSeconds = std::chrono::duration<double>(frameTimestamp - displayClockOrigin_).count();
     cullingCache_.displayTimeSeconds = displayTimeSeconds;
     warmRegionalCrustCascadeForExplorer(relief, explorer, radiusMeters, workQueue_.get());
-    const auto view = readSurfaceExplorerView(explorer, radiusMeters, relief);
+    auto view = readSurfaceExplorerView(explorer, radiusMeters, relief);
+    view.eyeMeters += options.seismicCameraDisplacementChartMeters;
     selectVisibleSurfaceChunks(stream, view, radiusMeters, tangentHalfAngle, aspectRatio, visibleChunks_, relief,
                                &explorer, &cullingCache_, workQueue_.get());
     const glm::dvec3 viewUp = glm::cross(view.right, view.look);
@@ -221,14 +224,30 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
     if (!dynamicVoxelRenderer_.uploadInstances(commands, explorer, view, radiusMeters, options.dynamicVoxels)) {
         return false;
     }
+    if (!volumetricPlumeRenderer_.uploadInstances(commands, explorer, view, radiusMeters, options.volumetricPlumes)) {
+        return false;
+    }
 
     PlanetSurfaceSkyUniforms sky =
         buildPlanetSurfaceSkyUniforms(explorer, view, viewUp, radiusMeters, tangentHalfAngle, aspectRatio, skyLayout,
                                       options, lastCameraExposureScale_);
+    const std::uint32_t resolvedDepthWidthPixels =
+        options.depthTargetWidthPixels > 0U
+            ? options.depthTargetWidthPixels
+            : (graphicsDevice_ != nullptr && graphicsDevice_->depthWidthPixels() > 0U
+                   ? graphicsDevice_->depthWidthPixels()
+                   : (options.viewport ? static_cast<std::uint32_t>(std::max(options.viewport->w, 0)) : 0U));
+    const std::uint32_t resolvedDepthHeightPixels =
+        options.depthTargetHeightPixels > 0U
+            ? options.depthTargetHeightPixels
+            : (graphicsDevice_ != nullptr && graphicsDevice_->depthHeightPixels() > 0U
+                   ? graphicsDevice_->depthHeightPixels()
+                   : (options.viewport ? static_cast<std::uint32_t>(std::max(options.viewport->h, 0)) : 0U));
     SDL_GPUTexture* hdrSceneTarget =
-        (graphicsDevice_ != nullptr && graphicsDevice_->depthWidthPixels() > 0U &&
-         graphicsDevice_->depthHeightPixels() > 0U)
-            ? hdrBloom_.prepareSceneTarget(graphicsDevice_->depthWidthPixels(), graphicsDevice_->depthHeightPixels())
+        (graphicsDevice_ != nullptr &&
+         ((graphicsDevice_->depthWidthPixels() > 0U && graphicsDevice_->depthHeightPixels() > 0U) ||
+          (options.depthTargetWidthPixels > 0U && options.depthTargetHeightPixels > 0U)))
+            ? hdrBloom_.prepareSceneTarget(resolvedDepthWidthPixels, resolvedDepthHeightPixels)
             : nullptr;
     const bool useLinearHdrPipeline = hdrSceneTarget != nullptr;
     if (useLinearHdrPipeline) {
@@ -236,13 +255,16 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
         sky.atmosphericShellParameters.w = 1.0f;
     }
 
+    const bool hasVolumetricPlumes = volumetricPlumeRenderer_.uploadedInstanceCount() != 0U;
     SDL_GPUColorTargetInfo color{.texture = useLinearHdrPipeline ? hdrSceneTarget : colorTarget,
                                  .clear_color = useLinearHdrPipeline ? SDL_FColor{0.0f, 0.0f, 0.0f, 1.0f}
                                                                      : SDL_FColor{0.010f, 0.012f, 0.018f, 1.0f},
                                  .load_op = SDL_GPU_LOADOP_CLEAR,
                                  .store_op = SDL_GPU_STOREOP_STORE};
-    SDL_GPUDepthStencilTargetInfo depth{
-        .texture = depthTarget, .load_op = SDL_GPU_LOADOP_CLEAR, .store_op = SDL_GPU_STOREOP_DONT_CARE};
+    SDL_GPUDepthStencilTargetInfo depth{.texture = depthTarget,
+                                        .load_op = SDL_GPU_LOADOP_CLEAR,
+                                        .store_op =
+                                            hasVolumetricPlumes ? SDL_GPU_STOREOP_STORE : SDL_GPU_STOREOP_DONT_CARE};
     auto* pass = SDL_BeginGPURenderPass(commands, &color, 1U, &depth);
     if (pass == nullptr) {
         return false;
@@ -277,6 +299,16 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
     SDL_PushGPUFragmentUniformData(commands, 0U, &sky, sizeof(sky));
     SDL_DrawGPUPrimitives(pass, 3U, 1U, 0U, 0U);
     SDL_EndGPURenderPass(pass);
+
+    if (hasVolumetricPlumes) {
+        const float farPlaneMeters = 4.0f * static_cast<float>(outerSurfaceChartExtentMeters);
+        if (!volumetricPlumeRenderer_.drawPass(commands, useLinearHdrPipeline ? hdrSceneTarget : colorTarget,
+                                               depthTarget, resolvedDepthWidthPixels, resolvedDepthHeightPixels,
+                                               surface, view, 0.06f, farPlaneMeters, useLinearHdrPipeline,
+                                               options.viewport)) {
+            return false;
+        }
+    }
 
     if (useLinearHdrPipeline &&
         !hdrBloom_.applyBloomAndResolve(commands, colorTarget, swapchainFormat_, options.viewport)) {

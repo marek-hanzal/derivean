@@ -1,4 +1,4 @@
-// Cohesive PlanetControl local surface-flow controller (362 lines): manages synchronous/asynchronous tile
+// Cohesive PlanetControl local surface-flow controller (364 lines): manages synchronous/asynchronous tile
 // acquisition, proactive walk-handoff prefetch, non-cancelling domain promotion, and live surface stepping.
 #include "planet/fn/DetectNearbyMoltenPlanetarySurface.hpp"
 #include "planet/fn/SampleSurfaceExplorerSkinTemperature.hpp"
@@ -338,7 +338,9 @@ PlanetControl::Result PlanetControl::stepSurfaceLiveTime(double deltaSeconds) {
     }
     bool bolideCraterExcavated = false;
     advanceLiveBolideStateForStep(snapshot, deltaSeconds, bolideCraterExcavated);
-    if (bolideCraterExcavated) {
+    bool seismicTerrainChanged = false;
+    advanceLiveSeismicStateForStep(snapshot, deltaSeconds, seismicTerrainChanged);
+    if (bolideCraterExcavated || seismicTerrainChanged) {
         needsStationaryAdvance = true;
     }
     if (!motionSteppedAlready && !surface_.explorer.flying &&

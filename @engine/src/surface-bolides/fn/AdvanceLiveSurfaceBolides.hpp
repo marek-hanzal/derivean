@@ -13,10 +13,35 @@
 
 namespace derivean::engine::surfaceBolides {
 
+struct LiveBolideImpactEventRecord {
+    UpcomingBolideForecast forecast{};
+    glm::dvec3 impactGroundWorldPositionMeters{0.0, 0.0, 0.0};
+    double ambientTemperatureKelvin = 290.0;
+    double peakShockTemperatureKelvin = 1900.0;
+    double shockThermalEnergyJoules = 0.0;
+    double localMobileFluidDepthMeters = 0.0;
+    glm::vec3 targetMatteAlbedoRgb{0.14f, 0.13f, 0.12f};
+    bool hitMobileLiquidSurface = false;
+    std::optional<PersistentBolideCraterEdit> craterEdit{};
+};
+
+// Mass- and thermal-energy-conserving packet emitted when a flying ballistic ejecta voxel lands into liquid.
+struct LandedLiquidEjectaPacket {
+    glm::dvec3 landingDirectionUnit{0.0, 1.0, 0.0};
+    double volumeCubicMeters = 0.0;
+    double massKilograms = 0.0;
+    double temperatureKelvin = 1200.0;
+    double specificHeatJoulesPerKilogramKelvin = 1200.0;
+    double densityKilogramsPerCubicMeter = 2950.0;
+    double impactSpeedMetersPerSecond = 0.0;
+};
+
 struct LiveSurfaceBolideStepOutcome {
     bool craterLedgerChanged = false;
     bool thermalCoolingBucketChanged = false;
     std::vector<PersistentBolideCraterEdit> newlyImpactedCraters;
+    std::vector<LiveBolideImpactEventRecord> newlyImpactedEvents;
+    std::vector<LandedLiquidEjectaPacket> landedIntoLiquidEjecta;
 };
 
 // Synchronizes live bolide system identity and physical clock (resetting cleanly if planet run or matter revision

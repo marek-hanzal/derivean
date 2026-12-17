@@ -2,6 +2,7 @@
 
 #include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
 #include "regional-surface-geometry/fn/PackSurfaceAlbedo.hpp"
+#include "seismic-mechanics/fn/EvaluateLiveSeismicLedger.hpp"
 #include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
 #include "surface-chunk-cache/fn/EvaluateChunkMagmaCrust.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
@@ -82,6 +83,12 @@ SurfaceChunkSampling planSurfaceChunkSampling(glm::vec4 chunk, const SurfaceReli
         engine::surfaceBolides::chartBoundsOverlapLiveBolideCraters(*relief.liveBolideCraters, explorer, radiusMeters,
                                                                     origin - glm::dvec2{borderPaddingMeters},
                                                                     origin + glm::dvec2{farEdgeMeters})) {
+        return {chunk, computeCornerTriangleHint(), std::nullopt};
+    }
+    if (relief.liveSeismicEdits && engine::seismicMechanics::hasActiveLiveSeismicEdits(relief.liveSeismicEdits.get()) &&
+        engine::seismicMechanics::chartBoundsOverlapLiveSeismicEdits(*relief.liveSeismicEdits, explorer, radiusMeters,
+                                                                     origin - glm::dvec2{borderPaddingMeters},
+                                                                     origin + glm::dvec2{farEdgeMeters})) {
         return {chunk, computeCornerTriangleHint(), std::nullopt};
     }
 

@@ -1,0 +1,83 @@
+#pragma once
+
+struct VolumetricPlumeFrameUniforms {
+    float4x4 viewProjection;
+    // xyz: camera look unit direction in chart space, w: reserved.
+    float4 cameraLookAndReserved;
+    // xyz: local Sun unit direction in chart space, w: solar irradiance scale.
+    float4 localSunDirectionAndIrradiance;
+    // x: nearPlaneMeters, y: farPlaneMeters, z: cameraExposureScale, w: daylightEnabled (>0.5).
+    float4 projectionNearFarExposureDaylight;
+    // xy: viewport origin in depth texture pixels, zw: inverse depth texture dimensions (1/W, 1/H).
+    float4 depthViewportOriginAndInverseSize;
+    // x: atmosphericPressureScale, y: lunarIrradianceScale, z: linearHdrOutput (>0.5), w: reserved.
+    float4 atmosphereLunarAndHdrOutput;
+};
+
+struct VolumetricPlumeInstanceBlock {
+    float4 words[112];
+};
+
+struct VolumetricPlumeVertexOutput {
+    float4 clipPosition : SV_Position;
+    float3 eyeRelativePositionMeters : TEXCOORD0;
+    nointerpolation float4 centerAndRadiusMeters : TEXCOORD1;
+    nointerpolation float4 localEastAndHeightMeters : TEXCOORD2;
+    nointerpolation float4 localUpAndAgeSeconds : TEXCOORD3;
+    nointerpolation float4 localSouthAndLifetimeSeconds : TEXCOORD4;
+    nointerpolation float4 thermalGravityAndAtmosphere : TEXCOORD5;
+    nointerpolation float4 dustAlbedoAndDensityScale : TEXCOORD6;
+    nointerpolation uint2 kindAndSeed : TEXCOORD7;
+};
+
+void computeVolumetricPlumeLocalBoxBounds(uint plumeKind, float radiusMeters, float heightMeters, float ageSeconds,
+                                          float lifetimeSeconds, out float3 boxMinimumMeters,
+                                          out float3 boxMaximumMeters) {
+    const float normalizedAge = saturate(ageSeconds / max(lifetimeSeconds, 0.1));
+    const float sqrtAge = sqrt(normalizedAge);
+    if (plumeKind == 2u) {
+        const float halfEast = max(radiusMeters * (1.25 + 0.20 * normalizedAge), 3.5);
+        const float halfSouth = max(max(0.26 * radiusMeters, 2.0) * (0.85 + 1.25 * sqrtAge), 3.5);
+        const float topHeight = max(heightMeters * (0.45 + 0.92 * sqrtAge), 3.5);
+        boxMinimumMeters = float3(-halfEast, -0.28 * heightMeters, -halfSouth);
+        boxMaximumMeters = float3(halfEast, topHeight, halfSouth);
+    } else if (plumeKind == 1u) {
+        const float halfHorizontal = max(radiusMeters * (0.75 + 1.45 * sqrtAge), 3.5);
+        const float topHeight = max(heightMeters * (0.55 + 0.98 * sqrtAge), 3.5);
+        boxMinimumMeters = float3(-halfHorizontal, -0.30 * heightMeters, -halfHorizontal);
+        boxMaximumMeters = float3(halfHorizontal, topHeight, halfHorizontal);
+    } else {
+        // Generously enclose (>= 1.45x) the 45-degree Maxwell cone, billowing lobes, base surge, and plasma core.
+        const float halfHorizontal =
+            max(radiusMeters * (1.55 + 2.25 * sqrtAge) + heightMeters * (0.55 + 0.85 * sqrtAge), 6.0);
+        const float topHeight = max(heightMeters * (0.95 + 1.15 * sqrtAge), radiusMeters * 2.0);
+        boxMinimumMeters = float3(-halfHorizontal, -0.25 * heightMeters, -halfHorizontal);
+        boxMaximumMeters = float3(halfHorizontal, topHeight, halfHorizontal);
+    }
+}
+
+// Fast C-infinity 3-octave non-periodic 3D trigonometric turbulence (zero grid artifacts, rich billowing lobes).
+float sampleVolumetricTurbulence3D(float3 coordinates, float seedOffset) {
+    const float3 phase = float3(seedOffset * 17.3, seedOffset * 29.1, seedOffset * 43.7);
+    const float3 p0 = coordinates + phase;
+    const float3 s0 = sin(p0);
+    const float3 c0 = cos(p0.yzx * 1.13 + float3(1.7, 3.1, 0.9));
+    const float octave0 = dot(s0, c0) * (1.0 / 3.0);
+
+    const float3 p1 = float3(
+        p0.x * 1.62 + p0.y * 1.18 - p0.z * 0.74,
+        -p0.x * 0.91 + p0.y * 1.54 + p0.z * 1.29,
+        p0.x * 1.12 - p0.y * 0.86 + p0.z * 1.68) + s0 * 0.82;
+    const float3 s1 = sin(p1);
+    const float octave1 = dot(s1, cos(p1.zxy * 1.07 + float3(2.3, 0.5, 4.1))) * (1.0 / 3.0);
+
+    const float3 p2 = p1 * 1.94 + float3(-1.9, 2.7, 1.3) + s1 * 0.55;
+    const float octave2 = dot(sin(p2), cos(p2.yzx * 1.11 + float3(0.4, 3.7, 1.9))) * (1.0 / 3.0);
+    return saturate(0.5 + 0.34 * octave0 + 0.24 * octave1 + 0.14 * octave2);
+}
+
+float evaluateHenyeyGreensteinPhase(float cosineTheta, float asymmetryG) {
+    const float gSquared = asymmetryG * asymmetryG;
+    const float denominator = max(1.0 + gSquared - 2.0 * asymmetryG * cosineTheta, 0.05);
+    return (1.0 - gSquared) / (4.0 * 3.14159265 * denominator * sqrt(denominator));
+}

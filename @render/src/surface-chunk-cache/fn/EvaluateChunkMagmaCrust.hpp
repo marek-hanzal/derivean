@@ -1,5 +1,6 @@
 #pragma once
 
+#include "seismic-mechanics/fn/EvaluateLiveSeismicLedger.hpp"
 #include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
 #include "surface-relief/fn/EvaluateMagmaOceanCrust.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
@@ -185,6 +186,25 @@ sampleStaticPlanetaryDualStageWithMagmaCrust(const engine::surfaceExplorer::Surf
         applyBolideOverlay(dualSample.primary, dualSample.primaryElevationMeters);
         if (dualSample.hasDistinctSecondary) {
             applyBolideOverlay(dualSample.secondary, dualSample.secondaryElevationMeters);
+        } else {
+            dualSample.secondary = dualSample.primary;
+            dualSample.secondaryElevationMeters = dualSample.primaryElevationMeters;
+        }
+    }
+    if (usesReliefOverlay && relief.liveSeismicEdits &&
+        engine::seismicMechanics::hasActiveLiveSeismicEdits(relief.liveSeismicEdits.get())) {
+        const auto applySeismicOverlay = [&](engine::surfaceExplorer::SurfaceMaterialSample& stageSample,
+                                             double& stageElevationMeters) noexcept {
+            if (engine::seismicMechanics::applyLiveSeismicLedgerOverlay(
+                    *relief.liveSeismicEdits, surfaceDirectionUnit, stageElevationMeters,
+                    stageSample.surfaceTemperatureKelvin, stageSample.matteAlbedoRgb, includeDepositedBolideVoxels)) {
+                stageSample.column = engine::surfaceExplorer::makeSurfaceVoxelColumn(stageElevationMeters);
+                stageSample.stratigraphy.valid = false;
+            }
+        };
+        applySeismicOverlay(dualSample.primary, dualSample.primaryElevationMeters);
+        if (dualSample.hasDistinctSecondary) {
+            applySeismicOverlay(dualSample.secondary, dualSample.secondaryElevationMeters);
         } else {
             dualSample.secondary = dualSample.primary;
             dualSample.secondaryElevationMeters = dualSample.primaryElevationMeters;

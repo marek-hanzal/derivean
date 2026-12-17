@@ -1,0 +1,65 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+
+namespace derivean::engine::seismicMechanics {
+
+// Elastic crust Poisson's ratio for crystalline silicate rock (Christensen 1996, JGR 101, 3139-3156):
+// shearModulus = 0.6 * bulkModulus, lameFirstParameter = 0.6 * bulkModulus, vR / vS = 0.9194 (Achenbach 1973).
+inline constexpr double silicateCrustPoissonRatio = 0.25;
+inline constexpr double silicateShearToBulkModulusRatio = 0.60;
+inline constexpr double silicateLameToBulkModulusRatio = 0.60;
+inline constexpr double rayleighToShearWaveSpeedRatio = 0.9194;
+
+// Default fallback elastic properties (basaltic crust) when authoritative EOS lookup is unavailable.
+inline constexpr double fallbackCrustDensityKilogramsPerCubicMeter = 2950.0;
+inline constexpr double fallbackCrustBulkModulusPascals = 6.5e10;
+inline constexpr double fallbackCrustInternalFrictionCoefficient = 0.72;
+inline constexpr double fallbackCrustCohesionPascals = 8.0e6;
+
+// Kanamori (1977, JGR 82, 2981-2987) moment magnitude relation: Mw = (2/3) * (log10(M0) - 9.1).
+inline constexpr double kanamoriMomentLogOffset = 9.1;
+inline constexpr double kanamoriMagnitudeScaleFactor = 2.0 / 3.0;
+inline constexpr double kanamoriInverseMagnitudeScaleFactor = 1.5;
+
+// Empirical hypervelocity impact seismic coupling efficiency (Schultz & Gault 1975; Teanby & Wookey 2011;
+// Daubar et al. 2018): radiated seismic energy Es = etaSeismic * kineticEnergyJoules, and Hanks & Kanamori (1979)
+// radiated energy to seismic moment conversion M0 = (2 * mu / stressDrop) * Es ~= 2e4 * Es.
+inline constexpr double bolideSeismicEfficiencyFactor = 1.0e-4;
+inline constexpr double seismicEnergyToMomentRatio = 2.0e4;
+
+// Anelastic quality factors for crustal P, S, and Rayleigh waves.
+inline constexpr double defaultPrimaryWaveQualityFactor = 450.0;
+inline constexpr double defaultShearWaveQualityFactor = 220.0;
+inline constexpr double defaultRayleighWaveQualityFactor = 140.0;
+
+// Tectonic seismic scheduling horizon, deterministic bucket width, and seismogenic brittle lid thickness [m].
+inline constexpr double tectonicSeismicTimeBucketSeconds = 60.0;
+inline constexpr double tectonicSeismicObserverRangeMeters = 250'000.0;
+inline constexpr double tectonicSeismicNearFieldTriggerRangeMeters = 4'500.0;
+inline constexpr double seismogenicBrittleCrustThicknessMeters = 12'000.0;
+inline constexpr double minimumSeismicStrainRatePerSecond = 1.0e-18;
+
+// Brittle ground fissuring and Newmark (1965, Geotechnique 15, 139-160) sliding-block rockfall thresholds.
+inline constexpr double fissureBrittleFailureStressDropPascals = 1.8e6;
+inline constexpr double fissureMinimumPeakGroundAccelerationMetersPerSecondSquared = 1.6;
+inline constexpr double fissureThermalCoolingBucketSeconds = 1.5;
+inline constexpr double fissureVisibleIncandescenceThresholdKelvin = 580.0;
+inline constexpr double fissureThermalInvalidationHysteresisKelvin = 40.0;
+inline constexpr double newmarkMinimumCliffSlopeDegrees = 32.0;
+inline constexpr double newmarkGranularReposeMaximumAngleDegrees = 36.0;
+inline constexpr double newmarkRockfallVoxelMinimumEdgeMeters = 0.25;
+inline constexpr double newmarkMinimumCliffReliefMeters = 2.0;
+inline constexpr double newmarkRockfallMinimumFlightDurationSeconds = 0.85;
+inline constexpr double newmarkRockfallMaximumFlightDurationSeconds = 12.0;
+
+// Bounded capacities ensuring O(1) memory and real-time frame times.
+inline constexpr std::size_t maximumActiveSeismicWaves = 24U;
+inline constexpr std::size_t maximumPersistentSeismicFissures = 64U;
+inline constexpr std::size_t maximumPersistentRockfallCarves = 64U;
+inline constexpr std::size_t maximumActiveRockfallBoulders = 256U;
+inline constexpr std::size_t maximumActiveVolumetricPlumes = 16U;
+inline constexpr std::size_t maximumProcessedSeismicEventIdentifiers = 512U;
+
+} // namespace derivean::engine::seismicMechanics

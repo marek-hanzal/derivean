@@ -7,6 +7,7 @@
 #include "planet-run/PlanetEngineTests.hpp"
 #include "planet-view/fn/PlanetView.hpp"
 #include "regional-crust-cascade/RegionalCrustCascadeTests.hpp"
+#include "seismic-mechanics/SeismicMechanicsTests.hpp"
 #include "surface-bolides/LiveSurfaceBolidesTests.hpp"
 #include "surface-explorer/SurfaceExplorerTests.hpp"
 #include "surface-flow/LocalSurfaceFlowPatchTests.hpp"
@@ -219,14 +220,17 @@ int main(int argumentCount, char** argumentValues) {
     const bool regionalCascade =
         !shouldRunSuite("regionalCascade") || derivean::engine::test::checkRegionalCrustCascade();
     const bool surfaceBolides = !shouldRunSuite("surfaceBolides") || derivean::engine::test::checkLiveSurfaceBolides();
+    const bool seismicMechanics =
+        !shouldRunSuite("seismicMechanics") || derivean::engine::test::checkSeismicMechanics();
     std::printf("Engine tests | camera=%s jolt=%s queue=%s file=%s planet=%s surface=%s localFlow=%s "
-                "unifiedRelief=%s poi=%s regionalCascade=%s surfaceBolides=%s\n",
+                "unifiedRelief=%s poi=%s regionalCascade=%s surfaceBolides=%s seismicMechanics=%s\n",
                 camera ? "PASS" : "FAIL", registration ? "PASS" : "FAIL", queue ? "PASS" : "FAIL",
                 planetFile ? "PASS" : "FAIL", planetEngine ? "PASS" : "FAIL", surface ? "PASS" : "FAIL",
                 localFlow ? "PASS" : "FAIL", unifiedRelief ? "PASS" : "FAIL", pointsOfInterest ? "PASS" : "FAIL",
-                regionalCascade ? "PASS" : "FAIL", surfaceBolides ? "PASS" : "FAIL");
+                regionalCascade ? "PASS" : "FAIL", surfaceBolides ? "PASS" : "FAIL",
+                seismicMechanics ? "PASS" : "FAIL");
     return (camera && registration && queue && planetFile && planetEngine && surface && localFlow && unifiedRelief &&
-            pointsOfInterest && regionalCascade && surfaceBolides)
+            pointsOfInterest && regionalCascade && surfaceBolides && seismicMechanics)
                ? 0
                : 1;
 }

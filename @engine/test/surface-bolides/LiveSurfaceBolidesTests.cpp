@@ -439,11 +439,24 @@ constexpr double earthEscapeVelocityMetersPerSecond = 11'186.0;
         advanceLiveSurfaceBolideSystem(system, advanceBolideTimestamp(impactTimestamp, 0.05), *relief, target, catalog,
                                        impactUnit, 0.0, obliqueForecast.eventIdentifier);
     if (!impactOutcome.craterLedgerChanged || !system.craterLedger || system.craterLedger->craters.empty() ||
-        system.ejectaVoxels.size() < 200U || system.ejectaVoxels.size() > maximumActiveBallisticEjectaVoxels) {
+        impactOutcome.newlyImpactedEvents.size() != 1U || system.ejectaVoxels.size() < 200U ||
+        system.ejectaVoxels.size() > maximumActiveBallisticEjectaVoxels) {
         std::fprintf(stderr, "[surfaceBolides] Impact failed to excavate crater or spawn <=512 ejecta (%zu).\n",
                      system.ejectaVoxels.size());
         return false;
     }
+    const auto& excavatedCrater = system.craterLedger->craters.front();
+    const double earlyExcavationProgress =
+        evaluateBolideCraterExcavationProgress(excavatedCrater, advanceBolideTimestamp(impactTimestamp, 0.05));
+    const double midExcavationProgress = evaluateBolideCraterExcavationProgress(
+        excavatedCrater, advanceBolideTimestamp(impactTimestamp, 0.55 * excavatedCrater.excavationDurationSeconds));
+    const double fullExcavationProgress = evaluateBolideCraterExcavationProgress(
+        excavatedCrater, advanceBolideTimestamp(impactTimestamp, excavatedCrater.excavationDurationSeconds + 0.05));
+    const bool maxwellExcavationRampValid =
+        excavatedCrater.excavationDurationSeconds >= craterExcavationMinimumDurationSeconds &&
+        excavatedCrater.excavationDurationSeconds <= craterExcavationMaximumDurationSeconds &&
+        earlyExcavationProgress > 0.0 && earlyExcavationProgress < midExcavationProgress &&
+        midExcavationProgress < fullExcavationProgress && std::abs(fullExcavationProgress - 1.0) < 1.0e-12;
     relief = attachLiveBolideCraterLedger(relief, system.craterLedger);
 
     reconcileSurfaceSupport(groundZeroExplorer, earthRadiusMeters, *preImpactRelief, *relief);
@@ -681,7 +694,8 @@ constexpr double earthEscapeVelocityMetersPerSecond = 11'186.0;
         buildPersistentBolideCraterEdit(grazingForecast, earthRadiusMeters, 290.0, {0.14f, 0.13f, 0.12f}, catalog);
     auto grazingLedger = std::make_shared<LiveBolideCraterLedger>();
     grazingLedger->ledgerRevision = 1U;
-    grazingLedger->currentTimestamp = impactTimestamp;
+    grazingLedger->currentTimestamp =
+        advanceBolideTimestamp(impactTimestamp, grazingEdit.excavationDurationSeconds + 0.1);
     grazingLedger->craters.push_back(grazingEdit);
     grazingRelief = attachLiveBolideCraterLedger(grazingRelief, grazingLedger);
     const double rimRadius = grazingEdit.preparedGeometry.rimRadiusMeters;
@@ -748,9 +762,9 @@ constexpr double earthEscapeVelocityMetersPerSecond = 11'186.0;
 
     const bool passed =
         incomingSpinZero && rotatedEjectaCount == 0U && maximumChartTiltRadians < 1.0e-5 && wakeVoxelCount >= 20U &&
-        wakeMonotonicCooling && wakeMonotonicDistance && wakeMonotonicEdgeTaper && minimumWakeAlignmentDot > 0.98 &&
-        wakeHeadTemperatureKelvin >= 2'400.0f && wakeTailTemperatureKelvin < 950.0f && atmosphereBoostsWake &&
-        angularDiameterMonotonic &&
+        maxwellExcavationRampValid && wakeMonotonicCooling && wakeMonotonicDistance && wakeMonotonicEdgeTaper &&
+        minimumWakeAlignmentDot > 0.98 && wakeHeadTemperatureKelvin >= 2'400.0f && wakeTailTemperatureKelvin < 950.0f &&
+        atmosphereBoostsWake && angularDiameterMonotonic &&
         angularDiameterAtTenKilometersRadians > angularDiameterAtSixHundredKilometersRadians &&
         angularDiameterAtFiftyMetersRadians > angularDiameterAtTenKilometersRadians && wakeClearsGroundAtImpact &&
         groundZeroSupportReconciled && continuousHeightfieldExcludesBoulderSpikes && meteoriteEjectaContrastVerified &&

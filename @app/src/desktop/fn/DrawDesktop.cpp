@@ -85,6 +85,12 @@ bool drawOrbitalScene(render::device::GraphicsDevice& graphicsDevice, SDL_GPUCom
                 frame.surface.dynamicVoxels
                     ? std::span<const engine::surfaceBolides::DynamicSurfaceVoxelInstance>{*frame.surface.dynamicVoxels}
                     : std::span<const engine::surfaceBolides::DynamicSurfaceVoxelInstance>{},
+            .volumetricPlumes =
+                frame.surface.volumetricPlumes
+                    ? std::span<const engine::seismicMechanics::VolumetricPlumeInstance>{*frame.surface
+                                                                                              .volumetricPlumes}
+                    : std::span<const engine::seismicMechanics::VolumetricPlumeInstance>{},
+            .seismicCameraDisplacementChartMeters = frame.surface.seismicCameraDisplacementChartMeters,
         };
         const bool drawn = scene.surfaceRenderer.draw(
             commands, screen, depthTarget, scene.skyTextures, frame.surface.explorer, frame.surface.chunkStream,

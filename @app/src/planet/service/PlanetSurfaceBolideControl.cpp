@@ -1,10 +1,12 @@
-// Cohesive PlanetControl live bolide controller (~355 lines): owns deterministic upcoming bolide forecast caching,
+// Cohesive PlanetControl live bolide controller (380 lines): owns deterministic upcoming bolide forecast caching,
 // observer-horizon-gated 3D bolide/ejecta stepping, crater ledger synchronization, and T-30s Watch Impact landing.
 #include "planet/service/PlanetControl.hpp"
 
 #include "crustal-impacts/fn/GenerateBolideImpactStream.hpp"
 #include "gravity/fn/Gravity.hpp"
+#include "planet/fn/CoupleSeismicSurfaceFlow.hpp"
 #include "planet/fn/SampleSurfaceExplorerSkinTemperature.hpp"
+#include "seismic-mechanics/fn/AdvanceLiveSeismicSystem.hpp"
 #include "surface-bolides/constant/SurfaceBolideConstants.hpp"
 #include "surface-bolides/fn/AdvanceLiveSurfaceBolides.hpp"
 #include "surface-bolides/fn/BuildDynamicBolideVoxels.hpp"
@@ -34,21 +36,6 @@ using namespace engine::surfaceExplorer;
     static const auto catalog =
         simulation::crustalImpacts::resolveBolideSpeciesCatalog(simulation::thermodynamics::defaultComponentLaws());
     return catalog;
-}
-
-[[nodiscard]] double resolvePlanetSurfaceGravityMetersPerSecondSquared(
-    const engine::planetRun::Snapshot& snapshot) noexcept {
-    const double radiusMeters = std::max(snapshot.reference.meanSurfaceRadiusMeters, 1.0);
-    if (snapshot.mechanics.field) {
-        if (const auto sample = simulation::gravity::gravityAt(snapshot.mechanics.field, {radiusMeters, 0.0, 0.0});
-            sample) {
-            const double magnitude = core::computeVectorLength(sample->accelerationMetersPerSecondSquared);
-            if (std::isfinite(magnitude) && magnitude > 0.05) {
-                return magnitude;
-            }
-        }
-    }
-    return 9.81;
 }
 
 [[nodiscard]] double computePlanetEscapeVelocityMetersPerSecond(double surfaceGravityMetersPerSecondSquared,
@@ -204,13 +191,23 @@ void PlanetControl::advanceLiveBolideStateForStep(const engine::planetRun::Snaps
             }
         }
     }
+    if (!outcome.newlyImpactedEvents.empty() || !outcome.landedIntoLiquidEjecta.empty()) {
+        coupleBolideImpactsToSeismicsAndFlow(snapshot, outcome);
+    }
     refreshSurfaceDynamicBolidePresentation(snapshot);
 }
 
 void PlanetControl::refreshSurfaceDynamicBolidePresentation(const engine::planetRun::Snapshot& snapshot) {
-    if (!surface_.active || !liveBolideSystem_) {
+    if (!surface_.active) {
         surface_.dynamicVoxels.reset();
+        surface_.volumetricPlumes.reset();
         surface_.activeInboundBolide.reset();
+        surface_.seismicCameraDisplacementChartMeters = {0.0, 0.0, 0.0};
+        surface_.seismicPeakGroundAccelerationMetersPerSecondSquared = 0.0;
+        surface_.activeSeismicWaveCount = 0U;
+        surface_.activeFissureCount = 0U;
+        surface_.activeRockfallBoulderCount = 0U;
+        surface_.activeVolumetricPlumeCount = 0U;
         return;
     }
     const double radiusMeters = snapshot.reference.meanSurfaceRadiusMeters;
@@ -218,11 +215,35 @@ void PlanetControl::refreshSurfaceDynamicBolidePresentation(const engine::planet
     const glm::dvec3 observerWorld =
         surfaceDirectionToWorld(surface_.explorer, surfaceView.eyeMeters + glm::dvec3{0.0, radiusMeters, 0.0});
     auto instances = std::make_shared<std::vector<DynamicSurfaceVoxelInstance>>();
-    collectDynamicSurfaceVoxelInstances(*liveBolideSystem_, observerWorld, *instances);
+    if (liveBolideSystem_) {
+        collectDynamicSurfaceVoxelInstances(*liveBolideSystem_, observerWorld, *instances);
+        const glm::dvec3 observerDirectionUnit = surfaceGroundDirection(surface_.explorer, radiusMeters);
+        surface_.activeInboundBolide = findNearbyInboundBolideWarning(*liveBolideSystem_, observerDirectionUnit);
+    } else {
+        surface_.activeInboundBolide.reset();
+    }
+    if (liveSeismicSystem_) {
+        engine::seismicMechanics::appendRockfallDynamicVoxelInstances(*liveSeismicSystem_, *instances);
+        auto plumes = std::make_shared<std::vector<engine::seismicMechanics::VolumetricPlumeInstance>>();
+        engine::seismicMechanics::collectActiveVolumetricPlumeInstances(*liveSeismicSystem_, *plumes);
+        surface_.activeVolumetricPlumeCount = plumes->size();
+        surface_.volumetricPlumes = plumes->empty() ? nullptr : std::move(plumes);
+        surface_.seismicPeakGroundAccelerationMetersPerSecondSquared =
+            liveSeismicSystem_->latestObserverGroundMotion.peakGroundAccelerationMetersPerSecondSquared;
+        surface_.latestSeismicMagnitude = liveSeismicSystem_->latestStrongestMagnitude;
+        surface_.activeSeismicWaveCount = liveSeismicSystem_->activeWaves.size();
+        surface_.activeFissureCount =
+            liveSeismicSystem_->seismicLedger ? liveSeismicSystem_->seismicLedger->fissures.size() : 0U;
+        surface_.activeRockfallBoulderCount = liveSeismicSystem_->rockfallBoulders.size();
+    } else {
+        surface_.volumetricPlumes.reset();
+        surface_.activeVolumetricPlumeCount = 0U;
+        surface_.seismicPeakGroundAccelerationMetersPerSecondSquared = 0.0;
+        surface_.activeSeismicWaveCount = 0U;
+        surface_.activeFissureCount = 0U;
+        surface_.activeRockfallBoulderCount = 0U;
+    }
     surface_.dynamicVoxels = instances->empty() ? nullptr : std::move(instances);
-
-    const glm::dvec3 observerDirectionUnit = surfaceGroundDirection(surface_.explorer, radiusMeters);
-    surface_.activeInboundBolide = findNearbyInboundBolideWarning(*liveBolideSystem_, observerDirectionUnit);
 }
 
 PlanetControl::Result PlanetControl::watchUpcomingBolideImpact(const UpcomingBolideForecast& forecast) {

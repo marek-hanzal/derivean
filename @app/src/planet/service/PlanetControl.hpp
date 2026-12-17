@@ -1,5 +1,5 @@
-// Cohesive PlanetControl application controller (~268 lines): declares authoritative planet run lifecycle,
-// orbital/flat-map navigation, 3D surface exploration, local surface flow, and live bolide watch operations.
+// Cohesive PlanetControl application controller (~280 lines): declares authoritative planet run lifecycle,
+// orbital/flat-map navigation, 3D surface exploration, local surface flow, live bolides, and physical seismics.
 #pragma once
 
 #include "planet-poi/schema/PlanetPointOfInterestCatalog.hpp"
@@ -10,6 +10,8 @@
 #include "planet/schema/PendingSurfaceFlowSidecar.hpp"
 #include "planet/schema/PlanetFrame.hpp"
 #include "planet/service/PlanetMapPreparationWorker.hpp"
+#include "seismic-mechanics/schema/LiveSeismicSystem.hpp"
+#include "surface-bolides/fn/AdvanceLiveSurfaceBolides.hpp"
 #include "surface-bolides/schema/ActiveSurfaceBolideState.hpp"
 #include "surface-bolides/schema/ExactBolideTimestamp.hpp"
 #include "surface-bolides/schema/UpcomingBolideForecast.hpp"
@@ -94,6 +96,9 @@ class PlanetControl final {
     [[nodiscard]] Result travelToPointOfInterest(
         const engine::planetPointOfInterest::PlanetPointOfInterest& pointOfInterest);
     [[nodiscard]] Result watchUpcomingBolideImpact(const engine::surfaceBolides::UpcomingBolideForecast& forecast);
+    [[nodiscard]] Result watchNextUpcomingBolide();
+    [[nodiscard]] Result triggerLocalSeismicEvent(double momentMagnitude, double strikeAzimuthRadians = 0.0,
+                                                  bool allowGroundFissure = true, bool allowNewmarkRockfall = true);
     [[nodiscard]] Result applyView(engine::planetView::View nextView);
 
     // 3D surface landing, walking/flying navigation, and chunk streaming controls.
@@ -208,6 +213,11 @@ class PlanetControl final {
     void synchronizeLiveBolideState(const engine::planetRun::Snapshot& snapshot);
     void advanceLiveBolideStateForStep(const engine::planetRun::Snapshot& snapshot, double deltaSeconds,
                                        bool& craterExcavatedOut);
+    void synchronizeLiveSeismicState(const engine::planetRun::Snapshot& snapshot);
+    void coupleBolideImpactsToSeismicsAndFlow(const engine::planetRun::Snapshot& snapshot,
+                                              const engine::surfaceBolides::LiveSurfaceBolideStepOutcome& outcome);
+    void advanceLiveSeismicStateForStep(const engine::planetRun::Snapshot& snapshot, double deltaSeconds,
+                                        bool& seismicTerrainChangedOut);
     void refreshSurfaceDynamicBolidePresentation(const engine::planetRun::Snapshot& snapshot);
     [[nodiscard]] bool authorizePresentation(const Frame& frame, bool visible);
     [[nodiscard]] std::uint64_t recordSubmission(Frame frame, bool visible);
@@ -243,6 +253,7 @@ class PlanetControl final {
     std::unique_ptr<core::WorkQueue> surfaceFlowWorkQueue_;
     std::unique_ptr<engine::surfaceFlowPatch::SurfaceFlowTileCatchUpWorker> surfaceFlowCatchUpWorker_;
     std::unique_ptr<engine::surfaceBolides::LiveSurfaceBolideSystem> liveBolideSystem_;
+    std::unique_ptr<engine::seismicMechanics::LiveSeismicSystem> liveSeismicSystem_;
     std::uint64_t cachedBolideForecastRunIdentity_ = 0U;
     std::uint64_t cachedBolideForecastMatterRevision_ = 0U;
     engine::surfaceBolides::ExactBolideTimestamp cachedBolideForecastTimestamp_{};

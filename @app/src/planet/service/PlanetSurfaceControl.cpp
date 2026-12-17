@@ -1,4 +1,4 @@
-// Cohesive PlanetControl 3D surface landing, map sync, and teleport operations (~306 lines).
+// Cohesive PlanetControl 3D surface landing, map sync, and teleport operations (311 lines).
 #include "camera/fn/CameraOperations.hpp"
 #include "geography/fn/GeographicCoordinates.hpp"
 #include "gravity/fn/Gravity.hpp"
@@ -50,6 +50,7 @@ void PlanetControl::resetSurfaceState() {
     }
     surfaceFlowStore_.reset();
     liveBolideSystem_.reset();
+    liveSeismicSystem_.reset();
     lastVisibleChunkCount_ = 0U;
     lastMixedChunkCount_ = 0U;
     lastWallCount_ = 0U;
@@ -82,6 +83,7 @@ void PlanetControl::synchronizeSurfaceWithSnapshot(const engine::planetRun::Snap
     }
     refreshLocalSurfaceFlowPatch(snapshot, baseChanged);
     synchronizeLiveBolideState(snapshot);
+    synchronizeLiveSeismicState(snapshot);
     refreshSurfaceGroundReadings(surface_, radiusMeters);
     updateSurfaceChunkStream(surface_.chunkStream, surface_.explorer.chartMeters, surface_.explorer.altitudeMeters);
     surface_.playerMarker = buildSurfacePlayerMarker(surface_.explorer, radiusMeters);

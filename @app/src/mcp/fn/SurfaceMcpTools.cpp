@@ -1,3 +1,4 @@
+// Cohesive MCP surface entry, navigation, live-time, seismic control, and telemetry serializer (254 lines).
 #include "mcp/fn/SurfaceMcpTools.hpp"
 
 #include "astronomy/fn/MakeInitialOrbitConfiguration.hpp"
@@ -144,6 +145,32 @@ PlanetControl::Result handleMoveSurfaceMcp(PlanetControl& planet, const nlohmann
             return result;
         }
     }
+    if (arguments.contains("liveTimePlaying")) {
+        if (auto result = planet.setSurfaceLiveTimePlaying(arguments.at("liveTimePlaying").get<bool>()); !result) {
+            return result;
+        }
+    }
+    if (arguments.value("watchUpcomingBolide", false)) {
+        if (auto result = planet.watchNextUpcomingBolide(); !result) {
+            return result;
+        }
+    }
+    if (arguments.contains("triggerSeismicMagnitude")) {
+        const double magnitude = arguments.at("triggerSeismicMagnitude").get<double>();
+        const double strikeAzimuth = arguments.value("seismicStrikeAzimuthRadians", 0.0);
+        const bool allowFissure = arguments.value("allowGroundFissure", true);
+        const bool allowRockfall = arguments.value("allowNewmarkRockfall", true);
+        if (auto result = planet.triggerLocalSeismicEvent(magnitude, strikeAzimuth, allowFissure, allowRockfall);
+            !result) {
+            return result;
+        }
+    }
+    if (arguments.contains("liveTimeStepSeconds")) {
+        const double stepSeconds = arguments.at("liveTimeStepSeconds").get<double>();
+        if (auto result = planet.stepSurfaceLiveTime(stepSeconds); !result) {
+            return result;
+        }
+    }
 
     const double durationSeconds = arguments.value("durationSeconds", 0.0);
     if (durationSeconds > 0.0) {
@@ -205,6 +232,21 @@ nlohmann::json describeSurfaceStateMcp(const PlanetControl& planet,
                                     sky.planet.sunDirectionUnit.coordinateZ};
         data["moonDirectionUnit"] = {moon.directionUnit.coordinateX, moon.directionUnit.coordinateY,
                                      moon.directionUnit.coordinateZ};
+        data["localElapsedSeconds"] = surface.localElapsedSeconds;
+        data["surfaceSkinTemperatureKelvin"] = surface.surfaceSkinTemperatureKelvin;
+        data["hasActiveSurfaceFlow"] = surface.hasActiveSurfaceFlow;
+        data["dynamicVoxelCount"] = surface.dynamicVoxels ? surface.dynamicVoxels->size() : 0U;
+        data["volumetricPlumeCount"] = surface.activeVolumetricPlumeCount;
+        data["activeSeismicWaveCount"] = surface.activeSeismicWaveCount;
+        data["activeFissureCount"] = surface.activeFissureCount;
+        data["activeRockfallBoulderCount"] = surface.activeRockfallBoulderCount;
+        data["seismicPeakGroundAccelerationMetersPerSecondSquared"] =
+            surface.seismicPeakGroundAccelerationMetersPerSecondSquared;
+        data["latestSeismicMagnitude"] = surface.latestSeismicMagnitude;
+        if (surface.activeInboundBolide) {
+            data["inboundBolideRemainingSeconds"] = surface.activeInboundBolide->remainingSeconds;
+            data["inboundBolideDistanceMeters"] = surface.activeInboundBolide->surfaceDistanceMeters;
+        }
     }
     return data;
 }

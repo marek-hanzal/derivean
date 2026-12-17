@@ -1,6 +1,7 @@
 #pragma once
 
 #include "planet-surface/schema/SurfaceFlashlightMode.hpp"
+#include "seismic-mechanics/schema/VolumetricPlumeInstance.hpp"
 #include "surface-bolides/schema/ActiveSurfaceBolideState.hpp"
 #include "surface-bolides/schema/DynamicSurfaceVoxelInstance.hpp"
 #include "surface-chunk-stream/schema/SurfaceChunkStream.hpp"
@@ -35,6 +36,14 @@ struct PlanetSurfaceFrame {
     std::shared_ptr<const engine::surfaceExplorer::SurfaceRelief> relief;
     std::optional<render::world::SurfaceLocationMarker> playerMarker{};
     std::shared_ptr<const std::vector<engine::surfaceBolides::DynamicSurfaceVoxelInstance>> dynamicVoxels;
+    std::shared_ptr<const std::vector<engine::seismicMechanics::VolumetricPlumeInstance>> volumetricPlumes;
+    glm::dvec3 seismicCameraDisplacementChartMeters{0.0, 0.0, 0.0};
+    double seismicPeakGroundAccelerationMetersPerSecondSquared = 0.0;
+    double latestSeismicMagnitude = 0.0;
+    std::size_t activeSeismicWaveCount = 0U;
+    std::size_t activeFissureCount = 0U;
+    std::size_t activeRockfallBoulderCount = 0U;
+    std::size_t activeVolumetricPlumeCount = 0U;
     std::optional<engine::surfaceBolides::ActiveInboundBolideWarning> activeInboundBolide{};
 };
 

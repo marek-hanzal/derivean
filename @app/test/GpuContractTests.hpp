@@ -17,5 +17,6 @@ bool verifyRendererPerformance(render::device::GraphicsDevice& graphicsDevice);
 bool verifySolarOptics(render::device::GraphicsDevice& graphicsDevice);
 bool verifyHudUploadRecovery(const render::device::GraphicsDevice& graphicsDevice);
 bool verifySelfHealingChunkCacheAndCullingBounds(render::device::GraphicsDevice& graphicsDevice);
+bool verifyVolumetricPlumeGpu(render::device::GraphicsDevice& graphicsDevice);
 
 } // namespace derivean::application::test

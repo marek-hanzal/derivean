@@ -1,6 +1,7 @@
 #include "planet-surface/fn/SelectVisibleSurfaceChunks.hpp"
 
 #include "planet-surface/fn/ComputeSurfaceChunkCullingBounds.hpp"
+#include "seismic-mechanics/fn/EvaluateLiveSeismicLedger.hpp"
 #include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
 #include "surface-chunk-cache/fn/HashSurfaceChunkKeys.hpp"
 #include "surface-relief/constant/SurfaceVoxelHeight.hpp"
@@ -127,6 +128,15 @@ void selectVisibleSurfaceChunks(const engine::surfaceExplorer::SurfaceChunkStrea
             const double edge = static_cast<double>(chunk.edgeMeters);
             effectiveBoundingRadius += engine::surfaceBolides::computeLiveBolideCraterVerticalExpansionMeters(
                 *relief->liveBolideCraters, *explorer, planetRadiusMeters, {west, north}, {west + edge, north + edge});
+        }
+        if (explorer != nullptr && relief != nullptr && relief->liveSeismicEdits &&
+            engine::seismicMechanics::hasActiveLiveSeismicEdits(relief->liveSeismicEdits.get()) &&
+            chunk.edgeMeters < 65536) {
+            const double west = static_cast<double>(chunk.westMeters);
+            const double north = static_cast<double>(chunk.northMeters);
+            const double edge = static_cast<double>(chunk.edgeMeters);
+            effectiveBoundingRadius += engine::seismicMechanics::computeLiveSeismicVerticalExpansionMeters(
+                *relief->liveSeismicEdits, *explorer, planetRadiusMeters, {west, north}, {west + edge, north + edge});
         }
 
         const glm::dvec3 relative = bounds.boundingCenterMeters - view.eyeMeters;

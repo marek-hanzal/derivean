@@ -24,4 +24,10 @@ namespace derivean::engine::surfaceExplorer {
     const std::shared_ptr<const SurfaceRelief>& baseRelief,
     std::shared_ptr<const surfaceBolides::LiveBolideCraterLedger> liveBolideCraters);
 
+// Attaches an immutable permanent LiveSeismicLedger (fissures, carved scarps, deposited talus) without copying
+// the underlying Voronoi PlanetarySurfaceRelief arrays, preserving baseRevision while bumping revision.
+[[nodiscard]] std::shared_ptr<const SurfaceRelief> attachLiveSeismicLedger(
+    const std::shared_ptr<const SurfaceRelief>& baseRelief,
+    std::shared_ptr<const seismicMechanics::LiveSeismicLedger> liveSeismicEdits);
+
 } // namespace derivean::engine::surfaceExplorer

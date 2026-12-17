@@ -1,9 +1,10 @@
-// Cohesive static & dynamic surface chunk LRU geometry cache (598 lines): owns identity synchronization,
-// live bolide crater selective invalidation, atomic cascade-version tile-footprint invalidation, lockstep display-time
-// temporal heightfield cross-fading, dynamic flow base caching, and memory-bounded LRU eviction.
+// Cohesive static & dynamic surface chunk LRU geometry cache (655 lines): owns identity synchronization,
+// selective live bolide & seismic invalidation, atomic cascade-version tile-footprint invalidation, lockstep
+// display-time temporal heightfield cross-fading, dynamic flow base caching, and memory-bounded LRU eviction.
 #include "surface-chunk-cache/service/SurfaceChunkGeometryCache.hpp"
 
 #include "regional-surface-geometry/fn/PackSurfaceAlbedo.hpp"
+#include "seismic-mechanics/fn/EvaluateLiveSeismicLedger.hpp"
 #include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
 #include "surface-chunk-cache/fn/BakePlanetarySurfaceChunk.hpp"
 #include "surface-chunk-cache/fn/BakeSurfaceChunkGeometry.hpp"
@@ -43,6 +44,8 @@ void SurfaceChunkGeometryCache::clear() noexcept {
     lastDynamicPatchRevision_ = 0U;
     lastLiveBolideLedgerRevision_ = 0U;
     lastLiveBolideThermalRevision_ = 0U;
+    lastLiveSeismicLedgerRevision_ = 0U;
+    lastLiveSeismicThermalRevision_ = 0U;
     ++cacheEpoch_;
 }
 
@@ -55,6 +58,71 @@ void SurfaceChunkGeometryCache::synchronizeBaseIdentity(const SurfaceExplorer& e
         hasBaseIdentity_ = true;
     }
 }
+
+namespace {
+
+template <typename OverlapPredicate>
+void applySelectiveOverlayCacheInvalidation(
+    std::unordered_map<SurfaceChunkCacheKey, CachedSurfaceChunkGeometry, SurfaceChunkCacheKeyHash>& staticEntries,
+    std::unordered_set<SurfaceChunkCacheKey, SurfaceChunkCacheKeyHash>& activeTransitionKeys,
+    std::unordered_map<SurfaceChunkCacheKey, CachedDynamicChunkBase, SurfaceChunkCacheKeyHash>& dynamicBases,
+    std::vector<SurfaceChunkCacheKey>& lastDynamicKeys, std::size_t& totalStaticEstimatedBytes, bool& hasDynamicBaked,
+    std::uint64_t& cacheEpoch, bool hasActiveOverlay, bool hadOverlayPreviously,
+    OverlapPredicate&& keyOverlapsOverlay) noexcept {
+    if (!hasActiveOverlay) {
+        if (hadOverlayPreviously) {
+            staticEntries.clear();
+            activeTransitionKeys.clear();
+            dynamicBases.clear();
+            lastDynamicKeys.clear();
+            totalStaticEstimatedBytes = 0U;
+            hasDynamicBaked = false;
+            ++cacheEpoch;
+        }
+        return;
+    }
+
+    bool anyInvalidated = false;
+    for (auto iterator = staticEntries.begin(); iterator != staticEntries.end();) {
+        if (keyOverlapsOverlay(iterator->first)) {
+            totalStaticEstimatedBytes -= std::min(totalStaticEstimatedBytes, iterator->second.estimatedBytes);
+            activeTransitionKeys.erase(iterator->first);
+            iterator = staticEntries.erase(iterator);
+            anyInvalidated = true;
+        } else {
+            ++iterator;
+        }
+    }
+    bool anyDynamicInvalidated = false;
+    for (auto iterator = dynamicBases.begin(); iterator != dynamicBases.end();) {
+        if (keyOverlapsOverlay(iterator->first)) {
+            iterator = dynamicBases.erase(iterator);
+            anyDynamicInvalidated = true;
+            anyInvalidated = true;
+        } else {
+            ++iterator;
+        }
+    }
+    if (anyDynamicInvalidated) {
+        hasDynamicBaked = false;
+        lastDynamicKeys.clear();
+    }
+    if (anyInvalidated) {
+        ++cacheEpoch;
+    }
+}
+
+void computePaddedChunkChartBounds(const SurfaceChunkCacheKey& key, glm::dvec2& minimumOut,
+                                   glm::dvec2& maximumOut) noexcept {
+    const double edgeMeters = static_cast<double>(key.edgeMeters);
+    const double borderPaddingMeters = 2.0 * (edgeMeters / static_cast<double>(cellsPerSurfaceChunkSide));
+    minimumOut = {static_cast<double>(key.westMeters) - borderPaddingMeters,
+                  static_cast<double>(key.northMeters) - borderPaddingMeters};
+    maximumOut = {static_cast<double>(key.westMeters) + edgeMeters + borderPaddingMeters,
+                  static_cast<double>(key.northMeters) + edgeMeters + borderPaddingMeters};
+}
+
+} // namespace
 
 void SurfaceChunkGeometryCache::synchronizeLiveBolideCraters(const SurfaceExplorer& explorer, double radiusMeters,
                                                              const SurfaceRelief* relief) noexcept {
@@ -71,58 +139,43 @@ void SurfaceChunkGeometryCache::synchronizeLiveBolideCraters(const SurfaceExplor
     lastLiveBolideLedgerRevision_ = currentLedgerRevision;
     lastLiveBolideThermalRevision_ = currentThermalRevision;
 
-    if (ledger == nullptr || !engine::surfaceBolides::hasActiveLiveBolideCraters(ledger)) {
-        if (hadCratersPreviously) {
-            staticEntries_.clear();
-            activeTransitionKeys_.clear();
-            dynamicBases_.clear();
-            lastDynamicKeys_.clear();
-            totalStaticEstimatedBytes_ = 0U;
-            hasDynamicBaked_ = false;
-            ++cacheEpoch_;
-        }
+    const bool hasActive = ledger != nullptr && engine::surfaceBolides::hasActiveLiveBolideCraters(ledger);
+    applySelectiveOverlayCacheInvalidation(
+        staticEntries_, activeTransitionKeys_, dynamicBases_, lastDynamicKeys_, totalStaticEstimatedBytes_,
+        hasDynamicBaked_, cacheEpoch_, hasActive, hadCratersPreviously, [&](const SurfaceChunkCacheKey& key) noexcept {
+            glm::dvec2 minimumChart{};
+            glm::dvec2 maximumChart{};
+            computePaddedChunkChartBounds(key, minimumChart, maximumChart);
+            return engine::surfaceBolides::chartBoundsOverlapLiveBolideCraters(
+                *ledger, explorer, radiusMeters, minimumChart, maximumChart, incandescentOnly);
+        });
+}
+
+void SurfaceChunkGeometryCache::synchronizeLiveSeismicEdits(const SurfaceExplorer& explorer, double radiusMeters,
+                                                            const SurfaceRelief* relief) noexcept {
+    const auto* ledger =
+        (relief != nullptr && relief->liveSeismicEdits != nullptr) ? relief->liveSeismicEdits.get() : nullptr;
+    const std::uint64_t currentLedgerRevision = ledger != nullptr ? ledger->ledgerRevision : 0U;
+    const std::uint64_t currentThermalRevision = ledger != nullptr ? ledger->thermalBucketRevision : 0U;
+    if (currentLedgerRevision == lastLiveSeismicLedgerRevision_ &&
+        currentThermalRevision == lastLiveSeismicThermalRevision_) {
         return;
     }
+    const bool incandescentOnly = (currentLedgerRevision == lastLiveSeismicLedgerRevision_);
+    const bool hadEditsPreviously = lastLiveSeismicLedgerRevision_ != 0U;
+    lastLiveSeismicLedgerRevision_ = currentLedgerRevision;
+    lastLiveSeismicThermalRevision_ = currentThermalRevision;
 
-    const auto keyOverlapsLiveCraters = [&](const SurfaceChunkCacheKey& key) noexcept {
-        const double edgeMeters = static_cast<double>(key.edgeMeters);
-        const double borderPaddingMeters = 2.0 * (edgeMeters / static_cast<double>(cellsPerSurfaceChunkSide));
-        const glm::dvec2 minimumChart{static_cast<double>(key.westMeters) - borderPaddingMeters,
-                                      static_cast<double>(key.northMeters) - borderPaddingMeters};
-        const glm::dvec2 maximumChart{static_cast<double>(key.westMeters) + edgeMeters + borderPaddingMeters,
-                                      static_cast<double>(key.northMeters) + edgeMeters + borderPaddingMeters};
-        return engine::surfaceBolides::chartBoundsOverlapLiveBolideCraters(
-            *ledger, explorer, radiusMeters, minimumChart, maximumChart, incandescentOnly);
-    };
-
-    bool anyInvalidated = false;
-    for (auto iterator = staticEntries_.begin(); iterator != staticEntries_.end();) {
-        if (keyOverlapsLiveCraters(iterator->first)) {
-            totalStaticEstimatedBytes_ -= std::min(totalStaticEstimatedBytes_, iterator->second.estimatedBytes);
-            activeTransitionKeys_.erase(iterator->first);
-            iterator = staticEntries_.erase(iterator);
-            anyInvalidated = true;
-        } else {
-            ++iterator;
-        }
-    }
-    bool anyDynamicInvalidated = false;
-    for (auto iterator = dynamicBases_.begin(); iterator != dynamicBases_.end();) {
-        if (keyOverlapsLiveCraters(iterator->first)) {
-            iterator = dynamicBases_.erase(iterator);
-            anyDynamicInvalidated = true;
-            anyInvalidated = true;
-        } else {
-            ++iterator;
-        }
-    }
-    if (anyDynamicInvalidated) {
-        hasDynamicBaked_ = false;
-        lastDynamicKeys_.clear();
-    }
-    if (anyInvalidated) {
-        ++cacheEpoch_;
-    }
+    const bool hasActive = ledger != nullptr && engine::seismicMechanics::hasActiveLiveSeismicEdits(ledger);
+    applySelectiveOverlayCacheInvalidation(
+        staticEntries_, activeTransitionKeys_, dynamicBases_, lastDynamicKeys_, totalStaticEstimatedBytes_,
+        hasDynamicBaked_, cacheEpoch_, hasActive, hadEditsPreviously, [&](const SurfaceChunkCacheKey& key) noexcept {
+            glm::dvec2 minimumChart{};
+            glm::dvec2 maximumChart{};
+            computePaddedChunkChartBounds(key, minimumChart, maximumChart);
+            return engine::seismicMechanics::chartBoundsOverlapLiveSeismicEdits(
+                *ledger, explorer, radiusMeters, minimumChart, maximumChart, incandescentOnly);
+        });
 }
 
 void SurfaceChunkGeometryCache::commitRebuiltStaticChunks(std::span<const glm::vec4> missingChunks,
@@ -295,6 +348,7 @@ void SurfaceChunkGeometryCache::resolveStaticChunks(std::span<const glm::vec4> s
                                                     std::size_t& remeshedCountOut, bool* anyTransitionUpdatedOut) {
     synchronizeBaseIdentity(explorer, radiusMeters, relief);
     synchronizeLiveBolideCraters(explorer, radiusMeters, relief);
+    synchronizeLiveSeismicEdits(explorer, radiusMeters, relief);
     resolvedEntriesOut.clear();
     resolvedEntriesOut.reserve(staticChunks.size());
 
@@ -306,14 +360,16 @@ void SurfaceChunkGeometryCache::resolveStaticChunks(std::span<const glm::vec4> s
     const bool highSpeedFlight = isHighSpeedRegionalCascadeFlight(explorer);
     const bool hasLiveBolideCraters =
         relief != nullptr && engine::surfaceBolides::hasActiveLiveBolideCraters(relief->liveBolideCraters.get());
+    const bool hasLiveSeismicEdits =
+        relief != nullptr && engine::seismicMechanics::hasActiveLiveSeismicEdits(relief->liveSeismicEdits.get());
     const ChunkMagmaCrustContext magmaCrustContext =
         relief != nullptr ? makeChunkMagmaCrustContext(*relief, planetary, radiusMeters) : ChunkMagmaCrustContext{};
     const bool hasMoltenPlanetarySurface =
         magmaCrustContext.enabled &&
         planetaryHasAnyMoltenSurface(planetary, magmaCrustContext.solidusTemperatureKelvin);
-    const bool uniformPlanet =
-        planetary == nullptr || (!hasLiveBolideCraters && !hasMoltenPlanetarySurface && planetary->isUniformElevation &&
-                                 planetary->isUniformTemperature && planetary->isUniformAlbedo);
+    const bool uniformPlanet = planetary == nullptr || (!hasLiveBolideCraters && !hasLiveSeismicEdits &&
+                                                        !hasMoltenPlanetarySurface && planetary->isUniformElevation &&
+                                                        planetary->isUniformTemperature && planetary->isUniformAlbedo);
     remeshedCountOut = 0U;
     lastFrameTransitionUpdatedCount_ = 0U;
 
@@ -475,6 +531,7 @@ void SurfaceChunkGeometryCache::resolveDynamicChunks(
     bool& dynamicGeometryChangedOut) {
     synchronizeBaseIdentity(explorer, radiusMeters, &relief);
     synchronizeLiveBolideCraters(explorer, radiusMeters, &relief);
+    synchronizeLiveSeismicEdits(explorer, radiusMeters, &relief);
     staticFallbackChunksOut.clear();
     resolvedDynamicEntriesOut.clear();
     remeshedDynamicCountOut = 0U;

@@ -1,6 +1,6 @@
-// Cohesive Day-Time bolide flight & closed-form ballistic ejecta integrator (431 lines): enforces strict 250 km
-// observer horizon gating, zero-rotation local voxel grid alignment, T = 0 crater ledger commits, zero-query
-// closed-form gravity parabolas, Stefan-Boltzmann cooling, and permanent 0.25 m grid-aligned voxel deposition.
+// Cohesive Day-Time bolide flight & closed-form ballistic ejecta integrator (502 lines): enforces strict 250 km
+// observer horizon gating, zero-rotation local voxel grid alignment, Maxwell (1977) quantized excavation ramps,
+// liquid-impact & liquid-landing conservation handoff, closed-form gravity parabolas, and Stefan-Boltzmann cooling.
 #include "surface-bolides/fn/AdvanceLiveSurfaceBolides.hpp"
 
 #include "crustal-impacts/fn/EvaluateFreshCraterShape.hpp"
@@ -13,7 +13,9 @@
 #include "surface-bolides/fn/DepositedBolideVoxelGrid.hpp"
 #include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
 #include "surface-bolides/fn/ForecastUpcomingBolideImpacts.hpp"
+#include "surface-flow/constant/SurfaceFlowConstants.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
+#include "surface-relief/fn/SampleLocalSurfaceFlow.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -318,10 +320,34 @@ LiveSurfaceBolideStepOutcome advanceLiveSurfaceBolideSystem(
                                              ? static_cast<double>(surfaceSample.surfaceTemperatureKelvin)
                                              : defaultTarget.surfaceSkinTemperatureKelvin;
 
-            if (bolide.forecast.hitsSolidCrust && bolide.forecast.predictedCrater.rimRadiusMeters > 0.0f) {
-                PersistentBolideCraterEdit craterEdit =
-                    buildPersistentBolideCraterEdit(bolide.forecast, system.planetRadiusMeters, ambientKelvin,
-                                                    surfaceSample.matteAlbedoRgb, speciesCatalog);
+            const double localMobileFluidDepthMeters = effectiveRelief.localFlow
+                                                           ? surfaceExplorer::sampleLocalSurfaceFlowMobileDepthMeters(
+                                                                 *effectiveRelief.localFlow, impactDirection)
+                                                           : 0.0;
+            const bool hitMobileLiquidSurface =
+                (localMobileFluidDepthMeters > simulation::surfaceFlow::defaultWettingThresholdMeters) ||
+                !bolide.forecast.hitsSolidCrust;
+
+            LiveBolideImpactEventRecord impactRecord{
+                .forecast = bolide.forecast,
+                .impactGroundWorldPositionMeters = bolide.impactGroundWorldPositionMeters,
+                .ambientTemperatureKelvin = ambientKelvin,
+                .peakShockTemperatureKelvin = bolide.forecast.predictedPeakShockFloorTemperatureKelvin,
+                .shockThermalEnergyJoules =
+                    0.35 * bolide.forecast.kineticEnergyJoules *
+                    (0.40 + 0.60 * std::clamp(std::sin(bolide.forecast.impactAngleRadians), 0.05, 1.0)),
+                .localMobileFluidDepthMeters = localMobileFluidDepthMeters,
+                .targetMatteAlbedoRgb = surfaceSample.matteAlbedoRgb,
+                .hitMobileLiquidSurface = hitMobileLiquidSurface,
+            };
+
+            if (!hitMobileLiquidSurface && bolide.forecast.hitsSolidCrust &&
+                bolide.forecast.predictedCrater.rimRadiusMeters > 0.0f) {
+                PersistentBolideCraterEdit craterEdit = buildPersistentBolideCraterEdit(
+                    bolide.forecast, system.planetRadiusMeters, ambientKelvin, surfaceSample.matteAlbedoRgb,
+                    speciesCatalog, system.surfaceGravityMetersPerSecondSquared);
+                craterEdit.lastCommittedExcavationStep =
+                    evaluateBolideCraterExcavationStep(craterEdit, system.currentTimestamp);
                 auto& ledger = ensureMutableLedger();
                 if (ledger.craters.size() >= maximumPersistentLiveBolideCraters) {
                     ledger.craters.erase(ledger.craters.begin());
@@ -330,19 +356,43 @@ LiveSurfaceBolideStepOutcome advanceLiveSurfaceBolideSystem(
                 ledger.currentTimestamp = system.currentTimestamp;
                 effectiveRelief.liveBolideCraters = mutableLedger;
                 ledgerGeometryModified = true;
+                impactRecord.craterEdit = craterEdit;
                 outcome.newlyImpactedCraters.push_back(std::move(craterEdit));
             }
+            outcome.newlyImpactedEvents.push_back(std::move(impactRecord));
 
+            // Pre-target ejecta landing heights against the post-excavation crater relief (0.000000 m landing snap).
+            surfaceExplorer::SurfaceRelief postExcavationRelief = effectiveRelief;
+            if (effectiveRelief.liveBolideCraters) {
+                auto finishedLedger = std::make_shared<LiveBolideCraterLedger>(*effectiveRelief.liveBolideCraters);
+                finishedLedger->currentTimestamp =
+                    advanceBolideTimestamp(system.currentTimestamp, craterExcavationMaximumDurationSeconds + 1.0);
+                postExcavationRelief.liveBolideCraters = std::move(finishedLedger);
+            }
             spawnBallisticEjectaVoxels(system.planetSeed, bolide.forecast, bolide.forecast.impactTimestamp,
                                        bolide.impactGroundWorldPositionMeters, system.planetRadiusMeters,
                                        system.surfaceGravityMetersPerSecondSquared, ambientKelvin,
-                                       surfaceSample.matteAlbedoRgb, speciesCatalog, effectiveRelief,
+                                       surfaceSample.matteAlbedoRgb, speciesCatalog, postExcavationRelief,
                                        system.ejectaVoxels, samplingOptions);
         }
     }
 
+    // Advance Maxwell (1977) quantized excavation buckets for active craters, triggering at most 6 selective updates.
+    if (const LiveBolideCraterLedger* checkLedger = mutableLedger ? mutableLedger.get() : system.craterLedger.get();
+        checkLedger != nullptr) {
+        for (std::size_t craterIndex = 0U; craterIndex < checkLedger->craters.size(); ++craterIndex) {
+            const auto& crater = checkLedger->craters[craterIndex];
+            const int targetStep = evaluateBolideCraterExcavationStep(crater, system.currentTimestamp);
+            if (targetStep > crater.lastCommittedExcavationStep) {
+                auto& ledger = ensureMutableLedger();
+                ledger.craters[craterIndex].lastCommittedExcavationStep = targetStep;
+                ledgerGeometryModified = true;
+            }
+        }
+    }
+
     // Closed-form ballistic flight integration: ZERO per-frame terrain queries, ZERO substep snowball,
-    // ZERO rotated cubes, and exact 0.000000 m landing commit directly into LiveBolideCraterLedger!
+    // ZERO rotated cubes, liquid-landing conservation handoff, and exact 0.000000 m solid ledger commits!
     for (auto& ejecta : system.ejectaVoxels) {
         ejecta.ageSeconds =
             std::max(0.0, bolideTimestampDifferenceSeconds(system.currentTimestamp, ejecta.launchTimestamp));
@@ -358,10 +408,31 @@ LiveSurfaceBolideStepOutcome advanceLiveSurfaceBolideSystem(
             ejecta.radiativeCoolingRateCoefficient, clampedFlightSeconds));
 
         if (ejecta.ageSeconds >= ejecta.flightDurationSeconds) {
-            auto& ledger = ensureMutableLedger();
-            commitLandedBallisticEjectaIntoLedger(ledger, ejecta, system.planetRadiusMeters);
+            const glm::dvec3 landingDirectionUnit = glm::normalize(ejecta.targetWorldPositionMeters);
+            const double landingLiquidDepthMeters = effectiveRelief.localFlow
+                                                        ? surfaceExplorer::sampleLocalSurfaceFlowMobileDepthMeters(
+                                                              *effectiveRelief.localFlow, landingDirectionUnit)
+                                                        : 0.0;
+            if (landingLiquidDepthMeters > simulation::surfaceFlow::defaultWettingThresholdMeters) {
+                const double edgeMeters = static_cast<double>(ejecta.voxelEdgeMeters);
+                const double volumeCubicMeters = edgeMeters * edgeMeters * edgeMeters;
+                const double density = static_cast<double>(ejecta.densityKilogramsPerCubicMeter);
+                outcome.landedIntoLiquidEjecta.push_back(LandedLiquidEjectaPacket{
+                    .landingDirectionUnit = landingDirectionUnit,
+                    .volumeCubicMeters = volumeCubicMeters,
+                    .massKilograms = volumeCubicMeters * density,
+                    .temperatureKelvin = static_cast<double>(ejecta.temperatureKelvin),
+                    .specificHeatJoulesPerKilogramKelvin =
+                        static_cast<double>(ejecta.specificHeatJoulesPerKilogramKelvin),
+                    .densityKilogramsPerCubicMeter = density,
+                    .impactSpeedMetersPerSecond = glm::length(ejecta.worldVelocityMetersPerSecond),
+                });
+            } else {
+                auto& ledger = ensureMutableLedger();
+                commitLandedBallisticEjectaIntoLedger(ledger, ejecta, system.planetRadiusMeters);
+                ledgerGeometryModified = true;
+            }
             ejecta.settled = true;
-            ledgerGeometryModified = true;
         }
     }
 

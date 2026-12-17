@@ -33,6 +33,7 @@ constexpr GpuContractSuite suites[]{
     {"renderer-performance", "rendererPerformance", runDeviceContract<verifyRendererPerformance>},
     {"solar-optics", "solarOptics", runDeviceContract<verifySolarOptics>},
     {"self-healing-cache", "selfHealingCache", runDeviceContract<verifySelfHealingChunkCacheAndCullingBounds>},
+    {"volumetric-plume", "volumetricPlume", runDeviceContract<verifyVolumetricPlumeGpu>},
 };
 
 } // namespace

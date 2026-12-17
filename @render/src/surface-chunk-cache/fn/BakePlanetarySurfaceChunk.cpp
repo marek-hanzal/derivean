@@ -3,6 +3,7 @@
 #include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
 #include "regional-surface-geometry/fn/PackSurfaceAlbedo.hpp"
 #include "regional-surface-walls/fn/MergeRegionalSurfaceWalls.hpp"
+#include "seismic-mechanics/fn/EvaluateLiveSeismicLedger.hpp"
 #include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
 #include "surface-chunk-cache/fn/BakeContinuousHeightfieldChunk.hpp"
 #include "surface-chunk-cache/fn/BakeSurfaceChunkGeometry.hpp"
@@ -45,15 +46,20 @@ void bakePlanetarySurfaceChunk(CachedSurfaceChunkGeometry& output, const Surface
         engine::surfaceBolides::chartBoundsOverlapLiveBolideCraters(
             *relief.liveBolideCraters, explorer, radiusMeters, origin - glm::dvec2{borderPaddingMeters},
             origin + glm::dvec2{static_cast<double>(chunk.z) + borderPaddingMeters});
+    const bool touchesLiveSeismicEdits =
+        relief.liveSeismicEdits && engine::seismicMechanics::hasActiveLiveSeismicEdits(relief.liveSeismicEdits.get()) &&
+        engine::seismicMechanics::chartBoundsOverlapLiveSeismicEdits(
+            *relief.liveSeismicEdits, explorer, radiusMeters, origin - glm::dvec2{borderPaddingMeters},
+            origin + glm::dvec2{static_cast<double>(chunk.z) + borderPaddingMeters});
     const ChunkMagmaCrustContext magmaCrustContext = makeChunkMagmaCrustContext(relief, &planetary, radiusMeters);
     SurfaceRelief filteredRelief{};
     const SurfaceRelief* activeRelief = &relief;
-    if (ignoreLocalFlow && relief.localFlow != nullptr && touchesLiveBolideCraters) {
+    if (ignoreLocalFlow && relief.localFlow != nullptr && (touchesLiveBolideCraters || touchesLiveSeismicEdits)) {
         filteredRelief = relief;
         filteredRelief.localFlow.reset();
         activeRelief = &filteredRelief;
     }
-    const bool usesReliefOverlay = touchesLocalFlow || touchesLiveBolideCraters;
+    const bool usesReliefOverlay = touchesLocalFlow || touchesLiveBolideCraters || touchesLiveSeismicEdits;
 
     // Only the finest chunk level renders discrete voxels; every coarser level renders a continuous stitched
     // heightfield.

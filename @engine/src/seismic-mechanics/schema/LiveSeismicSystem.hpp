@@ -1,0 +1,41 @@
+#pragma once
+
+#include "seismic-mechanics/schema/LiveSeismicLedger.hpp"
+#include "seismic-mechanics/schema/SeismicWaveEvent.hpp"
+#include "seismic-mechanics/schema/VolumetricPlumeInstance.hpp"
+#include "surface-bolides/schema/ActiveSurfaceBolideState.hpp"
+#include "surface-bolides/schema/ExactBolideTimestamp.hpp"
+
+#include <cstdint>
+#include <memory>
+#include <vector>
+
+namespace derivean::engine::seismicMechanics {
+
+// Active timed 3D volumetric plume tracked in world space until elapsedAgeSeconds >= totalLifetimeSeconds.
+struct ActiveVolumetricPlumeTrack {
+    std::uint64_t eventIdentifier = 0U;
+    surfaceBolides::ExactBolideTimestamp spawnTimestamp{};
+    VolumetricPlumeInstance instance{};
+};
+
+// Runtime Day-Time physical seismics, permanent brittle ground fissuring, Newmark rockfall boulders, and 3D plumes.
+struct LiveSeismicSystem {
+    std::uint64_t sourceRunIdentity = 0U;
+    std::uint64_t sourceMatterRevision = 0U;
+    std::uint64_t planetSeed = 0U;
+    double planetRadiusMeters = 6.371e6;
+    double surfaceGravityMetersPerSecondSquared = 9.81;
+    surfaceBolides::ExactBolideTimestamp currentTimestamp{};
+    std::vector<SeismicWaveEvent> activeWaves;
+    std::vector<surfaceBolides::ActiveBallisticEjectaVoxel> rockfallBoulders;
+    std::vector<ActiveVolumetricPlumeTrack> activePlumes;
+    std::vector<std::uint64_t> processedTectonicEventIdentifiers;
+    std::shared_ptr<const LiveSeismicLedger> seismicLedger;
+    SeismicGroundMotionSample latestObserverGroundMotion{};
+    double latestStrongestMagnitude = 0.0;
+    std::uint64_t visualRevision = 0U;
+    bool initialized = false;
+};
+
+} // namespace derivean::engine::seismicMechanics

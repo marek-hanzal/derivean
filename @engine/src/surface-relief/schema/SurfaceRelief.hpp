@@ -1,5 +1,6 @@
 #pragma once
 
+#include "seismic-mechanics/schema/LiveSeismicLedger.hpp"
 #include "surface-bolides/schema/LiveBolideCraterLedger.hpp"
 #include "surface-relief/schema/LocalSurfaceFlowSnapshot.hpp"
 #include "surface-relief/schema/PlanetarySurfaceRelief.hpp"
@@ -15,6 +16,7 @@ struct SurfaceRelief {
     std::shared_ptr<const PlanetarySurfaceRelief> planetaryCells{};
     std::shared_ptr<const LocalSurfaceFlowSnapshot> localFlow{};
     std::shared_ptr<const surfaceBolides::LiveBolideCraterLedger> liveBolideCraters{};
+    std::shared_ptr<const seismicMechanics::LiveSeismicLedger> liveSeismicEdits{};
     std::uint64_t sourceRunIdentity = 0U;
     std::uint64_t sourceMatterRevision = 0U;
     std::uint64_t baseRevision = 1U;

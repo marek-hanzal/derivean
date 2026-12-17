@@ -56,6 +56,13 @@ inline constexpr double craterFloorThermalCoolingBucketSeconds = 1.5;
 inline constexpr double craterFloorVisibleIncandescenceThresholdKelvin = 580.0;
 inline constexpr double craterFloorThermalInvalidationHysteresisKelvin = 40.0;
 
+// Maxwell (1977) / Melosh (1989) gravity-regime crater excavation ramp: tau_exc = clamp(0.7 * sqrt(D_tc / g),
+// 0.35, 1.40) s.
+inline constexpr double craterExcavationMaxwellCoefficient = 0.70;
+inline constexpr double craterExcavationMinimumDurationSeconds = 0.35;
+inline constexpr double craterExcavationMaximumDurationSeconds = 1.40;
+inline constexpr int craterExcavationQuantizedStepCount = 6;
+
 // Bounded capacities for persistent craters, deposited 0.25 m columns, incoming wake voxels, and ballistic ejecta.
 inline constexpr std::size_t incomingBolideWakeVoxelCount = 28U;
 inline constexpr std::size_t maximumPersistentLiveBolideCraters = 256U;

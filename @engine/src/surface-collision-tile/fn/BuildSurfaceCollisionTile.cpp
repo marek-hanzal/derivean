@@ -1,7 +1,8 @@
-// Cohesive Jolt surface collision tile mesh builder (~274 lines): builds exact 0.25 m voxel top/wall collision
-// meshes aligned with SurfaceRelief (including live Day-Time bolide craters and local surface flow).
+// Cohesive Jolt surface collision tile mesh builder (~285 lines): builds exact 0.25 m voxel top/wall collision
+// meshes aligned with SurfaceRelief (including live bolide craters, seismic fissures/rockfalls, and local flow).
 #include "surface-collision-tile/fn/BuildSurfaceCollisionTile.hpp"
 
+#include "seismic-mechanics/fn/EvaluateLiveSeismicLedger.hpp"
 #include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
@@ -78,8 +79,12 @@ using TileColumns = std::array<std::array<SurfaceVoxelColumn, width + 2>, width 
         relief->liveBolideCraters && surfaceBolides::hasActiveLiveBolideCraters(relief->liveBolideCraters.get()) &&
         surfaceBolides::chartBoundsOverlapLiveBolideCraters(*relief->liveBolideCraters, explorer, radiusMeters,
                                                             tileMinimumMeters, tileMaximumMeters);
+    const bool tileTouchesLiveSeismicEdits =
+        relief->liveSeismicEdits && seismicMechanics::hasActiveLiveSeismicEdits(relief->liveSeismicEdits.get()) &&
+        seismicMechanics::chartBoundsOverlapLiveSeismicEdits(*relief->liveSeismicEdits, explorer, radiusMeters,
+                                                             tileMinimumMeters, tileMaximumMeters);
     if (!relief->planetaryCells || !hasValidPlanetarySurfaceRelief(*relief->planetaryCells)) {
-        if (!tileTouchesLiveBolideCraters) {
+        if (!tileTouchesLiveBolideCraters && !tileTouchesLiveSeismicEdits) {
             return relief->reference;
         }
         bool uniform = true;
@@ -101,7 +106,8 @@ using TileColumns = std::array<std::array<SurfaceVoxelColumn, width + 2>, width 
     const bool tileTouchesLocalFlow = relief->localFlow && hasValidLocalSurfaceFlowSnapshot(*relief->localFlow) &&
                                       chartBoundsOverlapLocalSurfaceFlow(*relief->localFlow, explorer, radiusMeters,
                                                                          tileMinimumMeters, tileMaximumMeters);
-    const bool tileTouchesDynamicOverlay = tileTouchesLocalFlow || tileTouchesLiveBolideCraters;
+    const bool tileTouchesDynamicOverlay =
+        tileTouchesLocalFlow || tileTouchesLiveBolideCraters || tileTouchesLiveSeismicEdits;
     if (!tileTouchesDynamicOverlay) {
         if (const auto uniform = findUniformPlanetaryColumn(explorer, planetary, radiusMeters, minimumCell)) {
             return uniform;

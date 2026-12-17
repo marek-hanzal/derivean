@@ -1,0 +1,63 @@
+#pragma once
+
+#include "seismic-mechanics/fn/EvaluateCrustalElasticProperties.hpp"
+#include "seismic-mechanics/schema/LiveSeismicLedger.hpp"
+#include "seismic-mechanics/schema/VolumetricPlumeInstance.hpp"
+#include "surface-bolides/schema/ActiveSurfaceBolideState.hpp"
+#include "surface-bolides/schema/ExactBolideTimestamp.hpp"
+#include "surface-bolides/schema/UpcomingBolideForecast.hpp"
+#include "surface-relief/schema/SurfaceRelief.hpp"
+
+#include <cstdint>
+#include <glm/vec3.hpp>
+#include <optional>
+#include <vector>
+
+namespace derivean::engine::seismicMechanics {
+
+// Computes Newmark (1965) critical yield acceleration ratio a_c / g = (tan(phi) - tan(beta)) * cos(beta).
+[[nodiscard]] double computeNewmarkCriticalAccelerationRatio(double slopeAngleRadians,
+                                                             double internalFrictionCoefficient) noexcept;
+
+// Builds a permanent 0.25 m brittle ground fissure at centerDirectionUnit with strictly material-first melt gating.
+[[nodiscard]] PersistentSeismicFissureEdit buildBrittleSeismicFissureEdit(
+    std::uint64_t eventIdentifier, const surfaceBolides::ExactBolideTimestamp& ruptureTimestamp,
+    const glm::dvec3& centerDirectionUnit, const glm::dvec3& strikeAxisUnit, double planetRadiusMeters,
+    double momentMagnitude, const LocalCrustalElasticProperties& elasticProperties,
+    const AuthoritativeMeltAvailabilitySample& meltAvailability) noexcept;
+
+// Builds a 3D volumetric plume descriptor for a live bolide impact (plasma core + 45 deg Maxwell dust curtain).
+[[nodiscard]] VolumetricPlumeInstance buildImpactVolumetricPlumeInstance(
+    const surfaceBolides::UpcomingBolideForecast& forecast, const glm::dvec3& impactGroundWorldPositionMeters,
+    const glm::vec3& targetMatteAlbedoRgb, double peakShockTemperatureKelvin,
+    double surfaceGravityMetersPerSecondSquared, double atmosphericPressureScale, bool hitMobileLiquid) noexcept;
+
+// Builds a 3D volumetric dust/vapor plume descriptor for a newly opened brittle ground fissure.
+[[nodiscard]] VolumetricPlumeInstance buildFissureVolumetricPlumeInstance(const PersistentSeismicFissureEdit& fissure,
+                                                                          const glm::dvec3& groundWorldPositionMeters,
+                                                                          double surfaceGravityMetersPerSecondSquared,
+                                                                          double atmosphericPressureScale) noexcept;
+
+// Outcome of a coseismic Newmark (1965) sliding-block mountain rockfall detachment scan.
+struct CoseismicRockfallSpawnResult {
+    bool triggered = false;
+    PersistentRockfallCarveEdit carveEdit{};
+    std::vector<surfaceBolides::ActiveBallisticEjectaVoxel> detachedBoulders;
+    VolumetricPlumeInstance dustPlume{};
+    double totalCarvedVolumeCubicMeters = 0.0;
+    double totalDetachedBoulderVolumeCubicMeters = 0.0;
+    double triggerCliffSlopeDegrees = 0.0;
+};
+
+// Scans solid steep slopes (>= 32 deg) near searchCenterDirectionUnit, checks Newmark a_PGA / g > a_c / g,
+// carves exact cliff-lip volume, and launches zero-rotation 0.25 m grid-aligned ballistic rockfall boulders onto
+// pre-computed angle-of-repose (<= 36 deg) talus landing cells with strict volume conservation.
+[[nodiscard]] CoseismicRockfallSpawnResult triggerCoseismicNewmarkRockfall(
+    std::uint64_t eventIdentifier, std::uint64_t planetSeed,
+    const surfaceBolides::ExactBolideTimestamp& triggerTimestamp, const glm::dvec3& searchCenterDirectionUnit,
+    double peakGroundAccelerationMetersPerSecondSquared, double planetRadiusMeters,
+    double surfaceGravityMetersPerSecondSquared, double atmosphericPressureScale,
+    const LocalCrustalElasticProperties& elasticProperties, const surfaceExplorer::SurfaceRelief& relief,
+    double searchRadiusMeters = 80.0);
+
+} // namespace derivean::engine::seismicMechanics

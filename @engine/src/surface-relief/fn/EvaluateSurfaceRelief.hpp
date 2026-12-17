@@ -1,7 +1,8 @@
-// Cohesive unified surface relief sampler (~310 lines): owns Delaunay triangle barycentric gathering, single- and
-// dual-stage planetary cascade sampling, and local surface-flow overlay composition.
+// Cohesive unified surface relief sampler (385 lines): owns Delaunay triangle barycentric gathering, single- and
+// dual-stage planetary cascade sampling, local surface-flow, live bolide crater, and live seismic overlay composition.
 #pragma once
 
+#include "seismic-mechanics/fn/EvaluateLiveSeismicLedger.hpp"
 #include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
 #include "surface-relief/constant/SurfaceVoxelHeight.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
@@ -286,6 +287,13 @@ struct DualStageSurfaceMaterialSample {
             sample.stratigraphy.valid = false;
         }
     }
+    if (relief.liveSeismicEdits && seismicMechanics::hasActiveLiveSeismicEdits(relief.liveSeismicEdits.get())) {
+        if (seismicMechanics::applyLiveSeismicLedgerOverlay(*relief.liveSeismicEdits, surfaceDirection, elevationMeters,
+                                                            sample.surfaceTemperatureKelvin, sample.matteAlbedoRgb)) {
+            sample.column = makeSurfaceVoxelColumn(elevationMeters);
+            sample.stratigraphy.valid = false;
+        }
+    }
     if (continuousElevationOut != nullptr) {
         *continuousElevationOut = elevationMeters;
     }
@@ -310,7 +318,9 @@ struct DualStageSurfaceMaterialSample {
     const bool hasFlow = relief.localFlow && hasValidLocalSurfaceFlowSnapshot(*relief.localFlow);
     const bool hasLiveBolideCraters =
         relief.liveBolideCraters && surfaceBolides::hasActiveLiveBolideCraters(relief.liveBolideCraters.get());
-    if (hasFlow || hasLiveBolideCraters) {
+    const bool hasLiveSeismicEdits =
+        relief.liveSeismicEdits && seismicMechanics::hasActiveLiveSeismicEdits(relief.liveSeismicEdits.get());
+    if (hasFlow || hasLiveBolideCraters || hasLiveSeismicEdits) {
         const auto applyOverlays = [&](SurfaceMaterialSample& stageSample, double& stageElevationMeters) noexcept {
             if (hasFlow) {
                 stageSample.surfaceTemperatureKelvin = evaluateAmbientQuiescentSkinTemperatureKelvin(
@@ -335,6 +345,13 @@ struct DualStageSurfaceMaterialSample {
                 stageSample.column = makeSurfaceVoxelColumn(stageElevationMeters);
                 stageSample.stratigraphy.valid = false;
             }
+            if (hasLiveSeismicEdits &&
+                seismicMechanics::applyLiveSeismicLedgerOverlay(
+                    *relief.liveSeismicEdits, surfaceDirection, stageElevationMeters,
+                    stageSample.surfaceTemperatureKelvin, stageSample.matteAlbedoRgb, includeDepositedBolideVoxels)) {
+                stageSample.column = makeSurfaceVoxelColumn(stageElevationMeters);
+                stageSample.stratigraphy.valid = false;
+            }
         };
         applyOverlays(result.primary, result.primaryElevationMeters);
         if (result.hasDistinctSecondary) {
@@ -350,7 +367,8 @@ struct DualStageSurfaceMaterialSample {
 [[nodiscard]] inline SurfaceVoxelColumn sampleSurfaceVoxelColumn(const SurfaceRelief& relief,
                                                                  glm::dvec3 surfaceDirection) noexcept {
     if ((relief.localFlow && hasValidLocalSurfaceFlowSnapshot(*relief.localFlow)) ||
-        (relief.liveBolideCraters && surfaceBolides::hasActiveLiveBolideCraters(relief.liveBolideCraters.get()))) {
+        (relief.liveBolideCraters && surfaceBolides::hasActiveLiveBolideCraters(relief.liveBolideCraters.get())) ||
+        (relief.liveSeismicEdits && seismicMechanics::hasActiveLiveSeismicEdits(relief.liveSeismicEdits.get()))) {
         std::uint32_t hint = invalidDelaunayTriangleHint;
         return sampleSurfaceReliefWithHint(relief, surfaceDirection, hint).column;
     }
